@@ -374,7 +374,7 @@ fn a_plan_takes_one_gap_per_stop_it_awaited() {
 /// post, an ended plan and an ended plan still waiting for its funding, and
 /// a plan's gap after another's stop.
 #[test]
-fn a_v20_block_round_trips_every_stake_stage() {
+fn a_v21_block_round_trips_every_stake_stage() {
     let mut gapped = plan(0xA6, &[6]);
     gapped.entry_gap = Some(EntryGap::Until(ChainCount::from_raw(1_234)));
     let mut awaiting = plan(0xA7, &[7]);

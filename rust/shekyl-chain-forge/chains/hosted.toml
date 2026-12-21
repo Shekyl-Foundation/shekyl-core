@@ -79,38 +79,37 @@ media_type = "application/vnd.shekyl.manifest.v6+json"
 size = 1163
 sha256 = "a11f91d4025de8cd638d9d1ed3610b436a4dcf19143989ebca9a28083fbaac39"
 
-# chain-l (CF-4b; Chain L, the lifecycle chain, CHAIN_FORGE.md §4): published
-# by shekyl-test-chains' publish workflow, run 46121635148, at shekyl-core
-# a0a14fe33c (pull request #1566), then the package deleted and published
-# again from the same commit, run 46184393336, to the same digest
-# sha256:e495eb26…3755 and byte-identical layers (CF-R28). 5,210 corpus
-# records, tip 5,178, 836 transactions; every forged transaction pays the
+# chain-l (CF-4b; Chain L, the lifecycle chain, CHAIN_FORGE.md §4): re-forged
+# under the fixed persona shapes and the 100 SKL complete-tree bond (SL-D13,
+# ABS-D1, CF-R34) and published by shekyl-test-chains' publish workflow, run
+# 50697345729, at shekyl-core 49c85b7c7d (pull request #1908). 5,213 corpus
+# records, tip 5,181, 838 transactions; every forged transaction pays the
 # standard rung served for its block and passed the daemon's pool (CF-R29).
 [[chain]]
 name = "chain-l"
 plan = "rust/shekyl-chain-forge/plans/chain-l.toml"
-commit = "a0a14fe33c870be431c85d708e758dc038cad99f"
-created = "2026-11-28T03:48:09Z"
+commit = "49c85b7c7d81b10eda5501cb4958930872f5e4d1"
+created = "2026-12-20T01:02:05Z"
 reference = "ghcr.io/shekyl-foundation/test-chains/chain-l"
-digest = "sha256:e495eb26f10886bc47648f4e96f3efe1804daef049639786acbd70d0c09d3755"
+digest = "sha256:bd192067b4b383241f7495bd226a20421fe3eaeac20f4ac896fa03da1fd50b4b"
 
 [[chain.layer]]
 file = "corpus.e2"
 media_type = "application/vnd.shekyl.corpus.v5"
-size = 20072525
-sha256 = "9838bf0d6e041b6ccd097419cc0f4e6eaf0ef3ab41fcdcbe9bbe280533563d4e"
+size = 20121752
+sha256 = "db42d6ef0629008860e71a8e2dbb9d381c8ca39dc91c0e1508adf3c16dcc1904"
 
 [[chain.layer]]
 file = "trace.e2"
 media_type = "application/vnd.shekyl.trace.v2"
-size = 535786
-sha256 = "eb2b0094f0a78879304e9a04a2069b41a964fb6f110630f974f92bb6d3d2058d"
+size = 536077
+sha256 = "bc2754dfde73002f358a1502ee52e9a8f4268f21a4303b581c71db5a3702c83b"
 
 [[chain.layer]]
 file = "manifest.json"
 media_type = "application/vnd.shekyl.manifest.v6+json"
-size = 4959
-sha256 = "224d2db4546dbf396796245a5276e1c112f056e138ba7a5220b56ade582b605c"
+size = 4962
+sha256 = "8522b40b8b1f5398204c6857db4ef8c6511bf23f2ec42f2c9a72b4bea5a04748"
 
 # chain-m (CF-7; Chain M, the max-bundle chain): published by
 # shekyl-test-chains' publish workflow, run 48408475653, at shekyl-core

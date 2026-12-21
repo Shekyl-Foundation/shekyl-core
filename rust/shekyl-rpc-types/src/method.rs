@@ -47,6 +47,21 @@ pub enum Policy {
     Endpoint,
 }
 
+/// What a call does when its caller hangs up before the answer
+/// (`RPC_CHANNEL.md` §6.3). Every row says which; there is no default.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OnHangUp {
+    /// The call ends. Only a read may say this, and only one that dropping
+    /// stops, or whose work is under a bound of its own: the caller's
+    /// connection is released with the call, so nothing else would count
+    /// work that went on.
+    Ends,
+    /// The call finishes, and its connection stays counted until it has.
+    /// Everything that changes state says this, and every read whose work
+    /// a dropped call would leave running on a blocking thread.
+    Finishes,
+}
+
 /// A bounded caller is every caller but the host's administrator (§6.3).
 ///
 /// Host and bounded are one fact: the host is unbounded, and a connection
@@ -103,6 +118,8 @@ pub trait RpcMethod {
     const NAME: &'static str;
     /// Who may call it (`RPC_CHANNEL.md` §6.1).
     const POLICY: Policy;
+    /// What the call does when its caller hangs up.
+    const ON_HANG_UP: OnHangUp;
     /// Its `params`: a named object, or [`NoParams`](crate::kinds::NoParams).
     type Request: serde::Serialize + serde::de::DeserializeOwned + Schema;
     /// Its `result`; [`Done`](crate::kinds::Done) when success is all it says.
@@ -124,6 +141,8 @@ pub struct Row {
     pub name: &'static str,
     /// Who may call it.
     pub policy: Policy,
+    /// What the call does when its caller hangs up.
+    pub on_hang_up: OnHangUp,
     /// The request's shape.
     pub request: fn() -> Shape,
     /// The reply's shape.
@@ -137,6 +156,7 @@ impl Row {
         Self {
             name: M::NAME,
             policy: M::POLICY,
+            on_hang_up: M::ON_HANG_UP,
             request: <M::Request as Schema>::shape,
             reply: <M::Reply as Schema>::shape,
         }
@@ -228,17 +248,18 @@ pub const fn assert_table(rows: &[Row]) {
 
 /// List every method once.
 ///
-/// Each entry is `Type = "name": Request => Reply, policy;`. The macro
+/// Each entry is `Type = "name": Request => Reply, policy, on_hang_up;`.
+/// The macro
 /// writes the unit type and its [`RpcMethod`], the identifier enum `$id`
 /// with one variant for each method, and the table `$table`.
 ///
 /// ```
 /// use shekyl_rpc_types::kinds::{Integer, NoParams};
-/// use shekyl_rpc_types::method::{Policy, RpcMethod};
+/// use shekyl_rpc_types::method::{OnHangUp, Policy, RpcMethod};
 /// shekyl_rpc_types::rpc_methods! {
 ///     id Id; table TABLE;
 ///     /// The version read.
-///     Version = "version": NoParams => Integer, Policy::Authenticated;
+///     Version = "version": NoParams => Integer, Policy::Authenticated, OnHangUp::Finishes;
 /// }
 /// assert_eq!(Id::of("version"), Some(Id::Version));
 /// assert_eq!(TABLE.len(), 1);
@@ -249,11 +270,11 @@ pub const fn assert_table(rows: &[Row]) {
 ///
 /// ```compile_fail
 /// use shekyl_rpc_types::kinds::{Integer, NoParams};
-/// use shekyl_rpc_types::method::Policy;
+/// use shekyl_rpc_types::method::{OnHangUp, Policy};
 /// shekyl_rpc_types::rpc_methods! {
 ///     id Id; table TABLE;
-///     Version = "version": NoParams => Integer, Policy::Authenticated;
-///     Again = "version": NoParams => Integer, Policy::Authenticated;
+///     Version = "version": NoParams => Integer, Policy::Authenticated, OnHangUp::Finishes;
+///     Again = "version": NoParams => Integer, Policy::Authenticated, OnHangUp::Finishes;
 /// }
 /// ```
 ///
@@ -261,10 +282,10 @@ pub const fn assert_table(rows: &[Row]) {
 ///
 /// ```compile_fail
 /// use shekyl_rpc_types::kinds::{Integer, NoParams};
-/// use shekyl_rpc_types::method::Policy;
+/// use shekyl_rpc_types::method::{OnHangUp, Policy};
 /// shekyl_rpc_types::rpc_methods! {
 ///     id Id; table TABLE;
-///     Version = "get-version": NoParams => Integer, Policy::Authenticated;
+///     Version = "get-version": NoParams => Integer, Policy::Authenticated, OnHangUp::Finishes;
 /// }
 /// ```
 #[macro_export]
@@ -273,7 +294,7 @@ macro_rules! rpc_methods {
         id $id:ident; table $table:ident;
         $(
             $(#[$meta:meta])*
-            $ty:ident = $name:literal : $request:ty => $reply:ty, $policy:expr;
+            $ty:ident = $name:literal : $request:ty => $reply:ty, $policy:expr, $on_hang_up:expr;
         )+
     ) => {
         $(
@@ -284,6 +305,7 @@ macro_rules! rpc_methods {
             impl $crate::method::RpcMethod for $ty {
                 const NAME: &'static str = $name;
                 const POLICY: $crate::method::Policy = $policy;
+                const ON_HANG_UP: $crate::method::OnHangUp = $on_hang_up;
                 type Request = $request;
                 type Reply = $reply;
             }
@@ -350,11 +372,11 @@ mod tests {
     crate::rpc_methods! {
         id Id; table TABLE;
         /// The version read.
-        Version = "version": NoParams => Integer, Policy::Authenticated;
+        Version = "version": NoParams => Integer, Policy::Authenticated, OnHangUp::Finishes;
         /// The tip.
-        ChainHeight = "chain_height": NoParams => Tip, Policy::Grant(Grant::Chain);
+        ChainHeight = "chain_height": NoParams => Tip, Policy::Grant(Grant::Chain), OnHangUp::Finishes;
         /// A lever.
-        DevChainPop = "dev_chain_pop": Tip => Tip, Policy::Armed;
+        DevChainPop = "dev_chain_pop": Tip => Tip, Policy::Armed, OnHangUp::Finishes;
     }
 
     /// The identifier, the type and the row are one method: a name finds

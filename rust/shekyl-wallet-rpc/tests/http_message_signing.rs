@@ -251,3 +251,77 @@ async fn verify_message_works_with_no_wallet_open() {
     );
     assert_eq!(code, -32602);
 }
+
+/// The longest message the wallet signs can be checked. A message at the
+/// bound signs and its signature verifies; its `verify_message` request
+/// is still read and judged with every byte at its longest JSON escape
+/// beside the longest signature. One byte more is refused before
+/// anything is signed.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_longest_message_signed_is_one_a_request_can_check() {
+    use shekyl_crypto_pq::message_signing::MSG_SIG_ARMOR;
+    use shekyl_engine_core::engine::message_signing::MAX_SIGNED_MESSAGE_BYTES;
+
+    let dir = TempDir::new().expect("tempdir");
+    let state = state(&dir);
+    let created = rpc(
+        state.clone(),
+        "create_wallet",
+        json!({ "name": "signer", "password": "pw" }),
+    )
+    .await;
+    assert!(created.get("error").is_none(), "{created}");
+
+    let over = rpc(
+        state.clone(),
+        "sign_message",
+        json!({ "message": "m".repeat(MAX_SIGNED_MESSAGE_BYTES + 1) }),
+    )
+    .await;
+    assert_eq!(error_code(&over), -32602, "{over}");
+    let words = over["error"]["message"].as_str().expect("a message");
+    assert!(
+        words.contains(&MAX_SIGNED_MESSAGE_BYTES.to_string()),
+        "{words}"
+    );
+
+    let address = rpc(state.clone(), "get_primary_address", json!({})).await["result"]["address"]
+        .as_str()
+        .expect("address")
+        .to_owned();
+    let at_bound = "m".repeat(MAX_SIGNED_MESSAGE_BYTES);
+    let signed = rpc(
+        state.clone(),
+        "sign_message",
+        json!({ "message": at_bound }),
+    )
+    .await;
+    let signature = signed["result"]["signature"]
+        .as_str()
+        .unwrap_or_else(|| panic!("a message at the bound signs: {signed}"))
+        .to_owned();
+    let checked = rpc(
+        state.clone(),
+        "verify_message",
+        json!({ "address": address, "message": at_bound, "signature": signature }),
+    )
+    .await;
+    assert_eq!(checked["result"]["verified"], true, "{checked}");
+
+    let longest = MSG_SIG_ARMOR
+        .encode(&vec![0; MSG_SIG_ARMOR.max_payload()])
+        .expect("the longest signature string");
+    // `rpc` asserts the server read the request (200, not 413). What it
+    // answers is a judgement of the signature, not of the request's size.
+    let judged = rpc(
+        state,
+        "verify_message",
+        json!({
+            "address": address,
+            "message": "\u{1}".repeat(MAX_SIGNED_MESSAGE_BYTES),
+            "signature": longest,
+        }),
+    )
+    .await;
+    assert!((-29899..=-29800).contains(&error_code(&judged)), "{judged}");
+}

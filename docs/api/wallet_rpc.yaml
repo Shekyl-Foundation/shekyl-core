@@ -211,7 +211,8 @@
 #                                                   not-offered and busy are
 #                                                   -29534..-29537, not final
 #                                                   and no holder -29548 and
-#                                                   -29549, never an
+#                                                   -29549, the node's own
+#                                                   Tor down -29558, never an
 #                                                   empty result)
 #   SPECIFIED (WR-Q2 — staking outcomes a user can see):
 #     acknowledge_staking_outcome                  (clear the staking
@@ -369,8 +370,8 @@
 #                            retired) and -29523..-29527, -29529 and
 #                            -29557 on `collect_unstaked` (PR-C; -29513 is
 #                            shared by the exit pair); -29530..-29533 are a staker's
-#                            open-time refusals; -29534..-29537, -29548
-#                            and -29549 live on
+#                            open-time refusals; -29534..-29537, -29548,
+#                            -29549 and -29558 live on
 #                            `get_shard_view` (SV-D) and on `stake`; -29550
 #                            lives on `stake` and `stake_quote` (-29505
 #                            is retired); rest reserved — never
@@ -848,8 +849,22 @@ info:
   # STAKE_DAEMON_MISMATCH. shard_alarm's refill value discarded becomes
   # unheld (the node had discarded it and nobody holds it); the next pass
   # asks again, as for failed. api_version stays 1.
+  # 0.45.0: get_shard_view and stake gain -29558 SHARD_NODE_TOR_DOWN: the
+  # daemon runs with Tor on and its own Tor was down, so it could not fetch
+  # the shard (the daemon's shard.tor-down). Nobody was dialled. Transient.
+  # It was -29535 with a tor-down for every holder the fetch would have
+  # tried; tor-down among the outcomes now means only a Tor lost while the
+  # fetch ran, and is the last one. -29535's detail says a failure that
+  # ended several attempts once, with its count; outcomes still lists every
+  # attempt. api_version stays 1.
+  # 0.46.0: create_payment_request's and make_uri's label is at most 256
+  # characters (maxLength), refused with -32602 beyond it, the bound the
+  # wallet file and the link are read back with. sign_message refuses a
+  # message too long for a verify_message request to carry (-32602, about
+  # 160 KB). Signature and proof readers drop one UTF-8 byte-order mark
+  # at the very start. api_version stays 1.
   #
-  # 0.45.0: an exit spends the persona's two coins and returns two
+  # 0.47.0: an exit spends the persona's two coins and returns two
   # (SL-D13), so collect_unstaked spends the whole of what the persona
   # holds in one pass and SWEPT.remainder is always "0".
   # -29557 COLLECT_CLAIMS_OWED is new (-29550 to -29556 are taken by the market
@@ -859,7 +874,7 @@ info:
   # more reaches an exited persona, so only a lower fee moves it. A coin
   # someone else sent to a persona is never collected. api_version stays 1.
   #
-  # 0.46.0 (follows 0.45.0): market staking. `stake` without the
+  # 0.48.0 (follows 0.47.0): market staking. `stake` without the
   # foundation posture chooses shards (MARKET_STAKE_ENTRY.md SL-D9,
   # SL-D10): its `amount` is now optional, beside two new optional fields,
   # `shard` (a list) and `archival_size`, and exactly one way of saying what to
@@ -870,7 +885,7 @@ info:
   # -29505 STAKE_NO_SHARDS_AVAILABLE is retired. `stake` also answers
   # -29534 and -29548 for a shard the caller named that has not closed or
   # is not final, and -29534's data gains shard_id. api_version stays 1.
-  version: 0.46.0
+  version: 0.48.0
   description: >
     JSON-RPC 2.0 interface served by `shekyl-wallet-rpc` (Phase 4 of the
     wallet rewrite; replaces the C++ `wallet_rpc_server`). One wallet-bearing
@@ -1332,6 +1347,7 @@ components:
         - -29549   # SHARD_NO_HOLDER
         - -29550   # STAKE_NOTHING_TO_BOND
         - -29557   # COLLECT_CLAIMS_OWED
+        - -29558   # SHARD_NODE_TOR_DOWN
         - -29800   # MSG_SIG_VERIFY_FAILED
         - -29801   # MSG_SIG_CORRUPTED
         - -29802   # MSG_SIG_UNSUPPORTED_SCHEME
@@ -1483,7 +1499,10 @@ components:
           -29106 SUBMIT_REJECTED          submit: definite daemon rejection
                                           (data carries the SubmitVerdict
                                           projection per DAEMON_SUBMIT_VERDICT
-                                          §2.5)
+                                          §2.5; the message is the cause in
+                                          words, without what to do next,
+                                          which depends on what the client
+                                          did with the reservation)
           -29107 SUBMIT_AMBIGUOUS         submit: transport-level RpcError.
                                           The send may be on the network:
                                           the wallet holds its inputs,
@@ -2229,9 +2248,12 @@ components:
                                           tried, how many attempts that took
                                           (a redial is another attempt), one
                                           word for how each attempt ended in
-                                          dial order, and the same in one
-                                          sentence. The words are timeout,
-                                          unreachable, cut-short, tor-down,
+                                          dial order, and one sentence that
+                                          says each way they ended once, with
+                                          how many. The words are timeout,
+                                          unreachable, cut-short, tor-down
+                                          (the daemon's own Tor was lost
+                                          while it fetched),
                                           missing, refused, faulted,
                                           unsigned, malformed,
                                           bad-countersignature, mismatch. No
@@ -2250,9 +2272,9 @@ components:
                                           shard its node had discarded: the
                                           daemon was
                                           already running as many shard
-                                          fetches as it may, one for
-                                          bounded callers and two in all
-                                          (bound.shard); a view it
+                                          fetches as it may: one for its
+                                          bounded callers, and one handoff
+                                          whoever asks (bound.shard); a view it
                                           already held would have answered.
                                           Transient — retry shortly
           -29538 STAKE_SCAN_BEHIND        stake: the persona scan has not
@@ -2350,6 +2372,15 @@ components:
                                           collection would. The wallet makes
                                           the last claims, then returns the
                                           funds itself; wait and retry
+          -29558 SHARD_NODE_TOR_DOWN      get_shard_view, and stake for a
+                                          shard its node had discarded: the
+                                          daemon runs with Tor on and its own
+                                          Tor was down, so it could not fetch
+                                          the shard (the daemon's
+                                          shard.tor-down). It says nothing
+                                          about the shard or its holders.
+                                          Transient — retry once the node's
+                                          Tor is running. data is {detail}
           -29800 MSG_SIG_VERIFY_FAILED    verify_message: well-formed,
                                           checksum-intact, and NOT a valid
                                           signature by that address over
@@ -4059,6 +4090,10 @@ components:
       properties:
         label:
           type: string
+          maxLength: 256
+          description: >
+            At most 256 characters (-32602): it is kept in the wallet file
+            and written on the link.
         amount:
           $ref: "#/components/schemas/AtomicUnits"
         expiry:
@@ -4119,6 +4154,8 @@ components:
           $ref: "#/components/schemas/AtomicUnits"
         label:
           type: string
+          maxLength: 256
+          description: As create_payment_request's label.
         rid:
           $ref: "#/components/schemas/PaymentRequestId"
         expiry:
@@ -4878,8 +4915,9 @@ components:
     # length ceiling counts, and so the string the request budget below
     # fits. A client reading a proof a person handled (a file, a paste)
     # takes it through the engine's proof reader (`ProofText`), which
-    # drops ASCII whitespace (space, tab, LF, FF, CR) anywhere, refuses
-    # any other character outside the alphabet, and yields that form. The
+    # drops ASCII whitespace (space, tab, LF, FF, CR) anywhere and one
+    # UTF-8 byte-order mark as the very first bytes, refuses any other
+    # character outside the alphabet, and yields that form. The
     # server reads a string through the same reader, so a hard-wrapped
     # proof that fits still checks. Proofs are not Bech32m: its checksum
     # covers only 1023 characters, and a reserve proof over a few outputs
@@ -5340,7 +5378,10 @@ components:
           type: string
           description: >
             The exact string to sign, bound byte-for-byte (UTF-8). The
-            verifier must supply the identical string.
+            verifier must supply the identical string. A message too long
+            for a verify_message request to carry it with its signature
+            and address, every byte at its longest JSON escape, is refused
+            (-32602, naming the limit, about 160 KB).
 
     SignMessageResult:
       type: object
@@ -5374,9 +5415,9 @@ components:
           type: string
           description: >
             The armored `shekylmsgsig1.` string. Decode drops ASCII
-            whitespace anywhere (mail clients wrap 21.7 KB lines), the
-            armor's one whitespace rule, and is otherwise
-            canonical-strict.
+            whitespace anywhere (mail clients wrap 21.7 KB lines) and
+            one UTF-8 byte-order mark at the very start, the armor's one
+            reading rule, and is otherwise canonical-strict.
 
     VerifyMessageResult:
       type: object

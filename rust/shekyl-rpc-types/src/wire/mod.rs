@@ -26,6 +26,7 @@ pub mod tor;
 pub mod tx;
 
 use crate::kinds::{Done, NoParams};
+use crate::method::OnHangUp::{Ends, Finishes};
 use crate::method::Policy;
 use crate::nullable::Nullable;
 use shared::{OrArchived, Slot};
@@ -40,102 +41,102 @@ const fn g(grant: shekyl_rpc_grants::Grant) -> Policy {
 crate::rpc_methods! {
     id Id; table TABLE;
     /// The version read (RW-Q6), under no grant.
-    Version = "version": NoParams => chain::Version, Policy::Authenticated;
+    Version = "version": NoParams => chain::Version, Policy::Authenticated, Finishes;
     /// The tip.
-    ChainHeight = "chain_height": NoParams => chain::ChainHeight, g(Chain);
+    ChainHeight = "chain_height": NoParams => chain::ChainHeight, g(Chain), Finishes;
     /// One header, by a selector.
-    BlockHeaderShow = "block_header_show": block::HeaderSelect => block::BlockHeader, g(Chain);
+    BlockHeaderShow = "block_header_show": block::HeaderSelect => block::BlockHeader, g(Chain), Finishes;
     /// Headers over a range, or by hash.
-    BlockHeaderList = "block_header_list": block::HeaderRange => Vec<Slot<block::BlockHeader>>, g(Chain);
+    BlockHeaderList = "block_header_list": block::HeaderRange => Vec<Slot<block::BlockHeader>>, g(Chain), Finishes;
     /// One block, by a selector.
-    BlockShow = "block_show": block::BlockShowSelect => block::Block, g(Chain);
+    BlockShow = "block_show": block::BlockShowSelect => block::Block, g(Chain), Finishes;
     /// Blocks by height (RW-Q5).
-    BlockList = "block_list": block::BlockListQuery => block::BlockList, g(Chain);
+    BlockList = "block_list": block::BlockListQuery => block::BlockList, g(Chain), Finishes;
     /// One transaction.
-    TxShow = "tx_show": tx::TxQuery => OrArchived<tx::TxEntry>, g(Chain);
+    TxShow = "tx_show": tx::TxQuery => OrArchived<tx::TxEntry>, g(Chain), Finishes;
     /// Transactions by id.
-    TxList = "tx_list": tx::TxListQuery => tx::TxList, g(Chain);
+    TxList = "tx_list": tx::TxListQuery => tx::TxList, g(Chain), Finishes;
     /// Whether key images are spent.
-    ChainSpent = "chain_spent": chain::SpentQuery => Vec<chain::Spent>, g(Chain);
+    ChainSpent = "chain_spent": chain::SpentQuery => Vec<chain::Spent>, g(Chain), Finishes;
     /// The fee tiers.
-    Fee = "fee": NoParams => chain::Fee, g(Chain);
+    Fee = "fee": NoParams => chain::Fee, g(Chain), Finishes;
     /// The coinbase sum over a range.
-    ChainCoinbaseSum = "chain_coinbase_sum": chain::CoinbaseSumRange => chain::CoinbaseSum, g(Chain);
+    ChainCoinbaseSum = "chain_coinbase_sum": chain::CoinbaseSumRange => chain::CoinbaseSum, g(Chain), Ends;
     /// The alternative chains.
-    ChainAlt = "chain_alt": NoParams => Vec<chain::AltChain>, g(Status);
+    ChainAlt = "chain_alt": NoParams => Vec<chain::AltChain>, g(Status), Finishes;
     /// The curve tree at a height.
-    CurveShow = "curve_show": chain::CurveSelect => chain::Curve, g(Chain);
+    CurveShow = "curve_show": chain::CurveSelect => chain::Curve, g(Chain), Finishes;
     /// A persona's emission claim source.
-    ArchivalClaimShow = "archival_claim_show": archival::PersonaQuery => archival::ClaimSource, g(Chain);
+    ArchivalClaimShow = "archival_claim_show": archival::PersonaQuery => archival::ClaimSource, g(Chain), Finishes;
     /// Holders per shard.
-    ShardCoverage = "shard_coverage": NoParams => archival::Coverage, g(Chain);
+    ShardCoverage = "shard_coverage": NoParams => archival::Coverage, g(Chain), Finishes;
     /// A closed shard's view. `node` until IG-Q90's permit; then `chain`.
-    ShardFetch = "shard_fetch": archival::ShardId => archival::ShardView, g(Chain);
+    ShardFetch = "shard_fetch": archival::ShardId => archival::ShardView, g(Chain), Ends;
     /// A closed, final shard's whole body, for a wallet whose own node has
     /// discarded it (`SL-D18`). Under `shard_fetch`'s permit.
-    ShardShow = "shard_show": archival::ShardId => archival::ShardBody, g(Chain);
+    ShardShow = "shard_show": archival::ShardId => archival::ShardBody, g(Chain), Ends;
     /// The daemon's state, each part by its grant.
-    DaemonStatus = "daemon_status": NoParams => daemon::DaemonStatus, g(Health);
+    DaemonStatus = "daemon_status": NoParams => daemon::DaemonStatus, g(Health), Finishes;
     /// Chain sync's view.
-    SyncStatus = "sync_status": NoParams => p2p::SyncStatus, g(Peers);
+    SyncStatus = "sync_status": NoParams => p2p::SyncStatus, g(Peers), Finishes;
     /// The live connections.
-    PeerConnections = "peer_connections": NoParams => Vec<p2p::Connection>, g(Peers);
+    PeerConnections = "peer_connections": NoParams => Vec<p2p::Connection>, g(Peers), Finishes;
     /// The peer lists.
-    PeerList = "peer_list": p2p::PeerListQuery => Vec<p2p::PeerEntry>, g(Peers);
+    PeerList = "peer_list": p2p::PeerListQuery => Vec<p2p::PeerEntry>, g(Peers), Finishes;
     /// P2P statistics.
-    P2pStats = "p2p_stats": NoParams => p2p::P2pStats, g(Status);
+    P2pStats = "p2p_stats": NoParams => p2p::P2pStats, g(Status), Finishes;
     /// Set runtime options (IG-12).
-    OptionSet = "option_set": node::OptionSet => Vec<node::OptionRow>, g(Node);
+    OptionSet = "option_set": node::OptionSet => Vec<node::OptionRow>, g(Node), Finishes;
     /// Show options, each row under its own grant (RT-O24).
-    OptionShow = "option_show": node::OptionShow => Vec<node::OptionRow>, g(Health);
+    OptionShow = "option_show": node::OptionShow => Vec<node::OptionRow>, g(Health), Finishes;
     /// Stop the daemon.
-    DaemonStop = "daemon_stop": NoParams => Done, g(Node);
+    DaemonStop = "daemon_stop": NoParams => Done, g(Node), Finishes;
     /// The pool's entries.
-    TxpoolList = "txpool_list": NoParams => Vec<tx::PoolEntry>, g(Pool);
+    TxpoolList = "txpool_list": NoParams => Vec<tx::PoolEntry>, g(Pool), Finishes;
     /// The pool's statistics.
-    TxpoolStats = "txpool_stats": NoParams => tx::TxpoolStats, g(Pool);
+    TxpoolStats = "txpool_stats": NoParams => tx::TxpoolStats, g(Pool), Finishes;
     /// Remove pool entries.
-    TxpoolFlush = "txpool_flush": tx::FlushIds => tx::Acted, g(Node);
+    TxpoolFlush = "txpool_flush": tx::FlushIds => tx::Acted, g(Node), Finishes;
     /// Offer the node's own entries to the relay again.
-    TxRelay = "tx_relay": tx::RelayIds => tx::Acted, g(Node);
+    TxRelay = "tx_relay": tx::RelayIds => tx::Acted, g(Node), Finishes;
     /// Submit a transaction.
-    TxSubmit = "tx_submit": tx::TxBody => tx::Verdict, g(Submit);
+    TxSubmit = "tx_submit": tx::TxBody => tx::Verdict, g(Submit), Finishes;
     /// The posted job.
-    BlockTemplate = "block_template": NoParams => block::BlockTemplate, g(MiningWork);
+    BlockTemplate = "block_template": NoParams => block::BlockTemplate, g(MiningWork), Finishes;
     /// Submit a block.
-    BlockSubmit = "block_submit": block::BlockBody => block::BlockId, g(MiningWork);
+    BlockSubmit = "block_submit": block::BlockBody => block::BlockId, g(MiningWork), Finishes;
     /// A block's proof-of-work hash.
-    Pow = "pow": block::PowInput => block::Pow, g(MiningWork);
+    Pow = "pow": block::PowInput => block::Pow, g(MiningWork), Finishes;
     /// Start the miner.
-    MineStart = "mine_start": node::MineStart => Done, g(MiningControl);
+    MineStart = "mine_start": node::MineStart => Done, g(MiningControl), Finishes;
     /// Stop the miner.
-    MineStop = "mine_stop": NoParams => Done, g(MiningControl);
+    MineStop = "mine_stop": NoParams => Done, g(MiningControl), Finishes;
     /// The miner's status.
-    MineStatus = "mine_status": NoParams => node::MineStatus, g(MiningControl);
+    MineStatus = "mine_status": NoParams => node::MineStatus, g(MiningControl), Finishes;
     /// Ban a host.
-    BanAdd = "ban_add": node::BanAdd => Done, g(Bans);
+    BanAdd = "ban_add": node::BanAdd => Done, g(Bans), Finishes;
     /// Unban a host.
-    BanRemove = "ban_remove": node::BanHost => Done, g(Bans);
+    BanRemove = "ban_remove": node::BanHost => Done, g(Bans), Finishes;
     /// Every ban.
-    BanList = "ban_list": NoParams => Vec<node::Ban>, g(Bans);
+    BanList = "ban_list": NoParams => Vec<node::Ban>, g(Bans), Finishes;
     /// One host's ban; `null` when it is not banned (§18).
-    BanShow = "ban_show": node::BanHost => Nullable<node::Ban>, g(Bans);
+    BanShow = "ban_show": node::BanHost => Nullable<node::Ban>, g(Bans), Finishes;
     /// Enroll a client under a ceiling (IG-Q87).
-    RpcClientAdd = "rpc_client_add": rpc::ClientCeiling => Done, g(Enroll);
+    RpcClientAdd = "rpc_client_add": rpc::ClientCeiling => Done, g(Enroll), Finishes;
     /// Change an enrolled client's ceiling.
-    RpcClientSet = "rpc_client_set": rpc::ClientCeiling => Done, g(Enroll);
+    RpcClientSet = "rpc_client_set": rpc::ClientCeiling => Done, g(Enroll), Finishes;
     /// Revoke an enrollment.
-    RpcClientRemove = "rpc_client_remove": rpc::ClientFingerprint => Done, g(Enroll);
+    RpcClientRemove = "rpc_client_remove": rpc::ClientFingerprint => Done, g(Enroll), Finishes;
     /// The enrollments within the caller's grant.
-    RpcClientList = "rpc_client_list": NoParams => Vec<rpc::Client>, g(Enroll);
+    RpcClientList = "rpc_client_list": NoParams => Vec<rpc::Client>, g(Enroll), Finishes;
     /// This daemon's public bundle.
-    RpcBundleShow = "rpc_bundle_show": NoParams => rpc::Bundle, g(Enroll);
+    RpcBundleShow = "rpc_bundle_show": NoParams => rpc::Bundle, g(Enroll), Finishes;
     /// The relay's floor and stem tallies (host-only, RT-O9.3).
-    RelayStats = "relay_stats": NoParams => p2p::RelayStats, Policy::HostOnly;
+    RelayStats = "relay_stats": NoParams => p2p::RelayStats, Policy::HostOnly, Finishes;
     /// Mine blocks (an armed lever, RT-O9.2).
-    DevBlockGenerate = "dev_block_generate": block::GenerateCount => block::Generated, Policy::Armed;
+    DevBlockGenerate = "dev_block_generate": block::GenerateCount => block::Generated, Policy::Armed, Finishes;
     /// Pop blocks (an armed lever, RT-O9.2).
-    DevChainPop = "dev_chain_pop": block::PopCount => block::Popped, Policy::Armed;
+    DevChainPop = "dev_chain_pop": block::PopCount => block::Popped, Policy::Armed, Finishes;
 }
 
 #[cfg(test)]
@@ -149,6 +150,21 @@ mod tests {
     fn the_table_is_the_48_methods() {
         assert_eq!(TABLE.len(), 48);
         assert_eq!(Id::ALL.len(), 48);
+    }
+
+    /// The calls that end with their caller, named one by one: a fetch over
+    /// the network, which dropping stops, and the coinbase scan, which holds
+    /// its one permit until it has finished. A submission, or anything else
+    /// that changes state, is never among them, and nor is a read whose work
+    /// would run on uncounted. Red edit: mark `TxSubmit` as `Ends`.
+    #[test]
+    fn the_calls_that_end_with_their_caller_are_these() {
+        let ends: Vec<&str> = TABLE
+            .iter()
+            .filter(|row| row.on_hang_up == Ends)
+            .map(|row| row.name)
+            .collect();
+        assert_eq!(ends, ["chain_coinbase_sum", "shard_fetch", "shard_show"]);
     }
 
     /// Every name in the table holds the kind its last term requires, and

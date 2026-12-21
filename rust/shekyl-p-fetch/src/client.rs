@@ -19,7 +19,7 @@ use shekyl_curve_tree::serving_route::{
 use shekyl_socks::{connect as socks_connect, Destination, Isolation};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
-use tokio::sync::Semaphore;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::time::timeout;
 
 use crate::body::{read_frame, BodyReader, Checker};
@@ -29,6 +29,7 @@ use crate::target::{
     parse_envelope, verifies, ExpectedShard, FetchTarget, ServingEndpoint, TxSink, VerifiedShard,
     RECEIPT_ENVELOPE_LEN,
 };
+use crate::times::{FetchTimes, Step, StepClock};
 
 /// Concurrent transfers one client may have outstanding (`SF-D7`): the
 /// in-flight cap `N`. Shared by both callers; there is no queue behind
@@ -182,6 +183,15 @@ impl std::fmt::Debug for PFetchClient {
     }
 }
 
+/// How a fetch ended, and how long its steps took.
+#[derive(Clone, Debug)]
+pub struct Fetched {
+    /// The verified shard, or why there is none.
+    pub outcome: Result<VerifiedShard, FetchError>,
+    /// The time each step took.
+    pub times: FetchTimes,
+}
+
 impl PFetchClient {
     /// A client dialling through the tor-zone SOCKS5 proxy at `proxy`,
     /// with [`Timeouts::DEFAULT`].
@@ -295,13 +305,47 @@ impl PFetchClient {
         expected: &ExpectedShard,
         sink: Arc<dyn TxSink>,
     ) -> Result<VerifiedShard, FetchError> {
+        self.fetch_timed(target, header, expected, sink)
+            .await
+            .outcome
+    }
+
+    /// [`Self::fetch`], and how long each of its steps took, whichever way
+    /// it ended. Cancelled, it has no times to give.
+    pub async fn fetch_timed(
+        &self,
+        target: &FetchTarget,
+        header: &RequestHeader,
+        expected: &ExpectedShard,
+        sink: Arc<dyn TxSink>,
+    ) -> Fetched {
         let slot = Arc::clone(&self.slots)
             .acquire_owned()
             .await
             .expect("in-flight semaphore is never closed");
+        let mut clock = StepClock::start();
+        let outcome = self
+            .exchange(slot, &mut clock, target, header, expected, sink)
+            .await;
+        Fetched {
+            outcome,
+            times: clock.stop(),
+        }
+    }
 
+    /// The exchange itself, on a slot already held.
+    async fn exchange(
+        &self,
+        slot: OwnedSemaphorePermit,
+        clock: &mut StepClock,
+        target: &FetchTarget,
+        header: &RequestHeader,
+        expected: &ExpectedShard,
+        sink: Arc<dyn TxSink>,
+    ) -> Result<VerifiedShard, FetchError> {
         let shard_id = expected.shard_id();
-        let mut stream = self.dial(&target.endpoint, header).await?;
+        let mut stream = self.dial(&target.endpoint, header, clock).await?;
+        clock.enter(Step::Head);
         let request = request_bytes(shard_id.to_raw(), header);
         timeout(self.timeouts.head, stream.write_all(&request))
             .await
@@ -346,6 +390,7 @@ impl PFetchClient {
         // bare answer, it is a `P` off the contract. And a 200 that stops
         // short is a stall at every offset: nothing is concluded about `P`
         // from where a stream ended.
+        clock.enter(Step::Body);
         let mut reader = BodyReader::new(
             &mut stream,
             carried,
@@ -374,6 +419,7 @@ impl PFetchClient {
                 Ok(outcome) => outcome?,
             };
         drop(stream);
+        clock.leave();
 
         // The envelope is the body's tail. If it is the refusal trailer,
         // `P` has said it served and did not sign. That is read before
@@ -437,16 +483,20 @@ impl PFetchClient {
         &self,
         endpoint: &ServingEndpoint,
         header: &RequestHeader,
+        clock: &mut StepClock,
     ) -> Result<TcpStream, FetchError> {
         let host = endpoint.onion_address();
         let credentials = header.socks_credentials();
         let Some(proxy) = self.proxy.now() else {
-            return Err(FetchError::Stall(Stall::NoRoute));
+            return Err(FetchError::Stall(Stall::NoRoute(None)));
         };
+        clock.enter(Step::Dial);
         let connect = async {
+            // The proxy is this node's Tor: an address that takes no
+            // connection says nothing about `P`.
             let mut stream = TcpStream::connect(proxy)
                 .await
-                .map_err(|err| FetchError::Stall(Stall::Dial(err.to_string())))?;
+                .map_err(|err| FetchError::Stall(Stall::NoRoute(Some(Arc::new(err)))))?;
             socks_connect(
                 &mut stream,
                 Isolation::Persona(&credentials),

@@ -44,6 +44,10 @@ impl From<SignMessageError> for WalletRpcError {
             // Close and reopen. Its own code, so a client branches on the
             // code rather than on an English sentence.
             SignMessageError::WalletSessionEnded => WalletRpcError::WalletSessionEnded,
+            // Counts only: the message is never in the words.
+            SignMessageError::MessageTooLong { .. } => {
+                WalletRpcError::InvalidParams(err.to_string())
+            }
             SignMessageError::Key(detail) => {
                 tracing::warn!(detail = %detail, "sign_message key-engine failure");
                 WalletRpcError::InternalError("sign_message key-engine failure".into())

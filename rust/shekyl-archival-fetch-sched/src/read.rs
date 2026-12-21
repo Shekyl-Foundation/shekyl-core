@@ -19,6 +19,10 @@
 //!   [`NeedBudget::stall_redials`] times across this need's attempts
 //!   against that `P` — nothing was decided, and a fresh nonce would mint
 //!   a pass record for an exchange that never happened;
+//! - **this node's own Tor down** ends the need at once, since it would
+//!   fail every holder alike: before any dial as [`ReadFailure::TorDown`],
+//!   no holder's attempt; after one, as the last attempt of
+//!   [`ReadFailure::Exhausted`];
 //! - a first **rejection** redials the same `P` once with a header built
 //!   from a freshly derived anchor; a second is a failed read;
 //! - a **miss** or a **failed read** draws the next holder.
@@ -29,12 +33,14 @@
 
 use std::num::NonZeroUsize;
 use std::sync::Arc;
+use std::time::Duration;
 
 use shekyl_archival_retention::{
     challenge_nonce, support_challenge_nonce, PassStream, CHALLENGE_READS, PASS_ANCHOR_DEPTH_BLOCKS,
 };
 use shekyl_p_fetch::{
-    ExpectedShard, FetchError, NextMove, PFetchClient, RequestHeader, TxSink, VerifiedShard,
+    ExpectedShard, FetchError, Fetched, NextMove, PFetchClient, RequestHeader, Stall, Timeouts,
+    TxSink, VerifiedShard,
 };
 use shekyl_types::{ArchivalLength, BlockHash, BlockHeight, PCanonicalId, ShardId};
 
@@ -86,6 +92,16 @@ impl NeedBudget {
     #[must_use]
     pub const fn fetches_per_holder(self) -> u32 {
         self.stall_redials.saturating_add(2)
+    }
+
+    /// The longest a need can fetch for: every holder it allows, every fetch
+    /// each may take, and each of those to its limit under `timeouts`.
+    #[must_use]
+    pub fn ceiling(self, timeouts: &Timeouts) -> Option<Duration> {
+        let fetches = u32::try_from(self.holders.get())
+            .ok()?
+            .checked_mul(self.fetches_per_holder())?;
+        timeouts.fetch_ceiling().checked_mul(fetches)
     }
 }
 
@@ -201,7 +217,14 @@ pub enum ReadFailure {
     /// it. Nothing was dialled.
     #[error("no holder is bonded to shard {shard_id:?}")]
     NoHolders { shard_id: ShardId },
-    /// Every holder the budget allowed was tried. The message names the
+    /// This node's own Tor was down before the need dialled anybody. No
+    /// other holder could be reached either, so the need ends, and it is no
+    /// holder's attempt. Tor lost after a dial is the last attempt of
+    /// [`Self::Exhausted`] instead.
+    #[error("this node's own Tor is down, so no holder was dialled")]
+    TorDown,
+    /// Every holder the budget allowed was tried, or this node's own Tor was
+    /// lost on the way. The message names the
     /// last attempt's answer: on a nonce read the scheduler dials only the
     /// named persona, so that answer is how the read ended, and a log line
     /// built from this message says whether `P` was unreachable or
@@ -261,8 +284,8 @@ impl<F: ShardFacts, H: HolderSource> FetchScheduler<F, H> {
     /// # Errors
     ///
     /// [`ReadFailure`]: the shard is not closed, the skeleton or the draw
-    /// could not be read, no holder is bonded, or every holder the budget
-    /// allowed failed.
+    /// could not be read, no holder is bonded, this node's own Tor is down
+    /// before any dial, or every holder the budget allowed failed.
     pub async fn read(
         &self,
         shard_id: ShardId,
@@ -323,7 +346,14 @@ impl<F: ShardFacts, H: HolderSource> FetchScheduler<F, H> {
     ) -> Result<Read, ReadFailure> {
         let closed = self.closed(shard_id)?;
         match self
-            .attempt(assigned, &closed.expected, sink, budget, Some(nonce))
+            .attempt(
+                assigned,
+                &closed.expected,
+                sink,
+                budget,
+                Some(nonce),
+                &mut 0,
+            )
             .await?
         {
             HolderOutcome::Served(shard, header) => Ok(Read {
@@ -333,7 +363,9 @@ impl<F: ShardFacts, H: HolderSource> FetchScheduler<F, H> {
                 close: closed.close,
                 span: closed.span,
             }),
-            HolderOutcome::Spent(attempts) => Err(ReadFailure::Exhausted { attempts }),
+            HolderOutcome::Spent(attempts) | HolderOutcome::TorLost(attempts) => {
+                Err(ReadFailure::Exhausted { attempts })
+            }
         }
     }
 
@@ -368,6 +400,7 @@ impl<F: ShardFacts, H: HolderSource> FetchScheduler<F, H> {
             support_urn.exclude(assigned.id);
         }
         let mut attempts = Vec::new();
+        let mut dials = 0usize;
         let mut tried = 0usize;
         // Dialled before the urn, then cleared so every later holder is drawn.
         let mut first = assigned.cloned();
@@ -386,7 +419,14 @@ impl<F: ShardFacts, H: HolderSource> FetchScheduler<F, H> {
             };
             tried += 1;
             match self
-                .attempt(&holder, &closed.expected, Arc::clone(&sink), budget, nonce)
+                .attempt(
+                    &holder,
+                    &closed.expected,
+                    Arc::clone(&sink),
+                    budget,
+                    nonce,
+                    &mut dials,
+                )
                 .await?
             {
                 HolderOutcome::Served(shard, header) => {
@@ -399,6 +439,10 @@ impl<F: ShardFacts, H: HolderSource> FetchScheduler<F, H> {
                     });
                 }
                 HolderOutcome::Spent(errors) => attempts.extend(errors),
+                HolderOutcome::TorLost(errors) => {
+                    attempts.extend(errors);
+                    break;
+                }
             }
         }
         Err(ReadFailure::Exhausted { attempts })
@@ -442,9 +486,10 @@ impl<F: ShardFacts, H: HolderSource> FetchScheduler<F, H> {
     /// Every dial of one holder within this need.
     /// [`HolderOutcome::Served`] is a verified shard;
     /// [`HolderOutcome::Spent`] is this holder done with, errors in dial
-    /// order. `Err` is a fault of the requester's own (facts, entropy)
+    /// order. `Err` is a fault of the requester's own (facts, entropy, Tor)
     /// that ends the need — a different type from a spent holder, so `?`
-    /// cannot turn one into the other.
+    /// cannot turn one into the other. `dials` counts the need's dials, and
+    /// each is logged as it ends ([`log_attempt`]).
     async fn attempt(
         &self,
         holder: &Holder,
@@ -452,16 +497,28 @@ impl<F: ShardFacts, H: HolderSource> FetchScheduler<F, H> {
         sink: Arc<dyn TxSink>,
         budget: NeedBudget,
         nonce: Option<SuppliedNonce>,
+        dials: &mut usize,
     ) -> Result<HolderOutcome, ReadFailure> {
         let mut header = self.fresh_header(nonce)?;
         let mut retries = HolderRetries::new(budget);
         let mut errors = Vec::new();
         loop {
-            let error = match self
+            let fetched = self
                 .client
-                .fetch(&holder.target, &header, expected, Arc::clone(&sink))
-                .await
-            {
+                .fetch_timed(&holder.target, &header, expected, Arc::clone(&sink))
+                .await;
+            let own_tor_down = matches!(fetched.outcome, Err(FetchError::Stall(Stall::NoRoute(_))));
+            if let (0, Err(error), true) = (*dials, &fetched.outcome, own_tor_down) {
+                tracing::info!(
+                    shard = expected.shard_id().to_raw(),
+                    error = %error,
+                    "shard fetch: refused before any dial, this node's own Tor is down"
+                );
+                return Err(ReadFailure::TorDown);
+            }
+            *dials += 1;
+            log_attempt(expected.shard_id(), *dials, holder.id, &fetched);
+            let error = match fetched.outcome {
                 Ok(shard) => return Ok(HolderOutcome::Served(Box::new(shard), header)),
                 Err(error) => error,
             };
@@ -470,6 +527,9 @@ impl<F: ShardFacts, H: HolderSource> FetchScheduler<F, H> {
                 holder: holder.id,
                 error,
             });
+            if own_tor_down {
+                return Ok(HolderOutcome::TorLost(errors));
+            }
             match next {
                 Retry::SameHeader => {}
                 Retry::FreshAnchor => {
@@ -484,6 +544,41 @@ impl<F: ShardFacts, H: HolderSource> FetchScheduler<F, H> {
                 Retry::Stop => return Ok(HolderOutcome::Spent(errors)),
             }
         }
+    }
+}
+
+/// One line for each attempt, written as it ends and whichever way it ended:
+/// the persona, the error as the client typed it, and how long each step
+/// took in milliseconds. A step the attempt never reached has no field. The
+/// times are for this log alone (`SF-D12`): nothing on the wire carries
+/// them.
+fn log_attempt(shard_id: ShardId, attempt: usize, holder: PCanonicalId, fetched: &Fetched) {
+    let ms = |took: Duration| u64::try_from(took.as_millis()).unwrap_or(u64::MAX);
+    let times = fetched.times;
+    let (dial, head, body) = (times.dial.map(ms), times.head.map(ms), times.body.map(ms));
+    let (shard, total) = (shard_id.to_raw(), ms(times.total));
+    match &fetched.outcome {
+        Ok(_) => tracing::info!(
+            shard,
+            attempt,
+            holder = %holder,
+            dial_ms = dial,
+            head_ms = head,
+            body_ms = body,
+            total_ms = total,
+            "shard fetch: an attempt served the shard"
+        ),
+        Err(error) => tracing::info!(
+            shard,
+            attempt,
+            holder = %holder,
+            error = %error,
+            dial_ms = dial,
+            head_ms = head,
+            body_ms = body,
+            total_ms = total,
+            "shard fetch: an attempt failed"
+        ),
     }
 }
 
@@ -601,6 +696,9 @@ enum HolderOutcome {
     Served(Box<VerifiedShard>, RequestHeader),
     /// This holder is done with. The attempts are in dial order.
     Spent(Vec<Attempt>),
+    /// This node's own Tor was lost after the need had dialled: the last
+    /// attempt says so, and nobody else is tried.
+    TorLost(Vec<Attempt>),
 }
 
 #[cfg(test)]

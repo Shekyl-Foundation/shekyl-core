@@ -747,10 +747,10 @@ async fn a_claim_verifies_after_the_epochs_complete_trees_are_released_and_slash
         .map(|tx| offer(&operator, tx.clone()))
         .collect();
     let engine = engine(network);
-    let verdicts: Vec<_> = submitted
-        .iter()
-        .map(|tx| submit(&engine, &operator, tx, SubmitCaller::Owner))
-        .collect();
+    let mut verdicts = Vec::new();
+    for tx in &submitted {
+        verdicts.push(submit(&engine, &operator, tx, SubmitCaller::Owner).await);
+    }
     drop(pool);
     for answer in &rows {
         assert!(

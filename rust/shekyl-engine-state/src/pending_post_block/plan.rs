@@ -103,6 +103,10 @@ pub enum PlanWait {
     /// runs without Tor, so it cannot fetch the shard from a holder until
     /// its operator turns Tor on.
     NodeTorOff,
+    /// Limited: the wallet's node has discarded a shard the bond owes, and
+    /// its own Tor was down, so it could not fetch the shard from a holder.
+    /// No holder was at fault. The next tick asks again.
+    NodeTorDown,
 }
 
 impl PlanWait {
@@ -120,7 +124,8 @@ impl PlanWait {
             | Self::StoreFailed
             | Self::AssemblyFailed
             | Self::ShardUnavailable
-            | Self::NodeTorOff => true,
+            | Self::NodeTorOff
+            | Self::NodeTorDown => true,
         }
     }
 }

@@ -91,8 +91,8 @@ impl DueBlock {
     /// as `MARKET_STAKE_ENTRY.md` `SL-D11` rules each: a shard nobody holds
     /// ends the plan (`Unbondable`); a failed fetch is a limited wait; a
     /// shard the node calls not final, or open, when the persona scan found
-    /// it final is the node disagreeing with the scan (§3.10); no Tor is
-    /// limited; the node's one bounded fetch being out is temporary. A
+    /// it final is the node disagreeing with the scan (§3.10); no Tor, or
+    /// one that is down, is limited; the node's one bounded fetch being out is temporary. A
     /// refusal outside the method's own is the node breaking its contract,
     /// logged and limited.
     pub(crate) fn from_handoff(refusal: &shekyl_rpc_client::Refusal) -> Self {
@@ -106,6 +106,7 @@ impl DueBlock {
                     Self::Wait(PlanWait::NodeMismatch)
                 }
                 Some(ShardRefusal::TorOff) => Self::Wait(PlanWait::NodeTorOff),
+                Some(ShardRefusal::TorDown) => Self::Wait(PlanWait::NodeTorDown),
                 None => Self::assembly("shard handoff", &refusal.diagnostic.code),
             },
             ErrorClass::OverResourceBound

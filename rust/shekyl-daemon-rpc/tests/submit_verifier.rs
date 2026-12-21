@@ -1402,8 +1402,8 @@ fn consensus_valid_spend_passes_the_production_battery() {
     );
 }
 
-#[test]
-fn engine_accepts_the_spend_end_to_end_with_the_production_verifier() {
+#[tokio::test]
+async fn engine_accepts_the_spend_end_to_end_with_the_production_verifier() {
     // The submit path over the real door: Phase A parse, one offer, the
     // door's three steps, the verdict, and the relay nudge — the path
     // production takes, with the harness chain under the door in place of
@@ -1412,7 +1412,9 @@ fn engine_accepts_the_spend_end_to_end_with_the_production_verifier() {
     let (engine, nudged) = engine();
     let door = JudgingDoor::on_spend_chain();
     let verdict = engine
-        .submit(&fx.body, SubmitCaller::Owner, &door)
+        .offer(&fx.body, SubmitCaller::Owner, &door)
+        .answered()
+        .await
         .expect("no engine fault");
     assert_eq!(verdict, Verdict::Accepted);
     assert_eq!(door.offered.load(Ordering::SeqCst), 1, "exactly one offer");
@@ -1690,8 +1692,8 @@ fn consensus_valid_bond_post_passes_the_production_battery() {
     );
 }
 
-#[test]
-fn engine_accepts_the_bond_post_end_to_end_with_the_production_verifier() {
+#[tokio::test]
+async fn engine_accepts_the_bond_post_end_to_end_with_the_production_verifier() {
     // Phase A classifies BondPost, the readings carry the BP3 probe (keyed
     // on the vin's claimed id), the door runs the bond rows, the engine
     // accepts and nudges.
@@ -1699,7 +1701,9 @@ fn engine_accepts_the_bond_post_end_to_end_with_the_production_verifier() {
     let (engine, nudged) = engine();
     let door = JudgingDoor::on_spend_chain();
     let verdict = engine
-        .submit(&fx.body, SubmitCaller::Owner, &door)
+        .offer(&fx.body, SubmitCaller::Owner, &door)
+        .answered()
+        .await
         .expect("no engine fault");
     assert_eq!(verdict, Verdict::Accepted);
     assert_eq!(door.offered.load(Ordering::SeqCst), 1, "exactly one offer");
@@ -1966,8 +1970,8 @@ fn bond_balance_mismatch_is_rejected() {
     );
 }
 
-#[test]
-fn producerless_bond_post_kinds_refuse_loudly() {
+#[tokio::test]
+async fn producerless_bond_post_kinds_refuse_loudly() {
     // The named rule-21 refusal: Reinstate has no producer, so its submit
     // path is deliberately unbuilt and the submission is refused at Phase A,
     // before anything reaches the pool, rather than judged on the wrong
@@ -1990,7 +1994,10 @@ fn producerless_bond_post_kinds_refuse_loudly() {
     let (engine, _) = engine();
     let door = CountingDoor::default();
     assert_eq!(
-        engine.submit(&body, SubmitCaller::Owner, &door),
+        engine
+            .offer(&body, SubmitCaller::Owner, &door)
+            .answered()
+            .await,
         Ok(rejected(Rejection::Malformed))
     );
     assert_eq!(
@@ -2165,8 +2172,8 @@ fn the_debit_must_remove_the_records_whole_balance() {
     );
 }
 
-#[test]
-fn the_engine_asks_the_debit_arms_question_for_an_release() {
+#[tokio::test]
+async fn the_engine_asks_the_debit_arms_question_for_an_release() {
     // The routing: a Release's readings must ask the debit arm's question
     // (the record's contents), keyed on the vin's id, or the classifier
     // would compare a balance it never read.
@@ -2185,7 +2192,10 @@ fn the_engine_asks_the_debit_arms_question_for_an_release() {
     // The pre-gate passes an honest Release through to the pool.
     let (engine, _) = engine();
     let door = CountingDoor::default();
-    let answered = engine.submit(&fx.body, SubmitCaller::Owner, &door);
+    let answered = engine
+        .offer(&fx.body, SubmitCaller::Owner, &door)
+        .answered()
+        .await;
     assert_eq!(
         answered,
         Err(EngineFault::PoolStopped),
@@ -2200,15 +2210,18 @@ fn the_engine_asks_the_debit_arms_question_for_an_release() {
 
 /// Submit `body` through an engine whose door counts and never answers:
 /// the verdict, and how many offers reached the pool.
-fn pre_gated(body: &[u8]) -> (Result<Verdict, EngineFault>, usize) {
+async fn pre_gated(body: &[u8]) -> (Result<Verdict, EngineFault>, usize) {
     let (engine, _) = engine();
     let door = CountingDoor::default();
-    let verdict = engine.submit(body, SubmitCaller::Owner, &door);
+    let verdict = engine
+        .offer(body, SubmitCaller::Owner, &door)
+        .answered()
+        .await;
     (verdict, door.offered.load(Ordering::SeqCst))
 }
 
-#[test]
-fn a_forged_debit_signature_never_reaches_the_fact_gather() {
+#[tokio::test]
+async fn a_forged_debit_signature_never_reaches_the_fact_gather() {
     // The attack, built rather than described. `bond_spend_pk` is PUBLIC —
     // it rides the JoinMarket post on the wire — so an attacker presents the
     // record's own key, which is exactly what J13's pin compares against,
@@ -2224,7 +2237,7 @@ fn a_forged_debit_signature_never_reaches_the_fact_gather() {
          some other key the pin would refuse it and this test would pass \
          without exercising the pre-gate at all"
     );
-    let (verdict, offered) = pre_gated(&forged.body);
+    let (verdict, offered) = pre_gated(&forged.body).await;
     assert_eq!(
         verdict,
         Ok(rejected(Rejection::Malformed)),
@@ -2292,8 +2305,8 @@ fn an_ordinary_invalid_release_does_not_log_an_internal_error() {
     );
 }
 
-#[test]
-fn a_malleated_funding_signature_never_reaches_the_fact_gather() {
+#[tokio::test]
+async fn a_malleated_funding_signature_never_reaches_the_fact_gather() {
     // The replay a bond-slot-only pre-gate cannot see. PQC signing payloads
     // are header-only, while the txid hashes `PqcAuth::write` INCLUDING
     // signature bytes. So flipping one byte of a FUNDING slot's signature
@@ -2307,7 +2320,7 @@ fn a_malleated_funding_signature_never_reaches_the_fact_gather() {
         "the flip must change the txid, or the identity clause would cover it \
          and this test would assert nothing"
     );
-    let (verdict, offered) = pre_gated(&malleated.body);
+    let (verdict, offered) = pre_gated(&malleated.body).await;
     assert_eq!(
         verdict,
         Ok(rejected(Rejection::Malformed)),
@@ -2319,8 +2332,8 @@ fn a_malleated_funding_signature_never_reaches_the_fact_gather() {
     );
 }
 
-#[test]
-fn a_vin_the_static_guards_doom_never_reaches_the_fact_gather() {
+#[tokio::test]
+async fn a_vin_the_static_guards_doom_never_reaches_the_fact_gather() {
     // The pre-gate's vin-only half. Possession alone does not stop a cold-key
     // holder minting fresh signatures over a vin UB9's static guards already
     // doom: every forged txid is unknown, and each would buy the scan.
@@ -2330,7 +2343,7 @@ fn a_vin_the_static_guards_doom_never_reaches_the_fact_gather() {
         bond.bond_credit, 1,
         "fixture must carry the doomed vin, or this asserts nothing"
     );
-    let (verdict, offered) = pre_gated(&doomed.body);
+    let (verdict, offered) = pre_gated(&doomed.body).await;
     assert_eq!(
         verdict,
         Ok(rejected(Rejection::Malformed)),
@@ -2342,8 +2355,8 @@ fn a_vin_the_static_guards_doom_never_reaches_the_fact_gather() {
     );
 }
 
-#[test]
-fn a_valid_signature_by_the_wrong_key_still_reaches_the_gather() {
+#[tokio::test]
+async fn a_valid_signature_by_the_wrong_key_still_reaches_the_gather() {
     // The pre-gate's OTHER direction, and the reason it is not a second copy
     // of UB3. This Release is *validly signed* — by P's identity key — so
     // possession holds and the engine must offer it to the pool. J13 is what
@@ -2354,7 +2367,7 @@ fn a_valid_signature_by_the_wrong_key_still_reaches_the_gather() {
         forged.slot_pk, forged.bond_spend_pk,
         "this arm presents a DIFFERENT key from the record's"
     );
-    let (verdict, offered) = pre_gated(&forged.body);
+    let (verdict, offered) = pre_gated(&forged.body).await;
     assert_eq!(
         offered, 1,
         "possession held, so the pre-gate must NOT have refused: the refusal \

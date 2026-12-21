@@ -419,7 +419,7 @@ proposal**, `bond_due.rs` `DueBlock`, awaiting Rick):
 | At due | Class | Why |
 | --- | --- | --- |
 | the node had discarded the shard and nobody holds it (the handoff's `shard.unheld`) | ending 4, at once | there is nobody to fetch it from (`MARKET_STAKE_ENTRY.md` SL-D11, SL-D18) |
-| the node had discarded the shard and no holder served it, or the node runs without Tor (`shard.unavailable`, `shard.tor-off`) | limited | holders come and go; Tor can be turned on |
+| the node had discarded the shard and no holder served it, or the node runs without Tor, or its own Tor is down (`shard.unavailable`, `shard.tor-off`, `shard.tor-down`) | limited | holders come and go; Tor can be turned on, or come back |
 | the node had discarded the shard and was already running as many shard fetches as it may (`bound.shard`) | temporary | it clears when the other fetch ends |
 | the node calls the shard open or not final (`shard.open`, `shard.unfinal`) | limited (`NodeMismatch`) | the scan found it final, so the node disagrees with the scanned chain (SL-D11) |
 | the node's reply does not match the scanned chain (`DaemonMismatch`) | limited | a reorg or a bad node; either can clear |
