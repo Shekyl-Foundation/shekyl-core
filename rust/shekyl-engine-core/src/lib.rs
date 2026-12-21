@@ -19,7 +19,9 @@ pub use consensus_constants::ARCHIVAL_BOND_FLOOR_ATOMIC;
 pub use engine::balance_view::{BalanceSnapshot, BalanceView, BalanceViewError, StakedTotals};
 pub use engine::creation_floor;
 pub use engine::local_ledger_ops::{AbandonTxError, AbandonTxOutcome, SetTxNoteError};
-pub use engine::payment_requests::{NewPaymentRequest, PaymentRequestFilter};
+pub use engine::payment_requests::{
+    CreatePaymentRequestError, NewPaymentRequest, PaymentRequestFilter,
+};
 pub use engine::{
     AcknowledgeOutcomeError, Capability, CapabilityInput, CollectOutcome, CollectUnstakedError,
     CompleteTreeFillError, Credentials, CurveTreeIngestFault, DaemonClient, DaemonExpectation,
