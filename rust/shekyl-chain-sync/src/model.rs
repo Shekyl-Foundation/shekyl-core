@@ -55,30 +55,16 @@ pub const ALARM_RETRY: Duration = Duration::from_secs(1);
 /// of CPU per header on the floor device and its 4 permits, a job is about
 /// 85 s, so a node is `Behind` at most about a minute and a half after its
 /// first headers arrive; HA-R8's worst wait for a cache place, one job plus
-/// one build, is about 87 s. It divides the seed epoch, and jobs are laid
-/// on the seed schedule ([`opens_proof_job`]), so each epoch is a whole
-/// number of jobs and a seed change never leaves a short one. Replaced by a
-/// derivation from the floor device's measured hash time
-/// (`docs/FOLLOWUPS.md`).
+/// one build, is about 87 s. It divides the seed epoch. A job also ends
+/// where the seed changes, so an epoch proved from its first height is a
+/// whole number of jobs. Replaced by a derivation from the floor device's
+/// measured hash time (`docs/FOLLOWUPS.md`).
 pub const HEADERS_PER_PROOF_JOB: u64 = 256;
 
 const _: () = assert!(
     shekyl_difficulty::SEEDHASH_EPOCH_BLOCKS.is_multiple_of(HEADERS_PER_PROOF_JOB),
     "a proof job divides the seed epoch"
 );
-
-/// Whether a header proof job starts at `height`: every
-/// [`HEADERS_PER_PROOF_JOB`] heights from `SEEDHASH_EPOCH_LAG + 1` (65).
-/// The seed changes at `SEEDHASH_EPOCH_BLOCKS · k + SEEDHASH_EPOCH_LAG + 1`
-/// (2,113, 4,161, …), so every seed change is such a height, since the job
-/// divides the epoch. Heights 1 to 64 make the first job, so a new node's
-/// first job is that short one.
-pub(crate) fn opens_proof_job(height: BlockHeight) -> bool {
-    height
-        .to_raw()
-        .checked_sub(shekyl_difficulty::SEEDHASH_EPOCH_LAG + 1)
-        .is_some_and(|since| since.is_multiple_of(HEADERS_PER_PROOF_JOB))
-}
 
 /// The evidence a latch write carries ([`Command::RaiseAlarm`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

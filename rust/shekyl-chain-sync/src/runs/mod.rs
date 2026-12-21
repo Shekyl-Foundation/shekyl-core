@@ -343,11 +343,7 @@ where
         {
             // One job borrows one seed's cache: the batch ends where the
             // seed changes, or where the next one is not earned yet. It
-            // holds at most `HEADERS_PER_PROOF_JOB` headers, laid on the
-            // seed schedule (CS-Q2 step 3).
-            if offset > 0 && crate::model::opens_proof_job(checked.height) {
-                break;
-            }
+            // holds at most `HEADERS_PER_PROOF_JOB` headers (CS-Q2 step 3).
             if seed_for(run, run.chain.proven + offset) != Some(seed) {
                 break;
             }

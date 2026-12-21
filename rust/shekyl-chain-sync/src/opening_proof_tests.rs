@@ -27,7 +27,7 @@ use shekyl_levin::PortableMap;
 use shekyl_types::{BlockHash, BlockHeight, Timestamp};
 use shekyl_wire::{Block, PowBlob};
 
-use crate::model::{opens_proof_job, Event, Job, Opening, Proved, Sync, HEADERS_PER_PROOF_JOB};
+use crate::model::{Event, Job, Opening, Proved, Sync, HEADERS_PER_PROOF_JOB};
 use crate::peer::Run;
 use crate::proof::{fixed, open_claim};
 use crate::{Command, ProveItem, SyncState};
@@ -378,19 +378,17 @@ fn a_header_its_run_no_longer_holds_is_not_owed() {
     }
 }
 
-/// **Header proof jobs hold at most [`HEADERS_PER_PROOF_JOB`] headers,
-/// laid on the seed schedule** (CS-Q2 step 3, amended 2026-12-20). A job
-/// answers all at once, so its size is how long the node waits for its
-/// first verified headers. 2,300 headers above main's tip at 7 are proved
-/// from 8 to 64, then in jobs of 256 from 65 to 2112, all under block 0's
-/// seed; the branch seed (block 2048, named from 2113) is earned by then
-/// and proves the last 195. No job crosses a seed change, and none is a
-/// single header (a seed earned per header).
+/// **Header proof jobs hold at most [`HEADERS_PER_PROOF_JOB`] headers**
+/// (CS-Q2 step 3, amended 2026-12-20). A job answers all at once, so its
+/// size is how long the node waits for its first verified headers. 2,300
+/// headers above main's tip at 7 cross one seed change, at 2113. Heights 8
+/// to 2112 hash under block 0's seed: eight full jobs, then the 57 left
+/// before the change. The branch's own seed, block 2048, is earned by then
+/// and proves the last 195.
 ///
-/// Red edit: drop the cap, or start jobs where the last one ended rather
-/// than on the schedule.
+/// Red edit: drop the cap.
 #[test]
-fn header_proof_jobs_are_capped_and_laid_on_the_seed_schedule() {
+fn header_proof_jobs_are_capped() {
     const COUNT: usize = 2_300;
     on_main(|sync, step, open, tip, when, mut block| {
         open(sync, 1);
@@ -405,19 +403,14 @@ fn header_proof_jobs_are_capped_and_laid_on_the_seed_schedule() {
         let mut sizes = Vec::new();
         let mut height = tip.height.to_raw() + 1;
         while let Some((job, items)) = jobs(&out).into_iter().next() {
-            assert!(
-                height == tip.height.to_raw() + 1 || opens_proof_job(BlockHeight::from_raw(height)),
-                "a job starts off the schedule at {height}"
-            );
             sizes.push(items.len());
             height += u64::try_from(items.len()).expect("a count");
             let results = answer(&items);
             out = step(sync, Event::Proven { job, results });
         }
         let full = usize::try_from(HEADERS_PER_PROOF_JOB).expect("a count");
-        let mut expected = vec![57];
-        expected.extend([full; 8]);
-        expected.push(195);
+        let mut expected = vec![full; 8];
+        expected.extend([57, 195]);
         assert_eq!(sizes, expected);
         assert_eq!(
             height,
