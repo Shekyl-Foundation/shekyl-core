@@ -54,6 +54,10 @@ RUST_ROOT="${REPO_ROOT}/rust"
 OUT_DIR="${REPO_ROOT}/docs/benchmarks"
 
 PHASE="${1:-}"
+if [[ "${PHASE}" == zone ]]; then
+  shift
+  exec python3 "${SCRIPT_DIR}/gap7_zone_capture.py" "$@"
+fi
 FILTER="${2:-}"
 if [[ -z "${PHASE}" ]] || [[ ! "${PHASE}" =~ ^(pins|rust)$ ]]; then
   echo "usage: $0 pins|rust" >&2

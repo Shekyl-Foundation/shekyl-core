@@ -67,6 +67,11 @@
 //! - `verify <eve>...`: each named snapshot copied and held to its seal and
 //!   to the trace's tables digest: the one-time check that a snapshot built
 //!   on one architecture opens on another with the trace's state.
+//! - `corpus <file>`: replay an extend-only block-path regtest fixture, then
+//!   measure its last block at production durability. The delta of Linux
+//!   process `write_bytes` covers only the phased connect. The denominator
+//!   is the serialized block and listed transactions (no bundle sidecar in
+//!   these fixtures). Replay and fixture decoding precede both readings.
 //!
 //! # The walk
 //!
@@ -102,6 +107,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
+use shekyl_archival_retention::bundle::BundleBody;
 use shekyl_chain_forge::{
     is_max_bundle_event, max_bundle_eve_event, max_bundle_event, Action, MAIN_BRANCH,
 };
@@ -114,6 +120,7 @@ use shekyl_chain_ingest::{Metrics, ProductionPow};
 use shekyl_chain_rules::Candidate;
 use shekyl_hasher::Hasher;
 use shekyl_processor_budget::Budget;
+use shekyl_wire::transaction::Transaction;
 
 /// The two passes.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -174,6 +181,7 @@ fn wall() -> f64 {
 
 /// What one run of the bench does.
 enum Step {
+    Corpus(std::path::PathBuf),
     /// A timed pass over every measured block.
     Pass(Pass),
     /// The measured set's snapshot events, printed.
@@ -198,6 +206,7 @@ fn step() -> Step {
         .filter(|arg| !arg.starts_with("--"))
         .collect();
     match named.as_slice() {
+        [first, path] if first == "corpus" => Step::Corpus(path.into()),
         [one] if one == Pass::Whole.name() => Step::Pass(Pass::Whole),
         [one] if one == Pass::Section.name() => Step::Pass(Pass::Section),
         [one] if one == EVES => Step::Eves,
@@ -216,6 +225,7 @@ fn step() -> Step {
 /// One timed block: `form`, then `validate_with_memo`, `connect` and the
 /// commit, each on the wall clock.
 struct Timed {
+    write_bytes: u64,
     form_s: f64,
     connect_s: f64,
     phases: ConnectPhases,
@@ -288,17 +298,35 @@ fn status_kb(field: &str) -> u64 {
         .unwrap_or_else(|| panic!("/proc/self/status has no `{field}` in kB"))
 }
 
-fn whole(chain: &mut BlockPath, candidate: Candidate, pow: &ProductionPow) -> Timed {
+fn write_bytes() -> u64 {
+    std::fs::read_to_string("/proc/self/io")
+        .expect("Linux process I/O accounting is available")
+        .lines()
+        .find_map(|line| line.strip_prefix("write_bytes:"))
+        .expect("the kernel reports write_bytes")
+        .trim()
+        .parse()
+        .expect("write_bytes is an integer")
+}
+
+fn whole(chain: &mut BlockPath, candidate: Candidate, pow: Option<&ProductionPow>) -> Timed {
     let claimed = chain.claims(&candidate);
     chain.remember_window(&claimed);
-    let hashed = production_longhash(pow, &candidate, &claimed);
+    let hashed = pow.map(|p| production_longhash(p, &candidate, &claimed));
     let kept = candidate.clone();
     let start_kb = Resident::begin();
     let from = wall();
     let started = Instant::now();
-    let formed = chain.form_hashed(candidate, &claimed, &hashed);
+    let formed = match hashed {
+        Some(hash) => chain.form_hashed(candidate, &claimed, &hash),
+        None => chain.form(candidate, &claimed),
+    };
     let form_s = started.elapsed().as_secs_f64();
+    let before = write_bytes();
     let phases = chain.connect_phased(formed, &claimed);
+    let written = write_bytes()
+        .checked_sub(before)
+        .expect("write_bytes is cumulative");
     // The write, not the call: the driver's record of the block follows
     // the commit and is outside the phases.
     let connect_s = phases.begin_s + phases.validate_s + phases.connect_s + phases.commit_s;
@@ -308,6 +336,7 @@ fn whole(chain: &mut BlockPath, candidate: Candidate, pow: &ProductionPow) -> Ti
     // `form` carries no timer (Rick, 2026-12-11, the phase split).
     let proofs_s = chain.proofs_s(&kept, &claimed);
     Timed {
+        write_bytes: written,
         form_s,
         connect_s,
         phases,
@@ -468,6 +497,33 @@ fn runtime() -> tokio::runtime::Runtime {
 
 fn main() {
     let pass = match step() {
+        Step::Corpus(path) => {
+            let corpus = std::fs::read(path).expect("an extend-only block-path corpus");
+            let (mut chain, subject) = BlockPath::replayed(&corpus);
+            drop(corpus);
+            assert!(subject.bundle_references.is_none() && subject.bundle_bodies.is_empty());
+            let (transactions, inputs) = shape(&subject);
+            assert!(transactions > 0, "the subject carries listed transactions");
+            let payload = subject.block.serialize().len()
+                + subject
+                    .transactions
+                    .iter()
+                    .map(Transaction::serialized_len)
+                    .sum::<usize>();
+            let weight = subject.block.miner_transaction.weight()
+                + subject
+                    .transactions
+                    .iter()
+                    .map(Transaction::weight)
+                    .sum::<usize>();
+            let timed = whole(&mut chain, subject, None);
+            println!(
+                "{{\"pass\":\"corpus\",\"transactions\":{transactions},\"inputs\":{inputs},\"weight\":{weight},\"payload_bytes\":{payload},\"write_bytes\":{},\"form_s\":{},\"validate_s\":{},\"batch_connect_s\":{},\"commit_s\":{},\"connect_s\":{},\"rss_peak_kB\":{}}}",
+                timed.write_bytes, timed.form_s, timed.phases.validate_s, timed.phases.connect_s,
+                timed.phases.commit_s, timed.connect_s, timed.resident.peak_kb,
+            );
+            return;
+        }
         Step::Pass(pass) => pass,
         Step::Eves => {
             for (_, eve) in measured_on_main() {
@@ -527,9 +583,9 @@ fn main() {
                             Block::Control => control.clone(),
                         };
                         let (transactions, inputs) = shape(&one);
-                        let timed = whole(&mut chain, one, &pow);
+                        let timed = whole(&mut chain, one, Some(&pow));
                         println!(
-                            "{{\"pass\":\"whole\",\"block\":\"{}\",\"event\":\"{name}\",\"round\":{round},\"position\":{position},\"height\":{},\"transactions\":{transactions},\"inputs\":{inputs},\"form_s\":{:.6},\"proofs_s\":{:.6},\"connect_s\":{:.6},\"begin_s\":{:.6},\"validate_s\":{:.6},\"batch_connect_s\":{:.6},\"commit_s\":{:.6},\"block_s\":{:.6},\"from\":{:.3},\"to\":{:.3},\"rss_start_kB\":{},\"rss_peak_kB\":{}}}",
+                            "{{\"pass\":\"whole\",\"block\":\"{}\",\"event\":\"{name}\",\"round\":{round},\"position\":{position},\"height\":{},\"transactions\":{transactions},\"inputs\":{inputs},\"form_s\":{:.6},\"proofs_s\":{:.6},\"connect_s\":{:.6},\"begin_s\":{:.6},\"validate_s\":{:.6},\"batch_connect_s\":{:.6},\"commit_s\":{:.6},\"block_s\":{:.6},\"write_bytes\":{},\"from\":{:.3},\"to\":{:.3},\"rss_start_kB\":{},\"rss_peak_kB\":{}}}",
                             block.name(),
                             measured.height.to_raw(),
                             timed.form_s,
@@ -540,6 +596,7 @@ fn main() {
                             timed.phases.connect_s,
                             timed.phases.commit_s,
                             timed.form_s + timed.connect_s,
+                            timed.write_bytes,
                             timed.from,
                             timed.to,
                             timed.resident.start_kb,
@@ -557,6 +614,16 @@ fn main() {
                 Pass::Section => {
                     let mut chain = open();
                     let candidate = candidate.clone();
+                    let receipts: usize = candidate
+                        .bundle_bodies
+                        .iter()
+                        .map(BundleBody::record_count)
+                        .sum();
+                    let body_bytes: usize = candidate
+                        .bundle_bodies
+                        .iter()
+                        .map(|body| body.as_bytes().len())
+                        .sum();
                     let claimed = chain.claims(&candidate);
                     chain.remember_window(&claimed);
                     let hashed = production_longhash(&pow, &candidate, &claimed);
@@ -569,7 +636,7 @@ fn main() {
                     let filing_s = share.filing.as_secs_f64();
                     let judging_s = share.judging.as_secs_f64();
                     println!(
-                        "{{\"pass\":\"section\",\"event\":\"{name}\",\"round\":{round},\"height\":{},\"bundles\":{},\"draws\":{},\"filing_s\":{filing_s:.6},\"judging_s\":{judging_s:.6},\"section_s\":{:.6},\"from\":{from:.3},\"to\":{to:.3},\"rss_start_kB\":{},\"rss_peak_kB\":{}}}",
+                        "{{\"pass\":\"section\",\"event\":\"{name}\",\"round\":{round},\"height\":{},\"bundles\":{},\"draws\":{},\"receipts\":{receipts},\"body_bytes\":{body_bytes},\"filing_s\":{filing_s:.6},\"judging_s\":{judging_s:.6},\"section_s\":{:.6},\"from\":{from:.3},\"to\":{to:.3},\"rss_start_kB\":{},\"rss_peak_kB\":{}}}",
                         measured.height.to_raw(),
                         share.bundles,
                         share.draws,
