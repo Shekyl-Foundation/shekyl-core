@@ -454,7 +454,8 @@ dialer's, which parks on link changes, and inbound never reaches the
 dialer (`TSR-F9`). `Reachable` ends when its Tor leaves Running (a death, a
 wedge, a hold, a stop): the onion is `Publishing` from that fold until the
 next Tor's own probe arrives, and an `Unreachable` stands until the next Tor
-runs. A new route keeps whether an onion is offered and drops the
+runs. The link does the same when its route goes down
+(`Links::publish_down`). A new route keeps whether an onion is offered and drops the
 evidence. An operator's Tor reads `NotOffered` until its probe through
 `tor-onion` lands (§4.9).
 
