@@ -9,14 +9,19 @@
 //! Every parameter and reply type states the object it describes (its
 //! *holder*, a glossary path) beside its own definition, through
 //! [`wire_names!`](crate::wire_names). The server's method table names each
-//! method's two types, so every name a client can send or read is reachable
-//! from the table. The grammar's walk gate reads the rendering; no table of
-//! names is kept by hand.
+//! method's two types, so every parameter and reply field is reachable from
+//! the table. A keyword and an error's `data` are not. The grammar's walk
+//! gate reads the rendering; no table of names is kept by hand.
 //!
 //! The macro changes nothing a type serializes. It lists a struct's fields
 //! by a pattern with no `..`, so a field cannot be added without being
-//! listed, and [`Names::object`] holds the list equal to the one serde
-//! reads the type by, so a `rename` cannot hide a wire name either.
+//! listed. A plain struct's list is held equal to the names serde reads
+//! ([`Names::object`]), so a `rename` cannot hide a wire name. A struct
+//! that only flattens other structs, and an internally tagged enum,
+//! publish the names of those structs. An externally tagged enum's variant
+//! fields are held equal to the lists serde reads for those variants. A
+//! key the handler inserts beside a struct is named there; it is not a
+//! field serde reads.
 
 use serde::de::{value::Error, Deserialize, Deserializer, Visitor};
 use shekyl_rpc_types::nullable::Nullable;
@@ -38,6 +43,12 @@ pub struct Names {
     pub rows: Vec<Name>,
     /// Types whose listed names are not the ones serde reads.
     pub faults: Vec<String>,
+    /// The field lists serde reads for an externally tagged enum, one per
+    /// variant in declaration order. Set for the span of [`Self::begin_enum`]
+    /// and cleared by [`Self::end_enum`].
+    enum_fields: Option<Vec<&'static [&'static str]>>,
+    /// The next variant [`Self::enum_variant`] checks.
+    enum_at: usize,
 }
 
 impl Names {
@@ -84,6 +95,65 @@ impl Names {
     /// [`follow`](Self::follow) for a field of one variant.
     pub fn follow_variant<S, T: WireNames>(&mut self, _field: fn(&S) -> Option<&T>) {
         T::collect(self);
+    }
+
+    /// Start checking an enum's variants against the field lists serde reads.
+    ///
+    /// The macro emits this, then one [`enum_variant`](Self::enum_variant)
+    /// per variant in declaration order, then [`end_enum`](Self::end_enum),
+    /// before it follows any payload. An internally tagged enum has no such
+    /// lists; a variant that still names its own fields is a fault, and the
+    /// fields belong on the plain struct it holds.
+    pub fn begin_enum<T: for<'de> Deserialize<'de>>(&mut self) {
+        self.enum_fields = serde_enum_fields::<T>();
+        self.enum_at = 0;
+    }
+
+    /// Check one variant's field names, in the order [`begin_enum`](Self::begin_enum)
+    /// saw the variants, and publish them under `holder`.
+    pub fn enum_variant(
+        &mut self,
+        holder: &'static str,
+        variant: &'static str,
+        listed: &[&'static str],
+    ) {
+        match &self.enum_fields {
+            Some(read) => {
+                let got = read.get(self.enum_at).copied();
+                self.enum_at += 1;
+                match got {
+                    Some(fields) if fields == listed => {}
+                    Some(fields) => self.faults.push(format!(
+                        "{variant}: lists {listed:?}, and serde reads {fields:?}"
+                    )),
+                    None => self.faults.push(format!(
+                        "{variant}: lists {listed:?}, and serde has no variant in that position"
+                    )),
+                }
+            }
+            None if !listed.is_empty() => self.faults.push(format!(
+                "{variant}: lists {listed:?}, and serde does not read an externally tagged enum. \
+                 The fields belong on the plain struct the variant holds"
+            )),
+            None => {}
+        }
+        for name in listed {
+            self.name(holder, name);
+        }
+    }
+
+    /// The enum listed a different number of variants than serde reads.
+    pub fn end_enum(&mut self, type_name: &str) {
+        if let Some(read) = self.enum_fields.take() {
+            if self.enum_at != read.len() {
+                self.faults.push(format!(
+                    "{type_name}: lists {} variants, and serde reads {}",
+                    self.enum_at,
+                    read.len()
+                ));
+            }
+        }
+        self.enum_at = 0;
     }
 }
 
@@ -141,16 +211,18 @@ impl<T: WireNames> WireNames for Nullable<T> {
 ///
 /// ```ignore
 /// wire_names!(["tx"] struct TxAlarmView { id, alarm, sent_height });
-/// wire_names!(["stake"] struct StakeParams { password } flat { choice });
+/// wire_names!(["stake"] struct StakeParams flat { choice, call });
 /// ```
 ///
 /// An enum lists every variant in its own form. One tagged inside the
-/// object names its tag; one tagged outside has none, its variants being
-/// keywords (`INPUT_GRAMMAR.md` IG-Q70):
+/// object names its tag and follows each payload, which is a plain struct
+/// when the variant has fields. One tagged outside has no tag, and its
+/// struct variants' fields are held equal to the lists serde reads
+/// (`INPUT_GRAMMAR.md` IG-Q70):
 ///
 /// ```ignore
 /// wire_names!(["stake"] enum UnstakeResult tag "verdict" {
-///     Stopped { onion_down }, Withdrawn,
+///     Stopped(stopped), Withdrawn,
 /// });
 /// ```
 #[macro_export]
@@ -168,20 +240,17 @@ macro_rules! wire_names {
             }
         }
     };
-    // Serde lists no fields for a type it flattens into, so the pattern is
-    // the only check here.
+    // A struct that flattens others is read as a map, so serde has no field
+    // list for it. It publishes nothing of its own: each flattened struct is
+    // plain, and that struct's own list is what serde reads.
     (
-        [$holder:literal] struct $name:ident { $($field:ident),* $(,)? }
-        flat { $($flat:ident),* $(,)? }
+        [$holder:literal] struct $name:ident flat { $($flat:ident),* $(,)? }
     ) => {
-        const _: fn(&$name) = |v| { let $name { $($field: _,)* $($flat: _,)* } = v; };
+        const _: fn(&$name) = |v| { let $name { $($flat: _,)* } = v; };
+        const _: &'static str = $holder;
         impl $crate::names::WireNames for $name {
             fn collect(names: &mut $crate::names::Names) {
                 $(names.follow(|v: &Self| &v.$flat);)*
-                $(
-                    names.name($holder, stringify!($field));
-                    names.follow(|v: &Self| &v.$field);
-                )*
             }
         }
     };
@@ -196,16 +265,32 @@ macro_rules! wire_names {
         impl $crate::names::WireNames for $name {
             fn collect(names: &mut $crate::names::Names) {
                 $(names.name($holder, $tag);)?
+                names.begin_enum::<Self>();
                 $(
-                    $(names.follow_variant(|v: &Self| match v {
-                        Self::$variant($payload) => Some($payload),
-                        _ => None,
+                    names.enum_variant(
+                        $holder,
+                        stringify!($variant),
+                        &[$($(stringify!($field)),*)?],
+                    );
+                )*
+                names.end_enum(std::any::type_name::<Self>());
+                $(
+                    $(names.follow_variant(|v: &Self| {
+                        // A one-variant enum makes the fallback unreachable.
+                        #[allow(unreachable_patterns)]
+                        match v {
+                            Self::$variant($payload) => Some($payload),
+                            _ => None,
+                        }
                     });)?
                     $($(
-                        names.name($holder, stringify!($field));
-                        names.follow_variant(|v: &Self| match v {
-                            Self::$variant { $field, .. } => Some($field),
-                            _ => None,
+                        names.follow_variant(|v: &Self| {
+                            // A one-variant enum makes the fallback unreachable.
+                            #[allow(unreachable_patterns)]
+                            match v {
+                                Self::$variant { $field, .. } => Some($field),
+                                _ => None,
+                            }
                         });
                     )*)?
                 )*
@@ -251,6 +336,138 @@ impl<'de> Deserializer<'de> for FieldList<'_> {
     }
 }
 
+/// The field names serde reads for each variant of an externally tagged
+/// enum, in declaration order, or `None` when `T` is not one.
+///
+/// One read per variant. A unit or newtype variant contributes an empty
+/// list: its payload's names, if it has any, are that payload's own.
+fn serde_enum_fields<T: for<'de> Deserialize<'de>>() -> Option<Vec<&'static [&'static str]>> {
+    let mut saw = false;
+    let mut len = 0;
+    let mut first = None;
+    drop(T::deserialize(EnumProbe {
+        index: 0,
+        saw: &mut saw,
+        len: &mut len,
+        fields: &mut first,
+    }));
+    if !saw {
+        return None;
+    }
+    let mut out = Vec::with_capacity(len);
+    if len == 0 {
+        return Some(out);
+    }
+    out.push(first.unwrap_or(&[]));
+    let count = len;
+    for index in 1..count {
+        let mut fields = None;
+        drop(T::deserialize(EnumProbe {
+            index,
+            saw: &mut saw,
+            len: &mut len,
+            fields: &mut fields,
+        }));
+        out.push(fields.unwrap_or(&[]));
+    }
+    Some(out)
+}
+
+/// A deserializer that asks an externally tagged enum for one variant's
+/// field list and stops.
+struct EnumProbe<'a> {
+    index: usize,
+    saw: &'a mut bool,
+    len: &'a mut usize,
+    fields: &'a mut Option<&'static [&'static str]>,
+}
+
+impl<'de> Deserializer<'de> for EnumProbe<'_> {
+    type Error = Error;
+
+    fn deserialize_any<V: Visitor<'de>>(self, _visitor: V) -> Result<V::Value, Error> {
+        Err(serde::de::Error::custom("not an externally tagged enum"))
+    }
+
+    fn deserialize_enum<V: Visitor<'de>>(
+        self,
+        _name: &'static str,
+        variants: &'static [&'static str],
+        visitor: V,
+    ) -> Result<V::Value, Error> {
+        *self.saw = true;
+        *self.len = variants.len();
+        if self.index >= variants.len() {
+            return Err(serde::de::Error::custom("variant index past the enum"));
+        }
+        visitor.visit_enum(ProbeAccess {
+            name: variants[self.index],
+            fields: self.fields,
+        })
+    }
+
+    serde::forward_to_deserialize_any! {
+        bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string
+        bytes byte_buf option unit unit_struct newtype_struct seq tuple
+        tuple_struct map struct identifier ignored_any
+    }
+}
+
+struct ProbeAccess<'a> {
+    name: &'static str,
+    fields: &'a mut Option<&'static [&'static str]>,
+}
+
+impl<'a, 'de> serde::de::EnumAccess<'de> for ProbeAccess<'a> {
+    type Error = Error;
+    type Variant = ProbeVariant<'a>;
+
+    fn variant_seed<V: serde::de::DeserializeSeed<'de>>(
+        self,
+        seed: V,
+    ) -> Result<(V::Value, Self::Variant), Error> {
+        let id = seed.deserialize(serde::de::value::StrDeserializer::new(self.name))?;
+        Ok((
+            id,
+            ProbeVariant {
+                fields: self.fields,
+            },
+        ))
+    }
+}
+
+struct ProbeVariant<'a> {
+    fields: &'a mut Option<&'static [&'static str]>,
+}
+
+impl<'de> serde::de::VariantAccess<'de> for ProbeVariant<'_> {
+    type Error = Error;
+
+    fn unit_variant(self) -> Result<(), Error> {
+        Err(serde::de::Error::custom("only the field list is read"))
+    }
+
+    fn newtype_variant_seed<V: serde::de::DeserializeSeed<'de>>(
+        self,
+        _seed: V,
+    ) -> Result<V::Value, Error> {
+        Err(serde::de::Error::custom("only the field list is read"))
+    }
+
+    fn tuple_variant<V: Visitor<'de>>(self, _len: usize, _visitor: V) -> Result<V::Value, Error> {
+        Err(serde::de::Error::custom("only the field list is read"))
+    }
+
+    fn struct_variant<V: Visitor<'de>>(
+        self,
+        fields: &'static [&'static str],
+        _visitor: V,
+    ) -> Result<V::Value, Error> {
+        *self.fields = Some(fields);
+        Err(serde::de::Error::custom("only the field list is read"))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{Name, Names};
@@ -276,19 +493,71 @@ mod tests {
     wire_names!(["tx"] struct Renamed { count });
 
     #[derive(serde::Deserialize)]
+    struct FlatOwn {
+        count: u64,
+    }
+    wire_names!(["tx"] struct FlatOwn { count });
+
+    #[derive(serde::Deserialize)]
     struct Flattened {
         #[serde(flatten)]
         inner: Inner,
-        count: u64,
+        #[serde(flatten)]
+        own: FlatOwn,
     }
-    wire_names!(["tx"] struct Flattened { count } flat { inner });
+    wire_names!(["tx"] struct Flattened flat { inner, own });
 
+    #[derive(serde::Deserialize)]
+    struct RenamedCall {
+        #[serde(rename = "storage_bytes")]
+        password: String,
+    }
+    wire_names!(["stake"] struct RenamedCall { password });
+
+    #[derive(serde::Deserialize)]
+    struct RenamedParams {
+        #[serde(flatten)]
+        call: RenamedCall,
+    }
+    wire_names!(["stake"] struct RenamedParams flat { call });
+
+    #[derive(serde::Deserialize)]
     enum Tagged {
         Ready { found: Inner },
         Held(Inner),
         Nothing,
     }
     wire_names!(["stake"] enum Tagged tag "status" { Ready { found }, Held(inner), Nothing });
+
+    #[derive(serde::Deserialize)]
+    enum RenamedVariant {
+        Ready {
+            #[serde(rename = "storage_bytes")]
+            found: u64,
+        },
+    }
+    wire_names!(["stake"] enum RenamedVariant { Ready { found } });
+
+    #[derive(serde::Deserialize)]
+    #[serde(tag = "status", rename_all = "snake_case")]
+    enum Internal {
+        Ready { found: u64 },
+    }
+    wire_names!(["stake"] enum Internal tag "status" { Ready { found } });
+
+    #[derive(serde::Deserialize)]
+    struct InternalReady {
+        #[serde(rename = "storage_bytes")]
+        found: u64,
+    }
+    wire_names!(["stake"] struct InternalReady { found });
+
+    #[derive(serde::Deserialize)]
+    #[serde(tag = "status", rename_all = "snake_case")]
+    enum InternalHeld {
+        Ready(InternalReady),
+    }
+    wire_names!(["stake"] enum InternalHeld tag "status" { Ready(ready) });
 
     fn row(holder: &'static str, name: &'static str) -> Name {
         Name { holder, name }
@@ -337,13 +606,35 @@ mod tests {
     }
 
     /// A wire name that is not the Rust name is a fault, so the rendering
-    /// cannot show one name while the wire carries another.
+    /// cannot show one name while the wire carries another. The same fault
+    /// is reached through a flatten and through an externally tagged variant,
+    /// and through the plain struct an internally tagged variant holds.
     #[test]
     fn a_renamed_field_is_a_fault() {
-        let names = Names::of::<Renamed>();
-        assert_eq!(names.faults.len(), 1, "{:?}", names.faults);
+        for names in [
+            Names::of::<Renamed>(),
+            Names::of::<RenamedParams>(),
+            Names::of::<RenamedVariant>(),
+            Names::of::<InternalHeld>(),
+        ] {
+            assert!(
+                names
+                    .faults
+                    .iter()
+                    .any(|fault| fault.contains("storage_bytes")),
+                "{:?}",
+                names.faults
+            );
+        }
+    }
+
+    /// An internally tagged enum has no field list of its own. Naming a
+    /// variant's fields there is a fault; they belong on the struct it holds.
+    #[test]
+    fn an_internally_tagged_enum_does_not_list_its_own_fields() {
+        let names = Names::of::<Internal>();
         assert!(
-            names.faults[0].contains("storage_bytes"),
+            names.faults.iter().any(|fault| fault.contains("Ready")),
             "{:?}",
             names.faults
         );

@@ -11,10 +11,11 @@
 //! catch-all, so a method in the table with no handler does not compile
 //! either.
 //!
-//! A row also names the method's parameter and reply types, so every name on
-//! this wire is reachable from the table. The committed list of them,
+//! A row also names the method's parameter and reply types, so the field
+//! names on this wire are reachable from the table. A keyword and an error's
+//! `data` are not (`INPUT_GRAMMAR.md` §16.11). The committed list,
 //! `docs/generated/wallet_rpc_names.tsv`, is this table's rendering, and the
-//! grammar's walk gate reads it (`INPUT_GRAMMAR.md` §16.11).
+//! grammar's walk gate reads it.
 
 #[cfg(test)]
 use crate::{

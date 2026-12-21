@@ -21,7 +21,8 @@
 use crate::outcome::{failed, refusal, CommandResult, Presentation};
 use serde_json::{json, Value};
 use shekyl_wallet_rpc::types::{
-    CollectUnstakedResult, DrainResult, DrainVerdictView, StakingOutcomeEntry, UnstakeResult,
+    CollectUnstakedResult, CollectUnstakedSwept, DrainResult, DrainVerdictView,
+    StakingOutcomeEntry, UnstakeResult, UnstakeStopped,
 };
 
 use super::{format_amount, opt_amount, require_open};
@@ -337,7 +338,7 @@ pub fn cmd_unstake(rpc: &RpcSession, presentation: &Presentation, yes: bool) -> 
 pub(crate) fn show_release(val: &Value) {
     match serde_json::from_value::<UnstakeResult>(val.clone()) {
         Ok(result) => match result {
-            UnstakeResult::Stopped { onion_down } => {
+            UnstakeResult::Stopped(UnstakeStopped { onion_down }) => {
                 crate::out_line!("Your stake is stopped and earns nothing more.");
                 if !onion_down {
                     crate::out_line!("It did not report stopping in time; it is not served again");
@@ -398,12 +399,12 @@ pub fn cmd_collect_unstaked(
 pub(crate) fn show_collect(val: &Value) {
     match serde_json::from_value::<CollectUnstakedResult>(val.clone()) {
         Ok(result) => match result {
-            CollectUnstakedResult::Swept {
+            CollectUnstakedResult::Swept(CollectUnstakedSwept {
                 tx_hash,
                 swept,
                 remainder,
                 another_pool_remains,
-            } => {
+            }) => {
                 crate::out_line!(
                     "Collection sent: {} ({} SKL on the way to this wallet).",
                     tx_hash,

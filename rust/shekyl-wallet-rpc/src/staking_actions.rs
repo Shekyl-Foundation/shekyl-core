@@ -32,7 +32,8 @@ use crate::params::{parse_optional_object, parse_required_object};
 use crate::tenant::{require_open_engine, AtTip, TenantState};
 use crate::types::{
     AcknowledgeStakingOutcomeParams, AcknowledgeStakingOutcomeResult, CollectUnstakedResult,
-    DrainResult, DrainVerdictView, GetDrainBalanceResult, StakingRecordKind, UnstakeResult,
+    CollectUnstakedSwept, DrainBalanceReady, DrainBalanceSyncing, DrainResult, DrainVerdictView,
+    GetDrainBalanceResult, StakingRecordKind, UnstakeResult, UnstakeStopped,
 };
 use shekyl_engine_state::pending_post_block::RecordKind;
 
@@ -96,12 +97,14 @@ fn drain_balance_result(
     outcome: Result<shekyl_units::AtomicUnits, DrainBalanceReadError>,
 ) -> Result<GetDrainBalanceResult, WalletRpcError> {
     match outcome {
-        Ok(spendable) => Ok(GetDrainBalanceResult::Ready {
+        Ok(spendable) => Ok(GetDrainBalanceResult::Ready(DrainBalanceReady {
             spendable: spendable.into(),
-        }),
-        Err(DrainBalanceReadError::Unanchorable { detail }) => Ok(GetDrainBalanceResult::Syncing {
-            detail: detail.to_owned(),
-        }),
+        })),
+        Err(DrainBalanceReadError::Unanchorable { detail }) => {
+            Ok(GetDrainBalanceResult::Syncing(DrainBalanceSyncing {
+                detail: detail.to_owned(),
+            }))
+        }
         Err(DrainBalanceReadError::State { detail }) => {
             tracing::warn!(detail = %detail, "drain balance read failed");
             Err(WalletRpcError::InternalError(
@@ -222,7 +225,9 @@ pub(crate) async fn unstake(params: &Value, at_tip: AtTip<'_>) -> Result<Value, 
     let shared = at_tip.reached().await?.checked().await?;
     let outcome = StakeFacade::unstake(shared).await?;
     let result = match outcome {
-        UnstakeOutcome::Stopped { onion_down } => UnstakeResult::Stopped { onion_down },
+        UnstakeOutcome::Stopped { onion_down } => {
+            UnstakeResult::Stopped(UnstakeStopped { onion_down })
+        }
         UnstakeOutcome::Withdrawn => UnstakeResult::Withdrawn,
     };
     serde_json::to_value(result)
@@ -246,12 +251,12 @@ pub(crate) async fn collect_unstaked(
             swept,
             remainder,
             another_pool_remains,
-        } => CollectUnstakedResult::Swept {
+        } => CollectUnstakedResult::Swept(CollectUnstakedSwept {
             tx_hash: tx_hash.to_string(),
             swept: swept.into(),
             remainder: remainder.into(),
             another_pool_remains,
-        },
+        }),
         CollectOutcome::NothingLeft => CollectUnstakedResult::NothingLeft,
     };
     serde_json::to_value(result)
@@ -324,15 +329,15 @@ mod tests {
     /// way to render a `"0"` beside `syncing` (rule 82 / F-D2).
     #[test]
     fn drain_balance_result_arms_match_the_contract_shapes() {
-        let ready = serde_json::to_value(GetDrainBalanceResult::Ready {
+        let ready = serde_json::to_value(GetDrainBalanceResult::Ready(DrainBalanceReady {
             spendable: "12345".parse().unwrap(),
-        })
+        }))
         .expect("serialize");
         assert_eq!(ready, json!({ "status": "ready", "spendable": "12345" }));
 
-        let syncing = serde_json::to_value(GetDrainBalanceResult::Syncing {
+        let syncing = serde_json::to_value(GetDrainBalanceResult::Syncing(DrainBalanceSyncing {
             detail: "curve-tree ingest behind the anchor age".into(),
-        })
+        }))
         .expect("serialize");
         assert_eq!(syncing["status"], "syncing");
         assert!(syncing.get("spendable").is_none(), "{syncing}");
@@ -368,12 +373,12 @@ mod tests {
     /// omission) — and NOTHING_LEFT carries only the tag.
     #[test]
     fn collect_unstaked_result_arms_match_the_contract_shapes() {
-        let swept = serde_json::to_value(CollectUnstakedResult::Swept {
+        let swept = serde_json::to_value(CollectUnstakedResult::Swept(CollectUnstakedSwept {
             tx_hash: "ab".repeat(32),
             swept: "100".parse().unwrap(),
             remainder: "0".parse().unwrap(),
             another_pool_remains: true,
-        })
+        }))
         .expect("serialize");
         assert_eq!(swept["status"], "SWEPT");
         assert_eq!(swept["remainder"], "0");
@@ -420,7 +425,8 @@ mod tests {
         let ready = drain_balance_result(Ok(AtomicUnits::from_raw(42_000))).expect("ready");
         assert!(matches!(
             &ready,
-            GetDrainBalanceResult::Ready { spendable } if spendable.to_string() == "42000"
+            GetDrainBalanceResult::Ready(DrainBalanceReady { spendable })
+                if spendable.to_string() == "42000"
         ));
 
         let syncing = drain_balance_result(Err(DrainBalanceReadError::Unanchorable {

@@ -766,15 +766,13 @@ fn encode<T: serde::Serialize>(reply: &T) -> Result<Value, WalletRpcError> {
         .map_err(|e| WalletRpcError::InternalError(format!("encode the reply: {e}")))
 }
 
-/// Params for `stake`, the one staking entry (`SINGLE_STAKE_ENTRY.md`
-/// SV-Q1; `ARCHIVAL_STAKE_ACTIVATION_PLAN.md` SA-R1-d for the password).
-/// The cover is the protocol's and never a parameter.
+/// The caller's own fields on `stake`, beside the flattened choice.
+///
+/// A plain struct: a request that flattens its parts is read as a map and
+/// serde has no field list for it, so each part carries its own names
+/// (`names.rs`). The wire is still one object.
 #[derive(serde::Deserialize)]
-pub(crate) struct StakeParams {
-    /// What to commit to: `amount`, `shard` or `archival_size`, read as
-    /// `stake_quote` reads them (`MARKET_STAKE_ENTRY.md` SL-D10).
-    #[serde(flatten)]
-    choice: StakeChoiceParams,
+pub(crate) struct StakeCall {
     /// Wallet password — load-bearing, not UX: a mid-session wallet holds no
     /// seed (dropped at open), and only a credentialed reopen re-materializes
     /// it for the bootstrap persona derivation. Crosses a local transport
@@ -800,9 +798,24 @@ pub(crate) struct StakeParams {
     #[serde(default)]
     acknowledge_non_earning_unbounded: bool,
 }
-wire_names!(["stake"] struct StakeParams {
+wire_names!(["stake"] struct StakeCall {
     password, posture, acknowledge_non_earning_unbounded,
-} flat { choice });
+});
+
+/// Params for `stake`, the one staking entry (`SINGLE_STAKE_ENTRY.md`
+/// SV-Q1; `ARCHIVAL_STAKE_ACTIVATION_PLAN.md` SA-R1-d for the password).
+/// The cover is the protocol's and never a parameter.
+#[derive(serde::Deserialize)]
+pub(crate) struct StakeParams {
+    /// What to commit to: `amount`, `shard` or `archival_size`, read as
+    /// `stake_quote` reads them (`MARKET_STAKE_ENTRY.md` SL-D10).
+    #[serde(flatten)]
+    choice: StakeChoiceParams,
+    /// Password, posture and acknowledgment, flattened beside the choice.
+    #[serde(flatten)]
+    call: StakeCall,
+}
+wire_names!(["stake"] struct StakeParams flat { choice, call });
 
 /// `stake` — stake at the next persona (`SINGLE_STAKE_ENTRY.md` SV-Q1), on
 /// the shards the caller named or the ones drawn for the storage or amount
@@ -829,12 +842,12 @@ pub(crate) async fn stake(
     params: &Value,
     at_tip: AtTip<'_>,
 ) -> Result<Value, WalletRpcError> {
-    let p: StakeParams = parse_required_object(params, "stake")?;
+    let StakeParams { choice, call } = parse_required_object(params, "stake")?;
     // Same password hand-off as create/open/change_password: consume the
     // serde String into Zeroizing before ANY other work, so every path —
     // including the continue path that never uses it and every early error
     // return — wipes it on drop (rule 35).
-    let password = Zeroizing::new(p.password.into_bytes());
+    let password = Zeroizing::new(call.password.into_bytes());
 
     // D-4's gate, and it runs FIRST — before the capability read, before
     // the idempotency reads, and long before the credentialed reopen that
@@ -843,10 +856,10 @@ pub(crate) async fn stake(
     // terms, and the answer is the terms. Putting it after the intent
     // dance would close a working wallet to tell someone what they were
     // about to agree to.
-    let request = match (p.posture, p.acknowledge_non_earning_unbounded) {
-        (StakePosture::Market, _) => StakeRequest::Market(p.choice.into_market()?),
+    let request = match (call.posture, call.acknowledge_non_earning_unbounded) {
+        (StakePosture::Market, _) => StakeRequest::Market(choice.into_market()?),
         (StakePosture::SupportCompleteTree, true) => StakeRequest::SupportCompleteTree {
-            amount: p.choice.into_complete_tree_amount()?,
+            amount: choice.into_complete_tree_amount()?,
         },
         (StakePosture::SupportCompleteTree, false) => {
             return Err(WalletRpcError::StakeFoundationUnacknowledged)
