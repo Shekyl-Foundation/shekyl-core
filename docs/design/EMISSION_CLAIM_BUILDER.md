@@ -1188,12 +1188,11 @@ outcomes, recorded here because each changed a §8 surface:
    serialization). Retirement splits by leg as of PR #572: the
    **confirmation** leg is LANDED — a claim whose reserved fee inputs
    leave the wallet's live funding set releases its seal, so a persona
-   that claimed once no longer stops claiming forever. The
-   **terminal-reject prune** and **byte-identical resubmit** legs remain
-   open (`docs/FOLLOWUPS.md`); until they land, a claim the network
-   rejects terminally never spends its inputs, so it never settles and
-   holds its one-live gate shut, with a stall alarm naming it in the
-   operator log rather than failing silent. The seal additionally carries
+   that claimed once no longer stops claiming forever. A
+   claim that does not land ends at its end date
+   (`WALLET_RPC_STAKING_OUTCOMES.md` WR-Q3), and until the daemon has
+   judged it the dispatch tick offers the same bytes again
+   (`ARCHIVAL_BOND_WI3_DISPATCH.md` §3.4). The seal additionally carries
    a reservation-release **generation**, so an assembly whose snapshot
    predates a retirement is refused rather than sealed against inputs the
    retired record already spent.

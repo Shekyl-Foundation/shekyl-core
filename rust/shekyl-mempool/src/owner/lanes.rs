@@ -12,7 +12,7 @@
 //! the chain's own, and the relayed lane never takes the budget's last
 //! permit ([`WorkClass::permit_class`]; `OWNERSHIP_ROUND.md` `OW-R7`).
 //! **The relayed lane** is everything that will be relayed: a peer session,
-//! an RPC connection and the operator are each one [`Source`], and none has
+//! an RPC client key and the operator are each one [`Source`], and none has
 //! priority. The operator's own transaction waits its turn like anyone's: a
 //! node whose own stems kept flowing while relayed ones were refused would
 //! tell a watcher which stems were its own.
@@ -85,7 +85,8 @@ pub const fn proof_workers(permits: NonZeroUsize) -> usize {
 pub enum Source {
     /// A peer's session, by its socket id.
     Peer(u64),
-    /// A foreign caller's RPC connection.
+    /// A foreign RPC caller: one client key, every session of its together,
+    /// by the number its place at the pool was given. Never the key.
     Rpc(u64),
     /// This node's operator.
     Operator,
@@ -106,12 +107,12 @@ impl Source {
 }
 
 /// A source from outside this node: what a door for a peer's session or a
-/// foreign caller's connection is made for. The operator is not one.
+/// foreign caller's client key is made for. The operator is not one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Outside {
     /// A peer's session, by its socket id.
     Peer(u64),
-    /// A foreign caller's RPC connection.
+    /// A foreign RPC caller, one client key ([`Source::Rpc`]).
     Rpc(u64),
 }
 
@@ -289,6 +290,31 @@ impl<T> RelayedLane<T> {
             .remove(&source)
             .map(Vec::from)
             .unwrap_or_default()
+    }
+
+    /// Take out what `whose` sources have waiting and `pick` picks. The
+    /// rest keep their order and their turns.
+    pub fn take_where(
+        &mut self,
+        whose: impl Fn(Source) -> bool,
+        mut pick: impl FnMut(&T) -> bool,
+    ) -> Vec<T> {
+        let mut taken = Vec::new();
+        self.sources.retain(|source, queue| {
+            if whose(*source) {
+                for item in std::mem::take(queue) {
+                    if pick(&item) {
+                        taken.push(item);
+                    } else {
+                        queue.push_back(item);
+                    }
+                }
+            }
+            !queue.is_empty()
+        });
+        let sources = &self.sources;
+        self.turns.retain(|turn| sources.contains_key(turn));
+        taken
     }
 
     /// What `source` has waiting, oldest first.

@@ -565,7 +565,7 @@ async fn one_refusal_per_class_through_dispatch() {
 
     // A verdict is an answer: bytes that are no transaction are `rejected`
     // with `malformed`, in `result`, never an error. The caller is foreign,
-    // so it submits through its connection's own door at the pool.
+    // so it submits through its client key's own place at the pool.
     let _pool = InstalledPool::start();
     let body = call(wire::TxSubmit::NAME, json!({"body": "AAEC"})).to_string();
     let verdict = serde_json::to_value(
@@ -573,7 +573,7 @@ async fn one_refusal_per_class_through_dispatch() {
             &state,
             SUBMITTER,
             Caller {
-                conn: crate::submit::connection(),
+                client: crate::submit::client_place(CLIENT),
                 ..Caller::default()
             },
             body.as_bytes(),
@@ -673,15 +673,23 @@ fn submission_of(tx: Vec<u8>) -> String {
     .to_string()
 }
 
-/// One submission's reply, made through `conn`'s door; the host has none.
+/// A foreign caller's client key.
+const CLIENT: [u8; 32] = [1; 32];
+
+/// The place a session of `client` is given as it registers.
+fn session_of(client: [u8; 32]) -> crate::submit::ClientPlace {
+    crate::submit::client_place(client).expect("the pool is installed")
+}
+
+/// One submission's reply, made from `client`'s place; the host has none.
 async fn submit_as(
     state: &Arc<AppState>,
     authority: Authority,
-    conn: Option<Arc<crate::submit::SubmitConnection>>,
+    client: Option<crate::submit::ClientPlace>,
     body: &str,
 ) -> super::JsonRpcResponse {
     let caller = Caller {
-        conn,
+        client,
         ..Caller::default()
     };
     answer(state, authority, caller, body.as_bytes()).await
@@ -728,10 +736,10 @@ fn submissions_to_a_node_behind_are_queued_and_a_status_read_answers() {
     let (server, state) = (server(), state());
     let submits: Vec<_> = (0..=crate::run::daemon_rpc_budget().blocking.get())
         .map(|nth| {
-            let (state, conn) = (Arc::clone(&state), crate::submit::connection());
-            assert!(conn.is_some(), "the pool is installed");
+            let state = Arc::clone(&state);
+            let client = session_of([u8::try_from(nth).expect("fits"); 32]);
             let body = submit_paying(1_000_000 + u64::try_from(nth).expect("fits"));
-            server.spawn(async move { submit_as(&state, SUBMITTER, conn, &body).await })
+            server.spawn(async move { submit_as(&state, SUBMITTER, Some(client), &body).await })
         })
         .collect();
     let replies: Vec<_> = submits
@@ -770,14 +778,14 @@ fn submissions_to_a_node_behind_are_queued_and_a_status_read_answers() {
 /// with its own code, never held.** A queued offer keeps its bytes charged
 /// to its source until it is judged; the bound here is one byte, so the
 /// host's one queued offer fills it. The next transaction is refused
-/// `submit.too-many-pending`. The same bytes as the queued one are not a
+/// `bound.queued`. The same bytes as the queued one are not a
 /// new offer: they answer `queued` even at the bound.
 ///
 /// Red edits: answer `Answer::Ignored` as the pool's fault, and the second
 /// is told `daemon.internal`; look the txid up after the offer, and the
 /// re-offer is refused.
 #[test]
-fn a_caller_at_its_bound_is_refused_too_many_pending() {
+fn a_caller_at_its_bound_is_refused_by_its_own_code() {
     let pool = InstalledPool::bounding(1);
     let node = pool.owner.as_ref().expect("running").doors().node();
     node.set_behind(true);
@@ -799,7 +807,7 @@ fn a_caller_at_its_bound_is_refused_too_many_pending() {
         refusal(&second),
         Some((
             ErrorClass::OverResourceBound.code(),
-            crate::methods::codes::SUBMIT_TOO_MANY_PENDING.to_owned()
+            crate::methods::codes::BOUND_QUEUED.to_owned()
         )),
         "{second}"
     );
@@ -819,12 +827,16 @@ fn a_reoffer_collects_the_verdict_once_judged() {
     let node = pool.owner.as_ref().expect("running").doors().node();
     node.set_behind(true);
     let (server, state) = (server(), state());
-    let conn = crate::submit::connection();
     let submit = || {
         let reply = server.block_on(async {
             tokio::time::timeout(
                 SOON,
-                submit_as(&state, SUBMITTER, conn.clone(), &submit_paying(1_000_000)),
+                submit_as(
+                    &state,
+                    SUBMITTER,
+                    Some(session_of(CLIENT)),
+                    &submit_paying(1_000_000),
+                ),
             )
             .await
         });
@@ -846,36 +858,92 @@ fn a_reoffer_collects_the_verdict_once_judged() {
     );
 }
 
-/// **A queued offer goes with its connection** (A5), and its txid with it:
-/// the same bytes offered on another connection are a fresh offer, not a
-/// lookup of a ghost.
+/// **A client key's offers share one bound, over its sessions and its
+/// reconnects.** The bound here is one byte, so one queued offer fills it.
+/// The session closes and the key connects again: its next transaction is
+/// still refused, so a client cannot grow the queue by reconnecting while
+/// the node is behind. Another key has its own share, and queues.
 ///
-/// Red edit: keep the pending mark past the offer's drop.
+/// Red edits: give each session a place of its own, and the reconnected key
+/// queues past its bound; give every key one place, and the second key is
+/// refused.
 #[test]
-fn a_queued_offer_goes_with_its_connection() {
+fn a_reconnected_client_is_still_at_its_bound_and_another_key_is_not() {
+    const OTHER: [u8; 32] = [2; 32];
+    let pool = InstalledPool::bounding(1);
+    let node = pool.owner.as_ref().expect("running").doors().node();
+    node.set_behind(true);
+    let (server, state) = (server(), state());
+    // Each call is a session of its own, closed as the call ends.
+    let submit = |client, fee| {
+        let session = session_of(client);
+        let reply = server.block_on(async {
+            tokio::time::timeout(
+                SOON,
+                submit_as(&state, SUBMITTER, Some(session), &submit_paying(fee)),
+            )
+            .await
+        });
+        serde_json::to_value(reply.expect("answered at once")).expect("json")
+    };
+    let first = submit(CLIENT, 1_000_000);
+    let reconnected = submit(CLIENT, 2_000_000);
+    let other = submit(OTHER, 3_000_000);
+    node.set_behind(false);
+    server.shutdown(SOON);
+
+    assert_eq!(verdict_of(&first), Some("queued"), "{first}");
+    assert_eq!(
+        refusal(&reconnected),
+        Some((
+            ErrorClass::OverResourceBound.code(),
+            crate::methods::codes::BOUND_QUEUED.to_owned()
+        )),
+        "{reconnected}"
+    );
+    assert_eq!(verdict_of(&other), Some("queued"), "{other}");
+}
+
+/// **A removed key's queued offers go with it**, and their txids with them:
+/// the same bytes offered by another key are a fresh offer, not a lookup of
+/// a ghost. They are held while the key is enrolled, its session closed or
+/// not.
+///
+/// Red edits: keep the key's place in [`crate::submit::forget_client`], and
+/// the offer waits on; keep the pending mark past the offer's drop.
+#[test]
+fn a_removed_keys_queued_offers_go_with_it() {
     let pool = InstalledPool::start();
     let node = pool.owner.as_ref().expect("running").doors().node();
     node.set_behind(true);
     let (server, state) = (server(), state());
-    let conn = crate::submit::connection();
     let reply = server.block_on(async {
         tokio::time::timeout(
             SOON,
-            submit_as(&state, SUBMITTER, conn.clone(), &submit_paying(1_000_000)),
+            submit_as(
+                &state,
+                SUBMITTER,
+                Some(session_of(CLIENT)),
+                &submit_paying(1_000_000),
+            ),
         )
         .await
     });
     let reply = serde_json::to_value(reply.expect("answered at once")).expect("json");
     let txid = txid_paying(1_000_000);
+    // The session is closed. What the owner was sent before this read is
+    // handled before it is answered, a door's close included.
+    let read = pool.owner.as_ref().expect("running").operator().read_held();
+    read.expect("running").recv_timeout(SOON).expect("answered");
     let held = crate::submit::pending(&txid);
-    drop(conn);
+    crate::submit::forget_client(&CLIENT);
     let gone = soon(|| !crate::submit::pending(&txid));
     node.set_behind(false);
     server.shutdown(SOON);
 
     assert_eq!(verdict_of(&reply), Some("queued"), "{reply}");
-    assert!(held, "queued while the connection is open");
-    assert!(gone, "dropped with the connection");
+    assert!(held, "queued with its session closed");
+    assert!(gone, "dropped with its key");
 }
 
 /// **Submissions behind one being judged are queued, not held.** The
@@ -935,7 +1003,7 @@ fn a_submission_being_judged_does_not_hold_the_owners_next_ones() {
 
 /// **A dropped call does not cut its submission short.** A revoked
 /// session's running call is dropped at once, here while it waits for its
-/// connection's turn, and the submission still runs to the pool: once the
+/// client's turn, and the submission still runs to the pool: once the
 /// turn is free it is offered, and the pool queues it.
 ///
 /// Red edit: wait for the answer in the call itself, not in a task.
@@ -945,11 +1013,11 @@ fn a_submission_outlives_its_dropped_call() {
     let node = pool.owner.as_ref().expect("running").doors().node();
     node.set_behind(true);
     let (server, state) = (server(), state());
-    let conn = crate::submit::connection().expect("the pool is installed");
-    let turn = conn.hold_turn();
+    let client = session_of(CLIENT);
+    let turn = client.hold_turn();
     let call = server.spawn({
-        let (conn, body) = (Arc::clone(&conn), submit_paying(1_000_000));
-        async move { submit_as(&state, SUBMITTER, Some(conn), &body).await }
+        let (client, body) = (client.clone(), submit_paying(1_000_000));
+        async move { submit_as(&state, SUBMITTER, Some(client), &body).await }
     });
     std::thread::sleep(std::time::Duration::from_millis(300));
     call.abort();
@@ -964,7 +1032,7 @@ fn a_submission_outlives_its_dropped_call() {
 
 /// **The stop does not wait for a submission.** The server's stop drains
 /// every running call before the pool is stopped, so a submission still
-/// waiting, here for its connection's turn, has to end when the
+/// waiting, here for its client's turn, has to end when the
 /// installation goes. Each is told there is no verdict, never given one.
 ///
 /// Red edit: do not end the wait when the installation goes.
@@ -972,13 +1040,13 @@ fn a_submission_outlives_its_dropped_call() {
 fn a_waiting_submission_ends_when_the_pool_is_withdrawn() {
     let _pool = InstalledPool::start();
     let (server, state) = (server(), state());
-    let conn = crate::submit::connection().expect("the pool is installed");
-    let turn = conn.hold_turn();
+    let client = session_of(CLIENT);
+    let turn = client.hold_turn();
     let submits: Vec<_> = (1..=2)
         .map(|nth| {
-            let (state, conn) = (Arc::clone(&state), Arc::clone(&conn));
+            let (state, client) = (Arc::clone(&state), client.clone());
             let body = submit_paying(nth * 1_000_000);
-            server.spawn(async move { submit_as(&state, SUBMITTER, Some(conn), &body).await })
+            server.spawn(async move { submit_as(&state, SUBMITTER, Some(client), &body).await })
         })
         .collect();
     std::thread::sleep(std::time::Duration::from_millis(300));
@@ -990,7 +1058,7 @@ fn a_waiting_submission_ends_when_the_pool_is_withdrawn() {
         .collect();
     drop(turn);
     server.shutdown(SOON);
-    assert_eq!(waiting, 2, "both waited for the connection's turn");
+    assert_eq!(waiting, 2, "both waited for the client's turn");
     for reply in replies {
         let reply = reply.expect("ended with the installation");
         let reply = serde_json::to_value(reply.expect("the submission's task")).expect("json");

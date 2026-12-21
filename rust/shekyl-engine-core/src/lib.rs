@@ -36,9 +36,9 @@ pub use engine::{
     ShardAlarmReport, ShardCheck, ShardChoice, ShardNotReady, ShardRefill, SignerFault, SoloSigner,
     StakeError, StakeOutcome, StakeQuote, StakeRequest, StakedBalance, StakedOutput,
     StakingLedgerSnapshot, StakingReadError, StakingReadView, StateWrapKey, SubmitOutcome,
-    SubmitReceipt, SuppressedClass, TracingDiagnosticSink, TxDestination, TxHash, TxRecipient,
-    TxRecipientSummary, TxRequest, TxShapeEstimate, UnstakeError, UnstakeOutcome, ViewMaterial,
-    DAEMON_METHODS,
+    SubmitReceipt, SuppressedClass, SweepPass, TracingDiagnosticSink, TxDestination, TxHash,
+    TxRecipient, TxRecipientSummary, TxRequest, TxShapeEstimate, UnstakeError, UnstakeOutcome,
+    ViewMaterial, DAEMON_METHODS,
 };
 /// The MS-5 multisig signer marker — only present under `--features multisig`.
 #[cfg(feature = "multisig")]

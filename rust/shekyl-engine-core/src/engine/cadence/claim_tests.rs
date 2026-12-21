@@ -40,6 +40,10 @@ fn claim_classify_maps_the_refusal_taxonomy() {
         ClaimTickOutcome::Yield
     ));
     assert!(matches!(
+        E::Submit(not_taken()).tick_outcome(),
+        ClaimTickOutcome::Yield
+    ));
+    assert!(matches!(
         E::ForegroundHold.tick_outcome(),
         ClaimTickOutcome::Yield
     ));
@@ -495,11 +499,41 @@ fn a_stopped_personas_claim_leaves_it_due() {
         held: [(slot, vec![(settled - 1, 40), (settled - 2, 9)])].into(),
         ..ClaimLegState::default()
     });
-    stopped_claimant_claimed(&state, &alarms, settled, slot, &[settled - 1, settled - 2]);
+    claim_on_its_way(&state, &alarms, settled, slot, &[settled - 1, settled - 2]);
     let s = state.lock().expect("state");
     assert!(s.completed.is_empty(), "still due this close");
     assert!(s.held.is_empty(), "what it claimed is no longer held");
     assert_eq!(s.forfeited_total, 0);
+}
+
+/// A claim the node only queued leaves its persona due, serving or stopped:
+/// it can end with no verdict, and its epochs are then still owed. An admitted
+/// one completes a serving persona's close and not a stopped one's. Red edit:
+/// complete on `Queued` as on a broadcast, and a queued claim that dies is not
+/// claimed again before the next close.
+#[test]
+fn a_queued_claim_leaves_its_persona_due() {
+    let hash = shekyl_types::TxHash::from_bytes([1; 32]);
+    let admitted = SubmitSuccess::Broadcast {
+        hash,
+        kind: crate::engine::transaction_submitter::BroadcastKind::Accepted,
+    };
+    let mined = SubmitSuccess::AlreadyInChain { hash, height: 9 };
+    let queued = SubmitSuccess::Queued { hash };
+    for (submit, stopped, completes) in [
+        (&queued, false, false),
+        (&queued, true, false),
+        (&admitted, false, true),
+        (&admitted, true, false),
+        (&mined, false, true),
+        (&mined, true, false),
+    ] {
+        assert_eq!(
+            claim_completes(submit, stopped),
+            completes,
+            "{submit:?}, stopped {stopped}"
+        );
+    }
 }
 
 /// A fire retried because one claimant faulted does not evaluate again a
@@ -596,4 +630,12 @@ async fn a_new_bond_with_no_settled_epoch_is_not_behind() {
         "the claims were checked and are current, not merely unreported"
     );
     assert_eq!(state.lock().expect("state").evaluated_at_epoch, Some(0));
+}
+
+/// The node had no room to queue what was just sealed (`bound.queued`).
+fn not_taken() -> crate::engine::transaction_submitter::BroadcastSubmitError {
+    crate::engine::transaction_submitter::SubmitterError::Ambiguous {
+        kind: crate::engine::error::AmbiguousErrorKind::NotTaken,
+    }
+    .into()
 }

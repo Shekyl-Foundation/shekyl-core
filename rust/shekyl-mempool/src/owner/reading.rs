@@ -222,6 +222,11 @@ pub enum Answer {
     Ignored,
     /// Its source closed, or was refused as malformed, while it waited.
     Dropped,
+    /// A caller's offer waited until its reference block was older than any
+    /// a transaction may name at this node's tip (CEN-I11's window): no
+    /// block after that tip can hold it, so it waits no longer. It comes
+    /// with the keyed facts, and it holds no worker: no proof is run.
+    AgedOut,
     /// The owner could not judge it. Never a judgement about the
     /// transaction, so it releases nothing.
     Fault,

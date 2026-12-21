@@ -315,6 +315,10 @@ pub enum WatchdogProbeOutcome {
     /// No sight change and no alarm; the next tick offers them again.
     Queued,
 
+    /// `bound.queued`: the daemon had no room to queue the bytes for this
+    /// wallet. No sight change and no alarm; the next tick offers them again.
+    NotTaken,
+
     /// The daemon round-trip failed (timeout / connection drop). Not a
     /// verdict: no overlay transition, retry on the next tick.
     TransportAmbiguous,

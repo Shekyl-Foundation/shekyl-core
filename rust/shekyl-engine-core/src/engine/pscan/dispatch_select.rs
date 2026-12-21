@@ -9,11 +9,10 @@
 
 use std::collections::BTreeSet;
 
-use shekyl_engine_state::pending_post_block::end_date;
 use shekyl_engine_state::{PendingBondPost, PendingPostState};
 use shekyl_types::{ChainCount, PCanonicalId, PSlot};
 
-use super::end_date::REFERENCE_MAX_AGE;
+use super::offer::can_still_land;
 use crate::engine::bond_plan::{canonical_reference, is_due};
 
 /// Select the single signed post to send this tick, or `None` (§3.2 part 2).
@@ -34,7 +33,7 @@ use crate::engine::bond_plan::{canonical_reference, is_due};
 /// Excluded, durably: a post with a **terminal verdict recorded** (BD-Q3
 /// Rule 2), held to its end date and never resent; and a post **past its end
 /// date** (WR-Q3), first send included. `tip.next_height()` is the earliest
-/// height a send can land at, and past [`end_date`] every daemon refuses the
+/// height a send can land at, and past the end date every daemon refuses the
 /// reference: the send would waste traffic and show one origin re-offering
 /// dead bytes. The scan's own frontier, not the tip, decides the release.
 ///
@@ -57,7 +56,7 @@ pub(super) fn select_dispatch_candidate<'a>(
     posts
         .iter()
         .filter(|p| p.terminal.is_none())
-        .filter(|p| tip.next_height() <= end_date(p.reference_height, REFERENCE_MAX_AGE))
+        .filter(|p| can_still_land(p.reference_height, tip))
         .filter(|p| match p.state {
             PendingPostState::Pending => {
                 Some(p.reference_height) == canonical && is_due(p.due, tip)

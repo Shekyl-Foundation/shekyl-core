@@ -236,8 +236,10 @@ pub enum Verdict {
     /// proof worker is free for it. The pool holds the bytes and judges
     /// them in their turn. Offering the same bytes again answers `queued`
     /// until then, and the verdict after; the call never waits for the
-    /// turn. A node that stops first loses the offer, and the next offer
-    /// of the bytes queues them again.
+    /// turn. The offer is the client's, not its session's: it waits on
+    /// after the session closes, until the verdict or until its reference
+    /// block ages out, which is `rejected`. A node that stops first loses
+    /// it, and the next offer of the bytes queues them again.
     #[serde(rename = "queued")]
     Queued,
 }
@@ -246,11 +248,12 @@ pub enum Verdict {
 /// offers them again (`DAEMON_SUBMIT_VERDICT.md` §2.4).
 pub mod codes {
     /// The caller's offers waiting for a verdict already hold all its
-    /// connection may hold at the pool (its source's bound, one message's
-    /// worth): the newest is refused, never held. Under class
-    /// `OverResourceBound`. Offering it again once one of them is judged
-    /// may succeed.
-    pub const TOO_MANY_PENDING: &str = "submit.too-many-pending";
+    /// client key may hold at the pool (its source's bound, one message's
+    /// worth), over every session and reconnect of the key: the newest is
+    /// refused, never held. Under class `OverResourceBound`, so named
+    /// `bound.<what>` (IG-Q86). Offering it again once one of them is
+    /// judged may succeed.
+    pub const BOUND_QUEUED: &str = "bound.queued";
 }
 
 impl Schema for Verdict {

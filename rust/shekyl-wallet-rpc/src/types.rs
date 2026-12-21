@@ -1428,14 +1428,17 @@ pub enum GetDrainBalanceResult {
 
 /// Success verdict projection for `drain` — the client image of the
 /// Engine's `DrainOutcome` (WI-RPC-5). A distinct vocabulary from
-/// [`SubmitVerdictView`]: the drain pipeline seals before dispatch, so its
-/// success arms are the terminal dispatch facts, not the mempool-visibility
-/// ladder `submit_pending_tx` reports.
+/// [`SubmitVerdictView`]: the drain pipeline seals before dispatch, so it
+/// does not report the mempool-visibility ladder `submit_pending_tx` does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum DrainVerdictView {
-    /// Fresh broadcast success (the normal arm).
+    /// The daemon admitted the drain, or its pool already held it (the
+    /// normal arm).
     Broadcast,
+    /// The daemon holds the drain and has not judged it yet. The wallet
+    /// offers the same bytes again until it has.
+    Queued,
     /// A previously-sealed identical drain was found confirmed at submit
     /// time; `confirmed_height` carries the daemon-claimed height.
     AlreadyInChain,
@@ -1477,9 +1480,26 @@ pub enum UnstakeResult {
     Withdrawn,
 }
 
+/// One pass of `collect_unstaked`, as its `SWEPT` and `QUEUED` arms carry it.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SweepPassView {
+    /// The pass's transaction hash (lowercase hex).
+    pub tx_hash: String,
+    /// What this pass moves to the principal.
+    pub swept: AtomicUnitsString,
+    /// What the pool still holds beyond this pass: always `"0"`, since a
+    /// pass spends all the persona holds. It is THIS persona's
+    /// completion — see `another_pool_remains` for the lane.
+    pub remainder: AtomicUnitsString,
+    /// Whether any OTHER exited persona still holds an uncollected pool
+    /// (dust-skipped slots count). `false` + `remainder "0"` = the exit
+    /// lane is fully collected; `true` = call `collect_unstaked` again.
+    pub another_pool_remains: bool,
+}
+
 /// `collect_unstaked` result (PR-C). Internally tagged to match
-/// [`shekyl_engine_core::CollectOutcome`]: a `SWEPT` arm *requires*
-/// `tx_hash` / `swept` / `remainder` / `another_pool_remains`, so
+/// [`shekyl_engine_core::CollectOutcome`]: the `SWEPT` and `QUEUED` arms
+/// *require* `tx_hash` / `swept` / `remainder` / `another_pool_remains`, so
 /// neither half of the completion fact can be omitted and rendered as
 /// silent completion. **The completion fact is two-part**: `remainder`
 /// is the swept persona's (`"0"` = nothing remains beyond this pass;
@@ -1489,21 +1509,11 @@ pub enum UnstakeResult {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "status", rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum CollectUnstakedResult {
-    /// One sweep pass was dispatched.
-    Swept {
-        /// The pass's transaction hash (lowercase hex).
-        tx_hash: String,
-        /// What this pass moves to the principal.
-        swept: AtomicUnitsString,
-        /// What the pool still holds beyond this pass: always `"0"`, since a
-        /// pass spends all the persona holds. It is THIS persona's
-        /// completion — see `another_pool_remains` for the lane.
-        remainder: AtomicUnitsString,
-        /// Whether any OTHER exited persona still holds an uncollected pool
-        /// (dust-skipped slots count). `false` + `remainder "0"` = the exit
-        /// lane is fully collected; `true` = call `collect_unstaked` again.
-        another_pool_remains: bool,
-    },
+    /// One sweep pass was sent: the daemon admitted it, or already had it.
+    Swept(SweepPassView),
+    /// One sweep pass was delivered, and the daemon has not judged it yet.
+    /// The wallet offers the same bytes again until it has.
+    Queued(SweepPassView),
     /// The exited pool is already empty — collection is complete and the
     /// funded-gated retirement proceeds on its own.
     NothingLeft,

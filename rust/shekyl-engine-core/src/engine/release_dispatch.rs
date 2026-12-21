@@ -70,10 +70,9 @@
 //! settlement) or at its end date, where the dispatch tick releases it
 //! with an outcome (`WALLET_RPC_STAKING_OUTCOMES.md` WR-Q3); past the end
 //! date the retained bytes can never be mined, which closes their replay
-//! channel. No driver resubmits claims, drains or releases within that
-//! lifetime: that is leg 4's resubmit (`docs/FOLLOWUPS.md`
-//! "Drain/claim/release dispatch driver — byte-identical resubmit
-//! remains").
+//! channel. Until then the dispatch tick offers the same bytes again on
+//! every tick, for as long as the node has not judged them
+//! (`pscan/offer.rs`).
 //!
 //! ## Reachability (the gate PR-C lifted)
 //!
@@ -98,7 +97,7 @@ use shekyl_engine_state::pending_post_block::{
     PendingPostState, PendingRelease, RecordKind, SealAdmission,
 };
 
-use super::pscan::dispatch::terminal_cause;
+use super::pscan::offer::{settle_answer, FIRST_OFFER};
 use shekyl_engine_state::pscan_state::PFundingOutputRecord;
 use shekyl_types::BlockHeight;
 use tokio::sync::RwLock;
@@ -137,12 +136,7 @@ use super::Engine;
 pub(crate) struct ReleaseReceipt {
     /// The dispatched exit exactly as assembled (bytes + funding
     /// reservation) — the actor's reply embedded whole, not field-restated.
-    // Staging (not tolerated dead code, `15-deletion-and-debt.mdc`): this
-    // field's production reader is the dispatch driver's recovery slice
-    // (leg 4's byte-identical resubmit, `docs/FOLLOWUPS.md`
-    // "Drain/claim/release dispatch driver")
-    // — the same reader `DrainReceipt::drain` stages for; the daemon-walk
-    // regtest e2e is the test consumer. The façade reads only `submit`.
+    // The daemon-walk regtest e2e reads it; production reads `submit`.
     #[allow(dead_code)]
     pub release: AssembledReleasePost,
     /// The daemon's submit verdict (network-exposed / queued / already mined).
@@ -729,42 +723,39 @@ where
         //   bytes and can relay them inside the window. The record ends at
         //   its end date (`release_ended`), which also keeps the one-live-exit
         //   lane from bricking: the lane reopens there, with the outcome.
-        // - `RejectedRetryable` and `Ambiguous` keep the record live as
-        //   before; the end date ends them too.
+        // - `Queued`, `RejectedRetryable` and `Ambiguous` are no verdict: the
+        //   record stays live, and the dispatch tick offers the same bytes
+        //   until there is one or the end date passes (`pscan/offer.rs`).
         let submitter = BroadcastSubmitter::for_wallet(persona, Arc::new(daemon));
-        match submitter
+        let sent = submitter
             .submit_bound(super::transaction_submitter::BoundForSend::Fresh(
                 assembled.bound_tx.clone(),
                 durability,
             ))
-            .await
+            .await;
+        if sent
+            .as_ref()
+            .err()
+            .is_some_and(released_on_first_send_failure)
         {
-            Ok(submit) => Ok(ReleaseReceipt {
-                release: assembled,
-                submit,
-            }),
-            Err(e) => {
-                if released_on_first_send_failure(&e) {
-                    store
-                        .mutate(|block| {
-                            let removed = block.remove_release(&persona);
-                            (removed.is_some(), ())
-                        })
-                        .await
-                        .map_err(|e| ReleaseRequestError::state("pre-transport release", e))?;
-                } else if let Some(cause) = terminal_cause(&e) {
-                    store
-                        .mutate(|block| {
-                            let recorded =
-                                block.record_terminal(RecordKind::Release, &persona, cause);
-                            (recorded, ())
-                        })
-                        .await
-                        .map_err(|e| ReleaseRequestError::state("terminal verdict", e))?;
-                }
-                Err(e.into())
-            }
+            store
+                .mutate(|block| {
+                    let removed = block.remove_release(&persona);
+                    (removed.is_some(), ())
+                })
+                .await
+                .map_err(|e| ReleaseRequestError::state("pre-transport release", e))?;
+        } else {
+            settle_answer(&store, RecordKind::Release, persona, FIRST_OFFER, &sent)
+                .await
+                .map_err(|e| ReleaseRequestError::state("node's answer", e))?;
         }
+        let submit = sent?;
+
+        Ok(ReleaseReceipt {
+            release: assembled,
+            submit,
+        })
     }
 }
 
@@ -818,11 +809,6 @@ mod tests {
         assert!(
             !released_on_first_send_failure(&terminal),
             "a terminal verdict holds the record to its end date (BD-Q3 Rule 2)"
-        );
-        assert_eq!(
-            crate::engine::pscan::dispatch::terminal_cause(&terminal),
-            Some(shekyl_engine_state::pending_post_block::TerminalCause::DoubleSpend),
-            "and is recorded on it"
         );
 
         let mismatch = BroadcastSubmitError::PersonaMismatch {
@@ -941,17 +927,17 @@ mod tests {
         // releases the seal it just took; a terminal verdict is recorded on
         // the held record, never released. The one-live-exit lane reopens
         // at the record's end date instead (`release_ended`).
-        let record_call = ".record_terminal(RecordKind::Release";
+        let settle_call = "settle_answer(&store, RecordKind::Release, persona, FIRST_OFFER, &sent)";
         assert!(
-            code.contains(record_call),
-            "a terminal verdict must be recorded on the held record"
+            code.contains(settle_call),
+            "every other answer must be settled by the one owner of the next offer"
         );
         let release_call = ".remove_release(";
         assert!(
             code.contains(release_call),
             "the pre-transport refusal must release the sealed record"
         );
-        let guard = "if released_on_first_send_failure(&e) {";
+        let guard = ".is_some_and(released_on_first_send_failure)";
         let guard_at = code
             .find(guard)
             .expect("the release must be gated on the tested predicate, not inlined");
@@ -962,7 +948,7 @@ mod tests {
             + code[guard_at..]
                 .find(release_call)
                 .expect("the predicate's branch releases the sealed record");
-        let record_at = code.find(record_call).expect("checked non-empty above");
+        let record_at = code.find(settle_call).expect("checked non-empty above");
         assert!(
             guard_at < release_at && release_at < record_at,
             "the release call must sit behind the predicate the behavioral test covers, \

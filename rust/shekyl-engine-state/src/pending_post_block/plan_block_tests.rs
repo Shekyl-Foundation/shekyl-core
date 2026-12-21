@@ -13,7 +13,8 @@ use shekyl_types::{
 };
 
 use super::super::{
-    OutcomeKind, PendingBondPost, PendingDrain, PendingPostBlock, PendingPostState, SealAdmission,
+    OutcomeKind, PendingBondPost, PendingDrain, PendingPostBlock, PendingPostState, RecordKind,
+    SealAdmission,
 };
 use super::{
     EntryGap, FundingFate, PendingBondPlan, PlanEnding, PlanWait, PlannedPosture, SignAdmission,
@@ -191,7 +192,7 @@ fn a_sent_post_is_never_re_signed() {
     assert_eq!(block.resign_post(fresh.clone(), g), SignAdmission::Signed);
     let persona = PCanonicalId::from_bytes([0xA1; 32]);
     assert!(block
-        .mark_dispatched(&persona, ChainCount::from_raw(5_020))
+        .mark_offered(RecordKind::Post, &persona, ChainCount::from_raw(5_020))
         .is_some());
     assert_eq!(block.resign_post(fresh, g), SignAdmission::AlreadySent);
 }
@@ -254,7 +255,7 @@ fn every_plan_ending_writes_its_own_outcome_and_owes_a_drain() {
     let g = block.generation();
     assert_eq!(block.sign_plan(post(0xA1, &[1]), g), SignAdmission::Signed);
     assert!(block
-        .mark_dispatched(&persona, ChainCount::from_raw(5_020))
+        .mark_offered(RecordKind::Post, &persona, ChainCount::from_raw(5_020))
         .is_some());
     assert!(
         block
@@ -331,7 +332,7 @@ fn a_sign_wait_is_written_on_the_row_that_is_waiting() {
     assert!(block.set_sign_wait(&persona, Some(PlanWait::NodeMismatch)));
     assert_eq!(block.posts()[0].wait, Some(PlanWait::NodeMismatch));
     assert!(block
-        .mark_dispatched(&persona, ChainCount::from_raw(5_020))
+        .mark_offered(RecordKind::Post, &persona, ChainCount::from_raw(5_020))
         .is_some());
     assert!(
         !block.set_sign_wait(&persona, Some(PlanWait::FeeAboveFunding)),
@@ -444,7 +445,7 @@ fn a_persona_stake_is_one_stage() {
     ));
 
     assert!(block
-        .mark_dispatched(&persona, ChainCount::from_raw(5_020))
+        .mark_offered(RecordKind::Post, &persona, ChainCount::from_raw(5_020))
         .is_some());
     assert!(matches!(
         block.stake_stage(&persona),

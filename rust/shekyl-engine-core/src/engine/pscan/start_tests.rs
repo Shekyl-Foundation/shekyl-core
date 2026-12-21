@@ -420,7 +420,7 @@ async fn run_blocking_io_does_not_panic_on_a_current_thread_runtime() {
 async fn run_blocking_io_runs_on_a_multi_thread_runtime() {
     assert_eq!(run_blocking_io(|| 7), 7);
 }
-/// The fourth production submission seam — `LocalBondBroadcast` — rides the
+/// The fourth production submission seam — `LocalSealedBroadcast` — rides the
 /// same audited choke point its three siblings do (`claim_dispatch.rs`,
 /// `drain_dispatch.rs` and `release_dispatch.rs` carry the identical pin).
 ///
@@ -528,7 +528,7 @@ struct CountingBroadcast {
 }
 
 #[cfg(windows)]
-impl BondBroadcast for Arc<CountingBroadcast> {
+impl SealedBroadcast for Arc<CountingBroadcast> {
     async fn submit_bound(
         &self,
         _handoff: crate::engine::transaction_submitter::BoundForSend,

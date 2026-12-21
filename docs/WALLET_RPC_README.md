@@ -82,21 +82,10 @@ a correlated burst of segment fetches an unanonymized segment server can
 count). `build_pending_tx` itself no longer stalls read RPCs — it runs
 under a read lock, serialized by that engine-owned permit.
 
-The WI-RPC-5 caveat here — `drain`'s receipt being a dispatch fact rather
-than a settlement fact — is **half retired (2026-08-27)**. A drain that
-confirms now releases its seal: the pscan driver retires the record once
-the inputs it reserved leave the wallet's live funding set, so the
-one-live-drain lane reopens on its own. What remains is the failure
-path, by two routes: a drain the network **rejects terminally**, and a
-drain whose submit was **ambiguous** (a transport error leaves the
-sealed record live on purpose, because the bytes may already have
-reached the network — and if they did not, nothing resubmits them; the
-driver resubmits bond posts only). Either way the inputs are never
-spent, so the drain never settles and the lane stays shut until
-terminal-reject prune and byte-identical resubmit land (named FOLLOWUPS
-items). A stall alarm names such a drain in the operator log rather than
-leaving it silent. That makes the wait **visible, not finite**: the driver
-holds the record deliberately and nothing in the wallet clears it, so an
-operator who sees this alarm should not sit waiting for a confirmation
-that is not coming. See `docs/FOLLOWUPS.md`, and
+A `drain` receipt says what the node did with the transaction, not that it
+settled. A drain that confirms releases its hold once the coins it spent
+leave the wallet's live set, and the next one can be made. One the node has
+not judged (`QUEUED`, or a lost answer) is offered again with the same bytes
+until it is, for as long as the wallet that sent it stays open. One that does not land ends at its end date,
+past which no block can include it, and its coins return. See
 `docs/design/WALLET_SEND_RECORD.md` for the send-journal design round.
