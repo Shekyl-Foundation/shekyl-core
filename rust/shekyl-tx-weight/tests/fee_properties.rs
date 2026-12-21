@@ -313,8 +313,14 @@ fn a_claim_whose_fee_and_amount_both_cross_a_width_pays_the_exact_fee() {
 #[test]
 fn a_claim_pays_the_least_exact_fee_wherever_one_exists() {
     let (mut exact, mut stepped, mut both_moved) = (0u32, 0u32, 0u32);
+    let mut widest_fee = 0;
     for rest in [12_000u64, 89_469] {
-        for rate in rates_for(rest + 10) {
+        // `rates_for` stops short of the last boundary, the ten-byte fee's.
+        let ten_byte = (1u64 << 63) / (rest + 10);
+        for rate in rates_for(rest + 10)
+            .into_iter()
+            .chain(ten_byte - 2..=ten_byte + 2)
+        {
             let prices: Vec<u64> = (rest + 2..=rest + 20)
                 .filter_map(|weight| quantized_fee(weight, rate))
                 .collect();
@@ -325,6 +331,7 @@ fn a_claim_pays_the_least_exact_fee_wherever_one_exists() {
                     };
                     let paid = converge_claim_fee_by(mint, claim_weight(rest), lattice(rate))
                         .expect("priceable");
+                    widest_fee = widest_fee.max(varint_len(paid));
                     let priced = |fee: u64| {
                         quantized_fee(claim_weight_paying(rest, mint, fee), rate)
                             .expect("priceable")
@@ -352,6 +359,7 @@ fn a_claim_pays_the_least_exact_fee_wherever_one_exists() {
             }
         }
     }
+    assert_eq!(widest_fee, 10, "the walk reaches the widest fee");
     // The walk reached all three cases, so none passed by absence.
     assert!(
         exact > 0 && stepped > 0 && both_moved > 0,

@@ -395,7 +395,10 @@ pub fn converge_fee_by(
 ///
 /// `weight_at` is the claim's weight at a fee and at a width, in bytes, of the
 /// public amount, and takes the fee only through its varint's width
-/// ([`weight_at_fee`]); `price` is [`converge_fee_by`]'s.
+/// ([`weight_at_fee`]); `price` is [`converge_fee_by`]'s. Neither may fall as
+/// its inputs grow, and each must answer for every input smaller than one it
+/// answers for: a price for wider fields then covers the narrower ones a claim
+/// writes. A weight and the lattice price do both.
 ///
 /// The two widths settle the weight, and there are few of each, so every pair
 /// is priced rather than looped over: a loop converges the fee's width at one
