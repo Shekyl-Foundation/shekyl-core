@@ -123,8 +123,9 @@ pub enum Directories {
 pub enum Inbound {
     /// No onion is offered in this posture, or none has been published yet.
     NotOffered,
-    /// The onion is published, and no probe has arrived on this Tor yet;
-    /// since `since`, in the core's clock.
+    /// An onion is offered, and nothing proves it reachable: no probe has
+    /// arrived on this Tor yet, or no Tor runs. Since `since`, in the
+    /// core's clock.
     Publishing {
         /// When the onion became published, or the facet unknown again.
         since: u64,
