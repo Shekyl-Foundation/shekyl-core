@@ -216,6 +216,7 @@ mod tests {
     use shekyl_chain_ingest::shard_facts::{StoreHolderSource, StoreShardFacts};
     use shekyl_daemon_rpc::shard_view::ShardViewFacts;
     use shekyl_types::{BlockHeight, PCanonicalId};
+    use std::sync::Arc;
 
     /// A `shard_show` caller waits for the daemon's whole fetch budget and
     /// the reply's way back: every holder the budget allows, every fetch
@@ -315,6 +316,109 @@ mod tests {
         for behind_by in [lag, 1, 0] {
             assert_eq!(behind(at(behind_by), best), None);
         }
+    }
+
+    /// Facts whose tip is far behind, counting every question past the tip.
+    struct StaleFacts {
+        asked: std::sync::atomic::AtomicUsize,
+    }
+
+    impl StaleFacts {
+        const TIP: u64 = 3_096;
+
+        fn asked(&self) -> usize {
+            self.asked.load(std::sync::atomic::Ordering::SeqCst)
+        }
+
+        fn count(&self) -> FactsFault {
+            self.asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            FactsFault::NotReady
+        }
+    }
+
+    impl ShardFacts for StaleFacts {
+        fn tip_height(&self) -> Result<BlockHeight, FactsFault> {
+            Ok(BlockHeight::from_raw(Self::TIP))
+        }
+
+        fn block_hash_at(
+            &self,
+            _height: BlockHeight,
+        ) -> Result<Option<shekyl_types::BlockHash>, FactsFault> {
+            Err(self.count())
+        }
+
+        fn shard(
+            &self,
+            _shard_id: ShardId,
+        ) -> Result<shekyl_archival_fetch_sched::ShardStanding, FactsFault> {
+            Err(self.count())
+        }
+    }
+
+    impl HolderSource for StaleFacts {
+        fn holders_of(
+            &self,
+            _shard_id: ShardId,
+        ) -> Result<Vec<shekyl_archival_fetch_sched::Holder>, FactsFault> {
+            Err(self.count())
+        }
+    }
+
+    /// The node's own adapter refuses a view and a handoff while the node
+    /// is behind, and asks nothing past its tip: not the skeleton, not the
+    /// holders. With no chain ahead the same desk does ask, which is what
+    /// shows the count would have moved. Red edit: drop the check from
+    /// `view` or from `body`.
+    #[test]
+    fn a_node_behind_the_chain_refuses_a_view_and_a_handoff_before_it_asks() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .expect("a runtime");
+        runtime.block_on(async {
+            let facts = Arc::new(StaleFacts {
+                asked: std::sync::atomic::AtomicUsize::new(0),
+            });
+            let desk_of = |best: Option<ChainCount>| {
+                let scheduler = Arc::new(shekyl_archival_fetch_sched::FetchScheduler::new(
+                    Arc::clone(&facts),
+                    Arc::clone(&facts),
+                    shekyl_archival_fetch_sched::PFetchClient::with_timeouts(
+                        std::net::SocketAddr::from(([127, 0, 0, 1], 9)),
+                        shekyl_bundle_producer::read::CHALLENGE_TIMEOUTS,
+                    ),
+                ));
+                DeskViewFacts::new(
+                    ViewDesk::new(scheduler, crate::producer::VIEW_BUDGET),
+                    Arc::new(move || best),
+                )
+            };
+            let shard = ShardId::from_raw(3);
+            let behind = ShardRefusal::Behind {
+                height: Height(StaleFacts::TIP),
+                target: Height(9_412),
+            };
+            let stale = desk_of(Some(ChainCount::from_raw(9_413)));
+            for bounded in [false, true] {
+                let Err(ShardViewRefusal::Shard(refusal)) = stale.view(shard, bounded).await else {
+                    panic!("a view was not refused as behind");
+                };
+                assert_eq!(refusal, behind);
+                let Err(ShardViewRefusal::Shard(refusal)) = stale.body(shard, bounded).await else {
+                    panic!("a handoff was not refused as behind");
+                };
+                assert_eq!(refusal, behind);
+            }
+            assert_eq!(facts.asked(), 0, "a behind node asked past its tip");
+
+            let level = desk_of(None);
+            assert!(matches!(
+                level.view(shard, false).await,
+                Err(ShardViewRefusal::Fault(_))
+            ));
+            assert!(facts.asked() > 0, "the desk never asks these facts");
+        });
     }
 
     /// The three states a closed shard can be refused in stay three, and

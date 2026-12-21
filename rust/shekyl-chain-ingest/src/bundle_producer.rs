@@ -310,18 +310,9 @@ async fn step(
             }
         }
     }
-    if holds_reads(tip, (seat.best_ahead)()) {
-        // Not started, so not failed: each is due again at the next wake,
-        // and runs once the node has caught up if its window is still open.
-        tracing::debug!(
-            tip = tip.to_raw(),
-            "the bundle producer starts no read: this node is behind the chain"
-        );
-    } else {
-        for due in producer.due(tip) {
-            progress.send_modify(|now| now.reading += 1);
-            spawn_read(Arc::clone(&seat.read), due, done.clone());
-        }
+    for due in reads_to_start(tip, (seat.best_ahead)(), || producer.due(tip)) {
+        progress.send_modify(|now| now.reading += 1);
+        spawn_read(Arc::clone(&seat.read), due, done.clone());
     }
     let (filings, failed) = producer.ready(tip, window);
     for (h, error) in failed {
@@ -333,6 +324,26 @@ async fn step(
     }
     for filing in filings {
         offer(parts, filing).await;
+    }
+}
+
+/// The reads this wake starts: the producer's due reads, or none while the
+/// node is behind the chain ([`holds_reads`]). While it is held the
+/// producer is not asked, because asking marks each read as started; a
+/// read it was not asked for is due again at the next wake.
+fn reads_to_start<R>(
+    tip: BlockHeight,
+    best_ahead: Option<shekyl_types::ChainCount>,
+    due: impl FnOnce() -> Vec<R>,
+) -> Vec<R> {
+    if holds_reads(tip, best_ahead) {
+        tracing::debug!(
+            tip = tip.to_raw(),
+            "the bundle producer starts no read: this node is behind the chain"
+        );
+        Vec::new()
+    } else {
+        due()
     }
 }
 
@@ -432,7 +443,7 @@ async fn offer(parts: &ProducerParts, filing: Filing) {
 
 #[cfg(test)]
 mod hold_tests {
-    use super::holds_reads;
+    use super::{holds_reads, reads_to_start};
     use shekyl_archival_retention::PASS_ANCHOR_LAG_BLOCKS;
     use shekyl_types::{BlockHeight, ChainCount};
 
@@ -450,5 +461,27 @@ mod hold_tests {
         assert!(!holds_reads(tip(1), best));
         assert!(!holds_reads(tip(0), best));
         assert!(!holds_reads(tip(6_316), None));
+    }
+
+    /// A wake while the node is behind does not ask the producer for its
+    /// due reads, so none is marked started and none spends an attempt;
+    /// the first wake inside the lag asks and starts them. Red edit: ask
+    /// the producer before the hold is read, or start what it returns
+    /// either way.
+    #[test]
+    fn a_held_wake_does_not_ask_for_the_due_reads_and_the_next_one_does() {
+        let best = Some(ChainCount::from_raw(9_413));
+        let mut asked = 0_u32;
+        let mut due = || {
+            asked += 1;
+            vec!["read"]
+        };
+        let held = reads_to_start(BlockHeight::from_raw(3_096), best, &mut due);
+        assert!(held.is_empty());
+        let caught_up = reads_to_start(BlockHeight::from_raw(9_411), best, &mut due);
+        assert_eq!(caught_up, ["read"]);
+        let synced = reads_to_start(BlockHeight::from_raw(9_412), None, &mut due);
+        assert_eq!(synced, ["read"]);
+        assert_eq!(asked, 2, "the held wake asked the producer");
     }
 }
