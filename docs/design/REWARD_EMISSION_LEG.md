@@ -2,14 +2,14 @@
 
 **Status:** Design spec — **Layer 1 structural core closed** for
 [`design/PHASE_2B_FSM_RETOOL.md`](PHASE_2B_FSM_RETOOL.md) §2.4 close-condition **(i)**.
-**Pinned:** form **C** (§4.0); state dedup (§6); lagged §4.4 read (§4.5 collapsed).
+**Pinned:** form **B**, linear credited work (§4.0); state dedup (§6); lagged §4.4 read (§4.5 collapsed).
 **Un-implementable until:** [`ARCHIVAL_CONSENSUS_STATE.md`](ARCHIVAL_CONSENSUS_STATE.md)
 (archival read contract + `MAX_CLAIM_AGE_W`) — emission **consumes** archival state it does not define.
 **Gate 3 dissolved (2026-06-07):** no `ν` primitive; `R_market` derived from serve-credit ledger.
 **Admission wire:** ordinary transfer, **no consensus minimum, no `C_stake`** (§7.2–§7.4;
 gate 7 closed bonds-only 2026-06-11, §10.2).
 **Layer 2:** margin-robustness band **closed 2026-06-11** (§1.2 #4) — spread gate re-anchored
-on direct whale gauges; `g` sealed as band `[1.5, 2.5]`, target `≈ 2`; `Curve` reserve untriggered.
+on direct whale gauges; `g` sealed as band `[1.5, 2.5]`, target `≈ 2`.
 
 **Scope:** The **consensus-special reward emission transaction leg** for pay-for-service
 archival under firewalled pseudonym **`P`**. This document is the byte-layout and
@@ -95,7 +95,10 @@ implemented in the sim same day. The pass counts above are the pre-re-anchor rec
    checked against whale-window trend**, not the benign mean alone — the deep↔spread entanglement
    is the **active Layer-2 constraint**.
 
-**Sim ↔ spec coherence (load-bearing):** Track 1’s windowing verdict transfers to this spec
+**The runs in this section scored form C, the per-`P` cap.** Production credits work
+linearly (form **B**, §4.0), and the sim carries it as its own reward arm.
+
+**Sim ↔ spec coherence of those runs:** Track 1’s windowing verdict transfers to this spec
 only if `shekyl-staking-sim` uses form **C** with **Σ capped** in the denominator. **Verified
 (2026-06-07):** `reward.rs` sets `sum_capped = Σ_a capped[a]` where `capped[a] =
 Curve(work_a)` (plateau-cap), then `price = budget / sum_capped` and `reward_a = price ·
@@ -107,7 +110,7 @@ not a sim/spec mismatch artifact.
 
 ### 1.2 Forward path — four consequences of pinning Layer 1
 
-Nothing to re-litigate on form **C** or `sprdW` verdict. Pinning the emission leg
+Pinning the emission leg
 changes what is next:
 
 1. **Archival consensus read contract is the critical path.** Loud 8c recompute reads
@@ -207,26 +210,28 @@ as retired claim drip).
 > §4.4 and §4.5 states both where the rule is pinned; passages that are not split
 > are the C++'s.
 
-### 4.0 Genesis pin — `Curve` ∘ servo composition (E-1)
+### 4.0 Genesis pin — linear credit under the servo (E-1)
 
-Three expressions appeared across authoritative docs; **one** is genesis-pinned. The
-wrong orderings have different monetary consequences — this is not housekeeping.
+Three expressions are possible; **one** is genesis-pinned. They have different monetary
+consequences.
 
 | Form | Expression | Verdict |
 |------|------------|---------|
 | **A — post-servo cap (rejected)** | `raw_P = budget·work_P/Σwork_raw` then `reward_P = Curve(raw_P)` | **Rejected.** When any cap binds, `Σ_P raw_P = budget` but `Σ_P Curve(raw_P) < budget` — **budget strands** with no pinned disposition (burn? roll? redistribute?). Anti-concentration is implicit at best. |
-| **B — servo only (rejected)** | `reward_P = budget·work_P/Σwork_raw` (no `Curve`) | **Rejected.** Per-staker aggregate unbounded; V3 gate-list item 1’s servo without the plateau-cap. |
-| **C — cap in numerator, normalize (pinned)** | `reward_P = budget·Curve(work_P)/Σ_{P'} Curve(work_{P'})` | **Genesis pin.** The real-valued shares satisfy `Σ_P reward_P = budget` exactly whenever `Σ Curve > 0` — unlike A, no budget strands pre-rounding (the integer payout refines this to `≤`; see notation). A capped whale’s foregone share flows **proportionally** to other market archivers via the rate — the redistribution V3’s “leaves *S* scarce for someone else” prose describes, as a **budget** property not only coverage. |
+| **B — linear credit (pinned)** | `reward_P = budget·work_P/Σ_{P'} work_{P'}` (no `Curve`) | **Genesis pin (D3/R2).** `credited_work_milli` in `shekyl-archival-retention`. The real-valued shares satisfy `Σ_P reward_P = budget` exactly whenever any market `P` has work, so no budget strands pre-rounding (the integer payout refines this to `≤`; see notation). Splitting a holding across bonds earns nothing extra. |
+| **C — cap in numerator, normalize (rejected)** | `reward_P = budget·Curve(work_P)/Σ_{P'} Curve(work_{P'})` | **Rejected.** The cap binds per bond while the bond is priced per shard, so splitting a holding escapes it at no extra bond; nothing above the bond can enforce it, because one owner's bonds are unlinkable; and where it bound it raised an output-stuffer's return ([`ARCHIVAL_WORK_PRECISION_AND_ESCALATION.md`](ARCHIVAL_WORK_PRECISION_AND_ESCALATION.md) §12.8, §12.9). |
 
-**Notation below:** `capped_P(E) := Curve(work_P(E))` and `Σwork(E) := Σ_{P'∈Market} capped_{P'}(E)`.
+**Notation below:** `credited_P(E) := work_P(E)` when `P ∈ Market`, else 0, and
+`Σwork(E) := Σ_{P'} credited_{P'}(E)`. Plan and measurement records that write `capped_P`
+mean this term.
 Then for the **integer payout** (gate-1 pin, 2026-06-13 — floor + burn-the-dust):
 
 ```text
-reward_P(E) = floor( budget(E) · capped_P(E) / Σwork(E) )    // u128 numerator before divide
+reward_P(E) = floor( budget(E) · credited_P(E) / Σwork(E) )    // u128 numerator before divide
 ```
 
-- **Operation order (consensus-determining):** form `budget·capped_P` in **u128** *before*
-  dividing by `Σwork`; no intermediate flooring. `budget`, `capped_P`, `Σwork` accumulate in u64.
+- **Operation order (consensus-determining):** form `budget·credited_P` in **u128** *before*
+  dividing by `Σwork`; no intermediate flooring. `budget`, `credited_P`, `Σwork` accumulate in u64.
 - **Rounding:** floor (integer division).
 - **Remainder — unminted:** the per-epoch shortfall `budget(E) − Σ_P reward_P(E)` is an integer
   `≤ N_P − 1` atomic units and is **never minted** — not rolled, not redistributed. So
@@ -238,7 +243,7 @@ zero-tolerance vout compare and wallet↔consensus bit-identity require. Largest
 (Hamilton) is rejected: it makes `P`'s `+1` depend on the rank of `P`'s fractional remainder
 across the whole market cohort, forcing the per-emission full-ledger re-walk §4.4 exists to avoid
 ([`REWARD_EMISSION_VIN_PLAN.md`](REWARD_EMISSION_VIN_PLAN.md) R1.B). Both the verifier recompute
-and the wallet build path import the canonical `reward_arithmetic` integer `Curve`/Form-C — no
+and the wallet build path call the canonical `credited_work_milli` and `reward_share_floor` — no
 reimplementation (single-source rule).
 
 **M1 cold-start gate — RETIRED 2026-07-19, PR #346 ([`ARCHIVAL_REWARD_GATE_M1.md`](../completed/ARCHIVAL_REWARD_GATE_M1.md)
@@ -252,37 +257,31 @@ recompute — that spec pins the read discipline as doubly load-bearing) and the
 positivity rule** (`reward_amount_plain[i] == 0` is unencodable, `WireError::RewardAmountZero`),
 so a gated epoch admits no claim row that could pass the §5.4 compare.
 
-**Distinct from the Curve residual (below):** the unminted floor remainder is the integer-division
-dust, **not** the plateau-capped work the reversion clause governs. In form C the *Curve* residual
-is redistributed via the rate (not burned); the *floor* residual is the `≤ (N_P−1)`-atomic dust,
-unminted. Two different residuals — the burn here is chosen explicitly, satisfying the clause below.
+The unminted floor remainder is the only residual: linear credit leaves no capped work over.
 
 **Reopen (rule 21):** revisit only if a gate-1/7 decision elects to **roll or redistribute** the
 remainder (requires cross-epoch / provisional+true-up machinery — §4.5 named-reopen), or if the
 atomic unit is coarsened / `N_P` grows such that `≤ (N_P−1)`-atomic dust becomes monetarily material.
 
-**Reversion clause:** A **deflationary** cap that **burns** the residual
-(`Σ Curve < Σ raw` ⇒ unminted budget destroyed) is a deliberate gate-1/7 monetary policy —
-not the default. It must be chosen explicitly; it must not fall out of an unstated
-composition.
+**Reversion clause:** A cap that **burns** what it withholds is a deliberate gate-1/7
+monetary policy, not the default. It must be chosen explicitly; it must not fall out of an
+unstated composition.
 
-**Sim coherence:** `shekyl-staking-sim` (`reward.rs`) implements form **C** with denominator
-`Σ_a Curve(work_a)` — confirmed at `reward.rs` (`sum_capped` / `price = budget/sum_capped`).
-Spread sub-claims (`sprdW`, 2026-06-07) are evaluated under this composition; see §1.1
-coherence verification.
+**Sim coherence:** `shekyl-staking-sim` runs the linear form as its production reward arm. The
+banded `Curve` stays in the sims as a counterfactual only.
 
 ### 4.1 Stack (channels 1–3)
 
 The reward is **not** generic “budget × work / Σwork.” It is the pinned three-channel
-stack (form **C** above), aligned with
-[`V3_STAKER_ARCHIVAL.md`](../V3_STAKER_ARCHIVAL.md) §*reward curve*:
+stack (form **B** above), aligned with
+[`V3_STAKER_ARCHIVAL.md`](../V3_STAKER_ARCHIVAL.md) §*How work is paid*:
 
 ```text
 scarcity(s,E)  = (1 / R_market(s,E)) · g(age(s))     // channel 1: self-diluting scarcity
 work_P(E)      = Σ_{s ∈ held(P,E)} scarcity(s,E) · serve_credit_bit(P,s,E)
-capped_P(E)    = Curve(work_P(E))                     // channel 2: concave plateau-cap (per P)
-Σwork(E)       = Σ_{P'∈Market} capped_{P'}(E)         // channel 3: market-only denominator (§4.2)
-reward_P(E)    = budget(E) · capped_P(E) / Σwork(E)   // integer floor; loud on vin; Σ = budget
+credited_P(E)  = work_P(E) if P ∈ Market, else 0      // channel 2: linear credit, no cap
+Σwork(E)       = Σ_{P'∈Market} credited_{P'}(E)       // channel 3: market-only denominator (§4.2)
+reward_P(E)    = budget(E) · credited_P(E) / Σwork(E) // integer floor; loud on vin; Σ = budget
 ```
 
 **Channel 1 — scarcity.** `R_market` is the public replication count; holding a shard
@@ -294,14 +293,12 @@ freeze over chain depth in settlement epochs — `ARCHIVAL_REWARD_ARITHMETIC.md`
 `serve_credit_bit` is the challenge-pass bit from consensus archival state (gate 2), not
 retrieval volume.
 
-**Channel 2 — `Curve`.** Per-`P` concave-to-plateau cap on credited work (the sim’s
-`cap` parameter). Marginal credited work above the plateau is zero unless the operator
-opens another pseudonym — which carries gate-6 firewall cost, not a free Sybil split.
+**Channel 2 — linear credit.** A market member's work counts in full, and a non-member's
+counts nothing (`credited_work_milli`). There is no cap per `P`.
 
 **Channel 3 — competitive share.** `budget(E)` from gate 1; each market `P` receives
-`budget · capped_P / Σwork`. Adding credited work raises `Σwork` and dilutes everyone
-(including self). When one `P` hits the plateau, others’ shares rise — explicit
-anti-concentration at the budget layer (form **C**).
+`budget · credited_P / Σwork`. Adding credited work raises `Σwork` and dilutes everyone
+(including self).
 
 **Inflation posture (8c):** Verifiers recompute all three channels; any mismatch between
 `reward_P(E)` and minted outputs is a **consensus error visible to all verifiers**.
@@ -321,15 +318,14 @@ If foundation work entered `Σwork`, it would dilute every market archiver’s s
 earning nothing — a silent tax. **Genesis pin:** foundation `P` ids (if any on-chain
 bond record) do not contribute to `Σwork`.
 
-**Bootstrap consequence (form C):** With few market archivers, `Σwork` is small but ≥
-`Curve(positive work) > 0`, so the first market archiver with positive work earns
+**Bootstrap consequence:** With few market archivers, `Σwork` is small but positive, so the first market archiver with positive work earns
 `≈ budget` (bounded, not a raw-share blow-up). Whether early-epoch full-budget payout
 wants a gate-5 **budget ramp** is a separate call; denominator scope is not.
 
 ### 4.3 `WorkClaimVector` maps to channel 1
 
 §5.4 carries per-shard `scarcity_milli` (fixed-point `(1/R)·g(age) × 1000`) and
-`serve_credit_bit` so verifiers recompute `work_P(E)` before applying `Curve`.
+`serve_credit_bit` so verifiers recompute `work_P(E)`.
 
 **Fixed-point pin:** `scarcity_milli = floor((1/R)·g(age) · 1000)` (integer, zero
 tolerance at verify). Effective **R ceiling:** for `g(age) ≥ 1`, `R > 1000·g(age)` rounds
@@ -346,7 +342,7 @@ accumulator**:
 
 ```text
 Σwork_acc(E)  finalized at epoch E close from continuous recording
-              (each market P's capped_P(E) updated as challenge/serve-credit state settles)
+              (each market P's credited_P(E) updated as challenge/serve-credit state settles)
 ```
 
 Emission vins **read** the finalized accumulator; they do not author it.
@@ -367,7 +363,7 @@ so `Σwork(E)` exists once `E` is settled.
 ### 4.5 Lagged read, boundaries, reorg (genesis pin)
 
 §4.4 **is** the all-recorded mechanism: at settlement-epoch `E` close, finalize
-`Σwork(E) = Σ_{P'∈Market} capped_{P'}(E)` from DB state for every market `P` with
+`Σwork(E) = Σ_{P'∈Market} credited_{P'}(E)` from DB state for every market `P` with
 recorded work, claimed or not (the C++ daemon; the design and the Rust validator
 finalize at `E`'s slash pass, §4.4). §4.5 adds only **how emissions cite it**:
 
@@ -382,9 +378,9 @@ claimable once its `Σwork` row exists, from connecting height `(E+2)·SEB`.
 for a block in epoch `C`.
 
 **Monetary consequence (accepted):** Offline or forfeiting `P` still contributed
-`capped_P(E)` at close → claimers slightly diluted; that share **unminted** (supply-safe).
+`credited_P(E)` at close → claimers slightly diluted; that share **unminted** (supply-safe).
 
-**E-3 coupling:** Slashed `P`'s recorded `capped_P(E)` **stays in** `Σwork(E)` for that
+**E-3 coupling:** Slashed `P`'s recorded `credited_P(E)` **stays in** `Σwork(E)` for that
 epoch — determinism over slash-order-dependent denominator surgery. That is the C++
 daemon, which gathers before `E`'s slash pass (goes with `DEL-008`). The Rust
 validator gathers after `E`'s own slashes (`Transition::gather`, `SO-D11`): a record
@@ -749,7 +745,7 @@ epoch. Slash blocks **future** epochs and new service; it does not retroactively
 epochs already earned under per-epoch rules.
 
 **Denominator interaction (§4.5):** A slashed `P` that **never claims** earned epochs still
-left its `capped_P(E)` in the all-recorded `Σwork(E)` at epoch close — honest claimers were
+left its `credited_P(E)` in the all-recorded `Σwork(E)` at epoch close — honest claimers were
 slightly diluted; that portion of `budget` was unminted. Determinism over “remove on slash.”
 
 **Batching vs forfeiture (§3):** The default batch (up to 15 epochs) is compatible with
@@ -1049,7 +1045,7 @@ amounts), bond post/slash reaction.
 1. Gate 6: announce `P` + present backing off-chain; ensure recognized before first emission.
 2. Wait until settlement epoch `E` closes (or batch unclaimed `E…`); apply §4.5 accumulator rule.
 3. Read public challenge state → build `work_claim` (channel 1).
-4. Locally compute `capped_P` and expected `reward_P(E)` via `Curve` + gate-1 `Σwork`.
+4. Locally compute `credited_P` and expected `reward_P(E)` from the gate-1 `Σwork`.
 5. Select ordinary backing UTXOs on `P`; build `MembershipOnlyBacking`.
 6. Assemble `txin_archival_reward_emission` + fee `txin_to_key` + stealth vouts.
 7. Broadcast; on confirm, wallet marks epochs claimed in local bond mirror.
