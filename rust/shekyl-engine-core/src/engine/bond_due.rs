@@ -12,19 +12,18 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use shekyl_curve_tree::{AssembleInput, ClientError, ReferenceBlock};
+use shekyl_curve_tree::{ClientError, ReferenceBlock};
 use shekyl_engine_file::WalletFile;
 use shekyl_engine_state::pending_post_block::{
     EntryGap, PendingBondPost, PendingPostState, PlanWait, PlannedPosture, SignAdmission,
 };
+use shekyl_engine_state::pscan_state::PFundingOutputRecord;
 use shekyl_engine_state::{FundingFate, StakeStage};
 use shekyl_tx_builder::TreeContext;
 use shekyl_types::{BlockHeight, ChainCount, GlobalOutputIndex, PCanonicalId, PSlot, TxHash};
 use tokio::sync::RwLock;
 
-use super::bond_assembly::{
-    BondAssemblyError, FundingInputContext, FundingSelection, SpentRecordsDurablyPruned,
-};
+use super::bond_assembly::{BondAssemblyError, FundingInputContext, SpentRecordsDurablyPruned};
 use super::bond_orchestrator::planned_holdings;
 use super::bond_plan::{canonical_reference, PlanAttempt};
 use super::curve_tree_actor::{CurveTreeHandle, CurveTreeHandleError};
@@ -44,8 +43,8 @@ use super::traits::{DaemonEngine, EconomicsEngine, LedgerEngine, PendingTxEngine
 use super::Engine;
 
 /// Why signing a stake at its due block did not complete: a reason the plan
-/// waits on, or an ending. Mapped once, here, from the fill, the sweep and
-/// the actor (BD-Q3 as ruled 2026-11-26).
+/// waits on, or an ending. Mapped once, here, from the fill, the funding
+/// and the actor (BD-Q3 as ruled 2026-11-26).
 #[derive(Debug)]
 pub(crate) enum DueBlock {
     /// The plan waits; the reason is recorded.
@@ -130,13 +129,20 @@ impl DueBlock {
         }
     }
 
-    /// The sweep's refusals: funding short of the bond plus the live fee is
-    /// the fee case; a tree or ledger behind is temporary.
-    pub(crate) fn from_sweep(e: BondAssemblyError) -> Self {
+    /// The funding's refusals: funding short of the bond plus the live fee is
+    /// the fee case; a tree, ledger or leaf behind is temporary. So is the
+    /// plan's output gone: the dispatch driver ends a plan whose funding was
+    /// spent before it signs one, so here the scan is behind it.
+    pub(crate) fn from_funding(e: BondAssemblyError) -> Self {
         match e {
             BondAssemblyError::InsufficientFunding { .. } => Self::Wait(PlanWait::FeeAboveFunding),
-            BondAssemblyError::ReferenceResyncing { .. } => Self::Wait(PlanWait::WalletBehind),
-            other => Self::assembly("funding sweep", other),
+            BondAssemblyError::ReferenceResyncing { .. }
+            | BondAssemblyError::OutputNotYetDrained { .. } => Self::Wait(PlanWait::WalletBehind),
+            BondAssemblyError::PlanFundingGone => {
+                tracing::warn!(reason = %e, "staking: a due stake was not signed");
+                Self::Wait(PlanWait::WalletBehind)
+            }
+            other => Self::assembly("funding", other),
         }
     }
 
@@ -173,7 +179,7 @@ impl DueBlock {
 struct HeldFunding {
     p_slot: PSlot,
     posture: PlannedPosture,
-    /// The row's own reservation, which the sweep may spend.
+    /// The row's own reservation: the one output the post spends.
     own: Vec<GlobalOutputIndex>,
 }
 
@@ -211,7 +217,7 @@ where
 {
     /// Sign `persona`'s stake at its due block (`ARCHIVAL_BOND_POST_DELAY.md`
     /// BD-Q3): fill the shards the bond owes, quote the fee at the live rate,
-    /// sweep the funding at a fresh canonical reference, assemble, prove and
+    /// take the plan's own funding at a fresh canonical reference, assemble, prove and
     /// sign inside the actor, and seal the signed post in place of the plan.
     /// The same path re-signs a post never sent whose reference has aged
     /// (Rule 1). The dispatch driver sends the sealed post in the same tick.
@@ -322,8 +328,8 @@ where
         }
         let canonical = canonical_reference(tip).ok_or(DueBlock::Wait(PlanWait::WalletBehind))?;
 
-        // The live fee snapshot, refused by name when unusable; the sweep
-        // prices the post on its own weight from it.
+        // The live fee snapshot, refused by name when unusable; the post is
+        // priced on its own weight from it.
         let estimates = daemon
             .get_fee_estimates()
             .await
@@ -360,15 +366,14 @@ where
             (g.curve_tree.clone(), tip_hash_at, g.ledger.bonded_slots())
         };
 
-        // The funding, swept at this block's reference. The plan's own
-        // reservation is its to spend, so it does not count against it.
+        // The plan's own funding, at this block's reference.
         let witness = SpentRecordsDurablyPruned::arm1_watch_pruning_live();
         let BondFunding {
-            selection,
+            record,
             reference,
             snapshot_generation,
             post,
-        } = Self::sweep_bond_funding(
+        } = Self::bond_funding_at(
             self_arc.clone(),
             &store,
             &curve_tree,
@@ -381,19 +386,14 @@ where
             &own,
         )
         .await
-        .map_err(DueBlock::from_sweep)?;
-        // The sweep anchors at the canonical reference for the clock the
+        .map_err(DueBlock::from_funding)?;
+        // The post anchors at the canonical reference for the clock the
         // driver sends on, so the first send carries reference age 6. The
         // wallet needs only to have reached that reference, not the tip: a
         // wallet whose tree has not reached it waits (`ReferenceResyncing`,
         // `WalletBehind`), and a tip that moves while the post is proved is
         // caught below.
-        let funded_through = selection
-            .records
-            .iter()
-            .map(|r| r.height)
-            .max()
-            .unwrap_or(BlockHeight::ZERO);
+        let funded_through = record.height;
 
         // The durable bond record the request wrote is the ticket's witness.
         let ticket = PersistedBondTicket::for_recorded_slot(&bonded, p_slot)
@@ -408,7 +408,7 @@ where
             handle,
             ticket,
             filled,
-            selection,
+            record,
             reference,
             post,
         )
@@ -465,8 +465,8 @@ where
     }
 
     /// Send the drain that empties a persona whose planned stake ended without
-    /// a bond (BD-Q3 as ruled 2026-11-26): the terminal sweep, to zero, with
-    /// no exit-fee reserve, under a [`NoExitOwed`] witness minted from the
+    /// a bond (BD-Q3 as ruled 2026-11-26): the terminal sweep of the plan's own
+    /// funding, with no exit-fee reserve, under a [`NoExitOwed`] witness minted from the
     /// pending block's [`EndedPlan`](shekyl_engine_state::EndedPlan). Any
     /// refusal — a fee above the funding, a drain already in flight, a node
     /// that cannot be read — waits for the next tick: there is no maximum,
@@ -534,7 +534,7 @@ where
         }
     }
 
-    /// Path-assemble the swept funding at `reference` and have the actor
+    /// Path-assemble the plan's funding at `reference` and have the actor
     /// assemble, prove and sign the post — the shared tail of signing at due.
     #[allow(clippy::too_many_arguments)] // the assembly's whole public input
     async fn assemble_signed_bond(
@@ -543,26 +543,11 @@ where
         handle: PersonaHandle,
         ticket: PersistedBondTicket,
         holdings: FilledHoldings,
-        selection: FundingSelection,
+        record: PFundingOutputRecord,
         reference: ReferenceBlock,
         post: PricedShape,
     ) -> Result<AssembledBondPost, StakeEngineError> {
-        // SA-R1-c (GF4b-2): the common-case bond consumes exactly ONE
-        // structured funding input; multi-tranche is a consciously LOGGED
-        // exception, never a silent one.
-        if selection.records.len() > 1 {
-            tracing::warn!(
-                swept_inputs = selection.records.len(),
-                "multi-input bond post: the common case is one structured funding \
-                 output; this post reveals its funding-input count on-chain (GF4b-2 \
-                 / SA-R1-c consciously-logged exception)"
-            );
-        }
-        let assemble_inputs: Vec<AssembleInput> = selection
-            .records
-            .iter()
-            .map(crate::engine::ownership::p_assemble_input)
-            .collect();
+        let assemble_inputs = vec![crate::engine::ownership::p_assemble_input(&record)];
         let paths = curve_tree
             .assemble_tx(reference, assemble_inputs)
             .await
@@ -581,8 +566,7 @@ where
                 },
                 other => BondAssemblyError::build("assemble_tx", format!("{other:?}")),
             })?;
-        // One path per input asked for, in that order, all to one tree: the
-        // batch's own properties (R-26), so the records zip with its paths.
+        // One path per input asked for (R-26): the one input's own path.
         let tree = paths.tree();
         let tree_ctx = TreeContext {
             reference_block: tree.reference_block,
@@ -591,9 +575,7 @@ where
         };
         // The operands copy each path; the batch stays for
         // [`super::signing_assembly::map_path_fault`] if the sign fails.
-        let funding: Vec<FundingInputContext> = selection
-            .records
-            .into_iter()
+        let funding: Vec<FundingInputContext> = std::iter::once(record)
             .zip(paths.paths().map(|(_, path)| membership_path_from(path)))
             .map(|(record, path)| FundingInputContext { record, path })
             .collect();

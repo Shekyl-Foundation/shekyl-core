@@ -70,6 +70,7 @@ use shekyl_daemon_rpc::submit::{
     SubmitTxKind,
 };
 use shekyl_fcmp::tree::SELENE_CHUNK_WIDTH;
+use shekyl_fcmp::wide_path::WidePath;
 use shekyl_fcmp::MAX_TREE_DEPTH;
 use shekyl_mempool::owner::{Answer, OfferReply};
 use shekyl_mempool::{judge, stateless, Admission, AtTip, Judged, KeyImages};
@@ -104,7 +105,9 @@ const TREE_OUTPUTS: usize = SELENE_CHUNK_WIDTH + 2;
 /// the accept/reject outcome for a fixed valid witness.
 const RNG_SEED: u64 = 0x5375_626d_6974_3031; // "Submit01"
 
-const INPUT_AMOUNT: u64 = 10_000_000_000;
+/// The fixtures' one input: 200 SKL, so the CompleteTree bond fixture
+/// (the tree bond, 100 SKL since `MARKET_STAKE_ENTRY.md` ABS-D1) is covered.
+const INPUT_AMOUNT: u64 = 200 * shekyl_units::ATOMIC_UNITS_PER_SKL;
 /// The fee: above what the relay floor (CEN-M3) charges these fixtures at
 /// the harness chain's penalty-free median, as an honest wallet's fee is,
 /// so the door's policy step admits the valid spend and bond post, and every
@@ -445,11 +448,23 @@ struct FundingSetup {
     key_image: [u8; 32],
     /// The funding slot's derived hybrid PQC public key (leaf-bound).
     pqc_pk: Vec<u8>,
+    /// A second output of the wallet's under the same reference: a release
+    /// spends two.
+    second: Funded,
     tree_ctx: TreeContext,
     tree_root: [u8; 32],
     other_root: [u8; 32],
     reference_height: u64,
     lmdb_depth: u8,
+}
+
+/// One output of the wallet's, ready to spend.
+#[derive(Clone)]
+struct Funded {
+    spend_input: SpendInput,
+    key_image: [u8; 32],
+    /// The slot's derived hybrid PQC public key (leaf-bound).
+    pqc_pk: Vec<u8>,
 }
 
 static SETUP: OnceLock<FundingSetup> = OnceLock::new();
@@ -458,55 +473,81 @@ fn setup() -> &'static FundingSetup {
     SETUP.get_or_init(build_funding_setup)
 }
 
+/// The wallet's outputs the funding tree opens: one for a spend or a join,
+/// both for a release.
+const SPENT_OUTPUTS: u64 = 2;
+
+/// `output`, at `index` in the genesis coinbase, recovered as the wallet's
+/// and ready to spend down `path`.
+fn funded(wallet: &Wallet, output: &OutputData, index: u64, path: WidePath) -> Funded {
+    let combined_ss = recover_combined_ss(
+        &wallet.x25519_sk,
+        &wallet.ml_kem_dk,
+        &output.kem_ciphertext_x25519,
+        &output.kem_ciphertext_ml_kem,
+    )
+    .expect("recover combined shared secret");
+    let hp_of_o = shekyl_curve_generators::biased_hash_to_point(output.output_key)
+        .compress()
+        .to_bytes();
+    let ki = compute_output_key_image(&combined_ss.0, index, &wallet.spend_secret, &hp_of_o)
+        .expect("compute key image");
+    Funded {
+        key_image: *ki.key_image.as_bytes(),
+        pqc_pk: derive_pqc_public_key(&combined_ss.0, index).expect("derive hybrid public key"),
+        spend_input: SpendInput {
+            output_key: output.output_key,
+            commitment: output.commitment,
+            amount: AtomicUnits::from_raw(INPUT_AMOUNT),
+            spend_key_x: *ki.spend_secret_x,
+            spend_key_y: output.y,
+            commitment_mask: output.z,
+            combined_ss: combined_ss.0.to_vec(),
+            output_index: index,
+            path,
+        },
+    }
+}
+
 fn build_funding_setup() -> FundingSetup {
     // ── Wallet + the spent output (fcmp_spend_e2e stages 1–5, depth-2) ──
     let mut rng = ChaCha20Rng::seed_from_u64(RNG_SEED);
     let wallet = random_wallet(&mut rng);
-    let spent_index: u64 = 0;
-
     let tx_secret = TxKey::seeded(Scalar::random(&mut rng).to_bytes());
-    let spent = construct_output(
-        tx_secret
-            .output_positions(usize::try_from(spent_index).unwrap() + 1)
-            .at(spent_index)
-            .unwrap(),
-        &wallet.x25519_pk,
-        &wallet.ml_kem_ek,
-        &wallet.spend_public,
-        INPUT_AMOUNT,
-    )
-    .expect("construct spent output");
+    let spent: Vec<OutputData> = (0..SPENT_OUTPUTS)
+        .map(|index| {
+            construct_output(
+                tx_secret
+                    .output_positions(usize::try_from(SPENT_OUTPUTS).unwrap())
+                    .at(index)
+                    .unwrap(),
+                &wallet.x25519_pk,
+                &wallet.ml_kem_ek,
+                &wallet.spend_public,
+                INPUT_AMOUNT,
+            )
+            .expect("construct spent output")
+        })
+        .collect();
 
-    let combined_ss = recover_combined_ss(
-        &wallet.x25519_sk,
-        &wallet.ml_kem_dk,
-        &spent.kem_ciphertext_x25519,
-        &spent.kem_ciphertext_ml_kem,
-    )
-    .expect("recover combined shared secret");
-
-    let hp_of_o = shekyl_curve_generators::biased_hash_to_point(spent.output_key)
-        .compress()
-        .to_bytes();
-    let ki = compute_output_key_image(&combined_ss.0, spent_index, &wallet.spend_secret, &hp_of_o)
-        .expect("compute key image");
-
-    // Genesis coinbase: the spent output at vout 0 plus decoys — one chunk
-    // overflowed, so the tree is depth 2. Every decoy shares the spent
+    // Genesis coinbase: the spent outputs first, then decoys — one chunk
+    // overflowed, so the tree is depth 2. Every decoy shares the first spent
     // output's (valid) 0x07 entry; distinct O/C points keep leaf hashes
     // distinct.
-    let spent_entry = spent.pqc_leaf.entry_bytes();
+    let spent_entry = spent[0].pqc_leaf.entry_bytes();
     let mut genesis_outputs: Vec<RawOutput> = Vec::with_capacity(TREE_OUTPUTS);
     let mut genesis_blob: Vec<u8> = Vec::with_capacity(TREE_OUTPUTS * 64);
-    genesis_outputs.push(RawOutput {
-        output_key: shekyl_curve_tree::OneTimePubkey::from_bytes(spent.output_key),
-        commitment: Some(shekyl_curve_tree::CommitmentBytes::from_bytes(
-            spent.commitment,
-        )),
-        target: TargetKind::TaggedKey,
-    });
-    genesis_blob.extend_from_slice(&spent_entry);
-    for _ in 1..TREE_OUTPUTS {
+    for output in &spent {
+        genesis_outputs.push(RawOutput {
+            output_key: shekyl_curve_tree::OneTimePubkey::from_bytes(output.output_key),
+            commitment: Some(shekyl_curve_tree::CommitmentBytes::from_bytes(
+                output.commitment,
+            )),
+            target: TargetKind::TaggedKey,
+        });
+        genesis_blob.extend_from_slice(&output.pqc_leaf.entry_bytes());
+    }
+    for _ in spent.len()..TREE_OUTPUTS {
         genesis_outputs.push(RawOutput {
             output_key: shekyl_curve_tree::OneTimePubkey::from_bytes(random_point(&mut rng)),
             commitment: Some(shekyl_curve_tree::CommitmentBytes::from_bytes(
@@ -578,43 +619,38 @@ fn build_funding_setup() -> FundingSetup {
         curve_tree_root: tree_root,
         block_hash: TreeHash::from_bytes([0xAB; 32]),
     };
-    let target = AssembleInput {
-        gindex: Gindex::from_raw(spent_index),
-        output_key: shekyl_curve_tree::OneTimePubkey::from_bytes(spent.output_key),
-        commitment: shekyl_curve_tree::CommitmentBytes::from_bytes(spent.commitment),
-    };
-    // The wallet tells its tree which output is its own before it asks for
-    // the path, as the engine's curve-tree actor does: assembly reads what
+    let targets: Vec<AssembleInput> = (0..SPENT_OUTPUTS)
+        .zip(&spent)
+        .map(|(index, output)| AssembleInput {
+            gindex: Gindex::from_raw(index),
+            output_key: shekyl_curve_tree::OneTimePubkey::from_bytes(output.output_key),
+            commitment: shekyl_curve_tree::CommitmentBytes::from_bytes(output.commitment),
+        })
+        .collect();
+    // The wallet tells its tree which outputs are its own before it asks for
+    // the paths, as the engine's curve-tree actor does: assembly reads what
     // was captured for a registered output and has no other route.
+    let owned: Vec<_> = targets.iter().map(|t| (t.gindex, t.output_key)).collect();
     client
-        .sync_owned(&[(target.gindex, target.output_key)])
-        .expect("register the spent output");
+        .sync_owned(&owned)
+        .expect("register the spent outputs");
     let paths = client
-        .assemble_paths(std::slice::from_ref(&target), &reference)
-        .expect("assemble membership path");
+        .assemble_paths(&targets, &reference)
+        .expect("assemble membership paths");
     let tree = paths.tree();
-    let (_, path) = paths.into_paths().next().expect("one input, one path");
-    let path = path.into_parts();
-    assert_eq!(
-        path.c1.len() + path.c2.len() + 1,
-        usize::from(tree.tree_depth),
-        "C3 invariant: c1 + c2 + 1 (leaf) == tree_depth"
+    let mut coins = (0..SPENT_OUTPUTS).zip(&spent).zip(paths.into_paths()).map(
+        |((index, output), (_, path))| {
+            let path = path.into_parts();
+            assert_eq!(
+                path.c1.len() + path.c2.len() + 1,
+                usize::from(tree.tree_depth),
+                "C3 invariant: c1 + c2 + 1 (leaf) == tree_depth"
+            );
+            funded(&wallet, output, index, path)
+        },
     );
-
-    let spend_input = SpendInput {
-        output_key: spent.output_key,
-        commitment: spent.commitment,
-        amount: AtomicUnits::from_raw(INPUT_AMOUNT),
-        spend_key_x: *ki.spend_secret_x,
-        spend_key_y: spent.y,
-        commitment_mask: spent.z,
-        combined_ss: combined_ss.0.to_vec(),
-        output_index: spent_index,
-        path,
-    };
-
-    let pqc_pk =
-        derive_pqc_public_key(&combined_ss.0, spent_index).expect("derive hybrid public key");
+    let first = coins.next().expect("the spend's output");
+    let second = coins.next().expect("the release's second output");
     let tree_ctx = TreeContext {
         reference_block: tree.reference_block,
         tree_root: tree.tree_root,
@@ -623,9 +659,10 @@ fn build_funding_setup() -> FundingSetup {
 
     FundingSetup {
         wallet,
-        key_image: *ki.key_image.as_bytes(),
-        spend_input,
-        pqc_pk,
+        key_image: first.key_image,
+        spend_input: first.spend_input,
+        pqc_pk: first.pqc_pk,
+        second,
         tree_ctx,
         tree_root: tree_root.to_bytes(),
         other_root: other_root.to_bytes(),
@@ -1130,7 +1167,18 @@ fn build_release_fixture(auth_key: ReleaseAuthKey) -> ReleaseFixture {
     let su = setup();
     let mut rng = ChaCha20Rng::seed_from_u64(RNG_SEED ^ 0x03);
     let wallet = &su.wallet;
-    let spend_input = su.spend_input.clone();
+    // A release spends the persona's pair (CEN-H22), in CEN-I5's order.
+    let mut pair = [
+        Funded {
+            spend_input: su.spend_input.clone(),
+            key_image: su.key_image,
+            pqc_pk: su.pqc_pk.clone(),
+        },
+        su.second.clone(),
+    ];
+    pair.sort_by_key(|coin| std::cmp::Reverse(coin.key_image));
+    let key_images = pair.each_ref().map(|coin| coin.key_image);
+    let spend_inputs = pair.each_ref().map(|coin| coin.spend_input.clone());
 
     let p_keys = derive_archival_p_keys(
         &[0x5B; shekyl_crypto_pq::account::MASTER_SEED_BYTES],
@@ -1154,7 +1202,8 @@ fn build_release_fixture(auth_key: ReleaseAuthKey) -> ReleaseFixture {
 
     // Debit funding rule: funding + debit == outputs + fee. The released
     // collateral is a SOURCE, so it enlarges the output side.
-    let out_total = INPUT_AMOUNT + record_bonded_total - FEE;
+    let funding = INPUT_AMOUNT * SPENT_OUTPUTS;
+    let out_total = funding + record_bonded_total - FEE;
     let dest_secret = TxKey::seeded(Scalar::random(&mut rng).to_bytes());
     let change_a_amount = out_total / 2;
     let change_b_amount = out_total - change_a_amount;
@@ -1179,7 +1228,7 @@ fn build_release_fixture(auth_key: ReleaseAuthKey) -> ReleaseFixture {
         pack_output_info(&change_b, change_b_amount),
     ];
     verify_debit_funding(
-        AtomicUnits::from_raw(INPUT_AMOUNT),
+        AtomicUnits::from_raw(funding),
         AtomicUnits::from_raw(out_total),
         AtomicUnits::from_raw(FEE),
         &built,
@@ -1214,7 +1263,7 @@ fn build_release_fixture(auth_key: ReleaseAuthKey) -> ReleaseFixture {
         Some(change_b.view_tag_prefilter),
     ];
     let tx_prefix_hash = tx_prefix_hash_from_parts_with_extra(
-        &[su.key_image],
+        &key_images,
         &extra_inputs,
         &output_keys,
         &[0, 0],
@@ -1226,7 +1275,7 @@ fn build_release_fixture(auth_key: ReleaseAuthKey) -> ReleaseFixture {
     let signed = sign_transaction_with_terms(
         &NETWORK,
         tx_prefix_hash,
-        std::slice::from_ref(&spend_input),
+        &spend_inputs,
         &outputs,
         AtomicUnits::from_raw(FEE),
         &[built.debit_term()],
@@ -1245,7 +1294,7 @@ fn build_release_fixture(auth_key: ReleaseAuthKey) -> ReleaseFixture {
         ReleaseAuthKey::Identity => identity_pk.clone(),
     };
     let mut wire_input = WireEncodeInput {
-        key_images: vec![su.key_image],
+        key_images: key_images.to_vec(),
         extra_inputs,
         output_keys: output_keys.to_vec(),
         output_amounts: vec![0, 0],
@@ -1261,26 +1310,24 @@ fn build_release_fixture(auth_key: ReleaseAuthKey) -> ReleaseFixture {
             .expect("re-read the signed Bp+"),
         reference_block: signed.reference_block,
         fcmp_proof: signed.fcmp_proof.clone(),
-        pqc_auths: vec![
-            BuilderPqcAuth {
+        pqc_auths: pair
+            .iter()
+            .map(|coin| coin.pqc_pk.clone())
+            .chain([slot_pk.clone()])
+            .map(|public_key| BuilderPqcAuth {
                 auth_version: shekyl_tx_builder::PQC_AUTH_VERSION,
                 scheme: shekyl_tx_builder::PqcScheme::Single,
                 signature: Vec::new(),
-                public_key: su.pqc_pk.clone(),
-            },
-            BuilderPqcAuth {
-                auth_version: shekyl_tx_builder::PQC_AUTH_VERSION,
-                scheme: shekyl_tx_builder::PqcScheme::Single,
-                signature: Vec::new(),
-                public_key: slot_pk.clone(),
-            },
-        ],
+                public_key,
+            })
+            .collect(),
         fcmp_layers: signed.tree_depth,
     };
     let payload_hashes =
         phase1_payload_hashes(&wire_input, &NETWORK).expect("phase-1 payload hashes");
-    let mut pqc_auths = sign_pqc_auths(&payload_hashes[..1], std::slice::from_ref(&spend_input))
-        .expect("phase-2 PQC auth signing (funding slot)");
+    let (bond_payload, spend_payloads) = payload_hashes.split_last().expect("a slot per input");
+    let mut pqc_auths = sign_pqc_auths(spend_payloads, &spend_inputs)
+        .expect("phase-2 PQC auth signing (funding slots)");
     let slot_sk = match auth_key {
         ReleaseAuthKey::BondSpend
         | ReleaseAuthKey::VinStaticsDoomed
@@ -1297,7 +1344,7 @@ fn build_release_fixture(auth_key: ReleaseAuthKey) -> ReleaseFixture {
         .sign(
             slot_sk,
             shekyl_crypto_pq::signature::SCHEME_DOMAIN_PQC_AUTH_TX,
-            payload_hashes[1].as_bytes(),
+            bond_payload.as_bytes(),
         )
         .expect("sign the bond slot payload hash");
     pqc_auths.push(BuilderPqcAuth {
@@ -1309,7 +1356,7 @@ fn build_release_fixture(auth_key: ReleaseAuthKey) -> ReleaseFixture {
         public_key: slot_pk.clone(),
     });
     if auth_key == ReleaseAuthKey::FundingSignatureMalleated {
-        // Flip one byte of the FUNDING slot's signature. Every signing payload
+        // Flip one byte of a FUNDING slot's signature. Every signing payload
         // is header-only, so no slot's signature covers this byte — the bond
         // slot stays valid — but `PqcAuth::write` feeds the txid, so the
         // transaction id changes.

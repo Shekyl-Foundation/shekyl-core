@@ -276,11 +276,12 @@ impl core::fmt::Display for ClaimRefused {
 impl std::error::Error for ClaimRefused {}
 
 // A block's claim is at most `CEILING`, far below what bonds can lock: a
-// running total within the bondable maximum plus one block stays inside
-// `u64`, since the maximum is at most half of it (the floor is at least 2).
+// running total within a bondable maximum plus one block stays inside
+// `u64`, since each maximum is at most half of it (the floor and the tree
+// bond are each at least 2).
 const _: () = assert!(
-    ClaimedJoins::CEILING.shards <= Shipped::SET.bondable_max()
-        && ClaimedJoins::CEILING.trees <= Shipped::SET.bondable_max()
+    ClaimedJoins::CEILING.shards <= Shipped::SET.pairs_max()
+        && ClaimedJoins::CEILING.trees <= Shipped::SET.support_max()
 );
 
 /// The shards and complete trees several blocks claim, each held to what

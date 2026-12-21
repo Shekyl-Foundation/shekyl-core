@@ -12,6 +12,8 @@
 #   S2               the two-input spend's first input's blind
 #   S9               the shard fill's parallel spends
 #   S5               the join's bond slot (the persona's signing seed)
+#   S1, S3, S5, S6   again on the persona's funding and the join that spends
+#                    it
 #   S7, S8           the served epoch: draws committed, bundles with
 #                    receipts filed and admitted
 #   S4               the emission claim's backing proof
@@ -43,6 +45,12 @@ blocks = 80
 event = "first-spend-2in"
 do = "spend"
 inputs = 2
+
+# The join's one funding output.
+[[step]]
+do = "fund"
+persona = 0
+shards = [0]
 
 [[step]]
 do = "fill-shards"

@@ -20,6 +20,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Mutex;
 
+use shekyl_archival_retention::persona_shape::PERSONA_SPENDS;
 use shekyl_chain_rules::harness::fixture;
 use shekyl_chain_rules::{Candidate, ChainValid, Corrupt, RuleSet};
 use shekyl_crypto_pq::held_key_image::HeldKeyImage;
@@ -67,8 +68,8 @@ pub(in super::super) enum Listed {
     /// row.
     Join { slot: u32 },
     /// A **real Release** of the persona at `slot`'s whole bond,
-    /// `bonded_total`, riding the zero-fee spend a join rides
-    /// ([`Grown::release`]). CEN-J16 judges it over the record the chain
+    /// `bonded_total`, riding a zero-fee spend of two coinbases
+    /// ([`Grown::release`]), so the block needs two matured. CEN-J16 judges it over the record the chain
     /// holds, so the persona must have joined in an earlier block.
     Release { slot: u32, bonded_total: u64 },
     /// A **real compact join**: [`Listed::Join`] with the persona at
@@ -270,14 +271,14 @@ pub(in super::super) struct Grown {
     /// reads the image a block spent off the chain ([`Self::images_at`])
     /// rather than naming it.
     images: Vec<Vec<[u8; 32]>>,
-    /// Spends built by [`Self::spend_posting`] and not yet recorded: the key
-    /// image each carries, to the coinbase height it reserves.
+    /// The coinbase heights taken by spends [`Self::spend_posting`] built and
+    /// no block has recorded yet.
     /// [`Self::spend`] skips these coinbases, so two spends for one block
     /// differ. [`Self::record`] forgets the reservation. A spend the block
     /// did not list was not spent. What a connected block did spend is its
     /// listed image looked up in `held_coinbases`, whether or not this
     /// chain built the spend.
-    building: BTreeMap<[u8; 32], u64>,
+    building: BTreeSet<u64>,
     /// Coinbases the miner holds, by key image. A replayed forged chain
     /// ([`super::super::forged_fill`]) built none of its spends; the
     /// listed image is how that chain names the coinbase it took.
@@ -303,7 +304,7 @@ impl Grown {
             spent: BTreeSet::new(),
             spent_at: Vec::new(),
             images: Vec::new(),
-            building: BTreeMap::new(),
+            building: BTreeSet::new(),
             held_coinbases: HeldCoinbases::new(),
         }
     }
@@ -383,31 +384,42 @@ impl Grown {
 
     /// A real Release for the block connecting next — [`Listed::Release`]:
     /// the persona at `slot`'s production Release of `bonded_total`
-    /// ([`Persona::release`]), riding a zero-fee spend of the lowest
-    /// matured unspent coinbase, as [`Self::join`]'s post does.
+    /// ([`Persona::release`]), riding a zero-fee spend of the two lowest
+    /// matured unspent coinbases: a release spends two (CEN-H22).
     pub(in super::super) fn release(&mut self, slot: u32, bonded_total: u64) -> Transaction {
-        let coinbase = self.next_coinbase();
+        let coinbases = self.next_coinbases::<PERSONA_SPENDS>();
         let persona = self.identity.persona(slot);
         let bond = persona.release(bonded_total);
-        self.spend_posting(coinbase, 0, Some(&bond))
+        self.spends_posting(&coinbases, 0, Some(&bond))
     }
 
     /// The lowest matured coinbase no block spent and no spend built for
-    /// this block took. Panics when none has matured: the chain is below
-    /// `FIRST_SPEND_HEIGHT`, or the block lists more spends than
-    /// [`height_maturing`] allows at its height.
+    /// this block took.
     fn next_coinbase(&self) -> u64 {
-        self.matured()
+        let [coinbase] = self.next_coinbases();
+        coinbase
+    }
+
+    /// The `N` lowest matured coinbases no block spent and no spend built
+    /// for this block took. Panics when fewer have matured: the chain is
+    /// below `FIRST_SPEND_HEIGHT`, or the block lists more spends than
+    /// [`height_maturing`] allows at its height.
+    fn next_coinbases<const N: usize>(&self) -> [u64; N] {
+        let free: Vec<u64> = self
+            .matured()
             .into_iter()
-            .find(|h| !self.building.values().any(|b| b == h))
-            .unwrap_or_else(|| {
-                panic!(
-                    "no coinbase has matured unspent for height {}: the first spend sits at \
-                     {FIRST_SPEND_HEIGHT}, and a block at height h finds at most \
-                     h − {FIRST_SPEND_HEIGHT} + 1 matured",
-                    self.height()
-                )
-            })
+            .filter(|h| !self.building.contains(h))
+            .take(N)
+            .collect();
+        free.try_into().unwrap_or_else(|found: Vec<u64>| {
+            panic!(
+                "{} of {N} coinbases matured unspent for height {}: the first spend sits at \
+                 {FIRST_SPEND_HEIGHT}, and a block at height h finds at most \
+                 h − {FIRST_SPEND_HEIGHT} + 1 matured",
+                found.len(),
+                self.height()
+            )
+        })
     }
 
     /// A real spend for the block connecting next of block `coinbase`'s
@@ -444,6 +456,17 @@ impl Grown {
         fee: u64,
         bond: Option<&PostedBond<'_>>,
     ) -> Transaction {
+        self.spends_posting(&[coinbase], fee, bond)
+    }
+
+    /// [`Self::spend_posting`] over `coinbases`, which a post may take two
+    /// of.
+    fn spends_posting(
+        &mut self,
+        coinbases: &[u64],
+        fee: u64,
+        bond: Option<&PostedBond<'_>>,
+    ) -> Transaction {
         let connecting = self.height().to_raw();
         let reference = shekyl_chain_rules::newest_admissible_reference(self.height())
             .expect("a spending height has a reference");
@@ -456,7 +479,7 @@ impl Grown {
         });
         let key = ProvedKey {
             reference: self.hashes[at(reference)],
-            coinbase,
+            coinbases: coinbases.to_vec(),
             connecting,
             fee,
             bond_wire: posted,
@@ -467,16 +490,27 @@ impl Grown {
         let tx = proved
             .entry(key)
             .or_insert_with(|| {
-                self.spender.spend_coinbase_posting(
-                    self.identity.miner(),
-                    BlockHeight::from_raw(coinbase),
-                    BlockHeight::from_raw(connecting),
-                    fee,
-                    bond,
-                )
+                let miner = self.identity.miner();
+                let connecting = BlockHeight::from_raw(connecting);
+                match (coinbases, bond) {
+                    (&[coinbase], bond) => self.spender.spend_coinbase_posting(
+                        miner,
+                        BlockHeight::from_raw(coinbase),
+                        connecting,
+                        fee,
+                        bond,
+                    ),
+                    (several, Some(bond)) => {
+                        let heights: Vec<BlockHeight> =
+                            several.iter().map(|&h| BlockHeight::from_raw(h)).collect();
+                        self.spender
+                            .spend_coinbases_posting(miner, &heights, connecting, fee, bond)
+                    }
+                    (_, None) => unreachable!("only a post takes several coinbases"),
+                }
             })
             .clone();
-        self.building.insert(spent_image(&tx), coinbase);
+        self.building.extend(coinbases);
         tx
     }
 
@@ -812,15 +846,6 @@ pub(in super::super) fn grown_over<'a>(
     grown
 }
 
-/// The spent key image of a built spend ([`Grown::spend_posting`]'s
-/// shape): one `ToKey` input, with a bond post beside it or not.
-fn spent_image(tx: &Transaction) -> [u8; 32] {
-    match key_images(tx).as_slice() {
-        [key_image] => *key_image,
-        _ => panic!("a built spend has one ToKey input"),
-    }
-}
-
 /// The key images a transaction's inputs carry — what a block's digest and
 /// the spent-image rows record ([`Grown`] builds the spends, so a test
 /// reads the images off the connected bodies rather than naming them).
@@ -857,7 +882,7 @@ pub(in super::super) fn output_of(tx: &Transaction, vout: usize) -> ([u8; 32], [
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 struct ProvedKey {
     reference: BlockHash,
-    coinbase: u64,
+    coinbases: Vec<u64>,
     connecting: u64,
     fee: u64,
     bond_wire: Option<Vec<u8>>,

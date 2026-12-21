@@ -737,6 +737,11 @@ a later maintainer to drop the vehicle and then the field, silently moving the
 claim's spendable backing window. The row is deleted from the kept table; the
 field is simply live.
 
+*(2026-12-19: that consumer is gone. A claim spends the persona's pair
+(`MARKET_STAKE_ENTRY.md` SL-D13), so no post height bounds it. The field's
+reader is the phantom GC's reconcile, whose `Present` verdict carries the
+height.)*
+
 **Method defect the correction exposes, and the fix applied to the rest of the
 table.** The original pass grepped for the *word* reader instead of applying
 the definition above. Several kept fields are touched on the rule-118

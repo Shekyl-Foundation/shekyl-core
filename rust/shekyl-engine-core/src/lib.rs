@@ -246,6 +246,7 @@ pub mod __test_helpers {
     ) -> shekyl_engine_state::pscan_state::PFundingOutputRecord {
         shekyl_engine_state::pscan_state::PFundingOutputRecord {
             p_slot: shekyl_types::PSlot::from_raw(p_slot),
+            tx_hash: shekyl_types::TxHash::from_bytes([0xF7; 32]),
             index_in_transaction: 0,
             gindex: shekyl_types::GlobalOutputIndex::from_raw(gindex),
             output_key: [1u8; 32],

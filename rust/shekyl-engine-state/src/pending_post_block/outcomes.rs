@@ -325,7 +325,7 @@ impl PendingPostBlock {
             state: record.state,
             reference_height: record.reference_height,
             terminal: record.terminal,
-            reserved: record.fee_gindexes.as_slice(),
+            reserved: record.spent_gindexes.as_slice(),
             sign_wait: None,
         });
         let drains = self.drains.iter().map(|record| SealedRecord {
@@ -485,7 +485,7 @@ impl PendingPostBlock {
                 record.state,
                 record.reference_height,
                 record.terminal,
-                &record.fee_gindexes,
+                &record.spent_gindexes,
             )
         });
         self.drains.retain(|record| {
@@ -612,7 +612,7 @@ mod tests {
         PendingEmissionClaim {
             persona: PCanonicalId::from_bytes([persona_byte; 32]),
             tx_bytes: vec![0xCD; 16],
-            fee_gindexes: gindexes(fee),
+            spent_gindexes: gindexes(fee),
             state: PendingPostState::Pending,
             reference_height: TEST_REFERENCE,
             terminal: None,

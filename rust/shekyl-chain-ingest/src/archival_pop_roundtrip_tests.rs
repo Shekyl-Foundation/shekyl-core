@@ -41,7 +41,7 @@ use crate::archival_slash_tests::{run_slash_chain, ConnectMode};
 use crate::chain_drive::{
     catch_up, priced_emission_claim, spender_owning_before, Driven, EmissionClaimParts,
 };
-use crate::emission_assembly::ClaimTerms;
+use crate::emission_assembly::{pair_paid_by, ClaimTerms, PersonaPair};
 use crate::forged_fill::{self, FIRST_POST_COINBASE};
 use crate::scenario::{FreeHash, Mined, Scenario, StepOutcome};
 use crate::scenario_archival::{shard_set, Persona};
@@ -119,7 +119,7 @@ async fn a_claim_chain_pops_and_reconnects_at_every_block_from_the_joins_on() {
         drive.scenario.network_id(),
         &drive.chain,
         facts.join_height,
-        &[facts.backing_key, facts.fee_key],
+        &[facts.backing_key, facts.other_key],
     );
     let claim_tx = price_trees_claim(
         &mut drive.scenario,
@@ -201,8 +201,8 @@ async fn a_slash_and_reinstate_chain_pops_and_reconnects_at_every_block_from_the
 /// epoch: this chain serves two epochs, and each close has its own budget.
 struct StraddleClaim<'a> {
     persona: &'a Persona,
-    backing_key: [u8; 32],
-    fee_key: [u8; 32],
+    /// The persona's two coins the claim spends: `(backing, other)`.
+    pair: PersonaPair,
     join_epoch: SettlementEpoch,
     close_height: BlockHeight,
     epoch: SettlementEpoch,
@@ -266,8 +266,8 @@ async fn claim_of(
             spender,
             owner: &owner,
             keys: claim.persona.keys(),
-            backing_key: claim.backing_key,
-            fee_key: claim.fee_key,
+            backing_key: claim.pair.backing,
+            other_key: claim.pair.other,
             terms: ClaimTerms {
                 holdings: shard_set(vec![0]),
                 settlement_epochs: vec![claim.epoch.to_raw()],
@@ -338,12 +338,11 @@ async fn a_popped_claim_restores_the_epoch_its_prune_dropped_and_a_second_claim_
     let mut spender = Spender::on(scenario.network_id(), &mined);
     let mut seen = mined.len();
 
-    // The join rides the first post coinbase, paying the persona the claims'
-    // backing and the first claim's fee; the next two pay the other two fees, each
-    // in its own block (the spender draws output keys from the height).
+    // The join rides the first post coinbase, paying the persona its two
+    // coins; each claim spends the pair the transaction before it paid
+    // (SL-D13), so the claims chain through the persona's outputs.
     let persona = Persona::on(Network::Regtest, 1);
     let recipient = Recipient::persona(persona.keys());
-    let mut fee_keys = Vec::new();
     let funding = spender.spend_coinbase_to(
         scenario.wallet(),
         BlockHeight::from_raw(FIRST_POST_COINBASE),
@@ -352,35 +351,16 @@ async fn a_popped_claim_restores_the_epoch_its_prune_dropped_and_a_second_claim_
         Some(&persona.join(shard_set(vec![0]), ENDPOINT)),
         &recipient,
     );
-    let backing_key = funding.prefix.outputs[0].key;
-    spender.own(backing_key);
-    fee_keys.push(funding.prefix.outputs[1].key);
-    spender.own(fee_keys[0]);
+    let joined_pair = pair_paid_by(&funding);
+    joined_pair
+        .into_spends()
+        .into_iter()
+        .for_each(|key| spender.own(key));
     let block = scenario
         .mine_listing(vec![funding])
         .await
         .unwrap_or_else(|outcome| panic!("the join connects: {outcome}"));
     mined.push(block);
-    for coinbase in FIRST_POST_COINBASE + 1..=FIRST_POST_COINBASE + 2 {
-        catch_up(&mut spender, &mined, &mut seen);
-        let height = BlockHeight::from_raw(u64::try_from(mined.len()).expect("a height"));
-        let paying = spender.spend_coinbase_to(
-            scenario.wallet(),
-            BlockHeight::from_raw(coinbase),
-            height,
-            FEE,
-            None,
-            &recipient,
-        );
-        let fee_key = paying.prefix.outputs[1].key;
-        spender.own(fee_key);
-        fee_keys.push(fee_key);
-        let block = scenario
-            .mine_listing(vec![paying])
-            .await
-            .unwrap_or_else(|outcome| panic!("fee funding {coinbase} connects: {outcome}"));
-        mined.push(block);
-    }
     let join_epoch = schedule.epoch_at(join_height);
     let e_old = SettlementEpoch::from_raw(join_epoch.to_raw() + 1);
     let e_new = SettlementEpoch::from_raw(e_old.to_raw() + window - 1);
@@ -398,13 +378,12 @@ async fn a_popped_claim_restores_the_epoch_its_prune_dropped_and_a_second_claim_
     (scenario, mined) = mine_serving(scenario, mined, &witness, &[&persona], after(e_old)).await;
     assert_issued_pair(&scenario, e_old, (persona.id(), shard));
 
-    let claim = |fee_index: usize,
+    let claim = |pair: PersonaPair,
                  epoch: SettlementEpoch,
                  connecting: BlockHeight,
                  tx_key: [u8; 32]| StraddleClaim {
         persona: &persona,
-        backing_key,
-        fee_key: fee_keys[fee_index],
+        pair,
         join_epoch,
         close_height: closed.close_height,
         epoch,
@@ -421,9 +400,15 @@ async fn a_popped_claim_restores_the_epoch_its_prune_dropped_and_a_second_claim_
         &mut scenario,
         &spender,
         &mined,
-        &claim(0, e_old, first_connecting, STRADDLE_FIRST_TX_KEY),
+        &claim(joined_pair, e_old, first_connecting, STRADDLE_FIRST_TX_KEY),
     )
     .await;
+    // The first claim's outputs are the persona's pair from here on.
+    let claimed_pair = pair_paid_by(&first);
+    claimed_pair
+        .into_spends()
+        .into_iter()
+        .for_each(|key| spender.own(key));
     let block = scenario
         .mine_listing(vec![first])
         .await
@@ -463,7 +448,12 @@ async fn a_popped_claim_restores_the_epoch_its_prune_dropped_and_a_second_claim_
         &mut scenario,
         &spender,
         &mined,
-        &claim(1, e_new, second_connecting, STRADDLE_SECOND_TX_KEY),
+        &claim(
+            claimed_pair,
+            e_new,
+            second_connecting,
+            STRADDLE_SECOND_TX_KEY,
+        ),
     )
     .await;
     let block = scenario
@@ -494,12 +484,12 @@ async fn a_popped_claim_restores_the_epoch_its_prune_dropped_and_a_second_claim_
         "E_old is inside the window again"
     );
 
-    // 4. A fresh claim of `E_old` is refused, at the transaction. The
-    // spender is rebuilt over the surviving chain, watching the persona's
-    // outputs from before the blocks that paid them.
-    let again_claim = claim(2, e_old, rebuilt, STRADDLE_AGAIN_TX_KEY);
-    let mut owned = vec![backing_key];
-    owned.extend(fee_keys);
+    // 4. A fresh claim of `E_old` is refused, at the transaction. It spends
+    // the pair the surviving first claim paid, as the popped second claim
+    // did. The spender is rebuilt over the surviving chain, watching the
+    // persona's outputs from before the blocks that paid them.
+    let again_claim = claim(claimed_pair, e_old, rebuilt, STRADDLE_AGAIN_TX_KEY);
+    let owned = [joined_pair.into_spends(), claimed_pair.into_spends()].concat();
     let spender = spender_owning_before(scenario.network_id(), &mined, join_height, &owned);
     let again = claim_of(&mut scenario, &spender, &mined, &again_claim).await;
     match scenario.mine_listing(vec![again]).await {

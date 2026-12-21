@@ -26,8 +26,9 @@ const _: () = assert!(
 
 use crate::bond_wire::{HoldingsDescriptor, HoldingsKind, MAX_HOLDINGS_SHARDS};
 
-/// Minimum bonded collateral for `holdings` at join-Market (gate-4 §3.2 `== bond_floor` pin),
-/// at `params`' floor.
+/// Minimum bonded collateral for `holdings` at join-Market (gate-4 §3.2 `== bond_floor` pin):
+/// `params`' per-shard floor times the named shards, or for a `CompleteTree`
+/// the tree bond alone, whatever its shards (ABS-D1).
 ///
 /// Returns `0` when holdings are structurally invalid (empty shard set, count overflow).
 #[must_use]
@@ -46,7 +47,7 @@ pub fn bond_floor_of(
     params: &crate::ArchivalParams,
 ) -> u64 {
     if kind == HoldingsKind::CompleteTree {
-        return params.bond_floor_atomic;
+        return params.tree_bond_atomic;
     }
     if shard_count == 0 || shard_count > MAX_HOLDINGS_SHARDS {
         return 0;
@@ -79,14 +80,14 @@ mod tests {
     }
 
     #[test]
-    fn complete_tree_is_single_floor() {
+    fn complete_tree_is_the_tree_bond() {
         let holdings = HoldingsDescriptor {
             kind: HoldingsKind::CompleteTree,
             shard_ids: ShardSet::empty(),
         };
         assert_eq!(
             bond_floor(&holdings, &crate::ArchivalParams::SHIPPED),
-            ARCHIVAL_BOND_FLOOR_ATOMIC
+            ARCHIVAL_TREE_BOND_ATOMIC
         );
     }
 

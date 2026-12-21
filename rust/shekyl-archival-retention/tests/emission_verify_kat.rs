@@ -185,17 +185,22 @@ struct Ctx {
     claimed: Vec<u64>,
     join: u64,
     vout_sum: u64,
+    fee: u64,
 }
 
 impl Ctx {
     fn accepting(fx: &Fixture) -> Self {
         let (_, reward) = fx.honest_claim();
+        // The claim pays its fee from the mint (SL-D13): the public outputs
+        // carry the reward less the fee.
+        let fee = reward / 4;
         Self {
             height: epoch_close_height(fx.epoch).expect("close") + 1,
             bond_holdings: holdings(),
             claimed: vec![],
             join: EMISSION_KAT_SHAPE.join_settlement_epoch,
-            vout_sum: reward,
+            vout_sum: reward - fee,
+            fee,
         }
     }
 
@@ -208,6 +213,7 @@ impl Ctx {
                 claimed_settlement_epochs: &self.claimed,
             }),
             vout_reward_sum: self.vout_sum,
+            fee: self.fee,
         }
     }
 }
@@ -248,6 +254,76 @@ fn claims_accept_minimal_valid_emission() {
     );
     assert_eq!(verdict.epochs_to_commit, vec![E]);
     assert_eq!(verdict.total_reward, fx.honest_claim().1);
+}
+
+/// A claim after the claimant's own release (SL-D13 build condition 1: the
+/// remaining claims, then the release, and a claim owed after the release
+/// spends the release's two outputs). The release folds the record through
+/// [`release_connect`]: holdings to the empty compact set, the clean
+/// zero-length close `[E_release, E_release)` appended. A claim for a
+/// pre-release epoch `E` then carries the record's **current** holdings —
+/// the empty set — and passes steps 2–5: step 2 compares the vin with the
+/// record as it is now, and steps 4–5 recompute `E`'s work from the frozen
+/// gather, whose bond row is the join epoch and the interval log, never the
+/// holdings. The zero-length close at `E + 1` leaves `E` a member epoch,
+/// so `Σwork(E)` and the reward are what they were before the release. A
+/// claim still carrying the pre-release holdings is refused on step 2. The
+/// empty set is representable on the wire.
+#[test]
+fn a_claim_after_the_claimants_release_verifies() {
+    use shekyl_archival_retention::bond_wire::{
+        encode_holdings_descriptor, read_holdings_descriptor,
+    };
+    use shekyl_archival_retention::{archival_params, bond_floor::bond_floor_of, release_connect};
+
+    let before = Fixture::new(E);
+    let (_, reward) = before.honest_claim();
+    let pre_release = holdings();
+    let bonded = bond_floor_of(
+        pre_release.kind,
+        pre_release.shard_ids.len(),
+        archival_params(),
+    );
+    let released = release_connect(
+        bonded,
+        pre_release.kind,
+        pre_release.shard_ids.len(),
+        0,
+        bonded,
+        E + 1,
+    )
+    .expect("the release connects");
+    assert!(released.post_holdings.shard_ids.is_empty());
+
+    // The gather after the release: the claimant's interval log carries the
+    // clean close; nothing else in `E`'s rows moved.
+    let log: &'static [_] = Box::leak(Box::new([released.interval_close]));
+    let mut after = Fixture::new(E);
+    after.bonds[EMISSION_KAT_SHAPE.claimant_bond_idx].bad_intervals = log;
+    assert_eq!(after.persisted_sigma(), before.persisted_sigma());
+
+    let mut vin = honest_vin(&after);
+    vin.holdings = released.post_holdings.clone();
+    let mut ctx = Ctx::accepting(&after);
+    ctx.height = epoch_close_height(E + 1).expect("close") + 1;
+    ctx.bond_holdings = released.post_holdings.clone();
+    let claims = emission_vin_verify_claims(&vin, &ctx.as_context(), &[source(&after)])
+        .expect("a claim after the release verifies");
+    assert_eq!(claims.epochs_to_commit(), &[E]);
+    assert_eq!(claims.total_reward(), reward);
+
+    vin.holdings = pre_release;
+    let err = emission_vin_verify_claims(&vin, &ctx.as_context(), &[source(&after)]).unwrap_err();
+    assert!(
+        matches!(err, EmissionVerifyError::HoldingsMismatch),
+        "the pre-release holdings: {err}"
+    );
+
+    let bytes = encode_holdings_descriptor(&released.post_holdings).expect("encodes");
+    assert_eq!(
+        read_holdings_descriptor(&mut bytes.as_slice()).expect("decodes"),
+        released.post_holdings
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -610,7 +686,52 @@ fn economics_polarity() {
     drifted.vout_sum += 1;
     assert!(matches!(
         emission_vin_verify_claims(&vin, &drifted.as_context(), &[source(&fx)]).unwrap_err(),
-        EmissionVerifyError::VoutSumMismatch { .. }
+        EmissionVerifyError::MintMismatch { .. }
+    ));
+}
+
+/// SL-D13's step 5: the rewards equal the public outputs plus the fee.
+/// The fee cancels out of CEN-H22's balance, so this compare is the only
+/// bound on it: a fee one unit high with the outputs unchanged mints one
+/// unit more and is refused here.
+///
+/// Red edit: compare `total_reward` with `vout_reward_sum` alone in step
+/// 5; the honest claim is then refused and the pre-SL-D13 shape (public
+/// outputs carrying the whole reward, a fee on top) accepted.
+#[test]
+fn step_5_counts_the_fee_in_the_mint() {
+    let fx = Fixture::new(E);
+    let vin = honest_vin(&fx);
+    let honest = Ctx::accepting(&fx);
+    assert!(honest.fee > 0, "the fixture pays a fee");
+    emission_vin_verify_claims(&vin, &honest.as_context(), &[source(&fx)])
+        .expect("outputs plus fee equal the reward");
+
+    let mut fee_high = Ctx::accepting(&fx);
+    fee_high.fee += 1;
+    assert!(matches!(
+        emission_vin_verify_claims(&vin, &fee_high.as_context(), &[source(&fx)]).unwrap_err(),
+        EmissionVerifyError::MintMismatch { .. }
+    ));
+
+    // The pre-SL-D13 shape: the outputs carry the whole reward and the fee
+    // comes on top, from elsewhere.
+    let mut whole = Ctx::accepting(&fx);
+    whole.vout_sum += whole.fee;
+    assert!(matches!(
+        emission_vin_verify_claims(&vin, &whole.as_context(), &[source(&fx)]).unwrap_err(),
+        EmissionVerifyError::MintMismatch { .. }
+    ));
+
+    let mut overflow = Ctx::accepting(&fx);
+    overflow.vout_sum = u64::MAX;
+    overflow.fee = 1;
+    assert!(matches!(
+        emission_vin_verify_claims(&vin, &overflow.as_context(), &[source(&fx)]).unwrap_err(),
+        EmissionVerifyError::MintOverflow {
+            vout_sum: u64::MAX,
+            fee: 1
+        }
     ));
 }
 

@@ -48,11 +48,10 @@ use shekyl_scanner::bench_fixtures::{
 };
 use shekyl_scanner::ScannableBlock;
 use shekyl_types::{BlockHash, BlockHeight, PSlot};
-use shekyl_units::AtomicUnits;
 use shekyl_wire::transaction::Input;
 use shekyl_wire::Ct;
 
-use crate::engine::bond_assembly::{sweep_funding_outputs, SpentRecordsDurablyPruned};
+use crate::engine::bond_assembly::{plan_funding, BondAssemblyError, SpentRecordsDurablyPruned};
 use crate::engine::lifecycle::{Credentials, EngineCreateParams};
 use crate::engine::pscan::accrual::PScanAccrual;
 use crate::engine::pscan::exhaustiveness::verify_exhaustive;
@@ -79,9 +78,9 @@ pub struct Arm1FireReport {
     /// Held funding records remaining after the in-step scenario
     /// (expected: 0).
     pub records_after_in_step: usize,
-    /// The production-witness sweep refused to select anything after the
-    /// prune (expected: true — the spent record is durably gone).
-    pub sweep_refuses_after_prune: bool,
+    /// A bond post funded by the spent record refuses by name after the prune
+    /// (expected: true — the record is durably gone).
+    pub post_refuses_after_prune: bool,
 }
 
 /// The harness wallet's seed.
@@ -234,30 +233,31 @@ pub async fn run_arm1_fire() -> Result<Arm1FireReport, String> {
         ));
     }
     let key_image = expected_key_image(&keys, &accrual.funding_outputs()[0])?;
+    let spent = accrual.funding_outputs()[0].gindex;
     let b2 = chain(spend_block(key_image), Some(&b1));
     step(&handle, &mut accrual, 2, vec![b2.clone()]).await?;
     let cross_step_pruned = accrual.spent_pruned_total();
     let records_after_a = accrual.funding_outputs().len();
 
     // The production witness (Guard 1: the only constructor that exists in
-    // this compilation) — and the sweep it gates can no longer select the
-    // spent record, because the record is durably gone.
+    // this compilation) — and the post it gates can no longer spend the
+    // record, because the record is durably gone.
     let witness = SpentRecordsDurablyPruned::arm1_watch_pruning_live();
     let records: Vec<PFundingOutputRecord> = accrual
         .funding_outputs()
         .iter()
         .map(PFundingOutputRecord::from)
         .collect();
-    let sweep_refuses_after_prune = sweep_funding_outputs(
-        &witness,
-        records.iter(),
-        PSlot::from_raw(SLOT),
-        &BTreeSet::new(),
-        AtomicUnits::from_raw(1),
-        BlockHeight::from_raw(u64::MAX),
-        super::super::bond_assembly::FundingSpendLimit::CAP,
-    )
-    .is_err();
+    let post_refuses_after_prune = matches!(
+        plan_funding(
+            &witness,
+            records.iter(),
+            PSlot::from_raw(SLOT),
+            &[spent],
+            BlockHeight::from_raw(u64::MAX),
+        ),
+        Err(BondAssemblyError::PlanFundingGone)
+    );
 
     // ---- Scenario B: in-step (trailing path) — same chain, one step. ---
     let handle_b = spawn_actor()?;
@@ -271,7 +271,7 @@ pub async fn run_arm1_fire() -> Result<Arm1FireReport, String> {
         in_step_pruned,
         records_after_cross_step: records_after_a,
         records_after_in_step: records_after_b,
-        sweep_refuses_after_prune,
+        post_refuses_after_prune,
     })
 }
 

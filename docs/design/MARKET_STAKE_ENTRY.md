@@ -2,8 +2,9 @@
 
 **Status:** OPEN — SL-D9 **RULED** 2026-12-12 and SL-D10…SL-D19
 **RULED** 2026-12-13 (Rick); the persona's fee tier and the cut's wipe
-**RULED** 2026-12-16 (§4, after SL-D19); SL-D18 is built (#1903), and
-the rest of the build has not started. The maintainer opened this round
+**RULED** 2026-12-16 (§4, after SL-D19); SL-D13's release **AMENDED**
+2026-12-18 (Rick); SL-D18 is built (#1903), and the rest of the build has
+not started. The maintainer opened this round
 on 2026-12-12 as the discharge of `StakeError::NoShardsAvailable`
 (`-29505`). Target alpha.14; alpha.13 does not wait for it.
 
@@ -229,29 +230,36 @@ fill reads a shard only if the store lost its body after the gather.
 
 - **The claim** (`engine/cadence/claim.rs`,
   `engine/stake_engine/claim.rs`) is one path for both postures. It
-  carries the emission input and at least one ordinary fee spend; a claim
-  with none is refused before assembly (`ClaimFeeInputsRequired`,
-  `engine/backing_set.rs`). Its outputs are one public reward output
-  carrying the whole mint and two change outputs
-  (`engine/emission_claim.rs`). The fee comes from the fee spends.
+  spends the persona's pair, exactly two coins of its rewards and post
+  change, the later of them the backing (`BackingSet::designate_pair`,
+  `engine/backing_set.rs`). A persona without exactly two such coins is
+  refused before assembly (`PersonaPairError`), and a coin of any other
+  lineage, one sent to the persona's address included, never enters the
+  pair. Its outputs are one public reward output carrying the mint less
+  the fee, and one change output carrying the pair's sum. The fee comes
+  from the mint (`engine/emission_claim.rs`).
 - **Consensus on the claim.** `CEN-H22`
-  (`rust/shekyl-chain-rules/src/rules/tx.rs`) balances the claim with the
-  whole mint on the debit side, and
+  (`rust/shekyl-chain-rules/src/rules/tx.rs`) requires exactly two
+  spends and two outputs, exactly one of them public
+  (`rust/shekyl-archival-retention/src/persona_shape.rs`), and balances
+  the claim with the mint on the debit side.
   [`REWARD_EMISSION_LEG.md`](REWARD_EMISSION_LEG.md) §7.1 step 5 requires
-  the vin's rewards to equal the public reward outputs' sum
-  (`rust/shekyl-archival-retention/src/emission_verify.rs`). The shape
-  with no fee spends is admitted (`CEN-J26`), and no wallet path builds
-  one. Under these rules such a claim could pay a fee only by stating a
-  public amount that is not true (SL-D13).
+  the vin's rewards to equal the public reward output plus the fee
+  (`rust/shekyl-archival-retention/src/emission_verify.rs`).
 - **The release** (`engine/stake_engine/release.rs`) carries the bond
-  vin and at least one ordinary funding spend. `CEN-H21` refuses a bond
-  post of any kind with no spends (`rules/tx.rs`).
-- **The bond post issues two outputs today**, both change to the
-  persona's base address (`engine/stake_engine/bond_post_assemble.rs`;
-  `MIN_NON_COINBASE_OUTPUTS`, `rust/shekyl-wire/src/transaction.rs`).
-  `CEN-H21` does not read the output count. `CEN-I1` requires at least
+  vin and the persona's pair, and pays the persona two outputs holding the
+  bond and both coins, less the fee, which comes from the bond. `CEN-H21`
+  requires exactly two spends and two outputs (`rules/tx.rs`).
+- **The exit drain** (`engine/drain_orchestrator.rs`) spends the release's
+  two outputs, which are the pair by then, after the last claim owed.
+- **The bond post spends one input**, the output its plan's funding paid
+  (`engine/bond_funding_selection.rs`), **and issues exactly two outputs**, both change to the
+  persona's base address (`engine/stake_engine/bond_post_assemble.rs`).
+  `CEN-H21` requires exactly two on a market or complete-tree post
+  (`PERSONA_OUTPUTS`, `rust/shekyl-archival-retention/src/persona_shape.rs`).
+  Reinstatement's output count is unchanged: `CEN-I1` requires at least
   two outputs of every transaction that is not a coinbase
-  (`rust/shekyl-chain-rules/src/rules/tx_inputs.rs`), a release included.
+  (`rust/shekyl-chain-rules/src/rules/tx_inputs.rs`).
 - **A fully slashed bond has no release.** `release_pre_cooldown_guards`
   refuses `NothingToRelease` when the bonded total is zero
   (`rust/shekyl-archival-retention/src/bond_post.rs`), and `CEN-J16` runs
@@ -451,7 +459,7 @@ Bandwidth is added to the disclosure once it has been measured.
 - **Nothing that names a bond's shard set is ever logged,** neither
   refusals nor `staking_info` responses.
 
-### SL-D13 — RULED 2026-12-13 — the claim, the release and the drain
+### SL-D13 — RULED 2026-12-13, release AMENDED 2026-12-18 — the claim, the release and the drain
 
 **One funding and one drain per persona.** The only drain is the
 automatic one at exit, because repeated drains form a cluster. The build
@@ -471,8 +479,10 @@ the bond it returns.** Consensus changes:
 
 - [`REWARD_EMISSION_LEG.md`](REWARD_EMISSION_LEG.md) §7.1 step 5: the
   rewards equal the sum of the public reward outputs plus the fee;
-- `CEN-H22`: the claim's balance, with the fee coming from the mint;
-- `CEN-H21`: a release with no spends.
+- `CEN-H22`: the claim's balance, with the fee coming from the mint,
+  and the claim's fixed shape;
+- `CEN-H21`: the release's and the bond post's fixed shapes, the release
+  paying its fee from the bond.
 
 None of the three meets an alpha.13 transaction: the alpha.14 cut wipes
 the testnet (ruled 2026-12-16, below).
@@ -493,15 +503,66 @@ by misstating an amount.
 
 **Fixed shapes, enforced by consensus:**
 
+- **Bond post, market and complete tree:** exactly two outputs, so the
+  first claim sees the same pair as every later one. Today's post already
+  issues two (§3.11); consensus refuses any other count.
 - **Claim:** the emission input plus exactly two spends (the previous
-  reward output and the running change), producing the new public reward
-  and one change.
-- **Bond post:** issues two outputs, so the first claim sees the same
-  pair as every later one. Today's post already does (§3.11).
-- **Release:** no spends, without exception. It returns the bond in two
-  outputs, because `CEN-I1` requires at least two and no exception is
-  made to it: a one-output transaction would be a class of its own.
-- Any other claim or release shape is refused.
+  reward output and the running change), producing exactly two outputs:
+  the new public reward and one change. Exactly one output carries a
+  public amount.
+- **Release:** the bond input plus exactly two spends (the persona's last
+  reward and its change), producing exactly two outputs. It returns the
+  bond and both coins, less its fee, which it pays from the bond.
+- **Reinstatement** is unchanged by this ruling and is not a fixed shape
+  yet ([`FOLLOWUPS.md`](../FOLLOWUPS.md), "reinstatement's shape").
+- Any other post, claim or release shape is refused.
+
+Every persona transaction then has one count: the post two outputs; the
+claim two in and two out, plus the emission; the release two in and two
+out, plus the bond; the exit drain two in.
+
+**Why the release spends (amendment, Rick 2026-12-18).** The ruling of
+2026-12-13 gave the release no spends. That release cannot be built.
+With no spends it has no pseudo-outputs, so the balance
+(`verify_ct_balance`, `rust/shekyl-ct-balance/src/lib.rs`) holds only if
+the masks of its two outputs sum to zero. Each mask is derived from its
+own output's key exchange (`derive_output_secrets`,
+`rust/shekyl-crypto-pq/src/output_mask.rs`), so no builder can make them
+cancel. In every other transaction the spends' pseudo-outputs absorb the
+masks; that is also why the claim spends two coins.
+
+The amendment also removes a fingerprint. Under the spendless release an
+ordinary exit drain spent the release's outputs beside the pair, and a
+fully slashed persona's drain, with no release to spend, spent the pair
+alone, so anyone could pick out slashed exits by input count. Now every
+exit drain spends exactly two.
+
+**Build conditions of the amendment:**
+
+1. **Order.** The wallet sends the remaining claims, then the release,
+   then the drain. The release consumes the same two coins every claim
+   spends, so a claim still in the pool conflicts with it. A reward for
+   the last served epochs can still be claimed after the release: that
+   claim, of the same shape, spends the two release outputs. The drain
+   waits for the last claim owed. Tests: no reward is stranded across the
+   release, and a claim pending in the pool never conflicts with a
+   release.
+2. **Coin choice is wallet policy.** Consensus enforces the count; it
+   cannot see which coins a membership proof spends. The release and the
+   drain take exactly the persona's claim pair, and a test pins it.
+3. **Unsolicited coins are never spent.** A coin sent to a persona's
+   address is never spent by its post, claim, release or drain: neither
+   the post's count nor the drain's is enforced by consensus, and an extra
+   input would mark either. So the post spends exactly its plan's
+   `funding_gindexes`, the one output its funding paid, and refuses by name
+   if that output is gone (Rick, 2026-12-19;
+   [`ARCHIVAL_GF4B_BACKING_LINEAGE.md`](ARCHIVAL_GF4B_BACKING_LINEAGE.md)
+   §3.1). The tests send a coin to the persona before its post, which
+   still spends one funding input, and before its exit, where the drain
+   stays at two inputs.
+
+   **A stray coin is never recovered.** Reopening criterion (rule 21): any
+   path that sends value to a persona other than its plan's funding.
 
 **A fully slashed persona exits with no release** (§3.11). It stops its
 service and then makes the exit drain. Slashes are public, so an exit
@@ -509,15 +570,112 @@ without a release reveals nothing new.
 
 **Backing and spending the same coin in one claim** (Q11,
 [`REWARD_EMISSION_E3_GATING_ROUND.md`](../completed/REWARD_EMISSION_E3_GATING_ROUND.md)
-§2.2) becomes the case for every claim. Its analysis is re-run as a
-soundness check.
+§2.2) becomes the case for every claim. Its analysis is re-run below.
 
-**The exit drain spends four inputs:** the change, the last reward and
-the two release outputs. A fully slashed exit spends two, the change and
-the last reward. There is no gap before the drain.
+**The exit drain spends exactly two inputs:** the persona's pair at that
+point, which is the two release outputs (or the pair of a claim made
+after the release), or, after a full slash, the change and the last
+reward. There is no gap before the drain.
+
+**The Q11 re-run (2026-12-18, at `96bb663e8a`).** Q11 accepted a claim
+that backs and spends the same coin. SL-D13 makes that every claim's
+shape, and it flips two things the acceptance was written beside: the
+claim's spend count was "zero or more", and the wallet kept the backing
+out of its fee selection (`ClaimFeeInputsRequired` and the test "the
+designated backing never appears in the fee selection (Q11)",
+`engine/backing_set.rs`, `engine/backing_set_tests.rs`). Neither is one of
+Q11's two arming tests, which were C++ and left with the C++ tree; no
+Rust test carries their names. The re-run follows Q11's re-evaluation
+shape, and the acceptance stands.
+
+- **Reason 1, no value path, holds.** Its three structural legs, at this
+  base:
+  - (i) the backing, its own pseudo-out included, lives in the emission
+    input's `canonical_bytes` (`rust/shekyl-wire/src/transaction.rs:441–444`;
+    `MembershipOnlyBacking`,
+    `rust/shekyl-archival-retention/src/emission_wire.rs:155–168`), and the
+    balance reads only the prunable pseudo-outs (`flat_pseudo_outs`,
+    `rust/shekyl-chain-rules/src/rules/tx.rs:553–560`);
+  - (ii) `CEN-H22`'s count check, pseudo-outs equal to the spends, which
+    counts ordinary spends only (`tx.rs:773–812`); SL-D13 makes it
+    exactly two of each;
+  - (iii) the balance, `archival_balance` (`tx.rs:698–705`) →
+    `verify_bond_post_ct_balance`
+    (`rust/shekyl-archival-retention/src/bond_ct_balance.rs:101–126`) →
+    `verify_ct_balance` (`rust/shekyl-ct-balance/src/lib.rs:187–210`).
+
+  The two spends carry key images and pseudo-outs and enter the balance
+  as every spend does.
+- **Criterion (a), value double-use surviving the balance: no
+  construction.** The fee from the mint moves the claim's debit from the
+  public sum to the public sum plus the fee. The balance becomes
+  Σ pseudo-outs + (public + fee)·H = Σ output commitments + fee·H, so the
+  outputs carry exactly the spent value plus the public sum. Step 5 ties
+  the mint, public sum plus fee, to the recomputed reward; the budget is
+  debited once; the fee goes to the miner's coinbase. The total minted is
+  unchanged. This holds under three conditions the build meets:
+  - the add is checked, and an overflow refuses;
+  - the public sum is positive: exactly one output carries a public
+    amount;
+  - every reader of the public sum counts the fee with it: `CEN-J24`'s
+    `reward_commits`
+    (`rust/shekyl-chain-rules/src/rules/tx_emission.rs:228–258`), its
+    verify crossing (`tx_emission_against.rs:602–625`), step 5 in
+    `emission_verify.rs` (`rust/shekyl-archival-retention/src/emission_verify.rs:666–672`)
+    and the wallet's `self_check_claims`
+    (`rust/shekyl-engine-core/src/engine/emission_claim.rs:905–958`).
+- **Criterion (b), a `(P, E)` dedup bypass: none.** Dedup is bond-record
+  state and does not read which coins a claim spends.
+- **Criterion (c), the backing publishing a key image: no.** The backing
+  publishes none. The backed coin's key image comes from its ordinary
+  spend.
+- **Reason 2's premise no longer holds, and the acceptance does not rest
+  on it.** Reason 2 said consensus cannot tell which spend is the backed
+  coin. Today it can. The backing's `backing_pubkey` is the backed
+  output's own post-quantum key, and a spend's `PqcAuth` carries the
+  spent output's key the same way, so the two are equal for the backed
+  coin:
+  - one derivation gives both: the wallet's `derive_spend_parts`
+    (`rust/shekyl-engine-core/src/engine/stake_engine/helpers.rs:148–178`,
+    the key at `:171`, `derive_pqc_public_key` over the output's shared
+    secret and its index) yields the backing key
+    (`rust/shekyl-engine-core/src/engine/stake_engine/claim.rs:323–325`)
+    and every spend's auth key (`claim.rs:453–456`); the forge's claim
+    derives the backing key the same way
+    (`rust/shekyl-chain-ingest/src/emission_assembly.rs:622–624`);
+  - consensus binds each to its output: a spend's auth key enters CEN-I15's
+    verify as `PqcKeyScalar::from_pqc_auth`
+    (`rust/shekyl-chain-rules/src/rules/tx_against.rs:532`), whose circuit
+    opens the spent leaf's commitment to that key (`PL-D3`), and the
+    membership-only proof does the same for `backing_pubkey`;
+  - both are published in cleartext (`FCMP_SPEND_LINKABILITY.md`, the
+    property table's row 5 and the membership-only paragraph).
+
+  Inside a claim the backed coin's spend is therefore visible.
+  It links nothing new: the claim names `P`, the backed coin is `P`'s own
+  reward or change, and the shape is the same in every claim. No rule
+  keeps the backing out of the spends, because SL-D13 requires it to be
+  one of them.
+- **Reason 3, backing validity at the reference root, is unchanged.**
+
+`FOLLOWUPS.md`'s "Q11 zero-fee-input emission claim has no settlement
+evidence" closes with the build: that shape is refused. "Q11
+balance-exclusion KAT, blob-boundary invariant arm" is built with it: the
+claim's shape and balance are judged the same whatever its backing
+commits to, through the production form
+(`h22_the_backing_is_not_in_the_claims_balance`).
+
+**The reader inventory (2026-12-18T18:44:45Z, at `96bb663e8a`).**
+`git grep -n -I -E` over `rust`, `config` and `scripts` for the class
+arms, the rows this ruling moves and the producers
+(`TxClass::Emission|TxClass::BondPost|ClaimFeeInputsRequired|vout_reward_sum|VoutSumMismatch|CenRow::H21|CenRow::H22|CenRow::J24|CenRow::J26|CenRow::I9|reward_commits|archival_balance|build_release_vin|assemble_emission_claim|fn release\b|release_post|EXIT_FEE_RESERVE|BondKind::Release|BOND_POST_KIND_JOINMARKET`)
+gives 300 lines in 103 files. The pull request lists them under rule
+107's enumeration.
 
 **No working-capital reserve.** A claim is only sent when its reward
-covers its fee, so it never leaves the persona worse off.
+exceeds its fee, so it never leaves the persona worse off. A reward equal
+to its fee would leave a public reward output of zero, which `CEN-H22`
+refuses (exactly one loud output).
 
 **`staking_info` shows** the bonded shards (retrieved explicitly, never
 logged), the amount claimed and the persona's accumulated balance.
@@ -552,8 +710,8 @@ hand:
 4. `unstake` after the funding and before the post;
 5. serving, the fetched shard included;
 6. a `Served` settlement, then paid claims of the fixed shape;
-7. `unstake`, the cooldown, the release with no spends and two outputs,
-   and the exit drain of four inputs;
+7. `unstake`, the cooldown, the remaining claims, the release of two
+   spends and two outputs, and the exit drain of two inputs;
 8. at the end, the log files are checked for any shard set.
 
 **Red edits in the walk:**
@@ -567,10 +725,16 @@ hand:
 
 - a non-final shard at the due (§3.10);
 - `cancel` racing the funding;
-- a fully slashed persona exits with no release.
+- a fully slashed persona exits with no release;
+- the amendment's three conditions: no reward stranded across the
+  release and no pool conflict between a pending claim and a release;
+  the release and the drain take exactly the claim pair; a coin sent to
+  the persona before exit is left alone and the drain stays at two
+  inputs.
 
 **Consensus tests:** the step 5, `CEN-H22` and `CEN-H21` changes, the
-shape enforcement, and the same-coin check.
+shape enforcement (the post, the claim and the release), and the
+same-coin check.
 
 **The testnet run** is in two parts, because SL-D13 changes consensus
 and alpha.13 nodes refuse the new claim and release shapes. The cut
@@ -706,11 +870,12 @@ together with SL-D13's retired codes.
   wallet with nobody watching, so a miner must never skip one and they
   must never back up.
 - It also means the exit drain's fee does not mark it: an ordinary send
-  defaults to the standard tier too. The drain is still recognisable by its shape, four inputs (two
-  after a full slash). That links nothing: its recipient is a stealth
+  defaults to the standard tier too. Every exit drain has the same shape,
+  two inputs, slashed or not (SL-D13). The shape links nothing: its
+  recipient is a stealth
   address, and the Principal's later spend of that output is hidden by
   the membership proof.
-- Three things follow. SL-D13 sends a claim only when its reward covers
+- Three things follow. SL-D13 sends a claim only when its reward exceeds
   its fee, so the higher tier makes a small reward wait longer. SL-D10's
   disclosure quotes the post fee at this tier. And what a stake must
   carry (`stake_requirement`) includes the post's and the release's fees
@@ -720,8 +885,8 @@ together with SL-D13's retired codes.
 
 ### RULED 2026-12-16 (Rick) — the alpha.14 cut wipes the testnet
 
-- SL-D13's release rule refuses an alpha.13 release, which carries an
-  ordinary spend (§3.11), and anyone staking on alpha.13 can post one
+- SL-D13's release rule refuses an alpha.13 release, which carries one
+  funding spend rather than the persona's two coins (§3.11), and anyone staking on alpha.13 can post one
   from the end of the first cooldown. Bond sizing may also change any
   floor, the complete tree's included.
 - So the alpha.13 chain does not carry over. Alpha.14's seeds run
@@ -760,8 +925,11 @@ One line each, with the reason the ruling gave.
 | SL-D12 | The in-flight refusal carrying the live plan's posture and shard set | A refusal is a warning that can be logged, and a bond's shard set in a log beside the wallet's identity ties the Principal to the persona. The refusal says only that a stake is pending; the UI retrieves the details explicitly through `staking_info` (Rick, 2026-12-13) |
 | SL-D13 | A drain the user times while the persona serves | Repeated drains form a cluster |
 | SL-D13 | Claims paying their fee from the persona's coins | The number of fee inputs varies with the persona's coins, which fingerprints it within the claim class. The "destitute corner" would split claims by balance |
-| SL-D13 | A working-capital or exit-fee reserve held by the persona | A claim is only sent when its reward covers its fee, so it never leaves the persona worse off. The release pays from the bond it returns |
+| SL-D13 | A working-capital or exit-fee reserve held by the persona | A claim is only sent when its reward exceeds its fee, so it never leaves the persona worse off. The release pays from the bond it returns |
 | SL-D13 | A gap before the exit drain | It hides nothing about the Principal and delays the user's money |
+| SL-D13 | A release with no spends (the ruling of 2026-12-13) | It cannot balance: with no pseudo-outputs the output masks must cancel, and each comes from its own output's key exchange. It also let slashed exits be told apart by the drain's input count (Rick, 2026-12-18) |
+| SL-D13 | A release with no spends, proving its leftover mask by a signature on the excess | A new wire field, a version bump, a new domain separator and cryptography on the consensus path, to keep a property that cost privacy (Rick, 2026-12-18) |
+| SL-D13 | A release with no spends whose outputs carry public amounts and no mask | A new kind of output outside the coinbase, with scanner and tree-leaf changes, for the same property (Rick, 2026-12-18) |
 | SL-D14 | A defence against the user's own daemon lying about the list | The user's own daemon is trusted by definition |
 | SL-D16 | A waiting plan when no shard exists: accept the stake and pick when one appears | It would draw after the approval, against SL-D11, and hold the wallet's stake for a case that only exists at launch |
 | SL-D16 | Reusing `-29505` for the new refusal | That code meant "shard assignment is not built", a different failure with a different remedy. Reusing the number would leave a client unable to tell which failure, or which wallet version, it is talking to |
@@ -776,9 +944,9 @@ One line each, with the reason the ruling gave.
 - **Admission does not change.** No admission rule, no eligible set, no
   stored coverage table (SL-D1, SL-D3, SL-D8). The nullable
   `served_count` of SL-D17 and the method of SL-D18 are reads.
-- **The claim's and the release's rules do change** (SL-D13): where each
-  takes its fee, and the fixed shapes. They are the round's only
-  consensus changes.
+- **The claim's, the release's and the bond post's rules do change**
+  (SL-D13): where the claim and the release take their fees, and the
+  fixed shapes. They are the round's only consensus changes.
 - **The alpha.14 cut wipes the testnet** (ruled 2026-12-16, §4), so the
   claim's and the release's changes bind no earlier transaction. Nothing
   here changes a persisted chain format.
