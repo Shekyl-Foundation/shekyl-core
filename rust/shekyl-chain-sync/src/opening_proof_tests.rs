@@ -302,7 +302,8 @@ fn a_session_opened_after_the_bound_does_not_hold_the_opening() {
 /// node, with no verified headers heavier than its tip, is `Synced`: the
 /// stalling liar's case, bounded by the deadline as before.
 ///
-/// Red edit: keep a closed session's debt.
+/// No red edit: what a session owes is on its own record, which leaves
+/// with it. The test holds that design.
 #[test]
 fn a_session_that_closes_owes_the_opening_nothing() {
     on_main(|sync, step, open, tip, when, mut block| {
