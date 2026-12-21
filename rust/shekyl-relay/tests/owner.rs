@@ -164,14 +164,15 @@ fn logged_for(verdict: Admit) -> String {
 /// A session may close at any moment with a transaction still waiting at
 /// the pool, so that is no error in the operator's log. A pool that could
 /// not judge is one, which also shows the capture sees an error.
-/// Red edit: log `Admit::Dropped` with `tracing::error!`.
+/// Red edit: log `Admit::Dropped` with `tracing::error!`, or `info!`.
 #[test]
 fn a_transaction_dropped_with_its_session_is_not_logged_as_an_error() {
     let dropped = logged_for(Admit::Dropped);
-    assert!(
-        dropped.contains("the session closed before the pool judged its transaction"),
-        "the capture saw the drop:\n{dropped}"
-    );
+    let line = dropped
+        .lines()
+        .find(|line| line.contains("a received transaction was dropped unjudged"))
+        .unwrap_or_else(|| panic!("the capture saw the drop:\n{dropped}"));
+    assert!(line.contains(" DEBUG "), "{line}");
     assert!(!dropped.contains("ERROR"), "{dropped}");
     let fault = logged_for(Admit::Fault);
     assert!(fault.contains("ERROR"), "{fault}");
@@ -538,6 +539,29 @@ fn more_asks_again_only_once_the_pool_has_taken_the_batch() {
     );
     rig.pool.open_gate();
     let _second = rig.read_request(&mut peer);
+}
+
+/// A batch the pool did not take whole is asked for again, though its
+/// answer said nothing more remains: past the session's bound, dropped
+/// unjudged, or a fault, the transaction is still owed.
+/// Red edit: leave `more` as the answer said for any of the three.
+#[test]
+fn a_refill_the_pool_did_not_take_is_asked_for_again() {
+    for verdict in [Admit::Ignored, Admit::Dropped, Admit::Fault] {
+        let rig = Rig::build(Build {
+            node_sync: NodeSync::Unsynchronised,
+            ..Build::default()
+        });
+        rig.pool.script(&blob(5), verdict);
+        let mut peer = rig.inbound(1);
+        rig.node_sync
+            .send(NodeSync::Synchronised)
+            .expect("the owner listens");
+        let _first = rig.read_request(&mut peer);
+        peer.inject_blocking(refill_answer(vec![blob(5)], false));
+        let _again = rig.read_request(&mut peer);
+        assert!(rig.layer.board().get(peer.id).is_some(), "{verdict:?}");
+    }
 }
 
 /// An answer nobody asked for closes the session with its own cause, and

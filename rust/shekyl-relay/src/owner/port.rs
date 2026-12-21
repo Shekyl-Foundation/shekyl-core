@@ -108,7 +108,7 @@ impl Batch {
             Admit::Dropped => {
                 tracing::debug!(
                     ?id,
-                    "the session closed before the pool judged its transaction; dropped"
+                    "a received transaction was dropped unjudged: its session closed, or sent a malformed one"
                 );
             }
             Admit::Fault => {
