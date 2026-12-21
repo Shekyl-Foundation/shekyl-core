@@ -1,0 +1,221 @@
+#!/usr/bin/env python3
+# Copyright (c) 2026, The Shekyl Foundation
+#
+# All rights reserved.
+# BSD-3-Clause
+"""RT-P11: read the probe's rows and apply the rule fixed before the run.
+
+    rt_p11_summary.py <out dir> [<out dir> ...]
+
+Each directory is one role's output from `rt_p11_progress_gaps`
+(`rust/shekyl-rpc-stream/examples/`): `client.tsv`, `serve.tsv`, or both.
+
+For each leg and kind it prints the first silence (the request's last
+record handed to the transport, to the first arrival after it) and every
+later gap between arrivals of progress records, then the node role's CPU
+from the first record it sent to the last (clock ticks, as `getconf
+CLK_TCK` counts them on that host), and last the figure the rule gives:
+
+    PROGRESS_MISSED = max(longest first silence, longest later gap)
+                      + PROGRESS_INTERVAL, rounded up to a whole second
+
+(`docs/design/RPC_CHANNEL.md` §10, `RT-O38`.)
+
+A progress record is 529 bytes on the wire, and so is the answer's record.
+A transport may deliver a record in two reads, or two in one, so the bytes
+read after the request was sent are counted: a record has arrived at the
+read that brought its last byte. The `answered` row says how many progress
+records the node role sealed, and that many of the arrivals are progress
+records; the answer's own arrival is not a gap's end. A sample with no
+answer counts every whole record it read, and is an error besides. Two
+progress records made whole by one read are a merged arrival, counted and
+reported: they hid a gap between them at the sender.
+
+Exit status: 0 with a figure; 1 when a directory has no rows, a sample
+ended in an error, or no gap was measured.
+"""
+
+import math
+import os
+import sys
+
+PROGRESS_WIRE_LEN = 529
+PROGRESS_INTERVAL_S = 30
+NS = 1_000_000_000
+
+
+def rows_of(path, columns):
+    """The file's rows as dicts. A file with a header and nothing else has none."""
+    rows = []
+    with open(path, encoding="utf-8") as handle:
+        header = None
+        for line in handle:
+            line = line.rstrip("\n")
+            if not line or line.startswith("#"):
+                continue
+            cells = line.split("\t")
+            if header is None:
+                header = cells
+                if header != columns:
+                    sys.exit(f"{path}: columns are {header}, expected {columns}")
+                continue
+            if len(cells) != len(header):
+                sys.exit(f"{path}: a row has {len(cells)} cells: {line!r}")
+            rows.append(dict(zip(header, cells)))
+    return rows
+
+
+def percentile(sorted_values, fraction):
+    """Nearest-rank percentile of a sorted, non-empty list."""
+    rank = max(1, math.ceil(fraction * len(sorted_values)))
+    return sorted_values[rank - 1]
+
+
+def line_of(name, values_ns):
+    if not values_ns:
+        return f"  {name}: none"
+    values = sorted(values_ns)
+    seconds = lambda v: f"{v / NS:.3f}"
+    return (
+        f"  {name}: count {len(values)}, min {seconds(values[0])} s, "
+        f"median {seconds(percentile(values, 0.5))} s, "
+        f"p99 {seconds(percentile(values, 0.99))} s, max {seconds(values[-1])} s"
+    )
+
+
+def read_client(path, groups, errors):
+    columns = ["sample", "leg", "kind", "event", "at_ns", "bytes", "note"]
+    rows = rows_of(path, columns)
+    samples = {}
+    for row in rows:
+        samples.setdefault((row["leg"], row["kind"], row["sample"]), []).append(row)
+    for (leg, kind, sample), events in samples.items():
+        group = groups.setdefault(
+            (leg, kind),
+            {"first": [], "later": [], "merged": 0, "samples": 0, "answered": 0},
+        )
+        group["samples"] += 1
+        sent = None
+        first_read = None
+        sealed = None
+        received = 0
+        arrivals = []  # one instant for each whole record, in order
+        for row in events:
+            at = int(row["at_ns"])
+            event = row["event"]
+            if event == "error":
+                errors.append(f"{path}: sample {sample} ({leg}, {kind}): {row['note']}")
+            elif event == "answered":
+                group["answered"] += 1
+                sealed = int(row["bytes"])
+            elif event == "sent":
+                sent = at
+            elif event == "read" and sent is not None:
+                if first_read is None:
+                    first_read = at
+                before = received // PROGRESS_WIRE_LEN
+                received += int(row["bytes"])
+                arrivals.extend([at] * (received // PROGRESS_WIRE_LEN - before))
+        if sent is None:
+            continue
+        if sealed is not None:
+            if sealed > len(arrivals):
+                errors.append(
+                    f"{path}: sample {sample} ({leg}, {kind}): the node sealed {sealed} "
+                    f"progress records and {len(arrivals)} whole records were read"
+                )
+            progress = arrivals[:sealed]
+        else:
+            progress = arrivals
+        if progress:
+            # To the first progress record whole, as the rule words it.
+            group["first"].append(progress[0] - sent)
+        elif first_read is not None:
+            # No progress record was due: the answer ended the silence.
+            group["first"].append(first_read - sent)
+        pairs = list(zip(progress, progress[1:]))
+        group["later"].extend(b - a for a, b in pairs if b > a)
+        group["merged"] += sum(1 for a, b in pairs if b == a)
+    return len(rows)
+
+
+def read_serve(path, sends, errors):
+    columns = ["connection", "sample", "event", "n", "at_ns", "cpu_ticks", "note"]
+    rows = rows_of(path, columns)
+    ticks = []
+    for row in rows:
+        event = row["event"]
+        if event == "error":
+            errors.append(f"{path}: connection {row['connection']}: {row['note']}")
+        elif event == "progress_not_sealed":
+            errors.append(
+                f"{path}: connection {row['connection']}: record {row['n']} was not sealed"
+            )
+        elif event == "progress":
+            sends["records"] += 1
+        if event == "progress" and row["cpu_ticks"] != "-":
+            ticks.append(int(row["cpu_ticks"]))
+    if ticks:
+        # From the first progress record sent to the last: the process's
+        # CPU between them, which leaves out the handshakes and requests
+        # before the first and takes in any that came between.
+        sends["ticks"] += max(ticks) - min(ticks)
+        sends["with_ticks"] = True
+    return len(rows)
+
+
+def main(directories):
+    if not directories:
+        sys.exit(__doc__)
+    groups = {}
+    sends = {"records": 0, "ticks": 0, "with_ticks": False}
+    errors = []
+    for directory in directories:
+        found = 0
+        for name, reader, into in (
+            ("client.tsv", read_client, groups),
+            ("serve.tsv", read_serve, sends),
+        ):
+            path = os.path.join(directory, name)
+            if os.path.exists(path):
+                found += reader(path, into, errors)
+        if found == 0:
+            sys.exit(f"{directory}: no rows (no client.tsv or serve.tsv with a row in it)")
+
+    longest = None
+    for (leg, kind), group in sorted(groups.items()):
+        print(
+            f"leg {leg}, {kind}: {group['samples']} samples, {group['answered']} answered"
+        )
+        print(line_of("first silence", group["first"]))
+        print(line_of("later gaps", group["later"]))
+        print(f"  progress records made whole by the same read as the one before: {group['merged']}")
+        for value in group["first"] + group["later"]:
+            longest = value if longest is None else max(longest, value)
+
+    if sends["records"]:
+        print(f"node: {sends['records']} progress records sent")
+        if sends["with_ticks"]:
+            per = sends["ticks"] / sends["records"]
+            print(
+                f"  process CPU from the first record sent to the last: "
+                f"{sends['ticks']} ticks, {per:.4f} a record"
+            )
+        else:
+            print("  process CPU: not read on this host")
+
+    for error in errors:
+        print(f"ERROR {error}", file=sys.stderr)
+    if longest is None:
+        print("no first silence or gap was measured", file=sys.stderr)
+        return 1
+    missed = math.ceil(longest / NS) + PROGRESS_INTERVAL_S
+    print(
+        f"PROGRESS_MISSED by the rule = max(longest first silence, longest later gap) "
+        f"+ PROGRESS_INTERVAL = ceil({longest / NS:.3f} s) + {PROGRESS_INTERVAL_S} s = {missed} s"
+    )
+    return 1 if errors else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
