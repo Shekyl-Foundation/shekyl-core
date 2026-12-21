@@ -53,9 +53,9 @@ fn claim(mint: u64, fee: u64) -> Transaction {
 }
 
 /// Every mint around a step of the public amount prices, and the claim built
-/// at that price is held to it. Red edit: price the claim through
-/// `converge_fee_by` at the sizing build's amount width, and `assert_priced`
-/// refuses every claim whose fee writes the amount a byte shorter.
+/// at that price is held to it. Red edit: converge the fee at the sizing
+/// build's amount width alone, and a claim whose exact fee writes the amount
+/// a byte shorter pays for the byte it does not have.
 #[test]
 fn a_claim_prices_at_a_step_of_its_public_amount() {
     let price = |weight: usize| {
