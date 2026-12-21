@@ -217,10 +217,108 @@ impl InFlightState {
     }
 }
 
+/// The two sentences for one [`PlanWait`] (rule 81).
+///
+/// `gathering` is a stake that has not been funded: nothing has left the
+/// balance, so that sentence never says funds come back. `due` is a stake
+/// that is due, whose funds can still return. A new wait reason supplies
+/// both, in this one match.
+struct WaitSentences {
+    gathering: &'static str,
+    due: &'static str,
+}
+
+/// Both sentences for `wait`. Exhaustive: a new [`PlanWait`] does not
+/// compile until each sentence is written.
+fn wait_sentences(wait: PlanWait) -> WaitSentences {
+    match wait {
+        PlanWait::NodeUnreachable => WaitSentences {
+            gathering: "Your node cannot be reached. The stake goes on once it can be.",
+            due: "Your stake is due, but your node cannot be reached. It is sent once it can be.",
+        },
+        PlanWait::NodeSyncing => WaitSentences {
+            gathering:
+                "Your node is still catching up with the chain. The stake goes on once it has.",
+            due: "Your stake is due, but your node is still catching up. It is sent once it has.",
+        },
+        PlanWait::WalletBehind => WaitSentences {
+            gathering:
+                "This wallet is still reading the chain for your stake. The stake goes on once \
+                 it has.",
+            due: "Your stake is due, but this wallet is still catching up with the chain. It is \
+                 sent once it has.",
+        },
+        PlanWait::FeeAboveFunding => WaitSentences {
+            gathering: "Network fees are above what this stake can pay. It goes on when fees fall.",
+            due: "Your stake is due, but network fees are above what its funds can pay. It is \
+                 sent when fees fall; if they stay high too long, it stops and its funds come \
+                 back to this wallet.",
+        },
+        PlanWait::NodeMismatch => WaitSentences {
+            gathering: "Your node's answers do not match the chain this wallet checked. They are \
+                 asked for again.",
+            due: "Your stake is due, but your node's answers do not match the chain this wallet \
+                 checked. It is retried; if this lasts too long, the stake stops and its funds \
+                 come back to this wallet.",
+        },
+        PlanWait::StoreFailed => WaitSentences {
+            gathering: "The data this stake must keep could not be written to disk. Check free \
+                 space; it is tried again.",
+            due: "Your stake is due, but a shard it must keep could not be written to disk. \
+                 Check free space; if this lasts too long, the stake stops and its funds \
+                 come back to this wallet.",
+        },
+        PlanWait::AssemblyFailed => WaitSentences {
+            gathering:
+                "The stake's funding could not be put together (the wallet's log says why). \
+                 It is tried again.",
+            due: "Your stake is due, but it could not be put together (the wallet's log says \
+                 why). It is retried; if this lasts too long, the stake stops and its funds \
+                 come back to this wallet.",
+        },
+        PlanWait::PredecessorServing => WaitSentences {
+            gathering:
+                "Another of your stakes is still being served from this wallet. This one goes \
+                 on when that one stops.",
+            due: "Your stake is due, but another of your stakes is still being served from this \
+                 wallet. Only one is served at a time, so this one starts when that one stops.",
+        },
+        PlanWait::ShardUnavailable => WaitSentences {
+            gathering: "Your node could not get a shard this stake must keep: none of the \
+                 stakers who hold it answered. It is asked for again.",
+            due: "Your stake is due, but your node could not get a shard it must keep: \
+                 none of the stakers who hold it answered. It is retried; if this lasts too \
+                 long, the stake stops and its funds come back to this wallet.",
+        },
+        PlanWait::ShardFetchBusy => WaitSentences {
+            gathering:
+                "Your node is busy fetching another shard. The stake goes on once that fetch \
+                 is done.",
+            due: "Your stake is due, and your node is busy fetching another shard. It \
+                 is sent once that fetch is done.",
+        },
+        PlanWait::NodeTorOff => WaitSentences {
+            gathering: "Your node runs without Tor, so it cannot get the shards it no longer \
+                 keeps. Turn Tor on for your node.",
+            due: "Your stake is due, but your node runs without Tor, so it cannot get the \
+                 shards it no longer keeps. Turn Tor on for your node; if this lasts too \
+                 long, the stake stops and its funds come back to this wallet.",
+        },
+        PlanWait::NodeTorDown => WaitSentences {
+            gathering:
+                "Your node's Tor is not running right now, so it cannot get the shards it no \
+                 longer keeps. They are asked for again.",
+            due:
+                "Your stake is due, but your node's Tor is not running right now, so it cannot get \
+                 the pieces of the archive it no longer keeps. It is retried; if this lasts too \
+                 long, the stake stops and its funds come back to this wallet.",
+        },
+    }
+}
+
 /// What an unfunded stake waits for, in the user's words (rule 81). Nothing
 /// has left the wallet's balance and no wait has a limit, so no sentence
-/// speaks of funds coming back. Exhaustive with no wildcard, like
-/// [`plan_wait`].
+/// speaks of funds coming back.
 fn gather_wait(wait: GatherWait) -> &'static str {
     match wait {
         GatherWait::BalanceNotReady => {
@@ -231,114 +329,13 @@ fn gather_wait(wait: GatherWait) -> &'static str {
             "Everything this stake must keep is on this computer. An earlier stake's funds \
              are still returning to your balance, so this one is funded after that."
         }
-        GatherWait::Blocked(wait) => match wait {
-            PlanWait::NodeUnreachable => {
-                "Your node cannot be reached. The stake goes on once it can be."
-            }
-            PlanWait::NodeSyncing => {
-                "Your node is still catching up with the chain. The stake goes on once it has."
-            }
-            PlanWait::WalletBehind => {
-                "This wallet is still reading the chain for your stake. The stake goes on once \
-                 it has."
-            }
-            PlanWait::FeeAboveFunding => {
-                "Network fees are above what this stake can pay. It goes on when fees fall."
-            }
-            PlanWait::NodeMismatch => {
-                "Your node's answers do not match the chain this wallet checked. They are \
-                 asked for again."
-            }
-            PlanWait::StoreFailed => {
-                "The data this stake must keep could not be written to disk. Check free \
-                 space; it is tried again."
-            }
-            PlanWait::AssemblyFailed => {
-                "The stake's funding could not be put together (the wallet's log says why). \
-                 It is tried again."
-            }
-            PlanWait::PredecessorServing => {
-                "Another of your stakes is still being served from this wallet. This one goes \
-                 on when that one stops."
-            }
-            PlanWait::ShardUnavailable => {
-                "Your node could not get a shard this stake must keep: none of the \
-                 stakers who hold it answered. It is asked for again."
-            }
-            PlanWait::ShardFetchBusy => {
-                "Your node is busy fetching another shard. The stake goes on once that fetch \
-                 is done."
-            }
-            PlanWait::NodeTorOff => {
-                "Your node runs without Tor, so it cannot get the shards it no longer \
-                 keeps. Turn Tor on for your node."
-            }
-            PlanWait::NodeTorDown => {
-                "Your node's Tor is not running right now, so it cannot get the shards it no \
-                 longer keeps. They are asked for again."
-            }
-        },
+        GatherWait::Blocked(wait) => wait_sentences(wait).gathering,
     }
 }
 
-/// Why a due stake was not signed, in the user's words (rule 81). Exhaustive
-/// with no wildcard: a new reason does not compile until it has a sentence.
+/// Why a due stake was not signed, in the user's words (rule 81).
 fn plan_wait(wait: PlanWait) -> &'static str {
-    match wait {
-        PlanWait::NodeUnreachable => {
-            "Your stake is due, but your node cannot be reached. It is sent once it can be."
-        }
-        PlanWait::NodeSyncing => {
-            "Your stake is due, but your node is still catching up. It is sent once it has."
-        }
-        PlanWait::WalletBehind => {
-            "Your stake is due, but this wallet is still catching up with the chain. It is \
-             sent once it has."
-        }
-        PlanWait::FeeAboveFunding => {
-            "Your stake is due, but network fees are above what its funds can pay. It is \
-             sent when fees fall; if they stay high too long, it stops and its funds come \
-             back to this wallet."
-        }
-        PlanWait::NodeMismatch => {
-            "Your stake is due, but your node's answers do not match the chain this wallet \
-             checked. It is retried; if this lasts too long, the stake stops and its funds \
-             come back to this wallet."
-        }
-        PlanWait::StoreFailed => {
-            "Your stake is due, but a shard it must keep could not be written to disk. \
-             Check free space; if this lasts too long, the stake stops and its funds \
-             come back to this wallet."
-        }
-        PlanWait::AssemblyFailed => {
-            "Your stake is due, but it could not be put together (the wallet's log says \
-             why). It is retried; if this lasts too long, the stake stops and its funds \
-             come back to this wallet."
-        }
-        PlanWait::PredecessorServing => {
-            "Your stake is due, but another of your stakes is still being served from this \
-             wallet. Only one is served at a time, so this one starts when that one stops."
-        }
-        PlanWait::ShardUnavailable => {
-            "Your stake is due, but your node could not get a shard it must keep: \
-             none of the stakers who hold it answered. It is retried; if this lasts too \
-             long, the stake stops and its funds come back to this wallet."
-        }
-        PlanWait::ShardFetchBusy => {
-            "Your stake is due, and your node is busy fetching another shard. It \
-             is sent once that fetch is done."
-        }
-        PlanWait::NodeTorOff => {
-            "Your stake is due, but your node runs without Tor, so it cannot get the \
-             shards it no longer keeps. Turn Tor on for your node; if this lasts too \
-             long, the stake stops and its funds come back to this wallet."
-        }
-        PlanWait::NodeTorDown => {
-            "Your stake is due, but your node's Tor is not running right now, so it cannot get \
-             the pieces of the archive it no longer keeps. It is retried; if this lasts too \
-             long, the stake stops and its funds come back to this wallet."
-        }
-    }
+    wait_sentences(wait).due
 }
 
 /// A durable outcome as reported: the sealed [`StakingOutcome`] without its
