@@ -11,13 +11,12 @@
 
 mod support;
 
-use std::io::Write;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread;
 
 use shekyl_transport_layer::{CloseCause, CloseKind, DialEnd, DialFailure, Reached, Retry};
 use support::{
-    blob, carrier_rig, discard_the_carrier, id_of, new_transactions, Build, Rig, SETTLE, STEP,
+    blob, carrier_rig, discard_the_carrier, id_of, new_transactions, Build, Rig, Sink, SETTLE, STEP,
 };
 
 /// Every event this process emits, as text.
@@ -41,19 +40,6 @@ fn captured() -> Arc<Mutex<Vec<u8>>> {
 fn one_at_a_time() -> MutexGuard<'static, ()> {
     static SERIAL: Mutex<()> = Mutex::new(());
     SERIAL.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-struct Sink(Arc<Mutex<Vec<u8>>>);
-
-impl Write for Sink {
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        self.0.lock().expect("the log").extend_from_slice(buf);
-        Ok(buf.len())
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
 }
 
 /// **A stem's transactions and successor are never logged.** A stem goes to
