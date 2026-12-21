@@ -32,9 +32,12 @@
 //!   synthetic post cannot be re-signed: one seeded at a count the tick no
 //!   longer reads would never be sent. The receipt emit precedes the send
 //!   (dispatch phase 3), so the receipt instant is outcome-independent. The
-//!   daemon refuses the synthetic bytes terminally, and the record is held
-//!   to its end date (BD-Q3 Rule 2) before the persona's next round can be
-//!   sealed under the one-live-post-per-persona rule.
+//!   wallet's own parse check refuses the synthetic bytes terminally, before
+//!   any request reaches the daemon, and the record holds its
+//!   slot to its end date (BD-Q3 Rule 2): the seeder seals the slot's next
+//!   round only once that record has left the block. Each round has its own
+//!   synthetic persona, because a persona stakes once: a post that never
+//!   landed ends its persona's stake, and nothing more is sealed for it.
 //! - Runs are sequential (scheduler contention across concurrent runs would
 //!   be an unmodeled timing input). Each round after the first waits out the
 //!   previous record's hold ([`round_hold_blocks`], 814 blocks, ≈ 6.8 h at the
@@ -120,12 +123,12 @@ const MINER_MAX_CONSECUTIVE_FAILURES: u32 = 3;
 // would need a truncating cast; whole-second + subsec terms stay in u64.)
 const CADENCE_MS: u64 =
     DEFAULT_PSCAN_CADENCE.as_secs() * 1000 + DEFAULT_PSCAN_CADENCE.subsec_millis() as u64;
-/// Blocks a round's record holds its persona past the tip it was sealed at.
-/// The daemon refuses the synthetic bytes terminally, and BD-Q3 Rule 2 holds
+/// Blocks a round's record holds its slot past the tip it was sealed at.
+/// The synthetic bytes are refused terminally, and BD-Q3 Rule 2 holds
 /// a terminally refused record to its end date, `REFERENCE_MAX_AGE` blocks
 /// past its reference, which sits `REF_ANCHOR_AGE` below the sealing tip.
 /// The release reads the scan's frontier, which trails the tip by the scan's
-/// reorg depth (`reorg_depth`), so the persona's next round waits until the
+/// reorg depth (`reorg_depth`), so the slot's next round waits until the
 /// tip is this far past the seal: 814 blocks at the production depth of 720.
 fn round_hold_blocks(reorg_depth: BlockCount) -> u64 {
     REFERENCE_MAX_AGE.to_raw() - shekyl_curve_tree::REF_ANCHOR_AGE.to_raw() + reorg_depth.to_raw()
@@ -297,14 +300,20 @@ fn wallet_seed(
     seed
 }
 
-/// The synthetic persona id for one (arm, run, wallet, slot). Stable across
-/// the wallet's `m` rounds: the one-live-post-per-persona rule then serializes
-/// re-seeding naturally (round `j+1`'s seal is refused until round `j`'s
-/// record has left the block), with the §19.8.2 "appended after round `j`'s
-/// receipts arrive" discipline on top ([`RoundSeeder`]).
-fn synthetic_persona(arm_tag: u64, run: usize, wallet: usize, slot: usize) -> PCanonicalId {
+/// The synthetic persona id for one (arm, run, wallet, slot, round). A fresh
+/// one each round, because a persona stakes once: round `j`'s post never
+/// lands, so its record's release ends that persona's stake for good. What a
+/// receipt is graded by is its slot, which does not change across rounds.
+fn synthetic_persona(
+    arm_tag: u64,
+    run: usize,
+    wallet: usize,
+    slot: usize,
+    round: usize,
+) -> PCanonicalId {
     let mut state = 0x7063_616e_5f69_6421
         ^ (arm_tag << 56)
+        ^ (ordinal(round) << 40)
         ^ (ordinal(run) << 24)
         ^ (ordinal(wallet) << 8)
         ^ ordinal(slot);
@@ -381,8 +390,10 @@ struct WalletTask {
 /// One wallet's seeder (the sealing seam's `SealingSeeder`): called inside
 /// each of the wallet's dispatch ticks, at the tip that tick reads, it seals
 /// the next synthetic post for the first slot whose previous round's receipt
-/// has arrived, through the block's own admission (refused while the slot's
-/// previous record is still live). It seals only when nothing else in the
+/// has arrived and whose previous record has left the block, through the
+/// block's own admission. That admission cannot refuse a fresh persona with
+/// no funding at the generation it was just read at, so a refusal is this
+/// harness's bug and panics rather than wedging the run. It seals only when nothing else in the
 /// block can be selected, every live post having a terminal verdict (the
 /// synthetic bytes always end there): a tick sends one post, the lowest
 /// reference first, so a post sealed beside a never-sent post or a resend
@@ -410,14 +421,19 @@ impl SealingSeeder for RoundSeeder {
             {
                 continue;
             }
-            let persona = synthetic_persona(self.arm_tag, self.run, self.wallet, slot);
-            let generation = block.generation();
-            if block.seal_post(synthetic_post(persona, slot, *round, tip), generation)
-                == SealAdmission::Admit
-            {
-                *round += 1;
-                return true;
+            let persona = synthetic_persona(self.arm_tag, self.run, self.wallet, slot, *round);
+            let post = synthetic_post(persona, slot, *round, tip);
+            if block.posts().iter().any(|held| held.p_slot == post.p_slot) {
+                continue;
             }
+            let generation = block.generation();
+            assert_eq!(
+                block.seal_post(post, generation),
+                SealAdmission::Admit,
+                "slot {slot} round {round}: the block refused a synthetic post"
+            );
+            *round += 1;
+            return true;
         }
         false
     }
@@ -565,7 +581,7 @@ async fn one_run(
                 assert!(
                     got <= seeded,
                     "wallet {wallet} slot {slot}: {got} receipts for {seeded} seeded posts — \
-                     a resubmit re-emitted (non-terminal daemon verdict on synthetic bytes); \
+                     a resubmit re-emitted (non-terminal verdict on synthetic bytes); \
                      the run is ungradeable"
                 );
                 if got < POSTS_PER_PERSONA {
