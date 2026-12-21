@@ -119,6 +119,9 @@ pub struct SyncFacts {
     /// Whether the writer refused a switch at the prune watermark and now
     /// follows a degraded chain (C2-R1b F-1(a)).
     pub following_degraded: bool,
+    /// About how far behind this node's clock appears to be, from the
+    /// blocks its dialed peers sent; `None` when nothing says it is.
+    pub clock_behind: Option<std::time::Duration>,
 }
 
 /// The process's constants: fixed for its life, supplied once.
@@ -704,6 +707,11 @@ impl InfoFacts for StoreFacts {
             version: self.identity.version.clone(),
             randomx_cache_places: u64::try_from(self.hasher.resident().borrow().caches.len())
                 .unwrap_or(u64::MAX),
+            clock_behind: self
+                .node
+                .sync()?
+                .clock_behind
+                .map(|behind| behind.as_secs()),
         })
     }
 

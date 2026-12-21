@@ -535,6 +535,109 @@ async fn a_forged_header_closes_on_its_first_real_hash() {
     node.stop().await;
 }
 
+/// **Three dialed peers whose blocks are a day ahead of this node's clock
+/// name the clock, by a day, and every one of them is closed as before.**
+/// Two do not name it. The first header past the limit is minutes ahead
+/// and the newest is a day ahead: the figure is the newest's. What the
+/// node reports of its sync does not follow the warning, and the warning
+/// ends an hour after the last refusal, with no session open and nobody
+/// connecting.
+///
+/// Red edits: publish nothing; read the endpoint after the close; arm no
+/// wake for the warning.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn peers_a_day_ahead_name_the_clock_and_are_closed_as_before() {
+    const DAY: u64 = 86_400;
+    logs();
+    let (corpus, steps) = spend();
+    let mut node = Node::start(
+        "clock",
+        corpus.rules(),
+        &steps[..1],
+        2,
+        rng(),
+        session_rng(),
+    )
+    .await;
+    let genesis = node.chain.block(0);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("after the epoch")
+        .as_secs();
+    let mut first = Block::from_bytes(&steps[1].block).expect("a block");
+    first.header.timestamp = now + 1_200;
+    let mut newest = Block::from_bytes(&steps[2].block).expect("a block");
+    newest.header.previous = first.hash();
+    newest.header.timestamp = now + DAY;
+    let chain: Vec<_> = [&genesis, &first, &newest]
+        .into_iter()
+        .map(|block| (block.hash(), block.pow_blob()))
+        .collect();
+    let before = node.hashes();
+    let mut peers = Vec::new();
+    for dialed in 1..=3 {
+        assert_eq!(node.clock_behind(), None, "{} peers", dialed - 1);
+        let (peer, _) = HeaderChainPeer::new(chain.clone(), 1_000);
+        let id = node
+            .connect(Box::new(peer), Some(claim(3, 1_000, newest.hash())))
+            .await;
+        assert!(
+            node.wait(LIMIT, |node| node.closed(id).is_some()).await,
+            "peer {dialed} was not closed"
+        );
+        peers.push(id);
+    }
+    let behind = node.clock_behind().expect("three peers name the clock");
+    // The test's own seconds pass between its clock and the node's.
+    assert!((DAY - 600..=DAY).contains(&behind.as_secs()), "{behind:?}");
+    let closes = model_closes("clock");
+    for id in &peers {
+        assert_eq!(
+            closes.get(&id.get()).map(String::as_str),
+            Some("HeaderRefused(C1)")
+        );
+    }
+    assert_eq!(node.hashes(), before, "nothing was hashed");
+    assert_eq!(node.count(), 1, "nothing connected");
+    assert!(
+        !matches!(node.state(), SyncState::Behind { .. }),
+        "the warning moved the state: {:?}",
+        node.state()
+    );
+
+    // Half an hour spends every deadline the closed sessions left. The
+    // node's timer moved and its wall clock did not, so the figure grows by
+    // as much once the owner has weighed it.
+    let half = Duration::from_secs(1_800);
+    node.advance(half);
+    assert!(
+        node.wait(LIMIT, |node| {
+            node.clock_behind()
+                .is_some_and(|now| now > behind + half / 2)
+        })
+        .await,
+        "a standing warning was not weighed again"
+    );
+    // From here only the warning's own wake weighs it. It counts a sleep,
+    // which its refusals do not age by.
+    node.sleep_machine(half * 2);
+    node.advance(half / 2);
+    assert!(
+        node.wait(LIMIT, |node| {
+            node.clock_behind()
+                .is_some_and(|now| now > behind + half * 3)
+        })
+        .await,
+        "the sleep was not counted"
+    );
+    node.advance(half / 2);
+    assert!(
+        node.wait(LIMIT, |node| node.clock_behind().is_none()).await,
+        "a warning nothing renewed stands"
+    );
+    node.stop().await;
+}
+
 /// A body that is not its header's (a transaction it does not list)
 /// closes the supplier at CEN-G2; the header survives, and an honest
 /// peer's body connects under it unhashed.

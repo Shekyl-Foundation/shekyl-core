@@ -121,6 +121,7 @@ pub(crate) fn synced_facts() -> FakeInfoFacts {
             version: "3.1.0-oracle".to_owned(),
             // Two caches: a window that spans a seed boundary.
             randomx_cache_places: 2,
+            clock_behind: None,
         },
         peers: PeerFacts::Running(ConnectorMap {
             clearnet: Some(counts(13, 10, 500, 2500)),
@@ -226,11 +227,12 @@ pub(super) fn ours(facts: &FakeInfoFacts, disclosure: Disclosure) -> serde_json:
 }
 
 /// The keys the Status part carries.
-const STATUS_KEYS: [&str; 14] = [
+const STATUS_KEYS: [&str; 15] = [
     "started",
     "disk_free",
     "data_size",
     "randomx_cache_places",
+    "clock_behind",
     "revision",
     "peer_outbound_count",
     "peer_inbound_count",
@@ -288,6 +290,27 @@ fn a_synced_node_answers_every_member_in_its_kind() {
     assert_eq!(wire["connector"]["clearnet"]["inbound_count"], 13);
     assert_eq!(wire["connector"]["tor"]["peer_gray_count"], 300);
     assert!(wire["grant"].as_array().expect("a list").len() > 3);
+}
+
+/// **A clock that appears to be behind is told to Status in seconds, and
+/// `null` when nothing says it is**, never zero. It changes nothing else:
+/// `synchronized` is chain sync's, whatever the clock says.
+///
+/// Red edit: answer an unnamed clock as `0`.
+#[test]
+fn a_clock_that_appears_behind_is_told_and_moves_nothing_else() {
+    let told = |behind| {
+        let mut facts = synced_facts();
+        facts.status.clock_behind = behind;
+        ours(&facts, Disclosure::FULL)
+    };
+    let right = told(None);
+    assert_eq!(right["clock_behind"], serde_json::Value::Null);
+    let mut slow = told(Some(84_518));
+    assert_eq!(slow["clock_behind"], 84_518);
+    assert_eq!(slow["synchronized"], true);
+    slow["clock_behind"] = serde_json::Value::Null;
+    assert_eq!(slow, right);
 }
 
 /// **The target is the core's, as a tip, synchronized or not, and `null`

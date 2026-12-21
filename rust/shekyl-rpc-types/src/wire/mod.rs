@@ -410,6 +410,7 @@ mod tests {
             ("disk_free", json!(2)),
             ("data_size", json!(3)),
             ("randomx_cache_places", json!(1)),
+            ("clock_behind", json!(600)),
             ("revision", json!("v")),
             ("peer_outbound_count", json!(4)),
             ("peer_inbound_count", Value::Null),

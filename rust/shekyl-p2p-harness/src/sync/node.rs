@@ -487,6 +487,21 @@ impl Node {
             .clone()
     }
 
+    /// How far behind the owner says this node's clock appears to be.
+    ///
+    /// # Panics
+    ///
+    /// The node was stopped.
+    #[must_use]
+    pub fn clock_behind(&self) -> Option<Duration> {
+        *self
+            .running
+            .as_ref()
+            .expect("running")
+            .clock_behind()
+            .borrow()
+    }
+
     /// Wait until `done` holds, at most `limit`. `true` when it held.
     pub async fn wait(&self, limit: Duration, mut done: impl FnMut(&Self) -> bool) -> bool {
         let started = Instant::now();
@@ -550,6 +565,13 @@ impl Node {
             .expect("registered");
         nudge.arm(Tick::new(u64::MAX)).expect("armed");
         let _gone = nudge.deregister();
+    }
+
+    /// The machine sleeps for `by`: the hand clock's sleep total grows and
+    /// its instant stays, as across a real sleep. The engine does not wake.
+    pub fn sleep_machine(&self, by: Duration) {
+        self.clock
+            .sleep(u64::try_from(by.as_nanos()).unwrap_or(u64::MAX));
     }
 
     /// How the node's owner ended, once it has: `None` while it runs.

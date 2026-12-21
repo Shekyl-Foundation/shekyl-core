@@ -236,6 +236,15 @@ pub(super) fn show_status(daemon: &DaemonClient, now: u64) -> Result<String, Str
         line.push('\n');
         line.push_str(&tor);
     }
+    // The clock that is slow is the node's, which may not be this
+    // computer's.
+    if let Some(behind) = info.clock_behind.shown().and_then(|behind| behind.0) {
+        line.push_str(&format!(
+            "\nThe node's clock appears to be about {} behind other nodes' clocks. It cannot accept \
+             new blocks until the clock is corrected. Check the date and time on the node's computer.",
+            super::human_readable_timespan(behind.0)
+        ));
+    }
     Ok(line)
 }
 

@@ -1008,7 +1008,7 @@ Each shape's fields today, and their names under this Part. The names the types 
 | `connectors` (a list of rows) | `connector`, a map from connector to its counts (IG-Q82) | `p2p` (`running`, `offline`) | goes: it repeats `offline` |
 | `pool_retired` | goes: the pool has no file, so nothing retires it (IG-Q74) | `tx_pool_unbroadcast_count` (host-only, RT-O9.3) | `txpool_private_count` (host-only) |
 | `restricted` | `grant` (the grants the caller holds, `RPC_CHANNEL.md` §6.2) | — | `writer` (health; IG-Q92) |
-| — | `randomx_cache_places` (status; the places the hasher has in use for RandomX caches, a count and an upper bound on that memory: [`RANDOMX_CACHE_ACTOR.md`](RANDOMX_CACHE_ACTOR.md) §5.6; wire 4.4) | | |
+| — | `randomx_cache_places` (status; the places the hasher has in use for RandomX caches, a count and an upper bound on that memory: [`RANDOMX_CACHE_ACTOR.md`](RANDOMX_CACHE_ACTOR.md) §5.6; wire 4.4) | — | `clock_behind` (status; duration, or null when nothing says it: about how far the node's clock appears to be behind other nodes' clocks; [`P2P_3_CHAIN_SYNC_BRIEF.md`](P2P_3_CHAIN_SYNC_BRIEF.md) CS-Q2 step 3; wire 4.22) |
 
 A connector's counts (`connector`'s values): `incoming_sockets` → `inbound_count`; `outgoing_sockets` → `outbound_count`; `white_peerlist_size` → `peer_white_count`; `gray_peerlist_size` → `peer_gray_count`. `txpool_count` and `txpool_private_count` are counts, never `null`.
 
@@ -1099,6 +1099,8 @@ Rows below add to §3 and §11. A term already there that gains a parent here ke
 | syncing | daemon, balance | under `daemon`, the node is syncing; under `balance`, money spendable by the rule and not yet, while the wallet syncs its membership data, an amount (§16.4) | |
 | degraded | daemon | following, degraded | |
 | peered | daemon | at least one handshaken session (`has_peers`) | |
+| clock | daemon | the clock of the computer the node runs on | |
+| behind | clock | about how far it appears to be behind other nodes' clocks, a duration; null when nothing says it is | |
 | protocol | daemon | the P2P protocol; with `version`, its version | |
 | emission | coinbase, daemon, sum, template | coins emitted | |
 | burn | daemon | the share the next coinbase burns (micro) and, with `total`, what has burned | |
