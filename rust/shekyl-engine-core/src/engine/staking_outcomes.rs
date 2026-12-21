@@ -224,6 +224,11 @@ fn plan_wait(wait: PlanWait) -> &'static str {
              of the archive it no longer keeps. Turn Tor on for your node; if this lasts too \
              long, the stake stops and its funds come back to this wallet."
         }
+        PlanWait::NodeTorDown => {
+            "Your stake is due, but your node's Tor is not running right now, so it cannot get \
+             the pieces of the archive it no longer keeps. It is retried; if this lasts too \
+             long, the stake stops and its funds come back to this wallet."
+        }
     }
 }
 

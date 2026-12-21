@@ -46,6 +46,7 @@ shekyl-chain-rules = { path = "../shekyl-chain-rules", features = ["harness"] }
 # The budget a test starts its own hasher over, and holds a permit of to
 # watch which class a job waits in.
 shekyl-processor-budget = { path = "../shekyl-processor-budget", features = ["test-support"] }
+tempfile = { workspace = true }
 
 [lints]
 workspace = true

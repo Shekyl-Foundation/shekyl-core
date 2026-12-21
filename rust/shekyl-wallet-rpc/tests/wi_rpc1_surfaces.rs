@@ -218,6 +218,62 @@ async fn payment_request_create_list_uri_round_trip_and_persistence() {
     assert_eq!(reqs[0]["id"], id);
 }
 
+/// The longest label makes a request and a link, and the link reads back.
+/// One character more is refused by both methods, records nothing, and is
+/// not echoed.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_label_at_its_bound_reads_back_and_one_over_is_refused() {
+    let dir = TempDir::new().expect("tempdir");
+    let state = state(&dir);
+    create_wallet(&state, "recv").await;
+
+    // The widest character, so the link is the longest a label can make.
+    let at = char::MAX
+        .to_string()
+        .repeat(shekyl_engine_state::PAYMENT_REQUEST_LABEL_MAX_CHARS);
+    let over = format!("{at}x");
+
+    for (method, params) in [
+        (
+            "create_payment_request",
+            json!({ "label": at, "amount": "1" }),
+        ),
+        ("make_uri", json!({ "label": at })),
+    ] {
+        let made = rpc(state.clone(), method, params).await;
+        let uri = made["result"]["uri"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{method}: {made}"));
+        let parsed = rpc(state.clone(), "parse_uri", json!({ "uri": uri })).await;
+        assert_eq!(parsed["result"]["label"], at, "{method}");
+    }
+    for (method, params) in [
+        (
+            "create_payment_request",
+            json!({ "label": over, "amount": "1" }),
+        ),
+        ("make_uri", json!({ "label": over })),
+    ] {
+        let refused = rpc(state.clone(), method, params).await;
+        assert_eq!(refused["error"]["code"], -32602, "{method}: {refused}");
+        let words = refused["error"]["message"].as_str().expect("a message");
+        assert!(
+            words.contains("256-character maximum (257 characters)"),
+            "{method}: {words}"
+        );
+        assert!(!words.contains(char::MAX), "{method} echoed the label");
+    }
+    let listed = rpc(state.clone(), "list_payment_requests", json!({})).await;
+    assert_eq!(
+        listed["result"]["payment_requests"]
+            .as_array()
+            .expect("a list")
+            .len(),
+        1,
+        "a refused request records nothing"
+    );
+}
+
 /// Height-shaped expiry integers are refused at the minting edge (RTN-6),
 /// the same floor the CLI `--expiry` flag uses.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

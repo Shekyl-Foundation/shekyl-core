@@ -146,17 +146,20 @@ pub use unsent_ending::UnsentEnding;
 /// discarded shard can fail (`MARKET_STAKE_ENTRY.md` `SL-D11`, `SL-D18`):
 /// [`PlanWait`] gains `ShardUnavailable`, `ShardFetchBusy` and
 /// `NodeTorOff`. A v18 file is refused.
-/// **v20** renames [`PendingEmissionClaim`]'s reservation to
+/// **v20** tells the node's own Tor being down apart from holders that did
+/// not serve the shard (`MARKET_STAKE_ENTRY.md` `SL-D18`): [`PlanWait`]
+/// gains `NodeTorDown`. A v19 file is refused.
+/// **v21** renames [`PendingEmissionClaim`]'s reservation to
 /// `spent_gindexes`: a claim spends the persona's two coins, the backing
 /// among them (`MARKET_STAKE_ENTRY.md` SL-D13), so it reserves both. It also
 /// gives [`EndedPlan`] its plan's `funding_gindexes`: its drain spends those
-/// and nothing else at the persona's address (condition 3). A v19 file is
+/// and nothing else at the persona's address (condition 3). A v20 file is
 /// refused.
-/// **v21** gives [`PlanEnding`] `NeverLanded`: a post that reaches its end
+/// **v22** gives [`PlanEnding`] `NeverLanded`: a post that reaches its end
 /// date without landing leaves an [`EndedPlan`], so its funding is drained
-/// to the principal. A v20 file is refused.
+/// to the principal. A v21 file is refused.
 /// Pre-genesis: refuse, don't migrate.
-pub const PENDING_POST_VERSION: u32 = 21;
+pub const PENDING_POST_VERSION: u32 = 22;
 
 /// Dispatch state of a pending bond post. The WI-2 assemble path writes only
 /// [`Self::Pending`]; WI-3's block-timed dispatch driver owns the

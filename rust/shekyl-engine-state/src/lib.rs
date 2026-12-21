@@ -78,8 +78,9 @@ pub use multisig_state::{MultisigState, Reservation, ReserveError, MULTISIG_STAT
 pub use output_state::{OutputStanding, OutputState, SpendHorizon};
 pub use payment_id::PaymentId;
 pub use payment_request::{
-    DisputeReason, ParsePaymentRequestIdError, PaymentRequest, PaymentRequestId,
-    PaymentRequestState, ReceiveAttribution,
+    check_payment_request_label, DisputeReason, ParsePaymentRequestIdError, PaymentRequest,
+    PaymentRequestId, PaymentRequestLabelTooLong, PaymentRequestState, ReceiveAttribution,
+    PAYMENT_REQUEST_LABEL_MAX_CHARS,
 };
 pub use pending_post_block::{
     DrainedEndedPlan, EndedPlan, EntryGap, FundingFate, PendingBondPlan, PendingBondPost,

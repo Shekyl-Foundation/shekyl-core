@@ -179,3 +179,18 @@ unmapped default must fail. A negative fixture should exercise each
 mutation. The present table is a manual audit. Neither a digest nor
 matching literals can establish that a measurement applies or that a
 reference point was authorised.
+
+## Measured alpha.13 inputs, 2026-12-20
+
+[Rebase §5.42](ECONOMICS_SIM_PRODUCTION_REBASE.md) checks a testnet
+prefix through block 3,503 against `dev` at `3d97e39fa3`.
+These observations supplement the December 19 inventory. The
+year-one comparison uses A-honest, inherited zone, gross rule,
+as-built share and `w_ref` 3,000 in the baseline scenario.
+
+| Input | Class and evidence | Effect on the sim |
+| --- | --- | --- |
+| Included traffic | Measured, 9,674 non-coinbase transactions in 3,504 headers (2.761 per block), 1,992 in the final 720 (2.767 per block) | The baseline offers 50 per block on average. Headers omit queued and rejected demand. The measured counts keep release at 0.8, also the inherited year-one mean. Counts feed burn, issuance and the purse. Do not replace the arrival process with inclusion counts. |
+| Block fill | Measured, 411,358,623 weight units in all, mean 117,397 (39.1% of the zone), median 15,625. 717 blocks exceeded the zone. Last 720 averaged 136,419 (45.5%). | The inherited baseline carries about 22 ordinary transactions per block in year one. Actual weights depend on the mix. Replaying this lighter average load would change fee income, penalties, archive growth, shard formation and draw demand. Weight alone cannot recover archival bytes. |
+| Fee denominator and zone | Measured, long median 176,470 at all samples, effective 300,000 bytes under the shipped zone. Tip status reports 300,000 median and 600,000 limit. | Same floor as inherited. No evidence here for the N = 90 alternative. Changing the long median moves the ladder and persona costs. The short median can move capacity without changing the ladder. |
+| Tip rate and spend depth | Measured, 92,804 Standard at three layers, against 82,804 at four layers in the year-one purse | Both rate and encoded weight move the funding, post, claim, release and drain fees. These feed claim timing, expiry, exit affordability, break-even time and entry. The early-chain quote does not replace a year-one snapshot. |
