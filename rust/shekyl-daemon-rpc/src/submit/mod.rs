@@ -170,7 +170,8 @@ pub fn client_place(fingerprint: [u8; 32]) -> Option<ClientPlace> {
 }
 
 /// The client key `fingerprint` was removed: its place goes, and what it
-/// has queued with it, once its last session has ended.
+/// has queued with it, once its last session has ended. An offer a worker
+/// holds finishes on its own and keeps nothing else waiting.
 pub fn forget_client(fingerprint: &[u8; 32]) {
     if let Some(installed) = installed().as_mut() {
         drop(installed.clients.remove(fingerprint));
@@ -238,7 +239,7 @@ pub async fn tx_submit(
         place
     };
     let submit = tokio::spawn(async move {
-        let answered = async {
+        let answered = async move {
             let offered = {
                 let _turn = place.turn.lock().await;
                 let at = Arc::clone(&place);
@@ -246,6 +247,9 @@ pub async fn tx_submit(
             };
             // The turn is over: the source's next submit reaches the pool
             // while this one is judged, and is queued there or judged too.
+            // The place goes with it: a key removed while a worker holds
+            // this offer closes its door now, not at the worker's answer.
+            drop(place);
             Ok(offered.answered().await)
         };
         tokio::select! {

@@ -297,6 +297,11 @@ impl OwedReply {
         }
     }
 
+    /// Whether its reply was told it waits.
+    pub(super) const fn is_queued(&self) -> bool {
+        self.queued
+    }
+
     /// Pay: the bytes back, then the verdict.
     pub(super) fn answered(mut self, answer: Answer, facts: Option<Facts<'_, '_, '_>>) {
         self.pay(answer, facts);

@@ -187,6 +187,62 @@ async fn a_record_the_node_would_not_take_is_offered_again() {
     }
 }
 
+/// A final refusal whose cause could not be saved is not settled: the next
+/// tick offers the same bytes, and the node's answer is written down then.
+/// So the record ends as refused, not as expired. The first send's refusal
+/// and a later offer's are both held to it. Red edit: write the answer in the
+/// book whatever the save did, and the cause is never recorded.
+#[tokio::test]
+async fn a_refusal_that_could_not_be_saved_is_offered_again_and_recorded() {
+    for kind in SENT_BY_A_SEAM {
+        let (mut driver, store, broadcast) = sealed(kind, vec![refused_for_good()], test_lock());
+        store.fail_saves.store(true, Ordering::Relaxed);
+        let first = refused_for_good();
+        let unsaved = settle_answer(driver.store(), kind, persona(1), FIRST_OFFER, &first).await;
+        assert!(unsaved.is_err(), "{kind:?}: the failed save is told");
+        store.fail_saves.store(false, Ordering::Relaxed);
+        assert_eq!(record(&store, kind), (None, FIRST_OFFER), "{kind:?}");
+
+        tick(&mut driver, SENT_AT + 1).await;
+        let recorded = (Some(TerminalCause::DoubleSpend), FIRST_OFFER + 1);
+        assert_eq!(record(&store, kind), recorded, "{kind:?}");
+        tick(&mut driver, SENT_AT + 2).await;
+        assert_eq!(broadcast.sent().len(), 1, "{kind:?}: judged and recorded");
+    }
+
+    // A bond post, which the tick sends itself: the mark is saved, the
+    // cause is not.
+    let (mut driver, store, broadcast) = driver_with_posts(
+        vec![post(1, SENT_AT, 0, &[7])],
+        vec![refused_for_good(), refused_for_good()],
+    );
+    store.script.lock().expect("mem store").extend([
+        Ok(shekyl_engine_file::Durability::Confirmed),
+        Err(InjectedSealFailure),
+    ]);
+    let unsaved = driver
+        .on_tick(
+            ChainCount::from_raw(SENT_AT),
+            TickEvidence {
+                confirmed_posts: &BTreeSet::new(),
+                live_funding: &[shekyl_types::GlobalOutputIndex::from_raw(7)].into(),
+                scanned_through: None,
+                funding: &BTreeMap::new(),
+                retired: &BTreeSet::new(),
+            },
+            &CancellationToken::new(),
+        )
+        .await;
+    assert!(unsaved.is_err(), "the failed save is the tick's error");
+    assert_eq!(record(&store, RecordKind::Post), (None, FIRST_OFFER));
+    tick(&mut driver, SENT_AT + 1).await;
+    assert_eq!(
+        record(&store, RecordKind::Post),
+        (Some(TerminalCause::DoubleSpend), FIRST_OFFER + 1)
+    );
+    assert_eq!(broadcast.sent().len(), 2);
+}
+
 /// A first send that was judged is not offered again. Red edit: offer every
 /// sealed record.
 #[tokio::test]

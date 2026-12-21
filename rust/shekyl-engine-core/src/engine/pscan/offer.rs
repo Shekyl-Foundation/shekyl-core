@@ -146,6 +146,10 @@ pub(super) const fn record_name(kind: RecordKind) -> &'static str {
 /// date, where the chain decides. No answer releases a record, and none makes
 /// the wallet build a new one: a refusal that did would let a malicious node
 /// ask for transactions.
+///
+/// A refusal whose cause could not be saved is not settled: the record would
+/// end as expired, its cause lost. The next tick offers the same bytes, and
+/// the node's answer to them is written down then.
 pub(crate) async fn settle_answer<S: PendingSealStore>(
     store: &PendingPostStore<S>,
     kind: RecordKind,
@@ -154,10 +158,21 @@ pub(crate) async fn settle_answer<S: PendingSealStore>(
     sent: &Result<SubmitSuccess, BroadcastSubmitError>,
 ) -> Result<(), S::Error> {
     let record = record_name(kind);
-    store
-        .offers()
-        .entries()
-        .insert((kind, persona), next_offer(sent));
+    let saved = match sent {
+        Err(BroadcastSubmitError::Submit(SubmitterError::RejectedTerminal { kind: why })) => {
+            let cause = TerminalCause::from(*why);
+            store
+                .mutate(|block| (block.record_terminal(kind, &persona, cause), ()))
+                .await
+        }
+        _ => Ok(()),
+    };
+    let next = match &saved {
+        Ok(()) => next_offer(sent),
+        Err(_) => NextOffer::Again,
+    };
+    store.offers().entries().insert((kind, persona), next);
+    saved?;
     match sent {
         // Relayed, not settled: the scan's own reading of the chain retires
         // the record.
@@ -177,10 +192,6 @@ pub(crate) async fn settle_answer<S: PendingSealStore>(
             "sealed offer: the node says it is mined; waiting for the scan to find it"
         ),
         Err(BroadcastSubmitError::Submit(SubmitterError::RejectedTerminal { kind: why })) => {
-            let cause = TerminalCause::from(*why);
-            store
-                .mutate(|block| (block.record_terminal(kind, &persona, cause), ()))
-                .await?;
             tracing::error!(
                 record,
                 ?why,

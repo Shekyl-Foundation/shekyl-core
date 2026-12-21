@@ -946,6 +946,63 @@ fn a_removed_keys_queued_offers_go_with_it() {
     assert!(gone, "dropped with its key");
 }
 
+/// **A removed key's queued offers go at once, though one of its
+/// submissions is still being judged.** The chain holds the processor, so
+/// the workers hold what they took and wait, and the key's next submission
+/// is queued. The key is removed: its queued offer is dropped while the
+/// workers are still held. What a worker holds finishes, and its call is
+/// answered.
+///
+/// Red edit: keep the key's place in the submission's task until the pool's
+/// answer (`tx_submit`), and the queued offer waits for the workers.
+#[test]
+fn a_removed_keys_queued_offers_do_not_wait_for_the_one_being_judged() {
+    let pool = InstalledPool::start();
+    let processor = pool.processor_held();
+    let judged = pool.relayed_workers();
+    let (server, state) = (server(), state());
+    let sends = u8::try_from(judged).expect("a few") + 1;
+    let submits: Vec<_> = (1..=sends)
+        .map(|nth| {
+            let state = Arc::clone(&state);
+            let session = session_of(CLIENT);
+            let body = submission_of(submit_fixtures::tx_bytes(&provable_spend(nth)));
+            server.spawn(async move { submit_as(&state, SUBMITTER, Some(session), &body).await })
+        })
+        .collect();
+    let one_queued = soon(|| submits.iter().filter(|task| task.is_finished()).count() == 1);
+    let queued = submits
+        .iter()
+        .zip(1..=sends)
+        .find(|(task, _)| task.is_finished())
+        .map(|(_, nth)| provable_spend(nth).txid_parts().hash);
+    let held = queued.is_some_and(|txid| crate::submit::pending(&txid));
+    crate::submit::forget_client(&CLIENT);
+    let gone = soon(|| queued.is_some_and(|txid| !crate::submit::pending(&txid)));
+    let still_judging = submits.iter().filter(|task| !task.is_finished()).count();
+    drop(processor);
+    let replies: Vec<_> = submits
+        .into_iter()
+        .map(|task| server.block_on(async { tokio::time::timeout(SOON, task).await }))
+        .collect();
+    server.shutdown(SOON);
+
+    assert!(one_queued, "one is queued, behind the ones being judged");
+    assert!(held, "queued while its key is enrolled");
+    assert!(gone, "dropped with its key");
+    assert_eq!(still_judging, judged, "while the workers were still held");
+    let verdicts: Vec<_> = replies
+        .into_iter()
+        .map(|reply| {
+            let reply = reply.expect("answered").expect("the submission's task");
+            let reply = serde_json::to_value(reply).expect("json");
+            verdict_of(&reply).map(str::to_owned)
+        })
+        .collect();
+    let given = verdicts.iter().flatten().filter(|v| *v != "queued").count();
+    assert_eq!(given, judged, "what a worker held was judged: {verdicts:?}");
+}
+
 /// **Submissions behind one being judged are queued, not held.** The
 /// owner's connections all offer through the operator's one place. The
 /// chain holds the processor, so the workers take what they may and wait
