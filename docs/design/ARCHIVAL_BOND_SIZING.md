@@ -787,23 +787,30 @@ peak bytes per block to SCS-P44 separately from economic support.
 
 ### Funding the exit at entry, 2026-12-20
 
-**Correction, ruled 2026-12-20, before the free-entry run.** A persona
-is funded once. Claimed rewards stay with it until the exit drain.
-Use those proceeds by default. The earlier requirement below to fund
-all four fees at entry and lead with zero rewards is **superseded**.
-A drain allowance at entry and a life with no claims remain separate
-comparisons. The exit-cost floor in the adaptive comparison remains
-optional.
+**Correction, ruled 2026-12-20.** The Principal funds the persona once.
+By default the persona keeps claimed rewards to help pay for release
+and the exit drain. Pending, expired and unaffordable rewards supply
+no cash. There is no later top-up.
 
-At entry fund `B + C + post + release`. The Principal also pays the
-funding send. The small persona brings ten control floors (7.5 SKL)
-of bond capital plus cover and those fees. Include the drain fee in
-lifetime cost. Count each fee once and return unused cash. A pending,
-expired or unaffordable reward contributes no cash. At each close
-report the first epoch when the returned bond and accumulated net
+Let `B` be the bond and `C` the cover. Quote each fee at Standard.
+The small persona has ten control floors (7.5 SKL) of bond capital.
+
+| Funding or claim rule | Effect |
+| --- | --- |
+| **Default** | `persona funding = B + C + post + release`. Claimed proceeds count toward exit. |
+| **SUPERSEDED as default** (December 19 proposal), now `--prefund-drain` only | `persona funding = B + C + post + release + drain`. This control reserves the fourth fixed fee up front. |
+| **SUPERSEDED as default** (December 19 proposal), now `--no-claims` only | Assume no reward income for exit. This control makes no claim and does not change entry funding. |
+| All arms | `Principal outlay = persona funding + funding send fee`. |
+
+The controls are independent and can be combined. Compare them on
+matched holdings and rates. Count the drain fee once in lifetime
+cost and return any unused allowance. With zero carry, reserving cash
+earlier leaves net unchanged for identical completed transactions.
+
+Report the first epoch when the returned bond and accumulated net
 claims cover release and drain. Also check each transaction against
-its actual spendable sources, including cover and unused fee cash.
-Report exit affordability separately from the time to recover costs.
+its spendable sources, including cover and unused fee cash. Report
+exit affordability separately from the time to recover costs.
 
 Use the market transaction shapes on `dev` at `9ab591c3a9` first.
 The current claim must fund its fee beside a separate backing coin.
@@ -818,21 +825,18 @@ Report an early departure, a stake too small to claim, full slash
 extra drain allowance and the no-claim case against the same holdings
 and exit rates. Report `never` within the stated life where appropriate.
 
-**Earlier proposal, retained for comparison (rule 23).**
-
-**Revision to the plan, before the free-entry run.** The wallet lane's
-December 19 revision separates collateral from cash set aside for fees.
-The sim will model a single funding send from the Principal. No later
-top-up or reward is assumed to make the exit possible.
+**Transaction shapes by revision.** Preserve the earlier SL-D13
+measurements for reproduction. Only the mint-funded comparison and
+the historical model deduct the claim fee from the mint.
 
 | Basis | Principal funding send | Bond post | Claim | Release | Exit drain |
 | --- | --- | --- | --- | --- | --- |
-| Sections 11–12, including #1920 and the paired carry run | Omitted | 1 spend | 2 spends plus emission | Bond alone | 4 spends, 2 after full slash |
+| Landed control at `9ab591c3a9` | Ordinary Standard send to one persona | 1 spend | 1 fee spend plus emission on the first claim | 2 spends before a claim, 4 after one, plus bond | 2 spends, 4 after a claim and full slash |
+| Historical §§11–12, including #1920 and the paired carry run | Omitted | 1 spend | 2 spends plus emission | Bond alone | 4 spends, 2 after full slash |
 | [#1908](https://github.com/Shekyl-Foundation/shekyl-core/pull/1908) at `ebecd967a9`, open when read | Ordinary Standard send to one persona | 1 spend | 2 spends plus emission | 2 spends plus bond | 2 spends, including after full slash |
 
-The first row uses the earlier SL-D13 design recorded on `dev` at
-`5e71f7fa4d`. Preserve its numbers for reproduction. The amended wallet
-spends the persona's two coins on release. Its builder checks their
+The §§11–12 row uses the earlier SL-D13 design recorded at `5e71f7fa4d`.
+In #1908 the wallet spends both coins on release. Its builder checks their
 sum **plus** the returned bond against the release fee
 (`stake_engine/release.rs`). A release fee above one floor alone no
 longer proves the stake is stranded. A fully slashed persona skips
@@ -840,29 +844,12 @@ release. Report that loss separately.
 
 In #1908, `p_lane_fee::stake_requirement` prices the bond, post and
 release. `bond_orchestrator::funded_with_cover` adds cover.
-**The drain allowance is an additional design arm.** Recheck the landed
-code and reprice all legs before rerunning the fee tables. Show the
-landed funding rule alongside the fully funded arm on matched holdings.
-Count the funding send in offered traffic and use the Principal's actual
-input count, change and proof depth when pricing it. A single output
-to the persona fixes the post's input count. The Principal may need
-several coins for that send. Record the Standard quote and shapes with
-each result.
-
-For bond `B`, cover `C` and Standard fees quoted at entry, use
-
-`persona funding = B + C + post + release + drain`
-
-`Principal outlay = persona funding + funding send fee`
-
-The small persona has 7.5 SKL of bond capital (ten control floors)
-plus cover and all four fixed fees. Report separately what an all-in
-budget buys after repricing the chosen holdings. Claims pay their
-own fees from the mint. Make no provision for an unclaimable last
-reward. Return any unspent allowance to the Principal on drain. With
-zero carry, moving cash into the persona earlier leaves net unchanged
-for identical completed transactions. Adding the omitted send costs its
-fee once. Never deduct both the allowance and the fee it pays.
+Recheck the landed shapes before switching the default. Count the
+funding send in offered traffic. Record the Standard quote, Principal
+input count, change and proof depth. A single output to the persona
+fixes the post's input count. The Principal may need several coins
+for that send. Report separately what an all-in budget buys after
+repricing the chosen holdings.
 
 **Predictions, 2026-12-20.** With the entry rate and shape held fixed,
 I expect no fee-stranded ordinary exits under full funding, even with
@@ -876,8 +863,8 @@ a dated quote and matching inputs before comparison with the snapshots.
   rate. Hold proof depth and other inputs fixed for the rate comparison.
   Recompute encoded weights and quantised fees at each rate. Report
   release and drain failures separately, with counts and denominators,
-  first with no claim income and then with actual proceeds. Treat a
-  weight refusal separately from a funding shortfall.
+  first with actual proceeds and then with the `--no-claims` control.
+  Treat a weight refusal separately from a funding shortfall.
 - For each stress, report the extra atomic units at entry needed to
   complete both legs and the margin relative to the quoted exit fees.
   Test the smallest sufficient amount and one atomic unit less when
