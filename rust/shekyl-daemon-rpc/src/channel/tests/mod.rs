@@ -1020,6 +1020,7 @@ mod handshake_close;
 mod handshake_log;
 mod hangup;
 mod pool;
+mod progress;
 mod shard_show;
 mod submit_behind;
 mod this_computer;
