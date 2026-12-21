@@ -352,8 +352,9 @@ ARMED=(
 #   e2e_a_withdrawn_plan_is_drained_to_the_principal_and_retired — a
 #     withdrawn plan, a reopen between its ending's save and the drain,
 #     one drain to the principal, the persona retired, and the drain's
-#     sealed bytes diffed against an ordinary transfer's (T-DS-6/7). Red
-#     with `drain_ended_persona` returning before it sends: no drain.
+#     sealed bytes diffed against an ordinary transfer's (T-DS-6/7):
+#     green 280 s (2026-12-21, a release daemon). Red with
+#     `drain_ended_persona` returning before it sends: no drain.
 #   - e2e_a_stake_refused_after_its_funding_is_built_releases_the_funding:
 #     SINGLE_STAKE_ENTRY.md SV-Q2 W1. The wallet's saves are refused after
 #     the funding is built; nothing reaches the pool, no reservation holds,
