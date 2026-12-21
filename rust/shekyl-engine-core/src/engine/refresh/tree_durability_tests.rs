@@ -4,12 +4,12 @@
 // BSD-3-Clause
 
 //! What a crash leaves of the curve tree during a refresh. The tree syncs to
-//! disk once a chunk, not once a block, so these read the file as a restart
+//! disk once in many blocks, not at each, so these read the file as a restart
 //! would find it: a copy taken while the wallet still holds it open, whose
 //! unsynced blocks are in the wallet's memory and not in the copy.
 
 use super::*;
-use crate::engine::sync::SCAN_CHUNK_BLOCKS;
+use shekyl_curve_tree::store::SYNC_EVERY_BLOCKS;
 use shekyl_types::BlockHeight;
 
 /// The tip of the tree a restart after a crash now would open.
@@ -49,8 +49,8 @@ const WRONG_ROOT: CurveTreeRoot = CurveTreeRoot::from_bytes([0xAB; 32]);
 /// ingested and failed after, which this one finds already in the tree and
 /// does not ingest itself.
 ///
-/// Red edit: persist after the loop only when the loop ingested a block, and
-/// the crash loses both.
+/// Red edit: persist only when the loop ingested a block, and the crash
+/// loses both.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_tree_is_on_disk_before_the_ledger_can_merge() {
     let chain = linear_chain(2);
@@ -71,14 +71,13 @@ async fn the_tree_is_on_disk_before_the_ledger_can_merge() {
     assert_eq!(tip_after_a_crash(&wallet), Some(BlockHeight::from_raw(1)));
 }
 
-/// A long backfill keeps what it has done a chunk at a time: one that stops
-/// part way, by a crash or a failure, loses less than a chunk.
+/// A long backfill keeps what it has done as it goes: one that stops part
+/// way, by a crash or a failure, loses less than [`SYNC_EVERY_BLOCKS`].
 ///
-/// Red edit: drop the persist inside the loop, and the crash loses all of it.
+/// Red edit: never sync in a block's commit, and the crash loses all of it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_backfill_that_stops_keeps_its_whole_chunks() {
-    let chunk = SCAN_CHUNK_BLOCKS.to_raw();
-    let start = 2 * chunk + chunk / 2;
+async fn a_backfill_that_stops_keeps_what_it_synced() {
+    let start = 2 * SYNC_EVERY_BLOCKS + SYNC_EVERY_BLOCKS / 2;
     let chain = linear_chain(start + 1);
     let mock =
         TestDaemon::with_seed_and_chain(derive_seed(&[0x3e; 32], ROLE_DAEMON), chain.clone());
@@ -91,6 +90,6 @@ async fn a_backfill_that_stops_keeps_its_whole_chunks() {
         .expect_err("the scan's block fails after the backfill below it");
     assert_eq!(
         tip_after_a_crash(&wallet),
-        Some(BlockHeight::from_raw(2 * chunk - 1))
+        Some(BlockHeight::from_raw(2 * SYNC_EVERY_BLOCKS - 1))
     );
 }

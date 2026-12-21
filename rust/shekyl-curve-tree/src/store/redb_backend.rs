@@ -6,8 +6,7 @@
 //! redb-backed `LeafStore` tables and transactional operations.
 
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, RwLock, RwLockWriteGuard};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock, RwLockWriteGuard};
 
 use super::held::{check_capture_widths, HeldBody, HeldCaptures};
 
@@ -273,6 +272,13 @@ pub enum PostureDeclaration {
     NewlyDeclared,
 }
 
+/// A block's commit syncs the disk once in this many blocks, so a crash
+/// costs the tree less than this many, which the next refresh ingests again.
+///
+/// Large enough that the sync is a small part of ingesting the run on a slow
+/// disk, small enough that the lost work is seconds on a Pi 4.
+pub const SYNC_EVERY_BLOCKS: u64 = 100;
+
 /// Persistent curve-tree leaf store (redb).
 pub struct LeafStore {
     db: Database,
@@ -280,9 +286,11 @@ pub struct LeafStore {
     /// Changed only after a write to the table commits, by the method that
     /// wrote it; loaded from the table at open.
     held: RwLock<HeldCaptures>,
-    /// A block committed since the last [`Self::persist`], so a persist
-    /// with nothing to make durable costs no sync.
-    unsynced: AtomicBool,
+    /// Blocks committed since the last sync, at most
+    /// [`SYNC_EVERY_BLOCKS`]` - 1`. Held across a block's commit and across
+    /// [`Self::persist`], and taken before their transaction opens, so a
+    /// persist that returns `Ok` has its blocks on disk whoever else calls.
+    unsynced: Mutex<u64>,
     /// Every read transaction this store opened, by the method that opened
     /// it: the test that a spend's assembly reads storage only for the ring
     /// row reads it (`CA-7`).
@@ -719,7 +727,7 @@ impl LeafStore {
         Self {
             db,
             held: RwLock::new(HeldCaptures::default()),
-            unsynced: AtomicBool::new(false),
+            unsynced: Mutex::new(0),
             #[cfg(test)]
             reads: std::sync::Mutex::new(Vec::new()),
         }
@@ -1257,11 +1265,11 @@ impl LeafStore {
     /// empty slice when nothing was captured, which is every block for a
     /// wallet that owns nothing in the chunks that closed.
     ///
-    /// **Not synced to disk per block.** The commit is atomic and every
-    /// later read sees it, but a crash falls back to the last durable
-    /// commit until [`Self::persist`] runs: a sync per block is what made a
-    /// first scan take minutes on a slow disk. The caller persists at the
-    /// points its own record of the scan depends on.
+    /// **Synced once in [`SYNC_EVERY_BLOCKS`], not per block.** The commit is
+    /// atomic and every later read sees it, but a crash falls back to the
+    /// last synced one: a sync per block is most of what a scan costs on a
+    /// slow disk. The caller persists before its own record depends on a
+    /// block ([`Self::persist`]).
     pub fn append_block_with_snapshot(
         &self,
         drained: &[LeafEntry],
@@ -1286,21 +1294,21 @@ impl LeafStore {
     /// when no block was committed since the last one. A clean close does
     /// the same.
     pub fn persist(&self) -> Result<(), StoreError> {
-        // Cleared before the commit: a block committed meanwhile sets it
-        // again, which costs at most one more sync, never a missed one.
-        if !self.unsynced.swap(false, Ordering::AcqRel) {
+        let mut unsynced = self.unsynced();
+        if *unsynced == 0 {
             return Ok(());
         }
-        let synced = (|| -> Result<(), StoreError> {
-            let mut txn = self.db.begin_write()?;
-            txn.set_durability(Durability::Immediate)?;
-            txn.commit()?;
-            Ok(())
-        })();
-        if synced.is_err() {
-            self.unsynced.store(true, Ordering::Release);
-        }
-        synced
+        let mut txn = self.db.begin_write()?;
+        txn.set_durability(Durability::Immediate)?;
+        txn.commit()?;
+        *unsynced = 0;
+        Ok(())
+    }
+
+    /// The count is whole at every step, so a panic elsewhere under the lock
+    /// leaves it usable.
+    fn unsynced(&self) -> MutexGuard<'_, u64> {
+        self.unsynced.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Shared body of [`Self::append_block_deltas`] and
@@ -1308,8 +1316,8 @@ impl LeafStore {
     ///
     /// `record` is `Some` only on the snapshot method, whose argument is
     /// required. The leaf and pending writes are one implementation so the
-    /// two doors cannot drift. Neither syncs to disk: see
-    /// [`Self::append_block_with_snapshot`] and [`Self::persist`].
+    /// two doors cannot drift, in what they sync either
+    /// ([`Self::append_block_with_snapshot`]).
     fn write_block_deltas(
         &self,
         drained: &[LeafEntry],
@@ -1319,9 +1327,14 @@ impl LeafStore {
         record: Option<BlockRecord<'_>>,
         captures: &[(TreePosition, Vec<CapturedChunk>)],
     ) -> Result<(), StoreError> {
+        let mut unsynced = self.unsynced();
+        let sync = *unsynced + 1 >= SYNC_EVERY_BLOCKS;
         let mut txn = self.db.begin_write()?;
-        // Atomic, not synced: [`Self::persist`] makes the run durable.
-        txn.set_durability(Durability::None)?;
+        txn.set_durability(if sync {
+            Durability::Immediate
+        } else {
+            Durability::None
+        })?;
         let mut leaf_count = {
             let meta = txn.open_table(META_TABLE)?;
             let v = meta.get(META_LEAF_COUNT)?;
@@ -1409,7 +1422,8 @@ impl LeafStore {
             meta.insert(META_NEXT_FREEZE_SEG, &next_freeze_seg)?;
         }
         txn.commit()?;
-        self.unsynced.store(true, Ordering::Release);
+        *unsynced = if sync { 0 } else { *unsynced + 1 };
+        drop(unsynced);
         self.hold_merged(captures)
     }
 
@@ -3467,6 +3481,7 @@ mod tests {
         /// (it doubles the file) and are not counted.
         syncs: usize,
         grew: bool,
+        broken: bool,
     }
 
     #[derive(Clone, Debug, Default)]
@@ -3516,6 +3531,9 @@ mod tests {
 
         fn sync_data(&self) -> Result<(), std::io::Error> {
             let mut disk = self.0.lock().unwrap();
+            if disk.broken {
+                return Err(std::io::Error::other("the disk is gone"));
+            }
             disk.synced = disk.file.clone();
             if !std::mem::take(&mut disk.grew) {
                 disk.syncs += 1;
@@ -3534,9 +3552,8 @@ mod tests {
     /// a crash at once; a crash before it falls back to the last persist,
     /// whole. A persist with nothing new costs no sync.
     ///
-    /// Red edits: commit a block with `Durability::Immediate`, and the
-    /// blocks sync; make `persist` return at once, and the crash loses
-    /// blocks 0 to 9.
+    /// Red edits: sync every block, and the count is not zero; make `persist`
+    /// return at once, and the crash loses blocks 0 to 9.
     #[test]
     fn blocks_reach_the_disk_at_a_persist_and_not_before() {
         let disk = DiskBackend::default();
@@ -3569,6 +3586,41 @@ mod tests {
         let persisted = disk.syncs();
         store.persist().expect("nothing to do");
         assert_eq!(disk.syncs(), persisted, "nothing new costs no sync");
+    }
+
+    /// The store itself bounds what a crash loses, whoever ingests and
+    /// however often it stops without a persist: every
+    /// [`SYNC_EVERY_BLOCKS`]th block syncs, and carries the rest with it.
+    ///
+    /// Red edit: never sync in a block's commit, and the crash loses all.
+    #[test]
+    fn a_run_without_a_persist_syncs_once_every_so_many_blocks() {
+        let disk = DiskBackend::default();
+        let store = disk.open();
+        let opened = disk.syncs();
+        commit_hashed_blocks(&store, 0, 2 * SYNC_EVERY_BLOCKS + 7);
+        assert_eq!(disk.syncs() - opened, 2);
+        assert_eq!(
+            disk.after_a_crash().sync_tip_height().unwrap(),
+            BlockHeight::from_raw(2 * SYNC_EVERY_BLOCKS - 1)
+        );
+    }
+
+    /// A persist whose sync failed leaves its blocks unsynced, so the next
+    /// one does not answer that they are on disk.
+    ///
+    /// Red edit: clear the count before the commit, and the second persist
+    /// answers `Ok`.
+    #[test]
+    fn a_persist_that_failed_is_not_done() {
+        let disk = DiskBackend::default();
+        let store = disk.open();
+        commit_hashed_blocks(&store, 0, 9);
+        disk.0.lock().unwrap().broken = true;
+        store.persist().expect_err("the disk is gone");
+        store
+            .persist()
+            .expect_err("and the blocks are still not on it");
     }
 
     /// The block-hash record covers `[h - W, h]`: the block the deepest
