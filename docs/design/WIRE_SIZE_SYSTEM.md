@@ -17,6 +17,8 @@ One link layer below messages, shared by every connector. A cell has a small hea
 
 Rick: "I do not want to do a different method for each connector, and TOR does what tor does, that's fine. Yes, we are building a layer of our stack, and it is a unified layer."
 
+**The RPC channel is not a connector under this ruling** (Rick, 2026-12-21). It joins an operator to their own node. The link layer and shaped cover do not apply to it; it keeps its own record layer ([`RPC_CHANNEL.md`](RPC_CHANNEL.md) §4.4, where cover traffic is out of scope, and `RT-O38`).
+
 ### WSZ-1. The largest cell a reader accepts — RULED 2026-11-21 (Rick, provisional)
 The cell header's length field is two bytes, so no cell exceeds 65,535 bytes. The limit is structural. Senders choose smaller sizes from the texture run; that choice is policy, not wire.
 
