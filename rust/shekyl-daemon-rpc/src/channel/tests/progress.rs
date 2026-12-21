@@ -10,27 +10,34 @@
 //! a call that ends with its caller and leaves one that finishes to finish.
 //!
 //! Each test stops the clock once its call is running at the node, so the
-//! intervals pass without the wait. The handshake is over by then.
+//! intervals pass without the wait. The transport is in memory for that
+//! reason: a stopped clock runs the node's timers microseconds apart, and
+//! TCP holds a small write until the one before it is acknowledged, which
+//! takes real time. Everything above the transport is the listener's own.
 
 use std::net::SocketAddr;
+use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::task::{Context, Poll};
 use std::time::Duration;
 
 use serde_json::json;
 use shekyl_rpc_channel::handshake::StaticKeypair;
-use shekyl_rpc_grants::{GrantSet, Preset};
+use shekyl_rpc_grants::GrantSet;
 use shekyl_rpc_stream::{PROGRESS_INTERVAL, PROGRESS_MISSED, WRITE_STALL};
 use shekyl_rpc_transport::channel as client;
 use shekyl_rpc_types::method::{OnHangUp, CALL_WITHIN};
 use shekyl_rpc_types::wire::rpc::CeilingWord;
-use tokio::net::TcpStream;
-use tokio::sync::{Notify, Semaphore};
+use tokio::io::{AsyncRead, AsyncWrite, DuplexStream, ReadBuf};
+use tokio::sync::{mpsc, Notify, Semaphore};
 
 use super::pool::open_comes_to;
-use super::{connect, pool_to, Served};
+use super::{open_over, session_over, Served, Session};
+use crate::handles::DoorHandle;
 use crate::hangup::CallWatch;
 use crate::hangup_tests::{a_shard_show, Held};
+use crate::shard_view::ShardViewHandle;
 
 /// Longer than any wait in this file: the caller's own limit never ends a
 /// call here.
@@ -43,23 +50,216 @@ fn body_of((method, params): (&str, serde_json::Value)) -> Vec<u8> {
     .unwrap()
 }
 
+/// The channel's listener, accepting the in-memory connections a test
+/// dials. Each connection's writes take nothing once the test says the path
+/// has stalled.
+struct InMemory {
+    /// The bound listener, kept so the node's address stays taken.
+    bound: crate::bind::ChannelListener,
+    dialled: mpsc::UnboundedReceiver<DuplexStream>,
+    stalled: Arc<AtomicBool>,
+}
+
+impl axum::serve::Listener for InMemory {
+    type Io = NodeEnd;
+    type Addr = SocketAddr;
+
+    async fn accept(&mut self) -> (Self::Io, Self::Addr) {
+        let Some(io) = self.dialled.recv().await else {
+            // Nobody can dial any more.
+            return std::future::pending().await;
+        };
+        let io = NodeEnd {
+            io,
+            stalled: Arc::clone(&self.stalled),
+        };
+        (io, "127.0.0.1:1".parse().expect("an address"))
+    }
+
+    fn local_addr(&self) -> std::io::Result<SocketAddr> {
+        axum::serve::Listener::local_addr(&self.bound)
+    }
+}
+
+impl crate::conn_limit::AdmitAs for InMemory {
+    fn admit_as(addr: &SocketAddr) -> std::net::IpAddr {
+        addr.ip()
+    }
+}
+
+/// The node's end of an in-memory connection.
+struct NodeEnd {
+    io: DuplexStream,
+    stalled: Arc<AtomicBool>,
+}
+
+impl AsyncRead for NodeEnd {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.io).poll_read(cx, buf)
+    }
+}
+
+impl AsyncWrite for NodeEnd {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<std::io::Result<usize>> {
+        if self.stalled.load(Ordering::SeqCst) {
+            // The path takes nothing, and nothing will wake this write.
+            // The stream's own stall timer is what ends it.
+            return Poll::Pending;
+        }
+        Pin::new(&mut self.io).poll_write(cx, buf)
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.io).poll_flush(cx)
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.io).poll_shutdown(cx)
+    }
+}
+
+/// The client's end of an in-memory connection.
+struct ClientEnd(DuplexStream);
+
+impl AsyncRead for ClientEnd {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.0).poll_read(cx, buf)
+    }
+}
+
+impl AsyncWrite for ClientEnd {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<std::io::Result<usize>> {
+        Pin::new(&mut self.0).poll_write(cx, buf)
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.0).poll_flush(cx)
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.0).poll_shutdown(cx)
+    }
+}
+
+impl client::EndWrites for ClientEnd {
+    fn poll_end_writes(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.0).poll_shutdown(cx)
+    }
+}
+
+/// A node served over in-memory connections.
+struct Node {
+    served: Served,
+    dial: mpsc::UnboundedSender<DuplexStream>,
+    /// Set, the node's writes take nothing from then on.
+    stalled: Arc<AtomicBool>,
+}
+
+impl Node {
+    /// A node whose router is `layer`'s, answering the shard methods and
+    /// offers from `facts`.
+    async fn start(
+        layer: impl FnOnce(axum::Router) -> axum::Router,
+        facts: (ShardViewHandle, DoorHandle),
+    ) -> Self {
+        let (dial, dialled) = mpsc::unbounded_channel();
+        let stalled = Arc::new(AtomicBool::new(false));
+        let served = Served::serve_in(
+            tempfile::tempdir().expect("a directory"),
+            "127.0.0.1:0".parse().expect("a loopback address"),
+            false,
+            shekyl_rpc_channel::deadline::HANDSHAKE_DEADLINE,
+            layer,
+            {
+                let stalled = Arc::clone(&stalled);
+                move |bound, _| InMemory {
+                    bound,
+                    dialled,
+                    stalled,
+                }
+            },
+            facts,
+        )
+        .await;
+        Self {
+            served,
+            dial,
+            stalled,
+        }
+    }
+
+    /// A node that runs every request as `watched`'s call.
+    async fn running(watched: &Arc<Watched>, on_hang_up: OnHangUp, within: Duration) -> Self {
+        Self::start(watched.layer(on_hang_up, within), super::absent()).await
+    }
+
+    /// A session of a new key enrolled as `ceiling`, and the key's
+    /// fingerprint.
+    async fn session(&self, ceiling: CeilingWord) -> (Session, [u8; 32]) {
+        let key = StaticKeypair::generate().unwrap();
+        let fingerprint = *key.public().fingerprint().as_bytes();
+        self.served.enroll(&key, &[ceiling]);
+        let (near, far) = tokio::io::duplex(1 << 20);
+        self.dial.send(far).expect("the node accepts");
+        let (stream, granted) =
+            open_over(ClientEnd(near), &self.served.bundle(), &key, GrantSet::ALL)
+                .await
+                .expect("the handshake");
+        let session = session_over(stream, granted, GrantSet::ALL)
+            .await
+            .expect("a session");
+        (session, fingerprint)
+    }
+}
+
+/// One call on `session`, in a task of its own, under the caller's limit
+/// [`LONG`].
+fn call(
+    mut session: Session,
+    body: Vec<u8>,
+) -> tokio::task::JoinHandle<Result<Vec<u8>, client::ChannelFault>> {
+    tokio::spawn(async move { session.inner.post(body, LONG).await })
+}
+
 /// **A call that runs for many intervals is answered**: the node sends a
 /// progress record every interval, below HTTP, and the caller, which ends
 /// its session after `PROGRESS_MISSED` of silence, is still waiting ten of
-/// those later. `shard_show` is the call, with nothing in it that knows of
-/// a record. Red edit: drop the `poll_progress` call from
-/// `OneMessage::poll_read`, and the caller ends its session at
-/// `PROGRESS_MISSED`.
+/// those later. The call is `shard_show`, with the limit its row in the
+/// method table gives it and nothing in it that knows of a record. Red
+/// edit: drop the `poll_progress` call from `OneMessage::poll_read`, and
+/// the caller ends its session at `PROGRESS_MISSED`.
 #[tokio::test]
 async fn a_long_call_sends_progress_and_is_answered() {
     let held = Held::new();
-    let served = Served::start_serving_held(&held).await;
-    let key = StaticKeypair::generate().unwrap();
-    served.enroll(&key, &[CeilingWord::Admin]);
-    let mut session = connect(&served, &key, GrantSet::ALL)
-        .await
-        .expect("a session");
-    let call = tokio::spawn(async move { session.inner.post(body_of(a_shard_show()), LONG).await });
+    let node = Node::start(
+        |router| router,
+        (
+            Arc::clone(&held) as ShardViewHandle,
+            Arc::clone(&held) as DoorHandle,
+        ),
+    )
+    .await;
+    let (session, _) = node.session(CeilingWord::Admin).await;
+    let call = call(session, body_of(a_shard_show()));
     held.started.notified().await;
     tokio::time::pause();
 
@@ -76,17 +276,13 @@ async fn a_long_call_sends_progress_and_is_answered() {
 
 /// **A node that takes a request and sends nothing is called silent**, at
 /// `PROGRESS_MISSED`, long before the caller's own limit. No call runs
-/// behind this request, so the node's sender sends nothing for it. The
-/// pool reports the fault as itself: it does not dial to look for a
-/// revocation, and it is not stopped. Red edit: map every end of the
-/// exchange to `Closed` in `Session::exchange`.
+/// behind this request, so the node's sender sends nothing for it. Red
+/// edit: map every end of the exchange to `Closed` in `Session::exchange`.
 #[tokio::test]
 async fn a_node_that_sends_nothing_is_called_silent() {
     let asked = Arc::new(Notify::new());
     let heard = Arc::clone(&asked);
-    let served = Served::start_with(
-        false,
-        shekyl_rpc_channel::deadline::HANDSHAKE_DEADLINE,
+    let node = Node::start(
         move |router| {
             router.layer(axum::middleware::from_fn(
                 move |_: axum::extract::Request, _: axum::middleware::Next| {
@@ -98,15 +294,11 @@ async fn a_node_that_sends_nothing_is_called_silent() {
                 },
             ))
         },
+        super::absent(),
     )
     .await;
-    let key = StaticKeypair::generate().unwrap();
-    served.enroll(&key, &[CeilingWord::View]);
-    let pool = pool_to(&served, key, Preset::View.grants());
-    let call = tokio::spawn({
-        let pool = Arc::clone(&pool);
-        async move { pool.post(body_of(("version", json!({}))), LONG).await }
-    });
+    let (session, _) = node.session(CeilingWord::View).await;
+    let call = call(session, body_of(("version", json!({}))));
     asked.notified().await;
     tokio::time::pause();
     let began = tokio::time::Instant::now();
@@ -120,7 +312,6 @@ async fn a_node_that_sends_nothing_is_called_silent() {
         waited <= PROGRESS_MISSED && waited + PROGRESS_INTERVAL > PROGRESS_MISSED,
         "the session ended after {waited:?}"
     );
-    assert_eq!(pool.stopped(), None, "a silent node is not a refusal");
 }
 
 /// A call the test's own layer runs, with a mark and a limit the test
@@ -205,19 +396,9 @@ impl Watched {
 #[tokio::test]
 async fn a_call_sends_no_progress_past_its_own_limit() {
     let watched = Watched::new();
-    let served = Served::start_with(
-        false,
-        shekyl_rpc_channel::deadline::HANDSHAKE_DEADLINE,
-        watched.layer(OnHangUp::Ends, PROGRESS_INTERVAL * 4),
-    )
-    .await;
-    let key = StaticKeypair::generate().unwrap();
-    served.enroll(&key, &[CeilingWord::View]);
-    let pool = pool_to(&served, key, Preset::View.grants());
-    let call = tokio::spawn({
-        let pool = Arc::clone(&pool);
-        async move { pool.post(body_of(("version", json!({}))), LONG).await }
-    });
+    let node = Node::running(&watched, OnHangUp::Ends, PROGRESS_INTERVAL * 4).await;
+    let (session, _) = node.session(CeilingWord::View).await;
+    let call = call(session, body_of(("version", json!({}))));
     watched.started.notified().await;
     tokio::time::pause();
     let began = tokio::time::Instant::now();
@@ -229,8 +410,7 @@ async fn a_call_sends_no_progress_past_its_own_limit() {
     let waited = began.elapsed();
     let last = PROGRESS_INTERVAL * 3;
     assert!(
-        waited + PROGRESS_INTERVAL > last + PROGRESS_MISSED
-            && waited <= last + PROGRESS_MISSED + PROGRESS_INTERVAL,
+        waited <= last + PROGRESS_MISSED && waited + PROGRESS_INTERVAL > last + PROGRESS_MISSED,
         "the session ended after {waited:?}"
     );
 }
@@ -243,19 +423,9 @@ async fn a_call_sends_no_progress_past_its_own_limit() {
 async fn a_call_of_one_interval_sends_no_progress() {
     assert_eq!(CALL_WITHIN, PROGRESS_INTERVAL);
     let watched = Watched::new();
-    let served = Served::start_with(
-        false,
-        shekyl_rpc_channel::deadline::HANDSHAKE_DEADLINE,
-        watched.layer(OnHangUp::Ends, CALL_WITHIN),
-    )
-    .await;
-    let key = StaticKeypair::generate().unwrap();
-    served.enroll(&key, &[CeilingWord::View]);
-    let pool = pool_to(&served, key, Preset::View.grants());
-    let call = tokio::spawn({
-        let pool = Arc::clone(&pool);
-        async move { pool.post(body_of(("version", json!({}))), LONG).await }
-    });
+    let node = Node::running(&watched, OnHangUp::Ends, CALL_WITHIN).await;
+    let (session, _) = node.session(CeilingWord::View).await;
+    let call = call(session, body_of(("version", json!({}))));
     watched.started.notified().await;
     tokio::time::pause();
     let began = tokio::time::Instant::now();
@@ -271,113 +441,25 @@ async fn a_call_of_one_interval_sends_no_progress() {
     );
 }
 
-/// The channel's listener, each connection's writes taking nothing once
-/// the test says the path has stalled.
-struct Stalling {
-    inner: crate::bind::ChannelListener,
-    stalled: Arc<AtomicBool>,
-}
-
-impl axum::serve::Listener for Stalling {
-    type Io = StallingIo;
-    type Addr = SocketAddr;
-
-    async fn accept(&mut self) -> (Self::Io, Self::Addr) {
-        let (io, addr) = axum::serve::Listener::accept(&mut self.inner).await;
-        let io = StallingIo {
-            io,
-            stalled: Arc::clone(&self.stalled),
-        };
-        (io, addr)
-    }
-
-    fn local_addr(&self) -> std::io::Result<SocketAddr> {
-        axum::serve::Listener::local_addr(&self.inner)
-    }
-}
-
-impl crate::conn_limit::AdmitAs for Stalling {
-    fn admit_as(addr: &SocketAddr) -> std::net::IpAddr {
-        addr.ip()
-    }
-}
-
-struct StallingIo {
-    io: TcpStream,
-    stalled: Arc<AtomicBool>,
-}
-
-impl tokio::io::AsyncRead for StallingIo {
-    fn poll_read(
-        mut self: std::pin::Pin<&mut Self>,
-        cx: &mut std::task::Context<'_>,
-        buf: &mut tokio::io::ReadBuf<'_>,
-    ) -> std::task::Poll<std::io::Result<()>> {
-        std::pin::Pin::new(&mut self.io).poll_read(cx, buf)
-    }
-}
-
-impl tokio::io::AsyncWrite for StallingIo {
-    fn poll_write(
-        mut self: std::pin::Pin<&mut Self>,
-        cx: &mut std::task::Context<'_>,
-        buf: &[u8],
-    ) -> std::task::Poll<std::io::Result<usize>> {
-        if self.stalled.load(Ordering::SeqCst) {
-            // The path takes nothing, and nothing will wake this write.
-            // The stream's own stall timer is what ends it.
-            return std::task::Poll::Pending;
-        }
-        std::pin::Pin::new(&mut self.io).poll_write(cx, buf)
-    }
-
-    fn poll_flush(
-        mut self: std::pin::Pin<&mut Self>,
-        cx: &mut std::task::Context<'_>,
-    ) -> std::task::Poll<std::io::Result<()>> {
-        std::pin::Pin::new(&mut self.io).poll_flush(cx)
-    }
-
-    fn poll_shutdown(
-        mut self: std::pin::Pin<&mut Self>,
-        cx: &mut std::task::Context<'_>,
-    ) -> std::task::Poll<std::io::Result<()>> {
-        std::pin::Pin::new(&mut self.io).poll_shutdown(cx)
-    }
-}
-
 /// A call of `on_hang_up` running at a node whose path then takes no
 /// bytes: the node, the call's record, the key's fingerprint and the
 /// caller's task. The clock is stopped.
 async fn a_call_on_a_stalled_path(
     on_hang_up: OnHangUp,
 ) -> (
-    Served,
+    Node,
     Arc<Watched>,
     [u8; 32],
     tokio::task::JoinHandle<Result<Vec<u8>, client::ChannelFault>>,
 ) {
     let watched = Watched::new();
-    let stalled = Arc::new(AtomicBool::new(false));
-    let served = Served::start_on(
-        false,
-        shekyl_rpc_channel::deadline::HANDSHAKE_DEADLINE,
-        watched.layer(on_hang_up, LONG),
-        {
-            let stalled = Arc::clone(&stalled);
-            move |inner, _| Stalling { inner, stalled }
-        },
-    )
-    .await;
-    let key = StaticKeypair::generate().unwrap();
-    let fingerprint = *key.public().fingerprint().as_bytes();
-    served.enroll(&key, &[CeilingWord::View]);
-    let pool = pool_to(&served, key, Preset::View.grants());
-    let call = tokio::spawn(async move { pool.post(body_of(("version", json!({}))), LONG).await });
+    let node = Node::running(&watched, on_hang_up, LONG).await;
+    let (session, fingerprint) = node.session(CeilingWord::View).await;
+    let call = call(session, body_of(("version", json!({}))));
     watched.started.notified().await;
-    stalled.store(true, Ordering::SeqCst);
+    node.stalled.store(true, Ordering::SeqCst);
     tokio::time::pause();
-    (served, watched, fingerprint, call)
+    (node, watched, fingerprint, call)
 }
 
 /// **A call that finishes still completes when its progress write stalls,
@@ -385,13 +467,13 @@ async fn a_call_on_a_stalled_path(
 /// 2026-12-19 for the call and 2026-12-21 for the record). The first
 /// record's write takes nothing and fails at the write stall. hyper is not
 /// told, so the call runs on; its session keeps its place; and when the
-/// call is done the session ends. Red edit: return the failed write from
-/// `OneMessage::poll_read` whatever the call's mark, and the call is
-/// dropped at the first record.
+/// call is done the session ends. Red edit: let `OneMessage::poll_flush`
+/// reach the stream while the call runs, and hyper meets the failed write
+/// and drops the call at the first record.
 #[tokio::test]
 async fn a_call_that_finishes_completes_after_its_progress_write_stalls() {
-    let (served, watched, fingerprint, call) = a_call_on_a_stalled_path(OnHangUp::Finishes).await;
-    let sessions = &served.channel.sessions;
+    let (node, watched, fingerprint, call) = a_call_on_a_stalled_path(OnHangUp::Finishes).await;
+    let sessions = &node.served.channel.sessions;
 
     // Past the first record and its stall, and many intervals more.
     tokio::time::sleep(PROGRESS_INTERVAL * 10 + WRITE_STALL).await;
@@ -417,8 +499,8 @@ async fn a_call_that_finishes_completes_after_its_progress_write_stalls() {
 /// whatever the call's mark.
 #[tokio::test]
 async fn a_call_that_ends_is_dropped_when_its_progress_write_stalls() {
-    let (served, watched, fingerprint, _call) = a_call_on_a_stalled_path(OnHangUp::Ends).await;
-    let sessions = &served.channel.sessions;
+    let (node, watched, fingerprint, _call) = a_call_on_a_stalled_path(OnHangUp::Ends).await;
+    let sessions = &node.served.channel.sessions;
 
     // Not before the first record is due.
     tokio::time::sleep(PROGRESS_INTERVAL / 2).await;

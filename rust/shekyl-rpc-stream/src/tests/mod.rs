@@ -1105,10 +1105,10 @@ async fn a_silent_node_ends_the_session_at_the_limit_and_progress_restarts_it() 
         .unwrap();
     assert!(waited(&mut client, MISSED * 2 / 3).await.is_err());
     // Then silence.
+    assert!(!silence.fell_silent());
     let ended = waited(&mut client, MISSED)
         .await
         .expect("the session ends at the limit");
-    assert!(!silence.fell_silent());
     assert_eq!(ended.unwrap_err().kind(), io::ErrorKind::TimedOut);
     // The session's opener can tell this end from the node closing.
     assert!(silence.fell_silent());

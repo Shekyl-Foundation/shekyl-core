@@ -219,6 +219,8 @@ pub(crate) struct OneMessage<T> {
     hold: bool,
     read_waker: Option<Waker>,
     progress: Progress,
+    /// hyper has written nothing since its last flush that completed.
+    flushed: bool,
 }
 
 impl<T: AsyncRead + AsyncWrite + Unpin> OneMessage<T> {
@@ -236,6 +238,7 @@ impl<T: AsyncRead + AsyncWrite + Unpin> OneMessage<T> {
             hold: false,
             read_waker: None,
             progress: Progress::default(),
+            flushed: true,
         }
     }
 
@@ -377,6 +380,9 @@ impl<T: AsyncRead + AsyncWrite + Unpin> AsyncWrite for OneMessage<T> {
         let this = self.get_mut();
         let result = Pin::new(&mut this.inner).poll_write(cx, buf);
         if let Poll::Ready(Ok(n)) = result {
+            if n > 0 {
+                this.flushed = false;
+            }
             if n > 0 && this.hold {
                 this.hold = false;
                 this.progress.stop();
@@ -390,7 +396,20 @@ impl<T: AsyncRead + AsyncWrite + Unpin> AsyncWrite for OneMessage<T> {
     }
 
     fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        Pin::new(&mut self.get_mut().inner).poll_flush(cx)
+        let this = self.get_mut();
+        // hyper asks on every turn of its loop. While a call runs, and
+        // everything hyper wrote before it has been flushed, what the
+        // stream holds is a progress record, which the reader flushes. A
+        // failure of that record must not reach hyper here: it would drop
+        // a call that finishes.
+        if this.hold && this.flushed {
+            return Poll::Ready(Ok(()));
+        }
+        let result = Pin::new(&mut this.inner).poll_flush(cx);
+        if matches!(result, Poll::Ready(Ok(()))) {
+            this.flushed = true;
+        }
+        result
     }
 
     fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
