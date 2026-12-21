@@ -103,7 +103,7 @@ impl StakeQuote {
         clock: AdmissionClock,
     ) -> Self {
         let shard_ids = chosen.holdings.shard_ids.as_slice().to_vec();
-        let shard_count = u64::try_from(shard_ids.len()).expect("a bond's shard count fits in u64");
+        let shard_count = counted_shards(shard_ids.len());
         let params = archival_params();
         let epoch_blocks = clock.schedule.blocks().get();
         let padding = padding_bounds();
@@ -141,6 +141,11 @@ fn padding_bounds() -> CoverBounds {
         .expect("the bond floor admits a cover strictly inside it")
 }
 
+/// A shard list's length as a count. A bond's shard count fits in `u64`.
+pub(crate) fn counted_shards(shards: usize) -> u64 {
+    u64::try_from(shards).expect("a bond's shard count fits in u64")
+}
+
 /// The fee snapshot and the tree depth a stake is priced against, read once
 /// so every set a choice considers, and the funding send, share one view.
 pub(crate) struct StakePricer {
@@ -149,6 +154,22 @@ pub(crate) struct StakePricer {
 }
 
 impl StakePricer {
+    /// Today's rate and the tree's depth. The request, the quote and the
+    /// funding all price through this read.
+    pub(crate) async fn load(
+        daemon: &impl DaemonEngine,
+        curve_tree: &CurveTreeHandle,
+    ) -> Result<Self, StakeError> {
+        let estimates = bond_fee_estimates(
+            daemon
+                .get_fee_estimates()
+                .await
+                .map_err(|e| StakeError::FeeEstimate(map_daemon_engine_fee_error(e)))?,
+        )?;
+        let layers = stake_layers(curve_tree).await?;
+        Ok(Self { estimates, layers })
+    }
+
     /// What `holdings` must carry to bond.
     pub(crate) fn price(
         &self,
@@ -254,7 +275,7 @@ where
             let g = self_arc.read().await;
             (g.daemon().clone(), g.curve_tree.clone())
         };
-        let pricer = Self::stake_pricer(&daemon, &curve_tree).await?;
+        let pricer = StakePricer::load(&daemon, &curve_tree).await?;
         let clock = AdmissionClock::effective();
         let chosen =
             Self::choose_shards(&daemon, &choice, clock, |holdings| pricer.price(holdings)).await?;
@@ -273,7 +294,7 @@ where
             let g = self_arc.read().await;
             (g.daemon().clone(), g.curve_tree.clone())
         };
-        let pricer = Self::stake_pricer(&daemon, &curve_tree).await?;
+        let pricer = StakePricer::load(&daemon, &curve_tree).await?;
         let funding_fee = pricer.funding_fee()?;
         let clock = AdmissionClock::effective();
         let mut quote = match posture {
@@ -288,12 +309,14 @@ where
                 StakeQuote::of(&chosen, funding_fee, clock)
             }
             PlannedPosture::SupportCompleteTree => {
-                let held = daemon
-                    .get_shard_coverage()
-                    .await
-                    .map_err(|e| coverage_unread(&e))?
-                    .shards
-                    .len() as u64;
+                let held = counted_shards(
+                    daemon
+                        .get_shard_coverage()
+                        .await
+                        .map_err(|e| coverage_unread(&e))?
+                        .shards
+                        .len(),
+                );
                 let holdings = complete_tree();
                 let requirement = pricer.price(&holdings)?;
                 StakeQuote {
@@ -324,7 +347,7 @@ where
         curve_tree: &CurveTreeHandle,
         request: StakeRequest,
     ) -> Result<PreparedStake, StakeError> {
-        let pricer = Self::stake_pricer(daemon, curve_tree).await?;
+        let pricer = StakePricer::load(daemon, curve_tree).await?;
         let funding_fee = pricer.funding_fee()?;
         match request {
             StakeRequest::SupportCompleteTree { amount } => {
@@ -361,22 +384,6 @@ where
                 })
             }
         }
-    }
-
-    /// Today's rate and the tree's depth, read once so every set a choice
-    /// considers is priced on one view.
-    async fn stake_pricer(
-        daemon: &D,
-        curve_tree: &CurveTreeHandle,
-    ) -> Result<StakePricer, StakeError> {
-        let estimates = bond_fee_estimates(
-            daemon
-                .get_fee_estimates()
-                .await
-                .map_err(|e| StakeError::FeeEstimate(map_daemon_engine_fee_error(e)))?,
-        )?;
-        let layers = stake_layers(curve_tree).await?;
-        Ok(StakePricer { estimates, layers })
     }
 
     async fn choose_shards(
