@@ -29,6 +29,56 @@ pub(super) enum Mode {
     Counted,
 }
 
+/// Market-only all-pass bundles, returned at the same delay as the
+/// projected service load. One source per inclusion block in this arm.
+#[derive(Clone, Copy, Default, Serialize)]
+pub(super) struct DrawLoad {
+    pub pairs: u64,
+    pub issued_per_pair: f64,
+    pub short_fraction: f64,
+    pub bytes_per_pair: f64,
+    pub draws_per_block: f64,
+    pub bytes_per_block: f64,
+    pub peak_bytes: u64,
+}
+
+pub(super) fn market_load(pairs: u64) -> Option<DrawLoad> {
+    use shekyl_archival_retention::{
+        bundle_charge, section_budget, section_byte_bound, DrawableSizes, PassBitmap,
+        BUNDLE_RECORD_LEN, BUNDLE_WITNESS_LEN, REFERENCE_FIXED_BYTES,
+    };
+    if pairs == 0 {
+        return Some(DrawLoad::default());
+    }
+    let sizes: DrawableSizes = DrawableSizes::new(pairs, 0).ok()?;
+    let params = archival_params();
+    let blocks = params.schedule().blocks();
+    let budget = section_budget(params, pairs, blocks).get();
+    let bound = section_byte_bound(sizes, blocks).references_and_bodies();
+    let (mut total, mut peak) = (0u64, 0u64);
+    let profile = Profile::project_with(pairs, |n| {
+        let count = u32::try_from(n).expect("bondable market draw count");
+        assert!(bundle_charge(count) <= budget);
+        let bytes = REFERENCE_FIXED_BYTES
+            + BUNDLE_WITNESS_LEN as u64
+            + PassBitmap::byte_len(count) as u64
+            + n * BUNDLE_RECORD_LEN as u64;
+        assert!(bytes <= bound);
+        total += bytes;
+        peak = peak.max(bytes);
+    });
+    let epoch = blocks.get() as f64;
+    Some(DrawLoad {
+        pairs,
+        issued_per_pair: profile.issued,
+        short_fraction: profile.short.iter().sum(),
+        bytes_per_pair: total as f64 / pairs as f64,
+        draws_per_block: profile.issued * pairs as f64 / epoch,
+        bytes_per_block: total as f64 / epoch,
+        peak_bytes: peak,
+    })
+}
+
 #[derive(Clone, Copy)]
 struct Profile {
     issued: f64,
@@ -48,6 +98,10 @@ impl Profile {
     /// at selection. Its hits in that bundle are binomial with the
     /// per-draw selection probability frozen at selection (SCS §4.4).
     fn project(pairs: u64) -> Self {
+        Self::project_with(pairs, |_| {})
+    }
+
+    fn project_with(pairs: u64, mut on_bundle: impl FnMut(u64)) -> Self {
         assert!(pairs > 0);
         let params = archival_params();
         let epoch = SETTLEMENT_EPOCH_BLOCKS;
@@ -62,6 +116,7 @@ impl Profile {
             if n != 0 {
                 flight -= n;
                 issued += n;
+                on_bundle(n);
                 let q = 1. - p;
                 let zero = q.powf(n as f64);
                 let one = n as f64 * p * q.powf((n - 1) as f64);

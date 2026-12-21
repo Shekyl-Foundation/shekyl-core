@@ -39,7 +39,7 @@ pub(super) struct Arm {
     pub offline_pct: u8,
 }
 
-fn expired(earned: usize, now: usize, window: usize) -> bool {
+pub(super) fn expired(earned: usize, now: usize, window: usize) -> bool {
     let mut params = *archival_params();
     params.max_claim_age_w = window as u64;
     shekyl_archival_retention::epoch_is_claim_expired(earned as u64, now as u64, &params)
@@ -54,7 +54,7 @@ impl Arm {
         }
     }
 
-    fn accepts(self, gross: u64, tx: Tx) -> bool {
+    pub(super) fn accepts(self, gross: u64, tx: Tx) -> bool {
         let divisor = match self.policy {
             Policy::Share10 => 10,
             Policy::Share25 => 4,

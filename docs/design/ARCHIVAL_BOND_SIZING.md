@@ -1,6 +1,6 @@
 # Archival bond sizing: Round 0 note for investigation
 
-**Status: OPEN, Round 0 — reopened 2026-12-16 (Rick): the alpha.14 cut waits for this round's ruling and its build** ([`ALPHA_14_STAKING_PLAN.md`](ALPHA_14_STAKING_PLAN.md)). The market bond’s shape and price remain open. ABS-D2 sets the interim coverage criterion for the run in §9. ABS-D1 fixes the separate complete-tree bond for the alpha.14 wipe. The build is pending. The original market analysis read `dev` at `27a832cf81`; the reader inventory below uses `fba5e34581`. The economy figures are from #1476's derived table (`economies_table.csv`) at `920594b8e4`, its A-honest rows at N = 90 on the baseline; section 5 restates every figure it uses, so the note does not depend on that table.
+**Status: OPEN, Round 0 — reopened 2026-12-16 (Rick): the alpha.14 cut waits for this round's ruling and its build** ([`ALPHA_14_STAKING_PLAN.md`](ALPHA_14_STAKING_PLAN.md)). The market bond’s shape and price remain open. ABS-D2 records the superseded interim coverage criterion for the run in §9. ABS-D1 fixes the separate complete-tree bond for the alpha.14 wipe. The build is pending. The original market analysis read `dev` at `27a832cf81`; the reader inventory below uses `fba5e34581`. The economy figures are from #1476's derived table (`economies_table.csv`) at `920594b8e4`, its A-honest rows at N = 90 on the baseline; section 5 restates every figure it uses, so the note does not depend on that table.
 
 **Update 2026-12-19.** The [input census](ECONOMICS_SIM_INPUTS.md)
 traces the old holder and fee projections to fixed populations. The
@@ -787,6 +787,39 @@ peak bytes per block to SCS-P44 separately from economic support.
 
 ### Funding the exit at entry, 2026-12-20
 
+**Correction, ruled 2026-12-20, before the free-entry run.** A persona
+is funded once. Claimed rewards stay with it until the exit drain.
+Use those proceeds by default. The earlier requirement below to fund
+all four fees at entry and lead with zero rewards is **superseded**.
+A drain allowance at entry and a life with no claims remain separate
+comparisons. The exit-cost floor in the adaptive comparison remains
+optional.
+
+At entry fund `B + C + post + release`. The Principal also pays the
+funding send. The small persona brings ten control floors (7.5 SKL)
+of bond capital plus cover and those fees. Include the drain fee in
+lifetime cost. Count each fee once and return unused cash. A pending,
+expired or unaffordable reward contributes no cash. At each close
+report the first epoch when the returned bond and accumulated net
+claims cover release and drain. Also check each transaction against
+its actual spendable sources, including cover and unused fee cash.
+Report exit affordability separately from the time to recover costs.
+
+Use the market transaction shapes on `dev` at `9ab591c3a9` first.
+The current claim must fund its fee beside a separate backing coin.
+Its mint arrives only after that check. Price the surviving coins on
+release, as in [the fee check](ECONOMICS_SIM_PRODUCTION_REBASE.md)
+§5.42. Use the two-coin release and drain and mint-funded claims in
+#1908 at `ebecd967a9` as a named comparison until those rules land.
+Recheck the merged implementation before making it the default.
+
+Report an early departure, a stake too small to claim, full slash
+(no bond return or release), and late thin pay separately. Price the
+extra drain allowance and the no-claim case against the same holdings
+and exit rates. Report `never` within the stated life where appropriate.
+
+**Earlier proposal, retained for comparison (rule 23).**
+
 **Revision to the plan, before the free-entry run.** The wallet lane's
 December 19 revision separates collateral from cash set aside for fees.
 The sim will model a single funding send from the Principal. No later
@@ -949,3 +982,298 @@ and masking at that extreme before choosing a floor. Keep the wallet
 cover range separate as proposed in §8. An exclusive bound of one would
 leave the positive cover draw empty. The 0.75 SKL flat control and the
 100 SKL complete-tree guard remain separate.
+
+### Free entry and block weights, predictions dated 2026-12-20
+
+Before the run I expect most of the 717 above-zone blocks in the
+alpha.13 fee sample to exceed their effective median, and at least
+half to contain ten or fewer transactions. I expect the separate
+backing wallet to strand the first claim for a minimally funded
+ten-floor entrant at the live quote, even with a drain allowance.
+Paying the claim fee from the mint should remove that cash constraint
+where the reward covers it. I expect positive entry at year 10 in
+both zones under that comparison, fewer holders at year 30 and a
+size limit on twelve-epoch claims at 4,096 shards.
+
+### What entered the testnet blocks
+
+I re-read the alpha.13 chain through the same height and hash as
+§5.42 of the [rebase record](ECONOMICS_SIM_PRODUCTION_REBASE.md)
+on 2026-12-20. Both block predictions held. Of 3,504 headers, 717
+exceeded the fixed zone and **708** exceeded their effective median.
+For each height use the earlier long-term weights (up to 100,000)
+and earlier 100 weights, flooring even medians and applying CEN-G6
+and G6b. The effective median reached 310,286 bytes. The nine other
+blocks therefore tell us about occupancy only.
+
+Read the transaction prefixes of those 717 blocks with pruned
+`block_list`, checking each block hash and transaction count against
+`block_header_list`. Decode the input vector length after version
+and unlock time. Sum `archival_size` separately from block weight.
+There were 571 blocks with ten or fewer transactions, 78 with three.
+At height 1,163 the three transactions had 19, 15 and 17 inputs and
+123,390, 98,954 and 110,692 archival bytes respectively.
+
+| Minimum inputs per transaction | Transactions of 5,758 | Archival bytes of 166,842,953 | Blocks containing at least one |
+| ---: | ---: | ---: | ---: |
+| 5 | 1,147 | 87,313,504 | 505 |
+| 10 | 487 | 57,506,009 | 311 |
+| 15 | 343 | 45,674,454 | 238 |
+| 22 | 216 | 30,932,280 | 157 |
+
+The rows overlap. **212** blocks had no transaction with five inputs.
+Include both input-heavy spends and clusters of smaller spends in
+the zone study. These public counts do not identify a wallet, its
+fee-tier selection or a generator. The testnet quote is an independent
+funding check. The population below uses the purse's baseline traffic.
+
+### How to read the free-entry instrument
+
+Run `cargo run --release --locked -p shekyl-staking-sim --` from the
+Rust workspace. The default is `--free-entry --shape=dev --years=1`.
+For the comparison pass `--free-entry --shape=mint-fee-1908`. The
+alternative changes the transaction shapes only. Hold the market
+floor at 0.75 SKL. Use `--all-policies` for the six §11 claim rules,
+`--split` for repeated oldest-first submissions at the same opportunity,
+`--years=2` or `--years=5` for longer lives, `--prefund-drain` for
+extra cash or `--no-claims` for zero claim income. The zero entry
+threshold and zero carry have separate sensitivities
+`--reservation=baseline` (2% of bond each epoch) and
+`--capital-carry=baseline`. Use `--thin-market` for the ungraded
+80-actor §11 fee experiment (`--persona-fees`) and `--coupled` for
+the earlier population, including its original deep curve.
+
+The JSON lines name the purse digest and epoch income, year, zone,
+seed and fee inputs. They freeze the A-honest as-built snapshot over
+the service life. Amounts inside the transaction and lifetime traces
+are atomic. An epoch count of one means the first eligible reward
+opportunity. A null recovery time means **never within this life**.
+Claim eligibility follows the slash deadline. Claim opportunity time
+does not include the final release cooldown. The carry sensitivity
+charges for that cooldown. A null population trace means no entrant
+cleared. Read its first refusal, including the claim or exit obstacle.
+A supply ceiling censors the comparison at all circulating value
+bonded. Fees and cover still require liquid funding.
+
+**Placement and pay.** This is a balanced placement calculation of
+what the purse can support. The full cohort is repriced after each
+hypothetical entry. The archive is the prefix provably pruned at
+the reward close. The store prunes at close epoch plus two. At a
+boundary H, the last eligible height is H minus one epoch minus one
+block. The purse supplies inclusive counts only. Use its two-epoch
+count and show the one-epoch upper bound. No age cutoff or deep
+pass line applies inside this prefix. Count market holders only.
+
+Divide pairs by eligible shards. The remainder has one additional
+holder. Report the minimum and the counts at zero, one and two.
+Portfolios sample actual shard identifiers at age-stratum midpoints.
+Pool the more crowded slots into maximal overlaps, one possible
+mixed remainder and the rest. This preserves pair counts. It
+approximates ages and placement within each class. Floor work per
+persona before summing and price every occupied class on its own
+work. Use the same cover draw and scheduled offset within one seed.
+Check that **all** classes clear costs. Bracket the crossing by
+doubling and bisection and sample its neighbors. A sampled reversal
+means an unresolved boundary. Absence of a sampled reversal does
+not prove uniqueness. The inverse reading prices the first whole
+population reaching three on every eligible shard. Its marginal
+net divided by seat-epochs is the operating-cost ceiling, exclusive.
+
+The small price taker faces the large market's income denominator
+on its most crowded positions, with no change to that denominator.
+Test one, powers of two and ten up through the admitted size.
+`--exact-minimum` checks every smaller integer until one profits.
+A missing market has no price-taking result. This comparison does
+not simulate a wallet choosing shards or a distribution of wealth.
+Do not apply it to concurrent or random placement without rerunning
+the entry model.
+
+**Service and traffic.** Freeze all credited work to isolate the
+economics of observed seats. Project the §11 all-pass draw process
+separately, charging for all issued reads including extras and using
+its storage and egress prices with no organic requests. The grid
+fraction multiplies the purse per closed shard before repricing
+reads. The reported short fraction would receive no credit if
+realised. It is a limitation of the full-credit assumption. Pack
+one market bundle per nonempty source block at half-window delay,
+including reference, witness, pass bitmap and records. Report mean
+and peak bytes outside weight and bytes per pair per epoch. Exclude
+support traffic. These are requested loads. There is no capacity
+feedback, transaction displacement or endogenous purse update here.
+
+### Findings, 2026-12-20
+
+**Separate backing is a binding constraint.** The 9.300634 SKL in
+§5.42 assumes a successful claim and four inputs on release. At
+Standard 92,804 the two-coin release reserve is 2.581529 SKL. Even
+adding the largest cover below 0.75 SKL, the larger half of the two
+post outputs is at most 1.665764500 SKL. The other output is reserved
+as backing. Even putting aside the 1.891996 SKL drain raises the upper
+bound only to 2.611762500. The claim needs 3.363032 SKL plus change
+for the one-shard example. The live-rate prediction held at both one
+and ten floors. Without a claim the four quoted fees total 8.050378
+SKL, and cash to complete the drain still matters. None of these
+are observed market stakes on alpha.13.
+
+There is a second obstacle. After one successful separate-fee claim,
+the unspent backing, the mint and two change outputs leave three
+eligible spends after designating the next backing. The engine's
+`emission_fee_spend_limit` reserves the full claims budget. The
+fee sweep must take every eligible input. The three do not fit in
+the snapshots. No admitted persona on this path claimed twice.
+Increasing the bond leaves both funding constraints in place.
+
+The model prices one consolidated funding send, one post input,
+two post outputs and the two-coin release quote. It assumes mature
+outputs between submissions, reserves the larger half for backing
+on an odd post split and prices release on all surviving coins followed
+by a two-input drain. With a full slash it tries to drain liquid
+coins only. This holds the past claims fixed and does not simulate
+a new claim after slash. No prior reward is cancelled. As in
+`size_claims`, fit the oldest prefix using the maximal backing
+proof and the deepest reserved spends, then price the actual
+encoded work, proof and fee. Apply the 15-row ceiling separately.
+The split comparison assumes enough time for each prior spend to
+settle before the next. It is an optimistic throughput bound.
+
+**One-year Covered reference, operating grid 1/16.** Three seeds.
+All counts in this section cover market holders only. Each pair
+of columns uses ten and 4,096 holdings respectively as the entrant.
+The placement is deliberately favorable to coverage. Rates, market
+counts and loads are frozen separately in each row. Zeros on the
+separate-fee path reflect the particular cover draws.
+
+| Zone | Year | dev mean holders, small / large (range) | #1908 mean holders, small / large | #1908 small net at large prices, SKL | #1908 first profitable size, small / large prices |
+| --- | ---: | --- | --- | ---: | --- |
+| Inherited | 1 | 0 / 0 | 12 / 13.101 | −102.17 | 7 / 2,216 |
+| Inherited | 10 | 0 / 0 | 2.99997 / 12.991 | −28.94 | 5 / 1,353 |
+| Inherited | 30 | 0–0.189 / 0–0.509 | 0.848 / 11.999 | −0.626 | 4 / 1,834 |
+| N = 90 | 1 | 0–0.537 / 0–0.503 | 13.000 / 13.073 | −2.36 | 4 / 50 |
+| N = 90 | 10 | 0.500 / 0–0.512 | 10 / 13.002 | −3.45 | 8 / 3,162 |
+| N = 90 | 30 | 0.268 / 0.511 | 2.000 / 12.002 | −0.207 | 9 / 3,347 |
+
+The mint-fee prediction held for year 10. The ten-floor persona
+at large prices never recovered its outlay in the six reference
+cells. At small prices it recovered in 3, 12 and 26 epochs in
+the inherited zone and 1, 5 and 14 at N = 90. At year 10 the net
+was +7.80 and +1.01 SKL respectively. Annual returns per bonded
+SKL for small and large at their own boundaries were 1.051 and
+0.051 inherited, 0.137 and 0.011 at N = 90. The corresponding
+claim fees per paid shard-epoch were 0.27360 and 0.001278 SKL,
+0.01047 and 0.0000491. The first positive size can jump when
+portfolio rounding changes which seats are more crowded. It is
+a price-taking measurement at that population, not a wallet minimum.
+
+**Goal and load with #1908.** The predicted decline from year 10
+to 30 held for both sizes at 1/16. The inherited small mean in
+year 10 leaves **six** shards at two holders. In year 30 it leaves
+160,386 at zero and 893,410 at one. At N = 90 in year 30, 1,620,759
+have two and four have three. All remaining small cells and all
+large cells have zero shards at zero, one or two. A dash under
+cost means the entry condition already failed at zero operating
+expense at the three-holder population.
+
+| Zone | Year | Cost ceiling at three, SKL per seat-epoch, small / large | Bytes per pair per epoch | Mean section kB per block | Peak section kB per block |
+| --- | ---: | --- | --- | --- | --- |
+| Inherited | 1 | 17.481 / 15.952 | 5,183 / 5,172 | 132 / 144 | 192 / 210 |
+| Inherited | 10 | 0.08627 / 0.3343 | 5,103 / 5,066 | 349 / 1,502 | 509 / 2,194 |
+| Inherited | 30 | — / 0.004896 | 5,092 / 5,058 | 455 / 6,395 | 664 / 9,340 |
+| N = 90 | 1 | 9.026 / 9.186 | 5,106 / 5,106 | 324 / 326 | 473 / 476 |
+| N = 90 | 10 | 0.1863 / 0.1584 | 5,061 / 5,060 | 2,634 / 3,424 | 3,847 / 5,001 |
+| N = 90 | 30 | 0.0000866 / 0.001814 | 5,065 / 5,056 | 1,642 / 9,836 | 2,398 / 14,369 |
+
+Only the cost column is evaluated at three. The other columns use
+1/16. The implied transaction demand matters separately for SCS-P44.
+In year 10 the small market offers 7.90 transactions and 327 kB of
+weight per block inherited, 60.05 and 2,481 kB at N = 90. The large
+market offers 0.084 and 6.4 kB, 0.191 and 14.7 kB respectively.
+Even before adding ordinary transactions the small market exceeds
+the penalty-free zone in both cases. Neither boundary establishes
+that blocks can carry the projected population.
+
+**Landed control, same reference and first seed (0x5EED1234).**
+These are the nonempty rows. Every minimum is zero. The uncovered
+count is the pruned prefix less the pairs, every occupied shard has
+one and none has two. For example N = 90 at year 10 leaves 260,073
+uncovered with small entry, 254,173 with large. At the latter
+boundary a small persona recovers its costs on the first claim,
+then loses 0.260 SKL by year end as costs continue without another
+claim. A first break-even does not imply a sustainable business.
+
+| Zone | Year | Pairs, small / large | First profitable size | Fixed SKL | Offered weight per block | Mean / peak section kB, small then large |
+| --- | ---: | --- | --- | --- | --- | --- |
+| Inherited | 30 | 198,670 / 536,576 | 10 / 3,146 | 0.382 / 0.425 | 11,175 / 101 | 104 / 150 and 275 / 400 |
+| N = 90 | 1 | 26,260 / 24,576 | 10 / 1 | 0.304 / 0.336 | 1,452 / 4.5 | 17 / 23 and 16 / 21 |
+| N = 90 | 10 | 260,340 / 266,240 | 10 / 47 | 0.250 / 0.279 | 14,400 / 49.6 | 135 / 196 and 138 / 200 |
+| N = 90 | 30 | 433,500 / 827,392 | 10 / 3,497 | 0.093 / 0.104 | 24,383 / 156 | 222 / 325 and 422 / 615 |
+
+Across the two shapes, projected short issuance at nonempty reference
+points was about 0.448% of pairs. The three-holder goal is a design
+goal. Balanced support, nominal closing counts and section demand
+are insufficient to infer service reliability.
+
+**Exit checks.** Compare the same hypothetical person at the
+three-holder small market, even when that market cannot sustain
+itself. One and ten floors, three seeds, two zones, three years
+give 36 traces per shape. With actual claims at entry rates, six
+drains failed on `dev` and two on #1908. All failures were one-floor
+stakes in the inherited zone. Without claims six failed on each.
+At year 10 in that zone the #1908 one-floor trace paid two claims
+totalling 5.6662 SKL gross against 5.4758 in claim fees. The largest
+sampled cover enabled an exit at opportunity nine. The other two
+still lacked 0.206 and 0.310 SKL at exit. Even the successful one
+never covered both fees from bond and net claims alone. The extra
+cash mattered. All ten-floor traces could exit at the first
+opportunity. In late years a low fee can allow exit even for an
+unprofitable stake.
+
+At 1.5 times the entry rate with claims, three releases and three
+drains failed on `dev`, three drains on #1908. At twice the rate six
+and three releases failed respectively. Reserving the drain removed
+all original-rate failures as predicted. It shifted the double-rate
+failures to the drain. The allowance is the quoted two-input drain
+fee. A full slash returned no collateral but all 36 liquid balances
+per shape funded the original-rate drain. This test concerns exit
+funding only. Losing the bond still reduces net wealth.
+
+**Timing surprised me.** The prediction that 12 epochs would not fit
+held. In the year-10 reference, 4,096 holdings cleared **one** credited
+epoch per successful submission. The wallet's maximal backing reserve
+binds before the actual proof fills the whole transaction. Under #1908
+the 12-epoch schedule with one submission per slot made two or three
+claims in a year. Large entry then supported 0.987–1.005 inherited
+and about 1.000 at N = 90. Small entry supported 8 and 11–12. Giving
+the large persona time to split the backlog made 24–26 claims and
+raised large support to 12–13 in both zones. At the first seed the
+inherited small net at large prices moved from +270.05 SKL to −12.55
+and N = 90 from +132.31 to −1.01. Count pending balances separately.
+They were not earned cash for the departing holder.
+
+Thus the zone strongly affected Covered, but the prediction that
+timing would be secondary missed in this comparison. The sign of
+the accessibility gap can turn on the ability to submit several
+claims. Test the wallet's attainable cadence before choosing a
+schedule. Only the flat bond ran here. The other shapes still wait
+for the sweep plan.
+
+**Reproduction.** Each full policy file contains 1,188 rows across
+11 costs, three seeds, six policies, three years and two zones.
+Sampled reversals occurred in 17 small rows on `dev`, 24 on #1908
+and 24 with split. None occurred in the large rows. The supply cap
+censored 7 small and 10 large rows on `dev`, 12 small and 42 large
+on each #1908 run. Treat those counts as diagnostics. No Covered
+1/16 reference was censored or showed a reversal. Compare all
+198 Covered rows per shape with the integer size search. All fields
+agreed apart from the scan selector and the first profitable size.
+
+The table gives SHA-256 of stdout with the listed flags appended
+to `--free-entry` and the purse whose digest begins `0951903fc166`.
+The thin-market control reproduced the §12 Priced digest.
+
+| Flags | SHA-256 |
+| --- | --- |
+| `--all-policies` | `ed8bf41f21962a48f438841dba6cd91e7105adedc75b9f004d7f20bd04a3e479` |
+| `--shape=mint-fee-1908 --all-policies` | `9ba309454dda91352d7cabcedb51935341f35fc7bc83dae0363b5ace264ed744` |
+| `--shape=mint-fee-1908 --split --all-policies` | `2d606d1f14afaa0656ec62aca0b4c85af14db6245d5d3f2837c413041aebd972` |
+| `--exact-minimum` | `9b1502377dc99d384b3cbc209282d711315f7783b3d0514f7239912e85aa6032` |
+| `--shape=mint-fee-1908 --exact-minimum` | `ac6154ec2f92979379724b33f6275a78a0d3ffcbebf57beae5b1251f9b22ed65` |
