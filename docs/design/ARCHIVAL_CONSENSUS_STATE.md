@@ -42,16 +42,17 @@ interface must not change when construction lands.
 
 ## 2. Gate 3 dissolution — `ν` primitive dropped
 
-**Finding (2026-06-07):** Form **C** applies `Curve` per `P` (channel 2). Computing
-`capped_P(E)` requires summing a given `P`'s shards, then capping. The accumulator
-`Σ_{P'} capped_{P'}(E)` requires that grouping for **every** market `P`. Anything
+**Finding (2026-06-07):** The reward pays each `P` for the sum of its shards' work. Computing
+`credited_P(E)` requires summing a given `P`'s shards, and the claim recompute needs that
+grouping for **every** market `P`. Anything
 consensus computes is public. Per-`P` holdings are therefore **consensus-public by
 construction** — which the honest residual (V3 §1038–1046) already concedes
 ("long-lived public pseudonymous profile — shard-set").
 
 The prior gate-3 primitive `ν = H(P_seckey, shard)` existed to count `R_market` without
-revealing which `P` holds a shard. **That privacy goal is incompatible with form C:**
-you cannot group a `P`'s shards to cap them while hiding that they belong to one `P`.
+revealing which `P` holds a shard. **That privacy goal is incompatible with a
+public per-`P` payout:** you cannot sum a `P`'s shards to pay it while hiding that they
+belong to one `P`.
 `R_market(s,E)` collapses to a **plain count** over the public serve-credit ledger keyed by
 public `P_id`.
 
@@ -90,8 +91,8 @@ storage change does not decorrelate (F1 T-A1). Fine-grained per-epoch retention 
 are behavioral fingerprints (shard-set adjacency across rotation). See §9.2.
 
 **Reversion clause:** Reopen only if a **production consumer** emerges that requires
-hidden-`P` counting **and** form C is simultaneously rejected — i.e. a full reward-shape
-reopen, not a gate-3 patch.
+hidden-`P` counting **and** the public per-`P` payout is simultaneously rejected — i.e. a
+full reward-shape reopen, not a gate-3 patch.
 
 ---
 
@@ -215,7 +216,7 @@ logged bond/slash/re-bond timeline.
 ### 3.5 `Σwork` accumulator (emission leg §4.4)
 
 ```text
-Σwork(E) → Σ_{P'∈Market} Curve(work_{P'}(E))
+Σwork(E) → Σ_{P'∈Market} work_{P'}(E)
 ```
 
 Finalized at settlement epoch `E` **close** in the C++ daemon (goes with `DEL-008`).

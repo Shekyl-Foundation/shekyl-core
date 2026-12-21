@@ -34,9 +34,13 @@ mod late_proof_tests;
 #[cfg(all(test, feature = "cs2-long-run"))]
 mod long_run;
 #[cfg(test)]
+mod mid_sync_tests;
+#[cfg(test)]
 mod model_inspect;
 #[cfg(test)]
 mod offer_tests;
+#[cfg(test)]
+mod opening_proof_tests;
 #[cfg(test)]
 mod page_overlap_tests;
 #[cfg(test)]
@@ -73,7 +77,7 @@ pub use locator::locator;
 pub use model::{
     BoundArrival, CapUnread, ClaimError, CloseCause, Command, Event, HashClass, HeadersFormFault,
     Job, OfferedBody, Outcome, ProveItem, Proved, Requesting, SpanOn, Spent, Sync, ALARM_RETRY,
-    BODY_REQUESTS_IN_FLIGHT,
+    BODY_REQUESTS_IN_FLIGHT, HEADERS_PER_PROOF_JOB,
 };
 pub use runs::awaiting::{AWAITING_AGE, AWAITING_PER_SESSION, AWAITING_TOTAL};
 pub use shekyl_chain_rules::HeaderView;

@@ -46,6 +46,31 @@ pub use crate::protocol::{
 /// logged by the owner, so a fault that persists is seen once a second.
 pub const ALARM_RETRY: Duration = Duration::from_secs(1);
 
+/// The most headers one header proof job holds (CS-Q2 step 3, amended
+/// 2026-12-20). A job answers all at once, and nothing in it counts as
+/// verified until it does, so this bounds how long a node waits for its
+/// first verified headers and how long the opening waits on a proof.
+///
+/// `Assumption` (Rick, 2026-12-20): written down, not derived. At 1.33 s
+/// of CPU per header on the floor device and its 4 permits, a job is about
+/// 85 s, so a node is `Behind` at most about a minute and a half after its
+/// first headers arrive; HA-R8's worst wait for a cache place, one job plus
+/// one build, is about 87 s. It divides the seed epoch. A job also ends
+/// where the seed changes, so an epoch proved from its first height is a
+/// whole number of jobs. Replaced by a derivation from the floor device's
+/// measured hash time (`docs/FOLLOWUPS.md`).
+///
+/// A `usize` because a job is a slice of the run.
+pub const HEADERS_PER_PROOF_JOB: usize = 256;
+
+// The epoch's block count is a `u64`, and `TryFrom<usize>` is not const.
+// The literal is that count; the equality keeps it from drifting from
+// `HEADERS_PER_PROOF_JOB`.
+const _: () = assert!(
+    HEADERS_PER_PROOF_JOB == 256 && shekyl_difficulty::SEEDHASH_EPOCH_BLOCKS.is_multiple_of(256),
+    "a proof job holds headers and divides the seed epoch"
+);
+
 /// The evidence a latch write carries ([`Command::RaiseAlarm`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Evidence {
@@ -160,12 +185,12 @@ pub struct Sync<K, R> {
     /// The operator's declaration of the node's network (CS-Q2 step 8).
     pub(crate) declaration: Declaration,
     /// The opening: from a session opening while none was, until its
-    /// sessions have answered for their claims or the first session's
-    /// header deadline has passed.
+    /// sessions have answered for their claims, or until the headers they
+    /// had delivered by the first session's header deadline are proven.
     pub(crate) opening: Opening,
 }
 
-/// The opening (CS-Q2 step 8, Rick 2026-11-01).
+/// The opening (CS-Q2 step 8, Rick 2026-11-01; (b) amended 2026-12-20).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Opening {
     /// No session is open.
@@ -175,6 +200,13 @@ pub(crate) enum Opening {
         /// The opening deadline's id.
         id: u64,
     },
+    /// Past its deadline, waiting for the headers each session had
+    /// delivered by then to be proven (CS-Q2 step 8 (b), amended
+    /// 2026-12-20). The deadline bounds the peer's delivery, not this
+    /// node's proving. Each such session carries what it owes
+    /// ([`crate::peer::Peer::owed`]); headers delivered later, and sessions
+    /// opened later, never hold it.
+    Proving,
     /// Resolved: it stays so until the last session closes.
     Resolved,
 }
@@ -305,21 +337,38 @@ where
 
     /// The state with `local` as the local tip, in the ruled order: with no
     /// session, the declaration; verified headers heavier than `local`,
-    /// `Behind`; an unresolved opening, `NoView`; otherwise `Following` or
-    /// `Synced`. No network type enters (rule 171).
+    /// `Behind`; an unresolved opening, `NoView`; a run whose proven headers
+    /// end at `local` and whose next are being proved, `Behind`; otherwise
+    /// `Following` or `Synced`. No network type enters (rule 171).
+    ///
+    /// The run is compared with `local`, not with `H*`: a block that
+    /// outweighs `H*`, such as one this node mined, is judged before `H*`
+    /// is selected again, and no run's proven headers end there.
     fn state_at(&self, local: Local) -> SyncState {
         if self.peers.is_empty() {
             return self.declaration.state_without_sessions(self.following());
         }
+        let behind = || SyncState::Behind {
+            have: local.work,
+            best: self.star.work,
+            target: self.star_count(),
+        };
         if self.star.work > local.work {
-            return SyncState::Behind {
-                have: local.work,
-                best: self.star.work,
-                target: self.star_count(),
-            };
+            return behind();
         }
         if self.opening != Opening::Resolved {
             return SyncState::NoView;
+        }
+        // `local` has connected every header proven so far, and the run
+        // that proved them is still being proved: a sync between two proof
+        // jobs, not at its end.
+        if self
+            .peers
+            .values()
+            .filter_map(|peer| peer.run.as_ref())
+            .any(|run| run.proving_above(local.hash))
+        {
+            return behind();
         }
         match self.following() {
             Some(verified_to) => SyncState::Following { verified_to },
@@ -336,8 +385,25 @@ where
     /// claim: its claim does not exceed `work(L)`, or a header request to
     /// it has resolved. A session whose claim has not arrived has not
     /// answered; the handshake carries the claim, so that wait is one post.
-    /// The first session's header deadline resolves it otherwise.
+    /// Past the first session's header deadline, only what each session
+    /// had delivered by then is waited for ([`Opening::Proving`]): the
+    /// opening resolves once those headers are proven, cut from their run,
+    /// or their session has closed.
     pub(crate) fn settle_opening(&mut self) {
+        if self.opening == Opening::Proving {
+            for peer in self.peers.values_mut() {
+                let owing = peer
+                    .owed
+                    .is_some_and(|owed| peer.run.as_ref().is_some_and(|run| run.still_owes(owed)));
+                if !owing {
+                    peer.owed = None;
+                }
+            }
+            if self.peers.values().all(|peer| peer.owed.is_none()) {
+                self.opening = Opening::Resolved;
+            }
+            return;
+        }
         if !matches!(self.opening, Opening::Open { .. }) {
             return;
         }

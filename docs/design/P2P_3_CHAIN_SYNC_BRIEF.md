@@ -2,7 +2,7 @@
 
 **Families (registered in `IMPLEMENTATION_INDEX.md` §2, rule 194):** **`CS-Q`** (questions, ruled here) and **`CS-F`** (findings). Grep surface: `rg -n -e '\bCS-[QF]'`, because the serve-credit findings family `SCS-F` contains `CS-F` as a substring. `CSR-` is a separate family.
 **Ground:** `dev` at `24961a9a8` (2026-10-19), after #1101 (DRS-X Round 0), #1088 (the daemon-config cutover) and #1102 (the Rust pool); DRS-X PR 2 (#1123, open) read at `e3180b665` for the door's `BeyondCap`. The handler is 2,669 + 228 lines; `block_queue` is 651 (`.h` 115 + `.cpp` 536); `cryptonote_protocol_defs.h` is 300.
-**Status:** **CS-5, the cutover, is implemented (2026-11-01, #1237):** live sessions sync through the Rust owner, which the node owns and the seam's bind attaches; the C++ handler keeps RD's transaction routes only; `sync_info` is the owner's view (3.68); 2003, 2004, 2006 and 2007 are retired (§ CS-5 below). CS-1 implemented (2026-10-21); CS-2 model and its §5 harness are in `shekyl-chain-sync` (2026-10-22); CS-3 implemented (2026-10-23): the runtime half and CS-Q11's loopback harness. CS-4 (pre-cutover, pure Rust): the inbound claim tap, the relay, the state handle's publisher and the cutover's deletion table. The cutover follows the DRS-X flip. Round 0 RULED, Rick 2026-10-18: CS-Q1…CS-Q12 as recommended, with four amendments: the complement request is chain sync's (CS-Q1, CS-Q10); `Synced` reads verified headers only (CS-Q2 step 8); the long-run slot is paid for in PoW and goes to the most verified work (CS-Q2 step 3); `following_degraded` gets a Rust producer (§A, coupling 4). Three corrections to CS-Q2 and CS-Q3, confirmed 2026-10-19 (Rick): a body, with its attestation witness, is bound to its header before the offer, so a substituted body or witness never invalidates an honest header (CEN-G2, CEN-B4); `Synced` waits for PDM-Q5's backward fill, with `Following` until then; and the body form is per transaction. The objects response follows PWD-B3's continuation (Rick, 2026-10-20): every requested block is sent, deferred by the budget, or marked unavailable, and only an unmarked shortfall closes the session (CS-Q3.2). Ruled 2026-10-19 (Rick), from DRS-X PR 2's design review: `following_degraded` is set by ingest's three refusals and by the sync owner, all through the connector, its one writer (§A items 7 and coupling 4); header PoW follows the earned-seed rule; and a past-cap branch is checked as evidence under `Class::Evidence` (CS-Q2 step 3). **Amended 2026-10-22 (Rick):** CS-Q2 step 1 refuses a block count of 0, or cumulative work below that count. **CS-1 is implemented (2026-10-21):** `form_header`, `judge_header`, `judge_header_cheap` and `bind_body` in `shekyl-chain-rules`; `PowBlob` and `BlockBody` in `shekyl-wire`; commands 2011–2014 in `shekyl-levin`, not admitted at ingress; the handler files are shrink-frozen (CS-Q9). CS-2, the sync model, is in `shekyl-chain-sync` (2026-10-22): the branch view, runs, the long-run slot, bodies, entry outcomes and close causes. **CS-3 is implemented (2026-10-23),** in `shekyl-chain-sync-runtime`, layered over the pure model in `shekyl-chain-sync` (Rick, 2026-10-23: ingest and the node depend on the model, the runtime on them): the router (the seam's post sink, attached to the node's owner since CS-5), the sync owner on its `chain-sync` row, the executor with `Class::Evidence`, serving 2011–2014 from the store, `Door::offer_bound` (formed with `form_judged`), the latch through the connector (`RaiseAlarm`, `WatchLatch`), and CS-Q11's loopback harness in `shekyl-p2p-harness` (`sync`).
+**Status:** **CS-5, the cutover, is implemented (2026-11-01, #1237):** live sessions sync through the Rust owner, which the node owns and the seam's bind attaches; the C++ handler keeps RD's transaction routes only; `sync_info` is the owner's view (3.68); 2003, 2004, 2006 and 2007 are retired (§ CS-5 below). CS-1 implemented (2026-10-21); CS-2 model and its §5 harness are in `shekyl-chain-sync` (2026-10-22); CS-3 implemented (2026-10-23): the runtime half and CS-Q11's loopback harness. CS-4 (pre-cutover, pure Rust): the inbound claim tap, the relay, the state handle's publisher and the cutover's deletion table. The cutover follows the DRS-X flip. Round 0 RULED, Rick 2026-10-18: CS-Q1…CS-Q12 as recommended, with four amendments: the complement request is chain sync's (CS-Q1, CS-Q10); `Synced` reads verified headers only (CS-Q2 step 8); the long-run slot is paid for in PoW and goes to the most verified work (CS-Q2 step 3); `following_degraded` gets a Rust producer (§A, coupling 4). Three corrections to CS-Q2 and CS-Q3, confirmed 2026-10-19 (Rick): a body, with its attestation witness, is bound to its header before the offer, so a substituted body or witness never invalidates an honest header (CEN-G2, CEN-B4); `Synced` waits for PDM-Q5's backward fill, with `Following` until then; and the body form is per transaction. The objects response follows PWD-B3's continuation (Rick, 2026-10-20): every requested block is sent, deferred by the budget, or marked unavailable, and only an unmarked shortfall closes the session (CS-Q3.2). Ruled 2026-10-19 (Rick), from DRS-X PR 2's design review: `following_degraded` is set by ingest's three refusals and by the sync owner, all through the connector, its one writer (§A items 7 and coupling 4); header PoW follows the earned-seed rule; and a past-cap branch is checked as evidence under `Class::Evidence` (CS-Q2 step 3). **Amended 2026-10-22 (Rick):** CS-Q2 step 1 refuses a block count of 0, or cumulative work below that count. **Amended 2026-12-20 (Rick), shekyl-dev #65:** the opening's deadline bounds the peers' delivery, not this node's proving, so headers in hand and being proved there hold it until proven (CS-Q2 step 8 (b)); and a header proof job holds at most `HEADERS_PER_PROOF_JOB` (256) headers (CS-Q2 step 3). **Amended 2026-12-21 (Rick):** a node whose tip is the last header a run has proven stays `Behind` while more of that run is being proved (CS-Q2 step 8). **CS-1 is implemented (2026-10-21):** `form_header`, `judge_header`, `judge_header_cheap` and `bind_body` in `shekyl-chain-rules`; `PowBlob` and `BlockBody` in `shekyl-wire`; commands 2011–2014 in `shekyl-levin`, not admitted at ingress; the handler files are shrink-frozen (CS-Q9). CS-2, the sync model, is in `shekyl-chain-sync` (2026-10-22): the branch view, runs, the long-run slot, bodies, entry outcomes and close causes. **CS-3 is implemented (2026-10-23),** in `shekyl-chain-sync-runtime`, layered over the pure model in `shekyl-chain-sync` (Rick, 2026-10-23: ingest and the node depend on the model, the runtime on them): the router (the seam's post sink, attached to the node's owner since CS-5), the sync owner on its `chain-sync` row, the executor with `Class::Evidence`, serving 2011–2014 from the store, `Door::offer_bound` (formed with `form_judged`), the latch through the connector (`RaiseAlarm`, `WatchLatch`), and CS-Q11's loopback harness in `shekyl-p2p-harness` (`sync`).
 **Parent:** [`P2P_3_IMPLEMENTATION_ROUND.md`](P2P_3_IMPLEMENTATION_ROUND.md) §4.2, row **CS**. [`DRS_X_STORE_FLIP.md`](DRS_X_STORE_FLIP.md) carries §A below as chain sync's Round 0 requirement.
 
 ## Constants (CS-1)
@@ -20,6 +20,7 @@ the host-role figures that reading rests on.
 | `BODIES_RESPONSE_BYTES` | 8 MiB | How much a body response adds after the first held block, which is sent whatever its size. Charged when the response is stored and when it is decoded. Not derived from the block-weight limit. | CS-Q11: bodies per second and peak memory on the floor device, after the cutover |
 | `SYNC_RATE_FLOOR` | 8 KiB/s | The deadline of a header request and of a body request. A full header response (`HEADERS_RESPONSE_BYTES`, 2 MiB) takes 256 seconds. A body deadline is `BODIES_RESPONSE_BYTES` at this rate, the same construction as the header deadline. The request names hashes; the bytes the peer may send are the body budget, which is known when the request is made. One rate: the two streams are not different measurements. Slow for one Tor stream, and not a clearnet rate, so an honest Tor peer is not declared late. | **Measured 2026-11-03 (CS-Q11), kept at 8 KiB/s.** Over the managed Tor on the §10 fleet, 122 body responses of 3–46 KiB arrived in 0.4–8.2 s: responses of 4–32 KiB at p10 6.8 / p50 13.4 KiB/s, of 32–262 KiB at p10 25 / p50 48 / max 74 KiB/s; the two under 8 KiB/s were sub-second round trips of small responses, not slow streams. The slowest transit, 8.2 s, was 1/125 of its deadline. The 26 header responses took 0.3–1.9 s, the large ones at p50 57 KiB/s. Clearnet bodies ran at p50 818 KiB/s. Nothing in the measurement separates the two streams: one floor stands. |
 | `BODY_REQUESTS_IN_FLIGHT` | 4 | How many body spans may be outstanding at once, before the entry's room is the limit. | **Measured 2026-11-03 (CS-Q11), kept at 4.** One node on the public host syncing 1,200 blocks over the managed Tor from eight servers, on builds capped at 2, 4 and 8 (4 is the tree's build): spans in flight at each request p50 / max 2 / 2, 4 / 4, 5 / 8; requests made at the cap 54 of 59, 35 of 63, 11 of 39; seated spans 53, 49, 39, none of them waited (`waited=true` 0, door refusals 0 at every cap: the door drained a 31-block span in about 0.6 s on that host, so its 32 seats never bound); body throughput 23.4, 36.7, 37.6 blocks/s, per-response p50 24, 28, 34 KiB/s. The reading rule written before the first run — the smallest cap at which the seats limit before the cap does — returned no cap up to 8, which is the most eight sessions can hold; the throughput knee is at 4 (+57% from 2, +2.5% from 4 to 8), and a request on a dead Tor circuit holds the apply line whatever the cap, with the exposure growing in the count (#1237 §12). Over clearnet the question did not arise: bodies at p50 818 KiB/s drained faster than they were asked for. |
+| `HEADERS_PER_PROOF_JOB` | 256 | The most headers one header proof job holds (CS-Q2 step 3, amended 2026-12-20, Rick). A job answers all at once, so its size is how long a node waits for its first verified headers. At 1.33 s of CPU per header on the floor device's 4 permits a job is about 85 s: a node is `Behind` at most about a minute and a half after its first headers arrive, and HA-R8's worst wait for a cache place, one job plus one build, is about 87 s. It divides the 2,048-block seed epoch. | A derivation from the floor device's measured hash time (`docs/FOLLOWUPS.md`) |
 
 ### What the §10 fleet measured, by host role (2026-11-03)
 
@@ -471,9 +472,17 @@ ingest deciding forks.**
        it are PoW-verified on that branch: every header before the first
        one that names the seed, 65 headers in all, each paid for at its
        claimed difficulty. This is the header form of B2's "65 or more
-       stored blocks". Then the cache is built, and every later header
-       under that seed is hashed in one job, spread across the budget's
+       stored blocks". Then the cache is built, and the later headers
+       under that seed are hashed in jobs, each spread across the budget's
        permits and answered in item order, stopping at the first refusal.
+       **A job holds at most `HEADERS_PER_PROOF_JOB` (256) headers
+       (amended 2026-12-20, Rick).** It also ends where the seed changes,
+       and 256 divides the 2,048-block epoch, so an epoch proved from its
+       first height is eight whole jobs. A job answers all at once and
+       nothing in it is verified until it does, so a whole epoch in
+       one job (2,112 headers, about 12 minutes on the floor device) kept
+       a new node without a verified view, and past the opening's bound,
+       for that long (shekyl-dev #65).
        Initial sync is this case: each seed on `H*` past `L` is earned by
        the headers `T` already verified.
        - **What a forged run costs now.** Before the first refusal is
@@ -636,7 +645,9 @@ ingest deciding forks.**
        connect when the owner finds this arrival is the new tip
        (`promoted` ends on the arrival's hash); otherwise the owner
        reports `Noted` and nothing of this arrival is relayed.
-     - Nothing is relayed while the node is behind.
+     - Nothing is relayed while the node is behind. That includes the
+       block that meets the best verified header in the middle of a sync,
+       while more of its run is being proved (step 8's derivation, 4).
      - The supplier is left out of the fan-out (`Command::Relay` names
        it).
      - The state is judged as of the connect. A synced node that fetches
@@ -706,7 +717,19 @@ ingest deciding forks.**
      2. **Verified headers heavier than `L`** give `Behind`, whatever else
         holds: a verified view exists.
      3. **The opening is unresolved:** `NoView`.
-     4. **Otherwise** `Following` or `Synced`.
+     4. **A run's proven headers end at `L`, and its next headers are
+        being proved:** `Behind` (amended 2026-12-21, Rick). A long run is
+        proved a job at a time, and its blocks can connect faster than its
+        headers are proved, so `L` meets `H*` in the middle of the sync.
+        The run is one within the reorg cap with a proof in flight.
+        - It speaks only through its proven headers. A run with nothing
+          proven moves no state, so the rule above stands: a header nobody
+          mined costs its sender nothing, and holding the node on one
+          would let anyone stop its mining and relay.
+        - The run is compared with the tip being judged, not with `H*`. A
+          block that outweighs `H*`, as one this node mined does, is
+          judged for relay before `H*` is selected again, and it relays.
+     5. **Otherwise** `Following` or `Synced`.
    - **The opening** starts when a session opens while none was open. It
      resolves at whichever comes first:
      - **(a)** every open session whose claim exceeds `work(L)` has
@@ -719,7 +742,21 @@ ingest deciding forks.**
        plus `HEADERS_RESPONSE_BYTES / SYNC_RATE_FLOOR`, armed when that
        session opens (whether or not a request is ever sent) and fired
        through the owner's timer like the other deadlines. No new
-       constant.
+       constant. **Amended 2026-12-20 (Rick): the deadline bounds the
+       peers' delivery, not this node's proving.** When it passes, each
+       session's delivered headers still to prove are recorded (the last
+       of them, `Peer::owed`), and the opening resolves once those are
+       proven, cut from their run, or their session has closed. **Only
+       headers with a proof running hold the opening**: a run nobody is
+       hashing (past the reorg cap, or a prefix below `H*` kept only for
+       its continuation) could be ended only by a later page, and headers
+       delivered later and sessions opened later never extend the
+       opening. A proof job ends at the recorded header, so no later one
+       shares its job.
+       A proven run heavier than `L` gives `Behind` first, in the
+       derivation's order. Before the amendment the deadline resolved the
+       opening outright, so a new node whose first headers were still
+       being proved there reported `Synced` at height 0 (shekyl-dev #65).
        **Since the hashing actor's cutover (2026-11-14,
        [`RANDOMX_CACHE_ACTOR.md`](RANDOMX_CACHE_ACTOR.md)) there is no
        slot to miss:** a header proof is a job on its seed and always
@@ -730,14 +767,20 @@ ingest deciding forks.**
      Two readings of (a) are accepted as built (Rick, 2026-11-01): a
      session whose claim has not arrived is unanswered, and a header
      response counts only once its headers are verified (headers still
-     waiting for their proofs have not resolved the request).
+     waiting for their proofs have not resolved the request). An answered
+     proof job resolves it only when the run holds no header still to
+     prove: a job is at most `HEADERS_PER_PROOF_JOB` headers, and one
+     answered job says nothing of the next.
 
      Once resolved, the opening stays resolved until the last session
      closes. A later claim never moves the state. Nothing is relayed while
      the node is `NoView`.
    - **`NoView`**: no verified view of the network.
    - **`Behind { have, best }`**: `work(L) < work(H*)`, over verified
-     headers.
+     headers; or the two are equal while more of the run that ends at `L`
+     is being proved (4). `have` equals `best` there, and the target is
+     still the best verified chain's count: headers in hand are not
+     counted until they are proven.
    - **`Following { verified_to }`**: `work(L) ≥ work(H*)` over verified
      headers, while PDM-Q5's backward fill has not yet reached the
      checkpoint `C` (genesis under `assumevalid = 0`). The node follows
@@ -747,7 +790,8 @@ ingest deciding forks.**
      fill's descending frontier, which the RPC shows as progress (rule
      80). The fill is local work, so no claim affects this state.
    - **`Synced`**: not `NoView`, `work(L) ≥ work(H*)` over verified
-     headers, and the backward fill has reached `C`.
+     headers with no more of the run that ends at `L` being proved, and
+     the backward fill has reached `C`.
    - **Why no "a peer agrees" condition.** Reading it as "peers name our
      tip" would stop mining during an ordinary equal-work tip race.
      Reading it as "a higher claim means we are behind" would let anyone
@@ -756,14 +800,45 @@ ingest deciding forks.**
      - **Honest node at the tip, peers claiming equal work:** no request
        is sent, so (a) holds once the claims arrive: `NoView → Synced`.
      - **Honest node behind:** `NoView → Behind → Synced`, with no
-       `Synced` before the first verified headers.
+       `Synced` before the first verified headers. Headers in hand at the
+       deadline hold the opening until they are proven (b), and the first
+       job is at most `HEADERS_PER_PROOF_JOB` headers, so on the floor
+       device it is `Behind` about a minute and a half after they arrive.
+       It stays `Behind` from then to the end of the run it holds, also
+       where its blocks catch up between two jobs (4). Two gaps
+       remain, both ending with the next proven header: the session it
+       syncs from closes and another's run has proven nothing yet (one
+       job, about 85 s on the floor device), or the peer has said more
+       follows and has not delivered it.
      - **A liar claims more and stalls:** it delays a restarting node's
        first `Synced` by at most one header deadline (b), about 4 minutes
        at `SYNC_RATE_FLOOR`. Until then the node acts as `NoView`: no
        template, no relay of its tips, no transaction intake. A node that
        has not checked the network should do none of those.
      - **Rotating liars** do not extend it: (b) is fixed from the first
-       session, and a resolved opening is not reopened by a claim.
+       session, and a resolved opening is not reopened by a claim. Past
+       the deadline only the headers delivered by then are waited for, so
+       a session opened later, or a page sent later, holds nothing.
+     - **A liar that delivers headers to hold the opening.** Only the
+       headers delivered by the deadline count, and the first that fails
+       its proof closes the session and frees what it owed, so headers
+       nobody mined hold the opening for one hash (about 1.3 s of CPU on
+       the floor device, plus its wait for a permit). To hold it longer
+       they must pass: at the tip, headers forking within the reorg cap
+       carry real network difficulty, each a mined block. Deeper forks
+       are past the cap, checked as evidence only, and owe the opening
+       nothing, and so does a fork the node is not yet hashing, however
+       slowly its pages arrive. On a new node, proving what peers
+       delivered is its sync, and it is `Behind` after the first job.
+     - **A liar that delivers headers to hold a synced node `Behind`**
+       (4) needs a proven header at the node's tip first: a real block
+       whose header its run delivered before the node had it from anyone
+       else. Its next page may then be headers nobody mined, and the node
+       is `Behind` until the first one's hash answers and the session
+       closes: one hash per session, for each new block it delivers first.
+       For that hash the node mines nothing, and if the block connects
+       within it, the node does not relay that block. A block it mines
+       itself still relays.
      - **`Closed` with its peers down** mines alone on its own tip, by the
        operator's declaration. Its blocks may fork from the wider chain;
        that is the declared network's business, and the audit accepts

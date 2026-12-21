@@ -1,6 +1,6 @@
 # Shekyl Design Concepts
 
-> **Last updated:** 2026-09-16 (Proof-of-work pointer added; economics text unchanged since 2026-07-19)
+> **Last updated:** 2026-12-21 (staker pay stated as linear in verified work, with no cap; `2^32` stated as the curve's asymptote throughout)
 
 > **Staking-model correction (2026-07-19).** Earlier revisions of this document
 > described a **passive lock-tier PoS** staking model ("lock SKL for a duration
@@ -255,7 +255,7 @@ release_multiplier = clamp(
 
 #### Key properties
 
-- **Fixed total supply:** Faster release now means smaller rewards later. The `2^32` ceiling is immutable.
+- **The pace moves coins in time, not in total:** Faster release now means smaller rewards later. The curve approaches the same `2^32` at every pace, and the perpetual 0.6/block tail continues past it (§12, item 1).
 - **Self-correcting:** Accelerated emission depletes the remaining supply faster, causing the geometric decay formula to naturally reduce subsequent rewards.
 - **Anti-stuffing by design:** A miner who stuffs transactions to inflate the multiplier is "borrowing from the future," not creating money. The cost is real (burned fees); the benefit is a rearranged timeline that favors all miners equally, not just the stuffer.
 - **Bootstrap protection:** Low early transaction volume means slow emission, preserving the supply budget for periods of genuine adoption.
@@ -391,24 +391,29 @@ consensus archival state plus the reward budget. The prover does not author a
 confidential entitlement. Double-claim prevention is per-bond
 claimed-settlement-epoch state, not a spend-tree nullifier or stake-keyed tag.
 
-The pool is divided by **capped** serve-work (the anti-concentration "form C"
-servo), not by stake size or lock duration:
+The pool is divided in proportion to verified serve-work, not by stake size or
+lock duration:
 
 ```
 // Combined reward budget for the settlement epoch
 budget = fee_staker_pool (Component 2) + emission_staker_pool (Component 4)
 
-// Each staker's work is capped by an anti-whale curve before division,
-// so a single large actor's marginal work redistributes via the rate.
-capped[a]  = Curve(work_a)          // plateau-capped serve-work
-price      = budget / Σ_a capped[a]
-reward_a   = price * capped[a]      // = budget · capped_a / Σ capped
+// Each shard a staker proves it served counts once, weighted by how few
+// stakers served it and by its age.
+work_a     = Σ_s  g(age_s) / servers_s     // over the shards `a` proved
+reward_a   = budget * work_a / Σ work      // rounded down
 ```
 
-Capping at the budget layer is deliberately anti-concentration: it widens the
-reward spread across many small servers rather than paying a whale linearly for
-raw volume. See `REWARD_EMISSION_LEG.md` §4 (form C) and `STAKER_ARCHIVAL_SIM.md`
-for the calibration.
+Pay is linear in work: there is no cap on what one staker earns, and no lower
+rate for a large one. A cap per staker does not work here. Splitting one holding
+across several bonds escapes it at no extra bond, the chain cannot tell that the
+bonds have one owner, and where the cap did bind it raised the return on filling
+the chain with junk
+([`ARCHIVAL_WORK_PRECISION_AND_ESCALATION.md`](design/ARCHIVAL_WORK_PRECISION_AND_ESCALATION.md)
+§12.8 and §12.9). What spreads the pay is the division by `servers_s`: a second
+server of a shard halves what that shard pays the first. See
+[`REWARD_EMISSION_LEG.md`](design/REWARD_EMISSION_LEG.md) §4 for the consensus
+rule and `STAKER_ARCHIVAL_SIM.md` for the calibration.
 
 #### The bond is priced per shard
 
@@ -445,7 +450,7 @@ the extended signature-list format. See `docs/PQC_MULTISIG.md`.
 #### Self-balancing dynamics
 
 - If too many stakers join: reward per staker falls (fixed epoch budget divided
-  across more capped-work), and marginal servers exit — restoring equilibrium.
+  across more verified work), and marginal servers exit — restoring equilibrium.
 - If too few stakers serve: reward per staker rises, attracting participants and
   restoring archival coverage.
 - ~~High stake ratio pushes the burn rate higher…~~ / ~~Low stake ratio reduces
@@ -475,7 +480,7 @@ The decay is multiplicative per year, causing the emission share to decline expo
 
 #### Key properties
 
-- **No new coins created.** The emission share redirects a portion of each block's reward from the miner to stakers. Total emission per block is unchanged. The `2^32` ceiling is unaffected.
+- **No new coins created.** The emission share redirects a portion of each block's reward from the miner to stakers. Total emission per block is unchanged, and so are the curve's `2^32` asymptote and the perpetual 0.6/block tail.
 - **Self-retiring.** At 15% initial share with 10%/year decay: year 1 = 15%, year 5 = 8.9%, year 10 = 5.2%, year 20 = 1.8%. The subsidy naturally fades, transitioning staker income to fee-based sources.
 - **Modest miner impact.** At peak (year 0), miners receive 85% of emission instead of 100%. By year 10, they receive ~95%, so the long-run effect on mining incentives is small.
 - **Bridges the yield gap.** Produces 1.7% staker yield at year 10 under baseline conditions, and 4–6% during years 1–5, making staking genuinely attractive from launch.
@@ -523,7 +528,7 @@ The economic system creates a natural progression for participants:
 - The staker posts a bond, serves chain data under a firewalled pseudonym, and earns yield from two sources: emission share (dominant early) and fee burn pool (dominant late).
 - The emission share provides attractive yields from day one, rewarding early believers.
 - As the chain matures, yield composition shifts from emission-funded to fee-funded — no action required.
-- Yield scales with **verified serve-work** (anti-whale capped), not with a duration lock; more useful archival service earns more, up to the concentration cap.
+- Yield scales with **verified serve-work**, not with a duration lock; more useful archival service earns more, at the same rate for a small stake and a large one.
 - ~~The act of staking implicitly governs the burn rate~~ — struck (F-D): the burn does not read staking.
 - Principal at the pseudonym stays liquid between settlement epochs; the bond, not a lock, keeps the staker honest. Spending rewards feeds the very system that generates the yield.
 
@@ -558,7 +563,7 @@ Under this design, stuffing (creating fake transactions to inflate the volume me
 
 **Why stuffing is weakened:**
 
-1. **Release rate, not total supply:** Stuffing pulls coins forward from future emission; it does not create new coins. The `2^32` ceiling is immutable.
+1. **Release rate, not total supply:** Stuffing pulls coins forward from future emission; it does not create new coins. The curve's `2^32` asymptote does not move.
 2. **Fee burn cost is real:** The `burn_pct` of every fake transaction's fee is irrecoverably destroyed. The stuffer cannot recover burned fees even if they mine the block.
    *Not true of the chain today (noted 2026-10-04):* the fee floor is relay policy, and a block's own transactions bypass it (`kept_by_block`), so a miner can list its own transactions at no fee. C2-R2 Q9 is reopened as a bug, and the economics sim measures the cheapest stuffer with the floor unenforced and enforced (ESR-7, [`ECONOMICS_SIM_PRODUCTION_REBASE.md`](design/ECONOMICS_SIM_PRODUCTION_REBASE.md) §5.11 on PR #936). So this section's anti-stuffing argument depends on decision D, the floor in consensus (noted 2026-10-05): with the floor unenforced the burn costs a stuffing miner nothing, and items 2 to 4 hold only once D lands. D is sequenced after the template fill moves to Rust ([`ECONOMY_UMBRELLA_PLAN.md`](design/ECONOMY_UMBRELLA_PLAN.md) §3.2).
 3. **Benefits are socialized:** Accelerated emission benefits ALL miners proportionally, but the stuffer alone bears the burn cost.
@@ -576,7 +581,7 @@ Under this design, stuffing (creating fake transactions to inflate the volume me
 
 A large pool that also accumulates a staking position could attempt to extract maximum value from both roles. Mitigations:
 
-- Archival rewards are paid for **verified serve-work capped by an anti-concentration curve** (Component 3, form C): a whale's marginal work redistributes to smaller servers via the price rather than paying out linearly, so buying a dominant reward share is structurally throttled.
+- Archival rewards are paid for **verified serve-work**, shard by shard, with no cap per staker (Component 3). A dominant share has to be earned: every shard held needs its own bond and has to be served, and each added holder of a shard lowers what that shard pays every holder.
 - Posting a bond and running archival infrastructure is real capital and operational commitment, not a costless side-position; a slashable bond puts that capital at risk against misbehavior.
 - ~~Stake ratio governance is proportional~~ — struck: there is no stake-ratio governance (F-D).
 - The system is transparent: stake concentration and archival coverage are publicly visible and monitored as chain health metrics (`gini`/whale gauges in the sim calibration).
@@ -718,7 +723,7 @@ The following parameters were tuned via simulation sweeps and are now resolved (
 | `BURN_CAP` | **Resolved: 90%** | High ceiling for mature chain, rarely reached in practice |
 | `tx_baseline` | **Provisional: 50** | Validated by 8-scenario simulation sweep; locked pending testnet confirmation |
 | `FINAL_SUBSIDY_PER_MINUTE` | **Provisional: 300,000,000** | 0.3 SKL/min floor; validated by late-tail simulation; locked pending testnet confirmation |
-| Archival reward-budget curve (`g` band, form C) | **Sealed: band `[1.5, 2.5]`, target ≈ 2** | Anti-concentration serve-work servo; see `REWARD_EMISSION_LEG.md` §1.2 / `STAKER_ARCHIVAL_SIM.md` |
+| Shard-age weight in `g(age)` | **Sealed: band `[1.5, 2.5]`, target ≈ 2** | At 2, the oldest history pays up to 3 times the newest; see `REWARD_EMISSION_LEG.md` §1.2 / `STAKER_ARCHIVAL_SIM.md` |
 
 ### Simulation scenarios required
 
@@ -766,7 +771,7 @@ The following values are derived from simulation sweeps across ESF, burn rate, s
 
 | Parameter | Value | Notes |
 |---|---|---|
-| `TOTAL_SUPPLY` | `2^32` (4,294,967,296) whole SKL | Immutable ceiling |
+| `EMISSION_CURVE_ASYMPTOTE` | `2^32` (4,294,967,296) whole SKL | What the curve approaches; not a cap, since the 0.6/block tail continues past it |
 | `COIN` | `10^9` | 9-decimal atomic precision |
 | `DISPLAY_DECIMAL_POINT` | 9 | Core/wallet canonical display; parse/print aligns with `COIN = 10^9` |
 | `EMISSION_SPEED_FACTOR` | 22 | 50% emitted ~year 11, 80% ~year 25 |
@@ -801,7 +806,8 @@ burn_pct = min(BURN_CAP, BURN_BASE_RATE × √(tx_volume / baseline) × (circula
 |---|---|---|
 | Bond | 0.75 SKL per shard held | Checked at consensus; the smallest bond is one shard's. A complete-tree stake, which earns no reward, posts one flat 100 SKL |
 | Reward basis | Verified serve-work | Recomputed from public archival state; no duration tier |
-| Reward division | Anti-concentration curve (form C), `g` band `[1.5, 2.5]`, target ≈ 2 | Caps whale share; see `REWARD_EMISSION_LEG.md` |
+| Reward division | In proportion to verified work, no cap per staker | See `REWARD_EMISSION_LEG.md` §4.0 |
+| Shard-age weight | 2 (sealed band `[1.5, 2.5]`) | The oldest history pays up to 3 times the newest |
 | Principal liquidity | Spendable between settlement epochs | Bond (not a lock) is the honesty anchor; slashable on misbehavior |
 | Admission | Transfer-shaped (`txin_archival_bond_post`) | No separate stake-output type, no claim wire; the exit is a bond-post kind (`Release`), reachable via `unstake` since PR-C — not a bespoke wire class |
 
@@ -879,7 +885,7 @@ RELEASE_MIN/MAX ◄── tx volume ──────┤
                             │
                             ▼
                     Distributed by:
-                    Curve(serve_work)  (form C, capped)
+                    verified serve-work (linear, no cap)
 ```
 
 ---

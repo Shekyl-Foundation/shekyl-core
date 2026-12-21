@@ -8,8 +8,9 @@
 //! (`TSR-Q14`).
 //!
 //! The line stands only when the manager's own onion-path reading is
-//! impaired, peers are known, and a Tor dial launched since that reading
-//! failed. What the line needs from the dialer, whether peers are known
+//! impaired, peers are known, and a Tor dial launched since it became so
+//! failed. In a long outage the manager's check fails again and again: the
+//! line dates from the first of them, so its time is the outage's. What the line needs from the dialer, whether peers are known
 //! and when a failed dial was launched, is the Tor connector's copy of the
 //! dialer's per-connector tally. The line is a neutral fact with no fix:
 //! not "this machine cannot reach the Tor network", which Tor alone may
@@ -51,12 +52,24 @@ pub struct DialTally {
     pub census: TorCensus,
 }
 
+/// Impaired readings with no working one between them.
+#[derive(Clone, Copy, Debug)]
+struct ImpairedRun {
+    /// The first of them, which dates the line.
+    first: u64,
+    /// The latest of them.
+    latest: u64,
+}
+
 /// The node layer's reading of the tally.
 #[derive(Debug)]
 pub(super) struct Dials {
     last: DialTally,
     /// When this Tor reached Running, or the node woke from a sleep.
     running_at: u64,
+    /// The impaired readings learned since `running_at`, when the latest
+    /// reading is one.
+    impaired: Option<ImpairedRun>,
     /// The line at the last evaluation, when it stands.
     line: Option<TorQuiet>,
 }
@@ -66,8 +79,22 @@ impl Dials {
         Self {
             last: DialTally::default(),
             running_at: now,
+            impaired: None,
             line: None,
         }
+    }
+
+    /// Fold an onion-path reading, whether Tor runs or not. An impaired one
+    /// opens a run or extends the open one; a working one ends it. One
+    /// from before [`Self::restart`] opens nothing.
+    pub(super) fn read(&mut self, reading: PathReading) {
+        self.impaired = match reading.path {
+            OnionPath::Impaired if reading.at >= self.running_at => Some(ImpairedRun {
+                first: self.impaired.map_or(reading.at, |run| run.first),
+                latest: reading.at,
+            }),
+            OnionPath::Impaired | OnionPath::Working => None,
+        };
     }
 
     /// Fold a tally. The cell keeps only the latest one; its failure is
@@ -79,8 +106,10 @@ impl Dials {
     /// A Tor reached Running, or the node woke, at `at`. A reading or a
     /// failure from before `at` does not stand the line. An `at` that is not
     /// later than the stretch already open does nothing, and neither does
-    /// one that arrives after the line has stood on a reading at or after
-    /// it: that line belongs to the stretch this wake would open.
+    /// one that arrives after the line has stood on readings all at or after
+    /// it: that line belongs to the stretch this wake would open. A run of
+    /// impaired readings that began before `at` and goes on after it is
+    /// dated from its latest.
     pub(super) fn restart(&mut self, at: u64) {
         if at <= self.running_at {
             return;
@@ -89,36 +118,47 @@ impl Dials {
             return;
         }
         self.running_at = at;
+        self.impaired = self
+            .impaired
+            .filter(|run| run.latest >= at)
+            .map(|run| ImpairedRun {
+                first: if run.first >= at {
+                    run.first
+                } else {
+                    run.latest
+                },
+                latest: run.latest,
+            });
         self.line = None;
     }
 
-    /// The reading's instant, while the line stands.
+    /// The first impaired reading's instant, while the line stands.
     fn line_since(&self) -> Option<u64> {
         self.line.map(|TorQuiet::Unreached { since }| since)
     }
 
-    /// Re-read the line against the node layer's `path` reading.
+    /// Re-read the line.
     ///
-    /// It stands as [`TorQuiet::Unreached`] when the reading is impaired and
-    /// learned since [`Self::restart`], the census holds peers, and a Tor
-    /// dial launched at or after the later of the reading and the census's
-    /// run failed (`DIALER_OUTAGE_EVIDENCE.md` §6.1: only failures are
-    /// filtered by launch). The line carries the reading's instant.
+    /// It stands as [`TorQuiet::Unreached`] when the latest reading is
+    /// impaired and learned since [`Self::restart`], the census holds peers,
+    /// and a Tor dial launched at or after the later of the run's first
+    /// impaired reading and the census's run failed
+    /// (`DIALER_OUTAGE_EVIDENCE.md` §6.1: only failures are filtered by
+    /// launch). The line carries that first reading's instant, so another
+    /// failed check neither takes it down nor starts its time again.
     ///
     /// Returns `true` when the line has just begun.
-    pub(super) fn evaluate(&mut self, path: Option<PathReading>) -> bool {
-        let line = path
-            .filter(|reading| reading.path == OnionPath::Impaired && reading.at >= self.running_at)
-            .and_then(|reading| match self.last.census {
-                TorCensus::Held { since, .. } => {
-                    let from = reading.at.max(since);
-                    self.last
-                        .failed_attempt_began
-                        .is_some_and(|began| began >= from)
-                        .then_some(TorQuiet::Unreached { since: reading.at })
-                }
-                TorCensus::Pending | TorCensus::Empty => None,
-            });
+    pub(super) fn evaluate(&mut self) -> bool {
+        let line = self.impaired.and_then(|run| match self.last.census {
+            TorCensus::Held { since, .. } => {
+                let from = run.first.max(since);
+                self.last
+                    .failed_attempt_began
+                    .is_some_and(|began| began >= from)
+                    .then_some(TorQuiet::Unreached { since: run.first })
+            }
+            TorCensus::Pending | TorCensus::Empty => None,
+        });
         let began = line.is_some() && self.line.is_none();
         self.line = line;
         began

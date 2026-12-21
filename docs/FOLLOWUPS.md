@@ -327,6 +327,10 @@ Default. Lands before genesis if it should exist at launch.
   - Owner: [`P2P_3_CHAIN_SYNC_BRIEF.md`](design/P2P_3_CHAIN_SYNC_BRIEF.md) CS-Q10 (CS, with RD's relay entry)
   - Target: pre-genesis
 
+- **Derive `HEADERS_PER_PROOF_JOB` from the floor device's hash time.** The cap on a header proof job (256, `shekyl-chain-sync` `model.rs`) is an `Assumption` (Rick, 2026-12-20, shekyl-dev #65): about 85 s at 1.33 s of CPU per header (`HASH_CPU_NANOS`, `shekyl-daemon-rpc`) on the floor device's 4 permits. It sets how long a new node waits for its first verified headers and HA-R8's worst wait for a cache place. Named blocker: a floor-device reading of a header proof job's wall time under the node's own hasher, taken on a chain long enough to fill one (past height 320). Falsify by: the constant's doc citing that reading and the value derived from it, still dividing the 2,048-block seed epoch.
+  - Owner: [`P2P_3_CHAIN_SYNC_BRIEF.md`](design/P2P_3_CHAIN_SYNC_BRIEF.md) CS-Q2 step 3
+  - Target: pre-genesis
+
 - **The store-backed harness never serves the proof paths a tampered `tx_list` reply.** The wallet binds each served transaction to the txid it asked for by recomputing the identity from the served skeleton (`bind_served`, `shekyl-engine-core/src/engine/block_fetch.rs`, called from `proofs_chain_facts.rs`); the substitution refusal is unit-tested (`block_fetch_tests.rs`, `a_valid_body_under_the_requested_label_is_refused`), and the store-backed below-horizon test (`shekyl-chain-ingest/src/rpc_store_facts_tests/below_horizon.rs`) tampers only the block-fetch replies, while its proof fetch is the honest one. *Falsifier:* that test serving a tampered `tx_list` reply for the pruned spend, and the proof fetch refusing it by the binding.
   - Owner: [`ARCHIVAL_SHARD_COUNT_CUTOVER.md`](design/ARCHIVAL_SHARD_COUNT_CUTOVER.md) §F
   - Target: pre-genesis

@@ -1229,7 +1229,7 @@ they have different authorities:
    **ML-KEM** shared secret (FA-6 §4.2; `derivation.rs:263`), *not* keccak off the
    X25519 ECDH. Correct the §2.2 rationale.
 5. **Two genesis input arms are absent** — `txin_archival_reward_emission` (loud
-   reward; Form-C `reward_P(E)=floor(budget·capped_P/Σwork)`, u128-numerator;
+   reward; `reward_P(E)=floor(budget·credited_P/Σwork)`, u128-numerator;
    per-epoch dedup on the bond record; **ML-DSA-65 auth** (single-vs-dual open,
    plan §2:231; a hard merge blocker)) and the **membership-only spend** (no
    key_image; `R_O`/`s_α`/`s_y`
