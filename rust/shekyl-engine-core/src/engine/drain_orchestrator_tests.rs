@@ -324,6 +324,32 @@ fn an_ended_plans_drain_returns_its_own_funding() {
     waits(&records, &[4]);
 }
 
+/// A plan's funding partly spent by another transaction still returns the
+/// rest, in one drain. The wallet funds a stake with one coin, so it does not
+/// make this state itself. Red edit: compare the coins with the plan's whole
+/// list, and the coin that is gone holds the rest for good.
+#[test]
+fn an_ended_plans_drain_returns_what_is_left_of_its_funding() {
+    let ended = NoExitOwed {
+        owed: OwedCoins::PlanFunding([4, 5, 6].map(GlobalOutputIndex::from_raw).to_vec()),
+        ..exited()
+    };
+    // Coin 5 was spent, so the scan holds no record of it.
+    let mut records = [sent_by_a_stranger(4, 500), sent_by_a_stranger(6, 700)];
+    assert_eq!(swept(&records, &ended, &[]).expect("the rest"), [4, 6]);
+
+    records[1].spendable_height = BlockHeight::from_raw(REF);
+    assert!(
+        matches!(
+            swept(&records, &ended, &[]),
+            Err(DrainOrchestrationError::Plan(
+                DrainError::SweepNothingSpendable
+            ))
+        ),
+        "one of the rest has not matured: they go back together"
+    );
+}
+
 /// The sweep pays everything past the fee, and what cannot give both principal
 /// outputs one atomic unit is dust. Boundary exact: net 1 is still dust, net 2
 /// is the smallest sweep. Red edit: drop the split filter, and net 1 reaches

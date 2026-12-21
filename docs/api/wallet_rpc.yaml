@@ -890,7 +890,7 @@ info:
   # a resend answered QUEUED raises no alarm. drain answers verdict QUEUED
   # and collect_unstaked status QUEUED (with SWEPT's fields) for the same
   # state (Rick, 2026-12-21); neither is folded into BROADCAST or SWEPT. A
-  # client of 0.47.0 that matched these exhaustively must add the arms.
+  # client of 0.47.1 that matched these exhaustively must add the arms.
   # api_version stays 1.
   #
   # 0.49.0 (follows 0.48.0): market staking. `stake` without the

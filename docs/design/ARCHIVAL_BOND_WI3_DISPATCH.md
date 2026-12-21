@@ -293,7 +293,10 @@ this driver's, for them as for a post (`pscan/offer.rs`). Every answer goes
 through one function (`settle_answer`), which records a terminal cause and
 notes whether the bytes are to be offered again: they are after `queued`,
 `bound.queued`, a retryable refusal and a lost answer, and not after an
-admission, `AlreadyInChain` or a terminal refusal. The kinds differ only in
+admission, `AlreadyInChain` or a terminal refusal. A terminal refusal whose
+cause could not be saved is written on the next tick and is not sent again:
+the verdict is already in hand, so the record does not end with its cause
+lost and a disk fault does not broadcast the bytes. The kinds differ only in
 when. A claim, a drain and an exit are offered on every tick, before the
 tick's post, because their first send draws no dispersal either; and only
 when this session sent them, so after a restart the end date settles them.

@@ -19,6 +19,7 @@ use shekyl_engine_file::WalletFile;
 use shekyl_operator_alarm::{CadencePark, OperatorAlarms, WatchedRows};
 
 use super::super::claim_dispatch::ClaimTickOutcome;
+use super::super::pscan::offer::{claim_step, ClaimStep, OfferStanding};
 use super::super::signer::EngineSignerKind;
 use super::super::stake_engine::PSlot;
 use super::super::staking_read::live_bonded_personas;
@@ -29,6 +30,8 @@ use super::super::transaction_submitter::SubmitSuccess;
 use super::super::Engine;
 use super::release::drain_owed;
 use super::{CadenceLeg, WeakEngine};
+use shekyl_engine_state::pending_post_block::RecordKind;
+use shekyl_types::PCanonicalId;
 
 /// Consecutive claim-leg faults before
 /// [`EpochClaim`](shekyl_operator_alarm::AlarmCondition::EpochClaim)
@@ -66,15 +69,26 @@ pub(crate) struct ClaimLegState {
     /// or a pending claim, so those retry on the next chain advance instead
     /// of waiting a close.
     pub(crate) evaluated_at_epoch: Option<u64>,
+    /// The stopped slots as of that evaluation. A stop saved since ends its
+    /// quiet: the persona may have claimed as a serving one, and its exit
+    /// waits for an evaluation that finds nothing owed. A slot that left the
+    /// set, because its persona retired, does not: it is owed nothing more.
+    pub(crate) evaluated_stops: BTreeSet<u32>,
     /// Per claimant, the settled epoch of its own last completed
     /// evaluation, so a fire retried because another claimant faulted or
     /// yielded does not evaluate one that already completed this close. A
     /// stopped persona completes only when no claim is owed: one that sent a
     /// claim is evaluated again until the claim has settled, because its
-    /// exit and its drain wait for that. A serving persona whose claim the
-    /// node only queued is evaluated again in the same way
-    /// ([`claim_completes`]).
+    /// exit and its drain wait for that. One that completed while serving,
+    /// by sending a claim, is due again once it is stopped. A serving persona
+    /// whose claim the node only queued has not completed: it stays due until
+    /// the node admits that claim, or the claim has settled ([`claim_step`]).
     pub(crate) completed: BTreeMap<PSlot, u64>,
+    /// Per claimant that sent a claim and stayed due ([`claim_on_its_way`]),
+    /// the settled epoch it was sent for. When the node admits that claim
+    /// later, it completes this close and no other: one still unconfirmed at
+    /// the next close does not claim the epoch that settled meanwhile.
+    pub(crate) sent_for: BTreeMap<PSlot, u64>,
     /// Per persona, its last `ValueDeferred` set, `(epoch, reward)` — kept
     /// because the reward is recomputed inside derivation and is no longer
     /// derivable once the window expires the epoch; pricing a forfeit
@@ -107,8 +121,8 @@ pub(crate) struct ClaimLegState {
 /// Fire shape, in order:
 ///
 /// 1. **Once per close:** no-op unless the settled epoch advanced past the
-///    last completed evaluation (or a prior fire faulted/yielded — those
-///    retry every advance).
+///    last completed evaluation, or a persona was stopped since it (or a
+///    prior fire faulted/yielded — those retry every advance).
 /// 2. **Staker, and its claimants:** a non-staker produces no claim
 ///    observations at all (the board reads "not watched", honestly). The
 ///    claimants are the serving persona and every stopped persona still
@@ -179,24 +193,20 @@ pub(crate) fn claimant_complete(
 }
 
 /// Whether a claim just sent completes its claimant's evaluation for this
-/// close.
-///
-/// A stopped persona's never does. Its exit and drain wait for an evaluation
-/// that finds nothing owed, and a claim on its way is not one: if it is
-/// refused, what it claimed is still owed. A serving persona's does once the
-/// node has admitted it. One the node only queued can still end with no
-/// verdict, and counted as claimed it would not be claimed again before the
-/// next close, by when its oldest epoch may have expired.
+/// close. The offer book is the same decision on a later fire of the close
+/// ([`claim_step`]): a serving persona completes once the node has admitted
+/// the claim, including when that admission arrives on an offer after the
+/// one that was only queued.
 pub(crate) fn claim_completes(submit: &SubmitSuccess, stopped: bool) -> bool {
-    match submit {
-        SubmitSuccess::Queued { .. } => false,
-        SubmitSuccess::Broadcast { .. } | SubmitSuccess::AlreadyInChain { .. } => !stopped,
-    }
+    matches!(
+        claim_step(Some(OfferStanding::from_success(submit)), true, stopped),
+        ClaimStep::Complete
+    )
 }
 
 /// A claim was sent and its claimant stays due ([`claim_completes`]): its held
-/// set is swept as a completed evaluation's is, and it is evaluated again
-/// until the claim has settled.
+/// set is swept as a completed evaluation's is, and it stays due until the
+/// node admits the claim or the claim has settled ([`claim_step`]).
 pub(crate) fn claim_on_its_way(
     state: &std::sync::Mutex<ClaimLegState>,
     alarms: &OperatorAlarms,
@@ -206,6 +216,7 @@ pub(crate) fn claim_on_its_way(
 ) {
     let mut s = state.lock().expect("claim leg state lock");
     sweep_held(&mut s, alarms, settled, p_slot, claimed, Vec::new());
+    s.sent_for.insert(p_slot, settled);
     s.warned.remove(&Some(p_slot));
 }
 
@@ -244,6 +255,7 @@ pub(crate) fn evaluation_complete(
     alarms: &OperatorAlarms,
     settled: u64,
     claimants: &BTreeSet<PSlot>,
+    stopped: &BTreeSet<u32>,
 ) {
     let mut s = state.lock().expect("claim leg state lock");
     let departed: Vec<PSlot> = s
@@ -267,7 +279,9 @@ pub(crate) fn evaluation_complete(
         }
     }
     s.completed.retain(|slot, _| claimants.contains(slot));
+    s.sent_for.retain(|slot, _| claimants.contains(slot));
     s.evaluated_at_epoch = Some(settled);
+    s.evaluated_stops.clone_from(stopped);
     s.consecutive_faults = 0;
     s.warned.clear();
     // The sweeps are the forfeit floor. Arm the row even when nothing was
@@ -386,14 +400,6 @@ where
             // the once-per-close return, and with no engine: the alarm's
             // own epoch decides.
             shekyl_operator_alarm::serving_awake::epoch_reached(&alarms, settled);
-            {
-                let s = state.lock().expect("claim leg state lock");
-                // Once per close — unless the last fire faulted or yielded,
-                // which retry on every advance rather than waiting a close.
-                if s.consecutive_faults == 0 && s.evaluated_at_epoch == Some(settled) {
-                    return;
-                }
-            }
             let Some(engine) = weak.upgrade() else {
                 return;
             };
@@ -407,6 +413,18 @@ where
                     return;
                 };
                 let stopped = g.ledger.stopped_slots();
+                {
+                    let s = state.lock().expect("claim leg state lock");
+                    // Once per close — unless a persona was stopped since, or
+                    // the last fire faulted or yielded, which retry on every
+                    // advance rather than waiting a close.
+                    if s.consecutive_faults == 0
+                        && s.evaluated_at_epoch == Some(settled)
+                        && stopped.is_subset(&s.evaluated_stops)
+                    {
+                        return;
+                    }
+                }
                 let records = (!stopped.is_empty()).then(|| g.sealed_staking_records());
                 (
                     stake,
@@ -421,9 +439,18 @@ where
             // that still has coins of its own to claim with — bonded (SV-Q5),
             // or exited with no drain sent (SL-D13, build condition 1).
             let mut claimants = BTreeSet::new();
+            let mut persona_ids: BTreeMap<PSlot, PCanonicalId> = BTreeMap::new();
             match stake.active_persona().await {
                 Ok(Some(identity)) => {
                     claimants.insert(identity.p_slot);
+                    match stake.persona_canonical_id(identity.p_slot).await {
+                        Ok(id) => {
+                            persona_ids.insert(identity.p_slot, id);
+                        }
+                        Err(e) => {
+                            return claim_fault(&state, &alarms, settled, Some(identity.p_slot), &e)
+                        }
+                    }
                 }
                 Ok(None) => {}
                 Err(e) => return claim_fault(&state, &alarms, settled, None, &e),
@@ -437,6 +464,7 @@ where
                         return claim_fault(&state, &alarms, settled, Some(*slot), error);
                     }
                     for (slot, id) in read.ids {
+                        persona_ids.insert(slot, id);
                         if live.contains(&id) || drain_owed(&pscan, pending.as_ref(), slot, &id) {
                             claimants.insert(slot);
                         }
@@ -452,13 +480,20 @@ where
                     let sweep = s.held.keys().next().is_some();
                     drop(s);
                     if sweep {
-                        evaluation_complete(&state, &alarms, settled, &claimants);
+                        evaluation_complete(&state, &alarms, settled, &claimants, &stopped);
                     }
                     return;
                 }
                 claimants
                     .iter()
-                    .filter(|slot| s.completed.get(slot) != Some(&settled))
+                    .filter(|slot| {
+                        // A stopped persona is done only once it was found
+                        // owed nothing: a claim it sent while serving is not
+                        // that finding.
+                        s.completed.get(slot) != Some(&settled)
+                            || (stopped.contains(&slot.index())
+                                && pending_gate.no_claim_owed(**slot, settled).is_none())
+                    })
                     .copied()
                     .collect()
             };
@@ -476,18 +511,55 @@ where
                 return;
             }
             if due.is_empty() {
-                return evaluation_complete(&state, &alarms, settled, &claimants);
+                return evaluation_complete(&state, &alarms, settled, &claimants, &stopped);
             }
 
-            let estimates = match daemon.get_fee_estimates().await {
-                Ok(estimates) => estimates,
-                Err(e) => return claim_fault(&state, &alarms, settled, None, &e.into()),
-            };
+            // Asked once, and only if a persona still has to assemble. A claim
+            // the book already holds is not a submission.
+            let mut estimates = None;
             let claim_rpc = daemon.bounded(CLAIM_RPC_TIMEOUT);
 
             let mut every_one_completed = true;
             let mut fire_faulted = false;
             for p_slot in due {
+                let stopped_persona = stopped.contains(&p_slot.index());
+                let standing = persona_ids
+                    .get(&p_slot)
+                    .and_then(|id| pending_gate.offers.standing(RecordKind::Claim, id));
+                let this_close = state
+                    .lock()
+                    .expect("claim leg state lock")
+                    .sent_for
+                    .get(&p_slot)
+                    == Some(&settled);
+                match claim_step(standing, this_close, stopped_persona) {
+                    ClaimStep::Complete => {
+                        tracing::info!(
+                            p_slot = p_slot.index(),
+                            "emission claim: the node admitted it"
+                        );
+                        claimant_complete(&state, &alarms, settled, p_slot, &[], Vec::new());
+                        continue;
+                    }
+                    ClaimStep::Wait => {
+                        every_one_completed = false;
+                        continue;
+                    }
+                    ClaimStep::Assemble => {}
+                }
+                let estimates = match estimates {
+                    Some(ready) => ready,
+                    None => {
+                        let ready = match daemon.get_fee_estimates().await {
+                            Ok(ready) => ready,
+                            Err(e) => {
+                                return claim_fault(&state, &alarms, settled, None, &e.into())
+                            }
+                        };
+                        estimates = Some(ready);
+                        ready
+                    }
+                };
                 let result = Engine::submit_emission_claim(
                     Arc::clone(&engine),
                     &claim_rpc,
@@ -511,7 +583,9 @@ where
                             }
                         );
                         let claimed = &receipt.claim.claimed_epochs;
-                        if claim_completes(&receipt.submit, stopped.contains(&p_slot.index())) {
+                        // The book's later reading is [`claim_step`]. This
+                        // first answer is that decision on the submit itself.
+                        if claim_completes(&receipt.submit, stopped_persona) {
                             claimant_complete(
                                 &state,
                                 &alarms,
@@ -558,7 +632,7 @@ where
                 }
             }
             if every_one_completed {
-                evaluation_complete(&state, &alarms, settled, &claimants);
+                evaluation_complete(&state, &alarms, settled, &claimants, &stopped);
             }
         })
     }

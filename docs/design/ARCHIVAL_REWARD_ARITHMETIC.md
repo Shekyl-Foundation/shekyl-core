@@ -7,12 +7,12 @@
 
 | Component | Location | Role |
 |-----------|----------|------|
-| `reward_arithmetic` | `rust/shekyl-archival-retention/src/reward_arithmetic.rs` | Integer `Curve`, `g(age)`, scarcity, `Σwork` helpers — **no `f64`** (`#![deny(clippy::float_arithmetic)]`) |
+| `reward_arithmetic` | `rust/shekyl-archival-retention/src/reward_arithmetic.rs` | Integer `g(age)`, scarcity and the payout floor — **no `f64`** (`#![deny(clippy::float_arithmetic)]`) |
 | `consensus_state` | `rust/shekyl-archival-retention/src/consensus_state.rs` | Pure `R_market` / `good_through` / `shard_age` / epoch-timing replay + `epoch_close_compute` (whole-epoch aggregation) |
 | caller | `shekyl-chain-rules` `archival::close` | The slash pass's gather: builds the epoch's snapshot, calls `epoch_close_compute` once, and hands `R_market` and `Σwork` to the store as an `EpochGather` |
 
 **Boundary (PR 123):** all consensus arithmetic — market membership, scarcity,
-curve, shard age, `R_market` / `Σwork` aggregation — lives in
+linear credit, shard age, `R_market` / `Σwork` aggregation — lives in
 `shekyl-archival-retention` behind one coarse call, `epoch_close_compute`.
 The slash pass's gather (`shekyl-chain-rules`, `archival::close`) builds
 the epoch's snapshot of bond records, shards and the pairs settled Served,
@@ -24,15 +24,14 @@ FFI discipline, no per-row arithmetic crosses the boundary.
 
 Constants are emitted from `config/consensus_constants.json` via `shekyl-archival-retention/build.rs`:
 
-- `archival_reward_plateau_value_milli` (8000)
-- `archival_reward_plateau_work_milli` (16000)
 - `archival_reward_age_weight_milli` (2000 — sealed target `g* ≈ 2`, band `[1500, 2500]`; see §Shard age)
 - `max_claim_age_w` (26)
 
 ## Economic tolerance (pinned ε)
 
 Integer path is **canonical** for minting. Float sim (`shekyl-staking-sim`) is exploration / cross-check.
-Degenerate caps (`cap ≤ 0`, non-finite) credit **zero** on both backends, matching
+Production credits work linearly (`credited_work_milli`), so the `Curve` rows below hold the sims'
+registered-plateau counterfactual, not the payout. Degenerate caps (`cap ≤ 0`, non-finite) credit **zero** on both backends, matching
 `curve_milli`'s zero-plateau guard — a missing cap is a degenerate curve, not uncapped pass-through.
 
 | Metric | Tolerance | Test |

@@ -35,7 +35,7 @@ use shekyl_engine_state::pending_post_block::{EndedRelease, RecordKind};
 
 pub(crate) use super::dispatch_config::DispatchConfig;
 pub(crate) use super::end_date::REFERENCE_MAX_AGE;
-use super::offer::{offer_owed, offer_sealed, record_name, SealedBroadcast};
+use super::offer::{offer_owed, offer_sealed, record_name, write_owed_causes, SealedBroadcast};
 use shekyl_engine_state::PendingPostState;
 use shekyl_standoff::draw::bounded_uniform;
 use shekyl_types::{BlockHeight, ChainCount, GlobalOutputIndex, PCanonicalId, PSlot, TxHash};
@@ -474,6 +474,9 @@ impl<S: PendingSealStore, T: SealedBroadcast, G: BondPlanSigner> DispatchTick
                 );
                 changed |= plans_changed;
 
+                // The removals are done: the book keeps what is still held.
+                self.store.offers().keep_held(block);
+
                 (
                     changed,
                     TickPlan {
@@ -489,9 +492,6 @@ impl<S: PendingSealStore, T: SealedBroadcast, G: BondPlanSigner> DispatchTick
             .map_err(|e| DispatchError::Store(Box::new(e)))?;
 
         // -- Phase 2: session bookkeeping -----------------------------------
-        for persona in &plan.retired {
-            self.store.offers().forget(RecordKind::Post, persona);
-        }
         if !plan.retired.is_empty() {
             tracing::info!(
                 count = plan.retired.len(),
@@ -558,7 +558,6 @@ impl<S: PendingSealStore, T: SealedBroadcast, G: BondPlanSigner> DispatchTick
         }
 
         for ended in &plan.ended.released {
-            self.store.offers().forget(ended.kind, &ended.persona);
             if let Some(kind) = ReservationKind::from_record(ended.kind) {
                 self.alarmed_reservations.remove(&(kind, ended.persona));
             }
@@ -573,6 +572,9 @@ impl<S: PendingSealStore, T: SealedBroadcast, G: BondPlanSigner> DispatchTick
         if let Some(target) = plan.plans.sign {
             sign_due(&self.store, &self.signer, target, tip, at, cancel).await?;
         }
+
+        // A refusal whose cause did not save is written here, and not sent.
+        write_owed_causes(&self.store).await?;
 
         // -- The claims, exits and drains with no verdict yet, offered again --
         offer_owed(&self.store, &self.broadcast, tip, cancel).await?;

@@ -9,7 +9,7 @@
 
 use super::*;
 use crate::engine::error::{AmbiguousErrorKind, RetryableRejectCause, TerminalErrorKind};
-use crate::engine::pscan::offer::{settle_answer, FIRST_OFFER};
+use crate::engine::pscan::offer::{settle_answer, OfferStanding, FIRST_OFFER};
 use shekyl_engine_state::pending_post_block::{
     PendingDrain, PendingEmissionClaim, PendingRelease, RecordKind, SealAdmission,
 };
@@ -137,7 +137,7 @@ fn record(store: &MemStore, kind: RecordKind) -> (Option<TerminalCause>, u32) {
 /// same bytes, through a node with no room, a refusal for now and a lost
 /// answer, until the node admits it or refuses it for good. The verdict stops
 /// the offers, and a final refusal is recorded and ends nothing. Red edits:
-/// read `Queued` as an admission in `next_offer`, or drop `offer_owed` from
+/// read `Queued` as an admission in `from_success`, or drop `offer_owed` from
 /// the tick, and nothing is offered again.
 #[tokio::test]
 async fn a_queued_claim_exit_and_drain_each_reach_a_verdict() {
@@ -185,6 +185,68 @@ async fn a_record_the_node_would_not_take_is_offered_again() {
         tick(&mut driver, SENT_AT + 2).await;
         assert_eq!(broadcast.sent().len(), 1, "{kind:?}");
     }
+}
+
+/// A final refusal whose cause could not be saved is written on the next
+/// tick, and the bytes are not sent again. The verdict is already in hand.
+/// Red edit: offer the bytes again when the save fails, or leave the cause
+/// owed so the record ends as expired.
+#[tokio::test]
+async fn a_refusal_that_could_not_be_saved_is_written_without_sending_again() {
+    for kind in SENT_BY_A_SEAM {
+        let (mut driver, store, broadcast) = sealed(kind, vec![refused_for_good()], test_lock());
+        store.fail_saves.store(true, Ordering::Relaxed);
+        let first = refused_for_good();
+        let unsaved = settle_answer(driver.store(), kind, persona(1), FIRST_OFFER, &first).await;
+        assert!(unsaved.is_err(), "{kind:?}: the failed save is told");
+        store.fail_saves.store(false, Ordering::Relaxed);
+        assert_eq!(record(&store, kind), (None, FIRST_OFFER), "{kind:?}");
+
+        tick(&mut driver, SENT_AT + 1).await;
+        assert_eq!(
+            record(&store, kind),
+            (Some(TerminalCause::DoubleSpend), FIRST_OFFER),
+            "{kind:?}"
+        );
+        tick(&mut driver, SENT_AT + 2).await;
+        assert!(
+            broadcast.sent().is_empty(),
+            "{kind:?}: the verdict was already in hand"
+        );
+    }
+
+    // A bond post, which the tick sends itself: the mark is saved, the
+    // cause is not.
+    let (mut driver, store, broadcast) = driver_with_posts(
+        vec![post(1, SENT_AT, 0, &[7])],
+        vec![refused_for_good(), refused_for_good()],
+    );
+    store.script.lock().expect("mem store").extend([
+        Ok(shekyl_engine_file::Durability::Confirmed),
+        Err(InjectedSealFailure),
+    ]);
+    let unsaved = driver
+        .on_tick(
+            ChainCount::from_raw(SENT_AT),
+            TickEvidence {
+                confirmed_posts: &BTreeSet::new(),
+                live_funding: &[shekyl_types::GlobalOutputIndex::from_raw(7)].into(),
+                scanned_through: None,
+                funding: &BTreeMap::new(),
+                retired: &BTreeSet::new(),
+            },
+            &CancellationToken::new(),
+        )
+        .await;
+    assert!(unsaved.is_err(), "the failed save is the tick's error");
+    assert_eq!(record(&store, RecordKind::Post), (None, FIRST_OFFER));
+    assert_eq!(broadcast.sent().len(), 1, "the post was sent once");
+    tick(&mut driver, SENT_AT + 1).await;
+    assert_eq!(
+        record(&store, RecordKind::Post),
+        (Some(TerminalCause::DoubleSpend), FIRST_OFFER)
+    );
+    assert_eq!(broadcast.sent().len(), 1, "the cause is written, not sent");
 }
 
 /// A first send that was judged is not offered again. Red edit: offer every
@@ -290,5 +352,42 @@ async fn a_settled_record_is_no_longer_owed() {
         *store.block.lock().expect("mem store") = Some(sealed_block(&resealed));
         tick(&mut driver, SENT_AT + 2).await;
         assert!(broadcast.sent().is_empty(), "{kind:?}: a new record");
+    }
+}
+
+/// An answer goes with its record. When a claim, exit or drain settles, the
+/// book keeps nothing of it, so the persona's next one is not read as already
+/// admitted; one still held keeps its answer. Red edit: drop `keep_held` from
+/// the tick, and a wallet left open claims once and never again.
+#[tokio::test]
+async fn an_answer_goes_with_its_settled_record() {
+    for kind in SENT_BY_A_SEAM {
+        let (mut driver, store, _broadcast) = sealed(kind, vec![], test_lock());
+        first_answer(&driver, kind, &accepted()).await;
+        tick(&mut driver, SENT_AT + 1).await;
+        let standing = |driver: &TestDriver| driver.store().offers().standing(kind, &persona(1));
+        assert_eq!(standing(&driver), Some(OfferStanding::Admitted), "{kind:?}");
+
+        driver
+            .on_tick(
+                ChainCount::from_raw(SENT_AT + 2),
+                TickEvidence {
+                    confirmed_posts: &BTreeSet::new(),
+                    live_funding: &BTreeSet::new(),
+                    scanned_through: None,
+                    funding: &BTreeMap::new(),
+                    retired: &BTreeSet::new(),
+                },
+                &CancellationToken::new(),
+            )
+            .await
+            .expect("tick");
+        assert!(
+            sealed_block(&store)
+                .sealed_record(kind, &persona(1))
+                .is_none(),
+            "{kind:?}: its input is spent, so it settled"
+        );
+        assert_eq!(standing(&driver), None, "{kind:?}");
     }
 }

@@ -87,11 +87,11 @@ impl Sessions {
 /// What the quiet line says (`TOR_SUPERVISOR.md` §4.2; Rick, 2026-11-15).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TorQuiet {
-    /// Peers are known, the manager's onion-path reading has been impaired
-    /// since `since`, in nanoseconds on the core's clock, and a Tor dial
-    /// launched since failed. A reading, so the span is taken at the ask.
+    /// Peers are known, every onion-path reading of the manager's since
+    /// `since`, in nanoseconds on the core's clock, has been impaired, and a
+    /// Tor dial launched since failed. A reading, so the span is taken at the ask.
     Unreached {
-        /// When the impaired reading was learned.
+        /// When the first of those impaired readings was learned.
         since: u64,
     },
 }

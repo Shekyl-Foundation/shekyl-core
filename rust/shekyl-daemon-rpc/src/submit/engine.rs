@@ -415,6 +415,8 @@ pub struct Offered {
 enum Stage {
     /// Refused before the pool.
     Judged(Verdict),
+    /// The client key was removed before the offer was sent.
+    Closed,
     /// The pool has the offer.
     AtPool {
         wait: oneshot::Receiver<Result<Verdict, NoVerdict>>,
@@ -424,6 +426,15 @@ enum Stage {
 }
 
 impl Offered {
+    /// The client key's door is gone: the offer was not sent.
+    pub(crate) fn key_removed(bytes: usize) -> Self {
+        Self {
+            stage: Stage::Closed,
+            clock: SubmitClock::start(),
+            bytes,
+        }
+    }
+
     /// The verdict, once the pool has answered, or `queued` once the pool
     /// has said it cannot judge the offer at once. It waits only while the
     /// offer is being judged: the parse at the owner, and the proofs when
@@ -444,6 +455,7 @@ impl Offered {
         } = self;
         let answer = match stage {
             Stage::Judged(verdict) => Ok(verdict),
+            Stage::Closed => Err(EngineFault::PoolFault.into()),
             Stage::AtPool { mut wait, mut told } => {
                 // The verdict first: one given as the pool also said the
                 // offer waits is the answer. A `told` whose sender went
