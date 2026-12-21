@@ -148,10 +148,15 @@ fn in_flight_state_line(entry: &InFlightEntry) -> String {
             Some(reason) => format!("{kind}: waiting to be sent. {reason}"),
             None => format!("{kind}: waiting to be sent"),
         },
+        // The record is sealed before its first send, so this state covers a
+        // transaction the node admitted, only queued, or never answered for:
+        // the line says it was offered, never that it was sent.
+        ("dispatched", Some(h)) if entry.attempts <= 1 => {
+            format!("{kind}: offered to the node at block {h}, not confirmed. Offered once.")
+        }
         ("dispatched", Some(h)) => format!(
-            "{kind}: sent at block {h}, {} attempt{}",
-            entry.attempts,
-            if entry.attempts == 1 { "" } else { "s" }
+            "{kind}: first offered to the node at block {h}, not confirmed. Offered {} times.",
+            entry.attempts
         ),
         ("refused", _) => format!(
             "{kind}: refused. {}",

@@ -1328,10 +1328,11 @@ pub struct InFlightEntry {
     pub kind: String,
     /// `pending`, `dispatched`, `refused`, `expired` or `held`.
     pub state: String,
-    /// The tip height of the record's first send; `null` when it was never
-    /// sent.
+    /// The tip height the record was first offered to the node at; `null`
+    /// when it was never offered.
     pub dispatched_at_height: Nullable<i64>,
-    /// Sends so far, the first included; `0` when never sent.
+    /// Times it was offered to the node, the first included; `0` when never
+    /// offered.
     pub attempts: u32,
     /// For `refused` and `expired`: the end date, after which the
     /// transaction can never be mined. What the record holds (`reserved`)

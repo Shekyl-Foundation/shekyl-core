@@ -114,7 +114,7 @@ pub enum InFlightState {
     },
     /// Sealed, not yet sent.
     Pending,
-    /// Sent at least once and still able to land.
+    /// Offered to the node at least once and still able to land.
     Dispatched,
     /// A daemon refused it outright and its end date has not passed. Not
     /// final: nothing more is sent, and the record stays until the end

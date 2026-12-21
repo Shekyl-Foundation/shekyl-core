@@ -574,9 +574,15 @@ mod tests {
             in_flight_line(&entry("pending", None, None)),
             "return: waiting to be sent"
         );
+        let mut offered = entry("dispatched", Some(5_010), None);
         assert_eq!(
-            in_flight_line(&entry("dispatched", Some(5_010), None)),
-            "return: sent at block 5010, 1 attempt"
+            in_flight_line(&offered),
+            "return: offered to the node at block 5010, not confirmed. Offered once."
+        );
+        offered.attempts = 3;
+        assert_eq!(
+            in_flight_line(&offered),
+            "return: first offered to the node at block 5010, not confirmed. Offered 3 times."
         );
         let refused = in_flight_line(&entry("refused", Some(5_010), Some(5_100)));
         assert!(refused.contains("fee as too low"), "{refused}");

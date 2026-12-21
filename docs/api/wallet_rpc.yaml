@@ -4659,9 +4659,11 @@ components:
             `reason` says why (a fee above its funds, a node that cannot be
             reached), and a funded stake that waits too long for a reason that
             does not clear stops and its funds come back (outcome
-            `waited_out`). `dispatched`: sent and still able to land. `refused`: a
-            node refused it and its end date has not passed. Not final:
-            nothing more is sent, and the record stays until
+            `waited_out`). `dispatched`: offered to the node and still able
+            to land. The node may have admitted it, only queued it, or not
+            answered; this entry does not tell those apart, so a client
+            must not show it as sent. `refused`: a node refused it and
+            its end date has not passed. Not final: nothing more is sent, and the record stays until
             funds_return_at, because only the chain can say whether it
             landed. What it still holds is `reserved`, which is "0" when
             the record reserved nothing, as a zero-fee claim does. A stake
@@ -4682,12 +4684,14 @@ components:
           format: int64
           nullable: true
           description: >
-            The tip height the record's first send was judged against.
-            `null` when it was never sent.
+            The tip height the record was first offered to the node at.
+            `null` when it was never offered.
         attempts:
           type: integer
           minimum: 0
-          description: Sends so far, the first included; `0` when never sent.
+          description: >
+            Times it was offered to the node, the first included; `0` when
+            never offered.
         funds_return_at:
           type: integer
           format: int64
