@@ -492,8 +492,9 @@ at `64658f65`).
 
 **Reopening criterion.** A holder that drips is seen on the testnet and the
 three containments above do not hold it: a handoff or a view fails for it
-after the wallet has asked again. Decided by Rick, as a challenge change
-first.
+after the wallet has asked again. The evidence is the attempt log of #1921
+on the testnet: an attempt near the 5 KB/s floor for most of its body,
+followed by a failed retry. Decided by Rick, as a challenge change first.
 
 **Falsifier of a silent land.** `rg -i 'rate_floor|RateFloor|min_rate|MinRate'
 rust/shekyl-p-fetch rust/shekyl-archival-fetch-sched` returns a production
