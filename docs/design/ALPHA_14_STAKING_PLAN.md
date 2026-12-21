@@ -52,7 +52,7 @@ The table has 26 staking items and the wallet's six ownership packages. Three co
 | **Consensus:** claim fee from the mint (step 5, CEN-H22) | SL-D13 | `EMISSION_CLAIM_BUILDER.md` and the census rows | Nothing |
 | **Consensus:** release of exactly two spends (the persona's last reward and change) and two outputs, fee from the returned bond (CEN-H21) | SL-D13, amended 2026-12-18 | `ARCHIVAL_BOND_CONSTRUCTION.md` and the census rows | Nothing |
 | **Consensus:** only the fixed post, claim and release shapes accepted; Q11 re-run for every claim (recorded in `MARKET_STAKE_ENTRY.md` SL-D13, 2026-12-18) | SL-D13 | Census rows J24, H21, H22 | Nothing |
-| Delete the mid-life drain: `drain`, `get_drain_balance`, DS-4's check, `EXIT_FEE_RESERVE_ATOMIC`, `-29507`…`-29511` | SL-D13 | Wallet lane, `wallet_rpc.yaml` | Nothing |
+| The exit drain of a fully slashed persona, which has no release: the evidence that a bond is fully slashed, and the drain on it | SL-D13 | Wallet lane | The evidence and its depth ([`FOLLOWUPS.md`](../FOLLOWUPS.md), "A fully slashed persona has no exit") |
 | New refusal when no shard can be bonded; retire `-29505` | SL-D16 | Wallet lane | Nothing |
 | No bond’s shard set is ever logged | SL-D12 | Wallet lane | Nothing |
 | `staking_info` shows bonded shards, claimed amount and accumulated balance | SL-D13 | Wallet lane | Nothing |

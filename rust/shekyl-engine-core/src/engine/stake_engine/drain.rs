@@ -42,7 +42,6 @@ impl Message<AssembleDrain> for StakeEngine {
             &msg.dest,
             msg.funding,
             msg.tree_ctx,
-            msg.payment_amount,
             msg.priced,
             &self.network,
         )

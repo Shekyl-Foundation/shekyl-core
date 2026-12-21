@@ -2392,7 +2392,18 @@ own production source and refuses if it names `PFundingOutputRecord` /
 (`drain_amount.rs`, which reads the scalar, not the vector), and asserts the
 amount fn's `affordable: AtomicUnits` signature.
 
+**UPDATE 2026-12-21 (`SL-D13`, [`MARKET_STAKE_ENTRY.md`](MARKET_STAKE_ENTRY.md) §4).**
+The amount and select stages are deleted with the drain the user timed, and
+their `fd1_arm_*` arms with them. A drain has no amount to choose and no coins
+to select: it spends all of what an exited persona, or an ended plan, owes
+back. What F-D1 guarded against, an amount computed from reward history, has
+no code left to compute it.
+
 ### 12.4 F-D2 — UI-default (defaults are firewall-class; kept in gate-6)
+
+**UPDATE 2026-12-21 (`SL-D13`).** There is no drain control and no drain
+amount, so there is no default to offer. `drain` and `get_drain_balance` are
+REJECTED method names. The text below is the dated record.
 
 F-D1 makes the *function* incapable of a subsum; F-D2 covers the *default the wallet offers*, which
 §18.12 doesn't reach. Per the safe-by-default-for-the-uneducated-user principle:

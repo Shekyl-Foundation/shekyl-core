@@ -434,18 +434,6 @@ pub fn run(
                 staking::cmd_stake_add(&rpc, &presentation, password, amount, &posture, yes),
                 staking::show_stake_add,
             ),
-            ResolvedCommand::DrainBalance => present(
-                &presentation,
-                "stake available",
-                staking::cmd_drain_balance(&rpc),
-                staking::show_drain_balance,
-            ),
-            ResolvedCommand::Drain { amount, yes } => present(
-                &presentation,
-                "stake return",
-                staking::cmd_drain(&rpc, &presentation, amount, yes),
-                staking::show_drain,
-            ),
             ResolvedCommand::Unstake { yes } => present(
                 &presentation,
                 "stake release",

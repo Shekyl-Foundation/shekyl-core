@@ -481,7 +481,7 @@ where
     Engine<S>: Send,
 {
     pub fn staking_read_view(&self) {}
-    pub async fn drain_to_principal() {}
+    pub async fn collect_unstaked() {}
 }
 
 impl Foo for Engine<S> {

@@ -1397,59 +1397,6 @@ pub struct AcknowledgeStakingOutcomeResult {
     pub cleared: u64,
 }
 
-/// `get_drain_balance` result (WI-RPC-5 archival staking actions).
-///
-/// Two-armed by contract (F-D2 / rule 82): a wallet that cannot yet anchor
-/// the drainable set answers `syncing`, NEVER `"0"` — a zero while syncing
-/// would be a lie a client cannot distinguish from an empty pool. The tag
-/// mirrors the yaml `oneOf` discriminant exactly.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(tag = "status", rename_all = "snake_case")]
-pub enum GetDrainBalanceResult {
-    /// The drainable set is anchored; `spendable` is the aggregate scalar
-    /// across the active persona's pool (deliberately no per-epoch or
-    /// per-output breakdown — the aggregate is the firewall-safe read).
-    Ready {
-        /// Aggregate drainable amount (atomic units, decimal string).
-        spendable: AtomicUnitsString,
-    },
-    /// The read is transiently unanchorable (e.g. curve-tree ingest behind
-    /// the anchor age). `detail` is scalar-free: no amounts, no indices.
-    Syncing {
-        /// Human-readable transient condition.
-        detail: String,
-    },
-}
-
-/// Success verdict projection for `drain` — the client image of the
-/// Engine's `DrainOutcome` (WI-RPC-5). A distinct vocabulary from
-/// [`SubmitVerdictView`]: the drain pipeline seals before dispatch, so its
-/// success arms are the terminal dispatch facts, not the mempool-visibility
-/// ladder `submit_pending_tx` reports.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
-pub enum DrainVerdictView {
-    /// Fresh broadcast success (the normal arm).
-    Broadcast,
-    /// A previously-sealed identical drain was found confirmed at submit
-    /// time; `confirmed_height` carries the daemon-claimed height.
-    AlreadyInChain,
-}
-
-/// `drain` result (WI-RPC-5): the sealed-then-dispatched drain's receipt.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct DrainResult {
-    /// Transaction hash (lowercase hex).
-    pub tx_hash: String,
-    /// Success verdict.
-    pub verdict: DrainVerdictView,
-    /// Present iff verdict is `ALREADY_IN_CHAIN`: the daemon-claimed
-    /// confirming height (untrusted display metadata — the drain
-    /// confirmation driver, still FOLLOWUPS, is the settlement authority).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub confirmed_height: Option<i64>,
-}
-
 /// `unstake` result: the persona was stopped, or a stake that was still a
 /// plan was withdrawn (`ARCHIVAL_BOND_POST_DELAY.md` BD-Q3 as ruled
 /// 2026-11-26). Neither sends a transaction: a stopped persona's exit is sent

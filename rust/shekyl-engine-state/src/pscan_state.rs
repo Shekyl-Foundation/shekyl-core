@@ -392,7 +392,7 @@ pub struct PScanState {
     /// `P`'s own posting.
     bond_post_matches: Vec<BondPostRecord>,
     /// Per-output funding-discovery records (WI-2 D-A1) — the `P`-local output
-    /// set bond assembly and the drain planner select funding from (the
+    /// set bond assembly and the drain take their coins from (the
     /// "steady-state funding-output discovery" reader of
     /// `ARCHIVAL_BOND_PR2_CHAIN.md` §3.6 reader (a)). Ordered by scan (height,
     /// then gindex); discovered behind the same finality horizon as `accruals`.
@@ -402,10 +402,9 @@ pub struct PScanState {
     /// so once anything is spent the per-epoch sums here are `≤` the cumulative
     /// `accruals` inflow, not equal. SP-R0 **arm #2** (retire) does **not** prune
     /// here — the retire is **funded-gated**, deferred until the slot's funding is
-    /// drained, so a retiring slot contributes no rows to remove. Draining is
-    /// amount-targeted coin selection (`plan_drain` / `select_for_drain`), not a
-    /// lump sweep, so the drain's own spends prune these records through arm #1
-    /// like any other spend. Bounded by `P`'s own funding inflow.
+    /// drained, so a retiring slot contributes no rows to remove: the drain's
+    /// own spends prune these records through arm #1 like any other spend.
+    /// Bounded by `P`'s own funding inflow.
     funding_outputs: Vec<PFundingOutputRecord>,
     /// The done-side slot ledger (SP-R0 arm #2): personas durably retired by
     /// the token-corroborated retire-time prune. Append-only; bounded by

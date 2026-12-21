@@ -43,28 +43,22 @@
 //! with the persisted slot↔id cache, lowest slot first; a multi-bonded
 //! wallet stops one persona per invocation. `collect_unstaked` picks the first slot
 //! whose persona has an **observed confirmed exit**
-//! ([`PScanState::pending_releases`]). Neither verb copies
-//! `drain_to_principal`'s active-persona resolution: the persona being
-//! exited or collected is routinely *not* the active one, and an
+//! ([`PScanState::pending_releases`]). Neither verb resolves the *active*
+//! persona: the one being exited or collected is routinely not it, and an
 //! active-only verb would strand every rotated-away persona's collateral
 //! (the `submit_release` slot rationale, one level up).
 //!
-//! ## The finding this façade discharges
+//! ## Why the sweep takes everything
 //!
-//! Until this PR, the funded retirement gate (`pscan/task.rs`
-//! `dispatch_retires` / `RetireOutcome::SkippedFunded`) had **passing
-//! coverage and zero production reach**: emptying a slot requires a drain
-//! of exactly `spendable − fee`, the fee is an internal quote over a live
-//! daemon estimate ([`p_lane_fee`](super::p_lane_fee::p_lane_fee)) — never a parameter, never
-//! exposed by any RPC read — and `get_drain_balance` is gross-of-fee, so no
-//! user path could construct the zero the gate fires on (the normal exit
-//! arc always leaves outputs on the slot: the bond post's change, then the
-//! exit's payout pair). The retire engine walk (#575) observed the gate
-//! fire only on synthetically constructed states. The terminal sweep is
-//! what makes it reachable: it spends the persona's two coins and pays the
-//! principal everything past the fee, zero change by construction, reachable
-//! only under a [`NoExitOwed`] witness — the carve-amendment rationale lives
-//! in `PRINCIPAL_STAKE_LIFECYCLE.md`.
+//! The funded retirement gate (`pscan/task.rs` `dispatch_retires` /
+//! `RetireOutcome::SkippedFunded`) fires only on an empty slot, and the exit
+//! always leaves outputs on it: its payout pair. The terminal sweep is what
+//! empties it. It spends the persona's two coins and pays the principal
+//! everything past the fee, which is the wallet's own quote
+//! ([`p_lane_fee`](super::p_lane_fee::p_lane_fee)), so no caller's amount
+//! could name the figure. It is reachable only under a [`NoExitOwed`]
+//! witness, and it is the only drain a persona has (`MARKET_STAKE_ENTRY.md`
+//! SL-D13).
 //!
 //! ## Completion is a reported fact, never an implication
 //!
@@ -103,9 +97,7 @@ use tokio::sync::RwLock;
 use super::backing_set::PersonaPairError;
 use super::bond_assembly::SpentRecordsDurablyPruned;
 use super::drain_dispatch::DrainRequestError;
-use super::drain_orchestrator::{
-    DrainError, DrainIntent, DrainMoved, DrainOrchestrationError, NoExitOwed,
-};
+use super::drain_orchestrator::{DrainError, DrainMoved, DrainOrchestrationError, NoExitOwed};
 use super::error::PersistenceError;
 use super::fee_policy::{FeeEstimatorError, ValidatedFeeEstimates};
 use super::fee_snapshot::map_daemon_engine_fee_error;
@@ -800,9 +792,7 @@ where
             // A sweep already in flight is visible in the evidence we already
             // loaded; surface `PassInFlight` (-29526) here rather than after a
             // daemon fee round trip whose failure would mask it as -29102 and
-            // send the person to debug a healthy daemon. The sibling drain
-            // façade prechecks the seal before its fee I/O for exactly this
-            // reason; the seam still rechecks atomically under the write lock,
+            // send the person to debug a healthy daemon. The seam still rechecks atomically under the write lock,
             // so this is an advisory fast-answer, not the authoritative
             // serialization.
             if evidence
@@ -859,42 +849,27 @@ where
             };
 
             let pruning = SpentRecordsDurablyPruned::arm1_watch_pruning_live();
-            let receipt = match Engine::submit_drain(
-                engine.clone(),
-                slot,
-                DrainIntent::TerminalSweep(witness),
-                fee_estimates,
-                &pruning,
-            )
-            .await
-            {
-                Ok(receipt) => receipt,
-                // This slot's coins are dust, and they are all it has: skip it,
-                // so a lower stuck slot cannot strand a higher pool. The dust
-                // refusal comes before the seal, so a skipped attempt leaves
-                // no record.
-                Err(DrainRequestError::Drain(DrainOrchestrationError::Plan(
-                    DrainError::SweepDustPool,
-                ))) => {
-                    skip.insert(slot);
-                    continue;
-                }
-                Err(other) => return Err(flatten_collect_error(other)),
-            };
+            let receipt =
+                match Engine::submit_drain(engine.clone(), slot, witness, fee_estimates, &pruning)
+                    .await
+                {
+                    Ok(receipt) => receipt,
+                    // This slot's coins are dust, and they are all it has: skip it,
+                    // so a lower stuck slot cannot strand a higher pool. The dust
+                    // refusal comes before the seal, so a skipped attempt leaves
+                    // no record.
+                    Err(DrainRequestError::Drain(DrainOrchestrationError::Plan(
+                        DrainError::SweepDustPool,
+                    ))) => {
+                        skip.insert(slot);
+                        continue;
+                    }
+                    Err(other) => return Err(flatten_collect_error(other)),
+                };
 
             let (SubmitSuccess::Broadcast { hash: tx_hash, .. }
             | SubmitSuccess::AlreadyInChain { hash: tx_hash, .. }) = receipt.submit;
-            // The receipt's arm is the completion fact: a Payment variant here
-            // means the payment path ran on a sweep intent — a defect, not a
-            // missing Option to default to zero.
-            let DrainMoved::Sweep { payment, remainder } = receipt.moved else {
-                return Err(CollectUnstakedError::Engine {
-                    context: "sweep receipt",
-                    detail:
-                        "the sweep receipt is a payment — the payment path ran on a sweep intent"
-                            .to_owned(),
-                });
-            };
+            let DrainMoved { payment, remainder } = receipt.moved;
             return Ok(CollectOutcome::Swept {
                 tx_hash,
                 swept: payment,

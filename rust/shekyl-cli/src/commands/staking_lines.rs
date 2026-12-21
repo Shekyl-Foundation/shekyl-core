@@ -11,8 +11,8 @@ use shekyl_wallet_rpc::types::{InFlightEntry, StakingOutcomeEntry};
 
 use super::super::format_amount;
 
-/// The word a person types for each wire kind (`stake add`, `stake return`,
-/// `stake release`; claims are the wallet's own). An unknown kind is a newer
+/// The word a person reads for each wire kind: `return` is the wallet sending
+/// a stake back, and claims are the wallet's own. An unknown kind is a newer
 /// server: echo it.
 pub(super) fn kind_word(kind: &str) -> &str {
     match kind {

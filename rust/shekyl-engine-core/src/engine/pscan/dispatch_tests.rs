@@ -914,7 +914,7 @@ async fn a_bond_post_confirmation_never_retires_a_reservation_observed_record() 
 /// closes, for both kinds.
 ///
 /// Before it, a confirmed drain left `has_live_drain_for` true forever (the
-/// persona's lane refused `-29511` across sessions) and a confirmed claim
+/// persona's lane refused as in flight across sessions) and a confirmed claim
 /// left `has_live_claim_for` true forever — the worse of the two, because
 /// claims are engine-automated: the persona simply stopped claiming, with no
 /// user action to correlate the silence against.

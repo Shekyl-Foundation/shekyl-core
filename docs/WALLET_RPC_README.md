@@ -33,8 +33,7 @@ WI-RPC-2a (`restore_wallet`), WI-RPC-3 (proofs), Phase 4c
 (`rescan_blockchain` via `Engine::start_rescan`), WI-RPC-4
 (`get_wallet_info` + `Transfer.attribution` / `get_transfers.attribution`
 filter), PR-SM-2 (`sign_message` / `verify_message`), PR-SJ-3
-(`abandon_tx`), SJ-DQ-7 (`get_tx_note` / `set_tx_note`), and WI-RPC-5
-(archival principal staking actions: `get_drain_balance`, `drain`),
+(`abandon_tx`), SJ-DQ-7 (`get_tx_note` / `set_tx_note`),
 `SINGLE_STAKE_ENTRY.md` SV-Q1 (`stake` funds a new persona and plans its
 bond in one call; `stake_in` is REJECTED), WR-Q2 (`acknowledge_staking_outcome`), and PR-C (the
 composed exit: `unstake`, `collect_unstaked`;
@@ -42,8 +41,8 @@ composed exit: `unstake`, `collect_unstaked`;
 no longer hardcoded zeros — and structurally absent, never `"0"`, when
 the staking seal is unreadable, with `get_wallet_info.staking` degrading
 alongside while the liquid fields stay served) are live.
-`get_drain_balance` reports the active
-persona's own drainable pool — the set a `drain` can actually spend.
+`drain` and `get_drain_balance` are REJECTED: a persona's money comes
+back once, after its exit (`MARKET_STAKE_ENTRY.md` SL-D13).
 
 One RESERVED method remains Engine-gated: `match_transfer_to_request`
 (gated on an Engine match method). **`unstake` shipped with PR-C
@@ -55,8 +54,7 @@ the wallet posts the exit by itself once consensus admits it,
 `collect_unstaked` sweeps the released collateral, its reply carrying the
 two-part completion fact), with the RESERVED→shipped reconciliation recorded in
 the OpenAPI census (a single overloaded verb was rejected for
-irreversible-step mis-selection; the sweep could not ride `drain`'s
-firewall-pinned active-persona shape). Codes `-29513..-29516` and
+irreversible-step mis-selection). Codes `-29513..-29516` and
 `-29523..-29529`; `-29517..-29522` and `-29528` are retired, never reused.
 `staking_info`
 reports every staking record in flight (`in_flight`), with the amount
@@ -82,9 +80,9 @@ a correlated burst of segment fetches an unanonymized segment server can
 count). `build_pending_tx` itself no longer stalls read RPCs — it runs
 under a read lock, serialized by that engine-owned permit.
 
-The WI-RPC-5 caveat here — `drain`'s receipt being a dispatch fact rather
-than a settlement fact — is **half retired (2026-08-27)**. A drain that
-confirms now releases its seal: the pscan driver retires the record once
+`collect_unstaked`'s receipt is a dispatch fact, not a settlement fact. A
+drain (the transaction that collection sends) that confirms releases its
+seal: the pscan driver retires the record once
 the inputs it reserved leave the wallet's live funding set, so the
 one-live-drain lane reopens on its own. What remains is the failure
 path, by two routes: a drain the network **rejects terminally**, and a

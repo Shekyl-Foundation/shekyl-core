@@ -140,9 +140,9 @@ pub(crate) struct ReleaseReceipt {
     // Staging (not tolerated dead code, `15-deletion-and-debt.mdc`): this
     // field's production reader is the dispatch driver's recovery slice
     // (leg 4's byte-identical resubmit, `docs/FOLLOWUPS.md`
-    // "Drain/claim/release dispatch driver")
-    // — the same reader `DrainReceipt::drain` stages for; the daemon-walk
-    // regtest e2e is the test consumer. The façade reads only `submit`.
+    // "Drain/claim/release dispatch driver");
+    // the daemon-walk regtest e2e is the test consumer. The façade reads
+    // only `submit`.
     #[allow(dead_code)]
     pub release: AssembledReleasePost,
     /// The daemon's submit verdict (network-exposed / already mined).
@@ -383,8 +383,7 @@ where
     /// build condition 1; [`NoClaimOwed`]).
     ///
     /// **Takes a slot, not the active persona, on purpose** — the anti-shape
-    /// is `drain_to_principal`'s `active_persona()` resolution, which is
-    /// right for a `P`-lane spend and would brick releasing every
+    /// is an `active_persona()` resolution, which would brick releasing every
     /// retired-but-bonded persona here (see [`ClaimSourceFor`]'s note: the
     /// persona being exited is routinely *not* the active one).
     ///

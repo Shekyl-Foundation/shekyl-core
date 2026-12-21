@@ -358,7 +358,7 @@ fn a_drain_waits_for_what_lifts_it() {
     }
     for e in [
         DrainRequestError::NotStaker,
-        drain(DrainOrchestrationError::Plan(DrainError::EmptyRequest)),
+        drain(DrainOrchestrationError::Plan(DrainError::AmountOverflow)),
         drain(DrainOrchestrationError::Pair(PersonaPairError::NotAPair {
             coins: 3,
         })),
@@ -504,7 +504,7 @@ async fn the_exit_yields_while_user_work_is_in_flight() {
         .expect("save the stop");
     let gate = arc.read().await.pending_gate.clone();
 
-    let user_op = ForegroundSession::enter(UserPendingPost::DrainToPrincipal, &gate);
+    let user_op = ForegroundSession::enter(UserPendingPost::CollectUnstaked, &gate);
     leg.fire(tip()).await;
     assert!(
         state.lock().expect("state").warned.is_empty(),

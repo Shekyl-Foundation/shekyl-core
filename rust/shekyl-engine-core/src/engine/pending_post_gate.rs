@@ -53,13 +53,12 @@ use shekyl_types::PSlot;
 /// Closed set of user-initiated pending-post operations. The yield rule
 /// is this set: a background claim yields while any of these is in flight.
 ///
-/// Adding a fifth user pending-post facade is adding a variant here **and**
+/// Adding a fourth user pending-post facade is adding a variant here **and**
 /// calling [`ForegroundSession::enter`] at that facade. A variant with no
 /// call site fails `dead_code`; a facade that skips `enter` never raises
 /// the gauge — and `enter` is the only constructor that does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum UserPendingPost {
-    DrainToPrincipal,
     Unstake,
     CollectUnstaked,
     /// The `stake` entry (`StakeFacade::stake`).
@@ -233,7 +232,7 @@ mod tests {
         let gate = PendingPostGate::new();
         assert!(!gate.foreground_in_flight(), "fresh gate reads idle");
 
-        let outer = ForegroundSession::enter(UserPendingPost::DrainToPrincipal, &gate);
+        let outer = ForegroundSession::enter(UserPendingPost::CollectUnstaked, &gate);
         assert!(gate.foreground_in_flight());
 
         // A second concurrent user operation nests; the gauge stays raised
@@ -289,11 +288,6 @@ mod tests {
     fn each_variant_has_an_enter_site() {
         let pins = [
             (
-                UserPendingPost::DrainToPrincipal,
-                "drain_facade.rs",
-                include_str!("drain_facade.rs"),
-            ),
-            (
                 UserPendingPost::Unstake,
                 "unstake_facade.rs",
                 include_str!("unstake_facade.rs"),
@@ -311,7 +305,6 @@ mod tests {
         ];
         for (kind, file, source) in pins {
             let token = match kind {
-                UserPendingPost::DrainToPrincipal => "UserPendingPost::DrainToPrincipal",
                 UserPendingPost::Unstake => "UserPendingPost::Unstake",
                 UserPendingPost::CollectUnstaked => "UserPendingPost::CollectUnstaked",
                 UserPendingPost::Stake => "UserPendingPost::Stake",

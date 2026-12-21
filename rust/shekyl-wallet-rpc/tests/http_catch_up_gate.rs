@@ -229,15 +229,13 @@ fn gated_call(method: &str, address: &str) -> Option<Value> {
     let hash = "de".repeat(32);
     Some(match method {
         "get_balance" | "get_transfers" | "get_staked_balance" | "get_staked_outputs"
-        | "staking_info" | "get_drain_balance" | "unstake" | "collect_unstaked"
-        | "get_reserve_proof" => json!({}),
+        | "staking_info" | "unstake" | "collect_unstaked" | "get_reserve_proof" => json!({}),
         "get_transfer_by_id" => json!({ "id": format!("{hash}:0") }),
         "build_pending_tx" => json!({
             "recipients": [{ "address": address, "amount": "1" }],
             "priority": "standard",
         }),
         "stake" => json!({ "amount": "1", "password": "pw" }),
-        "drain" => json!({ "amount": "5" }),
         "get_tx_proof" => json!({ "txid": hash, "address": address }),
         _ => return None,
     })

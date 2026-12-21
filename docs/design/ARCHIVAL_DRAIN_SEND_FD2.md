@@ -1,9 +1,19 @@
 # F-D2 drain-send subsystem — design round (Gate-6 R4's last open item)
 
-**Status: SCOPING — review rounds 1–4 applied (threat-model axis closed,
-maintainer-accepted 2026-07-19); opened 2026-07-19. No implementation has
-begun; this document is the scoping artifact rule 126 requires before
-code.**
+**Status: SUPERSEDED IN PART (2026-12-21) by `SL-D13`**
+([`MARKET_STAKE_ENTRY.md`](MARKET_STAKE_ENTRY.md) §4): a persona has one
+drain, the automatic one after its exit, and the drain the user timed is
+deleted. The rounds below are the dated record of how the send path was
+designed.
+
+| Part | Now |
+|---|---|
+| DS-1, DS-3: free-function assembly, the engine-pinned destination, no destination argument (T-DS-3) | Stands: `engine/drain_orchestrator.rs`, `drain_assembly.rs`, `drain_dispatch.rs` |
+| T-DS-2: the persona transport's one submit door, persist before dispatch | Stands |
+| T-DS-6, T-DS-7: the drain's wire shape is a transfer's | Stands. The byte comparison runs in `e2e_a_withdrawn_plan_is_drained_to_the_principal_and_retired` (`regtest_e2e.rs`), on the drain the wallet sends itself |
+| DS-2, DS-5 and the GUI sub-PRs: a balance to drain, an amount, its default | Gone. The drain spends all of what the persona owes back, so there is no amount to choose, and no balance read serves one |
+| DS-4 and T-DS-4: the exit-fee reserve and `ReserveBreached` | Gone. The release pays its fee from the bond it returns, and no drain runs before it |
+| T-DS-1, T-DS-5: amount and input-count leaks | Closed by shape: an exit drain spends the persona's pair and pays all of it, less the fee |
 
 Charter: `ARCHIVAL_FIREWALL_GATE6.md` §12.4 names F-D2's remaining half a
 **whole unbuilt `P`-value-out (drain-send) subsystem in

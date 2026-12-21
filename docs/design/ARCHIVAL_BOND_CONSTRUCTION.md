@@ -438,38 +438,10 @@ the standard tier's rate on its own weight; there is no fee-less class (gate-4
    type (enforced invariant, not policy). FCMP++ hides the membership either
    way; the type is origin-edge hygiene at the wallet layer, the coin-pool
    sibling of `P`'s dedicated Arti client (§9's transport split).
-2. **Exit-fee reserve.** Mid-life constructors (claim fee inputs and
-   `Reinstate`; both `HoldingsUpdate` directions were in this list until the
-   kind was REJECTED 2026-09-20) never spend the pool below
-   `EXIT_FEE_RESERVE_ATOMIC` — a pessimistically-margined weight-priced
-   `Release` fee — so the terminal post is always fundable. Spend-time
-   invariant only; the cover **draw** is never consulted or narrowed by it
-   (`ARCHIVAL_COVER_DRAW.md` §1.9 DQ4 stance). ✅ **Dominance assert
-   RE-GROUNDED (2026-07-22, DS-PR-2; maintainer-corrects the 2026-07-21 ⚠️
-   note):** the original premise — a *guaranteed 1-rung* cover floor
-   dominating any fee — was retired with the runway floor
-   (`ARCHIVAL_COVER_DRAW.md`: the draw is now uniform over `(0, bond_floor)`,
-   no floor). The 2026-07-21 note's "working capital is supplied by the user,
-   the cover provides no reserve" framing was a **misunderstanding**
-   (maintainer-corrected): the cover draw is **always protocol-added** to a
-   derived bond amount — spreading every funded bond across a rung, so no tx
-   is identifiable as a bond by amount and the adversary's N is *all*
-   transactions, not those within a deterministic range of `bond_floor` — and
-   a user top-up at funding time is an *optional* addition, not the reserve's
-   source. Re-derived grounding, landed in `shekyl-standoff::reserve`:
-   `0 < EXIT_FEE_RESERVE_ATOMIC < COVER_RUNG_ATOMIC` is a **corner-fraction
-   bound** — the protocol-drawn cover alone clears the reserve with
-   probability `1 − reserve/RUNG ≈ 93.3%` (a top-up shrinks the corner
-   further); the assert refuses the inverted sizing (reserve ≥ rung: every
-   fresh draw-only pool starts blocked); the residual corner is non-fatal
-   (earnings accrue; the reserve releases at retirement; the destitute
-   corner below). Destitute corner (pool below
-   reserve): **SUPERSEDED 2026-12-13 by `SL-D13`**
-   ([`MARKET_STAKE_ENTRY.md`](MARKET_STAKE_ENTRY.md) §4). `SL-D13` rules
-   the fee from the mint for every claim, the release's fee from the bond
-   it returns, and no reserve. The claim is built that way: it spends the
-   persona's pair and nothing else, so no claim draws on this pool. The
-   rest of this item is swept with the release build.
+2. **No exit-fee reserve** ([`MARKET_STAKE_ENTRY.md`](MARKET_STAKE_ENTRY.md)
+   SL-D13). The claim pays its fee from the mint and the release pays its fee
+   from the bond it returns, so neither needs a balance kept back for it, and
+   nothing else spends a persona's coins before its exit.
 3. **No fee knob.** The fee is the standard tier's rate on the
    transaction's own weight at construction time (`P_LANE_TIER`) —
    deterministic given the weight and the daemon's rates, with no

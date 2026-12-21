@@ -306,7 +306,7 @@ fn a_strangers_coin_does_not_hold_the_collection_open() {
     assert!(!other_exited_pools_remain(&ev, PSlot::from_raw(2)));
 }
 
-/// The façade's structural pins, `drain_facade`-tripwire style (comment
+/// The façade's structural pins, tripwire style (comment
 /// lines stripped; the test module excluded from the scan):
 ///
 /// 1. **No slot steering and no active-persona resolution:** the
@@ -316,8 +316,8 @@ fn a_strangers_coin_does_not_hold_the_collection_open() {
 ///    would steer the exit; the active persona would strand rotated
 ///    personas).
 /// 2. **Production witness mints:** the SP-R0 witness is
-///    `arm1_watch_pruning_live` (never `for_test`), and the sweep
-///    intent is built ONLY from `NoExitOwed::for_released` on
+///    `arm1_watch_pruning_live` (never `for_test`), and the sweep's
+///    witness is minted ONLY from `NoExitOwed::for_released` on
 ///    the same evidence the resolution read.
 /// 3. **The sweep rides the drain seam** (`submit_drain`), and the façade
 ///    sends no exit: `unstake` stops the persona, and the exit is the
@@ -349,7 +349,7 @@ fn facade_cannot_steer_slot_or_mint_test_witnesses() {
     );
     assert!(
         code.contains("NoExitOwed::for_released"),
-        "the sweep intent is built only from the observed-exit witness mint"
+        "the sweep's witness is only the observed-exit mint"
     );
     assert!(
         code.contains("Engine::submit_drain("),
@@ -946,29 +946,18 @@ fn per_slot_zero_does_not_forge_lane_wide_completion() {
 fn a_signer_fault_keeps_its_type_through_every_staking_lane() {
     use crate::engine::bond_assembly::BondAssemblyError;
     use crate::engine::drain_assembly::DrainAssemblyError;
-    use crate::engine::drain_facade::DrainToPrincipalError;
     use crate::engine::stake_engine::StakeEngineError;
     use shekyl_tx_builder::{InternalSignFault, SignFault};
 
     let fault = SignFault::Internal(InternalSignFault::MembershipSelfCheck);
     let drain = || StakeEngineError::DrainAssembly(DrainAssemblyError::Signer(fault));
 
-    assert!(matches!(
-        DrainToPrincipalError::from(DrainRequestError::Drain(DrainOrchestrationError::Stake(
-            drain()
-        ))),
-        DrainToPrincipalError::Signer(f) if f == fault
-    ));
     let finalized = DrainAssemblyError::build("drain finalize", BondAssemblyError::Signer(fault));
     assert!(matches!(
-        DrainToPrincipalError::from(DrainRequestError::Drain(DrainOrchestrationError::Stake(
+        flatten_collect_error(DrainRequestError::Drain(DrainOrchestrationError::Stake(
             StakeEngineError::DrainAssembly(finalized)
         ))),
-        DrainToPrincipalError::Signer(f) if f == fault
-    ));
-    assert!(matches!(
-        DrainToPrincipalError::from(DrainRequestError::Stake(drain())),
-        DrainToPrincipalError::Signer(f) if f == fault
+        CollectUnstakedError::Signer(f) if f == fault
     ));
     assert!(matches!(
         flatten_collect_error(DrainRequestError::Drain(DrainOrchestrationError::Stake(

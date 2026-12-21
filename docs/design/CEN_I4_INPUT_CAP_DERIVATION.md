@@ -17,7 +17,7 @@ derived from the cap; `ICD-R3` the maximum tree depth is derived here;
 named floor device for every embargo cell; `ICD-R6` CEN-I4 stays an explicit
 rule; `ICD-R7` no rounding to a padding boundary; `ICD-R8` the coupling to the
 weight limit is accepted; `ICD-R9` the maximum tree depth is 14; `ICD-R10` the
-standoff reserve is computed; `ICD-R11` the cap is checked before the weight;
+standoff reserve is computed (deleted with its reader 2026-12-21, `SL-D13`); `ICD-R11` the cap is checked before the weight;
 `ICD-R12` the row floors stay. **Handed to EUP-5 G (§10):** `ICD-Q6`,
 `ICD-F15`, `ICD-F22`. **Ruled 2026-11-27 (§11):** the cover carrier's fragment count is
 8, as derived; whether the carrier keeps fragments is cover-by-shape's.
@@ -597,7 +597,7 @@ equal to the first (`rust/shekyl-tx-builder/src/lib.rs:119`, `:139-142`).
   the claims-vin budget (one fee spend at the deepest tree), not a hand sum
   of two fee inputs at depth 24.
 
-**The standoff exit-fee reserve** (`rust/shekyl-standoff/src/reserve.rs:24-62`):
+**The standoff exit-fee reserve** (deleted 2026-12-21 with the drain it guarded):
 0.05 SKL from a worst-case `Release` of 80 456 bytes, priced at ≥ 600 atomic per
 weight byte. **`ICD-F11` — the P-lane ceiling scans cells the weight limit
 refuses.** `p_lane_weight_ceiling_bytes` takes the maximum of `predict_weight`
@@ -625,7 +625,7 @@ the 2026-09-14 proof-size re-measurement; the computed reserve replaces both
 figures.)
 
 **Wallet (read):** the engine's selection and refusals (`curve_tree_actor.rs`,
-`drain_select.rs`, `bond_assembly.rs`'s retention funding limit (the vin
+`bond_assembly.rs`'s retention funding limit (the vin
 count headroom, under each class's `max_spends_beside` at its depth), the
 wallet lane's new refusal at selection, `-29123 TOO_MANY_INPUTS`, which reads
 `shekyl_tx_builder::MAX_INPUTS`); `shekyl-wallet-contract`'s error limit;
@@ -1154,7 +1154,13 @@ the cap at the deepest tree stays 18.
   EUP-5 G rules block growth, and step 2 follows any weight-limit change
   through the build.
 
-#### `ICD-R10` — the standoff exit-fee reserve is computed, not pinned — RULED
+#### `ICD-R10` — the standoff exit-fee reserve is computed, not pinned — RULED, then deleted with its reader
+
+**UPDATE 2026-12-21 (`SL-D13`, [`MARKET_STAKE_ENTRY.md`](MARKET_STAKE_ENTRY.md)
+§4).** The reserve, `heaviest_legal_release_weight` and their tests are
+deleted. The reserve kept a serving persona's drain from spending the fee of
+its later release; no drain runs before the release, and the release pays its
+fee from the bond it returns. The ruling below is the dated record.
 
 **The reserve is the heaviest legal `Release` weight times a headroom rate**,
 as a constant expression, rounded up to the fee lattice

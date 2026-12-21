@@ -302,10 +302,10 @@ async fn claim_leg_yields_while_user_work_is_in_flight() {
 
     let tip = 10 * shekyl_archival_retention::effective_settlement_epoch_blocks();
 
-    // User work in flight (a drain/unstake/first-stake somewhere in its
+    // User work in flight (a collection/unstake/stake somewhere in its
     // assemble→seal span): the leg must yield without evaluating.
     let user_op = super::super::super::pending_post_gate::ForegroundSession::enter(
-        super::super::super::pending_post_gate::UserPendingPost::DrainToPrincipal,
+        super::super::super::pending_post_gate::UserPendingPost::CollectUnstaked,
         &pending_gate,
     );
     leg.fire(tip).await;

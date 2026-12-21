@@ -40,7 +40,7 @@ use shekyl_types::PCanonicalId;
 use super::super::backing_set::PersonaPairError;
 use super::super::bond_assembly::{BondAssemblyError, SpentRecordsDurablyPruned};
 use super::super::drain_dispatch::DrainRequestError;
-use super::super::drain_orchestrator::{DrainIntent, NoExitOwed};
+use super::super::drain_orchestrator::NoExitOwed;
 use super::super::fee_snapshot::map_daemon_engine_fee_error;
 use super::super::p_lane_fee::p_lane_estimates;
 use super::super::pending_post_gate::NoClaimOwed;
@@ -402,7 +402,7 @@ where
                             let result = Engine::submit_drain(
                                 Arc::clone(&engine),
                                 slot,
-                                DrainIntent::TerminalSweep(exited),
+                                exited,
                                 estimates,
                                 &witness,
                             )

@@ -612,7 +612,7 @@ the progress read.
 The gated methods, each listing both refusals and `-29201` among its
 errors: `get_balance`, `get_transfers`, `get_transfer_by_id`,
 `build_pending_tx`, `stake`, `get_staked_balance`, `get_staked_outputs`,
-`staking_info`, `get_drain_balance`, `drain`, `unstake`,
+`staking_info`, `unstake`,
 `collect_unstaked`, `get_tx_proof` and `get_reserve_proof`. Every other
 method is ungated, and the server's dispatch classifies each method
 exhaustively, so a new method cannot go unclassified. Among the ungated:

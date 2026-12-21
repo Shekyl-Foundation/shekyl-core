@@ -6,21 +6,19 @@
 //! Staking commands over the WI-RPC-1 staking surface (WI-RPC-2b):
 //! `stake`, `staked_balance`, `staked_outputs`, `staking_info` — plus
 //! `stake add` (the one staking entry, `SINGLE_STAKE_ENTRY.md` SV-Q1) and
-//! the WI-RPC-5 archival principal actions `drain_balance`, `drain`.
+//! the exit pair `stake release` / `stake collect`.
 //!
 //! The user asks to stake; the protocol dance (persona derivation, P-scan,
 //! bond assembly, dispatch) stays hidden per rule 81. Read commands surface
 //! the never-conflated staked-balance breakdown exactly as the RPC reports
-//! it. The WI-RPC-5 actions carry no fee/destination/slot parameters by
+//! it. The exit pair carries no amount/fee/slot parameters by
 //! contract — the parser refuses flag-shaped tokens before anything reaches
 //! the wire, and the copy talks about "staking funds" and "this wallet",
 //! never personas or slots (rule 81).
 
 use crate::outcome::{failed, nothing_sent, refusal, CommandFailed, CommandResult, Presentation};
 use serde_json::{json, Value};
-use shekyl_wallet_rpc::types::{
-    CollectUnstakedResult, DrainResult, DrainVerdictView, StakingOutcomeEntry, UnstakeResult,
-};
+use shekyl_wallet_rpc::types::{CollectUnstakedResult, StakingOutcomeEntry, UnstakeResult};
 
 use super::{format_amount, opt_amount, require_open};
 use crate::rpc_client::{params, RpcSession};
@@ -96,7 +94,7 @@ pub enum StakePosture {
 ///
 /// Only the cover's BOUND is shown, from the enforcing constant: the
 /// draw is the protocol's and is not known before sending. The fee is set
-/// automatically, as for `stake return`.
+/// automatically.
 pub fn cmd_stake_add(
     rpc: &RpcSession,
     presentation: &Presentation,
@@ -171,105 +169,6 @@ pub(crate) fn show_stake_add(val: &Value) {
         "Its bond is posted automatically once the network confirms this \
          transaction. \"stake\" shows its progress."
     );
-}
-
-/// `drain_balance` — how much staking money can be moved back to this
-/// wallet (WI-RPC-5).
-///
-/// Two-armed by contract (F-D2 / rule 82): while the wallet cannot yet
-/// anchor the drainable set it says so — it NEVER prints a zero, which
-/// would read as "nothing to drain" and be indistinguishable from an
-/// empty pool.
-pub fn cmd_drain_balance(rpc: &RpcSession) -> CommandResult {
-    require_open(rpc)?;
-    match rpc.call("get_drain_balance", json!({})) {
-        Ok(val) => match val.get("status").and_then(Value::as_str) {
-            Some("ready" | "syncing") => Ok(val),
-            _ => failed("Malformed get_drain_balance response."),
-        },
-        Err(e) => Err(rpc.report("Failed to read the drainable balance", &e)),
-    }
-}
-
-pub(crate) fn show_drain_balance(val: &Value) {
-    match val.get("status").and_then(Value::as_str) {
-        Some("ready") => crate::out_line!(
-            "Staking funds available to move back to this wallet: {} SKL",
-            opt_amount(val, "spendable")
-        ),
-        Some("syncing") => {
-            crate::out_line!(
-                "The drainable amount is not known yet — the wallet is still syncing."
-            );
-            crate::out_line!("Run \"wallet refresh\" and try again.");
-        }
-        _ => {}
-    }
-}
-
-/// `drain <amount>` — move staking funds back to this wallet (WI-RPC-5).
-///
-/// One shot: unlike `send` there is no build-then-confirm
-/// reservation on the server, so the CLI confirms BEFORE firing — a drain
-/// cannot be discarded once sent. No fee or destination is shown as a
-/// choice because none exists (rule 81 / the anti-fingerprint pin): the fee
-/// is set automatically and the funds can only come back to this wallet.
-pub fn cmd_drain(
-    rpc: &RpcSession,
-    presentation: &Presentation,
-    amount: u64,
-    yes: bool,
-) -> CommandResult {
-    require_open(rpc)?;
-    // Refused locally, before the confirm prompt: a zero drain would
-    // otherwise print "This moves 0.000000000 SKL", ask for confirmation,
-    // and fire a request the server refuses as malformed (-32602).
-    if amount == 0 {
-        return failed("Nothing to move: the amount must be greater than zero.");
-    }
-    presentation.say(format!(
-        "This moves {} SKL of your staking funds back to this wallet's balance.",
-        format_amount(amount)
-    ));
-    presentation.say("The network fee is set automatically and is paid from the staking");
-    presentation.say("funds on top of this amount.");
-
-    super::confirm_money(presentation, "Move these funds?", "stake return", yes)?;
-
-    presentation.say("Sending (this may take a while)...");
-    match rpc.call("drain", json!({ "amount": amount.to_string() })) {
-        Ok(val) => Ok(val),
-        Err(e) => Err(rpc.report("Failed to return staking funds", &e)),
-    }
-}
-
-pub(crate) fn show_drain(val: &Value) {
-    match serde_json::from_value::<DrainResult>(val.clone()) {
-        Ok(result) => match result.verdict {
-            DrainVerdictView::Broadcast => {
-                crate::out_line!("Return sent: {}", result.tx_hash);
-                crate::out_line!(
-                    "The funds arrive in this wallet's balance after the network \
-                     confirms the transaction."
-                );
-            }
-            DrainVerdictView::AlreadyInChain => match result.confirmed_height {
-                Some(h) => crate::out_line!(
-                    "An identical earlier return is already confirmed on chain \
-                     (at block {h}): {}",
-                    result.tx_hash
-                ),
-                None => crate::out_line!(
-                    "An identical earlier return is already confirmed on chain: {}",
-                    result.tx_hash
-                ),
-            },
-        },
-        Err(_) => {
-            let tx_hash = val.get("tx_hash").and_then(|v| v.as_str()).unwrap_or("?");
-            crate::out_line!("Return sent (verdict not recognized): {tx_hash}");
-        }
-    }
 }
 
 pub fn cmd_staked_balance(rpc: &RpcSession) -> CommandResult {
@@ -604,25 +503,15 @@ fn serving_priority_line(field: Option<&Value>) -> Option<String> {
     ))
 }
 
-/// Bare `stake`: this wallet's posture and the returnable amount.
+/// Bare `stake`: this wallet's posture.
 pub fn cmd_stake_read(rpc: &RpcSession) -> CommandResult {
     let info = cmd_staking_info(rpc)?;
-    let drain = if rpc.is_open() {
-        cmd_drain_balance(rpc)?
-    } else {
-        Value::Null
-    };
-    Ok(json!({"staking_info": info, "drain_balance": drain}))
+    Ok(json!({"staking_info": info}))
 }
 
 pub(crate) fn show_stake(val: &Value) {
     if let Some(info) = val.get("staking_info") {
         show_staking_info(info);
-    }
-    if let Some(drain) = val.get("drain_balance") {
-        if !drain.is_null() {
-            show_drain_balance(drain);
-        }
     }
 }
 

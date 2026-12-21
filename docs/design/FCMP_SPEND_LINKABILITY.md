@@ -203,7 +203,6 @@ special-purpose indexer is needed.
    `STAKER_ARCHIVAL_SIM.md:3533`, `rust/shekyl-standoff/src/lib.rs:55`,
    `rust/shekyl-standoff/src/conformance.rs:213`,
    `rust/shekyl-engine-state/src/pscan_state.rs:124`,
-   `rust/shekyl-engine-core/src/engine/drain_select.rs:18`,
    `rust/shekyl-staking-sim/src/standoff.rs:63`,
    `ARCHIVAL_BOND_2C_GF7_HOOKS.md:180`,
    `ARCHIVAL_BOND_WI4_MEASUREMENT.md:3445, 3721, 3888, 3922` — all rest on
@@ -795,7 +794,7 @@ A5-1…A5-7 are a firewall re-ruling, not a leaf fix — their carrier is the
 | A5-4 | `rust/shekyl-archival-retention/src/emission_wire.rs:118–132` | doc comment citing the §7.3 invariant | Rewrite the comment from the corrected §7.3 |
 | A5-5 | `docs/completed/ARCHIVAL_EXIT_STANDOFF_FD4_WINDOW.md:172, 189, 1292, 1331, 1364` | closed record | In-line refutation markers (rule 95), same shape as `FCMP_MEMBERSHIP_ONLY.md:376` |
 | A5-6 | `docs/design/PRINCIPAL_STAKE_LIFECYCLE.md:173`, `docs/design/STAKER_ARCHIVAL_SIM.md:3533`, `docs/design/ARCHIVAL_BOND_2C_GF7_HOOKS.md:180`, `docs/design/ARCHIVAL_BOND_WI4_MEASUREMENT.md:3445, 3721, 3888, 3922` | "FCMP++-hidden" premises in live design docs | Correct at source once §6 is ruled (the fix restores the premise; the docs then state it as restored, not as always-true) |
-| A5-7 | `rust/shekyl-standoff/src/lib.rs:55`, `rust/shekyl-standoff/src/conformance.rs:213`, `rust/shekyl-engine-state/src/pscan_state.rs:124`, `rust/shekyl-engine-core/src/engine/drain_select.rs:18`, `rust/shekyl-staking-sim/src/standoff.rs:63` | crate/module docs stating consensus cannot classify funding because it is FCMP++-hidden | Rewrite from the ruled design |
+| A5-7 | `rust/shekyl-standoff/src/lib.rs:55`, `rust/shekyl-standoff/src/conformance.rs:213`, `rust/shekyl-engine-state/src/pscan_state.rs:124`, `rust/shekyl-staking-sim/src/standoff.rs:63` | crate/module docs stating consensus cannot classify funding because it is FCMP++-hidden | Rewrite from the ruled design |
 | A5-8 | `src/cryptonote_core/blockchain.cpp`, `rust/shekyl-daemon-rpc/src/submit/verifier.rs` at `2909b1b5aa` (lines 1077–1086), `docs/PQC_MULTISIG.md:2026–2040`, `docs/design/V3_1_MULTISIG_RUST_ENGINE.md:172` | MSW-6 "no other set shrinks" ground | **RULED (Rick, 2026-09-14, §12 item 5):** re-based on the `scheme_id=2` precedent alone; applied with dated notes at `verifier.rs`, `PQC_MULTISIG.md` and the `V3_1_MULTISIG_RUST_ENGINE.md` row. The `blockchain.cpp` comment is off the ledger by the same ruling (the code is going away) and is rewritten in this PR regardless |
 | A5-9 | `docs/DESIGN_CONCEPTS.md` §14 Mechanism A | "do not build this" on a refuted premise | Premise corrected at source in this branch; the disposition is re-ruled with §6 |
 | A5-10 | `docs/CHANGELOG.md:5969` and other ledger lines | historical wording | Ledger; not edited (rule 95) |

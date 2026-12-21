@@ -202,10 +202,6 @@ pub(crate) mod curve_tree_decode;
 // the backing; SL-D13), which consumes candidates exclusively through it.
 pub(crate) mod backing_set;
 pub mod balance_view;
-// F-D1 amount stage (`ARCHIVAL_FIREWALL_GATE6.md` §12.3): the drain amount
-// is chosen from `{user target, cadence, RNG}` and an aggregate-scalar
-// affordability check only — a guarded module the M1 import-check arm keeps
-// blind to the per-output reward vector.
 pub(crate) mod block_fetch;
 pub(crate) mod body_reconcile;
 // WI-2 (`ARCHIVAL_BOND_WI2_ASSEMBLY.md`): production bond assembly — the
@@ -241,10 +237,9 @@ pub(crate) mod claim_orchestrator;
 pub mod daemon;
 pub(crate) mod diagnostics;
 pub(crate) mod dispatch_durability;
-pub(crate) mod drain_amount;
 // F-D2 drain assembly (`ARCHIVAL_P_DRAIN.md` §DS-PR-1): the `P`→principal
 // value-out transaction builder. Produces a **transfer-shaped** tx (two
-// confidential outputs — principal payment + `P`-space change) byte-identical
+// confidential outputs, both to the principal) byte-identical
 // to a modal 2-out transfer (T-DS-6 ∧ T-DS-7), by reusing the transfer path's
 // output primitive (`sign_bridge::build_output`), the bond/claim fee-sweep
 // spend leg (`stake_engine::prepare_funding_inputs`), and the plain-transfer
@@ -256,34 +251,10 @@ pub(crate) mod drain_assembly;
 // `PendingDrain` before any send, dispatch through the persona-transport
 // choke point (T-DS-2). Scheduling stays external.
 pub(crate) mod drain_dispatch;
-// WI-RPC-5: the **public** drain façade over the CB-3 dispatch seam — one
-// embedder-callable `drain_to_principal(payment)` with no slot / fee /
-// destination parameters (type-level active-persona restriction; the
-// canonical P-lane fee and the SP-R0 witness are quoted/minted
-// internally). The wallet-RPC `drain` handler is the production caller.
-pub(crate) mod drain_facade;
-// F-D1 projection / drain trust boundary (`ARCHIVAL_FIREWALL_GATE6.md`
-// §12.3): the sole drain-path site holding the funding records, projecting
-// them into the aggregate scalar + stripped candidate operands the guarded
-// stages consume, and composing the three stages ([`drain_orchestrator::plan_drain`]).
-// Carries the F-D2 core-side aggregate-only balance surface
-// ([`drain_orchestrator::DrainBalance`]). Public: the drain planner is the
-// API the eventual drain command/actor calls.
-pub mod drain_orchestrator;
-// F-D2 aggregate drain-balance read (`ARCHIVAL_DRAIN_SEND_FD2.md`): the
-// engine-side "how much is drainable?" accessor a UI polls. Lifts the sealed
-// `P` funding set, anchors the canonical send-path reference
-// ([`bond_orchestrator::anchored_reference_block`], the same helper the drain
-// itself anchors through), and returns the aggregate spendable scalar. Its
-// [`drain_read::DrainBalanceReadError`] is two-armed by design (transient
-// "syncing" vs. non-transient state fault) so the read never renders a
-// misleading zero.
-pub(crate) mod drain_read;
-// F-D1 select stage (`ARCHIVAL_FIREWALL_GATE6.md` §12.3): lineage-blind coin
-// selection over the stripped `{output_id, amount, spendable_height}`
-// vector — a guarded module the M1 import-check arm keeps blind to the
-// lineage tag and the persisted funding record.
-pub(crate) mod drain_select;
+// The drain pipeline and its trust boundary (`MARKET_STAKE_ENTRY.md` SL-D13):
+// the witness that a persona owes no exit, the coins it covers, and the
+// anchor → price → paths → actor steps of the one drain a persona has.
+pub(crate) mod drain_orchestrator;
 pub mod held_sends;
 pub(crate) mod holdings_fill;
 // Chain reads on the configured wallet daemon.
@@ -515,20 +486,11 @@ pub use submit::SubmitReceipt;
 // the types without reaching into the `pub(crate)` pscan internals.
 pub use body_reconcile::{ShardAlarm, ShardAlarmCause, ShardAlarmReport, ShardCheck, ShardRefill};
 pub use bond_orchestrator::{StakeError, StakeOutcome, StakePosture};
-pub use holdings_fill::{CompleteTreeFillError, FillFailure};
-// F-D2 aggregate drain-balance read error: two-armed (transient "syncing" vs.
-// non-transient state fault), re-exported flat so the wallet/GUI can match on
-// the arm across the command boundary without reaching into the `pub(crate)`
-// drain-read module (mirrors the `StakeError` re-export just above).
-pub use drain_read::DrainBalanceReadError;
-// WI-RPC-5 archival principal staking actions, re-exported flat for the
-// wallet-RPC layer (the same shape as `StakeError` above): the public
-// drain façade's outcome/error pair.
-pub use drain_facade::{DrainOutcome, DrainToPrincipalError};
 /// A group wallet's files and member file (R-30) — only under
 /// `--features multisig`.
 #[cfg(feature = "multisig")]
 pub use group_wallet::{GroupWallet, GroupWalletCreate, GroupWalletError};
+pub use holdings_fill::{CompleteTreeFillError, FillFailure};
 pub use pscan::start::{PScanHandle, PScanStartError, DEFAULT_PSCAN_CADENCE};
 pub use refresh::{
     RefreshHandle, RefreshOptions, RefreshPhase, RefreshProgress, RefreshReorgEvent, RefreshSummary,
