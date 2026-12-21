@@ -116,8 +116,7 @@ const EXIT_FEE: u64 = 10_000;
 /// The bond these tests' records hold, which the `Release` debits.
 const BONDED_TOTAL: u64 = 3 * 750_000_000;
 
-/// The funding inputs [`exit_funding`] builds, and the depth of their tree.
-const EXIT_FUNDING_INPUTS: usize = 2;
+/// The depth of [`exit_funding`]'s tree.
 const EXIT_FUNDING_DEPTH: u8 = 2;
 
 /// The exit these tests build ([`exit_funding`]'s inputs beside the `Release`
@@ -128,7 +127,7 @@ fn exit_at_test_fee() -> crate::engine::p_lane_fee::PricedShape {
     PricedShape::at_fee(
         PLaneShape::new(
             PLaneLeg::exit(BONDED_TOTAL),
-            shekyl_tx_weight::InputCount::clamped(EXIT_FUNDING_INPUTS),
+            shekyl_tx_weight::InputCount::clamped(PERSONA_SPENDS),
             shekyl_tx_weight::ProofLayers::new(EXIT_FUNDING_DEPTH).expect("a proof depth"),
         ),
         shekyl_units::AtomicUnits::from_raw(EXIT_FEE),
@@ -140,7 +139,7 @@ fn exit_at_test_fee() -> crate::engine::p_lane_fee::PricedShape {
 /// so these exits are **proved**, not stubbed. Without real inputs the
 /// assembly would stop at the prover and never reach the auth slot, which
 /// is the part with no other coverage.
-fn exit_funding(slot: u32) -> (Vec<FundingInputContext>, TreeContext) {
+fn exit_funding(slot: u32) -> ([FundingInputContext; PERSONA_SPENDS], TreeContext) {
     let keys = derive_bundle(slot);
     let (rec0, leaf0) = constructed_record(
         &keys,
@@ -166,7 +165,7 @@ fn exit_funding(slot: u32) -> (Vec<FundingInputContext>, TreeContext) {
         tree_root,
         tree_depth: depth,
     };
-    let funding = vec![
+    let funding = [
         FundingInputContext {
             record: rec0,
             path: path.clone(),
@@ -256,75 +255,9 @@ async fn a_record_read_for_another_persona_is_refused_at_the_actor() {
         })
         .await
         .expect("this persona's own record assembles");
-    assert_eq!(post.funding_gindexes.len(), 2);
+    assert_eq!(post.funding_gindexes.len(), PERSONA_SPENDS);
     let mut cursor: &[u8] = post.bound_tx.bytes();
     Transaction::read(&mut cursor).expect("assembled bytes parse whole");
-}
-
-/// An exit assembled with **no funding inputs** is refused by name, not by
-/// the prover.
-///
-/// A bond post carries at least one real `txin_to_key` spend input —
-/// `bond_post_funding_floor_met`, which the handler calls rather than
-/// restating, and which the daemon still decides in its own C++ copy
-/// ("Archival bond-post tx requires at least one txin_to_key funding
-/// input"). Consensus binds it *after* `check_archival_bond_post_input` and
-/// *before* every amount rule (pseudoOuts count, reference block, balance);
-/// the handler's call sits in the same place — after the record-state arms,
-/// before the funding arithmetic — so the wallet and the chain cannot
-/// disagree about why the exit was refused, and a caller who also got the
-/// fee wrong is told about the missing input first, exactly as a node would.
-///
-/// Nothing else on the wallet side catches this state, which is why the
-/// guard is not redundant with the checks around it: the sufficiency test
-/// compares `funding_total + bond_debit` against the fee and released
-/// collateral alone clears it, and `verify_debit_funding` closes
-/// tautologically because the outputs are derived from that same `sources`
-/// term. Without the guard the refusal arrives from inside the prover as the
-/// signer's `no-inputs` fault, a bug report for a state the wallet can name.
-///
-/// The positive control is the sibling actor tests: both assemble an
-/// equivalently ready record with two real funding inputs from the same
-/// fixture, so a guard that refused everything would take them red.
-#[tokio::test]
-async fn an_exit_with_no_funding_inputs_is_refused_by_name() {
-    let slot = 7u32;
-    let stake = spawn_over(&[slot], &[], Some(slot));
-    let p_slot = PSlot::from_raw(slot);
-    // The paths are drawn and then dropped: a tree context is still needed
-    // to form the message, and building it the ordinary way keeps the only
-    // difference from an assembling exit the funding vector itself.
-    let (_, tree_ctx) = exit_funding(slot);
-
-    // Ready in every respect except the funding, and bound to THIS handle's
-    // persona so step 3 cannot be what refuses.
-    let mine = stake
-        .persona_canonical_id(p_slot)
-        .await
-        .expect("project this persona's canonical id");
-    let record = ReleaseRecordState {
-        p_id: mine,
-        ..ready()
-    };
-
-    let handle = stake.mint_handle(p_slot).await.expect("mint a handle");
-    let err = stake
-        .assemble_release(AssembleRelease {
-            handle,
-            record,
-            funding: vec![],
-            tree_ctx,
-            exit: exit_at_test_fee(),
-        })
-        .await
-        .expect_err("an exit with no funding input must not assemble");
-    assert!(
-        matches!(
-            err,
-            StakeEngineError::Assembly(BondAssemblyError::FundingInputsRequired)
-        ),
-        "expected FundingInputsRequired, got {err:?}"
-    );
 }
 
 /// **The exit authorizes under `bond_spend_pk` — never the identity key.**

@@ -32,6 +32,12 @@ schedule = { settlement_epoch_blocks = 1200, reorg_cap_blocks = 10 }
 do = "mine"
 blocks = 80
 
+# The join's one funding output.
+[[step]]
+do = "fund"
+persona = 0
+shards = [0]
+
 [[step]]
 do = "fill-shards"
 count = 1

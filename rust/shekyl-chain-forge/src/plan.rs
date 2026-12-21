@@ -125,9 +125,20 @@ pub enum Action {
     },
     /// A kept coinbase's spend pays the harness seed's persona at slot 0,
     /// the persona a wallet restored from that seed derives, so a walk that
-    /// starts from a snapshot can post its bond. Once per plan: a bond post
-    /// consumes every funding output, up to a cap.
+    /// starts from a snapshot can post its bond. Once per plan: one output,
+    /// and the post spends it.
     FundHarness,
+    /// A kept coinbase's spend pays persona `persona` the one output its
+    /// join will spend: the bond of `shards`, its fees and a cover, as a
+    /// wallet funds a stake.
+    Fund {
+        /// The persona's slot in the plan.
+        persona: u32,
+        /// The shards the join will hold; absent, it joins as a complete
+        /// tree.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        shards: Option<Vec<u64>>,
+    },
     /// One block of real spends of kept coinbases, as many as reach `to`.
     FillBlock {
         /// The weight it reaches.
@@ -139,8 +150,8 @@ pub enum Action {
         /// Shards closed when the step ends.
         count: u64,
     },
-    /// Persona `persona` is funded by a coinbase spend that carries its
-    /// compact join of `shards`, at the first height the join is
+    /// Persona `persona`'s compact join of `shards`, spending the one
+    /// output its fund step paid, at the first height the join is
     /// admissible (S5 for its bond slot).
     Join {
         /// The persona's slot in the plan.
@@ -189,9 +200,9 @@ pub enum Action {
         /// Blocks popped; at most the schedule's reorg cap.
         depth: u64,
     },
-    /// Persona `persona` joins as a complete tree, funded by a kept
-    /// coinbase spend that carries the join (S5 for its bond slot). It
-    /// holds no shard, so it adds no pair to the drawable set.
+    /// Persona `persona` joins as a complete tree, its join spending the
+    /// output its fund step paid (S5 for its bond slot). It holds no shard,
+    /// so it adds no pair to the drawable set.
     JoinTree {
         /// The persona's slot in the plan.
         persona: u32,
@@ -220,22 +231,22 @@ pub enum Action {
         /// The held shard it never serves.
         shard: u64,
     },
-    /// Persona `persona` closes its open bad interval, riding a kept
-    /// coinbase's spend, in the next block.
+    /// Persona `persona` closes its open bad interval in the next block,
+    /// its post spending the persona's two coins and paying it two.
     Reinstate {
         /// The persona.
         persona: u32,
     },
     /// Persona `persona` releases its whole bond at the first epoch the
-    /// cooldown from its last served epoch allows, the release riding a
-    /// kept coinbase's spend whose outputs pay the persona.
+    /// cooldown from its last served epoch allows, the release spending the
+    /// persona's two coins and paying it two.
     Release {
         /// The persona.
         persona: u32,
     },
-    /// Persona `persona` spends the output its release paid it, once that
-    /// output is spendable: the wallet's collect, an ordinary spend.
-    Collect {
+    /// Persona `persona` spends the two outputs its release paid it to the
+    /// principal, once they are spendable: the wallet's exit drain.
+    ExitDrain {
         /// The persona.
         persona: u32,
     },
@@ -590,6 +601,11 @@ do = "spend"
 inputs = 2
 
 [[step]]
+do = "fund"
+persona = 0
+shards = [0]
+
+[[step]]
 do = "fill-shards"
 count = 1
 
@@ -645,9 +661,9 @@ start_spread_ms = 50
     fn a_plan_parses_every_step_kind() {
         let plan = Plan::parse(PLAN).expect("parses");
         assert_eq!(plan.schedule.settlement_epoch_blocks, EpochBlocks::Settled);
-        assert_eq!(plan.steps.len(), 8);
+        assert_eq!(plan.steps.len(), 9);
         assert_eq!(
-            plan.steps[7].action,
+            plan.steps[8].action,
             Action::Produce {
                 persona: 0,
                 start_spread_ms: 50
@@ -661,7 +677,14 @@ start_spread_ms = 50
             }
         );
         assert_eq!(plan.steps[1].event.as_deref(), Some("first-two-in-spend"));
-        assert_eq!(plan.steps[6].action, Action::Reorg { depth: 2 });
+        assert_eq!(
+            plan.steps[2].action,
+            Action::Fund {
+                persona: 0,
+                shards: Some(vec![0])
+            }
+        );
+        assert_eq!(plan.steps[7].action, Action::Reorg { depth: 2 });
         let written = PLAN.replace("\"settled\"", "20");
         let plan = Plan::parse(&written).expect("a written length parses");
         assert_eq!(

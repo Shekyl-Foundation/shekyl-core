@@ -17,7 +17,7 @@ use shekyl_engine_state::pscan_state::PScanState;
 use shekyl_operator_alarm::{AlarmCondition, OperatorAlarm};
 use shekyl_types::PCanonicalId;
 
-use super::super::release::tests::bonded;
+use super::super::release::tests::{bonded, pooled};
 use super::super::Engine;
 use super::*;
 
@@ -432,12 +432,15 @@ async fn seal_scan(
     id
 }
 
-/// SV-Q5: a stopped persona keeps claiming the epochs it served until its
-/// exit is observed, by its own slot, with no persona serving. Observable on
-/// this rig as the fire reaching the unreachable daemon. Red edit: take only
-/// the serving persona as a claimant, and the first fire does nothing.
+/// A stopped persona keeps claiming, by its own slot, with no persona serving,
+/// for as long as it holds the coins a claim spends: while bonded (SV-Q5), and
+/// after its exit until its drain is sent (SL-D13, build condition 1).
+/// Observable on this rig as the fire reaching the unreachable daemon. Red
+/// edits: take only the serving persona as a claimant, and the first fire does
+/// nothing; take only bonded ones, and the second does nothing, so a reward
+/// the exit overtook is stranded by the drain.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_stopped_persona_claims_until_its_exit_is_observed() {
+async fn a_stopped_persona_claims_until_its_drain_is_sent() {
     let (_tmp, engine) = crate::engine::test_support::staker_engine(3, 61).await;
     let slot = PSlot::from_raw(3);
     let id = seal_scan(&engine, slot, |id| bonded(&[id], &[])).await;
@@ -464,12 +467,39 @@ async fn a_stopped_persona_claims_until_its_exit_is_observed() {
         "the stopped, still-bonded persona is a claimant"
     );
 
-    seal_scan(&*arc.read().await, slot, |_| bonded(&[], &[id])).await;
+    seal_scan(&*arc.read().await, slot, |_| pooled(&[], &[id], &[3])).await;
+    assert_eq!(
+        fire(&arc).await,
+        (1, None),
+        "exited with its coins still there: what it is owed is claimed first"
+    );
+
+    seal_scan(&*arc.read().await, slot, |_| pooled(&[], &[id], &[])).await;
     assert_eq!(
         fire(&arc).await,
         (0, None),
-        "once its exit is observed it claims nothing"
+        "drained: it has nothing to claim with"
     );
+}
+
+/// A stopped persona's claim leaves it due until the claim has settled: its
+/// exit and its drain wait for an evaluation that finds nothing owed, and a
+/// claim the node refuses is owed again. Red edit: mark it completed as a
+/// serving persona's claim is, and nothing is evaluated again before the next
+/// close, by when the exit has gone.
+#[test]
+fn a_stopped_personas_claim_leaves_it_due() {
+    let settled = 1_000;
+    let (slot, alarms) = (PSlot::from_raw(3), OperatorAlarms::new());
+    let state = std::sync::Mutex::new(ClaimLegState {
+        held: [(slot, vec![(settled - 1, 40), (settled - 2, 9)])].into(),
+        ..ClaimLegState::default()
+    });
+    stopped_claimant_claimed(&state, &alarms, settled, slot, &[settled - 1, settled - 2]);
+    let s = state.lock().expect("state");
+    assert!(s.completed.is_empty(), "still due this close");
+    assert!(s.held.is_empty(), "what it claimed is no longer held");
+    assert_eq!(s.forfeited_total, 0);
 }
 
 /// A fire retried because one claimant faulted does not evaluate again a

@@ -16,7 +16,9 @@
 
 use std::path::Path;
 
-use shekyl_archival_retention::{p_canonical_id_from_hybrid_pubkey, BondPostKind as RetentionKind};
+use shekyl_archival_retention::{
+    p_canonical_id_from_hybrid_pubkey, BondPostKind as RetentionKind, ARCHIVAL_TREE_BOND_ATOMIC,
+};
 use shekyl_chain_rules::ArchivalKey;
 use shekyl_types::{BlockCount, BlockHeight, PCanonicalId};
 use shekyl_wire::transaction::{BondPostKind, Holdings as WireHoldings};
@@ -131,7 +133,7 @@ fn enumerate(dir: &Path) -> Vec<(PCanonicalId, Archival)> {
 }
 
 /// What the corpus carries, read off the Rust daemon's `bond-post`
-/// capture at the E2 re-baseline (2026-11-01) and held. **Both
+/// capture as last mined (2026-12-19) and held. **Both
 /// directions:** every chain in the corpus is here, the four with no
 /// archival input as the empty list, so a capture that grows one fails
 /// this table rather than slipping past it.
@@ -139,11 +141,10 @@ fn enumerate(dir: &Path) -> Vec<(PCanonicalId, Archival)> {
 /// The facts the 4.J rows judge, as the corpus has them:
 ///
 /// - **J11** — the post's hint recomputes from its `hybrid_public_key`.
-/// - **J14** — the join carries `credit == bonded_total == one floor` on
-///   the complete tree. The corpus has no compact join, so it does **not**
-///   distinguish a per-shard floor from a flat one; the driver's two-shard
-///   join and its one-floor negative (`scenario_archival_tests`) are the
-///   witnesses that do.
+/// - **J14** — the join carries `credit == bonded_total ==` the complete
+///   tree's fixed bond. The corpus has no compact join, so the per-shard
+///   floor has its witnesses in the driver's two-shard join and its
+///   one-floor negative (`scenario_archival_tests`).
 /// - **No claim, and no Release or Reinstate** anywhere in the corpus:
 ///   J13, J18–J20 have no
 ///   corpus-positive witness, which is why (b)–(d) build theirs on the
@@ -152,13 +153,13 @@ fn enumerate(dir: &Path) -> Vec<(PCanonicalId, Archival)> {
 fn expected(shape: &str) -> Vec<Archival> {
     match shape {
         "bond-post" => vec![Archival::Post {
-            height: BlockHeight::from_raw(98),
+            height: BlockHeight::from_raw(111),
             slot: 0,
             kind: "JoinMarket",
             hint_recomputes: true,
             holdings: WireHoldings::CompleteTree,
-            bonded_total: 750_000_000,
-            credit: 750_000_000,
+            bonded_total: ARCHIVAL_TREE_BOND_ATOMIC,
+            credit: ARCHIVAL_TREE_BOND_ATOMIC,
             debit: 0,
         }],
         "limit-full" | "median-full" | "spend-1in-2out" | "spend-depth3" => Vec::new(),

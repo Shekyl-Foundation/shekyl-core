@@ -44,7 +44,7 @@ use shekyl_wire::{Ct, Input, Transaction};
 
 use crate::bond::PostedBond;
 use crate::draw::SpendSeeds;
-use crate::{MinedBlock, MinerWallet, Owner, Recipient};
+use crate::{wallet_reference, MinedBlock, MinerWallet, Owner, Recipient};
 
 /// An output sourced for spending: the signer's input, its key image, and
 /// the tree context the path was assembled in.
@@ -214,6 +214,8 @@ pub struct Spender {
     /// The id of the network the chain is: every spend this spender builds
     /// signs and proves under it (`NETWORK_IDENTITY.md` NI-Q4).
     network: shekyl_network::NetworkId,
+    /// Which block a spend anchors at, by the height it connects at.
+    reference: fn(BlockHeight) -> Option<BlockHeight>,
 }
 
 impl Spender {
@@ -233,11 +235,20 @@ impl Spender {
             watched: BTreeSet::new(),
             located: BTreeMap::new(),
             network,
+            reference: newest_admissible_reference,
         };
         for block in mined {
             spender.push(block);
         }
         spender
+    }
+
+    /// This spender with its spends anchored where a wallet anchors them
+    /// ([`wallet_reference`]), not at the newest block the rules admit.
+    #[must_use]
+    pub fn anchored_as_a_wallet(mut self) -> Self {
+        self.reference = wallet_reference;
+        self
     }
 
     /// Watch for `output_key`: when a pushed block lists it, the tree
@@ -566,6 +577,27 @@ impl Spender {
         )
     }
 
+    /// [`Self::spend_coinbase_posting`] over several blocks' coinbases, two
+    /// outputs to the miner. A release spends two ([`shekyl_archival_retention::persona_shape`],
+    /// CEN-H22), so a chain whose subject is the release and not where its
+    /// coins came from rides it on two coinbases. The post is the vin after
+    /// the spends.
+    #[must_use]
+    pub fn spend_coinbases_posting(
+        &self,
+        wallet: &MinerWallet,
+        heights: &[BlockHeight],
+        connecting: BlockHeight,
+        fee: u64,
+        bond: &PostedBond<'_>,
+    ) -> Transaction {
+        let sourced = heights
+            .iter()
+            .map(|&height| self.source_coinbase(wallet, height, connecting))
+            .collect();
+        Self::spend_owned_posting_drawn(None, sourced, connecting, fee, bond, wallet.recipient())
+    }
+
     /// `spent` with its authorizations replaced by ones that verify under
     /// `network`. The proof bytes stay the ones `spent` carries, which this
     /// spender made under its own id.
@@ -615,8 +647,41 @@ impl Spender {
         bond: Option<&PostedBond<'_>>,
         network: &shekyl_network::NetworkId,
     ) -> Transaction {
-        let spend = self.source_coinbase(wallet, height, connecting);
-        let spend_inputs = [spend.input];
+        let coinbase = self.source_coinbase(wallet, height, connecting);
+        Self::owned_signed_under_drawn(seeds, spent, vec![coinbase], bond, network)
+    }
+
+    /// [`Self::signed_under`] for a body that spends `sourced`, the outputs
+    /// this spender sourced for it.
+    ///
+    /// # Panics
+    ///
+    /// As [`Self::signed_under`].
+    #[must_use]
+    #[allow(
+        clippy::unused_self,
+        reason = "the inputs were sourced from this spender; the call stays a method"
+    )]
+    pub fn owned_signed_under(
+        &self,
+        spent: &Transaction,
+        sourced: Vec<Sourced>,
+        bond: Option<&PostedBond<'_>>,
+        network: &shekyl_network::NetworkId,
+    ) -> Transaction {
+        Self::owned_signed_under_drawn(None, spent, sourced, bond, network)
+    }
+
+    fn owned_signed_under_drawn(
+        seeds: Option<&SpendSeeds>,
+        spent: &Transaction,
+        mut sourced: Vec<Sourced>,
+        bond: Option<&PostedBond<'_>>,
+        network: &shekyl_network::NetworkId,
+    ) -> Transaction {
+        // The body's input order (CEN-I5), as the spend that made it sorted.
+        sourced.sort_by(|a, b| b.key_image.as_bytes().cmp(a.key_image.as_bytes()));
+        let spend_inputs: Vec<SpendInput> = sourced.into_iter().map(|s| s.input).collect();
         let hashes = spent.pqc_signing_payload_hashes(network);
         let extra = usize::from(bond.is_some());
         assert_eq!(
@@ -634,7 +699,7 @@ impl Spender {
             ),
             _ => sign_pqc_auths(&hashes[..n_spend], &spend_inputs),
         }
-        .expect("the coinbase's key signs under the named network");
+        .expect("the spent outputs' keys sign under the named network");
         let mut body = spent.clone();
         let Ct::Fcmp { pqc_auths, .. } = &mut body.ct else {
             panic!("a spend carries FCMP authorizations");
@@ -662,8 +727,9 @@ impl Spender {
 
     /// Source an output for spending: the scanner's recovery of what `tx`'s
     /// output `index_in_tx` holds for `owner`, its key image, and its path
-    /// from the wallet-side tree at the newest admissible reference for
-    /// `connecting` (CEN-I11).
+    /// from the wallet-side tree at this spender's reference for
+    /// `connecting`: the newest CEN-I11 admits, unless it is
+    /// [`Self::anchored_as_a_wallet`].
     fn source(
         &self,
         owner: &Owner<'_>,
@@ -686,7 +752,7 @@ impl Spender {
 
         // The path, from the wallet-side tree at the reference height.
         let reference_height =
-            newest_admissible_reference(connecting).expect("connecting height admits a reference");
+            (self.reference)(connecting).expect("connecting height admits a reference");
         let reference = ReferenceBlock {
             height: shekyl_curve_tree::BlockHeight::from_raw(reference_height.to_raw()),
             curve_tree_root: self.root_at(reference_height),
@@ -889,6 +955,94 @@ impl Spender {
         Self::spend_owned_paying_drawn(seeds, sourced, connecting, fee, recipient, 2)
     }
 
+    /// Block `height`'s coinbase paying `persona` one output of `amount` and
+    /// the rest, less `fee`, back to the miner: the transfer a wallet funds
+    /// a persona's plan with. Yields the body and the key of the output
+    /// that pays the persona.
+    #[must_use]
+    pub fn spend_coinbase_funding(
+        &self,
+        wallet: &MinerWallet,
+        height: BlockHeight,
+        connecting: BlockHeight,
+        fee: u64,
+        persona: &Recipient,
+        amount: u64,
+    ) -> (Transaction, [u8; 32]) {
+        self.spend_coinbase_funding_drawn(None, wallet, height, connecting, fee, persona, amount)
+    }
+
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "spend_coinbase_funding's arguments, plus the one spend's seeds"
+    )]
+    pub(crate) fn spend_coinbase_funding_drawn(
+        &self,
+        seeds: Option<SpendSeeds>,
+        wallet: &MinerWallet,
+        height: BlockHeight,
+        connecting: BlockHeight,
+        fee: u64,
+        persona: &Recipient,
+        amount: u64,
+    ) -> (Transaction, [u8; 32]) {
+        let sourced = vec![self.source_coinbase(wallet, height, connecting)];
+        let (body, keys) = SpendShape {
+            seeds,
+            connecting,
+            fee,
+            bond: None,
+            recipient: wallet.recipient(),
+            outputs: 2,
+            split: Split::Funding { persona, amount },
+            twist: Twist::default(),
+        }
+        .spend_keyed(sourced);
+        (body, keys[0])
+    }
+
+    /// [`Self::spend_owned`] with a bond post riding it: the post a
+    /// wallet sends, whose spends are the persona's own coins. A join spends
+    /// the one output its plan's funding paid; a release or a reinstatement
+    /// spends the persona's pair. Both pay the persona two outputs.
+    #[must_use]
+    #[allow(
+        clippy::unused_self,
+        reason = "the inputs were sourced from this spender; the call stays a method"
+    )]
+    pub fn spend_owned_posting(
+        &self,
+        sourced: Vec<Sourced>,
+        connecting: BlockHeight,
+        fee: u64,
+        bond: &PostedBond<'_>,
+        recipient: &Recipient,
+    ) -> Transaction {
+        Self::spend_owned_posting_drawn(None, sourced, connecting, fee, bond, recipient)
+    }
+
+    pub(crate) fn spend_owned_posting_drawn(
+        seeds: Option<SpendSeeds>,
+        sourced: Vec<Sourced>,
+        connecting: BlockHeight,
+        fee: u64,
+        bond: &PostedBond<'_>,
+        recipient: &Recipient,
+    ) -> Transaction {
+        assert!(!sourced.is_empty(), "a spend has an input");
+        SpendShape {
+            seeds,
+            connecting,
+            fee,
+            bond: Some(bond),
+            recipient,
+            outputs: 2,
+            split: Split::Even,
+            twist: Twist::default(),
+        }
+        .spend(sourced)
+    }
+
     /// [`Self::spend_owned`] paying `recipient` in `outputs` outputs, up to
     /// the output cap (`shekyl_wire`'s `MAX_OUTPUTS`): every output but the
     /// last carries an equal share of what the fee leaves, as
@@ -946,7 +1100,7 @@ impl Spender {
         outputs: usize,
     ) -> (Transaction, [u8; 32]) {
         assert!(!sourced.is_empty(), "a spend has an input");
-        SpendShape {
+        let (body, keys) = SpendShape {
             seeds,
             connecting,
             fee,
@@ -956,7 +1110,9 @@ impl Spender {
             split: Split::Change,
             twist: Twist::default(),
         }
-        .spend_paying_last(sourced)
+        .spend_keyed(sourced);
+        let change = *keys.last().expect("a spend pays an output");
+        (body, change)
     }
 
     pub(crate) fn spend_owned_paying_drawn(
@@ -1179,20 +1335,28 @@ struct SpendShape<'a> {
     /// How many outputs.
     outputs: usize,
     /// How what the fee leaves is divided over them.
-    split: Split,
+    split: Split<'a>,
     /// A negative fixture's departure ([`Twist`]).
     twist: Twist,
 }
 
 /// How a spend divides what its fee and bond leave over its outputs.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Split {
+#[derive(Clone, Copy)]
+enum Split<'a> {
     /// Every output but the last an equal share, the last the rest: at
     /// two outputs, a payment of half and the change.
     Even,
     /// Every output but the last [`CHANGE_SPLIT_SHARE`], the last the
     /// rest: the change, which keeps the inputs' value in one output.
     Change,
+    /// The first output pays `persona` the amount, the second the rest to
+    /// the shape's recipient: a plan's funding and its change.
+    Funding {
+        /// Who the first output pays.
+        persona: &'a Recipient,
+        /// What it carries.
+        amount: u64,
+    },
 }
 
 /// What [`Split::Change`] pays every output but the change: one atomic
@@ -1268,12 +1432,12 @@ impl SpendShape<'_> {
     /// to `recipient` in two outputs, with `bond` riding it if given. The
     /// body every `spend_*` builder hands out.
     fn spend(self, sourced: Vec<Sourced>) -> Transaction {
-        self.spend_paying_last(sourced).0
+        self.spend_keyed(sourced).0
     }
 
-    /// [`Self::spend`], and the key of the output paying the last of its
-    /// payments: under [`Split::Change`], the change.
-    fn spend_paying_last(self, mut sourced: Vec<Sourced>) -> (Transaction, [u8; 32]) {
+    /// [`Self::spend`], and each payment's output key, in payment order:
+    /// the body alone does not tell which output is which.
+    fn spend_keyed(self, mut sourced: Vec<Sourced>) -> (Transaction, Vec<[u8; 32]>) {
         let SpendShape {
             seeds,
             fee,
@@ -1345,6 +1509,10 @@ impl SpendShape<'_> {
         let share = match split {
             Split::Even => spendable / count,
             Split::Change => CHANGE_SPLIT_SHARE,
+            Split::Funding { amount, .. } => {
+                assert_eq!(outputs, 2, "a funding pays the persona and its change");
+                amount
+            }
         };
         assert!(
             share >= 1 && share * (count - 1) < spendable,
@@ -1370,21 +1538,32 @@ impl SpendShape<'_> {
         // ciphertexts and the leaf entries in that order.
         let payments: Vec<Payment<'_>> = amounts
             .iter()
-            .map(|&amount| Payment {
-                payee: Payee::Single {
-                    spend_key: &recipient.spend_public,
-                    view_x25519: &recipient.x25519_pk,
-                    ml_kem_ek: &recipient.ml_kem_ek,
-                    label_plaintext: &SENTINEL_PLAINTEXT,
-                },
-                amount,
+            .enumerate()
+            .map(|(index, &amount)| {
+                let paid = match split {
+                    Split::Funding { persona, .. } if index == 0 => persona,
+                    _ => recipient,
+                };
+                Payment {
+                    payee: Payee::Single {
+                        spend_key: &paid.spend_public,
+                        view_x25519: &paid.x25519_pk,
+                        ml_kem_ek: &paid.ml_kem_ek,
+                        label_plaintext: &SENTINEL_PLAINTEXT,
+                    },
+                    amount,
+                }
             })
             .collect();
         let built = BuiltSpend::build(&tx_key, &payments).expect("the outputs build");
-        let last_key = built
-            .output_for(outputs - 1)
-            .expect("the spend pays its last payment")
-            .output_key;
+        let paid_keys: Vec<[u8; 32]> = (0..outputs)
+            .map(|payment| {
+                built
+                    .output_for(payment)
+                    .expect("the spend pays each payment")
+                    .output_key
+            })
+            .collect();
         let extra = built.extra().to_vec();
         let output_infos: Vec<OutputInfo> =
             built.outputs().iter().map(|o| o.info.clone()).collect();
@@ -1541,7 +1720,7 @@ impl SpendShape<'_> {
             .expect("the production encoder emits the spend");
         let tx =
             Transaction::from_bytes(&bytes).expect("the encoder's bytes parse as a transaction");
-        (tx, last_key)
+        (tx, paid_keys)
     }
 }
 

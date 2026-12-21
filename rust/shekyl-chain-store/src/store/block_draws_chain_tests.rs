@@ -31,7 +31,7 @@ use crate::codec::{BondRecord, Canonical};
 
 use super::super::super::{Popped, StoreError, StoreInvariant, WriteBatch};
 use super::super::{shifted, Listed, SlashedChain, TestErr, RULES, WITNESS_PERSONAS};
-use super::{h_open, join_compact_bond, no_draws, BONDED, COMPACT, FIRST};
+use super::{h_open, join_compact_bond, no_draws, COMPACT, COMPACT_BOND, FIRST, TREE_BOND};
 
 /// The count against a store chain with one compact pair in `D`.
 ///
@@ -119,7 +119,7 @@ fn the_count_on_a_non_empty_set_matches_the_composition_and_ignores_the_memo() {
     pop_back(&mut chain, 1);
     let release = [Listed::Release {
         slot: FIRST,
-        bonded_total: BONDED,
+        bonded_total: TREE_BOND,
     }];
     let won = [
         connect_listed(&mut chain, &release, Some(&mut switched)),
@@ -155,7 +155,7 @@ fn the_count_on_a_non_empty_set_matches_the_composition_and_ignores_the_memo() {
     pop_back(&mut chain, 2);
     let compact = [Listed::Release {
         slot: COMPACT,
-        bonded_total: BONDED,
+        bonded_total: COMPACT_BOND,
     }];
     let mut warm_compact = DrawableMemo::new();
     let won_compact = [
@@ -285,7 +285,7 @@ fn an_aborted_switch_does_not_change_the_next_row() {
         chain.grown.pop();
         let release = [Listed::Release {
             slot: COMPACT,
-            bonded_total: BONDED,
+            bonded_total: COMPACT_BOND,
         }];
         let txs = chain.grown.realise(&release);
         let view = batch.chain_view();

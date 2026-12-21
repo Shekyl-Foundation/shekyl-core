@@ -84,13 +84,13 @@
 //! `posts_for_a_persona_with_no_record_are_refused_on_the_store` is its
 //! pass, the same join with one proof byte flipped its refusal.)
 
-use shekyl_archival_retention::ARCHIVAL_BOND_FLOOR_ATOMIC;
+use shekyl_archival_retention::ARCHIVAL_TREE_BOND_ATOMIC;
 use shekyl_chain_rules::{CenRow, Locus, TxSlot};
 use shekyl_types::{BlockCount, BlockHeight, ChainCount};
 use shekyl_wire::transaction::{BondPostKind, Holdings as WireHoldings};
 use shekyl_wire::Transaction;
 
-use crate::archival_driver::{first_spending_height, refused_at, ENDPOINT, FEE};
+use crate::archival_driver::{at_release, first_spending_height, refused_at, ENDPOINT, FEE};
 use crate::scenario::Scenario;
 use crate::scenario_archival::{complete_tree, shard_set, Persona};
 use shekyl_harness_spender::Spender;
@@ -111,7 +111,9 @@ use shekyl_harness_spender::Spender;
 /// preimage covers the prunable region too.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn posts_for_a_persona_with_no_record_are_refused_on_the_store() {
-    let connecting = first_spending_height();
+    // The release spends coinbases 0 and 1, so the posts connect where the
+    // later of the two is mature.
+    let connecting = first_spending_height() + BlockCount::ONE;
     let mut scenario = Scenario::open("scenario-archival-refusals");
     let mined = scenario
         .mine(ChainCount::from_next_height(connecting).to_raw())
@@ -122,8 +124,9 @@ async fn posts_for_a_persona_with_no_record_are_refused_on_the_store() {
         slot: TxSlot::Listed(0),
         input: 1,
     };
-    // Every post spends block 0's coinbase at the same height — a refused
-    // block leaves the chain where it was, so one funding serves them all.
+    // Every post but the release spends block 0's coinbase at the same
+    // height — a refused block leaves the chain where it was, so one funding
+    // serves them all.
     let riding = |bond| {
         spender.spend_coinbase_posting(
             scenario.wallet(),
@@ -138,7 +141,13 @@ async fn posts_for_a_persona_with_no_record_are_refused_on_the_store() {
     // slot, the debit a source the outputs grow by) with no record to
     // empty: J16's `RecordMissing`. J13's Release arm is gated on the
     // record, so with none it has nothing to pin the slot against.
-    let release = riding(persona.release(ARCHIVAL_BOND_FLOOR_ATOMIC));
+    let release = spender.spend_coinbases_posting(
+        scenario.wallet(),
+        &[BlockHeight::ZERO, BlockHeight::from_raw(1)],
+        connecting,
+        FEE,
+        &persona.release(ARCHIVAL_TREE_BOND_ATOMIC),
+    );
     // A reinstate with no record. No wallet producer exists for one, so the
     // post is a join's fields under the Reinstate tag.
     let mut reinstate = persona.join_post(shard_set(vec![7]), ENDPOINT);
@@ -165,7 +174,7 @@ async fn posts_for_a_persona_with_no_record_are_refused_on_the_store() {
     refused_at(
         scenario.mine_listing(vec![release]).await,
         CenRow::J16,
-        at_post,
+        at_release(0),
     );
     refused_at(
         scenario.mine_listing(vec![reinstate]).await,
@@ -236,10 +245,10 @@ async fn posts_for_a_persona_with_no_record_are_refused_on_the_store() {
 /// at its post.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn two_posts_for_one_persona_in_one_block_are_j16s_then_g10s() {
-    // Two spends in one block, of coinbases 0 and 1: the block connects
-    // where the later of the two is mature, one past coinbase 0's first
+    // The join spends coinbase 0 and the release 1 and 2: the block connects
+    // where the latest of the three is mature, two past coinbase 0's first
     // spending height.
-    let connecting = first_spending_height() + BlockCount::ONE;
+    let connecting = first_spending_height() + BlockCount::from_raw(2);
     let mut scenario = Scenario::open("scenario-archival-g10");
     let mined = scenario
         .mine(ChainCount::from_next_height(connecting).to_raw())
@@ -254,7 +263,7 @@ async fn two_posts_for_one_persona_in_one_block_are_j16s_then_g10s() {
     // two posts, not the holding — a compact join would need a closed,
     // final, priced shard (CEN-J15), and this scenario closes none.
     let join = persona.join(complete_tree(), ENDPOINT);
-    let release = persona.release(ARCHIVAL_BOND_FLOOR_ATOMIC);
+    let release = persona.release(ARCHIVAL_TREE_BOND_ATOMIC);
     let listed: Vec<Transaction> = vec![
         spender.spend_coinbase_posting(
             scenario.wallet(),
@@ -263,15 +272,19 @@ async fn two_posts_for_one_persona_in_one_block_are_j16s_then_g10s() {
             FEE,
             Some(&join),
         ),
-        spender.spend_coinbase_posting(
+        spender.spend_coinbases_posting(
             scenario.wallet(),
-            BlockHeight::from_raw(1),
+            &[BlockHeight::from_raw(1), BlockHeight::from_raw(2)],
             connecting,
             FEE,
-            Some(&release),
+            &release,
         ),
     ];
-    refused_at(scenario.mine_listing(listed).await, CenRow::J16, second);
+    refused_at(
+        scenario.mine_listing(listed).await,
+        CenRow::J16,
+        at_release(1),
+    );
     // The refused block wrote nothing, so both joins read no record and
     // J14 passes each; G10 counts the second.
     let again = persona.join(complete_tree(), ENDPOINT);
@@ -346,8 +359,8 @@ fn join_committing(
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_join_markets_receipt_key_is_the_records_and_a_release_leaves_it() {
     // Two spends in the join block, of coinbases 0 and 1; the release
-    // spends coinbase 2 one block later.
-    let connecting = first_spending_height() + BlockCount::ONE;
+    // spends coinbases 2 and 3 one block later, when 3 is mature.
+    let connecting = first_spending_height() + BlockCount::from_raw(2);
     let mut scenario = Scenario::open("scenario-archival-receipt-key");
     let mined = scenario
         .mine(ChainCount::from_next_height(connecting).to_raw())
@@ -459,12 +472,12 @@ async fn a_join_markets_receipt_key_is_the_records_and_a_release_leaves_it() {
     let next = connecting + BlockCount::ONE;
     let release = first.release(joined.bonded_total.to_raw());
     let block = scenario
-        .mine_listing(vec![spender.spend_coinbase_posting(
+        .mine_listing(vec![spender.spend_coinbases_posting(
             scenario.wallet(),
-            BlockHeight::from_raw(2),
+            &[BlockHeight::from_raw(2), BlockHeight::from_raw(3)],
             next,
             FEE,
-            Some(&release),
+            &release,
         )])
         .await
         .unwrap_or_else(|outcome| panic!("the release connects: {outcome}"));

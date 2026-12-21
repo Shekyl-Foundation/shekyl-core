@@ -6,7 +6,11 @@
 > findings GF4b-1…GF4b-6 (§6) are incorporated into §3.1–§3.6 and §5; the
 > ladder and sweep conversion were verified correct as designed and are
 > unchanged, except that GF4b-6 tightens the sweep's eligible-set
-> definition to *spendable* eligible (§3.6). The short spec-first round (rule
+> definition to *spendable* eligible (§3.6). **§3.1 was amended
+> 2026-12-19:** the bond post spends its plan's funding output and no
+> other, so the sweep and its tests are deleted. Where the sections below
+> say "sweep", read that selection; the ladder, the witness, `BackingSet`
+> and the spendability rule stand. The short spec-first round (rule
 > `05-system-thinking`: specification first) for the wallet-side half of the
 > [`REWARD_EMISSION_VIN_PLAN.md`](REWARD_EMISSION_VIN_PLAN.md) §8.0.3 C-1
 > activation precondition: the gate-6 backing-lineage **ladder + sweep**,
@@ -107,55 +111,41 @@ constraints untouched).
 
 ## 3. Dispositions
 
-### 3.1 (a) WI-2 D-A2 ↔ GF-4b reconciliation — convert to sweep
+### 3.1 (a) What the bond post spends — RULED 2026-12-19 (Rick): its plan's funding output
 
-**Decision.** `select_funding_outputs` converts to **sweep semantics** and is
-renamed `sweep_funding_outputs` (the rename makes the non-sweep state
-grep-dead — `select_funding_outputs` ceases to exist, satisfying the GF-4b
-"a function that never gets written" pin as nearly as a landed function can).
-The function consumes the **full** unreserved, slot-scoped, **spendable**
-eligible set:
+**Decision.** A bond post spends exactly its plan's `funding_gindexes`:
+the one output its plan's own funding send paid
+([`MARKET_STAKE_ENTRY.md`](MARKET_STAKE_ENTRY.md) SL-D13, condition 3).
+The selection is `plan_funding`
+(`rust/shekyl-engine-core/src/engine/bond_funding_selection.rs`):
 
-- **Keeps:** slot scoping (load-bearing for single-persona key derivation),
-  reserved-gindex exclusion (the pending record stays the single source of
-  reservation truth), the `InsufficientFunding { available, required }` ramp
-  refusal (a sweep whose total cannot cover `bond_floor + fee` still
-  refuses), checked amount arithmetic, and the deterministic oldest-first
-  `(height, gindex)` ordering — D-A2's determinism/auditability rationale
-  survives as the ordering of the swept input list.
-- **Adds (GF4b-6, §3.6):** spendability exclusion — a record whose
-  `spendable_height` exceeds the sweep's reference height is not in the
-  eligible set. "Consume everything" means everything *spendable*;
-  consuming an unspendable output is a bug regardless of how it arrived
-  (§3.6 records both the ordinary-flow and adversarial arrival paths).
-- **Removes:** the early break at `sum ≥ required`. The signature keeps
-  `required` (the ramp check needs it) but there is **no way to express a
-  subset** of the spendable eligible set: every unreserved spendable
-  eligible record is in the returned selection.
-- **Change math:** unchanged. `funding == change + fee + credit` (WI-2 §3.2
-  rule 4, `verify_credit_funding`) absorbs the larger remainder; the
-  two-output change split is unaffected.
+- **The plan names the output.** The plan takes its funding up by the
+  send's transaction id (`PendingPostBlock::resolve_funding`), so a coin
+  anyone else sent to the persona is never in it. The post has one funding
+  input whatever else the address holds.
+- **Gone is a refusal by name.** An output that is no longer among the
+  persona's unspent records refuses as `PlanFundingGone`. Nothing is
+  assembled, and no other coin stands in for it.
+- **Not yet in the tree is a wait.** An output that matures after the
+  reference block refuses as `OutputNotYetDrained` (§3.6).
+- **Slot scope and the spent-record witness are unchanged** (§3.2): the
+  record is the plan's persona's, whose keys derive its spend secrets, and
+  the witness is what makes "present" mean "unspent".
+- **Change** is unchanged: `funding == change + fee + credit`
+  (`ARCHIVAL_BOND_WI2_ASSEMBLY.md` §3.2 rule 4), in two outputs.
 
-**Why selection is indefensible (the recorded argument).** D-A2's rationale
-addressed selection *order* (oldest-first vs randomized — correct: these are
-P-local outputs spent to P's own cleartext-named bond, so input-selection
-unlinkability pressure does not apply). It never addressed selection
-*extent*, and extent is what GF-4b constrains: a subset selector leaves
-unswept funding outputs alive in P's spendable set, and before this PR the
-funding set carries **no provenance typing whatsoever** — a leftover output
-is unboundable; it is exactly the raw pre-bond-post funding (rung 3) whose
-emission-backing reveal newly identifies the funding tx and its timing.
-Even *with* lineage typing (§3.3), subsetting preserves rung-3 survivors and
-GF-4b's structural-emptiness claim ("nothing raw survives
-backing-eligible") fails: the whole design rests on the bond post/re-bond
-consuming everything. Priority-2 (privacy is the product) binds over D-A2's
-convenience; GF-4b is firewall-class. Divergence resolved in favor of GF-4b.
+**Why this holds GF-4b's property.** GF-4b forbids raw funding (rung 3) from
+backing an emission claim, because the backing reveal would name the
+funding transaction. `BackingSet` (§3.4) enforces that by type: rung 3 never
+enters it. The post does not have to consume every coin at the address for
+the property to hold, and consuming them all costs privacy: the number of
+inputs on a post that names its persona would then count what strangers
+sent, so anyone who sends a coin to a persona could mark its post.
 
-**Reversion clause (rule 21).** Reopens **iff** gate-6 amends or retires the
-GF-4b sweep pin itself (a gate-6 round with threat-model review — e.g. a
-future backing primitive that stops revealing `pqc_pk`). Re-evaluation
-shape: a gate-6 round entry amending §2.4 GF-4b, cascading here and to WI-2
-§3.2. Not reopenable on assembly-convenience or fee-optimization grounds.
+**A stray coin is never recovered.** A coin sent to a persona by anything
+but its plan's funding is never spent: not by the post, a claim, the release
+or the exit drain. Reopening criterion (rule 21): any path that sends value
+to a persona other than its plan's funding.
 
 ### 3.2 (b) Sweep ↔ spent-record-pruning sequencing
 
@@ -467,10 +457,9 @@ sweep + the funding-record set (the bond-post path's data plane; the
    finds the count carries no marginal bits over the already-public
    holdings descriptor); re-evaluation shape: gate-6 round entry plus
    FOLLOWUPS-item closure citing it.
-2. **Multi-tranche funding stays a conscious exception**, to be noted in
-   `stake_in`'s design when it exists — not a default this PR normalizes.
-   The `BackingSet` filter (§3.4) is what keeps between-sweeps tranches
-   harmless in the meantime.
+2. **There is no multi-tranche funding.** A persona has one funding, its
+   plan's, in one output (§3.1). Any other coin at its address is a stray,
+   which nothing spends and `BackingSet` (§3.4) never admits.
 3. **GF-7 timing unchanged.** Funding↔bond-post *timing* decorrelation stays
    the standoff machinery's job; nothing here touches it. The sweep composes
    with the `stake_engine.rs` funding↔bond-post decorrelation reasoning and
@@ -564,12 +553,10 @@ silent because the transfer path's tests would not catch it):
   **no miner-tx-hash comparison returns**; the deleted lineage arm stays
   deleted, and coinbase maturity arrives through the timelock channel).
   The seam calls the shared `eligible_height`, never a local formula.
-- **Filter site: `sweep_funding_outputs`,** which takes the reference
-  height the assembly anchors at and excludes records with
-  `spendable_height > reference_height`. The exclusion is *deferral*, not
-  loss: an excluded record stays in the funding set and is consumed by the
-  next sweep after maturity — exactly the multi-tranche legal state §3.5
-  item 2 already models.
+- **Filter site: `plan_funding`** (§3.1), which takes the reference
+  height the assembly anchors at and refuses its plan's output as
+  `OutputNotYetDrained` while the tree at that height has no leaf for it.
+  The refusal is a wait: the output is spent once it has matured.
 - **GF-4b interaction — none, by the fail-toward-forbidden shape.** An
   immature record excluded from the sweep is a between-sweeps rung-3
   tranche; `BackingSet` (§3.4) already drops it from backing eligibility.
@@ -605,20 +592,13 @@ reopenable on wallet-convenience grounds.
    `height + SPENDABLE_AGE` (both values produced by the *shared*
    `eligible_height` function, §3.6 — the KAT pins the seam calls it, not
    a local formula).
-2. **Sweep KATs** (`bond_funding_selection.rs`): full-set consumption (the
-   multi-record case greedy would have truncated); reserved exclusion
-   retained; slot scoping retained; `InsufficientFunding` ramp refusal
-   retained; deterministic oldest-first ordering of the swept list;
-   **spendability exclusion (GF4b-6): an immature record (coinbase-shaped
-   `spendable_height` above the reference height) in the record set is
-   excluded from the sweep and the returned selection is otherwise the
-   full spendable set — the bond post stays buildable with the injected
-   record present**. KATs mint the `SpentRecordsDurablyPruned` witness
-   through its `#[cfg(test)]` constructor (§3.2 GF4b-5); a compile-time
-   check that no production constructor exists is the witness's own
-   doc-comment contract. Implementation-time grep gate (§3.2 chokepoint
-   note): no funding-selection entry other than `sweep_funding_outputs`
-   reaches the assemble path.
+2. **Post funding tests** (`bond_funding_selection.rs`, §3.1): a coin
+   sent to the persona before its post, older and larger than the plan's
+   funding, is not spent, and the post spends one funding input; the
+   plan's output missing refuses by name whatever else is there, another
+   persona's record of the same index included; an output that matures at
+   the reference waits. The tests mint the `SpentRecordsDurablyPruned`
+   witness through its `#[cfg(test)]` constructor (§3.2 GF4b-5).
 3. **Zero-pre-bond-output test + `BackingSet` gates** (§3.4 definition):
    the four assertions, plus the constructor filter (`ExternalTransfer`
    in, not present), the survivor `debug_assert!` firing on a pre-sweep
@@ -657,8 +637,8 @@ The residue riding C-1, citable by the C-1 PR:
 | 2 | `EmissionReward` scan arm | `run_dual_extractor` classifies outputs of txs carrying `P`'s own emission vin; the reserved variant gains its first constructor site. **The arm obeys fail-toward-forbidden (GF4b-4): anything not structurally proven to carry `P`'s own emission vin classifies `ExternalTransfer`** — a misclassification may only exclude a safe output, never admit an unsafe one into the eligible-but-previously-unpopulated rung |
 | 3 | Emission-path integration test | First-emission backing is `BondPostChange` (bootstrap); a rung-3 record cannot reach the vin builder |
 | 4 | Go-live gate (§3.2, structural per GF4b-5) | **Post-SP-R0 criterion (2026-07-18):** the `SpentRecordsDurablyPruned` witness has **exactly one** production constructor — `arm1_watch_pruning_live`, minted by SP-R0 arm #1 (key-image watch + prune-at-ingest, logic-discharged per the DQ-F split; production-firing gated on the staker-activation round) — and **C-1 must not add another**; the tripwire asserts exactly-one. *(Original criterion — zero production constructors, the sole mint reserved for SP-R0 — DISCHARGED 2026-07-18 by that mint.)* |
-| 5 | Assemble change-split / tx-size bound (correctness facet of GF4b-2) | The sweep consumes the **entire** spendable eligible set with no expressible subset (§3.1), so the assemble path C-1 wires around `FundingSelection` must fold an arbitrarily large remainder into the single change output **and** keep the assembled tx within the daemon's per-tx input-count / size limit. Criterion: a persona with many small funding outputs cannot produce a bond tx the daemon rejects as oversize — the assemble path bounds or splits rather than trusting the swept cardinality. (Distinct from GF4b-2, which is the *privacy* input-count leak; this is the *rejection* facet) |
-| 6 | `reference_height` freshness contract | `sweep_funding_outputs` keeps a record only when it is in the tree at `reference_height` (`in_tree_at_reference`: `spendable_height < reference_height`); a `reference_height` that lags the height the tx is actually built against silently shrinks the swept set into a spurious `InsufficientFunding` (an undiagnosable bonding denial — the funds exist and are mature). Criterion: the C-1 caller derives `reference_height` from the same tip it assembles against, never a stale snapshot |
+| 5 | Assemble change-split / tx-size bound (correctness facet of GF4b-2) | **Met by shape (2026-12-19):** a post spends one funding input (§3.1), so its size does not depend on how many coins the persona's address holds |
+| 6 | `reference_height` freshness contract | `plan_funding` takes its output only when it is in the tree at `reference_height` (`in_tree_at_reference`: `spendable_height < reference_height`); a `reference_height` that lags the height the tx is built against refuses a mature output as `OutputNotYetDrained`. Criterion: the caller derives `reference_height` from the same tip it assembles against, never a stale snapshot |
 
 ## 6. Review round (2026-07-08)
 

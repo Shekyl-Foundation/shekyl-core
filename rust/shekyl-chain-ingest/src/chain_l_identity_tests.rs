@@ -23,11 +23,11 @@
 //!    ([`Shape`], rule set) pair in chain order: a shape is the body's
 //!    class (a spend, a bond post by post kind and holdings, an emission)
 //!    with its spend and output counts. Each other body of a shape signs
-//!    the same frames over the same input kinds, so judging all 835 adds
-//!    no lock, and in a debug build it is 90 of the test's 114 seconds
-//!    (2026-12-10). On Chain L as pinned the first of each pair is eight
-//!    bodies, under one rule set, and the test takes 2.5 seconds.
-//!    The test pins those eight shapes ([`chain_l_shapes`]), so a chain
+//!    the same frames over the same input kinds, so judging all 837 adds
+//!    no lock, and in a debug build it was 90 of the test's 114 seconds
+//!    (2026-12-10). On Chain L as pinned the first of each pair is nine
+//!    bodies, under one rule set, and the test takes about two seconds.
+//!    The test pins those nine shapes ([`chain_l_shapes`]), so a chain
 //!    that stopped listing one fails the test rather than narrowing it.
 //! 4. **The wire** is the transport's, cited by path and function (`CF-R15`):
 //!    `shekyl-clearnet/src/tests.rs`,
@@ -47,6 +47,7 @@
 use std::collections::HashMap;
 use std::num::NonZeroU128;
 
+use shekyl_archival_retention::persona_shape::{PERSONA_OUTPUTS, PERSONA_SPENDS};
 use shekyl_archival_retention::BondPostKind as RetentionKind;
 use shekyl_chain_rules::{
     judge_lone_stateless, Candidate, CappedEpoch, CenRow, ReferenceClaim, ReferenceClaims,
@@ -125,11 +126,12 @@ impl Shape {
     }
 }
 
-/// The shapes Chain L lists, as pinned: three spends (1-in/2-out, 8-in/2-out,
-/// 1-in/16-out), a JoinMarket post on a shard set and one on the complete
-/// tree, an emission claim, a reinstate and a release. A re-forge that adds
-/// or drops one changes this list in the same pull request as the pin.
-fn chain_l_shapes() -> [Shape; 8] {
+/// The shapes Chain L lists, as pinned: four spends (1-in/2-out, 8-in/2-out,
+/// 1-in/16-out, and the exit drain's 2-in/2-out), a JoinMarket post on a
+/// shard set and one on the complete tree, an emission claim, a reinstate
+/// and a release. A re-forge that adds or drops one changes this list in the
+/// same pull request as the pin.
+fn chain_l_shapes() -> [Shape; 9] {
     let shape = |class, spends, outputs| Shape {
         class,
         spends,
@@ -143,23 +145,28 @@ fn chain_l_shapes() -> [Shape; 8] {
         shape(Class::Spend, 1, 2),
         shape(Class::Spend, 8, 2),
         shape(Class::Spend, 1, 16),
+        shape(Class::Spend, PERSONA_SPENDS, PERSONA_OUTPUTS),
         shape(
             Class::JoinMarket {
                 complete_tree: false,
             },
             1,
-            2,
+            PERSONA_OUTPUTS,
         ),
         shape(
             Class::JoinMarket {
                 complete_tree: true,
             },
             1,
-            2,
+            PERSONA_OUTPUTS,
         ),
-        shape(Class::Emission, 1, 3),
-        shape(unit(RetentionKind::Reinstate), 1, 2),
-        shape(unit(RetentionKind::Release), 1, 2),
+        shape(Class::Emission, PERSONA_SPENDS, PERSONA_OUTPUTS),
+        shape(unit(RetentionKind::Reinstate), 2, 2),
+        shape(
+            unit(RetentionKind::Release),
+            PERSONA_SPENDS,
+            PERSONA_OUTPUTS,
+        ),
     ]
 }
 

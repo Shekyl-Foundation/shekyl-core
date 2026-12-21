@@ -387,7 +387,7 @@ where
         // refuse before any proof work rather than sweep slot A on slot B's
         // certificate.
         if let DrainIntent::TerminalSweep(w) = &intent {
-            if w.p_canonical_id() != p_canonical_id {
+            if !w.names(p_slot, &p_canonical_id) {
                 return Err(DrainRequestError::state(
                     "sweep witness",
                     "the terminal-exit witness names a different persona than the slot",
