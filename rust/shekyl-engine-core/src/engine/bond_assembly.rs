@@ -8,7 +8,7 @@
 //! This module is the **P-1 provenance boundary** (SP-T4 §3.1.1 pin P-1):
 //! [`PBoundBytes`] lives here and its constructor is private to the module, so
 //! possession of a `PBoundBytes` is proof the bytes came out of this module's
-//! assemble/finalize path (or its [`PBoundBytes::from_pending`] re-lift of a
+//! assemble/finalize path (or its [`PBoundBytes::read_from`] re-lift of a
 //! record this path previously sealed). No re-wrap site exists anywhere else.
 //!
 //! The module carries the Engine-side **public** halves of WI-2:
@@ -28,7 +28,7 @@ use shekyl_archival_bond_builder::bond_post_input;
 use shekyl_archival_retention::bond_wire::ArchivalBondPostVin;
 use shekyl_archival_retention::BondKind;
 use shekyl_curve_tree::WidePath;
-use shekyl_engine_state::pending_post_block::PendingBondPost;
+use shekyl_engine_state::pending_post_block::SealedRecord;
 use shekyl_engine_state::pscan_state::PFundingOutputRecord;
 use shekyl_tx_builder::{encode_final_tx, WireEncodeInput};
 use shekyl_types::PCanonicalId;
@@ -43,10 +43,10 @@ use super::pscan::pending_store::Covered;
 /// Bytes read back from the pending store while a save of it confirmed in
 /// this process covered them.
 ///
-/// The field is private. [`PBoundBytes::from_pending`] is the constructor,
-/// and it takes the store's [`Covered`] witness, so a fresh assembly cannot
-/// claim this one, and a record read back from an uncovered store cannot be
-/// sent (Rick, 2026-11-19).
+/// The field is private. [`ReadSeal::covered`] is the constructor, and it
+/// takes the store's [`Covered`] witness, so a fresh assembly cannot claim
+/// this one, and a record read back from an uncovered store cannot be sent
+/// (Rick, 2026-11-19).
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct LoadedSeal {
     bound: PBoundBytes,
@@ -77,6 +77,24 @@ impl LoadedSeal {
     }
 }
 
+/// A sealed record's pairing, copied out of the pending block under the
+/// store's lock and not yet known to be covered.
+///
+/// The store answers whether the seal is covered only once the closure that
+/// read the record has returned, so the copy and the witness meet here.
+pub(crate) struct ReadSeal {
+    bound: PBoundBytes,
+}
+
+impl ReadSeal {
+    /// The sendable form, under the store's [`Covered`] witness: a save of
+    /// the store confirmed in this process covered the record when it was
+    /// read.
+    pub(crate) fn covered(self, _covered: Covered) -> LoadedSeal {
+        LoadedSeal { bound: self.bound }
+    }
+}
+
 impl std::fmt::Debug for LoadedSeal {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("LoadedSeal(<redacted>)")
@@ -94,14 +112,14 @@ impl std::fmt::Debug for LoadedSeal {
 /// value, not a type parameter.
 ///
 /// A record read back from the pending store is a [`LoadedSeal`], not a
-/// fresh value of this type. Only [`Self::from_pending`] constructs it.
+/// fresh value of this type. Only [`Self::read_from`] leads to it.
 ///
 /// **Provenance pins (§3.1.1 part 6), discharged here:**
 ///
 /// - **P-1 — single mint site.** The constructor ([`Self::bind`]) is private
 ///   to this module: production bytes are minted exactly once, by the
 ///   assemble/finalize path, from the transaction it just encoded. The only
-///   other production path is [`Self::from_pending`], which re-lifts a
+///   other production path is [`Self::read_from`], which re-lifts a
 ///   [`PendingBondPost`] this module previously sealed. Tests use
 ///   `Self::bind_for_test`.
 /// - **P-2 — retries re-send the stored value.** The pending record persists
@@ -132,13 +150,12 @@ impl PBoundBytes {
         Self { persona, bytes }
     }
 
-    /// Re-lift a sealed [`PendingBondPost`] that was read from the pending
-    /// store, under the store's [`Covered`] witness: a save of the store
-    /// confirmed in this process covered the record when it was read. A
-    /// fresh assembly does not construct a [`LoadedSeal`].
-    pub(crate) fn from_pending(post: &PendingBondPost, _covered: Covered) -> LoadedSeal {
-        LoadedSeal {
-            bound: Self::bind(post.persona, post.tx_bytes.clone()),
+    /// Re-lift the pairing of a sealed record, of any kind, read from the
+    /// pending store (pin P-2: an offer sends the stored value). What comes
+    /// back cannot be sent until [`ReadSeal::covered`].
+    pub(crate) fn read_from(record: &SealedRecord<'_>) -> ReadSeal {
+        ReadSeal {
+            bound: Self::bind(*record.persona, record.tx_bytes.to_vec()),
         }
     }
 
@@ -310,7 +327,7 @@ pub(crate) fn finalize_bond_tx(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use shekyl_engine_state::pending_post_block::PendingPostState;
+    use shekyl_engine_state::pending_post_block::{PendingBondPost, PendingPostState};
     use shekyl_types::{ChainCount, PSlot};
 
     /// `SpentRecordsDurablyPruned` has one production constructor, the SP-R0
@@ -356,7 +373,7 @@ mod tests {
     /// Pin P-2 round-trip: a sealed [`PendingBondPost`]'s `(persona, tx_bytes)`
     /// re-lifts into the exact `PBoundBytes` value the assemble path bound.
     #[test]
-    fn from_pending_relifts_the_sealed_pairing() {
+    fn a_sealed_record_relifts_its_pairing() {
         let persona = PCanonicalId::from_bytes([9u8; 32]);
         let bytes = vec![1, 2, 3, 4];
         let post = PendingBondPost {
@@ -372,7 +389,16 @@ mod tests {
             reference_height: shekyl_types::BlockHeight::from_raw(1_000_000),
             terminal: None,
         };
-        let bound = PBoundBytes::from_pending(&post, Covered::for_test());
+        let bound = {
+            let mut block = shekyl_engine_state::PendingPostBlock::empty();
+            let generation = block.generation();
+            assert_eq!(
+                block.seal_post(post, generation),
+                shekyl_engine_state::pending_post_block::SealAdmission::Admit
+            );
+            let record = block.sealed_records().next().expect("the post just sealed");
+            PBoundBytes::read_from(&record).covered(Covered::for_test())
+        };
         assert_eq!(bound.persona(), &persona);
         assert_eq!(bound.bytes(), bytes.as_slice());
         assert_eq!(

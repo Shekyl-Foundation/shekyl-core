@@ -100,7 +100,7 @@ impl CadenceLeg for RecordingLeg {
 }
 
 /// Delegating wrapper that proves a production leg is invoked — used
-/// by the leg-4 slot test so the assertion runs against the real
+/// by the registry test so the assertion runs against the real
 /// [`production_legs`] registry, not a stand-in.
 struct Witness {
     inner: Box<dyn CadenceLeg>,
@@ -407,7 +407,6 @@ async fn production_legs_are_registered_and_invoked_each_tick() {
         "sync",
         "submit-lifecycle",
         "serving-liveness",
-        "terminal-reject",
         "pending-outcomes",
         "epoch-claim",
         "stopped-release",
@@ -420,12 +419,11 @@ async fn production_legs_are_registered_and_invoked_each_tick() {
     }
     // Fire order is the §3 retire-before-assemble registration order.
     assert_eq!(
-        fired[..8],
+        fired[..7],
         [
             ("sync", 1),
             ("submit-lifecycle", 1),
             ("serving-liveness", 1),
-            ("terminal-reject", 1),
             ("pending-outcomes", 1),
             ("epoch-claim", 1),
             ("stopped-release", 1),

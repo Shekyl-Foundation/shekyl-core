@@ -25,6 +25,7 @@ use super::super::staking_read::live_bonded_personas;
 use super::super::traits::{
     DaemonEngine, EconomicsEngine, LedgerEngine, PendingTxEngine, RefreshEngine,
 };
+use super::super::transaction_submitter::SubmitSuccess;
 use super::super::Engine;
 use super::release::drain_owed;
 use super::{CadenceLeg, WeakEngine};
@@ -70,7 +71,9 @@ pub(crate) struct ClaimLegState {
     /// yielded does not evaluate one that already completed this close. A
     /// stopped persona completes only when no claim is owed: one that sent a
     /// claim is evaluated again until the claim has settled, because its
-    /// exit and its drain wait for that.
+    /// exit and its drain wait for that. A serving persona whose claim the
+    /// node only queued is evaluated again in the same way
+    /// ([`claim_completes`]).
     pub(crate) completed: BTreeMap<PSlot, u64>,
     /// Per persona, its last `ValueDeferred` set, `(epoch, reward)` — kept
     /// because the reward is recomputed inside derivation and is no longer
@@ -175,11 +178,26 @@ pub(crate) fn claimant_complete(
     s.warned.remove(&Some(p_slot));
 }
 
-/// A stopped claimant's claim was sent: its held set is swept as a completed
-/// evaluation's is, and it stays due. The persona's exit and drain wait for an
-/// evaluation that finds nothing owed, and a claim on its way is not one: if
-/// it is refused, what it claimed is still owed.
-pub(crate) fn stopped_claimant_claimed(
+/// Whether a claim just sent completes its claimant's evaluation for this
+/// close.
+///
+/// A stopped persona's never does. Its exit and drain wait for an evaluation
+/// that finds nothing owed, and a claim on its way is not one: if it is
+/// refused, what it claimed is still owed. A serving persona's does once the
+/// node has admitted it. One the node only queued can still end with no
+/// verdict, and counted as claimed it would not be claimed again before the
+/// next close, by when its oldest epoch may have expired.
+pub(crate) fn claim_completes(submit: &SubmitSuccess, stopped: bool) -> bool {
+    match submit {
+        SubmitSuccess::Queued { .. } => false,
+        SubmitSuccess::Broadcast { .. } | SubmitSuccess::AlreadyInChain { .. } => !stopped,
+    }
+}
+
+/// A claim was sent and its claimant stays due ([`claim_completes`]): its held
+/// set is swept as a completed evaluation's is, and it is evaluated again
+/// until the claim has settled.
+pub(crate) fn claim_on_its_way(
     state: &std::sync::Mutex<ClaimLegState>,
     alarms: &OperatorAlarms,
     settled: u64,
@@ -485,13 +503,15 @@ where
                             claimed = ?receipt.claim.claimed_epochs,
                             total_reward = receipt.claim.total_reward,
                             verdict = ?receipt.submit,
-                            "emission claim dispatched"
+                            "emission claim: {}",
+                            match receipt.submit {
+                                SubmitSuccess::Queued { .. } => "queued by the node",
+                                SubmitSuccess::Broadcast { .. }
+                                | SubmitSuccess::AlreadyInChain { .. } => "sent",
+                            }
                         );
                         let claimed = &receipt.claim.claimed_epochs;
-                        if stopped.contains(&p_slot.index()) {
-                            stopped_claimant_claimed(&state, &alarms, settled, p_slot, claimed);
-                            every_one_completed = false;
-                        } else {
+                        if claim_completes(&receipt.submit, stopped.contains(&p_slot.index())) {
                             claimant_complete(
                                 &state,
                                 &alarms,
@@ -500,6 +520,9 @@ where
                                 claimed,
                                 Vec::new(),
                             );
+                        } else {
+                            claim_on_its_way(&state, &alarms, settled, p_slot, claimed);
+                            every_one_completed = false;
                         }
                         continue;
                     }

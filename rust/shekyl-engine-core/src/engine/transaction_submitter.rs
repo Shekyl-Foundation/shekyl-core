@@ -257,6 +257,9 @@ pub(crate) fn outcome_to_result(outcome: TxSubmitOutcome) -> Result<SubmitSucces
             kind: BroadcastKind::AlreadyInPool,
         }),
         TxSubmitOutcome::Queued { hash } => Ok(SubmitSuccess::Queued { hash }),
+        TxSubmitOutcome::NotTaken { .. } => Err(SubmitterError::Ambiguous {
+            kind: AmbiguousErrorKind::NotTaken,
+        }),
         TxSubmitOutcome::AlreadyInChain { hash, height } => {
             Ok(SubmitSuccess::AlreadyInChain { hash, height })
         }
@@ -371,6 +374,7 @@ where
         if let TxSubmitOutcome::Submitted { hash }
         | TxSubmitOutcome::AlreadyInPool { hash, .. }
         | TxSubmitOutcome::Queued { hash }
+        | TxSubmitOutcome::NotTaken { hash }
         | TxSubmitOutcome::AlreadyInChain { hash, .. } = &outcome
         {
             debug_assert_eq!(

@@ -31,11 +31,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Duration;
 
-use shekyl_engine_state::pending_post_block::{EndedRelease, RecordKind, TerminalCause};
+use shekyl_engine_state::pending_post_block::{EndedRelease, RecordKind};
 
 pub(crate) use super::dispatch_config::DispatchConfig;
-pub(crate) use super::end_date::{terminal_cause, REFERENCE_MAX_AGE};
-use shekyl_engine_state::{PendingBondPost, PendingPostState};
+pub(crate) use super::end_date::REFERENCE_MAX_AGE;
+use super::offer::{offer_owed, offer_sealed, record_name, SealedBroadcast};
+use shekyl_engine_state::PendingPostState;
 use shekyl_standoff::draw::bounded_uniform;
 use shekyl_types::{BlockHeight, ChainCount, GlobalOutputIndex, PCanonicalId, PSlot, TxHash};
 use tokio_util::sync::CancellationToken;
@@ -91,8 +92,7 @@ fn post_may_leave_measured<G: BondPlanSigner>(
     post_may_leave(signer, slot) || seeder.is_some_and(|s| s.sends_without_host(slot))
 }
 
-use crate::engine::bond_assembly::PBoundBytes;
-use crate::engine::transaction_submitter::{BroadcastSubmitError, SubmitSuccess, SubmitterError};
+use crate::engine::bond_assembly::{PBoundBytes, ReadSeal};
 
 // The sealed-block store and its locked write path live in
 // `pscan/pending_store.rs`; the driver is one of its writers.
@@ -105,22 +105,6 @@ use super::plan_tick::{
     funding_fates_resending, plan_pass, report_plan_endings, sign_due, PlanPass,
 };
 pub(crate) use super::plan_tick::{BondPlanSigner, TickOutcome};
-
-// ---------------------------------------------------------------------------
-// The broadcast seam
-// ---------------------------------------------------------------------------
-
-/// The driver's submit seam: `P`-bound bytes in, verdict out. The production
-/// implementation hands durable bytes to the wallet's node through
-/// `BroadcastSubmitter::submit_bound`. Tests supply the verdict.
-pub(crate) trait BondBroadcast: Send + Sync + 'static {
-    /// Submit the bound bytes; the pairing check and transport live behind
-    /// the seam.
-    fn submit_bound(
-        &self,
-        handoff: crate::engine::transaction_submitter::BoundForSend,
-    ) -> impl std::future::Future<Output = Result<SubmitSuccess, BroadcastSubmitError>> + Send;
-}
 
 // ---------------------------------------------------------------------------
 // Errors
@@ -226,11 +210,12 @@ struct TickPlan {
     plans: PlanPass,
 }
 
-/// What the second locked pass decided: the post marked `Dispatched` this
-/// tick (a clone of the sealed record) and its attempt count, and whether
-/// the seal it was marked in is covered.
-struct MarkPlan {
-    dispatched: Option<(PendingBondPost, u32)>,
+/// The post the second locked pass marked `Dispatched` this tick.
+struct MarkedPost {
+    p_slot: PSlot,
+    attempts: u32,
+    /// The sealed bytes, sendable once the seal is seen to be covered.
+    seal: ReadSeal,
 }
 
 /// Which reservation-observed record a stall alarm is about. Alarms are keyed
@@ -250,11 +235,11 @@ pub(crate) enum ReservationKind {
 impl ReservationKind {
     /// The word the operator log uses.
     const fn as_str(self) -> &'static str {
-        match self {
-            Self::Claim => "emission claim",
-            Self::Drain => "drain",
-            Self::Release => "release exit",
-        }
+        record_name(match self {
+            Self::Claim => RecordKind::Claim,
+            Self::Drain => RecordKind::Drain,
+            Self::Release => RecordKind::Release,
+        })
     }
 
     /// The reservation kinds this alarm covers. A bond post is not one:
@@ -279,13 +264,6 @@ pub(crate) struct DispatchDriver<S, T, G> {
     /// persona, retires its slot.
     signer: G,
     config: DispatchConfig,
-    /// Personas whose last submit this session returned a success-equivalent
-    /// verdict (`Accepted` / `AlreadyInPool` / `AlreadyInChain`): the bytes
-    /// are network-exposed (or mined), so per-tick resubmits add nothing —
-    /// the record waits for pscan confirmation (§3.5). In-memory only: a
-    /// restart clears it, and the resume re-probes once with the same bytes
-    /// (safe by P-2 idempotence), exactly the watchdog's probe discipline.
-    held_this_session: BTreeSet<PCanonicalId>,
     /// Claims/drains already alarmed this session, keyed by kind AND persona
     /// (alarm once, not once per tick — alarm fatigue is itself an attack
     /// surface). In-memory only: the record is held, so a restart re-raises.
@@ -305,7 +283,7 @@ pub(crate) struct DispatchDriver<S, T, G> {
     seeder: Option<Box<dyn SealingSeeder>>,
 }
 
-impl<S: PendingSealStore, T: BondBroadcast, G: BondPlanSigner> DispatchDriver<S, T, G> {
+impl<S: PendingSealStore, T: SealedBroadcast, G: BondPlanSigner> DispatchDriver<S, T, G> {
     /// Build the driver over the sealed-block store, the broadcast seam and
     /// the signing seam.
     /// `gate` is the engine-held, per-wallet pending-post gate (see
@@ -323,7 +301,6 @@ impl<S: PendingSealStore, T: BondBroadcast, G: BondPlanSigner> DispatchDriver<S,
             broadcast,
             signer,
             config,
-            held_this_session: BTreeSet::new(),
             alarmed_reservations: BTreeSet::new(),
             resent_this_session: BTreeSet::new(),
             #[cfg(feature = "gf7-hooks")]
@@ -366,7 +343,7 @@ impl<S: PendingSealStore, T: BondBroadcast, G: BondPlanSigner> DispatchDriver<S,
     }
 }
 
-impl<S: PendingSealStore, T: BondBroadcast, G: BondPlanSigner> DispatchTick
+impl<S: PendingSealStore, T: SealedBroadcast, G: BondPlanSigner> DispatchTick
     for DispatchDriver<S, T, G>
 {
     /// Run one dispatch tick (§3.2–§3.6), at the end of a pscan sweep.
@@ -513,7 +490,7 @@ impl<S: PendingSealStore, T: BondBroadcast, G: BondPlanSigner> DispatchTick
 
         // -- Phase 2: session bookkeeping -----------------------------------
         for persona in &plan.retired {
-            self.held_this_session.remove(persona);
+            self.store.offers().forget(RecordKind::Post, persona);
         }
         if !plan.retired.is_empty() {
             tracing::info!(
@@ -581,22 +558,9 @@ impl<S: PendingSealStore, T: BondBroadcast, G: BondPlanSigner> DispatchTick
         }
 
         for ended in &plan.ended.released {
-            match ended.kind {
-                RecordKind::Post => {
-                    self.held_this_session.remove(&ended.persona);
-                }
-                RecordKind::Claim => {
-                    self.alarmed_reservations
-                        .remove(&(ReservationKind::Claim, ended.persona));
-                }
-                RecordKind::Drain => {
-                    self.alarmed_reservations
-                        .remove(&(ReservationKind::Drain, ended.persona));
-                }
-                RecordKind::Release => {
-                    self.alarmed_reservations
-                        .remove(&(ReservationKind::Release, ended.persona));
-                }
+            self.store.offers().forget(ended.kind, &ended.persona);
+            if let Some(kind) = ReservationKind::from_record(ended.kind) {
+                self.alarmed_reservations.remove(&(kind, ended.persona));
             }
         }
 
@@ -610,16 +574,19 @@ impl<S: PendingSealStore, T: BondBroadcast, G: BondPlanSigner> DispatchTick
             sign_due(&self.store, &self.signer, target, tip, at, cancel).await?;
         }
 
+        // -- The claims, exits and drains with no verdict yet, offered again --
+        offer_owed(&self.store, &self.broadcast, tip, cancel).await?;
+
         // -- Phase 4: select + mark (§3.2 part 2 / §3.3 step 2) ---------------
         // At most one, deterministic order, sealed as `Dispatched` BEFORE any
         // send, and only from a covered seal (Rick, 2026-11-19): an uncovered
         // seal's records are neither marked nor sent. A post signed in phase 3
         // is selected here, so it goes out in the tick it was signed in.
-        let held = &self.held_this_session;
+        let held = self.store.offers().done_posts();
         let signer = &self.signer;
         #[cfg(all(test, feature = "gf7-hooks"))]
         let seeder = &mut self.seeder;
-        let (mark, covered) = self
+        let (marked, covered) = self
             .store
             .mutate_covering(|block, coverage| {
                 // The sealing run seeds here, at this tick's tip, from a
@@ -631,7 +598,7 @@ impl<S: PendingSealStore, T: BondBroadcast, G: BondPlanSigner> DispatchTick
                 let seeded = false;
                 let candidate = (coverage == Coverage::Covered)
                     .then(|| {
-                        select_dispatch_candidate(block.posts(), tip, held, |slot| {
+                        select_dispatch_candidate(block.posts(), tip, &held, |slot| {
                             // Production: the onion is up. The measurement's
                             // own slots are the seeder's answer, not a hole
                             // in this gate.
@@ -644,22 +611,32 @@ impl<S: PendingSealStore, T: BondBroadcast, G: BondPlanSigner> DispatchTick
                         })
                     })
                     .flatten()
-                    .map(|p| p.persona);
-                let dispatched = candidate.map(|persona| {
-                    // `mark_dispatched` returns the transitioned post from the
-                    // same lookup it mutates — no second scan to re-find it.
-                    let (attempts, post) = block
-                        .mark_dispatched(&persona, tip)
-                        .expect("selected candidate is a live post by construction");
-                    (post.clone(), attempts)
+                    .map(|p| (p.p_slot, p.persona));
+                let marked = candidate.map(|(p_slot, persona)| {
+                    let attempts = block
+                        .mark_offered(RecordKind::Post, &persona, tip)
+                        .expect("the selected post is live in this block");
+                    let record = block
+                        .sealed_record(RecordKind::Post, &persona)
+                        .expect("the post just marked is live in this block");
+                    MarkedPost {
+                        p_slot,
+                        attempts,
+                        seal: PBoundBytes::read_from(&record),
+                    }
                 });
-                (dispatched.is_some() || seeded, MarkPlan { dispatched })
+                (marked.is_some() || seeded, marked)
             })
             .await
             .map_err(|e| DispatchError::Store(Box::new(e)))?;
 
         // -- Phase 5: the single send; an owed drain only on a tick with no post
-        let Some((post, attempts)) = mark.dispatched else {
+        let Some(MarkedPost {
+            p_slot,
+            attempts,
+            seal,
+        }) = marked
+        else {
             if let Some((p_slot, persona)) = plan.plans.drain_owed {
                 self.signer.drain_ended(p_slot, persona).await;
             }
@@ -700,9 +677,9 @@ impl<S: PendingSealStore, T: BondBroadcast, G: BondPlanSigner> DispatchTick
         // (maybe sent, which is safe) and goes out from a later tick that
         // finds it confirmed.
         #[cfg(all(test, feature = "gf7-hooks"))]
-        let may_leave = post_may_leave_measured(&self.signer, self.seeder.as_deref(), post.p_slot);
+        let may_leave = post_may_leave_measured(&self.signer, self.seeder.as_deref(), p_slot);
         #[cfg(not(all(test, feature = "gf7-hooks")))]
-        let may_leave = post_may_leave(&self.signer, post.p_slot);
+        let may_leave = post_may_leave(&self.signer, p_slot);
         if !may_leave {
             tracing::debug!(
                 attempts,
@@ -718,126 +695,20 @@ impl<S: PendingSealStore, T: BondBroadcast, G: BondPlanSigner> DispatchTick
         // discipline: no wall-clock, no txid, no identity).
         #[cfg(feature = "gf7-hooks")]
         self.observer.record(TimelineEvent::BondPostDispatched {
-            persona: u64::from(post.p_slot.to_raw()),
+            persona: u64::from(p_slot.to_raw()),
             at: tip.to_raw(),
         });
 
-        // The send: re-lift the SEALED bytes (pin P-2 — every attempt sends
-        // the stored value) through the single choke path.
-        let persona = post.persona;
-        let outcome = self
-            .broadcast
-            .submit_bound(crate::engine::transaction_submitter::BoundForSend::Loaded(
-                PBoundBytes::from_pending(&post, covered),
-            ))
-            .await;
-
-        // -- Phase 6: outcome handling (§3.4) --------------------------------
-        match outcome {
-            // Accepted / F31 in-pool: network-exposed, not settled. Hold
-            // further resubmits; the pscan's own observation retires it.
-            Ok(SubmitSuccess::Broadcast { .. }) => {
-                self.held_this_session.insert(persona);
-            }
-            // Queued: the daemon holds the bytes and has judged nothing. This
-            // driver is the post's only sender, and the daemon drops a queued
-            // offer with its connection or its stop, so the post is not held:
-            // the next due tick offers the same bytes, which collects the
-            // verdict or queues them again. The end date bounds the loop.
-            Ok(SubmitSuccess::Queued { .. }) => {
-                tracing::debug!(
-                    attempts,
-                    "bond-post dispatch: the daemon queued the post; byte-identical \
-                     resubmit next tick collects its verdict"
-                );
-            }
-            // F40 already-in-chain: mined per the daemon's CLAIM. Hold
-            // resubmits, but NEVER release on the claim — release only on
-            // the pscan's reorg-deep observation (§3.5; fund-safety first).
-            Ok(SubmitSuccess::AlreadyInChain { height, .. }) => {
-                self.held_this_session.insert(persona);
-                tracing::debug!(
-                    claimed_height = height,
-                    attempts,
-                    "bond-post dispatch: daemon claims already-in-chain; awaiting the pscan's \
-                     own reorg-deep confirmation (the claim never releases the reservation)"
-                );
-            }
-            // Terminal verify rejection (BD-Q3 Rule 2): stop sending, keep
-            // the record AND its reservation, and record the cause in one
-            // seal. From the first submit the daemon holds valid bytes: a
-            // lying daemon could report a verdict, wait for a release, and
-            // relay the bond inside its window onto a dropped slot. So the
-            // verdict never ends the record; its end date does, and the
-            // chain decides there (`release_ended`). The recorded cause
-            // keeps the selector from ever resending it, across restarts.
-            // No automatic re-assembly (§3.6: a rejection-driven re-assemble
-            // loop is a probe amplifier for a malicious daemon).
-            Err(BroadcastSubmitError::Submit(SubmitterError::RejectedTerminal { kind })) => {
-                self.store
-                    .mutate(|block| {
-                        let recorded = block.record_terminal(
-                            RecordKind::Post,
-                            &persona,
-                            TerminalCause::from(kind),
-                        );
-                        (recorded, ())
-                    })
-                    .await
-                    .map_err(|e| DispatchError::Store(Box::new(e)))?;
-                tracing::error!(
-                    ?kind,
-                    attempts,
-                    "bond-post dispatch ALARM: terminal verify rejection — sending stops; \
-                     the record and its funding reservation are HELD to the post's end \
-                     date, where the chain decides (a daemon verdict never releases a \
-                     submitted record). Re-anchor is a fresh assemble after that, never \
-                     automatic"
-                );
-            }
-            // Retryable / ambiguous: unknown or transient outcome. The state
-            // already says `Dispatched` (sealed before the send), so the
-            // next due tick resubmits the same bytes; the post's end date
-            // bounds the loop.
-            Err(BroadcastSubmitError::Submit(SubmitterError::RejectedRetryable { cause })) => {
-                tracing::warn!(
-                    ?cause,
-                    attempts,
-                    "bond-post dispatch: retryable rejection; byte-identical resubmit next tick"
-                );
-            }
-            Err(BroadcastSubmitError::Submit(SubmitterError::Ambiguous { kind })) => {
-                tracing::warn!(
-                    ?kind,
-                    attempts,
-                    "bond-post dispatch: ambiguous outcome (bytes may or may not have \
-                     propagated); sealed state already says Dispatched — byte-identical \
-                     resubmit next tick"
-                );
-            }
-            // A seal not saved refuses a fresh hand-off. This driver hands
-            // off only covered records ([`Covered`](super::pending_store::Covered)), so the arm is the
-            // type's, not this path's; were it reached, nothing was sent and
-            // the record stays for a later tick.
-            Err(BroadcastSubmitError::SealNotSaved(error)) => {
-                tracing::warn!(
-                    attempts,
-                    %error,
-                    "bond-post dispatch: the seal was not saved; nothing was sent"
-                );
-            }
-            // Persona mismatch: a build-path defect (the P-1 single-mint-site
-            // pin makes it unreachable from production flow). Nothing was
-            // sent; the record stays held (funds-safe) and the defect is
-            // loud.
-            Err(BroadcastSubmitError::PersonaMismatch { .. }) => {
-                tracing::error!(
-                    "bond-post dispatch DEFECT: persona mismatch at the submit choke — the \
-                     P-1 single-mint-site pin should make this unreachable; record held, \
-                     nothing sent"
-                );
-            }
-        }
+        // The offer sends the SEALED bytes (pin P-2), and its answer says
+        // whether a later tick sends them again (`offer.rs`).
+        offer_sealed(
+            &self.store,
+            &self.broadcast,
+            RecordKind::Post,
+            attempts,
+            seal.covered(covered),
+        )
+        .await?;
         Ok(tick_outcome)
     }
 }

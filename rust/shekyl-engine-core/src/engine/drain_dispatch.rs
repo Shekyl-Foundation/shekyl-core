@@ -47,9 +47,10 @@
 //! double-spend the drained inputs while this drain is in flight); one live
 //! drain per persona is the in-flight dedup. A crash after the seal resumes as
 //! "maybe sent", which is safe because every resend is byte-identical.
-//! Retirement (confirmation observe / terminal-reject prune, byte-identical
-//! resubmit) is the drain dispatch driver — the record shape this seam seals
-//! already serves it, the WI-3 sibling slice.
+//! What follows the first send is the dispatch tick's: it offers the same
+//! bytes again until the node has judged them, and retires the record when its
+//! transaction is mined or its end date passes (`pscan/offer.rs`,
+//! `pscan/dispatch.rs`).
 //!
 //! ## Transport (T-DS-2)
 //!
@@ -72,7 +73,7 @@ use shekyl_engine_state::pending_post_block::{
     PendingDrain, PendingPostState, RecordKind, SealAdmission,
 };
 
-use super::pscan::dispatch::terminal_cause;
+use super::pscan::offer::{settle_answer, FIRST_OFFER};
 use shekyl_engine_state::pscan_state::PFundingOutputRecord;
 use shekyl_types::BlockHeight;
 use tokio::sync::RwLock;
@@ -486,14 +487,13 @@ where
         // persona-transport choke point, T-DS-2) — the privacy default:
         // loopback on the operator's own box. The operator's explicit ②
         // posture choice plugs in via the 2c config-source slice, which swaps
-        // this call, not this seam. A submit failure leaves the sealed record
-        // live — the bytes may have reached the network; the drain ends at its
-        // end date (`release_ended`), and leg 4 owns any byte-identical
-        // resubmit.
-        // A terminal verdict is recorded on the record, which stays sealed
-        // with its reservation (BD-Q3 Rule 2): the daemon holds valid bytes,
-        // so only the record's end date ends it, and the cause names the
-        // outcome there.
+        // this call, not this seam.
+        //
+        // No answer releases the sealed record: the bytes may have reached
+        // the network, so the drain ends when it is mined or at its end date
+        // (`release_ended`). `settle_answer` writes the answer down, and the
+        // dispatch tick offers the same bytes again until there is a verdict
+        // (`pscan/offer.rs`).
         let submitter = BroadcastSubmitter::for_wallet(persona, Arc::new(daemon));
         let sent = submitter
             .submit_bound(super::transaction_submitter::BoundForSend::Fresh(
@@ -501,15 +501,9 @@ where
                 durability,
             ))
             .await;
-        if let Some(cause) = sent.as_ref().err().and_then(terminal_cause) {
-            store
-                .mutate(|block| {
-                    let recorded = block.record_terminal(RecordKind::Drain, &persona, cause);
-                    (recorded, ())
-                })
-                .await
-                .map_err(|e| DrainRequestError::state("terminal verdict", e))?;
-        }
+        settle_answer(&store, RecordKind::Drain, persona, FIRST_OFFER, &sent)
+            .await
+            .map_err(|e| DrainRequestError::state("node's answer", e))?;
         let submit = sent?;
 
         Ok(DrainReceipt {
@@ -576,6 +570,12 @@ mod tests {
         assert!(
             code.contains(choke_submit),
             "dispatch must ride submit_bound's persona-pairing check"
+        );
+        // The answer goes to the one owner of the next offer.
+        let settle_call = "settle_answer(&store, RecordKind::Drain, persona, FIRST_OFFER, &sent)";
+        assert!(
+            code.contains(settle_call),
+            "the node's answer must be settled by the one owner of the next offer"
         );
         let bare_submit = ".submit(";
         assert!(
