@@ -38,6 +38,7 @@ use shekyl_types::{BlockHeight, ChainCount, GlobalOutputIndex, PCanonicalId, PSl
 use crate::error::WalletLedgerError;
 
 mod outcomes;
+mod unsent_ending;
 pub use outcomes::{
     end_date, end_date_disposition, every_reserved_spent, record_was_sent, EndDateDisposition,
     EndedRecord, EndedRelease, LiveFunding, OutcomeKind, RecordKind, SealedRecord, StakingOutcome,
@@ -48,6 +49,7 @@ pub use plan::{
     DrainedEndedPlan, EndedPlan, EntryGap, FundingFate, PendingBondPlan, PlanEnding, PlanWait,
     PlannedPosture, SignAdmission, StakeStage, WaitingStake, Withdrawal,
 };
+pub use unsent_ending::UnsentEnding;
 
 /// Schema version of the durable pending-post block. **v13** gives every
 /// record its end date and every ending a durable outcome
@@ -153,8 +155,11 @@ pub use plan::{
 /// gives [`EndedPlan`] its plan's `funding_gindexes`: its drain spends those
 /// and nothing else at the persona's address (condition 3). A v20 file is
 /// refused.
+/// **v22** gives [`PlanEnding`] `NeverLanded`: a post that reaches its end
+/// date without landing leaves an [`EndedPlan`], so its funding is drained
+/// to the principal. A v21 file is refused.
 /// Pre-genesis: refuse, don't migrate.
-pub const PENDING_POST_VERSION: u32 = 21;
+pub const PENDING_POST_VERSION: u32 = 22;
 
 /// Dispatch state of a pending bond post. The WI-2 assemble path writes only
 /// [`Self::Pending`]; WI-3's block-timed dispatch driver owns the

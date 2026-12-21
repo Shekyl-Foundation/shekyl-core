@@ -700,6 +700,10 @@
                           {
                             "name": "Unfunded",
                             "ty": "UnitVariant"
+                          },
+                          {
+                            "name": "NeverLanded",
+                            "ty": "UnitVariant"
                           }
                         ]
                       }
