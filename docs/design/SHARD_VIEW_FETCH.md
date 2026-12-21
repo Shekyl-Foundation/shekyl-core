@@ -5,7 +5,8 @@
 `SV-D4`…`SV-D8` **PROPOSED** with defaults, built as proposed and reopened on
 review. `SV-D10` **PROPOSED 2026-10-10** (byte-derived texture layer; default
 not now). `SV-D11` **REJECTED 2026-12-21** (one deadline for a whole fetch
-attempt). `SV-D9` is **LIFTED 2026-11-12** (#1344): every node with a Tor
+attempt). `SV-D12` **REJECTED 2026-12-21** (a rate floor on a fetch's body).
+`SV-D9` is **LIFTED 2026-11-12** (#1344): every node with a Tor
 serves the view through its fetch scheduler; a node with Tor off refuses it.
 Landing order §4: steps 1, 2a, 2b, 3 and 4 **landed** (2026-10-08/09).
 2c's serve read landed 2026-10-10: `StoreShardProvider` over a
@@ -450,7 +451,12 @@ or more. Of the 152 attempts that failed, 103 were one node asking while it was
 behind the chain, 18 were answered 503, 17 were dials that timed out at 60 s,
 ten were truncated bodies and four stalled. Five of the truncated bodies were
 slow, the cut #1928 fixes, which these nodes and holders ran without. The other
-five were quick, and their cause was not looked into.
+five were quick. Two of them, from one holder at about 50 KB/s, ended at
+2,621,440 and 2,654,208 bytes, whole multiples of 32 KiB, and the second is
+the count #1928's cut left on the slow ones: the same cut. Three ended in the
+middle of a body, at 260,454, 1,839,646 and 2,227,372 bytes after 8 to 22 s,
+at three holders and three hours: a connection lost under way, which the next
+holder drawn answers.
 
 **Reopening criterion.** Either attempt times from several nodes show that
 honest fetches finish well inside a lower bound, or a holder that drips is seen
@@ -460,6 +466,36 @@ took over 300 s. Decided by Rick.
 **Falsifier of a silent land.** `rg 'too-slow|TooSlow' rust/shekyl-p-fetch
 rust/shekyl-archival-fetch-sched` returns a production outcome before this
 entry is reopened.
+
+### `SV-D12` — REJECTED 2026-12-21: a rate floor on a fetch's body
+
+**The proposal** (Rick's direction for #1922, 2026-12-20). In place of
+`SV-D11`'s one deadline, an attempt would end once its body, after a grace
+period, came in slower than a floor, and the attempt limit would be derived
+from that floor.
+
+**Why it is rejected** (Rick), on the four-node measurement under `SV-D11`
+(its tables, parser and logs: shekyl-dev `claude/shard-rate-1922-20261221/`
+at `64658f65`).
+
+- **There is no room for one.** The slowest honest fetch came in at
+  8.9 KB/s, and the 600 s body bound already floors a shard at 5 KB/s.
+- **It buys little.** A floor that spares honest holders shortens the time one
+  that drips can hold an attempt from 10 minutes to about 6.
+- **It could not stop at views.** The floor would have to apply to challenges
+  too, or a holder could tell a view from a challenge by it. On a challenge
+  it puts an honest slow holder at risk of a slash.
+- **Slow-holder griefing is accepted.** It is contained by the handoff's own
+  slot (#1935), the random holder draw and the wallet asking again.
+
+**Reopening criterion.** A holder that drips is seen on the testnet and the
+three containments above do not hold it: a handoff or a view fails for it
+after the wallet has asked again. Decided by Rick, as a challenge change
+first.
+
+**Falsifier of a silent land.** `rg -i 'rate_floor|RateFloor|min_rate|MinRate'
+rust/shekyl-p-fetch rust/shekyl-archival-fetch-sched` returns a production
+symbol before this entry is reopened.
 
 ---
 
