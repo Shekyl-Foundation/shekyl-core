@@ -1122,3 +1122,20 @@ async fn an_answered_client_is_not_ended_at_the_limit() {
         .await
         .is_err());
 }
+
+/// A request of several records, leaving over longer than the limit, is
+/// not ended by it: each record this side sends starts the wait again,
+/// since the node says nothing until it has the whole request. Red edit:
+/// start the wait at the first record only.
+#[tokio::test(start_paused = true)]
+async fn a_request_that_takes_longer_than_the_limit_to_send_is_not_ended() {
+    let (_node, mut client, _feed) = node_sealer_and_client(true);
+    for _ in 0..4 {
+        ask(&mut client).await;
+        assert!(waited(&mut client, MISSED * 2 / 3).await.is_err());
+    }
+    let ended = waited(&mut client, MISSED)
+        .await
+        .expect("silence after the last record ends the session");
+    assert_eq!(ended.unwrap_err().kind(), io::ErrorKind::TimedOut);
+}

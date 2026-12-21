@@ -605,10 +605,15 @@ impl<T: AsyncRead + AsyncWrite + Unpin> RecordStream<T> {
     }
 
     /// An answer is owed, or its first record has come. The wait a pending
-    /// read armed was for the other state, so it is dropped and the reader
-    /// woken to arm the one that applies now.
+    /// read armed is dropped and the reader woken to arm the one that
+    /// applies now.
+    ///
+    /// Every record this side sends starts the wait again, not only the
+    /// first: the node sends no progress record until it has the whole
+    /// request, so a request of many records is silent for as long as it
+    /// takes to leave, and that silence is this side's own.
     fn set_owed(&mut self, owed: bool) {
-        if self.owed == owed {
+        if !owed && !self.owed {
             return;
         }
         self.owed = owed;
