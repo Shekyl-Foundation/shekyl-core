@@ -1402,11 +1402,17 @@ impl CurveTreeClient {
     /// [`LeafStore::append_block_with_snapshot`] transaction *before* any
     /// in-memory state changes. On `Err` the client is unchanged on both
     /// sides and the same block can be re-ingested; on `Ok` the in-memory
-    /// commit is infallible. The store can therefore never lag memory; the
-    /// only residual asymmetry is store-*ahead*-of-memory for the instant
-    /// between the commit and the in-memory update, which matters only if
-    /// the process dies in that gap — where memory evaporates and resume
-    /// re-derives from the store.
+    /// commit is infallible. The store a reader sees can therefore never lag
+    /// memory; the only residual asymmetry is store-*ahead*-of-memory for
+    /// the instant between the commit and the in-memory update, which
+    /// matters only if the process dies in that gap — where memory
+    /// evaporates and resume re-derives from the store.
+    ///
+    /// The commit is atomic but synced to disk only once in
+    /// [`SYNC_EVERY_BLOCKS`](crate::store::SYNC_EVERY_BLOCKS). A crash falls
+    /// back to the last synced block, and resume continues from there: the
+    /// caller persists before it records any of these blocks elsewhere
+    /// ([`Self::persist`]).
     pub fn ingest_block(&mut self, block: BlockLeaves<'_>) -> Result<(), ClientError> {
         self.ensure_live()?;
         let expected = self.ingested_tip_height.map_or(BlockHeight::ZERO, |last| {
@@ -1542,6 +1548,13 @@ impl CurveTreeClient {
         self.expected_output_mismatches += matched.mismatches;
         self.record_drained_count(through, canonical);
         Ok(())
+    }
+
+    /// Make every ingested block survive a crash ([`LeafStore::persist`]).
+    /// One sync to disk, whatever the number of blocks since the last one.
+    pub fn persist(&self) -> Result<(), ClientError> {
+        self.ensure_live()?;
+        Ok(self.store.persist()?)
     }
 
     /// Leaves that newly drain when the inclusive cutoff advances to

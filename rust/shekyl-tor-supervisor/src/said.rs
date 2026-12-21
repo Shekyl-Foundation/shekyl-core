@@ -52,8 +52,9 @@ pub enum Said {
     /// A running re-check of the Tor binary refused it. The start's own
     /// refusal is announced by the start and not said here.
     PinRefused(TorBinaryError),
-    /// The root could not be made or opened: Tor is held, and the claim is
-    /// tried again at the next launch.
+    /// The root could not be made or opened, or a launch could not make its
+    /// directory in it: Tor is held, and it is tried again at the next
+    /// launch.
     RootUnusable(RootRefused),
     /// The free space beside the root could not be read; Tor starts anyway.
     FreeSpaceUnread {

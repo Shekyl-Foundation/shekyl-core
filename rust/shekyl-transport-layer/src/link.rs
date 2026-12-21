@@ -105,8 +105,8 @@ pub enum InboundFacet {
     /// No address of this node is offered on this link: clearnet's link,
     /// `tor = off`, and an operator's Tor (its own probe is §4.9's, later).
     NotOffered,
-    /// The address is offered, and no probe has arrived on this
-    /// incarnation yet.
+    /// The address is offered, and nothing proves it reachable: no probe
+    /// has arrived on this incarnation yet, or its route is down.
     Publishing,
     /// The last probe arrived, at `evidence_at`.
     Reachable { evidence_at: Tick },
@@ -270,7 +270,9 @@ impl Links {
     /// The route of `incarnation` went down at `now`. Returns whether the
     /// link changed: a newer route has replaced that incarnation, or it was
     /// already down, and then nothing changes. The route stays recorded, so a
-    /// reader can say which route fell.
+    /// reader can say which route fell. A `Reachable` ends with the route its
+    /// evidence came through: the address is `Publishing` until the next
+    /// route's own evidence. An `Unreachable` stands: it is still so.
     pub fn publish_down(
         &self,
         connector: ConnectorId,
@@ -285,6 +287,9 @@ impl Links {
                 false
             } else {
                 link.outbound = Outbound::Down { cause, since: now };
+                if matches!(link.inbound, InboundFacet::Reachable { .. }) {
+                    link.inbound = InboundFacet::Publishing;
+                }
                 true
             }
         };
@@ -503,9 +508,11 @@ mod tests {
 
     /// The inbound facet is published for its incarnation and calls no
     /// watcher: the dialer, which parks on link changes, never hears it
-    /// (`TSR-F9`). A stale incarnation changes nothing, and a new route
-    /// keeps the offer and drops the evidence. Calling `notify` in
-    /// `publish_inbound`, or skipping the incarnation check, fails this.
+    /// (`TSR-F9`). A stale incarnation changes nothing. A route that goes
+    /// down ends a `Reachable` at once and leaves an `Unreachable`, and a
+    /// new route keeps the offer and drops the evidence. Calling `notify` in
+    /// `publish_inbound`, skipping the incarnation check, or keeping
+    /// `Reachable` until the next route fails this.
     #[test]
     fn the_inbound_facet_is_its_incarnations_and_wakes_no_one() {
         let links = Links::new();
@@ -552,6 +559,11 @@ mod tests {
             DownCause::ProcessExited,
             Tick::new(3)
         ));
+        assert_eq!(
+            links.get(ConnectorId::Tor).inbound,
+            InboundFacet::Publishing,
+            "no route, no evidence"
+        );
         let second = links
             .publish_usable(ConnectorId::Tor, socks(9050), Tick::new(4))
             .incarnation();
@@ -568,14 +580,22 @@ mod tests {
             links.get(ConnectorId::Tor).inbound,
             InboundFacet::Publishing
         );
-        assert!(links.publish_inbound(
+        let unreachable = InboundFacet::Unreachable {
+            cause: InboundCause::ProbeTimedOut,
+            since: Tick::new(5),
+        };
+        assert!(links.publish_inbound(ConnectorId::Tor, second, unreachable));
+        assert!(links.publish_down(
             ConnectorId::Tor,
             second,
-            InboundFacet::Unreachable {
-                cause: InboundCause::ProbeTimedOut,
-                since: Tick::new(5)
-            }
+            DownCause::ProcessStopped,
+            Tick::new(6)
         ));
+        assert_eq!(
+            links.get(ConnectorId::Tor).inbound,
+            unreachable,
+            "an address found unreachable is still so with its route down"
+        );
         links.withdraw(ConnectorId::Tor);
         assert_eq!(
             links.get(ConnectorId::Tor).inbound,
