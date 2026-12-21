@@ -20,6 +20,9 @@ pub(super) struct Terms {
     pub prefund_drain: bool,
     pub no_claims: bool,
     pub split: bool,
+    #[cfg(test)]
+    #[serde(skip)]
+    pub claim_limit: Option<usize>,
 }
 
 #[derive(Serialize)]
@@ -102,6 +105,8 @@ pub(super) fn simulate(
 ) -> Result<Trace, Refusal> {
     let rate = y.standard_rate_atomic;
     let prices = Prices::new(y, rate);
+    #[cfg(test)]
+    let prices = prices.with_claim_limit(terms.claim_limit.unwrap_or(TX_WEIGHT_LIMIT));
     let bond = p.bond();
     let send = prices.ordinary(1);
     let post = prices.post(&p.holdings, bond);

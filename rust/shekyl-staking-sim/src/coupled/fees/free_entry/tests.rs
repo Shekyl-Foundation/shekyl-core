@@ -94,6 +94,26 @@ fn full_portfolio_pays_for_each_encoded_submission() {
         .unwrap();
     let prices = Prices::new(exp.y, exp.y.standard_rate_atomic);
     let batch = p.earned[..12].iter().collect::<Vec<_>>();
+    let larger = prices.with_claim_limit(TX_WEIGHT_LIMIT * 4);
+    let quoted = larger
+        .zone_quote(&p.holdings, &p.earned[..12], false)
+        .unwrap();
+    assert!(quoted.weight > TX_WEIGHT_LIMIT as u64);
+    assert_eq!(
+        larger.wallet_claim(
+            Shape::SlD13,
+            &p.holdings,
+            &batch,
+            shekyl_archival_retention::persona_shape::PERSONA_SPENDS
+        ),
+        Some(quoted)
+    );
+    assert!(
+        larger.claim_fit(Shape::SlD13, &p.holdings, &p.earned)["reserved_epochs"]
+            .as_u64()
+            .unwrap()
+            >= 12
+    );
     for shape in [Shape::SeparateBacking, Shape::SlD13] {
         let spends = position::Position::new(shape, p.bond(), 0).spends();
         assert!(prices

@@ -41,7 +41,7 @@ impl Shape {
 
     // Express the wallet reservation as a bound on the framed input.
     // Both the tag and length prefix count against the available weight.
-    fn input_room(self) -> usize {
+    fn input_room(self, limit: usize) -> usize {
         let one = BesideSpend::new(1, weight::pqc_auth_weight()).unwrap();
         let weight = weight::spend_weight_beside(
             self.reserved_spends(),
@@ -50,7 +50,7 @@ impl Shape {
             u64::MAX,
             one,
         );
-        TX_WEIGHT_LIMIT - (weight - 1)
+        limit - (weight - 1)
     }
 }
 
@@ -63,15 +63,15 @@ struct ClaimBytes {
 }
 
 impl ClaimBytes {
-    fn fits(&self, room: usize, input: usize) -> bool {
-        input <= room && self.tx.weight <= TX_WEIGHT_LIMIT as u64
+    fn fits(&self, room: usize, input: usize, limit: usize) -> bool {
+        input <= room && self.tx.weight <= limit as u64
     }
 
-    fn fits_reserved(&self, room: usize) -> bool {
-        self.fits(room, self.reserved_input)
+    fn fits_reserved(&self, room: usize, limit: usize) -> bool {
+        self.fits(room, self.reserved_input, limit)
     }
-    fn fits_actual(&self, room: usize) -> bool {
-        self.fits(room, self.actual_input)
+    fn fits_actual(&self, room: usize, limit: usize) -> bool {
+        self.fits(room, self.actual_input, limit)
     }
 }
 
@@ -87,7 +87,7 @@ impl Prices {
     ) -> serde_json::Value {
         use shekyl_archival_retention::MAX_SETTLEMENT_EPOCHS_PER_EMISSION as CAP;
 
-        let room = shape.input_room();
+        let room = shape.input_room(self.claim_limit);
         let mut prefixes = Vec::new();
         let mut batch = Vec::new();
         for row in earned.iter().take(CAP) {
@@ -95,14 +95,17 @@ impl Prices {
             let bytes = self
                 .price_prefix(shape, holdings, &batch, shape.reserved_spends())
                 .expect("the fully credited goal prefix has a canonical encoding");
-            let fits = bytes.fits_actual(room);
+            let fits = bytes.fits_actual(room, self.claim_limit);
             prefixes.push(bytes);
             if !fits {
                 break;
             }
         }
-        let fit = |fits: fn(&ClaimBytes, usize) -> bool| {
-            prefixes.iter().take_while(|p| fits(p, room)).count()
+        let fit = |fits: fn(&ClaimBytes, usize, usize) -> bool| {
+            prefixes
+                .iter()
+                .take_while(|p| fits(p, room, self.claim_limit))
+                .count()
         };
         serde_json::json!({
             "shards":holdings.shard_ids.len(),
@@ -122,7 +125,7 @@ impl Prices {
     /// Separate backing reserves the full claims budget for the spend
     /// count even when the actual emission is smaller.
     pub(in super::super) fn fee_spend_limit(self, shape: Shape) -> usize {
-        let room = shape.input_room();
+        let room = shape.input_room(TX_WEIGHT_LIMIT);
         let mut body = room - 1;
         while 1 + varint_len(body as u64) + body > room {
             body -= 1;
@@ -146,7 +149,28 @@ impl Prices {
         spends: usize,
     ) -> Option<Tx> {
         let bytes = self.price_prefix(shape, holdings, batch, spends)?;
-        bytes.fits_reserved(shape.input_room()).then_some(bytes.tx)
+        bytes
+            .fits_reserved(shape.input_room(self.claim_limit), self.claim_limit)
+            .then_some(bytes.tx)
+    }
+
+    #[cfg(test)]
+    pub(in super::super) fn zone_quote(
+        self,
+        holdings: &HoldingsDescriptor,
+        earned: &[Earned],
+        actual: bool,
+    ) -> Option<Tx> {
+        let shape = Shape::SlD13;
+        let batch = earned.iter().collect::<Vec<_>>();
+        let bytes = self.price_prefix(shape, holdings, &batch, shape.reserved_spends())?;
+        let room = shape.input_room(self.claim_limit);
+        let fits = if actual {
+            bytes.fits_actual(room, self.claim_limit)
+        } else {
+            bytes.fits_reserved(room, self.claim_limit)
+        };
+        fits.then_some(bytes.tx)
     }
 
     fn price_prefix(
