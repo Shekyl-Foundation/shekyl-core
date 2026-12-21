@@ -3462,7 +3462,11 @@ mod tests {
     struct Disk {
         file: Vec<u8>,
         synced: Vec<u8>,
+        /// Syncs of commits. The engine also syncs the file's new length each
+        /// time it grows the file, whatever the durability; those are rare
+        /// (it doubles the file) and are not counted.
         syncs: usize,
+        grew: bool,
     }
 
     #[derive(Clone, Debug, Default)]
@@ -3504,14 +3508,18 @@ mod tests {
 
         fn set_len(&self, len: u64) -> Result<(), std::io::Error> {
             let len = usize::try_from(len).unwrap();
-            self.0.lock().unwrap().file.resize(len, 0);
+            let mut disk = self.0.lock().unwrap();
+            disk.grew = len > disk.file.len();
+            disk.file.resize(len, 0);
             Ok(())
         }
 
         fn sync_data(&self) -> Result<(), std::io::Error> {
             let mut disk = self.0.lock().unwrap();
             disk.synced = disk.file.clone();
-            disk.syncs += 1;
+            if !std::mem::take(&mut disk.grew) {
+                disk.syncs += 1;
+            }
             Ok(())
         }
 
