@@ -365,14 +365,21 @@ ingest deciding forks.**
        peers, each read from the newest header it sent. `daemon_status`
        carries it as `clock_behind`, and the stall line names the clock
        instead of the peers. It ends when the clock is set right, or an
-       hour after the last such refusal.
+       hour of awake time after the last such refusal.
+       **Every standing warning the owner gives is one type
+       (`Warning`; Rick, 2026-12-21)**, which is not made without saying
+       whether time alone can end it. One that time can end is weighed
+       again at least once a minute while it stands, by a wake armed in one
+       place for all of them, so it ends on a node no peer talks to. The
+       clock warning is such a one; the stall is not, being read from what
+       the model holds.
        *Refused: keeping such a session, and reading "not synced" from
        it.* The header is refused before its proof, or costs one block's
        work, and can be dated a year ahead. A session kept for it is one
        the node never cuts, and a state that followed it would let whoever
        surrounds the node turn off its mining and its relay. No state,
        relay or template reads the warning
-       (`clock_refusal_tests`, `clock_tests`);
+       (`clock_refusal_tests`, `clock_tests`, `warning_tests`);
      - the genesis pin (`GenesisPin`, CEN-E1);
      - each header's difficulty from `lwma1_next`, which needs only the
        chain's timestamps and work.

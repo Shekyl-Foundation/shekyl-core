@@ -36,3 +36,4 @@ mod outcome;
 mod relay;
 mod session;
 mod transit;
+mod warning;

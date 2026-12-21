@@ -26,6 +26,7 @@ use std::time::{Duration, Instant};
 use shekyl_chain_sync::AheadOfClock;
 use shekyl_difficulty::FTL_SECONDS;
 use shekyl_p2p_session::Endpoint;
+use shekyl_timing_engine::Asleep;
 use shekyl_transport_layer::Direction;
 use shekyl_types::Timestamp;
 
@@ -45,11 +46,12 @@ pub(crate) const PEERS: usize = 3;
 /// time service is within a minute.
 pub(crate) const MARGIN_SECONDS: u64 = 60;
 
-/// How long one peer's refusal counts.
+/// How long one peer's refusal counts, in time the machine is awake.
 ///
 /// It bounds a false warning: a clock that is right, and three dialed peers
 /// that were wrong. A clock that is behind refuses again at each new
-/// block, about every two minutes, so its warning does not lapse.
+/// block, about every two minutes, so its warning does not lapse. A
+/// machine asleep refuses nothing, so its sleep does not age what it knew.
 pub(crate) const EVIDENCE_AGE: Duration = Duration::from_secs(60 * 60);
 
 /// The most peers kept. The estimate reads the smallest figure among them,
@@ -88,59 +90,67 @@ impl Dialed {
     }
 }
 
+/// The owner's now: its awake clock, and how long the machine has slept.
+///
+/// Both, because a peer's clock and this computer's run on through a sleep
+/// and the owner's does not.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Moment {
+    pub(crate) at: Instant,
+    pub(crate) asleep: Asleep,
+}
+
 /// A peer's newest header, and when it was read.
 #[derive(Clone, Copy, Debug)]
 struct Shown {
     newest: Timestamp,
-    at: Instant,
+    read: Moment,
 }
 
 impl Shown {
     /// How far ahead of `clock` this peer's newest header would be, had it
     /// been made as long after its timestamp as has passed since it was
-    /// read. It does not move as time passes, and it falls by exactly what
-    /// the clock is set forward.
-    fn ahead(&self, now: Instant, clock: Timestamp) -> u64 {
+    /// read, sleep included. It does not move as time passes, and it falls
+    /// by exactly what the clock is set forward.
+    fn ahead(&self, now: Moment, clock: Timestamp) -> u64 {
+        let slept = Duration::from_nanos(now.asleep.since(self.read.asleep));
+        let passed = self.awake(now).saturating_add(slept);
         self.newest
             .to_raw()
-            .saturating_add(now.saturating_duration_since(self.at).as_secs())
+            .saturating_add(passed.as_secs())
             .saturating_sub(clock.to_raw())
+    }
+
+    /// How long ago it was read, in time the machine was awake.
+    fn awake(&self, now: Moment) -> Duration {
+        now.at.saturating_duration_since(self.read.at)
     }
 }
 
-/// What the owner says when a warning starts or ends.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Said {
-    /// The clock appears to be behind by about this much.
-    Behind(Duration),
-    /// It no longer does.
-    Over,
-}
-
-/// The refusals by the clock, and whether they name it.
+/// The refusals by the clock, and what they say of it.
 #[derive(Debug, Default)]
 pub(crate) struct ClockWatch {
     shown: BTreeMap<Dialed, Shown>,
-    behind: Option<Duration>,
     logged: Option<Instant>,
 }
 
 impl ClockWatch {
     /// One refusal. Whether its line goes out at `warn`: not while the
-    /// warning stands, which says it better, and at most once in
+    /// warning is `standing`, which says it better, and at most once in
     /// [`LINE_EVERY`].
     pub(crate) fn refused(
         &mut self,
         endpoint: Option<&Endpoint>,
         dated: AheadOfClock,
-        now: Instant,
+        now: Moment,
+        standing: bool,
     ) -> bool {
         if let Some(peer) = endpoint.and_then(Dialed::of) {
             if !self.shown.contains_key(&peer) && self.shown.len() >= KEPT {
                 let oldest = self
                     .shown
                     .iter()
-                    .min_by_key(|(_, shown)| shown.at)
+                    .min_by_key(|(_, shown)| shown.read.at)
                     .map(|(peer, _)| *peer);
                 if let Some(oldest) = oldest {
                     self.shown.remove(&oldest);
@@ -150,50 +160,37 @@ impl ClockWatch {
                 peer,
                 Shown {
                     newest: dated.newest,
-                    at: now,
+                    read: now,
                 },
             );
         }
         let due = self
             .logged
-            .is_none_or(|last| now.saturating_duration_since(last) >= LINE_EVERY);
-        if self.behind.is_some() || !due {
+            .is_none_or(|last| now.at.saturating_duration_since(last) >= LINE_EVERY);
+        if standing || !due {
             return false;
         }
-        self.logged = Some(now);
+        self.logged = Some(now.at);
         true
     }
 
-    /// Weigh what stands against the clock as it reads now. `Some` when the
-    /// warning starts or ends.
+    /// How far behind the clock appears to be as it reads now, or `None`
+    /// when too few peers show it.
     ///
     /// The figure is the smallest among the peers counted, so no one of
     /// them can raise it by dating a header far ahead.
-    pub(crate) fn weigh(&mut self, now: Instant, clock: Timestamp) -> Option<Said> {
+    pub(crate) fn behind(&mut self, now: Moment, clock: Timestamp) -> Option<Duration> {
         let counts = FTL_SECONDS.saturating_add(MARGIN_SECONDS);
         self.shown.retain(|_, shown| {
-            now.saturating_duration_since(shown.at) < EVIDENCE_AGE
-                && shown.ahead(now, clock) >= counts
+            shown.awake(now) < EVIDENCE_AGE && shown.ahead(now, clock) >= counts
         });
-        let was = self.behind;
-        self.behind = if self.shown.len() < PEERS {
-            None
-        } else {
-            self.shown
-                .values()
-                .map(|shown| Duration::from_secs(shown.ahead(now, clock)))
-                .min()
-        };
-        match (was, self.behind) {
-            (None, Some(behind)) => Some(Said::Behind(behind)),
-            (Some(_), None) => Some(Said::Over),
-            (None, None) | (Some(_), Some(_)) => None,
+        if self.shown.len() < PEERS {
+            return None;
         }
-    }
-
-    /// How far behind the clock appears to be, while the warning stands.
-    pub(crate) const fn behind(&self) -> Option<Duration> {
-        self.behind
+        self.shown
+            .values()
+            .map(|shown| Duration::from_secs(shown.ahead(now, clock)))
+            .min()
     }
 }
 

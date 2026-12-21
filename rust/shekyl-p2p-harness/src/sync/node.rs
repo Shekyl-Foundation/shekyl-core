@@ -567,6 +567,13 @@ impl Node {
         let _gone = nudge.deregister();
     }
 
+    /// The machine sleeps for `by`: the hand clock's sleep total grows and
+    /// its instant stays, as across a real sleep. The engine does not wake.
+    pub fn sleep_machine(&self, by: Duration) {
+        self.clock
+            .sleep(u64::try_from(by.as_nanos()).unwrap_or(u64::MAX));
+    }
+
     /// How the node's owner ended, once it has: `None` while it runs.
     ///
     /// # Panics

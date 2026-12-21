@@ -97,7 +97,7 @@ use tracing::Instrument;
 
 use crate::bundles::{relay_message, relayed, serve_bundle_bodies};
 use crate::caps::{read_bodies_cap, stall_cause, CapDisposition, CapNotRead};
-use crate::clock::{spoken, ClockWatch, Said};
+use crate::clock::{spoken, ClockWatch, Moment};
 use crate::executor::{Executor, ProveFault};
 use crate::outcome;
 use crate::port::Inbound;
@@ -107,6 +107,7 @@ use crate::serve::{
 };
 use crate::session::Session;
 use crate::transit::{micros, Transit};
+use crate::warning::{Edge, Warnings};
 use shekyl_chain_sync::{
     AheadOfClock, BoundArrival, CapUnread, ClaimError, Command, Declaration, Event, Job, Outcome,
     PeerClaim, Proved, Requesting, SpanOn, Sync as Model, SyncState, SyncView,
@@ -489,6 +490,8 @@ enum Wake {
     Request(Session, u64),
     /// A refused latch write's retry: [`Event::AlarmRetry`].
     AlarmRetry,
+    /// The standing warnings are weighed again ([`Warnings::next_wake`]).
+    Warnings,
 }
 
 /// An offer waiting on the entry.
@@ -663,6 +666,8 @@ struct Owner<C: Clock + Clone, R> {
     /// The headers refused by this node's clock. The operator is told what
     /// it says; nothing the owner decides reads it.
     clock: ClockWatch,
+    /// What the operator is being warned of.
+    warnings: Warnings,
 }
 
 /// One 2016 this owner sent: the block whose section names the bodies, and
@@ -759,6 +764,7 @@ where
         memo: DrawableMemo::new(),
         named_stall: None,
         clock: ClockWatch::default(),
+        warnings: Warnings::new(),
     };
     // The fill does not exist yet: the frontier is genesis (§4.7).
     owner.event(Event::Fill {
@@ -1773,6 +1779,10 @@ where
                     self.event(Event::Deadline { session, request });
                 }
                 Wake::AlarmRetry => self.alarm_retry(),
+                Wake::Warnings => {
+                    self.warnings.woken(self.now());
+                    self.publish_warnings();
+                }
             }
         }
         self.rearm();
@@ -1801,7 +1811,9 @@ where
         let endpoint = self.sessions.get(&session).map(|held| *held.endpoint());
         let past = |at: Timestamp| at.to_raw().saturating_sub(dated.clock.to_raw());
         let (header, newest) = (past(dated.header), past(dated.newest));
-        if self.clock.refused(endpoint.as_ref(), dated, self.now()) {
+        let standing = self.warnings.clock.standing().is_some();
+        let now = self.moment();
+        if self.clock.refused(endpoint.as_ref(), dated, now, standing) {
             tracing::warn!(
                 %session,
                 header_ahead_s = header,
@@ -1819,29 +1831,49 @@ where
         }
     }
 
-    /// Weigh the refusals against the clock as it reads now, publish what
-    /// they say, and tell the operator once when that starts and once when
-    /// it ends.
+    /// The owner's now, with the sleep its own clock leaves out.
+    fn moment(&self) -> Moment {
+        Moment {
+            at: self.now(),
+            asleep: self.timer.clock().asleep(),
+        }
+    }
+
+    /// Weigh every standing warning, tell the operator of each that begins
+    /// or ends, publish what they say, and arm the wake that weighs them
+    /// again. After everything the owner handles, and at that wake.
+    fn publish_warnings(&mut self) {
+        self.publish_clock();
+        self.publish_view();
+        if let Some(at) = self.warnings.next_wake(self.now()) {
+            self.arm_wake(at, Wake::Warnings);
+        }
+    }
+
+    /// Weigh the refusals against the clock as it reads now. A clock that
+    /// does not read says nothing, and what stood stands.
     fn publish_clock(&mut self) {
+        // The clock first: a sleep between the two reads then makes the
+        // figure larger for one weighing, and never ends the warning.
         let Ok(wall) = self.executor.wall() else {
             return;
         };
-        match self.clock.weigh(self.now(), wall) {
-            Some(Said::Behind(behind)) => tracing::warn!(
+        let reading = self.clock.behind(self.moment(), wall);
+        match (self.warnings.clock.weigh(reading), reading) {
+            (Some(Edge::Begins), Some(behind)) => tracing::warn!(
                 target: "global",
                 "This computer's clock appears to be about {} behind other nodes' clocks. This node cannot accept new blocks until it is corrected. Check this computer's date and time.",
                 spoken(behind)
             ),
-            Some(Said::Over) => tracing::info!(
+            (Some(Edge::Over), _) => tracing::info!(
                 target: "global",
                 "This computer's clock no longer appears to be behind other nodes' clocks."
             ),
-            None => {}
+            (Some(Edge::Begins) | None, _) => {}
         }
-        let behind = self.clock.behind();
         self.published.clock_tx.send_if_modified(|current| {
-            let moved = *current != behind;
-            *current = behind;
+            let moved = *current != reading;
+            *current = reading;
             moved
         });
     }
@@ -1867,19 +1899,22 @@ where
                 Err(err) => tracing::error!(%err, "the sync profile did not encode"),
             }
         }
-        let was = self.published.view_tx.borrow().stalled;
-        if view.stalled && !was {
-            let fork = self.sync.uncapped();
-            let clock = self.clock.behind();
-            let cause = stall_cause(fork, self.live_stall_fault(fork), clock);
-            tracing::warn!(
-                target_height = ?view.target.tip(),
-                sessions = view.sessions.len(),
-                %cause,
-                "sync is stalled"
-            );
-        } else if was && !view.stalled {
-            tracing::info!(sessions = view.sessions.len(), "sync is no longer stalled");
+        match self.warnings.stall.weigh(view.stalled.then_some(())) {
+            Some(Edge::Begins) => {
+                let fork = self.sync.uncapped();
+                let clock = self.warnings.clock.standing().copied();
+                let cause = stall_cause(fork, self.live_stall_fault(fork), clock);
+                tracing::warn!(
+                    target_height = ?view.target.tip(),
+                    sessions = view.sessions.len(),
+                    %cause,
+                    "sync is stalled"
+                );
+            }
+            Some(Edge::Over) => {
+                tracing::info!(sessions = view.sessions.len(), "sync is no longer stalled");
+            }
+            None => {}
         }
         self.published.view_tx.send_if_modified(|current| {
             if *current == view {
@@ -2050,8 +2085,7 @@ where
             self.event(held);
         }
         self.publish_frontier();
-        self.publish_clock();
-        self.publish_view();
+        self.publish_warnings();
     }
 
     /// Offer bound arrivals to the entry. A refused span answers every

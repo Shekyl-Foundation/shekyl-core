@@ -540,9 +540,11 @@ async fn a_forged_header_closes_on_its_first_real_hash() {
 /// Two do not name it. The first header past the limit is minutes ahead
 /// and the newest is a day ahead: the figure is the newest's. What the
 /// node reports of its sync does not follow the warning, and the warning
-/// ends an hour after the last refusal.
+/// ends an hour after the last refusal, with no session open and nobody
+/// connecting.
 ///
-/// Red edits: publish nothing; read the endpoint after the close.
+/// Red edits: publish nothing; read the endpoint after the close; arm no
+/// wake for the warning.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn peers_a_day_ahead_name_the_clock_and_are_closed_as_before() {
     const DAY: u64 = 86_400;
@@ -603,8 +605,32 @@ async fn peers_a_day_ahead_name_the_clock_and_are_closed_as_before() {
         node.state()
     );
 
-    node.advance(Duration::from_secs(3_600));
-    node.connect(Box::new(Silent), None).await;
+    // Half an hour spends every deadline the closed sessions left. The
+    // node's timer moved and its wall clock did not, so the figure grows by
+    // as much once the owner has weighed it.
+    let half = Duration::from_secs(1_800);
+    node.advance(half);
+    assert!(
+        node.wait(LIMIT, |node| {
+            node.clock_behind()
+                .is_some_and(|now| now > behind + half / 2)
+        })
+        .await,
+        "a standing warning was not weighed again"
+    );
+    // From here only the warning's own wake weighs it. It counts a sleep,
+    // which its refusals do not age by.
+    node.sleep_machine(half * 2);
+    node.advance(half / 2);
+    assert!(
+        node.wait(LIMIT, |node| {
+            node.clock_behind()
+                .is_some_and(|now| now > behind + half * 3)
+        })
+        .await,
+        "the sleep was not counted"
+    );
+    node.advance(half / 2);
     assert!(
         node.wait(LIMIT, |node| node.clock_behind().is_none()).await,
         "a warning nothing renewed stands"
