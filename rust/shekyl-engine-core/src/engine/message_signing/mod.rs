@@ -56,7 +56,7 @@
 //! in front of it. Verify takes the address's [`BoundClassicalSegment`]
 //! — keys and bound bytes are the same object.
 
-use shekyl_address::{BoundClassicalSegment, ShekylAddress};
+use shekyl_address::{BoundClassicalSegment, ShekylAddress, MAX_ADDRESS_LEN};
 use shekyl_crypto_pq::message_signing::{self, MessageSigError};
 use shekyl_engine_file::WalletFile;
 
@@ -67,6 +67,39 @@ use super::signer::EngineSignerKind;
 use super::traits::key::KeyEngine;
 use super::traits::{DaemonEngine, EconomicsEngine, PendingTxEngine, RefreshEngine};
 use super::Engine;
+use crate::wallet_rpc_limits::{json_request_len, JSON_ESCAPE_MAX, WALLET_RPC_BODY_LIMIT};
+
+/// The longest message this wallet signs, in bytes of UTF-8: the longest
+/// whose `verify_message` request, with the longest address and the longest
+/// signature beside it, fits [`WALLET_RPC_BODY_LIMIT`]. A longer one would
+/// have a signature no wallet RPC can check. [`verify_message`] itself has
+/// no such bound: a caller that holds the message already has it.
+pub const MAX_SIGNED_MESSAGE_BYTES: usize =
+    (WALLET_RPC_BODY_LIMIT - verify_request_len(0)) / JSON_ESCAPE_MAX;
+
+/// The size of a `verify_message` request whose message takes `message`
+/// bytes as written in JSON.
+const fn verify_request_len(message: usize) -> usize {
+    json_request_len(
+        "verify_message",
+        &[
+            ("address", MAX_ADDRESS_LEN),
+            ("message", message),
+            (
+                "signature",
+                message_signing::MSG_SIG_ARMOR.max_armored_len(),
+            ),
+        ],
+    )
+}
+
+// The cap fits, and one more byte does not.
+const _: () = assert!(
+    verify_request_len(MAX_SIGNED_MESSAGE_BYTES * JSON_ESCAPE_MAX) <= WALLET_RPC_BODY_LIMIT
+);
+const _: () = assert!(
+    verify_request_len((MAX_SIGNED_MESSAGE_BYTES + 1) * JSON_ESCAPE_MAX) > WALLET_RPC_BODY_LIMIT
+);
 
 /// Explicit data dependencies of the message-signing workflow.
 ///
@@ -92,6 +125,18 @@ pub enum SignMessageError {
     /// again" (rule 82).
     #[error("wallet session ended — close and reopen the wallet, then sign again")]
     WalletSessionEnded,
+    /// The message is longer than [`MAX_SIGNED_MESSAGE_BYTES`]. Nothing was
+    /// signed.
+    #[error(
+        "the message is {len} bytes and the longest this wallet signs is {max}: \
+         a longer one could not be checked through the wallet RPC"
+    )]
+    MessageTooLong {
+        /// The refused message's length in bytes.
+        len: usize,
+        /// The bound.
+        max: usize,
+    },
     /// Any other key-actor refusal, carried as its rendered message
     /// (`KeyEngineError` is crate-private, the same disposition
     /// [`super::proofs::ProofsError`] uses).
@@ -160,12 +205,19 @@ fn bound_segment(ctx: &MessageSignCtx<'_>) -> Result<BoundClassicalSegment, Sign
 ///
 /// # Errors
 ///
-/// See [`SignMessageError`]: key-actor failures, crypto refusals, and
+/// See [`SignMessageError`]: a message over
+/// [`MAX_SIGNED_MESSAGE_BYTES`], key-actor failures, crypto refusals, and
 /// wallet-state corruption.
 pub(crate) async fn sign_message(
     ctx: &MessageSignCtx<'_>,
     message: &[u8],
 ) -> Result<String, SignMessageError> {
+    if message.len() > MAX_SIGNED_MESSAGE_BYTES {
+        return Err(SignMessageError::MessageTooLong {
+            len: message.len(),
+            max: MAX_SIGNED_MESSAGE_BYTES,
+        });
+    }
     let network = ctx.network;
     let segment = bound_segment(ctx)?;
 

@@ -28,8 +28,7 @@ use crate::rpc_client::{RpcError, RpcSession};
 
 /// Refuse `@path` signature files larger than this. Any valid armored
 /// signature fits the decoder's own 64 KiB encoded ceiling
-/// (`MSG_SIG_MAX_ENCODED_LEN`, checked before whitespace filtering), so
-/// twice that is generous slack for the prefix and mail-wrap whitespace
+/// (`MSG_SIG_MAX_ENCODED_LEN`, counted without whitespace), so twice that is generous slack for the prefix and mail-wrap whitespace
 /// while keeping a typo'd path (a device node, a giant log) from being
 /// read to EOF and shipped to the server just to bounce.
 const SIG_FILE_MAX_BYTES: usize = 2 * shekyl_crypto_pq::message_signing::MSG_SIG_MAX_ENCODED_LEN;
