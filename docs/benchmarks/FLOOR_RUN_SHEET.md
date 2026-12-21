@@ -351,6 +351,13 @@ Compare p1 to full-zone bytes per 120 s and 1.5 times that rate, before and
 after section bytes. Report p10-rate propagation time per hop alongside
 end-to-end observed hop times (including request round trips).
 
+Run `scripts/bench/ba_t49_report.py` with the attempts JSONL for one line.
+It reports the unshaped and control observations by size, direction and
+missing fraction, with peer, day and window coverage. Lower-tail rates use
+the empirical inverse CDF over completed transfers. Read them alongside
+the failure count. The 0.8 and 2.5 MB section cases charge the scenario's
+additional bytes when they must cross that link.
+
 The compact announcement (2008) carries section references. Bundle relay
 (2015) can put bodies at an eligible peer ahead of the block. A receiver
 missing bodies requests them by hash (2016/2017). Account for references
