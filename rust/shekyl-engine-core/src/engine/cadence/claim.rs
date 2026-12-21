@@ -66,14 +66,20 @@ pub(crate) struct ClaimLegState {
     /// or a pending claim, so those retry on the next chain advance instead
     /// of waiting a close.
     pub(crate) evaluated_at_epoch: Option<u64>,
+    /// The stopped slots as of that evaluation. A stop saved since ends its
+    /// quiet: the persona may have claimed as a serving one, and its exit
+    /// waits for an evaluation that finds nothing owed. A slot that left the
+    /// set, because its persona retired, does not: it is owed nothing more.
+    pub(crate) evaluated_stops: BTreeSet<u32>,
     /// Per claimant, the settled epoch of its own last completed
     /// evaluation, so a fire retried because another claimant faulted or
     /// yielded does not evaluate one that already completed this close. A
     /// stopped persona completes only when no claim is owed: one that sent a
     /// claim is evaluated again until the claim has settled, because its
-    /// exit and its drain wait for that. A serving persona whose claim the
-    /// node only queued is evaluated again in the same way
-    /// ([`claim_completes`]).
+    /// exit and its drain wait for that. One that completed while serving,
+    /// by sending a claim, is due again once it is stopped. A serving persona
+    /// whose claim the node only queued never completed: it is evaluated
+    /// again until the claim has settled ([`claim_completes`]).
     pub(crate) completed: BTreeMap<PSlot, u64>,
     /// Per persona, its last `ValueDeferred` set, `(epoch, reward)` — kept
     /// because the reward is recomputed inside derivation and is no longer
@@ -107,8 +113,8 @@ pub(crate) struct ClaimLegState {
 /// Fire shape, in order:
 ///
 /// 1. **Once per close:** no-op unless the settled epoch advanced past the
-///    last completed evaluation (or a prior fire faulted/yielded — those
-///    retry every advance).
+///    last completed evaluation, or a persona was stopped since it (or a
+///    prior fire faulted/yielded — those retry every advance).
 /// 2. **Staker, and its claimants:** a non-staker produces no claim
 ///    observations at all (the board reads "not watched", honestly). The
 ///    claimants are the serving persona and every stopped persona still
@@ -244,6 +250,7 @@ pub(crate) fn evaluation_complete(
     alarms: &OperatorAlarms,
     settled: u64,
     claimants: &BTreeSet<PSlot>,
+    stopped: &BTreeSet<u32>,
 ) {
     let mut s = state.lock().expect("claim leg state lock");
     let departed: Vec<PSlot> = s
@@ -268,6 +275,7 @@ pub(crate) fn evaluation_complete(
     }
     s.completed.retain(|slot, _| claimants.contains(slot));
     s.evaluated_at_epoch = Some(settled);
+    s.evaluated_stops.clone_from(stopped);
     s.consecutive_faults = 0;
     s.warned.clear();
     // The sweeps are the forfeit floor. Arm the row even when nothing was
@@ -386,14 +394,6 @@ where
             // the once-per-close return, and with no engine: the alarm's
             // own epoch decides.
             shekyl_operator_alarm::serving_awake::epoch_reached(&alarms, settled);
-            {
-                let s = state.lock().expect("claim leg state lock");
-                // Once per close — unless the last fire faulted or yielded,
-                // which retry on every advance rather than waiting a close.
-                if s.consecutive_faults == 0 && s.evaluated_at_epoch == Some(settled) {
-                    return;
-                }
-            }
             let Some(engine) = weak.upgrade() else {
                 return;
             };
@@ -407,6 +407,18 @@ where
                     return;
                 };
                 let stopped = g.ledger.stopped_slots();
+                {
+                    let s = state.lock().expect("claim leg state lock");
+                    // Once per close — unless a persona was stopped since, or
+                    // the last fire faulted or yielded, which retry on every
+                    // advance rather than waiting a close.
+                    if s.consecutive_faults == 0
+                        && s.evaluated_at_epoch == Some(settled)
+                        && stopped.is_subset(&s.evaluated_stops)
+                    {
+                        return;
+                    }
+                }
                 let records = (!stopped.is_empty()).then(|| g.sealed_staking_records());
                 (
                     stake,
@@ -452,13 +464,20 @@ where
                     let sweep = s.held.keys().next().is_some();
                     drop(s);
                     if sweep {
-                        evaluation_complete(&state, &alarms, settled, &claimants);
+                        evaluation_complete(&state, &alarms, settled, &claimants, &stopped);
                     }
                     return;
                 }
                 claimants
                     .iter()
-                    .filter(|slot| s.completed.get(slot) != Some(&settled))
+                    .filter(|slot| {
+                        // A stopped persona is done only once it was found
+                        // owed nothing: a claim it sent while serving is not
+                        // that finding.
+                        s.completed.get(slot) != Some(&settled)
+                            || (stopped.contains(&slot.index())
+                                && pending_gate.no_claim_owed(**slot, settled).is_none())
+                    })
                     .copied()
                     .collect()
             };
@@ -476,7 +495,7 @@ where
                 return;
             }
             if due.is_empty() {
-                return evaluation_complete(&state, &alarms, settled, &claimants);
+                return evaluation_complete(&state, &alarms, settled, &claimants, &stopped);
             }
 
             let estimates = match daemon.get_fee_estimates().await {
@@ -558,7 +577,7 @@ where
                 }
             }
             if every_one_completed {
-                evaluation_complete(&state, &alarms, settled, &claimants);
+                evaluation_complete(&state, &alarms, settled, &claimants, &stopped);
             }
         })
     }

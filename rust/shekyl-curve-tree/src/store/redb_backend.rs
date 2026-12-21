@@ -24,7 +24,7 @@ use crate::types::{
     BlockHash, BlockHeight, BlockHeightKey, Gindex, GindexKey, LeafEntry, TargetKind, TreePosition,
     TreePositionKey,
 };
-use shekyl_fcmp::tree::{hash_grow_selene, selene_hash_init, SCALARS_PER_LEAF};
+use shekyl_fcmp::tree::{is_canonical_selene_scalar, selene_hash_init};
 
 const LEAVES_TABLE: TableDefinition<TreePositionKey, &[u8; 128]> = TableDefinition::new("leaves");
 const LEAF_META_TABLE: TableDefinition<TreePositionKey, &[u8; 192]> =
@@ -3034,16 +3034,13 @@ fn recompute_next_freeze_seg(
     Ok(next)
 }
 
-/// Whether `leaf` is four canonical Selene scalars, judged by the same
-/// primitive the root hot path uses (`hash_grow_selene` fails on any
-/// non-canonical child scalar). One Selene hash per leaf — negligible next
-/// to the root recomputation each appended leaf already participates in.
+/// Whether `leaf` is four canonical Selene scalars, by the test the tree's
+/// hash applies to each child ([`is_canonical_selene_scalar`]). It decodes
+/// and does not hash: the store asks this of every leaf twice, once pending
+/// and once drained, and a hash each time cost more than building the leaf.
 fn leaf_bytes_are_canonical(leaf: &[u8; 128]) -> bool {
-    let mut scalars = [[0u8; 32]; SCALARS_PER_LEAF];
-    for (scalar, chunk) in scalars.iter_mut().zip(leaf.chunks_exact(32)) {
-        scalar.copy_from_slice(chunk);
-    }
-    hash_grow_selene(&selene_hash_init(), 0, &[0u8; 32], &scalars).is_some()
+    let (scalars, rest) = leaf.as_chunks::<32>();
+    rest.is_empty() && scalars.iter().all(is_canonical_selene_scalar)
 }
 
 fn read_drain_height(txn: &redb::WriteTransaction, tree_pos: u64) -> Result<u64, StoreError> {
@@ -3393,6 +3390,31 @@ mod tests {
             "aborted batch must not partially land"
         );
         assert_eq!(store.sync_tip_height().unwrap(), BlockHeight::from_raw(0));
+    }
+
+    /// The leaf check is the tree hash's own: at each of a leaf's scalars it
+    /// takes the field's largest element and refuses the modulus, exactly
+    /// where `hash_grow_selene` does.
+    #[test]
+    fn a_leaf_is_canonical_exactly_where_the_tree_hash_takes_it() {
+        // 2^255 - 19, little-endian: the Selene scalar field's modulus.
+        let mut modulus = [0xff; 32];
+        modulus[0] = 0xed;
+        modulus[31] = 0x7f;
+        let mut largest = modulus;
+        largest[0] = 0xec;
+        let hashes = |leaf: &[u8; 128]| {
+            let (scalars, _) = leaf.as_chunks::<32>();
+            shekyl_fcmp::tree::hash_grow_selene(&selene_hash_init(), 0, &[0; 32], scalars).is_some()
+        };
+        for at in 0..shekyl_fcmp::tree::SCALARS_PER_LEAF {
+            for (scalar, canonical) in [(largest, true), (modulus, false), ([0xff; 32], false)] {
+                let mut leaf = sample_entry(0, 0).leaf;
+                leaf[at * 32..][..32].copy_from_slice(&scalar);
+                assert_eq!(leaf_bytes_are_canonical(&leaf), canonical, "scalar {at}");
+                assert_eq!(hashes(&leaf), canonical, "the tree hash, scalar {at}");
+            }
+        }
     }
 
     #[test]

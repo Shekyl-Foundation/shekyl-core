@@ -56,20 +56,13 @@ fn fee_does_not_fit() -> FeeEstimatorError {
     }
 }
 
-/// The [`p_lane_fee`] of `weight_at`'s weight, converged on the fee varint.
-///
-/// `weight_at` is the transaction's weight paying a candidate fee. A `None`
-/// from it, or a product that does not fit, is [`fee_does_not_fit`].
-fn converge(
-    estimates: ValidatedFeeEstimates,
-    weight_at: impl Fn(u64) -> Option<u64>,
-) -> Result<AtomicUnits, FeeEstimatorError> {
-    shekyl_tx_weight::converge_fee_by(weight_at, 0, |weight| {
+/// [`p_lane_fee`] as the pricer of the shared fee loops
+/// ([`shekyl_tx_weight::converge_fee_by`]). `None` when the fee does not fit.
+fn pricer(estimates: ValidatedFeeEstimates) -> impl Fn(u64) -> Option<u64> {
+    move |weight| {
         let weight = usize::try_from(weight).ok()?;
         p_lane_fee(estimates, weight).ok().map(AtomicUnits::to_raw)
-    })
-    .map(AtomicUnits::from_raw)
-    .ok_or_else(fee_does_not_fit)
+    }
 }
 
 /// The `P`-lane fee for a transaction of `weight`: the [`P_LANE_TIER`] rate
@@ -238,13 +231,9 @@ impl PLaneShape {
     /// The shape's own fee: [`p_lane_fee`] on its weight, converged on
     /// the fee's varint the way the send path converges a fee.
     ///
-    /// A claim's fee also moves its loud amount, the mint less the fee, and
-    /// the other way: a higher fee can write that amount a byte shorter and
-    /// so ask for a lower fee. For a mint at such a step no fee is exactly
-    /// the rate on its own weight, and a loop on both would swing between
-    /// two. So the fee is converged at each width the amount can have, from
-    /// the shortest, and the claim pays the first that covers the width the
-    /// amount then has ([`Self::claim_fee`]).
+    /// A claim's fee also moves its loud amount, the mint less the fee:
+    /// [`shekyl_tx_weight::converge_claim_fee_by`], the rule the chain forge
+    /// prices its claims by too.
     ///
     /// # Errors
     ///
@@ -255,41 +244,25 @@ impl PLaneShape {
         estimates: ValidatedFeeEstimates,
     ) -> Result<PricedShape, FeeEstimatorError> {
         let fee = match self.leg {
-            PLaneLeg::Claim { total_reward, .. } => self.claim_fee(estimates, total_reward)?,
+            PLaneLeg::Claim { total_reward, .. } => shekyl_tx_weight::converge_claim_fee_by(
+                total_reward,
+                |fee, loud_width| u64::try_from(self.weight_with_loud_width(fee, loud_width)?).ok(),
+                pricer(estimates),
+            ),
             PLaneLeg::Drain | PLaneLeg::BondPost { .. } | PLaneLeg::Exit { .. } => {
-                converge(estimates, |fee| {
-                    u64::try_from(self.weight_paying(fee)?).ok()
-                })?
+                shekyl_tx_weight::converge_fee_by(
+                    |fee| u64::try_from(self.weight_paying(fee)?).ok(),
+                    0,
+                    pricer(estimates),
+                )
             }
-        };
+        }
+        .map(AtomicUnits::from_raw)
+        .ok_or_else(fee_does_not_fit)?;
         let weight = self
             .weight_paying(fee.to_raw())
             .ok_or_else(fee_does_not_fit)?;
         Ok(PricedShape { fee, weight })
-    }
-
-    /// The least fee that covers a claim's own weight ([`Self::price`]).
-    ///
-    /// The fee rises with the width it is converged at, and the amount left
-    /// narrows as the fee rises. So the first width that holds its amount is
-    /// the exact fee where there is one, and otherwise the fee of the wider
-    /// side of the step, which pays for one byte the claim does not have.
-    /// The mint's own width always holds, so the search ends.
-    fn claim_fee(
-        self,
-        estimates: ValidatedFeeEstimates,
-        total_reward: u64,
-    ) -> Result<AtomicUnits, FeeEstimatorError> {
-        use shekyl_wire::varint::varint_len;
-        for loud_width in varint_len(0)..=varint_len(total_reward) {
-            let fee = converge(estimates, |fee| {
-                u64::try_from(self.weight_with_loud_width(fee, loud_width)?).ok()
-            })?;
-            if varint_len(total_reward.saturating_sub(fee.to_raw())) <= loud_width {
-                return Ok(fee);
-            }
-        }
-        Err(fee_does_not_fit())
     }
 }
 
