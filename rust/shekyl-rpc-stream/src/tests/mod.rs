@@ -1039,6 +1039,8 @@ async fn a_progress_record_with_nothing_asked_ends_the_session() {
     let error = client.read_to_end(&mut got).await.unwrap_err();
     assert!(is::<RecordShapeRefused>(&error), "{error}");
     assert!(got.is_empty());
+    // A refused record is not the limit on silence.
+    assert!(!client.silence_mark().fell_silent());
 }
 
 /// A progress record inside an answer ends the session: once the answer's
@@ -1090,6 +1092,7 @@ async fn waited(
 #[tokio::test(start_paused = true)]
 async fn a_silent_node_ends_the_session_at_the_limit_and_progress_restarts_it() {
     let (mut node, mut client, mut feed) = node_sealer_and_client(true);
+    let silence = client.silence_mark();
     // Nothing asked: no limit but the idle.
     assert!(waited(&mut client, MISSED * 3).await.is_err());
 
@@ -1105,7 +1108,87 @@ async fn a_silent_node_ends_the_session_at_the_limit_and_progress_restarts_it() 
     let ended = waited(&mut client, MISSED)
         .await
         .expect("the session ends at the limit");
+    assert!(!silence.fell_silent());
     assert_eq!(ended.unwrap_err().kind(), io::ErrorKind::TimedOut);
+    // The session's opener can tell this end from the node closing.
+    assert!(silence.fell_silent());
+}
+
+/// An idle that ends a session with nothing asked is not the limit on
+/// silence: the mark says only that an owed answer did not come.
+#[tokio::test(start_paused = true)]
+async fn an_idle_end_with_nothing_asked_is_not_a_silent_node() {
+    let (_node, mut client, _feed) = node_sealer_and_client(true);
+    client.set_idle(MISSED * 2);
+    let ended = waited(&mut client, MISSED * 3)
+        .await
+        .expect("the idle ends the session");
+    assert_eq!(ended.unwrap_err().kind(), io::ErrorKind::TimedOut);
+    assert!(!client.silence_mark().fell_silent());
+}
+
+/// The node's side seals a progress record only between a question and the
+/// first byte of its answer, which is where the client reads one. Red
+/// edit: drop `asked` from `progress_step`, and the record sealed after the
+/// answer ends the client's session.
+#[tokio::test(start_paused = true)]
+async fn a_node_seals_progress_only_between_a_question_and_its_answer() {
+    let (mut client, mut node) = pair(1 << 20);
+    client.expect_progress(MISSED);
+    let sent = node.counters();
+
+    // Nothing asked.
+    assert!(!node.begin_progress().unwrap());
+
+    ask(&mut client).await;
+    let mut question = [0u8; 8];
+    node.read_exact(&mut question).await.unwrap();
+    for _ in 0..3 {
+        assert!(node.begin_progress().unwrap());
+        // A second one waits for the first to leave.
+        assert!(!node.begin_progress().unwrap());
+        node.flush().await.unwrap();
+    }
+    assert_eq!(sent.lock().unwrap().sent, [3, 0, 0]);
+    // The client has read nothing, and is still waiting.
+    assert!(waited(&mut client, MISSED / 3).await.is_err());
+
+    // One byte of the answer taken, not yet sealed: no progress record.
+    node.write_all(b"a").await.unwrap();
+    assert!(!node.begin_progress().unwrap());
+    node.flush().await.unwrap();
+    // The answer is sealed and gone, and nothing new is asked.
+    assert!(!node.begin_progress().unwrap());
+    assert_eq!(sent.lock().unwrap().sent, [4, 0, 0]);
+    assert_eq!(client.read_u8().await.unwrap(), b'a');
+
+    // The next question opens the window again.
+    ask(&mut client).await;
+    node.read_exact(&mut question).await.unwrap();
+    assert!(node.begin_progress().unwrap());
+    node.flush().await.unwrap();
+    assert!(waited(&mut client, MISSED / 3).await.is_err());
+}
+
+/// A progress record does not spend the claim the running call reads: a
+/// submission stays a submission after the node has sealed one. Red edit:
+/// clear the inbound shape when a record is installed.
+#[tokio::test]
+async fn a_progress_record_leaves_the_submission_claim() {
+    let (mut client, mut node) = pair(1 << 20);
+    client.expect_progress(MISSED);
+    let shape = node.inbound_shape();
+    client.submission_mark().arm();
+    client.write_all(&bytes(300)).await.unwrap();
+    client.flush().await.unwrap();
+    let mut got = vec![0u8; 300];
+    node.read_exact(&mut got).await.unwrap();
+    shape.note_message(0, 300);
+    assert!(shape.message_is_submission());
+    assert!(node.begin_progress().unwrap());
+    node.flush().await.unwrap();
+    assert!(shape.message_is_submission());
+    assert!(shape.ends_in_submission());
 }
 
 /// The answer's first record ends the wait: a client that has its answer

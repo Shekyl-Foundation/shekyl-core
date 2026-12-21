@@ -91,6 +91,24 @@ pub const WRITE_STALL: Duration = Duration::from_secs(4);
 /// their idle is the 4-second header timer.
 pub const RECORD_IDLE: Duration = Duration::from_secs(60 * 60);
 
+/// How often a node sends a progress record while a call runs and no answer
+/// has begun (`RPC_CHANNEL.md` `RT-O38`).
+///
+/// **Assumption** (Rick, 2026-12-21). Basis: it is the limit a call has
+/// when its caller names none (`CALL_WITHIN`), so a call that ends inside
+/// that limit sends no record and only the long calls do.
+pub const PROGRESS_INTERVAL: Duration = Duration::from_secs(30);
+
+/// How long a client waits in silence for an answer it is owed before it
+/// ends the session (`RPC_CHANNEL.md` `RT-O38`).
+///
+/// **Assumption** (Rick, 2026-12-21). Basis: three intervals, and the
+/// length of the keepalive's dead-path limit, so a dead node is noticed
+/// through Tor as soon as a dead path is noticed without it. `RT-P11`
+/// sets the figure by a rule fixed before its run: the longest first
+/// silence or later gap it measures, plus one [`PROGRESS_INTERVAL`].
+pub const PROGRESS_MISSED: Duration = Duration::from_secs(90);
+
 /// How much the adapter asks of the transport at once when reading.
 const READ_CHUNK: usize = 16 * 1024;
 
@@ -122,6 +140,25 @@ impl SubmissionMark {
     /// twice before classification arms one message.
     pub fn arm(&self) {
         self.0.store(true, Ordering::Release);
+    }
+}
+
+/// Whether a stream ended its own session because the answer it was owed
+/// did not come and no record of any kind did
+/// ([`RecordStream::expect_progress`]).
+///
+/// hyper owns the stream on its own task and reports any end as a closed
+/// connection. The session that opened the stream keeps this to tell its
+/// caller which end it was: the peer did not close, this side stopped
+/// waiting.
+#[derive(Clone, Debug)]
+pub struct SilenceMark(Arc<AtomicBool>);
+
+impl SilenceMark {
+    /// The stream ended the session at its limit on silence.
+    #[must_use]
+    pub fn fell_silent(&self) -> bool {
+        self.0.load(Ordering::Acquire)
     }
 }
 
@@ -273,6 +310,12 @@ pub struct RecordStream<T> {
     /// The reader's waker at its last pending read, woken when `owed`
     /// turns so the reader arms the limit that now applies.
     read_waker: Option<std::task::Waker>,
+    /// The peer has sent a data record and this side has sealed none
+    /// since. A progress record may be sealed only here
+    /// ([`Self::begin_progress`]).
+    asked: bool,
+    /// Set when the limit on silence ends the session ([`SilenceMark`]).
+    silent: Arc<AtomicBool>,
     write_wait: Option<Pin<Box<Sleep>>>,
     write_wait_for: Duration,
     #[cfg(test)]
@@ -354,6 +397,8 @@ impl<T: AsyncRead + AsyncWrite + Unpin> RecordStream<T> {
             progress: None,
             owed: false,
             read_waker: None,
+            asked: false,
+            silent: Arc::new(AtomicBool::new(false)),
             write_wait: None,
             write_wait_for: WRITE_STALL,
             #[cfg(test)]
@@ -415,6 +460,52 @@ impl<T: AsyncRead + AsyncWrite + Unpin> RecordStream<T> {
     /// asked waits its idle, as before.
     pub fn expect_progress(&mut self, missed: Duration) {
         self.progress = Some(missed);
+    }
+
+    /// Whether this stream ends its session at the limit on silence.
+    #[must_use]
+    pub fn silence_mark(&self) -> SilenceMark {
+        SilenceMark(Arc::clone(&self.silent))
+    }
+
+    /// Seal one progress record (`RPC_CHANNEL.md` `RT-O38`), when one may
+    /// go: the peer has asked, this side has taken no byte of its answer,
+    /// and no record is leaving. The caller is a node whose call is still
+    /// running, and it sends one every [`PROGRESS_INTERVAL`]. `true` means
+    /// a record now waits for the transport; the caller flushes it, under
+    /// [`WRITE_STALL`] as any record. `false` means none was sealed, and
+    /// there is nothing to flush for it.
+    ///
+    /// Whether the whole request has arrived and its call is running is
+    /// the caller's to know. What this stream holds to is the client's own
+    /// rule read from the other side: a progress record goes only between
+    /// a question and the first record of its answer. After a byte of the
+    /// answer, or with nothing asked, the client would refuse it and end
+    /// the session.
+    ///
+    /// # Errors
+    ///
+    /// The stream is already over, or the seal failed. Either ends it.
+    pub fn begin_progress(&mut self) -> io::Result<bool> {
+        let begun = self.progress_step();
+        if let Err(error) = &begun {
+            self.poisoned.get_or_insert(error.kind());
+        }
+        begun
+    }
+
+    fn progress_step(&mut self) -> io::Result<bool> {
+        if let Some(error) = self.poisoned_error() {
+            return Err(error);
+        }
+        if !self.asked || self.write_closed || !self.message.is_idle() || !self.out.is_empty() {
+            return Ok(false);
+        }
+        let wire = self.send.seal_progress().map_err(seal_error)?;
+        #[cfg(test)]
+        self.note_sent(CLOSE_CLASS, wire.len());
+        self.install_out(wire);
+        Ok(true)
     }
 
     /// The transport, once this stream's session is over. Nothing more is
@@ -587,6 +678,8 @@ impl<T: AsyncRead + AsyncWrite + Unpin> RecordStream<T> {
         self.note_sent(plan.class, wire.len());
         self.install_out(wire);
         self.set_owed(true);
+        // The answer has begun. No progress record follows it.
+        self.asked = false;
         Ok(())
     }
 
@@ -775,6 +868,7 @@ impl<T: AsyncRead + AsyncWrite + Unpin> RecordStream<T> {
                 // The answer has begun: nothing is owed until this side
                 // sends again.
                 self.set_owed(false);
+                self.asked = true;
                 if payload_len > 0 && opens {
                     self.origin = self.queued;
                 }
@@ -969,6 +1063,12 @@ impl<T: AsyncRead + AsyncWrite + Unpin> RecordStream<T> {
             }
         }
     }
+
+    /// The wait now armed is the limit on silence: an answer is owed, the
+    /// peer sends progress records, and no record has started.
+    fn waits_in_silence(&self) -> bool {
+        self.progress.is_some() && self.owed && self.wire_len == 0 && self.next_len.is_none()
+    }
 }
 
 fn poll_deadline(
@@ -1051,6 +1151,9 @@ impl<T: AsyncRead + AsyncWrite + Unpin> AsyncRead for RecordStream<T> {
                 cx,
                 "the channel session made no progress",
             ) {
+                if this.waits_in_silence() {
+                    this.silent.store(true, Ordering::Release);
+                }
                 return this.guard(Poll::Ready(timed_out));
             }
         } else if matches!(result, Poll::Ready(Ok(()))) {
