@@ -18,7 +18,7 @@ it, never a second copy:
 | Challenges, settlement, slash | [`design/ARCHIVAL_CHALLENGE_MECHANISM.md`](design/ARCHIVAL_CHALLENGE_MECHANISM.md) (derived assignment, 2-of-3 per epoch, whole-shard read verified per-tx); [`design/ARCHIVAL_SETTLEMENT_SO_D8_PROPOSAL.md`](design/ARCHIVAL_SETTLEMENT_SO_D8_PROPOSAL.md) (`SO-D8`) |
 | Bond wire, `P` FSM, bond-post kinds | [`design/ARCHIVAL_BOND_GATE4.md`](design/ARCHIVAL_BOND_GATE4.md); [`design/PHASE_2B_FSM_RETOOL.md`](design/PHASE_2B_FSM_RETOOL.md) |
 | The principal's lifecycle (stake in, release, drain) | [`design/PRINCIPAL_STAKE_LIFECYCLE.md`](design/PRINCIPAL_STAKE_LIFECYCLE.md) |
-| Reward emission and the reward formula | [`design/REWARD_EMISSION_LEG.md`](design/REWARD_EMISSION_LEG.md) (§4 three-channel stack, §4.0 `Curve` ∘ servo pin); [`design/ARCHIVAL_CONSENSUS_STATE.md`](design/ARCHIVAL_CONSENSUS_STATE.md) (`market_R` as a derived ledger count, §3.3) |
+| Reward emission and the reward formula | [`design/REWARD_EMISSION_LEG.md`](design/REWARD_EMISSION_LEG.md) (§4 the reward stack, §4.0 the linear-credit pin); [`design/ARCHIVAL_CONSENSUS_STATE.md`](design/ARCHIVAL_CONSENSUS_STATE.md) (`market_R` as a derived ledger count, §3.3) |
 | The `P` ↔ principal firewall | [`design/ARCHIVAL_FIREWALL_GATE6.md`](design/ARCHIVAL_FIREWALL_GATE6.md) |
 | Foundation seed nodes, `CompleteTree`, nominal bond, slash chain, key rotation | §*Foundation seed nodes* here; [`design/ARCHIVAL_BOND_GATE4.md`](design/ARCHIVAL_BOND_GATE4.md) §4.2 and §8.1; disclosure posture in [`design/FOUNDATION_ARCHIVAL_DISCLOSURE.md`](design/FOUNDATION_ARCHIVAL_DISCLOSURE.md) |
 | Economics validation | [`design/STAKER_ARCHIVAL_SIM.md`](design/STAKER_ARCHIVAL_SIM.md) (sealed 2026-06-16, §L18) |
@@ -749,7 +749,7 @@ weaken, its subject ceased to exist. Reopened and ratified 2026-09-20. **The
 fence was not indecision — it was a dependency**, and tabling rather than
 deciding is what let the ruling be taken cleanly once the dependency cleared.
 
-### The reward curve — retention, scarcity, banded plateau-cap
+### How work is paid — retention, scarcity, linear credit
 
 - **Reward retention, not retrieval.** "Work" means **proven retention** —
   scarcity-weighted challenge passes over time — **not** query-serving volume.
@@ -763,36 +763,24 @@ deciding is what let the ruling be taken cleanly once the dependency cleared.
   **whole shard** verified per transaction, so there is no challengeable subset
   to store ([`design/ARCHIVAL_CHALLENGE_MECHANISM.md`](design/ARCHIVAL_CHALLENGE_MECHANISM.md)
   §2; `PDM-Q6`).
-- **Two composing layers.** The per-shard `1/R` inverse-replication price already
-  does coverage *and* self-suppression (you become a replica when you hold a shard:
-  pick up a singleton and you halve its per-shard reward; pile onto a covered shard
-  and you earn almost nothing). Its job is **coverage**. The per-staker curve's only
-  job is **bounding the aggregate** a single holder accumulates — it does not drive
-  coverage, so a capped staker declining shard *S* simply leaves *S* scarce, paying
-  more, for someone else. The two compose into "every shard covered, spread across
-  many holders, none holding everything."
-- **Shape: concave-to-plateau, and banded — for provability, not economics.** Per-shard
-  scarcity composes into `work_P = Σ scarcity·serve_credit_bit`; the **genesis-pinned**
-  payout is `reward_P = budget · Curve(work_P) / Σ_{P'∈Market} Curve(work_{P'})` (cap in
-  the **numerator**, normalize by summed capped work — **not** `Curve(budget·work/Σwork)`,
-  which strands budget when caps bind). See [`design/REWARD_EMISSION_LEG.md`](design/REWARD_EMISSION_LEG.md)
-  §4.0. Every input is **public**, so `Curve` and `Σwork` are recomputed by verifiers. A smooth log/sqrt is a
-  bad choice (transcendental-in-circuit if ever proven; awkward to recompute
-  deterministically across implementations); a **piecewise-linear banded curve** is
-  right — a few work-bands with monotonically decreasing marginal rates, top band
-  → 0. That is the **plateau-cap**, it reuses the decade-log band machinery already
-  used for the rate servo, and "more work = more reward, bounded" falls straight out
-  of decreasing-slope segments ending in a flat cap.
-- **Declining tail held in reserve.** A tail that *reduces* reward past the peak is
-  stronger anti-hoarding but its failure mode is active shedding (stakers drop shards
-  to climb back to the optimum) — the coverage gap reached by abandonment rather
-  than passive non-pickup, worse in thin-population regimes. Default to the
-  plateau-cap; reserve the declining tail for if cap-evasion proves live, gated on
-  population so it cannot bite during thin coverage.
+- **Scarcity does the spreading.** The per-shard `1/R` inverse-replication price
+  covers the archive and limits crowding at once: you become a replica when you
+  hold a shard, so picking up a singleton halves its per-shard reward, and piling
+  onto a well-covered shard earns almost nothing.
+- **Credit is linear, with no cap per staker.** A per-staker cap is refused, for
+  three reasons ([`design/ARCHIVAL_WORK_PRECISION_AND_ESCALATION.md`](design/ARCHIVAL_WORK_PRECISION_AND_ESCALATION.md)
+  §12.8, §12.9). The bond is priced per shard, so splitting a holding across many
+  bonds escapes a per-bond cap at no extra bond. The firewall keeps one owner's
+  bonds unlinkable, so nothing above the bond can enforce it. And where it bound,
+  on archivers that did not split, it raised an output-stuffer's return. One
+  holder's size is limited by the wire's limit on shards per bond and by the bond
+  each shard needs.
+- **Every input is public,** so verifiers recompute each payout, in integers.
+
 The landed formula is [`design/REWARD_EMISSION_LEG.md`](design/REWARD_EMISSION_LEG.md)
-§4: `work_P(E) = Σ_s scarcity(s,E) · serve_credit_bit(P,s,E)` with the
-three-channel `scarcity`, and `reward_P = budget · Curve(work_P) / Σ Curve(work)`
-(§4.0, cap in the numerator, market-only denominator).
+§4: `work_P(E) = Σ_s scarcity(s,E) · serve_credit_bit(P,s,E)`, with
+`scarcity = g(age) / R_market`, and `reward_P = budget · work_P / Σ work`
+(§4.0, market-only denominator).
 
 ### What this dissolves (the convergence)
 
@@ -814,8 +802,8 @@ what kills silent inflation.
 Seven gates stood between this rebasing and consensus-real. Each is closed;
 the ruling lives where it was made:
 
-1. **`Σwork` supply-safety servo** — `reward_P = budget · Curve(work_P) / Σ_{P'∈Market} Curve(work_{P'})`,
-   cap in the numerator, market-only denominator, full budget distributed;
+1. **`Σwork` supply-safety servo** — `reward_P = budget · work_P / Σ_{P'∈Market} work_{P'}`,
+   linear credit, market-only denominator, full budget distributed;
    differencing-clean because every input is continuously public.
    [`design/REWARD_EMISSION_LEG.md`](design/REWARD_EMISSION_LEG.md) §4.0 (E-1).
 2. **Retention-proof soundness (loud 8c)** —
@@ -968,8 +956,8 @@ owner:
   epoch, 2-of-3 ([`design/ARCHIVAL_CHALLENGE_MECHANISM.md`](design/ARCHIVAL_CHALLENGE_MECHANISM.md)
   §3); `MAX_CLAIM_AGE_W` bounds unclaimable epochs
   ([`design/ARCHIVAL_CONSENSUS_STATE.md`](design/ARCHIVAL_CONSENSUS_STATE.md) §5).
-- **Price curve shape** → the three-channel scarcity stack under a banded
-  plateau-cap ([`design/REWARD_EMISSION_LEG.md`](design/REWARD_EMISSION_LEG.md) §4).
+- **Price curve shape** → scarcity-priced work, credited linearly with no cap
+  per staker ([`design/REWARD_EMISSION_LEG.md`](design/REWARD_EMISSION_LEG.md) §4).
 - **Quick-pick portfolio composition** → the landed selection surface is
   [`design/ARCHIVAL_SHARD_SELECTION_LIST.md`](design/ARCHIVAL_SHARD_SELECTION_LIST.md);
   tier-keyed composition is gone with the tiers.
