@@ -123,7 +123,10 @@ impl Snapshot {
     }
 
     fn reward_age(&self, depth: f64, epoch_blocks: u64) -> u64 {
-        let ordinal = self.ordinal(depth);
+        self.ordinal_age(self.ordinal(depth), epoch_blocks)
+    }
+
+    fn ordinal_age(&self, ordinal: u64, epoch_blocks: u64) -> u64 {
         let boundaries = self
             .closed_at_least_epochs_ago
             .partition_point(|&closed| closed > ordinal);
