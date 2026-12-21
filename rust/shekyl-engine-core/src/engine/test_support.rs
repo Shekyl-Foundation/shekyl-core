@@ -78,7 +78,9 @@ use shekyl_types::{BlockHash, ChainCount, SectionRoot};
 use shekyl_wire::{Block, BlockHeader, Ct, CtBase, Input, Transaction, TxPrefix};
 
 use crate::engine::pending::TxHash;
-use crate::engine::traits::{DaemonEngine, DaemonHealth, FeeEstimates, TxSubmitOutcome};
+use crate::engine::traits::{
+    DaemonEngine, DaemonHealth, FeeEstimates, ShardCoverage, TxSubmitOutcome,
+};
 
 /// Default 32-byte seed for tests that don't exercise the
 /// `ChaCha20Rng`-driven paths of [`TestDaemon`].
@@ -1059,6 +1061,12 @@ impl DaemonEngine for TestDaemon {
             let state = state.lock().expect("TestDaemon state poisoned");
             Ok(state.health)
         }
+    }
+
+    /// A chain with no closed shard. What a stake chooses from a fuller one is
+    /// `market_stake`'s own tests, over a table each writes.
+    async fn get_shard_coverage(&self) -> Result<ShardCoverage, RpcError> {
+        Ok(ShardCoverage::default())
     }
 }
 

@@ -238,6 +238,26 @@ mod tests {
         (a_send, a_recv, b_send, b_recv)
     }
 
+    /// The RPC channel's progress record means nothing to this framer,
+    /// which shares the channel's direction types and not its records
+    /// (`RPC_CHANNEL.md` `RT-O38`). Sealed on this session's own sending
+    /// direction and offered to the receiving half, it is refused, and the
+    /// half is dead after it. Red edit: read a classed record's bytes here.
+    #[test]
+    fn the_rpc_channels_progress_record_is_refused() {
+        let (a_send, _, _, mut recv) = pair();
+
+        let table = shekyl_noise::ClassTable::new(&[512, 16_384, 65_535]).unwrap();
+        let mut classed = shekyl_noise::ClassedSealer::new(a_send.dir, table);
+        let progress = classed.seal_progress().unwrap();
+        assert_eq!(progress.len(), 529);
+        assert!(matches!(
+            recv.open_one(&progress),
+            Err(RecordError::Decrypt)
+        ));
+        assert!(matches!(recv.open_one(&progress), Err(RecordError::State)));
+    }
+
     #[test]
     fn roundtrip() {
         let (mut a_send, _a_recv, _b_send, mut b_recv) = pair();

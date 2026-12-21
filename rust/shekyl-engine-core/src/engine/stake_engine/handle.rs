@@ -20,7 +20,7 @@ use shekyl_scanner::ScannableBlock;
 #[cfg(feature = "gf7-hooks")]
 use shekyl_standoff::gf7::NoOpObserver;
 use shekyl_tx_builder::TreeContext;
-use shekyl_types::PCanonicalId;
+use shekyl_types::{ChainCount, PCanonicalId};
 
 use super::actor::StakeEngine;
 use super::bond::{AssembleBond, AssembledBondPost};
@@ -28,7 +28,7 @@ use super::claim::{AssembleEmissionClaim, AssembledEmissionClaim};
 use super::persona::{
     ActivePersona, BeginServing, DrawStopGap, EndServing, MintPersonaHandle, NotePersistedBond,
     PersonaIdentityOf, PersonaOnionIdentityOf, PersonaPaymentDestination, PlanBondPost,
-    SignReceiptTranscript, SubscribeServing,
+    PlannedDelay, SignReceiptTranscript, SubscribeServing,
 };
 use super::release::{AssembleRelease, AssembledReleasePost};
 use super::retire::{ProjectPersonaCanonicalId, RetireBondedPersona};
@@ -342,7 +342,9 @@ impl StakeEngineHandle {
     }
 
     /// Plan the stake for the persona named by `handle`: draw the bond-post
-    /// delay, once (BD-Q2). Nothing is built or signed; see [`PlanBondPost`].
+    /// delay, once (BD-Q2), and the wait for admission's own when
+    /// `admissible_from` names one (SL-D17). Nothing is built or signed; see
+    /// [`PlanBondPost`].
     ///
     /// Consumes both `handle` (operation-scoped capability, typed contract #2)
     /// and `ticket` (persist-before-use witness, typed contract #1) by value,
@@ -361,9 +363,14 @@ impl StakeEngineHandle {
         &self,
         handle: PersonaHandle,
         ticket: crate::engine::stake_persist::PersistedBondTicket,
-    ) -> Result<BlockCount, StakeEngineError> {
+        admissible_from: Option<ChainCount>,
+    ) -> Result<PlannedDelay, StakeEngineError> {
         self.actor
-            .ask(PlanBondPost { handle, ticket })
+            .ask(PlanBondPost {
+                handle,
+                ticket,
+                admissible_from,
+            })
             .await
             .map_err(collapse_send_error)
     }

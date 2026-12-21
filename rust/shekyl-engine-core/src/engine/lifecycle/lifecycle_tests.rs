@@ -459,9 +459,12 @@ async fn stake_intent_spawns_transiently_and_aborts_clean() {
 /// wallet remains a clean non-staker after any pre-persist failure.
 #[tokio::test(flavor = "multi_thread")]
 async fn first_stake_refuses_cleanly_before_the_durable_point() {
-    use crate::engine::{StakeError, StakePosture};
+    use crate::engine::{StakeError, StakeRequest};
     use tokio::sync::RwLock;
 
+    let stake = StakeRequest::SupportCompleteTree {
+        amount: shekyl_units::AtomicUnits::from_raw(1_000_000_000_000),
+    };
     let fix = make_create_fixture();
     let creds = Credentials::password_only(b"correct horse");
     let seed = fixed_seed();
@@ -485,14 +488,9 @@ async fn first_stake_refuses_cleanly_before_the_durable_point() {
     .expect("plain open")
     .into_wallet();
     let arc = std::sync::Arc::new(RwLock::new(plain));
-    let err = Engine::stake_entry(
-        arc.clone(),
-        0,
-        shekyl_units::AtomicUnits::from_raw(1_000_000_000_000),
-        StakePosture::SupportCompleteTree,
-    )
-    .await
-    .expect_err("no stake engine must refuse");
+    let err = Engine::stake_entry(arc.clone(), 0, stake.clone())
+        .await
+        .expect_err("no stake engine must refuse");
     assert!(matches!(err, StakeError::NoStakeEngine), "got {err:?}");
     {
         let g = arc.read().await;
@@ -521,14 +519,9 @@ async fn first_stake_refuses_cleanly_before_the_durable_point() {
     .expect("intent open")
     .into_wallet();
     let arc = std::sync::Arc::new(RwLock::new(intent));
-    let err = Engine::stake_entry(
-        arc.clone(),
-        0,
-        shekyl_units::AtomicUnits::from_raw(1_000_000_000_000),
-        StakePosture::SupportCompleteTree,
-    )
-    .await
-    .expect_err("unreachable daemon must refuse pre-persist");
+    let err = Engine::stake_entry(arc.clone(), 0, stake.clone())
+        .await
+        .expect_err("unreachable daemon must refuse pre-persist");
     assert!(matches!(err, StakeError::FeeEstimate(_)), "got {err:?}");
     {
         let g = arc.read().await;

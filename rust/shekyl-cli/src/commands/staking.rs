@@ -5,7 +5,8 @@
 
 //! Staking commands over the WI-RPC-1 staking surface (WI-RPC-2b):
 //! `stake`, `staked_balance`, `staked_outputs`, `staking_info` — plus
-//! `stake add` (the one staking entry, `SINGLE_STAKE_ENTRY.md` SV-Q1) and
+//! `stake add` and `stake join` (the one staking entry,
+//! `SINGLE_STAKE_ENTRY.md` SV-Q1, quoted first by `stake_quote`) and
 //! the WI-RPC-5 archival principal actions `drain_balance`, `drain`.
 //!
 //! The user asks to stake; the protocol dance (persona derivation, P-scan,
@@ -18,6 +19,8 @@
 
 use crate::outcome::{failed, nothing_sent, refusal, CommandFailed, CommandResult, Presentation};
 use serde_json::{json, Value};
+use shekyl_units::AtomicUnits;
+use shekyl_wallet_rpc::stake_request::{StakeChoiceParams, StakeQuoteResult, STAKE_QUOTE};
 use shekyl_wallet_rpc::types::{
     CollectUnstakedResult, DrainResult, DrainVerdictView, StakingOutcomeEntry, SweepPassView,
     UnstakeResult,
@@ -26,6 +29,8 @@ use shekyl_wallet_rpc::types::{
 use super::{format_amount, opt_amount, require_open};
 use crate::rpc_client::{params, RpcSession};
 
+#[path = "staking_disclosure.rs"]
+mod staking_disclosure;
 #[path = "staking_lines.rs"]
 mod staking_lines;
 use staking_lines::{kind_word, print_staking_work};
@@ -77,60 +82,139 @@ fn accept_foundation_terms(
     Ok(())
 }
 
-/// What `stake add` serves: the market, or the Foundation's whole corpus.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum StakePosture {
-    /// Ordinary staking, the bounded obligation.
-    Market,
-    /// `--archival-complete-tree`, with the phrase a script passed
-    /// (`--archival-acknowledge`), if any.
-    CompleteTree { acknowledge: Option<String> },
+/// What a stake commits to (`MARKET_STAKE_ENTRY.md` SL-D10).
+///
+/// `Debug` leaves the shards out: nothing that names a bond's shard set is
+/// logged (SL-D12).
+#[derive(Clone, PartialEq, Eq)]
+pub enum StakeTarget {
+    /// `stake add <amount>`: as many drawn shards as the amount covers.
+    Amount(u64),
+    /// `stake add --archival-size <size>`: as many drawn shards as fit.
+    Storage(u64),
+    /// `stake join <shard-id>...`: these shards, with this much on them or
+    /// what they need.
+    Shards {
+        shard_ids: Vec<u64>,
+        amount: Option<u64>,
+    },
+    /// `stake add <amount> --archival-complete-tree`, with the phrase a
+    /// script passed (`--archival-acknowledge`), if any.
+    CompleteTree {
+        amount: u64,
+        acknowledge: Option<String>,
+    },
 }
 
-/// `stake add <amount>` — stake `amount` (`SINGLE_STAKE_ENTRY.md` SV-Q1).
+impl std::fmt::Debug for StakeTarget {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Amount(amount) => f.debug_tuple("Amount").field(amount).finish(),
+            Self::Storage(bytes) => f.debug_tuple("Storage").field(bytes).finish(),
+            Self::Shards { .. } => f.write_str("Shards(<redacted>)"),
+            Self::CompleteTree {
+                amount,
+                acknowledge,
+            } => f
+                .debug_struct("CompleteTree")
+                .field("amount", amount)
+                .field("acknowledge", acknowledge)
+                .finish(),
+        }
+    }
+}
+
+/// `stake add` and `stake join` — the one staking entry
+/// (`SINGLE_STAKE_ENTRY.md` SV-Q1).
 ///
 /// One shot: the server funds the stake and plans its bond in the one
 /// `stake` call, so everything the user decides on is shown and confirmed
-/// BEFORE it fires. The GF-7 change-co-presence note is part of that: the
-/// funding carries this wallet's own change next to the staking funds
-/// (carrier: bond-funding-separation, `docs/FOLLOWUPS.md`).
-///
-/// Only the cover's BOUND is shown, from the enforcing constant: the
-/// draw is the protocol's and is not known before sending. The fee is set
-/// automatically, as for `stake return`.
-pub fn cmd_stake_add(
+/// BEFORE it fires. A market stake is quoted first, and what is then sent is
+/// the quoted shards at the quoted amount: the user gets what they were
+/// shown, or a refusal (SL-D10).
+pub fn cmd_stake(
     rpc: &RpcSession,
     presentation: &Presentation,
     source: Option<&super::scripted::PasswordSource>,
-    amount: u64,
-    posture: &StakePosture,
+    action: &str,
+    target: &StakeTarget,
     yes: bool,
 ) -> CommandResult {
     require_open(rpc)?;
-    if amount == 0 {
+    if matches!(
+        target,
+        StakeTarget::Amount(0)
+            | StakeTarget::CompleteTree { amount: 0, .. }
+            | StakeTarget::Shards {
+                amount: Some(0),
+                ..
+            }
+    ) {
         return failed("Nothing to stake: the amount must be greater than zero.");
     }
-    if let StakePosture::CompleteTree { acknowledge } = posture {
-        accept_foundation_terms(presentation, acknowledge.as_deref())?;
-    }
-    presentation.say(format!(
-        "This stakes {} SKL from this wallet's balance.",
-        format_amount(amount)
-    ));
-    presentation.say(format!(
-        "A randomized privacy amount (less than {} SKL) is sent on top of it.",
-        format_amount(shekyl_wallet_rpc::archival_params().bond_floor_atomic)
-    ));
-    presentation.say("It stays yours: it becomes part of your staking balance. It is chosen");
-    presentation.say("automatically and cannot be shown before sending. The network fee is");
-    presentation.say("set automatically and is paid on top of both.");
+    let (choice, foundation) = match target {
+        StakeTarget::Amount(amount) => (amount_choice(*amount), false),
+        StakeTarget::Storage(bytes) => (
+            StakeChoiceParams {
+                archival_size: Some(*bytes),
+                ..StakeChoiceParams::default()
+            },
+            false,
+        ),
+        StakeTarget::Shards { shard_ids, amount } => (
+            StakeChoiceParams {
+                shard: Some(shard_ids.clone()),
+                amount: amount.map(|amount| AtomicUnits::from_raw(amount).into()),
+                archival_size: None,
+            },
+            false,
+        ),
+        StakeTarget::CompleteTree {
+            amount,
+            acknowledge,
+        } => {
+            accept_foundation_terms(presentation, acknowledge.as_deref())?;
+            presentation.say(format!(
+                "This stakes {} SKL from this wallet's balance.",
+                format_amount(*amount)
+            ));
+            presentation.say(format!(
+                "A randomized privacy amount (less than {} SKL) is sent on top of it.",
+                format_amount(shekyl_wallet_rpc::archival_params().bond_floor_atomic)
+            ));
+            presentation
+                .say("It stays yours: it becomes part of your staking balance. It is chosen");
+            presentation
+                .say("automatically and cannot be shown before sending. The network fee is");
+            presentation.say("set automatically and is paid on top of both.");
+            (amount_choice(*amount), true)
+        }
+    };
+    let choice = if foundation {
+        choice
+    } else {
+        let quote = quote_stake(rpc, choice)?;
+        for line in staking_disclosure::lines(&quote) {
+            presentation.disclose(&line);
+        }
+        // Exactly what was shown: the shards drawn for this quote, at its
+        // amount. Asking again by amount or storage would draw others.
+        StakeChoiceParams {
+            amount: Some(quote.amount),
+            shard: Some(quote.shard),
+            archival_size: None,
+        }
+    };
+    // The change-co-presence note: the funding carries this wallet's own
+    // change next to the staking funds (carrier: bond-funding-separation,
+    // `docs/FOLLOWUPS.md`).
     presentation.say("");
     presentation.say("Privacy note: like any send, this transaction also returns change to");
     presentation.say("this wallet. An observer who can already link that change output to");
     presentation.say("you could connect it to the staking funds in the same transaction.");
     presentation.say("");
 
-    super::confirm_money(presentation, "Stake these funds?", "stake add", yes)?;
+    super::confirm_money(presentation, "Stake these funds?", action, yes)?;
 
     let password = match source {
         Some(source) => source
@@ -144,19 +228,15 @@ pub fn cmd_stake_add(
             ));
         }
     };
-    let request = match posture {
-        StakePosture::Market => params::Stake {
-            amount: amount.to_string(),
-            password: &password,
-            posture: "market",
-            acknowledge_non_earning_unbounded: false,
+    let request = params::Stake {
+        choice,
+        password: &password,
+        posture: if foundation {
+            "support_complete_tree"
+        } else {
+            "market"
         },
-        StakePosture::CompleteTree { .. } => params::Stake {
-            amount: amount.to_string(),
-            password: &password,
-            posture: "support_complete_tree",
-            acknowledge_non_earning_unbounded: true,
-        },
+        acknowledge_non_earning_unbounded: foundation,
     };
     presentation.say("Sending (this may take a while)...");
     match rpc.call("stake", request) {
@@ -165,9 +245,41 @@ pub fn cmd_stake_add(
     }
 }
 
-pub(crate) fn show_stake_add(val: &Value) {
+fn amount_choice(amount: u64) -> StakeChoiceParams {
+    StakeChoiceParams {
+        amount: Some(AtomicUnits::from_raw(amount).into()),
+        ..StakeChoiceParams::default()
+    }
+}
+
+fn quote_stake(
+    rpc: &RpcSession,
+    choice: StakeChoiceParams,
+) -> Result<StakeQuoteResult, CommandFailed> {
+    let reply = rpc
+        .call(STAKE_QUOTE, choice)
+        .map_err(|e| rpc.report("Failed to price the stake", &e))?;
+    serde_json::from_value(reply)
+        .map_err(|_| nothing_sent("The wallet server's quote could not be read. Nothing was sent."))
+}
+
+/// The reply does not say whether the node admitted the funding or only queued
+/// it, so the line does not call it sent.
+pub(crate) fn show_stake_made(val: &Value) {
     let funding = val.get("funding_tx").and_then(Value::as_str).unwrap_or("?");
-    crate::out_line!("Stake sent: {funding}");
+    crate::out_line!("Stake made. Its funding transaction: {funding}");
+    let shards = val
+        .get("shard")
+        .and_then(Value::as_array)
+        .filter(|ids| !ids.is_empty());
+    if let Some(ids) = shards {
+        let named = ids
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join(" ");
+        crate::out_line!("Shards: {named}");
+    }
     crate::out_line!(
         "Its bond is posted automatically once the network confirms this \
          transaction. \"stake\" shows its progress."
@@ -471,8 +583,8 @@ pub fn cmd_unstake(rpc: &RpcSession, presentation: &Presentation, yes: bool) -> 
     presentation.say("Release stops this wallet's stake for good: it stops earning now.");
     presentation.say("This cannot be undone: the wallet then posts the release by itself once");
     presentation.say("the stake's waiting period ends, and staking again later means a whole");
-    presentation.say("new bond. The released funds return to your staking balance first;");
-    presentation.say("collect them to this wallet afterwards with \"stake collect\".");
+    presentation.say("new bond. After the release the wallet brings the money back to this");
+    presentation.say("balance by itself, while it is open.");
     presentation.say("If your stake has not been sent yet, this withdraws it instead:");
     presentation.say("nothing is posted, and its funds come back to this wallet by themselves.");
 
@@ -494,10 +606,8 @@ pub(crate) fn show_release(val: &Value) {
                     crate::out_line!("once this wallet is next opened.");
                 }
                 crate::out_line!("The wallet posts the release by itself when the waiting period");
-                crate::out_line!("ends, and \"stake info\" shows it on the way. Once it confirms,");
-                crate::out_line!(
-                    "run \"stake collect\" to move the released funds into this wallet."
-                );
+                crate::out_line!("ends, then brings the money back to this balance. Keep it open");
+                crate::out_line!("from time to time; \"stake info\" shows how far it is.");
             }
             UnstakeResult::Withdrawn => {
                 crate::out_line!("Your stake had not been sent yet, so it was withdrawn.");
@@ -650,20 +760,6 @@ pub(crate) fn show_stake(val: &Value) {
             show_drain_balance(drain);
         }
     }
-}
-
-/// `stake join` names a shard set and does not post it. Wallet-RPC `stake`
-/// still takes a posture, not shard ids, and a market call answers -29505.
-pub fn cmd_stake_join(_rpc: &crate::rpc_client::RpcSession, shard_ids: &[u64]) -> CommandResult {
-    let listed = shard_ids
-        .iter()
-        .map(ToString::to_string)
-        .collect::<Vec<_>>()
-        .join(" ");
-    failed(format!(
-        "stake join {listed}: nothing was written. Posting a chosen set of \
-         shards is not available yet."
-    ))
 }
 
 #[cfg(test)]

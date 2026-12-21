@@ -178,9 +178,10 @@ FoundationCompleteTree}` — **mandatory**, no default (a defaulted parameter is
 exactly the §9.1 footgun; a mandatory enum forces every caller to state
 intent).
 
-- `Market` → typed refusal `FirstStakeError::NoShardsAvailable`. When the
-  shard-assignment round lands, this arm assigns and posts; the caller shape
-  never changes (a posture, never a set, never a raw holdings kind).
+- `Market` → typed refusal `FirstStakeError::NoShardsAvailable` in this
+  round. UPDATE 2026-12-19: it chooses its shards and posts
+  ([`MARKET_STAKE_ENTRY.md`](MARKET_STAKE_ENTRY.md) `SL-D9`, `SL-D10`), and
+  the request may name a set; never a raw holdings kind.
 - `FoundationCompleteTree` → posts CompleteTree, now opt-in.
 
 The `bond_orchestrator.rs` hardcode is **deleted**, not re-anchored. After
@@ -618,10 +619,11 @@ shard-assignment, F5-inheritance, and rule-35 follow-on entries; the
 
 ## 10. Named follow-ons (rule 7 — shelved with instruments)
 
-1. **Shard-assignment round** (the Market arm's discharge). Reopens the
-   `NoShardsAvailable` stub, and **owns `PostureMismatch`** (AF-1). Full
-   pre-work notes and the implicit-oracle warning are recorded in
-   `docs/FOLLOWUPS.md`.
+1. **Shard-assignment round** (the Market arm's discharge). CLOSED: it is
+   [`MARKET_STAKE_ENTRY.md`](MARKET_STAKE_ENTRY.md), and a market stake
+   chooses its shards and posts. **`PostureMismatch` is not created**
+   (AF-1, `SL-D12`): no path offers a posture against a saved plan. It
+   reopens if one ever does.
 2. **F5 pruning work** inherits the prune-disabled posture guard (slice 1) and
    the market-arm post→first-refresh pin gap. Recorded in `FOLLOWUPS.md`.
 3. **Prune-disabled clear path** — only if ever wanted; requires its own design

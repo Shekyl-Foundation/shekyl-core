@@ -879,7 +879,10 @@ fn scoped_records(
 /// outputs one atomic unit: the assembly splits the payment into two nonzero
 /// outputs, so a payment of 1 is dust here rather than its
 /// `PaymentUnsplittable`, an internal fault.
-fn sweep_payment(total: AtomicUnits, fee: AtomicUnits) -> Result<AtomicUnits, DrainError> {
+pub(super) fn sweep_payment(
+    total: AtomicUnits,
+    fee: AtomicUnits,
+) -> Result<AtomicUnits, DrainError> {
     total
         .checked_sub(fee)
         .filter(|payment| split_across_minimum_outputs(payment.to_raw()).is_some())

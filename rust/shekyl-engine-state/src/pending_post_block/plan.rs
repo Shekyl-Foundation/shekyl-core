@@ -28,21 +28,31 @@ use crate::{SendEndRule, SendRecord, SendState};
 /// signed at its due block (`ARCHIVAL_BOND_POST_DELAY.md` BD-Q3: "the
 /// holdings descriptor (the posture)", new in v15).
 ///
-/// The persisted twin of engine-core's `StakePosture` (rule 118: the
-/// state-shaped copy lives with the record that persists it), carrying the
-/// holdings the bond posts at its due block.
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, postcard_schema::Schema)]
+/// The persisted form of engine-core's `StakeRequest` once its shards are
+/// chosen (rule 118: the state-shaped copy lives with the record that
+/// persists it), carrying the holdings the bond posts at its due block.
+///
+/// `Debug` names the kind and never the shards: nothing that names a bond's
+/// shard set is ever logged (`MARKET_STAKE_ENTRY.md` SL-D12).
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq, postcard_schema::Schema)]
 pub enum PlannedPosture {
     /// The whole-corpus backstop (`CompleteTree` holdings).
     SupportCompleteTree,
     /// A market bond over the named shards (`ShardSetCompact` holdings),
-    /// named at the request. The production request refuses the market
-    /// posture until shard assignment exists (`COMPLETETREE_ACTIVATION.md`
-    /// §10 item 1); the emission walk's market-bond fixture plans through it.
+    /// chosen at the request and never swapped out (SL-D11).
     Market {
-        /// The shard ids, in the order the request named them.
+        /// The shard ids, ascending.
         shard_ids: Vec<u64>,
     },
+}
+
+impl std::fmt::Debug for PlannedPosture {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::SupportCompleteTree => "SupportCompleteTree",
+            Self::Market { .. } => "Market(<redacted shard set>)",
+        })
+    }
 }
 
 /// Why a plan at or past its due block was not signed on its last attempt
@@ -137,6 +147,24 @@ pub enum EntryGap {
     Until(ChainCount),
 }
 
+/// The wait a plan takes when a shard it names is final and not yet priced:
+/// consensus refuses the join until the settlement pass that prices the shard
+/// (CEN-J15; `MARKET_STAKE_ENTRY.md` SL-D17). A plan whose shards were all
+/// priced at the request has none.
+///
+/// Both fields are fixed at the request. The shard was final then, so the
+/// block that closed it cannot move and neither can `from`.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, postcard_schema::Schema)]
+pub struct AdmissionWait {
+    /// The first count at which the join is admissible: the block at that
+    /// height is the first that can carry it.
+    pub from: ChainCount,
+    /// The fresh draw `U[0, W]` the post adds to `from` when its due falls
+    /// before it, so posts do not bunch at the block and name the shard that
+    /// was waited on. Drawn once, as [`PendingBondPlan::draw`] is.
+    pub draw: BlockCount,
+}
+
 /// One durable planned stake: the persona, the send that funds it, the
 /// funding it reserves once the scan finds that send's output, and what it
 /// needs to be signed at its due block (BD-Q2, BD-Q3; `SINGLE_STAKE_ENTRY.md`
@@ -152,6 +180,7 @@ pub enum EntryGap {
 /// daemon-claimed count clock, where `a` is recomputed each tick from the
 /// live records of the reserved funding (BD-Q2), so a reorg that moves the
 /// funding moves the due with it. A plan with no reserved funding has no due.
+/// [`Self::admission`] and [`Self::entry_gap`] can each move it later.
 ///
 /// `P`-side behavioral history, like [`PendingBondPost`]: redacted `Debug`.
 #[derive(Clone, Serialize, Deserialize, PartialEq, Eq, postcard_schema::Schema)]
@@ -184,6 +213,8 @@ pub struct PendingBondPlan {
     /// The gap after another persona's stop, if the plan came due while
     /// that persona served (SV-Q7).
     pub entry_gap: Option<EntryGap>,
+    /// The wait for a named shard to be priced (SL-D17).
+    pub admission: Option<AdmissionWait>,
 }
 
 impl std::fmt::Debug for PendingBondPlan {

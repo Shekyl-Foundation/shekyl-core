@@ -41,6 +41,7 @@ fn bond_match(id: u8, kind: u8) -> BondPostRecord {
         height: BlockHeight::from_raw(1_000),
         p_canonical_id: persona(id),
         post_kind: kind,
+        bonded_total: shekyl_units::AtomicUnits::from_raw(crate::ARCHIVAL_BOND_FLOOR_ATOMIC),
     }
 }
 

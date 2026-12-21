@@ -62,7 +62,9 @@ durable it runs every gate:
 - the amount (`stake_in_requirement` at the ground, `engine/p_lane_fee.rs:370`,
   renamed `stake_requirement` by the build;
   `-29546 STAKE_AMOUNT_CANNOT_BOND`);
-- the posture (`-29505`, `-29506`);
+- the posture (`-29506`), and for a market stake the shards it names or
+  draws (`-29534`, `-29548`, `-29550`; `MARKET_STAKE_ENTRY.md` `SL-D9`,
+  `SL-D16`);
 - an owed drain (`-29545 STAKE_FUNDS_RETURNING`);
 - a plan already in flight (`-29501`);
 - the fill at request (`WALLET_SIDE_STORE.md` WSS-Q4).

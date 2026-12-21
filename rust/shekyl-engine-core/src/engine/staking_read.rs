@@ -26,12 +26,13 @@
 //!
 //! Three fields, never conflated:
 //!
-//! - **`bonded_principal_confirmed`** — Σ [`ARCHIVAL_BOND_FLOOR_ATOMIC`](crate::ARCHIVAL_BOND_FLOOR_ATOMIC) over
-//!   distinct personas with a confirmed JoinMarket bond post
+//! - **`bonded_principal_confirmed`** — Σ what each bond locked
+//!   ([`BondPostRecord::bonded_total`](shekyl_engine_state::pscan_state::BondPostRecord::bonded_total))
+//!   over distinct personas with a confirmed JoinMarket bond post
 //!   ([`PScanState::bond_post_matches`], `is_join_market_post_kind`) that are neither
-//!   pending-release nor retired. The bond principal is the consensus bond
-//!   floor by construction (the WI-2 assemble path bonds exactly the floor).
-//! - **`bonded_principal_pending`** — the same floor over in-flight posts in
+//!   pending-release nor retired.
+//! - **`bonded_principal_pending`** — Σ the consensus bond floor of the
+//!   holdings each stake names, over plans and in-flight posts in
 //!   the sealed [`PendingPostBlock`] (Pending or Dispatched) **whose bond has
 //!   not yet been observed confirmed on-chain**. A post that has confirmed is
 //!   kept in the block only transiently (the removal-ordering contract's
@@ -44,16 +45,18 @@
 //!   rewards, which require a daemon claimable-epoch query and are a separate
 //!   design item (see `docs/FOLLOWUPS.md`).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
+use shekyl_archival_retention::bond_floor;
 use shekyl_engine_file::WalletFileError;
 use shekyl_engine_state::pscan_state::{MintLineageOutput, PScanState};
-use shekyl_engine_state::{PendingPostBlock, WalletLedger, WalletLedgerError};
+use shekyl_engine_state::{PendingPostBlock, PlannedPosture, WalletLedger, WalletLedgerError};
 #[cfg(test)]
 use shekyl_types::ChainCount;
 use shekyl_types::{BlockHeight, GlobalOutputIndex, PCanonicalId, PSlot};
 use shekyl_units::AtomicUnits;
 
+use super::bond_orchestrator::planned_holdings;
 use super::local_ledger::LocalLedger;
 use super::signer::EngineSignerKind;
 use super::staking_outcomes::{self, InFlightRecord, ReportedOutcome};
@@ -199,6 +202,10 @@ pub enum StakingReadError {
     /// A money sum overflowed `u64`. Never wrap a money total.
     #[error("staking read: balance arithmetic overflowed")]
     Overflow,
+    /// A stake in flight names shards that are not a valid set, so what it
+    /// will lock cannot be priced: a corrupt record.
+    #[error("staking read: a stake in flight names no valid set of shards")]
+    InvalidHoldings,
 }
 
 /// Compute the [`StakedBalance`] from the authoritative records. Pure —
@@ -241,19 +248,31 @@ pub(crate) fn staked_balance_from_records(
     // match-bearing pscan seal is durable (`pending_post_block.rs`) — so
     // counting it as pending *and* confirmed would report one physical bond as
     // both for the whole reconcile window (2× the floor to a UI summing them).
-    let confirmed_bonds: BTreeSet<PCanonicalId> = match pscan {
-        None => BTreeSet::new(),
+    //
+    // Each maps to what its bond locked. A persona carries one bond, so a
+    // later match of the same persona is the one that stands.
+    let confirmed_bonds: BTreeMap<PCanonicalId, AtomicUnits> = match pscan {
+        None => BTreeMap::new(),
         Some(state) => state
             .bond_post_matches()
             .iter()
             .filter(|m| shekyl_wire::transaction::is_join_market_post_kind(m.post_kind))
-            .map(|m| m.p_canonical_id)
+            .map(|m| (m.p_canonical_id, m.bonded_total))
             .collect(),
     };
 
     let bonded_principal_confirmed = match pscan {
         None => AtomicUnits::ZERO,
-        Some(state) => principal_for_bond_count(live_bonded_personas(state).len())?,
+        Some(state) => {
+            let live = live_bonded_personas(state);
+            AtomicUnits::checked_sum(
+                confirmed_bonds
+                    .iter()
+                    .filter(|(persona, _)| live.contains(persona))
+                    .map(|(_, locked)| *locked),
+            )
+            .ok_or(StakingReadError::Overflow)?
+        }
     };
 
     let bonded_principal_pending = match pending {
@@ -265,16 +284,22 @@ pub(crate) fn staked_balance_from_records(
             // and must not be re-counted here — key on the raw match set, not
             // the live set, so a bond that confirmed *and* is already
             // releasing is excluded from pending too.
-            // A plan (not yet signed) will bond the same floor at its due
+            // A plan (not yet signed) will bond its holdings at its due
             // block, so it is pending principal too.
-            let count = block
+            let locked = block
                 .posts()
                 .iter()
-                .map(|post| post.persona)
-                .chain(block.plans().iter().map(|plan| plan.persona))
-                .filter(|persona| !confirmed_bonds.contains(persona))
-                .count();
-            principal_for_bond_count(count)?
+                .map(|post| (post.persona, &post.posture))
+                .chain(
+                    block
+                        .plans()
+                        .iter()
+                        .map(|plan| (plan.persona, &plan.posture)),
+                )
+                .filter(|(persona, _)| !confirmed_bonds.contains_key(persona))
+                .map(|(_, posture)| principal_of(posture))
+                .collect::<Result<Vec<_>, _>>()?;
+            AtomicUnits::checked_sum(locked).ok_or(StakingReadError::Overflow)?
         }
     };
 
@@ -297,17 +322,15 @@ pub(crate) fn staked_balance_from_records(
     })
 }
 
-/// `count × bond floor` (the shipped archival set's), checked. The bond principal per
-/// post is the consensus bond floor by construction (the WI-2 assemble path
-/// bonds exactly the floor); a count large enough to overflow is corrupt
-/// state and fails closed.
-fn principal_for_bond_count(count: usize) -> Result<AtomicUnits, StakingReadError> {
-    let count = u64::try_from(count).map_err(|_| StakingReadError::Overflow)?;
-    shekyl_archival_retention::archival_params()
-        .bond_floor_atomic
-        .checked_mul(count)
-        .map(AtomicUnits::from_raw)
-        .ok_or(StakingReadError::Overflow)
+/// What a stake in flight will lock: the consensus bond floor of the
+/// holdings it names, which is exactly what the assemble path bonds. A floor
+/// of zero is consensus's answer for holdings no bond can name.
+fn principal_of(posture: &PlannedPosture) -> Result<AtomicUnits, StakingReadError> {
+    let holdings = planned_holdings(posture).map_err(|_| StakingReadError::InvalidHoldings)?;
+    match bond_floor(&holdings, shekyl_archival_retention::archival_params()) {
+        0 => Err(StakingReadError::InvalidHoldings),
+        floor => Ok(AtomicUnits::from_raw(floor)),
+    }
 }
 
 /// Project the unspent funding outputs. `PScanState::funding_outputs` is
@@ -539,6 +562,7 @@ mod tests {
             height: BlockHeight::from_raw(1_000),
             p_canonical_id: persona(id),
             post_kind: kind,
+            bonded_total: AtomicUnits::from_raw(ARCHIVAL_BOND_FLOOR_ATOMIC),
         }
     }
 
@@ -586,13 +610,14 @@ mod tests {
         )
     }
 
+    /// A post in flight for a stake on one shard, so its bond is one floor.
     fn pending_post(id: u8) -> PendingBondPost {
         PendingBondPost {
             wait: None,
             p_slot: PSlot::from_raw(0),
             persona: persona(id),
             tx_bytes: vec![0xAB; 4],
-            posture: shekyl_engine_state::PlannedPosture::SupportCompleteTree,
+            posture: PlannedPosture::Market { shard_ids: vec![4] },
             due: ChainCount::from_raw(1),
             funded_through: shekyl_types::BlockHeight::from_raw(0),
             funding_gindexes: Vec::new(),
@@ -656,6 +681,50 @@ mod tests {
             AtomicUnits::from_raw(2 * ARCHIVAL_BOND_FLOOR_ATOMIC)
         );
         assert_eq!(b.bonded_principal_confirmed, AtomicUnits::ZERO);
+    }
+
+    /// A market bond locks one floor per shard, so the principal is what the
+    /// bond locked and never the number of bonds.
+    ///
+    /// Red edit: count bonds times one floor, in either leg.
+    #[test]
+    fn a_market_bond_s_principal_is_every_shard_s_floor() {
+        let three = AtomicUnits::from_raw(3 * ARCHIVAL_BOND_FLOOR_ATOMIC);
+        let mut on_chain = bond_match(1, JOIN);
+        on_chain.bonded_total = three;
+        let s = state(vec![on_chain], BTreeMap::new(), Vec::new(), Vec::new());
+
+        let mut block = PendingPostBlock::empty();
+        let g = block.generation();
+        let mut post = pending_post(2);
+        post.posture = PlannedPosture::Market {
+            shard_ids: vec![4, 7],
+        };
+        assert_eq!(block.seal_post(post, g), SealAdmission::Admit);
+
+        let b = staked_balance_from_records(Some(&s), Some(&block)).expect("balance");
+        assert_eq!(b.bonded_principal_confirmed, three);
+        assert_eq!(
+            b.bonded_principal_pending,
+            AtomicUnits::from_raw(2 * ARCHIVAL_BOND_FLOOR_ATOMIC)
+        );
+    }
+
+    /// A complete tree locks its own bond, whatever the archive holds.
+    ///
+    /// Red edit: price it as one shard's floor.
+    #[test]
+    fn a_complete_tree_s_pending_principal_is_the_tree_bond() {
+        let mut block = PendingPostBlock::empty();
+        let g = block.generation();
+        let mut post = pending_post(1);
+        post.posture = PlannedPosture::SupportCompleteTree;
+        assert_eq!(block.seal_post(post, g), SealAdmission::Admit);
+        let b = staked_balance_from_records(None, Some(&block)).expect("balance");
+        assert_eq!(
+            b.bonded_principal_pending,
+            AtomicUnits::from_raw(shekyl_archival_retention::ARCHIVAL_TREE_BOND_ATOMIC)
+        );
     }
 
     /// Reconcile-window disjointness: a bond whose post has confirmed on-chain

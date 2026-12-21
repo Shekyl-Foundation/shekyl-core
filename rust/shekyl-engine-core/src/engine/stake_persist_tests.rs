@@ -50,6 +50,7 @@ fn match_for(persona: PCanonicalId, height: u64) -> BondPostMatch {
         height: BlockHeight::from_raw(height),
         p_canonical_id: persona,
         post_kind: shekyl_wire::transaction::BOND_POST_KIND_JOINMARKET,
+        bonded_total: shekyl_units::AtomicUnits::from_raw(crate::ARCHIVAL_BOND_FLOOR_ATOMIC),
     }
 }
 

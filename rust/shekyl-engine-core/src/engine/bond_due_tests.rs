@@ -200,17 +200,23 @@ fn only_limited_reasons_count_toward_the_maximum() {
 }
 
 /// The market fill: a named shard the scan has not reached waits; one not
-/// final is limited; the shared failures map as the complete tree's.
+/// final at the due contradicts the node that listed it final, so the two
+/// follow different chains, and the wait is limited; the shared failures map
+/// as the complete tree's.
 #[test]
 fn every_market_fill_failure_maps_to_its_class() {
     for (failure, expected) in [
         (
-            MarketFillError::ScanBehind { shard: shard() },
+            MarketFillError::ScanBehind {
+                shard: shard(),
+                scanned: BlockHeight::from_raw(4),
+                needed: BlockHeight::from_raw(9),
+            },
             PlanAttempt::Wait(PlanWait::WalletBehind),
         ),
         (
             MarketFillError::NotFinal { shard: shard() },
-            PlanAttempt::Wait(PlanWait::AssemblyFailed),
+            PlanAttempt::Wait(PlanWait::NodeMismatch),
         ),
         (
             MarketFillError::Fill(refused(&ShardRefusal::Unheld { id: 7 })),
