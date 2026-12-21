@@ -451,9 +451,12 @@ The supervisor publishes the inbound facet for the route's incarnation
 (`Links::publish_inbound`). It never bumps the incarnation or touches the
 outbound facet, and it calls no link watcher: the watchers are the
 dialer's, which parks on link changes, and inbound never reaches the
-dialer (`TSR-F9`). A new route keeps whether an onion is offered and drops
-the evidence, so a respawned Tor's onion is `Publishing` until its own
-probe arrives. An operator's Tor reads `NotOffered` until its probe through
+dialer (`TSR-F9`). `Reachable` ends when its Tor leaves Running (a death, a
+wedge, a hold, a stop): the onion is `Publishing` from that fold until the
+next Tor's own probe arrives, and an `Unreachable` stands until the next Tor
+runs. The link does the same when its route goes down
+(`Links::publish_down`). A new route keeps whether an onion is offered and drops the
+evidence. An operator's Tor reads `NotOffered` until its probe through
 `tor-onion` lands (§4.9).
 
 Clearnet's link is constant (`route = direct`; both facets follow the

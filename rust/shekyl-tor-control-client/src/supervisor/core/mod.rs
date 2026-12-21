@@ -1957,6 +1957,7 @@ impl Core {
         self.arm_owed_recovery(now);
         let mut items = self.route_requests(now, items);
         self.settle_shown(now);
+        self.evidence_ends_with_its_tor(now);
         let inbound = self.inbound;
         if inbound != self.published_inbound {
             self.published_inbound = inbound;
