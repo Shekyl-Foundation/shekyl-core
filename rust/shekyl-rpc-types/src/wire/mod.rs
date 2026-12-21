@@ -27,8 +27,9 @@ pub mod tx;
 
 use crate::kinds::{Done, NoParams};
 use crate::method::OnHangUp::{Ends, Finishes};
-use crate::method::Policy;
+use crate::method::{Policy, CALL_WITHIN};
 use crate::nullable::Nullable;
+use crate::shard_refusal::{SHARD_FETCH_WAIT, SHARD_SHOW_WAIT};
 use shared::{OrArchived, Slot};
 use shekyl_rpc_grants::Grant::{
     Bans, Chain, Enroll, Health, MiningControl, MiningWork, Node, Peers, Pool, Status, Submit,
@@ -41,102 +42,126 @@ const fn g(grant: shekyl_rpc_grants::Grant) -> Policy {
 crate::rpc_methods! {
     id Id; table TABLE;
     /// The version read (RW-Q6), under no grant.
-    Version = "version": NoParams => chain::Version, Policy::Authenticated, Finishes;
+    Version = "version": NoParams => chain::Version, Policy::Authenticated, Finishes, CALL_WITHIN;
     /// The tip.
-    ChainHeight = "chain_height": NoParams => chain::ChainHeight, g(Chain), Finishes;
+    ChainHeight = "chain_height": NoParams => chain::ChainHeight, g(Chain), Finishes, CALL_WITHIN;
     /// One header, by a selector.
-    BlockHeaderShow = "block_header_show": block::HeaderSelect => block::BlockHeader, g(Chain), Finishes;
+    BlockHeaderShow = "block_header_show": block::HeaderSelect => block::BlockHeader, g(Chain), Finishes, CALL_WITHIN;
     /// Headers over a range, or by hash.
-    BlockHeaderList = "block_header_list": block::HeaderRange => Vec<Slot<block::BlockHeader>>, g(Chain), Finishes;
+    BlockHeaderList = "block_header_list": block::HeaderRange => Vec<Slot<block::BlockHeader>>, g(Chain), Finishes, CALL_WITHIN;
     /// One block, by a selector.
-    BlockShow = "block_show": block::BlockShowSelect => block::Block, g(Chain), Finishes;
+    BlockShow = "block_show": block::BlockShowSelect => block::Block, g(Chain), Finishes, CALL_WITHIN;
     /// Blocks by height (RW-Q5).
-    BlockList = "block_list": block::BlockListQuery => block::BlockList, g(Chain), Finishes;
+    BlockList = "block_list": block::BlockListQuery => block::BlockList, g(Chain), Finishes, CALL_WITHIN;
     /// One transaction.
-    TxShow = "tx_show": tx::TxQuery => OrArchived<tx::TxEntry>, g(Chain), Finishes;
+    TxShow = "tx_show": tx::TxQuery => OrArchived<tx::TxEntry>, g(Chain), Finishes, CALL_WITHIN;
     /// Transactions by id.
-    TxList = "tx_list": tx::TxListQuery => tx::TxList, g(Chain), Finishes;
+    TxList = "tx_list": tx::TxListQuery => tx::TxList, g(Chain), Finishes, CALL_WITHIN;
     /// Whether key images are spent.
-    ChainSpent = "chain_spent": chain::SpentQuery => Vec<chain::Spent>, g(Chain), Finishes;
+    ChainSpent = "chain_spent": chain::SpentQuery => Vec<chain::Spent>, g(Chain), Finishes, CALL_WITHIN;
     /// The fee tiers.
-    Fee = "fee": NoParams => chain::Fee, g(Chain), Finishes;
+    Fee = "fee": NoParams => chain::Fee, g(Chain), Finishes, CALL_WITHIN;
     /// The coinbase sum over a range.
-    ChainCoinbaseSum = "chain_coinbase_sum": chain::CoinbaseSumRange => chain::CoinbaseSum, g(Chain), Ends;
+    ChainCoinbaseSum = "chain_coinbase_sum": chain::CoinbaseSumRange => chain::CoinbaseSum, g(Chain), Ends, CALL_WITHIN;
     /// The alternative chains.
-    ChainAlt = "chain_alt": NoParams => Vec<chain::AltChain>, g(Status), Finishes;
+    ChainAlt = "chain_alt": NoParams => Vec<chain::AltChain>, g(Status), Finishes, CALL_WITHIN;
     /// The curve tree at a height.
-    CurveShow = "curve_show": chain::CurveSelect => chain::Curve, g(Chain), Finishes;
+    CurveShow = "curve_show": chain::CurveSelect => chain::Curve, g(Chain), Finishes, CALL_WITHIN;
     /// A persona's emission claim source.
-    ArchivalClaimShow = "archival_claim_show": archival::PersonaQuery => archival::ClaimSource, g(Chain), Finishes;
+    ArchivalClaimShow = "archival_claim_show": archival::PersonaQuery => archival::ClaimSource, g(Chain), Finishes, CALL_WITHIN;
     /// Holders per shard.
-    ShardCoverage = "shard_coverage": NoParams => archival::Coverage, g(Chain), Finishes;
+    ShardCoverage = "shard_coverage": NoParams => archival::Coverage, g(Chain), Finishes, CALL_WITHIN;
     /// A closed shard's view. `node` until IG-Q90's permit; then `chain`.
-    ShardFetch = "shard_fetch": archival::ShardId => archival::ShardView, g(Chain), Ends;
+    ShardFetch = "shard_fetch": archival::ShardId => archival::ShardView, g(Chain), Ends, SHARD_FETCH_WAIT;
     /// A closed, final shard's whole body, for a wallet whose own node has
     /// discarded it (`SL-D18`). Under `shard_fetch`'s permit.
-    ShardShow = "shard_show": archival::ShardId => archival::ShardBody, g(Chain), Ends;
+    ShardShow = "shard_show": archival::ShardId => archival::ShardBody, g(Chain), Ends, SHARD_SHOW_WAIT;
     /// The daemon's state, each part by its grant.
-    DaemonStatus = "daemon_status": NoParams => daemon::DaemonStatus, g(Health), Finishes;
+    DaemonStatus = "daemon_status": NoParams => daemon::DaemonStatus, g(Health), Finishes, CALL_WITHIN;
     /// Chain sync's view.
-    SyncStatus = "sync_status": NoParams => p2p::SyncStatus, g(Peers), Finishes;
+    SyncStatus = "sync_status": NoParams => p2p::SyncStatus, g(Peers), Finishes, CALL_WITHIN;
     /// The live connections.
-    PeerConnections = "peer_connections": NoParams => Vec<p2p::Connection>, g(Peers), Finishes;
+    PeerConnections = "peer_connections": NoParams => Vec<p2p::Connection>, g(Peers), Finishes, CALL_WITHIN;
     /// The peer lists.
-    PeerList = "peer_list": p2p::PeerListQuery => Vec<p2p::PeerEntry>, g(Peers), Finishes;
+    PeerList = "peer_list": p2p::PeerListQuery => Vec<p2p::PeerEntry>, g(Peers), Finishes, CALL_WITHIN;
     /// P2P statistics.
-    P2pStats = "p2p_stats": NoParams => p2p::P2pStats, g(Status), Finishes;
+    P2pStats = "p2p_stats": NoParams => p2p::P2pStats, g(Status), Finishes, CALL_WITHIN;
     /// Set runtime options (IG-12).
-    OptionSet = "option_set": node::OptionSet => Vec<node::OptionRow>, g(Node), Finishes;
+    OptionSet = "option_set": node::OptionSet => Vec<node::OptionRow>, g(Node), Finishes, CALL_WITHIN;
     /// Show options, each row under its own grant (RT-O24).
-    OptionShow = "option_show": node::OptionShow => Vec<node::OptionRow>, g(Health), Finishes;
+    OptionShow = "option_show": node::OptionShow => Vec<node::OptionRow>, g(Health), Finishes, CALL_WITHIN;
     /// Stop the daemon.
-    DaemonStop = "daemon_stop": NoParams => Done, g(Node), Finishes;
+    DaemonStop = "daemon_stop": NoParams => Done, g(Node), Finishes, CALL_WITHIN;
     /// The pool's entries.
-    TxpoolList = "txpool_list": NoParams => Vec<tx::PoolEntry>, g(Pool), Finishes;
+    TxpoolList = "txpool_list": NoParams => Vec<tx::PoolEntry>, g(Pool), Finishes, CALL_WITHIN;
     /// The pool's statistics.
-    TxpoolStats = "txpool_stats": NoParams => tx::TxpoolStats, g(Pool), Finishes;
+    TxpoolStats = "txpool_stats": NoParams => tx::TxpoolStats, g(Pool), Finishes, CALL_WITHIN;
     /// Remove pool entries.
-    TxpoolFlush = "txpool_flush": tx::FlushIds => tx::Acted, g(Node), Finishes;
+    TxpoolFlush = "txpool_flush": tx::FlushIds => tx::Acted, g(Node), Finishes, CALL_WITHIN;
     /// Offer the node's own entries to the relay again.
-    TxRelay = "tx_relay": tx::RelayIds => tx::Acted, g(Node), Finishes;
+    TxRelay = "tx_relay": tx::RelayIds => tx::Acted, g(Node), Finishes, CALL_WITHIN;
     /// Submit a transaction.
-    TxSubmit = "tx_submit": tx::TxBody => tx::Verdict, g(Submit), Finishes;
+    TxSubmit = "tx_submit": tx::TxBody => tx::Verdict, g(Submit), Finishes, CALL_WITHIN;
     /// The posted job.
-    BlockTemplate = "block_template": NoParams => block::BlockTemplate, g(MiningWork), Finishes;
+    BlockTemplate = "block_template": NoParams => block::BlockTemplate, g(MiningWork), Finishes, CALL_WITHIN;
     /// Submit a block.
-    BlockSubmit = "block_submit": block::BlockBody => block::BlockId, g(MiningWork), Finishes;
+    BlockSubmit = "block_submit": block::BlockBody => block::BlockId, g(MiningWork), Finishes, CALL_WITHIN;
     /// A block's proof-of-work hash.
-    Pow = "pow": block::PowInput => block::Pow, g(MiningWork), Finishes;
+    Pow = "pow": block::PowInput => block::Pow, g(MiningWork), Finishes, CALL_WITHIN;
     /// Start the miner.
-    MineStart = "mine_start": node::MineStart => Done, g(MiningControl), Finishes;
+    MineStart = "mine_start": node::MineStart => Done, g(MiningControl), Finishes, CALL_WITHIN;
     /// Stop the miner.
-    MineStop = "mine_stop": NoParams => Done, g(MiningControl), Finishes;
+    MineStop = "mine_stop": NoParams => Done, g(MiningControl), Finishes, CALL_WITHIN;
     /// The miner's status.
-    MineStatus = "mine_status": NoParams => node::MineStatus, g(MiningControl), Finishes;
+    MineStatus = "mine_status": NoParams => node::MineStatus, g(MiningControl), Finishes, CALL_WITHIN;
     /// Ban a host.
-    BanAdd = "ban_add": node::BanAdd => Done, g(Bans), Finishes;
+    BanAdd = "ban_add": node::BanAdd => Done, g(Bans), Finishes, CALL_WITHIN;
     /// Unban a host.
-    BanRemove = "ban_remove": node::BanHost => Done, g(Bans), Finishes;
+    BanRemove = "ban_remove": node::BanHost => Done, g(Bans), Finishes, CALL_WITHIN;
     /// Every ban.
-    BanList = "ban_list": NoParams => Vec<node::Ban>, g(Bans), Finishes;
+    BanList = "ban_list": NoParams => Vec<node::Ban>, g(Bans), Finishes, CALL_WITHIN;
     /// One host's ban; `null` when it is not banned (§18).
-    BanShow = "ban_show": node::BanHost => Nullable<node::Ban>, g(Bans), Finishes;
+    BanShow = "ban_show": node::BanHost => Nullable<node::Ban>, g(Bans), Finishes, CALL_WITHIN;
     /// Enroll a client under a ceiling (IG-Q87).
-    RpcClientAdd = "rpc_client_add": rpc::ClientCeiling => Done, g(Enroll), Finishes;
+    RpcClientAdd = "rpc_client_add": rpc::ClientCeiling => Done, g(Enroll), Finishes, CALL_WITHIN;
     /// Change an enrolled client's ceiling.
-    RpcClientSet = "rpc_client_set": rpc::ClientCeiling => Done, g(Enroll), Finishes;
+    RpcClientSet = "rpc_client_set": rpc::ClientCeiling => Done, g(Enroll), Finishes, CALL_WITHIN;
     /// Revoke an enrollment.
-    RpcClientRemove = "rpc_client_remove": rpc::ClientFingerprint => Done, g(Enroll), Finishes;
+    RpcClientRemove = "rpc_client_remove": rpc::ClientFingerprint => Done, g(Enroll), Finishes, CALL_WITHIN;
     /// The enrollments within the caller's grant.
-    RpcClientList = "rpc_client_list": NoParams => Vec<rpc::Client>, g(Enroll), Finishes;
+    RpcClientList = "rpc_client_list": NoParams => Vec<rpc::Client>, g(Enroll), Finishes, CALL_WITHIN;
     /// This daemon's public bundle.
-    RpcBundleShow = "rpc_bundle_show": NoParams => rpc::Bundle, g(Enroll), Finishes;
+    RpcBundleShow = "rpc_bundle_show": NoParams => rpc::Bundle, g(Enroll), Finishes, CALL_WITHIN;
     /// The relay's floor and stem tallies (host-only, RT-O9.3).
-    RelayStats = "relay_stats": NoParams => p2p::RelayStats, Policy::HostOnly, Finishes;
+    RelayStats = "relay_stats": NoParams => p2p::RelayStats, Policy::HostOnly, Finishes, CALL_WITHIN;
     /// Mine blocks (an armed lever, RT-O9.2).
-    DevBlockGenerate = "dev_block_generate": block::GenerateCount => block::Generated, Policy::Armed, Finishes;
+    DevBlockGenerate = "dev_block_generate": block::GenerateCount => block::Generated, Policy::Armed, Finishes, CALL_WITHIN;
     /// Pop blocks (an armed lever, RT-O9.2).
-    DevChainPop = "dev_chain_pop": block::PopCount => block::Popped, Policy::Armed, Finishes;
+    DevChainPop = "dev_chain_pop": block::PopCount => block::Popped, Policy::Armed, Finishes, CALL_WITHIN;
+}
+
+/// The limit the request in `body` takes: its method's own
+/// ([`crate::method::Row::within`]), or [`CALL_WITHIN`] when the body names
+/// no method of the table (`RPC_CHANNEL.md` `RT-O39`). A batch names none:
+/// the node refuses one at the envelope, at once, and no limit is taken
+/// from its members.
+///
+/// This is for a forwarder, which holds the request as bytes; a caller
+/// that names a method by its type reads the limit from the type.
+#[must_use]
+pub fn within_of(body: &[u8]) -> std::time::Duration {
+    /// The one member read. Borrowed, so a large body is not copied; a
+    /// name with an escape in it is no method's name.
+    #[derive(serde::Deserialize)]
+    struct Named<'a> {
+        #[serde(borrow)]
+        method: Option<&'a str>,
+    }
+    serde_json::from_slice::<Named<'_>>(body)
+        .ok()
+        .and_then(|named| named.method)
+        .and_then(Id::of)
+        .map_or(CALL_WITHIN, |id| id.row().within)
 }
 
 #[cfg(test)]
@@ -165,6 +190,39 @@ mod tests {
             .map(|row| row.name)
             .collect();
         assert_eq!(ends, ["chain_coinbase_sum", "shard_fetch", "shard_show"]);
+    }
+
+    /// The calls that wait on the network for their answer are the two shard
+    /// reads, each for as long as the node may spend fetching; every other
+    /// call takes the common limit. A request the table does not name takes
+    /// the common limit too, and so does anything that is not one request.
+    /// Red edit: give `shard_show` the common limit, or let an unknown
+    /// method wait as long as a handoff.
+    #[test]
+    fn each_call_has_a_limit_and_only_the_shard_reads_a_long_one() {
+        let long: Vec<(&str, std::time::Duration)> = TABLE
+            .iter()
+            .filter(|row| row.within != CALL_WITHIN)
+            .map(|row| (row.name, row.within))
+            .collect();
+        assert_eq!(
+            long,
+            [
+                ("shard_fetch", SHARD_FETCH_WAIT),
+                ("shard_show", SHARD_SHOW_WAIT)
+            ]
+        );
+        assert!(TABLE.iter().all(|row| !row.within.is_zero()));
+        assert!(CALL_WITHIN < SHARD_FETCH_WAIT && SHARD_FETCH_WAIT < SHARD_SHOW_WAIT);
+
+        let request = |method: &str| format!(r#"{{"jsonrpc":"2.0","id":1,"method":"{method}"}}"#);
+        assert_eq!(within_of(request("shard_show").as_bytes()), SHARD_SHOW_WAIT);
+        assert_eq!(within_of(request("chain_height").as_bytes()), CALL_WITHIN);
+        assert_eq!(within_of(request("no_such_method").as_bytes()), CALL_WITHIN);
+        let batch = format!("[{},{}]", request("shard_show"), request("version"));
+        assert_eq!(within_of(batch.as_bytes()), CALL_WITHIN);
+        assert_eq!(within_of(b"not json"), CALL_WITHIN);
+        assert_eq!(within_of(br#"{"method":7}"#), CALL_WITHIN);
     }
 
     /// Every name in the table holds the kind its last term requires, and

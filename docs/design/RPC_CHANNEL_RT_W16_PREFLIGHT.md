@@ -112,15 +112,28 @@ the same row, so `SHARD_SHOW_WAIT` is named once.
 
 - It keeps constraint 2 of `RT-O38` true for a tunnelled caller as for a
   direct one: every call has its own limit.
-- The cost is one new column in the method table and its schema file.
+- The cost is one new column in the method table. The schema file does
+  not change: a limit is the caller's wait, not a name or a shape on the
+  wire, as the `OnHangUp` mark beside it is not.
+- **The values** are the ones callers already wait: `CALL_WITHIN` (30 s)
+  for every method but the two shard reads, `SHARD_SHOW_WAIT` for
+  `shard_show`, and for `shard_fetch` the same fetch budget and
+  `CALL_WITHIN` for its small answer (`SHARD_FETCH_WAIT`). No figure is
+  new (`each_call_has_a_limit_and_only_the_shard_reads_a_long_one`,
+  `rust/shekyl-rpc-types/src/wire/mod.rs`).
+- **The node's reading** comes with its sender in step 4: it sends
+  progress records for a call no longer than that call's row allows. In
+  step 1 the readers are the tunnel (`within_of`) and the wallet's
+  handoff.
 
 **Not taken: one limit for every forwarded request,** the longest any
 method has (`SHARD_SHOW_WAIT`, 58 minutes). A consumer whose `chain_height`
 is never answered would wait 58 minutes with progress records arriving the
 whole time. It is a ceiling on the tunnel, not a limit on a call.
 
-**Not built.** `rg 'fn send' rust/shekyl-rpc-transport/src/channel/pool.rs`
-shows no `within` parameter until step 1 lands.
+**Built in step 1.** `Pool::send` takes `within`
+(`rust/shekyl-rpc-transport/src/channel/pool.rs`), and the tunnel answers
+504 when it runs out, where any other fault on the leg stays 502.
 
 ## 5. Plan
 
