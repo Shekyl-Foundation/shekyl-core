@@ -515,6 +515,13 @@ impl<T: AsyncRead + AsyncWrite + Unpin> RecordStream<T> {
         self.shape.clone()
     }
 
+    /// How many bytes the stream has read off the transport and not yet
+    /// opened.
+    #[cfg(test)]
+    pub(crate) fn unread_wire(&self) -> usize {
+        self.wire_len
+    }
+
     #[cfg(test)]
     pub(crate) fn counters(&self) -> Arc<std::sync::Mutex<Counters>> {
         Arc::clone(&self.counters)
