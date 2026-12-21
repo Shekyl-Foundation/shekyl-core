@@ -28,6 +28,7 @@ use shekyl_types::{BlockHash, BlockHeight, Timestamp};
 use shekyl_wire::{Block, PowBlob};
 
 use crate::model::{opens_proof_job, Event, Job, Opening, Proved, Sync, HEADERS_PER_PROOF_JOB};
+use crate::peer::Run;
 use crate::proof::{fixed, open_claim};
 use crate::{Command, ProveItem, SyncState};
 
@@ -331,44 +332,50 @@ fn a_session_that_closes_owes_the_opening_nothing() {
     });
 }
 
-/// **A run replaced after the bound owes the opening nothing.** The
-/// session's next page starts another chain from main's tip, so the run
-/// the opening waited for is gone: its headers will not be proved, and
-/// the new chain is a later delivery.
+/// **A header its run no longer holds is not owed.** The slot's handover
+/// cuts the old holder's run back while its proof is in flight, and a slot
+/// run can give way to another chain at the same heights. Either way the
+/// recorded header will not be proved, so the opening stops waiting for
+/// it. The run is changed in place here: a peer whose run is being proved
+/// toward `H*` is asked only for its continuation, and a page that starts
+/// another chain closes it.
 ///
-/// Red edit: count what a session owes rather than which header it is.
+/// Red edits, one per case: read a header the run does not hold as owed;
+/// compare the height and not the hash.
 #[test]
-fn a_run_replaced_after_the_bound_owes_the_opening_nothing() {
-    on_main(|sync, step, open, tip, when, mut block| {
-        open(sync, 1);
-        let id = deadline_of(sync);
-        step(
-            sync,
-            Event::Headers {
-                session: 1,
-                bytes: page(headers_on(&mut block, tip.hash, when, 3), true),
-            },
-        );
-        step(
-            sync,
-            Event::Deadline {
-                session: 1,
-                request: id,
-            },
-        );
-        assert_eq!(sync.opening, Opening::Proving);
-        // Another chain from main's tip: its timestamps differ, so its
-        // headers do.
-        let other = headers_on(&mut block, tip.hash, when + 1, 3);
-        step(
-            sync,
-            Event::Headers {
-                session: 1,
-                bytes: page(other, false),
-            },
-        );
-        assert_eq!(sync.opening, Opening::Resolved);
-    });
+fn a_header_its_run_no_longer_holds_is_not_owed() {
+    let cut: fn(&mut Run) = |run| run.chain.checked.truncate(2);
+    let other: fn(&mut Run) = |run| run.chain.checked[2].hash = BlockHash::NULL;
+    for (case, change) in [("cut back", cut), ("another chain", other)] {
+        on_main(|sync, step, open, tip, when, mut block| {
+            open(sync, 1);
+            let id = deadline_of(sync);
+            step(
+                sync,
+                Event::Headers {
+                    session: 1,
+                    bytes: page(headers_on(&mut block, tip.hash, when, 3), false),
+                },
+            );
+            step(
+                sync,
+                Event::Deadline {
+                    session: 1,
+                    request: id,
+                },
+            );
+            assert_eq!(sync.opening, Opening::Proving, "{case}");
+            let run = sync
+                .peers
+                .get_mut(&1)
+                .and_then(|peer| peer.run.as_mut())
+                .expect("the run is being proved");
+            change(run);
+            assert!(run.proof().is_some(), "{case}: the proof is in flight");
+            step(sync, Event::Tip { tip });
+            assert_eq!(sync.opening, Opening::Resolved, "{case}");
+        });
+    }
 }
 
 /// **Header proof jobs hold at most [`HEADERS_PER_PROOF_JOB`] headers,
