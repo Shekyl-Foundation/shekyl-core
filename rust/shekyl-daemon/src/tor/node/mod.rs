@@ -272,7 +272,7 @@ impl NodeLayer {
         if !self.tor.running {
             return Vec::new();
         }
-        if self.dials.evaluate(self.latest) && !self.tor.cause_named {
+        if self.dials.evaluate() && !self.tor.cause_named {
             vec![NodeEffect::Instance(HostInput::Say(SayAsk::Progress))]
         } else {
             Vec::new()
@@ -292,6 +292,7 @@ impl NodeLayer {
             return Vec::new();
         }
         self.latest = Some(reading);
+        self.dials.read(reading);
         let mut effects = vec![NodeEffect::Reading(reading)];
         effects.extend(self.quiet_line());
         if answers {
