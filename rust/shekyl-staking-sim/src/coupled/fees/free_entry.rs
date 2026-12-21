@@ -10,6 +10,7 @@ mod market;
 mod position;
 #[cfg(test)]
 mod tests;
+mod zone;
 
 use super::{
     claims::{Arm, Policy, KEYED, POLICIES},

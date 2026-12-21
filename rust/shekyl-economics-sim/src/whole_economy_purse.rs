@@ -17,6 +17,9 @@ use shekyl_archival_retention::SettlementSchedule;
 use std::collections::BTreeMap;
 use std::path::Path;
 
+#[path = "zone_decision.rs"]
+mod zone;
+
 const YEARS: [u64; 9] = [1, 2, 5, 10, 20, 30, 60, 100, HORIZON_YEARS];
 const TABLE: &str = "eup3_purse.json";
 
@@ -156,7 +159,6 @@ fn band_counts([young, middle, old]: [u64; 3]) -> [u64; 3] {
     ]
 }
 
-#[allow(clippy::cast_precision_loss)]
 fn series(base: &SimParams, place: &Place, economy: Economy, share: &str) -> Series {
     let params = economy.params(&at_place(base, place, HONEST_SEEDS[0]), TemplateRule::Gross);
     let mut probe = EconomyProbe::new(&params, economy.stuffs());
@@ -176,11 +178,26 @@ fn series(base: &SimParams, place: &Place, economy: Economy, share: &str) -> Ser
         economy.name(),
         place.zone
     );
+    assert!(probe.closure_history.as_ref().unwrap().pending.is_empty());
+    let (_, snapshots) = measurements(probe, &aggs);
+    Series {
+        economy: economy.name(),
+        zone: place.zone.clone(),
+        zone_bytes: place.zone_bytes,
+        emission_share_arm: share.into(),
+        snapshots,
+    }
+}
+
+#[allow(clippy::cast_precision_loss)]
+fn measurements(probe: EconomyProbe<'_>, aggs: &[A1YearAgg]) -> (Vec<YearFig>, Vec<PurseRow>) {
+    let params = probe.params;
+    let schedule = params.archival().schedule();
     let mut burned = 0;
     let supplies: Vec<_> = probe
         .closed
         .iter()
-        .zip(&aggs)
+        .zip(aggs)
         .map(|(closed, agg)| {
             assert_eq!(closed.year, agg.year);
             burned += agg.whole_burn_atomic - closed.sums.staker_pool;
@@ -188,8 +205,7 @@ fn series(base: &SimParams, place: &Place, economy: Economy, share: &str) -> Ser
         })
         .collect();
     let history = probe.closure_history.unwrap();
-    assert!(history.pending.is_empty());
-    let years = years_from(probe.closed, &aggs, &params, probe.tail);
+    let years = years_from(probe.closed, aggs, params, probe.tail);
     let mut previous = 0;
     let epoch = params.archival().settlement_epoch_blocks as f64;
     let mut snapshots = Vec::new();
@@ -214,17 +230,11 @@ fn series(base: &SimParams, place: &Place, economy: Economy, share: &str) -> Ser
                 closed_shards_in_year: added,
                 reward_close_height: reward_close(year_end, schedule),
                 closed_at_least_epochs_ago: history.snapshot(year_end, schedule),
-                closures_per_epoch: added as f64 / epochs_per_year(&params),
+                closures_per_epoch: added as f64 / epochs_per_year(params),
             });
         }
     }
-    Series {
-        economy: economy.name(),
-        zone: place.zone.clone(),
-        zone_bytes: place.zone_bytes,
-        emission_share_arm: share.into(),
-        snapshots,
-    }
+    (years, snapshots)
 }
 
 fn table() -> Table {
