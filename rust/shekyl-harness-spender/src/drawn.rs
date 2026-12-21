@@ -168,6 +168,28 @@ impl Drawn<'_> {
         )
     }
 
+    /// [`Spender::spend_coinbase_funding`] from this spend's seeds.
+    #[must_use]
+    pub fn spend_coinbase_funding(
+        self,
+        wallet: &MinerWallet,
+        height: BlockHeight,
+        connecting: BlockHeight,
+        fee: u64,
+        persona: &Recipient,
+        amount: u64,
+    ) -> (Transaction, [u8; 32]) {
+        self.spender.spend_coinbase_funding_drawn(
+            Some(self.seeds),
+            wallet,
+            height,
+            connecting,
+            fee,
+            persona,
+            amount,
+        )
+    }
+
     /// [`Spender::spend_owned`] from this spend's seeds.
     #[must_use]
     pub fn spend_owned(
@@ -178,6 +200,27 @@ impl Drawn<'_> {
         recipient: &Recipient,
     ) -> Transaction {
         Spender::spend_owned_drawn(Some(self.seeds), sourced, connecting, fee, recipient)
+    }
+
+    /// [`Spender::spend_owned_posting`] from this spend's seeds. The bond
+    /// slot signs with the persona's draw.
+    #[must_use]
+    pub fn spend_owned_posting(
+        self,
+        sourced: Vec<Sourced>,
+        connecting: BlockHeight,
+        fee: u64,
+        bond: &PostedBond<'_>,
+        recipient: &Recipient,
+    ) -> Transaction {
+        Spender::spend_owned_posting_drawn(
+            Some(self.seeds),
+            sourced,
+            connecting,
+            fee,
+            bond,
+            recipient,
+        )
     }
 
     /// [`Spender::spend_owned_paying`] from this spend's seeds.

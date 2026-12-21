@@ -14,7 +14,7 @@ mod tests;
 mod traffic;
 
 use super::{table, Series, Snapshot, CAPITAL, COSTS, DIGEST, SEEDS};
-use crate::scenarios::BASELINE_CAPITAL_CARRY_RATE;
+use crate::scenarios::CapitalCarry;
 use claims::{Account, Arm, POLICIES};
 use serde::Serialize;
 use shekyl_archival_retention::{
@@ -140,7 +140,13 @@ struct Totals {
     recovered: Vec<usize>,
 }
 
-fn measure(books: &mut [Account<'_>], arm: Arm, life: usize, demand: &mut Demand) -> Size {
+fn measure(
+    books: &mut [Account<'_>],
+    arm: Arm,
+    life: usize,
+    demand: &mut Demand,
+    carry: CapitalCarry,
+) -> Size {
     let n = books.len() as f64;
     let mean = |v| skl(v) / n;
     let first = &books[0];
@@ -199,9 +205,8 @@ fn measure(books: &mut [Account<'_>], arm: Arm, life: usize, demand: &mut Demand
                 Exit::Returned(amount) => amount,
                 Exit::DrainBlocked | Exit::ReleaseBlocked => 0,
             };
-            let native = skl(cash)
-                - skl(locked + a.post.fee)
-                - skl(locked) * BASELINE_CAPITAL_CARRY_RATE * elapsed as f64;
+            let native =
+                skl(cash) - skl(locked + a.post.fee) - skl(locked) * carry.rate() * elapsed as f64;
             for (j, t) in totals.iter_mut().enumerate() {
                 let net = native - cost * COSTS[j];
                 if net >= 0. && !recovered[j] {
@@ -262,8 +267,8 @@ fn epochs(years: u64) -> usize {
     (years * table().blocks_per_year / table().epoch_blocks) as usize
 }
 
-fn snapshot(series: &Series, y: &Snapshot, zero: bool) {
-    let people = cohort::sample(y, epochs(5));
+fn snapshot(series: &Series, y: &Snapshot, zero: bool, carry: CapitalCarry) {
+    let people = cohort::sample(y, epochs(5), carry);
     let base = y.standard_rate_atomic;
     let rates = if zero {
         vec![0]
@@ -295,7 +300,7 @@ fn snapshot(series: &Series, y: &Snapshot, zero: bool) {
                         let mut demand = Demand::new(life);
                         let sizes: Vec<_> = by_size
                             .iter_mut()
-                            .map(|group| measure(group, arm, life, &mut demand))
+                            .map(|group| measure(group, arm, life, &mut demand, carry))
                             .collect();
                         let traffic = demand.project(y, series.zone_bytes, people.len());
                         println!(
@@ -306,7 +311,7 @@ fn snapshot(series: &Series, y: &Snapshot, zero: bool) {
                                 "digest":DIGEST.split_whitespace().next().unwrap(), "purse_skl_per_epoch":y.purse(),
                                 "spend_layers":y.spend_layers, "standard_rate_atomic":base, "tested_rate_atomic":rate,
                                 "entry":"wallet", "timing":"staggered", "bond_floor_atomic":archival_params().bond_floor_atomic,
-                                "carry_per_epoch":BASELINE_CAPITAL_CARRY_RATE, "epoch_blocks":table().epoch_blocks,
+                                "carry_per_epoch":carry.rate(), "epoch_blocks":table().epoch_blocks,
                                 "cooldown_epochs":archival_params().release_cooldown_epochs,
                                 "organic":0, "seeds":SEEDS, "arm":arm, "years":years,"service_epochs":life,
                                 "claim_lag":claims::lag(), "max_batch":shekyl_archival_retention::MAX_SETTLEMENT_EPOCHS_PER_EMISSION,
@@ -322,11 +327,11 @@ fn snapshot(series: &Series, y: &Snapshot, zero: bool) {
     }
 }
 
-pub(crate) fn run(args: &[String]) -> Result<(), String> {
+pub(crate) fn run(args: &[String], carry: CapitalCarry) -> Result<(), String> {
     let zero = match args {
         [] => false,
         [s] if s == "--zero" => true,
-        _ => return Err("usage: --persona-fees [--zero]".into()),
+        _ => return Err("usage: --persona-fees [--zero] [--capital-carry=off|baseline]".into()),
     };
     for series in table()
         .series
@@ -338,7 +343,7 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
             .iter()
             .filter(|y| matches!(y.year, 1 | 10 | 30))
         {
-            snapshot(series, y, zero);
+            snapshot(series, y, zero, carry);
         }
     }
     Ok(())

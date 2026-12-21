@@ -61,16 +61,15 @@
 //! arc always leaves outputs on the slot: the bond post's change, then the
 //! exit's payout pair). The retire engine walk (#575) observed the gate
 //! fire only on synthetically constructed states. The terminal sweep is
-//! what makes it reachable: its payment is an **output of selection**
-//! (`Σ selected − fee`, [`select_for_sweep`](super::drain_select)), zero
-//! change by construction, reachable only under a [`NoExitOwed`]
-//! witness — the carve-amendment rationale lives on that selection arm and
+//! what makes it reachable: it spends the persona's two coins and pays the
+//! principal everything past the fee, zero change by construction, reachable
+//! only under a [`NoExitOwed`] witness — the carve-amendment rationale lives
 //! in `PRINCIPAL_STAKE_LIFECYCLE.md`.
 //!
 //! ## Completion is a reported fact, never an implication
 //!
-//! One sweep pass spends at most `MAX_INPUTS` inputs, and immature payouts
-//! wait — so a pass may not finish the collection. The verb's name claims
+//! One call sends back one exited persona's coins, so a call may not finish
+//! the collection. The verb's name claims
 //! collection, not completion, and [`CollectOutcome::Swept`] carries the
 //! completion fact in two required halves: `remainder` (the swept
 //! persona's — `0` means nothing beyond this pass) and
@@ -101,6 +100,7 @@ use shekyl_types::{PCanonicalId, PSlot};
 use shekyl_units::AtomicUnits;
 use tokio::sync::RwLock;
 
+use super::backing_set::PersonaPairError;
 use super::bond_assembly::SpentRecordsDurablyPruned;
 use super::drain_dispatch::DrainRequestError;
 use super::drain_orchestrator::{
@@ -216,13 +216,13 @@ pub enum CollectOutcome {
     Swept {
         /// The locally computed tx id of the pass.
         tx_hash: TxHash,
-        /// What this pass moves to the principal (`Σ selected − fee`).
+        /// What this pass moves to the principal: the persona's two coins
+        /// less the fee.
         swept: AtomicUnits,
-        /// What the pool still holds beyond this pass — immature payouts
-        /// plus any mature overflow past the input cap. **`0` is THIS
-        /// SLOT's completion fact**: nothing remains on the swept persona
-        /// beyond this pass. Nonzero: call again once the residue matures
-        /// or this pass confirms. Deliberately per-slot — it is the operand
+        /// What the persona still owes back beyond this pass. A pass spends
+        /// both of the persona's coins or refuses, so this is `0`:
+        /// **THIS SLOT's completion fact**, nothing remains on the swept
+        /// persona beyond this pass. Deliberately per-slot — it is the operand
         /// the funded retirement gate acts on — and therefore NOT a
         /// lane-wide claim; `another_pool_remains` carries that (a value
         /// whose scope is narrower than its reading forges completion).
@@ -266,11 +266,19 @@ pub enum CollectUnstakedError {
     /// reference height). Wait and call again.
     #[error("the released collateral is not spendable yet — wait for maturity and retry")]
     NothingSpendableYet,
+    /// The exited persona may still be owed a claim, which spends the coins
+    /// this would collect (`MARKET_STAKE_ENTRY.md` SL-D13, build
+    /// condition 1). The wallet claims and then collects on its own; wait for
+    /// the claim to confirm.
+    #[error(
+        "the exited persona's last rewards are still being claimed — the wallet \
+         returns them with the collateral once they confirm"
+    )]
+    ClaimsOwed,
     /// The spendable residue cannot fund a valid pass — the fee plus the
     /// 2-atomic-unit minimum the zero-change two-output split can pay
     /// (T-DS-6). The named dust residual: it stays in `P` (and the funded
-    /// retirement gate stays held by it) until further value matures into
-    /// the slot or the fee falls. `fee + 1` is still dust: net 1
+    /// retirement gate stays held by it) until the fee falls. `fee + 1` is still dust: net 1
     /// cannot form the two nonzero outputs a drain-all pays.
     #[error(
         "the remaining residue is too small to move (it cannot fund the fee \
@@ -511,8 +519,10 @@ enum CollectTarget {
 /// Exited personas come from [`PScanState::pending_releases`] (the observed
 /// on-chain exits); the same fail-closed index rule as
 /// [`resolve_unstake_target`] applies. "Pool is nonempty" reads the
-/// persisted per-slot funding rows — spendability (maturity, reservations)
-/// is the pipeline's call, not resolution's.
+/// persisted coins the persona's own transactions paid it — a coin anyone
+/// else sent there is never returned (`MARKET_STAKE_ENTRY.md` SL-D13,
+/// condition 3). Spendability (maturity, reservations) is the pipeline's
+/// call, not resolution's.
 fn resolve_collect_target(
     evidence: &ExitEvidence,
     skip: &BTreeSet<PSlot>,
@@ -534,7 +544,7 @@ fn resolve_collect_target(
     )?;
 
     // Lowest exited slot with a pool, skipping any the caller has proven
-    // permanently unsweepable this call (a dust pool with no maturing rows).
+    // permanently unsweepable this call (coins worth less than the fee).
     // Resolution stays fee-blind — it cannot tell dust from a real pool — so
     // the skip set, not a fee check here, is what lets a stuck low slot fall
     // through to a higher collectable one.
@@ -542,27 +552,11 @@ fn resolve_collect_target(
         if skip.contains(slot) {
             continue;
         }
-        let has_rows = pscan.funding_outputs().iter().any(|r| r.p_slot == *slot);
-        if has_rows {
+        if pscan.own_coins(*slot).next().is_some() {
             return Ok(CollectTarget::Sweep(*slot, *id));
         }
     }
     Ok(CollectTarget::NothingLeft)
-}
-
-/// Whether `slot` still holds funding rows that are not yet spendable at the
-/// scanned frontier — i.e. value is maturing into it. A dust refusal on such a
-/// slot is transient (it clears when the value matures), so the collect loop
-/// must **wait** on it, not skip past it. The reference is the pscan cursor,
-/// which is at or behind the sweep's own anchored reference, so this errs
-/// toward "maturing" (wait) and never skips a slot that was about to become
-/// collectable. The stopped-release leg's automatic sweep reads it the same way.
-pub(crate) fn slot_has_maturing_rows(pscan: &PScanState, slot: PSlot) -> bool {
-    let reference = pscan.cursor().synced_height();
-    pscan
-        .funding_outputs()
-        .iter()
-        .any(|r| r.p_slot == slot && r.spendable_height > reference)
 }
 
 /// Whether any exited persona OTHER than `swept` still holds funding rows —
@@ -580,7 +574,7 @@ fn other_exited_pools_remain(evidence: &ExitEvidence, swept: PSlot) -> bool {
         .id_by_slot
         .iter()
         .filter(|(&slot, id)| slot != swept && exited.contains_key(id))
-        .any(|(&slot, _)| pscan.funding_outputs().iter().any(|r| r.p_slot == slot))
+        .any(|(&slot, _)| pscan.own_coins(slot).next().is_some())
 }
 
 /// Address a set of persona ids through the slot cache. Fail closed if any
@@ -770,9 +764,9 @@ where
     ///
     /// The persona is the first slot with an observed confirmed exit and a
     /// nonempty pool (engine-resolved; no wire parameter). The pass's
-    /// payment is `Σ selected − fee` — exactly zero change, which is what
-    /// lets the funded retirement gate finally fire — computed by the
-    /// selection stage under a [`NoExitOwed`] witness; no caller
+    /// payment is the persona's two coins less the fee — exactly zero change,
+    /// which is what lets the funded retirement gate finally fire — computed
+    /// by the pipeline under a [`NoExitOwed`] witness; no caller
     /// amount exists to get wrong. The reply carries the two-part
     /// completion fact: see [`CollectOutcome::Swept`].
     pub async fn collect_unstaked(
@@ -782,13 +776,18 @@ where
         // empty snapshot otherwise resolves to `NoExitToCollect` (-29523) and
         // the seam's shared `NotStaker` (-29513) never lands. Same lifted
         // `has_stake_engine` predicate `submit_drain`'s NotStaker rests on.
-        let gate = {
+        let (gate, synced) = {
             let g = engine.read().await;
             if !g.has_stake_engine() {
                 return Err(CollectUnstakedError::NotStaker);
             }
-            g.pending_gate.clone()
+            (g.pending_gate.clone(), g.ledger.synced_height())
         };
+        // The close the claims-first evidence must stand at. A wallet that has
+        // scanned no block has no exit to collect, which the resolution says.
+        let settled = synced.map_or(0, |tip| {
+            shekyl_archival_retention::settlement_epoch_at_height(tip.to_raw())
+        });
         // User-initiated foreground post: register on the gauge for the whole
         // pass (evidence read through every sweep's seal), so the cadence
         // driver's claim leg yields instead of racing the sweep for the same
@@ -810,8 +809,8 @@ where
         // on first need) so a `PassInFlight` answer still lands before any
         // fee I/O.
         let mut fee_estimates: Option<ValidatedFeeEstimates> = None;
-        // Exited slots proven permanently unsweepable this call — a dust pool
-        // with no maturing rows. Skipping them lets a lower stuck slot fall
+        // Exited slots proven unsweepable this call — coins worth less than
+        // the drain's fee. Skipping them lets a lower stuck slot fall
         // through to a higher collectable pool instead of stranding it.
         let mut skip: BTreeSet<PSlot> = BTreeSet::new();
 
@@ -833,19 +832,6 @@ where
                 CollectTarget::NoExit => return Err(CollectUnstakedError::NoExitToCollect),
             };
 
-            // The boundary's witness: minted from the same evidence the
-            // resolution read. The seam re-resolves exited-ness from its own
-            // basis load and refuses a divergence — the witness proposes, the
-            // seam disposes.
-            let witness = evidence
-                .pscan
-                .as_ref()
-                .and_then(|s| NoExitOwed::for_released(s, p_id))
-                .ok_or(CollectUnstakedError::Engine {
-                    context: "sweep witness",
-                    detail: "the resolved persona lost its observed exit between reads".to_owned(),
-                })?;
-
             // A sweep already in flight is visible in the evidence we already
             // loaded; surface `PassInFlight` (-29526) here rather than after a
             // daemon fee round trip whose failure would mask it as -29102 and
@@ -861,6 +847,23 @@ where
             {
                 return Err(CollectUnstakedError::PassInFlight);
             }
+
+            // Claims first: the drain spends the coins a claim would.
+            let claims = gate
+                .no_claim_owed(slot, settled)
+                .ok_or(CollectUnstakedError::ClaimsOwed)?;
+            // The boundary's witness: minted from the same evidence the
+            // resolution read. The seam re-resolves exited-ness from its own
+            // basis load and refuses a divergence — the witness proposes, the
+            // seam disposes.
+            let witness = evidence
+                .pscan
+                .as_ref()
+                .and_then(|s| NoExitOwed::for_released(s, p_id, claims))
+                .ok_or(CollectUnstakedError::Engine {
+                    context: "sweep witness",
+                    detail: "the resolved persona lost its observed exit between reads".to_owned(),
+                })?;
 
             // The daemon's fee snapshot — fetched and validated once,
             // memoised, no override. It is the rate every slot's sweep is
@@ -901,23 +904,13 @@ where
             .await
             {
                 Ok(receipt) => receipt,
-                // This slot's mature pool is dust. If the slot still holds rows
-                // maturing into it, the dust is transient — wait, do not skip
-                // past a slot about to become collectable. Only permanent dust
-                // (no maturing rows) is skipped, so a lower stuck slot cannot
-                // strand a higher pool. DustPool refuses in
-                // planning, before the seal, so a skipped attempt leaves no
-                // record.
+                // This slot's coins are dust, and they are all it has: skip it,
+                // so a lower stuck slot cannot strand a higher pool. The dust
+                // refusal comes before the seal, so a skipped attempt leaves
+                // no record.
                 Err(DrainRequestError::Drain(DrainOrchestrationError::Plan(
                     DrainError::SweepDustPool,
                 ))) => {
-                    let maturing = evidence
-                        .pscan
-                        .as_ref()
-                        .is_some_and(|s| slot_has_maturing_rows(s, slot));
-                    if maturing {
-                        return Err(CollectUnstakedError::DustRemainder);
-                    }
                     skip.insert(slot);
                     continue;
                 }
@@ -1007,9 +1000,21 @@ fn flatten_collect_error(e: DrainRequestError) -> CollectUnstakedError {
             DrainOrchestrationError::ReferenceUnanchorable { detail } => {
                 CollectUnstakedError::Unanchorable { detail }
             }
-            DrainOrchestrationError::Plan(DrainError::SweepNothingSpendable) => {
-                CollectUnstakedError::NothingSpendableYet
-            }
+            // A pending claim or release holds the pair, or it has not
+            // matured: either way the next pair becomes spendable on its own.
+            DrainOrchestrationError::Pair(
+                PersonaPairError::InFlight | PersonaPairError::NotYetProvable { .. },
+            ) => CollectUnstakedError::NothingSpendableYet,
+            // The arm's own text counts the persona's coins, which this
+            // boundary never renders.
+            DrainOrchestrationError::Pair(
+                PersonaPairError::NoCoins { .. } | PersonaPairError::NotAPair { .. },
+            ) => CollectUnstakedError::Engine {
+                context: "exit drain",
+                detail: "the exited persona does not hold exactly the two coins its \
+                         exit paid; resync, and report this if it persists"
+                    .to_owned(),
+            },
             DrainOrchestrationError::Plan(DrainError::SweepDustPool) => {
                 CollectUnstakedError::DustRemainder
             }

@@ -10,7 +10,7 @@ use shekyl_types::{BlockCount, BlockHeight, ChainCount, PCanonicalId, PSlot, TxH
 use shekyl_units::AtomicUnits;
 
 use super::super::{
-    OutcomeKind, PendingBondPlan, PendingPostBlock, PlanEnding, PlannedPosture, StakeStage,
+    OutcomeKind, PendingBondPlan, PendingPostBlock, PlannedPosture, StakeStage, UnsentEnding,
     Withdrawal,
 };
 use super::{UnfundedEnding, UnfundedStake};
@@ -77,7 +77,7 @@ fn an_unfunded_stake_is_in_flight_and_is_not_the_dispatch_drivers() {
     let (changed, ended) = block.resolve_funding(&[].into(), &[].into(), AT);
     assert!(!changed && ended.is_empty());
     assert!(block
-        .end_plan(&persona(0xA1), PlanEnding::WaitedOut, AT)
+        .end_plan(&persona(0xA1), UnsentEnding::WaitedOut, AT)
         .is_none());
     assert!(!block.set_sign_wait(&persona(0xA1), None));
     assert_eq!(block.unfunded(), Some(&stake(0xA1)));

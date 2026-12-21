@@ -9,6 +9,7 @@
 //! their own copy of the first spendable height and of the refusal shape.
 //! One definition, typed as a [`BlockHeight`], is what both call.
 
+use shekyl_archival_retention::persona_shape::PERSONA_SPENDS;
 use shekyl_chain_rules::{CenRow, Locus, RuleSet, TxSlot};
 use shekyl_types::archival::BondRecord;
 use shekyl_types::BlockHeight;
@@ -32,12 +33,21 @@ pub fn first_spending_height() -> BlockHeight {
     shekyl_harness_spender::first_spending_height(&RuleSet::GENESIS)
 }
 
-/// The bond post's vin. Every driven post spends at input 0 and posts at
-/// input 1, in the listed transaction `slot`.
+/// The bond post's vin. Every driven post but a release spends at input 0
+/// and posts at input 1, in the listed transaction `slot`.
 pub fn at_post(slot: usize) -> Locus {
     Locus::Input {
         slot: TxSlot::Listed(slot),
         input: 1,
+    }
+}
+
+/// A release's bond vin, in the listed transaction `slot`: it follows the
+/// two spends a release carries (CEN-H22).
+pub fn at_release(slot: usize) -> Locus {
+    Locus::Input {
+        slot: TxSlot::Listed(slot),
+        input: PERSONA_SPENDS,
     }
 }
 

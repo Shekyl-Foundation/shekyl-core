@@ -38,7 +38,9 @@ use crate::harness::assert_refused;
 use crate::harness::fixture::{candidate_on, chain_of, listed, recorded, root};
 use crate::rules::miner::closed_shards_before;
 use crate::view::RecordedBlock;
-use shekyl_archival_retention::{holds_shard_at, ARCHIVAL_BOND_FLOOR_ATOMIC};
+use shekyl_archival_retention::{
+    holds_shard_at, ARCHIVAL_BOND_FLOOR_ATOMIC, ARCHIVAL_TREE_BOND_ATOMIC,
+};
 use shekyl_crypto_pq::multisig::SINGLE_KEY_CANONICAL_LEN;
 use shekyl_types::archival::BadInterval;
 use shekyl_types::archival::{HeldShard, SlashLogEntry, SlashedHolding};
@@ -269,13 +271,17 @@ fn a_slash_removes_the_shard_opens_one_interval_and_burns_one_floor() {
     assert_eq!(record.bad_intervals.len(), 1);
 }
 
-/// Exemption 1. The complete-tree arm of the same fold.
+/// Exemption 1. The complete-tree arm of the same fold: the whole tree
+/// bond is burned (ABS-D1), so the record ends at zero.
+///
+/// Red edit: burn `bond_floor_atomic` for a complete tree in
+/// `apply_slash`; the record then keeps the tree bond less one floor.
 #[test]
 fn a_complete_tree_slash_demotes_the_record_to_an_empty_compact_one() {
     let p = persona(P1);
     let mut record = record_holding(&[], 2);
     record.holdings = Holdings::CompleteTree;
-    record.bonded_total = AtomicUnits::from_raw(FLOOR);
+    record.bonded_total = AtomicUnits::from_raw(ARCHIVAL_TREE_BOND_ATOMIC);
     let slash = apply_slash(
         p,
         &mut record,
@@ -284,6 +290,10 @@ fn a_complete_tree_slash_demotes_the_record_to_an_empty_compact_one() {
     )
     .expect("a complete tree holds every shard");
     assert_eq!(slash.entry.holding, SlashedHolding::CompleteTree);
+    assert_eq!(
+        slash.burned,
+        AtomicUnits::from_raw(ARCHIVAL_TREE_BOND_ATOMIC)
+    );
     assert_eq!(record.holdings, emptied());
     assert_eq!(record.bonded_total, AtomicUnits::ZERO);
 }

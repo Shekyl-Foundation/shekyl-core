@@ -2,8 +2,9 @@
 
 **Status:** LIVING CONTRACT. §3 and §4 last verified 2026-11-28 against
 the pool's owner (#1581); their `path:line` citations are read at
-`71f5eea234`. The wire contract (§2), the liveness hand-off (§5) and the
-threat model (§7) are the converged result of six adversarial design rounds
+`71f5eea234`. The offer, the wait and the turns (§3.1, §4.1) were
+rewritten 2026-12-19 and name functions instead. The
+wire contract (§2), the liveness hand-off (§5) and the threat model (§7) are the converged result of six adversarial design rounds
 and the 2c round (F40, F41); the rounds' decisions (D1–D5) and findings
 (F1–F41) are recorded in §1. §3 and §4 state the admission engine as built:
 the engine parses, sends one offer through the caller's door, and names the
@@ -442,7 +443,8 @@ relative to `rust/`.
 | --- | --- | --- |
 | Phase A | Parse and static checks; a failure is `Rejected{Malformed}` before the pool | `shekyl-daemon-rpc/src/submit/phase_a.rs:222` |
 | Possession pre-gate | A Release's bond-slot signature, before the offer | `shekyl-daemon-rpc/src/submit/possession.rs:68` |
-| The offer | One offer through the caller's door, and a wait for its answer | `shekyl-daemon-rpc/src/submit/engine.rs:361-383` |
+| The offer | One offer through the caller's door | `SubmitEngine::offer`, `shekyl-daemon-rpc/src/submit/engine.rs` |
+| The wait | For the pool's answer, holding no thread | `Offered::answered`, `shekyl-daemon-rpc/src/submit/engine.rs` |
 | The facts | Read by the owner at two readings (§3.2) | `shekyl-daemon-rpc/src/submit/facts.rs:289-339`, `shekyl-daemon-rpc/src/submit/reply.rs:48-71` |
 | `classify` | The wire verdict from the answer and the two readings (§3.3) | `shekyl-daemon-rpc/src/submit/engine.rs:399-446` |
 
@@ -505,14 +507,27 @@ debit signature, a malleated funding signature and a vin the statics doom
 (`rust/shekyl-daemon-rpc/tests/submit_verifier.rs:2201`, `:2286`,
 `:2313`).
 
-**The offer.** The engine sends one offer and waits for its answer
-(`engine.rs:361-383`). Who is asking is the door's, never the caller's
-claim. The host's administrator (`shekyl-daemon-rpc/src/authority.rs:119`)
+**The offer.** The engine sends one offer (`SubmitEngine::offer`). Who is
+asking is the door's, never the caller's claim. The host's administrator (`shekyl-daemon-rpc/src/authority.rs:119`)
 offers through the `OperatorDoor`. Any other caller offers through its
-connection's own `OutsideDoor` (`Outside::Rpc`,
-`shekyl-daemon-rpc/src/submit/mod.rs:87-95`), one submit at a time per
-connection (`mod.rs:138-149`). Both doors carry the offer as a stem
+connection's own `OutsideDoor` (`Outside::Rpc`, made by
+`submit::connection`). Each takes one submit at a time, every host
+connection together and each other connection by itself, because a door's
+bound is one message's worth (§4.1). Both doors carry the offer as a stem
 (`engine.rs:251-262`): an admitted submission is this node's origin.
+
+**The wait.** The pool holds an offer unanswered for as long as the node is
+behind, so a submit holds nothing that other calls need while it waits. The
+parse and the offer run on a blocking thread and give it back. The wait for
+the answer, and for a turn, is a task's and holds no thread
+(`Offered::answered`, `tx_submit`). The RPC runtime has one blocking thread
+and every chain read needs it, so a wait there stops them all. The
+method finishes when its caller hangs up, and its connection is counted until
+it has ([`RPC_CHANNEL.md`](RPC_CHANNEL.md) §6.3). The task is the submit's own,
+so a revoked session's dropped call does not cut it short either. The server's
+stop does. It drains every running call before the pool is
+stopped, so it first ends the submits still waiting
+(`submit::clear_production`), each with the fault `PoolStopped` (§4.2).
 
 **The owner's order, for every offer from every source**
 (`shekyl-mempool/src/owner/relayed.rs`, `take_offer` and `apply`;
@@ -847,8 +862,9 @@ submit's offer goes: the `OperatorDoor` for the host's administrator, the
 connection's `OutsideDoor` for anyone else (§3.1). A door is made for one
 source and one view (`shekyl-mempool/src/owner/doors.rs` module doc). It
 charges its source's own bound, one message's worth, before anything reaches
-the owner. An `OutsideDoor` is made per connection and dropped with it, and
-its waiting offers go with it (`shekyl-daemon-rpc/src/submit/mod.rs:76-95`).
+the owner. An `OutsideDoor` is made per connection and dropped with it, or
+with the connection's submit if one is still running then
+(`submit::SubmitConnection`).
 
 ### 4.2 The reply, the answer and faults
 
@@ -1748,11 +1764,11 @@ branch (`blockchain.cpp:3801-4110`). The semantic battery is already Rust
 | --- | --- | --- | --- |
 | EV1 | `pqc_auths == vin` count; `pseudoOuts == ToKey subset`; `outPk == vout` | `tx_verification_utils.cpp` emission branch; `blockchain.cpp:3893` | **A** — `shekyl-wire` `validate()` couplings (every shape) |
 | EV2 | Loud vout amount sum does not overflow | same branch → `shekyl_checked_sum_amounts` | **A** — wire `check_money_overflow` parity sum |
-| EV3 | `total_reward > 0` (Σ loud vouts non-zero) | same branch | **A** — engine static (Phase A, emission kind) |
+| EV3 | One loud vout, so `total_reward > 0`; two outputs, two spends (SL-D13, `CEN-H22`) | same branch | **A** — engine static (Phase A, emission kind) |
 | EV4 | CT semantics: canonical Bp+ layout; balance `Σ pseudoOuts + total_reward = Σ out_masks + fee` (mint rides the debit slot); Bp+ verify | `verCtSemanticsEmission` → `verArchivalCtBalanceAndRange` | **C** — native `verify_bond_post_ct_balance` with `BondTerm::Debit(total_reward)` + the shared Bp+ leg |
 | E1 | Vin `canonical_bytes` parse → (`P_canonical_id`, claimed epochs, `1..=MAX`) | `blockchain.cpp:3812` → `shekyl_archival_emission_vin_extract` (deleted, `DEL-008`) | **C** — native `emission_wire` decode; Phase A pre-parses for the probe key (parse failure → `Malformed`) |
 | E2 | Emission slot's `pqc_auths` pubkey derives the vin's `P_canonical_id` | `:3830-3845` | **A** — structural cross-field (BP2/BP5 analogue, same canonical-id function); `Malformed` |
-| E3 | Reference block exists + age window — **required even with zero fee inputs** (the backing proof verifies against this root) | `:3865-3886` | engine Phase C — Emission joins the spending-shape reference arm (`ReferenceNotFound` / `ReferenceTooRecent` / `StaleRoot`) |
+| E3 | Reference block exists + age window — the backing proof and the spends verify against this root | `:3865-3886` | engine Phase C — Emission joins the spending-shape reference arm (`ReferenceNotFound` / `ReferenceTooRecent` / `StaleRoot`) |
 | E4 | `curve_trees_tree_depth ∈ [1, current]` | `:3890` | engine Phase C (row-K10 shape) → `StaleRoot` |
 | E5 | Signable hash = prefix hash **with the emission vin removed** (F-C1c) | `:3907-3919` | **C** — native recompute over the parsed wire tx; feeds E10 |
 | E6 | Claimant bond record facts: present, `join_settlement_epoch`, holdings kind + held shards, `claimed_settlement_epochs` | `:3922-3924` | **B fact + D re-check** — a record consumed/extended during C is a claim-slot race: vin-epoch ∩ record-claimed ≠ ∅ **or** record gone → `DoubleSpendConflict`; the commit re-derives (P, epochs) from the reparsed blob, so no expected-state input is needed |
@@ -1760,12 +1776,12 @@ branch (`blockchain.cpp:3801-4110`). The semantic battery is already Rust
 | E8 | Claims battery (steps 1–5: window, join bound, per-vin + record dedup, share recompute, reward arithmetic vs budget + `vout_reward_sum`) | `shekyl_emission_vin_verify` step 1–5 | **C** — native `emission_vin_verify_claims`; violations → `Malformed`, record-dedup overlap → `DoubleSpendConflict` (E6's classification) |
 | E9 | Membership-only backing proof vs the reference root | same call, step 6 | **C** — native `emission_vin_verify_backing`; `Malformed` (root drift classes → `StaleRoot` via the shared error mapping) |
 | E10 | Dual hybrid auths — Auth-B (backing key, leaf-bound) + Auth-P (claim key) over the reward-commit set + E5's signable hash | same call, step 8 | **C** — native `emission_vin_verify_auth`; `Malformed` |
-| E11 | Fee-input FCMP++ over the `ToKey` subset; `n_fee == 0 ⇒ fcmp_proof` **empty**, `n_fee > 0 ⇒` non-empty | `:4046-4108` | **C** — the shared funding-subset K12 leg (bond-arm shape), **skipped when `n_fee == 0`** exactly as the oracle skips it; the empty/non-empty coupling is an engine Phase-A static (wire `validate()` does not pin it). The Q11 zero-fee form is representable (prunable present with empty proof + empty pseudo-outs; a prunable-LESS ct cannot carry outputs) and admitted; the wallet builds it **only on the destitute branch** — `P`-space pool below the exit-fee reserve (`V3_WALLET_DECISION_LOG.md` "P-lane fees", 2026-07-19) — and otherwise refuses (`ClaimFeeInputsRequired`) |
+| E11 | FCMP++ over the `ToKey` subset, the claim's two spends (`MARKET_STAKE_ENTRY.md` SL-D13) | `:4046-4108` | **C** — the shared funding-subset K12 leg (bond-arm shape). The claim is spending-shaped in Phase A: an empty proof refuses there, and `CEN-H22` refuses any count but two, so the old zero-spend form (the fee out of the mint, no spends) is refused |
 | E12 | Whole-tx PQC auth battery (every slot, emission slot included) | `verify_transaction_pqc_auth` | **C** — shared `verify_pqc_auths` (K13) |
 | E13 | Block-level per-(P, E) cross-tx dedup | `emission_block_claims_unique` (block path); `fill_block_template` dedup | **out of submit scope** — same pool-level scope-honesty posture as §8.7.1's bond note; block validation arbitrates |
 
 **Fee floor:** no SP-T4a analogue. An emission claim carries a real,
-weight-priced fee (Q11: with zero fee inputs it is paid out of the mint —
+weight-priced fee, paid out of the mint (`MARKET_STAKE_ENTRY.md` SL-D13;
 the balance closes through the debit slot), so the engine's standard
 `fee_meets_floor` arithmetic applies unchanged.
 
@@ -1830,7 +1846,7 @@ A duplicate held unshown, offered by a caller who may not know it, walks step
 | E6 | J25. At the second reading a claimed epoch or a gone record is `DoubleSpendConflict` (`moved` 3c; `chain_row` J25 with the conflict) | `DoubleSpendConflict` |
 | E7 | J23 (no budget or no `Σwork`); an expired epoch is J25 | `ConsensusRule("CEN-J23")`, terminal as `Malformed` is (§2.5): J23 is not one of the rows `chain_row` splits, where E7's text says `Malformed` |
 | E8, E9, E10 | J25 (claims, backing proof, both auths) | `Malformed`; a record-dedup overlap is E6's |
-| E11 | J26 over the `ToKey` subset; the empty-proof coupling is H22's shape in step 1 | `Malformed`, or the reference's cause |
+| E11 | J26 over the two spends; Phase A's empty-proof static, and H22's count in step 1 | `Malformed`, or the reference's cause |
 | E12 | I17/I18 in step 1 | `Malformed` |
 | E13 | Out of submit scope: block-level G9, and one claim per `(P, E)` at template selection | — |
 

@@ -1818,8 +1818,9 @@ has a Tor: through an operator's `tor-socks` endpoint, or through the
 managed Tor's route, which the fetch client reads at each fetch
 (`shekyl_ffi::zone_ffi::managed_socks`; `TOR_SUPERVISOR.md` §4.5, `TSR-F10`)
 because it appears after the node opens and moves when Tor respawns. A read
-while there is no route is `Stall::NoRoute`: nothing was sent, and it
-retries the same `P`. Each read still presents its own credentials from its
+while there is no route is `Stall::NoRoute`: nothing was sent, the read ends
+(`ReadFailure::TorDown`, or its last attempt's error when Tor was lost
+after a dial), and it is stall-class, so the draw is read again. Each read still presents its own credentials from its
 nonce (`SF-D3`), so settlement reads share no circuit with each other, the
 peer dials or the probe. A node with Tor off runs no producer. Under
 either Tor the node builds one fetch client with two lanes (IG-Q90): the

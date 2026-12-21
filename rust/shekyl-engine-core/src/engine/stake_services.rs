@@ -25,7 +25,7 @@ use std::sync::{Arc, PoisonError};
 
 use shekyl_crypto_pq::archival_p::PersonaDestination;
 use shekyl_engine_state::pending_post_block::{
-    PendingBondPlan, PlanEnding, PlanWait, PlannedPosture,
+    PendingBondPlan, PlanWait, PlannedPosture, UnsentEnding,
 };
 use shekyl_engine_state::pscan_state::PScanState;
 use shekyl_engine_state::{PendingPostBlock, UnfundedEnding, UnfundedStake, Withdrawal};
@@ -640,7 +640,7 @@ impl<D: DaemonEngine, P: PendingTxEngine> StakeServices for EngineStakeServices<
             if let Err(end) = self
                 .store()
                 .mutate(|block| {
-                    let ended = block.end_plan(&persona, PlanEnding::Unfunded, at);
+                    let ended = block.end_plan(&persona, UnsentEnding::Unfunded, at);
                     (ended.is_some(), ())
                 })
                 .await

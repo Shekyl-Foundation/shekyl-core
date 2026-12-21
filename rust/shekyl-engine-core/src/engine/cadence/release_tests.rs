@@ -46,6 +46,7 @@ pub(in crate::engine::cadence) fn bonded(
 fn funding(slot: u32, gindex: u64) -> PFundingOutputRecord {
     PFundingOutputRecord {
         p_slot: PSlot::from_raw(slot),
+        tx_hash: shekyl_types::TxHash::from_bytes([0xF7; 32]),
         index_in_transaction: 0,
         gindex: GlobalOutputIndex::from_raw(gindex),
         output_key: [0; 32],
@@ -61,7 +62,25 @@ fn funding(slot: u32, gindex: u64) -> PFundingOutputRecord {
 }
 
 /// `bonded`, with one funding row in the pool of each slot in `pools`.
-fn pooled(ids: &[PCanonicalId], exited: &[PCanonicalId], pools: &[u32]) -> PScanState {
+pub(in super::super) fn pooled(
+    ids: &[PCanonicalId],
+    exited: &[PCanonicalId],
+    pools: &[u32],
+) -> PScanState {
+    let rows = pools
+        .iter()
+        .zip(1u64..)
+        .map(|(&slot, g)| funding(slot, g))
+        .collect();
+    scanned(ids, exited, rows)
+}
+
+/// A scan holding the bonds of `ids`, the exits of `exited` and `rows`.
+fn scanned(
+    ids: &[PCanonicalId],
+    exited: &[PCanonicalId],
+    rows: Vec<PFundingOutputRecord>,
+) -> PScanState {
     PScanState::new(
         PScanCursor::at(
             BlockHeight::from_raw(5_000),
@@ -83,11 +102,7 @@ fn pooled(ids: &[PCanonicalId], exited: &[PCanonicalId], pools: &[u32]) -> PScan
                 ),
             })
             .collect(),
-        pools
-            .iter()
-            .zip(1u64..)
-            .map(|(&slot, g)| funding(slot, g))
-            .collect(),
+        rows,
         Vec::new(),
         BTreeMap::new(),
     )
@@ -153,9 +168,19 @@ fn only_the_cooldown_waits_for_the_close() {
         ReleaseRequestError::BondPostPending,
         ReleaseRequestError::DaemonSyncing,
         ReleaseRequestError::InputRaced,
+        ReleaseRequestError::Pair(PersonaPairError::InFlight),
+        ReleaseRequestError::Pair(PersonaPairError::NotYetProvable {
+            provable_at: shekyl_types::BlockHeight::from_raw(95),
+        }),
     ] {
         assert_eq!(next_look(&e), NextLook::NextAdvance, "{e:?}");
     }
+    assert_eq!(
+        next_look(&ReleaseRequestError::Pair(PersonaPairError::NotAPair {
+            coins: 3
+        })),
+        NextLook::Fault
+    );
     assert_eq!(
         next_look(&not_ready(ReleaseNotReady::NothingToRelease)),
         NextLook::Fault
@@ -225,6 +250,26 @@ fn an_exited_persona_with_funds_is_owed_one_sweep() {
     );
 }
 
+/// A coin somebody else sent to an exited persona is never returned
+/// (`MARKET_STAKE_ENTRY.md` SL-D13, condition 3), so a pool of nothing else
+/// owes nothing: no sweep is tried on every advance, and a new stake is not
+/// held back by it. Red edit: read the pool's rows rather than the persona's
+/// own coins, and the stray coin is a drain owed for good.
+#[test]
+fn a_strangers_coin_leaves_no_drain_owed() {
+    let stopped: BTreeMap<_, _> = [(PSlot::from_raw(5), persona(1))].into_iter().collect();
+    let stray = PFundingOutputRecord {
+        lineage: MintLineageOutput::ExternalTransfer,
+        ..funding(5, 1)
+    };
+    let pscan = scanned(&[], &[persona(1)], vec![stray]);
+    assert_eq!(
+        release_candidates(&stopped, &pscan, None),
+        Candidates::default()
+    );
+    assert!(!stopped_drain_owed(&stopped, &pscan, None));
+}
+
 /// A stopped persona's funds are owed back while its exit is observed and its
 /// pool holds funding, sealed drain or not; an empty pool and a persona still
 /// in its cooldown owe nothing yet (`SINGLE_STAKE_ENTRY.md` SV-Q6). Red edit:
@@ -291,30 +336,39 @@ async fn a_stopped_personas_returning_funds_refuse_a_new_stake() {
     );
 }
 
-/// A sweep the next block can unblock is looked at again on the next
-/// advance; a dust pool with nothing maturing waits for the close; the rest
-/// are faults. Red edit: drop the `maturing` guard, and a dust pool with value
-/// still maturing waits a whole epoch for it.
+/// A drain the next block can unblock is looked at again on the next advance;
+/// coins worth less than the fee wait for the close; the rest are faults. A
+/// claim made after the exit holds the pair until it confirms, and its outputs
+/// then mature, so both are waits.
 #[test]
-fn a_dust_pool_waits_for_the_close_only_when_nothing_matures() {
-    let dust =
-        || DrainRequestError::Drain(DrainOrchestrationError::Plan(DrainError::SweepDustPool));
-    assert_eq!(drain_next_look(&dust(), false), NextLook::NextClose);
-    assert_eq!(drain_next_look(&dust(), true), NextLook::NextAdvance);
+fn a_drain_waits_for_what_lifts_it() {
+    let drain = DrainRequestError::Drain;
+    assert_eq!(
+        drain_next_look(&drain(DrainOrchestrationError::Plan(
+            DrainError::SweepDustPool
+        ))),
+        NextLook::NextClose
+    );
     for e in [
         DrainRequestError::DrainPending,
         DrainRequestError::InputRaced,
-        DrainRequestError::Drain(DrainOrchestrationError::Plan(
-            DrainError::SweepNothingSpendable,
+        drain(DrainOrchestrationError::Pair(PersonaPairError::InFlight)),
+        drain(DrainOrchestrationError::Pair(
+            PersonaPairError::NotYetProvable {
+                provable_at: BlockHeight::from_raw(7),
+            },
         )),
     ] {
-        assert_eq!(drain_next_look(&e, false), NextLook::NextAdvance, "{e:?}");
+        assert_eq!(drain_next_look(&e), NextLook::NextAdvance, "{e:?}");
     }
     for e in [
         DrainRequestError::NotStaker,
-        DrainRequestError::Drain(DrainOrchestrationError::Plan(DrainError::EmptyRequest)),
+        drain(DrainOrchestrationError::Plan(DrainError::EmptyRequest)),
+        drain(DrainOrchestrationError::Pair(PersonaPairError::NotAPair {
+            coins: 3,
+        })),
     ] {
-        assert_eq!(drain_next_look(&e, false), NextLook::Fault, "{e:?}");
+        assert_eq!(drain_next_look(&e), NextLook::Fault, "{e:?}");
     }
 }
 
@@ -357,12 +411,22 @@ async fn sealed_staker(
         .save_pscan_state(engine.state_wrap_key().as_bytes(), &bytes)
         .expect("seal the bond");
     let arc = Arc::new(RwLock::new(engine));
+    claims_settled(&arc, slot).await;
     let state = Arc::new(std::sync::Mutex::new(ReleaseLegState::default()));
     let leg = StoppedReleaseLeg {
         engine: Arc::downgrade(&arc),
         state: Arc::clone(&state),
     };
     (tmp, arc, leg, state)
+}
+
+/// What the epoch-claim leg, which fires first, records of a persona it finds
+/// owed no claim at [`tip`]'s settled epoch.
+async fn claims_settled(arc: &Arc<RwLock<Engine<SoloSigner>>>, slot: u32) {
+    arc.read().await.pending_gate.record_no_claim_owed(
+        PSlot::from_raw(slot),
+        shekyl_archival_retention::settlement_epoch_at_height(tip()),
+    );
 }
 
 fn tip() -> u64 {
@@ -394,6 +458,42 @@ async fn only_a_saved_stop_starts_the_exit() {
             .contains_key(&PSlot::from_raw(3)),
         "the stopped persona's exit reached the seam"
     );
+}
+
+/// Claims first (SL-D13, build condition 1): the exit and the drain spend the
+/// coins a claim would, so neither is tried until the epoch-claim leg has
+/// found the persona owed nothing since the last close. The wait is read again
+/// on the next advance, never left to the next close. Red edit: hand the seam
+/// evidence without reading the gate, and the first fire of each reaches it.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_exit_and_the_drain_wait_for_the_claims() {
+    let slot = PSlot::from_raw(3);
+    let next_close = tip() + shekyl_archival_retention::effective_settlement_epoch_blocks();
+
+    // Still bonded: the exit waits across a close nothing was evaluated at.
+    let (_tmp, arc, mut leg, state) = bonded_staker(3, 73).await;
+    arc.read().await.persist_stop(slot).expect("save the stop");
+    leg.fire(next_close).await;
+    {
+        let s = state.lock().expect("state");
+        assert!(
+            s.warned.is_empty(),
+            "the claims of the new close come first"
+        );
+        assert_eq!(s.quiet, None, "read again on the next advance");
+    }
+    leg.fire(tip()).await;
+    assert!(
+        state.lock().expect("state").warned.contains_key(&slot),
+        "evaluated and owed nothing: the exit reached the seam"
+    );
+
+    // Exited with its coins in the pool: the drain waits the same way.
+    let (_tmp, arc, mut leg, state) = sealed_staker(3, 79, |id| pooled(&[], &[id], &[3])).await;
+    arc.read().await.persist_stop(slot).expect("save the stop");
+    leg.fire(next_close).await;
+    let s = state.lock().expect("state");
+    assert_eq!(s.quiet, None, "the drain is owed and waits for the claims");
 }
 
 /// User work always wins (§3): with a user operation registered on the

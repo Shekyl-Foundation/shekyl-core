@@ -273,6 +273,10 @@ fn gather_wait(wait: GatherWait) -> &'static str {
                 "Your node runs without Tor, so it cannot get the shards it no longer \
                  keeps. Turn Tor on for your node."
             }
+            PlanWait::NodeTorDown => {
+                "Your node's Tor is not running right now, so it cannot get the shards it no \
+                 longer keeps. They are asked for again."
+            }
         },
     }
 }
@@ -329,6 +333,11 @@ fn plan_wait(wait: PlanWait) -> &'static str {
              shards it no longer keeps. Turn Tor on for your node; if this lasts too \
              long, the stake stops and its funds come back to this wallet."
         }
+        PlanWait::NodeTorDown => {
+            "Your stake is due, but your node's Tor is not running right now, so it cannot get \
+             the pieces of the archive it no longer keeps. It is retried; if this lasts too \
+             long, the stake stops and its funds come back to this wallet."
+        }
     }
 }
 
@@ -370,14 +379,14 @@ impl ReportedOutcome {
     pub fn reason(&self) -> String {
         let (sentence, linkable) = match self.outcome {
             OutcomeKind::Rejected(cause) => (
-                format!("{} Its funds are spendable again.", refusal(&cause)),
+                format!("{} {}", refusal(&cause), funds_back(self.kind)),
                 true,
             ),
             OutcomeKind::Expired => (
                 format!(
-                    "The {} was not accepted in time and has been withdrawn. \
-                     Its funds are spendable again.",
-                    noun(self.kind)
+                    "The {} was not accepted in time and has been withdrawn. {}",
+                    noun(self.kind),
+                    funds_back(self.kind)
                 ),
                 true,
             ),
@@ -403,6 +412,13 @@ impl ReportedOutcome {
                     noun(self.kind)
                 ),
                 false,
+            ),
+            OutcomeKind::SpentElsewhere if self.kind == RecordKind::Post => (
+                "Some of the funds set aside for this stake were spent by another \
+                 transaction. The rest are being returned to this wallet. This \
+                 should not happen; check the wallet's logs and your keys."
+                    .to_owned(),
+                true,
             ),
             OutcomeKind::SpentElsewhere => (
                 "Some of the funds set aside for this were spent by another \
@@ -489,6 +505,18 @@ impl ReportedOutcome {
                 | OutcomeKind::Unheld
                 | OutcomeKind::BalanceShort
         )
+    }
+}
+
+/// Where a record's funds are once it ended without landing. A stake ends
+/// its persona, so a drain returns its funds to the wallet's own balance;
+/// any other record's persona keeps them for its next one.
+const fn funds_back(kind: RecordKind) -> &'static str {
+    match kind {
+        RecordKind::Post => "Its funds are being returned to this wallet.",
+        RecordKind::Claim | RecordKind::Drain | RecordKind::Release => {
+            "Its funds are spendable again."
+        }
     }
 }
 

@@ -812,7 +812,7 @@ The body-store fill (`WALLET_SIDE_STORE.md` `WSS-Q4`, `WSS-Q17`; Rick, 2026-11-1
 |---|---|---|---|---|
 | `shard_alarm` | `shard alarm` (§12.3) | — | `{last_check, alarms}`: `last_check` is `{height, shards}`, absent until a check completes; `alarms` a list (IG-Q53) of `{shard, alarm, refill}` | a view, in `tx_alarm`'s shape: re-derived each open, nothing stored; `last_check` is the last pass that read every owed shard (the chain height it ran at, how many shards), so an empty `alarms` before the first check is not read as a clean store (WSS-Q17, 2026-11-20); `shard` is the shard's id (integer), `alarm` one keyword (IG-Q86): `missing`, `corrupt`; `refill` one keyword: `pending`, `refilled`, `unheld`, `failed` (§16.8) |
 
-`stake` gains seven refusals, each W1-clean (only `-29544` still answers; §16.10 retires the rest at 0.46.0): `-29538 STAKE_SCAN_BEHIND` (`data`: `scanned`, `needed`, heights), `-29539 STAKE_SHARD_DISCARDED` (`data`: `shard`; retired at wallet RPC 0.43.0 with SL-D18, §16.8), `-29540 STAKE_DAEMON_MISMATCH` (`data`: `shard`, `detail`), `-29541 STAKE_LOCAL_NODE_REQUIRED` (`data`: `detail`; retired at wallet RPC 0.31.0 with RT-W12, because no wallet's node is a plaintext address that could be another host), `-29542 STAKE_BODY_STORE_FAILED` (`data`: `shard`, `detail`), `-29543 STAKE_DAEMON_SYNCING`, and `-29544 STAKE_DAEMON_UNREACHABLE` (`data`: `detail`). Value keywords added: `missing`, `corrupt` (shard alarm); `pending`, `refilled`, `discarded` (replaced by `unheld` at 0.43.0, §16.8), `failed` (refill). `refill` joins the glossary under `shard`.
+`stake` gains seven refusals, each W1-clean (only `-29544` still answers; §16.10 retires the rest at 0.49.0): `-29538 STAKE_SCAN_BEHIND` (`data`: `scanned`, `needed`, heights), `-29539 STAKE_SHARD_DISCARDED` (`data`: `shard`; retired at wallet RPC 0.43.0 with SL-D18, §16.8), `-29540 STAKE_DAEMON_MISMATCH` (`data`: `shard`, `detail`), `-29541 STAKE_LOCAL_NODE_REQUIRED` (`data`: `detail`; retired at wallet RPC 0.31.0 with RT-W12, because no wallet's node is a plaintext address that could be another host), `-29542 STAKE_BODY_STORE_FAILED` (`data`: `shard`, `detail`), `-29543 STAKE_DAEMON_SYNCING`, and `-29544 STAKE_DAEMON_UNREACHABLE` (`data`: `detail`). Value keywords added: `missing`, `corrupt` (shard alarm); `pending`, `refilled`, `discarded` (replaced by `unheld` at 0.43.0, §16.8), `failed` (refill). `refill` joins the glossary under `shard`.
 
 ### 16.4 The wallet RPC's names added for CA-7
 
@@ -866,7 +866,7 @@ No new name: the codes keep their names, and the shard codes are no longer `get_
 
 ### 16.9 The wallet RPC's market stake
 
-A market stake says what it commits to in one of three ways, and a client shows the terms before it is made (`MARKET_STAKE_ENTRY.md` SL-D9, SL-D10, SL-D16). Wallet RPC 0.45.0. Its names are glossary paths, as the daemon's are (IG-Q126).
+A market stake says what it commits to in one of three ways, and a client shows the terms before it is made (`MARKET_STAKE_ENTRY.md` SL-D9, SL-D10, SL-D16). Wallet RPC 0.48.0. Its names are glossary paths, as the daemon's are (IG-Q126).
 
 | Method | Field or parameter | Change | Notes |
 |---|---|---|---|
@@ -884,7 +884,7 @@ A market stake says what it commits to in one of three ways, and a client shows 
 
 ### 16.10 The wallet RPC's gather, then fund
 
-A stake is saved, gathers its shards, and is funded once it holds them (`MARKET_STAKE_ENTRY.md` SL-D11, SL-D19). Wallet RPC 0.46.0, under the same rules as §16.1:
+A stake is saved, gathers its shards, and is funded once it holds them (`MARKET_STAKE_ENTRY.md` SL-D11, SL-D19). Wallet RPC 0.49.0, under the same rules as §16.1:
 
 | Method | Field or parameter | Change | Notes |
 |---|---|---|---|
@@ -1621,7 +1621,7 @@ A state other than the item is a one-key object naming the state, with its paylo
 | `bound.key-image` | key images one `chain_spent` may name | 5,000 | `D/methods.rs:639`; `D/read_methods.rs:636` |
 | `bound.pow-size` | the size of `pow`'s hashing bytes | `MAX_POW_BLOB_SIZE` | `D/read_methods.rs:191` |
 | `bound.hash` | the shared hash budget, when it cannot pay one hash | one hash | `D/hash_budget.rs:141` |
-| `bound.shard` | a bounded caller's shard fetch that would open a flight while another bounded caller's holds the one permit (IG-Q90); a `shard_show`, whoever asks, with no view slot free | one flight; for the slots, two | after the ground, at `34255a8945`: the view desk's cache miss, `rust/shekyl-archival-fetch-sched/src/view.rs` (`ViewRefusal::Busy`); `D/shard_view.rs` |
+| `bound.shard` | a bounded caller's shard fetch that would open a flight while another bounded caller's holds the one permit (IG-Q90); a `shard_show`, whoever asks, while another runs | one flight, or one `shard_show` | after the ground, at `34255a8945`: the view desk's cache miss, `rust/shekyl-archival-fetch-sched/src/view.rs` (`ViewRefusal::Busy`); `D/shard_view.rs` |
 | `bound.sessions` | channel sessions one client key may hold at once (`RPC_CHANNEL.md` RT-O37); the session past it is answered with this code on its first request and closed | `SESSIONS_PER_CLIENT`, 4 | after the ground, RT-W11: `Sessions::register` in `D/channel/sessions.rs`, answered by `refuse_at_cap` in `D/channel/listener.rs` |
 
 The `pow` switch on a header read has no code (IG-F24), and a bounded `chain_coinbase_sum` waits for its one permit and is not refused. The method is never a parameter: the caller knows what it called.

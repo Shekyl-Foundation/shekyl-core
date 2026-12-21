@@ -13,8 +13,8 @@ use crate::census::CenRow;
 use crate::coverage::RuleCoverage;
 use crate::fault::FormAttempt;
 use crate::harness::fixture::{
-    anchored_on, candidate_on, coinbase, join_market, listed, persona, point, signed_as,
-    spendable_chain, BOND_FLOOR,
+    anchored_on, candidate_on, coinbase, join_market, join_market_holding, listed, persona, point,
+    signed_as, spendable_chain, TREE_BOND,
 };
 use crate::harness::{assert_refused, defined, formed_on, judge_on, judged, MockChain, MockView};
 use crate::rule_set::RuleSet;
@@ -377,9 +377,17 @@ fn chain_closing_shard_zero(len: u64) -> MockChain {
 /// A one-shard compact join of `shard` bonded at one floor, anchored on
 /// `chain`: J14's statics hold, so the row in question is J15's.
 fn compact_join(chain: &MockChain, shard: u64) -> Transaction {
-    join_edited(chain, |post| {
-        post.holdings = Holdings::ShardSetCompact(vec![shard]);
-    })
+    // One shard bonds one market floor, apart from the fixture's tree bond
+    // (ABS-D1).
+    anchored_on(
+        chain,
+        join_market_holding(
+            BOND_KI,
+            WHO,
+            Holdings::ShardSetCompact(vec![shard]),
+            shekyl_archival_retention::archival_params().bond_floor_atomic,
+        ),
+    )
 }
 
 /// The chain on which shard 0 is closed, final by exactly the cap (its
@@ -573,7 +581,7 @@ fn j16_a_release_with_no_record_is_refused_on_the_missing_record() {
     let chain = spendable_chain();
     let who = persona(WHO);
     chain.with_view(|view| {
-        let release = unit_kind_post(&chain, RetentionKind::Release as u8, BOND_FLOOR);
+        let release = unit_kind_post(&chain, RetentionKind::Release as u8, TREE_BOND);
         for (name, tx) in [
             ("a release under the bond-spend key", release.clone()),
             (
@@ -723,7 +731,7 @@ fn a_missing_slot_refuses_at_the_arm_that_reads_it() {
                 without_the_post_slot(unit_kind_post(
                     &chain,
                     RetentionKind::Release as u8,
-                    BOND_FLOOR,
+                    TREE_BOND,
                 )),
                 CenRow::J16,
             ),
@@ -941,20 +949,20 @@ fn j16_a_release_its_record_already_refuses_buys_no_scan() {
         ("an exited record", tree_record(0, 0), 0),
         (
             "a balance that moved",
-            tree_record(BOND_FLOOR, 0),
-            BOND_FLOOR - 1,
+            tree_record(TREE_BOND, 0),
+            TREE_BOND - 1,
         ),
         (
             "a full interval log",
-            tree_record(BOND_FLOOR, full_log),
-            BOND_FLOOR,
+            tree_record(TREE_BOND, full_log),
+            TREE_BOND,
         ),
     ] {
         let (verdict, scanned) = scans(&chain, &release(debit), record);
         assert_refused(verdict, CenRow::J16, POST_VIN);
         assert_eq!(scanned, 0, "{name}: refused before the scan");
     }
-    let (_, scanned) = scans(&chain, &release(BOND_FLOOR), tree_record(BOND_FLOOR, 0));
+    let (_, scanned) = scans(&chain, &release(TREE_BOND), tree_record(TREE_BOND, 0));
     assert!(
         scanned > 0,
         "a Release its record's guards pass reaches the scan"

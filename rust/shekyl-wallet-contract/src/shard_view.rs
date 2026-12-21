@@ -21,7 +21,8 @@
 //! (`shard.unheld`, `-29549`), final and no holder tried served it
 //! (`shard.unavailable`, `-29535`), this daemon does not serve
 //! views to this wallet at all (`shard.tor-off`, or
-//! the call outside the wallet's grant: `-29536`), and the daemon is
+//! the call outside the wallet's grant: `-29536`), the daemon's own Tor is
+//! down (`shard.tor-down`, `-29558`), and the daemon is
 //! already running as many fetches as it may (`bound.shard`, `-29537`).
 //! The refusal is read by its class and its typed body
 //! ([`ShardRefusal::read`]), never its message. `stake`'s handoff
@@ -200,6 +201,7 @@ fn shard_view_refusal(refusal: &Refusal) -> WalletRpcError {
             cause: ShardViewNotOfferedCause::TorOff,
             detail,
         },
+        Some(ShardRefusal::TorDown) => WalletRpcError::ShardNodeTorDown { detail },
         None => {
             tracing::warn!(
                 class = ?refusal.class,
@@ -322,6 +324,13 @@ mod tests {
         assert_eq!(tor_off.code(), WalletRpcErrorCode::ShardViewNotOffered);
         assert_eq!(tor_off.data().unwrap()["cause"], "tor_off");
 
+        let tor_down = by_method(&ShardRefusal::TorDown);
+        assert_eq!(tor_down.code().as_i32(), -29_558);
+        assert_eq!(
+            tor_down.data().unwrap()["detail"],
+            ShardRefusal::TorDown.message()
+        );
+
         let busy = refused(ErrorClass::OverResourceBound, "bound.shard");
         assert_eq!(busy.code(), WalletRpcErrorCode::ShardViewBusy);
         assert_eq!(busy.data().unwrap()["detail"], "daemon said bound.shard");
@@ -348,8 +357,8 @@ mod tests {
                 "holders": 2,
                 "attempts": 3,
                 "outcomes": ["timeout", "timeout", "missing"],
-                "detail": "2 holders tried in 3 attempts: no answer in time; \
-                           no answer in time; did not have the shard",
+                "detail": "2 holders tried in 3 attempts: no answer in time \
+                           (2 times); did not have the shard",
             })
         );
         assert!(

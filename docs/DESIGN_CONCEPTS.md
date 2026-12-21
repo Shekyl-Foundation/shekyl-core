@@ -422,7 +422,7 @@ Above those two, the market, not a threshold, decides viability.
 
 A **complete-tree** stake is the exception. It holds the whole archive, names no
 shards and earns no reward, so neither rule applies: its bond is one flat
-0.75 SKL (`bond_floor.rs`), and admission does not score it.
+100 SKL (`bond_floor.rs`), and admission does not score it.
 
 #### Reward reception and privacy
 
@@ -799,7 +799,7 @@ burn_pct = min(BURN_CAP, BURN_BASE_RATE × √(tx_volume / baseline) × (circula
 
 | Parameter | Value | Notes |
 |---|---|---|
-| Bond | 0.75 SKL per shard held | Checked at consensus; the smallest bond is one shard's. A complete-tree stake, which earns no reward, posts one flat 0.75 SKL |
+| Bond | 0.75 SKL per shard held | Checked at consensus; the smallest bond is one shard's. A complete-tree stake, which earns no reward, posts one flat 100 SKL |
 | Reward basis | Verified serve-work | Recomputed from public archival state; no duration tier |
 | Reward division | Anti-concentration curve (form C), `g` band `[1.5, 2.5]`, target ≈ 2 | Caps whale share; see `REWARD_EMISSION_LEG.md` |
 | Principal liquidity | Spendable between settlement epochs | Bond (not a lock) is the honesty anchor; slashable on misbehavior |

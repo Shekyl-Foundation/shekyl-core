@@ -11,6 +11,26 @@ There is no V3.1 / V3.2 / V3.x release train.
 
 ## Pre-genesis
 
+- **Bound unpaid organic service (2026-12-19).** Anyone can raise a holder's costs with repeated fetches that look like market challenges. Bound sustained load without requiring holders to identify challenges, and test whether challenges still complete under load.
+  - Owner: serving lane with settlement, [serve-credit wargames](design/ARCHIVAL_SERVE_CREDIT_SPEC.md) §17 and request rule §5.1
+  - Target: pre-genesis
+
+- **Check the economics sim input census for drift (2026-12-19).** Build a CI check that rejects unrecorded changes and unclassified numerical inputs in both simulations and prove it fails on a changed assignment, an inline multiplier and a new default.
+  - Owner: economics sim lane, [input census](design/ECONOMICS_SIM_INPUTS.md#scope-and-a-falsifiable-check)
+  - Target: pre-genesis
+
+- **Measure unpaid organic service on market personas (2026-12-19).** At each epoch boundary subtract the persona's chain-issued challenge draws from the change in its existing served total. Report the residual and reconcile retries and failed service before pricing it. Exclude seeds.
+  - Owner: serving lane, [alpha.14 staking plan](design/ALPHA_14_STAKING_PLAN.md) and [bond sizing](design/ARCHIVAL_BOND_SIZING.md) §9
+  - Target: pre-genesis (after market personas run on alpha.14)
+
+- **Fund and disclose the exit before posting (updated 2026-12-20).** Quote the Principal's funding send, post, release and drain at Standard, fund both exit legs without assuming rewards and disclose the margin needed if rates rise. The earlier bond-only check is superseded. Under #1920's historical shapes the year-one inherited release cost 0.885672 SKL against 0.75 and 76 of 80 one-floor wallets could not drain at year ten.
+  - Owner: wallet lane, [market stake entry](design/MARKET_STAKE_ENTRY.md) SL-D10 and SL-D13 and [bond sizing](design/ARCHIVAL_BOND_SIZING.md) sections 11 and 13
+  - Target: pre-genesis (market entry)
+
+- **Reconcile the 15-epoch wire ceiling with the 26-epoch claim window (2026-12-19).** Record why the structural limit was chosen, distinguish it from the byte limit on an encoded claim and check the drain invariant before selecting a wallet schedule.
+  - Owner: settlement lane, [reward emission leg](design/REWARD_EMISSION_LEG.md) and [bond sizing](design/ARCHIVAL_BOND_SIZING.md) §11
+  - Target: pre-genesis (market claims)
+
 - **Bound market challenge traffic and reconcile bundle retention (SCS-P44, 2026-12-17).** Section demand grows with market pairs outside transaction weight. The store sweeps bodies but omits their lengths from the shard partition ruled in SCS-P38. Settlement must specify how sampled or unissued shards earn pay and how omissions are detected before the sim can compare a persona draw with the pair control. Return the traffic and retention envelope to the zone and maximum block weight derivations.
   - Owner: the settlement lane, with the store, shard and economics lanes — [`ARCHIVAL_SERVE_CREDIT_SPEC.md`](design/ARCHIVAL_SERVE_CREDIT_SPEC.md) §13.10
   - Target: pre-genesis (before the zone and maximum block weight are fixed)
@@ -464,11 +484,8 @@ Default. Lands before genesis if it should exist at launch.
   - Owner: [`ENGINE_CADENCE_DRIVER.md`](design/ENGINE_CADENCE_DRIVER.md) (§3 leg 4)
   - Target: pre-genesis
 
-- **The claim's value gate rests on the fee floor following the block reward (ruled 2026-11-28).** A claim is made when its reward covers its own fee at the current rate (`ENGINE_CADENCE_DRIVER.md` §4); the fixed hold is deleted. That fee stays a small share of the reward only while the floor is reward-proportional, `F = R·C·w_ref/M²`. The floor's decoupling from the reward is ruled in direction and open in derivation (`ECONOMY_UMBRELLA_PLAN.md` §3.2 item 4, FL-R13's round). When the decoupled basis is chosen, the claim rule is re-checked against it: the claim's fee as a share of a late-chain staker's per-epoch reward, and how often the window floor forfeits. Falsify by: the decoupled-basis ruling, stating the claim rule's re-check and its result.
+- **The claim's value gate rests on the fee floor following the block reward (ruled 2026-11-28).** A claim is made when its reward exceeds its own fee at the current rate (`ENGINE_CADENCE_DRIVER.md` §4); the fixed hold is deleted. That fee stays a small share of the reward only while the floor is reward-proportional, `F = R·C·w_ref/M²`. The floor's decoupling from the reward is ruled in direction and open in derivation (`ECONOMY_UMBRELLA_PLAN.md` §3.2 item 4, FL-R13's round). When the decoupled basis is chosen, the claim rule is re-checked against it: the claim's fee as a share of a late-chain staker's per-epoch reward, and how often the window floor forfeits. Falsify by: the decoupled-basis ruling, stating the claim rule's re-check and its result.
   - Owner: [`ECONOMY_UMBRELLA_PLAN.md`](design/ECONOMY_UMBRELLA_PLAN.md) §1 — EUP-5 G (FL-R13's round)
-  - Target: pre-genesis
-
-- **Q11 zero-fee-input emission claim has no settlement evidence** (destitute mint-pays-fee; named blocker: accrual has no claim-match set).
   - Target: pre-genesis
 
 - **Enumerate the greenfield pending set: items whose only callers are tests** (`cargo clippy -p <crate>` vs `--all-targets`).
@@ -492,6 +509,14 @@ Default. Lands before genesis if it should exist at launch.
   - Target: pre-genesis
 
 - **Release verify: record-floor belt (the `ReinstateRecordFloorBroken` twin)**
+  - Target: pre-genesis
+
+- **A fully slashed persona has no exit.** SL-D13 rules that a persona whose whole bond was slashed stops its service and then makes the exit drain, with no release. The wallet's exit leg reads the node's `NothingToRelease` as a fault and tries again on every advance (`rust/shekyl-engine-core/src/engine/cadence/release.rs`), and the drain's witness exists only for a confirmed release or an ended plan (`NoExitOwed`, `drain_orchestrator.rs`), so the persona's two coins stay where they are. Found on #1908; older than it. Blocker: SL-D13's deletion of the mid-life drain rewrites that witness and the drain facade, and this is its third case. Falsify by: a test in which a persona slashed to zero stops, posts no release, and its drain pays the principal its two coins.
+  - Owner: the wallet lane — [`MARKET_STAKE_ENTRY.md`](design/MARKET_STAKE_ENTRY.md) (SL-D13, "A fully slashed persona exits with no release")
+  - Target: pre-genesis
+
+- **Reinstatement's shape is not fixed.** SL-D13 fixes the post (two outputs), the claim and the release (two spends, two outputs each), and consensus refuses any other count. A reinstatement is unchanged: its spend and output counts are whatever its builder chose, so one reinstatement can differ from another by shape (Rick, 2026-12-18: "add one open row naming it, rather than an unmarked gap"). Falsify by: a ruling fixing the reinstatement's shape, or one recording that it needs none.
+  - Owner: the archival consensus lane — [`MARKET_STAKE_ENTRY.md`](design/MARKET_STAKE_ENTRY.md) (SL-D13, fixed shapes)
   - Target: pre-genesis
 
 - **Daemon Axum: onion-as-remote-RPC docs + operator story** (added 2026-07-10, epee HTTP listener deletion).
@@ -732,9 +757,6 @@ Default. Lands before genesis if it should exist at launch.
   - Target: pre-genesis
 
 - **The wallet-RPC server parses every request into a `serde_json::Value`**
-  - Target: pre-genesis
-
-- **Q11 balance-exclusion KAT — blob-boundary invariant arm** [`EMISSION_CLAIM_BUILDER.md`](./design/EMISSION_CLAIM_BUILDER.md)
   - Target: pre-genesis
 
 - **Raw-import archival/burn bookkeeping parity** (surfaced 2026-07-09,

@@ -29,6 +29,7 @@
 //! it connects, and the pop test connects the same claim through
 //! [`Driven::connect`] so the mint is round-tripped.
 
+use shekyl_archival_retention::persona_shape::PERSONA_SPENDS;
 use shekyl_archival_retention::{
     claim_window_floor, claimant_reward_share, epoch_close_compute, good_through,
     shard_contribution_micro, CreditPair, EmissionEpochSource, EpochCloseBond, EpochCloseInputs,
@@ -44,24 +45,27 @@ use shekyl_types::{BlockCount, BlockHeight, SettlementEpoch, ShardId};
 use shekyl_wire::Transaction;
 
 use crate::admitted_draws::{assert_issued_pair, serve_to, DriverWitness};
-use crate::archival_driver::{at_post, record_of, refused_at, ENDPOINT, FEE};
+use crate::archival_driver::{at_post, at_release, record_of, refused_at, ENDPOINT, FEE};
 use crate::chain_drive::{
     catch_up, failure_window_epochs, priced_emission_claim, Driven, EmissionClaimParts,
 };
-use crate::emission_assembly::ClaimTerms;
+use crate::emission_assembly::{pair_paid_by, ClaimTerms, PersonaPair};
 use crate::forged_fill::FIRST_POST_COINBASE;
 use crate::scenario::{FreeHash, Scenario};
 use crate::scenario_archival::{complete_tree, shard_set, Persona};
 use crate::scenario_shard::ClosedShard;
 
-/// The release's funding coinbase. The joins ride the first three post
+/// The release's two coinbases. The joins ride the first three post
 /// coinbases (the forged chain leaves them to the scenario,
-/// [`FIRST_POST_COINBASE`]). The refused early release spends it too: it
+/// [`FIRST_POST_COINBASE`]). The refused early release spends them too: it
 /// never connects.
-const RELEASE_COINBASE: u64 = FIRST_POST_COINBASE + 3;
+const RELEASE_COINBASES: [BlockHeight; PERSONA_SPENDS] = [
+    BlockHeight::from_raw(FIRST_POST_COINBASE + 3),
+    BlockHeight::from_raw(FIRST_POST_COINBASE + 4),
+];
 
 /// The refused rejoin's funding coinbase.
-const REJOIN_COINBASE: u64 = FIRST_POST_COINBASE + 4;
+const REJOIN_COINBASE: u64 = FIRST_POST_COINBASE + 5;
 
 /// The claim the caller connects, and the facts it is priced from.
 pub(crate) struct TreesClaim {
@@ -73,7 +77,7 @@ pub(crate) struct TreesClaim {
     /// The next block: the first of `served + W`.
     pub connecting: BlockHeight,
     pub backing_key: [u8; 32],
-    pub fee_key: [u8; 32],
+    pub other_key: [u8; 32],
     pub scarcity: u64,
     pub reward: u64,
 }
@@ -115,7 +119,7 @@ pub(crate) async fn price_trees_claim(
             owner: &owner,
             keys: facts.persona.keys(),
             backing_key: facts.backing_key,
-            fee_key: facts.fee_key,
+            other_key: facts.other_key,
             terms: facts.terms_for(epoch),
             connecting: facts.connecting,
             tx_key,
@@ -136,7 +140,7 @@ pub(crate) async fn drive_support_trees(drive: &mut Driven, closed: ClosedShard)
     let slashed = Persona::on(Network::Regtest, 3);
     let mut spender = Spender::on(drive.scenario.network_id(), &drive.chain);
     let mut seen = drive.chain.len();
-    let (joins, backing_key, fee_key) = {
+    let (joins, backing_key, other_key) = {
         let recipient = Recipient::persona(persona.keys());
         let funding = spender.spend_coinbase_to(
             drive.scenario.wallet(),
@@ -146,10 +150,12 @@ pub(crate) async fn drive_support_trees(drive: &mut Driven, closed: ClosedShard)
             Some(&persona.join(shard_set(vec![0]), ENDPOINT)),
             &recipient,
         );
-        let backing_key = funding.prefix.outputs[0].key;
-        let fee_key = funding.prefix.outputs[1].key;
+        let PersonaPair {
+            backing: backing_key,
+            other: other_key,
+        } = pair_paid_by(&funding);
         spender.own(backing_key);
-        spender.own(fee_key);
+        spender.own(other_key);
         let trees: Vec<Transaction> = [&released, &slashed]
             .into_iter()
             .zip(FIRST_POST_COINBASE + 1..)
@@ -163,7 +169,7 @@ pub(crate) async fn drive_support_trees(drive: &mut Driven, closed: ClosedShard)
                 )
             })
             .collect();
-        ([vec![funding], trees].concat(), backing_key, fee_key)
+        ([vec![funding], trees].concat(), backing_key, other_key)
     };
     let joined = drive
         .connect(joins)
@@ -328,17 +334,17 @@ pub(crate) async fn drive_support_trees(drive: &mut Driven, closed: ClosedShard)
         SettlementEpoch::from_raw(a_serves_through.to_raw() + 1),
         "the epoch after A's last pass"
     );
-    let releasing_early = spender.spend_coinbase_posting(
+    let releasing_early = spender.spend_coinbases_posting(
         drive.scenario.wallet(),
-        BlockHeight::from_raw(RELEASE_COINBASE),
+        &RELEASE_COINBASES,
         early,
         FEE,
-        Some(&release),
+        &release,
     );
     refused_at(
         drive.connect(vec![releasing_early]).await,
         CenRow::J16,
-        at_post(0),
+        at_release(0),
     );
 
     // The cooldown runs out two epochs after A's last pass. Served to
@@ -355,12 +361,12 @@ pub(crate) async fn drive_support_trees(drive: &mut Driven, closed: ClosedShard)
     catch_up(&mut spender, &drive.chain, &mut seen);
     let release_height = drive.height();
     assert_eq!(schedule.epoch_at(release_height).to_raw(), release_epoch);
-    let releasing = spender.spend_coinbase_posting(
+    let releasing = spender.spend_coinbases_posting(
         drive.scenario.wallet(),
-        BlockHeight::from_raw(RELEASE_COINBASE),
+        &RELEASE_COINBASES,
         release_height,
         FEE,
-        Some(&release),
+        &release,
     );
     let block = drive
         .connect(vec![releasing])
@@ -433,7 +439,7 @@ pub(crate) async fn drive_support_trees(drive: &mut Driven, closed: ClosedShard)
         served,
         connecting,
         backing_key,
-        fee_key,
+        other_key,
         scarcity,
         reward: share.reward,
     }

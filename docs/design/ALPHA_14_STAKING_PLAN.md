@@ -35,7 +35,7 @@ The ruled design is `MARKET_STAKE_ENTRY.md` (SL-D9…SL-D19, merged in #1832), o
 
 ## Ruled and waiting to be built
 
-The table has 20 staking items and the wallet's six ownership packages. Three concern claim and release consensus rules. ABS-D1 adds a separate consensus bond and changes the testnet genesis allocations. The market bond ruling may add further work. The ABS-D1 reader inventory was checked at `fba5e34581`. The Chain L replay dependency was verified at `46547457a0`.
+The table has 20 staking items and the wallet's six ownership packages. Three concern claim and release consensus rules. ABS-D1 adds a separate consensus bond and changes the testnet genesis allocations. The market bond ruling may add further work. The ABS-D1 reader inventory was checked at `96bb663e8a`. The Chain L replay dependency was verified at `46547457a0`.
 
 | Work | Ruled in | Owner | Blocked by |
 | --- | --- | --- | --- |
@@ -47,12 +47,12 @@ The table has 20 staking items and the wallet's six ownership packages. Three co
 | `cancel` before funding is signed and recorded, `unstake` after | SL-D11 | Wallet lane | Gather then fund |
 | Who sends a delayed funding; confirmation at the next attended open | SL-D19 | Wallet lane | SWR-Q5 |
 | **Consensus:** claim fee from the mint (step 5, CEN-H22) | SL-D13 | `EMISSION_CLAIM_BUILDER.md` and the census rows | Nothing |
-| **Consensus:** release with no spends, fee from the returned bond (CEN-H21) | SL-D13 | `ARCHIVAL_BOND_CONSTRUCTION.md` and the census rows | Nothing |
-| **Consensus:** only the fixed claim and release shapes accepted; Q11 re-run for every claim | SL-D13 | Census rows J24, H21, H22 | Nothing |
+| **Consensus:** release of exactly two spends (the persona's last reward and change) and two outputs, fee from the returned bond (CEN-H21) | SL-D13, amended 2026-12-18 | `ARCHIVAL_BOND_CONSTRUCTION.md` and the census rows | Nothing |
+| **Consensus:** only the fixed post, claim and release shapes accepted; Q11 re-run for every claim (recorded in `MARKET_STAKE_ENTRY.md` SL-D13, 2026-12-18) | SL-D13 | Census rows J24, H21, H22 | Nothing |
 | Delete the mid-life drain: `drain`, `get_drain_balance`, DS-4's check, `EXIT_FEE_RESERVE_ATOMIC`, `-29507`…`-29511` | SL-D13 | Wallet lane, `wallet_rpc.yaml` | Nothing |
 | `staking_info` shows bonded shards, claimed amount and accumulated balance | SL-D13 | Wallet lane | Nothing |
-| Pending-post schema bumps (rule 142), one with each change that alters the saved plan: the request side took v20 and gather-then-fund v21. Each takes the next version after `dev`'s when it lands | `MARKET_STAKE_ENTRY.md` SL-D11 and SL-D17, each as amended 2026-12-19 | Wallet lane | Each lands with its change |
-| A wallet-RPC contract bump for the wallet rows above. The handoff took 0.44.0, the request side 0.45.0 and gather-then-fund 0.46.0 | SL-D16 | Wallet lane | The wallet rows above |
+| Pending-post schema bumps (rule 142), one with each change that alters the saved plan: #1908 took v21, #1932 v22, the request side v23 and gather-then-fund v24. Each takes the next version after `dev`'s when it lands | `MARKET_STAKE_ENTRY.md` SL-D11 and SL-D17, each as amended 2026-12-19 | Wallet lane | Each lands with its change |
+| A wallet-RPC contract bump for the wallet rows above. The handoff took 0.44.0, #1908 0.47.0, #1932 0.47.1, the request side 0.48.0 and gather-then-fund 0.49.0 | SL-D16 | Wallet lane | The wallet rows above |
 | Wallet server follows its own network's schedule (finding §3.15) | SL-D15 | Wallet lane | Nothing |
 | Show and release terminal bond rejections and held posts (rule 82) | Ruled 2026-10-14, PR #1075 | `WI-RPC`, `operator_alarm` | Nothing |
 | Staking service on macOS: the launchd agent | SWR-Q1, ruled 2026-12-16 (every platform is a cut goal) | RPC lane, `STAKING_WALLET_RESTART.md` | Nothing |

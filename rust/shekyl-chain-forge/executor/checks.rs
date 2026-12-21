@@ -37,9 +37,9 @@ const BODY_FILL_ROOM: u64 = 20;
 const BODY_FILL_AFTER_CLOSE: u64 = 6;
 /// What the walk's confirm step needs above the floor and the fee, so the
 /// bond post leaves a change output (the walk's `FUNDING_CUSHION`).
-const BODY_FILL_CUSHION: u64 = 12_000_000_000;
+pub(super) const BODY_FILL_CUSHION: u64 = 12_000_000_000;
 /// A weight no bond post reaches: the bound the funding's fee is priced at.
-const BODY_FILL_POST_WEIGHT: u64 = 1 << 20;
+pub(super) const BODY_FILL_POST_WEIGHT: u64 = 1 << 20;
 
 /// The last reorg the plan made.
 #[derive(Clone, Copy, Debug)]
@@ -54,15 +54,6 @@ pub(super) struct LastReorg {
     pub leaves_above_tip: u64,
     /// The rewind left the fork's leaf count, depth and root as they were.
     pub restored: bool,
-}
-
-/// The harness persona's funding output.
-#[derive(Clone, Copy, Debug)]
-pub(super) struct HarnessFunding {
-    /// Its one-time key.
-    pub output_key: [u8; 32],
-    /// The block that listed it.
-    pub paid_at: BlockHeight,
 }
 
 /// The persona a wallet restored from the harness seed derives at slot 0.
@@ -171,7 +162,7 @@ impl Forge {
                 let released = self
                     .personas
                     .values()
-                    .any(|joined| joined.released.is_some_and(|(_, listed)| listed == tip));
+                    .any(|joined| joined.released == Some(tip));
                 if released {
                     Ok(None)
                 } else {
@@ -213,7 +204,7 @@ impl Forge {
                 format!("the proof's depth is {}", prunable.tree_depth),
             ));
         }
-        let reference = shekyl_chain_rules::newest_admissible_reference(tip)
+        let reference = shekyl_harness_spender::wallet_reference(tip)
             .ok_or_else(|| failed(what, "no reference below the tip"))?;
         let depth = self
             .scenario()
@@ -431,11 +422,12 @@ impl Forge {
 
     /// What both body-fill cuts hold: the harness wallet has a matured,
     /// unspent coinbase, and its persona one funding output, aged and large
-    /// enough for a bond post with change.
+    /// enough for the walk's bond post, `bond`, with change.
     async fn check_body_fill_funding(
         &mut self,
         what: Check,
         cut: BlockHeight,
+        bond: u64,
     ) -> Result<(), ForgeFault> {
         let funding = self
             .harness_funding
@@ -456,7 +448,8 @@ impl Forge {
             self.whole_chain(),
             funding.paid_at,
             &[funding.output_key],
-        );
+        )
+        .anchored_as_a_wallet();
         let persona = harness_persona();
         let amount = spender
             .owned_input(
@@ -470,7 +463,7 @@ impl Forge {
         let rate = self.scenario().connecting_default_rate().await;
         let fee = shekyl_economics::quantized_fee(BODY_FILL_POST_WEIGHT, rate)
             .ok_or_else(|| failed(what, "the post's fee does not price"))?;
-        let needed = archival_params().bond_floor_atomic + BODY_FILL_CUSHION + fee;
+        let needed = bond + BODY_FILL_CUSHION + fee;
         if amount <= needed {
             return Err(failed(
                 what,
@@ -507,7 +500,9 @@ impl Forge {
                 format!("{cut} leaves no room before {epoch_end}"),
             ));
         }
-        self.check_body_fill_funding(what, cut).await
+        // The walk posts a complete tree: the tree bond (ABS-D1).
+        self.check_body_fill_funding(what, cut, archival_params().tree_bond_atomic)
+            .await
     }
 
     /// The Market walk's cut: the block before the first admissible join,
@@ -541,6 +536,8 @@ impl Forge {
                 format!("{closed_now} shards closed, the plan knows {known}"),
             ));
         }
-        self.check_body_fill_funding(what, cut).await
+        // The walk posts one market shard: one floor.
+        self.check_body_fill_funding(what, cut, archival_params().bond_floor_atomic)
+            .await
     }
 }

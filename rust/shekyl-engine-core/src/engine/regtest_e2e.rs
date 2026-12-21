@@ -4719,7 +4719,7 @@ pub(super) async fn stake_wallet(
 /// the wallet expands its seed into. The production wallet derives the identical bundle
 /// at open (`prepare_stake_engine_if_staker` → `derive_archival_p_keys`); the
 /// harness takes only its public keys, for the one walk that pays a persona
-/// outside a stake's own funding (the emission claim's post-bond fee input).
+/// outside a stake's own funding (the unsolicited coin no claim may spend).
 pub(super) fn persona_destination(
     seed: &[u8; shekyl_crypto_pq::account::SEED_BYTES],
     slot: u32,
@@ -5065,6 +5065,10 @@ struct ConfirmedBondFixture {
     /// Tip height when the confirmation scan sealed — the geography anchor
     /// for the emission e2e's epoch-close/claim layout.
     confirmed_tip_height: u64,
+    /// What the stake sent the persona, as the scan found it before the post.
+    funded: shekyl_engine_state::pscan_state::PFundingOutputRecord,
+    /// The fee the bond post paid.
+    post_fee: shekyl_units::AtomicUnits,
 }
 
 /// What `stake_persona_and_submit_bond` hands back: the staker wallet with
@@ -5091,6 +5095,20 @@ struct SubmittedBondPost {
         super::transaction_submitter::SubmitSuccess,
         super::transaction_submitter::BroadcastSubmitError,
     >,
+    /// What the stake sent the persona, as the scan found it before the post.
+    funded: shekyl_engine_state::pscan_state::PFundingOutputRecord,
+    /// The fee the bond post paid.
+    post_fee: shekyl_units::AtomicUnits,
+}
+
+/// The fee a signed spend's bytes pay.
+fn fee_paid(tx_bytes: &[u8]) -> shekyl_units::AtomicUnits {
+    let mut cursor: &[u8] = tx_bytes;
+    let tx = shekyl_wire::Transaction::read(&mut cursor).expect("the wallet's own bytes parse");
+    let shekyl_wire::Ct::Fcmp { fee, .. } = tx.ct else {
+        panic!("a spend carries its fee")
+    };
+    shekyl_units::AtomicUnits::from_raw(fee)
 }
 
 /// How much the persona's funding carries.
@@ -5195,9 +5213,8 @@ impl FixtureStake {
 /// caller owns the daemon spawn (and with it the SEB lever decision), the
 /// stake entry (see [`FixtureStake`] — the emission e2e needs a market
 /// bond), and the funding cushion: the cushion is (approximately) the
-/// persona's `BondPostChange` change output, so the emission caller sizes
-/// it to fund real ToKey claim-fee inputs where the bond caller only needs
-/// it non-zero.
+/// persona's `BondPostChange` change output, so every caller needs
+/// it non-zero: it is the persona's pair once the post confirms.
 ///
 /// Every step retries-until-ready (funding maturity, reference
 /// spendability, the Dandelion++ embargo), so the block geography is a
@@ -5235,6 +5252,8 @@ async fn stake_persona_to_confirmed_bond(
         pscan_seal,
         swept_gindexes,
         verdict,
+        funded,
+        post_fee,
     } = stake_persona_and_submit_bond(daemon, seed, slot_raw, funding, stake_entry, wallet).await;
 
     // Accepted-and-applied (the promoted PR-4a tripwire): the daemon's
@@ -5291,6 +5310,8 @@ async fn stake_persona_to_confirmed_bond(
         pscan_seal,
         state,
         confirmed_tip_height,
+        funded,
+        post_fee,
     }
 }
 
@@ -5668,6 +5689,11 @@ async fn stake_persona_and_submit_bond(
     )
     .await;
 
+    // The driver's tick takes up the funding the scan found before it signs:
+    // a plan with none has no due. The sign below skips the driver, so it
+    // takes the funding up first.
+    take_up_plan_funding(&arc, &plan_persona).await;
+
     // A stake on a shard with no price yet names the first block its join is
     // admissible at (SL-D17). The plan is due no earlier than that, and the
     // chain is mined to exactly there, so the daemon below judges the join at
@@ -5777,6 +5803,15 @@ async fn stake_persona_and_submit_bond(
             "the bond post pays the standard rate on its own weight"
         );
     }
+    let funded = super::pscan::start::load_pscan_state_for_engine(arc.clone())
+        .await
+        .expect("pscan seal")
+        .expect("the persona scan has sealed its state")
+        .funding_outputs()
+        .iter()
+        .find(|r| post.funding_gindexes == [r.gindex])
+        .expect("the post spends the one output its funding send paid")
+        .clone();
     let bound = PBoundBytes::from_pending(&post, covered);
     let persona_id = *bound.persona();
     let swept_gindexes: Vec<u64> = post.funding_gindexes.iter().map(|g| g.to_raw()).collect();
@@ -5794,6 +5829,8 @@ async fn stake_persona_and_submit_bond(
         pscan_seal,
         swept_gindexes,
         verdict,
+        funded,
+        post_fee: fee_paid(&post.tx_bytes),
     }
 }
 
@@ -5844,6 +5881,50 @@ async fn mine_until_funding_at_reference(
         refresh(arc).await;
     }
     panic!("the persona's funding did not reach the reference tree in {max_batches} batches");
+}
+
+/// Where each funding output the persona scan has sealed sits.
+async fn sealed_funding(
+    arc: &Arc<RwLock<super::Engine<super::SoloSigner>>>,
+) -> std::collections::BTreeMap<shekyl_types::GlobalOutputIndex, super::bond_plan::FundingPlace> {
+    super::pscan::start::load_pscan_state_for_engine(arc.clone())
+        .await
+        .expect("pscan seal")
+        .expect("the persona scan has sealed its state")
+        .funding_outputs()
+        .iter()
+        .map(|record| (record.gindex, super::bond_plan::FundingPlace::from(record)))
+        .collect()
+}
+
+/// Reserve for `persona`'s plan the output its own funding send paid, from
+/// the sealed scan, as the dispatch driver's tick does
+/// (`PendingPostBlock::resolve_funding`). The chain holds the send, so no
+/// send's fate is judged.
+async fn take_up_plan_funding(
+    arc: &Arc<RwLock<super::Engine<super::SoloSigner>>>,
+    persona: &shekyl_types::PCanonicalId,
+) {
+    let landed = super::bond_plan::landed_funding(&sealed_funding(arc).await);
+    let store = arc.read().await.pending_store();
+    let reserved = store
+        .mutate(|block| {
+            let (changed, ended) = block.resolve_funding(
+                &landed,
+                &std::collections::BTreeMap::new(),
+                shekyl_types::BlockHeight::from_raw(0),
+            );
+            assert!(ended.is_empty(), "no send's fate was judged");
+            let plan = block.plans().iter().find(|p| p.persona == *persona);
+            (changed, plan.map(|p| p.funding_gindexes.len()))
+        })
+        .await
+        .expect("pending-post write");
+    assert_eq!(
+        reserved,
+        Some(1),
+        "the plan reserves the one output its funding send paid"
+    );
 }
 
 /// The count `persona`'s plan is due at, as the dispatch driver computes it
@@ -6581,9 +6662,11 @@ async fn reopen_staker(
 /// claim built by the production CB-3 path ([`Engine::submit_emission_claim`]
 /// — no parallel builder), accepted by the daemon's PR-4b emission battery
 /// (`DAEMON_SUBMIT_VERDICT.md` §8.7.2 E-rows), and **applied**: the
-/// claimed-set row lands, the loud reward vout pays exactly the epoch's
-/// accrued budget, and the production P-scan re-discovers the reward as the
-/// persona's rung-1 [`MintLineageOutput::EmissionReward`] funding.
+/// claimed-set row lands, the claim mints exactly the epoch's accrued
+/// budget and its loud reward vout pays that less the claim's fee
+/// (`MARKET_STAKE_ENTRY.md` SL-D13), and the production P-scan re-discovers
+/// the reward as the persona's rung-1 [`MintLineageOutput::EmissionReward`]
+/// funding.
 ///
 /// **Block geography.** The bond is a market bond onto shard 0, and
 /// CEN-J15 admits that join only after the shard is closed, final and
@@ -6614,16 +6697,16 @@ async fn reopen_staker(
 /// `budget_atomic(1)` byte-exactly — the daemon's per-block accrual
 /// `staker_emission + staker_pool_amount` (blockchain.cpp) summed over the
 /// epoch, i.e. the staker-inflow identity over real RPC. The walk pins
-/// that identity: the claim's loud vout equals `budget_atomic`, which
+/// that identity: the claim's mint equals `budget_atomic`, which
 /// already includes whatever pool half the fee law yielded. It does not
 /// pin `total_burned` to zero. Since FL-R24 the volume operand is the
 /// exact window `tx_count_sum : blocks`, so fees make a nonzero
 /// `sqrt(V/B)`, and `calc_burn_pct` leaves zero only until ~4.3e15 has
 /// been emitted (≈ 2 600 blocks of the young curve). At `SEB` 2,000,
 /// `J + 1` closes past 6,000 blocks, past that supply. The pool-half
-/// split itself is the B5 unit KAT family. The claim still carries real
-/// `ToKey` fee inputs (`fee_gindexes` non-empty), not the Q11 zero-fee
-/// form, so the fee-subset battery leg runs live.
+/// split itself is the B5 unit KAT family. The claim spends the persona's
+/// two coins (`spent_gindexes`), so the spend-subset battery leg runs
+/// live.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "acceptance lane (run_live_daemon_gates.sh GATE_LANE=acceptance), about thirteen hours: five daemons on the pinned managed Tor, each connected to the others, over the public Tor network; waits on a healthy public onion network, and a failure on propagation is a rerun; needs SHEKYLD_BIN and SHEKYL_TEST_TOR_BINARY"]
 async fn e2e_emission_claim_accepted_and_applied() {
@@ -6676,13 +6759,10 @@ async fn e2e_emission_claim_accepted_and_applied() {
         reorg_cap: REORG_CAP,
     };
     const SHARD_ID: u64 = 0;
-    /// Persona funding above `floor + bond fee`: becomes the sweep-all
-    /// bond's `BondPostChange` change output (and the size of the second,
-    /// post-bond transfer). The claim's fee must be covered by the single
-    /// non-backing record alone (Q11 excludes the designated backing from
-    /// the fee set). The claim pays the standard rate on its own weight, and
-    /// this gives each record standalone headroom over that on a young
-    /// chain, where the rate is highest.
+    /// Persona funding above `floor + bond fee`: becomes the post's two
+    /// `BondPostChange` outputs, the pair the claim spends, and the size of
+    /// the unsolicited coin sent after it. The claim's fee comes from its
+    /// mint, so neither has to cover it.
     const CLAIM_FUNDING_CUSHION: u64 = 12_000_000_000;
 
     // (A1) Spawn the daemon FIRST — `start_with_regtest_schedule`
@@ -6900,15 +6980,14 @@ async fn e2e_emission_claim_accepted_and_applied() {
         closed.priced_by_epoch
     );
 
-    // The claim spends TWO distinct persona outputs: the designated backing
-    // (the membership proof — Q11 excludes it from the fee set
-    // structurally, `BackingSet::fee_sweep`) and at least one fee input.
-    // The sweep-all bond leaves exactly ONE (the `BondPostChange` change),
-    // so fund the persona once more post-bond — an ordinary rung-1
-    // ExternalTransfer to the persona's payment keys, not a stake: a stake
-    // funds the cursor slot's new persona, never a bonded one
-    // (`SINGLE_STAKE_ENTRY.md` SV-Q1). Then re-run the production P-scan so the sealed
-    // state carries both records before the claim reads it.
+    // The claim spends the persona's two coins (SL-D13): the post's two
+    // `BondPostChange` outputs, the later of them the backing. Send the
+    // persona one more coin post-bond — an ordinary ExternalTransfer to
+    // its payment keys, not a stake: a stake funds the cursor slot's new
+    // persona, never a bonded one (`SINGLE_STAKE_ENTRY.md` SV-Q1). That
+    // coin is unsolicited, and the claim must leave it unspent (Rick's
+    // Option A, condition 3). Then re-run the production P-scan so the
+    // sealed state carries all three records before the claim reads it.
     transfer_to(
         &daemon,
         &fixture.arc,
@@ -6923,18 +7002,29 @@ async fn e2e_emission_claim_accepted_and_applied() {
     let state = pscan_until(
         &fixture.arc,
         &fixture.pscan_seal,
-        "the post-bond fee funding (2 spendable persona records)",
+        "the post-bond unsolicited coin (3 persona records)",
         |s| {
             s.funding_outputs()
                 .iter()
                 .filter(|r| r.p_slot == slot)
                 .count()
-                >= 2
+                >= 3
         },
     )
     .await;
+    let unsolicited: Vec<_> = state
+        .funding_outputs()
+        .iter()
+        .filter(|r| r.p_slot == slot && r.lineage == MintLineageOutput::ExternalTransfer)
+        .map(|r| r.gindex)
+        .collect();
+    assert!(
+        !unsolicited.is_empty(),
+        "the post-bond transfer is a rung-3 record of the persona"
+    );
     eprintln!(
-        "persona holds {} funding record(s) pre-claim (backing + fee substrate)",
+        "persona holds {} funding record(s) pre-claim (the post's pair + one unsolicited \
+         coin)",
         state
             .funding_outputs()
             .iter()
@@ -7057,7 +7147,7 @@ async fn e2e_emission_claim_accepted_and_applied() {
     // (A3) Build and dispatch the claim through the production CB-3 path.
     // The claim pays the standard rate on its own weight, from the daemon's live
     // fee snapshot, read fresh each attempt (a retry mines a block, which can
-    // move the rate); the fee rides swept `ToKey` inputs.
+    // move the rate); the fee comes from the mint.
     refresh(&fixture.arc).await;
     let claim_rpc = fixture
         .arc
@@ -7110,13 +7200,14 @@ async fn e2e_emission_claim_accepted_and_applied() {
     }
     let receipt = receipt.expect("claim must assemble and dispatch within the retry budget");
     eprintln!(
-        "emission claim accepted: epochs {:?}, reward {}, {} fee input(s)",
+        "emission claim accepted: epochs {:?}, reward {}, {} spent coin(s)",
         receipt.claim.claimed_epochs,
         receipt.claim.total_reward,
-        receipt.claim.fee_gindexes.len(),
+        receipt.claim.spent_gindexes.len(),
     );
-    // The claim paid the standard rate on its own weight (ruled 2026-12-16).
-    {
+    // The claim paid the standard rate on its own weight (ruled 2026-12-16),
+    // from its mint.
+    let claim_fee = {
         let mut cursor: &[u8] = receipt.claim.bound_tx.bytes();
         let claim_tx = shekyl_wire::Transaction::read(&mut cursor).expect("the claim parses");
         let shekyl_wire::Ct::Fcmp { fee: claim_fee, .. } = claim_tx.ct else {
@@ -7131,12 +7222,13 @@ async fn e2e_emission_claim_accepted_and_applied() {
                 .expect("the claim's fee fits"),
             "the claim pays the standard rate on its own weight"
         );
-    }
+        claim_fee
+    };
 
-    // (A4/A6) The dispatched claim's shape: `J + 1` claimed, real ToKey fee
-    // inputs (not the Q11 zero-fee form), and the loud vout equal to the
-    // epoch's whole budget byte-exactly (single claimant holding all Σwork
-    // ⇒ `floor(budget·capped/Σwork) = budget`) — the staker-inflow
+    // (A4/A6) The dispatched claim's shape: `J + 1` claimed, the persona's
+    // two coins spent, and the mint equal to the epoch's whole budget
+    // byte-exactly (single claimant holding all Σwork ⇒
+    // `floor(budget·capped/Σwork) = budget`) — the staker-inflow
     // conservation identity `inflow = staker_emission + staker_pool_amount`
     // over real RPC.
     assert_eq!(
@@ -7145,9 +7237,18 @@ async fn e2e_emission_claim_accepted_and_applied() {
         "the claim must claim exactly the work-bearing epoch — the zero-work join epoch \
          is EXCLUDED (the no-staker leg: unclaimable accrual never mints)"
     );
+    assert_eq!(
+        receipt.claim.spent_gindexes.len(),
+        shekyl_archival_retention::persona_shape::PERSONA_SPENDS,
+        "the claim spends the persona's two coins (A6, SL-D13)"
+    );
     assert!(
-        !receipt.claim.fee_gindexes.is_empty(),
-        "the claim must carry real ToKey fee inputs (A6)"
+        receipt
+            .claim
+            .spent_gindexes
+            .iter()
+            .all(|g| !unsolicited.contains(g)),
+        "the claim never spends a coin sent to the persona's address (condition 3)"
     );
     assert_eq!(
         receipt.claim.total_reward, epoch_row.budget_atomic,
@@ -7174,7 +7275,7 @@ async fn e2e_emission_claim_accepted_and_applied() {
     // Applied: mine the claim in, then past the scan horizon; the daemon's
     // claimed-set row must land and the production P-scan must re-discover
     // the reward as the persona's rung-1 EmissionReward funding, amount
-    // equal to the loud vout.
+    // equal to the loud vout: the mint less the claim's fee.
     mine_until_pool_drains(&daemon, "accepted emission claim", 1).await;
     let claim_mined_by_height = daemon.height().await;
     assert!(
@@ -7197,7 +7298,11 @@ async fn e2e_emission_claim_accepted_and_applied() {
     );
     daemon.generate_blocks(PSCAN_TEST_REORG_DEPTH + 2).await;
     refresh(&fixture.arc).await;
-    let expected_reward = receipt.claim.total_reward;
+    let expected_reward = receipt
+        .claim
+        .total_reward
+        .checked_sub(claim_fee)
+        .expect("the claim's reward exceeds its fee");
     let state = pscan_until(
         &fixture.arc,
         &fixture.pscan_seal,
@@ -7317,7 +7422,7 @@ async fn e2e_drain_wire_shape_matches_a_real_transfer() {
     .await;
     let principal = fixture.principal.clone();
 
-    // The confirmed sweep-all bond leaves exactly TWO persona funding
+    // The confirmed bond leaves exactly TWO persona funding
     // records — the change's split halves (`change_lo`/`change_hi`). This
     // assertion said "exactly one" from its birth (2026-07-21) against an
     // assembly that has split the change since 2026-07-05, so the count it
@@ -7334,7 +7439,7 @@ async fn e2e_drain_wire_shape_matches_a_real_transfer() {
         .count();
     assert_eq!(
         persona_records, 2,
-        "the confirmed sweep-all bond must leave exactly the two split \
+        "the confirmed bond must leave exactly the two split \
          change halves as persona funding records"
     );
 
@@ -7614,6 +7719,7 @@ async fn e2e_drain_wire_shape_matches_a_real_transfer() {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "slow lane (run_live_daemon_gates.sh ARMED_SLOW): requires SHEKYLD_BIN; a market-bond walk (close and price the shard, fund, stake, release)"]
 async fn e2e_release_accepted_and_connected() {
+    use super::backing_set::PersonaPairError;
     use super::bond_assembly::{BondAssemblyError, SpentRecordsDurablyPruned};
     use super::emission_source::fetch_claim_source_for;
     use super::release_dispatch::ReleaseRequestError;
@@ -7746,7 +7852,8 @@ async fn e2e_release_accepted_and_connected() {
         match super::Engine::submit_release(
             fixture.arc.clone(),
             &release_rpc,
-            slot,
+            // The persona never serves, so it is owed no claim.
+            super::pending_post_gate::NoClaimOwed::for_test(slot),
             &pruning_landed,
         )
         .await
@@ -7755,13 +7862,14 @@ async fn e2e_release_accepted_and_connected() {
                 receipt = Some(r);
                 break;
             }
-            Err(ReleaseRequestError::Stake(StakeEngineError::Assembly(
-                e @ (BondAssemblyError::ReferenceResyncing { .. }
-                | BondAssemblyError::NoSpendableFunding
-                | BondAssemblyError::OutputNotYetDrained { .. }
-                | BondAssemblyError::OutputNotYetRegistered { .. }
-                | BondAssemblyError::InsufficientFunding { .. }),
-            ))) => {
+            Err(
+                e @ (ReleaseRequestError::Pair(PersonaPairError::NotYetProvable { .. })
+                | ReleaseRequestError::Stake(StakeEngineError::Assembly(
+                    BondAssemblyError::ReferenceResyncing { .. }
+                    | BondAssemblyError::OutputNotYetDrained { .. }
+                    | BondAssemblyError::OutputNotYetRegistered { .. },
+                ))),
+            ) => {
                 eprintln!("release attempt {attempt}: {e}; mining more");
                 daemon.generate_blocks(10).await;
                 refresh(&fixture.arc).await;
@@ -7971,8 +8079,10 @@ async fn e2e_unstake_collect_retire_composed_arc() {
     );
     assert_eq!(offered.admissible_at, None, "the shard has its price");
     eprintln!(
-        "one shard of storage: bond {}, post fee {}, release fee {}, collect fee {}",
+        "one shard of storage, quoted: bond {}, funding fee {}, post fee {}, release fee {}, \
+         collect fee {}",
         offered.bond_total.to_raw(),
+        offered.funding_fee.to_raw(),
         offered.post_fee.to_raw(),
         offered.release_fee.to_raw(),
         offered.collect_fee.to_raw()
@@ -8049,31 +8159,39 @@ async fn e2e_unstake_collect_retire_composed_arc() {
 
     // The cadence's release leg sends the exit on its own once consensus
     // admits it, mining between looks until the wallet's reference view can
-    // prove the funding (the bond path's reference-spendability ladder).
-    // The leg runs alone: the full cadence's claim leg would race step 4's
-    // collect.
-    let mut leg = super::cadence::release_leg(std::sync::Arc::downgrade(&fixture.arc));
-    let mut sealed = false;
+    // prove the funding (the bond path's reference-spendability ladder). The
+    // claim leg fires before it, as in production: the exit waits for its
+    // finding that the persona, which never served, is owed no claim.
+    let alarms = fixture.arc.read().await.operator_alarms();
+    let [mut claim_leg, mut release_leg] =
+        super::cadence::exit_legs(std::sync::Arc::downgrade(&fixture.arc), &alarms);
+    let mut release_fee = None;
     for attempt in 0..24 {
-        leg.fire(daemon.status().await.height.0).await;
+        let tip = daemon.status().await.height.0;
+        claim_leg.fire(tip).await;
+        release_leg.fire(tip).await;
         let (_, pending) = fixture
             .arc
             .read()
             .await
             .sealed_staking_records()
             .expect("the staking records read");
-        if pending.is_some_and(|p| p.releases().iter().any(|r| r.persona == fixture.persona_id)) {
-            sealed = true;
+        release_fee = pending.and_then(|p| {
+            let sent = p
+                .releases()
+                .iter()
+                .find(|r| r.persona == fixture.persona_id)?;
+            Some(fee_paid(&sent.tx_bytes))
+        });
+        if release_fee.is_some() {
             break;
         }
         eprintln!("release leg look {attempt}: no exit sent yet; mining more");
         daemon.generate_blocks(3).await;
         refresh(&fixture.arc).await;
     }
-    assert!(
-        sealed,
-        "the release leg must send the stopped persona's exit within the ladder"
-    );
+    let release_fee = release_fee
+        .expect("the release leg must send the stopped persona's exit within the ladder");
     eprintln!("the release leg sent the stopped persona's exit");
 
     // The exit in flight does not reopen the lane.
@@ -8121,9 +8239,12 @@ async fn e2e_unstake_collect_retire_composed_arc() {
     eprintln!("exit observed by pscan; {payout_rows} payout funding row(s) on the slot");
 
     // 4. The terminal sweep, through the product verb, with its own
-    //    maturity ladder (payouts must enter the reference tree).
+    //    maturity ladder (payouts must enter the reference tree). It waits
+    //    for the claim leg as the exit does; the release leg stays still, so
+    //    the sweep is the verb's.
     let mut swept_outcome = None;
     for attempt in 0..24 {
+        claim_leg.fire(daemon.status().await.height.0).await;
         match StakeFacade::collect_unstaked(fixture.arc.clone()).await {
             Ok(outcome) => {
                 swept_outcome = Some(outcome);
@@ -8131,6 +8252,7 @@ async fn e2e_unstake_collect_retire_composed_arc() {
             }
             Err(
                 e @ (CollectUnstakedError::NothingSpendableYet
+                | CollectUnstakedError::ClaimsOwed
                 | CollectUnstakedError::Unanchorable { .. }),
             ) => {
                 eprintln!("collect attempt {attempt}: {e}; mining more");
@@ -8149,7 +8271,55 @@ async fn e2e_unstake_collect_retire_composed_arc() {
     else {
         panic!("the first collection over a funded exited pool must be Swept");
     };
-    assert!(!swept.is_zero(), "the sweep moves the released collateral");
+    let collect_fee = fee_paid(
+        &pending_block(&fixture.arc)
+            .await
+            .drains()
+            .iter()
+            .find(|d| d.persona == fixture.persona_id)
+            .expect("the sweep is in flight")
+            .tx_bytes,
+    );
+    // The whole life of a stake that earned nothing (Rick, 2026-12-19):
+    // everything the stake sent comes back except the three fees the persona
+    // paid, the bond and the padding included.
+    let spent_on_fees = [fixture.post_fee, release_fee, collect_fee]
+        .iter()
+        .map(|fee| fee.to_raw())
+        .sum::<u64>();
+    assert_eq!(
+        swept.to_raw(),
+        fixture.funded.amount.to_raw() - spent_on_fees,
+        "the collect returns everything but the three fees"
+    );
+    assert!(
+        collect_fee.to_raw() > expected_bonded,
+        "one shard's bond must be worth less than the fee, or this walk would \
+         pass on a stake that does not carry it"
+    );
+    let funding_height = usize::try_from(fixture.funded.height.to_raw()).expect("fits usize");
+    let client = fixture.arc.read().await.daemon().clone();
+    let funding_fee = client
+        .fetch_scannable_block(funding_height)
+        .await
+        .expect("fetch the funding's block")
+        .transactions
+        .iter()
+        .find(|tx| tx.txid() == fixture.funded.tx_hash)
+        .map(|tx| match tx.tx().ct {
+            shekyl_wire::Ct::Fcmp { fee, .. } => fee,
+            _ => panic!("the funding send carries its fee"),
+        })
+        .expect("the block carries the funding send");
+    eprintln!(
+        "one shard of storage, paid: sent {}, funding fee {funding_fee}, post fee {}, \
+         release fee {}, collect fee {}, returned {}",
+        fixture.funded.amount.to_raw(),
+        fixture.post_fee.to_raw(),
+        release_fee.to_raw(),
+        collect_fee.to_raw(),
+        swept.to_raw()
+    );
     assert!(
         remainder.is_zero(),
         "the pool is exactly the payout pair: one pass collects everything, \
@@ -9157,3 +9327,6 @@ mod dust;
 
 #[path = "regtest_e2e_genesis.rs"]
 mod genesis;
+
+#[path = "regtest_e2e_never_landed.rs"]
+mod never_landed;

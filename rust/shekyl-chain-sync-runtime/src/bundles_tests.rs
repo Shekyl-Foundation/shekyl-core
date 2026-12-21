@@ -9,8 +9,6 @@
 //!
 //! Every test names the edit that turns it red.
 
-use std::path::PathBuf;
-
 use shekyl_archival_retention::{
     BodyRefused, BundleBody, BundleKept, BundleRecord, BundleRef, PassBitmap, BUNDLE_SIGNATURE_LEN,
     BUNDLE_WITNESS_KEY_LEN,
@@ -21,6 +19,7 @@ use shekyl_levin::{
     HeldBundleBody, NewBundle, PortableMap, RequestBundleBodies, ResponseBundleBodies,
 };
 use shekyl_types::{BlockHash, BlockHeight};
+use tempfile::TempDir;
 
 use super::*;
 
@@ -28,14 +27,6 @@ const EPOCH: SettlementEpochBlocks = match SettlementEpochBlocks::new(10_000) {
     Some(epoch) => epoch,
     None => panic!("a positive epoch"),
 };
-
-fn tmp(name: &str) -> PathBuf {
-    let dir =
-        std::env::temp_dir().join(format!("shekyl-sync-bundles-{name}-{}", std::process::id()));
-    let _fresh = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).expect("a temp dir");
-    dir.join("store.redb")
-}
 
 /// A bundle for `h` with `passes` set bits. The bytes are not a valid
 /// bundle; nothing here judges one.
@@ -63,8 +54,11 @@ fn bundle(h: u64, passes: u32) -> (BundleRef, BundleBody) {
     (BundleRef::of(&kept, &body), body)
 }
 
-fn store_holding(name: &str, bundles: &[(BundleRef, BundleBody)]) -> ChainStore {
-    let store = ChainStore::create(tmp(name), EPOCH).expect("create");
+/// A store holding `bundles`, and the directory it lives in. Bind the
+/// directory first: the store then closes before its directory goes.
+fn store_holding(bundles: &[(BundleRef, BundleBody)]) -> (TempDir, ChainStore) {
+    let dir = tempfile::tempdir().expect("a temp dir");
+    let store = ChainStore::create(dir.path().join("store.redb"), EPOCH).expect("create");
     for (reference, body) in bundles {
         store
             .write(|batch| {
@@ -78,7 +72,7 @@ fn store_holding(name: &str, bundles: &[(BundleRef, BundleBody)]) -> ChainStore 
             })
             .expect("queued");
     }
-    store
+    (dir, store)
 }
 
 /// A relayed bundle is its reference and the body that reference names.
@@ -130,7 +124,7 @@ fn a_relayed_bundle_is_taken_only_with_the_body_its_reference_names() {
 fn a_body_request_is_answered_from_the_body_store() {
     let a = bundle(40, 1);
     let b = bundle(41, 3);
-    let store = store_holding("serve", &[a.clone(), b.clone()]);
+    let (_dir, store) = store_holding(&[a.clone(), b.clone()]);
     let response = serve_bundle_bodies(
         &store,
         &RequestBundleBodies {
@@ -245,7 +239,7 @@ fn a_body_response_stays_within_the_budget_after_its_first_body() {
     let a = bundle(40, passes);
     let b = bundle(41, passes);
     let c = bundle(42, passes);
-    let store = store_holding("budget", &[a.clone(), b.clone(), c.clone()]);
+    let (_dir, store) = store_holding(&[a.clone(), b.clone(), c.clone()]);
     let response = serve_bundle_bodies(
         &store,
         &RequestBundleBodies {

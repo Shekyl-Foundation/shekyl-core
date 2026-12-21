@@ -1032,18 +1032,87 @@ async fn every_incomplete_exchange_is_a_stall_that_retries_the_same_p() {
 }
 
 #[tokio::test]
-async fn a_proxy_that_is_not_listening_is_a_dial_stall() {
+async fn a_proxy_that_is_not_listening_is_this_nodes_own_tor() {
     let keys = keys();
     // Bind and drop: the port is now closed.
     let closed = {
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         l.local_addr().unwrap()
     };
-    let client = PFetchClient::with_timeouts(closed, fast());
+    // Windows takes about two seconds to refuse a closed port.
+    let refused_first = Timeouts {
+        dial: Duration::from_secs(10),
+        ..fast()
+    };
+    let client = PFetchClient::with_timeouts(closed, refused_first);
     let out = client
         .fetch(&target(&keys), &header(), &expected(), Arc::new(DiscardTxs))
         .await;
+    assert!(matches!(stall(out), Stall::NoRoute(Some(_))));
+}
+
+/// Each step's time is reported whichever way the fetch ended: a step it
+/// never reached has none, and the step it ended in has the time up to the
+/// end. Red edit: drop the `leave` in `StepClock::stop`, and the step a
+/// fetch failed in reports no time.
+#[tokio::test]
+async fn every_fetch_reports_the_time_of_each_step_it_reached() {
+    let keys = keys();
+    let timed = |script: Script| {
+        let keys = &keys;
+        async move {
+            let stub = Stub::start(script).await;
+            let fetched = PFetchClient::with_timeouts(stub.proxy, fast())
+                .fetch_timed(&target(keys), &header(), &expected(), Arc::new(DiscardTxs))
+                .await;
+            let times = fetched.times;
+            let steps = [times.dial, times.head, times.body];
+            let sum: Duration = steps.iter().flatten().sum();
+            assert!(sum <= times.total, "{times:?}");
+            (fetched.outcome, times)
+        }
+    };
+
+    let (out, times) = timed(Script::Respond(signed_response(&keys, &header()))).await;
+    out.expect("served");
+    assert!(times.dial.is_some() && times.head.is_some() && times.body.is_some());
+
+    let (out, times) = timed(Script::RefuseConnect).await;
     assert!(matches!(stall(out), Stall::Dial(_)));
+    assert!(times.dial.is_some(), "{times:?}");
+    assert_eq!((times.head, times.body), (None, None));
+
+    let (out, times) = timed(Script::Silent).await;
+    assert!(matches!(stall(out), Stall::HeadTimeout));
+    assert!(times.dial.is_some(), "{times:?}");
+    assert!(times.head >= Some(fast().head), "{times:?}");
+    assert_eq!(times.body, None);
+
+    // A head that is refused: no body was read, so none is timed.
+    let (out, times) = timed(Script::Respond(head_only(
+        "HTTP/1.1 500 Oops",
+        "content-type: application/octet-stream\r\ncontent-length: 0",
+    )))
+    .await;
+    assert!(matches!(malformed(out), Malformed::Status(500)));
+    assert!(times.head.is_some(), "{times:?}");
+    assert_eq!(times.body, None);
+
+    // The whole body, and no close: the wait for it is the body's.
+    let (out, times) = timed(Script::RespondHoldOpen(signed_response(&keys, &header()))).await;
+    stall(out);
+    assert!(times.body >= Some(fast().body_stall), "{times:?}");
+
+    let no_route = PFetchClient::with_route(Arc::new(|| None), fast())
+        .fetch_timed(&target(&keys), &header(), &expected(), Arc::new(DiscardTxs))
+        .await;
+    assert!(matches!(stall(no_route.outcome), Stall::NoRoute(None)));
+    let times = no_route.times;
+    assert_eq!(
+        (times.dial, times.head, times.body),
+        (None, None, None),
+        "nothing was dialled"
+    );
 }
 
 /// A failed fetch's message is what the bundle producer logs at `info`
@@ -1076,7 +1145,14 @@ async fn a_failed_fetch_names_how_it_ended_and_never_the_onion() {
     let out = PFetchClient::with_timeouts(closed, fast())
         .fetch(&target(&keys), &header(), &expected(), Arc::new(DiscardTxs))
         .await;
-    messages.push(out.expect_err("no proxy").to_string());
+    let no_proxy = out.expect_err("no proxy");
+    // Nobody answered at this node's own Tor: the same as no route, never
+    // this holder's failed dial.
+    assert!(
+        matches!(no_proxy, FetchError::Stall(Stall::NoRoute(Some(_)))),
+        "{no_proxy:?}"
+    );
+    messages.push(no_proxy.to_string());
 
     let onion = endpoint().onion_address();
     let host = onion.as_str();
@@ -1122,7 +1198,10 @@ async fn a_route_read_at_each_fetch_follows_the_route_as_it_moves() {
         .await
         .expect_err("no route");
     assert!(err.retries_same_p(), "nothing was sent: retry the same P");
-    assert!(matches!(err, FetchError::Stall(Stall::NoRoute)), "{err}");
+    assert!(
+        matches!(err, FetchError::Stall(Stall::NoRoute(None))),
+        "{err}"
+    );
     assert_eq!(reached().await, (0, 0), "no route: nothing was sent");
 
     publish(Some(first.proxy));
@@ -1148,7 +1227,10 @@ async fn a_route_read_at_each_fetch_follows_the_route_as_it_moves() {
         .fetch(&target(&keys), &header(), &expected(), Arc::new(DiscardTxs))
         .await
         .expect_err("the route was withdrawn");
-    assert!(matches!(err, FetchError::Stall(Stall::NoRoute)), "{err}");
+    assert!(
+        matches!(err, FetchError::Stall(Stall::NoRoute(None))),
+        "{err}"
+    );
     assert_eq!(reached().await, (0, 0), "a withdrawn route sends nothing");
 }
 

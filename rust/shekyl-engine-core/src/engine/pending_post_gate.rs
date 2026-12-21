@@ -4,8 +4,8 @@
 // BSD-3-Clause
 
 //! Coordination gate for the pending-post family (bond posts, emission
-//! claims, drains, releases) — one object per wallet carrying both of the
-//! family's cross-writer disciplines:
+//! claims, drains, releases) — one object per wallet carrying the family's
+//! cross-writer disciplines:
 //!
 //! 1. **The write lock** (WI-3 §3.3): every load→modify→seal cycle over the
 //!    `.wallet.pending` sibling seal serializes on the one async mutex held
@@ -30,6 +30,12 @@
 //!    one that begins after the leg's seal reads the post-seal reservation
 //!    set and selects around it. Neither direction can surface `InputRaced`
 //!    to the user from a background claim.
+//! 3. **The claims-first order** (`MARKET_STAKE_ENTRY.md` SL-D13, build
+//!    condition 1): a persona's claim, its exit and its exit drain spend the
+//!    same two coins, so the claims it is owed go first. The epoch-claim leg
+//!    records each evaluation that found none owed
+//!    ([`PendingPostGate::record_no_claim_owed`]), and the exit and the drain
+//!    each take that record as evidence ([`NoClaimOwed`]).
 //!
 //! The gauge is deliberately **not** consulted by the WI-3 bond dispatch
 //! driver: its send schedule is decorrelation-pinned (privacy over
@@ -40,8 +46,11 @@
 //! `output_locks`, while the pending-post family reserves persona funding
 //! gindexes — disjoint pools, no race to arbitrate.
 
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+
+use shekyl_types::PSlot;
 
 /// Closed set of user-initiated pending-post operations. The yield rule
 /// is this set: a background claim yields while any of these is in flight.
@@ -121,6 +130,42 @@ pub(crate) struct PendingPostGate {
     /// Count of user-initiated pending-post operations currently in flight
     /// (assemble→seal span). Read by the epoch-claim leg's yield rule.
     foreground_ops: AtomicUsize,
+    /// Per persona, the settled epoch at which the epoch-claim leg last
+    /// evaluated it and found no claim owed. Session-scoped: a reopened
+    /// wallet evaluates again before it exits or drains anything.
+    no_claim_owed: Mutex<BTreeMap<PSlot, u64>>,
+}
+
+/// Evidence that a stopped persona is owed no claim: the epoch-claim leg
+/// evaluated it at the settled epoch it was asked about, and found nothing
+/// claimable or a reward that does not exceed its own fee.
+///
+/// The exit and the exit drain take it, so neither can be built while a claim
+/// is owed (`MARKET_STAKE_ENTRY.md` SL-D13, build condition 1): an exit first
+/// would spend the coins the claim needs, and a drain first would leave it no
+/// coins at all. A claim already sent is not evidence: it holds the coins
+/// until it confirms, and the leg evaluates the persona again.
+///
+/// A persona that has stopped earns no new epoch, and its exit is admitted no
+/// earlier than the close that makes its last one claimable, so evidence
+/// taken then does not go stale.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct NoClaimOwed {
+    p_slot: PSlot,
+}
+
+impl NoClaimOwed {
+    /// The persona the evidence is of.
+    pub(crate) fn p_slot(self) -> PSlot {
+        self.p_slot
+    }
+
+    /// Evidence no evaluation stands behind, for a test of a seam below the
+    /// order.
+    #[cfg(test)]
+    pub(crate) fn for_test(p_slot: PSlot) -> Self {
+        Self { p_slot }
+    }
 }
 
 impl PendingPostGate {
@@ -131,6 +176,7 @@ impl PendingPostGate {
         Arc::new(Self {
             write_lock: tokio::sync::Mutex::new(SealState::new(Coverage::Uncovered)),
             foreground_ops: AtomicUsize::new(0),
+            no_claim_owed: Mutex::default(),
         })
     }
 
@@ -142,6 +188,7 @@ impl PendingPostGate {
         Arc::new(Self {
             write_lock: tokio::sync::Mutex::new(SealState::new(Coverage::Covered)),
             foreground_ops: AtomicUsize::new(0),
+            no_claim_owed: Mutex::default(),
         })
     }
 
@@ -157,6 +204,27 @@ impl PendingPostGate {
     /// totally orders against every foreground registration).
     pub(crate) fn foreground_in_flight(&self) -> bool {
         self.foreground_ops.load(Ordering::Acquire) > 0
+    }
+
+    /// Record that the epoch-claim leg evaluated `p_slot` at `settled` and
+    /// found no claim owed.
+    pub(crate) fn record_no_claim_owed(&self, p_slot: PSlot, settled: u64) {
+        self.no_claim_owed
+            .lock()
+            .expect("no-claim-owed lock")
+            .insert(p_slot, settled);
+    }
+
+    /// The evidence that `p_slot` is owed no claim as of the settled epoch
+    /// `settled`, or `None` while the leg has not found so: not evaluated
+    /// since that close, or a claim on its way.
+    pub(crate) fn no_claim_owed(&self, p_slot: PSlot, settled: u64) -> Option<NoClaimOwed> {
+        self.no_claim_owed
+            .lock()
+            .expect("no-claim-owed lock")
+            .get(&p_slot)
+            .is_some_and(|evaluated| *evaluated >= settled)
+            .then_some(NoClaimOwed { p_slot })
     }
 }
 
@@ -218,6 +286,20 @@ mod tests {
             !gate.foreground_in_flight(),
             "all guards dropped reads idle"
         );
+    }
+
+    /// The evidence is the persona's own and the close's own. Red edit: drop
+    /// the epoch comparison, and an evaluation from before the last close
+    /// stands for the epoch that close made claimable.
+    #[test]
+    fn no_claim_owed_is_per_persona_and_per_close() {
+        let gate = PendingPostGate::new();
+        let (a, b) = (PSlot::from_raw(3), PSlot::from_raw(4));
+        assert_eq!(gate.no_claim_owed(a, 7), None, "never evaluated");
+        gate.record_no_claim_owed(a, 7);
+        assert_eq!(gate.no_claim_owed(a, 7), Some(NoClaimOwed { p_slot: a }));
+        assert_eq!(gate.no_claim_owed(a, 8), None, "a close since");
+        assert_eq!(gate.no_claim_owed(b, 7), None, "another persona");
     }
 
     #[test]

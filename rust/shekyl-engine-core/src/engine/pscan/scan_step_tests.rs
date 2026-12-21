@@ -585,6 +585,58 @@ fn lineage_bond_post_change_for_own_bond_post_tx() {
     assert_eq!(rec.lineage, MintLineageOutput::BondPostChange);
 }
 
+/// One bond post, read by both sides: the wallet scans it, seals the records
+/// and designates its pair; the scenario driver and the chain forge read the
+/// pair off the transaction itself (`pair_paid_by`). They name the same two
+/// coins and the same backing, so a forged claim spends what a wallet's
+/// would (`MARKET_STAKE_ENTRY.md` SL-D13). Red edit: give either side its
+/// own choice, such as the earlier output as the backing.
+#[test]
+fn the_wallet_and_the_forge_designate_one_pair_from_one_post() {
+    use crate::engine::backing_set::BackingSet;
+    use crate::engine::bond_assembly::SpentRecordsDurablyPruned;
+    use shekyl_chain_ingest::emission_assembly::pair_paid_by;
+
+    let p = persona(0);
+    let kem = HybridKemPublicKey {
+        x25519: p.x25519_pk,
+        ml_kem: p.ml_kem_ek.to_vec(),
+    };
+    let mut block =
+        scannable_block_for_recipient(2, &kem, p.spend_pk.as_canonical_bytes(), &fresh_tx_key());
+    block.transactions[0].modify(|tx| {
+        tx.prefix
+            .inputs
+            .push(Input::BondPost(Box::new(bond_post_for(&p))))
+    });
+    let forged = pair_paid_by(block.transactions[0].tx());
+
+    let scanner = guaranteed_scanner_for_persona(&p).expect("scanner");
+    let found = run_dual_extractor(
+        vec![(0, scanner)],
+        &BTreeMap::from([(canonical_id(&p), 0)]),
+        range(5, 6),
+        &[block],
+        &KeyImageWatchSet::new(),
+    )
+    .expect("extract")
+    .result
+    .funding_outputs;
+    let records: Vec<_> = found.iter().map(PFundingOutputRecord::from).collect();
+    let far = BlockHeight::from_raw(1_000_000);
+    let [other, backing] = BackingSet::of_persona(&records, shekyl_types::PSlot::from_raw(0), far)
+        .designate_pair(
+            &SpentRecordsDurablyPruned::for_test(),
+            &std::collections::BTreeSet::new(),
+            far,
+        )
+        .expect("the post paid the persona its pair")
+        .into_records();
+
+    assert_eq!(backing.output_key, forged.backing);
+    assert_eq!(other.output_key, forged.other);
+}
+
 /// Fail-toward-the-forbidden-rung: a plain transfer (no `BondPost` at
 /// all) classifies `ExternalTransfer` — rung 3, never backing-eligible.
 #[test]

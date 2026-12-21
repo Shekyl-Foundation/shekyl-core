@@ -46,41 +46,25 @@ pub(crate) enum BondAssemblyError {
         minimum: usize,
     },
 
-    /// The persona's eligible funding set is **empty** at the sweep's
-    /// reference height: nothing discovered, or everything is immature or
-    /// reserved by in-flight posts. Structurally distinct from
-    /// [`Self::InsufficientFunding`] (records exist but sum short —
-    /// including all-zero-amount records, a representable CT state): the
-    /// remedies differ, and the claim path maps only *this* arm to its
-    /// structural no-fee-input refusal.
-    #[error(
-        "no spendable P-side funding outputs at the reference height: none discovered, \
-         or all are immature or reserved by in-flight posts; fund the persona or wait \
-         for maturity/confirmation"
-    )]
-    NoSpendableFunding,
+    /// The output the plan's funding send paid is not among the persona's
+    /// unspent outputs: it was spent, or the scan that read it is behind. The
+    /// post spends that output and no other
+    /// ([`plan_funding`](super::plan_funding)), so nothing is assembled.
+    #[error("the output that funds this stake is not among the persona's unspent outputs")]
+    PlanFundingGone,
 
-    /// The eligible funding set exceeds the transaction's funding limit (its
-    /// class's legal shape at the reference depth, the one non-funding vin
-    /// beside the funding: `max_spends_beside`) and the
-    /// caller's sweep semantics forbid a silent subset: the consume-everything
-    /// sweep ([`sweep_funding_outputs`](super::sweep_funding_outputs)) refuses
-    /// by name rather than leave records behind.
-    /// Raised BEFORE assembly, so a transaction every public network would
-    /// reject is never built —
-    /// FAKECHAIN does not enforce the cap, so an e2e cannot catch this. The
-    /// funding is intact and spendable; what does not exist yet is a
-    /// consolidation path for a pool this fragmented (the drain lane
-    /// consolidates `P`-funding in capped passes).
+    /// The claim's two coins do not fit beside its emission vin at the
+    /// reference depth (`max_spends_beside`). Raised BEFORE proving, so a
+    /// transaction every public network would reject is never built —
+    /// FAKECHAIN does not enforce the cap, so an e2e cannot catch this.
     #[error(
-        "too many spendable funding outputs for one transaction: {count} eligible, \
-         max {max} (the transaction carries one non-funding input of its own); \
-         the funding is intact — consolidate before retrying"
+        "{count} spends do not fit beside the claim's own input at this tree depth, \
+         which takes {max}"
     )]
     TooManyFundingInputs {
-        /// How many records were eligible at the reference height.
+        /// How many spends the claim carries.
         count: usize,
-        /// The per-transaction funding-input headroom.
+        /// How many fit beside its emission vin.
         max: usize,
     },
 
@@ -90,13 +74,6 @@ pub(crate) enum BondAssemblyError {
     /// a bond post carries at least one real `txin_to_key` spend input, checked
     /// before any amount rule. This arm is what the producer raises when that
     /// predicate says no — the condition is not restated here.
-    ///
-    /// Distinct from [`Self::NoSpendableFunding`], which names what the *sweep*
-    /// found eligible at its reference height. This arm is about the set a
-    /// caller actually presented — and it is the exit path that needs it,
-    /// because there the amount rules cannot see the difference: released
-    /// collateral alone covers the fee, so both the sufficiency check and the
-    /// balance equation close with an empty funding vector.
     #[error(
         "the transaction carries no funding input: consensus requires at least one \
          txin_to_key spend input on a bond post"
@@ -113,7 +90,7 @@ pub(crate) enum BondAssemblyError {
         detail: &'static str,
     },
 
-    /// A swept record cleared the spendability filter but has no drained
+    /// A record cleared the spendability filter but has no drained
     /// leaf in the REFERENCE tree yet (the reference lags tip by
     /// `REF_ANCHOR_AGE`, so a freshly-matured output can be spendable at
     /// tip and absent at the reference) — the one path-assembly refusal

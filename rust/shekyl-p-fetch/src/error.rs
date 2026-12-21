@@ -179,7 +179,7 @@ impl fmt::Display for FetchError {
 impl std::error::Error for FetchError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
-            Self::Stall(Stall::Io(error)) => Some(error.as_ref()),
+            Self::Stall(Stall::Io(error) | Stall::NoRoute(Some(error))) => Some(error.as_ref()),
             Self::ContentRefused(m) => Some(m),
             Self::Malformed(Malformed::Frame(e)) => Some(e),
             _ => None,
@@ -199,10 +199,11 @@ pub enum Stall {
     /// connection refused, …), or the handshake itself failed. `P` is
     /// unreachable from this proxy right now.
     Dial(String),
-    /// This node has no Tor route to dial through right now: the client
-    /// reads its proxy at each fetch, and the managed Tor is not running.
+    /// This node's own Tor is down. The client reads its proxy at each
+    /// fetch: there was none (the managed Tor is not running), or its
+    /// address did not take a connection, and that error is carried.
     /// Nothing was sent, so nothing was decided about `P`.
-    NoRoute,
+    NoRoute(Option<Arc<io::Error>>),
     /// No complete head arrived within the head bound.
     HeadTimeout,
     /// No complete head: the connection closed or reset while the request
@@ -250,7 +251,10 @@ impl fmt::Display for Stall {
         match self {
             Self::DialTimeout => f.write_str("dial timed out"),
             Self::Dial(reason) => write!(f, "dial failed: {reason}"),
-            Self::NoRoute => f.write_str("no Tor route on this node"),
+            Self::NoRoute(None) => f.write_str("no Tor route on this node"),
+            Self::NoRoute(Some(error)) => {
+                write!(f, "no Tor route on this node: {}", error.as_ref())
+            }
             Self::HeadTimeout => f.write_str("no complete head before the head bound"),
             Self::ClosedBeforeHead => f.write_str("connection closed before a complete head"),
             Self::BodyTimeout => f.write_str("body read stalled"),

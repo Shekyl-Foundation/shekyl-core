@@ -88,6 +88,10 @@ fn every_handoff_refusal_maps_as_sl_d11_rules() {
             PlanAttempt::Wait(PlanWait::NodeTorOff),
         ),
         (
+            refused(&ShardRefusal::TorDown),
+            PlanAttempt::Wait(PlanWait::NodeTorDown),
+        ),
+        (
             handoff(
                 ErrorClass::OverResourceBound,
                 Diagnostic::new(codes::BOUND, "one in flight"),
@@ -173,7 +177,7 @@ fn every_fill_failure_maps_to_its_class() {
 
 /// The classes the ruling asked for: only a shard nobody holds ends a plan
 /// at once; a node that disagrees with the scan, a store that cannot write,
-/// a failed fetch and a node without Tor are limited; the rest never limit
+/// a failed fetch and a node whose Tor is off or down are limited; the rest never limit
 /// the wait.
 #[test]
 fn only_limited_reasons_count_toward_the_maximum() {
@@ -189,6 +193,7 @@ fn only_limited_reasons_count_toward_the_maximum() {
         (PlanWait::ShardUnavailable, true),
         (PlanWait::ShardFetchBusy, false),
         (PlanWait::NodeTorOff, true),
+        (PlanWait::NodeTorDown, true),
     ] {
         assert_eq!(wait.is_limited(), limited, "{wait:?}");
     }
@@ -231,23 +236,28 @@ fn every_market_fill_failure_maps_to_its_class() {
 /// the fee case; a tree behind is temporary; anything else is the limited
 /// assembly failure, so a plan that can never be assembled ends.
 #[test]
-fn sweep_and_assembly_failures_map_to_their_class() {
+fn funding_and_assembly_failures_map_to_their_class() {
     let short = || BondAssemblyError::InsufficientFunding {
         available: 1,
         required: 2,
     };
     assert_eq!(
-        attempt(DueBlock::from_sweep(short())),
+        attempt(DueBlock::from_funding(short())),
         PlanAttempt::Wait(PlanWait::FeeAboveFunding)
     );
     assert_eq!(
-        attempt(DueBlock::from_sweep(
+        attempt(DueBlock::from_funding(
             BondAssemblyError::ReferenceResyncing { detail: "behind" }
         )),
         PlanAttempt::Wait(PlanWait::WalletBehind)
     );
     assert_eq!(
-        attempt(DueBlock::from_sweep(BondAssemblyError::BondFloorZero)),
+        attempt(DueBlock::from_funding(BondAssemblyError::PlanFundingGone)),
+        PlanAttempt::Wait(PlanWait::WalletBehind),
+        "the driver ends a plan whose funding was spent; here the scan is behind"
+    );
+    assert_eq!(
+        attempt(DueBlock::from_funding(BondAssemblyError::BondFloorZero)),
         PlanAttempt::Wait(PlanWait::AssemblyFailed)
     );
     assert_eq!(

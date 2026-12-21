@@ -15,7 +15,7 @@ use crate::apply_policy::ApplyPolicy;
 use crate::redb_recovery::{bytes_and_mtime, mark_recovery_required};
 use crate::test_paths::tmp;
 
-/// Bytes no store wrote, too long to be an unfinished initialization.
+/// Bytes no store wrote.
 const FOREIGN: &[u8] = b"these bytes were never a redb database, and are not an empty file";
 
 fn any_genesis() -> GenesisPin {
@@ -27,8 +27,8 @@ fn check_chain(path: &std::path::Path) -> Result<StoreCheck, super::StoreError> 
 }
 
 /// Every file the chain check finds is left as it was: an absent one is
-/// not created, and a sealed, a dirty, an unfinished and a foreign file
-/// keep their bytes and modification time. The foreign file is the open's
+/// not created, and a sealed, a dirty and a foreign file keep their bytes
+/// and modification time. The foreign file is the open's
 /// refusal too, in the open's words. Red edit: check with a writable open.
 #[test]
 fn the_chain_check_writes_nothing_and_refuses_what_the_open_refuses() {
@@ -62,19 +62,6 @@ fn the_chain_check_writes_nothing_and_refuses_what_the_open_refuses() {
         bytes_and_mtime(&sealed),
         before,
         "a dirty file was repaired"
-    );
-
-    let unfinished = tmp("check-chain-unfinished");
-    std::fs::write(&unfinished, []).expect("an empty file");
-    let before = bytes_and_mtime(&unfinished);
-    assert_eq!(
-        check_chain(unfinished.as_ref()).expect("empty"),
-        StoreCheck::Unfinished
-    );
-    assert_eq!(
-        bytes_and_mtime(&unfinished),
-        before,
-        "an unfinished file was moved"
     );
 
     let foreign = tmp("check-chain-foreign");

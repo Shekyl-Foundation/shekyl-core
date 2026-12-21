@@ -103,7 +103,7 @@ pub const EPOCH: SettlementEpochBlocks = match SettlementEpochBlocks::new(10_000
 /// reopens a store another test or an earlier run left behind
 /// (`ChainStore::create` reopens an existing path). When this drops, the
 /// directory goes with everything in it: the store, and the files a store
-/// keeps beside itself (`.creation-lock`, `.discard`, `.unfinished-*`). A
+/// keeps beside itself (`.creation-lock`, `.creating`). A
 /// panicking test drops it too.
 ///
 /// The directory outlives the open store.

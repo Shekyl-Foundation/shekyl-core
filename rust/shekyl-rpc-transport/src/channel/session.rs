@@ -110,21 +110,21 @@ where
     /// transport named below: its caller holds whatever counts the
     /// connection (a pool's permit) across the whole call.
     ///
-    /// The end is the record stream's close record. The node holds a
-    /// session until it has answered the message in flight: it reads
-    /// nothing more until then (`OneMessage`), so it sees the close only
-    /// after its answer, which is read here and discarded. The transport
-    /// is not half-closed after the record: through Tor that would end the
-    /// stream both ways before the node's answer.
+    /// The end is the record stream's close record. The node sees it while
+    /// it answers. A call its method marks as ending with its caller is
+    /// dropped there, and the node closes. Any other call runs to its end,
+    /// and the node holds the session until it has answered; that answer is
+    /// read here and discarded. The transport is not half-closed after the
+    /// record: through Tor that would end the stream both ways before the
+    /// node's answer.
     ///
     /// A stream that has failed (the node's own fault, a stall, its idle)
     /// cannot send the record. The transport's writing side is ended
-    /// instead ([`EndWrites`]), which the node reads as the close, again
-    /// once it has answered. A proxy with no half-close then ends the
-    /// stream both ways, and a transport that cannot end one side is
-    /// dropped: on those two, a failed stream's connection ends here while
-    /// the node may still be answering. That is the transport's limit, and
-    /// no timer of the wallet's.
+    /// instead ([`EndWrites`]), which the node reads as the close. A proxy
+    /// with no half-close then ends the stream both ways, and a transport
+    /// that cannot end one side is dropped: on those two, a failed stream's
+    /// connection ends here while the node may still be answering. That is
+    /// the transport's limit, and no timer of the wallet's.
     ///
     /// The read is the raw transport's, with no stall or idle limit of the
     /// record stream's, so no client timer ends it. It ends at the node's
@@ -175,8 +175,8 @@ where
 
 /// `response`, or `None` once the task driving the connection has ended,
 /// when no response can come. hyper can report a connection ready as it
-/// shuts down, and a request sent in that moment is then never answered: the
-/// call would wait out its own bound, and one with none would never end. A
+/// shuts down, and a request sent in that moment is then never answered: on
+/// a session idle for up to an hour, the call would wait that long. A
 /// response already here is taken first, so a delivered answer is not lost
 /// to a connection that ends in the same poll.
 async fn unless_ended<F: Future>(response: F, end: &ConnectionEnd) -> Option<F::Output> {
@@ -211,10 +211,8 @@ impl Session {
     /// its request as the record. A caller that parks the session sends
     /// one first, with [`Self::confirm`].
     ///
-    /// `idle` is how long the session may go with no exchange under way
-    /// before the stream closes it; `None` keeps the stream's own limit. It
-    /// never ends a wait for an answer: the caller bounds that
-    /// (`RecordStream::await_answers`).
+    /// `idle` is how long the session may wait between records before the
+    /// stream closes it; `None` keeps the stream's own limit.
     ///
     /// # Errors
     ///

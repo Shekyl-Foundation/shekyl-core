@@ -88,7 +88,8 @@ use crate::archival_driver::{refused_at, ENDPOINT, FEE};
 use crate::chain_drive::{block_at, catch_up, spender_owning_before, Driven};
 use crate::chain_l;
 use crate::emission_assembly::{
-    assemble_emission_claim, assemble_emission_claim_breaking_fee_proof, ClaimTerms,
+    assemble_emission_claim, assemble_emission_claim_breaking_spend_proof, pair_paid_by,
+    ClaimTerms, PersonaPair,
 };
 use crate::forged_fill::{self, FIRST_POST_COINBASE};
 use crate::scenario_archival::{shard_set, Persona};
@@ -184,10 +185,14 @@ async fn the_drivers_emission_claim_connects_and_pays_the_persona() {
         Some(&join),
         &recipient,
     );
-    let backing_key = funding.prefix.outputs[0].key;
-    let fee_key = funding.prefix.outputs[1].key;
+    // The persona's two coins (SL-D13): every claim spends both, and proves
+    // one of them as its backing.
+    let PersonaPair {
+        backing: backing_key,
+        other: other_key,
+    } = pair_paid_by(&funding);
     spender.own(backing_key);
-    spender.own(fee_key);
+    spender.own(other_key);
     let block = scenario
         .mine_listing(vec![funding])
         .await
@@ -202,10 +207,11 @@ async fn the_drivers_emission_claim_connects_and_pays_the_persona() {
     // The first epoch a persona joining in `join_epoch` is drawn in.
     let served = SettlementEpoch::from_raw(join_epoch.to_raw() + 1);
     // A second funding spend — the next post coinbase to the same
-    // persona, no post — for the twin claim G9 refuses below. Its own
-    // block: the spender's output keys are drawn from the connecting
-    // height, so two spends to one recipient at one height would pay the
-    // same keys, and the twin's fee would be the claim's.
+    // persona, no post — for the twin claim G9 refuses below: its two
+    // outputs are the twin's own pair. Its own block: the spender's output
+    // keys are drawn from the connecting height, so two spends to one
+    // recipient at one height would pay the same keys, and the twin's pair
+    // would be the claim's.
     let twin_height = join_height + BlockCount::ONE;
     let twin_funding = spender.spend_coinbase_to(
         scenario.wallet(),
@@ -215,9 +221,13 @@ async fn the_drivers_emission_claim_connects_and_pays_the_persona() {
         None,
         &recipient,
     );
-    let twin_fee_key = twin_funding.prefix.outputs[1].key;
-    assert_ne!(twin_fee_key, fee_key, "the twin's fee is its own output");
-    spender.own(twin_fee_key);
+    let PersonaPair {
+        backing: twin_backing_key,
+        other: twin_other_key,
+    } = pair_paid_by(&twin_funding);
+    assert_ne!(twin_other_key, other_key, "the twin's pair is its own");
+    spender.own(twin_backing_key);
+    spender.own(twin_other_key);
     let block = scenario
         .mine_listing(vec![twin_funding])
         .await
@@ -325,12 +335,12 @@ async fn the_drivers_emission_claim_connects_and_pays_the_persona() {
     let connecting = at_pass + BlockCount::ONE;
     let owner = Owner::persona(persona.keys());
     let backing = spender.owned_input(&owner, backing_key, at_pass);
-    let fee_input = spender.owned_input(&owner, fee_key, at_pass);
+    let other = spender.owned_input(&owner, other_key, at_pass);
     let claim = assemble_emission_claim(
         persona.keys(),
         &TxKey::seeded(CLAIM_TX_KEY),
-        vec![fee_input.input],
         backing.input,
+        other.input,
         terms.clone(),
         FEE,
         &backing.network,
@@ -499,21 +509,21 @@ async fn the_drivers_emission_claim_connects_and_pays_the_persona() {
         .await;
 
     // CEN-G9 on the pipeline: a block listing this claim beside a twin —
-    // the same persona and terms, its own fee input and transaction key,
-    // so every per-transaction row admits both — is refused at the twin's
-    // emission vin (the second occurrence of `(P, served)`; input 1, after
-    // the one fee slot). The block does not connect, so the claim below
+    // the same persona and terms, its own pair and transaction key, so
+    // every per-transaction row admits both — is refused at the twin's
+    // emission vin (the second occurrence of `(P, served)`; input 2, after
+    // the two spends). The block does not connect, so the claim below
     // still lands at `connecting`. This is the witness the mutation
     // family's `DuplicateClaim` was, retired with slice 8 row 9: a claim
     // the family hand-built cannot pass the emission rows, and a claim
     // that passes them is this assembly's.
-    let twin_fee_input = spender.owned_input(&owner, twin_fee_key, connecting);
-    let twin_backing = spender.owned_input(&owner, backing_key, connecting);
+    let twin_backing = spender.owned_input(&owner, twin_backing_key, connecting);
+    let twin_other = spender.owned_input(&owner, twin_other_key, connecting);
     let twin = assemble_emission_claim(
         persona.keys(),
         &TxKey::seeded(TWIN_TX_KEY),
-        vec![twin_fee_input.input],
         twin_backing.input,
+        twin_other.input,
         terms.clone(),
         FEE,
         &twin_backing.network,
@@ -525,26 +535,26 @@ async fn the_drivers_emission_claim_connects_and_pays_the_persona() {
         CenRow::G9,
         Locus::Input {
             slot: TxSlot::Listed(1),
-            input: 1,
+            input: 2,
         },
     );
 
     // CEN-J26 on the pipeline: the claim assembled with one byte of its
-    // fee-input FCMP++ proof flipped and signed after the flip. The
+    // spend FCMP++ proof flipped and signed after the flip. The
     // prunable region is outside the prefix, so J22's signable hash and the
     // vin's backing proof are untouched and J21, J23 and J25 admit the body
     // as before; the signatures cover the flipped region, so CEN-I18
-    // admits it too; the fee proof is the one row that reads what changed.
+    // admits it too; the spend proof is the one row that reads what changed.
     // (A byte flipped after signing is I18's refusal, which runs first in
     // `form`.) The block does not connect.
-    let corrupt_fee_proof = {
-        let fee_input = spender.owned_input(&owner, fee_key, at_pass);
+    let corrupt_spend_proof = {
         let backing = spender.owned_input(&owner, backing_key, at_pass);
-        let broken = assemble_emission_claim_breaking_fee_proof(
+        let other = spender.owned_input(&owner, other_key, at_pass);
+        let broken = assemble_emission_claim_breaking_spend_proof(
             persona.keys(),
             &TxKey::seeded(CLAIM_TX_KEY),
-            vec![fee_input.input],
             backing.input,
+            other.input,
             terms,
             FEE,
             &backing.network,
@@ -553,7 +563,7 @@ async fn the_drivers_emission_claim_connects_and_pays_the_persona() {
         Transaction::from_bytes(&broken.bytes).expect("the broken claim's bytes parse")
     };
     refused_at(
-        scenario.mine_listing(vec![corrupt_fee_proof]).await,
+        scenario.mine_listing(vec![corrupt_spend_proof]).await,
         CenRow::J26,
         Locus::Tx {
             slot: TxSlot::Listed(0),
@@ -563,7 +573,7 @@ async fn the_drivers_emission_claim_connects_and_pays_the_persona() {
     // Self-check every proving leg against the wallet-side root before any
     // rule judges it: the membership-only backing proof and the dual auth
     // through the retention crate's verifiers (the consensus operations
-    // CEN-J22/J24 will call), the fee spend's FCMP through CEN-I15's.
+    // CEN-J22/J24 will call), the two spends' FCMP through CEN-I15's.
     let root = &backing.tree.tree_root;
     emission_vin_verify_backing(&claim.vin, root, claim.tree_depth, &claim.tx_signable)
         .expect("the backing's membership-only proof verifies against the wallet-side root");
@@ -574,23 +584,31 @@ async fn the_drivers_emission_claim_connects_and_pays_the_persona() {
         &network,
     )
     .expect("both auth legs verify over the Q1 messages");
-    let fee_verified = proof::verify(
+    let key_images: Vec<shekyl_types::KeyImage> = claim
+        .key_images
+        .iter()
+        .map(|ki| shekyl_types::KeyImage::from_canonical_bytes(*ki))
+        .collect();
+    let spend_keys: Vec<PqcKeyScalar> = claim
+        .spend_pubkeys
+        .iter()
+        .map(|pk| PqcKeyScalar::from_pqc_public_key(pk))
+        .collect();
+    let spends_verified = proof::verify(
         &ShekylFcmpProof {
             data: claim.fcmp_proof.clone(),
-            num_inputs: 1,
+            num_inputs: 2,
             tree_depth: claim.tree_depth,
         },
-        &[shekyl_types::KeyImage::from_canonical_bytes(
-            claim.key_images[0],
-        )],
+        &key_images,
         &claim.pseudo_outs,
-        &[PqcKeyScalar::from_pqc_public_key(&claim.fee_pubkeys[0])],
+        &spend_keys,
         root,
         claim.tree_depth,
         claim.tx_signable,
     )
     .expect("verify runs");
-    assert!(fee_verified, "the fee spend's FCMP verifies");
+    assert!(spends_verified, "the two spends' FCMP verifies");
 
     let block = scenario
         .mine_listing(vec![claim_tx])
@@ -681,7 +699,7 @@ async fn a_claim_verifies_after_the_epochs_complete_trees_are_released_and_slash
         drive.scenario.network_id(),
         &drive.chain,
         facts.join_height,
-        &[facts.backing_key, facts.fee_key],
+        &[facts.backing_key, facts.other_key],
     );
     let expired = SettlementEpoch::from_raw(served.to_raw() - 1);
     let two_below = SettlementEpoch::from_raw(served.to_raw() - 2);
@@ -729,10 +747,10 @@ async fn a_claim_verifies_after_the_epochs_complete_trees_are_released_and_slash
         .map(|tx| offer(&operator, tx.clone()))
         .collect();
     let engine = engine(network);
-    let verdicts: Vec<_> = submitted
-        .iter()
-        .map(|tx| submit(&engine, &operator, tx, SubmitCaller::Owner))
-        .collect();
+    let mut verdicts = Vec::new();
+    for tx in &submitted {
+        verdicts.push(submit(&engine, &operator, tx, SubmitCaller::Owner).await);
+    }
     drop(pool);
     for answer in &rows {
         assert!(

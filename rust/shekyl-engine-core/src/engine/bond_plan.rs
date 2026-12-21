@@ -18,7 +18,9 @@ use shekyl_curve_tree::reference::{select_reference_height, REF_ANCHOR_AGE};
 use shekyl_engine_state::pending_post_block::{AdmissionWait, EntryGap, PlanWait};
 use shekyl_engine_state::pscan_state::PFundingOutputRecord;
 use shekyl_engine_state::PendingBondPlan;
-use shekyl_types::{BlockCount, BlockHeight, ChainCount, GlobalOutputIndex, PCanonicalId, PSlot};
+use shekyl_types::{
+    BlockCount, BlockHeight, ChainCount, GlobalOutputIndex, PCanonicalId, PSlot, TxHash,
+};
 
 use super::stake_timing::DEFAULT_ENTRY_GAP;
 
@@ -36,11 +38,14 @@ pub(crate) const PLAN_MAX_WAIT: BlockCount = BlockCount::from_raw(DEFAULT_ENTRY_
 /// Where one live funding output sits: what a plan's anchor and an ended
 /// plan's drain read of it. Filled from the scan's accrual by the dispatch
 /// tick and from the sealed records by the staking read, so both compute
-/// the same due from the same three facts.
+/// the same due from the same facts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct FundingPlace {
     /// The persona slot that owns the output.
     pub(crate) p_slot: PSlot,
+    /// The transaction that created the output: a plan takes up the output
+    /// its own funding send paid, and no other.
+    pub(crate) tx_hash: TxHash,
     /// The block the output is in.
     pub(crate) height: BlockHeight,
     /// The first height it can be spent at.
@@ -51,10 +56,29 @@ impl From<&PFundingOutputRecord> for FundingPlace {
     fn from(record: &PFundingOutputRecord) -> Self {
         Self {
             p_slot: record.p_slot,
+            tx_hash: record.tx_hash,
             height: record.height,
             spendable_height: record.spendable_height,
         }
     }
+}
+
+/// The scan's live coins by the slot they were paid to and the transaction
+/// that paid them, as
+/// [`PendingPostBlock::resolve_funding`](shekyl_engine_state::PendingPostBlock::resolve_funding)
+/// takes them.
+pub(crate) type LandedFunding = BTreeMap<(PSlot, TxHash), Vec<(GlobalOutputIndex, BlockHeight)>>;
+
+/// Group the scan's live coins by the transaction that paid them.
+pub(crate) fn landed_funding(funding: &BTreeMap<GlobalOutputIndex, FundingPlace>) -> LandedFunding {
+    let mut landed = LandedFunding::new();
+    for (gindex, place) in funding {
+        landed
+            .entry((place.p_slot, place.tx_hash))
+            .or_default()
+            .push((*gindex, place.height));
+    }
+    landed
 }
 
 /// The first tip at which the funding output can be swept into a bond

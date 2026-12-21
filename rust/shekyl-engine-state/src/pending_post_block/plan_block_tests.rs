@@ -18,7 +18,7 @@ use super::super::{
 };
 use super::{
     EntryGap, FundingFate, PendingBondPlan, PlanEnding, PlanWait, PlannedPosture, SignAdmission,
-    StakeStage, Withdrawal,
+    StakeStage, UnsentEnding, Withdrawal,
 };
 use crate::{SendDestination, SendEndRule, SendInputRef, SendRecipient, SendRecord, SendState};
 use shekyl_units::AtomicUnits;
@@ -179,7 +179,7 @@ fn signing_rechecks_other_reservations_and_the_generation() {
     assert!(block
         .end_plan(
             &PCanonicalId::from_bytes([0xA2; 32]),
-            PlanEnding::Withdrawn,
+            UnsentEnding::Withdrawn,
             AT,
         )
         .is_some());
@@ -224,23 +224,40 @@ fn a_signed_post_refuses_withdrawal() {
 /// sent. A sent post never ends here.
 #[test]
 fn every_plan_ending_writes_its_own_outcome_and_owes_a_drain() {
-    for (ending, outcome) in [
-        (PlanEnding::SpentElsewhere, OutcomeKind::SpentElsewhere),
-        (PlanEnding::Withdrawn, OutcomeKind::Withdrawn),
-        (PlanEnding::Unbondable, OutcomeKind::Unbondable),
-        (PlanEnding::WaitedOut, OutcomeKind::WaitedOut),
+    for (unsent, outcome, label) in [
+        (
+            UnsentEnding::SpentElsewhere,
+            OutcomeKind::SpentElsewhere,
+            PlanEnding::SpentElsewhere,
+        ),
+        (
+            UnsentEnding::Withdrawn,
+            OutcomeKind::Withdrawn,
+            PlanEnding::Withdrawn,
+        ),
+        (
+            UnsentEnding::Unbondable,
+            OutcomeKind::Unbondable,
+            PlanEnding::Unbondable,
+        ),
+        (
+            UnsentEnding::WaitedOut,
+            OutcomeKind::WaitedOut,
+            PlanEnding::WaitedOut,
+        ),
     ] {
         let mut block = planned(&[plan(0xA1, &[1])]);
         let persona = PCanonicalId::from_bytes([0xA1; 32]);
         let g = block.generation();
-        let ended = block.end_plan(&persona, ending, AT).expect("the plan ends");
-        assert_eq!(ended.ending, ending);
+        let ended = block.end_plan(&persona, unsent, AT).expect("the plan ends");
+        assert_eq!(ended.ending, label);
+        assert_eq!(unsent.parts(), (label, outcome));
         assert!(block.plans().is_empty() && block.reserved_gindexes().is_empty());
         assert!(block.has_ended_plan_for(&persona));
         assert_eq!(block.generation(), g + 1, "a released reservation moves it");
         let written = block.outcomes().last().expect("an outcome");
         assert_eq!((written.outcome, written.sent), (outcome, false));
-        assert!(block.end_plan(&persona, ending, AT).is_none(), "idempotent");
+        assert!(block.end_plan(&persona, unsent, AT).is_none(), "idempotent");
     }
     let mut block = planned(&[plan(0xA1, &[1])]);
     let persona = PCanonicalId::from_bytes([0xA1; 32]);
@@ -251,7 +268,7 @@ fn every_plan_ending_writes_its_own_outcome_and_owes_a_drain() {
         .is_some());
     assert!(
         block
-            .end_plan(&persona, PlanEnding::WaitedOut, AT)
+            .end_plan(&persona, UnsentEnding::WaitedOut, AT)
             .is_none(),
         "a sent post ends at its end date"
     );
@@ -270,7 +287,8 @@ fn an_ended_plan_is_retired_only_after_its_drain_and_dropped_after_retirement() 
         Withdrawal::Withdrawn(_)
     ));
     assert!(block.stake_slots().contains(&slot));
-    let funded: BTreeSet<PSlot> = [slot].into_iter().collect();
+    let funded: BTreeSet<_> = [GlobalOutputIndex::from_raw(1)].into();
+    let stray: BTreeSet<_> = [GlobalOutputIndex::from_raw(77)].into();
     let covered = Some(BlockHeight::from_raw(1_000));
     assert_eq!(
         block
@@ -295,7 +313,11 @@ fn an_ended_plan_is_retired_only_after_its_drain_and_dropped_after_retirement() 
         "a live drain is not done"
     );
     assert!(block.remove_drain(&persona).is_some());
-    assert_eq!(block.drained_plans(&BTreeSet::new(), covered).count(), 1);
+    assert_eq!(
+        block.drained_plans(&stray, covered).count(),
+        1,
+        "a coin somebody else sent does not hold the slot"
+    );
     assert!(block.drop_retired_plans(&BTreeSet::new()).is_empty());
     let retired: BTreeSet<PCanonicalId> = [persona].into_iter().collect();
     assert_eq!(block.drop_retired_plans(&retired).len(), 1);
@@ -375,11 +397,11 @@ fn a_plan_takes_one_gap_per_stop_it_awaited() {
     assert!(!block.start_entry_gap(&persona, gap_end));
 }
 
-/// A v18 block round-trips with a plan, a plan waiting for its funding, a
+/// A block round-trips with a plan, a plan waiting for its funding, a
 /// post, an ended plan and an ended plan still waiting for its funding, and
 /// a plan's gap after another's stop.
 #[test]
-fn a_v18_block_round_trips_every_stake_stage() {
+fn a_block_round_trips_every_stake_stage() {
     let mut gapped = plan(0xA6, &[6]);
     gapped.entry_gap = Some(EntryGap::Until(ChainCount::from_raw(1_234)));
     let mut awaiting = plan(0xA7, &[7]);
@@ -445,7 +467,9 @@ fn a_persona_stake_is_one_stage() {
     // A sent post does not end here; the ended stage is a plan's ending.
     let mut ended = planned(&[plan(0xA2, &[2])]);
     let other = PCanonicalId::from_bytes([0xA2; 32]);
-    assert!(ended.end_plan(&other, PlanEnding::Withdrawn, AT).is_some());
+    assert!(ended
+        .end_plan(&other, UnsentEnding::Withdrawn, AT)
+        .is_some());
     assert!(matches!(
         ended.stake_stage(&other),
         Some(StakeStage::Ended(_))
@@ -561,10 +585,24 @@ fn a_plan_adopts_its_funding_when_the_scan_finds_it() {
         "a pending send leaves the plan waiting"
     );
 
-    let landed: BTreeMap<_, _> = [(
-        PSlot::from_raw(0xA1),
-        vec![(GlobalOutputIndex::from_raw(9), BlockHeight::from_raw(1_500))],
-    )]
+    // A coin somebody else sent to the persona, before and beside the
+    // funding: the plan does not take it up.
+    let stray = (
+        (PSlot::from_raw(0xA1), TxHash::from_bytes([0x57; 32])),
+        vec![(GlobalOutputIndex::from_raw(4), BlockHeight::from_raw(1_400))],
+    );
+    let (changed, ended) = block.resolve_funding(&[stray.clone()].into(), &pending, AT);
+    assert!(
+        !changed && ended.is_empty(),
+        "a coin its own send did not pay is not the plan's funding"
+    );
+    let landed: BTreeMap<_, _> = [
+        stray,
+        (
+            (PSlot::from_raw(0xA1), funding_tx(0xA1)),
+            vec![(GlobalOutputIndex::from_raw(9), BlockHeight::from_raw(1_500))],
+        ),
+    ]
     .into();
     let (changed, ended) = block.resolve_funding(&landed, &pending, AT);
     assert!(changed && ended.is_empty());
@@ -618,8 +656,8 @@ fn a_plan_follows_its_funding_send_to_the_id_that_was_sent() {
 }
 
 /// A plan withdrawn while it waits for its funding is not judged drained
-/// until its send lands or can no longer land: the persona may still
-/// receive it, and what it receives is drained.
+/// until the scan finds what its send paid or the send can no longer land:
+/// the persona may still receive it, and what it receives is drained.
 #[test]
 fn a_plan_withdrawn_before_its_funding_waits_for_the_send() {
     let mut block = planned(&[plan(0xA1, &[]), plan(0xA2, &[])]);
@@ -649,6 +687,27 @@ fn a_plan_withdrawn_before_its_funding_waits_for_the_send() {
     .into();
     let (changed, ended) = block.resolve_funding(&BTreeMap::new(), &fates, AT);
     assert!(changed && ended.is_empty());
+    assert_eq!(
+        block.awaiting_funding_txs(),
+        [funding_tx(0xA1)].into(),
+        "a landed send waits for the scan to say which output it paid"
+    );
+    assert_eq!(
+        block
+            .drained_plans(&BTreeSet::new(), covered)
+            .map(|d| d.persona())
+            .collect::<Vec<_>>(),
+        vec![second],
+        "a send that cannot land leaves nothing to drain; a landed one is owed"
+    );
+    let paid = GlobalOutputIndex::from_raw(12);
+    let landed: BTreeMap<_, _> = [(
+        (PSlot::from_raw(0xA1), funding_tx(0xA1)),
+        vec![(paid, BlockHeight::from_raw(2_500))],
+    )]
+    .into();
+    let (changed, ended) = block.resolve_funding(&landed, &fates, AT);
+    assert!(changed && ended.is_empty());
     assert!(block.awaiting_funding_txs().is_empty());
     let first_row = block
         .ended_plans()
@@ -656,12 +715,19 @@ fn a_plan_withdrawn_before_its_funding_waits_for_the_send() {
         .find(|row| row.persona == first)
         .expect("ended");
     assert_eq!(first_row.funded_through, BlockHeight::from_raw(2_500));
+    assert_eq!(first_row.funding_gindexes, vec![paid]);
+    assert_eq!(
+        block.drained_plans(&[paid].into(), covered).count(),
+        1,
+        "found and unspent, it is still owed its drain"
+    );
     assert_eq!(
         block
             .drained_plans(&BTreeSet::new(), Some(BlockHeight::from_raw(2_499)))
             .map(|d| d.persona())
             .collect::<Vec<_>>(),
         vec![second],
-        "the landed send is drained only once the scan covers its block"
+        "absence from a scan short of its block is not a spend"
     );
+    assert_eq!(block.drained_plans(&BTreeSet::new(), covered).count(), 2);
 }

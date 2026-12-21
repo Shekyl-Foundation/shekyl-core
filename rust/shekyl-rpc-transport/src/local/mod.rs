@@ -45,7 +45,8 @@
 //! record a crash left is never read.
 //!
 //! [`LocalRpc`] is the target behind the async [`Rpc`] trait, for the wallet
-//! engine: each call runs on the blocking pool, one connection each.
+//! engine: each call runs on the blocking pool, one connection each, and a
+//! call whose future is dropped ends its connection ([`mod@line`]).
 //!
 //! The account's root (the session directory on Unix, the local
 //! application data folder on Windows) and the peer's account on Unix come
@@ -72,7 +73,10 @@ use zeroize::Zeroizing;
 
 use crate::JsonRpcError;
 
+#[cfg(test)]
+mod cancel_tests;
 mod latch;
+mod line;
 
 /// The default bound on one daemon call, connect to last byte, when the
 /// caller does not name one. The owner socket and the enrolled channel
@@ -511,9 +515,21 @@ impl LocalTarget {
     /// [`LocalFault`], from the dial or the exchange; a call the deadline
     /// ends is [`LocalFault::Unreachable`].
     pub fn post(&self, body: &[u8], within: Duration) -> Result<Zeroizing<Vec<u8>>, LocalFault> {
+        self.post_on(&line::Line::uncut(), body, within)
+    }
+
+    /// [`Self::post`] on a line its waiter can cut: nothing is sent once it
+    /// is, and an exchange under way ends with it.
+    fn post_on(
+        &self,
+        line: &line::Line,
+        body: &[u8],
+        within: Duration,
+    ) -> Result<Zeroizing<Vec<u8>>, LocalFault> {
         let deadline = Instant::now() + within;
+        line.held().map_err(hung_up)?;
         let stream = self.dial_by(Some(deadline))?;
-        exchange(stream, body, deadline, within)
+        exchange(stream, line, body, deadline, within)
     }
 
     /// One call of method `M`, the same envelope and checks a channel call
@@ -691,6 +707,12 @@ fn dial(node: &str, path: &Path, deadline: Option<Instant>) -> Result<LocalStrea
     }
 }
 
+/// What a call nobody waits for ends as. Nobody reads it: the future that
+/// would have is gone.
+fn hung_up(line::Gone: line::Gone) -> LocalFault {
+    LocalFault::Unreachable("the call was cancelled".to_owned())
+}
+
 /// What a call the deadline ended says.
 fn no_reply(within: Duration) -> LocalFault {
     LocalFault::Unreachable(format!("no reply within {:.1} s", within.as_secs_f64()))
@@ -699,22 +721,30 @@ fn no_reply(within: Duration) -> LocalFault {
 /// One `Connection: close` exchange on `stream`, ending by `deadline`.
 ///
 /// Unix: every read and write waits only for what is left of the deadline,
-/// so the exchange as a whole ends by it ([`Deadlined`]).
+/// so the exchange as a whole ends by it ([`Deadlined`]). A cut line shuts
+/// the socket both ways, which ends the read or write in progress.
 #[cfg(unix)]
 fn exchange(
     stream: LocalStream,
+    line: &line::Line,
     body: &[u8],
     deadline: Instant,
     within: Duration,
 ) -> Result<Zeroizing<Vec<u8>>, LocalFault> {
+    let cut = stream
+        .try_clone()
+        .map_err(|e| LocalFault::Unreachable(e.to_string()))?;
+    let under_way = line.open(cut).map_err(hung_up)?;
     let mut stream = Deadlined { stream, deadline };
-    post_over(&mut stream, body).map_err(|e| {
+    let reply = post_over(&mut stream, body).map_err(|e| {
         if Instant::now() >= deadline {
             no_reply(within)
         } else {
             LocalFault::Unreachable(e)
         }
-    })
+    });
+    drop(under_way);
+    reply
 }
 
 /// A Unix socket whose every read and write waits only for what is left of
@@ -777,13 +807,16 @@ impl Write for Deadlined {
 /// One `Connection: close` exchange on `stream`, ending by `deadline`.
 ///
 /// Windows: a pipe has no read or write timeout, so the exchange runs on a
-/// thread of its own. At the deadline the call cancels the I/O that thread
-/// is blocked in, and again until the thread reports back (a cancel that
-/// lands between two calls cancels nothing), then joins it: the thread and
-/// its connection end with the call.
+/// thread of its own. At the deadline, or when the line is cut, the call
+/// cancels the I/O that thread is blocked in, and again until the thread
+/// reports back (a cancel that lands between two calls cancels nothing),
+/// then joins it: the thread and its connection end with the call. The
+/// thread itself starts no write once the call is stopped ([`Stoppable`]),
+/// so a request it had not begun to send stays unsent.
 #[cfg(windows)]
 fn exchange(
-    mut stream: LocalStream,
+    stream: LocalStream,
+    line: &line::Line,
     body: &[u8],
     deadline: Instant,
     within: Duration,
@@ -794,20 +827,32 @@ fn exchange(
     const CANCEL_AGAIN: Duration = Duration::from_millis(20);
 
     let body = Zeroizing::new(body.to_vec());
-    let (send, receive) = std::sync::mpsc::sync_channel(1);
+    let (send, receive) = std::sync::mpsc::channel();
+    let under_way = line.open(send.clone()).map_err(hung_up)?;
+    let mut stream = Stoppable {
+        stream,
+        line: line.clone(),
+        deadline,
+    };
     let worker = std::thread::Builder::new()
         .name("shekyl-local-call".to_owned())
         .spawn(move || {
-            drop(send.send(post_over(&mut stream, &body)));
+            // Said on the way out too, so a thread that panicked is heard:
+            // the line's own sender keeps the channel open.
+            let ended = Ended(send);
+            let reply = post_over(&mut stream, &body);
+            drop(ended.0.send(Event::Reply(reply)));
         })
         .map_err(|e| LocalFault::Unreachable(e.to_string()))?;
     let left = deadline.saturating_duration_since(Instant::now());
     let outcome = match receive.recv_timeout(left) {
-        Ok(result) => result.map_err(LocalFault::Unreachable),
-        Err(RecvTimeoutError::Disconnected) => Err(LocalFault::Unreachable(
+        // The thread can see the deadline pass before this wait does.
+        Ok(Event::Reply(Err(_))) if Instant::now() >= deadline => Err(no_reply(within)),
+        Ok(Event::Reply(result)) => result.map_err(LocalFault::Unreachable),
+        Ok(Event::Ended) | Err(RecvTimeoutError::Disconnected) => Err(LocalFault::Unreachable(
             "the call's thread ended without a reply".to_owned(),
         )),
-        Err(RecvTimeoutError::Timeout) => {
+        stopped @ (Ok(Event::HungUp) | Err(RecvTimeoutError::Timeout)) => {
             loop {
                 if let Err(e) = shekyl_win_sec::cancel_synchronous_io(&worker) {
                     // The I/O cannot be cancelled: the thread keeps its one
@@ -818,16 +863,84 @@ fn exchange(
                     )));
                 }
                 match receive.recv_timeout(CANCEL_AGAIN) {
-                    Ok(_) | Err(RecvTimeoutError::Disconnected) => break,
-                    Err(RecvTimeoutError::Timeout) => {}
+                    Ok(Event::Reply(_) | Event::Ended) | Err(RecvTimeoutError::Disconnected) => {
+                        break
+                    }
+                    Ok(Event::HungUp) | Err(RecvTimeoutError::Timeout) => {}
                 }
             }
-            Err(no_reply(within))
+            Err(match stopped {
+                Ok(_) => hung_up(line::Gone),
+                Err(_) => no_reply(within),
+            })
         }
     };
     // The thread has sent its result or ended; joining releases it.
+    // The exchange stays open until then, so a cancel still has its cut.
     drop(worker.join());
+    drop(under_way);
     outcome
+}
+
+/// A pipe on which no write starts once its call is stopped.
+///
+/// Cancelling I/O reaches only what is in progress, so a stop that lands
+/// before the thread's first write cancels nothing, and the request would go
+/// out for a caller that has gone. A cut Unix socket refuses that write by
+/// itself; here the writer asks first. A read needs no such check: the stop
+/// cancels again until the thread reports back.
+#[cfg(windows)]
+struct Stoppable {
+    stream: LocalStream,
+    line: line::Line,
+    deadline: Instant,
+}
+
+#[cfg(windows)]
+impl Read for Stoppable {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        self.stream.read(buf)
+    }
+}
+
+#[cfg(windows)]
+impl Write for Stoppable {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        if Instant::now() >= self.deadline {
+            return Err(std::io::ErrorKind::TimedOut.into());
+        }
+        self.line
+            .held()
+            .map_err(|line::Gone| std::io::ErrorKind::ConnectionAborted)?;
+        self.stream.write(buf)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.stream.flush()
+    }
+}
+
+/// What a call on a pipe waits for.
+#[cfg(windows)]
+#[derive(Debug)]
+enum Event {
+    /// The exchange ended, with the reply or the failure.
+    Reply(Result<Zeroizing<Vec<u8>>, String>),
+    /// The thread ended.
+    Ended,
+    /// The line was cut.
+    HungUp,
+}
+
+/// Says the thread has ended, however it does.
+#[cfg(windows)]
+struct Ended(std::sync::mpsc::Sender<Event>);
+
+#[cfg(windows)]
+impl Drop for Ended {
+    fn drop(&mut self) {
+        drop(self.0.send(Event::Ended));
+    }
 }
 
 /// The `Connection: close` HTTP/1.1 exchange the local legs speak: write
@@ -960,9 +1073,9 @@ fn concluded<T>(kind: DialKind, dialled: &Result<T, LocalFault>) -> latch::Verdi
 
 /// "This computer" behind the async [`Rpc`] trait: the wallet engine's
 /// daemon when no address is named (RT-W10 step 5). Each call is one
-/// connection on the blocking pool, bounded by its deadline; a blocking task
-/// is not a cancellation point, so a call in flight at shutdown drains
-/// within that bound.
+/// connection on the blocking pool, bounded by its deadline. Dropping a
+/// call's future ends its connection at once, and the task with it, so a
+/// call in flight at shutdown does not wait for the node's answer.
 ///
 /// **One latch per target.** A failed peer check or a service at this
 /// computer is latched: every later call on this client and its clones,
@@ -1105,7 +1218,7 @@ impl Rpc for LocalRpc {
         let refused = self.refused.clone();
         async move {
             let ticket = refused.begin_meeting().map_err(rpc_error)?;
-            let joined = tokio::task::spawn_blocking(move || target.post(&body, within)).await;
+            let joined = line::drive(move |line| target.post_on(&line, &body, within)).await;
             let dialled = match joined {
                 Ok(dialled) => dialled,
                 Err(e) => {
@@ -1165,8 +1278,8 @@ impl LocalRpc {
         };
         let target = Arc::clone(&self.target);
         let within = self.within;
-        let joined = tokio::task::spawn_blocking(move || {
-            let dialled = target.post(&body, within);
+        let joined = line::drive(move |line| {
+            let dialled = target.post_on(&line, &body, within);
             let found = match &dialled {
                 Err(LocalFault::Service { .. }) => Some(crate::target::service_leg(&target)),
                 _ => None,

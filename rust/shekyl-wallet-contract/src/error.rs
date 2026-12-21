@@ -13,6 +13,7 @@ use shekyl_engine_core::engine::error::{
 };
 use shekyl_engine_core::engine::sync::{RescanFailure, TipRefusal};
 use shekyl_engine_core::engine::{ResendError, SubmitError};
+use shekyl_engine_core::CreatePaymentRequestError;
 use shekyl_engine_core::{
     CurveTreeIngestFault, DrainToPrincipalError, IoError, KeyError, NothingToBond, OpenError,
     PScanStartError, PendingTxError, PersistenceError, RefreshError, SendError, ServingStartError,
@@ -21,7 +22,7 @@ use shekyl_engine_core::{
 };
 use shekyl_engine_file::{PayloadError, WalletEnvelopeError, WalletFileError};
 use shekyl_engine_state::WalletLedgerError;
-use shekyl_engine_state::{SetNoteError, TxNoteTooLong};
+use shekyl_engine_state::{PaymentRequestLabelTooLong, SetNoteError, TxNoteTooLong};
 use shekyl_rpc_client::{DaemonFault, HashHex, IdentityMismatch, Network};
 use shekyl_types::ShardId;
 use thiserror::Error;
@@ -55,6 +56,47 @@ pub enum RejectCause {
     ConsensusRule,
     /// A cause this build does not know: the fail-safe disposition.
     Unrecognized,
+}
+
+impl RejectCause {
+    /// Why the node refused, in words for the person who sent the payment:
+    /// `-29106`'s message, and the only copy of these words. What to do
+    /// next is the client's to add, since it depends on what the client
+    /// did with the reservation.
+    ///
+    /// `row` is the consensus row beside [`Self::ConsensusRule`].
+    #[must_use]
+    pub fn reason(self, row: Option<&str>) -> String {
+        match self {
+            Self::Malformed => "the node could not accept the payment as it was built",
+            Self::FeeTooLow => "the fee is below what the network accepts now",
+            Self::DoubleSpendConflict => {
+                "some of the money in this payment is already being spent by another \
+                 transaction, either an earlier send of yours or one from another copy of this \
+                 wallet"
+            }
+            Self::StaleRoot => {
+                "this payment was prepared from an older view of the chain, which the node no \
+                 longer accepts"
+            }
+            Self::ReferenceTooRecent => {
+                "this payment was prepared from a block that is still too new for the node to \
+                 accept"
+            }
+            Self::ReferenceNotFound => {
+                "this payment was prepared from a block the node does not have"
+            }
+            Self::ConsensusRule => {
+                let rule = row.map_or_else(String::new, |row| format!(" (rule {row})"));
+                return format!("the network's rules do not allow this payment{rule}");
+            }
+            Self::Unrecognized => {
+                "the node refused this payment for a reason this version of the wallet does not \
+                 know"
+            }
+        }
+        .to_owned()
+    }
 }
 
 /// The Foundation CompleteTree terms, stated to the operator on the path
@@ -479,6 +521,10 @@ wallet_rpc_error_codes! {
     /// Collect: the released collateral is not spendable yet — wait for
     /// maturity and retry.
     CollectNotSpendableYet = -29524 => "COLLECT_NOT_SPENDABLE_YET",
+    /// Collect: the exited persona may still be owed a claim, which spends
+    /// the coins the collection would. The wallet claims, then returns the
+    /// funds on its own.
+    CollectClaimsOwed = -29557 => "COLLECT_CLAIMS_OWED",
     /// Collect: the remaining residue cannot fund the fee plus a payable
     /// amount (the 2-atomic-unit two-output split floor) — the named dust
     /// residual; it stays in the persona's pool.
@@ -530,9 +576,9 @@ wallet_rpc_error_codes! {
     /// `data.cause` says which; the remedy is another daemon, not a retry.
     ShardViewNotOffered = -29536 => "SHARD_VIEW_NOT_OFFERED",
     /// `get_shard_view`, and `stake` for a shard its node had discarded: the
-    /// daemon is already running as many shard fetches as it may, one for
-    /// bounded callers and two in all (`bound.shard`). Transient; retry
-    /// shortly.
+    /// daemon is already running as many shard fetches as it may: one for
+    /// its bounded callers, and one handoff whoever asks (`bound.shard`).
+    /// Transient; retry shortly.
     ShardViewBusy = -29537 => "SHARD_VIEW_BUSY",
     // -29538 STAKE_SCAN_BEHIND is RETIRED (never reuse): `stake` waited for
     // the persona scan before it could fetch a bond's shards. They are fetched
@@ -595,6 +641,10 @@ wallet_rpc_error_codes! {
     /// are finished or cancelled in the version that wrote it. `data` names
     /// the file and both format versions.
     StakePendingVersionUnsupported = -29556 => "STAKE_PENDING_VERSION_UNSUPPORTED",
+    /// `get_shard_view`: the daemon runs with Tor on and its own Tor was
+    /// down, so it could not fetch the shard (`shard.tor-down`). It says nothing about the shard
+    /// or its holders. Transient; retry once the node's Tor is back.
+    ShardNodeTorDown = -29558 => "SHARD_NODE_TOR_DOWN",
     /// `verify_message`: well-formed, intact, and **not** a valid signature
     /// by the claimed address over this message on this network. An answer,
     /// not a fault (SM-R-6).
@@ -1226,12 +1276,18 @@ pub enum WalletRpcError {
         /// Current content generation the client must re-confirm.
         content_gen: u64,
     },
-    /// Submit: definite daemon rejection.
-    #[error("submit rejected")]
+    /// Submit: definite daemon rejection. The message is the reason
+    /// ([`RejectCause::reason`]).
+    #[error("{}", cause.reason(row.as_deref()))]
     SubmitRejected {
-        /// OpenAPI `error.data`: the `rejected` verdict with its [`RejectCause`]
-        /// (and `row` when a chain row refused it).
-        data: Value,
+        /// Why the daemon refused it.
+        cause: RejectCause,
+        /// The chain row that refused it, beside
+        /// [`RejectCause::ConsensusRule`].
+        row: Option<String>,
+        /// `tx_resend` only: whether the refusal ended the send and
+        /// released its inputs. `None` on a submit.
+        ended: Option<bool>,
     },
     /// Submit: transport-level ambiguity.
     #[error("submit ambiguous")]
@@ -1432,6 +1488,12 @@ pub enum WalletRpcError {
     /// `collect_unstaked` (`-29524`): not spendable yet — wait for maturity.
     #[error("the released collateral is not spendable yet — wait for maturity and retry")]
     CollectNotSpendableYet,
+    /// `collect_unstaked` (`-29557`): the last claims come first.
+    #[error(
+        "the last rewards are still being claimed — the wallet returns them \
+         with the collateral once they confirm"
+    )]
+    CollectClaimsOwed,
     /// `collect_unstaked` (`-29525`): the dust residual, named (scalar-free).
     #[error(
         "the remaining residue is too small to move (it cannot fund the fee \
@@ -1582,6 +1644,16 @@ pub enum WalletRpcError {
     ShardViewNotOffered {
         /// Why: `restricted` or `tor_off`.
         cause: ShardViewNotOfferedCause,
+        /// The daemon's message.
+        detail: String,
+    },
+    /// `get_shard_view` (`-29558`): the daemon's own Tor was down, so it
+    /// could not fetch the shard. Transient, and another daemon is not the
+    /// remedy: retry once this one's Tor is back.
+    #[error(
+        "your node's Tor is not running, so it could not fetch the shard — try again once it is"
+    )]
+    ShardNodeTorDown {
         /// The daemon's message.
         detail: String,
     },
@@ -1753,6 +1825,7 @@ impl WalletRpcError {
             Self::UnstakeExitInProgress => WalletRpcErrorCode::UnstakeExitInProgress,
             Self::CollectNoExit => WalletRpcErrorCode::CollectNoExit,
             Self::CollectNotSpendableYet => WalletRpcErrorCode::CollectNotSpendableYet,
+            Self::CollectClaimsOwed => WalletRpcErrorCode::CollectClaimsOwed,
             Self::CollectDustRemainder => WalletRpcErrorCode::CollectDustRemainder,
             Self::CollectPassInFlight | Self::CollectInputRaced => {
                 WalletRpcErrorCode::CollectPassInFlight
@@ -1776,6 +1849,7 @@ impl WalletRpcError {
             Self::ShardUnavailable { .. } => WalletRpcErrorCode::ShardUnavailable,
             Self::ShardViewNotOffered { .. } => WalletRpcErrorCode::ShardViewNotOffered,
             Self::ShardViewBusy { .. } => WalletRpcErrorCode::ShardViewBusy,
+            Self::ShardNodeTorDown { .. } => WalletRpcErrorCode::ShardNodeTorDown,
             Self::StakeDaemonUnreachable { .. } => WalletRpcErrorCode::StakeDaemonUnreachable,
             Self::StakeFundsReturning => WalletRpcErrorCode::StakeFundsReturning,
             Self::StakeAmountCannotBond { .. } => WalletRpcErrorCode::StakeAmountCannotBond,
@@ -1798,12 +1872,22 @@ impl WalletRpcError {
         match self {
             Self::AbandonStateForbids { state } => Some(json!({ "state": state.as_str() })),
             Self::ContentGenMismatch { content_gen } => Some(json!({ "content_gen": content_gen })),
-            Self::SubmitRejected { data } => Some(data.clone()),
+            Self::SubmitRejected { cause, row, ended } => {
+                let mut data = json!({ "verdict": "rejected", "cause": cause });
+                if let Some(row) = row {
+                    data["row"] = json!(row);
+                }
+                if let Some(ended) = ended {
+                    data["ended"] = json!(ended);
+                }
+                Some(data)
+            }
             Self::RescanBlocked { detail }
             | Self::DrainUnanchorable { detail }
             | Self::CollectSyncing { detail }
             | Self::CollectDaemonUnreachable { detail }
             | Self::ShardViewBusy { detail }
+            | Self::ShardNodeTorDown { detail }
             | Self::StakeDaemonUnreachable { detail } => Some(json!({ "detail": detail })),
             Self::ShardStillOpen { shard_id, detail } => Some(json!({
                 "shard_id": shard_id,
@@ -1978,21 +2062,21 @@ impl WalletRpcError {
     }
 
     fn submit_rejected(cause: RejectCause, row: Option<String>) -> Self {
-        let mut data = json!({ "verdict": "rejected", "cause": cause });
-        if let Some(row) = row {
-            data["row"] = json!(row);
+        Self::SubmitRejected {
+            cause,
+            row,
+            ended: None,
         }
-        Self::SubmitRejected { data }
     }
 
     /// `tx_resend`'s `-29106`: the submit's data, plus `ended`, whether the
     /// refusal ended the send and released its inputs.
     fn resend_rejected(cause: RejectCause, row: Option<String>, ended: bool) -> Self {
-        let mut rejected = Self::submit_rejected(cause, row);
-        if let Self::SubmitRejected { data } = &mut rejected {
-            data["ended"] = json!(ended);
+        Self::SubmitRejected {
+            cause,
+            row,
+            ended: Some(ended),
         }
-        rejected
     }
 
     /// Map a producer failure that arrives **after** `start_rescan` returned
@@ -3131,6 +3215,7 @@ impl From<shekyl_engine_core::CollectUnstakedError> for WalletRpcError {
             E::NotStaker => Self::UnstakeNotStaker,
             E::NoExitToCollect => Self::CollectNoExit,
             E::NothingSpendableYet => Self::CollectNotSpendableYet,
+            E::ClaimsOwed => Self::CollectClaimsOwed,
             E::DustRemainder => Self::CollectDustRemainder,
             E::PassInFlight => Self::CollectPassInFlight,
             E::InputRaced => Self::CollectInputRaced,
@@ -3289,6 +3374,22 @@ impl From<TxNoteTooLong> for WalletRpcError {
     /// body (rules 35/36).
     fn from(err: TxNoteTooLong) -> Self {
         Self::InvalidParams(err.to_string())
+    }
+}
+
+impl From<PaymentRequestLabelTooLong> for WalletRpcError {
+    /// Counts only: the label is never in the words.
+    fn from(err: PaymentRequestLabelTooLong) -> Self {
+        Self::InvalidParams(err.to_string())
+    }
+}
+
+impl From<CreatePaymentRequestError> for WalletRpcError {
+    fn from(err: CreatePaymentRequestError) -> Self {
+        match err {
+            CreatePaymentRequestError::LabelTooLong(e) => e.into(),
+            CreatePaymentRequestError::Persistence(e) => e.into(),
+        }
     }
 }
 
@@ -4026,6 +4127,40 @@ mod tests {
         );
     }
 
+    /// The message says why, for every cause and in different words for
+    /// each: a client that shows only the message still gives the reason.
+    #[test]
+    fn a_refusals_message_is_its_reason() {
+        let message = |cause, row: Option<&str>| {
+            let submit = WalletRpcError::submit_rejected(cause, row.map(str::to_owned));
+            let resend = WalletRpcError::resend_rejected(cause, row.map(str::to_owned), false);
+            assert_eq!(submit.message(), resend.message());
+            submit.message()
+        };
+        let causes = [
+            RejectCause::Malformed,
+            RejectCause::FeeTooLow,
+            RejectCause::DoubleSpendConflict,
+            RejectCause::StaleRoot,
+            RejectCause::ReferenceTooRecent,
+            RejectCause::ReferenceNotFound,
+            RejectCause::ConsensusRule,
+            RejectCause::Unrecognized,
+        ];
+        let said: std::collections::BTreeSet<String> =
+            causes.iter().map(|cause| message(*cause, None)).collect();
+        assert_eq!(said.len(), causes.len(), "{said:?}");
+        assert!(message(RejectCause::StaleRoot, None).contains("an older view of the chain"));
+        assert_eq!(
+            message(RejectCause::ConsensusRule, Some("CEN-J15")),
+            "the network's rules do not allow this payment (rule CEN-J15)"
+        );
+        assert_eq!(
+            message(RejectCause::ConsensusRule, None),
+            "the network's rules do not allow this payment"
+        );
+    }
+
     /// A resend's refusal says whether that refusal released the inputs.
     /// A terminal refusal did. A stale refusal did not: the send ends at
     /// its end date, and a resend of that id is not held.
@@ -4366,6 +4501,7 @@ mod tests {
             (E::NotStaker.into(), -29513),
             (E::NoExitToCollect.into(), -29523),
             (E::NothingSpendableYet.into(), -29524),
+            (E::ClaimsOwed.into(), -29557),
             (E::DustRemainder.into(), -29525),
             (E::PassInFlight.into(), -29526),
             (E::InputRaced.into(), -29526),

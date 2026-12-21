@@ -582,6 +582,7 @@ mod tests {
     ) -> PFundingOutputRecord {
         PFundingOutputRecord {
             p_slot: PSlot::from_raw(slot),
+            tx_hash: shekyl_types::TxHash::from_bytes([0xF7; 32]),
             index_in_transaction: 0,
             gindex: GlobalOutputIndex::from_raw(gindex),
             output_key: [0; 32],
@@ -714,6 +715,23 @@ mod tests {
         assert_eq!(
             b.bonded_principal_pending,
             AtomicUnits::from_raw(2 * ARCHIVAL_BOND_FLOOR_ATOMIC)
+        );
+    }
+
+    /// A complete tree locks its own bond, whatever the archive holds.
+    ///
+    /// Red edit: price it as one shard's floor.
+    #[test]
+    fn a_complete_tree_s_pending_principal_is_the_tree_bond() {
+        let mut block = PendingPostBlock::empty();
+        let g = block.generation();
+        let mut post = pending_post(1);
+        post.posture = PlannedPosture::SupportCompleteTree;
+        assert_eq!(block.seal_post(post, g), SealAdmission::Admit);
+        let b = staked_balance_from_records(None, Some(&block)).expect("balance");
+        assert_eq!(
+            b.bonded_principal_pending,
+            AtomicUnits::from_raw(shekyl_archival_retention::ARCHIVAL_TREE_BOND_ATOMIC)
         );
     }
 

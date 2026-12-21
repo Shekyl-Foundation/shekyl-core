@@ -434,8 +434,8 @@ ARMED_SLOW=(
   # (2026-12-03, a dispatch on dev, while each walk still had its own job
   # and the step included the replay): CompleteTree 1 004 s, market 818 s.
   # The snapshot times alone are in CHAIN_FORGE.md §8.
-  #   At `body-fill-complete-tree` (shard 0 closed at 677 and final, shard
-  #   1 closed at 695 and not): a CompleteTree bond filled, posted, served,
+  #   At `body-fill-complete-tree` (shard 0 closed at 681 and final, shard
+  #   1 closed at 698 and not): a CompleteTree bond filled, posted, served,
   #   shard 1 pulled before its freeze epoch opens at 900, a corrupt body
   #   and a deleted store repaired, and the fill refused past the discard
   #   boundary at 1 200.
@@ -641,9 +641,18 @@ DECIDED_DARK=(
 #     launch standoff: hours.
 #     Red with a second persona let begin while another serves
 #     (stake_engine/persona.rs, BeginServing): B never names its wait.
+#   never_landed::a_sent_post_that_never_lands_returns_its_coin_to_the_principal
+#     — BD-Q3's ending 1: a sent post passes its end date unmined, and the
+#     driver drains its funding to the principal and retires the persona
+#     with nothing asked of the owner. Minutes, and it needs no Tor. It is
+#     here and not on ARMED_SLOW because the nightly withdrawn-plan walk
+#     already drives the same drain against a daemon, and the end date's
+#     half is a driver test in every PR. Green in 574 s, local debug build
+#     (2026-12-20).
 ACCEPTANCE=(
   engine::regtest_e2e::e2e_emission_claim_accepted_and_applied
   engine::regtest_e2e::sv_walk::a_stake_serves_and_a_second_waits_its_turn
+  engine::regtest_e2e::never_landed::a_sent_post_that_never_lands_returns_its_coin_to_the_principal
 )
 
 for a in "${ARMED[@]}" "${ARMED_SLOW[@]}" "${ARMED_EMBARGO[@]}" "${ARMED_TOR[@]}" "${ACCEPTANCE[@]}" "${DECIDED_DARK[@]}"; do

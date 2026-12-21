@@ -12,6 +12,11 @@
 //! blocks, and on FreeBSD and macOS a lock is per process, so a second
 //! server here would be granted the lock it already holds. The file lock is
 //! what another process sees. The set below is what this process sees.
+//!
+//! While a start builds its directory, under a `.creating` name, the lock is
+//! not held yet and neither fact is there for another process. A sweep leaves
+//! such a directory to the process its name carries, for as long as that
+//! process runs.
 
 use std::fs::{File, OpenOptions};
 use std::io::{self, ErrorKind};
@@ -102,7 +107,7 @@ impl Drop for PrivateDir {
 /// The directory could not be created, or the name is already held.
 pub(super) fn create(spawn: u64) -> io::Result<PrivateDir> {
     let base = runtime_base();
-    sweep(&base);
+    sweep(&base, shekyl_os_account::process_is_running);
     create_at(&base, std::process::id(), spawn)
 }
 
@@ -113,7 +118,13 @@ fn runtime_base() -> PathBuf {
 }
 
 /// Remove private directories in `base` that no server holds.
-fn sweep(base: &Path) {
+///
+/// A directory still being built is its process's until that process ends:
+/// between the mkdir and the lock nothing else says it is in use. The rule is
+/// the sweep's alone. A start that finds one under its own pid is looking at
+/// what an ended process with the same pid left, and [`clear_stale`] removes
+/// it. A published directory goes by its lock, never by its pid.
+fn sweep(base: &Path, is_running: impl Fn(u32) -> bool) {
     let Ok(entries) = std::fs::read_dir(base) else {
         return;
     };
@@ -122,7 +133,10 @@ fn sweep(base: &Path) {
         let Some(name) = file_name.to_str() else {
             continue;
         };
-        if parse_dir_name(name).is_none() {
+        let Some(named) = parse_dir_name(name) else {
+            continue;
+        };
+        if named.creating && is_running(named.pid) {
             continue;
         }
         let dir = entry.path();
@@ -153,11 +167,13 @@ fn sweep(base: &Path) {
 
 /// A parsed `shekyl-rpc-<pid>-<spawn>` name, optionally still `.creating`.
 ///
-/// The fields are the grammar. Production asks only whether the parse
-/// succeeded; the tests read the parts.
-#[cfg_attr(not(test), allow(dead_code))]
+/// The fields are the grammar. Production reads all but `spawn`.
 struct DirName {
     pid: u32,
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "part of the grammar; read by the tests")
+    )]
     spawn: u64,
     creating: bool,
 }
@@ -447,7 +463,7 @@ mod tests {
         std::fs::create_dir(&linked_lock).expect("dir whose lock is a link");
         std::os::unix::fs::symlink(&secret, linked_lock.join(LOCK_FILE)).expect("lock link");
 
-        sweep(root);
+        sweep(root, |_| false);
         assert!(
             held.path().join(LOCK_FILE).exists(),
             "a held directory was removed"
@@ -483,7 +499,7 @@ mod tests {
         );
 
         drop(held);
-        sweep(root);
+        sweep(root, |_| false);
         assert!(
             !root.join(format!("{DIR_PREFIX}10-0")).exists(),
             "a dropped directory stayed"
@@ -492,6 +508,68 @@ mod tests {
             also.path().exists(),
             "dropping one directory removed the other"
         );
+    }
+
+    /// A directory another process is building, at each step before its lock
+    /// is held: no lock file yet, and a lock file not yet locked. It stays
+    /// while that process runs, and the next sweep after it ends removes it.
+    /// A published directory is not kept by its pid.
+    /// Red edit: drop the `is_running` check from [`sweep`], or ask it of a
+    /// published name too.
+    #[test]
+    fn a_directory_another_process_is_building_stays_until_it_ends() {
+        let base = tempfile::tempdir().expect("tempdir");
+        let root = base.path();
+        let mut other = std::process::Command::new("cat")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .expect("a process that waits on its input");
+        let dir = |spawn: u64, suffix: &str| {
+            let dir = root.join(format!("{DIR_PREFIX}{}-{spawn}{suffix}", other.id()));
+            std::fs::create_dir(&dir).expect("dir");
+            dir
+        };
+        let no_lock_file = dir(0, CREATING_SUFFIX);
+        let not_locked = dir(1, CREATING_SUFFIX);
+        let published = dir(2, "");
+        for dir in [&not_locked, &published] {
+            std::fs::write(dir.join(LOCK_FILE), b"").expect("its lock file");
+        }
+
+        sweep(root, shekyl_os_account::process_is_running);
+        assert!(no_lock_file.exists(), "removed between mkdir and lock file");
+        assert!(
+            not_locked.join(LOCK_FILE).exists(),
+            "removed between lock file and lock"
+        );
+        assert!(
+            !published.exists(),
+            "a published directory nobody holds was kept by its pid"
+        );
+
+        drop(other.stdin.take());
+        other.wait().expect("it ended");
+        sweep(root, shekyl_os_account::process_is_running);
+        assert!(!no_lock_file.exists() && !not_locked.exists());
+    }
+
+    /// A start whose pid an ended process had before it clears what that
+    /// process left half-built, and starts.
+    /// Red edit: ask `is_running` in [`occupant`], where the start's own pid
+    /// reads as a directory in use.
+    #[test]
+    fn a_start_clears_what_an_ended_process_left_under_its_pid() {
+        let base = tempfile::tempdir().expect("tempdir");
+        let root = base.path();
+        let pid = std::process::id();
+        let left = root.join(format!("{DIR_PREFIX}{pid}-0{CREATING_SUFFIX}"));
+        std::fs::create_dir(&left).expect("left behind");
+        std::fs::write(left.join(LOCK_FILE), b"").expect("its lock file");
+        sweep(root, shekyl_os_account::process_is_running);
+        let started = create_at(root, pid, 0).expect("the start succeeds");
+        assert!(started.path().join(LOCK_FILE).exists());
+        assert!(!left.exists());
     }
 
     /// Keeps `path` in the in-process set until dropped.
@@ -533,7 +611,7 @@ mod tests {
                         let (base, gate) = (base.path(), &gate);
                         scope.spawn(move || {
                             gate.wait();
-                            sweep(base);
+                            sweep(base, |_| false);
                             create_at(base, 7, 1000 * round as u64 + spawn)
                         })
                     })
@@ -568,13 +646,13 @@ mod tests {
         std::fs::create_dir(&dir).expect("dir");
         std::fs::write(dir.join(SOCKET_FILE), b"").expect("socket");
         let published = Published::new(&dir);
-        sweep(base.path());
+        sweep(base.path(), |_| false);
         assert!(
             dir.join(SOCKET_FILE).exists(),
             "a directory this process published was removed"
         );
         drop(published);
-        sweep(base.path());
+        sweep(base.path(), |_| false);
         assert!(
             !dir.exists(),
             "forgetting the directory left it for the next start"

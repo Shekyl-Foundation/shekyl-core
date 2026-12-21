@@ -23,16 +23,17 @@
 //! - The input count depends on the fee (an ordinary send, a drain
 //!   payment). [`super::fee_convergence::converge_selection`] selects,
 //!   prices the count and selects again while the fee rises.
-//! - The input count is the eligible set (a bond post, a claim, an exit,
-//!   a terminal drain sweep). The caller counts that set, prices it, and
-//!   sweeps once at the price. The fee does not choose a subset.
+//! - The input count is fixed by the leg: a bond post spends its plan's one
+//!   output, a claim the persona's two coins. The caller prices that count
+//!   once. An exit and a terminal drain sweep price each count they weigh.
 
 use shekyl_archival_retention::{bond_floor, HoldingsDescriptor};
 use shekyl_curve_tree::ReferenceBlock;
+use shekyl_engine_state::pscan_state::PFundingOutputRecord;
 use shekyl_rpc_client::tx_fee::try_fee_from_weight;
 use shekyl_units::AtomicUnits;
 
-use super::bond_assembly::{BondAssemblyError, FundingSelection};
+use super::bond_assembly::BondAssemblyError;
 use super::fee_policy::{FeeEstimatorError, ValidatedFeeEstimates};
 use super::pending::FeePriority;
 use super::tx_fee_model::{converge_fee, InputCount, OutputCount, ProofLayers, Signer, SpendShape};
@@ -119,11 +120,12 @@ pub(crate) enum PLaneLeg {
     },
     /// The emission claim beside its emission input of `emission_len` wire
     /// bytes ([`emission_input_len`](super::emission_claim::emission_input_len)),
-    /// minting `total_reward` on its loud vout beside its change.
+    /// minting `total_reward`: its loud vout pays the mint less the fee,
+    /// beside its change (`MARKET_STAKE_ENTRY.md` SL-D13).
     Claim {
         /// The emission input's wire length.
         emission_len: usize,
-        /// The amount the loud vout mints, written as a varint.
+        /// The mint; the loud vout writes it less the fee as a varint.
         total_reward: u64,
     },
 }
@@ -148,13 +150,13 @@ impl PLaneLeg {
     /// The leg's output count. A bond post and an exit split their value
     /// across the consensus minimum
     /// ([`split_across_minimum_outputs`](super::stake_engine::split_across_minimum_outputs));
-    /// a claim adds its loud vout to that change
-    /// ([`CLAIM_OUTPUTS`](super::emission_claim::CLAIM_OUTPUTS)).
+    /// a claim issues its loud vout and its change
+    /// ([`PERSONA_OUTPUTS`](shekyl_archival_retention::persona_shape::PERSONA_OUTPUTS)).
     pub(crate) fn outputs(self) -> OutputCount {
         OutputCount::clamped(match self {
             Self::Drain => shekyl_tx_weight::NonCoinbaseOutputs::FEWEST.get(),
             Self::BondPost { .. } | Self::Exit { .. } => shekyl_tx_weight::MIN_NON_COINBASE_OUTPUTS,
-            Self::Claim { .. } => super::emission_claim::CLAIM_OUTPUTS,
+            Self::Claim { .. } => shekyl_archival_retention::persona_shape::PERSONA_OUTPUTS,
         })
     }
 }
@@ -184,6 +186,24 @@ impl PLaneShape {
     /// confidential output's zero. `None` when the drain's model refuses the
     /// shape.
     pub(crate) fn weight_paying(self, fee: u64) -> Option<usize> {
+        // The loud vout writes the mint less the fee. A reward that does
+        // not exceed its fee is held by the value gate and never built, so
+        // its weight need only exist: it is read at zero.
+        let loud_width = match self.leg {
+            PLaneLeg::Claim { total_reward, .. } => {
+                shekyl_wire::varint::varint_len(total_reward.saturating_sub(fee))
+            }
+            PLaneLeg::Drain | PLaneLeg::BondPost { .. } | PLaneLeg::Exit { .. } => {
+                shekyl_wire::varint::varint_len(0)
+            }
+        };
+        self.weight_with_loud_width(fee, loud_width)
+    }
+
+    /// [`Self::weight_paying`] with the claim's loud amount written in
+    /// `loud_width` bytes. The other legs have no loud amount and do not
+    /// read it.
+    fn weight_with_loud_width(self, fee: u64, loud_width: usize) -> Option<usize> {
         let outputs = self.leg.outputs();
         let beside = |input_len: usize| {
             shekyl_tx_weight::predict_weight_with_extra_input(
@@ -207,18 +227,24 @@ impl PLaneShape {
             ),
             PLaneLeg::BondPost { join_market_len } => Some(beside(join_market_len)),
             PLaneLeg::Exit { release_len } => Some(beside(release_len)),
-            PLaneLeg::Claim {
-                emission_len,
-                total_reward,
-            } => Some(
-                beside(emission_len) + shekyl_wire::varint::varint_len(total_reward)
-                    - shekyl_wire::varint::varint_len(0),
-            ),
+            // The model counts a confidential output's zero, where the loud
+            // vout writes its amount.
+            PLaneLeg::Claim { emission_len, .. } => {
+                Some(beside(emission_len) + loud_width - shekyl_wire::varint::varint_len(0))
+            }
         }
     }
 
     /// The shape's own fee: [`p_lane_fee`] on its weight, converged on
     /// the fee's varint the way the send path converges a fee.
+    ///
+    /// A claim's fee also moves its loud amount, the mint less the fee, and
+    /// the other way: a higher fee can write that amount a byte shorter and
+    /// so ask for a lower fee. For a mint at such a step no fee is exactly
+    /// the rate on its own weight, and a loop on both would swing between
+    /// two. So the fee is converged at each width the amount can have, from
+    /// the shortest, and the claim pays the first that covers the width the
+    /// amount then has ([`Self::claim_fee`]).
     ///
     /// # Errors
     ///
@@ -228,18 +254,48 @@ impl PLaneShape {
         self,
         estimates: ValidatedFeeEstimates,
     ) -> Result<PricedShape, FeeEstimatorError> {
-        let fee = converge(estimates, |fee| {
-            u64::try_from(self.weight_paying(fee)?).ok()
-        })?;
+        let fee = match self.leg {
+            PLaneLeg::Claim { total_reward, .. } => self.claim_fee(estimates, total_reward)?,
+            PLaneLeg::Drain | PLaneLeg::BondPost { .. } | PLaneLeg::Exit { .. } => {
+                converge(estimates, |fee| {
+                    u64::try_from(self.weight_paying(fee)?).ok()
+                })?
+            }
+        };
         let weight = self
             .weight_paying(fee.to_raw())
             .ok_or_else(fee_does_not_fit)?;
         Ok(PricedShape { fee, weight })
     }
+
+    /// The least fee that covers a claim's own weight ([`Self::price`]).
+    ///
+    /// The fee rises with the width it is converged at, and the amount left
+    /// narrows as the fee rises. So the first width that holds its amount is
+    /// the exact fee where there is one, and otherwise the fee of the wider
+    /// side of the step, which pays for one byte the claim does not have.
+    /// The mint's own width always holds, so the search ends.
+    fn claim_fee(
+        self,
+        estimates: ValidatedFeeEstimates,
+        total_reward: u64,
+    ) -> Result<AtomicUnits, FeeEstimatorError> {
+        use shekyl_wire::varint::varint_len;
+        for loud_width in varint_len(0)..=varint_len(total_reward) {
+            let fee = converge(estimates, |fee| {
+                u64::try_from(self.weight_with_loud_width(fee, loud_width)?).ok()
+            })?;
+            if varint_len(total_reward.saturating_sub(fee.to_raw())) <= loud_width {
+                return Ok(fee);
+            }
+        }
+        Err(fee_does_not_fit())
+    }
 }
 
 /// A [`PLaneShape`] and the fee it pays: [`p_lane_fee`] on the weight the
-/// shape predicts at that fee. The leg builds at [`Self::fee`] and confirms
+/// shape predicts at that fee, or the least fee above it for a claim at a
+/// step of its loud amount ([`PLaneShape::price`]). The leg builds at [`Self::fee`] and confirms
 /// its bytes ([`Self::confirm`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct PricedShape {
@@ -382,16 +438,18 @@ impl StakeRequirement {
 /// stake does not carry can strand the bond.
 ///
 /// - **The bond** is `holdings`' own ([`bond_floor()`]), so a bond-sizing change
-///   in consensus flows through unchanged. Each posture is checked against its
-///   own collateral, never another's.
+///   in consensus flows through unchanged: one floor a shard for a market
+///   bond, the tree bond for a complete tree (`MARKET_STAKE_ENTRY.md` ABS-D1).
+///   Each posture is checked against its own collateral, never another's.
 /// - **The post** spends the one output the stake's funding creates, and its
 ///   input carries every shard id, so its fee grows with the set.
-/// - **The exit** is a `Release` of that bond. It sweeps every eligible `P`
-///   record, and after the post those are the post's outputs, all change to
-///   `P`, so it spends as many funding inputs as the post has outputs.
+/// - **The exit** is a `Release` of that bond. It spends the persona's two
+///   coins, which with no claim made are the post's two outputs (SL-D13).
 /// - **The collect** is the drain that empties the persona after the exit. It
-///   spends the exit's outputs. Rewards add an input each, and the wallet
-///   claims one only when it is worth more than it costs.
+///   spends the persona's two coins as well, the exit's outputs.
+///
+/// No claim is priced: one pays its own fee from its reward, and goes out
+/// only when the reward is more than the fee.
 ///
 /// # Errors
 ///
@@ -409,12 +467,12 @@ pub(crate) fn stake_requirement(
     let post = PLaneShape::new(post_leg, InputCount::clamped(1), layers)
         .price(estimates)
         .map_err(BondPostFeeError::Fee)?;
-    let exit_funding = InputCount::clamped(post_leg.outputs().get());
-    let exit = PLaneShape::new(PLaneLeg::exit(bond), exit_funding, layers)
+    let persona_coins =
+        InputCount::clamped(shekyl_archival_retention::persona_shape::PERSONA_SPENDS);
+    let exit = PLaneShape::new(PLaneLeg::exit(bond), persona_coins, layers)
         .price(estimates)
         .map_err(BondPostFeeError::Fee)?;
-    let collect_funding = InputCount::clamped(PLaneLeg::exit(bond).outputs().get());
-    let collect = PLaneShape::new(PLaneLeg::Drain, collect_funding, layers)
+    let collect = PLaneShape::new(PLaneLeg::Drain, persona_coins, layers)
         .price(estimates)
         .map_err(BondPostFeeError::Fee)?;
     let bond = AtomicUnits::from_raw(bond);
@@ -458,17 +516,17 @@ pub(crate) fn funding_send_fee(
     .ok_or_else(fee_does_not_fit)
 }
 
-/// What [`Engine::sweep_bond_funding`](super::Engine::sweep_bond_funding) hands back: the funding it took, the
-/// reference it anchored, the seal basis's generation, and the post priced
-/// on its own weight over that funding.
+/// What [`Engine::bond_funding_at`](super::Engine::bond_funding_at) hands
+/// back: the plan's own output, the reference it anchored, the seal basis's
+/// generation, and the post priced on its own weight over that one input.
 pub(crate) struct BondFunding {
-    /// The swept funding.
-    pub(crate) selection: FundingSelection,
-    /// The reference the sweep anchored.
+    /// The output the plan's funding send paid.
+    pub(crate) record: PFundingOutputRecord,
+    /// The reference the post is proved against.
     pub(crate) reference: ReferenceBlock,
     /// The seal basis's generation, for the seal to check it still holds.
     pub(crate) snapshot_generation: u64,
-    /// The bond post over `selection` at `reference`'s depth, priced.
+    /// The bond post over `record` at `reference`'s depth, priced.
     pub(crate) post: PricedShape,
 }
 

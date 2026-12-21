@@ -21,7 +21,7 @@
 //! figure `deep_und`.
 
 use crate::reward::RewardArm;
-use crate::scenarios::{build_scenarios, run_sim};
+use crate::scenarios::{build_scenarios, run_sim, CapitalCarry};
 
 const SEEDS: [u64; 5] = [
     0x5EED_1234,
@@ -123,7 +123,7 @@ const BITS: [[[u64; 3]; 11]; 5] = [
 ];
 
 /// `(bondA, cDeepU, oUmx)` as `f64::to_bits` on [`RewardArm::Production`],
-/// the default arm: production's reward, every held shard bonded, the split
+/// production's reward, every held shard bonded, the historical 1.5% split
 /// carry, and the exit's release cooldown (ruled 2026-11-08, P7 and P8 in
 /// `STAKER_ARCHIVAL_SIM.md`). Same layout as [`BITS`].
 #[rustfmt::skip]
@@ -195,6 +195,77 @@ const BITS_PRODUCTION: [[[u64; 3]; 11]; 5] = [
     ],
 ];
 
+/// Production after the 2026-12-19 carry ruling. Same seeds, rows,
+/// pre-exit observations and release cooldown as [`BITS_PRODUCTION`].
+#[rustfmt::skip]
+const BITS_NO_CARRY: [[[u64; 3]; 11]; 5] = [
+    [
+        [4638131999864237588, 4590921421745458339, ONE],
+        [4638627395823248343, 4576918229304087675, 4597991399152322518],
+        [4638131999864237588, 4590921421745458339, ONE],
+        [4638131999864237588, 4590921421745458339, ONE],
+        [4638738695720289348, 4576820752580366643, 4600427019358961664],
+        [4637016420706541022, 4591988435294773255, ONE],
+        [4635322879596665242, 4602977979202064595, ONE],
+        [4633089844781427371, ONE, ONE],
+        [4629813006927554150, ONE, ONE],
+        [4624765222345209719, ONE, ONE],
+        [4634818570263391983, 4603871986948272233, ONE],
+    ],
+    [
+        [4638676653944172708, 4584972051160788389, 4606299360049552605],
+        [4638440214963735757, 4587920869624494364, ONE],
+        [4638676653944172708, 4584972051160788389, 4606299360049552605],
+        [4638676653944172708, 4584972051160788389, 4606299360049552605],
+        [4638600890262941423, 4587222875836092783, ONE],
+        [4636859263844544239, 4594236439040195503, ONE],
+        [4635356891156351113, 4602701379343001819, ONE],
+        [4632885775423312145, 4607164036760722018, ONE],
+        [4629742638183376486, ONE, ONE],
+        [4624774604844433408, ONE, ONE],
+        [4634979245562597649, 4604233517909463572, ONE],
+    ],
+    [
+        [4638437400213968650, 4585925428558828666, 4605946136549366684],
+        [4638488065709776568, 4582566273072060556, 4600029642921252503],
+        [4638437400213968650, 4585925428558828666, 4605946136549366684],
+        [4638437400213968650, 4585925428558828666, 4605946136549366684],
+        [4638925759298561638, 0, 0],
+        [4637057469140644659, 4590984931401514972, ONE],
+        [4635380347404410334, 4602804503077953377, ONE],
+        [4633045277910114850, 4607177678168830703, ONE],
+        [4629798933178718618, ONE, ONE],
+        [4624493129867722752, ONE, ONE],
+        [4635131711174982588, 4603208585375482389, ONE],
+    ],
+    [
+        [4638617544199063470, 4582238859918974834, 4604237757505198238],
+        [4638533101706050273, 4584236046777348900, 4605277049726899121],
+        [4638617544199063470, 4582238859918974834, 4604237757505198238],
+        [4638617544199063470, 4582238859918974834, 4604237757505198238],
+        [4638726967596259738, 4565544465609643084, 0],
+        [4636892102591827149, 4594663713959546187, ONE],
+        [4635488246145482752, 4602204861161140172, ONE],
+        [4633068734158174071, 4607155370153606774, ONE],
+        [4629820043801971917, ONE, ONE],
+        [4624830899839775539, ONE, ONE],
+        [4635014429934686481, 4604001605507896839, ONE],
+    ],
+    [
+        [4638773059123696108, 4560825366635617102, 0],
+        [4638361401970256773, 4585324948608512600, 4606122748299459644],
+        [4638773059123696108, 4560825366635617102, 0],
+        [4638773059123696108, 4560825366635617102, 0],
+        [4638799681965243324, 4568377770948211355, 0],
+        [4637161849444508194, 4590090878043391488, 4606181618882823964],
+        [4635433123962543582, 4602503388728868773, ONE],
+        [4633092190406233293, 4607149392402750025, ONE],
+        [4629742638183376486, ONE, ONE],
+        [4624464982370051686, ONE, ONE],
+        [4635222017730010590, 4603343123173585045, ONE],
+    ],
+];
+
 const _: () = assert!(SEEDS.len() == BITS.len() && NAMES.len() == BITS[0].len());
 const _: () = assert!(SEEDS.len() == BITS_PRODUCTION.len());
 
@@ -209,7 +280,7 @@ fn pin_names_are_unique() {
 /// Run every pinned scenario on every seed under `arm` and compare its
 /// `(bondA, cDeepU, oUmx)` bits with `bits`. No shock fires on L11 or L13, so
 /// no slash burns capital (A18).
-fn check_vector(arm: RewardArm, bits: &[[[u64; 3]; 11]; 5]) {
+fn check_vector(arm: RewardArm, carry: CapitalCarry, bits: &[[[u64; 3]; 11]; 5]) {
     let built = build_scenarios();
     for (seed_ix, seed) in SEEDS.iter().enumerate() {
         for (name_ix, name) in NAMES.iter().enumerate() {
@@ -221,6 +292,7 @@ fn check_vector(arm: RewardArm, bits: &[[[u64; 3]; 11]; 5]) {
                 .clone();
             cfg.seed = *seed;
             cfg.reward_arm = arm;
+            cfg.capital_carry = carry;
             let result = run_sim(&cfg);
             assert_eq!(result.slash_exits, 0, "{name} seed {seed:#x} slash exits");
             assert_eq!(result.slashed_capital, 0.0, "{name} seed {seed:#x} burned");
@@ -247,14 +319,23 @@ fn check_vector(arm: RewardArm, bits: &[[[u64; 3]; 11]; 5]) {
 #[test]
 #[ignore = "population pin, five seeds; cargo test -p shekyl-staking-sim --release --bin shekyl-staking-sim -- l11_l13_five_seed --ignored"]
 fn l11_l13_five_seed_pins() {
-    check_vector(RewardArm::RegisteredPlateau, &BITS);
+    check_vector(RewardArm::RegisteredPlateau, CapitalCarry::default(), &BITS);
 }
 
-/// The default arm's reading, held so a later change that moves it is seen.
+/// Pin the default alongside the original production sensitivity.
 /// A change that moves it writes its prediction in `STAKER_ARCHIVAL_SIM.md`
 /// before it re-pins.
 #[test]
 #[ignore = "population pin, five seeds; cargo test -p shekyl-staking-sim --release --bin shekyl-staking-sim -- l11_l13_five_seed --ignored"]
 fn l11_l13_five_seed_production_pins() {
-    check_vector(RewardArm::Production, &BITS_PRODUCTION);
+    check_vector(
+        RewardArm::Production,
+        CapitalCarry::default(),
+        &BITS_NO_CARRY,
+    );
+    check_vector(
+        RewardArm::Production,
+        CapitalCarry::Baseline,
+        &BITS_PRODUCTION,
+    );
 }
