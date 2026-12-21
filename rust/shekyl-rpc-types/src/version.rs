@@ -197,7 +197,14 @@ pub const CORE_RPC_VERSION_MAJOR: u32 = 4;
 /// (`SHARD_VIEW_FETCH.md` `SV-D5`; Rick, 2026-12-20). `tor-down` among
 /// `shard.unavailable`'s `outcomes` now means only a Tor lost while the
 /// fetch ran, and is the last. A 4.19 reader does not know the code.
-pub const CORE_RPC_VERSION_MINOR: u32 = 20;
+///
+/// 4.22: `daemon_status`'s Status part carries `clock_behind`, about how
+/// far behind other nodes' clocks this node's clock appears to be, or
+/// `null` (`P2P_3_CHAIN_SYNC_BRIEF.md` CS-Q2 step 3; Rick, 2026-12-21). It
+/// comes from the timestamps of peers' blocks, so it also stands without
+/// Tor, whose reading is the onion's `clock-behind`. A 4.21 reader ignores
+/// the key; a 4.22 reader of a 4.21 reply reads `null`.
+pub const CORE_RPC_VERSION_MINOR: u32 = 22;
 /// `MAKE_CORE_RPC_VERSION(major, minor)` = `(major << 16) | minor`.
 pub const CORE_RPC_VERSION: u32 = (CORE_RPC_VERSION_MAJOR << 16) | CORE_RPC_VERSION_MINOR;
 
@@ -211,15 +218,15 @@ pub fn core_rpc_version_string(packed: u32) -> String {
 mod tests {
     use super::*;
 
-    /// `MAKE_CORE_RPC_VERSION(4, 20)` is `(4 << 16) | 20` = 262164. Each bump
+    /// `MAKE_CORE_RPC_VERSION(4, 22)` is `(4 << 16) | 22` = 262166. Each bump
     /// moves this pin; the packing does not change (RK-D25).
     #[test]
     fn core_rpc_version_packs_major_over_minor() {
-        assert_eq!(CORE_RPC_VERSION, 262_164);
-        assert_eq!(CORE_RPC_VERSION, (4 << 16) | 20);
+        assert_eq!(CORE_RPC_VERSION, 262_166);
+        assert_eq!(CORE_RPC_VERSION, (4 << 16) | 22);
         assert_eq!(CORE_RPC_VERSION_MAJOR, 4);
-        assert_eq!(CORE_RPC_VERSION_MINOR, 20);
-        assert_eq!(core_rpc_version_string(CORE_RPC_VERSION), "4.20");
+        assert_eq!(CORE_RPC_VERSION_MINOR, 22);
+        assert_eq!(core_rpc_version_string(CORE_RPC_VERSION), "4.22");
         assert_eq!(core_rpc_version_string((3 << 16) | 70), "3.70");
     }
 }
