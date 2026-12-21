@@ -861,9 +861,11 @@ fn the_miners_rate_per_worker() {
 ///
 /// Red edit: in the follower's loop, drop the `seed_built` arm of the
 /// select: the first build finds genesis's seed still building, leaves no
-/// job, and nothing wakes it again.
+/// job, and nothing wakes it again. Nothing then fails it but the hang
+/// bound: a job that never comes has no count to judge it by.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_follower_waits_for_the_new_epochs_seed_and_the_miner_mines_its_first_block() {
+    use crate::follower::Posting;
     use crate::service::{Arrival, ArrivalTag, Follow, Origin, Service, ServiceConfig};
     let _lane = MINER_LANE.lock().await;
     let own = own_hasher();
@@ -882,7 +884,7 @@ async fn the_follower_waits_for_the_new_epochs_seed_and_the_miner_mines_its_firs
     let (_sync_tx, sync) = tokio::sync::watch::channel(shekyl_chain_sync::SyncState::Synced);
     // The node's own producer builds every job, paying the harness wallet,
     // stamped from the service's clock.
-    let (seat, sink, _posting) =
+    let (seat, sink, mut posting) =
         crate::test_support::job_seat(&board, Some(crate::test_support::harness_keys()), sync);
     let service = Service::start(
         Arc::new(store),
@@ -926,14 +928,42 @@ async fn the_follower_waits_for_the_new_epochs_seed_and_the_miner_mines_its_firs
         matches!(connected.reply, crate::service::Reply::Connected { .. }),
         "{connected:?}"
     );
-    let mined = tips.wait_for(|tip| {
-        tip.tip
-            .is_some_and(|t| t.count.tip() >= Some(shekyl_types::BlockHeight::from_raw(1)))
-    });
-    tokio::time::timeout(HANG_AFTER, mined)
-        .await
-        .expect("hang: block 1 was never mined")
-        .expect("the service is running");
+    // Block 1's job: the follower posts it once genesis's seed is warm. A
+    // refusal is the follower's own verdict; only a hang is timed.
+    let started = Instant::now();
+    let posted = tokio::time::timeout(
+        HANG_AFTER,
+        posting.wait_for(|now| matches!(now, Posting::Posted(_)) || now.refusal().is_some()),
+    )
+    .await
+    .expect("hang: the follower posted no job for block 1")
+    .expect("the follower is running")
+    .clone();
+    assert!(
+        matches!(posted, Posting::Posted(_)),
+        "the follower refused block 1's job: {posted:?}"
+    );
+    // Block 1 itself, judged by the hashes tried for it as [`the_block`]
+    // judges a search, read before each wait for the same reason.
+    let workers = u64::try_from(miner.status().threads).expect("a worker count");
+    let before = miner.hashes_tried();
+    loop {
+        let tried = miner.hashes_tried() - before;
+        let mined = tips.wait_for(|tip| {
+            tip.tip
+                .is_some_and(|t| t.count.tip() >= Some(shekyl_types::BlockHeight::from_raw(1)))
+        });
+        if let Ok(tip) = tokio::time::timeout(POLL, mined).await {
+            drop(tip.expect("the service is running"));
+            break;
+        }
+        assert!(
+            tried <= SEARCH_HASHES + workers,
+            "miner failure: {tried} hashes tried for block 1 and no block; a working search \
+             misses {SEARCH_HASHES} at difficulty {DIFFICULTY} with probability about e^-{EXPECTED_MULTIPLE}"
+        );
+        assert_not_hung(started, "block 1 was not mined");
+    }
     assert!(
         own.pow.warm(&genesis[0].hash),
         "the new epoch's seed is warm"
