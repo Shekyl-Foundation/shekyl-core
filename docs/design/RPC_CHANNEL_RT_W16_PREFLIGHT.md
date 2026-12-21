@@ -131,7 +131,7 @@ version string in the same pull request that first sends a record.
 | Step | What | Its test |
 |---|---|---|
 | 1 | The inventory. `Session`'s request functions take a limit, so no path can send without one; `Lent::session()` stops being public; the method table gains each method's limit, and `Pool::send` takes it (`RT-O39`) | A node that takes a request and never answers: every path of §3.1 ends with `ChannelFault::Budget` at its limit. Written first, and failing on `Pool::send` at the ground |
-| 2 | `shekyl-noise`: the reserved occupancy value in the smallest class opens as a third outcome | New known answers; the value in any other class is refused; the P2P framer refuses the value |
+| 2 | `shekyl-noise`: occupancy 65,535 (`u16::MAX`) in the smallest class, over an all-zero body, opens as a third outcome | New known answers; 65,535 in either larger class is refused, and 65,534 in every class; the P2P framer refuses the value |
 | 3 | `shekyl-rpc-stream`: a progress record yields no bytes and restarts the limit on silence; it does not begin the answer | A progress record inside an answer, or with no question asked, ends the session; a silent node ends the session at `PROGRESS_MISSED` |
 | 4 | The node's sender in the channel wrapper, and the prologue `shekyl/rpc-channel-v2` with the handshake's known answers made again | A call marked `Finishes` whose progress write stalls still completes, and its session is counted until it has; a v1 peer fails at message 1 |
 | 5 | `RT-P11` on an onion leg to the floor device, then `PROGRESS_MISSED` set by the pre-fixed rule | The probe's record under `docs/benchmarks/` |
