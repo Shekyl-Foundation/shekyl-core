@@ -498,6 +498,19 @@ fn runtime() -> tokio::runtime::Runtime {
 fn main() {
     let pass = match step() {
         Step::Corpus(path) => {
+            let mount = std::process::Command::new("findmnt")
+                .args(["-no", "FSTYPE", "-T"])
+                .arg(std::env::temp_dir())
+                .output()
+                .expect("identify the file system holding the temporary store");
+            assert!(mount.status.success(), "findmnt could not identify TMPDIR");
+            let fstype = std::str::from_utf8(&mount.stdout)
+                .expect("file system type")
+                .trim();
+            assert!(
+                !matches!(fstype, "" | "ramfs" | "tmpfs"),
+                "set TMPDIR to a directory on the measured storage"
+            );
             let corpus = std::fs::read(path).expect("an extend-only block-path corpus");
             let (mut chain, subject) = BlockPath::replayed(&corpus);
             drop(corpus);

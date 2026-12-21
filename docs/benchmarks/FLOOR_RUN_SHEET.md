@@ -79,7 +79,8 @@ miss at 40 s, leaving the upper bound open if every point fits.
 GAP-7 exercises the block's verification components and range-proof batch.
 Its stand-in messages prevent replay into the store. For durable writes use
 the existing `pb_d1` bench with `corpus <absolute path to extend-only regtest corpus>`
-on disk under the same cap. Its row includes measured payload, weight,
+under the same cap, with `TMPDIR` set to an existing directory on the measured
+storage. The fixture file can live elsewhere. Its row includes measured payload, weight,
 process `write_bytes`, commit seconds and region peak RSS for the last
 accepted block. PB-D1's Chain M `whole` and `section` passes give the
 section-inclusive control, with body bytes and receipt counts in the latter.
