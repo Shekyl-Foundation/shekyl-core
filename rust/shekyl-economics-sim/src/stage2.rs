@@ -467,6 +467,11 @@ pub(crate) trait FoldProbe {
         None
     }
 
+    /// Extra public Economy offers per block, independent of the miner.
+    fn broadcast(&self) -> u64 {
+        0
+    }
+
     /// The block just priced.
     fn seen(&mut self, _seen: &BlockSeen<'_, '_>) {}
 
@@ -558,7 +563,7 @@ pub(crate) fn a1_year_aggs_probed(
             }
         }
         let own = probe.own_bodies(block);
-        let priced = chain.price_with_own(step, own, params, economic);
+        let priced = chain.price_with_extras(step, own, probe.broadcast(), params, economic);
         let last_block = LastBlock {
             chain_height: abs_height,
             supply: priced.supply,
