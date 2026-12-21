@@ -232,6 +232,28 @@ pub enum Verdict {
         /// Why.
         cause: Rejection,
     },
+    /// Delivered, and not judged yet: the node is behind the chain, or no
+    /// proof worker is free for it. The pool holds the bytes and judges
+    /// them in their turn. Offering the same bytes again answers `queued`
+    /// until then, and the verdict after; the call never waits for the
+    /// turn. The offer is the client's, not its session's: it waits on
+    /// after the session closes, until the verdict or until its reference
+    /// block ages out, which is `rejected`. A node that stops first loses
+    /// it, and the next offer of the bytes queues them again.
+    #[serde(rename = "queued")]
+    Queued,
+}
+
+/// `tx_submit`'s refusals: no verdict, so the client holds the bytes and
+/// offers them again (`DAEMON_SUBMIT_VERDICT.md` §2.4).
+pub mod codes {
+    /// The caller's offers waiting for a verdict already hold all its
+    /// client key may hold at the pool (its source's bound, one message's
+    /// worth), over every session and reconnect of the key: the newest is
+    /// refused, never held. Under class `OverResourceBound`, so named
+    /// `bound.<what>` (IG-Q86). Offering it again once one of them is
+    /// judged may succeed.
+    pub const BOUND_QUEUED: &str = "bound.queued";
 }
 
 impl Schema for Verdict {
@@ -255,6 +277,7 @@ impl Schema for Verdict {
                     vec![field("mined_height", Height::shape())],
                 ),
                 ("rejected", vec![field("cause", Rejection::shape())]),
+                ("queued", vec![]),
             ],
         }
     }

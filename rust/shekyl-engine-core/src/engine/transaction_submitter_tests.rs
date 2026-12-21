@@ -133,6 +133,20 @@ fn identity_outcomes_resolve_ok_split_by_disposition() {
             .expect("identity outcome"),
         SubmitSuccess::AlreadyInChain { hash, height: 77 }
     );
+    assert_eq!(
+        outcome_to_result(TxSubmitOutcome::Queued { hash }).expect("identity outcome"),
+        SubmitSuccess::Queued { hash },
+        "a queued offer is not a broadcast"
+    );
+    assert!(
+        matches!(
+            outcome_to_result(TxSubmitOutcome::NotTaken { hash }),
+            Err(SubmitterError::Ambiguous {
+                kind: AmbiguousErrorKind::NotTaken
+            })
+        ),
+        "an offer the node would not queue is neither delivered nor refused"
+    );
 }
 
 /// Terminal causes (release + rebuild recourse) map to

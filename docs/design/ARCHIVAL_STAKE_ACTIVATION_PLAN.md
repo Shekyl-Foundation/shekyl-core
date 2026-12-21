@@ -430,7 +430,7 @@ named above: `e2e_staker_bond_post_reaches_the_daemon_submit_gap` now enters
 through `Engine::first_stake` (preflight sweep → durable persist → assemble →
 pending seal — the `arm1_watch_pruning_live` witness minted inside the entry,
 no `for_test` deviation on the path), re-lifts the sealed post
-(`PBoundBytes::from_pending`) through the audited posture→submitter choke
+(`PBoundBytes::read_from`) through the audited posture→submitter choke
 point, and asserts accepted → mined → bond-post match + `BondPostChange`
 change funding re-discovered with the **swept funding records PRUNED from the
 sealed state** — the DQ-F production fire, live. Arm #3's production-discharge

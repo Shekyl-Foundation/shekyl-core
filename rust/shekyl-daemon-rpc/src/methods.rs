@@ -67,6 +67,9 @@ pub mod codes {
     /// This client key already holds `SESSIONS_PER_CLIENT` channel
     /// sessions (RT-O37).
     pub const BOUND_SESSIONS: &str = "bound.sessions";
+    /// The caller's submissions waiting for a verdict already hold its
+    /// share of the pool: the newest is refused, never held.
+    pub const BOUND_QUEUED: &str = shekyl_rpc_types::wire::tx::codes::BOUND_QUEUED;
 }
 
 /// Why a method could not answer.

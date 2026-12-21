@@ -41,6 +41,7 @@ use super::super::backing_set::PersonaPairError;
 use super::super::bond_assembly::{BondAssemblyError, SpentRecordsDurablyPruned};
 use super::super::drain_dispatch::DrainRequestError;
 use super::super::drain_orchestrator::{DrainIntent, NoExitOwed};
+use super::super::error::AmbiguousErrorKind;
 use super::super::fee_snapshot::map_daemon_engine_fee_error;
 use super::super::p_lane_fee::p_lane_estimates;
 use super::super::pending_post_gate::NoClaimOwed;
@@ -51,6 +52,7 @@ use super::super::staking_read::live_bonded_personas;
 use super::super::traits::{
     DaemonEngine, EconomicsEngine, LedgerEngine, PendingTxEngine, RefreshEngine,
 };
+use super::super::transaction_submitter::{BroadcastSubmitError, SubmitSuccess, SubmitterError};
 use super::super::Engine;
 use super::{CadenceLeg, WeakEngine};
 
@@ -91,6 +93,7 @@ fn next_look(err: &ReleaseRequestError) -> NextLook {
         | ReleaseRequestError::BondPostPending
         | ReleaseRequestError::InputRaced
         | ReleaseRequestError::ForegroundHold => NextLook::NextAdvance,
+        ReleaseRequestError::Submit(sent) if not_taken(sent) => NextLook::NextAdvance,
         _ => NextLook::Fault,
     }
 }
@@ -110,8 +113,20 @@ fn drain_next_look(err: &DrainRequestError) -> NextLook {
             O::ReferenceUnanchorable { .. }
             | O::Pair(PersonaPairError::InFlight | PersonaPairError::NotYetProvable { .. }),
         ) => NextLook::NextAdvance,
+        DrainRequestError::Submit(sent) if not_taken(sent) => NextLook::NextAdvance,
         _ => NextLook::Fault,
     }
+}
+
+/// Whether the node had no room to queue what was just sealed. The record
+/// waits for the dispatch tick, which offers it again.
+fn not_taken(sent: &BroadcastSubmitError) -> bool {
+    matches!(
+        sent,
+        BroadcastSubmitError::Submit(SubmitterError::Ambiguous {
+            kind: AmbiguousErrorKind::NotTaken,
+        })
+    )
 }
 
 /// The stopped personas, sorted by what the leg owes each.
@@ -357,11 +372,18 @@ where
                             .expect("release leg state lock")
                             .warned
                             .remove(&slot);
-                        tracing::info!(
-                            p_slot = slot.index(),
-                            verdict = ?receipt.submit,
-                            "staking: the stopped persona's exit was sent"
-                        );
+                        match receipt.submit {
+                            SubmitSuccess::Queued { .. } => tracing::info!(
+                                p_slot = slot.index(),
+                                "staking: the node has queued the stopped persona's exit"
+                            ),
+                            SubmitSuccess::Broadcast { .. }
+                            | SubmitSuccess::AlreadyInChain { .. } => tracing::info!(
+                                p_slot = slot.index(),
+                                verdict = ?receipt.submit,
+                                "staking: the stopped persona's exit was sent"
+                            ),
+                        }
                         only_close_waits = false;
                         continue;
                     }
@@ -407,18 +429,28 @@ where
                                 &witness,
                             )
                             .await;
-                            let Err(err) = result else {
-                                state
-                                    .lock()
-                                    .expect("release leg state lock")
-                                    .warned
-                                    .remove(&slot);
-                                tracing::info!(
-                                    p_slot = slot.index(),
-                                    "staking: the stopped persona's funds were sent back to this wallet"
-                                );
-                                only_close_waits = false;
-                                continue;
+                            let err = match result {
+                                Ok(receipt) => {
+                                    state
+                                        .lock()
+                                        .expect("release leg state lock")
+                                        .warned
+                                        .remove(&slot);
+                                    match receipt.submit {
+                                        SubmitSuccess::Queued { .. } => tracing::info!(
+                                            p_slot = slot.index(),
+                                            "staking: the node has queued the return of the stopped persona's funds"
+                                        ),
+                                        SubmitSuccess::Broadcast { .. }
+                                        | SubmitSuccess::AlreadyInChain { .. } => tracing::info!(
+                                            p_slot = slot.index(),
+                                            "staking: the stopped persona's funds were sent back to this wallet"
+                                        ),
+                                    }
+                                    only_close_waits = false;
+                                    continue;
+                                }
+                                Err(err) => err,
                             };
                             let look = drain_next_look(&err);
                             if look != NextLook::NextClose {

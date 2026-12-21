@@ -8,7 +8,9 @@
 //!
 //! An outside door offers as its own source only, reads what this node
 //! shows only, and holds one read in flight. Dropping it closes the source,
-//! and the source's waiting offers go with it (A5). The operator's doors
+//! and the source's waiting offers go with it (A5): a peer's door is
+//! dropped with its session, an RPC client key's when the key is removed or
+//! the node stops, never with one of its sessions. The operator's doors
 //! share one bound. The node's door is the chain's: ingest, the template,
 //! and the sync state.
 //!
@@ -215,7 +217,7 @@ fn outside_read(inbox: &OutsideInbox, scope: ReadScope) -> Option<Receiver<PoolR
 /// It borrows its door, so the door cannot close while it is held: a
 /// door's drop tells the owner its source closed, and the owner drops the
 /// offers it then holds for it. An offer sent after that would be held for
-/// a session that no longer exists, so no reservation outlives the close.
+/// a source that no longer exists, so no reservation outlives the close.
 #[must_use = "dropping it releases the bytes without an offer"]
 pub struct Reserved<'door> {
     charge: Charge,
@@ -239,8 +241,8 @@ impl Reserved<'_> {
 }
 
 /// A door for one source from outside this node: a peer's session or a
-/// foreign caller's connection. Make one for each, and drop it when the
-/// session or the connection ends.
+/// foreign RPC caller's client key. Make one for each, and drop it when the
+/// session ends or the key is removed: its waiting offers go with it.
 pub struct OutsideDoor {
     source: Source,
     bound: Arc<SourceBound>,
@@ -464,9 +466,9 @@ pub struct DoorMaker {
 }
 
 impl DoorMaker {
-    /// A door for `who`, with a bound of its own. Make one for each session
-    /// or connection: two doors for one source would share its queue but not
-    /// its bound, and dropping either closes the source.
+    /// A door for `who`, with a bound of its own. Make one for each peer
+    /// session and each RPC client key: two doors for one source would share
+    /// its queue but not its bound, and dropping either closes the source.
     #[must_use]
     pub fn outside(&self, who: Outside) -> OutsideDoor {
         OutsideDoor {

@@ -40,6 +40,10 @@ fn claim_classify_maps_the_refusal_taxonomy() {
         ClaimTickOutcome::Yield
     ));
     assert!(matches!(
+        E::Submit(not_taken()).tick_outcome(),
+        ClaimTickOutcome::Yield
+    ));
+    assert!(matches!(
         E::ForegroundHold.tick_outcome(),
         ClaimTickOutcome::Yield
     ));
@@ -512,11 +516,124 @@ fn a_stopped_personas_claim_leaves_it_due() {
         held: [(slot, vec![(settled - 1, 40), (settled - 2, 9)])].into(),
         ..ClaimLegState::default()
     });
-    stopped_claimant_claimed(&state, &alarms, settled, slot, &[settled - 1, settled - 2]);
+    claim_on_its_way(&state, &alarms, settled, slot, &[settled - 1, settled - 2]);
     let s = state.lock().expect("state");
     assert!(s.completed.is_empty(), "still due this close");
     assert!(s.held.is_empty(), "what it claimed is no longer held");
     assert_eq!(s.forfeited_total, 0);
+}
+
+/// A claim the node only queued leaves its persona due, serving or stopped:
+/// it can end with no verdict, and its epochs are then still owed. An admitted
+/// one completes a serving persona's close and not a stopped one's. Red edit:
+/// complete on `Queued` as on a broadcast, and a queued claim that dies is not
+/// claimed again before the next close.
+#[test]
+fn a_queued_claim_leaves_its_persona_due() {
+    let hash = shekyl_types::TxHash::from_bytes([1; 32]);
+    let admitted = SubmitSuccess::Broadcast {
+        hash,
+        kind: crate::engine::transaction_submitter::BroadcastKind::Accepted,
+    };
+    let mined = SubmitSuccess::AlreadyInChain { hash, height: 9 };
+    let queued = SubmitSuccess::Queued { hash };
+    for (submit, stopped, completes) in [
+        (&queued, false, false),
+        (&queued, true, false),
+        (&admitted, false, true),
+        (&admitted, true, false),
+        (&mined, false, true),
+        (&mined, true, false),
+    ] {
+        assert_eq!(
+            claim_completes(submit, stopped),
+            completes,
+            "{submit:?}, stopped {stopped}"
+        );
+    }
+}
+
+/// What the leg does with each standing. A refusal is not an admission: the
+/// persona stays due while the record is held, and so does a stopped one
+/// whatever the node said.
+#[test]
+fn a_standing_decides_whether_the_leg_waits_completes_or_assembles() {
+    use crate::engine::pscan::offer::{claim_step, ClaimStep, OfferStanding};
+    use shekyl_engine_state::pending_post_block::TerminalCause;
+
+    let admitted = Some(OfferStanding::Admitted);
+    let queued = Some(OfferStanding::Unjudged);
+    let refused = Some(OfferStanding::Closed {
+        cause: Some(TerminalCause::DoubleSpend),
+    });
+    for (standing, this_close, stopped, step) in [
+        (admitted, true, false, ClaimStep::Complete),
+        (admitted, true, true, ClaimStep::Wait),
+        (admitted, false, false, ClaimStep::Wait),
+        (queued, true, false, ClaimStep::Wait),
+        (refused, true, false, ClaimStep::Wait),
+        (None, true, false, ClaimStep::Assemble),
+        (None, false, true, ClaimStep::Assemble),
+    ] {
+        assert_eq!(
+            claim_step(standing, this_close, stopped),
+            step,
+            "{standing:?}, this close {this_close}, stopped {stopped}"
+        );
+    }
+}
+
+/// A claim the node admits on a later offer completes the close it was sent
+/// for, and only that one. Sent for the close before and still unconfirmed, it
+/// does not claim the epoch that settled since, so its persona stays due; with
+/// its record gone, the persona is evaluated again. That last is seen here as
+/// the fire reaching the unreachable daemon. Red edits: ignore the close the
+/// claim was sent for, and the second fire completes a close nothing claimed;
+/// read an admission as `Wait`, and the first never completes.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_later_admission_completes_only_the_close_its_claim_was_sent_for() {
+    use crate::engine::pscan::offer::OfferStanding;
+    use shekyl_engine_state::pending_post_block::{PendingPostBlock, RecordKind};
+
+    let (_tmp, engine) = crate::engine::test_support::staker_engine(3, 62).await;
+    crate::engine::test_support::serve_persona(&engine, 3).await;
+    let slot = PSlot::from_raw(3);
+    let id = engine
+        .stake_handle()
+        .expect("staker")
+        .persona_canonical_id(slot)
+        .await
+        .expect("persona id");
+    let gate = engine.pending_gate.clone();
+    let arc = Arc::new(RwLock::new(engine));
+    let blocks = shekyl_archival_retention::effective_settlement_epoch_blocks();
+    let state = Arc::new(std::sync::Mutex::new(ClaimLegState::default()));
+    let mut leg = EpochClaimLeg {
+        engine: Arc::downgrade(&arc),
+        alarms: Arc::new(OperatorAlarms::new()),
+        state: Arc::clone(&state),
+    };
+    let read = || {
+        let s = state.lock().expect("state");
+        (s.consecutive_faults, s.evaluated_at_epoch)
+    };
+
+    claim_on_its_way(&state, &OperatorAlarms::new(), 10, slot, &[]);
+    gate.offers
+        .remember(RecordKind::Claim, id, OfferStanding::Unjudged);
+    leg.fire(10 * blocks).await;
+    assert_eq!(read(), (0, None), "queued: still due");
+    gate.offers
+        .remember(RecordKind::Claim, id, OfferStanding::Admitted);
+    leg.fire(10 * blocks + 1).await;
+    assert_eq!(read(), (0, Some(10)), "admitted: this close is done");
+
+    leg.fire(11 * blocks).await;
+    assert_eq!(read(), (0, Some(10)), "the next close is not claimed by it");
+
+    gate.offers.keep_held(&PendingPostBlock::empty());
+    leg.fire(11 * blocks + 1).await;
+    assert_eq!(read(), (1, Some(10)), "its record gone: evaluated again");
 }
 
 /// A fire retried because one claimant faulted does not evaluate again a
@@ -668,4 +785,12 @@ async fn a_new_bond_with_no_settled_epoch_is_not_behind() {
         "the claims were checked and are current, not merely unreported"
     );
     assert_eq!(state.lock().expect("state").evaluated_at_epoch, Some(0));
+}
+
+/// The node had no room to queue what was just sealed (`bound.queued`).
+fn not_taken() -> crate::engine::transaction_submitter::BroadcastSubmitError {
+    crate::engine::transaction_submitter::SubmitterError::Ambiguous {
+        kind: crate::engine::error::AmbiguousErrorKind::NotTaken,
+    }
+    .into()
 }

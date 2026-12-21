@@ -429,7 +429,7 @@ tx_relay	method		tx_relay	node	list of hash, or state missing|archived or null
 tx_relay	parameter	tx	id	node	list of hash
 tx_relay	field	tx	id	node	hash
 tx_relay	field	tx	shard	node	integer
-tx_submit	method		tx_submit	submit	object (tx) by verdict accepted|already-in-pool|already-in-chain|rejected
+tx_submit	method		tx_submit	submit	object (tx) by verdict accepted|already-in-pool|already-in-chain|rejected|queued
 tx_submit	parameter	tx	body	submit	bytes
 tx_submit	field	tx	verdict	submit	one-of 
 tx_submit	field	tx	publication	submit	one-of held|overdue|public|untracked

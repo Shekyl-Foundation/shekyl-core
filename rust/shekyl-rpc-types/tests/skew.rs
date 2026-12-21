@@ -125,6 +125,31 @@ fn skew_d_field_less_already_in_chain_is_a_deserialization_error() {
 }
 
 #[test]
+fn skew_e_queued_is_a_known_tag_that_carries_nothing() {
+    // `queued` (4.21; Rick, 2026-12-20) is the F38 path: a new top-level
+    // tag for a non-rejection disposition, delivered with the verdict
+    // pending. It carries no field, it tolerates a field a later daemon
+    // adds, and it is written as it is read. A reader without the tag (a
+    // 4.20 wallet) takes the Err arm of `skew_b` and offers the bytes
+    // again, which a queued offer answers `queued` until the verdict: the
+    // safe direction.
+    for json in [
+        r#"{"verdict":"queued"}"#,
+        r#"{"verdict":"queued","position":4}"#,
+    ] {
+        assert_eq!(
+            serde_json::from_str::<Verdict>(json).expect("queued is a verdict"),
+            Verdict::Queued,
+            "{json}"
+        );
+    }
+    assert_eq!(
+        serde_json::to_string(&Verdict::Queued).expect("serializes"),
+        r#"{"verdict":"queued"}"#
+    );
+}
+
+#[test]
 fn skew_a_and_c_compose() {
     // Both evolutions at once: an unknown cause carrying a payload, beside
     // an unknown sibling field. Still fail-safe, still Unrecognized.

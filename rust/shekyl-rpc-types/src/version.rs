@@ -198,6 +198,16 @@ pub const CORE_RPC_VERSION_MAJOR: u32 = 4;
 /// `shard.unavailable`'s `outcomes` now means only a Tor lost while the
 /// fetch ran, and is the last. A 4.19 reader does not know the code.
 ///
+/// 4.21: `tx_submit` answers `queued` (`DAEMON_SUBMIT_VERDICT.md` §2.1;
+/// Rick, 2026-12-20). A submission the node cannot judge at once, because
+/// it is behind the chain or no proof worker is free, is delivered and not
+/// judged: the pool holds it in its turn, and the call answers at once.
+/// Offering the same bytes again answers `queued` until the verdict, then
+/// the verdict. The offer is the client key's: it outlives the session that
+/// made it. A key whose queued offers fill its share of the pool is
+/// refused with `bound.queued`. A 4.20 reader parses `queued`
+/// as an unknown verdict, its ambiguous arm, and offers the bytes again.
+///
 /// 4.22: `daemon_status`'s Status part carries `clock_behind`, about how
 /// far behind other nodes' clocks this node's clock appears to be, or
 /// `null` (`P2P_3_CHAIN_SYNC_BRIEF.md` CS-Q2 step 3; Rick, 2026-12-21). It

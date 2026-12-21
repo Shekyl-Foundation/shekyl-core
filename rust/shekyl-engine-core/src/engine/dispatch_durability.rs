@@ -34,7 +34,7 @@
 //! - [`DurableTxBytes::from_fresh_seal`] — a claim, drain, release or bond
 //!   post whose pending-store save just returned [`Durability::Confirmed`].
 //! - [`DurableTxBytes::from_loaded_seal`] — a resend of bytes
-//!   [`PBoundBytes::from_pending`] read back out of that store while a save
+//!   [`PBoundBytes::read_from`] read back out of that store while a save
 //!   of it confirmed in this process covered them.
 //!
 //! The watchdog's probe and the user's resend of a held send
@@ -95,7 +95,7 @@ impl DurableTxBytes {
         Ok(Self(bound.into_bytes()))
     }
 
-    /// Bytes [`PBoundBytes::from_pending`] read back from the sealed store.
+    /// Bytes [`PBoundBytes::read_from`] read back from the sealed store.
     ///
     /// The witness is the store's coverage, not the load: a [`LoadedSeal`]
     /// is built only with the store's

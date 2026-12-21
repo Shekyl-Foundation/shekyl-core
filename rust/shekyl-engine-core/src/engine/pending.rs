@@ -290,6 +290,13 @@ pub enum SubmitOutcome {
         /// The locally computed tx id.
         hash: TxHash,
     },
+    /// The daemon holds the bytes and has not judged them yet: it is
+    /// behind the chain, or busy. The send is held as an accepted one is,
+    /// and the watchdog's resubmit of the same bytes collects the verdict.
+    Queued {
+        /// The locally computed tx id.
+        hash: TxHash,
+    },
     /// The daemon claims the txid is already in the main chain.
     AlreadyInChain {
         /// The locally computed tx id.
@@ -342,6 +349,7 @@ impl SubmitOutcome {
         match self {
             Self::Accepted { hash }
             | Self::AlreadyInPool { hash }
+            | Self::Queued { hash }
             | Self::AlreadyInChain { hash, .. } => *hash,
         }
     }

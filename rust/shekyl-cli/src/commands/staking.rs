@@ -19,7 +19,8 @@
 use crate::outcome::{failed, nothing_sent, refusal, CommandFailed, CommandResult, Presentation};
 use serde_json::{json, Value};
 use shekyl_wallet_rpc::types::{
-    CollectUnstakedResult, DrainResult, DrainVerdictView, StakingOutcomeEntry, UnstakeResult,
+    CollectUnstakedResult, DrainResult, DrainVerdictView, StakingOutcomeEntry, SweepPassView,
+    UnstakeResult,
 };
 
 use super::{format_amount, opt_amount, require_open};
@@ -243,6 +244,17 @@ pub fn cmd_drain(
     }
 }
 
+/// What follows a staking transaction the node has queued. The wallet offers
+/// it again only while it is open, so the text promises no more than that.
+fn show_queued_follow_up() {
+    crate::out_line!(
+        "Your node is catching up or busy, and will check it as soon as it can. \
+         You do not need to send it again: while this wallet is open it offers \
+         the same transaction until the node has checked it. If the network \
+         never takes it, the funds become free to move again."
+    );
+}
+
 pub(crate) fn show_drain(val: &Value) {
     match serde_json::from_value::<DrainResult>(val.clone()) {
         Ok(result) => match result.verdict {
@@ -252,6 +264,10 @@ pub(crate) fn show_drain(val: &Value) {
                     "The funds arrive in this wallet's balance after the network \
                      confirms the transaction."
                 );
+            }
+            DrainVerdictView::Queued => {
+                crate::out_line!("Return queued: {}", result.tx_hash);
+                show_queued_follow_up();
             }
             DrainVerdictView::AlreadyInChain => match result.confirmed_height {
                 Some(h) => crate::out_line!(
@@ -534,36 +550,22 @@ pub fn cmd_collect_unstaked(
 pub(crate) fn show_collect(val: &Value) {
     match serde_json::from_value::<CollectUnstakedResult>(val.clone()) {
         Ok(result) => match result {
-            CollectUnstakedResult::Swept {
-                tx_hash,
-                swept,
-                remainder,
-                another_pool_remains,
-            } => {
+            CollectUnstakedResult::Swept(pass) => {
                 crate::out_line!(
                     "Collection sent: {} ({} SKL on the way to this wallet).",
-                    tx_hash,
-                    swept.to_atomic_units().to_skl_string(),
+                    pass.tx_hash,
+                    pass.swept.to_atomic_units().to_skl_string(),
                 );
-                if remainder.to_atomic_units().is_zero() && another_pool_remains {
-                    crate::out_line!(
-                        "This collection is complete, but released funds from \
-                         another release still remain."
-                    );
-                    crate::out_line!("Run \"stake collect\" again once this pass confirms.");
-                } else if remainder.to_atomic_units().is_zero() {
-                    crate::out_line!(
-                        "Nothing further remains: once this confirms, the \
-                         collection is complete."
-                    );
-                } else {
-                    crate::out_line!(
-                        "{} SKL still remains in the staking balance (not yet \
-                         spendable, or beyond this pass's size).",
-                        remainder.to_atomic_units().to_skl_string()
-                    );
-                    crate::out_line!("Run \"stake collect\" again once this pass confirms.");
-                }
+                show_what_remains(&pass);
+            }
+            CollectUnstakedResult::Queued(pass) => {
+                crate::out_line!(
+                    "Collection queued: {} ({} SKL).",
+                    pass.tx_hash,
+                    pass.swept.to_atomic_units().to_skl_string(),
+                );
+                show_queued_follow_up();
+                show_what_remains(&pass);
             }
             CollectUnstakedResult::NothingLeft => {
                 crate::out_line!("Nothing left to collect: the release's funds are already in");
@@ -574,6 +576,30 @@ pub(crate) fn show_collect(val: &Value) {
             let tx_hash = val.get("tx_hash").and_then(|v| v.as_str()).unwrap_or("?");
             crate::out_line!("Collection sent (reply not recognized): {tx_hash}");
         }
+    }
+}
+
+/// What a collection pass leaves behind, on this release and on others.
+fn show_what_remains(pass: &SweepPassView) {
+    let remainder = pass.remainder.to_atomic_units();
+    if remainder.is_zero() && pass.another_pool_remains {
+        crate::out_line!(
+            "This collection is complete, but released funds from \
+             another release still remain."
+        );
+        crate::out_line!("Run \"stake collect\" again once this pass confirms.");
+    } else if remainder.is_zero() {
+        crate::out_line!(
+            "Nothing further remains: once this confirms, the \
+             collection is complete."
+        );
+    } else {
+        crate::out_line!(
+            "{} SKL still remains in the staking balance (not yet \
+             spendable, or beyond this pass's size).",
+            remainder.to_skl_string()
+        );
+        crate::out_line!("Run \"stake collect\" again once this pass confirms.");
     }
 }
 
