@@ -21,6 +21,8 @@
 //!
 //! **The inbox** (`OW-R4`). These messages go through the stake engine's one
 //! mailbox: 64 messages, and a sender waits for a place when it is full.
+//! [`ScanSwept`] alone does not wait: it is dropped, because the gather looks
+//! again on its own timer.
 //! Nothing that a handler here waits on ever waits on the stake engine: the
 //! pending store's lock is held only across its own file access, and the
 //! send pipeline, the key, curve-tree and body-store owners and the node
