@@ -158,19 +158,40 @@ fn an_announced_block_past_the_clock_is_recorded_and_closes() {
     }
 }
 
-/// **A record moves no state.** Every session is refused by the clock, and
-/// what the node reports and relays by is what any refused header leaves.
+/// **A record moves no state.** The states a node passes through as the
+/// clock closes its sessions, one after the other, are those it passes
+/// through when a page that does not link closes them.
 ///
 /// Red edit: derive a state from the record.
 #[test]
 fn a_refusal_by_the_clock_moves_no_state() {
-    let mut node = Node::synced();
-    let before = node.sync.state();
-    let clock = clock_allowing(&node, 0);
-    node.sync.set_wall(clock);
-    for session in [1, 2] {
-        let bytes = page(node.headers(10), false);
-        node.step(Event::Headers { session, bytes });
-        assert_eq!(node.sync.state(), before);
-    }
+    let states = |by_clock: bool| {
+        let mut node = Node::synced();
+        if by_clock {
+            node.sync.set_wall(clock_allowing(&node, 0));
+        } else {
+            node.sync.set_wall(clock_allowing(&node, 10));
+        }
+        [1, 2].map(|session| {
+            let mut blobs = node.headers(10);
+            if !by_clock {
+                blobs.remove(5);
+            }
+            let bytes = page(blobs, false);
+            let out = node.step(Event::Headers { session, bytes });
+            let closed = match told(&out).as_slice() {
+                [Told::Ahead(..), Told::Closed(_, cause)] if by_clock => cause.clone(),
+                [Told::Closed(_, cause)] if !by_clock => cause.clone(),
+                other => panic!("one close: {other:?}"),
+            };
+            assert_eq!(closed == CloseCause::HeaderRefused(CenRow::C1), by_clock);
+            node.sync.state()
+        })
+    };
+    assert_eq!(states(true), states(false));
+    assert_eq!(
+        states(true)[0],
+        crate::SyncState::Synced,
+        "one session left"
+    );
 }
