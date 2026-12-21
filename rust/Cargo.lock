@@ -3959,6 +3959,7 @@ dependencies = [
  "shekyl-archival-retention",
  "shekyl-crypto-hash",
  "shekyl-economics",
+ "shekyl-link",
  "shekyl-net-address",
  "shekyl-network",
  "shekyl-os-account",

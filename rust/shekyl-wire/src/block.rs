@@ -23,7 +23,7 @@ use shekyl_types::{BlockHash, CurveTreeRoot, SectionRoot, TxHash, TxTreeHash};
 
 use crate::bytes::read_array;
 use crate::hash::merkle_root;
-use crate::transaction::{Ct, Input, Transaction, MAX_TX_SIZE};
+use crate::transaction::{Ct, Input, Transaction, MAX_TX_SIZE, MIN_PRUNED_SEGMENT};
 use crate::varint::{read_varint, write_varint};
 use crate::READ_LEN_CAP;
 
@@ -390,6 +390,22 @@ const POW_TAIL_BYTES: usize = PREIMAGE_HASH_BYTES + MIN_TX_COUNT_VARINT;
 pub const MIN_POW_BLOB_SIZE: usize =
     HEADER_LEADING_VARINTS + HEADER_HASH_FIELDS + HEADER_NONCE_BYTES + POW_TAIL_BYTES;
 
+/// A `gen` input at height 0: its tag and a one-byte height.
+const MIN_GEN_INPUT: usize = 2;
+/// The count of a block that lists no transaction: a one-byte zero.
+const NO_TX_COUNT_VARINT: usize = 1;
+
+/// The shortest blob [`Block::from_bytes`] accepts: the shortest header, a
+/// coinbase that is one `gen` input and nothing else, and no listed
+/// transaction. A parse minimum, far under any valid block: a decoder of
+/// untrusted bytes divides by it to bound how many blocks they can hold.
+pub const MIN_BLOCK_BLOB_SIZE: usize = HEADER_LEADING_VARINTS
+    + HEADER_HASH_FIELDS
+    + HEADER_NONCE_BYTES
+    + MIN_PRUNED_SEGMENT
+    + MIN_GEN_INPUT
+    + NO_TX_COUNT_VARINT;
+
 /// The longest hashing blob [`PowBlob::read`] accepts.
 ///
 /// A hashing blob is the header, the transaction-tree hash and the
@@ -584,6 +600,44 @@ mod tests {
         // here updates both in the same commit.
         assert_eq!(MIN_POW_BLOB_SIZE, 136);
         assert_eq!(MAX_BLOCK_BLOB_SIZE, 33_000_128);
+    }
+
+    /// The shortest block parses, and nothing shorter does: the empty null
+    /// coinbase at height 0 with no listed transaction.
+    ///
+    /// Red edit: drop the `gen` input's bytes from `MIN_BLOCK_BLOB_SIZE`.
+    #[test]
+    fn the_shortest_block_is_the_minimum_blob() {
+        let block = Block {
+            header: BlockHeader {
+                major_version: 0,
+                minor_version: 0,
+                timestamp: 0,
+                previous: BlockHash::from_bytes([0; 32]),
+                nonce: 0,
+                curve_tree_root: CurveTreeRoot::from_bytes([0; 32]),
+                section_root: SectionRoot::from_bytes([0; 32]),
+            },
+            miner_transaction: Transaction {
+                prefix: crate::transaction::TxPrefix {
+                    unlock_time: crate::transaction::TxPrefix::NO_UNLOCK_TIME,
+                    inputs: vec![Input::Gen(0)],
+                    outputs: Vec::new(),
+                    extra: Vec::new(),
+                },
+                ct: Ct::Null(crate::transaction::CtBase {
+                    enc_amounts: Vec::new(),
+                    enc_labels: Vec::new(),
+                    commitments: Vec::new(),
+                }),
+            },
+            transaction_hashes: Vec::new(),
+        };
+        let bytes = block.serialize();
+        assert_eq!(bytes.len(), MIN_BLOCK_BLOB_SIZE);
+        assert_eq!(MIN_BLOCK_BLOB_SIZE, 112);
+        assert_eq!(Block::from_bytes(&bytes).expect("parses"), block);
+        assert!(Block::from_bytes(&bytes[..bytes.len() - 1]).is_err());
     }
 
     /// The format maximum is what the widest field encodings actually write,

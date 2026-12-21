@@ -114,10 +114,6 @@ pub const PEERLIST_ENTRY_MAX_ENCODED_BYTES: u64 = 98;
 /// the same way.
 pub const HANDSHAKE_FIXED_MAX_BYTES: u64 = 239;
 
-/// `CURRENCY_PROTOCOL_MAX_OBJECT_REQUEST_COUNT`
-/// (`cryptonote_protocol_handler.h`).
-pub const MAX_OBJECT_REQUEST_COUNT: u64 = 100;
-
 /// A handshake or timed-sync frame holds at most [`DISCLOSE_COUNT`]
 /// entries (the lists send that many and refuse more, D3), each at most
 /// [`PEERLIST_ENTRY_MAX_ENCODED_BYTES`], beside a fixed part of at most

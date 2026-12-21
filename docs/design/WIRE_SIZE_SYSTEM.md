@@ -132,7 +132,7 @@ The eight points [`LINK_LAYER_LAYOUT.md`](LINK_LAYER_LAYOUT.md) §6 left open, w
 - **Rick, with the ruling:** the caps were "inherited from Monero with no basis in Shekyl at all". The share cannot be set until every cap a peer may start under is derived from Shekyl's own figures (the census below).
 
 ### The cap census and who derives — RULED 2026-12-06 (Rick: "Agree with all")
-Read at dev `598700aa59`. Eight caps a message may be sent under had no Shekyl basis; the header request, found later, is the ninth:
+Read at dev `598700aa59`. Eight caps a message may be sent under had no Shekyl basis; the header request and the body request, found later, are the ninth and tenth:
 
 | What | Today | Origin | Derived by |
 | --- | --- | --- | --- |
@@ -144,7 +144,8 @@ Read at dev `598700aa59`. Eight caps a message may be sent under had no Shekyl b
 | Missing-transactions request | 2,536 B | derived: a request naming `MAX_BLOCK_TXS` indices, ⌊`block_weight_max_bytes` ÷ `MIN_TX_WEIGHT`⌋ = 303 (`missing_tx_request_len`, `rust/shekyl-levin/src/payload/notifies.rs`); one cell | the cover lane |
 | Pool refill request | 969,846 B | derived: a request naming `MAX_POOL_TXS` hashes, CEN-M10's limit at the maximum block weight ÷ `MIN_TX_WEIGHT`: ⌊100 × 4,000,000 ÷ 13,198⌋ = 30,307 (`CAP_GET_TXPOOL_COMPLEMENT`, `rust/shekyl-levin/src/payload/notifies.rs`) | the cover lane |
 | Header request | 2,391 B | derived: a request naming `MAX_LOCATOR_IDS` blocks, the sparse locator's length at the highest tip a height can hold: 10 newest, 63 doubling steps, genesis = 74 (`rust/shekyl-levin/src/payload/sync.rs`); one cell | the cover lane |
-| Block bodies reply | set per request | derived: the larger of `BODIES_RESPONSE_BYTES` and one largest body at the section bound over the span's sizes, plus framing (`response_bodies_cap`, `section_caps.rs`; `SO-D12u`) | the cover lane |
+| Body request | 65,494 B | derived: a request naming as many hashes as one cell holds, `MAX_BODIES_REQUESTED` = 2,046 (`rust/shekyl-levin/src/payload/sync.rs`; Rick, 2026-12-21); one cell. It is what a peer may ask, not what a node asks: a span names at most the free seats of the node's own arrival window, reported at run time | the cover lane |
+| Block bodies reply | set per request | derived: the larger of `BODIES_RESPONSE_BYTES`, which counts bodies as encoded (`encoded_body_len`), and one largest encoded body at the section bound over the span's sizes, plus the root and the two hash lists (`response_bodies_cap`, `section_caps.rs`; `SO-D12u`) | the cover lane |
 
 - Every cap gets a const assertion tying it to its derivation, as the derived caps already have.
 - The codec refuses a pool refill request naming more than `MAX_POOL_TXS` hashes on both sides. It refuses a missing-transactions request naming more than `MAX_BLOCK_TXS` indices on both sides, and chain sync closes a session whose announced body lists more transactions than that, rather than send a request the server must refuse.

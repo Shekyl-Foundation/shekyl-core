@@ -49,11 +49,12 @@ pub use section_caps::{
     new_bundle_cap, new_compact_block_cap, response_bodies_cap, ResponseBundleBodiesSize, TipCaps,
 };
 pub use sync::{
-    body_budget_bytes, plan_bodies, response_bodies_max_fields, response_bodies_max_objects,
+    encoded_body_len, plan_bodies, response_bodies_max_fields, response_bodies_max_objects,
     response_bodies_max_strings, response_bodies_max_txs, BodiesFormFault, BodyPlan, BodyPlanner,
     RequestBodies, RequestHeaders, ResponseBodies, ResponseHeaders, BODIES_RESPONSE_BYTES,
     CAP_REQUEST_BODIES, CAP_REQUEST_HEADERS, CAP_RESPONSE_HEADERS, HEADERS_RESPONSE_BYTES,
-    LOCATOR_DENSE, LOCATOR_FIRST_STEP, MAX_LOCATOR_IDS, MIN_TX_SECTION_BYTES,
+    LOCATOR_DENSE, LOCATOR_FIRST_STEP, MAX_BODIES_REQUESTED, MAX_LOCATOR_IDS,
+    MIN_BODY_SECTION_BYTES, MIN_BUNDLE_REFERENCE_LEN, MIN_TX_SECTION_BYTES,
     RESPONSE_HEADERS_MAX_STRINGS, SYNC_RATE_FLOOR,
 };
 pub use types::{BasicNodeData, CoreSyncData, PeerlistEntry};

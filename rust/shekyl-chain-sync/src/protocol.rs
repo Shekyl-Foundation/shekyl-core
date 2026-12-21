@@ -81,7 +81,7 @@ pub enum Event<K> {
     /// How many arrivals the entry can take.
     Room {
         /// Seats free.
-        seats: u32,
+        seats: usize,
     },
     /// The header request's deadline passed.
     Deadline {

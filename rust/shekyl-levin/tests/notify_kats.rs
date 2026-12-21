@@ -14,9 +14,9 @@ use shekyl_levin::{
     PortableMap, Received, RequestBodies, RequestBundleBodies, RequestCompactMissingTx,
     RequestHeaders, ResponseTxpoolComplement, ResponseTxpoolComplementSize, TxBlobEntry,
     CAP_REQUEST_COMPACT_MISSING_TX, CAP_RESPONSE_TXPOOL_COMPLEMENT, HASH_SIZE, MAX_BLOCK_TXS,
-    MAX_BUNDLE_BODY_REQUEST_COUNT, MAX_BUNDLE_REFERENCES, MAX_LOCATOR_IDS,
-    MAX_OBJECT_REQUEST_COUNT, MAX_POOL_TXS, NOTIFY_NEW_TRANSACTIONS,
-    NOTIFY_REQUEST_COMPACT_MISSING_TX, NOTIFY_RESPONSE_TXPOOL_COMPLEMENT,
+    MAX_BODIES_REQUESTED, MAX_BUNDLE_BODY_REQUEST_COUNT, MAX_BUNDLE_REFERENCES, MAX_LOCATOR_IDS,
+    MAX_POOL_TXS, NOTIFY_NEW_TRANSACTIONS, NOTIFY_REQUEST_COMPACT_MISSING_TX,
+    NOTIFY_RESPONSE_TXPOOL_COMPLEMENT,
 };
 use shekyl_portable_storage::{store_to_binary, Array, Section, Value};
 
@@ -328,7 +328,7 @@ fn a_hash_list_request_cap_is_its_largest_request() {
         (
             Command::RequestBodies,
             stored_len(&RequestBodies {
-                hashes: ids(MAX_OBJECT_REQUEST_COUNT),
+                hashes: ids(MAX_BODIES_REQUESTED as u64),
             }),
         ),
         (
@@ -341,7 +341,7 @@ fn a_hash_list_request_cap_is_its_largest_request() {
     for (command, len) in largest {
         assert_eq!(command.payload_cap(), PayloadCap::Fixed(len), "{command:?}");
         assert_eq!(
-            len > 65_522,
+            len > u64::try_from(shekyl_link::MAX_ONE_CELL_PAYLOAD).expect("fits"),
             command == Command::GetTxpoolComplement,
             "{command:?} against one cell body"
         );

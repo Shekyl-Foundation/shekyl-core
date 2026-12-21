@@ -418,8 +418,10 @@ support is that someone recalls deciding it is **bucket 4**, not bucket 2.
 > server holds, as an array of strings in no set order; the asker matches each
 > to its reference by the prunable hash it hashes to (§7.5). Bounded at the
 > codec, by count, at the same 500 on encode and decode; the response's
-> string and field caps count them (`BODY_STRINGS` = `1 + 2 × 500`,
-> `BODY_FIELDS` = 4), and their bytes count toward `BODIES_RESPONSE_BYTES`.
+> string and field limits are derived from the response's own length, each
+> bundle string taking at least a reference's fixed fields
+> (`MIN_BUNDLE_REFERENCE_LEN`), and their encoded bytes count toward
+> `BODIES_RESPONSE_BYTES`.
 > 2008 carries references only: a body the announcing node did not send is
 > fetched by 2016.
 
