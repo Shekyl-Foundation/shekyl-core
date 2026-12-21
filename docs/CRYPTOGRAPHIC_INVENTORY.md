@@ -205,7 +205,10 @@ and that label had no production caller. The RT-W8 refresh of the same date adds
 RPC channel's three: two mechanism-1 customizations,
 `shekyl/rpc-rendezvous-name-v1` and `shekyl/rpc-static-fingerprint-v1`, and
 one label in a new one-entry mechanism 7, `shekyl/rpc-channel-v1`, whose own
-bytes are mixed into the channel's Noise handshake as its prologue. The
+bytes are mixed into the channel's Noise handshake as its prologue. (That
+label is `shekyl/rpc-channel-v2` since 2026-12-21, when the channel's
+version changed with the node's progress record, `RPC_CHANNEL.md` `RT-O38`;
+`-v1` is retired, and the count is unchanged.) The
 2026-10-11 recount is that RT-W8 census plus the two mechanism-2 receipt
 infos named above. The 2026-10-12 refresh adds four mechanism-1
 customizations for the serve-credit bundle (`ARCHIVAL_SERVE_CREDIT_SPEC.md`

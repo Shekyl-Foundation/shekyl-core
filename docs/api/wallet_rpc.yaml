@@ -883,7 +883,18 @@ info:
   # state (Rick, 2026-12-21); neither is folded into BROADCAST or SWEPT. A
   # client of 0.47.1 that matched these exhaustively must add the arms.
   # api_version stays 1.
-  version: 0.48.0
+  #
+  # 0.53.0 (0.49.0 to 0.52.0 are #1916's, #1918's, #1958's and #1963's):
+  # any daemon operation can answer -29230 CHANNEL_SILENT. The node sends a
+  # progress record every 30 seconds while a call runs (RPC_CHANNEL.md
+  # RT-O38), and a wallet that hears nothing at all for 90 seconds while it
+  # waits for an answer ends the connection and says so. It was
+  # -29223 CHANNEL_CLOSED, after an hour, though the node had closed
+  # nothing. A client of 0.48.0 that matched the channel codes
+  # exhaustively must add the arm. The channel's version changes with it:
+  # a wallet and the node it reaches update together, and one that has not
+  # answers -29217 CHANNEL_NOT_RECOGNISED. api_version stays 1.
+  version: 0.53.0
   description: >
     JSON-RPC 2.0 interface served by `shekyl-wallet-rpc` (Phase 4 of the
     wallet rewrite; replaces the C++ `wallet_rpc_server`). One wallet-bearing
@@ -1270,6 +1281,7 @@ components:
         - -29227   # CHANNEL_RUNTIME_GONE
         - -29228   # WALLET_BEHIND
         - -29229   # DAEMON_SYNCING
+        - -29230   # CHANNEL_SILENT
         - -29300   # PROOF_MALFORMED
         - -29301   # PROOF_TX_SECRET_UNAVAILABLE
         - -29302   # PROOF_NO_PROVABLE_OUTPUTS
@@ -1906,6 +1918,7 @@ components:
           -29227 CHANNEL_RUNTIME_GONE  This program's connection to the node has stopped working and cannot be opened again. Restart the program.
           -29228 WALLET_BEHIND  any gate: AT_TIP method: the wallet is further behind the daemon than it waits for, and is catching up. Ask again when it has; get_height shows its progress, and refresh waits for it. A wallet whose scans are failing answers the scan's failure instead. data: {"wallet_height", "daemon_height", "blocks_behind"}
           -29229 DAEMON_SYNCING  any gate: AT_TIP method, refresh and rescan_blockchain: the daemon is still synchronizing, so the wallet has no tip to catch up to. Ask again when the daemon has synchronized. Nothing was read or changed.
+          -29230 CHANNEL_SILENT  The node sent nothing while the call waited for its answer, and the wallet ended the connection. The node may have stopped, or the connection to it may have failed. Check its status before repeating a submission.
           -29214 DAEMON_IS_A_SERVICE      any daemon operation: this
                                           computer's node runs as a
                                           service. data: {"view": address

@@ -231,10 +231,28 @@ fn long_term_key_used() {
     LONG_TERM_USES.with(|count| count.set(count.get() + 1));
 }
 
+// The label a test's peer of another channel version starts from, on this
+// thread, in place of `crate::CHANNEL_DST`.
+#[cfg(test)]
+thread_local! {
+    static OTHER_VERSION: std::cell::Cell<Option<&'static [u8]>> =
+        const { std::cell::Cell::new(None) };
+}
+
 /// The state both sides start from: the protocol name, the prologue, and the
 /// pre-message `<- s`.
 fn initial_state(network_id: &NetworkId, daemon: &StaticPublic) -> SymmetricState {
-    let mut sym = SymmetricState::new(PROTOCOL_NAME, &prologue(network_id));
+    // A test that plays a peer of another channel version starts from that
+    // version's label and the network id.
+    #[cfg(test)]
+    if let Some(label) = OTHER_VERSION.with(std::cell::Cell::get) {
+        return state_under(&[label, network_id.as_slice()].concat(), daemon);
+    }
+    state_under(&prologue(network_id), daemon)
+}
+
+fn state_under(prologue: &[u8], daemon: &StaticPublic) -> SymmetricState {
+    let mut sym = SymmetricState::new(PROTOCOL_NAME, prologue);
     sym.mix_hash(daemon.x25519());
     sym.mix_hash(daemon.mlkem_ek());
     sym
@@ -1190,6 +1208,47 @@ mod tests {
         }
         let honest = PublicKey::from(&draw_x25519(&mut OsRng).unwrap()).to_bytes();
         assert!(dh(&secret, &honest).is_some());
+    }
+
+    /// Run `step` as a peer whose channel version is `label`.
+    fn as_version<T>(label: &'static [u8], step: impl FnOnce() -> T) -> T {
+        OTHER_VERSION.with(|other| other.set(Some(label)));
+        let out = step();
+        OTHER_VERSION.with(|other| other.set(None));
+        out
+    }
+
+    /// **A peer of another channel version fails at message 1, whichever
+    /// side it is** (`RPC_CHANNEL.md` `RT-O38`, the version: a clean break).
+    /// The label is in the prologue, so the two sides start from different
+    /// handshake hashes and message 1's tag does not verify. The node
+    /// answers nothing, which the client reports as it reports a wrong
+    /// bundle or another network (§4.5). The label here is the retired
+    /// version's, kept as this test's other side and used nowhere else.
+    /// Red edit: leave `CHANNEL_DST` at the retired label, and the first
+    /// assertion fails.
+    #[test]
+    fn a_peer_of_another_channel_version_fails_at_message_1() {
+        use super::support::{read1, NETWORK};
+        const RETIRED: &[u8] = b"shekyl/rpc-channel-v1";
+        assert_ne!(crate::CHANNEL_DST, RETIRED);
+        let daemon = StaticKeypair::generate().unwrap();
+        let client = StaticKeypair::generate().unwrap();
+        let message1 = || Client::start(&NETWORK, &client, daemon.public()).unwrap().1;
+
+        // A client of the retired version, a node of this one.
+        let old = as_version(RETIRED, message1);
+        assert_eq!(read1(&daemon, &old).err(), Some(HandshakeError::Message1));
+        // A client of this version, a node of the retired one.
+        let new = message1();
+        assert_eq!(
+            as_version(RETIRED, || read1(&daemon, &new)).err(),
+            Some(HandshakeError::Message1)
+        );
+        // Two peers of one version agree, so the label alone is what the
+        // refusals above turned on.
+        assert!(read1(&daemon, &message1()).is_ok());
+        assert!(as_version(RETIRED, || read1(&daemon, &message1())).is_ok());
     }
 
     /// Rule 35: the secrets this module holds wipe themselves when dropped.

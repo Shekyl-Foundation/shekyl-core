@@ -37,7 +37,11 @@ mod static_public;
 /// First part of the handshake prologue. Not a hash customization: the bytes
 /// themselves are mixed into the handshake transcript, followed by the
 /// network id.
-pub const CHANNEL_DST: &[u8] = b"shekyl/rpc-channel-v1";
+///
+/// The label is the channel's version. Every session of this version reads
+/// and sends progress records (`RPC_CHANNEL.md` `RT-O38`), and a peer of
+/// another version fails at message 1: there is no mixed-version operation.
+pub const CHANNEL_DST: &[u8] = b"shekyl/rpc-channel-v2";
 
 /// cSHAKE256 customization of [`static_fingerprint`].
 pub const STATIC_FINGERPRINT_DST: &[u8] = b"shekyl/rpc-static-fingerprint-v1";

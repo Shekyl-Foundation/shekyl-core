@@ -948,8 +948,9 @@ drives it):
 
 ### 4.4 Binding and record layer
 
-- **Prologue:** a registered customization (`shekyl/rpc-channel-v1`,
-  registered in `CRYPTO_DOMAIN_REGISTRY.tsv` by RT-W8) followed by the network id
+- **Prologue:** a registered customization (`shekyl/rpc-channel-v2`,
+  registered in `CRYPTO_DOMAIN_REGISTRY.tsv`; the label is the channel's
+  version, `RT-O38`) followed by the network id
   (`shekyl/p2p-network-id-v1`, already derived from genesis). The bytes
   (RT-O14, ruled 2026-10-09): the customization string, then the 16-byte
   network id, with no separator and no length prefix — the first part is a
@@ -3311,8 +3312,31 @@ the ruling: it starts with the inventory of item 4 and that inventory's
 failing test, and gives `Pool::send` a limit of its own, before any
 progress record is sent.
 
-**Not built.** `rg 'PROGRESS_INTERVAL|PROGRESS_MISSED|rpc-channel-v2' rust/`
-returns nothing until `RT-W16` lands.
+**Built** (`RT-W16`). The record is `shekyl-noise`'s
+(`ClassedSealer::seal_progress`, `rust/shekyl-noise/src/classed.rs`). The
+node's sender is the one-message wrapper
+(`rust/shekyl-daemon-rpc/src/channel/message.rs`), which reads the running
+call's limit from the call watch. The client's reading, its limit on
+silence and both constants are the record stream's
+(`RecordStream::expect_progress`, `rust/shekyl-rpc-stream/src/lib.rs`),
+and every session is told to expect records where the handshake ends
+(`rust/shekyl-rpc-transport/src/channel/handshake.rs`).
+
+Two things the build settled inside the ruling:
+
+- *What the caller is told.* A session that its own client ended at
+  `PROGRESS_MISSED` is not "the node closed the connection". It is a
+  fault of its own, `ChannelFault::Silent`: "The node sent nothing while
+  the call waited for its answer, and the wallet ended the connection. The
+  node may have stopped, or the connection to it may have failed. Check
+  its status before repeating a submission." The wallet's code is
+  `-29230 CHANNEL_SILENT`, and the tunnel answers 504 as it does for a
+  call's own limit. The pool does not dial to look for a revocation after
+  it, since the node closed nothing.
+- *hyper's flush.* hyper flushes its connection on every turn of its
+  loop. While a call runs the wrapper answers that flush itself, so a
+  progress record whose write has failed is not reported to hyper there:
+  it would drop a call that finishes (item 6).
 
 ---
 
@@ -3505,4 +3529,4 @@ not only the daemon's owner.
 | RT-W13 | The check that §11.2 is empty: every row gone, no reader of a deleted flag or field left | lands with RT-W10; re-run after RT-W12 and RT-W14 | **authorized 2026-12-06** (Rick). After RT-W12: §11.2 holds RT-W14's row alone, and no name RT-W12's pull requests or the one-latch pair deleted is read anywhere in core or the GUI wallet (the sweep and its command are in the [RT-W12 pre-flight](RPC_CHANNEL_RT_W12_PREFLIGHT.md#acceptance-and-the-rt-w13-sweep-2026-12-11)). After RT-W14 (2026-12-18): §11.2 is empty, and no name RT-W14's merges deleted is read in core or the GUI wallet ([RT-W14 pre-flight](RPC_CHANNEL_RT_W14_PREFLIGHT.md#51-the-record-2026-12-18)) |
 | RT-W14 | Service mode (RT-16): the declared-mode switch; console key and its offline reset; enroll at install; machine-wide rendezvous (on Windows a value under `HKLM\SOFTWARE\Shekyl\Rendezvous`: the installer creates the key once, together with the service account, with its final DACL, owner Administrators or SYSTEM, every account may read, only the service account, Administrators and SYSTEM may write, and no installer amends an existing key's DACL; the daemon checks it and never creates it; §7.1, Rick 2026-11-18); Windows service under a virtual account and its installer step (service first, fresh data home never adopted, inheritance broken); Linux unit under a dedicated user; machine-wide data home and ACL; Tor as the service's child; side-by-side refusal | RT-W10, RT-P8, the Rust process entry (the daemon-configuration cutover, PR #1066) | **authorized 2026-12-10** (Rick); design and steps in [`RPC_CHANNEL_RT_W14_PREFLIGHT.md`](RPC_CHANNEL_RT_W14_PREFLIGHT.md), with one subkey per network under `Rendezvous` on Windows (ruled 2026-12-10); RT-P8 items 5–8 hold the label on its Windows steps |
 | RT-W15 | R8: `shekyl-cli` serves the daemon console (`INPUT_GRAMMAR.md` §13), on `shekyl-rpc-client` and `shekyl-rpc-types` (RK-D1, `RPC_WIRE.md`); the Rust console's renderers move into it with their tests; its private HTTP client, its reply types and its free-text status matching go; the C++ console, `shekyld <command>`'s client mode and `rpc_client.h` are deleted | — | **LANDED 2026-11-03** (PR #1259). A refusal is the error class and the diagnostic code. The daemon client now posts on the owner's leg or an enrolled channel, and the wallet session's agent is the transport's `wallet_http` (RT-W12). |
-| RT-W16 | The node's progress record (`RT-O38`, §10). In this order: the inventory that every way a client sends a request on a channel names a time limit, with the test that fails when one does not; a limit of its own for `Pool::send`; then the record (the reserved occupancy value in the smallest class, 529 bytes), sent by the node's side of a session every `PROGRESS_INTERVAL` while a call runs, and the client's `PROGRESS_MISSED` limit on silence; the prologue `shekyl/rpc-channel-v2`, with no mixed-version operation. Build conditions: new known answers in `shekyl-noise`; a test that the P2P framer refuses the value; a test that a progress record out of place ends the session; a test that a call marked `Finishes` whose progress write stalls still completes. RT-P11 is run before it lands and sets `PROGRESS_MISSED` | RT-W12 (the clients on the channel) | **authorized 2026-12-21** (Rick, with the ruling of `RT-O38`). Not built |
+| RT-W16 | The node's progress record (`RT-O38`, §10). In this order: the inventory that every way a client sends a request on a channel names a time limit, with the test that fails when one does not; a limit of its own for `Pool::send`; then the record (the reserved occupancy value in the smallest class, 529 bytes), sent by the node's side of a session every `PROGRESS_INTERVAL` while a call runs, and the client's `PROGRESS_MISSED` limit on silence; the prologue `shekyl/rpc-channel-v2`, with no mixed-version operation. Build conditions: new known answers in `shekyl-noise`; a test that the P2P framer refuses the value; a test that a progress record out of place ends the session; a test that a call marked `Finishes` whose progress write stalls still completes. RT-P11 is run before it lands and sets `PROGRESS_MISSED` | RT-W12 (the clients on the channel) | **authorized 2026-12-21** (Rick, with the ruling of `RT-O38`). Built in five steps, one pull request each (`RPC_CHANNEL_RT_W16_PREFLIGHT.md` §5) |

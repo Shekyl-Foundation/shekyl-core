@@ -156,3 +156,23 @@ version string in the same pull request that first sends a record.
 | 5 | `RT-P11` on an onion leg to the floor device, then `PROGRESS_MISSED` set by the pre-fixed rule | The probe's record under `docs/benchmarks/` |
 
 Step 5 runs on the branch of step 4, before it merges.
+
+**Built in step 4**, beyond the table's row:
+
+- The stream holds the client's rule from the node's side too: it seals a
+  progress record only after the peer has asked and before a byte of the
+  answer (`RecordStream::begin_progress`,
+  `rust/shekyl-rpc-stream/src/lib.rs`). The wrapper knows the rest: that
+  the whole request has arrived, and the running call's limit.
+- A call with the limit a caller gets by naming none, one interval, sends
+  no record: the `n`th is due `n` intervals after the request's last
+  byte, and only inside the call's limit
+  (`a_call_of_one_interval_sends_no_progress`,
+  `a_call_sends_no_progress_past_its_own_limit`,
+  `rust/shekyl-daemon-rpc/src/channel/tests/progress.rs`).
+- A session ended at `PROGRESS_MISSED` is a fault of its own,
+  `ChannelFault::Silent`, with the wallet code `-29230 CHANNEL_SILENT`
+  (`RPC_CHANNEL.md` §10, `RT-O38`, "Built").
+- A peer of the other version fails at message 1, whichever side it is
+  (`a_peer_of_another_channel_version_fails_at_message_1`,
+  `rust/shekyl-rpc-channel/src/handshake.rs`).

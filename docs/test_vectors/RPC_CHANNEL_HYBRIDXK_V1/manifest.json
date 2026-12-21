@@ -10,5 +10,5 @@
   ],
   "oracle": "clatter =2.3.0, default features off, RustCrypto ml-kem as locked",
   "regeneration_command": "cargo test -p shekyl-rpc-channel-xcheck --test hybrid_xk regenerate -- --ignored",
-  "vectors_sha3_256_hex": "5f23a7bd8b349604804040cc55ccd1793565cd72cd37e009e897f0b05b571a9e"
+  "vectors_sha3_256_hex": "7c3d41fbe698b2ee8e43e5cf4a2e98954bbd2dd5b09756018071ae3ad1eb6274"
 }
