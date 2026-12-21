@@ -332,6 +332,14 @@ limited to 300 Mbit/s down and 20 Mbit/s up. Report that distribution
 separately, as well as any second residential line. The ledger is awaiting
 the transfer capture.
 
+The [December 21 commissioning pilot](ba_t49_residential_pilot_20261221T193044Z.json)
+completed six of eight cold and compact transport exchanges over two onion
+peers. Two EU connection attempts timed out after 75 s. For a common clock
+in both directions, divide cold payload bytes by `elapsed_to_ack_s`, measured
+on the Pi. The raw `Bps` field uses the receiver's interval. The compact
+probe reproduces the production serializer's frame sizes and round trip on
+a private byte stream. Its timing excludes node processing.
+
 At each zone-run size, measure full cold transfer and compact propagation with
 1% and 10% missing transaction bytes. Record actual missing transaction counts
 and bytes, section-reference and missing-body bytes, direction, elapsed time,
