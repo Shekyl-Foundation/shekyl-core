@@ -33,8 +33,17 @@ not projected). The input-count cells are `shekyl-wire`'s
 **Zone decision run, registered 2026-12-21.** From a fresh checkout of the
 fetched `origin/dev` on the claimed floor device, stop the node and run
 `scripts/bench/gap7_pi4_gate.sh zone LAYERS HEIGHT HASH`. Read the spend
-layers at that alpha.13 reference block before stopping the node. The fee
-fixture's December 20 observation was three layers at the wallet reference.
+layers at that alpha.13 reference block before stopping the node. On
+December 21 the live chain had 74,517 leaves at tip 4,347 (hash
+`4ffa1a88913b6b8d979416ac7704a1353e506d711916059b44c5623d7e7257c6`).
+The wallet reference was 4,341 (hash
+`39da52e57265da0b74899672f89a33abe59b09041502d456ce195fe141f2b9b6`).
+The pinned fee fixture records 65,027 leaves at height 3,503, whose hash
+was rechecked on this chain. Both leaf counts lie strictly above 25,992
+and at or below 467,856. The intervening reference therefore has **four
+proof layers** by `layer_count_for_leaves`. The daemon's `curve_show.layers`
+is the stored depth above the leaf layer, three on this interval.
+`TreeDepth::fcmp_layers` includes the leaf layer. Supply `4` to GAP-7.
 The driver runs the fixture pins and the GAP-7 fills in a 4 GiB scope.
 It writes one dated JSON capture after checking the full matrix and RandomX.
 
