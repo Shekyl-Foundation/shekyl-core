@@ -53,7 +53,7 @@ pub const ALARM_RETRY: Duration = Duration::from_secs(1);
 ///
 /// `Assumption` (Rick, 2026-12-20): written down, not derived. At 1.33 s
 /// of CPU per header on the floor device and its 4 permits, a job is about
-/// 85 s, so a new node is `Behind` about a minute and a half after its
+/// 85 s, so a node is `Behind` at most about a minute and a half after its
 /// first headers arrive; HA-R8's worst wait for a cache place, one job plus
 /// one build, is about 87 s. It divides the seed epoch, and jobs are laid
 /// on the seed schedule ([`opens_proof_job`]), so each epoch is a whole
@@ -198,7 +198,7 @@ pub struct Sync<K, R> {
     pub(crate) opening: Opening,
 }
 
-/// The opening (CS-Q2 step 8, Rick 2026-11-01).
+/// The opening (CS-Q2 step 8, Rick 2026-11-01; (b) amended 2026-12-20).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Opening {
     /// No session is open.

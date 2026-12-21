@@ -13,7 +13,8 @@ use shekyl_types::{BlockHeight, ChainCount};
 /// What sync publishes. Derived on every change from verified work, the
 /// sessions, the operator's [`Declaration`], the opening and the fill. A
 /// claim's value never appears here: a claim can only hold the opening
-/// `NoView`, until the first session's header deadline.
+/// `NoView`, until the first session's header deadline. Past it, only the
+/// headers delivered by then hold it, until they are proven.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SyncState {
     /// No verified view of the network: an open network with no session,
