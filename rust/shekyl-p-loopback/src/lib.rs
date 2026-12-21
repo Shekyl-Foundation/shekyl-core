@@ -206,7 +206,11 @@ pub async fn client_through(target: SocketAddr, timeouts: Timeouts) -> PFetchCli
 ///
 /// Returns the proxy's loopback address. The accept loop runs until the
 /// listener closes, which is process end in a test.
-async fn spawn_forwarder(target: SocketAddr) -> SocketAddr {
+///
+/// # Panics
+///
+/// Panics if the shim cannot bind a loopback port.
+pub async fn spawn_forwarder(target: SocketAddr) -> SocketAddr {
     let listener = TcpListener::bind("127.0.0.1:0")
         .await
         .expect("bind socks shim");

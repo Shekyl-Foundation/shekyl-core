@@ -144,8 +144,11 @@ pub use plan::{
 /// discarded shard can fail (`MARKET_STAKE_ENTRY.md` `SL-D11`, `SL-D18`):
 /// [`PlanWait`] gains `ShardUnavailable`, `ShardFetchBusy` and
 /// `NodeTorOff`. A v18 file is refused.
+/// **v20** tells the node's own Tor being down apart from holders that did
+/// not serve the shard (`MARKET_STAKE_ENTRY.md` `SL-D18`): [`PlanWait`]
+/// gains `NodeTorDown`. A v19 file is refused.
 /// Pre-genesis: refuse, don't migrate.
-pub const PENDING_POST_VERSION: u32 = 19;
+pub const PENDING_POST_VERSION: u32 = 20;
 
 /// Dispatch state of a pending bond post. The WI-2 assemble path writes only
 /// [`Self::Pending`]; WI-3's block-timed dispatch driver owns the

@@ -208,7 +208,8 @@
 #                                                   not-offered and busy are
 #                                                   -29534..-29537, not final
 #                                                   and no holder -29548 and
-#                                                   -29549, never an
+#                                                   -29549, the node's own
+#                                                   Tor down -29558, never an
 #                                                   empty result)
 #   SPECIFIED (WR-Q2 — staking outcomes a user can see):
 #     acknowledge_staking_outcome                  (clear the staking
@@ -366,8 +367,8 @@
 #                            retired) and -29523..-29527 and -29529 on
 #                            `collect_unstaked` (PR-C; -29513 is shared by
 #                            the exit pair); -29530..-29533 are a staker's
-#                            open-time refusals; -29534..-29537, -29548
-#                            and -29549 live on
+#                            open-time refusals; -29534..-29537, -29548,
+#                            -29549 and -29558 live on
 #                            `get_shard_view` (SV-D); rest reserved — never
 #                            reuse an allocated code)
 #   -29600..-29699           payment requests (RESERVED range)
@@ -843,7 +844,15 @@ info:
   # STAKE_DAEMON_MISMATCH. shard_alarm's refill value discarded becomes
   # unheld (the node had discarded it and nobody holds it); the next pass
   # asks again, as for failed. api_version stays 1.
-  version: 0.44.0
+  # 0.45.0: get_shard_view and stake gain -29558 SHARD_NODE_TOR_DOWN: the
+  # daemon runs with Tor on and its own Tor was down, so it could not fetch
+  # the shard (the daemon's shard.tor-down). Nobody was dialled. Transient.
+  # It was -29535 with a tor-down for every holder the fetch would have
+  # tried; tor-down among the outcomes now means only a Tor lost while the
+  # fetch ran, and is the last one. -29535's detail says a failure that
+  # ended several attempts once, with its count; outcomes still lists every
+  # attempt. api_version stays 1.
+  version: 0.45.0
   description: >
     JSON-RPC 2.0 interface served by `shekyl-wallet-rpc` (Phase 4 of the
     wallet rewrite; replaces the C++ `wallet_rpc_server`). One wallet-bearing
@@ -1299,6 +1308,7 @@ components:
         - -29547   # STAKE_FUNDING_REANCHORED
         - -29548   # SHARD_NOT_FINAL
         - -29549   # SHARD_NO_HOLDER
+        - -29558   # SHARD_NODE_TOR_DOWN
         - -29800   # MSG_SIG_VERIFY_FAILED
         - -29801   # MSG_SIG_CORRUPTED
         - -29802   # MSG_SIG_UNSUPPORTED_SCHEME
@@ -1450,7 +1460,10 @@ components:
           -29106 SUBMIT_REJECTED          submit: definite daemon rejection
                                           (data carries the SubmitVerdict
                                           projection per DAEMON_SUBMIT_VERDICT
-                                          §2.5)
+                                          §2.5; the message is the cause in
+                                          words, without what to do next,
+                                          which depends on what the client
+                                          did with the reservation)
           -29107 SUBMIT_AMBIGUOUS         submit: transport-level RpcError.
                                           The send may be on the network:
                                           the wallet holds its inputs,
@@ -2194,9 +2207,12 @@ components:
                                           tried, how many attempts that took
                                           (a redial is another attempt), one
                                           word for how each attempt ended in
-                                          dial order, and the same in one
-                                          sentence. The words are timeout,
-                                          unreachable, cut-short, tor-down,
+                                          dial order, and one sentence that
+                                          says each way they ended once, with
+                                          how many. The words are timeout,
+                                          unreachable, cut-short, tor-down
+                                          (the daemon's own Tor was lost
+                                          while it fetched),
                                           missing, refused, faulted,
                                           unsigned, malformed,
                                           bad-countersignature, mismatch. No
@@ -2215,9 +2231,9 @@ components:
                                           shard its node had discarded: the
                                           daemon was
                                           already running as many shard
-                                          fetches as it may, one for
-                                          bounded callers and two in all
-                                          (bound.shard); a view it
+                                          fetches as it may: one for its
+                                          bounded callers, and one handoff
+                                          whoever asks (bound.shard); a view it
                                           already held would have answered.
                                           Transient — retry shortly
           -29538 STAKE_SCAN_BEHIND        stake: the persona scan has not
@@ -2293,6 +2309,15 @@ components:
                                           there is nobody to fetch it from
                                           (the daemon's shard.unheld). data
                                           is {shard_id, detail}
+          -29558 SHARD_NODE_TOR_DOWN      get_shard_view, and stake for a
+                                          shard its node had discarded: the
+                                          daemon runs with Tor on and its own
+                                          Tor was down, so it could not fetch
+                                          the shard (the daemon's
+                                          shard.tor-down). It says nothing
+                                          about the shard or its holders.
+                                          Transient — retry once the node's
+                                          Tor is running. data is {detail}
           -29800 MSG_SIG_VERIFY_FAILED    verify_message: well-formed,
                                           checksum-intact, and NOT a valid
                                           signature by that address over

@@ -15,6 +15,8 @@
 //! pulling in the other (`docs/design/RPC_CHANNEL.md` RT-15, §7.1).
 //!
 //! - [`effective_uid`] (Unix): this process's effective user id.
+//! - [`process_is_running`] (Unix): whether a pid names a process, for a
+//!   sweep of what an ended process left in the account's directories.
 //! - [`session_dir`]: the account's per-user session directory, where a
 //!   run-as-me daemon's owner's socket lives on Unix.
 //! - [`account_root`]: the account's root for a rendezvous: the session
@@ -66,6 +68,22 @@ pub mod test_fixture;
 pub fn effective_uid() -> u32 {
     // SAFETY: no preconditions; returns the effective user id.
     unsafe { libc::geteuid() }
+}
+
+/// Whether a process with this pid exists. One another account owns answers
+/// `EPERM` and is running. A number no process can have is not.
+#[cfg(unix)]
+#[must_use]
+#[allow(unsafe_code, reason = "kill has no safe wrapper in std")]
+pub fn process_is_running(pid: u32) -> bool {
+    // Zero and the negative numbers name process groups, not a process.
+    let Some(pid) = libc::pid_t::try_from(pid).ok().filter(|pid| *pid > 0) else {
+        return false;
+    };
+    // SAFETY: signal 0 delivers nothing; the call only checks the pid, which
+    // is positive, so it names one process.
+    let answered = unsafe { libc::kill(pid, 0) };
+    answered == 0 || std::io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH)
 }
 
 /// The account's per-user session directory, from the platform's own

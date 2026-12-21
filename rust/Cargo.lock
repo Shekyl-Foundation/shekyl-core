@@ -2998,6 +2998,7 @@ dependencies = [
  "shekyl-store-image",
  "shekyl-types",
  "shekyl-units",
+ "shekyl-win-sec",
  "shekyl-wire",
  "tempfile",
  "toml",
@@ -3043,6 +3044,7 @@ dependencies = [
  "shekyl-transport-layer",
  "shekyl-types",
  "shekyl-wire",
+ "tempfile",
  "tokio",
  "tracing",
 ]
@@ -4129,6 +4131,7 @@ dependencies = [
  "shekyl-pow-randomx",
  "shekyl-processor-budget",
  "shekyl-relay",
+ "shekyl-rpc-stream",
  "shekyl-rpc-types",
  "shekyl-runtime",
  "shekyl-store-codec",
@@ -4285,6 +4288,7 @@ dependencies = [
  "shekyl-runtime",
  "shekyl-thread-priority",
  "shekyl-types",
+ "socket2",
  "subtle",
  "tokio",
 ]

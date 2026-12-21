@@ -19,6 +19,9 @@ shekyl-p-store = { path = "../shekyl-p-store" }
 # hardening shape this crate productionizes: net + io-util for the loopback
 # listener, sync for the in-flight semaphore, time for the per-step bounds.
 tokio = { version = "1", default-features = false, features = ["net", "io-util", "rt", "time", "sync"] }
+# The listener's send-buffer size (`serve.rs`, `SEND_BUFFER_BYTES`): tokio sets
+# it only on a socket it has not bound yet.
+socket2 = "0.6"
 # SF-D8 countersignature: the 112-byte transcript and the ±2-block anchor
 # gate are consensus constants owned by the retention crate (`pass_anchor`);
 # the serve side builds the same bytes the verifier recomputes. Retention

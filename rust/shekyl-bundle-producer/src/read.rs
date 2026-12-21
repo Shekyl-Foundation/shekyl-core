@@ -164,8 +164,8 @@ pub async fn attempt_due<F: ShardFacts, H: HolderSource>(
 /// The scheduler dials only the named persona on a nonce read, so the
 /// attempts are that persona's, in order, and the last one is how the
 /// read ended. A stall there is stall-class. Anything the requester could
-/// not do before dialling — its own facts, its anchor — completed no
-/// exchange either, and is read again the same way.
+/// not do before dialling — its own facts, its anchor, its own Tor —
+/// completed no exchange either, and is read again the same way.
 #[must_use]
 pub fn classify(failure: &ReadFailure) -> ReadOutcome {
     match failure {
@@ -177,7 +177,8 @@ pub fn classify(failure: &ReadFailure) -> ReadOutcome {
         | ReadFailure::Draw(_)
         | ReadFailure::Open { .. }
         | ReadFailure::NoAnchor { .. }
-        | ReadFailure::NoHolders { .. } => ReadOutcome::Stall,
+        | ReadFailure::NoHolders { .. }
+        | ReadFailure::TorDown => ReadOutcome::Stall,
     }
 }
 
