@@ -146,20 +146,21 @@ crate::rpc_methods! {
 /// the node refuses one at the envelope, at once, and no limit is taken
 /// from its members.
 ///
+/// The body is decoded as the node decodes it (`serde_json::Value`, an
+/// object's `method` member), so the method read here is the one the node
+/// dispatches: an escape in the name is decoded, and of a repeated member
+/// the last stands.
+///
 /// This is for a forwarder, which holds the request as bytes; a caller
 /// that names a method by its type reads the limit from the type.
 #[must_use]
 pub fn within_of(body: &[u8]) -> std::time::Duration {
-    /// The one member read. Borrowed, so a large body is not copied; a
-    /// name with an escape in it is no method's name.
-    #[derive(serde::Deserialize)]
-    struct Named<'a> {
-        #[serde(borrow)]
-        method: Option<&'a str>,
-    }
-    serde_json::from_slice::<Named<'_>>(body)
-        .ok()
-        .and_then(|named| named.method)
+    let Ok(serde_json::Value::Object(envelope)) = serde_json::from_slice(body) else {
+        return CALL_WITHIN;
+    };
+    envelope
+        .get("method")
+        .and_then(serde_json::Value::as_str)
         .and_then(Id::of)
         .map_or(CALL_WITHIN, |id| id.row().within)
 }
@@ -196,8 +197,9 @@ mod tests {
     /// reads, each for as long as the node may spend fetching; every other
     /// call takes the common limit. A request the table does not name takes
     /// the common limit too, and so does anything that is not one request.
-    /// Red edit: give `shard_show` the common limit, or let an unknown
-    /// method wait as long as a handoff.
+    /// Red edit: give `shard_show` the common limit, let an unknown
+    /// method wait as long as a handoff, or read the name some other way
+    /// than the node does.
     #[test]
     fn each_call_has_a_limit_and_only_the_shard_reads_a_long_one() {
         let long: Vec<(&str, std::time::Duration)> = TABLE
@@ -223,6 +225,20 @@ mod tests {
         assert_eq!(within_of(batch.as_bytes()), CALL_WITHIN);
         assert_eq!(within_of(b"not json"), CALL_WITHIN);
         assert_eq!(within_of(br#"{"method":7}"#), CALL_WITHIN);
+        // The node's reading: an escaped name is the name, and the last of
+        // a repeated member stands.
+        assert_eq!(
+            within_of(br#"{"method":"shard\u005fshow"}"#),
+            SHARD_SHOW_WAIT
+        );
+        assert_eq!(
+            within_of(br#"{"method":"version","method":"shard_show"}"#),
+            SHARD_SHOW_WAIT
+        );
+        assert_eq!(
+            within_of(br#"{"method":"shard_show","method":"version"}"#),
+            CALL_WITHIN
+        );
     }
 
     /// Every name in the table holds the kind its last term requires, and

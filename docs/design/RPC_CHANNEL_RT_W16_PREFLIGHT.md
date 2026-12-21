@@ -96,10 +96,16 @@ tunnel. The ruling gives it a limit of its own. What is the limit?
 table carries the longest its call may take, and the node and the tunnel
 read that one table. The tunnel reads the method name from the request it
 forwards, as it already reads a submission from it (`is_submission`), and
-applies that row's limit. The wallet's callers take their `within` from
-the same row, so `SHARD_SHOW_WAIT` is named once.
+applies that row's limit. The wallet's handoff takes its `within` from
+`shard_show`'s row, so `SHARD_SHOW_WAIT` is named once. The wallet's
+other callers keep the bound of the connection they call on, which is
+never longer than their method's row; `get_shard_view` is one, and waits
+its connection's bound for a `shard_fetch` whose row allows the node's
+whole fetch budget.
 
-- **A method the table does not have** takes `CALL_WITHIN`.
+- **A method the table does not have** takes `CALL_WITHIN`. The tunnel
+  decodes the request as the node does, so the name it reads is the one
+  the node dispatches (`within_of`).
 - **A batch** names no method. The node refuses one at the envelope ("one
   request per message; a batch is refused",
   `rust/shekyl-daemon-rpc/src/handlers/rpc.rs`), so through the tunnel it
@@ -118,8 +124,8 @@ the same row, so `SHARD_SHOW_WAIT` is named once.
 - **The values** are the ones callers already wait: `CALL_WITHIN` (30 s)
   for every method but the two shard reads, `SHARD_SHOW_WAIT` for
   `shard_show`, and for `shard_fetch` the same fetch budget and
-  `CALL_WITHIN` for its small answer (`SHARD_FETCH_WAIT`). No figure is
-  new (`each_call_has_a_limit_and_only_the_shard_reads_a_long_one`,
+  `CALL_WITHIN` for its small answer (`SHARD_FETCH_WAIT`, the one new
+  name; it is a sum of two figures the tree had) (`each_call_has_a_limit_and_only_the_shard_reads_a_long_one`,
   `rust/shekyl-rpc-types/src/wire/mod.rs`).
 - **The node's reading** comes with its sender in step 4: it sends
   progress records for a call no longer than that call's row allows. In
