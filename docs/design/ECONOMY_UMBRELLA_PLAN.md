@@ -435,6 +435,14 @@ changes with this section.
 
 ### 4.3 The volume signal and the zone, one grid (Rick, 2026-11-15)
 
+**UPDATE 2026-12-21, Rick's direction of 2026-12-20.** Bring finding G's
+[zone and fee decision table](ZONE_DECISION_TABLE.md) forward between
+the free-entry comparison (#1946) and the bond sweep plan. Rick rules
+the zone, reference weight, transaction limit, block maximum and timing
+of shard sizing first. This supersedes the order in §4.1 and the EUP-5
+row for this table. The full assessment, FL-R13 and the other EUP-5
+derivations stay open.
+
 **Rick's.** The design load stays 30 2-in/2-out spends a block until the
 sim derives otherwise, he expects the zone near 90 of them, redoing the PB
 rows, fixtures, Chain P and the fee derivation when the number changes is
