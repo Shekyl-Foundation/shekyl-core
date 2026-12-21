@@ -1825,12 +1825,15 @@ async fn gf7_emits_bond_post_dispatched_per_submit() {
 /// tick's tip (a block between the seed and the tick, the loop before), and
 /// the first tick sends nothing; seal beside a post still selectable, and
 /// the second slot's post loses the second tick to the resend and is never
-/// sent. Then the persona's next round: its terminal record holds the slot
-/// to its end date (BD-Q3 Rule 2), so nothing is sealed while the scan is one
+/// sent. Then the slot's next round: its terminal record holds the slot to
+/// its end date (BD-Q3 Rule 2), so nothing is sealed while the scan is one
 /// block short of it, and the tick whose scan covers it releases the record
-/// and seals and sends round 1. Red edits: release a terminal record before
-/// its end date (round 1 goes out a tick early), or only past it (round 1
-/// never goes out at the end).
+/// and seals and sends round 1, for a persona of its own (the release ended
+/// round 0's stake, and a persona stakes once). Red edits: release a terminal
+/// record before its end date (round 1 goes out a tick early), or only past
+/// it (round 1 never goes out at the end); seal while the slot's record is
+/// held (round 1 goes out before slot 1's round 0); seal round 1 for round
+/// 0's persona (the block refuses it).
 #[cfg(feature = "gf7-hooks")]
 #[tokio::test]
 async fn a_sealing_run_post_is_sealed_at_the_tip_its_tick_reads() {
