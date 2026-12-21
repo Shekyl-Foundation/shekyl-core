@@ -395,9 +395,8 @@ pub(crate) mod sign_bridge;
 pub mod signer;
 pub(crate) mod signing_assembly;
 pub mod sync;
-// PR 2b/2c-2a (`docs/design/ARCHIVAL_BOND_CONSTRUCTION.md` §10.2): the
-// archival staking actor that owns the pre-derived archival personas `P` (the
-// Model D derive-forward set), not the seed, and the open stake.
+// The archival staking actor (`ARCHIVAL_BOND_CONSTRUCTION.md` §10.2): owns the
+// pre-derived personas `P`, not the seed, and the open stake.
 pub(crate) mod stake_engine;
 pub mod stake_facade;
 // PR 2c-2a (`ARCHIVAL_BOND_CONSTRUCTION.md` §10.2, typed contract #1): the
