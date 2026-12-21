@@ -21,14 +21,15 @@ use std::future::Future;
 use std::num::NonZeroUsize;
 use std::pin::Pin;
 
+use shekyl_archival_retention::pass_anchor::PASS_ANCHOR_LAG_BLOCKS;
 use shekyl_rpc_types::errors::{Diagnostic, ErrorClass, RpcError};
 use shekyl_rpc_types::kinds::{Bytes, Count, Duration, Height, Integer, Size};
 use shekyl_rpc_types::shard_refusal::ShardRefusal;
 use shekyl_rpc_types::wire::archival;
 use shekyl_rpc_types::HashHex;
-use shekyl_types::{ShardId, ShardView};
+use shekyl_types::{BlockHeight, ChainCount, ShardId, ShardView};
 
-use crate::chain_facts::FactsFault;
+use crate::chain_facts::{ChainTip, FactsFault};
 use crate::methods::RpcFault;
 
 /// The answer to one `shard_fetch`, boxed so a trait object can
@@ -57,6 +58,51 @@ pub enum ShardViewRefusal {
     },
     /// The facts source itself failed; answered as the facts fault it is.
     Fault(FactsFault),
+}
+
+/// Where this node's chain stands against the best chain it has verified,
+/// read before a shard is asked for.
+///
+/// A request for a shard is anchored at this node's tip, and a holder
+/// admits an anchor within [`PASS_ANCHOR_LAG_BLOCKS`] of the one its own tip
+/// gives (`shekyl_p_serve`'s pre-sign gate, `SF-D5`). A node further behind
+/// than that is refused by every holder that has the chain, whatever it
+/// asks for, and its own tip is too old to say which shards are closed,
+/// final or held. So it refuses first ([`Self::behind`]), and blames nobody.
+///
+/// A node is behind by a block or two for a moment at every block. That
+/// is inside the lag, and is not refused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ChainStanding {
+    /// This node's chain count.
+    pub count: ChainCount,
+    /// The best verified chain's count while this node is behind it;
+    /// `None` when it has no chain ahead of its own.
+    pub target: Option<ChainCount>,
+}
+
+impl ChainStanding {
+    /// The standing a chain tip reports.
+    #[must_use]
+    pub const fn of(tip: &ChainTip) -> Self {
+        Self {
+            count: tip.chain_height,
+            target: tip.target_height,
+        }
+    }
+
+    /// The refusal of a node too far behind for any holder to admit its
+    /// request, or `None` when a holder at the best chain's tip would.
+    #[must_use]
+    pub fn behind(self) -> Option<ShardRefusal> {
+        let height = self.count.tip().unwrap_or(BlockHeight::ZERO);
+        let target = self.target?.tip()?;
+        let admitted_from = target.checked_sub_count(PASS_ANCHOR_LAG_BLOCKS)?;
+        (height < admitted_from).then_some(ShardRefusal::Behind {
+            height: Height(height.to_raw()),
+            target: Height(target.to_raw()),
+        })
+    }
 }
 
 /// What `shard_fetch` reads (`RK-D7`: one trait, one production
@@ -115,10 +161,13 @@ impl ShardViewFacts for ShardViewAbsent {
 
 /// `shard_fetch` (`SV-D3`): the view of one closed shard, read
 /// through `facts`, or a typed refusal. `bounded` is the caller's
-/// (`RPC_CHANNEL.md` §6.3).
+/// (`RPC_CHANNEL.md` §6.3). `standing` is read first: a node too far behind
+/// the chain does not ask `facts` at all.
 ///
 /// # Errors
 ///
+/// - a node behind the chain ([`ChainStanding::behind`]) →
+///   `RefusedByMethod`, `shard.behind`;
 /// - [`ShardViewRefusal::Shard`] → `RefusedByMethod`, under the refusal's
 ///   own code: `shard.open`, `shard.unfinal`, `shard.unheld`,
 ///   `shard.unavailable`, `shard.tor-off` or `shard.tor-down`;
@@ -132,9 +181,11 @@ impl ShardViewFacts for ShardViewAbsent {
 ///   fault rather than projected as a fact about the request.
 pub async fn shard_fetch(
     facts: &dyn ShardViewFacts,
+    standing: ChainStanding,
     request: archival::ShardId,
     bounded: bool,
 ) -> Result<archival::ShardView, RpcFault> {
+    refuse_behind(standing)?;
     let asked = ShardId::from_raw(request.id.0);
     match facts.view(asked, bounded).await {
         Ok(view) if view.shard_id == asked => Ok(project(&view)),
@@ -162,9 +213,11 @@ pub async fn shard_fetch(
 /// shard: every frame carries at least its version byte.
 pub async fn shard_show(
     facts: &dyn ShardViewFacts,
+    standing: ChainStanding,
     request: archival::ShardId,
     bounded: bool,
 ) -> Result<archival::ShardBody, RpcFault> {
+    refuse_behind(standing)?;
     let asked = ShardId::from_raw(request.id.0);
     match facts.body(asked, bounded).await {
         Ok(frame) if frame.is_empty() => {
@@ -194,6 +247,19 @@ fn project(view: &ShardView) -> archival::ShardView {
         duration: Duration(view.time_range_seconds),
         closing_height: Height(view.close_height.to_raw()),
     }
+}
+
+/// A node too far behind the chain refuses before anything is read or
+/// dialled, and says so in the log: the caller's answer names the heights.
+fn refuse_behind(standing: ChainStanding) -> Result<(), RpcFault> {
+    let Some(refusal) = standing.behind() else {
+        return Ok(());
+    };
+    tracing::info!(
+        refusal = %refusal.message(),
+        "shard fetch: refused before any dial, this node is behind the chain"
+    );
+    Err(refuse(&ShardViewRefusal::Shard(refusal)))
 }
 
 fn refuse(refusal: &ShardViewRefusal) -> RpcFault {
@@ -228,7 +294,7 @@ mod tests {
     use shekyl_rpc_types::errors::ErrorClass;
     use shekyl_rpc_types::kinds::{Height, Integer};
     use shekyl_rpc_types::shard_refusal::{codes, AttemptOutcome, FetchFailed};
-    use shekyl_types::{ArchivalLength, BlockCount, BlockHeight, ShardViewHash};
+    use shekyl_types::{ArchivalLength, BlockCount, ShardViewHash};
 
     /// A facts source scripted with one answer, so the method's mapping is
     /// tested against every arm without a scheduler behind it.
@@ -249,6 +315,81 @@ mod tests {
     /// A frame of version 1 holding no transactions: the smallest a facts
     /// source can answer.
     const FRAME: [u8; 2] = [1, 0];
+
+    /// A node with no chain ahead of its own.
+    const AT_TIP: ChainStanding = ChainStanding {
+        count: ChainCount::from_raw(9_413),
+        target: None,
+    };
+
+    /// A node whose tip is `behind` blocks below the best verified chain's.
+    fn standing(behind: u64) -> ChainStanding {
+        ChainStanding {
+            count: ChainCount::from_raw(9_413 - behind),
+            target: Some(ChainCount::from_raw(9_413)),
+        }
+    }
+
+    /// A facts source that must not be asked.
+    struct Unasked;
+
+    impl ShardViewFacts for Unasked {
+        fn view(&self, _shard_id: ShardId, _bounded: bool) -> ShardViewFuture<'_> {
+            panic!("a node behind the chain asked for a view")
+        }
+
+        fn body(&self, _shard_id: ShardId, _bounded: bool) -> ShardBodyFuture<'_> {
+            panic!("a node behind the chain asked for a body")
+        }
+    }
+
+    /// A node further behind the best verified chain than the anchor lag
+    /// refuses both methods as `shard.behind`, with its height and the
+    /// chain's, and asks its facts nothing: no state is read from the stale
+    /// tip and nobody is dialled. This is the measured case: a node at block
+    /// 3,096 of a longer chain had every request refused by every holder.
+    ///
+    /// Red edit: drop `refuse_behind` from either method.
+    #[tokio::test]
+    async fn a_node_behind_the_chain_refuses_before_it_asks_anything() {
+        let lag = PASS_ANCHOR_LAG_BLOCKS.to_raw();
+        for behind in [lag + 1, 6_316] {
+            let refusal = ShardRefusal::Behind {
+                height: Height(9_412 - behind),
+                target: Height(9_412),
+            };
+            let fetched = shard_fetch(&Unasked, standing(behind), shard(3), false)
+                .await
+                .unwrap_err()
+                .into_error();
+            let shown = shard_show(&Unasked, standing(behind), shard(3), true)
+                .await
+                .unwrap_err()
+                .into_error();
+            for error in [fetched, shown] {
+                assert_eq!(error.class, ErrorClass::RefusedByMethod);
+                assert_eq!(error.diagnostic.code, codes::BEHIND);
+                assert_eq!(ShardRefusal::read(&error.diagnostic), Some(refusal.clone()));
+            }
+        }
+    }
+
+    /// A node within the anchor lag of the best chain is admitted by a
+    /// holder at that chain's tip, so it asks: every node is a block behind
+    /// for a moment at every block. A node with no chain ahead asks too.
+    ///
+    /// Red edit: refuse whenever a target is reported.
+    #[tokio::test]
+    async fn a_node_within_the_anchor_lag_still_asks() {
+        let lag = PASS_ANCHOR_LAG_BLOCKS.to_raw();
+        for standing in [standing(1), standing(lag), AT_TIP] {
+            assert_eq!(standing.behind(), None, "{standing:?}");
+            let response = shard_fetch(&Scripted(Ok(view())), standing, shard(3), true)
+                .await
+                .unwrap();
+            assert_eq!(response.id, Integer(3));
+        }
+    }
 
     fn view() -> ShardView {
         ShardView {
@@ -273,7 +414,7 @@ mod tests {
     #[tokio::test]
     async fn tor_off_and_no_node_each_refuse_as_what_they_are() {
         for bounded in [false, true] {
-            let error = shard_fetch(&TorOff, shard(3), bounded)
+            let error = shard_fetch(&TorOff, AT_TIP, shard(3), bounded)
                 .await
                 .unwrap_err()
                 .into_error();
@@ -282,10 +423,10 @@ mod tests {
                 (ErrorClass::RefusedByMethod, codes::TOR_OFF)
             );
             assert_eq!(
-                shard_fetch(&ShardViewAbsent, shard(3), bounded).await,
+                shard_fetch(&ShardViewAbsent, AT_TIP, shard(3), bounded).await,
                 Err(RpcFault::Facts(FactsFault::NotReady))
             );
-            let error = shard_show(&TorOff, shard(3), bounded)
+            let error = shard_show(&TorOff, AT_TIP, shard(3), bounded)
                 .await
                 .unwrap_err()
                 .into_error();
@@ -294,7 +435,7 @@ mod tests {
                 (ErrorClass::RefusedByMethod, codes::TOR_OFF)
             );
             assert_eq!(
-                shard_show(&ShardViewAbsent, shard(3), bounded).await,
+                shard_show(&ShardViewAbsent, AT_TIP, shard(3), bounded).await,
                 Err(RpcFault::Facts(FactsFault::NotReady))
             );
         }
@@ -328,7 +469,7 @@ mod tests {
     #[tokio::test]
     async fn a_view_is_projected_field_for_field() {
         let facts = Scripted(Ok(view()));
-        let response = shard_fetch(&facts, shard(3), true).await.unwrap();
+        let response = shard_fetch(&facts, AT_TIP, shard(3), true).await.unwrap();
         assert_eq!(
             serde_json::to_value(response).unwrap(),
             json!({
@@ -386,7 +527,7 @@ mod tests {
         ];
         for (refusal, code) in cases {
             let facts = Scripted(Err(ShardViewRefusal::Shard(refusal.clone())));
-            let error = shard_fetch(&facts, shard(3), true)
+            let error = shard_fetch(&facts, AT_TIP, shard(3), true)
                 .await
                 .unwrap_err()
                 .into_error();
@@ -394,7 +535,7 @@ mod tests {
             assert_eq!(error.diagnostic.code, code, "{refusal:?}");
             assert_eq!(ShardRefusal::read(&error.diagnostic), Some(refusal.clone()));
             // `shard_show` refuses with the same codes (`SL-D18`).
-            let shown = shard_show(&facts, shard(3), true)
+            let shown = shard_show(&facts, AT_TIP, shard(3), true)
                 .await
                 .unwrap_err()
                 .into_error();
@@ -407,7 +548,7 @@ mod tests {
                 shard_id: ShardId::from_raw(3),
                 bound: NonZeroUsize::new(bound).unwrap(),
             }));
-            let error = shard_show(&facts, shard(3), true)
+            let error = shard_show(&facts, AT_TIP, shard(3), true)
                 .await
                 .unwrap_err()
                 .into_error();
@@ -422,7 +563,7 @@ mod tests {
     /// The body crosses as the frame's bytes under the shard asked for.
     #[tokio::test]
     async fn a_body_is_the_frame_in_base64() {
-        let response = shard_show(&Scripted(Ok(view())), shard(3), true)
+        let response = shard_show(&Scripted(Ok(view())), AT_TIP, shard(3), true)
             .await
             .unwrap();
         assert_eq!(
@@ -446,7 +587,9 @@ mod tests {
             }
         }
         assert_eq!(
-            shard_show(&Empty, shard(3), false).await.unwrap_err(),
+            shard_show(&Empty, AT_TIP, shard(3), false)
+                .await
+                .unwrap_err(),
             RpcFault::Facts(FactsFault::Internal)
         );
     }
@@ -456,7 +599,9 @@ mod tests {
         // The scripted source answers shard 3 to every question.
         let facts = Scripted(Ok(view()));
         assert_eq!(
-            shard_fetch(&facts, shard(4), true).await.unwrap_err(),
+            shard_fetch(&facts, AT_TIP, shard(4), true)
+                .await
+                .unwrap_err(),
             RpcFault::Facts(FactsFault::Inconsistent)
         );
     }
@@ -465,7 +610,9 @@ mod tests {
     async fn a_facts_fault_is_reported_as_one() {
         let facts = Scripted(Err(ShardViewRefusal::Fault(FactsFault::NotReady)));
         assert_eq!(
-            shard_fetch(&facts, shard(3), true).await.unwrap_err(),
+            shard_fetch(&facts, AT_TIP, shard(3), true)
+                .await
+                .unwrap_err(),
             RpcFault::Facts(FactsFault::NotReady)
         );
     }

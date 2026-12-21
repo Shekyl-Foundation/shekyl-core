@@ -162,23 +162,27 @@ pub fn shard_view_from_daemon(
 /// wallet code: `get_shard_view`'s, except where the fill's own premise
 /// decides. The fill asks only for a shard final on the chain the wallet
 /// verified, so a node calling it open or not final disagrees with that
-/// chain: `-29540`, the node needs attention (SL-D11), not a wait.
+/// chain: `-29540`, the node needs attention (SL-D11), not a wait. A node
+/// behind the chain is `-29543`, as when the fill finds it synchronizing.
 pub(crate) fn handoff_refusal(shard: u64, refusal: &Refusal) -> WalletRpcError {
     if refusal.class == ErrorClass::RefusedByMethod {
-        if let Some(read @ (ShardRefusal::Open { .. } | ShardRefusal::Unfinal { .. })) =
-            ShardRefusal::read(&refusal.diagnostic)
-        {
-            return WalletRpcError::StakeDaemonMismatch {
-                shard,
-                detail: format!(
-                    "the node calls this shard {}, but it is final on the chain this wallet \
-                     verified",
-                    match read {
-                        ShardRefusal::Open { .. } => "still open",
-                        _ => "not final yet",
-                    }
-                ),
-            };
+        match ShardRefusal::read(&refusal.diagnostic) {
+            Some(read @ (ShardRefusal::Open { .. } | ShardRefusal::Unfinal { .. })) => {
+                return WalletRpcError::StakeDaemonMismatch {
+                    shard,
+                    detail: format!(
+                        "the node calls this shard {}, but it is final on the chain this \
+                         wallet verified",
+                        match read {
+                            ShardRefusal::Open { .. } => "still open",
+                            _ => "not final yet",
+                        }
+                    ),
+                };
+            }
+            // `stake` already has the code for a node that is synchronizing.
+            Some(ShardRefusal::Behind { .. }) => return WalletRpcError::StakeDaemonSyncing,
+            _ => {}
         }
     }
     shard_view_refusal(refusal)
@@ -225,6 +229,7 @@ fn shard_view_refusal(refusal: &Refusal) -> WalletRpcError {
             detail,
         },
         Some(ShardRefusal::TorDown) => WalletRpcError::ShardNodeTorDown { detail },
+        Some(ShardRefusal::Behind { .. }) => WalletRpcError::DaemonSyncing,
         None => {
             tracing::warn!(
                 class = ?refusal.class,
@@ -350,6 +355,19 @@ mod tests {
             tor_down.data().unwrap()["detail"],
             ShardRefusal::TorDown.message()
         );
+
+        // A node behind the chain is the synchronizing node the wallet
+        // already names: `-29229` for a view, `-29543` for a stake's handoff.
+        let behind = ShardRefusal::Behind {
+            height: Height(3_096),
+            target: Height(9_412),
+        };
+        assert_eq!(by_method(&behind).code().as_i32(), -29_229);
+        let handed = handoff_refusal(
+            3,
+            &Refusal::new(ErrorClass::RefusedByMethod, behind.diagnostic()),
+        );
+        assert_eq!(handed.code().as_i32(), -29_543);
 
         let busy = refused(ErrorClass::OverResourceBound, "bound.shard");
         assert_eq!(busy.code(), WalletRpcErrorCode::ShardViewBusy);

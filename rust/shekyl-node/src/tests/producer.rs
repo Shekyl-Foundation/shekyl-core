@@ -8,13 +8,20 @@
 //! `shard_fetch` answers with and without a Tor.
 
 use shekyl_daemon_config::sections::{Socks, Tor};
-use shekyl_daemon_rpc::shard_view::shard_fetch;
+use shekyl_daemon_rpc::shard_view::{shard_fetch, ChainStanding};
 use shekyl_rpc_types::errors::ErrorClass;
 use shekyl_rpc_types::kinds::Integer;
 use shekyl_rpc_types::shard_refusal::codes;
 use shekyl_rpc_types::wire::archival::ShardId;
 
 use super::*;
+
+/// A chain with none ahead of it: the shard methods judge the request, not
+/// the node's sync.
+const NOTHING_AHEAD: ChainStanding = ChainStanding {
+    count: shekyl_types::ChainCount::from_raw(1),
+    target: None,
+};
 
 fn operator_tor() -> Tor {
     Tor::Operator {
@@ -96,6 +103,7 @@ fn a_node_with_tor_off_refuses_a_shard_fetch_as_tor_off() {
         .map(|bounded| {
             a_runtime().block_on(shard_fetch(
                 &*handles.shard_view,
+                NOTHING_AHEAD,
                 ShardId { id: Integer(3) },
                 bounded,
             ))
@@ -136,6 +144,7 @@ fn a_node_with_a_tor_answers_a_shard_fetch_through_its_desk() {
     let handles = node.handles();
     let answer = a_runtime().block_on(shard_fetch(
         &*handles.shard_view,
+        NOTHING_AHEAD,
         ShardId { id: Integer(3) },
         true,
     ));

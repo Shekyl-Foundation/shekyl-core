@@ -207,7 +207,16 @@ pub const CORE_RPC_VERSION_MAJOR: u32 = 4;
 /// made it. A key whose queued offers fill its share of the pool is
 /// refused with `bound.queued`. A 4.20 reader parses `queued`
 /// as an unknown verdict, its ambiguous arm, and offers the bytes again.
-pub const CORE_RPC_VERSION_MINOR: u32 = 21;
+///
+/// 4.23 (4.22 is #1961's): `shard_fetch` and `shard_show` refuse
+/// `shard.behind` when the
+/// node's chain is further behind the best chain it has verified than a
+/// holder allows a request's anchor to lag, before the shard's state is
+/// read and before anybody is dialled (`SHARD_VIEW_FETCH.md` `SV-D5`). Such
+/// a node's requests were refused by every holder as invalid, and counted
+/// as `refused` among `shard.unavailable`'s `outcomes`. A 4.22 reader does
+/// not know the code.
+pub const CORE_RPC_VERSION_MINOR: u32 = 23;
 /// `MAKE_CORE_RPC_VERSION(major, minor)` = `(major << 16) | minor`.
 pub const CORE_RPC_VERSION: u32 = (CORE_RPC_VERSION_MAJOR << 16) | CORE_RPC_VERSION_MINOR;
 
@@ -228,8 +237,8 @@ mod tests {
         assert_eq!(CORE_RPC_VERSION, 262_165);
         assert_eq!(CORE_RPC_VERSION, (4 << 16) | 21);
         assert_eq!(CORE_RPC_VERSION_MAJOR, 4);
-        assert_eq!(CORE_RPC_VERSION_MINOR, 21);
-        assert_eq!(core_rpc_version_string(CORE_RPC_VERSION), "4.21");
+        assert_eq!(CORE_RPC_VERSION_MINOR, 23);
+        assert_eq!(core_rpc_version_string(CORE_RPC_VERSION), "4.23");
         assert_eq!(core_rpc_version_string((3 << 16) | 70), "3.70");
     }
 }

@@ -92,6 +92,13 @@ fn every_handoff_refusal_maps_as_sl_d11_rules() {
             PlanAttempt::Wait(PlanWait::NodeTorDown),
         ),
         (
+            refused(&ShardRefusal::Behind {
+                height: Height(3_096),
+                target: Height(9_412),
+            }),
+            PlanAttempt::Wait(PlanWait::NodeSyncing),
+        ),
+        (
             handoff(
                 ErrorClass::OverResourceBound,
                 Diagnostic::new(codes::BOUND, "one in flight"),

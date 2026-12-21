@@ -883,7 +883,15 @@ info:
   # state (Rick, 2026-12-21); neither is folded into BROADCAST or SWEPT. A
   # client of 0.47.1 that matched these exhaustively must add the arms.
   # api_version stays 1.
-  version: 0.48.0
+  #
+  # 0.52.0 (0.49.0, 0.50.0 and 0.51.0 are #1916's, #1918's and #1958's):
+  # get_shard_view answers -29229 DAEMON_SYNCING, and stake's
+  # handoff -29543 STAKE_DAEMON_SYNCING, when the daemon is further behind
+  # the chain than a holder lets a request's anchor lag (the daemon's
+  # shard.behind). Nobody was dialled. It was -29535 SHARD_UNAVAILABLE with
+  # every holder counted as refusing the request. No code is new.
+  # api_version stays 1.
+  version: 0.52.0
   description: >
     JSON-RPC 2.0 interface served by `shekyl-wallet-rpc` (Phase 4 of the
     wallet rewrite; replaces the C++ `wallet_rpc_server`). One wallet-bearing
@@ -1905,7 +1913,7 @@ components:
           -29226 CHANNEL_REVOKED  The node revoked this client's enrollment. Enroll it again with: shekyl-cli [--network <network>] rpc client add <fingerprint> wallet. data: {"fingerprint"}
           -29227 CHANNEL_RUNTIME_GONE  This program's connection to the node has stopped working and cannot be opened again. Restart the program.
           -29228 WALLET_BEHIND  any gate: AT_TIP method: the wallet is further behind the daemon than it waits for, and is catching up. Ask again when it has; get_height shows its progress, and refresh waits for it. A wallet whose scans are failing answers the scan's failure instead. data: {"wallet_height", "daemon_height", "blocks_behind"}
-          -29229 DAEMON_SYNCING  any gate: AT_TIP method, refresh and rescan_blockchain: the daemon is still synchronizing, so the wallet has no tip to catch up to. Ask again when the daemon has synchronized. Nothing was read or changed.
+          -29229 DAEMON_SYNCING  any gate: AT_TIP method, refresh and rescan_blockchain: the daemon is still synchronizing, so the wallet has no tip to catch up to. get_shard_view: the daemon is too far behind the chain for any holder to accept its request, so it asked none. Ask again when the daemon has synchronized. Nothing was read or changed.
           -29214 DAEMON_IS_A_SERVICE      any daemon operation: this
                                           computer's node runs as a
                                           service. data: {"view": address

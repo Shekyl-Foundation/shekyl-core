@@ -445,6 +445,7 @@ fn handoff_outcome(refusal: &shekyl_rpc_client::Refusal) -> (ShardRefill, &'stat
         }
         Some(ShardRefusal::TorOff) => (ShardRefill::Failed, "the node runs without Tor"),
         Some(ShardRefusal::TorDown) => (ShardRefill::Failed, "the node's own Tor is down"),
+        Some(ShardRefusal::Behind { .. }) => (ShardRefill::Failed, "the node is synchronizing"),
         Some(ShardRefusal::Unfinal { .. } | ShardRefusal::Open { .. }) => {
             (ShardRefill::Failed, "the node does not find it final")
         }

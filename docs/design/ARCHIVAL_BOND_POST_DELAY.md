@@ -429,7 +429,7 @@ proposal**, `bond_due.rs` `DueBlock`, awaiting Rick):
 | the node's reply does not match the scanned chain (`DaemonMismatch`) | limited | a reorg or a bad node; either can clear |
 | the body store could not write (`StoreFailed`) | limited | a full disk can be freed |
 | a market plan's named shard is not final (`NotFinal`) | limited | it can become final |
-| node unreachable or syncing; scan, tree or ledger behind | temporary | each clears by itself |
+| node unreachable or syncing, at the fill's own read or at the handoff (`shard.behind`); scan, tree or ledger behind | temporary | each clears by itself |
 | any other assembly failure | limited (`AssemblyFailed`) | logged with its cause; a plan that can never be assembled ends and its funds return |
 
 **The maximum** is measured from the plan's due block: **one draw window**
