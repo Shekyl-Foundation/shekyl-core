@@ -1173,6 +1173,7 @@ mod descriptor_rounds;
 mod directories;
 mod directory_silence;
 mod directory_uploads;
+mod evidence;
 mod guards;
 mod network_down;
 mod onion_path;
