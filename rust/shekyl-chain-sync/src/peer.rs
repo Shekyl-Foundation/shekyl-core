@@ -336,11 +336,16 @@ pub(crate) struct Owed {
 
 impl Run {
     /// The header the opening waits for when its bound passes: this run's
-    /// last, while it holds a header still to prove and is reachable. A run
-    /// past the cap is not hashed toward `H*` (an evidence check is not the
-    /// node's sync), so it owes the opening nothing.
+    /// last, while it holds a header still to prove and a proof of its
+    /// headers is in flight. A run that is not being hashed owes nothing:
+    /// no proof of it will answer, and only a later page could make it
+    /// hashed. That covers a run past the cap (an evidence check is not the
+    /// node's sync) and a prefix kept only for its continuation.
     pub(crate) fn owed(&self) -> Option<Owed> {
-        if self.past_cap() || self.chain.proven >= self.chain.checked.len() {
+        if self.past_cap()
+            || self.proof().is_none()
+            || self.chain.proven >= self.chain.checked.len()
+        {
             return None;
         }
         let last = self.chain.checked.last()?;
@@ -350,11 +355,12 @@ impl Run {
         })
     }
 
-    /// Whether the run still holds `owed` unproven. A run that was cut
-    /// back, replaced, or moved past the cap no longer does: those headers
-    /// will not be proven for this run, so the opening stops waiting.
+    /// Whether the run still holds `owed` unproven, with a proof in
+    /// flight. A run that was cut back, replaced, moved past the cap, or
+    /// stopped hashing no longer does: those headers will not be proven
+    /// for this run, so the opening stops waiting.
     pub(crate) fn still_owes(&self, owed: Owed) -> bool {
-        if self.past_cap() {
+        if self.past_cap() || self.proof().is_none() {
             return false;
         }
         // `index_at`'s arithmetic, without its test-only read count: the

@@ -68,10 +68,11 @@ const _: () = assert!(
 );
 
 /// Whether a header proof job starts at `height`: every
-/// [`HEADERS_PER_PROOF_JOB`] heights from the first height a seed names,
-/// `SEEDHASH_EPOCH_LAG + 1`. Every seed change is such a height, since the
-/// job divides the epoch. The heights below it share the genesis seed and
-/// make the first job, so a new node's first job is that short one.
+/// [`HEADERS_PER_PROOF_JOB`] heights from `SEEDHASH_EPOCH_LAG + 1` (65).
+/// The seed changes at `SEEDHASH_EPOCH_BLOCKS · k + SEEDHASH_EPOCH_LAG + 1`
+/// (2,113, 4,161, …), so every seed change is such a height, since the job
+/// divides the epoch. Heights 1 to 64 make the first job, so a new node's
+/// first job is that short one.
 pub(crate) fn opens_proof_job(height: BlockHeight) -> bool {
     height
         .to_raw()

@@ -168,7 +168,9 @@ where
 }
 
 /// Fire the opening's deadline (CS-Q2 step 8), as the owner's timer
-/// would: the opening resolves with whatever its sessions have answered.
+/// would. Past it the opening waits only for the headers its sessions'
+/// runs are proving, and [`drive`] answers those proofs, so the opening
+/// has resolved when this returns unless a proof is left unanswered.
 /// Nothing when no opening is unresolved.
 pub(crate) fn resolve_opening<'id, H, R>(sync: &mut Sync<u8, R>, main: &H) -> Vec<Command<u8>>
 where

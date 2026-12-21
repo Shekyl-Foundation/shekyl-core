@@ -20,7 +20,7 @@ the host-role figures that reading rests on.
 | `BODIES_RESPONSE_BYTES` | 8 MiB | How much a body response adds after the first held block, which is sent whatever its size. Charged when the response is stored and when it is decoded. Not derived from the block-weight limit. | CS-Q11: bodies per second and peak memory on the floor device, after the cutover |
 | `SYNC_RATE_FLOOR` | 8 KiB/s | The deadline of a header request and of a body request. A full header response (`HEADERS_RESPONSE_BYTES`, 2 MiB) takes 256 seconds. A body deadline is `BODIES_RESPONSE_BYTES` at this rate, the same construction as the header deadline. The request names hashes; the bytes the peer may send are the body budget, which is known when the request is made. One rate: the two streams are not different measurements. Slow for one Tor stream, and not a clearnet rate, so an honest Tor peer is not declared late. | **Measured 2026-11-03 (CS-Q11), kept at 8 KiB/s.** Over the managed Tor on the §10 fleet, 122 body responses of 3–46 KiB arrived in 0.4–8.2 s: responses of 4–32 KiB at p10 6.8 / p50 13.4 KiB/s, of 32–262 KiB at p10 25 / p50 48 / max 74 KiB/s; the two under 8 KiB/s were sub-second round trips of small responses, not slow streams. The slowest transit, 8.2 s, was 1/125 of its deadline. The 26 header responses took 0.3–1.9 s, the large ones at p50 57 KiB/s. Clearnet bodies ran at p50 818 KiB/s. Nothing in the measurement separates the two streams: one floor stands. |
 | `BODY_REQUESTS_IN_FLIGHT` | 4 | How many body spans may be outstanding at once, before the entry's room is the limit. | **Measured 2026-11-03 (CS-Q11), kept at 4.** One node on the public host syncing 1,200 blocks over the managed Tor from eight servers, on builds capped at 2, 4 and 8 (4 is the tree's build): spans in flight at each request p50 / max 2 / 2, 4 / 4, 5 / 8; requests made at the cap 54 of 59, 35 of 63, 11 of 39; seated spans 53, 49, 39, none of them waited (`waited=true` 0, door refusals 0 at every cap: the door drained a 31-block span in about 0.6 s on that host, so its 32 seats never bound); body throughput 23.4, 36.7, 37.6 blocks/s, per-response p50 24, 28, 34 KiB/s. The reading rule written before the first run — the smallest cap at which the seats limit before the cap does — returned no cap up to 8, which is the most eight sessions can hold; the throughput knee is at 4 (+57% from 2, +2.5% from 4 to 8), and a request on a dead Tor circuit holds the apply line whatever the cap, with the exposure growing in the count (#1237 §12). Over clearnet the question did not arise: bodies at p50 818 KiB/s drained faster than they were asked for. |
-| `HEADERS_PER_PROOF_JOB` | 256 | The most headers one header proof job holds (CS-Q2 step 3, amended 2026-12-20, Rick). A job answers all at once, so its size is how long a node waits for its first verified headers. At 1.33 s of CPU per header on the floor device's 4 permits a job is about 85 s: a node is `Behind` at most about a minute and a half after its first headers arrive (a new node's first job, the 64 headers under the genesis seed, about 20 s), and HA-R8's worst wait for a cache place, one job plus one build, is about 87 s. It divides the 2,048-block seed epoch, and jobs are laid on the seed schedule. | A derivation from the floor device's measured hash time (`docs/FOLLOWUPS.md`) |
+| `HEADERS_PER_PROOF_JOB` | 256 | The most headers one header proof job holds (CS-Q2 step 3, amended 2026-12-20, Rick). A job answers all at once, so its size is how long a node waits for its first verified headers. At 1.33 s of CPU per header on the floor device's 4 permits a job is about 85 s: a node is `Behind` at most about a minute and a half after its first headers arrive (a new node's first job, heights 1 to 64, about 20 s), and HA-R8's worst wait for a cache place, one job plus one build, is about 87 s. It divides the 2,048-block seed epoch, and jobs are laid on the seed schedule. | A derivation from the floor device's measured hash time (`docs/FOLLOWUPS.md`) |
 
 ### What the §10 fleet measured, by host role (2026-11-03)
 
@@ -477,9 +477,10 @@ ingest deciding forks.**
        permits and answered in item order, stopping at the first refusal.
        **A job holds at most `HEADERS_PER_PROOF_JOB` (256) headers
        (amended 2026-12-20, Rick).** Jobs start every 256 heights from
-       65, the first height a seed names, so every seed change starts one
-       and a seed epoch is eight whole jobs; the 64 headers under the
-       genesis seed are a new node's first job. A job answers all at once
+       65 (`SEEDHASH_EPOCH_LAG + 1`). The seed changes at 2,048k + 65
+       (2,113, 4,161, …), so every seed change starts a job and a seed
+       epoch is eight whole jobs; heights 1 to 64 are a new node's first
+       job. A job answers all at once
        and nothing in it is verified until it does, so a whole epoch in
        one job (2,112 headers, about 12 minutes on the floor device) kept
        a new node without a verified view, and past the opening's bound,
@@ -733,9 +734,11 @@ ingest deciding forks.**
        peers' delivery, not this node's proving.** When it passes, each
        session's delivered headers still to prove are recorded (the last
        of them, `Peer::owed`), and the opening resolves once those are
-       proven, cut from their run, or their session has closed. Headers
-       delivered later and sessions opened later never extend it, and a
-       run past the reorg cap owes nothing: it is not hashed toward `H*`.
+       proven, cut from their run, or their session has closed. Only a run
+       with a proof in flight owes: a run nobody is hashing (past the
+       reorg cap, or a prefix below `H*` kept only for its continuation)
+       would wait on a later page, and headers delivered later and
+       sessions opened later never extend the opening.
        A proven run heavier than `L` gives `Behind` first, in the
        derivation's order. Before the amendment the deadline resolved the
        opening outright, so a new node whose first headers were still
@@ -782,7 +785,7 @@ ingest deciding forks.**
        `Synced` before the first verified headers. Headers in hand at the
        deadline hold the opening until they are proven (b), and the first
        job is at most `HEADERS_PER_PROOF_JOB` headers. A new node's first
-       job is the 64 headers under the genesis seed, so on the floor
+       job is heights 1 to 64, so on the floor
        device it is `Behind` about 20 s after they arrive, and any node
        within about 85 s.
      - **A liar claims more and stalls:** it delays a restarting node's
@@ -799,7 +802,8 @@ ingest deciding forks.**
        network difficulty, each a mined block, and the first header that
        fails its proof closes the session and frees what it owed; deeper
        forks are past the cap, checked as evidence only, and owe the
-       opening nothing. On a new node, proving what peers delivered is its
+       opening nothing, and so does a fork it is not yet hashing, however
+       slowly its pages arrive. On a new node, proving what peers delivered is its
        sync, and it is `Behind` after the first job.
      - **`Closed` with its peers down** mines alone on its own tip, by the
        operator's declaration. Its blocks may fork from the wider chain;

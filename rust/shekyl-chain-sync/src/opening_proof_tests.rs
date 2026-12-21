@@ -374,10 +374,10 @@ fn a_run_replaced_after_the_bound_owes_the_opening_nothing() {
 /// laid on the seed schedule** (CS-Q2 step 3, amended 2026-12-20). A job
 /// answers all at once, so its size is how long the node waits for its
 /// first verified headers. 2,300 headers above main's tip at 7 are proved
-/// from 8 to 64 under the genesis seed, then in jobs of 256 from 65, the
-/// first height a seed names, to 2112; the branch seed (block 2048, named
-/// from 2113) is earned by then and proves the last 195. No job crosses a
-/// seed change, and none is a single header (a seed earned per header).
+/// from 8 to 64, then in jobs of 256 from 65 to 2112, all under block 0's
+/// seed; the branch seed (block 2048, named from 2113) is earned by then
+/// and proves the last 195. No job crosses a seed change, and none is a
+/// single header (a seed earned per header).
 ///
 /// Red edit: drop the cap, or start jobs where the last one ended rather
 /// than on the schedule.
@@ -417,5 +417,64 @@ fn header_proof_jobs_are_capped_and_laid_on_the_seed_schedule() {
             "every header proved"
         );
         assert!(matches!(sync.state(), SyncState::Behind { .. }));
+    });
+}
+
+/// **A run that is not being hashed owes the opening nothing.** A fork
+/// below the tip that does not yet beat `H*` is kept for its continuation
+/// and not hashed: no proof of it will answer, only a later page could
+/// make it hashed, and a later page never extends the opening. Otherwise
+/// a peer that answers each follow-up with one more such header, just
+/// inside its deadline, holds the node in `NoView` a header deadline per
+/// header.
+///
+/// Red edit: let a run with no proof in flight owe the opening.
+#[test]
+fn a_run_not_being_hashed_owes_the_opening_nothing() {
+    let rules = fixed(1, 64);
+    let main = chain_of(8);
+    let mut block = candidate_on(&main, Vec::new()).block;
+    let mut sync = Sync::new(Trust::UNPINNED, move |_| rules);
+    sync.set_wall(WALL);
+    main.with_view(|view| {
+        let tip = view.tip().expect("main answers").expect("a tip");
+        let step = |sync: &mut Sync<u8, _>, event: Event<u8>| {
+            let mut out = Vec::new();
+            sync.handle(event, &view, Instant::now(), &mut NoDraw, &mut out)
+                .expect("the view answers");
+            out
+        };
+        step(&mut sync, Event::Tip { tip });
+        open_claim(&mut sync, &view, 1);
+        let id = deadline_of(&sync);
+        let AtHeight::Recorded(five) = view
+            .header_at(BlockHeight::from_raw(5))
+            .expect("main answers")
+        else {
+            panic!("main holds 5");
+        };
+        let fork = headers_on(&mut block, five.hash, five.header.timestamp + 1, 1);
+        let asked = step(
+            &mut sync,
+            Event::Headers {
+                session: 1,
+                bytes: page(fork, true),
+            },
+        );
+        assert!(jobs(&asked).is_empty(), "the fork is not hashed: {asked:?}");
+        assert!(
+            asked
+                .iter()
+                .any(|command| matches!(command, Command::RequestHeaders { session: 1, .. })),
+            "the fork is followed: {asked:?}"
+        );
+        step(
+            &mut sync,
+            Event::Deadline {
+                session: 1,
+                request: id,
+            },
+        );
+        assert_eq!(sync.opening, Opening::Resolved);
     });
 }
