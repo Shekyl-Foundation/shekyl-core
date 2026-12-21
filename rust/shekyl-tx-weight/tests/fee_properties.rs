@@ -12,10 +12,12 @@
 
 use shekyl_economics::{quantized_fee, relay_floor_admits, FEE_QUANTIZATION_MASK};
 use shekyl_tx_weight::{
-    converge_fee_by, converge_weight_fee, converge_weight_fee_by, predict_weight, weight_at_fee,
-    InputCount, OutputCount, ProofLayers, MAX_OUTPUTS, MAX_TREE_DEPTH, MIN_SPEND_LAYERS,
+    converge_claim_fee_by, converge_fee_by, converge_weight_fee, converge_weight_fee_by,
+    predict_weight, weight_at_fee, InputCount, OutputCount, ProofLayers, MAX_OUTPUTS,
+    MAX_TREE_DEPTH, MIN_SPEND_LAYERS,
 };
 use shekyl_wire::transaction::MAX_FCMP_INPUTS as MAX_INPUTS;
+use shekyl_wire::varint::varint_len;
 
 fn shape(n_in: usize, n_out: usize) -> (InputCount, OutputCount) {
     (InputCount::clamped(n_in), OutputCount::clamped(n_out))
@@ -274,4 +276,85 @@ fn the_payer_and_admission_share_one_mask() {
     assert_eq!(fee % FEE_QUANTIZATION_MASK, 0);
     assert!(relay_floor_admits(fee, weight, &[rate]));
     assert!(!relay_floor_admits(fee - 1, weight, &[rate]));
+}
+
+/// A claim's weight at a fee and at a width of its public amount, for a claim
+/// that weighs `rest` without the two varints.
+fn claim_weight(rest: u64) -> impl Fn(u64, usize) -> Option<u64> + Copy {
+    move |fee, amount_width| {
+        Some(rest + u64::try_from(varint_len(fee) + amount_width).expect("two varints fit"))
+    }
+}
+
+/// The weight the claim has once it pays `fee`.
+fn claim_weight_paying(rest: u64, mint: u64, fee: u64) -> u64 {
+    claim_weight(rest)(fee, varint_len(mint.saturating_sub(fee))).expect("a small weight")
+}
+
+/// The fee and the public amount cross a width boundary at the same fee. The
+/// fixed point at each width of the amount misses it: from below, the fee's
+/// longer varint is never tried at the amount's shorter one. Red edit: price
+/// by `converge_fee_by` at each amount width, which returns 268_440_000.
+#[test]
+fn a_claim_whose_fee_and_amount_both_cross_a_width_pays_the_exact_fee() {
+    const REST: u64 = 89_469;
+    const RATE: u64 = 3_000;
+    let mint = (1u64 << 35) + 268_436_000;
+    let fee = converge_claim_fee_by(mint, claim_weight(REST), lattice(RATE));
+    assert_eq!(fee, Some(268_437_000));
+    let weight = claim_weight_paying(REST, mint, 268_437_000);
+    assert_eq!(quantized_fee(weight, RATE), Some(268_437_000));
+}
+
+/// Over mints at and beside every width boundary of the public amount, and
+/// rates that put the fee at and beside every one of its own: the claim pays
+/// the least exact price where one exists, found here by trying every price
+/// the claim's weights can have, and otherwise the least price that covers it.
+#[test]
+fn a_claim_pays_the_least_exact_fee_wherever_one_exists() {
+    let (mut exact, mut stepped, mut both_moved) = (0u32, 0u32, 0u32);
+    for rest in [12_000u64, 89_469] {
+        for rate in rates_for(rest + 10) {
+            let prices: Vec<u64> = (rest + 2..=rest + 20)
+                .filter_map(|weight| quantized_fee(weight, rate))
+                .collect();
+            for boundary in [7u32, 14, 21, 28, 35, 42, 49, 56, 63].map(|bits| 1u64 << bits) {
+                for offset in prices.iter().flat_map(|p| [p - 1, *p, p + 1]) {
+                    let Some(mint) = boundary.checked_add(offset) else {
+                        continue;
+                    };
+                    let paid = converge_claim_fee_by(mint, claim_weight(rest), lattice(rate))
+                        .expect("priceable");
+                    let priced = |fee: u64| {
+                        quantized_fee(claim_weight_paying(rest, mint, fee), rate)
+                            .expect("priceable")
+                    };
+                    let least_exact = prices.iter().copied().filter(|&f| priced(f) == f).min();
+                    let least_covering = prices.iter().copied().filter(|&f| priced(f) <= f).min();
+                    assert_eq!(
+                        Some(paid),
+                        least_exact.or(least_covering),
+                        "rest={rest} rate={rate} mint={mint}"
+                    );
+                    if least_exact.is_none() {
+                        stepped += 1;
+                        continue;
+                    }
+                    exact += 1;
+                    let below = prices[0];
+                    if varint_len(below) < varint_len(paid)
+                        && varint_len(mint.saturating_sub(below))
+                            > varint_len(mint.saturating_sub(paid))
+                    {
+                        both_moved += 1;
+                    }
+                }
+            }
+        }
+    }
+    // The walk reached all three cases, so none passed by absence.
+    assert!(
+        exact > 0 && stepped > 0 && both_moved > 0,
+        "{exact} {stepped} {both_moved}"
+    );
 }
