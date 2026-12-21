@@ -14,6 +14,7 @@
 
 mod support;
 
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
@@ -25,7 +26,7 @@ use shekyl_relay_privacy::params::DandelionParams;
 use shekyl_relay_privacy::schedule::EmbargoTimer;
 use support::{
     blob, id_of, new_transactions, refill_answer, txpool_complement, Asked, Build, Draws,
-    FixedDraw, Rig, SETTLE,
+    FixedDraw, Rig, Sink, SETTLE,
 };
 
 #[test]
@@ -137,6 +138,43 @@ fn a_state_refusal_keeps_the_session_and_records_the_arrival() {
         "nothing admitted, nothing shown"
     );
     assert!(rig.quiet(&mut peer));
+}
+
+/// The events one received blob's answer logs, as text. The answer is given
+/// on this thread, so only this thread's events are captured.
+fn logged_for(verdict: Admit) -> String {
+    let rig = Rig::build(Build::default());
+    rig.pool.script(&blob(5), verdict);
+    rig.pool.defer_answers();
+    let peer = rig.inbound(1);
+    peer.inject_blocking(new_transactions(vec![blob(5)], true));
+    support::wait_until("the blob was offered", || rig.pool.admits().len() == 1);
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&log);
+    let subscriber = tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::TRACE)
+        .with_ansi(false)
+        .with_writer(move || Sink(Arc::clone(&sink)))
+        .finish();
+    tracing::subscriber::with_default(subscriber, || rig.pool.answer_deferred());
+    let text = log.lock().expect("the log").clone();
+    String::from_utf8(text).expect("UTF-8")
+}
+
+/// A session may close at any moment with a transaction still waiting at
+/// the pool, so that is no error in the operator's log. A pool that could
+/// not judge is one, which also shows the capture sees an error.
+/// Red edit: log `Admit::Dropped` with `tracing::error!`.
+#[test]
+fn a_transaction_dropped_with_its_session_is_not_logged_as_an_error() {
+    let dropped = logged_for(Admit::Dropped);
+    assert!(
+        dropped.contains("the session closed before the pool judged its transaction"),
+        "the capture saw the drop:\n{dropped}"
+    );
+    assert!(!dropped.contains("ERROR"), "{dropped}");
+    let fault = logged_for(Admit::Fault);
+    assert!(fault.contains("ERROR"), "{fault}");
 }
 
 /// One request, one answer: a 2018 with what the pool shows that the

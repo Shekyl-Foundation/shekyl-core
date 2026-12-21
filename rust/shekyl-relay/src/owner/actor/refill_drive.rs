@@ -43,8 +43,9 @@ impl RefillBatch {
             Admit::Admitted(tx) | Admit::Held(tx) | Admit::RefusedState(tx) => self.parsed.push(tx),
             Admit::RefusedForm => self.severed = true,
             // Not taken: the next request names what the pool shows, so the
-            // session answers it again.
-            Admit::Ignored | Admit::Fault => self.more = true,
+            // session answers it again. A dropped offer's session is gone,
+            // and the round draws another for what is still owed.
+            Admit::Ignored | Admit::Dropped | Admit::Fault => self.more = true,
         }
         self.remaining = self.remaining.saturating_sub(1);
         if self.remaining > 0 {

@@ -43,9 +43,11 @@ pub enum Admit {
     /// Past the session's own bound at the pool: the newest offer is the
     /// one ignored, and the session stays.
     Ignored,
-    /// The pool could not answer (the chain was unreadable, or the session
-    /// closed while the offer waited). Logged; the session stays, the blob
-    /// is dropped.
+    /// The session closed while its offer waited, so the pool let the offer
+    /// go unjudged. An ordinary end: a session may close at any moment.
+    Dropped,
+    /// The pool could not answer: the chain was unreadable, or the pool has
+    /// stopped. Logged as an error; the session stays, the blob is dropped.
     Fault,
 }
 
