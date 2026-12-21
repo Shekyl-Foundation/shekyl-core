@@ -852,8 +852,14 @@ info:
   # fetch ran, and is the last one. -29535's detail says a failure that
   # ended several attempts once, with its count; outcomes still lists every
   # attempt. api_version stays 1.
+  # 0.46.0: create_payment_request's and make_uri's label is at most 256
+  # characters (maxLength), refused with -32602 beyond it, the bound the
+  # wallet file and the link are read back with. sign_message refuses a
+  # message too long for a verify_message request to carry (-32602, about
+  # 160 KB). Signature and proof readers drop one UTF-8 byte-order mark
+  # at the very start. api_version stays 1.
   #
-  # 0.46.0: an exit spends the persona's two coins and returns two
+  # 0.47.0: an exit spends the persona's two coins and returns two
   # (SL-D13), so collect_unstaked spends the whole of what the persona
   # holds in one pass and SWEPT.remainder is always "0".
   # -29557 COLLECT_CLAIMS_OWED is new (-29550 to -29556 are taken by the market
@@ -862,7 +868,7 @@ info:
   # -29525 COLLECT_DUST_REMAINDER no longer waits for further value: nothing
   # more reaches an exited persona, so only a lower fee moves it. A coin
   # someone else sent to a persona is never collected. api_version stays 1.
-  version: 0.46.0
+  version: 0.47.0
   description: >
     JSON-RPC 2.0 interface served by `shekyl-wallet-rpc` (Phase 4 of the
     wallet rewrite; replaces the C++ `wallet_rpc_server`). One wallet-bearing
@@ -3911,6 +3917,10 @@ components:
       properties:
         label:
           type: string
+          maxLength: 256
+          description: >
+            At most 256 characters (-32602): it is kept in the wallet file
+            and written on the link.
         amount:
           $ref: "#/components/schemas/AtomicUnits"
         expiry:
@@ -3971,6 +3981,8 @@ components:
           $ref: "#/components/schemas/AtomicUnits"
         label:
           type: string
+          maxLength: 256
+          description: As create_payment_request's label.
         rid:
           $ref: "#/components/schemas/PaymentRequestId"
         expiry:
@@ -4730,8 +4742,9 @@ components:
     # length ceiling counts, and so the string the request budget below
     # fits. A client reading a proof a person handled (a file, a paste)
     # takes it through the engine's proof reader (`ProofText`), which
-    # drops ASCII whitespace (space, tab, LF, FF, CR) anywhere, refuses
-    # any other character outside the alphabet, and yields that form. The
+    # drops ASCII whitespace (space, tab, LF, FF, CR) anywhere and one
+    # UTF-8 byte-order mark as the very first bytes, refuses any other
+    # character outside the alphabet, and yields that form. The
     # server reads a string through the same reader, so a hard-wrapped
     # proof that fits still checks. Proofs are not Bech32m: its checksum
     # covers only 1023 characters, and a reserve proof over a few outputs
@@ -5192,7 +5205,10 @@ components:
           type: string
           description: >
             The exact string to sign, bound byte-for-byte (UTF-8). The
-            verifier must supply the identical string.
+            verifier must supply the identical string. A message too long
+            for a verify_message request to carry it with its signature
+            and address, every byte at its longest JSON escape, is refused
+            (-32602, naming the limit, about 160 KB).
 
     SignMessageResult:
       type: object
@@ -5226,9 +5242,9 @@ components:
           type: string
           description: >
             The armored `shekylmsgsig1.` string. Decode drops ASCII
-            whitespace anywhere (mail clients wrap 21.7 KB lines), the
-            armor's one whitespace rule, and is otherwise
-            canonical-strict.
+            whitespace anywhere (mail clients wrap 21.7 KB lines) and
+            one UTF-8 byte-order mark at the very start, the armor's one
+            reading rule, and is otherwise canonical-strict.
 
     VerifyMessageResult:
       type: object

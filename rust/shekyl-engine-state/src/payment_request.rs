@@ -22,6 +22,41 @@ use crate::local_label::LocalLabel;
 )]
 pub struct PaymentRequestId(pub u64);
 
+/// The longest label a payment request or a payment link carries, in
+/// characters. The label is kept in the wallet file for good and written
+/// on the link, which a person scans or pastes, so a label with no bound
+/// could grow the file past what a save accepts and make a link no wallet
+/// RPC reads back.
+pub const PAYMENT_REQUEST_LABEL_MAX_CHARS: usize = 256;
+
+/// A label longer than [`PAYMENT_REQUEST_LABEL_MAX_CHARS`]. Counts only,
+/// never the label.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("label exceeds the {max}-character maximum ({len} characters)")]
+pub struct PaymentRequestLabelTooLong {
+    /// The refused label's length in characters.
+    pub len: usize,
+    /// The bound ([`PAYMENT_REQUEST_LABEL_MAX_CHARS`]).
+    pub max: usize,
+}
+
+/// Refuse a label longer than [`PAYMENT_REQUEST_LABEL_MAX_CHARS`]: the one
+/// check every writer of a request or a link makes.
+///
+/// # Errors
+///
+/// [`PaymentRequestLabelTooLong`].
+pub fn check_payment_request_label(label: &str) -> Result<(), PaymentRequestLabelTooLong> {
+    let len = label.chars().count();
+    if len > PAYMENT_REQUEST_LABEL_MAX_CHARS {
+        return Err(PaymentRequestLabelTooLong {
+            len,
+            max: PAYMENT_REQUEST_LABEL_MAX_CHARS,
+        });
+    }
+    Ok(())
+}
+
 /// Maximum `rid` encodable in the 6-byte REQUEST plaintext field (u48 LE).
 pub const PAYMENT_REQUEST_RID_U48_MAX: u64 = (1u64 << 48) - 1;
 

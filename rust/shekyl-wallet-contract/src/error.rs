@@ -12,6 +12,7 @@ use shekyl_engine_core::engine::error::{
 };
 use shekyl_engine_core::engine::sync::{RescanFailure, TipRefusal};
 use shekyl_engine_core::engine::{ResendError, SubmitError};
+use shekyl_engine_core::CreatePaymentRequestError;
 use shekyl_engine_core::{
     CompleteTreeFillError, CurveTreeIngestFault, DrainToPrincipalError, IoError, KeyError,
     OpenError, PScanStartError, PendingTxError, PersistenceError, RefreshError, SendError,
@@ -19,7 +20,7 @@ use shekyl_engine_core::{
 };
 use shekyl_engine_file::{PayloadError, WalletEnvelopeError, WalletFileError};
 use shekyl_engine_state::WalletLedgerError;
-use shekyl_engine_state::{SetNoteError, TxNoteTooLong};
+use shekyl_engine_state::{PaymentRequestLabelTooLong, SetNoteError, TxNoteTooLong};
 use shekyl_rpc_client::{DaemonFault, HashHex, IdentityMismatch, Network};
 use thiserror::Error;
 
@@ -3329,6 +3330,22 @@ impl From<TxNoteTooLong> for WalletRpcError {
     /// body (rules 35/36).
     fn from(err: TxNoteTooLong) -> Self {
         Self::InvalidParams(err.to_string())
+    }
+}
+
+impl From<PaymentRequestLabelTooLong> for WalletRpcError {
+    /// Counts only: the label is never in the words.
+    fn from(err: PaymentRequestLabelTooLong) -> Self {
+        Self::InvalidParams(err.to_string())
+    }
+}
+
+impl From<CreatePaymentRequestError> for WalletRpcError {
+    fn from(err: CreatePaymentRequestError) -> Self {
+        match err {
+            CreatePaymentRequestError::LabelTooLong(e) => e.into(),
+            CreatePaymentRequestError::Persistence(e) => e.into(),
+        }
     }
 }
 
