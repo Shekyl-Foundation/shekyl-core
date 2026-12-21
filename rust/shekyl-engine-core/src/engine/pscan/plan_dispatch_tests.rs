@@ -12,7 +12,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use shekyl_engine_state::pending_post_block::OutcomeKind;
-use shekyl_engine_state::{PendingPostBlock, PendingPostState};
+use shekyl_engine_state::{PendingPostBlock, PendingPostState, UnsentEnding};
 use shekyl_types::{BlockCount, ChainCount, PCanonicalId, PSlot};
 use tokio_util::sync::CancellationToken;
 
@@ -478,7 +478,7 @@ async fn a_crash_after_the_ending_sends_the_drain_on_the_next_open() {
         assert!(block
             .end_plan(
                 &persona(0xA1),
-                PlanEnding::WaitedOut,
+                UnsentEnding::WaitedOut,
                 shekyl_types::BlockHeight::from_raw(2_400),
             )
             .is_some());

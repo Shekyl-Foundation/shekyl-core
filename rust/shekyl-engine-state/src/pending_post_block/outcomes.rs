@@ -88,15 +88,28 @@ pub enum OutcomeKind {
     Unfunded,
 }
 
-impl From<super::PlanEnding> for OutcomeKind {
-    fn from(ending: super::PlanEnding) -> Self {
-        match ending {
-            super::PlanEnding::SpentElsewhere => Self::SpentElsewhere,
-            super::PlanEnding::Withdrawn => Self::Withdrawn,
-            super::PlanEnding::Unbondable => Self::Unbondable,
-            super::PlanEnding::WaitedOut => Self::WaitedOut,
-            super::PlanEnding::Unfunded => Self::Unfunded,
-            super::PlanEnding::NeverLanded => Self::Expired,
+impl super::PlanEnding {
+    /// The drain label a released post leaves. The outcome is the end-date
+    /// disposition; this does not re-derive it.
+    ///
+    /// `Expired` and `Rejected` are the post that never landed, including a
+    /// post that reserved nothing: a bond post spends its funding, so an
+    /// empty reservation did not land and holds nothing. A partly spent
+    /// reservation is [`Self::SpentElsewhere`], the same label an unsent
+    /// stake uses. The remaining outcomes are an [`super::UnsentEnding`] or
+    /// the zero-fee claim's, and the disposition does not return them for a
+    /// post.
+    pub(crate) fn of_released_post(outcome: OutcomeKind) -> Self {
+        match outcome {
+            OutcomeKind::SpentElsewhere => Self::SpentElsewhere,
+            OutcomeKind::Expired | OutcomeKind::Rejected(_) => Self::NeverLanded,
+            OutcomeKind::EndedUnconfirmed(_)
+            | OutcomeKind::Withdrawn
+            | OutcomeKind::Unbondable
+            | OutcomeKind::WaitedOut
+            | OutcomeKind::Unfunded => unreachable!(
+                "a post's end date does not produce an unsent ending or the claim's outcome"
+            ),
         }
     }
 }
@@ -206,9 +219,13 @@ pub enum EndDateDisposition {
 ///
 /// Precedence: every reserved input gone is [`EndDateDisposition::Hold`] for
 /// a post and [`EndDateDisposition::Settled`] for every other kind; some
-/// gone is [`OutcomeKind::SpentElsewhere`]; an empty reservation is
-/// [`OutcomeKind::EndedUnconfirmed`]; a recorded verdict is
-/// [`OutcomeKind::Rejected`]; otherwise [`OutcomeKind::Expired`].
+/// gone is [`OutcomeKind::SpentElsewhere`]; an empty reservation on a post
+/// is [`OutcomeKind::Expired`], or [`OutcomeKind::Rejected`] when a verdict
+/// was recorded (a bond post spends its funding, so an empty one did not
+/// land and holds nothing); an empty reservation on any other kind is
+/// [`OutcomeKind::EndedUnconfirmed`] (the zero-fee claim, whose landing the
+/// scan cannot see); a recorded verdict is [`OutcomeKind::Rejected`];
+/// otherwise [`OutcomeKind::Expired`].
 #[must_use]
 pub fn end_date_disposition(
     kind: RecordKind,
@@ -226,7 +243,7 @@ pub fn end_date_disposition(
     let some_spent = reserved.iter().any(|g| !live.contains_output(g));
     let outcome = if some_spent {
         OutcomeKind::SpentElsewhere
-    } else if reserved.is_empty() {
+    } else if reserved.is_empty() && kind != RecordKind::Post {
         OutcomeKind::EndedUnconfirmed(terminal)
     } else if let Some(cause) = terminal {
         OutcomeKind::Rejected(cause)
@@ -438,10 +455,12 @@ impl PendingPostBlock {
     /// while this method is still waiting for the frontier.
     ///
     /// **A released post ends its persona.** It never bonded, so nothing
-    /// else will ever spend its funding: an [`EndedPlan`] takes the post's
-    /// place in this same mutation, and the ended plan's drain returns the
-    /// funding to the principal with nothing asked of the owner
-    /// (`ARCHIVAL_BOND_POST_DELAY.md` §3.6, ending 1).
+    /// else will ever spend its funding. [`Self::record_ended_stake`] writes
+    /// the [`EndedPlan`] and that post's outcome in this same mutation — the
+    /// same write an unsent ending uses — and the drain returns the funding
+    /// to the principal with nothing asked of the owner
+    /// (`ARCHIVAL_BOND_POST_DELAY.md` §3.6, ending 1). A claim, drain, or
+    /// exit only drops its reservation: its persona keeps what it holds.
     ///
     /// Releasing is safe at the end date because no block above it can
     /// include the transaction and every block at or below it is inside the
@@ -455,12 +474,16 @@ impl PendingPostBlock {
         at_height: BlockHeight,
     ) -> EndedRelease {
         let mut out = EndedRelease::default();
-        let mut take = |kind: RecordKind,
-                        persona: PCanonicalId,
-                        state: PendingPostState,
-                        reference_height: BlockHeight,
-                        terminal: Option<TerminalCause>,
-                        reserved: &[GlobalOutputIndex]| {
+        // `Some` is the outcome the end date released. `None` keeps the
+        // record: the end date has not arrived, or the disposition holds
+        // or settles it.
+        let mut released_outcome = |kind: RecordKind,
+                                    persona: PCanonicalId,
+                                    state: PendingPostState,
+                                    reference_height: BlockHeight,
+                                    terminal: Option<TerminalCause>,
+                                    reserved: &[GlobalOutputIndex]|
+         -> Option<OutcomeKind> {
             if scanned_through < end_date(reference_height, max_age) {
                 return None;
             }
@@ -477,9 +500,9 @@ impl PendingPostBlock {
                 EndDateDisposition::Hold | EndDateDisposition::Settled => None,
             }
         };
-        let ended_plans = &mut self.ended_plans;
+        let mut released_posts = Vec::new();
         self.posts.retain(|record| {
-            let Some(outcome) = take(
+            let Some(outcome) = released_outcome(
                 RecordKind::Post,
                 record.persona,
                 record.state,
@@ -489,22 +512,24 @@ impl PendingPostBlock {
             ) else {
                 return true;
             };
-            ended_plans.push(EndedPlan {
-                p_slot: record.p_slot,
-                persona: record.persona,
-                ending: if outcome == OutcomeKind::SpentElsewhere {
-                    PlanEnding::SpentElsewhere
-                } else {
-                    PlanEnding::NeverLanded
+            released_posts.push((
+                EndedPlan {
+                    p_slot: record.p_slot,
+                    persona: record.persona,
+                    ending: PlanEnding::of_released_post(outcome),
+                    funding_gindexes: record.funding_gindexes.clone(),
+                    funded_through: record.funded_through,
+                    awaiting_funding: None,
                 },
-                funding_gindexes: record.funding_gindexes.clone(),
-                funded_through: record.funded_through,
-                awaiting_funding: None,
-            });
+                outcome,
+                record_was_sent(record.state, record.terminal),
+            ));
             false
         });
+        // A claim, drain, or exit releases its reservation and nothing
+        // else. Its persona keeps the coins for its next record.
         self.claims.retain(|record| {
-            take(
+            released_outcome(
                 RecordKind::Claim,
                 record.persona,
                 record.state,
@@ -515,7 +540,7 @@ impl PendingPostBlock {
             .is_none()
         });
         self.drains.retain(|record| {
-            take(
+            released_outcome(
                 RecordKind::Drain,
                 record.persona,
                 record.state,
@@ -526,7 +551,7 @@ impl PendingPostBlock {
             .is_none()
         });
         self.releases.retain(|record| {
-            take(
+            released_outcome(
                 RecordKind::Release,
                 record.persona,
                 record.state,
@@ -536,9 +561,16 @@ impl PendingPostBlock {
             )
             .is_none()
         });
+        for (ended, outcome, sent) in released_posts {
+            self.record_ended_stake(ended, outcome, sent, at_height);
+        }
         if !out.is_empty() {
             self.generation += 1;
             for record in &out.released {
+                // The post's outcome was written with its ended plan.
+                if record.kind == RecordKind::Post {
+                    continue;
+                }
                 self.replace_outcome(record.kind, &record.persona);
                 self.outcomes.push(StakingOutcome {
                     kind: record.kind,
@@ -725,6 +757,21 @@ mod tests {
             end_date_disposition(RecordKind::Release, &one, None, &present),
             EndDateDisposition::Release(OutcomeKind::Expired)
         );
+        // A post that reserved nothing is not the zero-fee claim. It did
+        // not land, and a verdict is still the daemon's reason.
+        assert_eq!(
+            end_date_disposition(RecordKind::Post, &[], None, &present),
+            EndDateDisposition::Release(OutcomeKind::Expired)
+        );
+        assert_eq!(
+            end_date_disposition(
+                RecordKind::Post,
+                &[],
+                Some(TerminalCause::FeeTooLow),
+                &present
+            ),
+            EndDateDisposition::Release(OutcomeKind::Rejected(TerminalCause::FeeTooLow))
+        );
     }
 
     #[test]
@@ -870,7 +917,7 @@ mod tests {
                 (p(0x11), PlanEnding::SpentElsewhere, gindexes(&[2, 3])),
             ]
         );
-        assert_eq!(block.outcomes().len(), 6);
+        assert_eq!(block.outcomes().len(), 6, "one outcome per released record");
         // Sent: the exit (sealed as dispatched, seal-before-send) and the two
         // records a daemon answered with a verdict. The others were never
         // handed to a daemon, so their endings say nothing about linkage
@@ -883,6 +930,41 @@ mod tests {
                 "sent flag for {byte:#x}"
             );
         }
+    }
+
+    /// A daemon's refusal stays the outcome. The drain label is
+    /// `NeverLanded` for every post that did not land with its funding
+    /// intact; it does not rewrite the refusal as merely expired.
+    #[test]
+    fn a_refused_post_ends_never_landed_and_keeps_the_refusal() {
+        let who = PCanonicalId::from_bytes([0x21; 32]);
+        let mut block = sealed(|b| assert!(b.push_post(post(0x21, &[9]))));
+        assert!(block
+            .mark_dispatched(&who, ChainCount::from_raw(1))
+            .is_some());
+        assert!(block.record_terminal(RecordKind::Post, &who, TerminalCause::DoubleSpend));
+        let out = block.release_ended(TEST_END, &live(&[9]), TEST_MAX_AGE, TEST_END);
+        assert_eq!(
+            out.released,
+            vec![EndedRecord {
+                kind: RecordKind::Post,
+                persona: who,
+                outcome: OutcomeKind::Rejected(TerminalCause::DoubleSpend),
+                sent: true,
+            }]
+        );
+        let ended = &block.ended_plans()[0];
+        assert_eq!(ended.ending, PlanEnding::NeverLanded);
+        assert_eq!(ended.persona, who);
+        assert_eq!(ended.funding_gindexes, gindexes(&[9]));
+        assert!(ended.awaiting_funding.is_none());
+        assert_eq!(block.outcomes().len(), 1);
+        assert_eq!(
+            block.outcomes()[0].outcome,
+            OutcomeKind::Rejected(TerminalCause::DoubleSpend)
+        );
+        assert!(block.outcomes()[0].sent);
+        assert!(block.posts().is_empty());
     }
 
     /// A reservation-kind record whose every input is gone landed: it is

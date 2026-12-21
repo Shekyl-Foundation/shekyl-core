@@ -38,6 +38,7 @@ use shekyl_types::{BlockHeight, ChainCount, GlobalOutputIndex, PCanonicalId, PSl
 use crate::error::WalletLedgerError;
 
 mod outcomes;
+mod unsent_ending;
 pub use outcomes::{
     end_date, end_date_disposition, every_reserved_spent, record_was_sent, EndDateDisposition,
     EndedRecord, EndedRelease, LiveFunding, OutcomeKind, RecordKind, SealedRecord, StakingOutcome,
@@ -48,6 +49,7 @@ pub use plan::{
     DrainedEndedPlan, EndedPlan, EntryGap, FundingFate, PendingBondPlan, PlanEnding, PlanWait,
     PlannedPosture, SignAdmission, StakeStage, WaitingStake, Withdrawal,
 };
+pub use unsent_ending::UnsentEnding;
 
 /// Schema version of the durable pending-post block. **v13** gives every
 /// record its end date and every ending a durable outcome
