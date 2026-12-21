@@ -266,9 +266,7 @@ impl Owner {
                 if matches!(source, Source::Peer(_)) {
                     // The relay closes the session on this verdict; its
                     // other offers go now (A5).
-                    for offer in self.lane.close(source) {
-                        offer.reply.answered(Answer::Dropped, None);
-                    }
+                    self.drop_waiting(source);
                 }
             }
             Admission::Refused(_) | Admission::PoolFull => {

@@ -15,7 +15,7 @@
 //! them, and is the callers' conversion's to test.
 
 use std::sync::mpsc;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::Duration;
 
 use crate::record::{PoolRecord, ReceivedHour};
@@ -32,8 +32,11 @@ use super::super::reading::{
     Answer, Carriage, CarriedAnswer, EventSink, Facts, FirstReading, NotRead, NotReconciled,
     OfferReply, PoolEvent, PoolRead,
 };
-use super::{spawn_judged, Closed, Inbound, Inboxes, OwnerParts, OwnerThread, MESSAGES_PER_SERVE};
+use super::{
+    spawn_judged, Closed, Inbound, Inboxes, Owner, OwnerParts, OwnerThread, MESSAGES_PER_SERVE,
+};
 use crate::owner::lanes::{Capacity, Outside, Source};
+use crate::owner::relayed::InFlight;
 use crate::pool::Pool;
 use crate::pool::ReadScope;
 use crate::test_paths::{tmp, TestPath};
@@ -72,6 +75,77 @@ struct Told(mpsc::Sender<&'static str>);
 impl OfferReply for Told {
     fn answered(self: Box<Self>, answer: Answer, _facts: Option<Facts<'_, '_, '_>>) {
         let _gone = self.0.send(name(&answer));
+    }
+}
+
+/// A reply that sends back `queued` when told its offer waits, then the
+/// name of its answer: who offered it, and what it was told.
+struct ToldWaiting(&'static str, mpsc::Sender<(&'static str, &'static str)>);
+
+impl OfferReply for ToldWaiting {
+    fn queued(&mut self) {
+        let _gone = self.1.send((self.0, "queued"));
+    }
+
+    fn answered(self: Box<Self>, answer: Answer, _facts: Option<Facts<'_, '_, '_>>) {
+        let _gone = self.1.send((self.0, name(&answer)));
+    }
+}
+
+/// What each of `who` was told, in order, until each was answered.
+fn told_until_answered(
+    answers: &mpsc::Receiver<(&'static str, &'static str)>,
+    who: &[&'static str],
+) -> std::collections::BTreeMap<&'static str, Vec<&'static str>> {
+    let mut told: std::collections::BTreeMap<_, Vec<_>> =
+        who.iter().map(|who| (*who, Vec::new())).collect();
+    while told
+        .values()
+        .any(|said| said.last().is_none_or(|last| *last == "queued"))
+    {
+        let (who, said) = answers.recv_timeout(WAIT).expect("every offer is answered");
+        told.get_mut(who).expect("a known offer").push(said);
+    }
+    told
+}
+
+/// The lone check, held until `gate` opens: each run tells `entered` it
+/// started, then refuses. A test holds every proof worker this way.
+fn gated_judge(gate: &Arc<(Mutex<bool>, Condvar)>, entered: mpsc::Sender<()>) -> Judge {
+    let (gate, entered) = (Arc::clone(gate), Mutex::new(entered));
+    Arc::new(move |_tx: &Transaction, _view, _rules, _network| {
+        let _gone = entered
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .send(());
+        let (open, opened) = &*gate;
+        let mut open = open.lock().unwrap_or_else(PoisonError::into_inner);
+        while !*open {
+            open = opened.wait(open).unwrap_or_else(PoisonError::into_inner);
+        }
+        Ok(Err(InvalidBlock::new(
+            CenRow::C1,
+            Locus::Tx { slot: TxSlot::Lone },
+        )))
+    })
+}
+
+/// A [`gated_judge`]'s gate, opened when dropped: a test that fails while
+/// the workers are held still lets them go, so its owner can stop. Made
+/// after the rig, so it drops first.
+struct OpenOnDrop(Arc<(Mutex<bool>, Condvar)>);
+
+impl OpenOnDrop {
+    fn open(&self) {
+        let (open, opened) = &*self.0;
+        *open.lock().unwrap_or_else(PoisonError::into_inner) = true;
+        opened.notify_all();
+    }
+}
+
+impl Drop for OpenOnDrop {
+    fn drop(&mut self) {
+        self.open();
     }
 }
 
@@ -120,6 +194,21 @@ fn rig_told(
     events: EventSink,
     source_budget: usize,
 ) -> Rig {
+    let (parts, chain_path) = parts(name, planted, events, source_budget);
+    let owner = spawn_judged(parts, judge).expect("the owner starts");
+    Rig {
+        owner,
+        _chain_path: chain_path,
+    }
+}
+
+/// An owner's parts over an empty chain, its pool holding `planted`.
+fn parts(
+    name: &str,
+    planted: Vec<(Transaction, PoolRecord)>,
+    events: EventSink,
+    source_budget: usize,
+) -> (OwnerParts, TestPath) {
     let chain_path = tmp(&format!("{name}-chain"));
     let epoch = SettlementEpochBlocks::new(10_000).expect("non-zero");
     let store = ChainStore::create(&chain_path, epoch).expect("an empty chain");
@@ -133,25 +222,18 @@ fn rig_told(
         let _txid = pool.plant(tx, record);
     }
     let budget = shekyl_processor_budget::testing::floor_budget();
-    let owner = spawn_judged(
-        OwnerParts {
-            pool,
-            store: Arc::new(store),
-            rules: Arc::new(|_| RuleSet::GENESIS),
-            policy: AdmissionPolicy::GENESIS,
-            wall: Arc::new(|| UnixSeconds::from_raw(7_200)),
-            events,
-            source_budget,
-            workers: Capacity::for_budget(&budget),
-            budget,
-        },
-        judge,
-    )
-    .expect("the owner starts");
-    Rig {
-        owner,
-        _chain_path: chain_path,
-    }
+    let parts = OwnerParts {
+        pool,
+        store: Arc::new(store),
+        rules: Arc::new(|_| RuleSet::GENESIS),
+        policy: AdmissionPolicy::GENESIS,
+        wall: Arc::new(|| UnixSeconds::from_raw(7_200)),
+        events,
+        source_budget,
+        workers: Capacity::for_budget(&budget),
+        budget,
+    };
+    (parts, chain_path)
 }
 
 impl Rig {
@@ -461,6 +543,102 @@ fn relayed_offers_wait_while_the_node_is_behind() {
     }
 }
 
+/// A caller's offer the owner cannot judge while the node is behind is
+/// told it waits, once, and judged once the node is synchronised again: its
+/// call answers `queued` and holds nothing. A peer's offer is never told:
+/// it waits as it always has (A4). Both callers are told, the operator and
+/// a foreign connection.
+/// Red edit: drop `tell_callers_queued` as the owner goes idle, and no
+/// caller is told before its verdict.
+#[test]
+fn a_callers_offer_is_told_it_waits_while_behind_and_a_peers_is_not() {
+    let chain = spendable_chain();
+    let rig = rig("told-behind", Vec::new(), &judge(Vec::new()));
+    let node = rig.owner.node();
+    node.set_behind(true);
+    let (told, answers) = mpsc::channel();
+    let peer = rig.owner.outside(Outside::Peer(5));
+    peer.offer(
+        listed_on(&chain, [0x81; 32]),
+        Carriage::Broadcast,
+        Box::new(ToldWaiting("peer", told.clone())),
+    );
+    rig.owner.operator().offer(
+        listed_on(&chain, [0x82; 32]),
+        Carriage::Stem,
+        Box::new(ToldWaiting("operator", told.clone())),
+    );
+    let caller = rig.owner.outside(Outside::Rpc(6));
+    caller.offer(
+        listed_on(&chain, [0x83; 32]),
+        Carriage::Stem,
+        Box::new(ToldWaiting("caller", told)),
+    );
+    let mut queued = [(); 2].map(|()| answers.recv_timeout(WAIT).expect("told"));
+    queued.sort_unstable();
+    assert_eq!(
+        queued,
+        [("caller", "queued"), ("operator", "queued")],
+        "both callers are told, while behind"
+    );
+    assert_eq!(
+        answers.recv_timeout(Duration::from_millis(300)),
+        Err(mpsc::RecvTimeoutError::Timeout),
+        "the peer is never told, and nothing is judged while behind"
+    );
+    node.set_behind(false);
+    let told = told_until_answered(&answers, &["peer", "operator", "caller"]);
+    assert_eq!(told["peer"], ["settled"], "{told:?}");
+    assert_eq!(told["operator"], ["settled"], "told once: {told:?}");
+    assert_eq!(told["caller"], ["settled"], "told once: {told:?}");
+}
+
+/// A caller's offer is told it waits while every proof worker is busy,
+/// here with a block's carried bodies held in their proofs: the second
+/// cause of a held session, with the node synchronised. Its verdict comes
+/// once a worker is free.
+/// Red edit: as above; the caller is not told before its verdict.
+#[test]
+fn a_callers_offer_is_told_it_waits_while_the_workers_are_busy() {
+    let chain = spendable_chain();
+    let gate = Arc::new((Mutex::new(false), Condvar::new()));
+    let (entered, started) = mpsc::channel();
+    let rig = rig("told-busy", Vec::new(), &gated_judge(&gate, entered));
+    let gate = OpenOnDrop(gate);
+    let workers = Capacity::for_budget(&shekyl_processor_budget::testing::floor_budget()).workers();
+    let carried = rig
+        .owner
+        .node()
+        .carried(
+            (0..workers)
+                .map(|nth| listed_on(&chain, [0x84 + u8::try_from(nth).expect("a few"); 32]))
+                .collect(),
+        )
+        .expect("running");
+    for _ in 0..workers {
+        started.recv_timeout(WAIT).expect("every worker is held");
+    }
+    let (told, answers) = mpsc::channel();
+    rig.owner.operator().offer(
+        listed_on(&chain, [0x8a; 32]),
+        Carriage::Stem,
+        Box::new(ToldWaiting("operator", told)),
+    );
+    assert_eq!(
+        answers.recv_timeout(WAIT),
+        Ok(("operator", "queued")),
+        "told while every worker is held"
+    );
+    gate.open();
+    carried
+        .recv_timeout(WAIT)
+        .expect("the carried bodies are judged");
+    assert_eq!(
+        told_until_answered(&answers, &["operator"])["operator"],
+        ["settled"]
+    );
+}
+
 /// RV-4 at the inbox: the owner reads the node's inbox before the outside
 /// one, message by message. The owner is held inside its event sink while
 /// it handles an operator's flush; meanwhile twice a serve's worth of
@@ -650,4 +828,49 @@ fn a_closed_outside_inbox_leaves_the_node_served() {
     ));
     drop(node);
     assert!(matches!(inboxes.wait(), Err(Closed)));
+}
+
+/// A closed source takes every offer of its that waits (A5): the one in its
+/// lane, and the one waiting to be proved again because its claim moved.
+/// Another source's stays where it is. The owner is built and not run, so
+/// what waits is set down as the owner holds it.
+/// Red edit: drop the lane's offers alone.
+#[test]
+fn a_closed_source_takes_its_offers_waiting_to_be_proved_again() {
+    let chain = spendable_chain();
+    let (parts, _chain_path) = parts("closed-again", Vec::new(), Arc::new(|_| {}), 0);
+    let (jobs, _queue) = mpsc::channel();
+    let mut owner = Owner::new(parts, jobs);
+    let (told, answers) = mpsc::channel();
+    let (gone, stays) = (Source::Rpc(1), Source::Rpc(2));
+    let offered = |source, who, key: u8| {
+        let (door, received) = door(source, ROOMY_SOURCE_BUDGET);
+        door.offer(
+            listed_on(&chain, [key; 32]),
+            Carriage::Stem,
+            Box::new(ToldWaiting(who, told.clone())),
+        );
+        match received.try_recv() {
+            Ok(OutsideMsg::Offer(offer)) => *offer,
+            _ => panic!("the door sends the offer"),
+        }
+    };
+    owner.lane.offer(gone, offered(gone, "waiting", 0x91));
+    for (source, who, key) in [(gone, "again", 0x92), (stays, "another's", 0x93)] {
+        let offer = offered(source, who, key);
+        owner.rerun.push_back(InFlight {
+            tx: Arc::new(offer.tx),
+            source: offer.source,
+            carriage: offer.carriage,
+            reply: offer.reply,
+        });
+    }
+
+    owner.handle_outside(OutsideMsg::SourceClosed(gone));
+
+    let mut dropped: Vec<_> = answers.try_iter().collect();
+    dropped.sort_unstable();
+    assert_eq!(dropped, [("again", "dropped"), ("waiting", "dropped")]);
+    let left: Vec<_> = owner.rerun.iter().map(|again| again.source).collect();
+    assert_eq!(left, [stays], "another source's offer still waits");
 }

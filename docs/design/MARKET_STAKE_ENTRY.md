@@ -438,7 +438,7 @@ Bandwidth is added to the disclosure once it has been measured.
   a set that credits less than one milli-unit of work. Only a shard
   already held by about a thousand others can fall under that alone, and
   the post then waits for a limited time like any refused post.
-- **`stake_quote`** (wallet RPC 0.48.0, names by IG-Q126) answers the disclosure. Each
+- **`stake_quote`** (wallet RPC 0.49.0, names by IG-Q126) answers the disclosure. Each
   call draws afresh, so a client stakes the shards and the amount it
   showed: the CLI sends the quote's own list and amount. If the fee rose in
   between, `stake` refuses `-29546`. A list the user names may carry an

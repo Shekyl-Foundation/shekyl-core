@@ -311,6 +311,12 @@ pub fn submit_pending_tx_result(receipt: &SubmitReceipt) -> SubmitPendingTxResul
             verdict: SubmitVerdictView::AlreadyInPool,
             confirmed_height: None,
         },
+        SubmitOutcome::Queued { .. } => SubmitPendingTxResult {
+            tx_hash,
+            verdict_saved,
+            verdict: SubmitVerdictView::Queued,
+            confirmed_height: None,
+        },
         SubmitOutcome::AlreadyInChain { height, .. } => SubmitPendingTxResult {
             tx_hash,
             verdict_saved,

@@ -613,6 +613,11 @@ pub enum SubmitVerdictView {
     /// `confirmed_height` carries the claimed height (display metadata —
     /// refresh remains the settlement authority).
     AlreadyInChain,
+    /// Delivered, verdict pending: the daemon holds the bytes and has not
+    /// judged them yet (it is behind the chain, or busy). The send is held
+    /// as an accepted one is, and the wallet collects the verdict by
+    /// offering the same bytes again.
+    Queued,
 }
 
 /// `submit_pending_tx` result, and `tx_resend`'s.
