@@ -81,68 +81,74 @@ fn the_priced_join_market_input_is_the_built_ones_length() {
     }
 }
 
-/// What a stake must carry (§3.7) is the cheapest bond, its post's fee
-/// over one funding input, and the exit's fee over the post's change beside
-/// the `Release`, each the lane's own-weight fee at that rate and depth. The
-/// post splits its change across the consensus minimum of outputs
-/// (`AssembleBond`'s `amounts`), and the exit sweeps every eligible record,
-/// so the exit spends that many funding inputs. Bites against a term being
-/// dropped, the post being priced over a heavier bond, or the exit being
-/// priced over one funding input (Bugbot, #1570).
+/// What a stake must carry (§3.7) is the bond it will post, its post's fee
+/// over one funding input, and the exit's fee over the post's two outputs
+/// beside the `Release`, each the lane's own-weight fee at that rate and
+/// depth. Each posture is priced on its own collateral: a CompleteTree stake
+/// carries the tree bond (`MARKET_STAKE_ENTRY.md` ABS-D1), a one-shard market
+/// stake one floor. Bites against a term being dropped, a posture being
+/// priced on another's bond (a tree stake on the market floor would pass the
+/// check and fail at its post), or the exit being priced over one funding
+/// input (Bugbot, #1570).
 #[test]
-fn a_stake_must_carry_the_cheapest_bond_and_both_fees() {
+fn a_stake_must_carry_its_own_bond_and_both_fees() {
     use super::{stake_requirement, PLaneLeg, PLaneShape};
     use crate::engine::tx_fee_model::{InputCount, ProofLayers};
 
     let estimates = estimates(27_306);
-    let floor = shekyl_archival_retention::archival_params().bond_floor_atomic;
-    let cheapest = HoldingsDescriptor {
-        kind: HoldingsKind::CompleteTree,
-        shard_ids: ShardSet::empty(),
-    };
+    let params = shekyl_archival_retention::archival_params();
     let one_shard = HoldingsDescriptor {
         kind: HoldingsKind::ShardSetCompact,
         shard_ids: ShardSet::new(vec![70_000]).expect("a shard set"),
     };
+    let tree = HoldingsDescriptor {
+        kind: HoldingsKind::CompleteTree,
+        shard_ids: ShardSet::empty(),
+    };
+    assert_eq!(
+        shekyl_archival_retention::bond_floor(&one_shard, params),
+        params.bond_floor_atomic
+    );
+    assert_eq!(
+        shekyl_archival_retention::bond_floor(&tree, params),
+        params.tree_bond_atomic
+    );
     let one = InputCount::clamped(1);
-    let post_change = InputCount::clamped(shekyl_tx_weight::MIN_NON_COINBASE_OUTPUTS);
+    let post_change =
+        InputCount::clamped(shekyl_archival_retention::persona_shape::PERSONA_OUTPUTS);
     let fee = |leg: PLaneLeg, funding: InputCount, layers: ProofLayers| {
         PLaneShape::new(leg, funding, layers)
             .price(estimates)
             .expect("a priced shape")
             .fee()
     };
-    let mut previous = None;
-    for depth in [2u8, 7, 14] {
-        let layers = ProofLayers::new(depth).expect("a legal proof depth");
-        let post_leg = PLaneLeg::bond_post(&cheapest).expect("the cheapest bond posts");
-        let post = fee(post_leg, one, layers);
-        let exit = fee(PLaneLeg::exit(floor), post_change, layers);
-        let required = stake_requirement(estimates, layers).expect("a requirement");
-        assert_eq!(
-            required.to_raw(),
-            floor + post.to_raw() + exit.to_raw(),
-            "depth {depth}"
-        );
-        assert!(
-            exit > fee(PLaneLeg::exit(floor), one, layers),
-            "the exit over the post's change costs more than over one input at depth {depth}"
-        );
-        assert!(
-            post <= fee(
-                PLaneLeg::bond_post(&one_shard).expect("a one-shard bond posts"),
-                one,
-                layers
-            ),
-            "the CompleteTree post is the cheapest at depth {depth}"
-        );
-        if let Some(shallower) = previous {
-            assert!(
-                required > shallower,
-                "a deeper tree costs more at depth {depth}"
+    for holdings in [&one_shard, &tree] {
+        let bond = shekyl_archival_retention::bond_floor(holdings, params);
+        let mut previous = None;
+        for depth in [2u8, 7, 14] {
+            let layers = ProofLayers::new(depth).expect("a legal proof depth");
+            let post_leg = PLaneLeg::bond_post(holdings).expect("the bond posts");
+            let post = fee(post_leg, one, layers);
+            let exit = fee(PLaneLeg::exit(bond), post_change, layers);
+            let required = stake_requirement(holdings, estimates, layers).expect("a requirement");
+            assert_eq!(
+                required.to_raw(),
+                bond + post.to_raw() + exit.to_raw(),
+                "{:?} at depth {depth}",
+                holdings.kind
             );
+            assert!(
+                exit > fee(PLaneLeg::exit(bond), one, layers),
+                "the exit over the post's change costs more than over one input at depth {depth}"
+            );
+            if let Some(shallower) = previous {
+                assert!(
+                    required > shallower,
+                    "a deeper tree costs more at depth {depth}"
+                );
+            }
+            previous = Some(required);
         }
-        previous = Some(required);
     }
 }
 
@@ -212,6 +218,66 @@ fn every_leg_pays_the_standard_rate_and_the_drain_an_ordinary_sends_fee() {
     assert_eq!(drain.fee().to_raw(), send);
 }
 
+/// A claim prices at every mint, the ones at a step of its loud amount
+/// included. There a higher fee writes the public reward a byte shorter and
+/// asks for a lower fee, so no fee is exactly the rate on its own weight:
+/// the claim pays the wider side's fee, the least that covers its weight.
+/// Red edit: price a claim through `converge` on `weight_paying`, which
+/// swings between the two fees and panics.
+#[test]
+fn a_claim_prices_at_a_step_of_its_public_reward() {
+    use super::{p_lane_fee, PLaneLeg, PLaneShape};
+    use crate::engine::tx_fee_model::{InputCount, ProofLayers};
+
+    let estimates = estimates(27_306);
+    let layers = ProofLayers::new(7).expect("a legal proof depth");
+    let shape = |total_reward: u64| {
+        PLaneShape::new(
+            PLaneLeg::Claim {
+                emission_len: 4_000,
+                total_reward,
+            },
+            InputCount::clamped(shekyl_archival_retention::persona_shape::PERSONA_SPENDS),
+            layers,
+        )
+    };
+    let rate_on = |weight: usize| p_lane_fee(estimates, weight).expect("a fee").to_raw();
+    let mut steps = 0;
+    for bits in [35u32, 42, 49] {
+        let step = 1u64 << bits;
+        // The mints around the step plus the fee: there the public reward
+        // sits within one byte's price of the step, on either side.
+        let above = shape(2 * step)
+            .price(estimates)
+            .expect("a price")
+            .fee()
+            .to_raw();
+        for mint in (step + above - 200_000..=step + above + 200_000).step_by(1_000) {
+            let shape = shape(mint);
+            let priced = shape.price(estimates).expect("every mint prices");
+            let fee = priced.fee().to_raw();
+            assert_eq!(Some(priced.weight), shape.weight_paying(fee), "mint {mint}");
+            let exact = rate_on(priced.weight);
+            if fee == exact {
+                continue;
+            }
+            steps += 1;
+            assert_eq!(
+                fee,
+                rate_on(priced.weight + 1),
+                "mint {mint}: one byte over"
+            );
+            assert!(mint - fee < step, "mint {mint}: the fee crossed the step");
+            let lower = shape.weight_paying(exact).expect("a weight");
+            assert!(
+                rate_on(lower) > exact,
+                "mint {mint}: the lower fee does not cover its own weight"
+            );
+        }
+    }
+    assert!(steps > 0, "the mints above cross a step with no exact fee");
+}
+
 /// A priced shape's weight is the shape's own at the fee it pays, so a fee
 /// that grows a varint byte grows the weight with it. Bites against the
 /// pricing caching a weight from a different fee than the one returned.
@@ -237,12 +303,10 @@ fn a_priced_shape_weighs_its_own_fee() {
 
 /// A bond post carries at least one funding input at every legal depth, over
 /// the lightest holdings and the heaviest the wire admits: otherwise a
-/// persona could hold a bond it can never post. Bites against the post's
-/// limit being read without its JoinMarket input's own length.
+/// persona could hold a plan it can never post.
 #[test]
 fn a_bond_post_carries_a_funding_input_at_every_depth() {
-    use crate::engine::bond_assembly::bond_funding_limit;
-    use shekyl_wire::transaction::BondInputKind;
+    use crate::engine::p_lane_fee::join_market_input_len;
     let heaviest = HoldingsDescriptor {
         kind: HoldingsKind::ShardSetCompact,
         shard_ids: ShardSet::new(
@@ -260,13 +324,17 @@ fn a_bond_post_carries_a_funding_input_at_every_depth() {
         for depth in shekyl_curve_generators::SpendLayers::SHALLOWEST.get()
             ..=shekyl_curve_generators::MAX_TREE_DEPTH
         {
-            let limit = bond_funding_limit(depth, BondInputKind::JoinMarket, holdings)
-                .expect("a spend depth");
-            assert!(
-                limit.get() >= 1,
-                "depth {depth}, {:?} holdings",
-                holdings.kind
+            let beside = shekyl_tx_weight::BesideSpend::new(
+                join_market_input_len(holdings).expect("a bond floor"),
+                shekyl_wire::transaction::weight::pqc_auth_weight(),
+            )
+            .expect("a JoinMarket input is a vin");
+            let fit = shekyl_tx_weight::max_spends_beside(
+                shekyl_tx_weight::NonCoinbaseOutputs::FEWEST,
+                shekyl_tx_weight::SpendLayers::new(depth).expect("a spend depth"),
+                beside,
             );
+            assert!(fit >= 1, "depth {depth}, {:?} holdings", holdings.kind);
         }
     }
 }

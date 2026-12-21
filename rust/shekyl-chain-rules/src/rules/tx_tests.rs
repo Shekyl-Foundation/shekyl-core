@@ -360,7 +360,7 @@ fn h9_input_amounts_that_overflow_are_refused_everywhere() {
         *amount = u64::MAX;
     }
     let cx = TxContext::derive(&beside_an_emission, TxSlot::Lone, &mut coverage)
-        .expect("an emission with one fee spend");
+        .expect("an emission with one spend");
     H9::check(&cx).expect("an archival vin adds nothing to the input sum");
 }
 
@@ -437,6 +437,41 @@ fn class_of(inputs: Vec<Input>) -> Verdict<TxClass> {
     TxContext::derive(&with_inputs(inputs), TxSlot::Lone, &mut coverage).map(|cx| cx.class)
 }
 
+/// A post's fixed shape is read off its kind, never its amounts: a
+/// JoinMarket is `Join`, a release `Release`, a reinstatement and an
+/// unknown kind `Unfixed` (SL-D13).
+///
+/// Red edit: derive the shape from `(credit, debit)` in `PostShape::of`; a
+/// release with its debit zeroed is then classed as a post.
+#[test]
+fn the_post_shape_is_read_off_the_kind() {
+    use shekyl_wire::BondPostKind;
+    let with_kind = |kind: BondPostKind| {
+        let mut post = bond_post();
+        if let Input::BondPost(bond) = &mut post {
+            bond.kind = kind;
+        }
+        match class_of(vec![spend(11), post]) {
+            Ok(TxClass::BondPost { shape, .. }) => shape,
+            other => panic!("a bond post classifies: {other:?}"),
+        }
+    };
+    let join = crate::harness::fixture::join_market([0xa1; 32], [0xa2; 32])
+        .prefix
+        .inputs
+        .into_iter()
+        .find_map(|input| match input {
+            Input::BondPost(bond) => Some(bond.kind),
+            _ => None,
+        })
+        .expect("the fixture join carries a post");
+    assert!(matches!(join, BondPostKind::JoinMarket { .. }));
+    assert_eq!(with_kind(join), PostShape::Join);
+    assert_eq!(with_kind(BondPostKind::Other(2)), PostShape::Release);
+    assert_eq!(with_kind(BondPostKind::Other(1)), PostShape::Unfixed);
+    assert_eq!(with_kind(BondPostKind::Other(9)), PostShape::Unfixed);
+}
+
 /// The three non-coinbase shapes, each with its indices and counts, and the
 /// empty vector (H4's, classified totally as a spend of nothing).
 #[test]
@@ -450,6 +485,7 @@ fn the_classification_names_the_three_shapes_and_the_coinbase() {
         class_of(vec![spend(11), bond_post(), spend(12)]),
         Ok(TxClass::BondPost {
             spends: 2,
+            shape: PostShape::Release,
             credit: 0,
             debit: 0
         })
@@ -462,6 +498,7 @@ fn the_classification_names_the_three_shapes_and_the_coinbase() {
         class_of(vec![spend(11), credited]),
         Ok(TxClass::BondPost {
             spends: 1,
+            shape: PostShape::Release,
             credit: 7,
             debit: 0
         })

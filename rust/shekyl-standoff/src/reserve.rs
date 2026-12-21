@@ -6,9 +6,9 @@
 //! The `P`-lane **exit-fee reserve** — the spend-time floor every mid-life
 //! `P` constructor leaves in the pool so the terminal `Release` stays fundable.
 //!
-//! `ARCHIVAL_BOND_CONSTRUCTION.md` §7.2 rule 2: mid-life constructors (claim
-//! fee inputs, `Reinstate`, and — from `ARCHIVAL_DRAIN_SEND_FD2.md` DS-4 — a
-//! partial drain from a **live** persona) never spend the pool below
+//! `ARCHIVAL_BOND_CONSTRUCTION.md` §7.2 rule 2: mid-life constructors
+//! (`Reinstate` and, from `ARCHIVAL_DRAIN_SEND_FD2.md` DS-4, a partial drain
+//! from a **live** persona) never spend the pool below
 //! [`EXIT_FEE_RESERVE_ATOMIC`]. A
 //! post-retirement sweep has no future `Release`, so the reserve is moot and a
 //! drain-all may take the pool to zero (the live/retired branch is the
@@ -48,11 +48,9 @@ pub const EXIT_FEE_HEADROOM_RATE: u64 = 600;
 /// while the standard rate is at or under the headroom rate. On a young chain
 /// the rate is far above it and an exit's fee is more than a whole rung, so
 /// no reserve under the rung covers one. A persona drained to the reserve
-/// then cannot exit until its claims refill the pool or the rate falls. With
-/// one spendable output left only the rate can free it: a claim spends a fee
-/// input beside its backing, so it needs two, and no path adds funds to a
-/// live persona. `MARKET_STAKE_ENTRY.md` SL-D13 deletes the reserve with the
-/// drain it guards.
+/// then cannot exit on its pool alone. `MARKET_STAKE_ENTRY.md` SL-D13 pays a
+/// `Release`'s fee from the bond it returns, so nothing needs this reserve
+/// but the mid-life drain it guards, and the two are deleted together.
 ///
 /// The product rounds up to the fee lattice, as every paid fee does. At
 /// today's limit that is `148,388 × 600`, or `89,033,000` atomic.
@@ -74,8 +72,7 @@ pub const EXIT_FEE_HEADROOM_RATE: u64 = 600;
 /// **Raising** it strands more value on live personas (recoverable: it
 /// releases at retirement) and grows the blocked-fresh-drain fraction
 /// proportionally (`reserve/RUNG`). **Lowering** it lets a drain leave less
-/// toward the terminal `Release`, and nothing else funds one: no wallet path
-/// builds a claim with no fee inputs (`ARCHIVAL_BOND_CONSTRUCTION.md` §7.2).
+/// in the persona's pair.
 pub const EXIT_FEE_RESERVE_ATOMIC: u64 =
     match quantized_fee(EXIT_RESERVE_WEIGHT as u64, EXIT_FEE_HEADROOM_RATE) {
         Some(fee) => fee,

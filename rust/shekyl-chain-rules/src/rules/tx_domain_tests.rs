@@ -121,7 +121,7 @@ fn bond_post_body() -> Transaction {
     with_inputs_and_auths(listed(KI), vec![spend_input(11), bond_post_input()])
 }
 
-/// `TxClass::Emission` with fee inputs — prunable present.
+/// `TxClass::Emission` with spends — prunable present.
 fn emission_body_with_fees() -> Transaction {
     with_inputs_and_auths(
         listed(KI),
@@ -134,10 +134,11 @@ fn emission_body_with_fees() -> Transaction {
     )
 }
 
-/// `TxClass::Emission` **without** fee inputs — CEN-H22 makes the FCMP++ proof
-/// present *iff* fee inputs are, so the prunable region goes away and the good
-/// is the `pqc_auths` component alone. The case that would break a
-/// prunable-only predicate.
+/// `TxClass::Emission` **without** spends — a shape CEN-H22 refuses (the
+/// claim spends exactly two, SL-D13), but still the class: the domain is
+/// judged on the class, before the shape, so the prunable region goes away
+/// and the good is the `pqc_auths` component alone. The case that would
+/// break a prunable-only predicate.
 fn emission_body_no_fees() -> Transaction {
     let mut tx = with_inputs_and_auths(
         listed(KI),

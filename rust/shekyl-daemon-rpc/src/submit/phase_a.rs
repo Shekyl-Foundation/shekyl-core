@@ -24,6 +24,9 @@
 
 use curve25519_dalek::edwards::CompressedEdwardsY;
 use curve25519_dalek::traits::IsIdentity;
+use shekyl_archival_retention::persona_shape::{
+    CLAIM_PUBLIC_OUTPUTS, PERSONA_OUTPUTS, PERSONA_SPENDS,
+};
 use shekyl_archival_retention::{
     p_canonical_id_from_hybrid_pubkey, ArchivalRewardEmissionVin,
     BondPostKind as RetentionBondPostKind,
@@ -46,11 +49,10 @@ pub enum SubmitTxKind {
     /// Bond-post: one `bond_post` input plus ≥ 1 `txin_to_key` funding
     /// inputs (spending shape; runs the K battery over the funding inputs).
     BondPost,
-    /// Emission claim: one `reward_emission` input plus ≥ 0 `txin_to_key`
-    /// fee inputs (Q11 — with none, the fee is paid out of the mint).
-    /// Spending-shaped for the reference checks: the membership-only
-    /// backing proof verifies against the reference root even with zero
-    /// fee inputs (§8.7.2 row E3).
+    /// Emission claim: one `reward_emission` input plus the persona's two
+    /// `txin_to_key` spends (`MARKET_STAKE_ENTRY.md` SL-D13; refused here
+    /// and by `CEN-H22` otherwise). Spending-shaped like the other kinds: it
+    /// carries a non-empty FCMP++ proof over its spends.
     Emission,
 }
 
@@ -336,13 +338,28 @@ pub fn parse_submission(blob: &[u8]) -> Result<ParsedSubmission, PhaseAReject> {
             "bond-post tx requires at least one txin_to_key funding input",
         ));
     }
+    // Emission structural static: the claim's fixed shape
+    // (`MARKET_STAKE_ENTRY.md` SL-D13) spends exactly the persona's two
+    // coins; `CEN-H22` judges the same count from the same constant.
+    if kind == SubmitTxKind::Emission && n_to_key != PERSONA_SPENDS {
+        return Err(PhaseAReject::new(format!(
+            "emission claim spends {n_to_key} txin_to_key inputs, not the persona's \
+             {PERSONA_SPENDS}"
+        )));
+    }
+    let n_outputs = tx.prefix.outputs.len();
+    if kind == SubmitTxKind::Emission && n_outputs != PERSONA_OUTPUTS {
+        return Err(PhaseAReject::new(format!(
+            "emission claim has {n_outputs} outputs, not {PERSONA_OUTPUTS}"
+        )));
+    }
 
     // Emission statics (§8.7.2). E1: the opaque vin must decode and
     // validate under the canonical `emission_wire` codec — the same reader
     // the deleted C++ oracle reached through `shekyl_archival_retention`'s emission-vin parse (`DEL-008`)
     // — parsed once here and carried on the submission. EV3: the loud
-    // reward vout sum must be non-zero (wire validate() already pinned it
-    // overflow-free).
+    // reward is one vout with a public amount (SL-D13, `CEN-H22`)
+    // beside the confidential change.
     let emission_vin = if kind == SubmitTxKind::Emission {
         let Some(bytes) = tx.prefix.inputs.iter().find_map(|input| match input {
             Input::ArchivalRewardEmission { canonical_bytes } => Some(canonical_bytes),
@@ -367,17 +384,11 @@ pub fn parse_submission(blob: &[u8]) -> Result<ParsedSubmission, PhaseAReject> {
         }
         vin.validate()
             .map_err(|e| PhaseAReject::new(format!("emission vin validation failed: {e:?}")))?;
-        if tx
-            .prefix
-            .outputs
-            .iter()
-            .map(|o| u128::from(o.amount))
-            .sum::<u128>()
-            == 0
-        {
-            return Err(PhaseAReject::new(
-                "emission tx must carry a non-zero loud reward vout sum",
-            ));
+        let loud = tx.prefix.outputs.iter().filter(|o| o.amount != 0).count();
+        if loud != CLAIM_PUBLIC_OUTPUTS {
+            return Err(PhaseAReject::new(format!(
+                "emission claim carries {loud} loud reward vouts, not {CLAIM_PUBLIC_OUTPUTS}"
+            )));
         }
         Some(Box::new(vin))
     } else {
@@ -388,9 +399,8 @@ pub fn parse_submission(blob: &[u8]) -> Result<ParsedSubmission, PhaseAReject> {
     // static leg; `blockchain.cpp:3682-3687` and the regular-path
     // equivalent). validate() guarantees `prunable` is present whenever
     // key images exist; emptiness of the proof bytes is the engine's gate.
-    // The emission coupling (§8.7.2 row E11) is two-sided: fee inputs ⇒
-    // non-empty, no fee inputs ⇒ EMPTY (the backing proof lives inside the
-    // vin; `blockchain.cpp:4046-4056`).
+    // An emission claim always spends (SL-D13, the count static above), so
+    // it is spending-shaped too.
     let proof_empty = match &tx.ct {
         Ct::Fcmp {
             prunable: Some(prunable),
@@ -398,24 +408,8 @@ pub fn parse_submission(blob: &[u8]) -> Result<ParsedSubmission, PhaseAReject> {
         } => prunable.fcmp_proof.is_empty(),
         _ => true,
     };
-    match kind {
-        SubmitTxKind::Spend | SubmitTxKind::BondPost => {
-            if proof_empty {
-                return Err(PhaseAReject::new("spending tx has an empty FCMP++ proof"));
-            }
-        }
-        SubmitTxKind::Emission => {
-            if n_to_key > 0 && proof_empty {
-                return Err(PhaseAReject::new(
-                    "emission tx has fee inputs but an empty FCMP++ proof",
-                ));
-            }
-            if n_to_key == 0 && !proof_empty {
-                return Err(PhaseAReject::new(
-                    "emission tx with no fee inputs must not carry an FCMP++ proof",
-                ));
-            }
-        }
+    if proof_empty {
+        return Err(PhaseAReject::new("spending tx has an empty FCMP++ proof"));
     }
 
     // Key-image domain (row M8 thin-port of
@@ -463,6 +457,19 @@ pub fn parse_submission(blob: &[u8]) -> Result<ParsedSubmission, PhaseAReject> {
             return Err(PhaseAReject::new(
                 "bond-post: Reinstate has no submit path (rule-21)",
             ));
+        }
+        // The fixed shapes `CEN-H21` judges (SL-D13): a post and a release
+        // issue two outputs, and a release spends the persona's two coins.
+        if n_outputs != PERSONA_OUTPUTS {
+            return Err(PhaseAReject::new(format!(
+                "bond-post has {n_outputs} outputs, not {PERSONA_OUTPUTS}"
+            )));
+        }
+        let release = matches!(&bond.kind, BondPostKind::Other(_));
+        if release && n_to_key != PERSONA_SPENDS {
+            return Err(PhaseAReject::new(format!(
+                "release spends {n_to_key} txin_to_key inputs, not the persona's {PERSONA_SPENDS}"
+            )));
         }
     }
 

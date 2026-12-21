@@ -13,7 +13,8 @@
 //! account of which arms live here is the module docs of
 //! `scenario_archival_tests`.
 
-use shekyl_archival_retention::ARCHIVAL_BOND_FLOOR_ATOMIC;
+use shekyl_archival_retention::persona_shape::PERSONA_SPENDS;
+use shekyl_archival_retention::{ARCHIVAL_BOND_FLOOR_ATOMIC, ARCHIVAL_TREE_BOND_ATOMIC};
 use shekyl_chain_rules::{Accrual, CenRow, Locus, RecordWriteKind, TxSlot};
 use shekyl_types::archival::{BadInterval, Holdings};
 use shekyl_types::{BlockCount, BlockHeight, SettlementEpoch};
@@ -21,7 +22,7 @@ use shekyl_units::AtomicUnits;
 use shekyl_wire::transaction::BondPostKind;
 use shekyl_wire::Input;
 
-use crate::archival_driver::{refused_at, ENDPOINT, FEE};
+use crate::archival_driver::{at_release, refused_at, ENDPOINT, FEE};
 use crate::forged_fill::{self, FIRST_POST_COINBASE};
 use crate::scenario_archival::{complete_tree, shard_set, Persona};
 use crate::scenario_shard::{
@@ -29,6 +30,13 @@ use crate::scenario_shard::{
 };
 use shekyl_harness_spender::Spender;
 use shekyl_network::Network;
+
+/// The two coinbases each release rides: a refused one never connects, so the
+/// next spends them again.
+const RELEASE_COINBASES: [BlockHeight; PERSONA_SPENDS] = [
+    BlockHeight::from_raw(FIRST_POST_COINBASE + 2),
+    BlockHeight::from_raw(FIRST_POST_COINBASE + 3),
+];
 
 /// The settlement epoch open at `height` under the levered schedule the
 /// join mines.
@@ -179,8 +187,8 @@ async fn a_join_is_written_and_the_blocks_after_it_read_the_record() {
     assert_eq!(whole_write.record().holdings, Holdings::CompleteTree);
     assert_eq!(
         whole_write.record().bonded_total.to_raw(),
-        ARCHIVAL_BOND_FLOOR_ATOMIC,
-        "a complete tree is one holding at the floor"
+        ARCHIVAL_TREE_BOND_ATOMIC,
+        "a complete tree is one record at the tree bond"
     );
 
     // The accrual is the open epoch's post-image: the row the store held
@@ -229,32 +237,29 @@ async fn a_join_is_written_and_the_blocks_after_it_read_the_record() {
     // (`DebitNotFullBalance`) at the post input — J13 passes it first,
     // the slot being `bond_spend_pk`'s; the fold's `DebitNotRecordTotal`
     // is the belt beneath. The block does not connect, so the valid
-    // release below still lands at `next` on the same coinbase.
+    // release below still lands at `next` on the same coinbases.
     let wrong_debit = whole.release(whole_record.bonded_total.to_raw() + 1);
     refused_at(
         scenario
-            .mine_listing(vec![spender.spend_coinbase_posting(
+            .mine_listing(vec![spender.spend_coinbases_posting(
                 scenario.wallet(),
-                BlockHeight::from_raw(FIRST_POST_COINBASE + 2),
+                &RELEASE_COINBASES,
                 next,
                 FEE,
-                Some(&wrong_debit),
+                &wrong_debit,
             )])
             .await,
         CenRow::J16,
-        Locus::Input {
-            slot: TxSlot::Listed(0),
-            input: 1,
-        },
+        at_release(0),
     );
     let release_whole = whole.release(whole_record.bonded_total.to_raw());
     let block = scenario
-        .mine_listing(vec![spender.spend_coinbase_posting(
+        .mine_listing(vec![spender.spend_coinbases_posting(
             scenario.wallet(),
-            BlockHeight::from_raw(FIRST_POST_COINBASE + 2),
+            &RELEASE_COINBASES,
             next,
             FEE,
-            Some(&release_whole),
+            &release_whole,
         )])
         .await
         .unwrap_or_else(|outcome| panic!("the release connects: {outcome}"));
@@ -328,7 +333,7 @@ async fn a_join_is_written_and_the_blocks_after_it_read_the_record() {
         scenario
             .mine_listing(vec![spender.spend_coinbase_posting(
                 scenario.wallet(),
-                BlockHeight::from_raw(FIRST_POST_COINBASE + 3),
+                BlockHeight::from_raw(FIRST_POST_COINBASE + 4),
                 after,
                 FEE,
                 Some(&rejoin),
@@ -344,7 +349,7 @@ async fn a_join_is_written_and_the_blocks_after_it_read_the_record() {
         scenario
             .mine_listing(vec![spender.spend_coinbase_posting(
                 scenario.wallet(),
-                BlockHeight::from_raw(FIRST_POST_COINBASE + 3),
+                BlockHeight::from_raw(FIRST_POST_COINBASE + 4),
                 after,
                 FEE,
                 Some(&reinstate),
@@ -367,7 +372,7 @@ async fn a_join_is_written_and_the_blocks_after_it_read_the_record() {
         scenario
             .mine_listing(vec![spender.spend_coinbase_posting(
                 scenario.wallet(),
-                BlockHeight::from_raw(FIRST_POST_COINBASE + 3),
+                BlockHeight::from_raw(FIRST_POST_COINBASE + 4),
                 after,
                 FEE,
                 Some(&under_bonded),

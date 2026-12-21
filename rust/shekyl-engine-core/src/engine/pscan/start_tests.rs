@@ -610,7 +610,7 @@ async fn nothing_staking_leaves_on_a_fat_volume() {
                     PendingEmissionClaim {
                         persona: persona(2),
                         tx_bytes: vec![2; 4],
-                        fee_gindexes: gindexes(2),
+                        spent_gindexes: gindexes(2),
                         state: PendingPostState::Pending,
                         reference_height,
                         terminal: None,

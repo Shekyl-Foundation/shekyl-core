@@ -434,8 +434,8 @@ ARMED_SLOW=(
   # (2026-12-03, a dispatch on dev, while each walk still had its own job
   # and the step included the replay): CompleteTree 1 004 s, market 818 s.
   # The snapshot times alone are in CHAIN_FORGE.md §8.
-  #   At `body-fill-complete-tree` (shard 0 closed at 677 and final, shard
-  #   1 closed at 695 and not): a CompleteTree bond filled, posted, served,
+  #   At `body-fill-complete-tree` (shard 0 closed at 681 and final, shard
+  #   1 closed at 698 and not): a CompleteTree bond filled, posted, served,
   #   shard 1 pulled before its freeze epoch opens at 900, a corrupt body
   #   and a deleted store repaired, and the fill refused past the discard
   #   boundary at 1 200.

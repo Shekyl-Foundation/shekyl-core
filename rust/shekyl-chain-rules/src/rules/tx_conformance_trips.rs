@@ -155,20 +155,31 @@ pub(super) fn bond_post_alone(
 
 // ---- the trips ------------------------------------------------------------
 
+/// A JoinMarket kind whose `bond_spend_pk` is `bond_spend_pk_len` bytes.
+fn join_market_kind(bond_spend_pk_len: usize) -> BondPostKind {
+    BondPostKind::JoinMarket {
+        bond_spend_pk: vec![0xC0; bond_spend_pk_len],
+        receipt_sign_pk: shekyl_types::archival::ReceiptSignPk::from_bytes(
+            [0x5c; shekyl_types::archival::RECEIPT_SIGN_PK_LEN],
+        ),
+        endpoint: [0xE0; shekyl_wire::transaction::BOND_POST_ENDPOINT_LEN],
+    }
+}
+
+/// A join, not a release: `spend2` has one spend and two outputs, which is
+/// a join's fixed shape (SL-D13) but not a release's (two spends), so
+/// CEN-H21 would refuse a release here before J11 is reached.
 pub(super) fn j11_short_hybrid_key() -> Transaction {
-    spend2_plus(bond_post_input(5, BondPostKind::Other(2)))
+    spend2_plus(bond_post_input(
+        5,
+        join_market_kind(PQC_HYBRID_SINGLE_KEY_LEN),
+    ))
 }
 
 pub(super) fn j12_short_bond_spend_pk() -> Transaction {
     spend2_plus(bond_post_input(
         PQC_HYBRID_SINGLE_KEY_LEN,
-        BondPostKind::JoinMarket {
-            bond_spend_pk: vec![0xC0; 5],
-            receipt_sign_pk: shekyl_types::archival::ReceiptSignPk::from_bytes(
-                [0x5c; shekyl_types::archival::RECEIPT_SIGN_PK_LEN],
-            ),
-            endpoint: [0xE0; shekyl_wire::transaction::BOND_POST_ENDPOINT_LEN],
-        },
+        join_market_kind(5),
     ))
 }
 

@@ -807,7 +807,7 @@ fn driver_with_reservations() -> (TestDriver, std::sync::Arc<MemStore>) {
             PendingEmissionClaim {
                 persona: persona(1),
                 tx_bytes: vec![0xCD; 8],
-                fee_gindexes: vec![shekyl_types::GlobalOutputIndex::from_raw(11)],
+                spent_gindexes: vec![shekyl_types::GlobalOutputIndex::from_raw(11)],
                 state: PendingPostState::Pending,
                 reference_height: shekyl_types::BlockHeight::from_raw(1_000_000),
                 terminal: None,
@@ -989,7 +989,7 @@ async fn a_stalled_claim_drain_and_release_on_one_persona_all_alarm() {
             PendingEmissionClaim {
                 persona: p,
                 tx_bytes: vec![0xCD; 8],
-                fee_gindexes: vec![shekyl_types::GlobalOutputIndex::from_raw(11)],
+                spent_gindexes: vec![shekyl_types::GlobalOutputIndex::from_raw(11)],
                 state: PendingPostState::Pending,
                 reference_height: shekyl_types::BlockHeight::from_raw(1_000_000),
                 terminal: None,
@@ -1120,7 +1120,7 @@ async fn settling_a_claim_leaves_still_stuck_drain_and_release_alarms_marked() {
             PendingEmissionClaim {
                 persona: p,
                 tx_bytes: vec![0xCD; 8],
-                fee_gindexes: vec![shekyl_types::GlobalOutputIndex::from_raw(11)],
+                spent_gindexes: vec![shekyl_types::GlobalOutputIndex::from_raw(11)],
                 state: PendingPostState::Pending,
                 reference_height: shekyl_types::BlockHeight::from_raw(1_000_000),
                 terminal: None,
@@ -1339,8 +1339,8 @@ fn every_reservation_writer_rechecks_the_union_under_the_seal_lock() {
     // fails loudly with instructions instead of quietly widening the scan.
     //
     // The fifth column is how the seam takes its seal basis: directly
-    // through `load_seal_basis`, or through `sweep_bond_funding`, the one
-    // sweep body both stake halves share, which takes it there. The stake
+    // through `load_seal_basis`, or through `bond_funding_at`, the
+    // post's funding read, which takes it there. The stake
     // has two writers since BD-Q3: the request seals the plan
     // (`seal_plan`, through `classify_seal`), and the due block replaces the
     // plan with its signed post (`sign_plan`, which rechecks the generation
@@ -1373,7 +1373,7 @@ fn every_reservation_writer_rechecks_the_union_under_the_seal_lock() {
             include_str!("../bond_due.rs"),
             ".sign_plan(",
             false,
-            "sweep_bond_funding(",
+            "bond_funding_at(",
         ),
         (
             "release_dispatch.rs",

@@ -32,6 +32,7 @@ use shekyl_archival_bond_builder::{build_release_vin, verify_debit_funding};
 use shekyl_archival_retention::bond_connect::MAX_BOND_BAD_INTERVALS;
 
 use shekyl_archival_retention::id::p_canonical_id_from_hybrid_pubkey;
+use shekyl_archival_retention::persona_shape::PERSONA_SPENDS;
 use shekyl_archival_retention::release_cooldown::release_cooldown_elapsed;
 use shekyl_crypto_pq::signature::{HybridEd25519MlDsa, SignatureScheme as _};
 use shekyl_tx_builder::TreeContext;
@@ -44,9 +45,7 @@ use crate::engine::bond_assembly::{BondAssemblyError, FundingInputContext, PBoun
 use crate::engine::emission_source::{ClaimSourceFor, ServeAnchor};
 
 use super::actor::{persona_canonical_id, StakeEngine};
-use super::bond_post_assemble::{
-    assemble_signed_bond_post, require_funding_inputs, BondPostAssembleArgs,
-};
+use super::bond_post_assemble::{assemble_signed_bond_post, BondPostAssembleArgs};
 use super::helpers::split_across_minimum_outputs;
 use super::types::*;
 
@@ -215,17 +214,17 @@ pub(crate) struct AssembleRelease {
     pub handle: PersonaHandle,
     /// The record facts, from one claim-source read view.
     pub record: ReleaseRecordState,
-    /// The selected funding inputs with their assembled membership paths —
+    /// The persona's two coins with their assembled membership paths —
     /// public identity + public tree data only; spend secrets are re-derived
-    /// inside the handler (rule 36).
+    /// inside the handler (rule 36). Consensus admits a `Release` at exactly
+    /// this many spends (`MARKET_STAKE_ENTRY.md` SL-D13), so the count is the
+    /// type's.
     ///
-    /// Drawn from the typed `P`-space pool (JoinMarket **cover** + claim
-    /// **earnings**), per `ARCHIVAL_BOND_CONSTRUCTION.md` §3.5 rule 1: a
-    /// principal output is unrepresentable in the selector's input type. The
-    /// exit is the terminal post, so it is the one constructor permitted to
-    /// spend the pool below `EXIT_FEE_RESERVE_ATOMIC` — that reserve exists to
-    /// keep *this* transaction fundable.
-    pub funding: Vec<FundingInputContext>,
+    /// From the typed `P`-space pool, per `ARCHIVAL_BOND_CONSTRUCTION.md`
+    /// §3.5 rule 1: a principal output is unrepresentable in the
+    /// designation's input type
+    /// ([`BackingSet`](crate::engine::backing_set::BackingSet)).
+    pub funding: [FundingInputContext; PERSONA_SPENDS],
     /// The curve-tree reference context the paths were assembled against.
     pub tree_ctx: TreeContext,
     /// The exit priced over `funding`: the canonical weight-priced P-lane
@@ -311,13 +310,6 @@ impl Message<AssembleRelease> for StakeEngine {
         let bond_debit = built.vin().bond_debit;
         let debit_term = built.debit_term();
 
-        // Shape floor first — after the record-state arms, before every
-        // amount rule — matching consensus. Released collateral alone
-        // clears the sufficiency test, so without this an empty set reaches
-        // the prover as `NoInputs`. The shared tail repeats the check.
-        // `an_exit_with_no_funding_inputs_is_refused_by_name` goes red if
-        // both calls are deleted.
-        require_funding_inputs(msg.funding.len())?;
         let fee = msg.exit.fee().to_raw();
 
         // The DEBIT rule inverts the credit path rather than sharing it.
@@ -398,7 +390,7 @@ impl Message<AssembleRelease> for StakeEngine {
                 network: self.network,
                 keys,
                 persona,
-                funding: msg.funding,
+                funding: msg.funding.into(),
                 tree_ctx: msg.tree_ctx,
                 fee,
                 amounts,

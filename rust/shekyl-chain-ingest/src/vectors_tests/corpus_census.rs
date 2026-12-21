@@ -179,7 +179,7 @@ fn the_family_over_the_corpus_names_what_it_cannot_reach() {
     // census supplies no twins, and the *other* cause —
     // `NoBondPostToDuplicate` — is the heights that carry no post,
     // which is a reading of the corpus: the bond-post capture carries the
-    // body (its JoinMarket at 98), so a twin supply would reach it. (`DuplicateClaim` was the
+    // body (its JoinMarket at 111), so a twin supply would reach it. (`DuplicateClaim` was the
     // fifth until slice 8 row 9 retired it to the driver — `Mutation`
     // docs.) `ReorderedBodies` was the
     // corpus's until 2026-09-28 — every captured block listed at most one

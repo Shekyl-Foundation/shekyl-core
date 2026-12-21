@@ -246,13 +246,13 @@ pub fn emission_vin_for(p_pubkey: Vec<u8>, epochs: &[u64]) -> Input {
     }
 }
 
-/// The bond floor a [`join_market`] posts and is bonded at — the
-/// complete-tree floor, one bond (`bond_floor_of(CompleteTree, _)`).
-pub const BOND_FLOOR: u64 = shekyl_archival_retention::archival_params().bond_floor_atomic;
+/// The bond a [`join_market`] posts and is bonded at — the complete-tree
+/// bond, whatever its shards (`bond_floor_of(CompleteTree, _)`, ABS-D1).
+pub const TREE_BOND: u64 = shekyl_archival_retention::archival_params().tree_bond_atomic;
 
 /// A **JoinMarket bond post** for the persona tagged `p` (CEN-H21's shape
 /// on [`balanced_bond_post`]): a complete-tree holding bonded at
-/// [`BOND_FLOOR`], funded by the spend of `key_image`. The one archival
+/// [`TREE_BOND`], funded by the spend of `key_image`. The one archival
 /// body that connects on a chain with **no archival state** — it creates
 /// the persona's record, under `persona(p).id` — so it is what precedes a
 /// claim for `p` in a block (CEN-L7 refuses one for a persona without a
@@ -261,6 +261,18 @@ pub const BOND_FLOOR: u64 = shekyl_archival_retention::archival_params().bond_fl
 /// receipt key, a real one (J28); the
 /// slot that signs it is the identity key's (J13's credit arm).
 pub fn join_market(key_image: [u8; 32], p: [u8; 32]) -> Transaction {
+    join_market_holding(key_image, p, Holdings::CompleteTree, TREE_BOND)
+}
+
+/// [`join_market`] for `holdings` bonded at `bonded`, balanced at that
+/// credit: a compact join at the market floor where a test needs the
+/// named-shard arm.
+pub fn join_market_holding(
+    key_image: [u8; 32],
+    p: [u8; 32],
+    holdings: Holdings,
+    bonded: u64,
+) -> Transaction {
     let who = persona(p);
     balanced_bond_post(
         key_image,
@@ -272,9 +284,9 @@ pub fn join_market(key_image: [u8; 32], p: [u8; 32]) -> Transaction {
                 receipt_sign_pk: who.receipt,
                 endpoint: [0xe0; 32],
             },
-            holdings: Holdings::CompleteTree,
-            bonded_total_atomic: BOND_FLOOR,
-            bond_credit: BOND_FLOOR,
+            holdings,
+            bonded_total_atomic: bonded,
+            bond_credit: bonded,
             bond_debit: 0,
         },
     )

@@ -555,7 +555,7 @@ census_rows! {
         I14 implemented(crate::rules::tx_inputs::I14),
         // I15 (slice 6 row 6, the same flip): the FCMP++ verify over every
         // `ToKey` input of a spend, after the reference sequence yields its
-        // context; the same body runs on the emission's fee inputs as J26.
+        // context; the same body runs on the claim's spends as J26.
         I15 implemented(crate::rules::tx_against::I15),
         I16 implemented(crate::rules::tx_inputs::I16),
         // I17 (slice 6 commit 7): the signing preimage, adopted from the wire's
@@ -611,7 +611,7 @@ census_rows! {
         J22 implemented(crate::rules::tx_emission::J22),
         // J23, J25 and J26 (slice 8 row 9): the frozen closes gathered per
         // claimed epoch, the retention verify over them, then I15's body
-        // over the fee inputs, in `judge_emission_claim`.
+        // over the claim's spends, in `judge_emission_claim`.
         J23 implemented(crate::rules::tx_emission_against::J23),
         J24 implemented(crate::rules::tx_emission::J24),
         J25 implemented(crate::rules::tx_emission_against::J25),

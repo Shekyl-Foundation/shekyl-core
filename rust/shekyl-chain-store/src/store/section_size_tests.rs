@@ -213,7 +213,7 @@ fn a_branch_section_estimate_holds_the_branch_sizes() {
         &mut local,
         &[Listed::Release {
             slot: FIRST,
-            bonded_total: BONDED,
+            bonded_total: TREE_BOND,
         }],
     );
     connect(&mut local, &[]);
