@@ -2312,7 +2312,7 @@ publicly derivable, but the refund enters as ordinary hidden vouts CT-balanced a
 public `bond_debit` term.)* The refund value then matures like any output. The deterministic tell F-D3 breaks is that this
 earliest-spend moment is **cooldown-pinned**.
 
-### 12.3 F-D1 — drain-amount taint-carve (amount channel; complete pre-code pin)
+### 12.3 F-D1 — drain-amount taint-carve (amount channel; the amount and select stages SUPERSEDED 2026-12-21 (`SL-D13`))
 
 The forbidden read is the **reward-sequence decomposition** (per-epoch `reward_P(E)`, subsums, epoch
 counts — `reward_P(E)` is public-derivable ex ante (§18.10), so a drain amount equal to a reward
@@ -2340,10 +2340,10 @@ are the reward *values*, so a stripped-but-per-output-amount view still admits a
 
 **Three stages, each reading the minimum:**
 
-- **Amount:** `{user target, cadence, RNG}` → `DrainAmount`; the aggregate scalar is consulted for an
+- **Amount** (SUPERSEDED 2026-12-21 (`SL-D13`): deleted): `{user target, cadence, RNG}` → `DrainAmount`; the aggregate scalar is consulted for an
   **affordability check only** (`amount ≤ total`), never as a computation input — so the amount is
   provably not any subsum.
-- **Select:** coin-selection over the stripped `{output_id, amount, spendable_height}` vector to meet
+- **Select** (SUPERSEDED 2026-12-21 (`SL-D13`): deleted): coin-selection over the stripped `{output_id, amount, spendable_height}` vector to meet
   the fixed amount; FCMP++-hidden on-chain, so lineage-blind fungible selection is fine.
 - **Project (the single trust boundary):** `PFundingOutputRecord` → the two operands (scalar +
   stripped vector) lives **upstream in the drain orchestrator** — the engine gather that holds
@@ -2375,10 +2375,10 @@ channels are both phantom — timing per F-W7, output-count per F-W10 — so "do
   the aggregate scalar (`DrainBalance`) + the stripped
   `{output_id, amount, spendable_height}` vector. `plan_drain` composes the
   three stages; it is the public API the eventual drain command calls.
-- `drain_amount.rs` — the amount stage. `choose_drain_amount(request,
+- `drain_amount.rs` (SUPERSEDED 2026-12-21 (`SL-D13`): deleted) — the amount stage. `choose_drain_amount(request,
   affordable: AtomicUnits)`: the scalar is an **affordability check only**
   (`target ≤ affordable`), never a computation input.
-- `drain_select.rs` — the select stage. Lineage-blind largest-first coin
+- `drain_select.rs` (SUPERSEDED 2026-12-21 (`SL-D13`): deleted) — the select stage. Lineage-blind largest-first coin
   selection over the stripped vector.
 
 **Arm fired, then armed (per the pre-code sequencing pin).** The M1 grep-template
@@ -2399,7 +2399,7 @@ to select: it spends all of what an exited persona, or an ended plan, owes
 back. What F-D1 guarded against, an amount computed from reward history, has
 no code left to compute it.
 
-### 12.4 F-D2 — UI-default (defaults are firewall-class; kept in gate-6)
+### 12.4 F-D2 — UI-default — SUPERSEDED 2026-12-21 (`SL-D13`): there is no drain control
 
 **UPDATE 2026-12-21 (`SL-D13`).** There is no drain control and no drain
 amount, so there is no default to offer. `drain` and `get_drain_balance` are
@@ -2408,12 +2408,12 @@ REJECTED method names. The text below is the dated record.
 F-D1 makes the *function* incapable of a subsum; F-D2 covers the *default the wallet offers*, which
 §18.12 doesn't reach. Per the safe-by-default-for-the-uneducated-user principle:
 
-- **Aggregate-only balance surface.** The drain UI's `P`-balance is the **aggregate scalar**
+- **Aggregate-only balance surface** (SUPERSEDED 2026-12-21 (`SL-D13`)). The drain UI's `P`-balance is the **aggregate scalar**
   (mirroring the principal `LedgerEngine::balance() -> BalanceSummary` aggregate discipline,
   `local_ledger.rs:341`), never a per-epoch/per-reward decomposition. **Largely structural by
   inheritance from F-D1:** the projection means the reward decomposition never reaches the drain
   subsystem, UI included.
-- **No reward-derived pre-fill.** The drain-amount field is never seeded from a reward-derived value —
+- **No reward-derived pre-fill** (SUPERSEDED 2026-12-21 (`SL-D13`)). The drain-amount field is never seeded from a reward-derived value —
   no "drain epoch-E reward" affordance, no default = reward subsum. Default = empty / user-typed (or
   round-number / random-split if a default is wanted). Consistent with the existing explicit-amount
   send path (no send-max/pre-fill exists).

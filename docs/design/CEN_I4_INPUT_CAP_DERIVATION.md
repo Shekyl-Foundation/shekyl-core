@@ -1162,12 +1162,12 @@ deleted. The reserve kept a serving persona's drain from spending the fee of
 its later release; no drain runs before the release, and the release pays its
 fee from the bond it returns. The ruling below is the dated record.
 
-**The reserve is the heaviest legal `Release` weight times a headroom rate**,
+**SUPERSEDED 2026-12-21: the reserve is the heaviest legal `Release` weight times a headroom rate**,
 as a constant expression, rounded up to the fee lattice
 (`shekyl_economics::FEE_QUANTIZATION_MASK`, 1 000 atomic units), because the
 fee a `Release` actually pays is quantized up to it.
 
-- **The heaviest legal `Release` weight** comes from the wire's weight model
+- **The heaviest legal `Release` weight** (SUPERSEDED, deleted) comes from the wire's weight model
   (`heaviest_legal_release_weight`, `shekyl-wire`'s `weight.rs`): over depths
   2 to 14 and every funding count the weight limit admits, a `Release` paying
   the minimum two outputs, its 2 046-byte bond-post input at the widest debit
@@ -1180,12 +1180,12 @@ fee a `Release` actually pays is quantized up to it.
   admits no more funding inputs beside it at any depth, and its heaviest
   admissible shape falls at a different count and depth, further below the
   limit.
-- **The headroom rate stays 600 atomic units per weight byte, an Assumption.**
+- **SUPERSEDED: the headroom rate stays 600 atomic units per weight byte, an Assumption.**
   Its basis, "600 times any observed floor", is replaced when the fee
   ladder's own maximum rate exists (EUP-5 G).
-- **Today's value:** 148 388 × 600 = 89 032 800, rounded up to **89 033 000
+- **The value when it was deleted** (SUPERSEDED): 148 388 × 600 = 89 032 800, rounded up to **89 033 000
   atomic units, about 0.0890 SKL** (from 0.05).
-- **What it costs.** A fresh persona's protocol cover draw, uniform over
+- **What it cost** (SUPERSEDED). A fresh persona's protocol cover draw, uniform over
   `[1, rung)` with the rung at 0.75 SKL, clears the reserve with probability
   1 − 89 033 000 / 750 000 000 ≈ **88.1 %**, down from 93.3 %; the reserve is
   about 1/8.4 of the rung, against 1/15. The larger corner refuses a live
@@ -1193,10 +1193,10 @@ fee a `Release` actually pays is quantized up to it.
   an underfunded pool: §7.2's zero-fee-input escape is not built, and
   `SL-D13` replaces it by paying the release's fee from the bond it returns
   (`ARCHIVAL_BOND_CONSTRUCTION.md` §7.2).
-- **Rule-175 bounds re-checked:** `0 < 89 033 000 < 750 000 000`. The engine's
+- **Rule-175 bounds** (SUPERSEDED, the assertion is deleted): `0 < 89 033 000 < 750 000 000`. The engine's
   assertion that the reserve is below one cover rung
   (`the_exit_fee_reserve_is_below_one_cover_rung`) holds.
-- **Placement.** `shekyl-standoff` computes the reserve as
+- **Placement** (SUPERSEDED, deleted). `shekyl-standoff` computes the reserve as
   `EXIT_RESERVE_WEIGHT` × the headroom rate, reading the wire's weight model
   and the fee lattice (`shekyl-wire`, `shekyl-economics`). No `P`-lane fee
   reads that weight: each spend pays the standard rate on its own. The rung

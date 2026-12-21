@@ -603,6 +603,7 @@ A command's last term is a verb or a view, and a command that changes state ends
 | `uri read <uri>` | same | a `shekyl:` URI | | K |
 | `stake` | `stake status` | | | R (IG-Q33) |
 | `stake balance`, `stake outputs` | same | | | K |
+| `stake available`, `stake return <amount>` | — | | | X (Rick, 2026-12-13, `SL-D13`): repeated withdrawals from a serving stake form a cluster an observer can follow. `stake release`, then `stake collect`, returns the whole stake with what it earned |
 | `stake add <amount> [--yes]` | same | amount | `--archival-complete-tree`; `--archival-acknowledge <phrase>`, the rest of the line; `--yes` | K; the wallet RPC's `stake` (`SINGLE_STAKE_ENTRY.md` SV-Q1). `--archival-complete-tree` takes the CompleteTree posture (IG-Q28): at a terminal the phrase is typed at a prompt, and with stdin not a terminal `--archival-acknowledge` carries it; given without `--archival-complete-tree` it is refused |
 | `stake release [--yes]`, `stake collect [--yes]` | same | | `--yes` | K |
 | `stake join <shard-id>...` | same | integer… | | K |
