@@ -434,7 +434,9 @@ seed host and a miner host, each running a node of its own at `dev`
 `3d97e39fa3`, fetched every closed shard (0 to 60, 2.89 to 3.11 MB) in thirteen
 passes about an hour apart: 3,307 attempts at six holders, 3,155 served. Of
 those served, 21 took over 60 s, 7 over 120 s and 2 over 240 s: 313 s at
-9.7 KB/s and 336 s at 8.9 KB/s.
+9.7 KB/s and 336 s at 8.9 KB/s. The tables by host and by holder, the parser
+and the logs are in shekyl-dev, `claude/shard-rate-1922-20261221/` at
+`64658f65`.
 
 | Served attempts | p50 | p90 | p99 | Extreme |
 |---|---|---|---|---|
@@ -455,8 +457,8 @@ five were quick. Two of them, from one holder at about 50 KB/s, ended at
 2,621,440 and 2,654,208 bytes, whole multiples of 32 KiB, and the second is
 the count #1928's cut left on the slow ones: the same cut. Three ended in the
 middle of a body, at 260,454, 1,839,646 and 2,227,372 bytes after 8 to 22 s,
-at three holders and three hours: a connection lost under way, which the next
-holder drawn answers.
+at three holders and three hours: a connection lost under way. All five were
+served by a second dial of the same holder, 5 to 24 s long.
 
 **Reopening criterion.** Either attempt times from several nodes show that
 honest fetches finish well inside a lower bound, or a holder that drips is seen
