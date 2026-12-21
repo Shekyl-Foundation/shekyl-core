@@ -344,6 +344,7 @@ pub(super) fn resend_answer(
 ) -> Result<SubmitReceipt, ResendError> {
     let outcome = match outcome_to_result(outcome) {
         Ok(SubmitSuccess::Broadcast { kind, .. }) => kind.into_outcome(tx_hash),
+        Ok(SubmitSuccess::Queued { .. }) => SubmitOutcome::Queued { hash: tx_hash },
         Ok(SubmitSuccess::AlreadyInChain { height, .. }) => SubmitOutcome::AlreadyInChain {
             hash: tx_hash,
             height,

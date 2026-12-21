@@ -78,9 +78,6 @@ pub(crate) enum BroadcastKind {
     /// also resolves prior transport ambiguity — the earlier attempt
     /// did reach the network.
     AlreadyInPool,
-    /// The daemon holds these bytes and has not judged them yet: the
-    /// watchdog's resubmit collects the verdict.
-    Queued,
 }
 
 impl BroadcastKind {
@@ -97,7 +94,6 @@ impl BroadcastKind {
         match self {
             Self::Accepted => super::pending::SubmitOutcome::Accepted { hash },
             Self::AlreadyInPool => super::pending::SubmitOutcome::AlreadyInPool { hash },
-            Self::Queued => super::pending::SubmitOutcome::Queued { hash },
         }
     }
 }
@@ -110,7 +106,11 @@ impl BroadcastKind {
 /// settled → the orchestrator places the persisted F14
 /// awaiting-confirmation lock, §2.6) and so share the [`Self::Broadcast`]
 /// variant, whose [`BroadcastKind`] payload records which verdict it was
-/// (inform-only). `AlreadyInChain` is **distinct**: confirmation observed by
+/// (inform-only). `Queued` is **distinct**: the daemon holds the bytes and
+/// has judged nothing, so no network has them, and an offer the daemon loses
+/// is gone unless its sender offers it again. It is its own variant so that
+/// every reader says who makes that next offer.
+/// `AlreadyInChain` is **distinct**: confirmation observed by
 /// verdict, refresh remains the settlement authority. The F14 lock is
 /// still placed (F40: fund safety first — no selectable-input window in
 /// either height case), but baselined at the daemon-claimed confirming
@@ -119,7 +119,7 @@ impl BroadcastKind {
 /// verdict", closed with this split; reshaped to F40 with the `height`
 /// carve-out).
 ///
-/// The `hash` on both variants is the **locally**-computed tx id — the
+/// The `hash` on every variant is the **locally**-computed tx id — the
 /// daemon reply carries no txid field (wire minimalism, §2.2; the F40
 /// `height` is the one reasoned carve-out, and it is a release-path
 /// discriminant, never identity or settlement truth).
@@ -134,6 +134,13 @@ pub(crate) enum SubmitSuccess {
         /// Which verdict produced this `Broadcast` (inform-only; see
         /// [`BroadcastKind`]).
         kind: BroadcastKind,
+    },
+    /// `Queued`: delivered, verdict pending. The daemon holds the bytes and
+    /// judges them in their turn. Offering the same bytes again collects the
+    /// verdict, or queues them again if the daemon lost them.
+    Queued {
+        /// The locally computed tx id.
+        hash: TxHash,
     },
     /// `AlreadyInChain`: this txid is in the main chain. Disposition
     /// (F40, §2.5): release the reservation, place the F14 awaiting-lock
@@ -225,7 +232,8 @@ pub(crate) fn submit_outcome_from_verdict(verdict: &Verdict, hash: TxHash) -> Tx
 /// `AlreadyInPool` is the same disposition as a fresh accept (the bytes
 /// are held; it also resolves prior transport ambiguity) →
 /// [`SubmitSuccess::Broadcast`], with the verdict recorded in the
-/// inform-only [`BroadcastKind`]; `AlreadyInChain` is confirmation observed
+/// inform-only [`BroadcastKind`]; `Queued` is no verdict yet →
+/// [`SubmitSuccess::Queued`]; `AlreadyInChain` is confirmation observed
 /// by verdict (refresh remains the settlement authority) →
 /// [`SubmitSuccess::AlreadyInChain`]. Rejections split by remedy class:
 ///
@@ -248,12 +256,7 @@ pub(crate) fn outcome_to_result(outcome: TxSubmitOutcome) -> Result<SubmitSucces
             hash,
             kind: BroadcastKind::AlreadyInPool,
         }),
-        // Delivered, verdict pending: the bytes are network-exposed as an
-        // accept's are, so the disposition is an accept's (§2.5).
-        TxSubmitOutcome::Queued { hash } => Ok(SubmitSuccess::Broadcast {
-            hash,
-            kind: BroadcastKind::Queued,
-        }),
+        TxSubmitOutcome::Queued { hash } => Ok(SubmitSuccess::Queued { hash }),
         TxSubmitOutcome::AlreadyInChain { hash, height } => {
             Ok(SubmitSuccess::AlreadyInChain { hash, height })
         }

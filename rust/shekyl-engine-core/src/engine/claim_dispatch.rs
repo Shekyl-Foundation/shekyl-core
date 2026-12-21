@@ -98,7 +98,7 @@ pub(crate) struct EmissionClaimReceipt {
     /// claimed/deferred epochs, total reward) — the actor's reply embedded
     /// whole, not field-restated.
     pub claim: AssembledEmissionClaim,
-    /// The daemon's submit verdict (network-exposed / already mined).
+    /// The daemon's submit verdict (network-exposed / queued / already mined).
     pub submit: SubmitSuccess,
 }
 

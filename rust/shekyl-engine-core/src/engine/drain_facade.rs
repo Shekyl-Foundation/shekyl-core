@@ -65,8 +65,8 @@ use shekyl_engine_file::WalletFile;
 /// directly (`BROADCAST` / `ALREADY_IN_CHAIN` + `confirmed_height`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DrainOutcome {
-    /// The bytes are held by the daemon and network-exposed (accepted or
-    /// already pooled), not yet settled.
+    /// The bytes are held by the daemon (accepted, already pooled, or queued
+    /// to be judged), not yet settled.
     Broadcast {
         /// The locally computed tx id.
         tx_hash: TxHash,
@@ -420,7 +420,11 @@ where
         .await?;
 
         Ok(match receipt.submit {
-            SubmitSuccess::Broadcast { hash, .. } => DrainOutcome::Broadcast { tx_hash: hash },
+            // A queued drain is sent and not judged, like one whose answer was
+            // lost: nothing offers it again, and it ends at its end date.
+            SubmitSuccess::Broadcast { hash, .. } | SubmitSuccess::Queued { hash } => {
+                DrainOutcome::Broadcast { tx_hash: hash }
+            }
             SubmitSuccess::AlreadyInChain { hash, height } => DrainOutcome::AlreadyInChain {
                 tx_hash: hash,
                 height,

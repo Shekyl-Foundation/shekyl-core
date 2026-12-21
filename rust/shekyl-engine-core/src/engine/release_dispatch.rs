@@ -145,7 +145,7 @@ pub(crate) struct ReleaseReceipt {
     // regtest e2e is the test consumer. The façade reads only `submit`.
     #[allow(dead_code)]
     pub release: AssembledReleasePost,
-    /// The daemon's submit verdict (network-exposed / already mined).
+    /// The daemon's submit verdict (network-exposed / queued / already mined).
     pub submit: SubmitSuccess,
 }
 
