@@ -362,7 +362,8 @@ impl Channel {
     }
 
     /// `rpc_client_remove`: revoke an enrollment within the caller's grant,
-    /// and close every session the fingerprint holds (§5).
+    /// close every session the fingerprint holds (§5), and give up its
+    /// place at the pool with what it has queued there.
     ///
     /// # Errors
     ///
@@ -377,6 +378,7 @@ impl Channel {
             within_caller(caller, held.ceiling)?;
             self.store.remove(&fingerprint).map_err(store_fault)?;
             changing.close(&fingerprint);
+            crate::submit::forget_client(&fingerprint);
             Ok(())
         })
     }

@@ -289,6 +289,16 @@ pub(crate) enum TxSubmitOutcome {
         hash: TxHash,
     },
 
+    /// Not taken, and not judged: the daemon cannot judge the bytes now,
+    /// and this wallet already has as many waiting there as the daemon
+    /// queues for one client (`bound.queued`). The send is held and the
+    /// same bytes are offered again (§2.5), so nothing is lost and nothing
+    /// is rebuilt.
+    NotTaken {
+        /// Locally computed hash of the offered bytes.
+        hash: TxHash,
+    },
+
     /// Not in pool, not in chain, and not admitted — `cause` says why.
     /// Under the single-egress theorem (§7.1) this carries the proof
     /// that the bytes were not relayed by this daemon, so lock release

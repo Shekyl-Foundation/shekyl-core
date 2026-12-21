@@ -67,7 +67,7 @@ posture-aware `PBlockSource` and external-spend reconcile (2d-2).
 | The pscan task is the only per-`P` block clock: one `tip_height()` read per cadence tick, per-`P` block source, per-`P` circuits | `pscan/task.rs` `pscan_sweep` |
 | `PendingBondPost` carries `anchor_t0` + `bond_post_offset_blocks`; the due-check is pure: `due = anchor_t0 + bond_post_offset_blocks` | `pending_post_block.rs` |
 | `PendingPostState` v1 is `Pending`-only **by design** — the dispatched/confirmed arms are WI-3's to add with a version bump | `pending_post_block.rs` doc |
-| `PBoundBytes::from_pending` re-lifts the sealed `(persona, tx_bytes)` twin; pin P-2 = retries re-send the *stored* value | `bond_assembly.rs` |
+| `PBoundBytes::read_from` re-lifts the sealed `(persona, tx_bytes)` twin; pin P-2 = retries re-send the *stored* value | `bond_assembly.rs` |
 | `submit_bound` panics on persona mismatch; `②→PerP` routing is by type (`BroadcastPosture`), never the principal submitter | `transaction_submitter.rs` §3.1 |
 | F31: an in-pool byte-identical resubmit is an idempotent status query; escalation beyond it is the alarm rung | `submit_watchdog.rs` |
 | F40: `AlreadyInChain { height }` places the awaiting-lock, never releases early — no selectable-input window | `transaction_submitter.rs`, `local_pending_tx.rs` §2.5 |
@@ -206,7 +206,7 @@ The index-row D1 invariant, discharged in three parts:
    seal) can lose the fact of a send, which is not recoverable. This is
    the same fail-shape asymmetry as WI-2's persist-before-dispatch and the
    pscan's seal-then-act.
-3. Re-lift `PBoundBytes::from_pending(&post)` and submit through
+3. Re-lift the sealed record (`PBoundBytes::read_from`) and submit through
    `BroadcastSubmitter::submit_bound` — the single choke path; the P-1/P-2
    pins compose: stored value → provenance-typed wrapper → persona-checked
    PerP egress. There is no other call site.
@@ -282,8 +282,23 @@ this disposition.
 | Accepted | normal path; await pscan confirmation (§3.5) | `Dispatched` |
 | F31 in-pool duplicate | success-equivalent: the bytes are relayed; a later byte-identical resubmit is an idempotent status query | `Dispatched`, `attempts` bumped on each resubmit |
 | F40 `AlreadyInChain { height }` | success-equivalent: mined; **do not** release the reservation on the daemon's claim — release only on the pscan's own reorg-deep observation (§3.5). Fund-safety-first: no window where the funding is selectable while the spend may still be real | `Dispatched` |
+| `queued` | delivered, not judged: the next due tick offers the same bytes, which collects the verdict (`DAEMON_SUBMIT_VERDICT.md` §2.5) | `Dispatched`, `attempts` bumped |
+| `bound.queued` | not taken, not judged: the next due tick offers the same bytes | `Dispatched`, `attempts` bumped |
 | Transport failure (timeout, circuit down) | unknown-outcome: state already says `Dispatched`, so the next due tick resubmits the same bytes; watchdog-bounded (below) | `Dispatched`, `attempts` bumped |
 | Terminal verify rejection (invalid, double-spend conflict, stale membership reference) | **fail loud, stop resending**: remove the record, release the reservation, surface a typed error/alarm. No automatic re-assembly (§3.6) | removed |
+
+**One owner of the next offer** (Rick, 2026-12-21). A claim, a drain and
+an exit are sealed and sent first by their own seams, and what follows is
+this driver's, for them as for a post (`pscan/offer.rs`). Every answer goes
+through one function (`settle_answer`), which records a terminal cause and
+notes whether the bytes are to be offered again: they are after `queued`,
+`bound.queued`, a retryable refusal and a lost answer, and not after an
+admission, `AlreadyInChain` or a terminal refusal. The kinds differ only in
+when. A claim, a drain and an exit are offered on every tick, before the
+tick's post, because their first send draws no dispersal either; and only
+when this session sent them, so after a restart the end date settles them.
+Each is marked and sealed before it is offered, and offered only from a
+covered seal. No offer goes out past the record's end date.
 
 **Resubmit cadence and bound.** A `Dispatched` post whose persona has no
 confirmation yet is re-sent (same bytes, same choke path) on subsequent

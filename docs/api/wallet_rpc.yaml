@@ -887,8 +887,11 @@ info:
   # 2026-12-20): the daemon is behind the chain or busy, holds the bytes,
   # and judges them in their turn. The send is held as an ACCEPTED one is,
   # and the wallet collects the verdict by offering the same bytes again;
-  # a resend answered QUEUED raises no alarm. A client of 0.47.0 that
-  # matched the verdict exhaustively must add the arm. api_version stays 1.
+  # a resend answered QUEUED raises no alarm. drain answers verdict QUEUED
+  # and collect_unstaked status QUEUED (with SWEPT's fields) for the same
+  # state (Rick, 2026-12-21); neither is folded into BROADCAST or SWEPT. A
+  # client of 0.47.0 that matched these exhaustively must add the arms.
+  # api_version stays 1.
   #
   # 0.49.0 (follows 0.48.0): market staking. `stake` without the
   # foundation posture chooses shards (MARKET_STAKE_ENTRY.md SL-D9,
@@ -4902,12 +4905,16 @@ components:
           $ref: "#/components/schemas/Hex32"
         verdict:
           type: string
-          enum: [BROADCAST, ALREADY_IN_CHAIN]
+          enum: [BROADCAST, QUEUED, ALREADY_IN_CHAIN]
           description: >
             Success projection of the engine submit outcome. BROADCAST is
-            the normal arm: the daemon has the bytes, whether it accepted
-            them or holds them to judge in their turn. ALREADY_IN_CHAIN means a previously-sealed
-            identical drain was found confirmed at submit time.
+            the normal arm: the daemon admitted the drain, or its pool
+            already held it. QUEUED is delivered with the verdict pending:
+            the daemon is behind the chain or busy, holds the bytes and has
+            not judged them. While it stays open, the wallet offers the same
+            bytes again until it has; a client sends nothing more. ALREADY_IN_CHAIN means a
+            previously-sealed identical drain was found confirmed at submit
+            time.
         confirmed_height:
           type: integer
           format: int64
@@ -4997,8 +5004,11 @@ components:
 
     CollectUnstakedResult:
       description: >
-        Internally tagged (status). A SWEPT reply alone is NOT completion
-        — the completion fact is TWO required fields on that arm.
+        Internally tagged (status). SWEPT is a pass the daemon admitted.
+        QUEUED is a pass the daemon holds and has not judged yet; it carries
+        the same fields, and the wallet, while it stays open, offers the same
+        bytes again until the daemon has judged them. Neither reply alone is completion
+        — the completion fact is TWO required fields on both arms.
         `remainder` is the SWEPT PERSONA's half: "0" means nothing remains
         on that persona beyond this pass, and one pass spends everything
         the persona holds, so it is always "0". `another_pool_remains`
@@ -5019,7 +5029,7 @@ components:
           properties:
             status:
               type: string
-              const: SWEPT
+              enum: [SWEPT, QUEUED]
             tx_hash:
               $ref: "#/components/schemas/Hex32"
               description: The pass's transaction hash.

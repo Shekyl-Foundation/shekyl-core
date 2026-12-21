@@ -21,7 +21,7 @@
 use serde::Deserialize;
 use serde_json::Value;
 use shekyl_engine_core::{
-    CollectOutcome, DrainBalanceReadError, DrainOutcome, StakeFacade, UnstakeOutcome,
+    CollectOutcome, DrainBalanceReadError, DrainOutcome, StakeFacade, SweepPass, UnstakeOutcome,
 };
 
 use shekyl_units::AtomicUnitsString;
@@ -31,7 +31,8 @@ use crate::params::{parse_optional_object, parse_required_object};
 use crate::tenant::{require_open_engine, AtTip, TenantState};
 use crate::types::{
     AcknowledgeStakingOutcomeParams, AcknowledgeStakingOutcomeResult, CollectUnstakedResult,
-    DrainResult, DrainVerdictView, GetDrainBalanceResult, StakingRecordKind, UnstakeResult,
+    DrainResult, DrainVerdictView, GetDrainBalanceResult, StakingRecordKind, SweepPassView,
+    UnstakeResult,
 };
 use shekyl_engine_state::pending_post_block::RecordKind;
 
@@ -169,32 +170,37 @@ pub(crate) async fn acknowledge_staking_outcome(
     })
 }
 
-/// Project a sealed-then-dispatched submit onto the OpenAPI `DrainResult`
-/// shape — shared by `drain` and `unstake` so the two receipts cannot
-/// drift (`confirmed_height` present iff `ALREADY_IN_CHAIN`).
-fn sealed_submit_result(tx_hash: String, height: Option<u64>) -> DrainResult {
-    match height {
-        None => DrainResult {
+/// Project the Engine's [`DrainOutcome`] onto the OpenAPI `DrainResult`
+/// shape (`confirmed_height` present iff `ALREADY_IN_CHAIN`).
+fn drain_result(outcome: &DrainOutcome) -> DrainResult {
+    let (tx_hash, verdict, confirmed_height) = match outcome {
+        DrainOutcome::Broadcast { tx_hash } => (tx_hash, DrainVerdictView::Broadcast, None),
+        DrainOutcome::Queued { tx_hash } => (tx_hash, DrainVerdictView::Queued, None),
+        DrainOutcome::AlreadyInChain { tx_hash, height } => (
             tx_hash,
-            verdict: DrainVerdictView::Broadcast,
-            confirmed_height: None,
-        },
-        Some(h) => DrainResult {
-            tx_hash,
-            verdict: DrainVerdictView::AlreadyInChain,
-            confirmed_height: Some(i64::try_from(h).unwrap_or(i64::MAX)),
-        },
+            DrainVerdictView::AlreadyInChain,
+            Some(i64::try_from(*height).unwrap_or(i64::MAX)),
+        ),
+    };
+    DrainResult {
+        tx_hash: tx_hash.to_string(),
+        verdict,
+        confirmed_height,
     }
 }
 
-/// Project the Engine's [`DrainOutcome`] onto the OpenAPI `DrainResult`
-/// shape — same field discipline as `submit_pending_tx_result`.
-fn drain_result(outcome: &DrainOutcome) -> DrainResult {
+/// Project the Engine's [`CollectOutcome`] onto the wire's tagged result.
+fn collect_result(outcome: CollectOutcome) -> CollectUnstakedResult {
+    let view = |pass: SweepPass| SweepPassView {
+        tx_hash: pass.tx_hash.to_string(),
+        swept: pass.swept.into(),
+        remainder: pass.remainder.into(),
+        another_pool_remains: pass.another_pool_remains,
+    };
     match outcome {
-        DrainOutcome::Broadcast { tx_hash } => sealed_submit_result(tx_hash.to_string(), None),
-        DrainOutcome::AlreadyInChain { tx_hash, height } => {
-            sealed_submit_result(tx_hash.to_string(), Some(*height))
-        }
+        CollectOutcome::Swept(pass) => CollectUnstakedResult::Swept(view(pass)),
+        CollectOutcome::Queued(pass) => CollectUnstakedResult::Queued(view(pass)),
+        CollectOutcome::NothingLeft => CollectUnstakedResult::NothingLeft,
     }
 }
 
@@ -235,21 +241,7 @@ pub(crate) async fn collect_unstaked(
 ) -> Result<Value, WalletRpcError> {
     let _p: ExitParams = parse_optional_object(params, "collect_unstaked")?;
     let shared = at_tip.reached().await?.checked().await?;
-    let outcome = StakeFacade::collect_unstaked(shared).await?;
-    let result = match outcome {
-        CollectOutcome::Swept {
-            tx_hash,
-            swept,
-            remainder,
-            another_pool_remains,
-        } => CollectUnstakedResult::Swept {
-            tx_hash: tx_hash.to_string(),
-            swept: swept.into(),
-            remainder: remainder.into(),
-            another_pool_remains,
-        },
-        CollectOutcome::NothingLeft => CollectUnstakedResult::NothingLeft,
-    };
+    let result = collect_result(StakeFacade::collect_unstaked(shared).await?);
     serde_json::to_value(result)
         .map_err(|e| WalletRpcError::InternalError(format!("serialize collect_unstaked: {e}")))
 }
@@ -347,6 +339,12 @@ mod tests {
         assert_eq!(broadcast["tx_hash"], "ab".repeat(32));
         assert!(broadcast.get("confirmed_height").is_none());
 
+        // Red edit: fold `Queued` into `Broadcast`.
+        let queued = serde_json::to_value(drain_result(&DrainOutcome::Queued { tx_hash: hash }))
+            .expect("serialize");
+        assert_eq!(queued["verdict"], "QUEUED");
+        assert!(queued.get("confirmed_height").is_none());
+
         let in_chain = serde_json::to_value(drain_result(&DrainOutcome::AlreadyInChain {
             tx_hash: hash,
             height: 4242,
@@ -357,24 +355,37 @@ mod tests {
     }
 
     /// `CollectUnstakedResult` is internally tagged like
-    /// `GetDrainBalanceResult`: SWEPT carries its four required fields —
+    /// `GetDrainBalanceResult`: SWEPT and QUEUED carry the same four required
+    /// fields —
     /// neither half of the completion fact is optional (a missing
     /// `remainder` OR a missing `another_pool_remains` cannot deserialize,
     /// so neither the per-slot nor the lane-wide claim can be forged by
     /// omission) — and NOTHING_LEFT carries only the tag.
     #[test]
     fn collect_unstaked_result_arms_match_the_contract_shapes() {
-        let swept = serde_json::to_value(CollectUnstakedResult::Swept {
-            tx_hash: "ab".repeat(32),
-            swept: "100".parse().unwrap(),
-            remainder: "0".parse().unwrap(),
+        let pass = SweepPass {
+            tx_hash: TxHash::from_bytes([0xab; 32]),
+            swept: shekyl_units::AtomicUnits::from_raw(100),
+            remainder: shekyl_units::AtomicUnits::from_raw(0),
             another_pool_remains: true,
-        })
-        .expect("serialize");
-        assert_eq!(swept["status"], "SWEPT");
-        assert_eq!(swept["remainder"], "0");
-        assert_eq!(swept["another_pool_remains"], true);
-        assert!(swept.get("tx_hash").is_some());
+        };
+        // Red edit: fold `Queued` into `Swept`.
+        for (outcome, status) in [
+            (CollectOutcome::Swept(pass), "SWEPT"),
+            (CollectOutcome::Queued(pass), "QUEUED"),
+        ] {
+            let wire = serde_json::to_value(collect_result(outcome)).expect("serialize");
+            assert_eq!(
+                wire,
+                json!({
+                    "status": status,
+                    "tx_hash": "ab".repeat(32),
+                    "swept": "100",
+                    "remainder": "0",
+                    "another_pool_remains": true,
+                })
+            );
+        }
 
         let empty = serde_json::from_value::<CollectUnstakedResult>(json!({
             "status": "SWEPT",

@@ -293,6 +293,9 @@ pub struct SealedRecord<'a> {
     pub terminal: Option<TerminalCause>,
     /// The inputs the record reserves.
     pub reserved: &'a [GlobalOutputIndex],
+    /// The signed transaction, as sealed: every offer of the record sends
+    /// exactly these bytes.
+    pub tx_bytes: &'a [u8],
     /// Why a post never sent could not be signed again. Only a bond post
     /// carries one; the other kinds are `None`.
     pub sign_wait: Option<super::PlanWait>,
@@ -351,6 +354,7 @@ impl PendingPostBlock {
             reference_height: record.reference_height,
             terminal: record.terminal,
             reserved: record.funding_gindexes.as_slice(),
+            tx_bytes: &record.tx_bytes,
             sign_wait: record.wait,
         });
         let claims = self.claims.iter().map(|record| SealedRecord {
@@ -360,6 +364,7 @@ impl PendingPostBlock {
             reference_height: record.reference_height,
             terminal: record.terminal,
             reserved: record.spent_gindexes.as_slice(),
+            tx_bytes: &record.tx_bytes,
             sign_wait: None,
         });
         let drains = self.drains.iter().map(|record| SealedRecord {
@@ -369,6 +374,7 @@ impl PendingPostBlock {
             reference_height: record.reference_height,
             terminal: record.terminal,
             reserved: record.funding_gindexes.as_slice(),
+            tx_bytes: &record.tx_bytes,
             sign_wait: None,
         });
         let releases = self.releases.iter().map(|record| SealedRecord {
@@ -378,9 +384,21 @@ impl PendingPostBlock {
             reference_height: record.reference_height,
             terminal: record.terminal,
             reserved: record.funding_gindexes.as_slice(),
+            tx_bytes: &record.tx_bytes,
             sign_wait: None,
         });
         posts.chain(claims).chain(drains).chain(releases)
+    }
+
+    /// `persona`'s live record of `kind`, when there is one.
+    #[must_use]
+    pub fn sealed_record(
+        &self,
+        kind: RecordKind,
+        persona: &PCanonicalId,
+    ) -> Option<SealedRecord<'_>> {
+        self.sealed_records()
+            .find(|record| record.kind == kind && record.persona == persona)
     }
 
     /// The durable outcomes. A `(kind, persona)` has one entry, except
@@ -966,7 +984,7 @@ mod tests {
         let who = PCanonicalId::from_bytes([0x21; 32]);
         let mut block = sealed(|b| assert!(b.push_post(post(0x21, &[9]))));
         assert!(block
-            .mark_dispatched(&who, ChainCount::from_raw(1))
+            .mark_offered(RecordKind::Post, &who, ChainCount::from_raw(1))
             .is_some());
         assert!(block.record_terminal(RecordKind::Post, &who, TerminalCause::DoubleSpend));
         let out = block.release_ended(TEST_END, &live(&[9]), TEST_MAX_AGE, TEST_END);

@@ -14,6 +14,7 @@ use std::sync::Arc;
 use shekyl_engine_file::Durability;
 use shekyl_engine_state::PendingPostBlock;
 
+use super::offer::OfferBook;
 use crate::engine::error::PersistenceError;
 use crate::engine::pending_post_gate::{Coverage, PendingPostGate, SealState};
 
@@ -58,7 +59,7 @@ pub(crate) trait PendingSealStore: Send + Sync + 'static {
 /// The witness that the pending seal was covered by a save confirmed in this
 /// process when its records were read ([`Coverage`]). Only the store mints
 /// it, under its lock, and a record read back from the seal is sent only
-/// with it ([`PBoundBytes::from_pending`](crate::engine::bond_assembly::PBoundBytes::from_pending)).
+/// with it ([`ReadSeal::covered`](crate::engine::bond_assembly::ReadSeal::covered)).
 #[derive(Debug)]
 pub(crate) struct Covered(());
 
@@ -123,6 +124,11 @@ impl<S: PendingSealStore> PendingPostStore<S> {
     /// engine-held gate (see the type docs: one mutex per wallet).
     pub(crate) fn new(seal: S, gate: Arc<PendingPostGate>) -> Self {
         Self { seal, gate }
+    }
+
+    /// What the node answered to this session's offers of the records here.
+    pub(super) fn offers(&self) -> &OfferBook {
+        &self.gate.offers
     }
 
     /// Read the current block under the lock (a serialized snapshot; no

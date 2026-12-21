@@ -18,6 +18,8 @@
 //! call answers queued, holds nothing while it waits, and the verdict
 //! comes when the turn does. So a session is held only while its offer is
 //! being judged, never while the node catches up or the workers are busy.
+//! A caller's offer that waits past its reference block's window ends there
+//! ([`Answer::AgedOut`]).
 //!
 //! The owner ends when its handle stops it, through the node's inbox, after
 //! the node's messages sent before. It returns, and what it holds drops: an
@@ -234,6 +236,9 @@ pub(super) struct Owner {
     /// The callers whose offers arrived since the owner last went idle:
     /// what of theirs is still waiting then is told it waits.
     pub(super) arrived_callers: HashSet<Source>,
+    /// The tip moved since every caller's waiting offers were last asked
+    /// whether their reference block has aged out.
+    pub(super) ages_moved: bool,
 }
 
 impl Owner {
@@ -265,6 +270,7 @@ impl Owner {
             shown_rows: None,
             behind: false,
             arrived_callers: HashSet::new(),
+            ages_moved: false,
         }
     }
 
@@ -507,11 +513,13 @@ impl Owner {
     }
 
     /// Give free workers their next job ([`Self::serve_pass`]). A pass
-    /// that leaves the owner to wait tells the callers' offers still
-    /// waiting that they wait ([`Self::tell_callers_queued`]).
+    /// that leaves the owner to wait ends the callers' offers that aged out
+    /// ([`Self::end_aged_offers`]), and tells the ones still waiting that
+    /// they wait ([`Self::tell_callers_queued`]).
     fn serve(&mut self) -> Served {
         let served = self.serve_pass();
         if served == Served::Wait {
+            self.end_aged_offers();
             self.tell_callers_queued();
         }
         served

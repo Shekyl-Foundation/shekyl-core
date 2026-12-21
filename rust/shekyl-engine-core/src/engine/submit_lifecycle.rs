@@ -752,8 +752,9 @@ enum ClassifiedProbe {
     Kernel(ProbeOutcome),
     /// A stale root. Resubmits are stopped and the rebuild alarm is raised.
     StaleRoot,
-    /// The daemon has not reached the reference. Nothing was stopped and
-    /// no alarm was raised; the next tick offers the same bytes.
+    /// The daemon has not reached the reference, or has not judged the bytes
+    /// yet. Nothing was stopped and no alarm was raised; the next tick
+    /// offers the same bytes.
     NotYetServed,
 }
 
@@ -796,6 +797,8 @@ enum ProbeVerdict {
     ReferenceNotYetServed,
     /// The daemon holds the bytes and has not judged them yet (`queued`).
     NotYetJudged,
+    /// The daemon had no room to queue the bytes (`bound.queued`).
+    NotTaken,
 }
 
 /// Project the daemon [`TxSubmitOutcome`] onto the kernel's presence
@@ -816,6 +819,9 @@ fn classify_probe(outcome: TxSubmitOutcome) -> ProbeVerdict {
         // that has not reached the reference, it is offered them again on
         // the next tick, with no sight change and no alarm.
         TxSubmitOutcome::Queued { .. } => ProbeVerdict::NotYetJudged,
+        // It has no room to hold them yet: the same answer, for the same
+        // reason.
+        TxSubmitOutcome::NotTaken { .. } => ProbeVerdict::NotTaken,
         // One map from the daemon's cause. A retryable cause answers the probe.
         TxSubmitOutcome::Rejected { cause, .. } => match classify_rejection(&cause) {
             ClassifiedRejection::Terminal(_) => {
@@ -843,9 +849,9 @@ fn settle_classified(
             stop_resubmits(host, tx_hash);
             ClassifiedProbe::StaleRoot
         }
-        ProbeVerdict::ReferenceNotYetServed | ProbeVerdict::NotYetJudged => {
-            ClassifiedProbe::NotYetServed
-        }
+        ProbeVerdict::ReferenceNotYetServed
+        | ProbeVerdict::NotYetJudged
+        | ProbeVerdict::NotTaken => ClassifiedProbe::NotYetServed,
         ProbeVerdict::Kernel(outcome) => ClassifiedProbe::Kernel(outcome),
     }
 }
@@ -869,6 +875,7 @@ fn probe_trace(verdict: &ProbeVerdict) -> WatchdogProbeOutcome {
             WatchdogProbeOutcome::RejectedRetryable
         }
         ProbeVerdict::NotYetJudged => WatchdogProbeOutcome::Queued,
+        ProbeVerdict::NotTaken => WatchdogProbeOutcome::NotTaken,
     }
 }
 

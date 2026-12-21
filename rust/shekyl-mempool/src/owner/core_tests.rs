@@ -65,6 +65,7 @@ const fn name(answer: &Answer) -> &'static str {
         Answer::Settled(_) => "settled",
         Answer::Ignored => "ignored",
         Answer::Dropped => "dropped",
+        Answer::AgedOut => "aged-out",
         Answer::Fault => "fault",
     }
 }

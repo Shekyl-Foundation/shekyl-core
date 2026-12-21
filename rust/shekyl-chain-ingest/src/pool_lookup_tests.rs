@@ -40,7 +40,7 @@ use crate::test_support::{h, FIRST_SPEND_HEIGHT};
 const WALL: UnixSeconds = UnixSeconds::from_raw(10);
 
 /// Reconcile through the owner, as the tip follower asks.
-fn reconcile(node: &NodeDoor) -> Reconciled {
+pub(crate) fn reconcile(node: &NodeDoor) -> Reconciled {
     node.tip_moved()
         .expect("the owner runs")
         .recv_timeout(WAIT)
@@ -120,6 +120,22 @@ impl Direct {
     }
 }
 
+/// A spend of coinbase 0 paying `floor`, built as if listed where its
+/// newest reference is the window's oldest at `connecting`: admitted now,
+/// and out of the window one block on.
+pub(crate) fn aging_spend(
+    spender: &Spender,
+    wallet: &shekyl_harness_spender::MinerWallet,
+    connecting: BlockHeight,
+    floor: u64,
+) -> Transaction {
+    let (oldest, _) = admissible_references(connecting).expect("a window");
+    let listed_at = oldest + shekyl_chain_rules::REFERENCE_BLOCK_MIN_AGE;
+    assert_eq!(newest_admissible_reference(listed_at), Some(oldest));
+    let sized = spender.spend_coinbase(wallet, h(0), listed_at, SIZING_FEE);
+    spender.spend_coinbase(wallet, h(0), listed_at, fee_at(&sized, floor))
+}
+
 /// The row a removal names, for a refusal at the chain-bound half.
 fn chain_row(removed: &Removed) -> Option<CenRow> {
     match removed {
@@ -166,14 +182,7 @@ async fn a_reconcile_by_lookup_judges_as_the_door_does() {
             fee_at(&sized, floor) + above,
         )
     };
-    // Built as if listed where its newest reference is the window's oldest
-    // here: admitted now, and out of the window one block on.
-    let aging = {
-        let listed_at = oldest + shekyl_chain_rules::REFERENCE_BLOCK_MIN_AGE;
-        assert_eq!(newest_admissible_reference(listed_at), Some(oldest));
-        let sized = spender.spend_coinbase(wallet, h(0), listed_at, SIZING_FEE);
-        spender.spend_coinbase(wallet, h(0), listed_at, fee_at(&sized, floor))
-    };
+    let aging = aging_spend(&spender, wallet, connecting, floor);
     let mined_one = paying(1, 0);
     let standing = paying(2, 0);
     let conflicted = paying(3, 0);
@@ -290,7 +299,7 @@ async fn a_reconcile_by_lookup_judges_as_the_door_does() {
 /// The blocks mined past the matured prefix: CEN-I11's span less the two
 /// the prefix holds past coinbase 0's maturity, so the oldest reference at
 /// the next connecting height is the first that holds its output.
-const REFERENCE_SPAN: u64 =
+pub(crate) const REFERENCE_SPAN: u64 =
     shekyl_chain_rules::REFERENCE_BLOCK_MAX_AGE.to_raw() - (AT - FIRST_SPEND_HEIGHT);
 
 /// How far the floors rise under the held spends: by this factor.

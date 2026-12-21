@@ -331,12 +331,19 @@ dual-serve within the PR series only and are deleted in PR-5 (§9).
 a proof worker is free for it; otherwise it queues the offer and the call
 answers `queued` at once (§4.2). A session is never spent waiting for
 capacity, so a wallet's sends cannot take every session it holds to a node
-while that node catches up on a block or its workers are busy. A caller
-whose queued offers already hold its source's bound (one message's worth,
-§4.4) is refused at once with `submit.too-many-pending`, class
-`OverResourceBound`: no verdict, and the client offers the bytes again
-later. A peer's transactions are unchanged: they wait at the pool as
-before.
+while that node catches up on a block or its workers are busy.
+
+**A queued offer belongs to the client key, not to the session** (Rick,
+2026-12-21). It waits on after the session that made it closes, and ends
+only at its verdict, when its reference block ages out (`Rejected{StaleRoot}`
+to the next offer of the bytes), when the operator removes the key
+(`rpc_client_remove`), or when the node stops. The bound on queued offers
+is the key's too, over every session and reconnect: a caller whose queued
+offers already hold its source's bound (one message's worth, §4.4) is
+refused at once with `bound.queued`, class `OverResourceBound`: no verdict,
+and the client offers the bytes again later. The host's connections share
+the operator's one bound. A peer's transactions are unchanged: they wait at
+the pool as before.
 
 Request-surface trims relative to `COMMAND_RPC_SEND_RAW_TX`:
 
@@ -357,7 +364,8 @@ Request-surface trims relative to `COMMAND_RPC_SEND_RAW_TX`:
 | --- | --- |
 | `Accepted` | Pending-tx enters *awaiting confirmation*; watchdog (§5.3) takes over. Outputs move to the awaiting-confirmation lock state (§2.6: persisted, dual release paths) — **not** marked spent at submit-accept (the current `local_pending_tx.rs:775-807` behavior moves to refresh-authoritative confirmation; PR-4). |
 | `AlreadyInPool` | Same as `Accepted` (identity fact: the bytes are held). Resolves prior transport ambiguity for this txid. |
-| `Queued` | Same as `Accepted`: the bytes reached the daemon, which holds them and has not judged them yet. The awaiting-confirmation lock is placed, and the watchdog's resubmit-same-bytes (§5.3) collects the verdict. A probe answered `Queued` changes no sight and raises no alarm; the next chain advance offers the bytes again, as for `ReferenceNotFound`. No new wallet state: a restart while queued is a send from an earlier session. An offer the pool loses (its connection closed, or the node stopped) is queued again by the next offer, and one whose reference ages out comes back `Rejected` on it. A bond post is not in the watchdog's journal: its dispatch driver offers the same bytes again on its next tick, until the post is judged or ends at its end date. A claim, an exit and a drain are sent once: one the pool loses while queued ends at its end date, as one whose answer was lost does. |
+| `Queued` | Same as `Accepted`: the bytes reached the daemon, which holds them and has not judged them yet. The awaiting-confirmation lock is placed, and the watchdog's resubmit-same-bytes (§5.3) collects the verdict. A probe answered `Queued` changes no sight and raises no alarm; the next chain advance offers the bytes again, as for `ReferenceNotFound`. No new wallet state: a restart while queued is a send from an earlier session. An offer the pool loses (the node stopped, or the client's key was removed and enrolled again) is queued again by the next offer, and one whose reference ages out comes back `Rejected` on it. The staking records are not in the watchdog's journal. A bond post, a claim, an exit and a drain are offered again by one owner, the P-scan's dispatch tick (`pscan/offer.rs`, `ARCHIVAL_BOND_WI3_DISPATCH.md` §3.4), until each is judged or ends at its end date. A claim answered `Queued` does not count as made: its persona stays due, so one that ends with no verdict is claimed again. No surface folds `Queued` into a broadcast: every outcome that reports a submit has its own arm. |
+| no verdict: `bound.queued` | The daemon did not take the bytes and did not judge them. Every other refusal of the call is an answer the wallet did not get; this one is typed (`TxSubmitOutcome::NotTaken`). The inputs stay locked, the bytes stay in the journal or the sealed record, and the next check offers them again. The user's call answers `-29107`, as after a lost answer: the send is the wallet's to settle. No sight changes and no alarm is raised. |
 | `AlreadyInChain{height}` | Confirmation observed by verdict; refresh remains the settlement authority (reorgs happen — the verdict authorizes lock-lifecycle transitions only). Outputs enter the awaiting-confirmation lock in **both** height cases (fund safety first: no selectable window either way); `height` decides the **release path** (F40). *(a) `height` > wallet synced height:* the ordinary §2.6 path-1 release — refresh reaches the confirming block and settles spent-marking; baseline the lock at `height`, not at current daemon height — **clamped to the wallet's own synced height** (amended 2026-08-04, `feat/w4b-submit-verdict`). The claim is untrusted (§7.2). A fresh projection is unread, and an unread sight is asked on the next chain advance without reading the baseline, so an unreachable claim (a lying remote node, a reorg-confused daemon, `u64::MAX`) cannot park the status probe. The clamp keeps that height out of the journal. An in-chain sight counts the proof-life ceiling from the baseline a probe records, and a baseline the wallet has not reached would make that wait unmeasurable if it were the one recorded. Only the persisted baseline is bounded; the raw claim still selects between (a) and (b), still rides `RescanRequest.claimed_height`, and still reaches the consumer on the verdict. *(b) `height` ≤ wallet synced height:* refresh already passed that height without observing the spend — path-1 release is unreachable by construction (the FOLLOWUPS stranded-lock wedge). Enqueue a **targeted re-scan** of the window around `height` (the reorg-heal machinery — the wallet's view of that height is stale or divergent); the re-scan re-observes the spend and settles refresh-authoritatively. A failed re-scan **never releases** (F40-R1: release is refresh- or watchdog-authoritative only); it falls through to the F31 resubmit-as-status-query for a fresh definite verdict, and consecutive fruitless daemon-directed re-scans are breaker-bounded (F40-R2, F28/F37 family) → operator alarm. Every exit is verdict, confirmation, or operator alarm — no silent strand, no daemon-steered release. |
 | `Rejected{Malformed}` | Release locks, surface, **one-shot rebuild**: if the rebuilt tx also returns `Malformed`, escalate to operator alarm — two independent builds rejected as malformed is a systematic wallet/daemon rule disagreement, not a bad tx; a third silent build burns fees and multiplies linking-tag artifacts (§7.1). Never loop. |
 | `Rejected{FeeTooLow}` | Release, re-estimate fee, rebuild — **once** (F37; the F28 logic applies verbatim): a second consecutive `FeeTooLow` on the rebuilt tx is a systematic fee-model disagreement (a KAT gap on P2, or sustained pool pressure the wallet's estimate never meets) → operator alarm, never loop. The bound is privacy-load-bearing, not just liveness hygiene: unlike `Malformed`, a fee-driven rebuild can *change the input set* — covering a higher fee may pull in an additional input, so each iteration broadcasts a new tx sharing the original key image **and** revealing a newly co-owned input (F30 linkage plus wallet-clustering, once per loop, under the malicious-relay case of §7.1). Covers the relay floor when the offer is taken, the floor re-checked at admission, and the full pool; under single-egress this verdict carries proof the tx is in neither pool nor chain, so release is safe. |
@@ -910,10 +918,23 @@ txid in the engine's `PendingTxids` until its verdict: a second offer of
 the same bytes answers `queued` without reaching the pool. The reply pays
 what it owes at the verdict on whichever path the offer ends: the txid
 leaves the set, an admission nudges the relay (§4.3), and the verdict goes
-to the call, or to the log when the call already answered. A queued offer
-still goes with its connection (A5), whether it waits in the lane or to be
-proved again, and with the node's stop. One a worker holds as its
-connection closes is judged.
+to the call, or to the log when the call already answered.
+
+The source is the caller's client key, not its connection (Rick,
+2026-12-21). The listener takes the key's one place at the pool as a session
+registers, under the sessions' lock where the enrollment is read again
+(`submit::client_place`), and `rpc_client_remove` gives it up under the same
+lock (`submit::forget_client`), so a removed key holds nothing once its last
+session has ended. The pool is told a number for the key, never its
+fingerprint. A queued offer ends in one of four ways: its verdict, its
+reference block aging out, the key's removal, the node's stop. The owner
+asks the age as an offer starts to wait, and of every caller's waiting offer
+once the tip has moved (`end_aged_offers`,
+`shekyl-mempool/src/owner/relayed.rs`): a reference older than CEN-I11's
+window at this tip is one no later block can admit, so the offer ends
+(`Answer::AgedOut`), its bytes go back to the key's bound, and no proof is
+run. An offer of such bytes to a node that is behind is refused at once
+rather than queued.
 
 An internal fault is never a verdict (`EngineFault`, `engine.rs`): the
 pool stopped, the pool could not judge the offer, the facts could not be
@@ -921,7 +942,7 @@ read, or the answer was a refusal carrying an admission. The handler
 surfaces it as `daemon.internal`, stage `submit` (`mod.rs`), the client's
 `Err` arm. A daemon defect is never converted into a wallet rebuild. An
 offer past its source's bound is not a fault: its queued offers hold the
-bound, and it is refused `submit.too-many-pending` (`NoVerdict`).
+bound, and it is refused `bound.queued` (`NoVerdict`).
 
 ### 4.3 The relay nudge
 
@@ -948,11 +969,11 @@ reads its inboxes again, the node's own before the outside one
 (`shekyl-mempool/src/owner/core.rs`; eight, sized on the floor device so a
 pass of such answers costs no more than one relayed proof). Two lanes share the workers: the chain's, served first and holding
 one worker nothing else takes, and the relayed lane, where every peer
-session, RPC connection and the operator is one source and sources take
+session, RPC client key and the operator is one source and sources take
 turns, one transaction each (A1; `lanes.rs:6-29`). Each source has its own
 bound and no shared figure refuses anyone. An RPC caller is bounded by its
-connection's bound and the lane's turns, and the connection ceiling
-bounds the sources. A queued offer keeps its bytes charged to that bound
+client key's bound and the lane's turns, and the enrolled keys bound the
+sources: a client cannot grow its queue by connecting again. A queued offer keeps its bytes charged to that bound
 until it is judged, so the bound is also the cap on a caller's queued
 offers: memory stays what it was, one message's worth per source.
 
@@ -1734,9 +1755,9 @@ move during Phase C:
   but two other facts: the bytes expire with `FCMP_REFERENCE_BLOCK_MAX_AGE`, so
   a replay must land inside that window; and the only holder of the bytes is
   the wallet that built them, because a rejected submission is never relayed.
-  That second fact is load-bearing, which is why **terminal-reject prune**
-  (`FOLLOWUPS.md`, the #572 residue) is a *security* item and not just hygiene:
-  it is what removes the retained copy. The row's continued presence is not
+  That second fact is load-bearing, which is why the wallet's **end-date
+  release** (`WALLET_RPC_STAKING_OUTCOMES.md` WR-Q3) is a *security* item and
+  not just hygiene: it is what removes the retained copy. The row's continued presence is not
   evidence against terminality; the exit preserves it.
 - **UB4/UB5/UB7 are contingent, and a stale pass costs pool space, not
   safety.** A serve landing during Phase C re-arms the cooldown; an interval

@@ -29,11 +29,13 @@ use shekyl_types::{BlockCount, ChainCount, PSlot, TxHash};
 
 use super::*;
 use crate::engine::bond_plan::{canonical_reference, PlanAttempt};
-use crate::engine::transaction_submitter::BroadcastKind;
-use shekyl_engine_state::pending_post_block::{OutcomeKind, PlanEnding, PlanWait};
-use shekyl_engine_state::PendingPostBlock;
+use crate::engine::transaction_submitter::{
+    BroadcastKind, BroadcastSubmitError, SubmitSuccess, SubmitterError,
+};
+use shekyl_engine_state::pending_post_block::{OutcomeKind, PlanEnding, PlanWait, TerminalCause};
+use shekyl_engine_state::{PendingBondPost, PendingPostBlock};
 
-/// One scripted submit verdict (the `BondBroadcast` return shape).
+/// One scripted submit verdict (the `SealedBroadcast` return shape).
 type Verdict = Result<SubmitSuccess, BroadcastSubmitError>;
 /// The driver under test: in-memory seal store + scripted broadcast +
 /// scripted signer.
@@ -95,7 +97,7 @@ impl PendingSealStore for std::sync::Arc<MemStore> {
     }
 }
 
-/// Scripted [`BondBroadcast`]: pops the next verdict per call and records
+/// Scripted [`SealedBroadcast`]: pops the next verdict per call and records
 /// every `(persona, bytes)` it was handed.
 #[derive(Default)]
 struct ScriptedBroadcast {
@@ -116,7 +118,7 @@ impl ScriptedBroadcast {
     }
 }
 
-impl BondBroadcast for std::sync::Arc<ScriptedBroadcast> {
+impl SealedBroadcast for std::sync::Arc<ScriptedBroadcast> {
     async fn submit_bound(
         &self,
         handoff: crate::engine::transaction_submitter::BoundForSend,
@@ -2028,3 +2030,6 @@ async fn a_post_whose_mark_is_unconfirmed_is_not_sent() {
 
 #[path = "plan_dispatch_tests.rs"]
 mod plan_dispatch;
+
+#[path = "offer_tests.rs"]
+mod offer_tests;

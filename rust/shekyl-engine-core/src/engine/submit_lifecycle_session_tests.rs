@@ -293,9 +293,9 @@ async fn a_resend_the_daemon_queues_answers_queued() {
     assert!(alarm_reasons(&host.events()).is_empty());
 }
 
-/// A probe the daemon answers `queued` changes nothing and asks again: no
-/// sight, no alarm, no release, no stop, the trace says `Queued`, and each
-/// later tick offers the same bytes until the verdict. The send starts
+/// A probe the daemon answers `queued`, or has no room to queue, changes
+/// nothing and asks again: no sight, no alarm, no release, no stop, the trace
+/// says which, and each later tick offers the same bytes until the verdict. The send starts
 /// overdue, so a sight recorded from a queued answer would end the asking.
 /// Red edit: record a queued answer as a hold, or raise an alarm on it.
 #[tokio::test]
@@ -305,9 +305,8 @@ async fn a_queued_probe_changes_nothing_and_is_asked_again() {
         .with_held(held(1, 1_000))
         .with_bytes(tx, vec![0xAB; 8]);
     let daemon = StubDaemon::new();
-    for _ in 0..2 {
-        daemon.push_submit(Ok(TxSubmitOutcome::Queued { hash: tx }));
-    }
+    daemon.push_submit(Ok(TxSubmitOutcome::NotTaken { hash: tx }));
+    daemon.push_submit(Ok(TxSubmitOutcome::Queued { hash: tx }));
     daemon.push_submit(Ok(TxSubmitOutcome::AlreadyInPool {
         hash: tx,
         relay: Publication::Public,
@@ -340,7 +339,10 @@ async fn a_queued_probe_changes_nothing_and_is_asked_again() {
         assert!(host.released().is_empty());
         assert!(!host.resubmits_are_stopped(&tx));
     }
-    assert_eq!(traces(), vec![WatchdogProbeOutcome::Queued; 2]);
+    assert_eq!(
+        traces(),
+        vec![WatchdogProbeOutcome::NotTaken, WatchdogProbeOutcome::Queued]
+    );
 
     host.set_synced(1_000 + CEILING + 3);
     d.tick(&host, &daemon, &NoSaveCommit).await;

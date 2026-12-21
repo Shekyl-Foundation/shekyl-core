@@ -36,7 +36,7 @@ pub use engine::{
     ShardAlarmReport, ShardCheck, ShardChoice, ShardNotReady, ShardProgress, ShardRefill,
     SignerFault, SoloSigner, StageMismatch, StageNow, StageVerb, StakeError, StakeOutcome,
     StakeQuote, StakeRequest, StakedBalance, StakedOutput, StakingLedgerSnapshot, StakingReadError,
-    StakingReadView, StateWrapKey, SubmitOutcome, SubmitReceipt, SuppressedClass,
+    StakingReadView, StateWrapKey, SubmitOutcome, SubmitReceipt, SuppressedClass, SweepPass,
     TracingDiagnosticSink, TxDestination, TxHash, TxRecipient, TxRecipientSummary, TxRequest,
     TxShapeEstimate, UnstakeError, UnstakeOutcome, ViewMaterial, DAEMON_METHODS,
 };

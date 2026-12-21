@@ -680,11 +680,9 @@ composite arm's final leg, all on `shekyl-core`:
   an ordinary send defaults to. This discharges
   the arm's "a real drain tx must exist to diff against a real transfer"
   condition that DS-PR-1 could only stage.
-- **Deferred (named, WI-3 sibling slice).** Retirement wiring — the drain
-  dispatch driver (confirmation-observe / terminal-reject prune,
-  byte-identical resubmit) — is **not** in DS-PR-2; the `PendingDrain`
-  record shape this seam seals already serves it, and it lands with the
-  bond/claim retirement driver family.
+- **After the first send.** The dispatch tick retires a drain on chain
+  evidence or at its end date, and offers its bytes again until the daemon
+  has judged them (`ARCHIVAL_BOND_WI3_DISPATCH.md` §3.4).
 - **Schema.** No new schema in DS-PR-2 — the `dev` `PENDING_POST_VERSION`
   (v6, post-`entry_offset_blocks` removal) already carries `PendingDrain`
   from DS-PR-1.
