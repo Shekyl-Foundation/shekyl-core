@@ -222,7 +222,7 @@ fn every_leg_pays_the_standard_rate_and_the_drain_an_ordinary_sends_fee() {
 /// included. There a higher fee writes the public reward a byte shorter and
 /// asks for a lower fee, so no fee is exactly the rate on its own weight:
 /// the claim pays the wider side's fee, the least that covers its weight.
-/// Red edit: price a claim through `converge` on `weight_paying`, which
+/// Red edit: price a claim through `converge_fee_by` on `weight_paying`, which
 /// swings between the two fees and panics.
 #[test]
 fn a_claim_prices_at_a_step_of_its_public_reward() {

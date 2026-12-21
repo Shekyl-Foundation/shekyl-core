@@ -1,0 +1,1 @@
+- **A stake stopped just after a claim is released without waiting for the next settlement close.** The wallet sends a stopped stake's exit once it has found that no claim is owed. After a claim sent in the same settlement epoch it did not look again, so an exit that was otherwise ready waited for the next close or for the wallet to be reopened. No claim or coin was lost.
