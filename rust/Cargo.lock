@@ -4105,6 +4105,7 @@ dependencies = [
  "serde_json",
  "shekyl-address",
  "shekyl-archival-fetch-sched",
+ "shekyl-archival-retention",
  "shekyl-block-template",
  "shekyl-bundle-producer",
  "shekyl-chain-ingest",

@@ -310,9 +310,18 @@ async fn step(
             }
         }
     }
-    for due in producer.due(tip) {
-        progress.send_modify(|now| now.reading += 1);
-        spawn_read(Arc::clone(&seat.read), due, done.clone());
+    if holds_reads(tip, (seat.best_ahead)()) {
+        // Not started, so not failed: each is due again at the next wake,
+        // and runs once the node has caught up if its window is still open.
+        tracing::debug!(
+            tip = tip.to_raw(),
+            "the bundle producer starts no read: this node is behind the chain"
+        );
+    } else {
+        for due in producer.due(tip) {
+            progress.send_modify(|now| now.reading += 1);
+            spawn_read(Arc::clone(&seat.read), due, done.clone());
+        }
     }
     let (filings, failed) = producer.ready(tip, window);
     for (h, error) in failed {
@@ -325,6 +334,20 @@ async fn step(
     for filing in filings {
         offer(parts, filing).await;
     }
+}
+
+/// Whether this wake starts no read: the node's tip is further below the
+/// best chain it has verified than a holder lets a request's anchor lag, so
+/// every holder would refuse the read and it would be counted an attempt of
+/// its draw. A held read has not started. Its plan's height has come and
+/// stays come, so the first wake at which the node is inside the lag starts
+/// it; a block whose window closes first is lost as any unread block is.
+/// Mining's own refusal while the node synchronizes covers new blocks; this
+/// covers the reads already due.
+fn holds_reads(tip: BlockHeight, best_ahead: Option<shekyl_types::ChainCount>) -> bool {
+    best_ahead
+        .and_then(shekyl_types::ChainCount::tip)
+        .is_some_and(|best| !shekyl_archival_retention::requester_within_lag(tip, best))
 }
 
 /// Start one read: wait its start delay, run it in a task of its own, and
@@ -404,5 +427,28 @@ async fn offer(parts: &ProducerParts, filing: Filing) {
             "the connector did not take the bundle for block {}: {error}",
             h.to_raw()
         ),
+    }
+}
+
+#[cfg(test)]
+mod hold_tests {
+    use super::holds_reads;
+    use shekyl_archival_retention::PASS_ANCHOR_LAG_BLOCKS;
+    use shekyl_types::{BlockHeight, ChainCount};
+
+    /// Reads are held exactly while a holder would refuse them: more than
+    /// the lag behind the best chain. Inside the lag, or with no chain
+    /// ahead, they start. Red edit: hold whenever a chain is ahead.
+    #[test]
+    fn reads_are_held_only_past_the_anchor_lag() {
+        let lag = PASS_ANCHOR_LAG_BLOCKS.to_raw();
+        let best = Some(ChainCount::from_raw(9_413));
+        let tip = |behind: u64| BlockHeight::from_raw(9_412 - behind);
+        assert!(holds_reads(tip(6_316), best));
+        assert!(holds_reads(tip(lag + 1), best));
+        assert!(!holds_reads(tip(lag), best));
+        assert!(!holds_reads(tip(1), best));
+        assert!(!holds_reads(tip(0), best));
+        assert!(!holds_reads(tip(6_316), None));
     }
 }

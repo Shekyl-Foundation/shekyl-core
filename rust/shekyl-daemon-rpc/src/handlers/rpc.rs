@@ -253,18 +253,6 @@ where
         .map_err(|_| RpcFault::Internal(InternalFault::Join))?
 }
 
-/// Where the chain stands, for a shard method to judge before it asks for
-/// a shard ([`crate::shard_view::ChainStanding::behind`]).
-async fn shard_standing(
-    state: &Arc<AppState>,
-) -> Result<crate::shard_view::ChainStanding, RpcFault> {
-    on_chain(state, |c| {
-        let tip = c.as_chain_facts().chain_tip()?;
-        Ok(crate::shard_view::ChainStanding::of(&tip))
-    })
-    .await
-}
-
 /// Run a short lock-holding read off the HTTP task.
 async fn blocking<T, E, F>(f: F) -> Result<T, Failure>
 where
@@ -438,20 +426,12 @@ async fn dispatch(
             let req = request::<wire::ShardFetch>(params)?;
             // Async by contract: a fetch over the network when a desk is
             // composed. No worker is taken.
-            let standing = shard_standing(state).await?;
-            framed(
-                crate::shard_view::shard_fetch(state.shard_view.as_ref(), standing, req, bounded)
-                    .await?,
-            )
+            framed(crate::shard_view::shard_fetch(state.shard_view.as_ref(), req, bounded).await?)
         }
         Id::ShardShow => {
             let req = request::<wire::ShardShow>(params)?;
             // As `shard_fetch`: a fetch over the network, under its permit.
-            let standing = shard_standing(state).await?;
-            framed(
-                crate::shard_view::shard_show(state.shard_view.as_ref(), standing, req, bounded)
-                    .await?,
-            )
+            framed(crate::shard_view::shard_show(state.shard_view.as_ref(), req, bounded).await?)
         }
         Id::DaemonStatus => {
             request::<wire::DaemonStatus>(params)?;

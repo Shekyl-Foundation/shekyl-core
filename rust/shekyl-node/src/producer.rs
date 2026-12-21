@@ -73,11 +73,27 @@ pub(crate) fn scheduler(
     )))
 }
 
+/// The best verified chain's count, which chain sync publishes while this
+/// node is behind it: what the shard view and the bundle producer ask
+/// before they read a shard from anyone.
+fn best_ahead(
+    sync: tokio::sync::watch::Receiver<shekyl_chain_sync::SyncState>,
+) -> shekyl_chain_ingest::producer_seat::BestAhead {
+    Arc::new(move || {
+        let state = *sync.borrow();
+        match state {
+            shekyl_chain_sync::SyncState::Behind { target, .. } => Some(target),
+            _ => None,
+        }
+    })
+}
+
 /// The bundle producer, when this node mines and has a Tor.
 pub(crate) fn seat(
     config: &DaemonConfig,
     scheduler: Option<&Arc<Scheduler>>,
     witness: &Arc<shekyl_bundle_producer::WitnessRing>,
+    sync: tokio::sync::watch::Receiver<shekyl_chain_sync::SyncState>,
 ) -> Option<shekyl_chain_ingest::producer_seat::ProducerSeat> {
     config.mine.address.as_ref()?;
     let Some(scheduler) = scheduler else {
@@ -90,6 +106,7 @@ pub(crate) fn seat(
         Arc::clone(witness),
         shekyl_chain_ingest::bundle_producer::read_through(Arc::clone(scheduler)),
         shekyl_bundle_producer::READ_START_SPREAD,
+        best_ahead(sync),
     ))
 }
 
@@ -108,12 +125,15 @@ pub(crate) const VIEW_BUDGET: NeedBudget = NeedBudget {
 
 /// What `shard_fetch` and `shard_show` read: a view desk over the
 /// scheduler, or the Tor-off refusal when there is none (IG-Q90).
-pub(crate) fn shard_view(scheduler: Option<&Arc<Scheduler>>) -> ShardViewHandle {
+pub(crate) fn shard_view(
+    scheduler: Option<&Arc<Scheduler>>,
+    sync: tokio::sync::watch::Receiver<shekyl_chain_sync::SyncState>,
+) -> ShardViewHandle {
     match scheduler {
-        Some(scheduler) => Arc::new(crate::shard_view::DeskViewFacts::new(ViewDesk::new(
-            Arc::clone(scheduler),
-            VIEW_BUDGET,
-        ))),
+        Some(scheduler) => Arc::new(crate::shard_view::DeskViewFacts::new(
+            ViewDesk::new(Arc::clone(scheduler), VIEW_BUDGET),
+            best_ahead(sync),
+        )),
         None => Arc::new(TorOff),
     }
 }

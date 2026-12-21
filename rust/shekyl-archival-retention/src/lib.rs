@@ -162,10 +162,10 @@ pub use emission_verify::{
 };
 pub use pass_anchor::{
     anchor_depth_covers_response_window, pass_countersignature_message, pass_delivery_digest,
-    pass_request_header_bytes, response_window_outrunning_anchor, verify_receipt_transcript,
-    PassDeliveryHasher, PassRequestHeader, PassStream, PassTranscript, ReceiptRefused,
-    PASS_ANCHOR_DEPTH_BLOCKS, PASS_ANCHOR_HASH_LEN, PASS_ANCHOR_HEIGHT_LEN, PASS_ANCHOR_LAG_BLOCKS,
-    PASS_COUNTERSIGNATURE_MESSAGE_LEN, PASS_DELIVERY_DIGEST_CUSTOMIZATION,
+    pass_request_header_bytes, requester_within_lag, response_window_outrunning_anchor,
+    verify_receipt_transcript, PassDeliveryHasher, PassRequestHeader, PassStream, PassTranscript,
+    ReceiptRefused, PASS_ANCHOR_DEPTH_BLOCKS, PASS_ANCHOR_HASH_LEN, PASS_ANCHOR_HEIGHT_LEN,
+    PASS_ANCHOR_LAG_BLOCKS, PASS_COUNTERSIGNATURE_MESSAGE_LEN, PASS_DELIVERY_DIGEST_CUSTOMIZATION,
     PASS_DELIVERY_DIGEST_LEN, PASS_NONCE_LEN, PASS_REQUEST_HEADER_LEN,
 };
 pub use shekyl_types::archival::{ReceiptSignPk, RECEIPT_SIGN_PK_LEN};

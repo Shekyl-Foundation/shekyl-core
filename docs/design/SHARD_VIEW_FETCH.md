@@ -229,15 +229,23 @@ it has verified is refused by every holder at that chain's tip, with a 400,
 and its own tip is too old to say which shards are closed, final or held. So
 it refuses `shard.behind` first, with `height` (its tip) and `target` (the
 best verified chain's), before the skeleton is read, the permit taken or
-anybody dialled (`ChainStanding::behind`,
-`rust/shekyl-daemon-rpc/src/shard_view.rs`). A node is a block or two behind
+anybody dialled (`DeskViewFacts::caught_up`,
+`rust/shekyl-node/src/shard_view.rs`). A node is a block or two behind
 for a moment at every block; that is inside `L`, and it asks as usual. The
 four-node run under `SV-D11` is where this was seen: 103 of its 152 failed
 attempts were one node at block 3,096 asking while it synchronized, each
 counted `refused` against a holder. The wallet answers `-29229`
 `DAEMON_SYNCING` for a view and `-29543` `STAKE_DAEMON_SYNCING` for a stake's
-handoff. A challenge read does not pass through these methods and is
-unchanged.
+handoff.
+
+A challenge read takes the same check and waits instead of failing (Rick,
+2026-12-21). The bundle producer starts no read at a wake where the node is
+outside `L` (`holds_reads`, `rust/shekyl-chain-ingest/src/bundle_producer.rs`):
+the read has not started, so it spends no attempt of its draw, and it runs
+at the first wake inside `L` if its block's window is still open. Mining
+already refuses while the node synchronizes, which covers new blocks; this
+covers the reads already due. One function states the rule for both,
+`requester_within_lag` (`rust/shekyl-archival-retention/src/pass_anchor.rs`).
 
 **Identities stay in the daemon's log (`SF-D12`); outcomes go on the wire.**
 The persona's id, its onion address and an attempt's times never cross,

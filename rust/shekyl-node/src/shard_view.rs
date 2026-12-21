@@ -19,26 +19,74 @@ use std::collections::BTreeSet;
 use shekyl_archival_fetch_sched::{
     FactsFault, FetchError, HolderSource, ShardFacts, Stall, ViewCaller, ViewDesk, ViewRefusal,
 };
+use shekyl_archival_retention::requester_within_lag;
+use shekyl_chain_ingest::producer_seat::BestAhead;
 use shekyl_daemon_rpc::shard_view::{
     ShardBodyFuture, ShardViewFacts, ShardViewFuture, ShardViewRefusal,
 };
 use shekyl_rpc_types::kinds::Height;
 use shekyl_rpc_types::shard_refusal::{AttemptOutcome, FetchFailed, ShardRefusal};
-use shekyl_types::{ArchivalLength, ShardId};
+use shekyl_types::{ArchivalLength, BlockHeight, ChainCount, ShardId};
 
 use shekyl_daemon_rpc::chain_facts::FactsFault as RpcFactsFault;
 
 /// A [`ViewDesk`] answering `shard_fetch` (`SV-D9`).
 pub struct DeskViewFacts<F, H> {
     desk: ViewDesk<F, H>,
+    best_ahead: BestAhead,
 }
 
 impl<F, H> DeskViewFacts<F, H> {
-    /// The desk that produces the view.
+    /// The desk that produces the view. `best_ahead` is the best chain the
+    /// node has verified while its own is behind it.
     #[must_use]
-    pub fn new(desk: ViewDesk<F, H>) -> Self {
-        Self { desk }
+    pub fn new(desk: ViewDesk<F, H>, best_ahead: BestAhead) -> Self {
+        Self { desk, best_ahead }
     }
+}
+
+impl<F: ShardFacts + 'static, H: HolderSource + 'static> DeskViewFacts<F, H> {
+    /// Refuse first when this node is too far behind the chain: before the
+    /// desk reads the skeleton, takes a permit or dials ([`behind`]).
+    fn caught_up(&self) -> Result<(), ShardViewRefusal> {
+        let Some(best) = (self.best_ahead)() else {
+            return Ok(());
+        };
+        let tip = self
+            .desk
+            .scheduler()
+            .facts()
+            .tip_height()
+            .map_err(|fault| ShardViewRefusal::Fault(rpc_fault(fault)))?;
+        match behind(tip, best) {
+            Some(refusal) => {
+                tracing::info!(
+                    refusal = %refusal.message(),
+                    "shard fetch: refused before any dial, this node is behind the chain"
+                );
+                Err(ShardViewRefusal::Shard(refusal))
+            }
+            None => Ok(()),
+        }
+    }
+}
+
+/// The refusal of a node whose tip is `tip` while the best chain it has
+/// verified holds `best` blocks, or `None` when a holder at that chain's
+/// tip would admit its request.
+///
+/// A request is anchored at this node's tip, and a holder admits an anchor
+/// within the anchor lag of the one its own tip gives
+/// ([`requester_within_lag`]). A node further behind is refused by every
+/// holder that has the chain, and its own tip is too old to say which
+/// shards are closed, final or held. A node is behind by a block or two for
+/// a moment at every block; that is inside the lag, and is not refused.
+fn behind(tip: BlockHeight, best: ChainCount) -> Option<ShardRefusal> {
+    let target = best.tip()?;
+    (!requester_within_lag(tip, target)).then_some(ShardRefusal::Behind {
+        height: Height(tip.to_raw()),
+        target: Height(target.to_raw()),
+    })
 }
 
 impl<F, H> ShardViewFacts for DeskViewFacts<F, H>
@@ -48,12 +96,18 @@ where
 {
     fn view(&self, shard_id: ShardId, bounded: bool) -> ShardViewFuture<'_> {
         let caller = caller_of(bounded);
-        Box::pin(async move { self.desk.view(shard_id, caller).await.map_err(into_refusal) })
+        Box::pin(async move {
+            self.caught_up()?;
+            self.desk.view(shard_id, caller).await.map_err(into_refusal)
+        })
     }
 
     fn body(&self, shard_id: ShardId, bounded: bool) -> ShardBodyFuture<'_> {
         let caller = caller_of(bounded);
-        Box::pin(async move { self.desk.body(shard_id, caller).await.map_err(into_refusal) })
+        Box::pin(async move {
+            self.caught_up()?;
+            self.desk.body(shard_id, caller).await.map_err(into_refusal)
+        })
     }
 }
 
@@ -234,6 +288,32 @@ mod tests {
         );
         for secret in [onion, "onion", &first.to_string(), "a1a1", "b2b2"] {
             assert!(!sent.contains(secret), "{secret} crossed: {sent}");
+        }
+    }
+
+    /// A node further behind the best verified chain than the anchor lag
+    /// refuses with its height and the chain's; inside the lag, as every
+    /// node is for a moment at each block, it does not. The first case is
+    /// the measured one: a node at block 3,096 of a longer chain had every
+    /// request refused by every holder.
+    ///
+    /// Red edit: refuse whenever a chain is ahead, or never.
+    #[test]
+    fn a_node_is_behind_only_past_the_anchor_lag() {
+        let lag = shekyl_archival_retention::PASS_ANCHOR_LAG_BLOCKS.to_raw();
+        let best = ChainCount::from_raw(9_413);
+        let at = |behind_by: u64| BlockHeight::from_raw(9_412 - behind_by);
+        for behind_by in [6_316, lag + 1] {
+            assert_eq!(
+                behind(at(behind_by), best),
+                Some(ShardRefusal::Behind {
+                    height: Height(9_412 - behind_by),
+                    target: Height(9_412),
+                })
+            );
+        }
+        for behind_by in [lag, 1, 0] {
+            assert_eq!(behind(at(behind_by), best), None);
         }
     }
 

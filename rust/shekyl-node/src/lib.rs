@@ -427,7 +427,7 @@ impl Node {
             rules.trust().network_id(),
         ));
         let scheduler = producer::scheduler(args.config, &store, rules, Arc::clone(&network_slot));
-        let producer = producer::seat(args.config, scheduler.as_ref(), &witness);
+        let producer = producer::seat(args.config, scheduler.as_ref(), &witness, sync.clone());
         let follow = Follow {
             job: Some(JobSeat {
                 board: Arc::clone(&board),
@@ -600,7 +600,7 @@ impl Node {
                 args.config.offline(),
                 started_at,
             )),
-            shard_view: producer::shard_view(scheduler.as_ref()),
+            shard_view: producer::shard_view(scheduler.as_ref(), sync.clone()),
         };
         let slots = Arc::new(Slots {
             facts: facts_slot,
