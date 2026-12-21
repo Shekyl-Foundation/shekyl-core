@@ -176,7 +176,7 @@ pub(super) use wallet::Shape;
 
 /// §5.42, alpha.13 tip 3503. One funded coin and one hypothetical claim.
 #[test]
-fn alpha13_tip_prices_built_and_proposed_persona_shapes() {
+fn alpha13_tip_prices_the_separate_backing_comparison() {
     let prices = Prices::at_depth(3, 92_804);
     let gross = 10 * shekyl_units::ATOMIC_UNITS_PER_SKL;
     let persona = super::tests::steady(1, gross);

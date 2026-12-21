@@ -354,8 +354,8 @@ pub(crate) fn run(args: &[String], carry: CapitalCarry) -> Result<(), String> {
     let mut exact_minimum = false;
     for arg in args {
         match arg.as_str() {
-            "--shape=dev" => shape = Shape::SeparateBacking,
-            "--shape=mint-fee-1908" => shape = Shape::MintFee1908,
+            "--shape=sl-d13" => shape = Shape::SlD13,
+            "--shape=separate-backing" => shape = Shape::SeparateBacking,
             "--prefund-drain" => terms.prefund_drain = true,
             "--no-claims" => terms.no_claims = true,
             "--split" => terms.split = true,

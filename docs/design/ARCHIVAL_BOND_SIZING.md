@@ -785,6 +785,12 @@ no finite boundary must be marked as such. Measure per-pair service
 and pack sections for each projected population, reporting mean and
 peak bytes per block to SCS-P44 separately from economic support.
 
+**Default change, prediction dated 2026-12-20.** The ruled SL-D13
+design replaces the hypothetical separate-backing default. I expect
+the explicit SL-D13 run to match the no-argument run and the 2,970
+rows at `676dd2d3fb` to reproduce byte for byte after mapping the
+shape labels back and restoring the earlier file order.
+
 ### Funding the exit at entry, 2026-12-20
 
 **Correction, ruled 2026-12-20.** The Principal funds the persona once.
@@ -812,28 +818,32 @@ claims cover release and drain. Also check each transaction against
 its spendable sources, including cover and unused fee cash. Report
 exit affordability separately from the time to recover costs.
 
-Use the market transaction shapes on `dev` at `9ab591c3a9` first.
-The current claim must fund its fee beside a separate backing coin.
-Its mint arrives only after that check. Price the surviving coins on
-release, as in [the fee check](ECONOMICS_SIM_PRODUCTION_REBASE.md)
-§5.42. Use the two-coin release and drain and mint-funded claims in
-#1908 at `ebecd967a9` as a named comparison until those rules land.
-Recheck the merged implementation before making it the default.
+**Market claim design, ruled 2026-12-20.** The market claim is
+unbuilt on `dev` at `e4c9a8c6b5` and has never run on a testnet.
+The [alpha.14 plan](ALPHA_14_STAKING_PLAN.md) lists the mint fee
+under SL-D13 and CEN-H22. Use the amended SL-D13 design as the
+default, including the two-spend release in
+[#1908](https://github.com/Shekyl-Foundation/shekyl-core/pull/1908)
+at `eed474564f`, open when read. Recheck the implementation when
+it merges. The **SUPERSEDED** default at `676dd2d3fb` used the
+separate-backing comparison. Its funding constraint informs the
+design of the claim builder.
 
 Report an early departure, a stake too small to claim, full slash
 (no bond return or release), and late thin pay separately. Price the
 extra drain allowance and the no-claim case against the same holdings
 and exit rates. Report `never` within the stated life where appropriate.
 
-**Transaction shapes by revision.** Preserve the earlier SL-D13
-measurements for reproduction. Only the mint-funded comparison and
-the historical model deduct the claim fee from the mint.
+**Transaction shapes by revision.** SL-D13 deducts the claim fee
+from the mint. Separate backing models assembling a claim from
+existing engine components unchanged. It requires a fee spend
+before the mint becomes available.
 
 | Basis | Principal funding send | Bond post | Claim | Release | Exit drain |
 | --- | --- | --- | --- | --- | --- |
-| Landed control at `9ab591c3a9` | Ordinary Standard send to one persona | 1 spend | 1 fee spend plus emission on the first claim | 2 spends before a claim, 4 after one, plus bond | 2 spends, 4 after a claim and full slash |
+| SL-D13 default, #1908 at `eed474564f` | Ordinary Standard send to one persona | 1 spend | 2 spends plus emission | 2 spends plus bond | 2 spends, including after full slash |
+| Separate-backing comparison | Ordinary Standard send to one persona | 1 spend | 1 fee spend plus emission on the first claim | 2 spends before a claim, 4 after one, plus bond | 2 spends, 4 after a claim and full slash |
 | Historical §§11–12, including #1920 and the paired carry run | Omitted | 1 spend | 2 spends plus emission | Bond alone | 4 spends, 2 after full slash |
-| [#1908](https://github.com/Shekyl-Foundation/shekyl-core/pull/1908) at `ebecd967a9`, open when read | Ordinary Standard send to one persona | 1 spend | 2 spends plus emission | 2 spends plus bond | 2 spends, including after full slash |
 
 The §§11–12 row uses the earlier SL-D13 design recorded at `5e71f7fa4d`.
 In #1908 the wallet spends both coins on release. Its builder checks their
@@ -844,8 +854,7 @@ release. Report that loss separately.
 
 In #1908, `p_lane_fee::stake_requirement` prices the bond, post and
 release. `bond_orchestrator::funded_with_cover` adds cover.
-Recheck the landed shapes before switching the default. Count the
-funding send in offered traffic. Record the Standard quote, Principal
+Count the funding send in offered traffic. Record the Standard quote, Principal
 input count, change and proof depth. A single output to the persona
 fixes the post's input count. The Principal may need several coins
 for that send. Report separately what an all-in budget buys after
@@ -855,9 +864,9 @@ repricing the chosen holdings.
 I expect no fee-stranded ordinary exits under full funding, even with
 zero claims. I expect a higher Standard rate to expose the smallest
 inherited-zone stakes first. I expect fixed fees to exceed the bond
-for a one-shard stake there in year one. Grade these predictions on
-the landed shapes. The wallet lane's approximate testnet prices need
-a dated quote and matching inputs before comparison with the snapshots.
+for a one-shard stake there in year one. These predictions originally used
+the separate-backing comparison. To compare the wallet lane's testnet
+prices with the snapshots, use a dated quote and matching inputs.
 
 - At exit, reprice release and drain at 1, 1.5 and 2 times the entry
   rate. Hold proof depth and other inputs fixed for the rate comparison.
@@ -975,7 +984,7 @@ leave the positive cover draw empty. The 0.75 SKL flat control and the
 Before the run I expect most of the 717 above-zone blocks in the
 alpha.13 fee sample to exceed their effective median, and at least
 half to contain ten or fewer transactions. I expect the separate
-backing wallet to strand the first claim for a minimally funded
+backing model to strand the first claim for a minimally funded
 ten-floor entrant at the live quote, even with a drain allowance.
 Paying the claim fee from the mint should remove that cash constraint
 where the reward covers it. I expect positive entry at year 10 in
@@ -1018,13 +1027,15 @@ funding check. The population below uses the purse's baseline traffic.
 
 Run `cargo run --release --locked -p shekyl-staking-sim --` from the
 Rust workspace. With no arguments the instrument runs
-`--free-entry --shape=dev --years=1` on the provisional keyed
+`--free-entry --shape=sl-d13 --years=1` on the provisional keyed
 12-epoch schedule. The persona key sets the phase. Each slot permits
 one submission. A block offset within the epoch does not affect
 these mean loads. The instrument cannot establish a peak claim rate.
 Use `--free-entry --covered` for the previous Covered default.
-For the comparison pass `--free-entry --shape=mint-fee-1908`. The
-alternative changes the transaction shapes only. Hold the market
+Use `--free-entry --shape=separate-backing` for the comparison.
+The JSON field `shape` identifies the default as `sl_d13` and the
+comparison as `separate_backing`.
+The alternative changes the transaction shapes only. Hold the market
 floor at 0.75 SKL. Use `--all-policies` for the six §11 claim rules,
 `--split` for repeated oldest-first submissions at the same opportunity,
 `--years=2` or `--years=5` for longer lives, `--prefund-drain` for
@@ -1095,7 +1106,7 @@ feedback, transaction displacement or endogenous purse update here.
 
 ### SCS-P44 capacity check at year 10
 
-**Inherited zone, ten-floor market at three, #1908 shapes.** The
+**Inherited zone, ten-floor market at three, SL-D13.** The
 keyed schedule offers **349 kB of sections outside weight** and
 **48 to 60 kB of persona transaction weight per block** over a
 one-year life. Covered offers the same 349 kB and **327 kB** of
@@ -1126,7 +1137,7 @@ policies. I expect about 327 kB of transaction weight under Covered
 over one year and less than half that under the schedule. I expect
 the small market's operating ceiling to rise under the schedule and
 the large market's ceiling to fall with one submission per slot.
-For #1908 I expect a positive ten-floor balance over one year at the
+For SL-D13 I expect a positive ten-floor balance over one year at the
 scheduled large market's three-holder cost ceiling where it exists.
 I expect splitting to reduce that balance and extending the life to
 reduce fixed cost per year. I expect a depth-sized proof to allow at
@@ -1151,52 +1162,39 @@ depth-sized proof while holding the other reservations fixed. It
 does not give the hypothetical extra capacity to the simulated
 wallet. Exit cash and fee cover are separate checks.
 
-### Market claim reproduction
+### Market claim design input
 
-**Suspected wallet defect at `9ab591c3a9`.** Market claims have never
-run on a testnet. The sim uses public encoders and models the private
-engine reservation in `emission_budget`. A refusal here is a prediction
-to check in the wallet. The 9.300634 SKL in
-§5.42 assumes a successful claim and four inputs on release. At
-Standard 92,804 the two-coin release reserve is 2.581529 SKL. Even
-adding the largest cover below 0.75 SKL, the larger half of the two
-post outputs is at most 1.665764500 SKL. The other output is reserved
-as backing. Even putting aside the 1.891996 SKL drain raises the upper
-bound only to 2.611762500. The claim needs 3.363032 SKL plus change
-for the one-shard example. The live-rate prediction held at both one
-and ten floors. Without a claim the four quoted fees total 8.050378
-SKL, and cash to complete the drain still matters. None of these
-are observed market stakes on alpha.13.
+**Use the mint for the fee.** In the separate-backing comparison,
+a minimally funded persona cannot pay its first fee at the
+[alpha.13 quote](ECONOMICS_SIM_PRODUCTION_REBASE.md) §5.42, and
+even a funded first claim leaves too many inputs for a second in
+the sampled markets. This supports SL-D13. The
+[wallet lane](../FOLLOWUPS.md) owns claim construction.
 
-There is a second obstacle. After one successful separate-fee claim,
-the unspent backing, the mint and two change outputs leave three
-eligible spends after designating the next backing. The engine's
-`emission_fee_spend_limit` reserves the full claims budget. The
-fee sweep must take every eligible input. The three do not fit in
-the snapshots. No admitted persona on this path claimed twice.
-Increasing the bond leaves both funding constraints in place.
+At Standard 92,804 and three proof layers, the one-floor model
+reserves 2.581529 SKL for release. With the largest cover below
+0.75 SKL, even the larger half of post change is at most
+1.665764500 SKL after excluding a coin as backing. Even prefunding
+the 1.891996 SKL drain raises this bound only to 2.611762500 SKL.
+A one-shard claim needs 3.363032 SKL plus change. The first-fee
+prediction held for both one and ten floors.
 
-The [wallet test requested in FOLLOWUPS](../FOLLOWUPS.md) should
-drive the real claim orchestrator at three proof layers and Standard
-92,804 atomic units per weight unit. Fund one compact shard (id 1)
-once with 0.75 SKL bond, cover of 749,999,999 atomic units, the
-2.312955 SKL post and 2.581529 SKL release quote. Mature and scan
-the two post changes. Settle a 10 SKL gross claim and inspect the
-fee sweep after `DesignatedBacking::fee_exclusion`. Repeat from a
-fresh post with 20 SKL of change as the positive control. Confirm
-the first claim, mature its outputs and offer another 10 SKL gross
-claim. Compare eligible inputs to `emission_fee_spend_limit` and
-price release via `select_exit_funding` in both cases. Report actual
-coin counts and any earlier refusal. A successful minimal first
-claim or funded second claim refutes the respective prediction.
+The comparison models `DesignatedBacking::fee_exclusion`,
+`emission_fee_spend_limit` and `select_exit_funding`. After a
+successful separate-fee claim the backing, mint and two change
+outputs leave three fee inputs after excluding the next backing.
+The full sweep exceeds the input budget modeled from
+`emission_budget`. The 9.300634 SKL example in §5.42 assumes a
+successful claim and four release inputs. With no claim the four
+fixed fees total 8.050378 SKL in this comparison.
 
 The model prices one consolidated funding send, one post input,
 two post outputs and the two-coin release quote. It assumes mature
-outputs between submissions, reserves the larger half for backing
-on an odd post split and prices release on all surviving coins followed
-by a two-input drain. With a full slash it tries to drain liquid
-coins only. This holds the past claims fixed and does not simulate
-a new claim after slash. No prior reward is cancelled. As in
+outputs between submissions and prices release on all surviving
+coins followed by a two-input drain. Only the separate-backing
+comparison reserves the larger half of an odd post split. With a
+full slash the model tries to drain liquid coins only. This holds
+past claims fixed and does not simulate a new claim after slash. No prior reward is cancelled. As in
 `size_claims`, fit the oldest prefix using the maximal backing
 proof and the deepest reserved spends, then price the actual
 encoded work, proof and fee. Apply the 15-row ceiling separately.
@@ -1219,21 +1217,9 @@ readings. A dash means no positive ceiling, no large market or no
 completed price-taking exit for that measure. Each seed fixes one
 claim phase for a whole cohort. These are sensitivity readings.
 They do not estimate the mix of phases in a live market. Only paid
-market holders count. The default uses the landed transaction
-shapes on `dev` at `e4c9a8c6b5`. The #1908 shapes remain a comparison.
+market holders count. SL-D13 is the default transaction shape across claim policies.
 
-**Keyed schedule, landed separate backing.**
-
-| Zone | Year | Small ceiling | Large ceiling | Ten-floor net at large ceiling | Ten-floor net at large boundary, 1/16 |
-| --- | ---: | --- | --- | --- | --- |
-| Inherited | 1 | — / — / — | — / — / — | — / — / — | — / — / — |
-| Inherited | 10 | — / — / — | — / — / — | — / — / — | — / — / — |
-| Inherited | 30 | 0.0002828 to 0.000474† / 0.0001414 to 0.000237† / 0.00005612 to 0.00009409† | 0.0001846† / 0.0000923† / 0.00003664† | −0.1062† / −0.1062† / −0.1062† | 2.848† / 6.28† / 16.48† |
-| N = 90 | 1 | 0.3461 to 4.171† / 0.1731 to 2.085† / 0.06869 to 0.8278† | 0.3533† / 0.1766† / 0.07012† | 781.1† / 781.1† / 781.1† | 6408† / 12820† / 38970† |
-| N = 90 | 10 | 0.006288 to 0.08988 / 0.003144 to 0.04494 / 0.001248 to 0.01784 | 0.006088† / 0.003044† / 0.001208† | 16.12† / 16.12† / 16.12† | 129.1† / 262.9† / 705† |
-| N = 90 | 30 | 0.0005895 to 0.0006795† / 0.0002948 to 0.0003398† / 0.000117 to 0.0001349† | 0.00006889 / 0.00003444 / 0.00001367 | −0.1098 to 0.08571 / −0.1098 to 0.08571 / −0.1098 to 0.08571 | −0.1271 to 1.41 / −0.1266 to 2.948 / −0.1236 to 7.642 |
-
-**Keyed schedule, #1908 mint fee.**
+**Keyed schedule, SL-D13.**
 
 | Zone | Year | Small ceiling | Large ceiling | Ten-floor net at large ceiling | Ten-floor net at large boundary, 1/16 |
 | --- | ---: | --- | --- | --- | --- |
@@ -1244,7 +1230,7 @@ shapes on `dev` at `e4c9a8c6b5`. The #1908 shapes remain a comparison.
 | N = 90 | 10 | 0.1807 to 0.1955 / 0.1812 to 0.1886 / 0.18 to 0.183 | 0.01218 to 0.01827 / 0.01218 to 0.01523 / 0.01209 to 0.0133 | 32.3 to 33.81 / 65.01 to 66.52 / 163.1 to 164.6 | 132.3 to 144.2 / 264.8 to 276.8 / 662 to 673.9 |
 | N = 90 | 30 | 0.001548 to 0.001638 / 0.001705 to 0.00175 / 0.001785 to 0.001803 | 0.0001388 to 0.0002086 / 0.0001392 to 0.0001741 / 0.0001384 to 0.0001523 | 0.2312 to 0.249 / 0.5439 to 0.5617 / 1.482 to 1.5 | 0.589 to 1.416 / 1.227 to 2.913 / 7.4 to 7.504 |
 
-**Keyed schedule with repeated submissions, #1908 mint fee.**
+**Keyed schedule with repeated submissions, SL-D13.**
 
 | Zone | Year | Small ceiling | Large ceiling | Ten-floor net at large ceiling | Ten-floor net at large boundary, 1/16 |
 | --- | ---: | --- | --- | --- | --- |
@@ -1255,18 +1241,18 @@ shapes on `dev` at `e4c9a8c6b5`. The #1908 shapes remain a comparison.
 | N = 90 | 10 | 0.1807 to 0.1955 / 0.1812 to 0.1886 / 0.18 to 0.183 | 0.1462 to 0.1584 / 0.1462 to 0.1523 / 0.1451 to 0.1475 | −2.614 to −2.35 / −4.746 to −4.481 / −11.14 to −10.87 | −1.046 to −0.6491 / −1.795 to −0.9745 / −4.249 to 0.009293 |
 | N = 90 | 30 | 0.001548 to 0.001638 / 0.001705 to 0.00175 / 0.001785 to 0.001803 | 0.001675 to 0.001814 / 0.001675 to 0.001745 / 0.001663 to 0.00169 | −0.1685 to −0.1678 / −0.2552 to −0.2544 / −0.5152 to −0.5144 | −0.1573 to −0.1513 / −0.2331 to −0.2213 / −0.466 to −0.4543 |
 
-**Covered control, landed separate backing.**
+**Keyed schedule, separate-backing comparison.**
 
 | Zone | Year | Small ceiling | Large ceiling | Ten-floor net at large ceiling | Ten-floor net at large boundary, 1/16 |
 | --- | ---: | --- | --- | --- | --- |
 | Inherited | 1 | — / — / — | — / — / — | — / — / — | — / — / — |
 | Inherited | 10 | — / — / — | — / — / — | — / — / — | — / — / — |
-| Inherited | 30 | — / — / — | 0.0001846† / 0.0000923† / 0.00003664† | −0.4162† / −0.4162† / −0.4162† | −0.5214† / −0.5145† / −0.5126† |
-| N = 90 | 1 | 0.3461† / 0.1731† / 0.06869† | 0.3533† / 0.1766† / 0.07012† | −19.49† / −19.49† / −19.49† | 39.27† / 78.95† / 756.5† |
-| N = 90 | 10 | 0.006288 / 0.003144 / 0.001248 | 0.006088† / 0.003044† / 0.001208† | −0.4204† / −0.4204† / −0.4204† | −0.26† / 0.1885† / 4.514† |
-| N = 90 | 30 | — / — / — | 0.00006889 / 0.00003444 / 0.00001367 | −0.1098 / −0.1098 / −0.1098 | −0.1271 / −0.1266 / −0.1236 |
+| Inherited | 30 | 0.0002828 to 0.000474† / 0.0001414 to 0.000237† / 0.00005612 to 0.00009409† | 0.0001846† / 0.0000923† / 0.00003664† | −0.1062† / −0.1062† / −0.1062† | 2.848† / 6.28† / 16.48† |
+| N = 90 | 1 | 0.3461 to 4.171† / 0.1731 to 2.085† / 0.06869 to 0.8278† | 0.3533† / 0.1766† / 0.07012† | 781.1† / 781.1† / 781.1† | 6408† / 12820† / 38970† |
+| N = 90 | 10 | 0.006288 to 0.08988 / 0.003144 to 0.04494 / 0.001248 to 0.01784 | 0.006088† / 0.003044† / 0.001208† | 16.12† / 16.12† / 16.12† | 129.1† / 262.9† / 705† |
+| N = 90 | 30 | 0.0005895 to 0.0006795† / 0.0002948 to 0.0003398† / 0.000117 to 0.0001349† | 0.00006889 / 0.00003444 / 0.00001367 | −0.1098 to 0.08571 / −0.1098 to 0.08571 / −0.1098 to 0.08571 | −0.1271 to 1.41 / −0.1266 to 2.948 / −0.1236 to 7.642 |
 
-**Covered control, #1908 mint fee.**
+**Covered control, SL-D13.**
 
 | Zone | Year | Small ceiling | Large ceiling | Ten-floor net at large ceiling | Ten-floor net at large boundary, 1/16 |
 | --- | ---: | --- | --- | --- | --- |
@@ -1277,7 +1263,18 @@ shapes on `dev` at `e4c9a8c6b5`. The #1908 shapes remain a comparison.
 | N = 90 | 10 | 0.1863 / 0.1867 / 0.187 | 0.1584 / 0.1584 / 0.1584 | −5.017 / −9.816 / −24.4 | −3.449 / −6.679 / −16.49 |
 | N = 90 | 30 | 0.00008662 / 0.0002431 / 0.0003344 | 0.001814 / 0.001815 / 0.001815 | −0.4369 / −0.7781 / −1.834 | −0.207 / −0.3326 / −0.7102 |
 
-**Prediction check.** At the three-holder goal on #1908 the
+**Covered control, separate-backing comparison.**
+
+| Zone | Year | Small ceiling | Large ceiling | Ten-floor net at large ceiling | Ten-floor net at large boundary, 1/16 |
+| --- | ---: | --- | --- | --- | --- |
+| Inherited | 1 | — / — / — | — / — / — | — / — / — | — / — / — |
+| Inherited | 10 | — / — / — | — / — / — | — / — / — | — / — / — |
+| Inherited | 30 | — / — / — | 0.0001846† / 0.0000923† / 0.00003664† | −0.4162† / −0.4162† / −0.4162† | −0.5214† / −0.5145† / −0.5126† |
+| N = 90 | 1 | 0.3461† / 0.1731† / 0.06869† | 0.3533† / 0.1766† / 0.07012† | −19.49† / −19.49† / −19.49† | 39.27† / 78.95† / 756.5† |
+| N = 90 | 10 | 0.006288 / 0.003144 / 0.001248 | 0.006088† / 0.003044† / 0.001208† | −0.4204† / −0.4204† / −0.4204† | −0.26† / 0.1885† / 4.514† |
+| N = 90 | 30 | — / — / — | 0.00006889 / 0.00003444 / 0.00001367 | −0.1098 / −0.1098 / −0.1098 | −0.1271 / −0.1266 / −0.1236 |
+
+**Prediction check.** At the three-holder goal on SL-D13 the
 large ceiling fell with one submission per slot in all 54 paired
 comparisons (six snapshots, three seeds and three lives). The
 ten-floor balance at that ceiling was positive in all 54, then
@@ -1299,33 +1296,35 @@ For example, in year 1 inherited at the first seed, the one-year
 schedule left 357.36 SKL pending at exit and saved only 85.75 SKL
 in claim fees. Annual fixed fees fell with longer lives for both
 sizes in all 18 cases as predicted. The year-10 inherited small
-market on #1908 spread 5.73 SKL over one, two or five years,
+market on SL-D13 spread 5.73 SKL over one, two or five years,
 giving 5.73, 2.86 and 1.15 SKL per year respectively.
 
-On the landed shapes neither size supports three at any positive
-price in the inherited zone in years 1 and 10. No modeled goal
-persona claimed twice with separate backing. The scheduled results
-there depend on which rewards fit the first successful claim.
-The [wallet reproduction](../FOLLOWUPS.md) is still needed.
+Under separate backing neither size supports three at any positive
+price in the inherited zone in years 1 and 10. The results depend
+on which rewards fit the first successful claim.
 
 **Checks and reproduction.** None of the reported 1/16 large
 boundaries hit the supply cap or showed a sampled reversal.
 Across the full grid 93 large and 27 small readings hit the cap.
 There were 102 sampled small reversals, including four at 1/16.
 Those four small boundaries remain unresolved (year 30, N = 90
-scheduled on `dev` for one year at seed 0x11111111 and inherited
-Covered on #1908 for five years at all seeds). The direct goal
+scheduled with separate backing for one year at seed 0x11111111 and inherited
+Covered on SL-D13 for five years at all seeds). The direct goal
 prices do not use those boundaries.
 
 Use `--free-entry --shape=SHAPE --years=LIFE` with each of
-`dev` and `mint-fee-1908`, each life 1, 2 and 5, and each mode
+`sl-d13` and `separate-backing`, each life 1, 2 and 5, and each mode
 `schedule` (no extra flag) and `covered` (`--covered`). Add
-`split` (`--split`) for `mint-fee-1908` only. Save stdout as
+`split` (`--split`) for `sl-d13` only. Save stdout as
 `MODE-SHAPE-LIFE.jsonl`. Each file has 198 rows with the purse
 digest starting `0951903fc166`. SHA-256 of the 15 files concatenated
 in bytewise filename order, including their final newlines, is
-`75dfea1b6a95e0304dc78b4163ecea58f79cfa1dec355fae90df399e9924c622`.
-The no-argument output matches the one-year scheduled `dev` run.
+`e289ddd9b99cb84cbcead274ace57cfd016701eb227401fe9ce3e4211da92764`.
+**Default change prediction held.** The no-argument output matches
+the one-year scheduled SL-D13 run. Restoring the shape label
+`mint_fee1908` for `sl_d13` and the file names from `676dd2d3fb`
+reproduced all 2,970 rows byte for byte (digest beginning
+`75dfea1b6a95`). The separate-backing JSON label stayed unchanged.
 The thin-market control still matches §12.
 
 ### Claim capacity at 4,096 holdings
@@ -1338,18 +1337,18 @@ the actual proof allows three, from 4,096 to **12,288 shard-epochs**.
 Neither reaches the 15-epoch structural limit. The predicted range
 held. This is an encoding comparison before coin and fee checks.
 
-For example, in year 10 inherited at five layers, the wallet leaves
-125,120 bytes for the framed emission input on `dev` and 119,185
-on #1908. The other reserves include deepest spends. The table uses
-the first seed and gives the resulting transaction weight with the
-actual proof. All entries are bytes.
+For example, in year 10 inherited at five layers, SL-D13 leaves
+119,185 bytes for the framed emission input. The separate-backing
+comparison leaves 125,120 bytes. The other reserves include deepest
+spends. The table uses the first seed and gives transaction weight
+with the actual proof. All entries are bytes.
 
-| Credited epochs | Maximal input | Depth-sized input | Whole transaction on dev | Whole transaction on #1908 |
+| Credited epochs | Maximal input | Depth-sized input | SL-D13 transaction | Separate-backing transaction |
 | ---: | ---: | ---: | ---: | ---: |
-| 1 | 116,729 | 56,824 | 78,654 | 84,397 |
-| 2 | 145,115 | 85,210 | 107,040 | 112,783 |
-| 3 | 173,501 | 113,596 | 135,426 | 141,169 |
-| 4 | 201,887 | 141,982 | 163,813 | 169,556 |
+| 1 | 116,729 | 56,824 | 84,397 | 78,654 |
+| 2 | 145,115 | 85,210 | 112,783 | 107,040 |
+| 3 | 173,501 | 113,596 | 141,169 | 135,426 |
+| 4 | 201,887 | 141,982 | 169,556 | 163,813 |
 
 Two epochs exceed both input budgets with the maximal reserve.
 Four exceed both budgets and the 148,614-byte transaction limit
@@ -1413,7 +1412,7 @@ Even before adding ordinary transactions the small market exceeds
 the penalty-free zone in both cases. Neither boundary establishes
 that blocks can carry the projected population.
 
-**One-year Covered control, landed shapes and first seed (0x5EED1234).**
+**One-year Covered control, separate backing and first seed (0x5EED1234).**
 These are the nonempty rows. Every minimum is zero. The uncovered
 count is the pruned prefix less the pairs, every occupied shard has
 one and none has two. For example N = 90 at year 10 leaves 260,073
@@ -1438,7 +1437,7 @@ are insufficient to infer service reliability.
 three-holder small market, even when that market cannot sustain
 itself. One and ten floors, three seeds, two zones, three years
 give 36 traces per shape. With actual claims at entry rates, six
-drains failed on `dev` and two on #1908. All failures were one-floor
+drains failed with separate backing and two on SL-D13. All failures were one-floor
 stakes in the inherited zone. Without claims six failed on each.
 At year 10 in that zone the #1908 one-floor trace paid two claims
 totalling 5.6662 SKL gross against 5.4758 in claim fees. The largest
@@ -1450,7 +1449,7 @@ opportunity. In late years a low fee can allow exit even for an
 unprofitable stake.
 
 At 1.5 times the entry rate with claims, three releases and three
-drains failed on `dev`, three drains on #1908. At twice the rate six
+drains failed with separate backing, three drains on SL-D13. At twice the rate six
 and three releases failed respectively. Reserving the drain removed
 all original-rate failures as predicted. It shifted the double-rate
 failures to the drain. The allowance is the quoted two-input drain
@@ -1480,14 +1479,16 @@ for the sweep plan.
 
 **Reproduction.** At `cdc1d4ffae` each full policy file contains 1,188 rows across
 11 costs, three seeds, six policies, three years and two zones.
-Sampled reversals occurred in 17 small rows on `dev`, 24 on #1908
+Sampled reversals occurred in 17 small rows with separate backing, 24 on SL-D13
 and 24 with split. None occurred in the large rows. The supply cap
-censored 7 small and 10 large rows on `dev`, 12 small and 42 large
+censored 7 small and 10 large rows with separate backing, 12 small and 42 large
 on each #1908 run. Treat those counts as diagnostics. No Covered
 1/16 reference was censored or showed a reversal. Compare all
 198 Covered rows per shape with the integer size search. All fields
 agreed apart from the scan selector and the first profitable size.
 
+**Historical flags only.** At `cdc1d4ffae` the implicit shape was
+separate backing and `--shape=mint-fee-1908` selected SL-D13.
 The table gives SHA-256 of stdout at `cdc1d4ffae` with the listed flags appended
 to `--free-entry` and the purse whose digest begins `0951903fc166`.
 The thin-market control reproduced the §12 Priced digest.

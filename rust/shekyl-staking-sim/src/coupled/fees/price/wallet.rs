@@ -3,8 +3,9 @@
 // All rights reserved.
 // BSD-3-Clause
 
-//! Market claims in the free-entry experiment. The wallet's private
-//! emission_budget sizes a maximal backing before it prices the real vin.
+//! SL-D13 is the market design. Separate backing models reusing the
+//! existing engine components unchanged. Both use the maximal backing
+//! reservation from emission_budget before pricing the actual vin.
 //! The old spendless-release experiment stays in the parent module.
 
 use super::*;
@@ -16,8 +17,8 @@ use shekyl_wire::transaction::TX_WEIGHT_LIMIT;
 #[serde(rename_all = "snake_case")]
 pub enum Shape {
     #[default]
+    SlD13,
     SeparateBacking,
-    MintFee1908,
 }
 
 impl Shape {
@@ -28,7 +29,7 @@ impl Shape {
     fn reserved_spends(self) -> usize {
         match self {
             Self::SeparateBacking => 1,
-            Self::MintFee1908 => 2,
+            Self::SlD13 => 2,
         }
     }
 
@@ -112,7 +113,7 @@ impl Prices {
         self.price(|fee| self.beside(coins, weight::release_input_len(bond), fee))
     }
 
-    /// The current wallet reserves its entire claims budget when checking
+    /// The separate-backing comparison reserves its entire claims budget when checking
     /// the spend count, even for an emission much smaller than that budget.
     pub(in super::super) fn fee_spend_limit(self, shape: Shape) -> usize {
         let room = shape.input_room();
@@ -175,7 +176,7 @@ impl Prices {
         };
         let tx = match shape {
             Shape::SeparateBacking => self.price(|fee| bytes(fee, varint_len(gross))),
-            Shape::MintFee1908 => {
+            Shape::SlD13 => {
                 // At a width discontinuity #1908 pays the first fee whose
                 // assumed width covers the actual net output. Its weight
                 // can then be one byte smaller than the price basis.

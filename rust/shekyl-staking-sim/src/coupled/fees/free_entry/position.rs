@@ -3,9 +3,9 @@
 // All rights reserved.
 // BSD-3-Clause
 
-//! Track collateral and liquid outputs separately. Alpha.13 excludes
-//! the newest coin from its fee sweep. The alternative spends both coins
-//! and pays the fee out of the mint.
+//! Track collateral and liquid outputs separately. SL-D13 spends both
+//! coins and pays the claim fee from the mint. The separate-backing
+//! comparison excludes the newest coin from the fee sweep.
 use super::{Prices, Shape, Tx};
 use serde::Serialize;
 use shekyl_tx_weight::MIN_NON_COINBASE_OUTPUTS as MIN;
@@ -54,7 +54,7 @@ impl Position {
     pub fn spends(self) -> usize {
         match self.shape {
             Shape::SeparateBacking => self.coins - 1,
-            Shape::MintFee1908 => self.coins,
+            Shape::SlD13 => self.coins,
         }
     }
 
@@ -78,8 +78,8 @@ impl Position {
                 self.coins = MIN + 2;
                 self.backing = change.div_ceil(MIN as u64);
             }
-            Shape::MintFee1908 if net == 0 => return Err(Refusal::Value),
-            Shape::MintFee1908 => {}
+            Shape::SlD13 if net == 0 => return Err(Refusal::Value),
+            Shape::SlD13 => {}
         }
         self.liquid += net;
         Ok(())
@@ -121,12 +121,12 @@ mod tests {
     use crate::coupled::fees::tests::steady;
 
     #[test]
-    fn a_profitable_mint_cannot_fund_its_own_fee_on_dev() {
+    fn only_sl_d13_can_pay_the_first_fee_from_the_mint() {
         let prices = Prices::at_depth(3, 92_804);
         let p = steady(1, 10_000_000_000);
         let bond = p.bond();
         let funds = prices.wallet_release(2, bond).fee + bond - 1;
-        for shape in [Shape::SeparateBacking, Shape::MintFee1908] {
+        for shape in [Shape::SeparateBacking, Shape::SlD13] {
             let mut pos = Position::new(shape, bond, funds);
             let tx = prices
                 .wallet_claim(shape, &p.holdings, &[&p.earned[0]], pos.spends())
@@ -145,7 +145,7 @@ mod tests {
     #[test]
     fn exit_needs_two_nonzero_outputs_and_a_slash_returns_no_bond() {
         let prices = Prices::at_depth(3, 92_804);
-        let mut pos = Position::new(Shape::MintFee1908, 750_000_000, 0);
+        let mut pos = Position::new(Shape::SlD13, 750_000_000, 0);
         let needed = pos.exit(prices, false).missing;
         pos.liquid = needed - 1;
         assert_eq!(pos.exit(prices, false).blocked, Some(Refusal::Drain));

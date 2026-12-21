@@ -13,7 +13,7 @@ fn market() -> Experiment<'static> {
         y,
         shards: y.closed_at_least_epochs_ago[2],
         seed: SEEDS[0],
-        shape: Shape::MintFee1908,
+        shape: Shape::default(),
         arm: Arm {
             policy: Policy::Covered,
             window: archival_params().max_claim_age_w as usize,
@@ -94,7 +94,7 @@ fn full_portfolio_pays_for_each_encoded_submission() {
         .unwrap();
     let prices = Prices::new(exp.y, exp.y.standard_rate_atomic);
     let batch = p.earned[..12].iter().collect::<Vec<_>>();
-    for shape in [Shape::SeparateBacking, Shape::MintFee1908] {
+    for shape in [Shape::SeparateBacking, Shape::SlD13] {
         let spends = position::Position::new(shape, p.bond(), 0).spends();
         assert!(prices
             .wallet_claim(shape, &p.holdings, &batch, spends)
@@ -248,4 +248,11 @@ fn goal_traffic_uses_the_schedule_and_rejects_an_absent_ceiling() {
     assert!(lost["zero_cost_margin_skl"].as_f64().unwrap() < 0.);
     assert!(lost["cost_ceiling_skl_per_seat_epoch"].is_null());
     assert!(lost["ten_floor_net_skl_at_ceiling"].is_null());
+}
+
+#[test]
+fn default_claim_uses_the_ruled_design_and_names_both_shapes() {
+    assert_eq!(Shape::default(), Shape::SlD13);
+    assert_eq!(json!(Shape::SlD13), "sl_d13");
+    assert_eq!(json!(Shape::SeparateBacking), "separate_backing");
 }
