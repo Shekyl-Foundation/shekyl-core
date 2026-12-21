@@ -411,8 +411,9 @@ async fn a_call_sends_no_progress_past_its_own_limit() {
     assert_eq!(fault, client::ChannelFault::Silent);
     let waited = began.elapsed();
     let last = PROGRESS_INTERVAL * 3;
+    // To within the timers' grain, as in the test above.
     assert!(
-        waited <= last + PROGRESS_MISSED && waited + PROGRESS_INTERVAL > last + PROGRESS_MISSED,
+        waited.abs_diff(last + PROGRESS_MISSED) < Duration::from_secs(1),
         "the session ended after {waited:?}"
     );
 }
