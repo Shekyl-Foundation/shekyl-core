@@ -112,23 +112,39 @@ fn deadline_of<R>(sync: &Sync<u8, R>) -> u64 {
     id
 }
 
-/// Main is blocks 0 to 7, with the model at its tip. Runs `test` with the
-/// model, a step function, main's tip and a block to build headers from.
+/// The model these tests drive.
+type Model = Sync<u8, Box<dyn Fn(BlockHeight) -> shekyl_chain_rules::RuleSet>>;
+
+/// [`on_chain`] over blocks 0 to 7.
 fn on_main(
     test: impl FnOnce(
-        &mut Sync<u8, Box<dyn Fn(BlockHeight) -> shekyl_chain_rules::RuleSet>>,
-        &dyn Fn(
-            &mut Sync<u8, Box<dyn Fn(BlockHeight) -> shekyl_chain_rules::RuleSet>>,
-            Event<u8>,
-        ) -> Vec<Command<u8>>,
-        &dyn Fn(&mut Sync<u8, Box<dyn Fn(BlockHeight) -> shekyl_chain_rules::RuleSet>>, u8),
+        &mut Model,
+        &dyn Fn(&mut Model, Event<u8>) -> Vec<Command<u8>>,
+        &dyn Fn(&mut Model, u8),
+        Tip,
+        u64,
+        Block,
+    ),
+) {
+    on_chain(8, test);
+}
+
+/// Main is `blocks` blocks, with the model at its tip. Runs `test` with
+/// the model, a step function, main's tip and a block to build headers
+/// from.
+fn on_chain(
+    blocks: u64,
+    test: impl FnOnce(
+        &mut Model,
+        &dyn Fn(&mut Model, Event<u8>) -> Vec<Command<u8>>,
+        &dyn Fn(&mut Model, u8),
         Tip,
         u64,
         Block,
     ),
 ) {
     let rules = fixed(1, 64);
-    let main = chain_of(8);
+    let main = chain_of(blocks);
     let block = candidate_on(&main, Vec::new()).block;
     let schedule: Box<dyn Fn(BlockHeight) -> shekyl_chain_rules::RuleSet> =
         Box::new(move |_| rules);
@@ -464,6 +480,49 @@ fn header_proof_jobs_are_capped() {
             "every header proved"
         );
         assert!(matches!(sync.state(), SyncState::Behind { .. }));
+    });
+}
+
+/// **A job ends where the seed changes, with both seeds on main.** Main's
+/// tip is block 2100, so block 0 and block 2048 are both its own, and both
+/// seeds are earned before the run starts. The headers to 2112 name the
+/// first and those from 2113 the second. A job is hashed under one seed, so
+/// one that ran past the change would hash an honest peer's headers under
+/// the wrong one. [`header_proof_jobs_are_capped`] crosses the change too,
+/// but there the second seed is not earned yet, which ends the job by
+/// itself.
+///
+/// Red edit: end the job only where a seed is not earned.
+#[test]
+fn a_job_ends_where_the_seed_changes() {
+    on_chain(2_101, |sync, step, open, tip, when, mut block| {
+        open(sync, 1);
+        let mut out = step(
+            sync,
+            Event::Headers {
+                session: 1,
+                bytes: page(headers_on(&mut block, tip.hash, when, 50), false),
+            },
+        );
+        let mut sizes = Vec::new();
+        let mut seeds = Vec::new();
+        while let Some((job, seed, items)) = out.iter().find_map(|command| match command {
+            Command::Prove {
+                job, seed, items, ..
+            } => Some((*job, *seed, items.clone())),
+            _ => None,
+        }) {
+            assert!(
+                items.iter().all(|item| item.seed == seed),
+                "a header is hashed under a seed it does not name"
+            );
+            sizes.push(items.len());
+            seeds.push(seed);
+            let results = answer(&items);
+            out = step(sync, Event::Proven { job, results });
+        }
+        assert_eq!(sizes, [12, 38], "2101 to 2112, then 2113 to 2150");
+        assert_ne!(seeds[0], seeds[1]);
     });
 }
 
