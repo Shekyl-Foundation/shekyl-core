@@ -222,8 +222,9 @@ consequences.
 | **C — cap in numerator, normalize (rejected)** | `reward_P = budget·Curve(work_P)/Σ_{P'} Curve(work_{P'})` | **Rejected.** The cap binds per bond while the bond is priced per shard, so splitting a holding escapes it at no extra bond; nothing above the bond can enforce it, because one owner's bonds are unlinkable; and where it bound it raised an output-stuffer's return ([`ARCHIVAL_WORK_PRECISION_AND_ESCALATION.md`](ARCHIVAL_WORK_PRECISION_AND_ESCALATION.md) §12.8, §12.9). |
 
 **Notation below:** `credited_P(E) := work_P(E)` when `P ∈ Market`, else 0, and
-`Σwork(E) := Σ_{P'} credited_{P'}(E)`. Plan and measurement records that write `capped_P`
-mean this term.
+`Σwork(E) := Σ_{P'} credited_{P'}(E)`. `capped_P`, in plan and measurement records,
+is form C's term `Curve(work_P)` and not this one: a run that scored it measured capped payouts,
+not today's.
 Then for the **integer payout** (gate-1 pin, 2026-06-13 — floor + burn-the-dust):
 
 ```text
