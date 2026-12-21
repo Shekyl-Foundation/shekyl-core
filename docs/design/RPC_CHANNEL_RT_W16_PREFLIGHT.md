@@ -1,10 +1,9 @@
 # RT-W16 — the node's progress record: rule-126 pre-flight
 
 **Status:** Round 0 pre-flight — **OPEN 2026-12-21.** `RT-W16` is
-authorized (Rick, 2026-12-21, with the ruling of `RT-O38`). One question
-is minted here and **PROPOSED**: `RT-O39`, the limit a forwarded request
-takes (§4). Step 1's inventory test does not wait for it; step 1's fix
-does.
+authorized (Rick, 2026-12-21, with the ruling of `RT-O38`). The one
+question minted here, `RT-O39`, the limit a forwarded request takes, is
+**RULED 2026-12-21** (Rick) as proposed (§4).
 **Ground:** `shekyl-core` `dev` **`300e038a09`**. Every path below was read
 at that commit.
 **Parent:** [`RPC_CHANNEL.md`](RPC_CHANNEL.md) §4.4, §6.3, §9 (`RT-P11`),
@@ -86,35 +85,42 @@ one-message wrapper in `rust/shekyl-daemon-rpc/src/channel/` watches the
 connection while a call runs, and `rust/shekyl-daemon-rpc/src/hangup.rs`
 reads the mark. The wrapper is the sender of §10 item 1.
 
-## 4. The question — PROPOSED
+## 4. The question — RULED 2026-12-21 (Rick)
 
-### RT-O39 — PROPOSED 2026-12-21: the limit a forwarded request takes
+### RT-O39 — RULED 2026-12-21: the limit a forwarded request takes
 
 **The question.** `Pool::send` forwards a consumer's request for the
 tunnel. The ruling gives it a limit of its own. What is the limit?
 
-**Default (proposed): the method's own, read from the method table.** Each
-row of the table gains the longest its call may take. The tunnel reads the
-method name from the request it forwards, as it already reads a
-submission from it (`is_submission`), and applies that row's limit. A body
-that names no method the table has takes `CALL_WITHIN`, and is refused by
-the node anyway. The wallet's callers take their `within` from the same
-row, so `SHARD_SHOW_WAIT` is named once.
+**Ruled: the method's own, read from the method table.** Each row of the
+table carries the longest its call may take, and the node and the tunnel
+read that one table. The tunnel reads the method name from the request it
+forwards, as it already reads a submission from it (`is_submission`), and
+applies that row's limit. The wallet's callers take their `within` from
+the same row, so `SHARD_SHOW_WAIT` is named once.
+
+- **A method the table does not have** takes `CALL_WITHIN`.
+- **A batch** names no method. The node refuses one at the envelope ("one
+  request per message; a batch is refused",
+  `rust/shekyl-daemon-rpc/src/handlers/rpc.rs`), so through the tunnel it
+  is forwarded under `CALL_WITHIN` and refused at once by the node. The
+  tunnel does not parse a batch's members, and no limit is taken from
+  them.
+- **Every exchange on a lent session takes a limit,** so no public path is
+  unbounded: `Session`'s request functions take one, and `Lent::session()`
+  cannot be used to go round the pool.
 
 - It keeps constraint 2 of `RT-O38` true for a tunnelled caller as for a
   direct one: every call has its own limit.
 - The cost is one new column in the method table and its schema file.
 
-**Not proposed: one limit for every forwarded request,** the longest any
+**Not taken: one limit for every forwarded request,** the longest any
 method has (`SHARD_SHOW_WAIT`, 58 minutes). A consumer whose `chain_height`
 is never answered would wait 58 minutes with progress records arriving the
 whole time. It is a ceiling on the tunnel, not a limit on a call.
 
-**Decided by.** Rick. Step 1's fix is not built before it.
-
-**Falsifier of a silent land.** `rg 'fn send' rust/shekyl-rpc-transport/src/channel/pool.rs`
-shows a `within` parameter, or the method table a time column, before this
-question is RULED.
+**Not built.** `rg 'fn send' rust/shekyl-rpc-transport/src/channel/pool.rs`
+shows no `within` parameter until step 1 lands.
 
 ## 5. Plan
 
@@ -124,7 +130,7 @@ version string in the same pull request that first sends a record.
 
 | Step | What | Its test |
 |---|---|---|
-| 1 | The inventory. `Session`'s request functions take a limit, so no path can send without one; `Lent::session()` stops being public; `Pool::send` takes the limit `RT-O39` rules | A node that takes a request and never answers: every path of §3.1 ends with `ChannelFault::Budget` at its limit. Written first, and failing on `Pool::send` at the ground |
+| 1 | The inventory. `Session`'s request functions take a limit, so no path can send without one; `Lent::session()` stops being public; the method table gains each method's limit, and `Pool::send` takes it (`RT-O39`) | A node that takes a request and never answers: every path of §3.1 ends with `ChannelFault::Budget` at its limit. Written first, and failing on `Pool::send` at the ground |
 | 2 | `shekyl-noise`: the reserved occupancy value in the smallest class opens as a third outcome | New known answers; the value in any other class is refused; the P2P framer refuses the value |
 | 3 | `shekyl-rpc-stream`: a progress record yields no bytes and restarts the limit on silence; it does not begin the answer | A progress record inside an answer, or with no question asked, ends the session; a silent node ends the session at `PROGRESS_MISSED` |
 | 4 | The node's sender in the channel wrapper, and the prologue `shekyl/rpc-channel-v2` with the handshake's known answers made again | A call marked `Finishes` whose progress write stalls still completes, and its session is counted until it has; a v1 peer fails at message 1 |
