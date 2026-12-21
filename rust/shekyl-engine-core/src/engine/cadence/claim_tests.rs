@@ -363,6 +363,17 @@ async fn claim_leg_evaluates_once_per_settled_epoch() {
         assert_eq!(s.evaluated_at_epoch, Some(settled));
     }
 
+    // A stopped persona that has since retired left the stopped set. That is
+    // not a new stop, so it reopens nothing. Red edit: compare the two sets
+    // for equality, and the leg looks again on every advance.
+    state.lock().expect("state").evaluated_stops = [7].into();
+    leg.fire(tip + 2).await;
+    assert_eq!(
+        state.lock().expect("state").consecutive_faults,
+        0,
+        "a retired slot is not a new stop"
+    );
+
     // The next settlement close opens the gate (observable on this rig
     // as the daemon round-trip faulting).
     leg.fire(tip + blocks).await;

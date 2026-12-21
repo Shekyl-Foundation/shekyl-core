@@ -325,8 +325,10 @@ impl NoExitOwed {
                         .into_iter()
                         .filter(|r| self.covers(r) && is_mature(r, reference_height))
                         .collect();
-                // A funding coin with no record left was spent elsewhere. The
-                // rest is still owed back (`ARCHIVAL_BOND_POST_DELAY.md` §3.6).
+                // A funding coin with no record left was spent elsewhere, and
+                // the rest is still owed back (`ARCHIVAL_BOND_POST_DELAY.md`
+                // §3.6). It is not one the scan has yet to reach: one
+                // transaction paid them all, so one block holds them all.
                 let left = records
                     .iter()
                     .filter(|r| r.p_slot == slot && self.covers(r))

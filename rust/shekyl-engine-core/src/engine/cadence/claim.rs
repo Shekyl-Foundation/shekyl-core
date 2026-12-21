@@ -67,7 +67,8 @@ pub(crate) struct ClaimLegState {
     pub(crate) evaluated_at_epoch: Option<u64>,
     /// The stopped slots as of that evaluation. A stop saved since ends its
     /// quiet: the persona may have claimed as a serving one, and its exit
-    /// waits for an evaluation that finds nothing owed.
+    /// waits for an evaluation that finds nothing owed. A slot that left the
+    /// set, because its persona retired, does not: it is owed nothing more.
     pub(crate) evaluated_stops: BTreeSet<u32>,
     /// Per claimant, the settled epoch of its own last completed
     /// evaluation, so a fire retried because another claimant faulted or
@@ -395,7 +396,7 @@ where
                     // advance rather than waiting a close.
                     if s.consecutive_faults == 0
                         && s.evaluated_at_epoch == Some(settled)
-                        && s.evaluated_stops == stopped
+                        && stopped.is_subset(&s.evaluated_stops)
                     {
                         return;
                     }
