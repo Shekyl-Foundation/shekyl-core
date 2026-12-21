@@ -35,7 +35,10 @@
 //! and chat hard-wrap a long line, and the spacing is not part of what
 //! the checksum and the proof authenticate. Any other character is
 //! kept, so a non-ASCII space is refused wherever it stands, as no
-//! character of the alphabet. A writer never emits whitespace, and a
+//! character of the alphabet. One UTF-8 byte-order mark as the very
+//! first bytes is dropped too ([`BYTE_ORDER_MARK`]): an editor that saves
+//! a copy can add one, and nobody sees it. Anywhere else it is refused
+//! like any other character. A writer emits neither, and a
 //! client sends the canonical form: it is what the request budgets
 //! count. [`Armor::decode`] reads through the same reader.
 //!
@@ -69,6 +72,10 @@ pub const fn base64url_capacity(chars: usize) -> usize {
 pub const fn is_armor_whitespace(byte: u8) -> bool {
     byte.is_ascii_whitespace()
 }
+
+/// The UTF-8 byte-order mark. Some editors, on Windows mostly, write it
+/// at the start of a text file. [`ArmorReader`] drops one there.
+pub const BYTE_ORDER_MARK: &[u8] = "\u{feff}".as_bytes();
 
 /// A refusal from [`ArmorReader`], [`Armor::decode`],
 /// [`Unarmored::payload`] or [`Armor::encode`]. Each kind maps these to
@@ -175,6 +182,7 @@ impl Armor {
     pub fn reader(&self) -> ArmorReader {
         ArmorReader {
             armor: *self,
+            mark: Some(0),
             kept: Vec::new(),
             refused: None,
         }
@@ -229,8 +237,9 @@ impl Armor {
 
 /// Armored text read chunk by chunk into its canonical form.
 ///
-/// Each [`Self::push`] drops whitespace ([`is_armor_whitespace`]) and
-/// keeps every other byte, checking the kind's prefix as soon as that
+/// Each [`Self::push`] drops whitespace ([`is_armor_whitespace`]), and a
+/// [`BYTE_ORDER_MARK`] that opens the text, and keeps every other byte,
+/// checking the kind's prefix as soon as that
 /// many are kept and refusing the byte past [`Armor::max_armored_len`]
 /// before it is held. So the prefix is refused first, the length second,
 /// and the reader never holds more than the longest string of the kind,
@@ -239,6 +248,9 @@ impl Armor {
 #[derive(Debug)]
 pub struct ArmorReader {
     armor: Armor,
+    /// How many bytes of an opening [`BYTE_ORDER_MARK`] have matched;
+    /// `None` once the text is past where one can stand.
+    mark: Option<usize>,
     kept: Vec<u8>,
     refused: Option<ArmorError>,
 }
@@ -254,24 +266,42 @@ impl ArmorReader {
         if let Some(refused) = self.refused {
             return Err(refused);
         }
+        for &byte in chunk {
+            if let Some(matched) = self.mark {
+                if BYTE_ORDER_MARK.get(matched) == Some(&byte) {
+                    self.mark = Some(matched + 1);
+                    continue;
+                }
+                self.mark = None;
+                // Part of a mark is not one: those bytes are text.
+                if matched < BYTE_ORDER_MARK.len() {
+                    for &held in &BYTE_ORDER_MARK[..matched] {
+                        self.keep(held)?;
+                    }
+                }
+            }
+            if !is_armor_whitespace(byte) {
+                self.keep(byte)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Hold one character of the text.
+    fn keep(&mut self, byte: u8) -> Result<(), ArmorError> {
         let prefix = self.armor.prefix.as_bytes();
         let ceiling = self.armor.max_armored_len();
-        for &byte in chunk {
-            if is_armor_whitespace(byte) {
-                continue;
-            }
-            if self.kept.len() >= ceiling {
-                return Err(self.refuse(ArmorError::OverCeiling));
-            }
-            if self.kept.len() == self.kept.capacity() {
-                // Grow by doubling, never past the ceiling.
-                let room = self.kept.capacity().max(64).min(ceiling - self.kept.len());
-                self.kept.reserve_exact(room);
-            }
-            self.kept.push(byte);
-            if self.kept.len() == prefix.len() && self.kept != prefix {
-                return Err(self.refuse(ArmorError::MissingPrefix));
-            }
+        if self.kept.len() >= ceiling {
+            return Err(self.refuse(ArmorError::OverCeiling));
+        }
+        if self.kept.len() == self.kept.capacity() {
+            // Grow by doubling, never past the ceiling.
+            let room = self.kept.capacity().max(64).min(ceiling - self.kept.len());
+            self.kept.reserve_exact(room);
+        }
+        self.kept.push(byte);
+        if self.kept.len() == prefix.len() && self.kept != prefix {
+            return Err(self.refuse(ArmorError::MissingPrefix));
         }
         Ok(())
     }
@@ -409,7 +439,7 @@ mod tests {
                 assert_eq!(KIND.canonical(&placed).unwrap(), s, "{placed:?}");
             }
         }
-        for space in ["\u{a0}", "\u{2003}", "\u{3000}", "\u{feff}", "\x0b"] {
+        for space in ["\u{a0}", "\u{2003}", "\u{3000}", "\x0b"] {
             for placed in [
                 format!("{space}{s}"),
                 format!("{s}{space}"),
@@ -436,6 +466,43 @@ mod tests {
             reader.push(std::slice::from_ref(byte)).unwrap();
         }
         assert_eq!(reader.finish().unwrap(), s);
+    }
+
+    /// One byte-order mark opening the text is dropped, wherever the
+    /// chunks break. A second one, one after whitespace, one inside or at
+    /// the end, and part of one are refused.
+    #[test]
+    fn a_byte_order_mark_is_dropped_only_where_a_file_starts() {
+        let s = KIND.encode(&[4u8; 40]).unwrap();
+        let marked = [BYTE_ORDER_MARK, s.as_bytes()].concat();
+        for chunk in [1, 2, 3, marked.len()] {
+            let mut reader = KIND.reader();
+            for part in marked.chunks(chunk) {
+                reader.push(part).unwrap();
+            }
+            assert_eq!(reader.finish().unwrap(), s, "chunks of {chunk}");
+        }
+        assert_eq!(KIND.canonical(&format!("\u{feff}\r\n{s}")).unwrap(), s);
+
+        let (head, tail) = s.split_at(KIND.prefix().len() + 10);
+        for placed in [
+            format!("\u{feff}\u{feff}{s}"),
+            format!("\n\u{feff}{s}"),
+            format!("{head}\u{feff}{tail}"),
+            format!("{s}\u{feff}"),
+        ] {
+            assert!(KIND.decode(&placed).is_err(), "{placed:?}");
+        }
+        for part in 1..BYTE_ORDER_MARK.len() {
+            let mut reader = KIND.reader();
+            let text = [&BYTE_ORDER_MARK[..part], s.as_bytes()].concat();
+            assert_eq!(reader.push(&text).unwrap_err(), ArmorError::MissingPrefix);
+            assert!(reader.head().starts_with(&BYTE_ORDER_MARK[..part]));
+        }
+        assert_eq!(
+            KIND.canonical("\u{feff}").unwrap_err(),
+            ArmorError::MissingPrefix
+        );
     }
 
     /// The prefix is refused as soon as the characters kept cannot

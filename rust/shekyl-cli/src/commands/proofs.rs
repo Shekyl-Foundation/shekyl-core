@@ -460,8 +460,9 @@ mod tests {
         let proof = TX_PROOF_ARMOR.encode(&[7u8; 200]).expect("a payment proof");
         let at = TX_PROOF_ARMOR.prefix().len() + 50;
         let (head, tail) = proof.split_at(at);
+        const MARK: &str = "\u{feff}";
         let spaces = [
-            " ", "\t", "\n", "\r\n", "\x0c", "\x0b", "\u{a0}", "\u{2003}", "\u{3000}", "\u{feff}",
+            " ", "\t", "\n", "\r\n", "\x0c", "\x0b", "\u{a0}", "\u{2003}", "\u{3000}", MARK,
         ];
         for space in spaces {
             for (n, placed) in [
@@ -482,8 +483,9 @@ mod tests {
                 assert_eq!(via_file.is_some(), decoded.is_ok(), "{placed:?}");
                 assert_eq!(
                     via_file.is_some(),
-                    space.bytes().all(|b| b.is_ascii_whitespace()),
-                    "ASCII whitespace is dropped, any other space refused: {placed:?}"
+                    space.bytes().all(|b| b.is_ascii_whitespace()) || (space == MARK && n == 0),
+                    "ASCII whitespace is dropped, and a byte-order mark that opens the file; \
+                     any other space is refused: {placed:?}"
                 );
                 if let Some(sent) = via_file {
                     assert_eq!(sent, proof, "{placed:?}");
