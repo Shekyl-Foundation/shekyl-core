@@ -31,10 +31,7 @@ use shekyl_types::{BlockHeight, GlobalOutputIndex, PCanonicalId, PSlot, TxHash};
 use shekyl_units::AtomicUnits;
 use tokio::sync::RwLock;
 
-use super::bond_assembly::{
-    bond_funding_limit, eligible_funding_count, sweep_funding_outputs, BondAssemblyError,
-    SpentRecordsDurablyPruned,
-};
+use super::bond_assembly::{plan_funding, BondAssemblyError, SpentRecordsDurablyPruned};
 use super::bond_funding_send::{follow_reanchored_funding, send_bound_funding};
 use super::curve_tree_actor::CurveTreeHandle;
 use super::error::{ReservationAfterSubmit, SubmitError};
@@ -87,12 +84,13 @@ fn bond_fee_estimates(
     })
 }
 
-/// Refuse an `amount` that cannot bond (`ARCHIVAL_BOND_POST_DELAY.md`
-/// §3.7): the cheapest bond, its post's fee and the exit's fee at today's
-/// rate. The gate reads the caller's `amount` alone, never the cover, which
-/// is the protocol's and not the staker's.
+/// Refuse an `amount` that cannot bond `holdings`
+/// (`ARCHIVAL_BOND_POST_DELAY.md` §3.7): its bond, its post's fee and the
+/// exit's fee at today's rate. The gate reads the caller's `amount` alone,
+/// never the cover, which is the protocol's and not the staker's.
 async fn refuse_unbondable(
     curve_tree: &CurveTreeHandle,
+    holdings: &HoldingsDescriptor,
     estimates: super::fee_policy::ValidatedFeeEstimates,
     amount: AtomicUnits,
 ) -> Result<(), StakeError> {
@@ -119,7 +117,7 @@ async fn refuse_unbondable(
         shekyl_tx_weight::ProofLayers::ONE,
         shekyl_tx_weight::SpendLayers::as_proof,
     );
-    let required = stake_requirement(estimates, layers).map_err(|e| match e {
+    let required = stake_requirement(holdings, estimates, layers).map_err(|e| match e {
         BondPostFeeError::Fee(e) => StakeError::FeeEstimate(e),
         BondPostFeeError::Holdings(e) => StakeError::State(funding_refusal_detail(&e)),
     })?;
@@ -200,12 +198,6 @@ fn funding_refusal_detail(e: &BondAssemblyError) -> String {
         BondAssemblyError::InsufficientFunding { .. } => {
             "insufficient persona funding for the bond floor + fee".to_owned()
         }
-        // Count-free: the wallet's spendable-record count is P-activity
-        // volume (the same class the pending-block Debug redacts); the
-        // headroom itself is a public constant and survives.
-        BondAssemblyError::TooManyFundingInputs { max, .. } => format!(
-            "persona funding is fragmented across more than {max} spendable              outputs — more than one bond post can carry"
-        ),
         BondAssemblyError::OutputsUnfillable { minimum, .. } => format!(
             "persona funding leaves too little to fill the {minimum} nonzero outputs a \
              transaction requires; fund the persona and retry"
@@ -227,7 +219,7 @@ fn funding_refusal_detail(e: &BondAssemblyError) -> String {
 /// Render a post-persist actor/assembly failure for the `stake` error
 /// surface: the amount-bearing [`BondAssemblyError`] arms nested inside
 /// [`StakeEngineError::Assembly`] are routed through
-/// [`funding_refusal_detail`] (the assemble path re-runs the funding sweep,
+/// [`funding_refusal_detail`] (the assemble path checks the funding again,
 /// so `InsufficientFunding {available, required}` is reachable here too and
 /// must not leak persona amounts past the preflight-only sanitizer).
 fn engine_failure_detail(e: &StakeEngineError) -> String {
@@ -722,13 +714,14 @@ where
         Ok(persona)
     }
 
-    /// The funding sweep at due ([`Engine::sign_bond_at_due`]): sealed
-    /// funding records + reserved gindexes + floor/fee arithmetic (including
-    /// the [`BondAssemblyError::BondFloorZero`] typed refusal) + the
-    /// reference at `reference_height` (the canonical one for the
-    /// daemon-claimed tip, BD-Q3) + [`sweep_funding_outputs`].
-    #[allow(clippy::too_many_arguments)] // the sweep's full input surface
-    pub(crate) async fn sweep_bond_funding(
+    /// The post's funding at due ([`Engine::sign_bond_at_due`]): the plan's
+    /// own output ([`plan_funding`] over `own`) out of the sealed records,
+    /// the floor and fee it must cover (including the
+    /// [`BondAssemblyError::BondFloorZero`] typed refusal), and the reference
+    /// at `reference_height` (the canonical one for the daemon-claimed tip,
+    /// BD-Q3).
+    #[allow(clippy::too_many_arguments)] // the post's full funding surface
+    pub(crate) async fn bond_funding_at(
         self_arc: Arc<RwLock<Self>>,
         store: &PendingPostStore<WalletFilePendingSealStore<S, D, L, E, R, P>>,
         curve_tree: &CurveTreeHandle,
@@ -757,43 +750,24 @@ where
                 SealBasisError::PScan(e) => BondAssemblyError::build("pscan state load", e),
             })?;
         let snapshot_generation = basis.generation();
-        // The stake's own reservation (its plan or never-sent post) is its to
-        // spend at due; every other record's still excludes.
-        let mut reserved = basis.reserved().clone();
-        for g in own {
-            reserved.remove(g);
-        }
-        let funding_records = basis
-            .into_pscan()
-            .map(|s| s.funding_outputs().to_vec())
-            .unwrap_or_default();
+        let record = plan_funding(
+            pruning_landed,
+            basis.pscan().map_or(&[][..], |s| s.funding_outputs()),
+            p_slot,
+            own,
+            reference_height,
+        )?;
 
         let floor = AtomicUnits::from_raw(bond_floor(
             holdings,
             shekyl_archival_retention::archival_params(),
         ));
         // Align with the wire builder / retention verifier: a zero floor is
-        // structurally invalid holdings, not a sweep-to-empty success that
-        // would later index an empty `paths` vector. Typed refusal before
-        // any curve-tree work (rule 82).
+        // structurally invalid holdings. Typed refusal before any proof work
+        // (rule 82).
         if floor == AtomicUnits::ZERO {
             return Err(BondAssemblyError::BondFloorZero);
         }
-        // The bond post's consume-everything semantics (GF-4b structural
-        // emptiness) forbid a silent subset, so the sweep refuses a pool past
-        // the limit. The limit is how many funding spends fit beside this
-        // post's vin at this depth.
-        let funding_limit = bond_funding_limit(
-            tree_depth,
-            shekyl_wire::transaction::BondInputKind::JoinMarket,
-            holdings,
-        )
-        .ok_or_else(|| {
-            BondAssemblyError::build(
-                "reference tree depth",
-                "the reference tree has nothing to spend",
-            )
-        })?;
         let layers = shekyl_tx_weight::SpendLayers::new(tree_depth).ok_or_else(|| {
             BondAssemblyError::build(
                 "reference tree depth",
@@ -801,20 +775,10 @@ where
             )
         })?;
         // The post pays the `P`-lane fee on its own weight (ruled
-        // 2026-11-23). It spends every eligible output, so the count is known
-        // before the fee: count the eligible set, price that count at this
-        // reference's depth, and sweep once for the floor and fee.
-        let n_funding = eligible_funding_count(
-            pruning_landed,
-            &funding_records,
-            p_slot,
-            &reserved,
-            reference_height,
-            funding_limit,
-        )?;
+        // 2026-11-23), at its one funding input.
         let post = PLaneShape::new(
             PLaneLeg::bond_post(holdings)?,
-            InputCount::clamped(n_funding),
+            InputCount::clamped(1),
             layers.as_proof(),
         )
         .price(estimates)
@@ -824,17 +788,14 @@ where
         let required = floor
             .checked_add(post.fee())
             .ok_or(BondAssemblyError::AmountOverflow)?;
-        let selection = sweep_funding_outputs(
-            pruning_landed,
-            &funding_records,
-            p_slot,
-            &reserved,
-            required,
-            reference_height,
-            funding_limit,
-        )?;
+        if record.amount < required {
+            return Err(BondAssemblyError::InsufficientFunding {
+                available: record.amount.to_raw(),
+                required: required.to_raw(),
+            });
+        }
         Ok(BondFunding {
-            selection,
+            record,
             reference,
             snapshot_generation,
             post,
@@ -1015,7 +976,7 @@ where
                 .await
                 .map_err(|e| StakeError::FeeEstimate(map_daemon_engine_fee_error(e)))?,
         )?;
-        refuse_unbondable(&curve_tree, estimates, amount).await?;
+        refuse_unbondable(&curve_tree, &holdings, estimates, amount).await?;
 
         // Fill at the request (WSS-Q4, WSS-Q15): the shards final now are in
         // the persona body store before anything durable is written, so a

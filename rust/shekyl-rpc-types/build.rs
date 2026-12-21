@@ -241,7 +241,15 @@ use std::path::PathBuf;
 /// 4 000 000 bytes that a node without it accepts once `2 · M` passes that,
 /// so this is a split, and it lands with a testnet cut. At genesis it binds
 /// nothing (the largest block is `2 · 2 · 300 000` = 1 200 000).
-const PINNED_DIGEST: &str = "e7695d86740f94c6ddad9d83e877c808daa139329444068bcf9cf037841c5f0a";
+///
+/// **Re-pinned 2026-12-18: a key was ADDED and the chain changed with it.**
+/// `archival_tree_bond_atomic = 100000000000` (ABS-D1, ruled 2026-12-16): a
+/// complete tree posts 100 SKL, apart from the market floor, and its
+/// demotion burns that amount. The chain question, answered: a node holding
+/// the tree bond refuses a complete-tree post at 0.75 SKL that a node
+/// without it accepts, so this is a split, and it lands with the alpha.14
+/// testnet cut.
+const PINNED_DIGEST: &str = "28dce5bbb1f79a56fa5beddcfe4dc81a8e8dad4f0b0c7af5677bc4ff687a2d8c";
 
 fn main() {
     let manifest_dir =

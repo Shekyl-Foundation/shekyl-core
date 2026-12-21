@@ -43,10 +43,14 @@
 //! conformance test in `tx_tests` (Q1 as ruled: every `Err(` arm of the
 //! twin classified parse or rule→row, none sampled).
 
+use crate::archival::BondArm;
 use crate::census::CenRow;
 use crate::coverage::RuleCoverage;
 use crate::rules::{Rule, TxContext, TxKind, TxRule, TxScope};
 use crate::verdict::{InvalidBlock, Locus, TxSlot, Verdict};
+use shekyl_archival_retention::persona_shape::{
+    CLAIM_PUBLIC_OUTPUTS, PERSONA_OUTPUTS, PERSONA_SPENDS,
+};
 use shekyl_units::AtomicUnits;
 use shekyl_wire::{Ct, Input, Transaction};
 
@@ -76,32 +80,61 @@ pub(crate) enum TxClass {
     },
     /// One bond post, with its funding spends (E3 Q3 arity 1).
     ///
-    /// `credit` and `debit` are that post's terms, copied at derivation.
+    /// `shape`, `credit` and `debit` are that post's, copied at derivation.
     /// The class does not store an index back into the input vector: H6 has
     /// already required exactly one post, and a later lookup that failed
     /// would be a bug in this function reported as the transaction's refusal.
     BondPost {
         /// The co-resident `ToKey` spends.
         spends: usize,
+        /// Which fixed shape, if any, the post's kind is held to.
+        shape: PostShape,
         /// `bond_credit` of the one post.
         credit: u64,
         /// `bond_debit` of the one post.
         debit: u64,
     },
-    /// One reward emission, with its optional fee spends (C-1 Q11).
+    /// One reward emission, with its spends: exactly
+    /// [`PERSONA_SPENDS`] (SL-D13), which CEN-H22 judges.
     Emission {
         /// The co-resident `ToKey` spends.
         spends: usize,
     },
 }
 
+/// The fixed shape a bond post's kind holds it to (`MARKET_STAKE_ENTRY.md`
+/// SL-D13), read off the kind by the arm the folds dispatch on
+/// ([`BondArm::of`]) — the wire kind, never the amounts, which are the
+/// sender's to set and are tied to the kind only by 4.J's rows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PostShape {
+    /// A JoinMarket post, market or complete tree: exactly
+    /// [`PERSONA_OUTPUTS`].
+    Join,
+    /// A release: exactly [`PERSONA_SPENDS`] and [`PERSONA_OUTPUTS`].
+    Release,
+    /// A reinstatement, unchanged by SL-D13 (its shape is an open row), or
+    /// a kind no arm names, which 4.J refuses.
+    Unfixed,
+}
+
+impl PostShape {
+    fn of(post: &shekyl_wire::BondPost) -> Self {
+        match BondArm::of(post) {
+            Some(BondArm::JoinMarket { .. }) => Self::Join,
+            Some(BondArm::Release { .. }) => Self::Release,
+            Some(BondArm::Reinstate { .. }) | None => Self::Unfixed,
+        }
+    }
+}
+
 /// The input counts one pass over the vector yields.
-#[derive(Default)]
 struct Counts {
     gen: usize,
     spends: usize,
     bond_posts: usize,
     emissions: usize,
+    shape: PostShape,
     credit: u64,
     debit: u64,
 }
@@ -124,13 +157,22 @@ impl TxClass {
             coverage.insert(H6::ROW);
             return Ok(Self::Coinbase);
         }
-        let mut n = Counts::default();
+        let mut n = Counts {
+            gen: 0,
+            spends: 0,
+            bond_posts: 0,
+            emissions: 0,
+            shape: PostShape::Unfixed,
+            credit: 0,
+            debit: 0,
+        };
         for input in inputs {
             match input {
                 Input::Gen(_) => n.gen += 1,
                 Input::ToKey { .. } => n.spends += 1,
                 Input::BondPost(bond) => {
                     n.bond_posts += 1;
+                    n.shape = PostShape::of(bond);
                     n.credit = bond.bond_credit;
                     n.debit = bond.bond_debit;
                 }
@@ -156,6 +198,7 @@ impl TxClass {
         Ok(if n.bond_posts == 1 {
             Self::BondPost {
                 spends: n.spends,
+                shape: n.shape,
                 credit: n.credit,
                 debit: n.debit,
             }
@@ -711,6 +754,15 @@ fn archival_balance(tx: &Transaction, credit: u64, debit: u64) -> Result<(), ()>
 /// `(credit, debit) = (bond_credit, bond_debit)`. Applies to the bond-post
 /// class. **The funding-input half** — empty offsets, unspent images, the
 /// FCMP++ proof over the spend subset — is 4.I's (I10–I15).
+///
+/// **The fixed shapes** (`MARKET_STAKE_ENTRY.md` SL-D13, release amended
+/// 2026-12-18), keyed on the post's kind ([`PostShape`]): a JoinMarket
+/// post, market or complete tree, issues exactly [`PERSONA_OUTPUTS`]; a
+/// release spends exactly [`PERSONA_SPENDS`] (the persona's last reward and
+/// change) and issues exactly [`PERSONA_OUTPUTS`], its fee paid from the
+/// bond it returns, which the balance's debit term already carries. A
+/// release with no spends cannot balance: its output masks are derived per
+/// output and cannot cancel. A reinstatement is unchanged.
 pub(crate) struct H21;
 
 impl Rule for H21 {
@@ -723,6 +775,7 @@ impl TxRule for H21 {
     fn check(cx: &TxContext<'_>) -> Verdict<()> {
         let TxClass::BondPost {
             spends,
+            shape,
             credit,
             debit,
         } = cx.class
@@ -745,6 +798,15 @@ impl TxRule for H21 {
         {
             return refuse();
         }
+        let outputs = cx.tx.prefix.outputs.len();
+        let fixed = match shape {
+            PostShape::Join => outputs == PERSONA_OUTPUTS,
+            PostShape::Release => spends == PERSONA_SPENDS && outputs == PERSONA_OUTPUTS,
+            PostShape::Unfixed => true,
+        };
+        if !fixed {
+            return refuse();
+        }
         if archival_balance(cx.tx, credit, debit).is_err() {
             return refuse();
         }
@@ -753,14 +815,20 @@ impl TxRule for H21 {
 }
 
 /// CEN-H22: the emission shape and balance (`ver_non_input_consensus`'s
-/// emission arm + `verCtSemanticsEmission`): the reward total is the checked
-/// sum of the loud vout amounts and is positive; `pqc_auths == vin count`;
-/// `pseudoOuts == fee-input count`; the FCMP++ proof is present iff fee
-/// inputs are; `CTTypeFcmpPlusPlusPqc`; and the balance with the mint on the
-/// debit slot — `Σ pseudoOuts + total_reward·H = Σ masks + fee·H`. The
-/// checked sum is the one CEN-J24 uses; H9 has already refused an
-/// overflowing sum. Applies to the emission
-/// class.
+/// emission arm + `verCtSemanticsEmission`), the claim's fixed shape of
+/// `MARKET_STAKE_ENTRY.md` SL-D13: exactly [`PERSONA_SPENDS`] spends (the
+/// previous reward and the running change), each with its pseudo-out and
+/// the FCMP++ proof over them; `pqc_auths == vin count`;
+/// `CTTypeFcmpPlusPlusPqc`; exactly [`PERSONA_OUTPUTS`] outputs, exactly
+/// [`CLAIM_PUBLIC_OUTPUTS`] of them loud (a non-zero plaintext amount);
+/// and the balance with the mint on the debit slot. The claim pays its fee
+/// from the mint, so the mint is the loud sum plus the fee (checked; an
+/// overflow refuses) and the balance is
+/// `Σ pseudoOuts + (loud + fee)·H = Σ masks + fee·H`. The fee cancels out of
+/// it; §7.1 step 5 (CEN-J25's crossing) is what ties the mint to the
+/// recomputed reward, and so bounds the fee. The loud sum is the one
+/// CEN-J24 uses; H9 has already refused an overflowing sum. Applies to the
+/// emission class.
 pub(crate) struct H22;
 
 impl Rule for H22 {
@@ -783,26 +851,31 @@ impl TxRule for H22 {
         else {
             return refuse();
         };
-        let total_reward = cx
-            .tx
-            .prefix
-            .outputs
+        let outputs = &cx.tx.prefix.outputs;
+        let loud = outputs.iter().filter(|o| o.amount != 0).count();
+        if outputs.len() != PERSONA_OUTPUTS || loud != CLAIM_PUBLIC_OUTPUTS {
+            return refuse();
+        }
+        let loud_sum = outputs
             .iter()
             .try_fold(0u64, |acc, o| acc.checked_add(o.amount));
-        let Some(total_reward) = total_reward.filter(|t| *t > 0) else {
+        let Some(fee) = cx.tx.fee() else {
             return refuse();
         };
-        let (pseudo_outs, proof_present) = match prunable {
-            Some(p) => (p.pseudo_outs.len(), !p.fcmp_proof.is_empty()),
-            None => (0, false),
+        let Some(mint) = loud_sum.and_then(|loud| loud.checked_add(fee)) else {
+            return refuse();
+        };
+        let Some(prunable) = prunable else {
+            return refuse();
         };
         if pqc_auths.len() != cx.tx.prefix.inputs.len()
-            || pseudo_outs != spends
-            || proof_present != (spends > 0)
+            || spends != PERSONA_SPENDS
+            || prunable.pseudo_outs.len() != spends
+            || prunable.fcmp_proof.is_empty()
         {
             return refuse();
         }
-        if archival_balance(cx.tx, 0, total_reward).is_err() {
+        if archival_balance(cx.tx, 0, mint).is_err() {
             return refuse();
         }
         Ok(())

@@ -451,9 +451,12 @@ The supervisor publishes the inbound facet for the route's incarnation
 (`Links::publish_inbound`). It never bumps the incarnation or touches the
 outbound facet, and it calls no link watcher: the watchers are the
 dialer's, which parks on link changes, and inbound never reaches the
-dialer (`TSR-F9`). A new route keeps whether an onion is offered and drops
-the evidence, so a respawned Tor's onion is `Publishing` until its own
-probe arrives. An operator's Tor reads `NotOffered` until its probe through
+dialer (`TSR-F9`). `Reachable` ends when its Tor leaves Running (a death, a
+wedge, a hold, a stop): the onion is `Publishing` from that fold until the
+next Tor's own probe arrives, and an `Unreachable` stands until the next Tor
+runs. The link does the same when its route goes down
+(`Links::publish_down`). A new route keeps whether an onion is offered and drops the
+evidence. An operator's Tor reads `NotOffered` until its probe through
 `tor-onion` lands (§4.9).
 
 Clearnet's link is constant (`route = direct`; both facets follow the
@@ -1774,7 +1777,7 @@ that detail, not variants of `ManagedTorFix`.
 | Tor exited or wedged | exit, EOF, reply bound | Restarting | none unless repeated; then the count and the last exit, and where the previous log is | none | respawn |
 | Tor install defect | the pin gate at spawn | Restarting (held) | the file that failed the pin. The binary is not executed | `RestoreManaged`, plus the fixes the posture table offers | retry at the cap; the message repeats once per cap |
 | No Tor installed | discovery finding nothing | Restarting (held) | none was found. `tor-file` may name a bundle that passes the pin | `RestoreManaged`, plus the fixes the posture table offers | retry at the cap; the message repeats once per cap |
-| Data directory unusable | the root's claim at a launch (the directory cannot be made or opened), or the pre-spawn check | Restarting (held) | the path is not writable, or out of space: the path, the free space and what Tor needs (its write headroom, 32 MiB from §10's microdescriptor set, plus the bytes the directory-cache copy would write when the spawn takes a fresh directory) | none | retry at the cap |
+| Data directory unusable | the root's claim at a launch (the directory cannot be made or opened), the launch's own directory (it cannot be made in the root), or the pre-spawn check | Restarting (held) | the path is not writable, or out of space: the path, the free space and what Tor needs (its write headroom, 32 MiB from §10's microdescriptor set, plus the bytes the directory-cache copy would write when the spawn takes a fresh directory) | none | retry at the cap |
 | Tor's directory in use | the root's claim at the first launch: another process holds its `instance.lock` | the node stops (`SupervisorEnd::TorRoot`) | Tor's directory, named, is in use by another process | none | stop that process, or pick another directory |
 | Tor's directory open to other accounts | the root's claim at the first launch: the directory exists, and its group or world can write it | the node stops (`SupervisorEnd::TorRoot`) | Tor's directory, named, can be written by other accounts on this machine, with its mode | none | remove group and world write from that directory, or pick another directory |
 | Open-file limit reached | `TOO_MANY_CONNECTIONS` | Degraded | the limit and the count; raise it, in the platform's terms | none | wait; retry at the cap |

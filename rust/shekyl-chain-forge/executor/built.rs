@@ -7,6 +7,7 @@
 //! of each kind. The runner appends them as it lists; the test reads them.
 //! A popped reorg branch's body stays here and the test skips it.
 
+use shekyl_chain_ingest::emission_assembly::PersonaPair;
 use shekyl_types::BlockHeight;
 
 /// A body the plan built, with what re-signing it takes
@@ -30,10 +31,10 @@ pub enum BuiltKind {
         /// The coinbases spent.
         coinbases: Vec<BlockHeight>,
     },
-    /// A coinbase spend carrying persona `slot`'s compact join of `shards`.
+    /// Persona `slot`'s join of `shards`; none for a complete tree.
     Join {
-        /// The coinbase spent.
-        coinbase: BlockHeight,
+        /// What the join spends.
+        spends: JoinSpend,
         /// The persona.
         slot: u32,
         /// The shards joined.
@@ -44,27 +45,25 @@ pub enum BuiltKind {
         /// The coinbase spent.
         coinbase: BlockHeight,
     },
-    /// A coinbase spend paying the harness seed's persona.
+    /// A coinbase spend paying a persona its plan's one funding output.
     Funding {
         /// The coinbase spent.
         coinbase: BlockHeight,
     },
-    /// A coinbase spend carrying a post of persona `slot`: a Reinstate or
-    /// a Release.
+    /// A post of persona `slot` spending its two coins: a Reinstate or a
+    /// Release.
     Post {
-        /// The coinbase spent.
-        coinbase: BlockHeight,
         /// The persona.
         slot: u32,
     },
-    /// A spend of one output a block paid: a persona's collect, or the
-    /// miner's spend of an output in a discarded shard.
+    /// A spend of one output a block paid: the miner's spend of an output
+    /// in a discarded shard, or a ballast spend.
     Owned {
         /// The output's key.
         output_key: [u8; 32],
     },
-    /// A spend of several outputs blocks paid the miner: a measured
-    /// block's spend (`CF-7`).
+    /// A spend of several outputs blocks paid: a measured block's spend
+    /// (`CF-7`), or a persona's exit drain.
     OwnedMany {
         /// The outputs' keys, as sourced.
         output_keys: Vec<[u8; 32]>,
@@ -73,12 +72,23 @@ pub enum BuiltKind {
     Claim {
         /// The persona.
         slot: u32,
-        /// The height its join connected at: its owned outputs are paid
-        /// there.
-        join_height: BlockHeight,
-        /// The claim's backing output.
-        backing_key: [u8; 32],
-        /// The claim's fee input.
-        fee_key: [u8; 32],
+        /// The block that paid the two coins.
+        paid_at: BlockHeight,
+        /// The persona's two coins the claim spends.
+        pair: PersonaPair,
     },
+}
+
+/// What a join spends.
+#[derive(Clone, Copy, Debug)]
+pub enum JoinSpend {
+    /// The one output the persona's funding paid.
+    Funding {
+        /// The output's key.
+        output_key: [u8; 32],
+        /// The block that paid it.
+        paid_at: BlockHeight,
+    },
+    /// A kept coinbase of the miner's: `join-all`'s joins (`CF-7`).
+    Coinbase(BlockHeight),
 }

@@ -82,7 +82,7 @@ const _: () = assert!(
 
 /// CEN-I7: no input's key image is already spent on the recorded chain
 /// (`blockchain.cpp` `have_tx_keyimg_as_spent`, per `ToKey` input — the
-/// regular spend's arm and the bond-post funding and emission fee-input
+/// regular spend's arm and the bond-post funding and claim spend
 /// arms alike; one lookup per key image, whichever class carries it).
 /// The chain-wide half of key-image uniqueness; SI-1 is the store's belt
 /// beneath it at connect: this rule refuses the block, the store refuses to
@@ -211,7 +211,7 @@ pub(crate) fn to_key_slots(tx: &Transaction) -> Vec<usize> {
 /// with what `form` verified ([`crate::rules::proofs::judge_proofs`],
 /// [`I15::verify`] over [`to_key_slots`]): CEN-I15's operand on a spend,
 /// CEN-J27's on a bond post, CEN-J25's backing proof and CEN-J26's
-/// fee-input proof on an emission. *Records-was:* the spend's verify was
+/// spend proof on an emission. *Records-was:* the spend's verify was
 /// staged off until 2026-10-08 (see [`I12`]), and until 2026-10-16 it ran
 /// inside the arm that derived this context.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -465,20 +465,21 @@ impl I13 {
 ///
 /// The row is a function over a **spend subset**, because its three
 /// callers name different subsets of the same vector: every input on a
-/// spend (CEN-I15); the `ToKey` fee inputs on an emission (CEN-J26,
+/// spend (CEN-I15); the claim's two `ToKey` spends on an emission (CEN-J26,
 /// *"exactly as CEN-I15"*); the bond post's funding spends (CEN-J27). The
 /// pseudo-outs are indexed by spend ordinal and the auths by input slot
 /// (`blockchain.cpp:4071–4078`, `spend_indices`), and the loop below keeps
 /// the two aligned: the `n`-th named slot's key image and key scalar sit
 /// beside the `n`-th pseudo-out. A
 /// subset of zero spends has nothing to prove and the proof must be
-/// absent — the C++ `num_spend == 0` arm; on both classes the shape row
-/// (H21, H22) has already required that, and this row refuses it again
-/// rather than verify an empty subset against a proof.
+/// absent — the C++ `num_spend == 0` arm. Neither class reaches it: H21
+/// requires a funding spend and H22 the claim's two spends (SL-D13), and
+/// this row refuses a proof over an empty subset rather than assume they
+/// ran.
 ///
 /// Run in `form` by [`crate::rules::proofs::judge_proofs`] over
 /// [`to_key_slots`] against the caller's claim (on the spend class since
-/// 2026-10-08, see [`I12`]). The emission's fee inputs are CEN-J26 and the
+/// 2026-10-08, see [`I12`]). The claim's spends are CEN-J26 and the
 /// bond post's funding spends are CEN-J27: the same body, another row.
 pub(crate) struct I15;
 
@@ -561,8 +562,8 @@ impl I15 {
 /// CEN-I10–I13 — the reference is a block of this chain, within I11's
 /// window below the connecting height; the anchor is the root **at** it;
 /// the declared depth is admitted by I13 against the depth at it —
-/// **required even with zero fee inputs**, because the vin's
-/// membership-only backing proof verifies against that root
+/// which both the claim's spend proof (CEN-J26) and the vin's
+/// membership-only backing proof verify against
 /// (`blockchain.cpp:3868–3905`, the bond-post idiom). One row for the
 /// context: the C++ refuses each failure under the emission arm's own
 /// messages, and the census keys them all to this row. Refuses at the
@@ -825,7 +826,7 @@ fn context_after_claim<'id, N, V: ChainView<'id>>(
 /// On a spend the yielded context is I15's operand — the proof `form`
 /// verified over every `ToKey` input ([`to_key_slots`]) — and the arm
 /// yields it on; on an emission the whole context is J21's and is
-/// yielded, for CEN-J25's backing proof and CEN-J26's fee-input proof; on
+/// yielded, for CEN-J25's backing proof and CEN-J26's spend proof; on
 /// a bond post the context is J27's, and the context is yielded on with
 /// nothing left to read it. A class with no reference to look up records
 /// everything vacuous and yields `None`. *Records-was:* until 2026-10-08

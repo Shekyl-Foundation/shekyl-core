@@ -3,7 +3,7 @@
   "chain": "small",
   "plan": {
     "path": "rust/shekyl-chain-forge/plans/small.toml",
-    "sha256": "584ed59dc48eaeedba5523ff51e607f00ab9ec76f6977d34812bd72885d370ea"
+    "sha256": "5fbfc30caeb5fed7e4283ba40bfc29aaf967b1f9e4b190579c5580ee5bd3220f"
   },
   "seed": "4caafe22ad997dbcdf53d5a74394c7d9f594482231d080f2e43bb364170cdf9d",
   "network": "regtest",
@@ -17,9 +17,9 @@
   "corpus_format_version": 5,
   "blocks": 1508,
   "tip_height": 1505,
-  "transactions": 292,
-  "corpus_sha256": "70c9b68a22bfb946ed956423f58b12fd39f9d4c3bfa187d402baecb8a67aafd8",
-  "trace_sha256": "c92a4a46f737b9eb88a7c9544b2b37e2f357aa4af0bb1d03d3cc5d545b0f9ed8",
+  "transactions": 293,
+  "corpus_sha256": "e4900c716d3cc1f2fbef9403a78125203ed7171cf9bc636e93a82ec27ef5e53c",
+  "trace_sha256": "ccc50a42c0f61cc7364caf0a23879fde84a866e1192125217aebee0ae664a1f3",
   "events": [
     {
       "name": "first-spend-2in",
@@ -29,9 +29,9 @@
     },
     {
       "name": "shard-0-closed",
-      "height": 378,
+      "height": 380,
       "branch": "main",
-      "record": 378
+      "record": 380
     },
     {
       "name": "first-compact-join",

@@ -69,13 +69,17 @@ use super::{emptied, Slash};
 /// Apply one slash to `record` (the record half): a complete-tree record
 /// becomes an empty compact one;
 /// a compact record loses `shard`; an open bad interval is appended unless
-/// one is open already (P2B-9 Pin 5 coalescing); one bond floor leaves
+/// one is open already (P2B-9 Pin 5 coalescing); the holding's bond leaves
 /// `bonded_total`. Returns the log entry and the burn.
 ///
 /// The record-shaped `FATAL`s of the C++ are [`Corrupt`] here (CEN-L9): a
 /// compact record that does not hold the shard it is slashed on, an
 /// interval log at its cap when a slash must append, a `bonded_total`
 /// below the floor a held shard implies.
+///
+/// The burn is what the slashed holding locked: one market floor for a
+/// shard, the whole tree bond for a complete tree (ABS-D1), so a demoted
+/// tree's record ends at zero.
 ///
 /// # Errors
 ///
@@ -115,8 +119,11 @@ pub(crate) fn apply_slash(
         }
         record.bad_intervals.push(open);
     }
-    let burned =
-        AtomicUnits::from_raw(shekyl_archival_retention::archival_params().bond_floor_atomic);
+    let params = shekyl_archival_retention::archival_params();
+    let burned = AtomicUnits::from_raw(match holding {
+        SlashedHolding::CompleteTree => params.tree_bond_atomic,
+        SlashedHolding::Shard { .. } => params.bond_floor_atomic,
+    });
     record.bonded_total = record
         .bonded_total
         .checked_sub(burned)
@@ -607,7 +614,7 @@ mod support_settlement_tests {
 
     use shekyl_archival_retention::{
         settlement_window_slashable, SettlementEpochBlocks, SettlementSchedule,
-        ARCHIVAL_BOND_FLOOR_ATOMIC,
+        ARCHIVAL_TREE_BOND_ATOMIC,
     };
     use shekyl_types::archival::{
         BondRecord, Holdings, IndexedDraw, IssuedDraw, ReceiptSignPk, SettlementOutcome,
@@ -763,7 +770,7 @@ mod support_settlement_tests {
             receipt_sign_pk: ReceiptSignPk::from_bytes([3; RECEIPT_SIGN_PK_LEN]),
             endpoint: [4; 32],
             join_settlement_epoch: SettlementEpoch::from_raw(0),
-            bonded_total: AtomicUnits::from_raw(ARCHIVAL_BOND_FLOOR_ATOMIC),
+            bonded_total: AtomicUnits::from_raw(ARCHIVAL_TREE_BOND_ATOMIC),
             holdings: Holdings::CompleteTree,
             bad_intervals: Vec::new(),
             claimed_settlement_epochs: Vec::new(),

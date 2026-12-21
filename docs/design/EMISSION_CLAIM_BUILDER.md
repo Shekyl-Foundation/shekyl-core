@@ -158,19 +158,23 @@ names the landed function it must reuse:
    `ShardWorkEntry` rows (`shard_id`, `serve_credit_bit`,
    `scarcity_milli`) exactly as the verifier will recompute them
    (integer-exact, tolerance zero). Sourcing is **CB-1** (§3).
-3. **Backing selection** — exactly one output, obtained **exclusively
-   through `BackingSet::from_spendable`** (GF-4b §5 item 1; no direct
-   `funding_outputs` read on the backing path), with `reference_height`
-   derived from the same tip the tx is assembled against (item 6 — a
-   stale snapshot silently shrinks the set into a spurious
-   `InsufficientFunding`).
+3. **Pair and backing selection** — the persona's pair, exactly two
+   coins of its rewards and post change, obtained **exclusively through
+   `BackingSet::of_persona`** and `designate_pair` (GF-4b §5 item 1; no
+   direct `funding_outputs` read on the backing path); the later of the
+   two is the backing ([`MARKET_STAKE_ENTRY.md`](MARKET_STAKE_ENTRY.md)
+   SL-D13). `reference_height` is derived from the same tip the tx is
+   assembled against (item 6); a pair not yet in the tree at it is
+   refused by name (`PersonaPairError`).
 4. **Membership proof** — `prove_membership_only` over the selected
    backing output against the reference block's tree root.
-5. **Reward vouts + fee inputs** — the ordered `RewardCommit` set
+5. **Reward vout, change and spends** — the ordered `RewardCommit` set
    (commitment, loud `amount_plain`, one-time key) for the per-epoch
    amounts, the vouts at the positions the transaction key derives (R-24;
-   CEN-J24 reads the loud vouts in vout order, wherever they sit); fee inputs are ordinary FCMP++ `txin_to_key` spends
-   (verify step 7 is the existing tx layer). Amounts are the step-1
+   CEN-J24 reads the loud vouts in vout order, wherever they sit). The one
+   public vout carries the mint less the fee, the change carries the
+   pair's sum, and the pair's two coins are ordinary FCMP++ `txin_to_key`
+   spends (verify step 7 is the existing tx layer). Amounts are the step-1
    recomputed shares — the builder never invents an amount.
 6. **Dual auth** — `auth_msgs` over the R1.A inventory + reward-commit
    set digest + signable tx hash (F-C1c exclusion rule), then two
@@ -183,8 +187,8 @@ names the landed function it must reuse:
    the differential test made a production invariant (M1's
    walk-vs-counter idiom applied to assembly).
 
-Everything above is deterministic given (claimable set, backing choice,
-fee inputs) — the builder is KAT-able end-to-end at the Rust layer before
+Everything above is deterministic given (claimable set, the pair,
+fee) — the builder is KAT-able end-to-end at the Rust layer before
 the regtest e2e composes it with consensus.
 
 ---
@@ -337,6 +341,11 @@ routed with a joint-grading obligation," not "closed."
 
 ### CB-4 — fee sourcing for the claim tx
 
+**Superseded 2026-12-13 by `SL-D13`**
+([`MARKET_STAKE_ENTRY.md`](MARKET_STAKE_ENTRY.md)): every claim spends
+exactly the persona's pair, the backing among them, and pays its fee from
+the mint. What follows is the round-1 ruling it replaced.
+
 The claim tx needs fee inputs (verify step 7: ordinary FCMP++ over
 `txin_to_key`). Whose outputs? Using `P`'s own funding/change outputs
 keeps the tx persona-pure (no principal linkage) but consumes
@@ -417,8 +426,11 @@ necessary-not-sufficient (2026-07-09, verified at source).** The Q11 ACCEPT
   `50-testing.mdc` ("Test rationales state their coverage boundary"). Both
   are known-false / known-incomplete doc fixes with zero bisect risk, fixed
   in the flow that found them.
-- **Follow-up — homed to §8 PR-4 (regtest e2e + blob-boundary arm), not
-  deferred to a queue.**
+- **Follow-up — done 2026-12-19** in the Rust validator
+  (`shekyl-chain-rules`, `h22_the_backing_is_not_in_the_claims_balance`): a
+  balanced claim passes whatever its backing's pseudo-out is, and a claim
+  one unit short is refused when the backing commits to that unit. The plan
+  it discharges:
   (a) Add the arm that protects the **blob-boundary invariant** directly:
   drive the full production dispatch (`ver_non_input_consensus_templated`)
   with a valid FCMP++ emission tx and assert the **CT-balance verdict is
@@ -504,7 +516,7 @@ PR).
 | `EmissionReward` scan arm, fail-toward-forbidden | GF-4b §5 item 2 | `pscan_state.rs:89` (`MintLineageOutput`; `:98` `EmissionReward`, `:103` `BondPostChange`, `:109` `ExternalTransfer`); `scan_step.rs:401` `run_dual_extractor`, `:501-511` fail-toward-forbidden default. **`EmissionReward` gained its first production constructor site in PR-3's scan arm** (own emission vin ⇒ vout lineage classification) — the "gains its first constructor site" claim, discharged | Companion piece landed with PR-3 (claim change no longer strands in rung-3) |
 | First-emission backing is `BondPostChange` | GF-4b §5 item 3 | `pscan_state.rs:103` (`BondPostChange` variant) | Integration test (§5) |
 | No `SpentRecordsDurablyPruned` production mint | GF-4b §5 item 4 | `bond_assembly.rs:231` (struct), `:238` (`for_test()` — **sole** constructor, no production mint) | Review confirmation at PR boundary (C-1 must not add one) |
-| Change-split / tx-size bound | GF-4b §5 item 5 | `bond_assembly.rs:311` `sweep_funding_outputs`, `:488` "oldest-first — no early break at required, no expressible subset" (the entire-set consumption the bound must fold/split) | §2 step 5 sizing rule (bound or split; a many-outputs persona cannot build a daemon-rejected oversize tx) |
+| Change-split / tx-size bound | GF-4b §5 item 5 | met by shape: a claim spends the persona's two coins and a post its plan's one output (GF-4b §3.1, SL-D13) | §2 step 5 sizing rule (bound or split; a many-outputs persona cannot build a daemon-rejected oversize tx) |
 | `reference_height` freshness | GF-4b §5 item 6 | `backing_set.rs:96-103` (`spendable_height <= reference_height` filter, applied by the constructor itself) | §2 step 3 (same-tip derivation) |
 | Wire positivity (`reward_amount_plain[i] > 0`) | M1 round 2 (M1-1, wire resiting) | `emission_wire.rs:400` `validate()`, `:440` rejects any `reward_amount_plain[i] == 0` (the zero-row beacon unencodable) | §2 step 1 (share `> 0` is the claimability predicate) + `validate()` at step 7 |
 
@@ -979,6 +991,8 @@ set including the report-cap remainder):
    self-contradictory at `fee == 0` (rule 82). New
    `ClaimFeeInputsRequired` names the actual requirement (pseudoOuts +
    FCMP++ fee-side anchor need ≥ 1 spendable input regardless of fee).
+   *(Superseded 2026-12-13 by `SL-D13`: a claim spends exactly the
+   persona's pair, so there is no fee-input set to be empty.)*
 
 Cleanups, same round: the two-sided reference gate single-sourced as
 `shekyl_curve_tree::two_sided_reference_height` (transfer re-anchor +
@@ -1192,7 +1206,8 @@ outcomes, recorded here because each changed a §8 surface:
    persona* as a side effect of an unrelated request. The e2e's bond
    loop dropped its copied activation dance for the same reason
    (assembly authorizes on the handle alone).
-4. **Taxonomy fixes with structural carriers.** The sweep refuses an
+4. **Taxonomy fixes with structural carriers** (the sweep and its typed
+   refusal were deleted 2026-12-19, GF-4b §3.1). The sweep refuses an
    empty eligible set with the typed `NoSpendableFunding` (never
    `InsufficientFunding{0, req}` — eligible-but-zero-amount records
    are a genuine shortfall with a different remedy, and the claim

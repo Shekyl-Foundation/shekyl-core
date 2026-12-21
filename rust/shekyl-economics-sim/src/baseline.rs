@@ -824,7 +824,7 @@ mod tests {
         assert_eq!(
             header,
             "baseline params digest:    131f64f3acb03a5dfe22793b07e7d2524a75e0836a0cade4e264e3d8255fbba3\n\
-             baseline consensus digest: e7695d86740f94c6ddad9d83e877c808daa139329444068bcf9cf037841c5f0a\n\
+             baseline consensus digest: 28dce5bbb1f79a56fa5beddcfe4dc81a8e8dad4f0b0c7af5677bc4ff687a2d8c\n\
              baseline relay digest:     ac865b99bf2914f7087fe8d9b96b7ffc2d53a42e32e1d645e7b75de6bc3eac85\n\
              overrides: (none)\n\
              \n"
