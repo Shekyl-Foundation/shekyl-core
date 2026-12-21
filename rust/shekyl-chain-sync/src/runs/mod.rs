@@ -319,7 +319,11 @@ where
     }
 
     fn plan_proof(&mut self, session: K, class: HashClass, out: &mut Vec<Command<K>>) {
-        let Some(run) = self.peers.get(&session).and_then(|s| s.run.as_ref()) else {
+        let Some(peer) = self.peers.get(&session) else {
+            return;
+        };
+        let owed = peer.owed;
+        let Some(run) = peer.run.as_ref() else {
             return;
         };
         if run.proof().is_some() || run.chain.proven >= run.chain.checked.len() {
@@ -354,6 +358,12 @@ where
                 attempt,
                 rule_set: checked.rule,
             });
+            // The opening waits for this header and for none after it. A
+            // job answers all at once, so a header delivered later that
+            // shared its job would extend the wait (CS-Q2 step 8 (b)).
+            if owed.is_some_and(|owed| owed.hash == checked.hash) {
+                break;
+            }
         }
         let id = self.next_id;
         self.next_id = self.next_id.saturating_add(1);

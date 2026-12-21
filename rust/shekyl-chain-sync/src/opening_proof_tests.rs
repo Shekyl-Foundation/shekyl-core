@@ -262,6 +262,52 @@ fn headers_delivered_after_the_bound_do_not_extend_the_opening() {
     });
 }
 
+/// **A header delivered after the bound does not share the last owed
+/// header's job.** 257 headers are in hand at the bound: a full job in
+/// flight and one more. 255 arrive after it. The next job is the one owed
+/// header alone, and the opening resolves when it answers; the later 255
+/// are the job after. Together they would be one full job, and the opening
+/// would wait for all of it.
+///
+/// Red edit: do not end a job at the owed header.
+#[test]
+fn a_job_ends_at_the_last_header_the_opening_waits_for() {
+    on_main(|sync, step, open, tip, when, mut block| {
+        let full = usize::try_from(HEADERS_PER_PROOF_JOB).expect("a count");
+        open(sync, 1);
+        let id = deadline_of(sync);
+        let mut pows = headers_on(&mut block, tip.hash, when, 2 * full);
+        let later = pows.split_off(full + 1);
+        let headers = |pows, more| Event::Headers {
+            session: 1,
+            bytes: page(pows, more),
+        };
+        let first = step(sync, headers(pows, true));
+        let [(job, items)] = jobs(&first).try_into().expect("one job");
+        assert_eq!(items.len(), full);
+        step(
+            sync,
+            Event::Deadline {
+                session: 1,
+                request: id,
+            },
+        );
+        step(sync, headers(later, false));
+
+        let results = answer(&items);
+        let next = step(sync, Event::Proven { job, results });
+        let [(job, items)] = jobs(&next).try_into().expect("one job");
+        assert_eq!(items.len(), 1, "the owed header is proved alone");
+        assert_eq!(sync.opening, Opening::Proving);
+
+        let results = answer(&items);
+        let last = step(sync, Event::Proven { job, results });
+        assert_eq!(sync.opening, Opening::Resolved);
+        let [(_, items)] = jobs(&last).try_into().expect("one job");
+        assert_eq!(items.len(), full - 1, "the later page is the job after");
+    });
+}
+
 /// **A session opened after the bound does not hold the opening.** Its
 /// claim states more work and its request is unanswered, but the opening
 /// waits only for what the sessions open at its bound had delivered.

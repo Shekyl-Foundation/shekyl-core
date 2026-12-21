@@ -736,7 +736,8 @@ ingest deciding forks.**
        with a proof in flight owes: a run nobody is hashing (past the
        reorg cap, or a prefix below `H*` kept only for its continuation)
        would wait on a later page, and headers delivered later and
-       sessions opened later never extend the opening.
+       sessions opened later never extend the opening. A proof job ends at
+       the recorded header, so no later one shares its job.
        A proven run heavier than `L` gives `Behind` first, in the
        derivation's order. Before the amendment the deadline resolved the
        opening outright, so a new node whose first headers were still
