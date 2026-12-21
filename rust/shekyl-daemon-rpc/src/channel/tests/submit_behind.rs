@@ -32,6 +32,31 @@ fn submission(fee: u64) -> Vec<u8> {
     .into_bytes()
 }
 
+/// The node as the wallet of a new enrolled key reaches it, and the key's
+/// fingerprint. Each [`wallet_at`] it is one start of that wallet.
+fn enrolled(served: &Served) -> (client::ChannelTarget, [u8; 32]) {
+    let key = StaticKeypair::generate().unwrap();
+    let fingerprint = *key.public().fingerprint().as_bytes();
+    served.enroll(&key, &[CeilingWord::Wallet]);
+    let leg = client::Leg::ip(served.addr, None);
+    let target = client::ChannelTarget::new(super::network(), served.bundle(), key, leg);
+    (target, fingerprint)
+}
+
+/// A wallet on its own connection to the node at `target`.
+fn wallet_at(target: &client::ChannelTarget) -> client::WalletChannel {
+    client::WalletChannel::new(tokio::runtime::Handle::current(), target.clone(), WITHIN)
+}
+
+/// What the node answered one send of `wallet`'s.
+async fn sent(wallet: &client::WalletChannel, fee: u64) -> Value {
+    let reply = wallet
+        .post(submission(fee))
+        .await
+        .expect("the node answered");
+    serde_json::from_slice(&reply).expect("a JSON reply")
+}
+
 /// A pool that cannot judge a submission at once, held so until dropped.
 type Hold = Box<dyn std::any::Any + Send>;
 
@@ -42,18 +67,8 @@ async fn four_sends_leave_the_wallet_its_sessions(hold: impl FnOnce(&InstalledPo
     let pool = InstalledPool::start();
     let held = hold(&pool);
     let served = Served::start(false).await;
-    let key = StaticKeypair::generate().unwrap();
-    served.enroll(&key, &[CeilingWord::Wallet]);
-    let wallet = client::WalletChannel::new(
-        tokio::runtime::Handle::current(),
-        client::ChannelTarget::new(
-            super::network(),
-            served.bundle(),
-            key,
-            client::Leg::ip(served.addr, None),
-        ),
-        WITHIN,
-    );
+    let (target, _) = enrolled(&served);
+    let wallet = wallet_at(&target);
 
     let sends: Vec<_> = (1..=4u64)
         .map(|nth| {
@@ -122,6 +137,98 @@ async fn four_sends_to_a_node_behind_leave_the_wallet_its_sessions() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn four_sends_to_a_busy_node_leave_the_wallet_its_sessions() {
     four_sends_leave_the_wallet_its_sessions(|pool| Box::new(pool.busy())).await;
+}
+
+/// **A queued send belongs to the wallet's key, not to its session.** The
+/// send is queued while the node is behind, and the wallet closes: the node
+/// holds no session of its key, and goes on holding none for longer than a
+/// session may idle. The pool still holds the send. The wallet connects
+/// again and offers the same bytes: `queued`. The node catches up and
+/// judges the send, and the next offer of the bytes is told the verdict.
+/// Real time: about 35 s.
+///
+/// Red edit: give each session a place of its own in the listener, dropped
+/// with it, and the pool holds nothing once the session has closed.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_queued_send_outlives_its_session_and_a_reconnect_collects_its_verdict() {
+    const FEE: u64 = 1_000_000;
+    let pool = InstalledPool::start();
+    let node = pool.owner.as_ref().expect("running").doors().node();
+    node.set_behind(true);
+    let caught_up = Caught(node);
+    let served = Served::start(false).await;
+    let (target, fingerprint) = enrolled(&served);
+    let txid = {
+        let tx = submit_fixtures::tx_bytes(&submit_fixtures::spend_tx(FEE));
+        crate::submit::parse_submission(&tx).expect("parses").txid
+    };
+
+    let wallet = wallet_at(&target);
+    let queued = sent(&wallet, FEE).await;
+    let while_open = served.channel.sessions.open(&fingerprint);
+    drop(wallet);
+    let closed_by = tokio::time::Instant::now() + WITHIN;
+    while served.channel.sessions.open(&fingerprint) != 0 {
+        assert!(
+            tokio::time::Instant::now() < closed_by,
+            "the node still holds the closed wallet's session"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    tokio::time::sleep(client::EXTRA_SESSION_IDLE + Duration::from_secs(1)).await;
+    let sessions_after_idle = served.channel.sessions.open(&fingerprint);
+    let held = crate::submit::pending(&txid);
+
+    let wallet = wallet_at(&target);
+    let again = sent(&wallet, FEE).await;
+    drop(caught_up);
+    let judged_by = tokio::time::Instant::now() + WITHIN;
+    while crate::submit::pending(&txid) && tokio::time::Instant::now() < judged_by {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let verdict = sent(&wallet, FEE).await;
+
+    assert_eq!(queued["result"], json!({"verdict": "queued"}), "{queued}");
+    assert_eq!(while_open, 1, "sent on a session of the key's");
+    assert_eq!(sessions_after_idle, 0, "no session of the key's was open");
+    assert!(
+        held,
+        "the pool holds the send with no session of its key open"
+    );
+    assert_eq!(again["result"], json!({"verdict": "queued"}), "{again}");
+    // The fixture's spend parses and is not one a chain admits: judged, it
+    // is refused.
+    assert_eq!(verdict["result"]["verdict"], json!("rejected"), "{verdict}");
+}
+
+/// **A wallet cannot grow its queue by connecting again.** Through real
+/// sessions: the key's queued send fills its share of the pool (one byte
+/// here), the wallet closes and connects again, and its next send is
+/// refused `bound.queued`. A second wallet's key has its own share, and its
+/// send is queued.
+///
+/// Red edit: as above; the reconnected wallet's send is queued.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_reconnected_wallet_is_still_at_its_bound_and_another_wallet_is_not() {
+    let pool = InstalledPool::bounding(1);
+    let node = pool.owner.as_ref().expect("running").doors().node();
+    node.set_behind(true);
+    let _caught_up = Caught(node);
+    let served = Served::start(false).await;
+    let (target, _) = enrolled(&served);
+    let (other, _) = enrolled(&served);
+
+    let first = sent(&wallet_at(&target), 1_000_000).await;
+    let reconnected = sent(&wallet_at(&target), 2_000_000).await;
+    let another = sent(&wallet_at(&other), 3_000_000).await;
+
+    assert_eq!(first["result"], json!({"verdict": "queued"}), "{first}");
+    assert_eq!(
+        code(&reconnected),
+        Some(crate::methods::codes::BOUND_QUEUED),
+        "{reconnected}"
+    );
+    assert_eq!(another["result"], json!({"verdict": "queued"}), "{another}");
 }
 
 /// The node behind until dropped: then it has caught up.

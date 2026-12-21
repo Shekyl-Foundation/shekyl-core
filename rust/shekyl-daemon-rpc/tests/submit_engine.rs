@@ -280,6 +280,37 @@ fn an_offer_past_its_bound_is_too_many_pending() {
     }
 }
 
+/// An offer whose reference aged out while it waited is `stale-root`, as the
+/// door names the same reference refused; one that reached the chain by
+/// another way is told that instead.
+#[test]
+fn an_aged_out_offer_is_stale_root_unless_it_is_already_in_the_chain() {
+    let facts = base_facts();
+    let told = |fresh: &SubmitFacts| {
+        classify(
+            &spend(),
+            &Answer::AgedOut,
+            None,
+            Some(fresh),
+            SubmitCaller::Foreign,
+        )
+    };
+    assert_eq!(told(&facts), (Ok(rejected(Rejection::StaleRoot)), false));
+    let mined = SubmitFacts {
+        in_chain: Some(BlockHeight::from_raw(7)),
+        ..facts
+    };
+    assert_eq!(
+        told(&mined),
+        (
+            Ok(Verdict::AlreadyInChain {
+                mined_height: Height(7)
+            }),
+            false
+        )
+    );
+}
+
 /// Only an admission nudges: every other answer reports `false`.
 #[test]
 fn only_an_admission_reports_admitted() {

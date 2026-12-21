@@ -9,7 +9,7 @@
 //! **The pool's door is the only judge** (Step 0, ruled 2026-11-23). A
 //! submission is parsed here (Phase A), a Release's possession pre-gate
 //! runs here, and then it is one offer at the pool's owner, through the
-//! caller's door: the operator's for the host, the connection's own for a
+//! caller's door: the operator's for the host, the client key's own for a
 //! foreign caller. The owner runs, in order, the identity answers the caller
 //! may know, the policy step, the proofs and the door, and answers with the
 //! facts it read. [`classify`] names the wire verdict from that answer and
@@ -21,7 +21,11 @@
 //! worker is free for it) is answered `queued` at once: the call ends, the
 //! pool keeps the offer, and its verdict comes when its turn does. Offering
 //! the same bytes again answers `queued` until then ([`PendingTxids`]), and
-//! the verdict after: the pool's own duplicate answer, or a judgement.
+//! the verdict after: the pool's own duplicate answer, or a judgement. The
+//! offer is its client key's, not its session's: it waits on after the
+//! session closes, and ends at its verdict, when its reference block ages
+//! out ([`Answer::AgedOut`]), when the key is removed, or when the node
+//! stops.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -130,8 +134,8 @@ pub enum EngineFault {
     /// for it: the daemon is shutting down.
     #[error("submit: the pool has stopped")]
     PoolStopped,
-    /// The pool could not judge the offer (the chain was unreadable, or the
-    /// connection closed while it waited). It released nothing.
+    /// The pool could not judge the offer (the chain was unreadable, or its
+    /// client key was removed while it waited). It released nothing.
     #[error("submit: the pool could not judge the transaction")]
     PoolFault,
     /// The facts the verdict is named from could not be read.
@@ -329,8 +333,8 @@ impl SubmitEngine {
     /// parse and a Release's signature check are this thread's work; the
     /// pool's answer is [`Offered::answered`]'s to wait for. A transaction
     /// already queued at the pool is not offered again: it answers
-    /// `queued`. Keep `door` until the answer: a closed door's waiting
-    /// offers are dropped, its queued ones too.
+    /// `queued`. A closed door's waiting offers are dropped, its queued
+    /// ones too: a door outlives every session that offers through it.
     pub fn offer(&self, tx: &[u8], caller: SubmitCaller, door: &dyn OfferDoor) -> Offered {
         let mut clock = SubmitClock::start();
         let stage = self.offer_phased(tx, caller, door, &mut clock);
@@ -539,6 +543,11 @@ pub fn classify(
             .and_then(|fresh| refused(parsed, judged, baseline, fresh, caller)),
         // Past the source's bound: its waiting offers hold its share.
         Answer::Ignored => return (Err(NoVerdict::TooManyPending), false),
+        // Its reference left the window while it waited: the door's own
+        // CEN-I11 refusal, named as that is, whatever moved first.
+        Answer::AgedOut => fresh.ok_or(EngineFault::FactsUnread).map(|fresh| {
+            moved(parsed, baseline, fresh, caller).unwrap_or_else(|| rejected(Rejection::StaleRoot))
+        }),
         Answer::Dropped | Answer::Fault => Err(EngineFault::PoolFault),
     };
     (verdict.map_err(NoVerdict::Fault), false)

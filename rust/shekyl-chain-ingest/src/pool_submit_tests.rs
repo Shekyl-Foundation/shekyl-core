@@ -91,6 +91,100 @@ async fn the_engine_submits_through_the_pools_owner_and_its_door() {
     scenario.close().await;
 }
 
+/// **A queued offer ends when its reference block ages out, the node still
+/// behind.** The bound holds one offer. The aging spend is queued and fills
+/// it, so a second spend is refused. One block later no block can hold the
+/// aging spend any more: the pool ends it and gives its bytes back, so the
+/// second spend is queued in its place. Offered again, the aged spend is
+/// told `rejected`, `stale-root`, at once: a node that is behind does not
+/// queue what it already knows is refused. No proof is run for it. Caught
+/// up, the node admits the second spend.
+///
+/// Red edits: do not ask the ages again when the tip moves, and the second
+/// spend is refused for good; do not ask them as an offer starts to wait,
+/// and the aged spend is queued again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_queued_offer_ends_when_its_reference_ages_out() {
+    use crate::pool_lookup_tests::{aging_spend, reconcile, REFERENCE_SPAN};
+    use crate::pool_owner_support::{pool_owner_counted, WAIT};
+
+    let (mut scenario, mut mined) = matured("pool-submit-aged").await;
+    mined.extend(scenario.mine(REFERENCE_SPAN).await);
+    let connecting = h(AT + REFERENCE_SPAN);
+    let floor = scenario.connecting_relay_floor().await;
+    let (aging, standing) = {
+        let spender = shekyl_harness_spender::Spender::on(scenario.network_id(), &mined);
+        let wallet = scenario.wallet();
+        let sized = spender.spend_coinbase(wallet, h(1), connecting, SIZING_FEE);
+        (
+            aging_spend(&spender, wallet, connecting, floor),
+            spender.spend_coinbase(wallet, h(1), connecting, fee_at(&sized, floor)),
+        )
+    };
+    let store = scenario.store();
+    let (owner, probe) = pool_owner_counted(
+        &store,
+        UnixSeconds::from_raw(1),
+        &Under {
+            source_budget: aging.serialized_len(),
+            ..Under::harness()
+        },
+    );
+    let node = owner.node();
+    let operator = owner.operator();
+    let engine = engine(shekyl_network::HARNESS_NETWORK_ID);
+    let told = async |tx| submit(&engine, &operator, tx, SubmitCaller::Owner).await;
+    // Asked until `done`: the pool's own thread ends the offer.
+    let until = async |tx, done: fn(&Result<Verdict, NoVerdict>) -> bool| {
+        let deadline = std::time::Instant::now() + WAIT;
+        loop {
+            let answer = told(tx).await;
+            if done(&answer) || std::time::Instant::now() > deadline {
+                break answer;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    };
+
+    node.set_behind(true);
+    let queued = told(&aging).await;
+    let at_bound = told(&standing).await;
+    scenario.mine(1).await;
+    reconcile(&node);
+    let in_its_place = until(&standing, |answer| {
+        *answer != Err(NoVerdict::TooManyPending)
+    })
+    .await;
+    // The bound holds one offer: caught up, the second is judged and its
+    // bytes are back before the aged one is offered again.
+    node.set_behind(false);
+    let admitted = until(&standing, |answer| *answer != Ok(Verdict::Queued)).await;
+    node.set_behind(true);
+    let runs = probe.runs();
+    let aged = told(&aging).await;
+    let ran = probe.runs() - runs;
+    drop(operator);
+    owner.stop();
+    scenario.close().await;
+
+    assert_eq!(queued, Ok(Verdict::Queued));
+    assert_eq!(at_bound, Err(NoVerdict::TooManyPending));
+    assert_eq!(in_its_place, Ok(Verdict::Queued), "the bytes came back");
+    assert_eq!(
+        admitted,
+        Ok(Verdict::AlreadyInPool {
+            publication: Publication::Untracked,
+        })
+    );
+    assert_eq!(
+        aged,
+        Ok(Verdict::Rejected {
+            cause: Rejection::StaleRoot,
+        })
+    );
+    assert_eq!(ran, 0, "no proof was run for it");
+}
+
 /// The race arm: a twin spending the accepted spend's image is refused as
 /// a double spend — the door's CEN-I7, the facts classifying the image as
 /// another transaction's.

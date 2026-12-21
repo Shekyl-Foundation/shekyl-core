@@ -331,12 +331,19 @@ dual-serve within the PR series only and are deleted in PR-5 (§9).
 a proof worker is free for it; otherwise it queues the offer and the call
 answers `queued` at once (§4.2). A session is never spent waiting for
 capacity, so a wallet's sends cannot take every session it holds to a node
-while that node catches up on a block or its workers are busy. A caller
-whose queued offers already hold its source's bound (one message's worth,
-§4.4) is refused at once with `submit.too-many-pending`, class
-`OverResourceBound`: no verdict, and the client offers the bytes again
-later. A peer's transactions are unchanged: they wait at the pool as
-before.
+while that node catches up on a block or its workers are busy.
+
+**A queued offer belongs to the client key, not to the session** (Rick,
+2026-12-21). It waits on after the session that made it closes, and ends
+only at its verdict, when its reference block ages out (`Rejected{StaleRoot}`
+to the next offer of the bytes), when the operator removes the key
+(`rpc_client_remove`), or when the node stops. The bound on queued offers
+is the key's too, over every session and reconnect: a caller whose queued
+offers already hold its source's bound (one message's worth, §4.4) is
+refused at once with `bound.queued`, class `OverResourceBound`: no verdict,
+and the client offers the bytes again later. The host's connections share
+the operator's one bound. A peer's transactions are unchanged: they wait at
+the pool as before.
 
 Request-surface trims relative to `COMMAND_RPC_SEND_RAW_TX`:
 
@@ -910,10 +917,23 @@ txid in the engine's `PendingTxids` until its verdict: a second offer of
 the same bytes answers `queued` without reaching the pool. The reply pays
 what it owes at the verdict on whichever path the offer ends: the txid
 leaves the set, an admission nudges the relay (§4.3), and the verdict goes
-to the call, or to the log when the call already answered. A queued offer
-still goes with its connection (A5), whether it waits in the lane or to be
-proved again, and with the node's stop. One a worker holds as its
-connection closes is judged.
+to the call, or to the log when the call already answered.
+
+The source is the caller's client key, not its connection (Rick,
+2026-12-21). The listener takes the key's one place at the pool as a session
+registers, under the sessions' lock where the enrollment is read again
+(`submit::client_place`), and `rpc_client_remove` gives it up under the same
+lock (`submit::forget_client`), so a removed key holds nothing once its last
+session has ended. The pool is told a number for the key, never its
+fingerprint. A queued offer ends in one of four ways: its verdict, its
+reference block aging out, the key's removal, the node's stop. The owner
+asks the age as an offer starts to wait, and of every caller's waiting offer
+once the tip has moved (`end_aged_offers`,
+`shekyl-mempool/src/owner/relayed.rs`): a reference older than CEN-I11's
+window at this tip is one no later block can admit, so the offer ends
+(`Answer::AgedOut`), its bytes go back to the key's bound, and no proof is
+run. An offer of such bytes to a node that is behind is refused at once
+rather than queued.
 
 An internal fault is never a verdict (`EngineFault`, `engine.rs`): the
 pool stopped, the pool could not judge the offer, the facts could not be
@@ -921,7 +941,7 @@ read, or the answer was a refusal carrying an admission. The handler
 surfaces it as `daemon.internal`, stage `submit` (`mod.rs`), the client's
 `Err` arm. A daemon defect is never converted into a wallet rebuild. An
 offer past its source's bound is not a fault: its queued offers hold the
-bound, and it is refused `submit.too-many-pending` (`NoVerdict`).
+bound, and it is refused `bound.queued` (`NoVerdict`).
 
 ### 4.3 The relay nudge
 
@@ -948,11 +968,11 @@ reads its inboxes again, the node's own before the outside one
 (`shekyl-mempool/src/owner/core.rs`; eight, sized on the floor device so a
 pass of such answers costs no more than one relayed proof). Two lanes share the workers: the chain's, served first and holding
 one worker nothing else takes, and the relayed lane, where every peer
-session, RPC connection and the operator is one source and sources take
+session, RPC client key and the operator is one source and sources take
 turns, one transaction each (A1; `lanes.rs:6-29`). Each source has its own
 bound and no shared figure refuses anyone. An RPC caller is bounded by its
-connection's bound and the lane's turns, and the connection ceiling
-bounds the sources. A queued offer keeps its bytes charged to that bound
+client key's bound and the lane's turns, and the enrolled keys bound the
+sources: a client cannot grow its queue by connecting again. A queued offer keeps its bytes charged to that bound
 until it is judged, so the bound is also the cap on a caller's queued
 offers: memory stays what it was, one message's worth per source.
 

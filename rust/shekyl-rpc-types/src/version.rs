@@ -203,8 +203,9 @@ pub const CORE_RPC_VERSION_MAJOR: u32 = 4;
 /// it is behind the chain or no proof worker is free, is delivered and not
 /// judged: the pool holds it in its turn, and the call answers at once.
 /// Offering the same bytes again answers `queued` until the verdict, then
-/// the verdict. A caller whose queued offers fill its share of the pool is
-/// refused with `submit.too-many-pending`. A 4.20 reader parses `queued`
+/// the verdict. The offer is the client key's: it outlives the session that
+/// made it. A key whose queued offers fill its share of the pool is
+/// refused with `bound.queued`. A 4.20 reader parses `queued`
 /// as an unknown verdict, its ambiguous arm, and offers the bytes again.
 pub const CORE_RPC_VERSION_MINOR: u32 = 21;
 /// `MAKE_CORE_RPC_VERSION(major, minor)` = `(major << 16) | minor`.

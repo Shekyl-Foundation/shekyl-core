@@ -537,11 +537,11 @@ mod tests {
         let processor = pool.processor_held();
         let name = ThreadName::new("test-stop").expect("a name");
         let rt = runtime(daemon_rpc_budget(), &name).expect("runs");
-        let conn = crate::submit::connection().expect("the pool is installed");
+        let client = crate::submit::client_place([1; 32]).expect("the pool is installed");
         let tx = submit_fixtures::tx_bytes(&provable_spend(1));
         let (answer, answered) = std::sync::mpsc::channel();
         let serve = rt.spawn(async move {
-            let _gone = answer.send(crate::submit::tx_submit(false, Some(conn), tx).await);
+            let _gone = answer.send(crate::submit::tx_submit(false, Some(client), tx).await);
         });
         let waited = answered.recv_timeout(Duration::from_millis(500));
         let (shutdown, _) = watch::channel(false);
