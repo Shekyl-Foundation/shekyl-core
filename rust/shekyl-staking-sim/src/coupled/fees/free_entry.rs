@@ -10,7 +10,6 @@ mod market;
 mod position;
 #[cfg(test)]
 mod tests;
-#[cfg(test)]
 mod zone;
 
 use super::{

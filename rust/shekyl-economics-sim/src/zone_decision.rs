@@ -5,6 +5,8 @@
 
 //! Selected zone and fee cells. See ZONE_DECISION_TABLE.md.
 
+#![cfg(test)]
+
 use super::*;
 use crate::fee_model::{FeeModel, StandardMultiplier};
 use crate::rung_mix::RungMix;

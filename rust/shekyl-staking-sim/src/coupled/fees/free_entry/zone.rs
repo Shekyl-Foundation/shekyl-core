@@ -5,6 +5,8 @@
 
 //! Price the honest zone snapshots at the provisional three-holder goal.
 
+#![cfg(test)]
+
 use super::*;
 use shekyl_archival_retention::MAX_SETTLEMENT_EPOCHS_PER_EMISSION as CAP;
 use shekyl_wire::transaction::{COINBASE_RESERVE, TX_WEIGHT_LIMIT};

@@ -8,13 +8,16 @@
 import csv
 import json
 import sys
-from collections import defaultdict
+from collections import Counter, defaultdict
+from itertools import product
 from pathlib import Path
 
 COIN = 10**9
 GB = 10**9
 DAY = 720
 RESERVE = 1386
+# coupled::SEEDS, pinned independently of the probe output.
+SEEDS = (0x5EED_1234, 0x1111_1111, 0x2222_2222)
 tables = defaultdict(list)
 
 
@@ -151,6 +154,25 @@ def economy(key, h, stuffed, bidder, extra):
         )
 
 
+def validate_books(books, cells):
+    # The fixed and zone-linked limits coincide in the inherited zone.
+    expected = {(*cell, limit) for cell in cells for limit in (148_614, cell[0] // 2 - RESERVE)}
+    groups = defaultdict(list)
+    for b in books:
+        groups[b["zone"], b["w_ref"], b["year"], b["limit"]].append(b)
+    if groups.keys() != expected:
+        raise ValueError(f"Unexpected or missing staking groups: {groups.keys() ^ expected}")
+    for key, rows in groups.items():
+        # Capacity is computed once per limit, before varying size or seed.
+        sizes = rows[0]["sizes"]
+        if any(row["sizes"] != sizes for row in rows):
+            raise ValueError(f"Inconsistent claim capacities for {key}")
+        want = Counter(product((1, 10, sizes[0]), SEEDS))
+        got = Counter((row["size"], row["seed"]) for row in rows)
+        if got != want:
+            raise ValueError(f"Size/seed mismatch for {key}: missing {want - got}, extra {got - want}")
+
+
 def book(b, honest):
     key = b["zone"], b["w_ref"], b["year"]
     r, a, r15, a15 = b["sizes"]
@@ -169,8 +191,6 @@ def book(b, honest):
     assert f["bond"] == 750_000_000 * b["size"]
     assert load["pairs"] == t["book"]["pairs"]
     assert t["book"]["pairs"] == 3 * block["purse"]["closed_at_least_epochs_ago"][2] + t["book"]["extra"]
-    assert b["limit"] in (148_614, b["zone"] // 2 - RESERVE)
-    assert b["size"] in (1, 10, r)
     assert 10 < r <= a <= 4096 and r15 <= a15 <= 4096
     combined = (block["weight"] / block["bpy"] + section + persona) if persona is not None else None
     add(
@@ -238,13 +258,8 @@ def main(source, out):
         for w in (1000, 1500, 3000, 13235)
         for y in (1, 10, 30)
     }
-    assert len(books) == 756
-    assert honest.keys() == {(b["zone"], b["w_ref"], b["year"]) for b in books}
-    seen = set()
+    validate_books(books, honest)
     for b in books:
-        key = (b["zone"], b["w_ref"], b["year"], b["limit"], b["size"], b["seed"])
-        assert key not in seen
-        seen.add(key)
         book(b, honest)
     out.mkdir(exist_ok=True, parents=True)
     for sheet, rows in tables.items():
