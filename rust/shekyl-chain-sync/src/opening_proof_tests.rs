@@ -273,7 +273,7 @@ fn headers_delivered_after_the_bound_do_not_extend_the_opening() {
 #[test]
 fn a_job_ends_at_the_last_header_the_opening_waits_for() {
     on_main(|sync, step, open, tip, when, mut block| {
-        let full = usize::try_from(HEADERS_PER_PROOF_JOB).expect("a count");
+        let full = HEADERS_PER_PROOF_JOB;
         open(sync, 1);
         let id = deadline_of(sync);
         let mut pows = headers_on(&mut block, tip.hash, when, 2 * full);
@@ -454,7 +454,7 @@ fn header_proof_jobs_are_capped() {
             let results = answer(&items);
             out = step(sync, Event::Proven { job, results });
         }
-        let full = usize::try_from(HEADERS_PER_PROOF_JOB).expect("a count");
+        let full = HEADERS_PER_PROOF_JOB;
         let mut expected = vec![full; 8];
         expected.extend([57, 195]);
         assert_eq!(sizes, expected);

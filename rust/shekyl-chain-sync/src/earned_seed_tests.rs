@@ -36,10 +36,12 @@ impl RelayRng for NoDraw {
 /// 2,300 headers above a tip at height 7 cross into the first branch seed,
 /// block 2048: the headers from 2113 on name it. The first jobs prove the
 /// headers under main's seed. Once those land, the seed header and the lag
-/// after it are proven, and the 195 headers under the branch seed are one
-/// job, inside the cap. Red edit: earn a seed per header, one job each.
+/// after it are proven, and the headers under the branch seed share that
+/// seed's jobs. A job also stops at [`crate::model::HEADERS_PER_PROOF_JOB`],
+/// so one job is what this fixture produces while 195 fits the cap, not
+/// what the test requires. Red edit: earn a seed per header, one job each.
 #[test]
-fn every_header_under_an_earned_seed_is_proven_in_one_job() {
+fn headers_under_an_earned_seed_share_that_seeds_jobs() {
     const COUNT: usize = 2_300;
     let rules = fixed(1, 64);
     let main = chain_of(8);
@@ -139,9 +141,13 @@ fn every_header_under_an_earned_seed_is_proven_in_one_job() {
             .expect("the run crosses the seed");
         let under_branch = usize::try_from(8 + COUNT as u64 - first_named).expect("a count");
         assert_eq!(
-            branch_jobs,
-            vec![under_branch],
-            "the headers under the branch seed were not proven in one job"
+            branch_jobs.iter().sum::<usize>(),
+            under_branch,
+            "a header under the branch seed was proved under another"
+        );
+        assert!(
+            branch_jobs.len() < under_branch,
+            "a seed was earned per header: {branch_jobs:?}"
         );
         // The run ends with its session, and so does what it offered. Red
         // edit: have `Sync::frontier` keep the last answer it gave.

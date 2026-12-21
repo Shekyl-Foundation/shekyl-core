@@ -22,7 +22,7 @@ use shekyl_types::{BlockCount, BlockHash, BlockHeight, PowHash, Timestamp};
 
 use crate::branch::{BranchView, Pending};
 use crate::model::{CloseCause, Command, HashClass, Job, ProveItem, Proved, Spent, Sync};
-use crate::peer::{seed_for, HeaderRequest, Run};
+use crate::peer::{HeaderRequest, Run};
 
 pub(crate) mod awaiting;
 mod bodies;
@@ -184,17 +184,6 @@ where
         let Some(session) = self.session_for_job(job.raw()) else {
             return Ok(());
         };
-        // A proof answered for this session's headers. The request has
-        // resolved for the opening once the run holds none still to prove
-        // (CS-Q2 step 8 (a)): a job is at most [`HEADERS_PER_PROOF_JOB`]
-        // headers, and one answered job says nothing of the next.
-        //
-        // [`HEADERS_PER_PROOF_JOB`]: crate::model::HEADERS_PER_PROOF_JOB
-        if let Some(peer) = self.peers.get_mut(&session) {
-            if peer.reply == crate::peer::HeaderReply::Waiting {
-                peer.reply = crate::peer::HeaderReply::Received;
-            }
-        }
         for result in results {
             match result {
                 Proved::Refused(refused) => {
@@ -319,52 +308,35 @@ where
     }
 
     fn plan_proof(&mut self, session: K, class: HashClass, out: &mut Vec<Command<K>>) {
-        let Some(peer) = self.peers.get(&session) else {
-            return;
+        let (class, seed, items) = {
+            let Some(peer) = self.peers.get(&session) else {
+                return;
+            };
+            let Some(run) = peer.run.as_ref() else {
+                return;
+            };
+            let Some(window) = run.proof_window(peer.owed) else {
+                return;
+            };
+            let class = if run.is_evidence() {
+                HashClass::Evidence
+            } else {
+                class
+            };
+            let attempt = run.chain.attempt;
+            let items = window
+                .headers
+                .iter()
+                .map(|checked| ProveItem {
+                    pow: checked.pow.write(),
+                    seed: checked.seed,
+                    target: checked.target,
+                    attempt,
+                    rule_set: checked.rule,
+                })
+                .collect();
+            (class, window.seed, items)
         };
-        let owed = peer.owed;
-        let Some(run) = peer.run.as_ref() else {
-            return;
-        };
-        if run.proof().is_some() || run.chain.proven >= run.chain.checked.len() {
-            return;
-        }
-        let class = if run.is_evidence() {
-            HashClass::Evidence
-        } else {
-            class
-        };
-        let Some(seed) = seed_for(run, run.chain.proven) else {
-            return;
-        };
-        let attempt = run.chain.attempt;
-        let mut items = Vec::new();
-        let unproven = &run.chain.checked[run.chain.proven..];
-        for (offset, checked) in unproven
-            .iter()
-            .take(usize::try_from(crate::model::HEADERS_PER_PROOF_JOB).unwrap_or(usize::MAX))
-            .enumerate()
-        {
-            // One job borrows one seed's cache: the batch ends where the
-            // seed changes, or where the next one is not earned yet. It
-            // holds at most `HEADERS_PER_PROOF_JOB` headers (CS-Q2 step 3).
-            if seed_for(run, run.chain.proven + offset) != Some(seed) {
-                break;
-            }
-            items.push(ProveItem {
-                pow: checked.pow.write(),
-                seed: checked.seed,
-                target: checked.target,
-                attempt,
-                rule_set: checked.rule,
-            });
-            // The opening waits for this header and for none after it. A
-            // job answers all at once, so a header delivered later that
-            // shared its job would extend the wait (CS-Q2 step 8 (b)).
-            if owed.is_some_and(|owed| owed.hash == checked.hash) {
-                break;
-            }
-        }
         let id = self.next_id;
         self.next_id = self.next_id.saturating_add(1);
         let armed = self

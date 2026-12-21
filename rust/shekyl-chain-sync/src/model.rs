@@ -59,11 +59,16 @@ pub const ALARM_RETRY: Duration = Duration::from_secs(1);
 /// where the seed changes, so an epoch proved from its first height is a
 /// whole number of jobs. Replaced by a derivation from the floor device's
 /// measured hash time (`docs/FOLLOWUPS.md`).
-pub const HEADERS_PER_PROOF_JOB: u64 = 256;
+///
+/// A `usize` because a job is a slice of the run.
+pub const HEADERS_PER_PROOF_JOB: usize = 256;
 
+// The epoch's block count is a `u64`, and `TryFrom<usize>` is not const.
+// The literal is that count; the equality keeps it from drifting from
+// `HEADERS_PER_PROOF_JOB`.
 const _: () = assert!(
-    shekyl_difficulty::SEEDHASH_EPOCH_BLOCKS.is_multiple_of(HEADERS_PER_PROOF_JOB),
-    "a proof job divides the seed epoch"
+    HEADERS_PER_PROOF_JOB == 256 && shekyl_difficulty::SEEDHASH_EPOCH_BLOCKS.is_multiple_of(256),
+    "a proof job holds headers and divides the seed epoch"
 );
 
 /// The evidence a latch write carries ([`Command::RaiseAlarm`]).

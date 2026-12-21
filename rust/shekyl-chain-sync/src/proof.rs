@@ -168,9 +168,11 @@ where
 }
 
 /// Fire the opening's deadline (CS-Q2 step 8), as the owner's timer
-/// would. Past it the opening waits only for the headers its sessions'
-/// runs are proving, and [`drive`] answers those proofs, so the opening
-/// has resolved when this returns unless a proof is left unanswered.
+/// would. [`drive`] retires `Prove` commands this event produced. A proof
+/// already in flight was commanded by an earlier event, so it is not among
+/// them: a run that still owes headers leaves the opening
+/// [`crate::model::Opening::Proving`]. Callers with nothing in flight
+/// resolve here, because an empty owed set settles in the same event.
 /// Nothing when no opening is unresolved.
 pub(crate) fn resolve_opening<'id, H, R>(sync: &mut Sync<u8, R>, main: &H) -> Vec<Command<u8>>
 where
