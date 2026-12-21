@@ -8,6 +8,7 @@
 use super::{Earned, Snapshot};
 use shekyl_archival_retention::{
     emission_wire::{ArchivalRewardEmissionVin, MembershipOnlyBacking},
+    persona_shape::PERSONA_OUTPUTS,
     ArchivalBondPostVin, HoldingsDescriptor, ENDPOINT_BYTES,
 };
 use shekyl_tx_weight::{
@@ -64,7 +65,7 @@ impl Prices {
     fn beside(self, spends: usize, input: usize, fee: u64) -> usize {
         predict_weight_with_extra_input(
             InputCount::clamped(spends),
-            OutputCount::clamped(MIN_NON_COINBASE_OUTPUTS),
+            OutputCount::clamped(PERSONA_OUTPUTS),
             self.layers,
             fee,
             input,
@@ -108,8 +109,8 @@ impl Prices {
         let input =
             weight::BesideSpend::new(weight::release_input_len(bond), weight::pqc_auth_weight())
                 .unwrap();
-        // H21 still requires a spend. Its field model sizes a proof even
-        // for zero spends. SL-D13 writes the empty proof's length only.
+        // Historical §§11–12 only. The spendless release wrote the empty
+        // proof's length where the weight model sizes a proof even at zero.
         let proof = weight::fcmp_proof_len(0, self.layers);
         self.price(|fee| {
             weight::spend_weight_beside(0, MIN_NON_COINBASE_OUTPUTS, self.layers, fee, input)
@@ -208,8 +209,8 @@ fn alpha13_tip_prices_the_separate_backing_comparison() {
             (20_387, 1_891_996_000), // Two-input drain
             (27_817, 2_581_529_000), // Release before any claim
             (41_213, 3_824_732_000), // SL-D13 net mint
-            (10_696, 992_632_000),   // SL-D13 spendless release
-            (33_859, 3_142_251_000), // SL-D13 four-input drain
+            (10_696, 992_632_000),   // Historical spendless release
+            (33_859, 3_142_251_000), // Historical four-input drain
         ]
     );
 }

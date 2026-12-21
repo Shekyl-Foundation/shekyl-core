@@ -3,13 +3,16 @@
 // All rights reserved.
 // BSD-3-Clause
 
-//! SL-D13 is the market design. Separate backing models reusing the
-//! existing engine components unchanged. Both use the maximal backing
-//! reservation from emission_budget before pricing the actual vin.
+//! SL-D13 uses the landed persona counts. Separate backing models the
+//! pre-SL-D13 engine components. Both reserve the maximal backing
+//! before pricing the actual vin, as in the private emission_budget.
 //! The old spendless-release experiment stays in the parent module.
 
 use super::*;
-use shekyl_archival_retention::MAX_BACKING_PROOF_BYTES;
+use shekyl_archival_retention::{
+    persona_shape::{CLAIM_PUBLIC_OUTPUTS, PERSONA_SPENDS},
+    MAX_BACKING_PROOF_BYTES,
+};
 use shekyl_tx_weight::{max_spends_beside, BesideSpend, NonCoinbaseOutputs};
 use shekyl_wire::transaction::TX_WEIGHT_LIMIT;
 
@@ -23,13 +26,16 @@ pub enum Shape {
 
 impl Shape {
     fn outputs(self) -> usize {
-        MIN_NON_COINBASE_OUTPUTS + usize::from(self == Self::SeparateBacking)
+        match self {
+            Self::SlD13 => PERSONA_OUTPUTS,
+            Self::SeparateBacking => MIN_NON_COINBASE_OUTPUTS + 1,
+        }
     }
 
     fn reserved_spends(self) -> usize {
         match self {
             Self::SeparateBacking => 1,
-            Self::SlD13 => 2,
+            Self::SlD13 => PERSONA_SPENDS,
         }
     }
 
@@ -113,8 +119,8 @@ impl Prices {
         self.price(|fee| self.beside(coins, weight::release_input_len(bond), fee))
     }
 
-    /// The separate-backing comparison reserves its entire claims budget when checking
-    /// the spend count, even for an emission much smaller than that budget.
+    /// Separate backing reserves the full claims budget for the spend
+    /// count even when the actual emission is smaller.
     pub(in super::super) fn fee_spend_limit(self, shape: Shape) -> usize {
         let room = shape.input_room();
         let mut body = room - 1;
@@ -177,10 +183,12 @@ impl Prices {
         let tx = match shape {
             Shape::SeparateBacking => self.price(|fee| bytes(fee, varint_len(gross))),
             Shape::SlD13 => {
-                // At a width discontinuity #1908 pays the first fee whose
+                // One public output replaces one confidential zero in the weight.
+                const { assert!(CLAIM_PUBLIC_OUTPUTS == 1) };
+                // At a width discontinuity the engine pays the first fee whose
                 // assumed width covers the actual net output. Its weight
                 // can then be one byte smaller than the price basis.
-                let mut tx = (1..=varint_len(gross)).find_map(|w| {
+                let mut tx = (varint_len(0)..=varint_len(gross)).find_map(|w| {
                     let q = self.price(|fee| bytes(fee, w));
                     (varint_len(gross.saturating_sub(q.fee)) <= w).then_some(q)
                 })?;

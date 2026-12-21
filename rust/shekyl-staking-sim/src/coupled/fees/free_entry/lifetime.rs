@@ -10,7 +10,9 @@ use super::{
     *,
 };
 use crate::coupled::fees::claims::{expired, lag};
-use shekyl_archival_retention::MAX_SETTLEMENT_EPOCHS_PER_EMISSION as CAP;
+use shekyl_archival_retention::{
+    persona_shape::PERSONA_SPENDS, MAX_SETTLEMENT_EPOCHS_PER_EMISSION as CAP,
+};
 use shekyl_wire::transaction::TX_WEIGHT_LIMIT;
 
 #[derive(Clone, Copy, Default, Serialize)]
@@ -103,8 +105,8 @@ pub(super) fn simulate(
     let bond = p.bond();
     let send = prices.ordinary(1);
     let post = prices.post(&p.holdings, bond);
-    let quoted_release = prices.wallet_release(2, bond);
-    let drain = prices.ordinary(2);
+    let quoted_release = prices.wallet_release(PERSONA_SPENDS, bond);
+    let drain = prices.ordinary(PERSONA_SPENDS);
     if [send, post, quoted_release, drain]
         .iter()
         .any(|tx| tx.weight > TX_WEIGHT_LIMIT as u64)

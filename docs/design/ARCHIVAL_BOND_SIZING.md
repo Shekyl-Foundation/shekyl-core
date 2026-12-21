@@ -1,6 +1,6 @@
 # Archival bond sizing: Round 0 note for investigation
 
-**Status: OPEN, Round 0 — reopened 2026-12-16 (Rick): the alpha.14 cut waits for this round's ruling and its build** ([`ALPHA_14_STAKING_PLAN.md`](ALPHA_14_STAKING_PLAN.md)). The market bond’s shape and price remain open. ABS-D2 records the superseded interim coverage criterion for the run in §9. ABS-D1 fixes the separate complete-tree bond for the alpha.14 wipe. The build is pending. The original market analysis read `dev` at `27a832cf81`; the reader inventory below uses `fba5e34581`. The economy figures are from #1476's derived table (`economies_table.csv`) at `920594b8e4`, its A-honest rows at N = 90 on the baseline; section 5 restates every figure it uses, so the note does not depend on that table.
+**Status: OPEN, Round 0 — reopened 2026-12-16 (Rick): the alpha.14 cut waits for this round's ruling and its build** ([`ALPHA_14_STAKING_PLAN.md`](ALPHA_14_STAKING_PLAN.md)). The market bond’s shape and price remain open. ABS-D2 records the superseded interim coverage criterion for the run in §9. ABS-D1 fixes the separate complete-tree bond for the alpha.14 wipe. The tree bond and SL-D13 transaction shapes landed in #1908 at `84bd3bcb39`. The original market analysis read `dev` at `27a832cf81`; the reader inventory below uses `96bb663e8a`. The economy figures are from #1476's derived table (`economies_table.csv`) at `920594b8e4`, its A-honest rows at N = 90 on the baseline; section 5 restates every figure it uses, so the note does not depend on that table.
 
 **Update 2026-12-19.** The [input census](ECONOMICS_SIM_INPUTS.md)
 traces the old holder and fee projections to fixed populations. The
@@ -399,7 +399,7 @@ This is the mapping §5 questions. It was recorded in the retired identity-set d
 **Historical shapes, 2026-12-20.** Both this table and §12 omit the
 Principal's funding send and use the spendless release with four drain
 inputs on an ordinary exit. The [revised comparison](#funding-the-exit-at-entry-2026-12-20)
-will reprice these legs after the amended shapes land.
+reprices these legs with the transaction shapes in #1908.
 
 **Population qualification, 2026-12-19.** The 76,621 projected
 personas, traffic, individual balances, recovery times and fee ratios
@@ -818,16 +818,50 @@ claims cover release and drain. Also check each transaction against
 its spendable sources, including cover and unused fee cash. Report
 exit affordability separately from the time to recover costs.
 
-**Market claim design, ruled 2026-12-20.** The market claim is
-unbuilt on `dev` at `e4c9a8c6b5` and has never run on a testnet.
-The [alpha.14 plan](ALPHA_14_STAKING_PLAN.md) lists the mint fee
-under SL-D13 and CEN-H22. Use the amended SL-D13 design as the
-default, including the two-spend release in
+**SL-D13 default, ruled 2026-12-20 and checked after merge.**
 [#1908](https://github.com/Shekyl-Foundation/shekyl-core/pull/1908)
-at `eed474564f`, open when read. Recheck the implementation when
-it merges. The **SUPERSEDED** default at `676dd2d3fb` used the
-separate-backing comparison. Its funding constraint informs the
-design of the claim builder.
+landed at `84bd3bcb39` on 2026-12-21. Its tree matches the reviewed
+head `eed474564f`. The claim pays its fee from the mint (CEN-H22).
+The release spends the persona's two coins alongside the bond input
+(CEN-H21). The exit drain takes two inputs. These are simulated
+markets. The [alpha.14 plan](ALPHA_14_STAKING_PLAN.md) still owns
+the testnet check. The **SUPERSEDED** default at `676dd2d3fb` used
+the separate-backing comparison.
+
+**Parity prediction, 2026-12-21, before the run (`edd5d1ad66`).**
+Taking the counts directly from the landed code should preserve all
+2,970 rows at `1f78072060` and the §12 thin-market digest.
+
+**Prediction held.** All 2,970 rows reproduced byte for byte,
+including the default run with no arguments. The combined digest
+still starts `e289ddd9b99c` and the thin-market digest still starts
+`968c50670ae8`. The schedule and repeated-submission findings below
+therefore stand after the merge.
+
+**Engine check, 2026-12-21.** The default reads `PERSONA_SPENDS`,
+`PERSONA_OUTPUTS` and `CLAIM_PUBLIC_OUTPUTS` from
+`shekyl_archival_retention::persona_shape`. The model requires the
+next leg to spend every output of the last one and the claim to
+have one public reward. The engine keeps its fee and budget code
+private. The sim uses the shared encoders, weight and fee functions.
+
+I compared the sim with the engine at `33171463ac` in temporary
+tests inside each crate. The engine used `emission_input_len`,
+`PLaneShape::price` and the claims size budget plus its tag and
+length. The sim independently encoded and priced the same legs.
+All 288 cases agreed on the framed input budget (119,185 bytes)
+and on both weight and fee for post, claim, release and exit drain.
+
+Use compact holdings of shard 1 or shards 1 through 4,096, all
+credited at epoch 0 with scarcity 1,000,000 per shard. Use a bond
+of 0.75 SKL per shard, one post spend and the SL-D13 pair thereafter.
+Cross depths 3 through 14 with Standard rates 1,332,
+27,306 and 92,804 and gross rewards of 10,000,000,000, 2³⁵,
+2³⁵ + 1,000,000,000 and 2⁴² atomic units. The sim regression
+`sl_d13_matches_the_landed_engine_at_the_alpha13_quote` pins
+the single-shard case at the first reward, three layers and 92,804.
+This comparison checks pricing and encoding. It does not exercise submission,
+confirmation or market participation on a testnet.
 
 Report an early departure, a stake too small to claim, full slash
 (no bond return or release), and late thin pay separately. Price the
@@ -836,12 +870,12 @@ and exit rates. Report `never` within the stated life where appropriate.
 
 **Transaction shapes by revision.** SL-D13 deducts the claim fee
 from the mint. Separate backing models assembling a claim from
-existing engine components unchanged. It requires a fee spend
-before the mint becomes available.
+the engine components at `e4c9a8c6b5`, before #1908. It requires
+a fee spend before the mint becomes available.
 
 | Basis | Principal funding send | Bond post | Claim | Release | Exit drain |
 | --- | --- | --- | --- | --- | --- |
-| SL-D13 default, #1908 at `eed474564f` | Ordinary Standard send to one persona | 1 spend | 2 spends plus emission | 2 spends plus bond | 2 spends, including after full slash |
+| SL-D13 default, #1908 at `84bd3bcb39` | Ordinary Standard send to one persona | 1 spend | 2 spends plus emission | 2 spends plus bond | 2 spends, including after full slash |
 | Separate-backing comparison | Ordinary Standard send to one persona | 1 spend | 1 fee spend plus emission on the first claim | 2 spends before a claim, 4 after one, plus bond | 2 spends, 4 after a claim and full slash |
 | Historical §§11–12, including #1920 and the paired carry run | Omitted | 1 spend | 2 spends plus emission | Bond alone | 4 spends, 2 after full slash |
 
@@ -1169,7 +1203,7 @@ a minimally funded persona cannot pay its first fee at the
 [alpha.13 quote](ECONOMICS_SIM_PRODUCTION_REBASE.md) §5.42, and
 even a funded first claim leaves too many inputs for a second in
 the sampled markets. This supports SL-D13. The
-[wallet lane](../FOLLOWUPS.md) owns claim construction.
+[wallet lane](../FOLLOWUPS.md) owns the funding disclosure.
 
 At Standard 92,804 and three proof layers, the one-floor model
 reserves 2.581529 SKL for release. With the largest cover below
@@ -1179,7 +1213,7 @@ the 1.891996 SKL drain raises this bound only to 2.611762500 SKL.
 A one-shard claim needs 3.363032 SKL plus change. The first-fee
 prediction held for both one and ten floors.
 
-The comparison models `DesignatedBacking::fee_exclusion`,
+The pre-#1908 comparison models `DesignatedBacking::fee_exclusion`,
 `emission_fee_spend_limit` and `select_exit_funding`. After a
 successful separate-fee claim the backing, mint and two change
 outputs leave three fee inputs after excluding the next backing.

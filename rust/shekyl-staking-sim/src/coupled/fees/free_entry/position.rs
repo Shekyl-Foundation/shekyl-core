@@ -8,6 +8,7 @@
 //! comparison excludes the newest coin from the fee sweep.
 use super::{Prices, Shape, Tx};
 use serde::Serialize;
+use shekyl_archival_retention::persona_shape::{PERSONA_OUTPUTS, PERSONA_SPENDS};
 use shekyl_tx_weight::MIN_NON_COINBASE_OUTPUTS as MIN;
 use shekyl_wire::transaction::TX_WEIGHT_LIMIT;
 
@@ -40,21 +41,24 @@ pub(super) struct Exit {
     pub blocked: Option<Refusal>,
 }
 
+// SL-D13 spends every output from the previous leg.
+const _: () = assert!(PERSONA_OUTPUTS == PERSONA_SPENDS);
+
 impl Position {
     pub fn new(shape: Shape, bond: u64, liquid: u64) -> Self {
         Self {
             shape,
             bond,
             liquid,
-            coins: MIN,
-            backing: liquid.div_ceil(MIN as u64),
+            coins: PERSONA_OUTPUTS,
+            backing: liquid.div_ceil(PERSONA_OUTPUTS as u64),
         }
     }
 
     pub fn spends(self) -> usize {
         match self.shape {
             Shape::SeparateBacking => self.coins - 1,
-            Shape::SlD13 => self.coins,
+            Shape::SlD13 => PERSONA_SPENDS,
         }
     }
 
@@ -86,8 +90,10 @@ impl Position {
     }
 
     pub fn exit(self, prices: Prices, slashed: bool) -> Exit {
+        // SL-D13 spends the entire pair on each leg. Only the historical
+        // comparison can leave extra coins to drain after a full slash.
         let release = (!slashed).then(|| prices.wallet_release(self.coins, self.bond));
-        let drain = prices.ordinary(if slashed { self.coins } else { MIN });
+        let drain = prices.ordinary(if slashed { self.coins } else { PERSONA_SPENDS });
         let release_fee = release.map_or(0, |tx| tx.fee);
         let available = self.liquid + if slashed { 0 } else { self.bond };
         let required = release_fee + drain.fee + MIN as u64;
@@ -98,7 +104,7 @@ impl Position {
             .any(|tx| tx.weight > TX_WEIGHT_LIMIT as u64)
         {
             Some(Refusal::Weight)
-        } else if release.is_some() && available < release_fee + MIN as u64 {
+        } else if release.is_some() && available < release_fee + PERSONA_OUTPUTS as u64 {
             Some(Refusal::Release)
         } else if missing > 0 {
             Some(Refusal::Drain)
@@ -125,7 +131,7 @@ mod tests {
         let prices = Prices::at_depth(3, 92_804);
         let p = steady(1, 10_000_000_000);
         let bond = p.bond();
-        let funds = prices.wallet_release(2, bond).fee + bond - 1;
+        let funds = prices.wallet_release(PERSONA_SPENDS, bond).fee + bond - 1;
         for shape in [Shape::SeparateBacking, Shape::SlD13] {
             let mut pos = Position::new(shape, bond, funds);
             let tx = prices

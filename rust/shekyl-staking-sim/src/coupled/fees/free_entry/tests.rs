@@ -256,3 +256,34 @@ fn default_claim_uses_the_ruled_design_and_names_both_shapes() {
     assert_eq!(json!(Shape::SlD13), "sl_d13");
     assert_eq!(json!(Shape::SeparateBacking), "separate_backing");
 }
+
+/// Same reference case as the engine cross-check in ABS §13. Exercise
+/// the free-entry pricer, including the framed claim and spend budget.
+#[test]
+fn sl_d13_matches_the_landed_engine_at_the_alpha13_quote() {
+    use shekyl_archival_retention::persona_shape::PERSONA_SPENDS;
+
+    let prices = Prices::at_depth(3, 92_804);
+    let p = steady(1, 10_000_000_000);
+    let shape = Shape::default();
+    let fit = prices.claim_fit(shape, &p.holdings, &p.earned);
+    assert_eq!(fit["framed_input_room"], 119_185);
+    let claim = prices
+        .wallet_claim(shape, &p.holdings, &[&p.earned[0]], PERSONA_SPENDS)
+        .unwrap();
+    let legs = [
+        prices.post(&p.holdings, p.bond()),
+        claim,
+        prices.wallet_release(PERSONA_SPENDS, p.bond()),
+        prices.ordinary(PERSONA_SPENDS),
+    ];
+    assert_eq!(
+        legs.map(|tx| (tx.weight, tx.fee)),
+        [
+            (24_923, 2_312_955_000),
+            (41_213, 3_824_732_000),
+            (27_817, 2_581_529_000),
+            (20_387, 1_891_996_000),
+        ]
+    );
+}
