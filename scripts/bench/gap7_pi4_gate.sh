@@ -56,7 +56,10 @@ OUT_DIR="${REPO_ROOT}/docs/benchmarks"
 PHASE="${1:-}"
 if [[ "${PHASE}" == zone ]]; then
   shift
-  exec python3 "${SCRIPT_DIR}/gap7_zone_capture.py" "$@"
+  # BA-T49 takes this same host-local lock for each network sampling window.
+  lock_dir="${XDG_CACHE_HOME:-$HOME/.cache}/shekyl-floor-bench"
+  mkdir -p "$lock_dir"
+  exec flock -x "$lock_dir/measurement.lock" python3 "${SCRIPT_DIR}/gap7_zone_capture.py" "$@"
 fi
 FILTER="${2:-}"
 if [[ -z "${PHASE}" ]] || [[ ! "${PHASE}" =~ ^(pins|rust)$ ]]; then
