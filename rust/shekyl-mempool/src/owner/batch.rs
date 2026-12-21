@@ -149,9 +149,12 @@ impl Owner {
         });
     }
 
-    /// The tip moved. Kept proof results go, and one reconcile round runs.
+    /// The tip moved. Kept proof results go, one reconcile round runs, and
+    /// the callers' waiting offers are asked their age again
+    /// ([`Self::end_aged_offers`]).
     pub(super) fn tip_moved(&mut self, reply: Sender<TipDone>) {
         self.kept.clear();
+        self.ages_moved = true;
         if self.reconcile.is_some() {
             self.tip_waiting.push(reply);
             return;

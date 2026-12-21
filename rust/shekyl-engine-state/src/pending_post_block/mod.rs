@@ -189,7 +189,7 @@ pub enum PendingPostState {
         /// send (WI-3 R2-1 clock; not an ordinal).
         at: ChainCount,
         /// Total send attempts (first send inclusive); bumped on every
-        /// byte-identical resubmit, bounded by the driver's attempt budget.
+        /// byte-identical resubmit, bounded by the record's end date.
         attempts: u32,
     },
 }
@@ -801,32 +801,6 @@ impl PendingPostBlock {
         true
     }
 
-    /// Transition `persona`'s live claim into
-    /// [`PendingPostState::Dispatched`] (or bump its attempt counter on a
-    /// byte-identical resubmit) — the claim twin of
-    /// [`Self::mark_dispatched`], same seal-before-send discipline. Returns
-    /// the post-transition attempt count and the transitioned claim, or
-    /// `None` when the persona has no live claim.
-    #[must_use]
-    pub fn mark_claim_dispatched(
-        &mut self,
-        persona: &PCanonicalId,
-        at: ChainCount,
-    ) -> Option<(u32, &PendingEmissionClaim)> {
-        let claim = self.claims.iter_mut().find(|c| &c.persona == persona)?;
-        let attempts = match &mut claim.state {
-            PendingPostState::Pending => {
-                claim.state = PendingPostState::Dispatched { at, attempts: 1 };
-                1
-            }
-            PendingPostState::Dispatched { attempts, .. } => {
-                *attempts = attempts.saturating_add(1);
-                *attempts
-            }
-        };
-        Some((attempts, &*claim))
-    }
-
     /// Remove `persona`'s live claim (confirmation retire, or terminal-
     /// reject prune). As with [`Self::remove_post`], removal *is* the
     /// byte-prune, the reservation release, and the epoch-dedup release in
@@ -851,31 +825,6 @@ impl PendingPostBlock {
         true
     }
 
-    /// Transition `persona`'s live drain into [`PendingPostState::Dispatched`]
-    /// (or bump its attempt counter on a byte-identical resubmit) — the drain
-    /// twin of [`Self::mark_dispatched`], same seal-before-send discipline.
-    /// Returns the post-transition attempt count and the transitioned drain,
-    /// or `None` when the persona has no live drain.
-    #[must_use]
-    pub fn mark_drain_dispatched(
-        &mut self,
-        persona: &PCanonicalId,
-        at: ChainCount,
-    ) -> Option<(u32, &PendingDrain)> {
-        let drain = self.drains.iter_mut().find(|d| &d.persona == persona)?;
-        let attempts = match &mut drain.state {
-            PendingPostState::Pending => {
-                drain.state = PendingPostState::Dispatched { at, attempts: 1 };
-                1
-            }
-            PendingPostState::Dispatched { attempts, .. } => {
-                *attempts = attempts.saturating_add(1);
-                *attempts
-            }
-        };
-        Some((attempts, &*drain))
-    }
-
     /// Remove `persona`'s live drain (confirmation retire, or terminal-reject
     /// prune). As with [`Self::remove_post`], removal *is* the byte-prune and
     /// the reservation release in one seal; idempotent under crash-replay
@@ -887,12 +836,9 @@ impl PendingPostBlock {
         Some(self.drains.remove(idx))
     }
 
-    /// Remove `persona`'s live `Release` exit — the terminal-reject release
-    /// (the `submit_release` seam prunes the record it just sealed when the
-    /// daemon's FIRST-send verdict is `RejectedTerminal`: a definite refusal
-    /// means the bytes were never admitted or relayed, so holding the
-    /// reservation would brick the persona's one-live-exit lane on a
-    /// transaction that cannot confirm). Removal *is* the byte-prune and the
+    /// Remove `persona`'s live `Release` exit: the `submit_release` seam
+    /// drops the record it just sealed when nothing left the wallet. A
+    /// daemon's verdict never removes one (BD-Q3 Rule 2). Removal *is* the byte-prune and the
     /// reservation release in one seal — the generation bump makes the
     /// release visible to any assembly snapshotted across it; idempotent
     /// under crash-replay (`None` when absent).
@@ -903,41 +849,57 @@ impl PendingPostBlock {
         Some(self.releases.remove(idx))
     }
 
-    /// WI-3 §3.3 step 2 — transition `persona`'s post into
-    /// [`PendingPostState::Dispatched`] with `attempts = 1`, or bump its
-    /// attempt counter (saturating) if it is already dispatched (the
-    /// byte-identical resubmit path, §3.4). Returns the post-transition
-    /// attempt count **and a reference to the transitioned post**, or `None`
-    /// if the persona has no live post.
-    ///
-    /// Returning the post (not just the count) lets the dispatch driver lift
-    /// the sealed bytes it must re-send from the *same* lookup that performed
-    /// the transition — no second `posts` scan to re-find the record it just
-    /// mutated.
+    /// Mark one offer of `persona`'s `kind` record to the daemon (WI-3 §3.3
+    /// step 2, §3.4): a post never sent becomes
+    /// [`PendingPostState::Dispatched`] with `attempts = 1`, and a record
+    /// already sent counts one attempt more (saturating). A claim, a drain
+    /// and an exit are sealed already sent, so only their attempts move.
+    /// Returns the attempt count, or `None` when no such record is live.
     ///
     /// A pure in-memory mutation: the caller (the locked `PendingPostStore`
     /// write path) seals the whole block **before any network send**.
     #[must_use]
-    pub fn mark_dispatched(
+    pub fn mark_offered(
         &mut self,
+        kind: RecordKind,
         persona: &PCanonicalId,
         at: ChainCount,
-    ) -> Option<(u32, &PendingBondPost)> {
-        let post = self.posts.iter_mut().find(|p| &p.persona == persona)?;
-        let attempts = match &mut post.state {
+    ) -> Option<u32> {
+        let state = match kind {
+            RecordKind::Post => self
+                .posts
+                .iter_mut()
+                .find(|record| &record.persona == persona)
+                .map(|record| &mut record.state),
+            RecordKind::Claim => self
+                .claims
+                .iter_mut()
+                .find(|record| &record.persona == persona)
+                .map(|record| &mut record.state),
+            RecordKind::Drain => self
+                .drains
+                .iter_mut()
+                .find(|record| &record.persona == persona)
+                .map(|record| &mut record.state),
+            RecordKind::Release => self
+                .releases
+                .iter_mut()
+                .find(|record| &record.persona == persona)
+                .map(|record| &mut record.state),
+        }?;
+        Some(match state {
             PendingPostState::Pending => {
-                post.state = PendingPostState::Dispatched { at, attempts: 1 };
+                *state = PendingPostState::Dispatched { at, attempts: 1 };
                 1
             }
             PendingPostState::Dispatched { attempts, .. } => {
-                // `at` is NOT updated on resubmit: it records the tip the
-                // due-check *first* fired against (the dispatch fact), and a
-                // resubmit re-sends the same bytes, not a new dispatch.
+                // `at` is NOT updated on a later offer: it records the tip
+                // the first send went out at, and an offer re-sends the same
+                // bytes, not a new dispatch.
                 *attempts = attempts.saturating_add(1);
                 *attempts
             }
-        };
-        Some((attempts, &*post))
+        })
     }
 
     /// WI-3 §3.5 / §3.6 — remove `persona`'s post (confirmation retire, or
@@ -1716,12 +1678,11 @@ mod tests {
         let mut block = PendingPostBlock::empty();
         assert!(block.push_post(post(0xAA, &[1, 2])));
         assert_eq!(
-            block
-                .mark_dispatched(
-                    &PCanonicalId::from_bytes([0xAA; 32]),
-                    ChainCount::from_raw(1_012)
-                )
-                .map(|(attempts, _)| attempts),
+            block.mark_offered(
+                RecordKind::Post,
+                &PCanonicalId::from_bytes([0xAA; 32]),
+                ChainCount::from_raw(1_012)
+            ),
             Some(1)
         );
         let bytes = block.to_postcard_bytes().expect("encode");
@@ -1812,48 +1773,62 @@ mod tests {
         ));
     }
 
-    /// §3.3 — first `mark_dispatched` transitions Pending→Dispatched with
-    /// `attempts = 1`; each subsequent call is the resubmit path: `attempts`
-    /// bumps, `at` (the first-dispatch tip) does NOT move.
+    /// §3.3/§3.4: the first offer moves a post to `Dispatched` with one
+    /// attempt, a later one counts another and leaves `at` at the first
+    /// send. A claim, a drain and an exit are sealed already sent, so an
+    /// offer of one only counts. No record of the kind: `None`.
     #[test]
-    fn mark_dispatched_transitions_then_bumps_attempts_without_moving_at() {
+    fn an_offer_is_counted_on_every_kind_and_the_first_send_keeps_its_tip() {
         let persona = PCanonicalId::from_bytes([0xAA; 32]);
+        let first = ChainCount::from_raw(500);
         let mut block = PendingPostBlock::empty();
         assert!(block.push_post(post(0xAA, &[1])));
-
         assert_eq!(
-            block
-                .mark_dispatched(&persona, ChainCount::from_raw(500))
-                .map(|(attempts, _)| attempts),
+            block.mark_offered(RecordKind::Post, &persona, first),
             Some(1)
         );
-        // Resubmit at a later tip: attempts bump, `at` stays at first send. The
-        // returned post reflects the just-applied transition (same lookup).
-        let (attempts, post) = block
-            .mark_dispatched(&persona, ChainCount::from_raw(510))
-            .expect("live post");
-        assert_eq!(attempts, 2);
-        assert_eq!(
-            post.state,
-            PendingPostState::Dispatched {
-                at: ChainCount::from_raw(500),
-                attempts: 2
-            }
-        );
-        assert_eq!(
-            block.posts()[0].state,
-            PendingPostState::Dispatched {
-                at: ChainCount::from_raw(500),
-                attempts: 2
-            }
-        );
-        // No live post for an unknown persona.
-        assert!(block
-            .mark_dispatched(
-                &PCanonicalId::from_bytes([0xEE; 32]),
-                ChainCount::from_raw(1)
-            )
-            .is_none());
+        for (seal, kind) in [
+            (
+                block.seal_claim(claim(0xAA, &[2]), first, block.generation()),
+                RecordKind::Claim,
+            ),
+            (
+                block.seal_drain(drain(0xAA, &[3]), first, block.generation()),
+                RecordKind::Drain,
+            ),
+            (
+                block.seal_release(release(0xAA, &[4]), first, block.generation()),
+                RecordKind::Release,
+            ),
+        ] {
+            assert_eq!(seal, SealAdmission::Admit, "{kind:?}");
+        }
+        for kind in [
+            RecordKind::Post,
+            RecordKind::Claim,
+            RecordKind::Drain,
+            RecordKind::Release,
+        ] {
+            assert_eq!(
+                block.mark_offered(kind, &persona, ChainCount::from_raw(510)),
+                Some(2),
+                "{kind:?}"
+            );
+            let record = block.sealed_record(kind, &persona).expect("live");
+            assert_eq!(
+                record.state,
+                PendingPostState::Dispatched {
+                    at: first,
+                    attempts: 2
+                },
+                "{kind:?}"
+            );
+            assert_eq!(
+                block.mark_offered(kind, &PCanonicalId::from_bytes([0xEE; 32]), first),
+                None,
+                "{kind:?}: no record of another persona"
+            );
+        }
     }
 
     /// §3.5/§3.6 (R2-4) — removal retires the record, prunes the held bytes,
@@ -1984,9 +1959,7 @@ mod tests {
 
         // Seal-before-send transition + round-trip through postcard.
         assert_eq!(
-            block
-                .mark_claim_dispatched(&persona, ChainCount::from_raw(500))
-                .map(|(attempts, _)| attempts),
+            block.mark_offered(RecordKind::Claim, &persona, ChainCount::from_raw(500)),
             Some(1)
         );
         let bytes = block.to_postcard_bytes().expect("encode");
@@ -2057,9 +2030,7 @@ mod tests {
 
         // Seal-before-send transition + round-trip through postcard.
         assert_eq!(
-            block
-                .mark_drain_dispatched(&persona, ChainCount::from_raw(500))
-                .map(|(attempts, _)| attempts),
+            block.mark_offered(RecordKind::Drain, &persona, ChainCount::from_raw(500)),
             Some(1)
         );
         let bytes = block.to_postcard_bytes().expect("encode");

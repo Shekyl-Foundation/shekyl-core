@@ -331,3 +331,80 @@ async fn a_raised_reorg_depth_ends_a_send_later() {
     merge_blocks_to(&ledger, raised_end, Vec::new());
     assert_eq!(held_and_locked(&ledger, &txid), (false, false));
 }
+
+/// A send the node had no room to queue (`bound.queued`) keeps its coins and
+/// is offered again with the same bytes, with no alarm, until the node judges
+/// it. The refusal arrives as the node writes it, through the wallet's own
+/// daemon client. Red edit: drop the client's `BOUND_QUEUED` arm, and the
+/// refusal reads as a node that did not answer.
+#[tokio::test]
+async fn a_send_the_node_had_no_room_for_is_held_and_offered_again() {
+    use crate::engine::submit_lifecycle::{SubmitLifecycleDriver, WatchdogHost};
+    use crate::engine::test_support::{TestDaemon, DEFAULT_TEST_SEED};
+    use crate::engine::traits::{DaemonEngine, TxSubmitOutcome};
+    use crate::engine::transaction_submitter::DaemonTransactionSubmitter;
+    use shekyl_rpc_transport::fake_owner::{self, FakeOwner};
+
+    let (pending, ledger, _tree_dir) = funded_pending_tx().await;
+    let built = pending
+        .build(standard_request(7_000))
+        .await
+        .expect("build ok");
+    let txid = canonical_tx_id(&built.tx_bytes);
+
+    let refusal = shekyl_rpc_types::errors::Diagnostic::new(
+        shekyl_rpc_types::wire::tx::codes::BOUND_QUEUED,
+        "this client already has as much waiting as the node queues for one",
+    );
+    let body = serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": "0",
+        "error": {
+            "code": shekyl_rpc_types::errors::ErrorClass::OverResourceBound.code(),
+            "message": refusal.message,
+            "data": refusal,
+        },
+    })
+    .to_string();
+    let node = FakeOwner::serve(shekyl_network::Network::Regtest, move |_| {
+        fake_owner::ok_json(body.as_bytes())
+    });
+    let client = crate::engine::daemon::DaemonClient::new(node.transport());
+    assert_eq!(
+        client
+            .submit_transaction(built.tx_bytes.clone())
+            .await
+            .expect("the refusal says what became of the bytes"),
+        TxSubmitOutcome::NotTaken { hash: txid }
+    );
+    let refused = DaemonTransactionSubmitter::new(Arc::new(client))
+        .submit(DurableTxBytes::for_test(built.tx_bytes.clone()))
+        .await;
+
+    pending.queue_submit_daemon_outcome(refused);
+    let error = pending
+        .submit(built.id, built.content_gen, &NoSaveCommit)
+        .await
+        .expect_err("the node did not take it");
+    assert!(
+        matches!(
+            error,
+            SubmitError::DaemonAmbiguous {
+                kind: AmbiguousErrorKind::NotTaken,
+                ..
+            }
+        ),
+        "{error:?}"
+    );
+    assert_eq!(held_and_locked(&ledger, &txid), (true, true));
+
+    let daemon = TestDaemon::with_seed(DEFAULT_TEST_SEED);
+    daemon.queue_submit_verdict(TxSubmitOutcome::NotTaken { hash: txid });
+    let mut driver = SubmitLifecycleDriver::new();
+    for offered in 1..=2 {
+        driver.tick(&pending, &daemon, &NoSaveCommit).await;
+        assert_eq!(daemon.submit_calls(), offered, "offered on every tick");
+        assert_eq!(held_and_locked(&ledger, &txid), (true, true));
+        assert!(!WatchdogHost::resubmits_stopped(&pending, &txid));
+    }
+}

@@ -90,9 +90,7 @@ fn handle_connection<S>(
     let make_service = make_service.layer(axum::Extension(watch.clone()));
     // `Router<()>` serves `http::Request<Incoming>` directly: its body
     // bound accepts hyper's incoming body.
-    // The connection's own door at the pool: its submits are charged to it
-    // alone, and its waiting offers go when it closes.
-    let hyper_service = TowerToHyperService::new(crate::submit::per_connection(make_service));
+    let hyper_service = TowerToHyperService::new(make_service);
     let signal_tx = signal_tx.clone();
     let close_rx = close_rx.clone();
     tokio::spawn(async move {

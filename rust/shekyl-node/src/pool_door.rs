@@ -170,7 +170,8 @@ impl OfferReply for RelayReply {
                 Admit::RefusedState(self.id)
             }
             Answer::Ignored => Admit::Ignored,
-            Answer::Dropped | Answer::Fault => Admit::Fault,
+            // Only a caller's offer ages out; a peer's waits as it always has.
+            Answer::Dropped | Answer::AgedOut | Answer::Fault => Admit::Fault,
         };
         (self.answered)(admit);
     }

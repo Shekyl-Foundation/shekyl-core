@@ -11,10 +11,12 @@
 
 use std::sync::Arc;
 
-use shekyl_chain_rules::{policy_form, tx_form, RuleSet, StatelessPass, TxSlot};
+use shekyl_chain_rules::{
+    admissible_references, policy_form, tx_form, RuleSet, StatelessPass, Tip, TxSlot,
+};
 use shekyl_chain_store::store::{ReadSnapshot, SnapshotView};
 use shekyl_types::TxHash;
-use shekyl_wire::Transaction;
+use shekyl_wire::{Ct, Transaction};
 
 use super::batch::Holder;
 use super::core::Owner;
@@ -41,6 +43,14 @@ pub(super) struct InFlight {
     pub(super) carriage: Carriage,
     /// Its verdict, and its share of its source's bound.
     pub(super) reply: OwedReply,
+}
+
+/// Whether a caller's waiting offer is asked its age on this pass: every
+/// one's when the tip `moved`, else only one whose reference has not been
+/// asked since it arrived. An arrival costs one lookup, however many its
+/// source has waiting.
+pub(super) const fn asks_age(moved: bool, reply: &OwedReply) -> bool {
+    moved || !reply.age_was_asked()
 }
 
 impl Owner {
@@ -156,6 +166,77 @@ impl Owner {
         }
     }
 
+    /// End the callers' waiting offers whose reference block is older than
+    /// any a transaction may name at this tip (CEN-I11's window, the
+    /// validator's own [`admissible_references`]). A queued offer would
+    /// otherwise wait, holding its bytes of its source's bound, for a
+    /// verdict already decided, for as long as the node stays behind.
+    ///
+    /// Asked of an offer as it starts to wait, and of every caller's again
+    /// once the tip has moved ([`asks_age`]): nothing else ages one. A chain that could
+    /// not be read is asked again on the next pass. A reference this chain
+    /// does not hold has no age here, and waits. A peer's offers are not
+    /// asked: they wait as they always have.
+    pub(super) fn end_aged_offers(&mut self) {
+        let (moved, arrived) = (self.ages_moved, self.arrived_callers.clone());
+        let asked =
+            |source: Source| source.answers_queued() && (moved || arrived.contains(&source));
+        if !moved && arrived.is_empty() {
+            return;
+        }
+        let store = Arc::clone(&self.store);
+        let rules = Arc::clone(&self.rules);
+        let opened = with_chain(&store, &rules, |snap, view, tip, rule_set| {
+            let connecting = Tip::connecting_height(tip.as_ref());
+            // No window: the chain is too young for a reference to be too
+            // old. The ask still counts, so the next arrival does not repeat it.
+            let oldest = admissible_references(connecting).map(|(oldest, _)| oldest);
+            let chain = KeyedChain::new(snap, view);
+            let aged = |tx: &Transaction| {
+                let Some(oldest) = oldest else {
+                    return false;
+                };
+                match &tx.ct {
+                    Ct::Fcmp {
+                        reference_block, ..
+                    } => matches!(chain.height_of(reference_block), Ok(Some(at)) if at < oldest),
+                    Ct::Null(_) => false,
+                }
+            };
+            let mut ended: Vec<(Source, OwedReply)> = self
+                .lane
+                .take_where(asked, |offer| {
+                    asks_age(moved, &offer.reply) && aged(&offer.tx)
+                })
+                .into_iter()
+                .map(|offer| (offer.source, offer.reply))
+                .collect();
+            for again in std::mem::take(&mut self.rerun) {
+                if asked(again.source) && asks_age(moved, &again.reply) && aged(&again.tx) {
+                    ended.push((again.source, again.reply));
+                } else {
+                    self.rerun.push_back(again);
+                }
+            }
+            self.lane.for_each_mut(|source, offer| {
+                if asked(source) && asks_age(moved, &offer.reply) {
+                    offer.reply.note_age_asked();
+                }
+            });
+            for again in &mut self.rerun {
+                if asked(again.source) && asks_age(moved, &again.reply) {
+                    again.reply.note_age_asked();
+                }
+            }
+            for (source, reply) in ended {
+                let reading = self.keyed(snap, view, rule_set, scope_of(source));
+                reply.answered(Answer::AgedOut, Some(Facts::Keyed(&reading)));
+            }
+        });
+        // Unread, every caller's are asked on the next pass.
+        self.ages_moved = opened.is_err();
+    }
+
     /// Step 6: read again and apply. A claim that moved goes back to a worker.
     pub(super) fn apply(&mut self, held: InFlight, step1: Proved) {
         let InFlight {
@@ -266,9 +347,7 @@ impl Owner {
                 if matches!(source, Source::Peer(_)) {
                     // The relay closes the session on this verdict; its
                     // other offers go now (A5).
-                    for offer in self.lane.close(source) {
-                        offer.reply.answered(Answer::Dropped, None);
-                    }
+                    self.drop_waiting(source);
                 }
             }
             Admission::Refused(_) | Admission::PoolFull => {

@@ -222,6 +222,11 @@ pub enum Answer {
     Ignored,
     /// Its source closed, or was refused as malformed, while it waited.
     Dropped,
+    /// A caller's offer waited until its reference block was older than any
+    /// a transaction may name at this node's tip (CEN-I11's window): no
+    /// block after that tip can hold it, so it waits no longer. It comes
+    /// with the keyed facts, and it holds no worker: no proof is run.
+    AgedOut,
     /// The owner could not judge it. Never a judgement about the
     /// transaction, so it releases nothing.
     Fault,
@@ -238,6 +243,14 @@ pub trait OfferReply: Send {
     /// The first reading, when the owner takes the offer.
     fn first_reading(&mut self, _reading: &FirstReading<'_, '_>) {}
 
+    /// The owner could not judge a caller's offer at once: it waits its
+    /// turn, and its verdict still comes to [`Self::answered`]. Told at
+    /// most once, on the owner's thread, as the owner goes idle with the
+    /// offer still waiting: while the node is behind, or while no proof
+    /// worker is free for it. A peer's offer is never told: it waits as
+    /// it always has (A4).
+    fn queued(&mut self) {}
+
     /// The verdict, with what the owner read when it gave it. `None` when
     /// the chain or the pool could not be read.
     fn answered(self: Box<Self>, answer: Answer, facts: Option<Facts<'_, '_, '_>>);
@@ -252,18 +265,52 @@ pub trait OfferReply: Send {
 /// a [`Answer::Fault`] as it drops: one left in the outside inbox when the
 /// owner stops, or sent to it after, or held by the owner as it ends. So no
 /// path that loses an offer can leave its caller waiting or its bound held.
-pub(super) struct OwedReply(Option<(Charge, Box<dyn OfferReply>)>);
+pub(super) struct OwedReply {
+    owed: Option<(Charge, Box<dyn OfferReply>)>,
+    /// Whether its reply was told it waits ([`OfferReply::queued`]).
+    queued: bool,
+    /// Whether its reference was asked against the tip this offer has seen.
+    /// Cleared in effect when the tip moves: [`asks_age`](super::relayed::asks_age)
+    /// asks every caller again then, and the bit is set once that ask lands.
+    age_asked: bool,
+}
 
 impl OwedReply {
     pub(super) fn new(charge: Charge, reply: Box<dyn OfferReply>) -> Self {
-        Self(Some((charge, reply)))
+        Self {
+            owed: Some((charge, reply)),
+            queued: false,
+            age_asked: false,
+        }
     }
 
     /// The first reading, when the owner takes the offer.
     pub(super) fn first_reading(&mut self, reading: &FirstReading<'_, '_>) {
-        if let Some((_, reply)) = &mut self.0 {
+        if let Some((_, reply)) = &mut self.owed {
             reply.first_reading(reading);
         }
+    }
+
+    /// Tell the reply its offer waits, once.
+    pub(super) fn queued(&mut self) {
+        if self.queued {
+            return;
+        }
+        if let Some((_, reply)) = &mut self.owed {
+            self.queued = true;
+            reply.queued();
+        }
+    }
+
+    /// The offer's reference was asked against the tip the owner has now.
+    pub(super) const fn note_age_asked(&mut self) {
+        self.age_asked = true;
+    }
+
+    /// Whether the reference was asked since the offer arrived, at a tip
+    /// that has not moved since.
+    pub(super) const fn age_was_asked(&self) -> bool {
+        self.age_asked
     }
 
     /// Pay: the bytes back, then the verdict.
@@ -272,7 +319,7 @@ impl OwedReply {
     }
 
     fn pay(&mut self, answer: Answer, facts: Option<Facts<'_, '_, '_>>) {
-        if let Some((charge, reply)) = self.0.take() {
+        if let Some((charge, reply)) = self.owed.take() {
             drop(charge);
             reply.answered(answer, facts);
         }
