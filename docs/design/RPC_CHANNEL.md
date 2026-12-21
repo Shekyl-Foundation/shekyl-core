@@ -3263,7 +3263,11 @@ does, before the first request.
   | A fourth class | Its own | Every class index a peer holds moves, or the table stops being ordered by size (RT-O20) |
 
   Ruled: the first. The record is the reserved occupancy value in the
-  smallest class, 529 bytes. Three build conditions come with it:
+  smallest class, 529 bytes. The value is 65,535 (`u16::MAX`), the one
+  the slice takes of the two the ruling leaves; the bytes after the
+  occupancy are zero, checked as any record's pad is. 65,534 stays
+  refused in every class, and so does 65,535 in the two larger classes.
+  Three build conditions come with it:
   - new known answers in `shekyl-noise`;
   - a test that the P2P framer, which shares its direction types, refuses
     the value;
