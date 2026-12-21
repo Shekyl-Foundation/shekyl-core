@@ -169,6 +169,9 @@ fn only_the_cooldown_waits_for_the_close() {
         ReleaseRequestError::Pair(PersonaPairError::NotYetProvable {
             provable_at: shekyl_types::BlockHeight::from_raw(95),
         }),
+        ReleaseRequestError::Submit(BroadcastSubmitError::Submit(SubmitterError::Ambiguous {
+            kind: AmbiguousErrorKind::NotTaken,
+        })),
     ] {
         assert_eq!(next_look(&e), NextLook::NextAdvance, "{e:?}");
     }
@@ -185,6 +188,15 @@ fn only_the_cooldown_waits_for_the_close() {
     assert_eq!(
         next_look(&ReleaseRequestError::NoBondRecord),
         NextLook::Fault
+    );
+    assert_eq!(
+        next_look(&ReleaseRequestError::Submit(BroadcastSubmitError::Submit(
+            SubmitterError::Ambiguous {
+                kind: AmbiguousErrorKind::DaemonUnavailable,
+            }
+        ))),
+        NextLook::Fault,
+        "a node that did not answer is a fault"
     );
 }
 
@@ -353,6 +365,9 @@ fn a_drain_waits_for_what_lifts_it() {
                 provable_at: BlockHeight::from_raw(7),
             },
         )),
+        DrainRequestError::Submit(BroadcastSubmitError::Submit(SubmitterError::Ambiguous {
+            kind: AmbiguousErrorKind::NotTaken,
+        })),
     ] {
         assert_eq!(drain_next_look(&e), NextLook::NextAdvance, "{e:?}");
     }

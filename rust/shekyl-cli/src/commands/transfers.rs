@@ -257,6 +257,10 @@ pub(crate) fn show_submit(val: &Value, replies: &Replies) {
                     "Transaction already in the network's pool (an earlier submit went \
                      through): {tx_hash}"
                 ),
+                SubmitVerdictView::Queued => crate::out_line!(
+                    "Transaction delivered; the node will judge it once it has caught up \
+                     or has a free verifier, and the wallet collects its verdict: {tx_hash}"
+                ),
                 SubmitVerdictView::AlreadyInChain => match result.confirmed_height {
                     Some(h) => crate::out_line!(
                         "Transaction already confirmed on chain (at block {h}): \

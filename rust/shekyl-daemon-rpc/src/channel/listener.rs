@@ -231,13 +231,20 @@ async fn connection<S>(
     // or a lowered ceiling since message 4 is seen, and the session closed
     // as it would have been (§5). A raised ceiling keeps it: the grant it
     // holds still lies within.
-    let registering = Arc::clone(&channel);
-    let registered = match channel.sessions.register(fingerprint, move || {
-        registering
+    // The key's place at the pool is taken under the same lock, so a key
+    // being removed never gets one after it gave its up.
+    let console = admitted == Admitted::Console;
+    let mut place = None;
+    let registered = match channel.sessions.register(fingerprint, || {
+        let admitted = channel
             .admitted(&fingerprint)
             .ok()
             .flatten()
-            .is_some_and(|now| still_admitted(admitted, now))
+            .is_some_and(|now| still_admitted(admitted, now));
+        if admitted && !console {
+            place = crate::submit::client_place(fingerprint);
+        }
+        admitted
     }) {
         Registration::Registered(registered) => registered,
         Registration::NotAdmitted => return,
@@ -252,7 +259,6 @@ async fn connection<S>(
             return;
         }
     };
-    let console = admitted == Admitted::Console;
     let authority = Authority::channel(request.intersection(admitted.ceiling()), console);
     // The transport holds the session's place from here, and gives it up
     // before it is closed (`Counted`): at the record stream's shutdown, at
@@ -282,8 +288,13 @@ async fn connection<S>(
     let app = router.layer(axum::middleware::from_fn(move |request, next| {
         crate::authority::stamp_channel(authority, call.clone(), request, next)
     }));
-    // The session's own door at the pool, dropped with the session.
-    let app = crate::submit::per_connection(app).layer(axum::Extension(watch.clone()));
+    // The client key's one place at the pool, shared by its sessions. The
+    // console offers through the operator's.
+    let app = match place {
+        Some(place) => app.layer(axum::Extension(place)),
+        None => app,
+    }
+    .layer(axum::Extension(watch.clone()));
     // No hyper timer: the record stream owns the idle and the stalls (§6.3,
     // step 2), so a session is not opened again through a new handshake.
     let mut served =
