@@ -46,7 +46,8 @@ impl Command {
 ///
 /// Admission charges it before any buffer exists, so it is never a size to
 /// allocate by; it becomes a [`crate::Charge`] only through admission,
-/// against the command's [`crate::Cap`] (§7).
+/// against the command's [`crate::Cap`] and the session's
+/// [`crate::Share`] (§7).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Declared(u32);
 
@@ -61,6 +62,13 @@ impl Declared {
     #[must_use]
     pub const fn get(self) -> u32 {
         self.0
+    }
+
+    /// The length as a count of bytes in memory. Every target this crate
+    /// builds for addresses at least 32 bits.
+    pub(crate) const fn bytes(self) -> usize {
+        const { assert!(usize::BITS >= u32::BITS) };
+        self.0 as usize
     }
 }
 

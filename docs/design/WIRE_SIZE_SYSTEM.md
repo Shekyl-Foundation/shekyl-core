@@ -1,6 +1,6 @@
 # Wire size system: rulings
 
-**Status: OPEN — rulings `WSZ-0`–`WSZ-8` recorded (Rick, 2026-11-20 and 2026-11-21); `WSZ-1` is provisional; every measured figure is unset. Last ruling recorded: 2026-12-06 (the layout's §6 walk: 4-byte request ids, the share a protocol figure, the charge in wire bytes, a missed reply deadline closes; the cap census).** The cell codec, slice 1, is built in `rust/shekyl-link` (as of 2026-12-07, #1654). The receive side is not, and no measured figure is set. This is the running record of the round, opened 2026-11-20, that puts one link layer below messages for every connector. The cell layout and the receive-state table that implement these rulings are in [`LINK_LAYER_LAYOUT.md`](LINK_LAYER_LAYOUT.md), draft 2.
+**Status: OPEN — rulings `WSZ-0`–`WSZ-8` recorded (Rick, 2026-11-20 and 2026-11-21); `WSZ-1` is provisional; every measured figure is unset. Last ruling recorded: 2026-12-21 (the share is the sum of the multi-cell caps in force, computed by rule; the session does not read while an owner holds a message).** The cell codec (slice 1, as of 2026-12-07, #1654) and the receive side (slice 2, as of 2026-12-21) are built in `rust/shekyl-link`. No session uses them yet, and every measured figure is provisional. This is the running record of the round, opened 2026-11-20, that puts one link layer below messages for every connector. The cell layout and the receive-state table that implement these rulings are in [`LINK_LAYER_LAYOUT.md`](LINK_LAYER_LAYOUT.md), draft 3.
 
 **Identifier family:** `WSZ-`, registered at birth (rule 194) in [`IMPLEMENTATION_INDEX.md`](IMPLEMENTATION_INDEX.md) §2. `WSZ-0`–`WSZ-8` are the rulings below. `CBS-` identifiers are [`COVER_BY_SHAPE.md`](COVER_BY_SHAPE.md)'s.
 
@@ -58,6 +58,8 @@ Sizes: "we will determine the optimal size once it is built and we run it across
 
 **Amended 2026-12-06 (the §6 walk, item 3): "yes, the share becomes a protocol figure."** The share is the same on every node: the largest message a peer may start, plus room for its one-cell messages. A peer past its share is closed, as K+1 closes it; "refused" above becomes "closed" for messages a peer starts, and no refusal is signalled, because none is left to signal. The node-wide bound stays local: the share times this node's own session ceiling. The share is set once every cap a peer may start under has a Shekyl derivation (the cap census below).
 
+**Amended 2026-12-21 (Rick, with slice 2's brief).** The share is the sum of the caps in force of the multi-cell commands a peer may start, plus room for one held one-cell message. It replaces "the largest message a peer may start": K lets each of those commands have one message open at once, so an honest peer may have all of them open at their caps, and the smaller share would close it. It is computed by rule from the caps in force, the advertised tip's floor included, so it is the same on every node at the same advertised tip and is not a measured figure. It counts no message an owner still holds, because the session does not read while one is held; a test holds that ([`LINK_LAYER_LAYOUT.md`](LINK_LAYER_LAYOUT.md) §5, "Clocks", and §6, item 3).
+
 ### WSZ-5. The clock for an unfinished message — RULED 2026-11-21 (Rick)
 One deadline per message, fixed at admission.
 
@@ -106,9 +108,9 @@ Design now, build beside the texture run, figures provisional. "yes, a and this 
 
 1. #1489 lands as the interim bound.
 2. The design goes into the repo as a draft PR: the rulings, the cell layout and the receive-state table. A second agent attacks it.
-3. The build follows in slices, none needing a measured figure: the cell codec (slice 1, built in `rust/shekyl-link`, as of 2026-12-07, #1654); the receive side (admission, pools, deadlines); request ids through the session and chain sync; the send scheduler; the deletions (Levin's fragment code, both packet limits, `SEND_QUEUE_BYTES`). Each figure is a named constant marked provisional, with the measurement that settles it and a release-checklist line.
+3. The build follows in slices, none needing a measured figure: the cell codec (slice 1, built in `rust/shekyl-link`, as of 2026-12-07, #1654); the receive side (admission, the share, deadlines; slice 2, built there as of 2026-12-21); request ids through the session and chain sync; the send scheduler; the deletions (Levin's fragment code, both packet limits, `SEND_QUEUE_BYTES`). Each figure is a named constant marked provisional, with the measurement that settles it and a release-checklist line.
 4. The texture run proceeds on alpha.12 unchanged: the "before" reading. It sets the piece size, the speed-up curve, K and the floor rate.
-5. The CPU and platform tests run on the built layer. They set F, the pools and the session share, and clear WSZ-1's provisional mark.
+5. The CPU and platform tests run on the built layer. They set F and the deadline figures (`BA-T52`), and clear WSZ-1's provisional mark. The share is computed by rule (`WSZ-4`, amended 2026-12-21).
 6. The texture run is repeated on the new wire: the "after" reading against the pass mark (`CBS-E5`), which also decides filler (`CBS-E3`).
 7. The Noise flip's rehearsal and flag day follow, on the final wire.
 
@@ -125,7 +127,7 @@ The eight points [`LINK_LAYER_LAYOUT.md`](LINK_LAYER_LAYOUT.md) §6 left open, w
 - Rejected: 2 bytes. It saves under 1 % of a link's bytes, does not change the shape a watcher sees (the header is inside the encryption), and makes a late reply able to aim at a newer request with the same id.
 
 ### Item 3. One-cell messages and a full share — RULED 2026-12-06 (Rick: "yes, the share becomes a protocol figure")
-- **The share is a protocol figure,** the same on every node, like K: the largest message a peer may start, plus room for its one-cell messages. The node-wide bound stays local: the share times this node's own session ceiling.
+- **The share is a protocol figure,** the same on every node, like K: the largest message a peer may start, plus room for its one-cell messages (amended 2026-12-21, `WSZ-4`: the sum of the multi-cell caps, plus one one-cell message). The node-wide bound stays local: the share times this node's own session ceiling.
 - **A peer that exceeds its share is closed,** as a second unfinished message of one command closes it (the layout's transition 6). An honest peer never reaches it, so no honest request is left without an answer.
 - **Amends `WSZ-4`** ("refused" becomes "closed" for messages a peer starts). Item 1 (a refusal signal) falls away; item 5 reduces to replies, which K does not count.
 - Accepted: a node that is behind may hold a smaller chain-dependent cap than its peer and close an honest sender. The layout's transition 5 already has that exposure.
@@ -176,4 +178,4 @@ Items 2, 3, 4, 6 and 7 ruled; item 1 fell away with item 3; item 5 closed by ite
 
 ## Open
 
-Owed before the receive side (slice 2): K's value, derived from the protocol (`WSZ-8` amended 2026-12-05), and the cap census above.
+The deadline figures (`BA-T52`) and F, which the platform tests set (`WSZ-8` step 5). Next in the build is request ids through the session and chain sync (`WSZ-8` step 3).

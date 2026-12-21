@@ -298,3 +298,18 @@ longer than the descriptor's lifetime (3 h).
 **Recorded.** `tor_wake_floor_ns` is a current row of the ledger: seconds
 from the wake to Tor's first upload of its own, and the floor is twice the
 worst. Nothing is owed here until the row reopens.
+
+## 16. The link layer's deadlines (`BA-T52`)
+
+**Instrument.** Not built. It reads, on sessions that carry cells, the time
+from a message's first cell to its second and to its last, by declared
+length, over the managed Tor and over clearnet, with K messages and a
+syncing node's replies open at once (`LINK_LAYER_LAYOUT.md` §5, "Clocks").
+
+**Preconditions.** The session sends cells (`WSZ-8` step 3).
+
+| Constant | What the session reads |
+| --- | --- |
+| `link_message_floor_rate` | bytes per second one message gets with every command open, the slowest honest Tor peer |
+| `link_deadline_allowance_s` | the stalls and round trips a message's length does not count |
+| `link_second_cell_deadline_s` | seconds from a message's first cell to its second, with every command open |

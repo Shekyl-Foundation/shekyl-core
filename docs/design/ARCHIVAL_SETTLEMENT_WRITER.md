@@ -2541,9 +2541,10 @@ cause:
 ### 18.6 The floor (rule 176)
 
 This section adds no mechanism. The share is `WSZ-4`'s as amended
-(`WIRE_SIZE_SYSTEM.md`, 2026-11-28 and 2026-12-06): a protocol figure, the
-same on every node, of the largest message a peer may start plus room for
-its one-cell messages. A peer past its share is closed, and the node-wide
+(`WIRE_SIZE_SYSTEM.md`, 2026-11-28, 2026-12-06 and 2026-12-21): a protocol
+figure, the same on every node at the same advertised tip, of the caps of
+the multi-cell messages a peer may start, summed, plus room for one
+one-cell message. A peer past its share is closed, and the node-wide
 bound is local: the share times this node's own session ceiling. No pool is
 shared across sessions. The clock on an unfinished message is `WSZ-5`'s, and
 a reply that misses its deadline closes (`WIRE_SIZE_SYSTEM.md` §6, items 6
@@ -2560,7 +2561,7 @@ the sizes are chain state.
   2015 is one bundle: 3,273 bytes and two bitmaps, plus 1,397 bytes per
   record. That is about 1.26 bytes a pair and 1,397 bytes a tree. 2015
   passes the 4 MB of 2008 at about 3.2·10⁶ pairs, or about 2,860 trees.
-  Below that, the share is set by 2008 and hardly moves with the sizes.
+  The share adds the two, so it grows by both.
 - **The replies are outside the share.** 2014 and 2017 are bounded by this
   node's own request table (§18.5), and `K` does not count them. The
   largest legal 2014 grows by about 2.5 bytes a pair and 27,940 bytes a tree

@@ -165,6 +165,7 @@ mod error;
 mod fragment;
 mod header;
 mod ingress;
+mod link_commands;
 mod message;
 mod payload;
 mod reader;
@@ -180,6 +181,7 @@ pub use ingress::{
     CAP_BEFORE_SESSION, CAP_NOISE_CLASS, FLAGS_DEFINED, HANDSHAKE_FIXED_MAX_BYTES,
     PEERLIST_ENTRY_MAX_ENCODED_BYTES,
 };
+pub use link_commands::{LINK_COMMANDS, MAX_UNFINISHED_MESSAGES};
 pub use message::{invoke, notify, response};
 pub use payload::Error as PayloadError;
 pub use payload::{encoded_body_len, plan_bodies, BodiesFormFault, BodyPlan, BodyPlanner};
