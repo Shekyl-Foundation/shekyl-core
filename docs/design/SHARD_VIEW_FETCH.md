@@ -388,8 +388,12 @@ holds an attempt for the whole 600 s body bound (`Timeouts::DEFAULT`,
   600 s bound. Through an onion whose Tor was held to 10 KB/s, it measured
   whole shards served in 412 s and 423 s. A 240 s deadline cuts both.
 - **The 600 s body total already bounds a holder that drips.**
-- **A dripping holder does not block a handoff.** #1935 reserves one of the
-  view desk's two slots for it.
+- **A dripping holder in a view does not take the handoff's slot.** #1935
+  reserves one of the view desk's two slots for a handoff, so the host's own
+  handoff runs beside it. Bounded callers also share one permit between them
+  (`BOUNDED_FLIGHTS`, `rust/shekyl-archival-fetch-sched/src/view.rs`), so a
+  bounded caller's handoff is still refused as busy while a bounded view
+  drips, until that view's fetch ends.
 
 **The measurements,** kept because any later bound starts from them.
 
