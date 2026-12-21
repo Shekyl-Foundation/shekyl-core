@@ -31,6 +31,7 @@ pub(super) struct Tx {
 pub(super) struct Prices {
     pub rate: u64,
     layers: ProofLayers,
+    claim_limit: usize,
 }
 
 fn key() -> Vec<u8> {
@@ -45,8 +46,16 @@ impl Prices {
     pub(super) fn at_depth(layers: u8, rate: u64) -> Self {
         Self {
             rate,
+            claim_limit: shekyl_wire::transaction::TX_WEIGHT_LIMIT,
             layers: SpendLayers::at_least_shallowest(layers).unwrap().as_proof(),
         }
+    }
+
+    #[cfg(test)]
+    pub(super) fn with_claim_limit(mut self, limit: usize) -> Self {
+        assert!(limit >= shekyl_wire::transaction::TX_WEIGHT_LIMIT);
+        self.claim_limit = limit;
+        self
     }
 
     fn price(self, bytes: impl Fn(u64) -> usize) -> Tx {
