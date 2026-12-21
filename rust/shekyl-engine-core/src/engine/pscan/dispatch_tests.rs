@@ -469,6 +469,13 @@ fn accepted() -> Verdict {
     })
 }
 
+#[allow(clippy::unnecessary_wraps)]
+fn queued() -> Verdict {
+    Ok(SubmitSuccess::Queued {
+        hash: TxHash::from_bytes([1u8; 32]),
+    })
+}
+
 fn ambiguous() -> Verdict {
     Err(BroadcastSubmitError::Submit(SubmitterError::Ambiguous {
         kind: crate::engine::error::AmbiguousErrorKind::DaemonTimeout,
@@ -713,6 +720,39 @@ async fn resubmit_sends_identical_bytes_and_bumps_attempts() {
         3,
         "a success-equivalent verdict stops the per-tick resubmit"
     );
+}
+
+/// A queued post is not held: this driver is its only sender, and the
+/// daemon drops a queued offer with its connection or its stop. The next
+/// tick offers the same bytes, and the verdict that answers it is handled as
+/// a first answer is: an accept holds the post, a refusal records its cause.
+/// Red edit: hold the post on `Queued`, as on a broadcast.
+#[tokio::test]
+async fn a_queued_post_is_offered_again_until_it_is_judged() {
+    let refused = || {
+        Err(BroadcastSubmitError::Submit(
+            SubmitterError::RejectedTerminal {
+                kind: crate::engine::error::TerminalErrorKind::DoubleSpend,
+            },
+        ))
+    };
+    for (judged, cause) in [
+        (accepted(), None),
+        (refused(), Some(TerminalCause::DoubleSpend)),
+    ] {
+        let (mut driver, store, broadcast) =
+            driver_with_posts(vec![post(1, 100, 0, &[7])], vec![queued(), judged]);
+
+        tick(&mut driver, 100).await;
+        tick(&mut driver, 101).await;
+        let sent = broadcast.sent();
+        assert_eq!(sent.len(), 2, "a queued post is offered again");
+        assert_eq!(sent[0], sent[1], "with the same bytes");
+        assert_eq!(sealed_block(&store).posts()[0].terminal, cause);
+
+        tick(&mut driver, 102).await;
+        assert_eq!(broadcast.sent().len(), 2, "and not once it is judged");
+    }
 }
 
 /// A success-equivalent hold is session-scoped by design: a restarted

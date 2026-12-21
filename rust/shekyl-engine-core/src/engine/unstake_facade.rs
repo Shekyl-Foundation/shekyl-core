@@ -918,6 +918,7 @@ where
             };
 
             let (SubmitSuccess::Broadcast { hash: tx_hash, .. }
+            | SubmitSuccess::Queued { hash: tx_hash }
             | SubmitSuccess::AlreadyInChain { hash: tx_hash, .. }) = receipt.submit;
             // The receipt's arm is the completion fact: a Payment variant here
             // means the payment path ran on a sweep intent — a defect, not a

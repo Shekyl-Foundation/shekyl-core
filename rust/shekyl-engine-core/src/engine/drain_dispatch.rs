@@ -106,7 +106,7 @@ pub(crate) struct DrainReceipt {
     // façade reads only `submit`.
     #[allow(dead_code)]
     pub drain: AssembledDrain,
-    /// The daemon's submit verdict (network-exposed / already mined).
+    /// The daemon's submit verdict (network-exposed / queued / already mined).
     pub submit: SubmitSuccess,
     /// What this drain moved — the output twin of the request's
     /// [`DrainIntent`]. A sweep's remainder is required on that arm; a

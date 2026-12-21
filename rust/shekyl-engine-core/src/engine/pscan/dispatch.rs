@@ -739,6 +739,18 @@ impl<S: PendingSealStore, T: BondBroadcast, G: BondPlanSigner> DispatchTick
             Ok(SubmitSuccess::Broadcast { .. }) => {
                 self.held_this_session.insert(persona);
             }
+            // Queued: the daemon holds the bytes and has judged nothing. This
+            // driver is the post's only sender, and the daemon drops a queued
+            // offer with its connection or its stop, so the post is not held:
+            // the next due tick offers the same bytes, which collects the
+            // verdict or queues them again. The end date bounds the loop.
+            Ok(SubmitSuccess::Queued { .. }) => {
+                tracing::debug!(
+                    attempts,
+                    "bond-post dispatch: the daemon queued the post; byte-identical \
+                     resubmit next tick collects its verdict"
+                );
+            }
             // F40 already-in-chain: mined per the daemon's CLAIM. Hold
             // resubmits, but NEVER release on the claim — release only on
             // the pscan's reorg-deep observation (§3.5; fund-safety first).
