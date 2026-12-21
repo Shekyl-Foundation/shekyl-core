@@ -1788,9 +1788,10 @@ async fn gf7_emits_bond_post_dispatched_per_submit() {
 /// block short of it, and the tick whose scan covers it releases the record
 /// and seals and sends round 1, for a persona of its own (the release ended
 /// round 0's stake, and a persona stakes once). Red edits: release a terminal
-/// record before its end date, or seal while the slot's record is held
-/// (round 1 goes out a tick early); release only past it (round 1 never goes
-/// out at the end); seal round 1 for round 0's persona (the block refuses it).
+/// record before its end date (round 1 goes out a tick early), or only past
+/// it (round 1 never goes out at the end); seal while the slot's record is
+/// held (round 1 goes out before slot 1's round 0); seal round 1 for round
+/// 0's persona (the block refuses it).
 #[cfg(feature = "gf7-hooks")]
 #[tokio::test]
 async fn a_sealing_run_post_is_sealed_at_the_tip_its_tick_reads() {
