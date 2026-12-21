@@ -4603,8 +4603,8 @@ components:
             the normal arm: the daemon admitted the drain, or its pool
             already held it. QUEUED is delivered with the verdict pending:
             the daemon is behind the chain or busy, holds the bytes and has
-            not judged them. The wallet offers the same bytes again until it
-            has; a client sends nothing more. ALREADY_IN_CHAIN means a
+            not judged them. While it stays open, the wallet offers the same
+            bytes again until it has; a client sends nothing more. ALREADY_IN_CHAIN means a
             previously-sealed identical drain was found confirmed at submit
             time.
         confirmed_height:
@@ -4697,8 +4697,8 @@ components:
       description: >
         Internally tagged (status). SWEPT is a pass the daemon admitted.
         QUEUED is a pass the daemon holds and has not judged yet; it carries
-        the same fields, and the wallet offers the same bytes again until
-        the daemon has judged them. Neither reply alone is completion
+        the same fields, and the wallet, while it stays open, offers the same
+        bytes again until the daemon has judged them. Neither reply alone is completion
         — the completion fact is TWO required fields on both arms.
         `remainder` is the SWEPT PERSONA's half: "0" means nothing remains
         on that persona beyond this pass, and one pass spends everything

@@ -120,7 +120,7 @@ impl std::fmt::Debug for LoadedSeal {
 ///   to this module: production bytes are minted exactly once, by the
 ///   assemble/finalize path, from the transaction it just encoded. The only
 ///   other production path is [`Self::read_from`], which re-lifts a
-///   [`PendingBondPost`] this module previously sealed. Tests use
+///   [`SealedRecord`] this module's bytes were sealed in. Tests use
 ///   `Self::bind_for_test`.
 /// - **P-2 — retries re-send the stored value.** The pending record persists
 ///   the pairing's fields (`persona`, `tx_bytes`); F31/watchdog resubmits

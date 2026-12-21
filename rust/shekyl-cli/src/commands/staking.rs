@@ -244,6 +244,17 @@ pub fn cmd_drain(
     }
 }
 
+/// What follows a staking transaction the node has queued. The wallet offers
+/// it again only while it is open, so the text promises no more than that.
+fn show_queued_follow_up() {
+    crate::out_line!(
+        "Your node is catching up or busy, and will check it as soon as it can. \
+         You do not need to send it again: while this wallet is open it offers \
+         the same transaction until the node has checked it. If the network \
+         never takes it, the funds become free to move again."
+    );
+}
+
 pub(crate) fn show_drain(val: &Value) {
     match serde_json::from_value::<DrainResult>(val.clone()) {
         Ok(result) => match result.verdict {
@@ -256,10 +267,7 @@ pub(crate) fn show_drain(val: &Value) {
             }
             DrainVerdictView::Queued => {
                 crate::out_line!("Return queued: {}", result.tx_hash);
-                crate::out_line!(
-                    "Your node is catching up or busy, and will check it as soon as it \
-                     can. This wallet follows it; you do not need to send it again."
-                );
+                show_queued_follow_up();
             }
             DrainVerdictView::AlreadyInChain => match result.confirmed_height {
                 Some(h) => crate::out_line!(
@@ -556,10 +564,7 @@ pub(crate) fn show_collect(val: &Value) {
                     pass.tx_hash,
                     pass.swept.to_atomic_units().to_skl_string(),
                 );
-                crate::out_line!(
-                    "Your node is catching up or busy, and will check it as soon as it \
-                     can. This wallet follows it; you do not need to send it again."
-                );
+                show_queued_follow_up();
                 show_what_remains(&pass);
             }
             CollectUnstakedResult::NothingLeft => {

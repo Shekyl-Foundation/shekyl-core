@@ -85,7 +85,7 @@ under a read lock, serialized by that engine-owned permit.
 A `drain` receipt says what the node did with the transaction, not that it
 settled. A drain that confirms releases its hold once the coins it spent
 leave the wallet's live set, and the next one can be made. One the node has
-not judged (`QUEUED`, or a lost answer) is offered again by the wallet with
-the same bytes until it is. One that does not land ends at its end date,
+not judged (`QUEUED`, or a lost answer) is offered again with the same bytes
+until it is, for as long as the wallet that sent it stays open. One that does not land ends at its end date,
 past which no block can include it, and its coins return. See
 `docs/design/WALLET_SEND_RECORD.md` for the send-journal design round.
