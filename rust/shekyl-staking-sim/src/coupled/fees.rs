@@ -8,6 +8,7 @@
 //! masquerade as a gain from timing. This is offered load before inclusion.
 mod claims;
 mod cohort;
+pub(crate) mod free_entry;
 mod price;
 #[cfg(test)]
 mod tests;

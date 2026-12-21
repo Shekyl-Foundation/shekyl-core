@@ -388,6 +388,40 @@ pub fn converge_fee_by(
     None
 }
 
+/// The fee of a claim that mints `mint` and pays its fee from it. The claim
+/// writes `mint` less the fee as a public amount, so the fee moves its weight
+/// twice: a higher fee can write its own varint a byte longer and that amount
+/// a byte shorter.
+///
+/// `weight_at` is the claim's weight at a fee and at a width, in bytes, of the
+/// public amount; `price` is [`converge_fee_by`]'s.
+///
+/// For a mint at such a step no fee is exactly the rate on its own weight, and
+/// a loop on both would swing between two. So the fee is converged at each
+/// width the amount can have, from the shortest, and the claim pays the first
+/// that covers the width the amount then has. The fee rises with the width it
+/// is converged at, and the amount left narrows as the fee rises, so that is
+/// the exact fee where there is one, and otherwise the fee of the wider side
+/// of the step, which pays for one byte the claim does not have. The mint's
+/// own width always holds, so the search ends.
+///
+/// A mint that does not exceed its fee leaves no public amount; it is priced
+/// as if it left zero, and the caller refuses to build it.
+#[must_use]
+pub fn converge_claim_fee_by(
+    mint: u64,
+    weight_at: impl Fn(u64, usize) -> Option<u64>,
+    price: impl Fn(u64) -> Option<u64>,
+) -> Option<u64> {
+    for width in varint_len(0u64)..=varint_len(mint) {
+        let fee = converge_fee_by(|fee| weight_at(fee, width), 0, &price)?;
+        if varint_len(mint.saturating_sub(fee)) <= width {
+            return Some(fee);
+        }
+    }
+    None
+}
+
 /// Unrounded fee fixed point: `fee = rate_per_weight × weight(fee)`, from a
 /// seed of 0. `None` when the product does not fit in `u64`.
 ///

@@ -45,6 +45,14 @@ pub(super) struct InFlight {
     pub(super) reply: OwedReply,
 }
 
+/// Whether a caller's waiting offer is asked its age on this pass: every
+/// one's when the tip `moved`, else only one whose reference has not been
+/// asked since it arrived. An arrival costs one lookup, however many its
+/// source has waiting.
+pub(super) const fn asks_age(moved: bool, reply: &OwedReply) -> bool {
+    moved || !reply.age_was_asked()
+}
+
 impl Owner {
     /// Steps 1 to 5 for an offer whose turn it is. The offer's charge is
     /// released wherever it ends, as it is answered ([`OwedReply`]).
@@ -165,7 +173,7 @@ impl Owner {
     /// verdict already decided, for as long as the node stays behind.
     ///
     /// Asked of an offer as it starts to wait, and of every caller's again
-    /// once the tip has moved: nothing else ages one. A chain that could
+    /// once the tip has moved ([`asks_age`]): nothing else ages one. A chain that could
     /// not be read is asked again on the next pass. A reference this chain
     /// does not hold has no age here, and waits. A peer's offers are not
     /// asked: they wait as they always have.
@@ -180,27 +188,44 @@ impl Owner {
         let rules = Arc::clone(&self.rules);
         let opened = with_chain(&store, &rules, |snap, view, tip, rule_set| {
             let connecting = Tip::connecting_height(tip.as_ref());
-            let Some((oldest, _newest)) = admissible_references(connecting) else {
-                return;
-            };
+            // No window: the chain is too young for a reference to be too
+            // old. The ask still counts, so the next arrival does not repeat it.
+            let oldest = admissible_references(connecting).map(|(oldest, _)| oldest);
             let chain = KeyedChain::new(snap, view);
-            let aged = |tx: &Transaction| match &tx.ct {
-                Ct::Fcmp {
-                    reference_block, ..
-                } => matches!(chain.height_of(reference_block), Ok(Some(at)) if at < oldest),
-                Ct::Null(_) => false,
+            let aged = |tx: &Transaction| {
+                let Some(oldest) = oldest else {
+                    return false;
+                };
+                match &tx.ct {
+                    Ct::Fcmp {
+                        reference_block, ..
+                    } => matches!(chain.height_of(reference_block), Ok(Some(at)) if at < oldest),
+                    Ct::Null(_) => false,
+                }
             };
             let mut ended: Vec<(Source, OwedReply)> = self
                 .lane
-                .take_where(asked, |offer| aged(&offer.tx))
+                .take_where(asked, |offer| {
+                    asks_age(moved, &offer.reply) && aged(&offer.tx)
+                })
                 .into_iter()
                 .map(|offer| (offer.source, offer.reply))
                 .collect();
             for again in std::mem::take(&mut self.rerun) {
-                if asked(again.source) && aged(&again.tx) {
+                if asked(again.source) && asks_age(moved, &again.reply) && aged(&again.tx) {
                     ended.push((again.source, again.reply));
                 } else {
                     self.rerun.push_back(again);
+                }
+            }
+            self.lane.for_each_mut(|source, offer| {
+                if asked(source) && asks_age(moved, &offer.reply) {
+                    offer.reply.note_age_asked();
+                }
+            });
+            for again in &mut self.rerun {
+                if asked(again.source) && asks_age(moved, &again.reply) {
+                    again.reply.note_age_asked();
                 }
             }
             for (source, reply) in ended {

@@ -8,6 +8,7 @@
 use super::{Earned, Snapshot};
 use shekyl_archival_retention::{
     emission_wire::{ArchivalRewardEmissionVin, MembershipOnlyBacking},
+    persona_shape::PERSONA_OUTPUTS,
     ArchivalBondPostVin, HoldingsDescriptor, ENDPOINT_BYTES,
 };
 use shekyl_tx_weight::{
@@ -20,7 +21,7 @@ use shekyl_wire::{
     Input,
 };
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
 pub(super) struct Tx {
     pub fee: u64,
     pub weight: u64,
@@ -41,7 +42,7 @@ impl Prices {
         Self::at_depth(y.spend_layers, rate)
     }
 
-    fn at_depth(layers: u8, rate: u64) -> Self {
+    pub(super) fn at_depth(layers: u8, rate: u64) -> Self {
         Self {
             rate,
             layers: SpendLayers::at_least_shallowest(layers).unwrap().as_proof(),
@@ -64,7 +65,7 @@ impl Prices {
     fn beside(self, spends: usize, input: usize, fee: u64) -> usize {
         predict_weight_with_extra_input(
             InputCount::clamped(spends),
-            OutputCount::clamped(MIN_NON_COINBASE_OUTPUTS),
+            OutputCount::clamped(PERSONA_OUTPUTS),
             self.layers,
             fee,
             input,
@@ -93,7 +94,7 @@ impl Prices {
         self.ordinary(if slashed { 2 } else { 4 })
     }
 
-    fn ordinary(self, spends: usize) -> Tx {
+    pub(super) fn ordinary(self, spends: usize) -> Tx {
         let shape = SpendShape {
             n_in: InputCount::clamped(spends),
             n_out: OutputCount::clamped(MIN_NON_COINBASE_OUTPUTS),
@@ -108,8 +109,8 @@ impl Prices {
         let input =
             weight::BesideSpend::new(weight::release_input_len(bond), weight::pqc_auth_weight())
                 .unwrap();
-        // H21 still requires a spend. Its field model sizes a proof even
-        // for zero spends. SL-D13 writes the empty proof's length only.
+        // Historical §§11–12 only. The spendless release wrote the empty
+        // proof's length where the weight model sizes a proof even at zero.
         let proof = weight::fcmp_proof_len(0, self.layers);
         self.price(|fee| {
             weight::spend_weight_beside(0, MIN_NON_COINBASE_OUTPUTS, self.layers, fee, input)
@@ -119,16 +120,23 @@ impl Prices {
         })
     }
 
-    fn emission_len(self, holdings: &HoldingsDescriptor, batch: &[&Earned]) -> usize {
-        use shekyl_fcmp_proofs::FcmpMembershipOnly;
+    fn backing_proof_bytes(self) -> usize {
+        shekyl_fcmp_proofs::FcmpMembershipOnly::proof_size(1, usize::from(self.layers.get()))
+    }
+
+    fn emission(
+        self,
+        holdings: &HoldingsDescriptor,
+        batch: &[&Earned],
+    ) -> ArchivalRewardEmissionVin {
         let depth = self.layers.get();
-        let vin = ArchivalRewardEmissionVin {
+        ArchivalRewardEmissionVin {
             p_pubkey: key(),
             holdings: holdings.clone(),
             settlement_epochs: batch.iter().map(|e| e.work.epoch).collect(),
             work_claim: batch.iter().map(|e| e.work.clone()).collect(),
             backing: MembershipOnlyBacking {
-                proof: vec![0; FcmpMembershipOnly::proof_size(1, usize::from(depth))],
+                proof: vec![0; self.backing_proof_bytes()],
                 pseudo_out: [0; 32],
                 backing_pubkey: key(),
                 tree_depth: depth,
@@ -136,9 +144,12 @@ impl Prices {
             reward_amount_plain: batch.iter().map(|e| e.amount).collect(),
             auth_backing: vec![0; SIG],
             auth_claim: vec![0; SIG],
-        };
+        }
+    }
+
+    fn emission_len(self, holdings: &HoldingsDescriptor, batch: &[&Earned]) -> usize {
         Input::ArchivalRewardEmission {
-            canonical_bytes: vin.serialize().unwrap(),
+            canonical_bytes: self.emission(holdings, batch).serialize().unwrap(),
         }
         .serialized_len()
         .unwrap()
@@ -161,31 +172,22 @@ impl Prices {
     }
 }
 
+mod wallet;
+pub(super) use wallet::Shape;
+
 /// §5.42, alpha.13 tip 3503. One funded coin and one hypothetical claim.
 #[test]
-fn alpha13_tip_prices_built_and_proposed_persona_shapes() {
+fn alpha13_tip_prices_the_separate_backing_comparison() {
     let prices = Prices::at_depth(3, 92_804);
     let gross = 10 * shekyl_units::ATOMIC_UNITS_PER_SKL;
     let persona = super::tests::steady(1, gross);
     let bond = persona.bond();
     let holdings = &persona.holdings;
     let batch = [&persona.earned[0]];
-    let emission = prices.emission_len(holdings, &batch);
-    // DesignatedBacking::fee_exclusion keeps one of the post's coins.
-    // Only the other pays the claim. The whole mint, two change outputs
-    // and the backing are all eligible for select_exit_funding.
-    let claim = prices.price(|fee| {
-        predict_weight_with_extra_input(
-            InputCount::clamped(1),
-            OutputCount::clamped(MIN_NON_COINBASE_OUTPUTS + 1),
-            prices.layers,
-            fee,
-            emission,
-        ) + varint_len(gross)
-            - varint_len(0)
-    });
-    let release =
-        |coins| prices.price(|fee| prices.beside(coins, weight::release_input_len(bond), fee));
+    let claim = prices
+        .wallet_claim(Shape::SeparateBacking, holdings, &batch, 1)
+        .unwrap();
+    let release = |coins| prices.wallet_release(coins, bond);
     let legs = [
         prices.ordinary(1),
         prices.post(holdings, bond),
@@ -207,8 +209,8 @@ fn alpha13_tip_prices_built_and_proposed_persona_shapes() {
             (20_387, 1_891_996_000), // Two-input drain
             (27_817, 2_581_529_000), // Release before any claim
             (41_213, 3_824_732_000), // SL-D13 net mint
-            (10_696, 992_632_000),   // SL-D13 spendless release
-            (33_859, 3_142_251_000), // SL-D13 four-input drain
+            (10_696, 992_632_000),   // Historical spendless release
+            (33_859, 3_142_251_000), // Historical four-input drain
         ]
     );
 }

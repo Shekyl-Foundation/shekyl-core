@@ -36,7 +36,7 @@ use super::{
     spawn_judged, Closed, Inbound, Inboxes, Owner, OwnerParts, OwnerThread, MESSAGES_PER_SERVE,
 };
 use crate::owner::lanes::{Capacity, Outside, Source};
-use crate::owner::relayed::InFlight;
+use crate::owner::relayed::{asks_age, InFlight};
 use crate::pool::Pool;
 use crate::pool::ReadScope;
 use crate::test_paths::{tmp, TestPath};
@@ -592,6 +592,29 @@ fn a_callers_offer_is_told_it_waits_while_behind_and_a_peers_is_not() {
     assert_eq!(told["peer"], ["settled"], "{told:?}");
     assert_eq!(told["operator"], ["settled"], "told once: {told:?}");
     assert_eq!(told["caller"], ["settled"], "told once: {told:?}");
+}
+
+/// A waiting offer is asked its age once as it starts to wait, and again
+/// only when the tip moves. An arrival so costs one lookup, however many
+/// offers its source has waiting.
+/// Red edit: ask every waiting offer of a source that sent one.
+#[test]
+fn a_waiting_offer_is_asked_its_age_again_only_when_the_tip_moves() {
+    let chain = spendable_chain();
+    let (door, received) = door(Source::Rpc(4), ROOMY_SOURCE_BUDGET);
+    let (told, _answers) = mpsc::channel();
+    door.offer(
+        listed_on(&chain, [0x7a; 32]),
+        Carriage::Stem,
+        Box::new(ToldWaiting("caller", told)),
+    );
+    let Ok(OutsideMsg::Offer(mut offer)) = received.try_recv() else {
+        panic!("the door sends the offer");
+    };
+    assert!(asks_age(false, &offer.reply), "as it starts to wait");
+    offer.reply.note_age_asked();
+    assert!(!asks_age(false, &offer.reply), "asked, and nothing moved");
+    assert!(asks_age(true, &offer.reply), "the tip moved");
 }
 
 /// A caller's offer is told it waits while every proof worker is busy,

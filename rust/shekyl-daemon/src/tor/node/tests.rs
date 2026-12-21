@@ -732,6 +732,89 @@ fn a_working_fact_takes_the_line_down() {
     assert_eq!(node.tor_quiet(), None);
 }
 
+/// **Another failed check leaves the line, and its time, alone.** A long
+/// outage fails the manager's check every fifteen minutes. The line stood
+/// after the first; the second neither takes it down until another dial has
+/// failed, nor dates it anew, nor says it again. A working fact ends the
+/// run, so the next outage's line dates from its own first reading. The
+/// edit that makes this red is dating the line from the latest reading.
+#[test]
+fn another_failed_check_leaves_the_line_and_its_time() {
+    let (mut node, first) = impaired();
+    let failed = first + secs(5);
+    node.on(held_failing(Some(failed)), failed);
+    let stands = Some(TorQuiet::Unreached { since: first });
+    assert_eq!(node.tor_quiet(), stands);
+
+    let check = |at| Report::Checked {
+        reading: impaired_at(at),
+        tor: running(),
+    };
+    let second = first + secs(900);
+    let effects = node.report(check(second), second);
+    assert_eq!(readings(&effects), [impaired_at(second)], "it was folded");
+    assert_eq!(node.tor_quiet(), stands, "at the second failed check");
+    let later = node.on(held_failing(Some(second + secs(5))), second + secs(5));
+    assert_eq!(node.tor_quiet(), stands, "at the next failed dial");
+    assert_eq!(says_progress(&effects) + says_progress(&later), 0);
+
+    let worked = second + secs(60);
+    node.on(NodeFact::PathWorked { at: worked }, worked);
+    assert_eq!(node.tor_quiet(), None);
+    let next = worked + secs(900);
+    node.report(check(next), next);
+    assert_eq!(node.tor_quiet(), None, "no dial has failed since");
+    node.on(held_failing(Some(next)), next);
+    assert_eq!(node.tor_quiet(), Some(TorQuiet::Unreached { since: next }));
+}
+
+/// **A working fact learned while no Tor runs still ends the run.** The
+/// line is re-read only while Tor runs, but the readings are folded always.
+/// The edit that makes this red is folding them in the line's re-read.
+#[test]
+fn a_working_fact_while_tor_is_down_ends_the_run() {
+    let (mut node, first) = impaired();
+    let down = first + secs(10);
+    node.report(Report::Standing(RunState::default()), down);
+    node.on(NodeFact::PathWorked { at: down }, down);
+    let second = down + secs(60);
+    node.report(
+        Report::Checked {
+            reading: impaired_at(second),
+            tor: running(),
+        },
+        second,
+    );
+    node.on(held_failing(Some(second)), second);
+    assert_eq!(
+        node.tor_quiet(),
+        Some(TorQuiet::Unreached { since: second })
+    );
+}
+
+/// **A run that began before a wake is dated from after it.** The checks
+/// failed before the sleep and again after it, and the wake's report comes
+/// last: the line's time starts at the reading taken since the wake. The
+/// edit that makes this red is leaving the run's start where it was.
+#[test]
+fn a_run_from_before_a_wake_is_dated_from_after_it() {
+    let (mut node, first) = impaired();
+    node.on(held_failing(Some(first + secs(5))), first + secs(5));
+    let wake = first + secs(600);
+    let after = wake + secs(30);
+    node.report(
+        Report::Checked {
+            reading: impaired_at(after),
+            tor: running(),
+        },
+        after,
+    );
+    node.report(Report::Woke { at: wake }, after);
+    assert_eq!(node.tor_quiet(), None, "no dial has failed since the wake");
+    node.on(held_failing(Some(after)), after);
+    assert_eq!(node.tor_quiet(), Some(TorQuiet::Unreached { since: after }));
+}
+
 /// A wake whose instant is not later than the reading the line already
 /// stands on leaves that line. A second report of a sleep the stretch
 /// already started at does not take the line down.

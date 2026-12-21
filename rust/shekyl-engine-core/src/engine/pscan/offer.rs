@@ -11,8 +11,12 @@
 //! they are sent, and the seal is what a later offer sends. The seam that
 //! sends one first writes down what the node answered ([`settle_answer`]);
 //! the dispatch tick offers every record whose answer was no verdict again
-//! ([`offer_owed`], and the driver's own turn for a bond post). What stops it
-//! is a verdict, the record's end date, or the record going.
+//! ([`offer_owed`], and the driver's own turn for a bond post). What stops a
+//! send is an admission, a refusal recorded on the seal, the record's end
+//! date, or the record going. The claim leg reads the same standing
+//! ([`claim_step`]): a serving persona completes the close its claim was sent
+//! for when the node has admitted the claim, including on an offer after the
+//! one that was only queued.
 //!
 //! **What differs by kind is when, not how.** A bond post keeps its schedule
 //! (`ARCHIVAL_BOND_WI3_DISPATCH.md` §3.2, §3.4): one post a tick, after its
@@ -28,7 +32,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Mutex;
 
-use shekyl_engine_state::pending_post_block::{end_date, RecordKind, TerminalCause};
+use shekyl_engine_state::pending_post_block::{
+    end_date, PendingPostBlock, RecordKind, TerminalCause,
+};
 use shekyl_types::{ChainCount, PCanonicalId};
 use tokio_util::sync::CancellationToken;
 
@@ -57,61 +63,172 @@ pub(crate) trait SealedBroadcast: Send + Sync + 'static {
 /// The attempt number of a record's first send: the seal marks it sent once.
 pub(crate) const FIRST_OFFER: u32 = 1;
 
-/// What an answer leaves to do for the bytes it answered.
+/// What this session has heard about one sealed record.
+///
+/// Two callers read it, and they do not ask the same question. The dispatch
+/// tick sends again only while the standing is [`Self::Unjudged`]. The claim
+/// leg completes a serving persona only on [`Self::Admitted`]. A refusal is
+/// neither: the bytes are not sent again, and the claim is not made.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum NextOffer {
-    /// Not settled: the node queued them, would not take one more, refused
-    /// their reference for now, or did not answer. Offer them again.
-    Again,
-    /// The node admitted them, has them in a block, or refused them for good.
-    /// The chain and the end date settle the record from here.
-    Done,
+pub(crate) enum OfferStanding {
+    /// No verdict that ends the offer. The same bytes go out again.
+    Unjudged,
+    /// The node admitted the bytes, or says they are mined.
+    Admitted,
+    /// The node refused the bytes for good, or they were not a send.
+    ///
+    /// `cause` is still owed to the record when `Some`: the next tick writes
+    /// it and does not send. `None` once that write has landed, or when
+    /// nothing was sent (the bytes and the submitter name different personas).
+    Closed { cause: Option<TerminalCause> },
 }
 
-/// The one reading of an answer, for every kind of record.
-const fn next_offer(sent: &Result<SubmitSuccess, BroadcastSubmitError>) -> NextOffer {
-    match sent {
-        Ok(SubmitSuccess::Broadcast { .. } | SubmitSuccess::AlreadyInChain { .. })
-        | Err(
-            BroadcastSubmitError::Submit(SubmitterError::RejectedTerminal { .. })
-            | BroadcastSubmitError::PersonaMismatch { .. },
-        ) => NextOffer::Done,
-        // A retryable refusal lifts when the node's chain moves: it reaches
-        // the reference, or returns to the branch that holds it. An unsaved
-        // seal sent nothing; a first send's is removed with it, so the next
-        // tick finds no record and drops this.
-        Ok(SubmitSuccess::Queued { .. })
-        | Err(
-            BroadcastSubmitError::Submit(
-                SubmitterError::RejectedRetryable { .. } | SubmitterError::Ambiguous { .. },
-            )
-            | BroadcastSubmitError::SealNotSaved(_),
-        ) => NextOffer::Again,
+impl OfferStanding {
+    /// The standing of a submit that returned a success.
+    pub(crate) fn from_success(submit: &SubmitSuccess) -> Self {
+        match submit {
+            SubmitSuccess::Broadcast { .. } | SubmitSuccess::AlreadyInChain { .. } => {
+                Self::Admitted
+            }
+            SubmitSuccess::Queued { .. } => Self::Unjudged,
+        }
+    }
+
+    /// The standing of whatever the node answered, before the cause is saved.
+    fn from_answer(sent: &Result<SubmitSuccess, BroadcastSubmitError>) -> Self {
+        match sent {
+            Ok(submit) => Self::from_success(submit),
+            Err(BroadcastSubmitError::Submit(SubmitterError::RejectedTerminal { kind })) => {
+                Self::Closed {
+                    cause: Some(TerminalCause::from(*kind)),
+                }
+            }
+            Err(BroadcastSubmitError::PersonaMismatch { .. }) => Self::Closed { cause: None },
+            // A retryable refusal lifts when the node's chain moves. An
+            // unsaved seal sent nothing; a first send's record is removed
+            // with it, so the next tick finds no record and drops this.
+            Err(
+                BroadcastSubmitError::Submit(
+                    SubmitterError::RejectedRetryable { .. } | SubmitterError::Ambiguous { .. },
+                )
+                | BroadcastSubmitError::SealNotSaved(_),
+            ) => Self::Unjudged,
+        }
+    }
+
+    /// Whether the same bytes go out again.
+    const fn sends_again(self) -> bool {
+        matches!(self, Self::Unjudged)
+    }
+
+    /// The refusal cause the record does not have yet.
+    const fn owed_cause(self) -> Option<TerminalCause> {
+        match self {
+            Self::Closed { cause } => cause,
+            Self::Unjudged | Self::Admitted => None,
+        }
     }
 }
 
-/// Per record, what this session's last offer of it left to do.
+/// What the claim leg does with one persona on this fire.
+///
+/// The first answer and a later reading of the offer book are the same
+/// decision ([`claim_step`]). A serving persona completes once the node has
+/// admitted the claim. Until then the persona stays due, so a record that
+/// ends with no verdict is claimed again before the next close. A stopped
+/// persona never completes on a claim that was sent: its exit waits for an
+/// evaluation that finds nothing owed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ClaimStep {
+    /// No offer of this session is in flight. Assemble.
+    Assemble,
+    /// The bytes are out and not admitted. Do not assemble. The close stays open.
+    Wait,
+    /// The node admitted them, and the persona is serving. Complete the close.
+    Complete,
+}
+
+/// `standing` is what the book holds for the persona's claim, `None` when
+/// this session has not offered one or the record has since gone.
+/// `this_close` is whether that claim was sent for the close now evaluated.
+/// One sent for an earlier close does not claim this one's epoch, so it
+/// completes nothing: the persona stays due until the record goes.
+pub(crate) fn claim_step(
+    standing: Option<OfferStanding>,
+    this_close: bool,
+    stopped: bool,
+) -> ClaimStep {
+    match standing {
+        None => ClaimStep::Assemble,
+        Some(OfferStanding::Admitted) if this_close && !stopped => ClaimStep::Complete,
+        Some(OfferStanding::Admitted | OfferStanding::Unjudged | OfferStanding::Closed { .. }) => {
+            ClaimStep::Wait
+        }
+    }
+}
+
+/// Per record, what this session's last offer of it left.
 #[derive(Debug, Default)]
-pub(crate) struct OfferBook(Mutex<BTreeMap<(RecordKind, PCanonicalId), NextOffer>>);
+pub(crate) struct OfferBook(Mutex<BTreeMap<(RecordKind, PCanonicalId), OfferStanding>>);
 
 impl OfferBook {
     fn entries(
         &self,
-    ) -> std::sync::MutexGuard<'_, BTreeMap<(RecordKind, PCanonicalId), NextOffer>> {
+    ) -> std::sync::MutexGuard<'_, BTreeMap<(RecordKind, PCanonicalId), OfferStanding>> {
         self.0.lock().expect("offer book lock")
     }
 
+    pub(in crate::engine) fn remember(
+        &self,
+        kind: RecordKind,
+        persona: PCanonicalId,
+        standing: OfferStanding,
+    ) {
+        self.entries().insert((kind, persona), standing);
+    }
+
+    /// What the book holds for `persona`'s `kind` record.
+    pub(crate) fn standing(
+        &self,
+        kind: RecordKind,
+        persona: &PCanonicalId,
+    ) -> Option<OfferStanding> {
+        self.entries().get(&(kind, *persona)).copied()
+    }
+
+    /// Drop every entry whose record `block` no longer holds, however it
+    /// went: confirmed, settled, or ended. An entry that outlived its record
+    /// would be read as the answer to the persona's next one.
+    ///
+    /// Called with the store's lock held, after the tick's removals. A record
+    /// is sealed under that lock before its first offer, so an entry here
+    /// with no record in `block` has none coming.
+    pub(in crate::engine) fn keep_held(&self, block: &PendingPostBlock) {
+        self.entries()
+            .retain(|(kind, persona), _| block.sealed_record(*kind, persona).is_some());
+    }
+
     /// The record is gone, or can no longer land: nothing is left to offer.
-    pub(super) fn forget(&self, kind: RecordKind, persona: &PCanonicalId) {
+    fn forget(&self, kind: RecordKind, persona: &PCanonicalId) {
         self.entries().remove(&(kind, *persona));
     }
 
-    /// The claims, exits and drains to offer again.
+    /// The claims, exits and drains whose bytes go out again.
     fn owed(&self) -> Vec<(RecordKind, PCanonicalId)> {
         self.entries()
             .iter()
-            .filter(|((kind, _), next)| *kind != RecordKind::Post && **next == NextOffer::Again)
+            .filter(|((kind, _), standing)| *kind != RecordKind::Post && standing.sends_again())
             .map(|(record, _)| *record)
+            .collect()
+    }
+
+    /// Every record whose refusal cause is not on the seal yet.
+    fn owed_causes(&self) -> Vec<(RecordKind, PCanonicalId, TerminalCause)> {
+        self.entries()
+            .iter()
+            .filter_map(|((kind, persona), standing)| {
+                standing.owed_cause().map(|cause| (*kind, *persona, cause))
+            })
             .collect()
     }
 
@@ -120,7 +237,7 @@ impl OfferBook {
     pub(super) fn done_posts(&self) -> BTreeSet<PCanonicalId> {
         self.entries()
             .iter()
-            .filter(|((kind, _), next)| *kind == RecordKind::Post && **next == NextOffer::Done)
+            .filter(|((kind, _), standing)| *kind == RecordKind::Post && !standing.sends_again())
             .map(|((_, persona), _)| *persona)
             .collect()
     }
@@ -146,6 +263,11 @@ pub(super) const fn record_name(kind: RecordKind) -> &'static str {
 /// date, where the chain decides. No answer releases a record, and none makes
 /// the wallet build a new one: a refusal that did would let a malicious node
 /// ask for transactions.
+///
+/// A refusal whose cause could not be saved stays [`OfferStanding::Closed`]
+/// with the cause still owed. The next tick writes it ([`write_owed_causes`])
+/// and does not send the bytes again: the verdict is already in hand, and a
+/// disk fault is not a reason to broadcast.
 pub(crate) async fn settle_answer<S: PendingSealStore>(
     store: &PendingPostStore<S>,
     kind: RecordKind,
@@ -154,10 +276,26 @@ pub(crate) async fn settle_answer<S: PendingSealStore>(
     sent: &Result<SubmitSuccess, BroadcastSubmitError>,
 ) -> Result<(), S::Error> {
     let record = record_name(kind);
-    store
-        .offers()
-        .entries()
-        .insert((kind, persona), next_offer(sent));
+    let standing = OfferStanding::from_answer(sent);
+    store.offers().remember(kind, persona, standing);
+    if let Some(cause) = standing.owed_cause() {
+        let saved = store
+            .mutate(|block| (block.record_terminal(kind, &persona, cause), ()))
+            .await;
+        if saved.is_ok() {
+            store
+                .offers()
+                .remember(kind, persona, OfferStanding::Closed { cause: None });
+        } else {
+            tracing::warn!(
+                record,
+                attempts,
+                "sealed offer: the refusal was not saved; the next check writes it \
+                 and does not send the bytes again"
+            );
+        }
+        saved?;
+    }
     match sent {
         // Relayed, not settled: the scan's own reading of the chain retires
         // the record.
@@ -177,10 +315,6 @@ pub(crate) async fn settle_answer<S: PendingSealStore>(
             "sealed offer: the node says it is mined; waiting for the scan to find it"
         ),
         Err(BroadcastSubmitError::Submit(SubmitterError::RejectedTerminal { kind: why })) => {
-            let cause = TerminalCause::from(*why);
-            store
-                .mutate(|block| (block.record_terminal(kind, &persona, cause), ()))
-                .await?;
             tracing::error!(
                 record,
                 ?why,
@@ -243,6 +377,34 @@ pub(super) async fn offer_sealed<S: PendingSealStore, T: SealedBroadcast>(
 /// refuses the reference.
 pub(super) fn can_still_land(reference_height: shekyl_types::BlockHeight, tip: ChainCount) -> bool {
     tip.next_height() <= end_date(reference_height, REFERENCE_MAX_AGE)
+}
+
+/// Write every refusal cause the book still owes, and send nothing.
+///
+/// A record that is already gone is forgotten. One whose cause is now on the
+/// seal is [`OfferStanding::Closed`] with nothing owed, so a later tick does
+/// not send it.
+pub(super) async fn write_owed_causes<S: PendingSealStore>(
+    store: &PendingPostStore<S>,
+) -> Result<(), DispatchError> {
+    for (kind, persona, cause) in store.offers().owed_causes() {
+        let live = store
+            .mutate(|block| {
+                let live = block.sealed_record(kind, &persona).is_some();
+                let wrote = live && block.record_terminal(kind, &persona, cause);
+                (wrote, live)
+            })
+            .await
+            .map_err(|e| DispatchError::Store(Box::new(e)))?;
+        if live {
+            store
+                .offers()
+                .remember(kind, persona, OfferStanding::Closed { cause: None });
+        } else {
+            store.offers().forget(kind, &persona);
+        }
+    }
+    Ok(())
 }
 
 /// Offer again every claim, exit and drain this session sent and has no

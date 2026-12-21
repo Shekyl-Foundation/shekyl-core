@@ -58,7 +58,9 @@ use tokio::sync::watch;
 /// one message's worth, until it is judged; an offer past that bound is
 /// refused, never held.
 struct Place {
-    door: Box<dyn OfferDoor>,
+    /// Taken by [`Place::close`]. A submission that still holds this place
+    /// finds it gone and does not offer.
+    door: Mutex<Option<Box<dyn OfferDoor>>>,
     caller: SubmitCaller,
     turn: tokio::sync::Mutex<()>,
 }
@@ -66,10 +68,32 @@ struct Place {
 impl Place {
     fn new(door: impl OfferDoor + 'static, caller: SubmitCaller) -> Arc<Self> {
         Arc::new(Self {
-            door: Box::new(door),
+            door: Mutex::new(Some(Box::new(door))),
             caller,
             turn: tokio::sync::Mutex::new(()),
         })
+    }
+
+    /// Drop the door. The owner drops what this source has waiting. An offer
+    /// a worker already holds finishes on its own.
+    fn close(&self) {
+        drop(
+            self.door
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .take(),
+        );
+    }
+
+    /// Offer through the door, or [`Offered::key_removed`] once [`Self::close`]
+    /// has taken it. The door stays put for the offer, so a close waits until
+    /// this send is in the owner's inbox and then drops what is still waiting.
+    fn offer_through(&self, engine: &crate::submit::SubmitEngine, tx: &[u8]) -> Offered {
+        let guard = self.door.lock().unwrap_or_else(PoisonError::into_inner);
+        match guard.as_ref() {
+            Some(door) => engine.offer(tx, self.caller, door.as_ref()),
+            None => Offered::key_removed(tx.len()),
+        }
     }
 }
 
@@ -169,11 +193,16 @@ pub fn client_place(fingerprint: [u8; 32]) -> Option<ClientPlace> {
     Some(ClientPlace(Arc::clone(place)))
 }
 
-/// The client key `fingerprint` was removed: its place goes, and what it
-/// has queued with it, once its last session has ended.
+/// The client key `fingerprint` was removed. Its door closes now, and what
+/// it has queued is dropped, even while a submission already handed to a
+/// worker still holds this place. That submission finishes. A later offer
+/// through the place is refused: the key is gone.
 pub fn forget_client(fingerprint: &[u8; 32]) {
-    if let Some(installed) = installed().as_mut() {
-        drop(installed.clients.remove(fingerprint));
+    let removed = installed()
+        .as_mut()
+        .and_then(|installed| installed.clients.remove(fingerprint));
+    if let Some(place) = removed {
+        place.close();
     }
 }
 
@@ -242,7 +271,7 @@ pub async fn tx_submit(
             let offered = {
                 let _turn = place.turn.lock().await;
                 let at = Arc::clone(&place);
-                tokio::task::spawn_blocking(move || engine.offer(&tx, at.caller, &*at.door)).await?
+                tokio::task::spawn_blocking(move || at.offer_through(&engine, &tx)).await?
             };
             // The turn is over: the source's next submit reaches the pool
             // while this one is judged, and is queued there or judged too.
