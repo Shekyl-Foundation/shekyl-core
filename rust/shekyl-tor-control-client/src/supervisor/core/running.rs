@@ -3,7 +3,8 @@
 // All rights reserved.
 // BSD-3-Clause
 
-//! The transition into Running (`TOR_SUPERVISOR.md` §4.2).
+//! The transition into Running, and what ends with it
+//! (`TOR_SUPERVISOR.md` §4.1, §4.2).
 //!
 //! The quiet stretch starts here, so dials from before this Tor are not an
 //! open on it. A sampled network view is read only from here on. The route
@@ -16,6 +17,20 @@ use super::super::posture::{Cause, Inbound};
 use super::{Action, Core, Disk, Duty, Link, ManagedRunning, Phase, Probe, Produced, Report};
 
 impl Core {
+    /// A `Reachable` ends with the Tor whose probe earned it, whatever took
+    /// that Tor out of Running: a death, a wedge, a hold, a stop. No onion
+    /// is served from then on, so the facet is `Publishing` until the next
+    /// Tor's own probe arrives. An `Unreachable` stands: it is still so.
+    /// This reads the state, not the input, so every way out of Running is
+    /// the same edge.
+    pub(super) fn evidence_ends_with_its_tor(&mut self, now: u64) {
+        if !matches!(self.phase, Phase::Running { .. })
+            && matches!(self.inbound, Inbound::Reachable { .. })
+        {
+            self.inbound = Inbound::Publishing { since: now };
+        }
+    }
+
     /// Enter Running.
     pub(super) fn enter_running(&mut self, now: u64, socks: SocketAddr) -> Vec<Produced> {
         self.phase = Phase::Running {

@@ -39,7 +39,7 @@ use tokio::sync::watch;
 use crate::{
     Beside, ControlAsker, DaemonTorConfig, DaemonTorControl, DaemonTorPublishError,
     DaemonTorStartError, InstanceEnd, InstanceHost, KeptDataDir, OnionPow, ProcessLaunch,
-    RouteMark, Said, SpawnError,
+    RootRefused, RouteMark, Said, SpawnError,
 };
 use shekyl_tor_control_client::control::{
     parse_bootstrap_progress, parse_consensus_valid_after, parse_network_view,
@@ -817,7 +817,7 @@ impl<H: InstanceHost, B: Beside> Drive<H, B> {
         inputs
     }
 
-    fn launched(
+    pub(super) fn launched(
         &mut self,
         launched: Result<DaemonTorControl, (DaemonTorStartError, Option<KeptDataDir>)>,
     ) -> Input {
@@ -841,7 +841,15 @@ impl<H: InstanceHost, B: Beside> Drive<H, B> {
                     self.kept = Some(directory);
                 }
                 match error {
-                    DaemonTorStartError::DataDir(_) => Input::DirectoryUnusable { space: None },
+                    DaemonTorStartError::DataDir(source) => {
+                        // The status names the directory and carries no
+                        // reason, so the log does.
+                        self.say(Said::RootUnusable(RootRefused::Unusable {
+                            path: self.root.path().to_path_buf(),
+                            source,
+                        }));
+                        Input::DirectoryUnusable { space: None }
+                    }
                     _ => Input::SpawnFailed,
                 }
             }

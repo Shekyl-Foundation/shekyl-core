@@ -20,7 +20,10 @@ use shekyl_tor_status::TorState;
 
 use super::test_host::{on_the_loops_runtime, test_drive, Recorded, TestDrive};
 use crate::stand_in::{frozen_tor, nothing_outlives, stand_in_if_requested};
-use crate::{DaemonTorConfig, DaemonTorControl, OnionSource, PinSource, Said};
+use crate::{
+    DaemonTorConfig, DaemonTorControl, DaemonTorStartError, OnionSource, PinSource, RootRefused,
+    Said, SpawnError,
+};
 
 /// The engine a test's driver waits on, kept for the test.
 pub(super) type Engine = EngineService<MonotonicClock>;
@@ -232,5 +235,66 @@ fn the_root_is_claimed_at_the_first_launch_and_once() {
             );
             dropped(drive, engine).await;
         }
+    });
+}
+
+/// **A launch that cannot make its directory says what the system said.**
+/// The root is claimed and then gone, so the launch's own directory cannot
+/// be made in it. The core hears an unusable directory with no figure, and
+/// the line names the root with the system's error: the status carries only
+/// the path, and "could not be used" alone does not tell an operator to
+/// look at the directory's access. Red edit: drop the error where the
+/// launch's answer is folded, and nothing is said.
+#[test]
+fn a_launch_that_cannot_make_its_directory_says_why() {
+    stand_in_if_requested();
+    on_the_loops_runtime(|dir| async move {
+        let tor = frozen_tor(
+            dir.path(),
+            concat!(
+                module_path!(),
+                "::a_launch_that_cannot_make_its_directory_says_why"
+            ),
+        );
+        let (mut drive, recorded, engine) = start_drive(
+            dir.path(),
+            PinSource::unchecked(tor.clone()),
+            OnionSource::PerBoot,
+        );
+        let root = drive
+            .claimed_root()
+            .expect("the Tor root")
+            .expect("claimed");
+        let path = root.path().to_path_buf();
+        std::fs::remove_dir_all(&path).expect("the root is removed");
+        let spawned = DaemonTorControl::spawn_keeping(
+            DaemonTorConfig {
+                tor_binary: tor,
+                dirs: crate::DataDirs::PerBoot,
+                root,
+                events: drive.events.clone(),
+                reply_deadline: Duration::from_secs(5),
+                socks_timeout: SocksTimeout::TorDefault,
+                guard_state: None,
+            },
+            tokio::time::sleep(Duration::from_secs(5)),
+        )
+        .await;
+        let Err(SpawnError::DataDir(error)) = spawned else {
+            panic!("the launch made a directory in a root that is gone");
+        };
+        drop(recorded.said());
+        let input = drive.launched(Err((DaemonTorStartError::DataDir(error), None)));
+        assert_eq!(input, Input::DirectoryUnusable { space: None });
+        let said = recorded.said();
+        assert!(
+            matches!(
+                said.as_slice(),
+                [Said::RootUnusable(RootRefused::Unusable { path: named, source })]
+                    if *named == path && source.kind() == std::io::ErrorKind::NotFound
+            ),
+            "the line names the root and the system's error: {said:?}"
+        );
+        dropped(drive, engine).await;
     });
 }
