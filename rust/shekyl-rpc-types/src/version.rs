@@ -212,8 +212,9 @@ pub const CORE_RPC_VERSION_MAJOR: u32 = 4;
 /// far behind other nodes' clocks this node's clock appears to be, or
 /// `null` (`P2P_3_CHAIN_SYNC_BRIEF.md` CS-Q2 step 3; Rick, 2026-12-21). It
 /// comes from the timestamps of peers' blocks, so it also stands without
-/// Tor, whose reading is the onion's `clock-behind`. A 4.21 reader ignores
-/// the key; a 4.22 reader of a 4.21 reply reads `null`.
+/// Tor, whose reading is the onion's `clock-behind`. A 4.21 reader refuses
+/// a 4.22 Status part, and a 4.22 reader a 4.21 one, each after the version
+/// read reports which side is older.
 pub const CORE_RPC_VERSION_MINOR: u32 = 22;
 /// `MAKE_CORE_RPC_VERSION(major, minor)` = `(major << 16) | minor`.
 pub const CORE_RPC_VERSION: u32 = (CORE_RPC_VERSION_MAJOR << 16) | CORE_RPC_VERSION_MINOR;
