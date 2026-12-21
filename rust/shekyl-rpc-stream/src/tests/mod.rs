@@ -1222,3 +1222,85 @@ async fn a_request_that_takes_longer_than_the_limit_to_send_is_not_ended() {
         .expect("silence after the last record ends the session");
     assert_eq!(ended.unwrap_err().kind(), io::ErrorKind::TimedOut);
 }
+
+/// A run of progress records yields the task now and then, as a run of
+/// padding does: after two, the read returns pending with its own wake.
+/// Red edit: loop over progress records inside `open_buffered`, and the
+/// first poll takes all of them.
+#[test]
+fn a_run_of_progress_records_yields() {
+    const RUN: usize = 9;
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let (mut node, mut client, mut feed) = node_sealer_and_client(true);
+        ask(&mut client).await;
+        for _ in 0..RUN {
+            feed.write_all(&node.seal_progress().unwrap())
+                .await
+                .unwrap();
+        }
+        feed.write_all(&node.seal(ClassId(0), b"a").unwrap())
+            .await
+            .unwrap();
+        let mut polls = 0usize;
+        let mut byte = [0u8; 1];
+        let mut read = ReadBuf::new(&mut byte);
+        std::future::poll_fn(|cx| {
+            polls += 1;
+            Pin::new(&mut client).poll_read(cx, &mut read)
+        })
+        .await
+        .unwrap();
+        assert_eq!(read.filled(), b"a");
+        // Two records for each poll, and the answer in the last.
+        assert_eq!(polls, RUN / EMPTY_RECORDS_PER_POLL + 1, "{polls} polls");
+    });
+}
+
+/// The wait for an answer starts when the question's record has left for
+/// the transport, not when it is sealed: a path that is slow to take the
+/// record is not the node's silence. The path here takes 64 bytes every
+/// three seconds, inside the write stall, so one middle-class record needs
+/// many times the limit to leave. Red edit: set `owed` in `seal`, and the
+/// session ends at the limit with the record still leaving.
+#[tokio::test(start_paused = true)]
+async fn the_wait_starts_when_the_question_has_left() {
+    const SLACK: Duration = Duration::from_secs(5);
+    let ((c_send, c_recv), _) = directions();
+    let (x, mut path) = duplex(64);
+    let mut client = RecordStream::new(x, c_send, c_recv, MESSAGE1_DEADLINE);
+    client.expect_progress(MISSED);
+    let taking = tokio::spawn(async move {
+        let mut taken = [0u8; 64];
+        loop {
+            tokio::time::sleep(Duration::from_secs(3)).await;
+            if !matches!(path.read(&mut taken).await, Ok(n) if n > 0) {
+                return;
+            }
+        }
+    });
+    let (mut reader, mut writer) = tokio::io::split(client);
+    let began = tokio::time::Instant::now();
+    let reading = tokio::spawn(async move {
+        let ended = reader.read_u8().await;
+        (ended, tokio::time::Instant::now())
+    });
+    // More than the smallest class holds, so the record is a middle-class
+    // one.
+    writer.write_all(&bytes(2_000)).await.unwrap();
+    writer.flush().await.unwrap();
+    let left = began.elapsed();
+    assert!(left > MISSED * 2, "the record left in {left:?}");
+
+    let (ended, at) = reading.await.unwrap();
+    assert_eq!(ended.unwrap_err().kind(), io::ErrorKind::TimedOut);
+    let waited = at.duration_since(began);
+    assert!(
+        waited + SLACK > left + MISSED && waited <= left + MISSED + SLACK,
+        "the record left after {left:?} and the session ended after {waited:?}"
+    );
+    taking.abort();
+}
