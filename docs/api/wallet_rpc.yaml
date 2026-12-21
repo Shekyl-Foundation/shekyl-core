@@ -4597,7 +4597,8 @@ components:
           enum: [BROADCAST, ALREADY_IN_CHAIN]
           description: >
             Success projection of the engine submit outcome. BROADCAST is
-            the normal arm; ALREADY_IN_CHAIN means a previously-sealed
+            the normal arm: the daemon has the bytes, whether it accepted
+            them or holds them to judge in their turn. ALREADY_IN_CHAIN means a previously-sealed
             identical drain was found confirmed at submit time.
         confirmed_height:
           type: integer

@@ -163,13 +163,13 @@ where
     /// and return only `TxHash`, so the `Accepted`-vs-`AlreadyInPool`
     /// sub-fact cannot fork a disposition (§2.5 — the variant set is the
     /// disposition set). Success splits by lock lifecycle: `Broadcast`
-    /// (fresh accept / pool-resident duplicate) places the F14
-    /// awaiting-confirmation lock baselined at the current height;
+    /// (fresh accept / pool-resident duplicate) and `Queued` (verdict pending)
+    /// place the F14 awaiting-confirmation lock baselined at the current height;
     /// `AlreadyInChain` places it too (F40 — no selectable-input window in
     /// either height case), baselined at the claimed confirming height
     /// clamped to a height the wallet has reached, while the raw claim
     /// routes the release path. Refresh remains the settlement authority
-    /// in both arms.
+    /// in every arm.
     ///
     /// Both dispatch sites — the test-injected reply and the production
     /// submitter reply — route here, so a test that certifies one is
@@ -186,6 +186,13 @@ where
             SubmitSuccess::Broadcast { hash, kind } => {
                 let edit = self.finalize_submit_accept(state, id, hash);
                 (kind.into_outcome(hash), edit)
+            }
+            // The daemon has the bytes, so the inputs lock as an accept's
+            // do; the watchdog's resubmit of the same bytes collects the
+            // verdict (§2.5).
+            SubmitSuccess::Queued { hash } => {
+                let edit = self.finalize_submit_accept(state, id, hash);
+                (SubmitOutcome::Queued { hash }, edit)
             }
             SubmitSuccess::AlreadyInChain { hash, height } => {
                 let edit = self.finalize_submit_already_in_chain(state, id, hash, height);
