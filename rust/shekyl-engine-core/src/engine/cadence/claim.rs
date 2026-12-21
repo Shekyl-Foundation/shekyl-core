@@ -81,9 +81,14 @@ pub(crate) struct ClaimLegState {
     /// claim is evaluated again until the claim has settled, because its
     /// exit and its drain wait for that. One that completed while serving,
     /// by sending a claim, is due again once it is stopped. A serving persona
-    /// whose claim the node only queued never completed: it is evaluated
-    /// again until the claim has settled ([`claim_completes`]).
+    /// whose claim the node only queued has not completed: it stays due until
+    /// the node admits that claim, or the claim has settled ([`claim_step`]).
     pub(crate) completed: BTreeMap<PSlot, u64>,
+    /// Per claimant that sent a claim and stayed due ([`claim_on_its_way`]),
+    /// the settled epoch it was sent for. When the node admits that claim
+    /// later, it completes this close and no other: one still unconfirmed at
+    /// the next close does not claim the epoch that settled meanwhile.
+    pub(crate) sent_for: BTreeMap<PSlot, u64>,
     /// Per persona, its last `ValueDeferred` set, `(epoch, reward)` — kept
     /// because the reward is recomputed inside derivation and is no longer
     /// derivable once the window expires the epoch; pricing a forfeit
@@ -188,20 +193,20 @@ pub(crate) fn claimant_complete(
 }
 
 /// Whether a claim just sent completes its claimant's evaluation for this
-/// close. The offer book is the same decision on a later fire
+/// close. The offer book is the same decision on a later fire of the close
 /// ([`claim_step`]): a serving persona completes once the node has admitted
 /// the claim, including when that admission arrives on an offer after the
 /// one that was only queued.
 pub(crate) fn claim_completes(submit: &SubmitSuccess, stopped: bool) -> bool {
     matches!(
-        claim_step(Some(OfferStanding::from_success(submit)), stopped),
+        claim_step(Some(OfferStanding::from_success(submit)), true, stopped),
         ClaimStep::Complete
     )
 }
 
 /// A claim was sent and its claimant stays due ([`claim_completes`]): its held
-/// set is swept as a completed evaluation's is, and it is evaluated again
-/// until the claim has settled.
+/// set is swept as a completed evaluation's is, and it stays due until the
+/// node admits the claim or the claim has settled ([`claim_step`]).
 pub(crate) fn claim_on_its_way(
     state: &std::sync::Mutex<ClaimLegState>,
     alarms: &OperatorAlarms,
@@ -211,6 +216,7 @@ pub(crate) fn claim_on_its_way(
 ) {
     let mut s = state.lock().expect("claim leg state lock");
     sweep_held(&mut s, alarms, settled, p_slot, claimed, Vec::new());
+    s.sent_for.insert(p_slot, settled);
     s.warned.remove(&Some(p_slot));
 }
 
@@ -273,6 +279,7 @@ pub(crate) fn evaluation_complete(
         }
     }
     s.completed.retain(|slot, _| claimants.contains(slot));
+    s.sent_for.retain(|slot, _| claimants.contains(slot));
     s.evaluated_at_epoch = Some(settled);
     s.evaluated_stops.clone_from(stopped);
     s.consecutive_faults = 0;
@@ -519,7 +526,13 @@ where
                 let standing = persona_ids
                     .get(&p_slot)
                     .and_then(|id| pending_gate.offers.standing(RecordKind::Claim, id));
-                match claim_step(standing, stopped_persona) {
+                let this_close = state
+                    .lock()
+                    .expect("claim leg state lock")
+                    .sent_for
+                    .get(&p_slot)
+                    == Some(&settled);
+                match claim_step(standing, this_close, stopped_persona) {
                     ClaimStep::Complete => {
                         tracing::info!(
                             p_slot = p_slot.index(),

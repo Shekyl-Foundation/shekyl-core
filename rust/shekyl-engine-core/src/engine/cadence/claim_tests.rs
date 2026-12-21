@@ -553,13 +553,11 @@ fn a_queued_claim_leaves_its_persona_due() {
     }
 }
 
-/// A later offer the node admits completes a serving persona, and leaves a
-/// stopped one due. A refusal is not an admission: the persona stays due
-/// while the record is held. Red edit: treat `Admitted` as `Wait` for a
-/// serving persona, and a queued claim that the node later admits never
-/// finishes the close.
+/// What the leg does with each standing. A refusal is not an admission: the
+/// persona stays due while the record is held, and so does a stopped one
+/// whatever the node said.
 #[test]
-fn a_later_admission_completes_a_serving_persona() {
+fn a_standing_decides_whether_the_leg_waits_completes_or_assembles() {
     use crate::engine::pscan::offer::{claim_step, ClaimStep, OfferStanding};
     use shekyl_engine_state::pending_post_block::TerminalCause;
 
@@ -568,15 +566,74 @@ fn a_later_admission_completes_a_serving_persona() {
     let refused = Some(OfferStanding::Closed {
         cause: Some(TerminalCause::DoubleSpend),
     });
-    assert_eq!(claim_step(admitted, false), ClaimStep::Complete);
-    assert_eq!(claim_step(admitted, true), ClaimStep::Wait);
-    assert_eq!(claim_step(queued, false), ClaimStep::Wait);
-    assert_eq!(claim_step(refused, false), ClaimStep::Wait);
-    assert_eq!(
-        claim_step(None, false),
-        ClaimStep::Assemble,
-        "no offer this session is an assembly"
-    );
+    for (standing, this_close, stopped, step) in [
+        (admitted, true, false, ClaimStep::Complete),
+        (admitted, true, true, ClaimStep::Wait),
+        (admitted, false, false, ClaimStep::Wait),
+        (queued, true, false, ClaimStep::Wait),
+        (refused, true, false, ClaimStep::Wait),
+        (None, true, false, ClaimStep::Assemble),
+        (None, false, true, ClaimStep::Assemble),
+    ] {
+        assert_eq!(
+            claim_step(standing, this_close, stopped),
+            step,
+            "{standing:?}, this close {this_close}, stopped {stopped}"
+        );
+    }
+}
+
+/// A claim the node admits on a later offer completes the close it was sent
+/// for, and only that one. Sent for the close before and still unconfirmed, it
+/// does not claim the epoch that settled since, so its persona stays due; with
+/// its record gone, the persona is evaluated again. That last is seen here as
+/// the fire reaching the unreachable daemon. Red edits: ignore the close the
+/// claim was sent for, and the second fire completes a close nothing claimed;
+/// read an admission as `Wait`, and the first never completes.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_later_admission_completes_only_the_close_its_claim_was_sent_for() {
+    use crate::engine::pscan::offer::OfferStanding;
+    use shekyl_engine_state::pending_post_block::{PendingPostBlock, RecordKind};
+
+    let (_tmp, engine) = crate::engine::test_support::staker_engine(3, 62).await;
+    crate::engine::test_support::serve_persona(&engine, 3).await;
+    let slot = PSlot::from_raw(3);
+    let id = engine
+        .stake_handle()
+        .expect("staker")
+        .persona_canonical_id(slot)
+        .await
+        .expect("persona id");
+    let gate = engine.pending_gate.clone();
+    let arc = Arc::new(RwLock::new(engine));
+    let blocks = shekyl_archival_retention::effective_settlement_epoch_blocks();
+    let state = Arc::new(std::sync::Mutex::new(ClaimLegState::default()));
+    let mut leg = EpochClaimLeg {
+        engine: Arc::downgrade(&arc),
+        alarms: Arc::new(OperatorAlarms::new()),
+        state: Arc::clone(&state),
+    };
+    let read = || {
+        let s = state.lock().expect("state");
+        (s.consecutive_faults, s.evaluated_at_epoch)
+    };
+
+    claim_on_its_way(&state, &OperatorAlarms::new(), 10, slot, &[]);
+    gate.offers
+        .remember(RecordKind::Claim, id, OfferStanding::Unjudged);
+    leg.fire(10 * blocks).await;
+    assert_eq!(read(), (0, None), "queued: still due");
+    gate.offers
+        .remember(RecordKind::Claim, id, OfferStanding::Admitted);
+    leg.fire(10 * blocks + 1).await;
+    assert_eq!(read(), (0, Some(10)), "admitted: this close is done");
+
+    leg.fire(11 * blocks).await;
+    assert_eq!(read(), (0, Some(10)), "the next close is not claimed by it");
+
+    gate.offers.keep_held(&PendingPostBlock::empty());
+    leg.fire(11 * blocks + 1).await;
+    assert_eq!(read(), (1, Some(10)), "its record gone: evaluated again");
 }
 
 /// A fire retried because one claimant faulted does not evaluate again a

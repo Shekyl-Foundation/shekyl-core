@@ -9,7 +9,7 @@
 
 use super::*;
 use crate::engine::error::{AmbiguousErrorKind, RetryableRejectCause, TerminalErrorKind};
-use crate::engine::pscan::offer::{settle_answer, FIRST_OFFER};
+use crate::engine::pscan::offer::{settle_answer, OfferStanding, FIRST_OFFER};
 use shekyl_engine_state::pending_post_block::{
     PendingDrain, PendingEmissionClaim, PendingRelease, RecordKind, SealAdmission,
 };
@@ -137,7 +137,7 @@ fn record(store: &MemStore, kind: RecordKind) -> (Option<TerminalCause>, u32) {
 /// same bytes, through a node with no room, a refusal for now and a lost
 /// answer, until the node admits it or refuses it for good. The verdict stops
 /// the offers, and a final refusal is recorded and ends nothing. Red edits:
-/// read `Queued` as an admission in `next_offer`, or drop `offer_owed` from
+/// read `Queued` as an admission in `from_success`, or drop `offer_owed` from
 /// the tick, and nothing is offered again.
 #[tokio::test]
 async fn a_queued_claim_exit_and_drain_each_reach_a_verdict() {
@@ -352,5 +352,42 @@ async fn a_settled_record_is_no_longer_owed() {
         *store.block.lock().expect("mem store") = Some(sealed_block(&resealed));
         tick(&mut driver, SENT_AT + 2).await;
         assert!(broadcast.sent().is_empty(), "{kind:?}: a new record");
+    }
+}
+
+/// An answer goes with its record. When a claim, exit or drain settles, the
+/// book keeps nothing of it, so the persona's next one is not read as already
+/// admitted; one still held keeps its answer. Red edit: drop `keep_held` from
+/// the tick, and a wallet left open claims once and never again.
+#[tokio::test]
+async fn an_answer_goes_with_its_settled_record() {
+    for kind in SENT_BY_A_SEAM {
+        let (mut driver, store, _broadcast) = sealed(kind, vec![], test_lock());
+        first_answer(&driver, kind, &accepted()).await;
+        tick(&mut driver, SENT_AT + 1).await;
+        let standing = |driver: &TestDriver| driver.store().offers().standing(kind, &persona(1));
+        assert_eq!(standing(&driver), Some(OfferStanding::Admitted), "{kind:?}");
+
+        driver
+            .on_tick(
+                ChainCount::from_raw(SENT_AT + 2),
+                TickEvidence {
+                    confirmed_posts: &BTreeSet::new(),
+                    live_funding: &BTreeSet::new(),
+                    scanned_through: None,
+                    funding: &BTreeMap::new(),
+                    retired: &BTreeSet::new(),
+                },
+                &CancellationToken::new(),
+            )
+            .await
+            .expect("tick");
+        assert!(
+            sealed_block(&store)
+                .sealed_record(kind, &persona(1))
+                .is_none(),
+            "{kind:?}: its input is spent, so it settled"
+        );
+        assert_eq!(standing(&driver), None, "{kind:?}");
     }
 }

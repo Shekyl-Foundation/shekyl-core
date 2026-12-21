@@ -474,6 +474,9 @@ impl<S: PendingSealStore, T: SealedBroadcast, G: BondPlanSigner> DispatchTick
                 );
                 changed |= plans_changed;
 
+                // The removals are done: the book keeps what is still held.
+                self.store.offers().keep_held(block);
+
                 (
                     changed,
                     TickPlan {
@@ -489,9 +492,6 @@ impl<S: PendingSealStore, T: SealedBroadcast, G: BondPlanSigner> DispatchTick
             .map_err(|e| DispatchError::Store(Box::new(e)))?;
 
         // -- Phase 2: session bookkeeping -----------------------------------
-        for persona in &plan.retired {
-            self.store.offers().forget(RecordKind::Post, persona);
-        }
         if !plan.retired.is_empty() {
             tracing::info!(
                 count = plan.retired.len(),
@@ -558,7 +558,6 @@ impl<S: PendingSealStore, T: SealedBroadcast, G: BondPlanSigner> DispatchTick
         }
 
         for ended in &plan.ended.released {
-            self.store.offers().forget(ended.kind, &ended.persona);
             if let Some(kind) = ReservationKind::from_record(ended.kind) {
                 self.alarmed_reservations.remove(&(kind, ended.persona));
             }

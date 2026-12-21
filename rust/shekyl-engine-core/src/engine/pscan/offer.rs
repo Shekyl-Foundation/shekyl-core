@@ -14,8 +14,9 @@
 //! ([`offer_owed`], and the driver's own turn for a bond post). What stops a
 //! send is an admission, a refusal recorded on the seal, the record's end
 //! date, or the record going. The claim leg reads the same standing
-//! ([`claim_step`]): a serving persona completes when the node has admitted
-//! the claim, including on an offer after the one that was only queued.
+//! ([`claim_step`]): a serving persona completes the close its claim was sent
+//! for when the node has admitted the claim, including on an offer after the
+//! one that was only queued.
 //!
 //! **What differs by kind is when, not how.** A bond post keeps its schedule
 //! (`ARCHIVAL_BOND_WI3_DISPATCH.md` §3.2, §3.4): one post a tick, after its
@@ -31,7 +32,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Mutex;
 
-use shekyl_engine_state::pending_post_block::{end_date, RecordKind, TerminalCause};
+use shekyl_engine_state::pending_post_block::{
+    end_date, PendingPostBlock, RecordKind, TerminalCause,
+};
 use shekyl_types::{ChainCount, PCanonicalId};
 use tokio_util::sync::CancellationToken;
 
@@ -147,13 +150,20 @@ pub(crate) enum ClaimStep {
 
 /// `standing` is what the book holds for the persona's claim, `None` when
 /// this session has not offered one or the record has since gone.
-pub(crate) fn claim_step(standing: Option<OfferStanding>, stopped: bool) -> ClaimStep {
+/// `this_close` is whether that claim was sent for the close now evaluated.
+/// One sent for an earlier close does not claim this one's epoch, so it
+/// completes nothing: the persona stays due until the record goes.
+pub(crate) fn claim_step(
+    standing: Option<OfferStanding>,
+    this_close: bool,
+    stopped: bool,
+) -> ClaimStep {
     match standing {
-        Some(OfferStanding::Admitted) if !stopped => ClaimStep::Complete,
+        None => ClaimStep::Assemble,
+        Some(OfferStanding::Admitted) if this_close && !stopped => ClaimStep::Complete,
         Some(OfferStanding::Admitted | OfferStanding::Unjudged | OfferStanding::Closed { .. }) => {
             ClaimStep::Wait
         }
-        None => ClaimStep::Assemble,
     }
 }
 
@@ -168,7 +178,12 @@ impl OfferBook {
         self.0.lock().expect("offer book lock")
     }
 
-    fn remember(&self, kind: RecordKind, persona: PCanonicalId, standing: OfferStanding) {
+    pub(in crate::engine) fn remember(
+        &self,
+        kind: RecordKind,
+        persona: PCanonicalId,
+        standing: OfferStanding,
+    ) {
         self.entries().insert((kind, persona), standing);
     }
 
@@ -181,8 +196,20 @@ impl OfferBook {
         self.entries().get(&(kind, *persona)).copied()
     }
 
+    /// Drop every entry whose record `block` no longer holds, however it
+    /// went: confirmed, settled, or ended. An entry that outlived its record
+    /// would be read as the answer to the persona's next one.
+    ///
+    /// Called with the store's lock held, after the tick's removals. A record
+    /// is sealed under that lock before its first offer, so an entry here
+    /// with no record in `block` has none coming.
+    pub(in crate::engine) fn keep_held(&self, block: &PendingPostBlock) {
+        self.entries()
+            .retain(|(kind, persona), _| block.sealed_record(*kind, persona).is_some());
+    }
+
     /// The record is gone, or can no longer land: nothing is left to offer.
-    pub(super) fn forget(&self, kind: RecordKind, persona: &PCanonicalId) {
+    fn forget(&self, kind: RecordKind, persona: &PCanonicalId) {
         self.entries().remove(&(kind, *persona));
     }
 
