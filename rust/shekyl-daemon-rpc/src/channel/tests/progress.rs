@@ -308,8 +308,10 @@ async fn a_node_that_sends_nothing_is_called_silent() {
         .expect_err("no answer came");
     assert_eq!(fault, client::ChannelFault::Silent);
     let waited = began.elapsed();
+    // At the limit, to within the timer's grain and the moment between
+    // the request leaving and the clock being read above.
     assert!(
-        waited <= PROGRESS_MISSED && waited + PROGRESS_INTERVAL > PROGRESS_MISSED,
+        waited.abs_diff(PROGRESS_MISSED) < Duration::from_secs(1),
         "the session ended after {waited:?}"
     );
 }
@@ -435,8 +437,10 @@ async fn a_call_of_one_interval_sends_no_progress() {
         .expect_err("no answer came");
     assert_eq!(fault, client::ChannelFault::Silent);
     let waited = began.elapsed();
+    // At the limit, to within the timer's grain and the moment between
+    // the request leaving and the clock being read above.
     assert!(
-        waited <= PROGRESS_MISSED && waited + PROGRESS_INTERVAL > PROGRESS_MISSED,
+        waited.abs_diff(PROGRESS_MISSED) < Duration::from_secs(1),
         "the session ended after {waited:?}"
     );
 }

@@ -173,6 +173,9 @@ Step 5 runs on the branch of step 4, before it merges.
 - A session ended at `PROGRESS_MISSED` is a fault of its own,
   `ChannelFault::Silent`, with the wallet code `-29230 CHANNEL_SILENT`
   (`RPC_CHANNEL.md` §10, `RT-O38`, "Built").
-- A peer of the other version fails at message 1, whichever side it is
-  (`a_peer_of_another_channel_version_fails_at_message_1`,
-  `rust/shekyl-rpc-channel/src/handshake.rs`).
+- A client of the retired version is refused at message 1: with the same
+  keys and randomness the two versions' first messages differ in the tag
+  alone, and the retired tag, kept from the oracle's retired vectors, does
+  not verify (`a_message_1_of_the_retired_version_is_refused`,
+  `rust/shekyl-rpc-channel/src/pinned_handshake.rs`). The other direction
+  is the same check with the sides exchanged.
