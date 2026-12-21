@@ -5657,11 +5657,17 @@ async fn stake_persona_and_submit_bond(
     // The read is the driver's covering cycle: the record goes out only
     // under the store's witness that a save confirmed in this process
     // covers it, which `first_stake`'s own confirmed seal gave.
-    let (post, covered) = {
+    let ((post, seal), covered) = {
         let pending_gate = { arc.read().await.pending_gate.clone() };
         let store = pending_post_store_for_engine(arc.clone(), pending_gate);
         let (post, covered) = store
-            .mutate_covering(|block, _| (false, block.posts().first().cloned()))
+            .mutate_covering(|block, _| {
+                let seal = block
+                    .sealed_records()
+                    .find(|r| r.kind == shekyl_engine_state::pending_post_block::RecordKind::Post)
+                    .map(|record| PBoundBytes::read_from(&record));
+                (false, block.posts().first().cloned().zip(seal))
+            })
             .await
             .expect("pending-post read");
         (
@@ -5696,7 +5702,7 @@ async fn stake_persona_and_submit_bond(
             "the bond post pays the standard rate on its own weight"
         );
     }
-    let bound = PBoundBytes::from_pending(&post, covered);
+    let bound = seal.covered(covered);
     let persona_id = *bound.persona();
     let swept_gindexes: Vec<u64> = post.funding_gindexes.iter().map(|g| g.to_raw()).collect();
     let daemon_client = { arc.read().await.daemon().clone() };
@@ -7506,7 +7512,7 @@ async fn e2e_unstake_collect_retire_composed_arc() {
     use super::stake_engine::PSlot;
     use super::traits::{DaemonEngine, LedgerEngine};
     use super::unstake_facade::{
-        CollectOutcome, CollectUnstakedError, UnstakeError, UnstakeOutcome,
+        CollectOutcome, CollectUnstakedError, SweepPass, UnstakeError, UnstakeOutcome,
     };
     use crate::StakeFacade;
     use shekyl_archival_retention::bond_floor;
@@ -7735,12 +7741,12 @@ async fn e2e_unstake_collect_retire_composed_arc() {
             Err(e) => daemon.panic_with_log("collect_unstaked", e),
         }
     }
-    let CollectOutcome::Swept {
+    let CollectOutcome::Swept(SweepPass {
         tx_hash: sweep_hash,
         swept,
         remainder,
         another_pool_remains,
-    } = swept_outcome.expect("collect must sweep within the ladder")
+    }) = swept_outcome.expect("collect must sweep within the ladder")
     else {
         panic!("the first collection over a funded exited pool must be Swept");
     };

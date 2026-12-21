@@ -83,12 +83,12 @@ pub async fn handle(
     Extension(authority): Extension<Authority>,
     call: Option<Extension<crate::channel::ChannelCall>>,
     owner: Option<Extension<crate::authority::OwnerLeg>>,
-    conn: Option<Extension<Arc<crate::submit::SubmitConnection>>>,
+    client: Option<Extension<crate::submit::ClientPlace>>,
     watch: Option<Extension<crate::hangup::CallWatch>>,
     body: Bytes,
 ) -> (StatusCode, Json<JsonRpcResponse>) {
     let call = call.map(|Extension(call)| call);
-    let conn = conn.map(|Extension(conn)| conn);
+    let client = client.map(|Extension(client)| client);
     (
         StatusCode::OK,
         Json(
@@ -98,7 +98,7 @@ pub async fn handle(
                 Caller {
                     channel: call.as_ref(),
                     owner: owner.is_some(),
-                    conn,
+                    client,
                     watch: watch.as_deref(),
                 },
                 &body,
@@ -116,8 +116,8 @@ struct Caller<'a> {
     channel: Option<&'a crate::channel::ChannelCall>,
     /// The call arrived on the owner's leg.
     owner: bool,
-    /// The connection's own door at the pool.
-    conn: Option<Arc<crate::submit::SubmitConnection>>,
+    /// The client key's own place at the pool.
+    client: Option<crate::submit::ClientPlace>,
     /// The connection's watch on its running call.
     watch: Option<&'a crate::hangup::CallWatch>,
 }
@@ -291,7 +291,7 @@ async fn dispatch(
     let Caller {
         channel: call,
         owner,
-        conn,
+        client,
         watch,
     } = caller;
     let bounded = authority.bounded();
@@ -599,7 +599,7 @@ async fn dispatch(
                 }
             }
             let req = request::<wire::TxSubmit>(params)?;
-            framed(crate::submit::tx_submit(host, conn, req.body.into_vec()).await?)
+            framed(crate::submit::tx_submit(host, client, req.body.into_vec()).await?)
         }
         Id::BlockTemplate => {
             request::<wire::BlockTemplate>(params)?;

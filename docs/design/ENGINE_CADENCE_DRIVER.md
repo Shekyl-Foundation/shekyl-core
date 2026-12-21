@@ -1,11 +1,10 @@
 # Engine cadence driver
 
-**Status: LIVING CONTRACT — implemented 2026-09-07 (legs 1–3 live;
-leg 4 slot registered, body staged per FOLLOWUPS); leg 5, pending
-outcomes, live in #1109; one alarm board per open wallet and its reader,
-2026-11-28; leg 6, a stopped persona's exit, live 2026-12-10
+**Status: LIVING CONTRACT — implemented 2026-09-07 (legs 1–3 live);
+leg 4 retired 2026-12-21 (§3); leg 5, pending outcomes, live in #1109;
+one alarm board per open wallet and its reader, 2026-11-28; leg 6, a stopped persona's exit, live 2026-12-10
 (`SINGLE_STAKE_ENTRY.md` SV-Q5); leg 7, sync, ruled 2026-12-15 and
-2026-12-16, in build; last verified 2026-12-16.**
+2026-12-16, in build; last verified 2026-12-21.**
 
 Ruling of record: `.cursor/plans/wallet_rewrite_audit_cbf7c720.plan.md`
 §"Engine cadence driver" (2026-09-07). This document is the contract of
@@ -31,12 +30,8 @@ surfaces that need one are built and idle:
 - Serving first-publish (`serving/start.rs` / `task.rs`) — one attempt,
   deliberately; a failed start ends the serving lifecycle for the
   session and the remedy is a wallet reopen.
-- Byte-identical resubmit for the claim/drain/release lanes — unbuilt
-  (`docs/FOLLOWUPS.md` "Drain/claim/release dispatch driver" entry). Its
-  prune half is the dispatch tick's end-date release
-  (`WALLET_RPC_STAKING_OUTCOMES.md` WR-Q3), which also ended
-  `-29522 UNSTAKE_FATE_UNKNOWN` (that code is retired since 2026-12-10:
-  `unstake` sends nothing, and leg 6 sends the exit).
+- Offering a sent claim, drain or exit again, and ending it — the P-scan's
+  dispatch tick does both, not this driver (§3 leg 4).
 
 A per-leg scheduler (one timer per concern) is the wrong shape: four
 timers with four ownership stories, four close paths, and four chances
@@ -392,18 +387,15 @@ recorded as a named consumer on the `P` transport row in
 this leg with it. `USER_GUIDE.md` carries the operator-facing
 qualifier.
 
-### Leg 4 — byte-identical resubmit (slot registered, body unimplemented; its prune half landed as the end-date release)
+### Leg 4 — RETIRED 2026-12-21
 
-The leg is **registered at construction with an empty body** that
-no-ops and names its debt: the `docs/FOLLOWUPS.md` "Drain/claim/release
-dispatch driver — byte-identical resubmit remains" entry (pre-genesis).
-The prune half is the dispatch tick's end-date release (`WALLET_RPC_STAKING_OUTCOMES.md` WR-Q3, #1109): every
-claim, drain and exit is released at its end date, past which its
-retained bytes can never be mined, which closes the replay channel the
-retained copy was. Registering the slot now is the point: when the body
-lands it inherits this driver's tick, ordering, and isolation, and
-**must not grow its own timer**. The empty leg is a STAGED surface with
-a named consumer (rule 23), not dead code.
+The number is not reused. A sealed bond post, claim, drain or exit is
+offered again, and ended, by one owner: the P-scan's dispatch tick
+(`pscan/dispatch.rs`, `pscan/offer.rs`;
+[`ARCHIVAL_BOND_WI3_DISPATCH.md`](ARCHIVAL_BOND_WI3_DISPATCH.md) §3.4). A
+second loop here would have offered the same records on another clock, and
+the bond post's schedule (one a tick, after its dispersal draw, while its
+onion is up) is pinned to that tick.
 
 ### Leg 5 — pending outcomes (every tick; reads one seal) — live in #1109
 
@@ -416,7 +408,7 @@ its reservation spent by another transaction, which nothing outside the
 wallet can do (`WALLET_RPC_STAKING_OUTCOMES.md` WR-Q3). Re-deriving on
 every fire raises the alarm again after a restart and drops it once the
 outcome is acknowledged or replaced. The leg only reads, so it sits
-outside retire-before-assemble; it is registered after leg 4 and before
+outside retire-before-assemble; it is registered after leg 2 and before
 leg 3.
 
 ### Leg 6 — a stopped persona's exit (every tick; may no-op) — live 2026-12-10
@@ -764,8 +756,10 @@ caller chose.
   alarm; retry next tick. Nothing user-visible is pending yet, so
   retry is safe.
 - **Post-seal** failures follow the sealed record's lifecycle (WI-3
-  settles it, or leg 4's future body prunes/resubmits). The driver's
-  own observability duty is the aggregate: **"epoch E unclaimed after
+  settles it, and the dispatch tick offers its bytes again until the
+  daemon has judged them). A claim the daemon has only queued leaves its
+  persona due, so one that ends with no verdict is claimed again at once,
+  not at the next close. The driver's own observability duty is the aggregate: **"epoch E unclaimed after
   N ticks"** raises the epoch-unclaimed alarm.
 
 ## 5. Alarms
@@ -925,8 +919,8 @@ Item 6's text is retained as written for the record.
 1. `shekyl-operator-alarm`: chain-progress + epoch-claim conditions
    (§5's named surface).
 2. Driver skeleton in `engine/cadence/`: loop, tip poll, watchdog,
-   leg registry, isolation, `CadenceHandle`; leg 4 empty slot with
-   FOLLOWUPS citation and the §7 registered-and-invoked test.
+   leg registry, isolation, `CadenceHandle`; the §7
+   registered-and-invoked test.
 3. `Engine::into_shared`; wallet-rpc `wrap_and_start_tasks` adopts;
    `OpenTasks` gains the cadence handle; shutdown order. Ordered
    directly after the skeleton so every subsequent leg commit lands

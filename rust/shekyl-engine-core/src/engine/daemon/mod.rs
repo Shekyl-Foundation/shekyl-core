@@ -362,7 +362,9 @@ impl DaemonEngine for DaemonClient {
     ///    (including an unknown top-level verdict tag per the §2.3 skew
     ///    rules) surfaces as [`Self::Error`] — the orchestrator maps it
     ///    to the ambiguous-reservation path, not to an outcome.
-    /// 4. Map the daemon verdict via [`submit_outcome_from_verdict`].
+    /// 4. Map the daemon verdict via [`submit_outcome_from_verdict`]. The
+    ///    `bound.queued` refusal is an outcome too
+    ///    ([`TxSubmitOutcome::NotTaken`]).
     fn submit_transaction(
         &self,
         tx_bytes: Vec<u8>,
@@ -390,8 +392,18 @@ impl DaemonEngine for DaemonClient {
 
             let hash = tx.hash();
 
-            let verdict = self.publish_transaction(&tx_bytes).await?;
-            Ok(submit_outcome_from_verdict(&verdict, hash))
+            match self.publish_transaction(&tx_bytes).await {
+                Ok(verdict) => Ok(submit_outcome_from_verdict(&verdict, hash)),
+                // The one refusal of the call that says what became of the
+                // bytes: the daemon did not take them. Every other error is
+                // an answer this wallet did not get.
+                Err(RpcError::Refused(refusal))
+                    if refusal.diagnostic.code == wire::tx::codes::BOUND_QUEUED =>
+                {
+                    Ok(TxSubmitOutcome::NotTaken { hash })
+                }
+                Err(error) => Err(error),
+            }
         }
     }
 

@@ -34,6 +34,10 @@
 //!    records each evaluation that found none owed
 //!    ([`PendingPostGate::record_no_claim_owed`]), and the exit and the drain
 //!    each take that record as evidence ([`NoClaimOwed`]).
+//! 4. **The offer book** ([`OfferBook`]): what the node last answered to each
+//!    sealed record this session sent. The seams that send one first and the
+//!    dispatch tick that offers it again share it, so a record has one owner
+//!    of its next offer (`pscan/offer.rs`).
 //!
 //! The gauge is deliberately **not** consulted by the WI-3 bond dispatch
 //! driver: its send schedule is decorrelation-pinned (privacy over
@@ -49,6 +53,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use shekyl_types::PSlot;
+
+use super::pscan::offer::OfferBook;
 
 /// Closed set of user-initiated pending-post operations. The yield rule
 /// is this set: a background claim yields while any of these is in flight.
@@ -96,6 +102,10 @@ pub(crate) struct PendingPostGate {
     /// evaluated it and found no claim owed. Session-scoped: a reopened
     /// wallet evaluates again before it exits or drains anything.
     no_claim_owed: Mutex<BTreeMap<PSlot, u64>>,
+    /// What the node answered to this session's offers of the sealed
+    /// records, written by every seam that sends one and read by the
+    /// dispatch tick, which offers the unjudged ones again.
+    pub(crate) offers: OfferBook,
 }
 
 /// Evidence that a stopped persona is owed no claim: the epoch-claim leg
@@ -139,6 +149,7 @@ impl PendingPostGate {
             write_lock: tokio::sync::Mutex::new(Coverage::Uncovered),
             foreground_ops: AtomicUsize::new(0),
             no_claim_owed: Mutex::default(),
+            offers: OfferBook::default(),
         })
     }
 
@@ -151,6 +162,7 @@ impl PendingPostGate {
             write_lock: tokio::sync::Mutex::new(Coverage::Covered),
             foreground_ops: AtomicUsize::new(0),
             no_claim_owed: Mutex::default(),
+            offers: OfferBook::default(),
         })
     }
 

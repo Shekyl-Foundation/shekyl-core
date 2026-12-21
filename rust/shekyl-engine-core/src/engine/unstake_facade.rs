@@ -195,34 +195,42 @@ pub enum UnstakeError {
     },
 }
 
+/// One sweep pass of a released pool.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SweepPass {
+    /// The locally computed tx id of the pass.
+    pub tx_hash: TxHash,
+    /// What this pass moves to the principal: the persona's two coins
+    /// less the fee.
+    pub swept: AtomicUnits,
+    /// What the persona still owes back beyond this pass. A pass spends
+    /// both of the persona's coins or refuses, so this is `0`:
+    /// **THIS SLOT's completion fact**, nothing remains on the swept
+    /// persona beyond this pass. Deliberately per-slot — it is the operand
+    /// the funded retirement gate acts on — and therefore NOT a
+    /// lane-wide claim; `another_pool_remains` carries that (a value
+    /// whose scope is narrower than its reading forges completion).
+    pub remainder: AtomicUnits,
+    /// Whether any OTHER exited persona still holds an uncollected
+    /// pool (a dust-skipped slot counts). The lane-wide fact: `false`
+    /// plus `remainder == 0` means the exit lane is fully collected;
+    /// `true` means run `collect_unstaked` again for the next persona.
+    /// Normally `false` — one persona stakes at a time — and `true`
+    /// only in the rotation-residue exception (sequential exits left
+    /// uncollected), which must not be able to forge lane-wide
+    /// completion.
+    pub another_pool_remains: bool,
+}
+
 /// What one `collect_unstaked` did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CollectOutcome {
-    /// One sweep pass was dispatched.
-    Swept {
-        /// The locally computed tx id of the pass.
-        tx_hash: TxHash,
-        /// What this pass moves to the principal: the persona's two coins
-        /// less the fee.
-        swept: AtomicUnits,
-        /// What the persona still owes back beyond this pass. A pass spends
-        /// both of the persona's coins or refuses, so this is `0`:
-        /// **THIS SLOT's completion fact**, nothing remains on the swept
-        /// persona beyond this pass. Deliberately per-slot — it is the operand
-        /// the funded retirement gate acts on — and therefore NOT a
-        /// lane-wide claim; `another_pool_remains` carries that (a value
-        /// whose scope is narrower than its reading forges completion).
-        remainder: AtomicUnits,
-        /// Whether any OTHER exited persona still holds an uncollected
-        /// pool (a dust-skipped slot counts). The lane-wide fact: `false`
-        /// plus `remainder == 0` means the exit lane is fully collected;
-        /// `true` means run `collect_unstaked` again for the next persona.
-        /// Normally `false` — one persona stakes at a time — and `true`
-        /// only in the rotation-residue exception (sequential exits left
-        /// uncollected), which must not be able to forge lane-wide
-        /// completion.
-        another_pool_remains: bool,
-    },
+    /// One sweep pass was sent: the daemon admitted it, or already had it.
+    Swept(SweepPass),
+    /// One sweep pass was delivered, and the daemon has not judged it yet.
+    /// The wallet offers the same bytes again until it has
+    /// (`pscan/offer.rs`).
+    Queued(SweepPass),
     /// The exited persona's pool is already empty — collection is complete,
     /// and the funded-gated retirement proceeds on its own (`pscan/task.rs`
     /// `dispatch_retires`; an active persona retires after the next
@@ -750,9 +758,9 @@ where
         // driver's claim leg yields instead of racing the sweep for the same
         // persona funding set (ENGINE_CADENCE_DRIVER.md §3 — "user work
         // always wins"). Registration lives here at the user-intent boundary,
-        // not inside `submit_drain`: the shared seam may later serve
-        // background callers (the leg-4 prune/resubmit body), which must not
-        // read as foreground.
+        // not inside `submit_drain`: the shared seam also serves the
+        // stopped-release leg, which is background work and must not read as
+        // foreground.
         let _foreground = ForegroundSession::enter(UserPendingPost::CollectUnstaked, &gate);
         let evidence =
             read_exit_evidence(&engine)
@@ -867,10 +875,14 @@ where
                     Err(other) => return Err(flatten_collect_error(other)),
                 };
 
-            let (SubmitSuccess::Broadcast { hash: tx_hash, .. }
-            | SubmitSuccess::AlreadyInChain { hash: tx_hash, .. }) = receipt.submit;
+            let (outcome, tx_hash): (fn(SweepPass) -> CollectOutcome, TxHash) = match receipt.submit
+            {
+                SubmitSuccess::Queued { hash } => (CollectOutcome::Queued, hash),
+                SubmitSuccess::Broadcast { hash, .. }
+                | SubmitSuccess::AlreadyInChain { hash, .. } => (CollectOutcome::Swept, hash),
+            };
             let DrainMoved { payment, remainder } = receipt.moved;
-            return Ok(CollectOutcome::Swept {
+            return Ok(outcome(SweepPass {
                 tx_hash,
                 swept: payment,
                 remainder,
@@ -879,7 +891,7 @@ where
                 // (dust-skipped included) means "run collect_unstaked
                 // again", regardless of this slot's remainder.
                 another_pool_remains: other_exited_pools_remain(&evidence, slot),
-            });
+            }));
         }
     }
 }

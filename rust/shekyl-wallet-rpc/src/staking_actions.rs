@@ -18,14 +18,14 @@
 
 use serde::Deserialize;
 use serde_json::Value;
-use shekyl_engine_core::{CollectOutcome, StakeFacade, UnstakeOutcome};
+use shekyl_engine_core::{CollectOutcome, StakeFacade, SweepPass, UnstakeOutcome};
 
 use crate::error::WalletRpcError;
 use crate::params::{parse_optional_object, parse_required_object};
 use crate::tenant::{require_open_engine, AtTip, TenantState};
 use crate::types::{
     AcknowledgeStakingOutcomeParams, AcknowledgeStakingOutcomeResult, CollectUnstakedResult,
-    StakingRecordKind, UnstakeResult,
+    StakingRecordKind, SweepPassView, UnstakeResult,
 };
 use shekyl_engine_state::pending_post_block::RecordKind;
 
@@ -59,6 +59,21 @@ pub(crate) async fn acknowledge_staking_outcome(
     serde_json::to_value(AcknowledgeStakingOutcomeResult { cleared }).map_err(|e| {
         WalletRpcError::InternalError(format!("serialize acknowledge_staking_outcome: {e}"))
     })
+}
+
+/// Project the Engine's [`CollectOutcome`] onto the wire's tagged result.
+fn collect_result(outcome: CollectOutcome) -> CollectUnstakedResult {
+    let view = |pass: SweepPass| SweepPassView {
+        tx_hash: pass.tx_hash.to_string(),
+        swept: pass.swept.into(),
+        remainder: pass.remainder.into(),
+        another_pool_remains: pass.another_pool_remains,
+    };
+    match outcome {
+        CollectOutcome::Swept(pass) => CollectUnstakedResult::Swept(view(pass)),
+        CollectOutcome::Queued(pass) => CollectUnstakedResult::Queued(view(pass)),
+        CollectOutcome::NothingLeft => CollectUnstakedResult::NothingLeft,
+    }
 }
 
 /// Params for `unstake` and `collect_unstaked`: none. The wire never names
@@ -98,21 +113,7 @@ pub(crate) async fn collect_unstaked(
 ) -> Result<Value, WalletRpcError> {
     let _p: ExitParams = parse_optional_object(params, "collect_unstaked")?;
     let shared = at_tip.reached().await?.checked().await?;
-    let outcome = StakeFacade::collect_unstaked(shared).await?;
-    let result = match outcome {
-        CollectOutcome::Swept {
-            tx_hash,
-            swept,
-            remainder,
-            another_pool_remains,
-        } => CollectUnstakedResult::Swept {
-            tx_hash: tx_hash.to_string(),
-            swept: swept.into(),
-            remainder: remainder.into(),
-            another_pool_remains,
-        },
-        CollectOutcome::NothingLeft => CollectUnstakedResult::NothingLeft,
-    };
+    let result = collect_result(StakeFacade::collect_unstaked(shared).await?);
     serde_json::to_value(result)
         .map_err(|e| WalletRpcError::InternalError(format!("serialize collect_unstaked: {e}")))
 }
@@ -120,6 +121,7 @@ pub(crate) async fn collect_unstaked(
 #[cfg(test)]
 mod tests {
     use serde_json::json;
+    use shekyl_types::TxHash;
 
     use super::*;
 
@@ -153,24 +155,37 @@ mod tests {
             .expect("empty collect_unstaked params");
     }
 
-    /// `CollectUnstakedResult` is internally tagged: SWEPT carries its four required fields —
-    /// neither half of the completion fact is optional (a missing
-    /// `remainder` OR a missing `another_pool_remains` cannot deserialize,
-    /// so neither the per-slot nor the lane-wide claim can be forged by
-    /// omission) — and NOTHING_LEFT carries only the tag.
+    /// `CollectUnstakedResult` is internally tagged: SWEPT and QUEUED carry
+    /// the same four required fields — neither half of the completion fact
+    /// is optional (a missing `remainder` OR a missing
+    /// `another_pool_remains` cannot deserialize, so neither the per-slot
+    /// nor the lane-wide claim can be forged by omission) — and NOTHING_LEFT
+    /// carries only the tag.
     #[test]
     fn collect_unstaked_result_arms_match_the_contract_shapes() {
-        let swept = serde_json::to_value(CollectUnstakedResult::Swept {
-            tx_hash: "ab".repeat(32),
-            swept: "100".parse().unwrap(),
-            remainder: "0".parse().unwrap(),
+        let pass = SweepPass {
+            tx_hash: TxHash::from_bytes([0xab; 32]),
+            swept: shekyl_units::AtomicUnits::from_raw(100),
+            remainder: shekyl_units::AtomicUnits::from_raw(0),
             another_pool_remains: true,
-        })
-        .expect("serialize");
-        assert_eq!(swept["status"], "SWEPT");
-        assert_eq!(swept["remainder"], "0");
-        assert_eq!(swept["another_pool_remains"], true);
-        assert!(swept.get("tx_hash").is_some());
+        };
+        // Red edit: fold `Queued` into `Swept`.
+        for (outcome, status) in [
+            (CollectOutcome::Swept(pass), "SWEPT"),
+            (CollectOutcome::Queued(pass), "QUEUED"),
+        ] {
+            let wire = serde_json::to_value(collect_result(outcome)).expect("serialize");
+            assert_eq!(
+                wire,
+                json!({
+                    "status": status,
+                    "tx_hash": "ab".repeat(32),
+                    "swept": "100",
+                    "remainder": "0",
+                    "another_pool_remains": true,
+                })
+            );
+        }
 
         let empty = serde_json::from_value::<CollectUnstakedResult>(json!({
             "status": "SWEPT",

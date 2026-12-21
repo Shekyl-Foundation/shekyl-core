@@ -869,6 +869,16 @@ info:
   # as a stake that ended before it was sent already did; its reason says
   # so. No field or value changes. api_version stays 1.
   #
+  # 0.48.0: submit_pending_tx and tx_resend answer verdict QUEUED (Rick,
+  # 2026-12-20): the daemon is behind the chain or busy, holds the bytes,
+  # and judges them in their turn. The send is held as an ACCEPTED one is,
+  # and the wallet collects the verdict by offering the same bytes again;
+  # a resend answered QUEUED raises no alarm. drain answers verdict QUEUED
+  # and collect_unstaked status QUEUED (with SWEPT's fields) for the same
+  # state (Rick, 2026-12-21); neither is folded into BROADCAST or SWEPT. A
+  # client of 0.47.1 that matched these exhaustively must add the arms.
+  # api_version stays 1.
+  #
   # 0.51.0: drain and get_drain_balance are REJECTED (SL-D13): a persona's
   # money comes back once, after its exit, through unstake and
   # collect_unstaked. Both names answer -32601 with that reason, and
@@ -2843,12 +2853,16 @@ components:
             reopens (cause earlier-session).
         verdict:
           type: string
-          enum: [ACCEPTED, ALREADY_IN_POOL, ALREADY_IN_CHAIN]
+          enum: [ACCEPTED, ALREADY_IN_POOL, ALREADY_IN_CHAIN, QUEUED]
           description: >
             Success projection of the wire `SubmitVerdict`
             (`shekyl_rpc_types::SubmitVerdict`; DAEMON_SUBMIT_VERDICT.md
-            §2.5). Rejections surface as error -29106 with the verdict
-            detail in `error.data`; transport ambiguity as -29107.
+            §2.5). QUEUED is delivered with the verdict pending: the daemon
+            is behind the chain or busy, holds the bytes, and judges them in
+            their turn. The send is held as an ACCEPTED one is, and the
+            wallet collects the verdict by offering the same bytes again.
+            Rejections surface as error -29106 with the verdict detail in
+            `error.data`; transport ambiguity as -29107.
         confirmed_height:
           type: integer
           format: int64
@@ -4502,8 +4516,11 @@ components:
 
     CollectUnstakedResult:
       description: >
-        Internally tagged (status). A SWEPT reply alone is NOT completion
-        — the completion fact is TWO required fields on that arm.
+        Internally tagged (status). SWEPT is a pass the daemon admitted.
+        QUEUED is a pass the daemon holds and has not judged yet; it carries
+        the same fields, and the wallet, while it stays open, offers the same
+        bytes again until the daemon has judged them. Neither reply alone is completion
+        — the completion fact is TWO required fields on both arms.
         `remainder` is the SWEPT PERSONA's half: "0" means nothing remains
         on that persona beyond this pass, and one pass spends everything
         the persona holds, so it is always "0". `another_pool_remains`
@@ -4524,7 +4541,7 @@ components:
           properties:
             status:
               type: string
-              const: SWEPT
+              enum: [SWEPT, QUEUED]
             tx_hash:
               $ref: "#/components/schemas/Hex32"
               description: The pass's transaction hash.

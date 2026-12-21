@@ -218,8 +218,8 @@ pub(crate) mod bond_orchestrator;
 pub(crate) mod bond_watch;
 // The engine cadence driver (`ENGINE_CADENCE_DRIVER.md`): the one
 // engine-owned loop scheduling the non-interactive maintenance legs
-// (submit lifecycle, serving liveness, per-epoch claim, terminal-reject
-// prune/resubmit). Chain-progress tick base + wall-clock watchdog;
+// (submit lifecycle, serving liveness, per-epoch claim, a stopped persona's
+// exit, sync). Chain-progress tick base + wall-clock watchdog;
 // `Weak` upgrade per tick so close is never blocked.
 pub(crate) mod cadence;
 // PR-4's CB-3 dispatch seam (`EMISSION_CLAIM_BUILDER.md` §8): the Engine-side
@@ -508,7 +508,9 @@ pub use staking_outcomes::{
 pub use staking_read::{
     StakedBalance, StakedOutput, StakingLedgerSnapshot, StakingReadError, StakingReadView,
 };
-pub use unstake_facade::{CollectOutcome, CollectUnstakedError, UnstakeError, UnstakeOutcome};
+pub use unstake_facade::{
+    CollectOutcome, CollectUnstakedError, SweepPass, UnstakeError, UnstakeOutcome,
+};
 pub use view_material::ViewMaterial;
 
 use std::marker::PhantomData;

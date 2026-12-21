@@ -40,6 +40,7 @@ use super::stake_engine::serving::lane::ServingLane;
 use super::stake_engine::{AssembledBondPost, PersonaHandle, StakeEngineError, StakeEngineHandle};
 use super::stake_persist::PersistedBondTicket;
 use super::traits::{DaemonEngine, EconomicsEngine, LedgerEngine, PendingTxEngine, RefreshEngine};
+use super::transaction_submitter::SubmitSuccess;
 use super::Engine;
 
 /// Why signing a stake at its due block did not complete: a reason the plan
@@ -515,9 +516,14 @@ where
         };
         let pruning = SpentRecordsDurablyPruned::arm1_watch_pruning_live();
         match Self::submit_drain(self_arc, p_slot, witness, estimates, &pruning).await {
-            Ok(_) => {
-                tracing::info!("staking: an ended stake's funds were sent back to this wallet")
-            }
+            Ok(receipt) => match receipt.submit {
+                SubmitSuccess::Queued { .. } => tracing::info!(
+                    "staking: the node has queued the return of an ended stake's funds"
+                ),
+                SubmitSuccess::Broadcast { .. } | SubmitSuccess::AlreadyInChain { .. } => {
+                    tracing::info!("staking: an ended stake's funds were sent back to this wallet")
+                }
+            },
             Err(error) => tracing::info!(
                 %error,
                 "staking: an ended stake's funds could not be sent back this tick; retrying"
