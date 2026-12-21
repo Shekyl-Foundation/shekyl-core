@@ -869,6 +869,11 @@ info:
   # more reaches an exited persona, so only a lower fee moves it. A coin
   # someone else sent to a persona is never collected. api_version stays 1.
   #
+  # 0.47.1: a stake that was sent and never landed (outcome expired or
+  # rejected) has its funds returned to the principal balance by a drain,
+  # as a stake that ended before it was sent already did; its reason says
+  # so. No field or value changes. api_version stays 1.
+  #
   # 0.48.0: submit_pending_tx and tx_resend answer verdict QUEUED (Rick,
   # 2026-12-20): the daemon is behind the chain or busy, holds the bytes,
   # and judges them in their turn. The send is held as an ACCEPTED one is,
@@ -876,7 +881,7 @@ info:
   # a resend answered QUEUED raises no alarm. drain answers verdict QUEUED
   # and collect_unstaked status QUEUED (with SWEPT's fields) for the same
   # state (Rick, 2026-12-21); neither is folded into BROADCAST or SWEPT. A
-  # client of 0.47.0 that matched these exhaustively must add the arms.
+  # client of 0.47.1 that matched these exhaustively must add the arms.
   # api_version stays 1.
   version: 0.48.0
   description: >
@@ -4460,9 +4465,9 @@ components:
           type: string
           description: >
             `returned`: the funds it held are spendable again (for
-            `spent_elsewhere`, the unspent rest), or, for a stake that
-            ended before it was sent, are being returned to the principal
-            balance. `none_held`: it held none (`ended_unconfirmed`,
+            `spent_elsewhere`, the unspent rest), or, for a stake, are
+            being returned to the principal balance by a drain, shown in
+            in_flight until it lands. `none_held`: it held none (`ended_unconfirmed`,
             `unfunded`).
 
     AcknowledgeStakingOutcomeParams:

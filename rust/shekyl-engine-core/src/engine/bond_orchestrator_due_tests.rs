@@ -18,7 +18,7 @@ use shekyl_types::BlockHeight;
 /// Red edit: answer an ended plan with `BondInFlight`.
 #[test]
 fn an_owed_drain_refuses_a_new_stake_with_its_own_reason() {
-    use shekyl_engine_state::{PendingBondPlan, PendingPostBlock, PlanEnding, PlannedPosture};
+    use shekyl_engine_state::{PendingBondPlan, PendingPostBlock, PlannedPosture, UnsentEnding};
     use shekyl_types::{BlockCount, ChainCount, GlobalOutputIndex, PCanonicalId, PSlot};
 
     let plan = |byte: u8| PendingBondPlan {
@@ -53,7 +53,7 @@ fn an_owed_drain_refuses_a_new_stake_with_its_own_reason() {
 
     let ended = block.end_plan(
         &PCanonicalId::from_bytes([1; 32]),
-        PlanEnding::Withdrawn,
+        UnsentEnding::Withdrawn,
         BlockHeight::from_raw(1_010),
     );
     assert!(ended.is_some(), "the plan ended");

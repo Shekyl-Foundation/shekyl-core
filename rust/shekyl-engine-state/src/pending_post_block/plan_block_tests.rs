@@ -18,7 +18,7 @@ use super::super::{
 };
 use super::{
     EntryGap, FundingFate, PendingBondPlan, PlanEnding, PlanWait, PlannedPosture, SignAdmission,
-    StakeStage, Withdrawal,
+    StakeStage, UnsentEnding, Withdrawal,
 };
 use crate::{SendDestination, SendEndRule, SendInputRef, SendRecipient, SendRecord, SendState};
 
@@ -169,7 +169,7 @@ fn signing_rechecks_other_reservations_and_the_generation() {
     assert!(block
         .end_plan(
             &PCanonicalId::from_bytes([0xA2; 32]),
-            PlanEnding::Withdrawn,
+            UnsentEnding::Withdrawn,
             AT,
         )
         .is_some());
@@ -214,23 +214,40 @@ fn a_signed_post_refuses_withdrawal() {
 /// sent. A sent post never ends here.
 #[test]
 fn every_plan_ending_writes_its_own_outcome_and_owes_a_drain() {
-    for (ending, outcome) in [
-        (PlanEnding::SpentElsewhere, OutcomeKind::SpentElsewhere),
-        (PlanEnding::Withdrawn, OutcomeKind::Withdrawn),
-        (PlanEnding::Unbondable, OutcomeKind::Unbondable),
-        (PlanEnding::WaitedOut, OutcomeKind::WaitedOut),
+    for (unsent, outcome, label) in [
+        (
+            UnsentEnding::SpentElsewhere,
+            OutcomeKind::SpentElsewhere,
+            PlanEnding::SpentElsewhere,
+        ),
+        (
+            UnsentEnding::Withdrawn,
+            OutcomeKind::Withdrawn,
+            PlanEnding::Withdrawn,
+        ),
+        (
+            UnsentEnding::Unbondable,
+            OutcomeKind::Unbondable,
+            PlanEnding::Unbondable,
+        ),
+        (
+            UnsentEnding::WaitedOut,
+            OutcomeKind::WaitedOut,
+            PlanEnding::WaitedOut,
+        ),
     ] {
         let mut block = planned(&[plan(0xA1, &[1])]);
         let persona = PCanonicalId::from_bytes([0xA1; 32]);
         let g = block.generation();
-        let ended = block.end_plan(&persona, ending, AT).expect("the plan ends");
-        assert_eq!(ended.ending, ending);
+        let ended = block.end_plan(&persona, unsent, AT).expect("the plan ends");
+        assert_eq!(ended.ending, label);
+        assert_eq!(unsent.parts(), (label, outcome));
         assert!(block.plans().is_empty() && block.reserved_gindexes().is_empty());
         assert!(block.has_ended_plan_for(&persona));
         assert_eq!(block.generation(), g + 1, "a released reservation moves it");
         let written = block.outcomes().last().expect("an outcome");
         assert_eq!((written.outcome, written.sent), (outcome, false));
-        assert!(block.end_plan(&persona, ending, AT).is_none(), "idempotent");
+        assert!(block.end_plan(&persona, unsent, AT).is_none(), "idempotent");
     }
     let mut block = planned(&[plan(0xA1, &[1])]);
     let persona = PCanonicalId::from_bytes([0xA1; 32]);
@@ -241,7 +258,7 @@ fn every_plan_ending_writes_its_own_outcome_and_owes_a_drain() {
         .is_some());
     assert!(
         block
-            .end_plan(&persona, PlanEnding::WaitedOut, AT)
+            .end_plan(&persona, UnsentEnding::WaitedOut, AT)
             .is_none(),
         "a sent post ends at its end date"
     );
@@ -370,11 +387,11 @@ fn a_plan_takes_one_gap_per_stop_it_awaited() {
     assert!(!block.start_entry_gap(&persona, gap_end));
 }
 
-/// A v21 block round-trips with a plan, a plan waiting for its funding, a
+/// A v22 block round-trips with a plan, a plan waiting for its funding, a
 /// post, an ended plan and an ended plan still waiting for its funding, and
 /// a plan's gap after another's stop.
 #[test]
-fn a_v21_block_round_trips_every_stake_stage() {
+fn a_v22_block_round_trips_every_stake_stage() {
     let mut gapped = plan(0xA6, &[6]);
     gapped.entry_gap = Some(EntryGap::Until(ChainCount::from_raw(1_234)));
     let mut awaiting = plan(0xA7, &[7]);
@@ -438,7 +455,9 @@ fn a_persona_stake_is_one_stage() {
     // A sent post does not end here; the ended stage is a plan's ending.
     let mut ended = planned(&[plan(0xA2, &[2])]);
     let other = PCanonicalId::from_bytes([0xA2; 32]);
-    assert!(ended.end_plan(&other, PlanEnding::Withdrawn, AT).is_some());
+    assert!(ended
+        .end_plan(&other, UnsentEnding::Withdrawn, AT)
+        .is_some());
     assert!(matches!(
         ended.stake_stage(&other),
         Some(StakeStage::Ended(_))

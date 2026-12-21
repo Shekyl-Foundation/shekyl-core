@@ -363,13 +363,18 @@ entry with:
   | `ended_unconfirmed` | the end date passed for a record with **no** reserved inputs, the Q11 zero-fee claim, whose landing the scan cannot see (WR-Q3). It takes precedence over `rejected` when a terminal verdict was seen | none were held |
   | `spent_elsewhere` | the end date passed with the record's reserved inputs **partly** spent by another transaction (WR-Q3) | the unspent rest is `returned` |
 
+  A stake's `returned` is the principal's balance: the stake's persona ends
+  with it, and a drain sends back what it held
+  (`ARCHIVAL_BOND_POST_DELAY.md` §3.6). Any other kind's is the persona's
+  own, free for its next record.
+
 - **`reason`**: a user sentence, never an enum name (rule 81):
   - `rejected`: chosen from `TerminalErrorKind`; every kind has a row
     (`staking_outcomes.rs` `refusal`).
   - `expired`: one sentence that does not blame the user, since under
     §1.1 the cause is usually the wallet's own timing. For example: "The
     stake was not accepted in time and has been withdrawn. Its funds are
-    spendable again."
+    being returned to this wallet."
   - `ended_unconfirmed`: "This reward claim could not be confirmed. If it
     was accepted, the reward it earned will appear in your balance." When
     a terminal verdict was recorded, the daemon's refusal sentence is kept

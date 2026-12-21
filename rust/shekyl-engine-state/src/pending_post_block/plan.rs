@@ -20,7 +20,7 @@ use shekyl_types::{
 
 use super::{
     record_was_sent, OutcomeKind, PendingBondPost, PendingKind, RecordKind, SealAdmission,
-    StakingOutcome,
+    StakingOutcome, UnsentEnding,
 };
 use crate::{SendEndRule, SendRecord, SendState};
 
@@ -192,10 +192,15 @@ impl std::fmt::Debug for PendingBondPlan {
     }
 }
 
-/// How a plan ended without a bond (BD-Q3 as ruled 2026-11-26). A persona
-/// sees at most one funding and one drain, so a plan that ends without a
+/// How a stake ended without a bond (BD-Q3 as ruled 2026-11-26). A persona
+/// sees at most one funding and one drain, so a stake that ends without a
 /// bond ends the persona: its funding is drained to the principal, its slot
 /// is retired, and staking again is a new persona.
+///
+/// This is the drain label on [`EndedPlan`]. What the owner is told is the
+/// outcome written beside it. The two are the same fact for an
+/// [`UnsentEnding`]. They are not for [`Self::NeverLanded`]: a refused post
+/// and a post nobody mined share this label, and the outcome keeps which.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, postcard_schema::Schema)]
 pub enum PlanEnding {
     /// A reserved funding output was spent by another transaction. Nothing
@@ -215,6 +220,12 @@ pub enum PlanEnding {
     /// never saved as dispatched. Nothing reached the persona, so there is
     /// nothing to drain, and its slot retires.
     Unfunded,
+    /// A post reached its end date and no block holds it, so no block ever
+    /// can. Written only by the end-date release, through
+    /// [`PendingPostBlock::record_ended_stake`](super::PendingPostBlock::record_ended_stake).
+    /// The outcome written with it is the end-date disposition: expired, or
+    /// rejected when a daemon refused the post.
+    NeverLanded,
 }
 
 /// Where a plan's funding send stands, read from the send journal
@@ -265,10 +276,12 @@ impl FundingFate {
     }
 }
 
-/// A plan that ended without a bond and whose persona still holds funding
-/// to drain (v15): "ended, drain owed". It is written in the same seal that
-/// removes the plan, so a crash between the ending and the drain leaves a
-/// record the next open acts on, never a funded persona with no record.
+/// A stake that ended without a bond and whose persona still holds funding
+/// to drain (v15): "ended, drain owed".
+/// [`PendingPostBlock::record_ended_stake`](super::PendingPostBlock::record_ended_stake)
+/// writes it in the same seal that removes the plan or the post, so a crash
+/// between the ending and the drain leaves a record the next open acts on,
+/// never a funded persona with no record.
 ///
 /// It reserves nothing: the drain spends exactly the plan's own funding, and
 /// nothing else spends a persona that never bonded (no claim, no exit). It
@@ -715,9 +728,10 @@ impl super::PendingPostBlock {
     pub fn end_plan(
         &mut self,
         persona: &PCanonicalId,
-        ending: PlanEnding,
+        unsent: UnsentEnding,
         at_height: BlockHeight,
     ) -> Option<EndedPlan> {
+        let (ending, outcome) = unsent.parts();
         // A sent post ends at its end date. An ended plan is already ended.
         let (p_slot, funding_gindexes, funded_through, awaiting_funding) = match self
             .locate(persona)?
@@ -746,7 +760,6 @@ impl super::PendingPostBlock {
             }
             StakeAt::Sent(_) | StakeAt::Ended(_) => return None,
         };
-        self.generation += 1;
         let ended = EndedPlan {
             p_slot,
             persona: *persona,
@@ -755,16 +768,36 @@ impl super::PendingPostBlock {
             funded_through,
             awaiting_funding,
         };
-        self.ended_plans.push(ended.clone());
-        self.replace_outcome(RecordKind::Post, persona);
+        self.record_ended_stake(ended.clone(), outcome, false, at_height);
+        // One ending releases one reservation, so the snapshot epoch moves
+        // once. A batch release moves it once for the whole batch instead.
+        self.generation += 1;
+        Some(ended)
+    }
+
+    /// The one write of an ended stake: the drain record and the post
+    /// outcome, together. `end_plan` calls it for a stake that was never
+    /// sent. The end-date release calls it for a post that did not land.
+    ///
+    /// Does not move the snapshot epoch. The caller does, once per ending
+    /// or once for a batch of releases.
+    pub(super) fn record_ended_stake(
+        &mut self,
+        ended: EndedPlan,
+        outcome: OutcomeKind,
+        sent: bool,
+        at_height: BlockHeight,
+    ) {
+        let persona = ended.persona;
+        self.ended_plans.push(ended);
+        self.replace_outcome(RecordKind::Post, &persona);
         self.outcomes.push(StakingOutcome {
             kind: RecordKind::Post,
-            persona: *persona,
-            outcome: OutcomeKind::from(ending),
+            persona,
+            outcome,
             at_height,
-            sent: false,
+            sent,
         });
-        Some(ended)
     }
 
     /// Remove `persona`'s plan with no outcome: the undo of a plan seal
@@ -787,7 +820,7 @@ impl super::PendingPostBlock {
             // post exists. The unsent post still ends on its own terms.
             Some(StakeStage::Unsent(_) | StakeStage::Sent(_)) => Withdrawal::AlreadySigned,
             Some(StakeStage::Plan(_)) => {
-                match self.end_plan(persona, PlanEnding::Withdrawn, at_height) {
+                match self.end_plan(persona, UnsentEnding::Withdrawn, at_height) {
                     Some(ended) => Withdrawal::Withdrawn(ended),
                     None => Withdrawal::NoPlan,
                 }
@@ -888,7 +921,7 @@ impl super::PendingPostBlock {
             .collect();
         let ended: Vec<EndedPlan> = unfunded
             .iter()
-            .filter_map(|persona| self.end_plan(persona, PlanEnding::Unfunded, at_height))
+            .filter_map(|persona| self.end_plan(persona, UnsentEnding::Unfunded, at_height))
             .collect();
         changed |= !ended.is_empty();
         for row in &mut self.ended_plans {

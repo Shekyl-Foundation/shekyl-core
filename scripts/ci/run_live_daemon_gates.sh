@@ -641,9 +641,18 @@ DECIDED_DARK=(
 #     launch standoff: hours.
 #     Red with a second persona let begin while another serves
 #     (stake_engine/persona.rs, BeginServing): B never names its wait.
+#   never_landed::a_sent_post_that_never_lands_returns_its_coin_to_the_principal
+#     — BD-Q3's ending 1: a sent post passes its end date unmined, and the
+#     driver drains its funding to the principal and retires the persona
+#     with nothing asked of the owner. Minutes, and it needs no Tor. It is
+#     here and not on ARMED_SLOW because the nightly withdrawn-plan walk
+#     already drives the same drain against a daemon, and the end date's
+#     half is a driver test in every PR. Green in 574 s, local debug build
+#     (2026-12-20).
 ACCEPTANCE=(
   engine::regtest_e2e::e2e_emission_claim_accepted_and_applied
   engine::regtest_e2e::sv_walk::a_stake_serves_and_a_second_waits_its_turn
+  engine::regtest_e2e::never_landed::a_sent_post_that_never_lands_returns_its_coin_to_the_principal
 )
 
 for a in "${ARMED[@]}" "${ARMED_SLOW[@]}" "${ARMED_EMBARGO[@]}" "${ARMED_TOR[@]}" "${ACCEPTANCE[@]}" "${DECIDED_DARK[@]}"; do
