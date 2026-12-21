@@ -21,6 +21,7 @@ use crate::{
         curve_tree_decode,
         ownership::{curve_tree_offer, OwnedSet},
         reorg_finality::{overlap_disagreed, rollback_past_finality},
+        sync::SCAN_CHUNK_BLOCKS,
         traits::DaemonEngine,
         CurveTreeIngestFault, RefreshError,
     },
@@ -391,6 +392,14 @@ pub(super) async fn curve_tree_ingest_scan_result<D: DaemonEngine>(
     // Returned, because what it cost is the only evidence of when it ran.
     let ownership = curve_tree_offer(curve_tree, owned).await?;
 
+    // Durability: one sync to disk per chunk, not per block. The tree must be
+    // durable to `range_end` before the ledger merges and saves this result
+    // (ack-before-commit), so the persist below the loop is unconditional:
+    // a refresh that failed part way can have left blocks this one does not
+    // ingest. The one inside bounds what a crash in a long backfill loses to
+    // a chunk; the next refresh ingests that chunk again.
+    let mut unsynced = 0u64;
+
     loop {
         let tip = curve_tree
             .ingested_tip_height()
@@ -482,6 +491,21 @@ pub(super) async fn curve_tree_ingest_scan_result<D: DaemonEngine>(
             .verify_root(next, expected_root)
             .await
             .map_err(|e| map_curve_tree_handle_error(&e))?;
+
+        unsynced += 1;
+        if unsynced >= SCAN_CHUNK_BLOCKS.to_raw() {
+            persist(curve_tree).await?;
+            unsynced = 0;
+        }
     }
+    persist(curve_tree).await?;
     Ok(ownership)
+}
+
+/// Make the tree durable up to its cursor.
+async fn persist(curve_tree: &CurveTreeHandle) -> Result<(), RefreshError> {
+    curve_tree
+        .persist()
+        .await
+        .map_err(|e| map_curve_tree_handle_error(&e))
 }
