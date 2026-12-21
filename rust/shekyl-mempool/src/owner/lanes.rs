@@ -317,6 +317,15 @@ impl<T> RelayedLane<T> {
         taken
     }
 
+    /// Every waiting offer, in no particular order across sources.
+    pub fn for_each_mut(&mut self, mut f: impl FnMut(Source, &mut T)) {
+        for (source, queue) in &mut self.sources {
+            for item in queue {
+                f(*source, item);
+            }
+        }
+    }
+
     /// What `source` has waiting, oldest first.
     pub fn waiting_mut(&mut self, source: Source) -> impl Iterator<Item = &mut T> {
         self.sources.get_mut(&source).into_iter().flatten()

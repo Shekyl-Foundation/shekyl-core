@@ -269,6 +269,10 @@ pub(super) struct OwedReply {
     owed: Option<(Charge, Box<dyn OfferReply>)>,
     /// Whether its reply was told it waits ([`OfferReply::queued`]).
     queued: bool,
+    /// Whether its reference was asked against the tip this offer has seen.
+    /// Cleared in effect when the tip moves: [`asks_age`](super::relayed::asks_age)
+    /// asks every caller again then, and the bit is set once that ask lands.
+    age_asked: bool,
 }
 
 impl OwedReply {
@@ -276,6 +280,7 @@ impl OwedReply {
         Self {
             owed: Some((charge, reply)),
             queued: false,
+            age_asked: false,
         }
     }
 
@@ -297,9 +302,15 @@ impl OwedReply {
         }
     }
 
-    /// Whether its reply was told it waits.
-    pub(super) const fn is_queued(&self) -> bool {
-        self.queued
+    /// The offer's reference was asked against the tip the owner has now.
+    pub(super) const fn note_age_asked(&mut self) {
+        self.age_asked = true;
+    }
+
+    /// Whether the reference was asked since the offer arrived, at a tip
+    /// that has not moved since.
+    pub(super) const fn age_was_asked(&self) -> bool {
+        self.age_asked
     }
 
     /// Pay: the bytes back, then the verdict.

@@ -46,11 +46,11 @@ pub(super) struct InFlight {
 }
 
 /// Whether a caller's waiting offer is asked its age on this pass: every
-/// one's when the tip `moved`, else only one not told yet that it waits,
-/// which is the offer that has just begun to. So an arrival costs one
-/// lookup, however many its source has waiting.
+/// one's when the tip `moved`, else only one whose reference has not been
+/// asked since it arrived. An arrival costs one lookup, however many its
+/// source has waiting.
 pub(super) const fn asks_age(moved: bool, reply: &OwedReply) -> bool {
-    moved || !reply.is_queued()
+    moved || !reply.age_was_asked()
 }
 
 impl Owner {
@@ -188,15 +188,20 @@ impl Owner {
         let rules = Arc::clone(&self.rules);
         let opened = with_chain(&store, &rules, |snap, view, tip, rule_set| {
             let connecting = Tip::connecting_height(tip.as_ref());
-            let Some((oldest, _newest)) = admissible_references(connecting) else {
-                return;
-            };
+            // No window: the chain is too young for a reference to be too
+            // old. The ask still counts, so the next arrival does not repeat it.
+            let oldest = admissible_references(connecting).map(|(oldest, _)| oldest);
             let chain = KeyedChain::new(snap, view);
-            let aged = |tx: &Transaction| match &tx.ct {
-                Ct::Fcmp {
-                    reference_block, ..
-                } => matches!(chain.height_of(reference_block), Ok(Some(at)) if at < oldest),
-                Ct::Null(_) => false,
+            let aged = |tx: &Transaction| {
+                let Some(oldest) = oldest else {
+                    return false;
+                };
+                match &tx.ct {
+                    Ct::Fcmp {
+                        reference_block, ..
+                    } => matches!(chain.height_of(reference_block), Ok(Some(at)) if at < oldest),
+                    Ct::Null(_) => false,
+                }
             };
             let mut ended: Vec<(Source, OwedReply)> = self
                 .lane
@@ -211,6 +216,16 @@ impl Owner {
                     ended.push((again.source, again.reply));
                 } else {
                     self.rerun.push_back(again);
+                }
+            }
+            self.lane.for_each_mut(|source, offer| {
+                if asked(source) && asks_age(moved, &offer.reply) {
+                    offer.reply.note_age_asked();
+                }
+            });
+            for again in &mut self.rerun {
+                if asked(again.source) && asks_age(moved, &again.reply) {
+                    again.reply.note_age_asked();
                 }
             }
             for (source, reply) in ended {

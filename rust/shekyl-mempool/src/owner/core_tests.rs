@@ -594,9 +594,9 @@ fn a_callers_offer_is_told_it_waits_while_behind_and_a_peers_is_not() {
     assert_eq!(told["caller"], ["settled"], "told once: {told:?}");
 }
 
-/// A waiting offer is asked its age once as it starts to wait, before it is
-/// told so, and again only when the tip moves. An arrival so costs one
-/// lookup, however many offers its source has waiting.
+/// A waiting offer is asked its age once as it starts to wait, and again
+/// only when the tip moves. An arrival so costs one lookup, however many
+/// offers its source has waiting.
 /// Red edit: ask every waiting offer of a source that sent one.
 #[test]
 fn a_waiting_offer_is_asked_its_age_again_only_when_the_tip_moves() {
@@ -612,8 +612,8 @@ fn a_waiting_offer_is_asked_its_age_again_only_when_the_tip_moves() {
         panic!("the door sends the offer");
     };
     assert!(asks_age(false, &offer.reply), "as it starts to wait");
-    offer.reply.queued();
-    assert!(!asks_age(false, &offer.reply), "told, and nothing moved");
+    offer.reply.note_age_asked();
+    assert!(!asks_age(false, &offer.reply), "asked, and nothing moved");
     assert!(asks_age(true, &offer.reply), "the tip moved");
 }
 
