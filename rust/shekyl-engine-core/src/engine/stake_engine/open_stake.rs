@@ -204,13 +204,17 @@ impl SavedStake {
 
 impl StakeEngine {
     /// Make `stake` the open one and start its gather.
-    fn open_stake(
+    ///
+    /// A gather already running is stopped and awaited before the new task
+    /// starts, so replacing an opening cannot leave the previous task running.
+    async fn open_stake(
         &mut self,
         services: Arc<dyn StakeServices>,
         stake: UnfundedStake,
         approved: bool,
         actor: &ActorRef<Self>,
     ) {
+        self.stop_gather().await;
         let persona = stake.persona;
         let opening = self.take_opening();
         self.progress
@@ -594,7 +598,8 @@ impl Message<RequestStake> for StakeEngine {
         };
         msg.services.save_unfunded(stake.clone()).await?;
         self.forget_open_stake().await;
-        self.open_stake(msg.services, stake, true, ctx.actor_ref());
+        self.open_stake(msg.services, stake, true, ctx.actor_ref())
+            .await;
         Ok(())
     }
 }
@@ -627,7 +632,8 @@ impl Message<ResumeStake> for StakeEngine {
             }
             _ => false,
         };
-        self.open_stake(msg.services, stake, approved, ctx.actor_ref());
+        self.open_stake(msg.services, stake, approved, ctx.actor_ref())
+            .await;
         Ok(())
     }
 }
@@ -757,7 +763,7 @@ impl Message<ConfirmStake> for StakeEngine {
             .into());
         }
         msg.services.approve(stake.persona, msg.amount).await?;
-        match &mut self.open {
+        let continued = match &mut self.open {
             Some(OpenStake {
                 persona,
                 approved,
@@ -771,8 +777,13 @@ impl Message<ConfirmStake> for StakeEngine {
                     }
                 });
                 gather.poke.notify_one();
+                true
             }
-            _ => self.open_stake(msg.services, stake, true, ctx.actor_ref()),
+            _ => false,
+        };
+        if !continued {
+            self.open_stake(msg.services, stake, true, ctx.actor_ref())
+                .await;
         }
         Ok(())
     }
