@@ -187,13 +187,12 @@ async fn a_record_the_node_would_not_take_is_offered_again() {
     }
 }
 
-/// A final refusal whose cause could not be saved is not settled: the next
-/// tick offers the same bytes, and the node's answer is written down then.
-/// So the record ends as refused, not as expired. The first send's refusal
-/// and a later offer's are both held to it. Red edit: write the answer in the
-/// book whatever the save did, and the cause is never recorded.
+/// A final refusal whose cause could not be saved is written on the next
+/// tick, and the bytes are not sent again. The verdict is already in hand.
+/// Red edit: offer the bytes again when the save fails, or leave the cause
+/// owed so the record ends as expired.
 #[tokio::test]
-async fn a_refusal_that_could_not_be_saved_is_offered_again_and_recorded() {
+async fn a_refusal_that_could_not_be_saved_is_written_without_sending_again() {
     for kind in SENT_BY_A_SEAM {
         let (mut driver, store, broadcast) = sealed(kind, vec![refused_for_good()], test_lock());
         store.fail_saves.store(true, Ordering::Relaxed);
@@ -204,10 +203,16 @@ async fn a_refusal_that_could_not_be_saved_is_offered_again_and_recorded() {
         assert_eq!(record(&store, kind), (None, FIRST_OFFER), "{kind:?}");
 
         tick(&mut driver, SENT_AT + 1).await;
-        let recorded = (Some(TerminalCause::DoubleSpend), FIRST_OFFER + 1);
-        assert_eq!(record(&store, kind), recorded, "{kind:?}");
+        assert_eq!(
+            record(&store, kind),
+            (Some(TerminalCause::DoubleSpend), FIRST_OFFER),
+            "{kind:?}"
+        );
         tick(&mut driver, SENT_AT + 2).await;
-        assert_eq!(broadcast.sent().len(), 1, "{kind:?}: judged and recorded");
+        assert!(
+            broadcast.sent().is_empty(),
+            "{kind:?}: the verdict was already in hand"
+        );
     }
 
     // A bond post, which the tick sends itself: the mark is saved, the
@@ -235,12 +240,13 @@ async fn a_refusal_that_could_not_be_saved_is_offered_again_and_recorded() {
         .await;
     assert!(unsaved.is_err(), "the failed save is the tick's error");
     assert_eq!(record(&store, RecordKind::Post), (None, FIRST_OFFER));
+    assert_eq!(broadcast.sent().len(), 1, "the post was sent once");
     tick(&mut driver, SENT_AT + 1).await;
     assert_eq!(
         record(&store, RecordKind::Post),
-        (Some(TerminalCause::DoubleSpend), FIRST_OFFER + 1)
+        (Some(TerminalCause::DoubleSpend), FIRST_OFFER)
     );
-    assert_eq!(broadcast.sent().len(), 2);
+    assert_eq!(broadcast.sent().len(), 1, "the cause is written, not sent");
 }
 
 /// A first send that was judged is not offered again. Red edit: offer every

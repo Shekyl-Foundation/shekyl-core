@@ -553,6 +553,32 @@ fn a_queued_claim_leaves_its_persona_due() {
     }
 }
 
+/// A later offer the node admits completes a serving persona, and leaves a
+/// stopped one due. A refusal is not an admission: the persona stays due
+/// while the record is held. Red edit: treat `Admitted` as `Wait` for a
+/// serving persona, and a queued claim that the node later admits never
+/// finishes the close.
+#[test]
+fn a_later_admission_completes_a_serving_persona() {
+    use crate::engine::pscan::offer::{claim_step, ClaimStep, OfferStanding};
+    use shekyl_engine_state::pending_post_block::TerminalCause;
+
+    let admitted = Some(OfferStanding::Admitted);
+    let queued = Some(OfferStanding::Unjudged);
+    let refused = Some(OfferStanding::Closed {
+        cause: Some(TerminalCause::DoubleSpend),
+    });
+    assert_eq!(claim_step(admitted, false), ClaimStep::Complete);
+    assert_eq!(claim_step(admitted, true), ClaimStep::Wait);
+    assert_eq!(claim_step(queued, false), ClaimStep::Wait);
+    assert_eq!(claim_step(refused, false), ClaimStep::Wait);
+    assert_eq!(
+        claim_step(None, false),
+        ClaimStep::Assemble,
+        "no offer this session is an assembly"
+    );
+}
+
 /// A fire retried because one claimant faulted does not evaluate again a
 /// claimant that completed this close; with none left due, the evaluation
 /// completes without a daemon read. Red edit: drop the `completed` filter,

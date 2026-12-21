@@ -19,6 +19,7 @@ use shekyl_engine_file::WalletFile;
 use shekyl_operator_alarm::{CadencePark, OperatorAlarms, WatchedRows};
 
 use super::super::claim_dispatch::ClaimTickOutcome;
+use super::super::pscan::offer::{claim_step, ClaimStep, OfferStanding};
 use super::super::signer::EngineSignerKind;
 use super::super::stake_engine::PSlot;
 use super::super::staking_read::live_bonded_personas;
@@ -29,6 +30,8 @@ use super::super::transaction_submitter::SubmitSuccess;
 use super::super::Engine;
 use super::release::drain_owed;
 use super::{CadenceLeg, WeakEngine};
+use shekyl_engine_state::pending_post_block::RecordKind;
+use shekyl_types::PCanonicalId;
 
 /// Consecutive claim-leg faults before
 /// [`EpochClaim`](shekyl_operator_alarm::AlarmCondition::EpochClaim)
@@ -185,19 +188,15 @@ pub(crate) fn claimant_complete(
 }
 
 /// Whether a claim just sent completes its claimant's evaluation for this
-/// close.
-///
-/// A stopped persona's never does. Its exit and drain wait for an evaluation
-/// that finds nothing owed, and a claim on its way is not one: if it is
-/// refused, what it claimed is still owed. A serving persona's does once the
-/// node has admitted it. One the node only queued can still end with no
-/// verdict, and counted as claimed it would not be claimed again before the
-/// next close, by when its oldest epoch may have expired.
+/// close. The offer book is the same decision on a later fire
+/// ([`claim_step`]): a serving persona completes once the node has admitted
+/// the claim, including when that admission arrives on an offer after the
+/// one that was only queued.
 pub(crate) fn claim_completes(submit: &SubmitSuccess, stopped: bool) -> bool {
-    match submit {
-        SubmitSuccess::Queued { .. } => false,
-        SubmitSuccess::Broadcast { .. } | SubmitSuccess::AlreadyInChain { .. } => !stopped,
-    }
+    matches!(
+        claim_step(Some(OfferStanding::from_success(submit)), stopped),
+        ClaimStep::Complete
+    )
 }
 
 /// A claim was sent and its claimant stays due ([`claim_completes`]): its held
@@ -433,9 +432,18 @@ where
             // that still has coins of its own to claim with — bonded (SV-Q5),
             // or exited with no drain sent (SL-D13, build condition 1).
             let mut claimants = BTreeSet::new();
+            let mut persona_ids: BTreeMap<PSlot, PCanonicalId> = BTreeMap::new();
             match stake.active_persona().await {
                 Ok(Some(identity)) => {
                     claimants.insert(identity.p_slot);
+                    match stake.persona_canonical_id(identity.p_slot).await {
+                        Ok(id) => {
+                            persona_ids.insert(identity.p_slot, id);
+                        }
+                        Err(e) => {
+                            return claim_fault(&state, &alarms, settled, Some(identity.p_slot), &e)
+                        }
+                    }
                 }
                 Ok(None) => {}
                 Err(e) => return claim_fault(&state, &alarms, settled, None, &e),
@@ -449,6 +457,7 @@ where
                         return claim_fault(&state, &alarms, settled, Some(*slot), error);
                     }
                     for (slot, id) in read.ids {
+                        persona_ids.insert(slot, id);
                         if live.contains(&id) || drain_owed(&pscan, pending.as_ref(), slot, &id) {
                             claimants.insert(slot);
                         }
@@ -498,15 +507,46 @@ where
                 return evaluation_complete(&state, &alarms, settled, &claimants, &stopped);
             }
 
-            let estimates = match daemon.get_fee_estimates().await {
-                Ok(estimates) => estimates,
-                Err(e) => return claim_fault(&state, &alarms, settled, None, &e.into()),
-            };
+            // Asked once, and only if a persona still has to assemble. A claim
+            // the book already holds is not a submission.
+            let mut estimates = None;
             let claim_rpc = daemon.bounded(CLAIM_RPC_TIMEOUT);
 
             let mut every_one_completed = true;
             let mut fire_faulted = false;
             for p_slot in due {
+                let stopped_persona = stopped.contains(&p_slot.index());
+                let standing = persona_ids
+                    .get(&p_slot)
+                    .and_then(|id| pending_gate.offers.standing(RecordKind::Claim, id));
+                match claim_step(standing, stopped_persona) {
+                    ClaimStep::Complete => {
+                        tracing::info!(
+                            p_slot = p_slot.index(),
+                            "emission claim: the node admitted it"
+                        );
+                        claimant_complete(&state, &alarms, settled, p_slot, &[], Vec::new());
+                        continue;
+                    }
+                    ClaimStep::Wait => {
+                        every_one_completed = false;
+                        continue;
+                    }
+                    ClaimStep::Assemble => {}
+                }
+                let estimates = match estimates {
+                    Some(ready) => ready,
+                    None => {
+                        let ready = match daemon.get_fee_estimates().await {
+                            Ok(ready) => ready,
+                            Err(e) => {
+                                return claim_fault(&state, &alarms, settled, None, &e.into())
+                            }
+                        };
+                        estimates = Some(ready);
+                        ready
+                    }
+                };
                 let result = Engine::submit_emission_claim(
                     Arc::clone(&engine),
                     &claim_rpc,
@@ -530,7 +570,9 @@ where
                             }
                         );
                         let claimed = &receipt.claim.claimed_epochs;
-                        if claim_completes(&receipt.submit, stopped.contains(&p_slot.index())) {
+                        // The book's later reading is [`claim_step`]. This
+                        // first answer is that decision on the submit itself.
+                        if claim_completes(&receipt.submit, stopped_persona) {
                             claimant_complete(
                                 &state,
                                 &alarms,
