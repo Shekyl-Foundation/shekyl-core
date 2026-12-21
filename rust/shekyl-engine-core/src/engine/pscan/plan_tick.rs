@@ -12,7 +12,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use shekyl_engine_state::pending_post_block::{EndedPlan, PlanEnding, PlanWait};
+use shekyl_engine_state::pending_post_block::{EndedPlan, PlanWait, UnsentEnding};
 use shekyl_engine_state::{DrainedEndedPlan, FundingFate, PendingPostBlock, WaitingStake};
 use shekyl_types::{
     BlockCount, BlockHeight, ChainCount, GlobalOutputIndex, PCanonicalId, PSlot, TxHash,
@@ -200,7 +200,7 @@ pub(super) fn end_spent_elsewhere(
         .collect();
     spent
         .iter()
-        .filter_map(|persona| block.end_plan(persona, PlanEnding::SpentElsewhere, at))
+        .filter_map(|persona| block.end_plan(persona, UnsentEnding::SpentElsewhere, at))
         .collect()
 }
 
@@ -257,7 +257,7 @@ pub(super) async fn sign_due<S: PendingSealStore, G: BondPlanSigner>(
                         changed |= block.await_predecessor_stop(&target.persona());
                     }
                     let ended = waited_out
-                        .then(|| block.end_plan(&target.persona(), PlanEnding::WaitedOut, at))
+                        .then(|| block.end_plan(&target.persona(), UnsentEnding::WaitedOut, at))
                         .flatten();
                     changed |= ended.is_some();
                     (changed, ended)
@@ -279,7 +279,7 @@ pub(super) async fn sign_due<S: PendingSealStore, G: BondPlanSigner>(
         PlanAttempt::Unbondable => {
             let ended = store
                 .mutate(|block| {
-                    let ended = block.end_plan(&target.persona(), PlanEnding::Unbondable, at);
+                    let ended = block.end_plan(&target.persona(), UnsentEnding::Unbondable, at);
                     (ended.is_some(), ended)
                 })
                 .await

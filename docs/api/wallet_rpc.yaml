@@ -874,7 +874,12 @@ info:
   # more reaches an exited persona, so only a lower fee moves it. A coin
   # someone else sent to a persona is never collected. api_version stays 1.
   #
-  # 0.48.0 (follows 0.47.0): market staking. `stake` without the
+  # 0.47.1: a stake that was sent and never landed (outcome expired or
+  # rejected) has its funds returned to the principal balance by a drain,
+  # as a stake that ended before it was sent already did; its reason says
+  # so. No field or value changes. api_version stays 1.
+  #
+  # 0.48.0 (follows 0.47.1): market staking. `stake` without the
   # foundation posture chooses shards (MARKET_STAKE_ENTRY.md SL-D9,
   # SL-D10): its `amount` is now optional, beside two new optional fields,
   # `shard` (a list) and `archival_size`, and exactly one way of saying what to
@@ -4619,9 +4624,9 @@ components:
           type: string
           description: >
             `returned`: the funds it held are spendable again (for
-            `spent_elsewhere`, the unspent rest), or, for a stake that
-            ended before it was sent, are being returned to the principal
-            balance. `none_held`: it held none (`ended_unconfirmed`,
+            `spent_elsewhere`, the unspent rest), or, for a stake, are
+            being returned to the principal balance by a drain, shown in
+            in_flight until it lands. `none_held`: it held none (`ended_unconfirmed`,
             `unfunded`).
 
     AcknowledgeStakingOutcomeParams:

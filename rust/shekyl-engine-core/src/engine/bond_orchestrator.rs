@@ -24,7 +24,7 @@ use shekyl_curve_tree::{
 };
 use shekyl_engine_file::WalletFile;
 use shekyl_engine_state::pending_post_block::{
-    PendingBondPlan, PlanEnding, PlannedPosture, SealAdmission,
+    PendingBondPlan, PlannedPosture, SealAdmission, UnsentEnding,
 };
 use shekyl_standoff::draw_cover_amount;
 use shekyl_types::{
@@ -799,7 +799,7 @@ where
         };
         if let Err(end) = store
             .mutate(|block| {
-                let ended = block.end_plan(persona, PlanEnding::Unfunded, at);
+                let ended = block.end_plan(persona, UnsentEnding::Unfunded, at);
                 (ended.is_some(), ())
             })
             .await
