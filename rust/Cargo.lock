@@ -4006,6 +4006,7 @@ dependencies = [
  "shekyl-chain-rules",
  "shekyl-chain-store",
  "shekyl-difficulty",
+ "shekyl-economics",
  "shekyl-network",
  "shekyl-processor-budget",
  "shekyl-types",

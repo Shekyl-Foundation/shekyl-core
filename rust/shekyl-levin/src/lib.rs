@@ -177,16 +177,17 @@ pub use header::{
 };
 pub use ingress::{
     ingress_payload_cap, AnswerCommand, CapsInForce, Command, PayloadCap, TipCommand,
-    BLOCKS_IDS_SYNCHRONIZING_MAX_COUNT, CAP_BEFORE_SESSION, CAP_NOISE_CLASS, FLAGS_DEFINED,
-    HANDSHAKE_FIXED_MAX_BYTES, MAX_OBJECT_REQUEST_COUNT, PEERLIST_ENTRY_MAX_ENCODED_BYTES,
+    CAP_BEFORE_SESSION, CAP_NOISE_CLASS, FLAGS_DEFINED, HANDSHAKE_FIXED_MAX_BYTES,
+    MAX_OBJECT_REQUEST_COUNT, PEERLIST_ENTRY_MAX_ENCODED_BYTES,
 };
 pub use message::{invoke, notify, response};
 pub use payload::Error as PayloadError;
 pub use payload::{body_budget_bytes, plan_bodies, BodiesFormFault, BodyPlan, BodyPlanner};
 pub use payload::{
-    missing_tx_request_len, ResponseTxpoolComplement, ResponseTxpoolComplementSize,
-    CAP_REQUEST_COMPACT_MISSING_TX, CAP_RESPONSE_TXPOOL_COMPLEMENT, MAX_BLOCK_TXS,
-    NOTIFY_RESPONSE_TXPOOL_COMPLEMENT,
+    hash_list_request_len, missing_tx_request_len, ResponseTxpoolComplement,
+    ResponseTxpoolComplementSize, CAP_GET_TXPOOL_COMPLEMENT, CAP_REQUEST_COMPACT_MISSING_TX,
+    CAP_RESPONSE_TXPOOL_COMPLEMENT, LOCATOR_DENSE, LOCATOR_FIRST_STEP, MAX_BLOCK_TXS,
+    MAX_LOCATOR_IDS, MAX_POOL_TXS, NOTIFY_RESPONSE_TXPOOL_COMPLEMENT,
 };
 pub use payload::{
     new_bundle_cap, new_compact_block_cap, response_bodies_cap, ResponseBundleBodiesSize, TipCaps,

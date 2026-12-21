@@ -23,10 +23,11 @@ use super::block::{check_references, opt_references, MAX_BUNDLE_REFERENCES};
 use super::error::Error;
 use super::get::{self, HASH_SIZE};
 use super::notifies::{
-    NOTIFY_REQUEST_BODIES, NOTIFY_REQUEST_HEADERS, NOTIFY_RESPONSE_BODIES, NOTIFY_RESPONSE_HEADERS,
+    hash_list_request_len, NOTIFY_REQUEST_BODIES, NOTIFY_REQUEST_HEADERS, NOTIFY_RESPONSE_BODIES,
+    NOTIFY_RESPONSE_HEADERS,
 };
 use super::PortableMap;
-use crate::ingress::{hash_list_cap, BLOCKS_IDS_SYNCHRONIZING_MAX_COUNT, MAX_OBJECT_REQUEST_COUNT};
+use crate::ingress::MAX_OBJECT_REQUEST_COUNT;
 
 /// A full transaction body (`form` on the wire).
 const FORM_FULL: u8 = 1;
@@ -92,23 +93,52 @@ const RESPONSE_HEADERS_OVERHEAD: u64 = (HEADERS_RESPONSE_BYTES / TWO_BYTE_LENGTH
     * PREIMAGE_LENGTH_PREFIX
     + RESPONSE_HEADERS_SECTION;
 
-/// Encoded cap of [`RequestHeaders`]. Derived from the locator count
-/// the retired chain request (2006) used.
-pub const CAP_REQUEST_HEADERS: u64 = hash_list_cap(BLOCKS_IDS_SYNCHRONIZING_MAX_COUNT);
+/// How many of its newest blocks a locator names one by one, before its
+/// step starts to double.
+pub const LOCATOR_DENSE: u64 = 10;
+
+/// The first step past the dense prefix. Each later step is twice the last.
+pub const LOCATOR_FIRST_STEP: u64 = 2;
+
+/// The most ids a locator names, at the highest tip a height can hold.
+///
+/// The locator is the [`LOCATOR_DENSE`] newest blocks, then blocks a
+/// doubling step apart, then genesis (`shekyl_chain_sync::locator`). Its
+/// length grows with the logarithm of the chain, so one count covers every
+/// chain a `u64` height can name, and nothing here assumes how long the
+/// chain will be. This walks the same steps the locator does.
+pub const MAX_LOCATOR_IDS: u64 = {
+    let last = u64::MAX - 1;
+    let mut ids = LOCATOR_DENSE;
+    let mut below = LOCATOR_DENSE;
+    let mut step = LOCATOR_FIRST_STEP;
+    while below < last {
+        ids += 1;
+        below = below.saturating_add(step);
+        step = step.saturating_mul(2);
+    }
+    // Genesis.
+    ids + 1
+};
+
+/// Encoded cap of [`RequestHeaders`]: a request naming
+/// [`MAX_LOCATOR_IDS`] blocks. One cell.
+pub const CAP_REQUEST_HEADERS: u64 = hash_list_request_len("block_ids", MAX_LOCATOR_IDS);
 
 /// Encoded cap of [`ResponseHeaders`]: the preimage budget plus the section.
 pub const CAP_RESPONSE_HEADERS: u64 = HEADERS_RESPONSE_BYTES + RESPONSE_HEADERS_OVERHEAD;
 
 /// Encoded cap of [`RequestBodies`]. Derived from
 /// [`MAX_OBJECT_REQUEST_COUNT`].
-pub const CAP_REQUEST_BODIES: u64 = hash_list_cap(MAX_OBJECT_REQUEST_COUNT);
+pub const CAP_REQUEST_BODIES: u64 = hash_list_request_len("hashes", MAX_OBJECT_REQUEST_COUNT);
 
 // [`ResponseBodies`] (2014) has no constant cap: each body carries its
 // bundle section, whose bytes grow with the drawable pairs `D`, so the
 // request fixes the cap of its answer (`super::section_caps`).
 
-const _: () = assert!(CAP_REQUEST_HEADERS == 1_200_256);
-const _: () = assert!(CAP_REQUEST_BODIES == 5_056);
+const _: () = assert!(MAX_LOCATOR_IDS == 74);
+const _: () = assert!(CAP_REQUEST_HEADERS == 2_391);
+const _: () = assert!(CAP_REQUEST_BODIES == 3_220);
 const _: () = assert!(CAP_RESPONSE_HEADERS == HEADERS_RESPONSE_BYTES + RESPONSE_HEADERS_OVERHEAD);
 const _: () = assert!(HEADERS_RESPONSE_BYTES == 2 * 1024 * 1024);
 const _: () = assert!(BODIES_RESPONSE_BYTES == 8 * 1024 * 1024);
@@ -279,7 +309,7 @@ fn capped<T: PortableMap>(bytes: &[u8], cap: u64, limits: Limits) -> Result<T, E
     T::from_section(&load_from_binary(bytes, limits)?)
 }
 
-fn within_count(field: &'static str, got: usize, max: u64) -> Result<(), Error> {
+pub(super) fn within_count(field: &'static str, got: usize, max: u64) -> Result<(), Error> {
     let max = usize::try_from(max).expect("a count cap fits usize");
     if got > max {
         return Err(Error::OverCount { field, got, max });
@@ -305,22 +335,14 @@ impl RequestHeaders {
     /// the locator count, or a schema error.
     pub fn decode(bytes: &[u8]) -> Result<Self, Error> {
         let value = capped::<Self>(bytes, CAP_REQUEST_HEADERS, REQUEST_LIMITS)?;
-        within_count(
-            "block_ids",
-            value.block_ids.len(),
-            BLOCKS_IDS_SYNCHRONIZING_MAX_COUNT,
-        )?;
+        within_count("block_ids", value.block_ids.len(), MAX_LOCATOR_IDS)?;
         Ok(value)
     }
 }
 
 impl PortableMap for RequestHeaders {
     fn to_section(&self) -> Result<Section, Error> {
-        within_count(
-            "block_ids",
-            self.block_ids.len(),
-            BLOCKS_IDS_SYNCHRONIZING_MAX_COUNT,
-        )?;
+        within_count("block_ids", self.block_ids.len(), MAX_LOCATOR_IDS)?;
         let mut section = Section::new();
         get::insert_pod_hashes(&mut section, "block_ids", &self.block_ids);
         Ok(section)

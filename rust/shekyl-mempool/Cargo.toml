@@ -71,6 +71,9 @@ pool = [
 owner-test-seams = ["pool"]
 
 [dev-dependencies]
+# The maximum block weight, for the test that this crate's limit there is
+# the count a pool refill request is bounded by (`MAX_POOL_TXS`).
+shekyl-economics = { path = "../shekyl-economics" }
 # The harness views and fixtures the door == validator tests run over.
 shekyl-chain-rules = { path = "../shekyl-chain-rules", features = ["harness"] }
 # The owner tests open an empty chain store.

@@ -37,13 +37,13 @@ pub use commands::{
 pub use error::Error;
 pub use get::HASH_SIZE;
 pub use notifies::{
-    missing_tx_request_len, GetTxpoolComplement, NewCompactBlock, NewTransactions,
-    NewTransactionsSize, RequestCompactMissingTx, ResponseTxpoolComplement,
-    ResponseTxpoolComplementSize, CAP_NEW_TRANSACTIONS, CAP_REQUEST_COMPACT_MISSING_TX,
-    CAP_RESPONSE_TXPOOL_COMPLEMENT, MAX_BLOCK_TXS, NOTIFY_GET_TXPOOL_COMPLEMENT,
-    NOTIFY_NEW_COMPACT_BLOCK, NOTIFY_NEW_TRANSACTIONS, NOTIFY_REQUEST_BODIES,
-    NOTIFY_REQUEST_COMPACT_MISSING_TX, NOTIFY_REQUEST_HEADERS, NOTIFY_RESPONSE_BODIES,
-    NOTIFY_RESPONSE_HEADERS, NOTIFY_RESPONSE_TXPOOL_COMPLEMENT,
+    hash_list_request_len, missing_tx_request_len, GetTxpoolComplement, NewCompactBlock,
+    NewTransactions, NewTransactionsSize, RequestCompactMissingTx, ResponseTxpoolComplement,
+    ResponseTxpoolComplementSize, CAP_GET_TXPOOL_COMPLEMENT, CAP_NEW_TRANSACTIONS,
+    CAP_REQUEST_COMPACT_MISSING_TX, CAP_RESPONSE_TXPOOL_COMPLEMENT, MAX_BLOCK_TXS, MAX_POOL_TXS,
+    NOTIFY_GET_TXPOOL_COMPLEMENT, NOTIFY_NEW_COMPACT_BLOCK, NOTIFY_NEW_TRANSACTIONS,
+    NOTIFY_REQUEST_BODIES, NOTIFY_REQUEST_COMPACT_MISSING_TX, NOTIFY_REQUEST_HEADERS,
+    NOTIFY_RESPONSE_BODIES, NOTIFY_RESPONSE_HEADERS, NOTIFY_RESPONSE_TXPOOL_COMPLEMENT,
 };
 pub use section_caps::{
     new_bundle_cap, new_compact_block_cap, response_bodies_cap, ResponseBundleBodiesSize, TipCaps,
@@ -53,7 +53,8 @@ pub use sync::{
     response_bodies_max_strings, response_bodies_max_txs, BodiesFormFault, BodyPlan, BodyPlanner,
     RequestBodies, RequestHeaders, ResponseBodies, ResponseHeaders, BODIES_RESPONSE_BYTES,
     CAP_REQUEST_BODIES, CAP_REQUEST_HEADERS, CAP_RESPONSE_HEADERS, HEADERS_RESPONSE_BYTES,
-    MIN_TX_SECTION_BYTES, RESPONSE_HEADERS_MAX_STRINGS, SYNC_RATE_FLOOR,
+    LOCATOR_DENSE, LOCATOR_FIRST_STEP, MAX_LOCATOR_IDS, MIN_TX_SECTION_BYTES,
+    RESPONSE_HEADERS_MAX_STRINGS, SYNC_RATE_FLOOR,
 };
 pub use types::{BasicNodeData, CoreSyncData, PeerlistEntry};
 

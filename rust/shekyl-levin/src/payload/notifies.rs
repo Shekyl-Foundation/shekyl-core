@@ -15,6 +15,7 @@ use shekyl_wire::transaction::MAX_TX_SIZE;
 use super::block::BlockCompleteEntry;
 use super::error::Error;
 use super::get::{self, HASH_SIZE};
+use super::sync::within_count;
 use super::PortableMap;
 
 /// `NOTIFY_NEW_TRANSACTIONS`.
@@ -281,7 +282,26 @@ impl PortableMap for NewTransactions {
     }
 }
 
-pub use shekyl_wire::transaction::weight::MAX_BLOCK_TXS;
+pub use shekyl_wire::transaction::weight::{MAX_BLOCK_TXS, MAX_POOL_TXS};
+
+/// The payload bytes [`PortableMap::store`] writes for a request that is one
+/// list of `count` hashes under `key`, counted without building it: 2010,
+/// 2011, 2013 and 2016.
+///
+/// The storage header; the varint of the member count; and, when there is a
+/// hash, the blob (key, tag, the varint of its length, 32 bytes a hash). An
+/// empty list omits its key. `tests/notify_kats.rs` holds the count to the
+/// encoder.
+#[must_use]
+pub const fn hash_list_request_len(key: &str, count: u64) -> u64 {
+    let header = HEADER.len() as u64;
+    if count == 0 {
+        return header + varint_len(0);
+    }
+    let blob = count.saturating_mul(HASH_SIZE as u64);
+    (header + varint_len(1) + key_bytes(key) + TYPE_TAG_BYTES + varint_len(blob))
+        .saturating_add(blob)
+}
 
 /// The key of [`RequestCompactMissingTx::block_hash`].
 const KEY_BLOCK_HASH: &str = "block_hash";
@@ -479,23 +499,37 @@ impl PortableMap for ResponseTxpoolComplement {
     }
 }
 
+/// The key of [`GetTxpoolComplement::hashes`].
+const KEY_HASHES: &str = "hashes";
+
+/// Encoded cap of [`GetTxpoolComplement`] (2010): a request naming
+/// [`MAX_POOL_TXS`] transactions, the most a pool can hold and so the most
+/// an asker can show. Derived from the pool's own limit, not chosen.
+pub const CAP_GET_TXPOOL_COMPLEMENT: u64 = hash_list_request_len(KEY_HASHES, MAX_POOL_TXS as u64);
+
+// 30,307 hashes are 969,824 bytes, and 22 of envelope (9 storage header, 1
+// member count, 8 key and tag, 4 of blob length).
+const _: () = assert!(CAP_GET_TXPOOL_COMPLEMENT == 969_846);
+
 /// `NOTIFY_GET_TXPOOL_COMPLEMENT` body.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GetTxpoolComplement {
-    /// Pool hashes, `CONTAINER_POD_AS_BLOB`.
+    /// Pool hashes, `CONTAINER_POD_AS_BLOB`. At most [`MAX_POOL_TXS`],
+    /// checked at this codec on both sides.
     pub hashes: Vec<[u8; HASH_SIZE]>,
 }
 
 impl PortableMap for GetTxpoolComplement {
     fn to_section(&self) -> Result<Section, Error> {
+        within_count(KEY_HASHES, self.hashes.len(), MAX_POOL_TXS as u64)?;
         let mut section = Section::new();
-        get::insert_pod_hashes(&mut section, "hashes", &self.hashes);
+        get::insert_pod_hashes(&mut section, KEY_HASHES, &self.hashes);
         Ok(section)
     }
 
     fn from_section(section: &Section) -> Result<Self, Error> {
-        Ok(Self {
-            hashes: get::pod_hashes(section, "hashes")?,
-        })
+        let hashes = get::pod_hashes(section, KEY_HASHES)?;
+        within_count(KEY_HASHES, hashes.len(), MAX_POOL_TXS as u64)?;
+        Ok(Self { hashes })
     }
 }
