@@ -487,6 +487,21 @@ impl Node {
             .clone()
     }
 
+    /// How far behind the owner says this node's clock appears to be.
+    ///
+    /// # Panics
+    ///
+    /// The node was stopped.
+    #[must_use]
+    pub fn clock_behind(&self) -> Option<Duration> {
+        *self
+            .running
+            .as_ref()
+            .expect("running")
+            .clock_behind()
+            .borrow()
+    }
+
     /// Wait until `done` holds, at most `limit`. `true` when it held.
     pub async fn wait(&self, limit: Duration, mut done: impl FnMut(&Self) -> bool) -> bool {
         let started = Instant::now();

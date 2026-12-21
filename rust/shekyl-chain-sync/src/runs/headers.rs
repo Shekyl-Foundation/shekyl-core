@@ -16,12 +16,12 @@ use shekyl_chain_rules::{
     target_claim, AtHeight, Fault, FormAttempt, HeaderView, OpenHeader, RuleSet,
 };
 use shekyl_levin::ResponseHeaders;
-use shekyl_types::{BlockCount, BlockHash, BlockHeight};
+use shekyl_types::{BlockCount, BlockHash, BlockHeight, Timestamp};
 use shekyl_wire::PowBlob;
 
 use super::WallClock;
 use crate::branch::Pending;
-use crate::model::{CloseCause, Command, HashClass, HeadersFormFault, Spent, Sync};
+use crate::model::{AheadOfClock, CloseCause, Command, HashClass, HeadersFormFault, Spent, Sync};
 use crate::peer::{rate, Checked, HeaderReply, PageFit, Reach, Run};
 
 /// A page whose blobs linked, whose parent this node can place, and whose
@@ -550,6 +550,13 @@ where
             .map_or((base, base_height), |run| {
                 (run.chain.parent, run.chain.parent_height)
             });
+        // What a refusal by the clock is measured with: the page is a chain
+        // in order, so the header refused is only the first past the limit.
+        let newest = fresh
+            .iter()
+            .map(|(_, pow)| pow.header.timestamp)
+            .max()
+            .unwrap_or_default();
         let mut accepted = Vec::with_capacity(fresh.len());
         for (hash, pow) in fresh {
             let checked = self.judge_one(
@@ -558,6 +565,7 @@ where
                 &Anchor {
                     hash: anchor,
                     height: anchor_height,
+                    newest: Timestamp::from_raw(newest),
                 },
                 &accepted,
                 (hash, pow),
@@ -620,7 +628,12 @@ where
         ) {
             Ok(Ok(prospect)) => prospect,
             Ok(Err(refused)) => {
-                self.close(session, CloseCause::HeaderRefused(refused.rule), out);
+                let dated = AheadOfClock {
+                    header: Timestamp::from_raw(pow.header.timestamp),
+                    newest: anchor.newest,
+                    clock: self.wall,
+                };
+                self.close_refused(session, refused.rule, dated, out);
                 return Ok(None);
             }
             Err(fault) => match fault {
@@ -772,6 +785,9 @@ struct HeldPrefix<'a> {
 struct Anchor {
     hash: BlockHash,
     height: BlockHeight,
+    /// The page's newest timestamp, for a refusal by the clock
+    /// ([`Command::AheadOfClock`]).
+    newest: Timestamp,
 }
 
 /// Where one blob sits on a page.
