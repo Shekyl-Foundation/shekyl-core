@@ -119,12 +119,15 @@ impl Prices {
         })
     }
 
+    fn backing_proof_bytes(self) -> usize {
+        shekyl_fcmp_proofs::FcmpMembershipOnly::proof_size(1, usize::from(self.layers.get()))
+    }
+
     fn emission(
         self,
         holdings: &HoldingsDescriptor,
         batch: &[&Earned],
     ) -> ArchivalRewardEmissionVin {
-        use shekyl_fcmp_proofs::FcmpMembershipOnly;
         let depth = self.layers.get();
         ArchivalRewardEmissionVin {
             p_pubkey: key(),
@@ -132,7 +135,7 @@ impl Prices {
             settlement_epochs: batch.iter().map(|e| e.work.epoch).collect(),
             work_claim: batch.iter().map(|e| e.work.clone()).collect(),
             backing: MembershipOnlyBacking {
-                proof: vec![0; FcmpMembershipOnly::proof_size(1, usize::from(depth))],
+                proof: vec![0; self.backing_proof_bytes()],
                 pseudo_out: [0; 32],
                 backing_pubkey: key(),
                 tree_depth: depth,

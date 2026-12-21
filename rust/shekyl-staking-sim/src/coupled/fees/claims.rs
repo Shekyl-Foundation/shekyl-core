@@ -23,13 +23,15 @@ pub(super) enum Policy {
     Scheduled { period: usize },
 }
 
+pub(super) const KEYED: Policy = Policy::Scheduled { period: 12 };
+
 pub(super) const POLICIES: [Policy; 6] = [
     Policy::Covered,
     Policy::Share10,
     Policy::Share25,
     Policy::Window { margin: 0 },
     Policy::Window { margin: 2 },
-    Policy::Scheduled { period: 12 },
+    KEYED,
 ];
 
 #[derive(Clone, Copy, Serialize)]

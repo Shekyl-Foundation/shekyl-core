@@ -1017,12 +1017,12 @@ funding check. The population below uses the purse's baseline traffic.
 ### How to read the free-entry instrument
 
 Run `cargo run --release --locked -p shekyl-staking-sim --` from the
-Rust workspace. At `cdc1d4ffae`, the default was Covered with
-`--free-entry --shape=dev --years=1`. The provisional reference is
-the keyed 12-epoch schedule. At that commit use `--all-policies`
-and select `scheduled` with period 12. The persona key sets the phase.
-A block offset within the epoch does not affect these mean loads.
-These readings cannot establish a peak claim rate.
+Rust workspace. With no arguments the instrument runs
+`--free-entry --shape=dev --years=1` on the provisional keyed
+12-epoch schedule. The persona key sets the phase. Each slot permits
+one submission. A block offset within the epoch does not affect
+these mean loads. The instrument cannot establish a peak claim rate.
+Use `--free-entry --covered` for the previous Covered default.
 For the comparison pass `--free-entry --shape=mint-fee-1908`. The
 alternative changes the transaction shapes only. Hold the market
 floor at 0.75 SKL. Use `--all-policies` for the six §11 claim rules,
@@ -1095,15 +1095,27 @@ feedback, transaction displacement or endogenous purse update here.
 
 ### SCS-P44 capacity check at year 10
 
-**Inherited zone, ten-floor market near the goal, #1908 shapes,
-one-year Covered control at `cdc1d4ffae`.** About **349 kB of sections**
-outside weight and **327 kB of persona transaction weight** per block
-each exceed 300 kB. Only the second competes inside the zone.
-The 1/16 reading has 684,840 pairs across 228,282 pruned shards,
-six pairs short of three per shard. Reprice the keyed schedule at
-the first whole population covering all three before extrapolating
-either number. A section depends on the pairs. Claims depend on when
-the wallet submits and how many credited epochs fit each time.
+**Inherited zone, ten-floor market at three, #1908 shapes.** The
+keyed schedule offers **349 kB of sections outside weight** and
+**48 to 60 kB of persona transaction weight per block** over a
+one-year life. Covered offers the same 349 kB and **327 kB** of
+transaction weight. Only the transactions compete inside the
+300 kB zone. The section load alone exceeds that size in either
+case. Both capacity predictions held.
+
+The earlier 1/16 Covered reading at `cdc1d4ffae` had 684,840
+pairs, six short of three per shard. At the goal, 68,485 whole
+personas put 684,850 pairs on 228,282 pruned shards. Four shards
+get a fourth holder. The mean section size is 349,456 bytes per
+block at this population. The table shows mean transaction demand
+per block across the three seeds. Repeated submissions leave this
+small market's scheduled loads unchanged.
+
+| Life | Scheduled transactions | Scheduled weight, kB | Covered transactions | Covered weight, kB |
+| --- | ---: | ---: | ---: | ---: |
+| 1 year | 1.58 to 1.84 | 48.0 to 59.7 | 7.90 | 326.5 |
+| 2 years | 1.05 to 1.19 | 35.9 to 41.7 | 7.38 | 314.3 |
+| 5 years | 0.73 to 0.78 | 28.3 to 30.7 | 7.06 | 307.0 |
 
 ### Scheduled reference, predictions dated 2026-12-20 before the rerun
 
@@ -1120,7 +1132,7 @@ I expect splitting to reduce that balance and extending the life to
 reduce fixed cost per year. I expect a depth-sized proof to allow at
 least two fully credited epochs but fewer than twelve at 4,096 shards.
 
-These are distinct readings. For a comparison independent of the
+**Two readings of accessibility.** For a comparison independent of the
 operating grid, hold the large market at the first population reaching
 three and charge the ten-floor price taker the large market's break-even
 seat cost. Separately report its net at the large entry boundary for
@@ -1132,6 +1144,12 @@ at that ceiling. Report the market's requested lifecycle traffic
 if a hypothetical cohort can complete every exit.
 This distinguishes an unaffordable goal from a missing transaction
 shape. The section load counts all goal pairs in either case.
+The fields `at_goal` and `large_claim_at_goal` repeat across operating
+prices. The latter measures the first fully credited prefixes in
+the large goal market. It compares the wallet reserve with a
+depth-sized proof while holding the other reservations fixed. It
+does not give the hypothetical extra capacity to the simulated
+wallet. Exit cash and fee cover are separate checks.
 
 ### Market claim reproduction
 
@@ -1184,6 +1202,164 @@ proof and the deepest reserved spends, then price the actual
 encoded work, proof and fee. Apply the 15-row ceiling separately.
 The split comparison assumes enough time for each prior spend to
 settle before the next. It is an optimistic throughput bound.
+
+### Cost at three and accessibility, scheduled reference
+
+Each cell reads **one / two / five years** (26 / 52 / 131 epochs) at
+the indicated snapshot. The two ceilings are SKL per seat per epoch
+at the three-holder goal, first for ten-shard entrants and then for
+4,096-shard entrants. The two net columns are **total SKL over that
+life** for a ten-floor persona taking the large market's prices.
+The first uses the large goal population and its cost ceiling. The
+second uses the large entry boundary at a stated grid fraction of
+1/16. A change in the operating price can move that boundary.
+
+Ranges span the three seeds. A dagger marks fewer than three usable
+readings. A dash means no positive ceiling, no large market or no
+completed price-taking exit for that measure. Each seed fixes one
+claim phase for a whole cohort. These are sensitivity readings.
+They do not estimate the mix of phases in a live market. Only paid
+market holders count. The default uses the landed transaction
+shapes on `dev` at `e4c9a8c6b5`. The #1908 shapes remain a comparison.
+
+**Keyed schedule, landed separate backing.**
+
+| Zone | Year | Small ceiling | Large ceiling | Ten-floor net at large ceiling | Ten-floor net at large boundary, 1/16 |
+| --- | ---: | --- | --- | --- | --- |
+| Inherited | 1 | — / — / — | — / — / — | — / — / — | — / — / — |
+| Inherited | 10 | — / — / — | — / — / — | — / — / — | — / — / — |
+| Inherited | 30 | 0.0002828 to 0.000474† / 0.0001414 to 0.000237† / 0.00005612 to 0.00009409† | 0.0001846† / 0.0000923† / 0.00003664† | −0.1062† / −0.1062† / −0.1062† | 2.848† / 6.28† / 16.48† |
+| N = 90 | 1 | 0.3461 to 4.171† / 0.1731 to 2.085† / 0.06869 to 0.8278† | 0.3533† / 0.1766† / 0.07012† | 781.1† / 781.1† / 781.1† | 6408† / 12820† / 38970† |
+| N = 90 | 10 | 0.006288 to 0.08988 / 0.003144 to 0.04494 / 0.001248 to 0.01784 | 0.006088† / 0.003044† / 0.001208† | 16.12† / 16.12† / 16.12† | 129.1† / 262.9† / 705† |
+| N = 90 | 30 | 0.0005895 to 0.0006795† / 0.0002948 to 0.0003398† / 0.000117 to 0.0001349† | 0.00006889 / 0.00003444 / 0.00001367 | −0.1098 to 0.08571 / −0.1098 to 0.08571 / −0.1098 to 0.08571 | −0.1271 to 1.41 / −0.1266 to 2.948 / −0.1236 to 7.642 |
+
+**Keyed schedule, #1908 mint fee.**
+
+| Zone | Year | Small ceiling | Large ceiling | Ten-floor net at large ceiling | Ten-floor net at large boundary, 1/16 |
+| --- | ---: | --- | --- | --- | --- |
+| Inherited | 1 | 16.44 to 17.8 / 16.45 to 17.13 / 16.33 to 16.6 | 1.227 to 1.841 / 1.227 to 1.534 / 1.218 to 1.339 | 2854 to 2988 / 5745 to 5879 / 14420 to 14550 | 12350 to 13460 / 24700 to 25810 / 61730 to 62830 |
+| Inherited | 10 | 0.309 to 0.3279 / 0.3201 to 0.3295 / 0.3242 to 0.3279 | 0.02566 to 0.03852 / 0.02569 to 0.03212 / 0.02551 to 0.02806 | 54.53 to 57.67 / 117.7 to 120.9 / 307.3 to 310.4 | 118.7 to 270 / 239.6 to 545.8 / 1372 to 1395 |
+| Inherited | 30 | 0.002081 to 0.002463 / 0.002723 to 0.002914 / 0.003085 to 0.003161 | 0.0003733 to 0.0005617 / 0.0003751 to 0.0004693 / 0.0003733 to 0.0004107 | 0.1702 to 0.209 / 0.6838 to 0.7225 / 2.224 to 2.263 | 2.787 to 2.943 / 5.908 to 6.064 / 15.26 to 15.42 |
+| N = 90 | 1 | 8.343 to 9.038 / 8.343 to 8.691 / 8.28 to 8.418 | 0.7066 to 1.06 / 0.7066 to 0.8832 / 0.7012 to 0.7713 | 1543 to 1616 / 3106 to 3179 / 7794 to 7867 | 2954 to 3245 / 5907 to 6198 / 14750 to 15040 |
+| N = 90 | 10 | 0.1807 to 0.1955 / 0.1812 to 0.1886 / 0.18 to 0.183 | 0.01218 to 0.01827 / 0.01218 to 0.01523 / 0.01209 to 0.0133 | 32.3 to 33.81 / 65.01 to 66.52 / 163.1 to 164.6 | 132.3 to 144.2 / 264.8 to 276.8 / 662 to 673.9 |
+| N = 90 | 30 | 0.001548 to 0.001638 / 0.001705 to 0.00175 / 0.001785 to 0.001803 | 0.0001388 to 0.0002086 / 0.0001392 to 0.0001741 / 0.0001384 to 0.0001523 | 0.2312 to 0.249 / 0.5439 to 0.5617 / 1.482 to 1.5 | 0.589 to 1.416 / 1.227 to 2.913 / 7.4 to 7.504 |
+
+**Keyed schedule with repeated submissions, #1908 mint fee.**
+
+| Zone | Year | Small ceiling | Large ceiling | Ten-floor net at large ceiling | Ten-floor net at large boundary, 1/16 |
+| --- | ---: | --- | --- | --- | --- |
+| Inherited | 1 | 16.44 to 17.8 / 16.45 to 17.13 / 16.33 to 16.6 | 14.72 to 15.95 / 14.72 to 15.34 / 14.61 to 14.86 | −680.6 to −626 / −1299 to −1245 / −3155 to −3100 | −22.21 to 15.46 / −36.92 to 41.99 / −119.4 to −40.49 |
+| Inherited | 10 | 0.309 to 0.3279 / 0.3201 to 0.3295 / 0.3242 to 0.3279 | 0.3086 to 0.3343 / 0.3086 to 0.3215 / 0.3063 to 0.3114 | −19.23 to −16.09 / −29.61 to −26.46 / −60.73 to −57.59 | −12.55 to −10.63 / −19.37 to −17.45 / −39.82 to −31.1 |
+| Inherited | 30 | 0.002081 to 0.002463 / 0.002723 to 0.002914 / 0.003085 to 0.003161 | 0.004519 to 0.004896 / 0.004521 to 0.004709 / 0.004487 to 0.004562 | −0.9178 to −0.8974 / −1.482 to −1.462 / −3.175 to −3.154 | −0.6323 to −0.6195 / −0.9124 to −0.8607 / −1.792 to −1.764 |
+| N = 90 | 1 | 8.343 to 9.038 / 8.343 to 8.691 / 8.28 to 8.418 | 8.479 to 9.186 / 8.479 to 8.832 / 8.414 to 8.554 | −496.6 to −458.3 / −954.6 to −916.4 / −2329 to −2291 | −2.455 to 19.81 / −4.643 to 40.01 / −31.95 to 12.71 |
+| N = 90 | 10 | 0.1807 to 0.1955 / 0.1812 to 0.1886 / 0.18 to 0.183 | 0.1462 to 0.1584 / 0.1462 to 0.1523 / 0.1451 to 0.1475 | −2.614 to −2.35 / −4.746 to −4.481 / −11.14 to −10.87 | −1.046 to −0.6491 / −1.795 to −0.9745 / −4.249 to 0.009293 |
+| N = 90 | 30 | 0.001548 to 0.001638 / 0.001705 to 0.00175 / 0.001785 to 0.001803 | 0.001675 to 0.001814 / 0.001675 to 0.001745 / 0.001663 to 0.00169 | −0.1685 to −0.1678 / −0.2552 to −0.2544 / −0.5152 to −0.5144 | −0.1573 to −0.1513 / −0.2331 to −0.2213 / −0.466 to −0.4543 |
+
+**Covered control, landed separate backing.**
+
+| Zone | Year | Small ceiling | Large ceiling | Ten-floor net at large ceiling | Ten-floor net at large boundary, 1/16 |
+| --- | ---: | --- | --- | --- | --- |
+| Inherited | 1 | — / — / — | — / — / — | — / — / — | — / — / — |
+| Inherited | 10 | — / — / — | — / — / — | — / — / — | — / — / — |
+| Inherited | 30 | — / — / — | 0.0001846† / 0.0000923† / 0.00003664† | −0.4162† / −0.4162† / −0.4162† | −0.5214† / −0.5145† / −0.5126† |
+| N = 90 | 1 | 0.3461† / 0.1731† / 0.06869† | 0.3533† / 0.1766† / 0.07012† | −19.49† / −19.49† / −19.49† | 39.27† / 78.95† / 756.5† |
+| N = 90 | 10 | 0.006288 / 0.003144 / 0.001248 | 0.006088† / 0.003044† / 0.001208† | −0.4204† / −0.4204† / −0.4204† | −0.26† / 0.1885† / 4.514† |
+| N = 90 | 30 | — / — / — | 0.00006889 / 0.00003444 / 0.00001367 | −0.1098 / −0.1098 / −0.1098 | −0.1271 / −0.1266 / −0.1236 |
+
+**Covered control, #1908 mint fee.**
+
+| Zone | Year | Small ceiling | Large ceiling | Ten-floor net at large ceiling | Ten-floor net at large boundary, 1/16 |
+| --- | ---: | --- | --- | --- | --- |
+| Inherited | 1 | 17.48 / 17.5 / 17.5 | 15.95 / 15.95 / 15.95 | −762.7 / −1518 / −3813 | −102.2 / −196.8 / −484.5 |
+| Inherited | 10 | 0.08627 / 0.09729 / 0.1039 | 0.3343 / 0.3343 / 0.3343 | −82.05 / −158.4 / −390.3 | −28.94 / −51.99 / −122.2 |
+| Inherited | 30 | — / 0.0003487 / 0.0007134 | 0.004896 / 0.004897 / 0.004898 | −1.434 / −2.536 / −5.854 | −0.6261 / −0.9181 / −1.806 |
+| N = 90 | 1 | 9.026 / 9.027 / 9.027 | 9.186 / 9.186 / 9.186 | −499.5 / −998.8 / −2516 | −2.362 / −4.457 / −10.82 |
+| N = 90 | 10 | 0.1863 / 0.1867 / 0.187 | 0.1584 / 0.1584 / 0.1584 | −5.017 / −9.816 / −24.4 | −3.449 / −6.679 / −16.49 |
+| N = 90 | 30 | 0.00008662 / 0.0002431 / 0.0003344 | 0.001814 / 0.001815 / 0.001815 | −0.4369 / −0.7781 / −1.834 | −0.207 / −0.3326 / −0.7102 |
+
+**Prediction check.** At the three-holder goal on #1908 the
+large ceiling fell with one submission per slot in all 54 paired
+comparisons (six snapshots, three seeds and three lives). The
+ten-floor balance at that ceiling was positive in all 54, then
+negative in all 54 with repeated submissions. The predicted
+direction held over one year and persisted over two and five.
+In year 10 inherited, large entrants collected 2 to 3, 4 to 5
+and 10 to 11 epochs respectively under the schedule, against
+24 to 26, 48 to 50 and 120 to 122 with repeated submissions.
+A lower large ceiling can make the same small stake profitable
+because the comparison charges it less for each seat. It does
+not establish that the large entrant could collect its rewards
+at the faster cadence.
+
+The small ceiling prediction **missed in 22 of 54** comparisons.
+The schedule improved it over Covered in 13 of 18 one-year
+readings, 10 of 18 two-year readings and 9 of 18 five-year
+readings. A missing positive ceiling counts as zero here.
+For example, in year 1 inherited at the first seed, the one-year
+schedule left 357.36 SKL pending at exit and saved only 85.75 SKL
+in claim fees. Annual fixed fees fell with longer lives for both
+sizes in all 18 cases as predicted. The year-10 inherited small
+market on #1908 spread 5.73 SKL over one, two or five years,
+giving 5.73, 2.86 and 1.15 SKL per year respectively.
+
+On the landed shapes neither size supports three at any positive
+price in the inherited zone in years 1 and 10. No modeled goal
+persona claimed twice with separate backing. The scheduled results
+there depend on which rewards fit the first successful claim.
+The [wallet reproduction](../FOLLOWUPS.md) is still needed.
+
+**Checks and reproduction.** None of the reported 1/16 large
+boundaries hit the supply cap or showed a sampled reversal.
+Across the full grid 93 large and 27 small readings hit the cap.
+There were 102 sampled small reversals, including four at 1/16.
+Those four small boundaries remain unresolved (year 30, N = 90
+scheduled on `dev` for one year at seed 0x11111111 and inherited
+Covered on #1908 for five years at all seeds). The direct goal
+prices do not use those boundaries.
+
+Use `--free-entry --shape=SHAPE --years=LIFE` with each of
+`dev` and `mint-fee-1908`, each life 1, 2 and 5, and each mode
+`schedule` (no extra flag) and `covered` (`--covered`). Add
+`split` (`--split`) for `mint-fee-1908` only. Save stdout as
+`MODE-SHAPE-LIFE.jsonl`. Each file has 198 rows with the purse
+digest starting `0951903fc166`. SHA-256 of the 15 files concatenated
+in bytewise filename order, including their final newlines, is
+`75dfea1b6a95e0304dc78b4163ecea58f79cfa1dec355fae90df399e9924c622`.
+The no-argument output matches the one-year scheduled `dev` run.
+The thin-market control still matches §12.
+
+### Claim capacity at 4,096 holdings
+
+The backing proof reserves **65,536 bytes**. At four, five and six
+layers the proofs in these snapshots need **5,248, 5,632 and 6,272**
+bytes respectively. Every goal sample fits one fully credited
+epoch with the maximal reserve. Changing just that reservation to
+the actual proof allows three, from 4,096 to **12,288 shard-epochs**.
+Neither reaches the 15-epoch structural limit. The predicted range
+held. This is an encoding comparison before coin and fee checks.
+
+For example, in year 10 inherited at five layers, the wallet leaves
+125,120 bytes for the framed emission input on `dev` and 119,185
+on #1908. The other reserves include deepest spends. The table uses
+the first seed and gives the resulting transaction weight with the
+actual proof. All entries are bytes.
+
+| Credited epochs | Maximal input | Depth-sized input | Whole transaction on dev | Whole transaction on #1908 |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 116,729 | 56,824 | 78,654 | 84,397 |
+| 2 | 145,115 | 85,210 | 107,040 | 112,783 |
+| 3 | 173,501 | 113,596 | 135,426 | 141,169 |
+| 4 | 201,887 | 141,982 | 163,813 | 169,556 |
+
+Two epochs exceed both input budgets with the maximal reserve.
+Four exceed both budgets and the 148,614-byte transaction limit
+even with the actual proof. Collecting all 26 epochs of a one-year
+life takes at least 26 submissions under the current reserve, or
+nine at three per submission. A single submission every twelve
+epochs cannot keep up in either case. The
+[reward emission leg](REWARD_EMISSION_LEG.md) question in
+[FOLLOWUPS](../FOLLOWUPS.md) includes assembly depth and spend fit.
+The simulated schedule keeps the maximal reserve.
 
 ### Historical Covered control at `cdc1d4ffae`, one-year life
 

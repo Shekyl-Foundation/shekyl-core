@@ -31,7 +31,7 @@ There is no V3.1 / V3.2 / V3.x release train.
   - Owner: wallet lane, [market stake entry](design/MARKET_STAKE_ENTRY.md) SL-D10 and SL-D13 and [bond sizing](design/ARCHIVAL_BOND_SIZING.md) sections 11 and 13
   - Target: pre-genesis (market entry)
 
-- **Reconcile the 15-epoch wire ceiling with the 26-epoch claim window (2026-12-19).** Record why the structural limit was chosen, distinguish it from the byte limit on an encoded claim and check the drain invariant before selecting a wallet schedule. In the reward emission leg, decide whether to budget the backing at its actual proof depth or its 65,536-byte maximum. Check that the selected spends, proof depth at assembly and oldest-first claim still fit, then verify the attainable cadence with 4,096 credited holdings.
+- **Reconcile the 15-epoch wire ceiling with the 26-epoch claim window (2026-12-19).** Record why the structural limit was chosen, distinguish it from the byte limit on an encoded claim and check the drain invariant before selecting a wallet schedule. In the reward emission leg, decide whether to budget the backing at its actual proof depth or its 65,536-byte maximum. At 4,096 holdings the sim fits three fully credited epochs at the snapshot depths and one at the maximum. Check that the selected spends, proof depth at assembly and oldest-first claim still fit, then verify the attainable cadence with 4,096 credited holdings.
   - Owner: settlement lane, [reward emission leg](design/REWARD_EMISSION_LEG.md) and [bond sizing](design/ARCHIVAL_BOND_SIZING.md) §§11 and 13
   - Target: pre-genesis (market claims)
 
@@ -39,7 +39,7 @@ There is no V3.1 / V3.2 / V3.x release train.
   - Owner: settlement lane, [serve credit](design/ARCHIVAL_SERVE_CREDIT_SPEC.md) and [bond sizing](design/ARCHIVAL_BOND_SIZING.md) §13
   - Target: pre-genesis (before ruling on shard length)
 
-- **Bound market challenge traffic and reconcile bundle retention (SCS-P44, 2026-12-17).** Section demand grows with market pairs outside transaction weight. The store sweeps bodies but omits their lengths from the shard partition ruled in SCS-P38. Settlement must specify how sampled or unissued shards earn pay and how omissions are detected before the sim can compare a persona draw with the pair control. Return the traffic and retention envelope to the zone and maximum block weight derivations.
+- **Bound market challenge traffic and reconcile bundle retention (SCS-P44, 2026-12-17).** At three market holders per pruned shard in the inherited zone, the year-10 ten-floor model with #1908 shapes and a one-year life offers 349 kB of sections outside weight per block. Persona transactions add 48 to 60 kB of weight on the keyed schedule or 327 kB under Covered. See [bond sizing](design/ARCHIVAL_BOND_SIZING.md) §13. The store sweeps bodies but omits their lengths from the shard partition ruled in SCS-P38. Settlement must specify how sampled or unissued shards earn pay and how omissions are detected before the sim can compare a persona draw with the pair control. Return the traffic and retention envelope to the zone and maximum block weight derivations.
   - Owner: the settlement lane, with the store, shard and economics lanes — [`ARCHIVAL_SERVE_CREDIT_SPEC.md`](design/ARCHIVAL_SERVE_CREDIT_SPEC.md) §13.10
   - Target: pre-genesis (before the zone and maximum block weight are fixed)
 

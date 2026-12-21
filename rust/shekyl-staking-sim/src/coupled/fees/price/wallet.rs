@@ -47,7 +47,67 @@ impl Shape {
     }
 }
 
+#[derive(serde::Serialize)]
+struct ClaimBytes {
+    epochs: usize,
+    reserved_input: usize,
+    actual_input: usize,
+    tx: Tx,
+}
+
+impl ClaimBytes {
+    fn fits(&self, room: usize, input: usize) -> bool {
+        input <= room && self.tx.weight <= TX_WEIGHT_LIMIT as u64
+    }
+
+    fn fits_reserved(&self, room: usize) -> bool {
+        self.fits(room, self.reserved_input)
+    }
+    fn fits_actual(&self, room: usize) -> bool {
+        self.fits(room, self.actual_input)
+    }
+}
+
 impl Prices {
+    /// Change only the backing-proof reservation. Keep the wallet's
+    /// deepest spend reservation, canonical framing and transaction cap.
+    /// This measures an encoding limit, before testing cash or fee cover.
+    pub(in super::super) fn claim_fit(
+        self,
+        shape: Shape,
+        holdings: &HoldingsDescriptor,
+        earned: &[Earned],
+    ) -> serde_json::Value {
+        use shekyl_archival_retention::MAX_SETTLEMENT_EPOCHS_PER_EMISSION as CAP;
+
+        let room = shape.input_room();
+        let mut prefixes = Vec::new();
+        let mut batch = Vec::new();
+        for row in earned.iter().take(CAP) {
+            batch.push(row);
+            let bytes = self
+                .price_prefix(shape, holdings, &batch, shape.reserved_spends())
+                .expect("the fully credited goal prefix has a canonical encoding");
+            let fits = bytes.fits_actual(room);
+            prefixes.push(bytes);
+            if !fits {
+                break;
+            }
+        }
+        let fit = |fits: fn(&ClaimBytes, usize) -> bool| {
+            prefixes.iter().take_while(|p| fits(p, room)).count()
+        };
+        serde_json::json!({
+            "shards":holdings.shard_ids.len(),
+            "framed_input_room":room,
+            "max_proof_bytes":MAX_BACKING_PROOF_BYTES,
+            "actual_proof_bytes":self.backing_proof_bytes(),
+            "reserved_epochs":fit(ClaimBytes::fits_reserved),
+            "depth_sized_epochs":fit(ClaimBytes::fits_actual),
+            "prefixes":prefixes
+        })
+    }
+
     pub(in super::super) fn wallet_release(self, coins: usize, bond: u64) -> Tx {
         self.price(|fee| self.beside(coins, weight::release_input_len(bond), fee))
     }
@@ -78,6 +138,17 @@ impl Prices {
         batch: &[&Earned],
         spends: usize,
     ) -> Option<Tx> {
+        let bytes = self.price_prefix(shape, holdings, batch, spends)?;
+        bytes.fits_reserved(shape.input_room()).then_some(bytes.tx)
+    }
+
+    fn price_prefix(
+        self,
+        shape: Shape,
+        holdings: &HoldingsDescriptor,
+        batch: &[&Earned],
+        spends: usize,
+    ) -> Option<ClaimBytes> {
         let gross = batch
             .iter()
             .try_fold(0u64, |sum, e| sum.checked_add(e.amount))?;
@@ -92,9 +163,6 @@ impl Prices {
             canonical_bytes: vin.serialize().ok()?,
         }
         .serialized_len()?;
-        if reserved > shape.input_room() {
-            return None;
-        }
         let bytes = |fee, width| {
             predict_weight_with_extra_input(
                 InputCount::clamped(spends),
@@ -119,6 +187,11 @@ impl Prices {
                 tx
             }
         };
-        (tx.weight <= TX_WEIGHT_LIMIT as u64).then_some(tx)
+        Some(ClaimBytes {
+            epochs: batch.len(),
+            tx,
+            actual_input: len,
+            reserved_input: reserved,
+        })
     }
 }

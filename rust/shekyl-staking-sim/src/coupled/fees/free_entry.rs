@@ -12,7 +12,7 @@ mod position;
 mod tests;
 
 use super::{
-    claims::{Arm, Policy, POLICIES},
+    claims::{Arm, Policy, KEYED, POLICIES},
     epochs,
     price::{Prices, Shape, Tx},
     skl, table, CapitalCarry, Earned, Persona, Snapshot, WorkEpochClaim, COSTS, DIGEST, SEEDS,
@@ -56,14 +56,14 @@ struct Point {
 }
 
 impl Point {
-    fn traffic(&self, count: u64, life: usize, units: impl Fn(&Trace) -> u64) -> f64 {
+    fn traffic(&self, count: u64, life: usize, units: impl Fn(&Trace) -> u64) -> Option<f64> {
         let mut remaining = count;
         let mut total = 0;
         for (n, result) in &self.incumbents {
             remaining -= n;
-            total += n * units(result.as_ref().unwrap());
+            total += n * units(result.as_ref().ok()?);
         }
-        (total + remaining * units(self.outcome.as_ref().unwrap())) as f64 / life as f64
+        Some((total + remaining * units(self.outcome.as_ref().ok()?)) as f64 / life as f64)
     }
 
     fn cost(&self, y: &Snapshot, fraction: f64) -> f64 {
@@ -233,8 +233,8 @@ impl<'a> Market<'a> {
             "marginal_size":size,"book":book,"market_holders_per_shard":book.pairs as f64/exp.shards as f64,
             "supply_ceiling":count==cap,"nonmonotone_sample":nonmonotone,
             "issued_service":load,"operating_skl_per_seat_epoch":seat,
-            "offered_tx_per_epoch":current.map(|p|p.traffic(count,exp.life,|t|t.claims+4)),
-            "offered_weight_per_epoch":current.map(|p|p.traffic(count,exp.life,|t|t.tx_weight)),
+            "offered_tx_per_epoch":current.and_then(|p|p.traffic(count,exp.life,|t|t.claims+4)),
+            "offered_weight_per_epoch":current.and_then(|p|p.traffic(count,exp.life,|t|t.tx_weight)),
             "min_margin_skl":current.and_then(|p|p.margin(exp,size,cost)),
             "last":result.map(|t|economics(t,size)),"first_refusal":rejection,
             "ten_floor_price_taker":access.map(|r|r.map(|t|economics(&t,SMALL))),
@@ -242,18 +242,59 @@ impl<'a> Market<'a> {
         })
     }
 
+    fn goal_book(&self) -> Book {
+        self.book((GOAL * self.experiment.shards).div_ceil(self.basket.size() as u64))
+    }
+
+    fn claim_fit(&self) -> Result<serde_json::Value, RefusalReason> {
+        let exp = self.experiment;
+        let book = self.goal_book();
+        let classes = self.basket.classes(exp.shards, book);
+        let p = self.basket.trace(
+            exp.y,
+            book,
+            classes.sigma,
+            book.extra.min(self.basket.size() as u64),
+            exp.seed,
+            exp.life,
+        )?;
+        Ok(Prices::new(exp.y, exp.y.standard_rate_atomic).claim_fit(
+            exp.shape,
+            &p.holdings,
+            &p.earned,
+        ))
+    }
+
     fn target(&mut self) -> serde_json::Value {
         let exp = self.experiment;
         let size = self.basket.size();
-        let count = (GOAL * exp.shards).div_ceil(size as u64);
-        let book = self.book(count);
+        let book = self.goal_book();
+        let count = book.personas;
+        let sigma = self.basket.classes(exp.shards, book).sigma;
+        let small = Basket::new(exp.y, exp.shards, SMALL);
+        let probe = exp.assess(&small, book, sigma, book.extra.min(SMALL as u64));
         let p = self.point(count);
         let margin = p.margin(exp, size, 0.);
-        json!({"goal":GOAL,"book":book,"issued_service":p.load,
+        let ceiling = margin
+            .filter(|m| *m > 0.)
+            .map(|net| net / exp.life as f64 / size as f64);
+        let blocks = table().epoch_blocks as f64;
+        // A hypothetical goal cohort may lose money. Do not report
+        // complete lifecycle traffic if a class cannot actually exit.
+        let traffic = |units: fn(&Trace) -> u64| {
+            margin?;
+            p.traffic(count, exp.life, units).map(|n| n / blocks)
+        };
+        json!({
+            "goal":GOAL, "book":book, "issued_service":p.load,
             "marginal_size":size,
-            "cost_ceiling_skl_per_seat_epoch":margin.filter(|m|*m>0.).map(|net|net/exp.life as f64/size as f64),
+            "cost_ceiling_skl_per_seat_epoch":ceiling,
+            "ten_floor_net_skl_at_ceiling":ceiling.and_then(|cost|probe.as_ref().ok()?.margin(cost,SMALL)),
+            "offered_tx_per_block":traffic(|t|t.claims+4),
+            "offered_weight_per_block":traffic(|t|t.tx_weight),
             "zero_cost_margin_skl":margin,"trace":p.outcome.as_ref().ok(),
-            "refusal":p.outcome.as_ref().err()})
+            "refusal":p.outcome.as_ref().err()
+        })
     }
 }
 
@@ -262,8 +303,9 @@ fn measure(exp: Experiment<'_>, zone: &str, policy: Policy) {
     let mut large = Market::new(exp, MAX_HOLDINGS_SHARDS);
     let probe = Basket::new(exp.y, exp.shards, SMALL);
     let goals = [small.target(), large.target()];
+    let fit = large.claim_fit();
     // Compare funding rules even where nobody would rationally enter.
-    let book = small.book((GOAL * exp.shards).div_ceil(SMALL as u64));
+    let book = small.goal_book();
     let sigma = small.basket.classes(exp.shards, book).sigma;
     let exits = [1, SMALL].map(|n| {
         let basket = Basket::new(exp.y, exp.shards, n);
@@ -297,7 +339,7 @@ fn measure(exp: Experiment<'_>, zone: &str, policy: Policy) {
                 "shape":exp.shape,"policy":policy,"terms":exp.terms,"seed":exp.seed,
                 "exact_minimum":exp.exact_minimum,"service_epochs":exp.life,"carry_per_epoch":exp.carry.rate(),
                 "reservation_per_epoch":exp.reservation,"grid_fraction":cost,
-                "exit_at_small_goal":exits,"small":a,"large":b,"gap_holders_per_shard":gap,"at_goal":goals
+                "exit_at_small_goal":exits,"small":a,"large":b,"gap_holders_per_shard":gap,"at_goal":goals,"large_claim_at_goal":fit
             })
         );
     }
@@ -308,7 +350,7 @@ pub(crate) fn run(args: &[String], carry: CapitalCarry) -> Result<(), String> {
     let mut terms = Terms::default();
     let mut years = 1;
     let mut reservation = 0.;
-    let mut all = false;
+    let mut policies: Option<&[Policy]> = None;
     let mut exact_minimum = false;
     for arg in args {
         match arg.as_str() {
@@ -321,13 +363,21 @@ pub(crate) fn run(args: &[String], carry: CapitalCarry) -> Result<(), String> {
             "--years=2" => years = 2,
             "--years=5" => years = 5,
             "--reservation=baseline" => reservation = 0.02,
-            "--all-policies" => all = true,
+            "--covered" | "--all-policies" => {
+                if policies.is_some() {
+                    return Err("choose only one claim policy option".into());
+                }
+                policies = Some(if arg == "--covered" {
+                    &[Policy::Covered]
+                } else {
+                    &POLICIES
+                });
+            }
             "--exact-minimum" => exact_minimum = true,
             _ => return Err(format!("unknown free-entry argument {arg}")),
         }
     }
-    let shipped = [Policy::Covered];
-    let policies: &[_] = if all { &POLICIES } else { &shipped };
+    let policies = policies.unwrap_or(&[KEYED]);
     for series in table()
         .series
         .iter()

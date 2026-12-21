@@ -103,6 +103,27 @@ fn full_portfolio_pays_for_each_encoded_submission() {
             .wallet_claim(shape, &p.holdings, &batch[..1], spends)
             .unwrap();
         assert!(tx.weight <= TX_WEIGHT_LIMIT as u64);
+        let fit = prices.claim_fit(shape, &p.holdings, &p.earned);
+        let reserved = fit["reserved_epochs"].as_u64().unwrap() as usize;
+        let actual = fit["depth_sized_epochs"].as_u64().unwrap() as usize;
+        assert!((1..actual).contains(&reserved));
+        assert!(actual < 12);
+        assert!(prices
+            .wallet_claim(shape, &p.holdings, &batch[..reserved], spends)
+            .is_some());
+        assert!(prices
+            .wallet_claim(shape, &p.holdings, &batch[..=reserved], spends)
+            .is_none());
+        let prefixes = fit["prefixes"].as_array().unwrap();
+        let room = fit["framed_input_room"].as_u64().unwrap();
+        assert!(prefixes[actual - 1]["actual_input"].as_u64().unwrap() <= room);
+        assert!(
+            prefixes[actual]["actual_input"].as_u64().unwrap() > room
+                || prefixes[actual]["tx"]["weight"].as_u64().unwrap() > TX_WEIGHT_LIMIT as u64
+        );
+        assert!(
+            fit["actual_proof_bytes"].as_u64().unwrap() < fit["max_proof_bytes"].as_u64().unwrap()
+        );
     }
     let arm = Arm {
         policy: Policy::Scheduled { period: 12 },
@@ -199,4 +220,32 @@ fn incomplete_layer_preserves_people_pairs_and_the_purse() {
     assert_eq!(extra, book.extra * (book.min + 1));
     let purse = crate::reward::purse_atomic(exp.y.purse());
     assert!(paid <= purse && purse - paid < book.personas);
+}
+
+#[test]
+fn goal_traffic_uses_the_schedule_and_rejects_an_absent_ceiling() {
+    let mut exp = market();
+    let covered = Market::new(exp, SMALL).target();
+    exp.arm.policy = KEYED;
+    let scheduled = Market::new(exp, SMALL).target();
+    assert_eq!(scheduled["book"], covered["book"]);
+    assert_eq!(scheduled["issued_service"], covered["issued_service"]);
+    let tx = scheduled["offered_tx_per_block"].as_f64().unwrap();
+    assert!(tx > 0. && tx < covered["offered_tx_per_block"].as_f64().unwrap());
+    assert!(
+        scheduled["offered_weight_per_block"].as_f64().unwrap()
+            < covered["offered_weight_per_block"].as_f64().unwrap()
+    );
+    assert!(
+        scheduled["ten_floor_net_skl_at_ceiling"]
+            .as_f64()
+            .unwrap()
+            .abs()
+            < 1e-6
+    );
+    exp.terms.no_claims = true;
+    let lost = Market::new(exp, SMALL).target();
+    assert!(lost["zero_cost_margin_skl"].as_f64().unwrap() < 0.);
+    assert!(lost["cost_ceiling_skl_per_seat_epoch"].is_null());
+    assert!(lost["ten_floor_net_skl_at_ceiling"].is_null());
 }
