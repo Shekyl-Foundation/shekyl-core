@@ -23,13 +23,21 @@ There is no V3.1 / V3.2 / V3.x release train.
   - Owner: serving lane, [alpha.14 staking plan](design/ALPHA_14_STAKING_PLAN.md) and [bond sizing](design/ARCHIVAL_BOND_SIZING.md) §9
   - Target: pre-genesis (after market personas run on alpha.14)
 
-- **Fund and disclose the exit before posting (updated 2026-12-20).** Quote the Principal's funding send, post, release and drain at Standard, fund both exit legs without assuming rewards and disclose the margin needed if rates rise. The earlier bond-only check is superseded. Under #1920's historical shapes the year-one inherited release cost 0.885672 SKL against 0.75 and 76 of 80 one-floor wallets could not drain at year ten.
+- **Reproduce the suspected market-claim funding defect on `9ab591c3a9` (2026-12-20).** In `shekyl-engine-core` add `minimum_funding_two_market_claims_and_exit` beside `a_claim_carries_a_fee_input_at_every_depth`. Use the [one-floor reproduction](design/ARCHIVAL_BOND_SIZING.md#market-claim-reproduction) and a funded positive control. Check `DesignatedBacking::fee_exclusion`, `emission_fee_spend_limit` and `select_exit_funding` on actual post and claim outputs. Trace first-claim cash and second-claim input count separately. Market claims have never run on a testnet.
+  - Owner: wallet lane, [market stake entry](design/MARKET_STAKE_ENTRY.md) SL-D13
+  - Target: pre-genesis (before enabling market claims)
+
+- **Disclose exit funding before posting (updated 2026-12-20).** Quote the Principal's send, post, release and drain at Standard and disclose the margin if rates rise. Count claimed proceeds toward exit. **SUPERSEDED** as defaults are both the bond-only check and prefunding both exit legs without rewards. Under #1920's historical shapes the year-one inherited release cost 0.885672 SKL against 0.75 and 76 of 80 one-floor wallets could not drain at year ten.
   - Owner: wallet lane, [market stake entry](design/MARKET_STAKE_ENTRY.md) SL-D10 and SL-D13 and [bond sizing](design/ARCHIVAL_BOND_SIZING.md) sections 11 and 13
   - Target: pre-genesis (market entry)
 
-- **Reconcile the 15-epoch wire ceiling with the 26-epoch claim window (2026-12-19).** Record why the structural limit was chosen, distinguish it from the byte limit on an encoded claim and check the drain invariant before selecting a wallet schedule.
-  - Owner: settlement lane, [reward emission leg](design/REWARD_EMISSION_LEG.md) and [bond sizing](design/ARCHIVAL_BOND_SIZING.md) §11
+- **Reconcile the 15-epoch wire ceiling with the 26-epoch claim window (2026-12-19).** Record why the structural limit was chosen, distinguish it from the byte limit on an encoded claim and check the drain invariant before selecting a wallet schedule. In the reward emission leg, decide whether to budget the backing at its actual proof depth or its 65,536-byte maximum. Check that the selected spends, proof depth at assembly and oldest-first claim still fit, then verify the attainable cadence with 4,096 credited holdings.
+  - Owner: settlement lane, [reward emission leg](design/REWARD_EMISSION_LEG.md) and [bond sizing](design/ARCHIVAL_BOND_SIZING.md) §§11 and 13
   - Target: pre-genesis (market claims)
+
+- **Measure whole-shard Tor response time at 3, 12, 30 and 100 MB (2026-12-20).** Repeat the deadline and sustained egress checks on the floor device. The [W₂ and U1b runs](completed/ARCHIVAL_SHARD_T_DERIVATION.md) §§9.3a, 10.5 and 10.8 covered 831,744, 1,663,488 and 3,326,976 bytes. They cannot establish the upper bound for the larger lengths.
+  - Owner: settlement lane, [serve credit](design/ARCHIVAL_SERVE_CREDIT_SPEC.md) and [bond sizing](design/ARCHIVAL_BOND_SIZING.md) §13
+  - Target: pre-genesis (before ruling on shard length)
 
 - **Bound market challenge traffic and reconcile bundle retention (SCS-P44, 2026-12-17).** Section demand grows with market pairs outside transaction weight. The store sweeps bodies but omits their lengths from the shard partition ruled in SCS-P38. Settlement must specify how sampled or unissued shards earn pay and how omissions are detected before the sim can compare a persona draw with the pair control. Return the traffic and retention envelope to the zone and maximum block weight derivations.
   - Owner: the settlement lane, with the store, shard and economics lanes — [`ARCHIVAL_SERVE_CREDIT_SPEC.md`](design/ARCHIVAL_SERVE_CREDIT_SPEC.md) §13.10

@@ -1017,7 +1017,12 @@ funding check. The population below uses the purse's baseline traffic.
 ### How to read the free-entry instrument
 
 Run `cargo run --release --locked -p shekyl-staking-sim --` from the
-Rust workspace. The default is `--free-entry --shape=dev --years=1`.
+Rust workspace. At `cdc1d4ffae`, the default was Covered with
+`--free-entry --shape=dev --years=1`. The provisional reference is
+the keyed 12-epoch schedule. At that commit use `--all-policies`
+and select `scheduled` with period 12. The persona key sets the phase.
+A block offset within the epoch does not affect these mean loads.
+These readings cannot establish a peak claim rate.
 For the comparison pass `--free-entry --shape=mint-fee-1908`. The
 alternative changes the transaction shapes only. Hold the market
 floor at 0.75 SKL. Use `--all-policies` for the six §11 claim rules,
@@ -1088,9 +1093,52 @@ and peak bytes outside weight and bytes per pair per epoch. Exclude
 support traffic. These are requested loads. There is no capacity
 feedback, transaction displacement or endogenous purse update here.
 
-### Findings, 2026-12-20
+### SCS-P44 capacity check at year 10
 
-**Separate backing is a binding constraint.** The 9.300634 SKL in
+**Inherited zone, ten-floor market near the goal, #1908 shapes,
+one-year Covered control at `cdc1d4ffae`.** About **349 kB of sections**
+outside weight and **327 kB of persona transaction weight** per block
+each exceed 300 kB. Only the second competes inside the zone.
+The 1/16 reading has 684,840 pairs across 228,282 pruned shards,
+six pairs short of three per shard. Reprice the keyed schedule at
+the first whole population covering all three before extrapolating
+either number. A section depends on the pairs. Claims depend on when
+the wallet submits and how many credited epochs fit each time.
+
+### Scheduled reference, predictions dated 2026-12-20 before the rerun
+
+Use the provisional keyed 12-epoch schedule first. Keep Covered as
+a control. At year 10 in the inherited zone I expect the three-holder
+small market to demand about 349 kB of sections per block under both
+policies. I expect about 327 kB of transaction weight under Covered
+over one year and less than half that under the schedule. I expect
+the small market's operating ceiling to rise under the schedule and
+the large market's ceiling to fall with one submission per slot.
+For #1908 I expect a positive ten-floor balance over one year at the
+scheduled large market's three-holder cost ceiling where it exists.
+I expect splitting to reduce that balance and extending the life to
+reduce fixed cost per year. I expect a depth-sized proof to allow at
+least two fully credited epochs but fewer than twelve at 4,096 shards.
+
+These are distinct readings. For a comparison independent of the
+operating grid, hold the large market at the first population reaching
+three and charge the ten-floor price taker the large market's break-even
+seat cost. Separately report its net at the large entry boundary for
+each chosen operating price. That boundary depends on the price.
+
+The cost ceiling is exclusive. A nonpositive margin at zero running
+cost gives no positive ceiling, so there is no price-taking result
+at that ceiling. Report the market's requested lifecycle traffic
+if a hypothetical cohort can complete every exit.
+This distinguishes an unaffordable goal from a missing transaction
+shape. The section load counts all goal pairs in either case.
+
+### Market claim reproduction
+
+**Suspected wallet defect at `9ab591c3a9`.** Market claims have never
+run on a testnet. The sim uses public encoders and models the private
+engine reservation in `emission_budget`. A refusal here is a prediction
+to check in the wallet. The 9.300634 SKL in
 §5.42 assumes a successful claim and four inputs on release. At
 Standard 92,804 the two-coin release reserve is 2.581529 SKL. Even
 adding the largest cover below 0.75 SKL, the larger half of the two
@@ -1110,6 +1158,20 @@ fee sweep must take every eligible input. The three do not fit in
 the snapshots. No admitted persona on this path claimed twice.
 Increasing the bond leaves both funding constraints in place.
 
+The [wallet test requested in FOLLOWUPS](../FOLLOWUPS.md) should
+drive the real claim orchestrator at three proof layers and Standard
+92,804 atomic units per weight unit. Fund one compact shard (id 1)
+once with 0.75 SKL bond, cover of 749,999,999 atomic units, the
+2.312955 SKL post and 2.581529 SKL release quote. Mature and scan
+the two post changes. Settle a 10 SKL gross claim and inspect the
+fee sweep after `DesignatedBacking::fee_exclusion`. Repeat from a
+fresh post with 20 SKL of change as the positive control. Confirm
+the first claim, mature its outputs and offer another 10 SKL gross
+claim. Compare eligible inputs to `emission_fee_spend_limit` and
+price release via `select_exit_funding` in both cases. Report actual
+coin counts and any earlier refusal. A successful minimal first
+claim or funded second claim refutes the respective prediction.
+
 The model prices one consolidated funding send, one post input,
 two post outputs and the two-coin release quote. It assumes mature
 outputs between submissions, reserves the larger half for backing
@@ -1123,26 +1185,23 @@ encoded work, proof and fee. Apply the 15-row ceiling separately.
 The split comparison assumes enough time for each prior spend to
 settle before the next. It is an optimistic throughput bound.
 
-**One-year Covered reference, operating grid 1/16.** Three seeds.
-All counts in this section cover market holders only. Each pair
-of columns uses ten and 4,096 holdings respectively as the entrant.
-The placement is deliberately favorable to coverage. Rates, market
-counts and loads are frozen separately in each row. Zeros on the
-separate-fee path reflect the particular cover draws.
+### Historical Covered control at `cdc1d4ffae`, one-year life
 
-| Zone | Year | dev mean holders, small / large (range) | #1908 mean holders, small / large | #1908 small net at large prices, SKL | #1908 first profitable size, small / large prices |
-| --- | ---: | --- | --- | ---: | --- |
-| Inherited | 1 | 0 / 0 | 12 / 13.101 | −102.17 | 7 / 2,216 |
-| Inherited | 10 | 0 / 0 | 2.99997 / 12.991 | −28.94 | 5 / 1,353 |
-| Inherited | 30 | 0–0.189 / 0–0.509 | 0.848 / 11.999 | −0.626 | 4 / 1,834 |
-| N = 90 | 1 | 0–0.537 / 0–0.503 | 13.000 / 13.073 | −2.36 | 4 / 50 |
-| N = 90 | 10 | 0.500 / 0–0.512 | 10 / 13.002 | −3.45 | 8 / 3,162 |
-| N = 90 | 30 | 0.268 / 0.511 | 2.000 / 12.002 | −0.207 | 9 / 3,347 |
+**Covered control, operating grid 1/16.** Three seeds.
+All counts in this section cover market holders only. Small and large
+refer to ten and 4,096 holdings respectively as the entrant.
+The placement is deliberately favorable to coverage. Rates, market
+counts and loads are frozen separately in each row.
+
+The earlier holder averages at 1/16 are **SUPERSEDED as headline measures**.
+They follow the cost grid. The original table is reproducible at
+`cdc1d4ffae`. The goal ceilings for this control are in the load
+table below.
 
 The mint-fee prediction held for year 10. The ten-floor persona
-at large prices never recovered its outlay in the six reference
+at large prices never recovered its outlay in the six one-year control
 cells. At small prices it recovered in 3, 12 and 26 epochs in
-the inherited zone and 1, 5 and 14 at N = 90. At year 10 the net
+the inherited zone and 1, 5 and 14 at N = 90. At year 10 the one-year net
 was +7.80 and +1.01 SKL respectively. Annual returns per bonded
 SKL for small and large at their own boundaries were 1.051 and
 0.051 inherited, 0.137 and 0.011 at N = 90. The corresponding
@@ -1151,7 +1210,7 @@ claim fees per paid shard-epoch were 0.27360 and 0.001278 SKL,
 portfolio rounding changes which seats are more crowded. It is
 a price-taking measurement at that population, not a wallet minimum.
 
-**Goal and load with #1908.** The predicted decline from year 10
+**One-year Covered control, goal and load with #1908.** The predicted decline from year 10
 to 30 held for both sizes at 1/16. The inherited small mean in
 year 10 leaves **six** shards at two holders. In year 30 it leaves
 160,386 at zero and 893,410 at one. At N = 90 in year 30, 1,620,759
@@ -1178,7 +1237,7 @@ Even before adding ordinary transactions the small market exceeds
 the penalty-free zone in both cases. Neither boundary establishes
 that blocks can carry the projected population.
 
-**Landed control, same reference and first seed (0x5EED1234).**
+**One-year Covered control, landed shapes and first seed (0x5EED1234).**
 These are the nonempty rows. Every minimum is zero. The uncovered
 count is the pruned prefix less the pairs, every occupied shard has
 one and none has two. For example N = 90 at year 10 leaves 260,073
@@ -1199,7 +1258,7 @@ points was about 0.448% of pairs. The three-holder goal is a design
 goal. Balanced support, nominal closing counts and section demand
 are insufficient to infer service reliability.
 
-**Exit checks.** Compare the same hypothetical person at the
+**One-year Covered exit checks.** Compare the same hypothetical person at the
 three-holder small market, even when that market cannot sustain
 itself. One and ten floors, three seeds, two zones, three years
 give 36 traces per shape. With actual claims at entry rates, six
@@ -1223,27 +1282,27 @@ fee. A full slash returned no collateral but all 36 liquid balances
 per shape funded the original-rate drain. This test concerns exit
 funding only. Losing the bond still reduces net wealth.
 
-**Timing surprised me.** The prediction that 12 epochs would not fit
+**One-year claim timing at `cdc1d4ffae`.** The prediction that 12 epochs would not fit
 held. In the year-10 reference, 4,096 holdings cleared **one** credited
 epoch per successful submission. The wallet's maximal backing reserve
 binds before the actual proof fills the whole transaction. Under #1908
 the 12-epoch schedule with one submission per slot made two or three
 claims in a year. Large entry then supported 0.987–1.005 inherited
 and about 1.000 at N = 90. Small entry supported 8 and 11–12. Giving
-the large persona time to split the backlog made 24–26 claims and
-raised large support to 12–13 in both zones. At the first seed the
-inherited small net at large prices moved from +270.05 SKL to −12.55
-and N = 90 from +132.31 to −1.01. Count pending balances separately.
+the large persona time to split the backlog made 24–26 claims.
+At the first seed and 1/16, the ten-floor net at large prices over
+one year moved from +270.05 to −12.55 SKL in the inherited zone
+and from +132.31 to −1.01 SKL at N = 90. Count pending balances separately.
 They were not earned cash for the departing holder.
 
 Thus the zone strongly affected Covered, but the prediction that
 timing would be secondary missed in this comparison. The sign of
-the accessibility gap can turn on the ability to submit several
-claims. Test the wallet's attainable cadence before choosing a
+the one-year accessibility gap can turn on the ability to submit
+several claims. Test the wallet's attainable cadence before choosing a
 schedule. Only the flat bond ran here. The other shapes still wait
 for the sweep plan.
 
-**Reproduction.** Each full policy file contains 1,188 rows across
+**Reproduction.** At `cdc1d4ffae` each full policy file contains 1,188 rows across
 11 costs, three seeds, six policies, three years and two zones.
 Sampled reversals occurred in 17 small rows on `dev`, 24 on #1908
 and 24 with split. None occurred in the large rows. The supply cap
@@ -1253,7 +1312,7 @@ on each #1908 run. Treat those counts as diagnostics. No Covered
 198 Covered rows per shape with the integer size search. All fields
 agreed apart from the scan selector and the first profitable size.
 
-The table gives SHA-256 of stdout with the listed flags appended
+The table gives SHA-256 of stdout at `cdc1d4ffae` with the listed flags appended
 to `--free-entry` and the purse whose digest begins `0951903fc166`.
 The thin-market control reproduced the §12 Priced digest.
 
