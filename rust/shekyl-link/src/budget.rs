@@ -69,7 +69,9 @@ impl Cap {
 /// It is the sum of the caps in force of the multi-cell commands a peer may
 /// start, plus the largest one-cell command's cap. So every command K
 /// allows can be open at its cap at once with a one-cell message beside
-/// them, and an honest peer never reaches it.
+/// them, and a peer that sends each one-cell message whole never reaches
+/// it. One cut into smaller cells stays open too, and is charged beside
+/// the rest.
 ///
 /// It is computed by rule from the caps in force
 /// ([`crate::CapsInForce::share`]), so it is the same on every node at the

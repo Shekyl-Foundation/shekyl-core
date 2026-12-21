@@ -65,7 +65,7 @@ Checks run in the order listed. "Close" means close the session and release ever
 3. The id is Open: close.
 4. The command is unknown, or is a reply command: close.
 5. `declared` exceeds the command's cap (chain-state caps supplied by the session layer): close.
-6. A message of the same command is already Open: close, whether or not this cell carries `LAST`. A one-cell message does not stay Open, and it still closes the session while one of its command is unfinished (`WSZ-6`, amended 2026-12-07). K, the most peer-started entries one session holds at once, is the number of peer-started commands whose cap exceeds what one cell carries.
+6. A message of the same command is already Open: close, whether or not this cell carries `LAST`. A one-cell message does not stay Open, and it still closes the session while one of its command is unfinished (`WSZ-6`, amended 2026-12-07). K is the number of peer-started commands whose cap exceeds what one cell carries. It is the most peer-started entries one session holds at once when a message that fits one cell is sent in one; a sender may cut it smaller (`WSZ-1`), and it is then an entry of its own command.
 7. The session's share cannot cover `declared`: close.
 8. Otherwise charge `declared`, set the total deadline and the second-cell deadline, enter Open.
 
@@ -102,7 +102,7 @@ Draft 1 left eight points open for review. Rick walked them on 2026-12-06; the r
 1. **Refusal signal (`WSZ-4`).** Fell away with item 3: nothing is refused any more, so nothing is signalled (2026-12-06).
 2. **Id width.** **RULED 2026-12-06:** 4 bytes. Ids never wrap in practice, so no rule has to tell an old id from a new one; 2 bytes would save under 1 % of a link's bytes and let a late reply aim at a newer request.
 3. **One-cell messages and the share.** **RULED 2026-12-06:** the share is a protocol figure, not a local setting. A peer past its share is closed (transition 7), as a second unfinished message of one command closes it (transition 6); an honest peer never reaches it. Amends `WSZ-4`. **RULED 2026-12-21 (Rick), what it is:**
-   - **The sum.** The share is the sum of the caps in force of the multi-cell commands a peer may start, plus room for one held one-cell message, the largest there is. K lets every one of those commands be open at once, each at its cap, so a smaller share closes an honest peer. Rejected: the largest message plus that room.
+   - **The sum.** The share is the sum of the caps in force of the multi-cell commands a peer may start, plus room for one held one-cell message, the largest there is. K lets every one of those commands be open at once, each at its cap, so a smaller share closes an honest peer. The room beside them is for one one-cell message sent whole; two one-cell commands cut into smaller cells, open beside every multi-cell command at its cap, pass it. Rejected: the largest message plus that room.
    - **By rule.** It is computed from the session's caps in force, the advertised tip's floor included. So it is the same on every node at the same advertised tip, and it is neither a constant nor a setting. When a cap moves the share moves; one that shrinks under what is already charged closes nothing and bounds the next admission.
    - **Its precondition** is that the session does not read while an owner holds a delivered message (§5, "Clocks").
 

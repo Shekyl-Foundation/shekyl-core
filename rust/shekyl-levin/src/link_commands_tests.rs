@@ -15,8 +15,8 @@ use shekyl_link::{
 
 use super::*;
 use crate::{
-    CAP_GET_TXPOOL_COMPLEMENT, CAP_NEW_TRANSACTIONS, CAP_REQUEST_BODIES, CAP_REQUEST_BUNDLE_BODIES,
-    CAP_REQUEST_COMPACT_MISSING_TX, CAP_REQUEST_HEADERS,
+    CAP_BEFORE_SESSION, CAP_GET_TXPOOL_COMPLEMENT, CAP_NEW_TRANSACTIONS, CAP_REQUEST_BODIES,
+    CAP_REQUEST_BUNDLE_BODIES, CAP_REQUEST_COMPACT_MISSING_TX, CAP_REQUEST_HEADERS,
 };
 
 const NOW: Duration = Duration::from_secs(5);
@@ -51,6 +51,8 @@ fn start(receiver: &mut Receiver, id: u32, command: Command, bytes: u64) -> Resu
 /// The commands a peer may start, with their caps, largest first.
 fn startable(caps: TipCaps) -> Vec<(Command, u64)> {
     let mut all = vec![
+        (Command::Handshake, CAP_BEFORE_SESSION),
+        (Command::TimedSync, CAP_BEFORE_SESSION),
         (Command::NewTransactions, CAP_NEW_TRANSACTIONS),
         (Command::NewCompactBlock, caps.compact_block),
         (Command::NewBundle, caps.new_bundle),
@@ -154,8 +156,8 @@ fn a_session_holds_every_command_at_its_cap_and_no_more() {
 /// Two nodes at two advertised tips have shares that differ by exactly what
 /// the tip's caps differ by, and two at one tip have the same share.
 ///
-/// Red edit: build the share from the current tip's caps alone, where the
-/// advertised floor is above them.
+/// Red edit: read 2015's cap where 2008's is in `TipCaps::on_link`, or the
+/// other way about.
 #[test]
 fn the_share_moves_with_the_advertised_tip_and_nothing_else() {
     let low = TipCaps::of_empty_sections();
@@ -174,7 +176,7 @@ fn the_share_moves_with_the_advertised_tip_and_nothing_else() {
 /// each command under today: at its cap a command is started, and one byte
 /// over it is not.
 ///
-/// Red edit: give 2013 the cap of 2011 in `start_cap`.
+/// Red edit: add one to a fixed cap in `start_cap`.
 #[test]
 fn each_command_is_admitted_to_its_cap() {
     let caps = TipCaps::of_empty_sections();
@@ -188,4 +190,25 @@ fn each_command_is_admitted_to_its_cap() {
         let over = start(&mut fresh(), 1, command, cap + 1).expect_err("over its cap");
         assert_eq!(over.transition(), 5, "{command:?}");
     }
+}
+
+/// Before the handshake completes the real table admits 1001, to its cap,
+/// and nothing else.
+///
+/// Red edit: name 1002 the table's handshake.
+#[test]
+fn the_handshake_comes_first() {
+    let caps = TipCaps::of_empty_sections();
+    for (command, cap) in startable(caps) {
+        let mut receiver = Receiver::new(caps.on_link(), NOW);
+        let event = start(&mut receiver, 1, command, cap);
+        if command == Command::Handshake {
+            assert!(matches!(event, Ok(Event::Delivered(..))), "{event:?}");
+        } else {
+            assert_eq!(event.expect_err("too early").transition(), 4, "{command:?}");
+        }
+    }
+    let mut receiver = Receiver::new(caps.on_link(), NOW);
+    let over = start(&mut receiver, 1, Command::Handshake, CAP_BEFORE_SESSION + 1);
+    assert_eq!(over.expect_err("over its cap").transition(), 5);
 }
