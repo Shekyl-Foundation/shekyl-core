@@ -155,3 +155,7 @@ impl PendingSealStore for WalletFilePendingSealStore {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "pending_lifetime_tests.rs"]
+mod lifetime_tests;
