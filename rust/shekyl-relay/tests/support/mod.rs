@@ -779,18 +779,24 @@ impl Rig {
         out
     }
 
-    /// Advance the clock a minute at a time until `wire` reads a 2002,
-    /// up to `steps` minutes.
+    /// The 2002 `wire` reads by the time the clock has gone `steps`
+    /// minutes on, a minute at a time. Once all `steps` are taken the
+    /// batch must come, so that last read waits [`WAIT`]: the bound is
+    /// on the manual clock, which never passes `steps` minutes, and a
+    /// loaded host that writes the batch late only slows the read. The
+    /// reads between steps wait [`SETTLE`], so a batch due early is
+    /// taken without stepping further.
     pub fn read_batch_within(&self, wire: &mut Wire, steps: u32) -> NewTransactions {
-        let mut stepped = 0;
-        loop {
+        for _ in 0..steps {
             if let Some(received) = self.read_within(wire, SETTLE) {
                 return batch_of(received);
             }
-            assert!(stepped < steps, "no batch within {steps} minutes");
             self.advance(Duration::from_secs(60));
-            stepped += 1;
         }
+        let received = self
+            .read_within(wire, WAIT)
+            .unwrap_or_else(|| panic!("no batch within {steps} minutes"));
+        batch_of(received)
     }
 }
 
