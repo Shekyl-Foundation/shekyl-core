@@ -5,14 +5,16 @@
 # unchanged from the retired fork kept its reason under the new key; the lines 0.5.1 rewrote were read again.
 # The move to 0.5.2 (2026-12-22, RUSTSEC-2026-0707) rewrote no reviewed line: every row carries its
 # line hash under the new key and line, each hash checked against 0.5.2's source, and the reasons
-# that cite a moved line cite its new number.
+# that cite a moved line cite its new number. The bit_pack loop's reason does not carry 0.5.1's
+# measured "compiled branch-free" result onto the new casts at :173 and :176. Those lines are not
+# reviewed jumps; a jump the gate attributes to either fails.
 # The cross-target read of 2026-12-04 (CRYPTO_AUDIT.md §5) added the lines only aarch64, the
 # windows-gnu or the MSVC build branches on (the twin listings of #1610's head).
 # The read of shekyl-core #1632's stack on every target (2026-12-05) added the macOS lines its base
 # already branched on there: stack probes, from_fn index checks and one loop bound, none on a coefficient.
 fips204-0.5.2/src/conversion.rs:0	df50d10fc875	the inlined sign test of i32::abs at :267, on b - 2^bitlen + 1 from the public parameters a, b; no coefficient is live there
 fips204-0.5.2/src/conversion.rs:164	a3f2f110f00b	the overflow check of a + b on the public bit-pack bounds (eta, 2^12, gamma1, ... constants); never taken
-fips204-0.5.2/src/conversion.rs:170	77068289daeb	loop exit of `for coeff in w.0` over the fixed 256 coefficients (plus the unswitched `a > 0` test on the public bound a); bit_pack never branches on a coefficient's value (the casts of b - coeff and coeff at :173/:176, 0.5.2's replacement for abs_diff/unsigned_abs, compile branch-free: no jump there)
+fips204-0.5.2/src/conversion.rs:170	77068289daeb	loop exit of `for coeff in w.0` over the fixed 256 coefficients (plus the unswitched `a > 0` test on the public bound a); the loop line is unchanged from 0.5.1. 0.5.2 casts `b.wrapping_sub(coeff)` and `coeff` at :173/:176 where 0.5.1 took abs_diff and unsigned_abs; those lines are not reviewed jumps, so a jump the gate attributes to either fails
 fips204-0.5.2/src/conversion.rs:179	d79db0d21162	the overflow checks of `bit_index += bitlen` (jb) and the loop-entry compare (jg) on bit_index and the public bitlen; bit_index is a pure function of the coefficient count, never of a value; never taken
 fips204-0.5.2/src/conversion.rs:181	5eeec5ffdd56	loop exit of `while bit_index > 7`, bit_index a function of the public bitlen and coefficient count only
 fips204-0.5.2/src/conversion.rs:183	d038affc3a75	the bounds check of `bytes_out[byte_index]`, byte_index below the public output length 32*bitlen; never taken
