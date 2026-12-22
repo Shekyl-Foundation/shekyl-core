@@ -30,8 +30,8 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 mod render;
 
 pub use render::{
-    fix_sentence, held_at_start_sentence, install_sentence, names_data_dir, persona_onion_sentence,
-    render, CONTRADICTS_SENTENCE, UNKNOWN_SENTENCE,
+    fix_sentence, held_at_start_sentence, install_sentence, names_clock, names_data_dir,
+    persona_onion_sentence, render, CONTRADICTS_SENTENCE, UNKNOWN_SENTENCE,
 };
 
 /// A closed set of keywords, with an arm for a keyword this build does not
