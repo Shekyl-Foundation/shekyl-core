@@ -18,6 +18,10 @@ use shekyl_engine_state::PlanWait;
 use shekyl_rpc_types::kinds::Height;
 use shekyl_rpc_types::shard_refusal::{codes, AttemptOutcome, FetchFailed, ShardRefusal};
 
+/// The four-node run: one node at this height, the chain's tip at the other.
+const MEASURED_NODE_HEIGHT: u64 = 3_096;
+const MEASURED_CHAIN_TIP: u64 = 9_412;
+
 fn attempt(block: DueBlock) -> PlanAttempt {
     block.into_attempt()
 }
@@ -90,6 +94,13 @@ fn every_handoff_refusal_maps_as_sl_d11_rules() {
         (
             refused(&ShardRefusal::TorDown),
             PlanAttempt::Wait(PlanWait::NodeTorDown),
+        ),
+        (
+            refused(&ShardRefusal::Behind {
+                height: Height(MEASURED_NODE_HEIGHT),
+                target: Height(MEASURED_CHAIN_TIP),
+            }),
+            PlanAttempt::Wait(PlanWait::NodeSyncing),
         ),
         (
             handoff(

@@ -108,6 +108,21 @@ pub const PASS_ANCHOR_DEPTH_BLOCKS: BlockCount = BlockCount::from_raw(ARCHIVAL_R
 pub const PASS_ANCHOR_LAG_BLOCKS: BlockCount =
     BlockCount::from_raw(ARCHIVAL_PASS_ANCHOR_LAG_BLOCKS);
 
+/// Whether `own_tip` is within [`PASS_ANCHOR_LAG_BLOCKS`] of `best_tip`.
+///
+/// A requester anchors at its tip less [`PASS_ANCHOR_DEPTH_BLOCKS`], and a
+/// holder admits an anchor within the lag of the one its own tip gives
+/// (`SF-D5`). The depth cancels, so the tips compare directly. A tip ahead
+/// of `best_tip` is within the margin. A chain shorter than the lag has
+/// nobody behind it.
+#[must_use]
+pub fn requester_within_lag(own_tip: BlockHeight, best_tip: BlockHeight) -> bool {
+    match best_tip.checked_sub_count(PASS_ANCHOR_LAG_BLOCKS) {
+        Some(admitted_from) => own_tip >= admitted_from,
+        None => true,
+    }
+}
+
 /// Whether an honest read under `schedule` is anchored below the block it
 /// answers for: `W₂ + L ≤` anchor depth (`ARCHIVAL_SERVE_CREDIT_SPEC.md`
 /// §9.1, `SCS-P32`).
@@ -496,6 +511,31 @@ mod tests {
 
     const fn bh(n: u64) -> BlockHeight {
         BlockHeight::from_raw(n)
+    }
+
+    /// The requester's side of the holder's gate: at the lag it is
+    /// admitted, one block further it is not, and a chain shorter than the
+    /// lag has nobody behind it. Red edit: compare with `>` or drop the lag.
+    #[test]
+    fn a_requester_is_admitted_up_to_the_lag_behind_and_no_further() {
+        let lag = PASS_ANCHOR_LAG_BLOCKS.to_raw();
+        let best = bh(9_412);
+        assert!(requester_within_lag(best, best));
+        assert!(requester_within_lag(bh(9_412 - lag), best));
+        assert!(!requester_within_lag(bh(9_412 - lag - 1), best));
+        assert!(!requester_within_lag(bh(3_096), best));
+        assert!(requester_within_lag(bh(9_500), best));
+        assert!(requester_within_lag(bh(0), bh(lag)));
+        assert!(requester_within_lag(bh(0), bh(lag - 1)));
+        // The holder's own gate agrees at both edges, for a requester and
+        // a holder past the anchor depth.
+        let depth = PASS_ANCHOR_DEPTH_BLOCKS;
+        for own in [9_412 - lag, 9_412 - lag - 1] {
+            let anchor = bh(own).checked_sub_count(depth).expect("past the depth");
+            let centre = best.checked_sub_count(depth).expect("past the depth");
+            let gate = centre.saturating_sub_count(PASS_ANCHOR_LAG_BLOCKS) <= anchor;
+            assert_eq!(requester_within_lag(bh(own), best), gate);
+        }
     }
 
     #[test]

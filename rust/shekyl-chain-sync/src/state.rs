@@ -58,6 +58,19 @@ impl SyncState {
             Self::Synced => "synced",
         }
     }
+
+    /// The best verified chain's block count while this node is [`Self::Behind`].
+    ///
+    /// Every other state has no chain ahead of this node: it is on the best
+    /// verified chain, or it has no view of one. Callers that ask a holder
+    /// for a shard read this before they anchor a request at their own tip.
+    #[must_use]
+    pub const fn chain_ahead(self) -> Option<ChainCount> {
+        match self {
+            Self::Behind { target, .. } => Some(target),
+            Self::NoView | Self::Following { .. } | Self::Synced => None,
+        }
+    }
 }
 
 /// The operator's declaration of the node's network (CS-Q2 step 8, Rick
@@ -94,5 +107,32 @@ impl Declaration {
     #[must_use]
     pub const fn state_at_open(self) -> SyncState {
         self.state_without_sessions(None)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Only `Behind` publishes a chain ahead of this node. The work fields
+    /// are not the count: `chain_ahead` returns `target`.
+    #[test]
+    fn only_a_node_behind_has_a_chain_ahead() {
+        let target = ChainCount::from_raw(120);
+        let behind = SyncState::Behind {
+            have: CumulativeDifficulty::from_raw(80),
+            best: CumulativeDifficulty::from_raw(120),
+            target,
+        };
+        assert_eq!(behind.chain_ahead(), Some(target));
+        assert_eq!(SyncState::NoView.chain_ahead(), None);
+        assert_eq!(SyncState::Synced.chain_ahead(), None);
+        assert_eq!(
+            SyncState::Following {
+                verified_to: BlockHeight::from_raw(40),
+            }
+            .chain_ahead(),
+            None
+        );
     }
 }

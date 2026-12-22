@@ -118,25 +118,28 @@ impl NetworkCounts for Network {
     }
 }
 
+/// Chain sync's published state. A dropped sender is [`SyncState::NoView`]:
+/// the watch keeps its last value, and that value is not a chain the node
+/// still has. The facts, the shard view and the bundle producer read the
+/// watch through this, so a closed publisher means the same thing to each.
+pub(crate) fn published_sync(sync: &tokio::sync::watch::Receiver<SyncState>) -> SyncState {
+    if sync.has_changed().is_err() {
+        SyncState::NoView
+    } else {
+        *sync.borrow()
+    }
+}
+
 impl NodeFacts for Surroundings {
     fn sync(&self) -> Result<SyncFacts, FactsFault> {
         // Chain sync's state, the one the follower posts on (DX-Q3, Q13),
-        // read by the follower's rule: a closed watch says nothing about
-        // the chain, so it reads `NoView`, not its last value.
-        // The target is the best verified chain's count, which chain sync
-        // publishes with `Behind`. The latch is the store's, published by
-        // the connector. A closed watch keeps its last value: the latch is
-        // one-way until a resync.
-        let state = if self.sync.has_changed().is_err() {
-            SyncState::NoView
-        } else {
-            *self.sync.borrow()
-        };
+        // read by [`published_sync`]. The target is the best verified
+        // chain's count, which chain sync publishes with `Behind`. The
+        // latch is the store's, published by the connector. A closed watch
+        // keeps its last value: the latch is one-way until a resync.
+        let state = published_sync(&self.sync);
         Ok(SyncFacts {
-            target: match state {
-                SyncState::Behind { target, .. } => Some(target),
-                _ => None,
-            },
+            target: state.chain_ahead(),
             synchronized: state == SyncState::Synced,
             busy_syncing: matches!(
                 state,
@@ -997,6 +1000,18 @@ mod tests {
         assert_eq!(
             (synced.target, synced.synchronized, synced.busy_syncing),
             (None, true, false)
+        );
+        sender.send_replace(SyncState::Behind {
+            have: shekyl_difficulty::CumulativeDifficulty::from_raw(80),
+            best: shekyl_difficulty::CumulativeDifficulty::from_raw(120),
+            target,
+        });
+        drop(sender);
+        let closed = surroundings.sync().expect("open");
+        assert_eq!(
+            (closed.target, closed.synchronized, closed.busy_syncing),
+            (None, false, false),
+            "a dropped publisher is no chain"
         );
     }
 }

@@ -293,8 +293,8 @@ fill reads a shard only if the store lost its body after the gather.
   final and held by nobody (`shard.unheld`), tried and not served
   (`shard.unavailable`, with the holders, the attempts and each attempt's
   outcome), the node runs no Tor (`shard.tor-off`), its own Tor is down
-  (`shard.tor-down`), the desk is busy
-  (`bound.shard`).
+  (`shard.tor-down`), the node is behind the chain (`shard.behind`), the
+  desk is busy (`bound.shard`).
 - **No daemon method hands a discarded shard's bodies to the wallet.**
   That method is the handoff's daemon side. `check_p_fetch_dep_cut.py`
   keeps every RPC crate off the fetch client, so it is composed in the
@@ -953,7 +953,8 @@ limited waits start at that block (`engine/bond_plan.rs`).
 - **Failures.** The plan reads the refusal as SL-D11 does: `shard.unheld`
   ends it `Unbondable`; `shard.unavailable`, `shard.tor-off` and
   `shard.tor-down` (`NodeTorDown`, pending-post schema v20) are
-  limited waits; `bound.shard` is a temporary one; `shard.unfinal` and
+  limited waits; `bound.shard` is a temporary one, and so is `shard.behind`
+  (`NodeSyncing`, the wait a synchronizing node already is); `shard.unfinal` and
   `shard.open` are `NodeMismatch`. The three new waits bump the
   pending-post schema to v19. The gather shows each as the stake's
   reason in `staking_info`, and tries again. The reconcile's refill records `unheld` for a shard nobody holds

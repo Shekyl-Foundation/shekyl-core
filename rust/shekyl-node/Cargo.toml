@@ -23,6 +23,9 @@ shekyl-bundle-producer = { path = "../shekyl-bundle-producer", features = ["fetc
 # The fetch scheduler the producer reads through, dialling the operator's
 # Tor SOCKS endpoint. Daemon-only, as the node is.
 shekyl-archival-fetch-sched = { path = "../shekyl-archival-fetch-sched" }
+# The anchor-lag rule a holder admits a request by, which the node asks of
+# itself before it reads a shard from anyone.
+shekyl-archival-retention = { path = "../shekyl-archival-retention" }
 # The sync state the follower posts on: chain sync's own type, so its
 # cutover plugs a publisher in and changes nothing else (DX-Q3, Q13).
 shekyl-chain-sync = { path = "../shekyl-chain-sync" }
