@@ -49,7 +49,7 @@ CRYPTO_BIGINT_DRIVER_REV=f8d9dfcc06c9cc2b69890fed5d2cabad44d3d1d0
 # .cargo_vcs_info.json (FIPS204_RELEASE; a pin move updates it).
 FIPS204_REPO=https://github.com/integritychain/fips204
 FIPS204_TAG=66129c49273f3daa1338f9634acdf84ee8d1faf8
-FIPS204_RELEASE=b7d86472455be1cd6209fc4f403f8690e1c38225
+FIPS204_RELEASE=efc34cf316af5b28953ae9b1933bfafbfce491ff
 IMAGE=shekyl-checkct:85271e5
 
 HERE=$(cd "$(dirname "$0")" && pwd)
