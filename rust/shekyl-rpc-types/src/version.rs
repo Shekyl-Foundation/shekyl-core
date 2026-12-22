@@ -215,7 +215,15 @@ pub const CORE_RPC_VERSION_MAJOR: u32 = 4;
 /// Tor, whose reading is the onion's `clock-behind`. A 4.21 reader refuses
 /// a 4.22 Status part, and a 4.22 reader a 4.21 one, each after the version
 /// read reports which side is older.
-pub const CORE_RPC_VERSION_MINOR: u32 = 22;
+///
+/// 4.23: `shard_fetch` and `shard_show` refuse `shard.behind` when the
+/// node's chain is further behind the best chain it has verified than a
+/// holder allows a request's anchor to lag, before the shard's state is
+/// read and before anybody is dialled (`SHARD_VIEW_FETCH.md` `SV-D5`). Such
+/// a node's requests were refused by every holder as invalid, and counted
+/// as `refused` among `shard.unavailable`'s `outcomes`. A 4.22 reader does
+/// not know the code.
+pub const CORE_RPC_VERSION_MINOR: u32 = 23;
 /// `MAKE_CORE_RPC_VERSION(major, minor)` = `(major << 16) | minor`.
 pub const CORE_RPC_VERSION: u32 = (CORE_RPC_VERSION_MAJOR << 16) | CORE_RPC_VERSION_MINOR;
 
@@ -229,15 +237,15 @@ pub fn core_rpc_version_string(packed: u32) -> String {
 mod tests {
     use super::*;
 
-    /// `MAKE_CORE_RPC_VERSION(4, 22)` is `(4 << 16) | 22` = 262166. Each bump
+    /// `MAKE_CORE_RPC_VERSION(4, 23)` is `(4 << 16) | 23` = 262167. Each bump
     /// moves this pin; the packing does not change (RK-D25).
     #[test]
     fn core_rpc_version_packs_major_over_minor() {
-        assert_eq!(CORE_RPC_VERSION, 262_166);
-        assert_eq!(CORE_RPC_VERSION, (4 << 16) | 22);
+        assert_eq!(CORE_RPC_VERSION, 262_167);
+        assert_eq!(CORE_RPC_VERSION, (4 << 16) | 23);
         assert_eq!(CORE_RPC_VERSION_MAJOR, 4);
-        assert_eq!(CORE_RPC_VERSION_MINOR, 22);
-        assert_eq!(core_rpc_version_string(CORE_RPC_VERSION), "4.22");
+        assert_eq!(CORE_RPC_VERSION_MINOR, 23);
+        assert_eq!(core_rpc_version_string(CORE_RPC_VERSION), "4.23");
         assert_eq!(core_rpc_version_string((3 << 16) | 70), "3.70");
     }
 }

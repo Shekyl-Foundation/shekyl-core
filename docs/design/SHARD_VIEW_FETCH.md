@@ -222,6 +222,32 @@ two ways, the managed Tor having no address or Tor's address taking no
 connection (`Stall::NoRoute`). A holder the proxy answered for and could not
 reach is `unreachable`. `shard.tor-off` is a node configured to run no Tor.
 
+**Nor is this node being behind the chain.** A request is anchored at this
+node's tip less the anchor depth, and a holder admits an anchor within the
+anchor lag `L` of the one its own tip gives (`SF-D5`,
+`PASS_ANCHOR_LAG_BLOCKS`). A node more than `L` blocks behind the best chain
+it has verified is refused by every holder at that chain's tip, with a 400,
+and its own tip is too old to say which shards are closed, final or held. So
+it refuses `shard.behind` first, with `height` (its tip) and `target` (the
+best verified chain's), before the skeleton is read, the permit taken or
+anybody dialled (`DeskViewFacts::caught_up`,
+`rust/shekyl-node/src/shard_view.rs`). A node is a block or two behind
+for a moment at every block; that is inside `L`, and it asks as usual. The
+four-node run under `SV-D11` is where this was seen: 103 of its 152 failed
+attempts were one node at block 3,096 asking while it synchronized, each
+counted `refused` against a holder. The wallet answers `-29229`
+`DAEMON_SYNCING` for a view and for a stake's handoff, which takes the
+view's codes. The plan waits as `NodeSyncing`.
+
+A challenge read takes the same check and waits instead of failing (Rick,
+2026-12-21). The bundle producer starts no read at a wake where the node is
+outside `L` (`holds_reads`, `rust/shekyl-chain-ingest/src/bundle_producer.rs`):
+the read has not started, so it spends no attempt of its draw, and it runs
+at the first wake inside `L` if its block's window is still open. Mining
+already refuses while the node synchronizes, which covers new blocks; this
+covers the reads already due. One function states the rule for both,
+`requester_within_lag` (`rust/shekyl-archival-retention/src/pass_anchor.rs`).
+
 **Identities stay in the daemon's log (`SF-D12`); outcomes go on the wire.**
 The persona's id, its onion address and an attempt's times never cross,
 because the caller has no use for them: it acts on the state and the
@@ -523,13 +549,14 @@ branch.
 | 2b | the scheduler: `shekyl-archival-fetch-sched` as a real `fetch()` scheduler (holder draw `SF-D10`, `MAX_INFLIGHT = 8`, `SF-D6` outcomes), the view caller folding `SV-D1`/`SV-D4`, the `SV-D5` cache | this round | 2a |
 | 2c | the serve read: `StoreShardProvider` over a `BodyStoreReader` streams the tx-range frame. The writer is `StakeEngine`'s (`WSS-Q1`(a)). Fill (`WSS-Q4`) is not written, so an empty store answers 404 until fill. Erase (`WSS-Q8`) runs when the pin-release gate clears a shard. The reader decrypted (`WSS-Q13` unmet) until 2026-11-02, when the reads moved to the store's owning actor (#1261) | the wallet lane (`WSS-`) | fill `WSS-Q4`, erase `WSS-Q8` |
 | 3 | the method natively in `shekyl-daemon-rpc` (`shard_fetch` since 4.0); C++ deleted (`SV-D3`); `close_height` on the wire — **landed 2026-10-08** over the interim refusing facts (deleted 2026-11-12); the `ViewDesk` adapter in `rust/shekyl-node` — **landed 2026-11-12** (#1344, `SV-D9` lifted) | this round | 2b |
-| 4 | wallet RPC method (contract registry), CLI and GUI local render, shekyl-web server PNG route — **landed 2026-10-09**: `get_shard_view` SPECIFIED (`wallet_rpc.yaml` 0.11.0; codes `-29534` `SHARD_STILL_OPEN`, `-29535` `SHARD_UNAVAILABLE`, `-29536` `SHARD_VIEW_NOT_OFFERED` with `data.cause` `restricted` \| `skeleton_absent`; 0.17.0 adds the cause `tor_off` and `-29537` `SHARD_VIEW_BUSY` for `bound.shard`; 0.42.0 adds `-29548` `SHARD_NOT_FINAL` for `shard.unfinal` and `-29549` `SHARD_NO_HOLDER` for `shard.unheld`, and `-29535` carries the holders, the attempts and the outcomes; 0.45.0 adds `-29558` `SHARD_NODE_TOR_DOWN` for `shard.tor-down`), the daemon call and refusal mapping once in `shekyl-wallet-contract::shard_view::fetch_shard_view`, served by `shekyl-wallet-rpc`; CLI `shard fetch <id> [--png <path>] [--size <n>]`; GUI `get_shard_view` contract adapter drawing locally; `shekyl-shard-render` (`shekyl-shard-visual`, feature `cli`) for shekyl-web, whose `/api/shards/{id}/view[/png]` routes call the site daemon's unrestricted listener; the `ArchivalShardSource` stub deleted | this round | 3 |
+| 4 | wallet RPC method (contract registry), CLI and GUI local render, shekyl-web server PNG route — **landed 2026-10-09**: `get_shard_view` SPECIFIED (`wallet_rpc.yaml` 0.11.0; codes `-29534` `SHARD_STILL_OPEN`, `-29535` `SHARD_UNAVAILABLE`, `-29536` `SHARD_VIEW_NOT_OFFERED` with `data.cause` `restricted` \| `skeleton_absent`; 0.17.0 adds the cause `tor_off` and `-29537` `SHARD_VIEW_BUSY` for `bound.shard`; 0.42.0 adds `-29548` `SHARD_NOT_FINAL` for `shard.unfinal` and `-29549` `SHARD_NO_HOLDER` for `shard.unheld`, and `-29535` carries the holders, the attempts and the outcomes; 0.45.0 adds `-29558` `SHARD_NODE_TOR_DOWN` for `shard.tor-down`; 0.53.0 answers `-29229` `DAEMON_SYNCING` for `shard.behind`), the daemon call and refusal mapping once in `shekyl-wallet-contract::shard_view::fetch_shard_view`, served by `shekyl-wallet-rpc`; CLI `shard fetch <id> [--png <path>] [--size <n>]`; GUI `get_shard_view` contract adapter drawing locally; `shekyl-shard-render` (`shekyl-shard-visual`, feature `cli`) for shekyl-web, whose `/api/shards/{id}/view[/png]` routes call the site daemon's unrestricted listener; the `ArchivalShardSource` stub deleted | this round | 3 |
 
 **What a viewer shows today.** A daemon with a Tor fetches the view, so a
 viewer shows the picture or one of the states below. A daemon with Tor off
 answers `shard.tor-off`, and the viewer shows *not offered by this
 daemon*. One whose Tor is on and not running answers `shard.tor-down`
-(`-29558`), to retry once it is. A bounded caller turned away while another's flight is out sees
+(`-29558`), to retry once it is. One too far behind the chain answers
+`shard.behind` (`-29229`), to retry once it has synchronized. A bounded caller turned away while another's flight is out sees
 `-29537`, a transient state to retry.
 
 A fetch against the serve reads the tx-range frame from `P`'s body store

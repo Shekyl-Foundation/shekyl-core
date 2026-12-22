@@ -22,15 +22,14 @@
 //! (`shard.unavailable`, `-29535`), this daemon does not serve
 //! views to this wallet at all (`shard.tor-off`, or
 //! the call outside the wallet's grant: `-29536`), the daemon's own Tor is
-//! down (`shard.tor-down`, `-29558`), and the daemon is
-//! already running as many fetches as it may (`bound.shard`, `-29537`).
-//! The refusal is read by its class and its typed body
+//! down (`shard.tor-down`, `-29558`), the node is too far behind the chain
+//! for a holder to admit its anchor (`shard.behind`, `-29229`), and the
+//! daemon is already running as many fetches as it may (`bound.shard`,
+//! `-29537`). The refusal is read by its class and its typed body
 //! ([`ShardRefusal::read`]), never its message. `stake`'s handoff
 //! (`shard_show`, SL-D18) refuses with the same body and takes the same
-//! codes, except that a node calling a bond's shard open or not final
-//! disagrees with the verified chain (`-29540`). A transport failure is the
-//! daemon-unreachable code every other method uses; a malformed reply is
-//! the protocol-violation code.
+//! codes. A transport failure is the daemon-unreachable code every other
+//! method uses; a malformed reply is the protocol-violation code.
 
 use serde::{Deserialize, Serialize};
 use shekyl_rpc_client::{wire, ErrorClass, Refusal, Rpc, RpcError};
@@ -159,6 +158,10 @@ pub fn shard_view_from_daemon(
 }
 
 /// One daemon refusal to one wallet code, by its class and typed body.
+///
+/// A view and a stake's handoff share this function, so they share the
+/// codes. A node behind the chain is the synchronizing node the wallet
+/// already names (`-29229`).
 fn shard_view_refusal(refusal: &Refusal) -> WalletRpcError {
     let detail = refusal.diagnostic.message.clone();
     let read = match refusal.class {
@@ -202,6 +205,7 @@ fn shard_view_refusal(refusal: &Refusal) -> WalletRpcError {
             detail,
         },
         Some(ShardRefusal::TorDown) => WalletRpcError::ShardNodeTorDown { detail },
+        Some(ShardRefusal::Behind { .. }) => WalletRpcError::DaemonSyncing,
         None => {
             tracing::warn!(
                 class = ?refusal.class,
@@ -330,6 +334,17 @@ mod tests {
             tor_down.data().unwrap()["detail"],
             ShardRefusal::TorDown.message()
         );
+
+        // The measured run: a node at block 3,096 of a chain at block 9,412.
+        // A view and a handoff share `shard_view_refusal`, so both are the
+        // synchronizing node the wallet already names.
+        const MEASURED_NODE_HEIGHT: u64 = 3_096;
+        const MEASURED_CHAIN_TIP: u64 = 9_412;
+        let behind = by_method(&ShardRefusal::Behind {
+            height: Height(MEASURED_NODE_HEIGHT),
+            target: Height(MEASURED_CHAIN_TIP),
+        });
+        assert_eq!(behind.code().as_i32(), -29_229);
 
         let busy = refused(ErrorClass::OverResourceBound, "bound.shard");
         assert_eq!(busy.code(), WalletRpcErrorCode::ShardViewBusy);

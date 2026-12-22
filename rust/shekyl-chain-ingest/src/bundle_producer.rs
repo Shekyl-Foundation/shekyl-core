@@ -310,7 +310,7 @@ async fn step(
             }
         }
     }
-    for due in producer.due(tip) {
+    for due in reads_to_start(tip, (seat.best_ahead)(), || producer.due(tip)) {
         progress.send_modify(|now| now.reading += 1);
         spawn_read(Arc::clone(&seat.read), due, done.clone());
     }
@@ -325,6 +325,40 @@ async fn step(
     for filing in filings {
         offer(parts, filing).await;
     }
+}
+
+/// The reads this wake starts: the producer's due reads, or none while the
+/// node is behind the chain ([`holds_reads`]). While it is held the
+/// producer is not asked, because asking marks each read as started; a
+/// read it was not asked for is due again at the next wake.
+fn reads_to_start<R>(
+    tip: BlockHeight,
+    best_ahead: Option<shekyl_types::ChainCount>,
+    due: impl FnOnce() -> Vec<R>,
+) -> Vec<R> {
+    if holds_reads(tip, best_ahead) {
+        tracing::debug!(
+            tip = tip.to_raw(),
+            "the bundle producer starts no read: this node is behind the chain"
+        );
+        Vec::new()
+    } else {
+        due()
+    }
+}
+
+/// Whether this wake starts no read: the node's tip is further below the
+/// best chain it has verified than a holder lets a request's anchor lag, so
+/// every holder would refuse the read and it would be counted an attempt of
+/// its draw. A held read has not started. Its plan's height has come and
+/// stays come, so the first wake at which the node is inside the lag starts
+/// it; a block whose window closes first is lost as any unread block is.
+/// Mining's own refusal while the node synchronizes covers new blocks; this
+/// covers the reads already due.
+fn holds_reads(tip: BlockHeight, best_ahead: Option<shekyl_types::ChainCount>) -> bool {
+    best_ahead
+        .and_then(shekyl_types::ChainCount::tip)
+        .is_some_and(|best| !shekyl_archival_retention::requester_within_lag(tip, best))
 }
 
 /// Start one read: wait its start delay, run it in a task of its own, and
@@ -404,5 +438,60 @@ async fn offer(parts: &ProducerParts, filing: Filing) {
             "the connector did not take the bundle for block {}: {error}",
             h.to_raw()
         ),
+    }
+}
+
+#[cfg(test)]
+mod hold_tests {
+    use super::{holds_reads, reads_to_start};
+    use shekyl_archival_retention::PASS_ANCHOR_LAG_BLOCKS;
+    use shekyl_types::{BlockHeight, ChainCount};
+
+    /// The four-node run: one node at this height, the chain's tip at the other.
+    const MEASURED_NODE_HEIGHT: u64 = 3_096;
+    const MEASURED_CHAIN_TIP: u64 = 9_412;
+
+    fn measured_chain() -> ChainCount {
+        ChainCount::from_raw(MEASURED_CHAIN_TIP + 1)
+    }
+
+    /// Reads are held exactly while a holder would refuse them: more than
+    /// the lag behind the best chain. Inside the lag, or with no chain
+    /// ahead, they start. Red edit: hold whenever a chain is ahead.
+    #[test]
+    fn reads_are_held_only_past_the_anchor_lag() {
+        let lag = PASS_ANCHOR_LAG_BLOCKS.to_raw();
+        let best = Some(measured_chain());
+        let tip = |behind: u64| BlockHeight::from_raw(MEASURED_CHAIN_TIP - behind);
+        let measured_gap = MEASURED_CHAIN_TIP - MEASURED_NODE_HEIGHT;
+        assert!(holds_reads(tip(measured_gap), best));
+        assert!(holds_reads(tip(lag + 1), best));
+        assert!(!holds_reads(tip(lag), best));
+        assert!(!holds_reads(tip(1), best));
+        assert!(!holds_reads(tip(0), best));
+        assert!(!holds_reads(tip(measured_gap), None));
+    }
+
+    /// A wake while the node is behind does not ask the producer for its
+    /// due reads, so none is marked started and none spends an attempt;
+    /// the first wake inside the lag asks and starts them. Red edit: ask
+    /// the producer before the hold is read, or start what it returns
+    /// either way.
+    #[test]
+    fn a_held_wake_does_not_ask_for_the_due_reads_and_the_next_one_does() {
+        let best = Some(measured_chain());
+        let mut asked = 0_u32;
+        let mut due = || {
+            asked += 1;
+            vec!["read"]
+        };
+        let held = reads_to_start(BlockHeight::from_raw(MEASURED_NODE_HEIGHT), best, &mut due);
+        assert!(held.is_empty());
+        let inside_lag = MEASURED_CHAIN_TIP - 1;
+        let caught_up = reads_to_start(BlockHeight::from_raw(inside_lag), best, &mut due);
+        assert_eq!(caught_up, ["read"]);
+        let synced = reads_to_start(BlockHeight::from_raw(MEASURED_CHAIN_TIP), None, &mut due);
+        assert_eq!(synced, ["read"]);
+        assert_eq!(asked, 2, "the held wake asked the producer");
     }
 }

@@ -221,7 +221,7 @@ impl Producing {
                 }
             })
         });
-        let seat = ProducerSeat::new(Arc::clone(ring), read, start_spread);
+        let seat = ProducerSeat::new(Arc::clone(ring), read, start_spread, Arc::new(|| None));
         let parts = ProducerParts {
             connector: scenario.connector().clone(),
             filed: tokio::sync::broadcast::Sender::new(FILED_FEED_CAPACITY),
