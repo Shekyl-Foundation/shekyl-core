@@ -8,8 +8,10 @@
 //! clocks. Each names the edit that turns it red.
 
 use super::*;
-use crate::cell::{CellHeader, MAX_CELL_BODY, MAX_ONE_CELL_PAYLOAD, NON_FINAL_BODY_FLOOR};
-use crate::clock::{DEADLINE_ALLOWANCE, MESSAGE_FLOOR_RATE};
+use crate::cell::{
+    CellHeader, MAX_CELL_BODY, MAX_CELL_LEN, MAX_ONE_CELL_PAYLOAD, NON_FINAL_BODY_FLOOR,
+};
+use crate::clock::{DEADLINE_ALLOWANCE, LINK_FLOOR_RATE};
 use crate::message::MESSAGE_HEADER_LEN;
 use crate::table::{CapRule, CommandRow, CommandTable, Kind};
 
@@ -26,7 +28,8 @@ const HELLO_CAP: u32 = 900;
 const BULK_CAP: u32 = 200_000;
 const TIP_CAP: u32 = 300_000;
 const ASK_CAP: u32 = 2_000;
-const SHARE: u64 = 502_000;
+/// Every command a peer may start after the handshake, at its cap.
+const SHARE: u64 = 502_100;
 
 const fn cap(bytes: u32) -> Cap {
     Cap::new(Declared::new(bytes))
@@ -67,6 +70,21 @@ fn caps() -> CapsInForce {
     TABLE.in_force(|()| cap(TIP_CAP))
 }
 
+/// N on this table's sessions.
+fn turns() -> usize {
+    caps().turns()
+}
+
+/// A message of `declared` bytes' total deadline here.
+fn whole_by(declared: u32) -> Duration {
+    total_deadline(Declared::new(declared), turns())
+}
+
+/// The second-cell deadline here.
+fn second_by() -> Duration {
+    second_cell_deadline(turns())
+}
+
 /// F as a payload length.
 const FLOOR: usize = NON_FINAL_BODY_FLOOR;
 const OPEN: Flags = Flags::OPEN;
@@ -91,6 +109,7 @@ struct Peer {
 impl Peer {
     fn before_handshake() -> Self {
         assert_eq!(caps().share().bytes(), SHARE);
+        assert_eq!(caps().before_handshake().bytes(), u64::from(HELLO_CAP));
         Self {
             receiver: Receiver::new(caps(), START),
             now: START,
@@ -234,7 +253,7 @@ fn transition_2_a_dummy_is_dropped() {
     let before = (peer.receiver.charged(), peer.receiver.next_deadline());
     assert_eq!(
         before.1,
-        Some(START + SECOND_CELL_DEADLINE + Duration::from_nanos(1))
+        Some(START + second_by() + Duration::from_nanos(1))
     );
     assert!(matches!(
         peer.more(Flags::DUMMY, 0, FLOOR),
@@ -283,12 +302,15 @@ fn transition_4_an_unknown_or_reply_command_is_not_started() {
 }
 
 /// Before the handshake completes, only its command is admitted, at its own
-/// cap, whether the peer starts it or answers with it.
+/// cap, whether the peer starts it or answers with it, and the share is the
+/// handshake's cap.
 ///
-/// Red edit: start the session established.
+/// Red edit: start the session established, or have `Receiver::share` give
+/// the established share before the handshake.
 #[test]
 fn before_the_handshake_only_its_command_is_admitted() {
     let mut peer = Peer::before_handshake();
+    assert_eq!(peer.receiver.share(), Some(caps().before_handshake()));
     let event = peer.open(LAST, 1, ASK, 10, 10);
     let cause = closed(&mut peer, event, 4);
     assert_eq!(cause, Close::BeforeHandshake { command: ASK });
@@ -307,6 +329,7 @@ fn before_the_handshake_only_its_command_is_admitted() {
     drop(delivered(peer.open(REPLY | LAST, 9, HELLO, 900, 900)));
     drop(delivered(peer.open(LAST, 1, HELLO, 900, 900)));
     peer.receiver.establish();
+    assert_eq!(peer.receiver.share(), Some(caps().share()));
     drop(delivered(peer.open(LAST, 2, ASK, 10, 10)));
 }
 
@@ -364,34 +387,48 @@ fn transition_6_one_unfinished_message_a_command() {
     assert_eq!((first.command, first.id.get()), (BULK, 1));
 }
 
-/// Transition 7. Every multi-cell command open at its cap at once, with the largest
-/// one-cell message beside them, fills the share to the byte. One byte
-/// more, which only a one-cell command cut into cells can ask for, closes.
+/// The share is every command a peer may start, each at its cap at once:
+/// three open, the fourth whole and held, fill it to the byte. No cell is
+/// judged against it (transition 7 is retired): what transitions 5 and 6
+/// admit cannot pass it while the session reads nothing as an owner holds
+/// a message. Before the handshake it is the handshake's cap, and a closed
+/// session has none.
 ///
-/// Red edit: compare with `<` in `Account::charge_within`, or leave a
-/// command out of the share.
+/// Red edit: leave a command out of `Share::of`, or count the handshake.
 #[test]
-fn transition_7_the_share_is_reached_and_not_passed() {
-    let mut peer = Peer::established();
+fn the_share_is_every_startable_command_at_its_cap() {
+    let mut peer = Peer::before_handshake();
+    assert_eq!(
+        peer.receiver.share().map(Share::bytes),
+        Some(u64::from(HELLO_CAP))
+    );
+    peer.receiver.establish();
+    assert_eq!(peer.receiver.share().map(Share::bytes), Some(SHARE));
     admitted(&peer.open(NONE, 1, BULK, BULK_CAP, 60_000));
     admitted(&peer.open(NONE, 2, TIP, TIP_CAP, 60_000));
-    let (_, held) = delivered(peer.open(LAST, 3, ASK, ASK_CAP, 2_000));
+    // A one-cell command cut smaller stays open like any other.
+    admitted(&peer.open(NONE, 3, ASK, ASK_CAP, FLOOR));
+    let (_, held) = delivered(peer.open(LAST, 4, FETCH, 100, 100));
     assert_eq!(peer.started(), SHARE);
-    let event = peer.open(LAST, 4, FETCH, 1, 1);
-    let cause = event.expect_err("past the share");
-    assert_eq!(cause.transition(), 7);
-    assert_eq!(
-        cause,
-        Close::OverShare {
-            declared: Declared::new(1),
-            charged: SHARE,
-            share: caps().share(),
-        }
-    );
-    // The close released all but what an owner holds.
-    assert_eq!(peer.started(), u64::from(ASK_CAP));
+    peer.more(NONE, 99, FLOOR).expect_err("closes");
+    assert_eq!(peer.receiver.share(), None);
+    assert_eq!(peer.started(), 100, "what an owner holds stays charged");
     drop(held);
     assert_eq!(peer.started(), 0);
+}
+
+/// 4, once the handshake is done: the peer starting it again closes at its
+/// opening cell, under its own cause, before its size is judged.
+///
+/// Red edit: drop the second-handshake check from `Session::admit`.
+#[test]
+fn a_second_handshake_closes_at_its_opening_cell() {
+    for declared in [HELLO_CAP, HELLO_CAP + 1] {
+        let mut peer = Peer::established();
+        let event = peer.open(NONE, 1, HELLO, declared, FLOOR);
+        let cause = closed(&mut peer, event, 4);
+        assert_eq!(cause, Close::HandshakeAgain { command: HELLO });
+    }
 }
 
 /// Transition 8. Admission charges the declared length, whatever has arrived, and
@@ -404,11 +441,17 @@ fn transition_8_admission_charges_the_declared_length() {
     admitted(&peer.open(NONE, 1, BULK, 100_000, FLOOR));
     assert_eq!(peer.started(), 100_000);
     assert_eq!(peer.requested(), 0);
-    let bytes = Declared::new(100_000);
-    assert!(total_deadline(bytes) < SECOND_CELL_DEADLINE);
+    assert!(whole_by(600) < second_by());
+    assert!(whole_by(100_000) > second_by());
     assert_eq!(
         peer.receiver.next_deadline(),
-        Some(START + total_deadline(bytes) + Duration::from_nanos(1))
+        Some(START + second_by() + Duration::from_nanos(1))
+    );
+    let mut peer = Peer::established();
+    admitted(&peer.open(NONE, 1, BULK, 600, FLOOR));
+    assert_eq!(
+        peer.receiver.next_deadline(),
+        Some(START + whole_by(600) + Duration::from_nanos(1))
     );
 }
 
@@ -572,58 +615,69 @@ fn transition_12_a_message_is_its_declared_length() {
 fn transition_13_a_started_message_is_late_once() {
     let tick = Duration::from_nanos(1);
     let id = MessageId::new(1);
-    // At its cap the total deadline is the later of the two.
-    let whole = total_deadline(Declared::new(TIP_CAP));
-    let big = Declared::new(4_000_000);
-    let table = TABLE.in_force(|()| Cap::new(big));
-    assert!(whole < SECOND_CELL_DEADLINE);
-    assert!(total_deadline(big) > SECOND_CELL_DEADLINE);
+    // Past one cell, the second-cell deadline comes first.
+    let big = Declared::new(TIP_CAP);
+    let whole = whole_by(TIP_CAP);
+    assert!(whole > second_by());
 
     let open = |by: Duration| {
         let mut peer = Peer::established();
-        peer.receiver.set_caps(table.clone());
         admitted(&peer.open(NONE, 1, TIP, big.get(), FLOOR));
         assert_eq!(
             peer.receiver.next_deadline(),
-            Some(START + SECOND_CELL_DEADLINE + tick)
+            Some(START + second_by() + tick)
         );
         peer.wait(by);
         peer
     };
-    let mut peer = open(SECOND_CELL_DEADLINE);
+    let mut peer = open(second_by());
     assert_eq!(peer.receiver.expire(peer.now), Ok(()));
     appended(&peer.more(NONE, 1, FLOOR));
-    assert_eq!(
-        peer.receiver.next_deadline(),
-        Some(START + total_deadline(big) + tick)
-    );
-    peer.now = START + total_deadline(big);
+    assert_eq!(peer.receiver.next_deadline(), Some(START + whole + tick));
+    peer.now = START + whole;
     appended(&peer.more(NONE, 1, FLOOR));
     peer.wait(tick);
     let event = peer.more(NONE, 1, FLOOR);
     assert_eq!(closed(&mut peer, event, 13), Close::MessageLate { id });
 
-    let mut peer = open(SECOND_CELL_DEADLINE + tick);
+    let mut peer = open(second_by() + tick);
     let event = peer.more(NONE, 1, FLOOR);
     assert_eq!(closed(&mut peer, event, 13), Close::SecondCellLate { id });
 
     // With no cell to read, the caller's own wake closes it.
-    let mut peer = open(SECOND_CELL_DEADLINE + tick);
+    let mut peer = open(second_by() + tick);
     assert_eq!(
         peer.receiver.expire(peer.now),
         Err(Close::SecondCellLate { id })
     );
 }
 
-/// 13, the floor rate. A message sent at [`MESSAGE_FLOOR_RATE`] from its
-/// first cell to its last ends inside its deadline by the allowance. One
-/// whose last byte comes after it closes.
+/// A message's second cell is due when N of the largest cells would have
+/// crossed the link at [`LINK_FLOOR_RATE`], one for each message it may
+/// carry, and the allowance after that (`WSZ-5`, amended 2026-12-22).
 ///
-/// Red edit: leave the allowance out of `total_deadline`.
+/// Red edit: read the second cell's deadline for one message alone.
+#[test]
+fn the_second_cell_is_due_after_n_largest_cells_at_the_floor_rate() {
+    let bytes =
+        u128::try_from(MAX_CELL_LEN).expect("fits") * u128::try_from(turns()).expect("fits");
+    let nanos = (bytes * 1_000_000_000).div_ceil(u128::from(LINK_FLOOR_RATE));
+    let at_floor = Duration::from_nanos(u64::try_from(nanos).expect("fits"));
+    assert_eq!(second_by(), at_floor + DEADLINE_ALLOWANCE);
+}
+
+/// 13, the floor rate. A message sent at its share of the link,
+/// [`LINK_FLOOR_RATE`] over N, from its first cell to its last ends inside
+/// its deadline by the allowance. One whose last byte comes after it
+/// closes.
+///
+/// Red edit: leave the allowance out of `total_deadline`, or read it at the
+/// link's whole rate.
 #[test]
 fn a_drip_at_the_floor_rate_is_in_time_and_a_byte_late_is_not() {
-    let rate = usize::try_from(MESSAGE_FLOOR_RATE).expect("fits");
-    let second = Duration::from_secs(1);
+    // `LINK_FLOOR_RATE` bytes every N seconds is the rate over N.
+    let rate = usize::try_from(LINK_FLOOR_RATE).expect("fits");
+    let second = Duration::from_secs(u64::try_from(turns()).expect("fits"));
     let whole = usize::try_from(BULK_CAP).expect("fits");
     let run = |stall: Duration| {
         let mut peer = Peer::established();
@@ -679,10 +733,9 @@ fn a_paused_clock_passes_no_deadline() {
     let hour = Duration::from_secs(3_600);
     let tick = Duration::from_nanos(1);
     let mut peer = Peer::established();
-    peer.asked(7, ANSWER, 1_000, 50);
-    admitted(&peer.open(NONE, 1, BULK, 100_000, FLOOR));
-    let first = total_deadline(Declared::new(100_000));
-    assert!(first < Duration::from_secs(50));
+    let first = whole_by(600);
+    peer.asked(7, ANSWER, 1_000, first.as_secs() + 50);
+    admitted(&peer.open(NONE, 1, BULK, 600, FLOOR));
     peer.wait(Duration::from_secs(20));
     peer.receiver.pause(peer.now);
     assert_eq!(peer.receiver.next_deadline(), None);
@@ -755,38 +808,26 @@ fn transition_16_the_end_releases_everything() {
 fn a_cell_closes_under_the_first_check_it_fails() {
     // 1 before 3: a short cell that opens an open id.
     // 3 before 4: an open id under an unknown command.
-    // 4 before 5: a reply command, longer than any cap.
+    // 4 before 5: a reply command, longer than any cap; and the handshake
+    // again, longer than its cap.
     // 5 before 6: over its cap, with its command unfinished.
-    // 6 before 7: its command unfinished, past a share that shrank.
-    // 7 before 12: past the share, and past its declared length.
+    // 6 before 12: its command unfinished, and past its declared length.
     let over = BULK_CAP + 1;
     let cases: [(u8, u32, Command, u32, usize); 6] = [
         (1, 1, UNKNOWN, over, 0),
         (3, 1, UNKNOWN, over, FLOOR),
         (4, 2, ANSWER, u32::MAX, FLOOR),
+        (4, 2, HELLO, HELLO_CAP + 1, FLOOR),
         (5, 2, BULK, over, FLOOR),
-        (6, 2, BULK, BULK_CAP, FLOOR),
-        (7, 2, TIP, 100, FLOOR),
+        (6, 2, BULK, 100, FLOOR),
     ];
     for (transition, id, command, declared, payload) in cases {
         let mut peer = Peer::established();
         admitted(&peer.open(NONE, 1, BULK, BULK_CAP, FLOOR));
-        let (_, held) = delivered(peer.open(LAST, 9, ASK, ASK_CAP, 2_000));
-        if transition >= 6 {
-            // The tip's cap falls to 100, and the share to 202,100. What
-            // is charged, 202,000, stays; one message of 100 fits beside
-            // it, and a second byte does not.
-            peer.receiver.set_caps(TABLE.in_force(|()| cap(100)));
-            if transition == 7 {
-                let (_, more) = delivered(peer.open(LAST, 10, FETCH, 1, 1));
-                std::mem::forget(more);
-            }
-        }
         let cause = peer
             .open(NONE, id, command, declared, payload)
             .expect_err("closes");
         assert_eq!(cause.transition(), transition, "{cause}");
-        drop(held);
     }
 
     // 9's command before its size.
@@ -804,25 +845,28 @@ fn a_cell_closes_under_the_first_check_it_fails() {
     // The clocks before the cell: a late, malformed cell.
     let mut peer = Peer::established();
     admitted(&peer.open(NONE, 1, BULK, 600, FLOOR));
-    peer.wait(SECOND_CELL_DEADLINE * 2);
+    peer.wait(second_by() * 2);
     let event = peer.raw(&[0, 0, 0]);
     closed(&mut peer, event, 13);
 }
 
-/// A share that shrinks under what is charged closes nothing and bounds the
-/// next admission.
+/// A share that shrinks under what is charged closes nothing: the open
+/// message runs on under the cap it was admitted at, and the next is
+/// judged by its own command's cap.
 ///
 /// Red edit: close on `set_caps` when the account is over the share.
 #[test]
-fn a_smaller_share_bounds_the_next_admission_only() {
+fn a_smaller_share_closes_nothing() {
     let mut peer = Peer::established();
     admitted(&peer.open(NONE, 1, TIP, TIP_CAP, FLOOR));
     peer.receiver.set_caps(TABLE.in_force(|()| cap(1)));
     let share = TABLE.in_force(|()| cap(1)).share().bytes();
+    assert_eq!(peer.receiver.share().map(Share::bytes), Some(share));
     assert!(peer.started() > share);
     appended(&peer.more(NONE, 1, FLOOR));
-    let event = peer.open(NONE, 2, BULK, 600, FLOOR);
-    closed(&mut peer, event, 7);
+    admitted(&peer.open(NONE, 2, BULK, 600, FLOOR));
+    let event = peer.open(NONE, 3, TIP, 2, FLOOR);
+    closed(&mut peer, event, 5);
 }
 
 /// A request's id is one reply's: it is not asked again while that reply
@@ -845,12 +889,46 @@ fn a_request_id_is_in_use_until_its_reply_is_delivered() {
         )
     };
     assert_eq!(again(&mut peer), Ok(()));
-    assert_eq!(again(&mut peer), Err(IdInUse { id }));
+    assert_eq!(again(&mut peer), Err(RequestRefused::IdInUse { id }));
     admitted(&peer.open(REPLY, 7, ANSWER, 600, FLOOR));
-    assert_eq!(again(&mut peer), Err(IdInUse { id }));
+    assert_eq!(again(&mut peer), Err(RequestRefused::IdInUse { id }));
     assert_eq!(peer.requested(), 600, "a refused request charges nothing");
     drop(delivered(peer.more(REPLY | LAST, 7, 600 - FLOOR)));
     assert_eq!(again(&mut peer), Ok(()));
+}
+
+/// The request table holds at most R: past that a request is refused and
+/// charges nothing, a reply that has opened still counts, and a delivered
+/// one makes room.
+///
+/// Red edit: drop the capacity check from `Receiver::request_sent`, or count
+/// only the requests whose replies have not opened.
+#[test]
+fn the_request_table_holds_r_and_refuses_past_it() {
+    let mut peer = Peer::established();
+    let ask = |peer: &mut Peer, id: u32| {
+        peer.receiver.request_sent(
+            MessageId::new(id),
+            Entitlement {
+                reply: ANSWER,
+                entitled: cap(1_000),
+                within: Duration::from_secs(9),
+            },
+            peer.now,
+        )
+    };
+    let r = u32::try_from(REQUEST_TABLE_CAPACITY).expect("fits");
+    for id in 1..=r {
+        assert_eq!(ask(&mut peer, id), Ok(()));
+    }
+    let full = peer.requested();
+    assert_eq!(full, u64::from(r) * 1_000);
+    assert_eq!(ask(&mut peer, r + 1), Err(RequestRefused::Full));
+    assert_eq!(peer.requested(), full, "a refused request charges nothing");
+    admitted(&peer.open(REPLY, 1, ANSWER, 600, FLOOR));
+    assert_eq!(ask(&mut peer, r + 1), Err(RequestRefused::Full));
+    drop(delivered(peer.more(REPLY | LAST, 1, 600 - FLOOR)));
+    assert_eq!(ask(&mut peer, r + 1), Ok(()));
 }
 
 /// A stream cut anywhere is read the same: `Incomplete` takes nothing, and

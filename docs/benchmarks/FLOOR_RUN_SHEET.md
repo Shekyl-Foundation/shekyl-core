@@ -305,13 +305,16 @@ worst. Nothing is owed here until the row reopens.
 
 **Instrument.** Not built. It reads, on sessions that carry cells, the time
 from a message's first cell to its second and to its last, by declared
-length, over the managed Tor and over clearnet, with K messages and a
-syncing node's replies open at once (`LINK_LAYER_LAYOUT.md` §5, "Clocks").
+length, over the managed Tor and over clearnet, with N messages open at
+once: the K a peer may start and the R replies this node may await
+(`LINK_LAYER_LAYOUT.md` §5, "Clocks"). The total and second-cell deadlines
+are derived from the rate, the allowance and N, so the session checks them
+and does not set them.
 
 **Preconditions.** The session sends cells (`WSZ-8` step 3).
 
 | Constant | What the session reads |
 | --- | --- |
-| `link_message_floor_rate` | bytes per second one message gets with every command open, the slowest honest Tor peer |
+| `link_floor_rate` | bytes per second the link carries with N messages open, the slowest honest Tor peer |
 | `link_deadline_allowance_s` | the stalls and round trips a message's length does not count |
-| `link_second_cell_deadline_s` | seconds from a message's first cell to its second, with every command open |
+| `link_request_table_capacity` | R as the session runs it: the most requests its owners keep awaiting replies on one session |

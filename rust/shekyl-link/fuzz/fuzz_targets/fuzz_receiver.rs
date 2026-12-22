@@ -9,12 +9,18 @@
 //! or a cell built from the script, so that a body long enough to pass the
 //! floor costs the fuzzer four bytes and not 512) or does what the session
 //! around it does: send a request, move the caps, let time pass, hold and
-//! give back the permit, drop a delivered message.
+//! give back the permit, drop a delivered message. Like the session, the
+//! rig reads nothing while it holds a delivered message (the lease): bytes
+//! handed over then, and those after a delivery, are not read.
 //!
 //! After every step the charges are checked against a model that knows only
 //! what was delivered and is still held:
 //!
-//! - the peer's account is never past the share an admission was judged by;
+//! - the peer's account is never past the share
+//!   ([`Receiver::share`]). No check in the receiver holds that; it follows
+//!   from one message a command, each within its cap, and the lease. A
+//!   share that shrinks closes nothing, so the bound is the largest share
+//!   in force since the account was last empty;
 //! - a delivered message is exactly what it declared, and its drop
 //!   releases exactly that;
 //! - a close releases everything but what an owner still holds, and a
@@ -27,7 +33,8 @@ use std::time::Duration;
 use libfuzzer_sys::fuzz_target;
 use shekyl_link::{
     Cap, CapRule, CapsInForce, Charge, Close, Command, CommandRow, CommandTable, Declared,
-    Entitlement, Event, Kind, MessageId, Received, Receiver, CELL_HEADER_LEN,
+    Entitlement, Event, Kind, MessageId, Received, Receiver, RequestRefused, CELL_HEADER_LEN,
+    REQUEST_TABLE_CAPACITY,
 };
 
 const fn cap(bytes: u32) -> Cap {
@@ -120,7 +127,8 @@ impl<'a> Script<'a> {
 struct Rig {
     receiver: Receiver,
     now: Duration,
-    share: u64,
+    /// The largest share in force since the peer's account was last empty.
+    bound: u64,
     /// Delivered messages' charges, with whether each was a reply.
     held: Vec<(bool, Charge)>,
     closed: Option<Close>,
@@ -132,8 +140,16 @@ impl Rig {
         charges.map(|(_, c)| u64::from(c.declared().get())).sum()
     }
 
-    fn check(&self) {
+    fn check(&mut self) {
         let charged = self.receiver.charged();
+        if let Some(share) = self.receiver.share() {
+            self.bound = if charged.started == 0 {
+                share.bytes()
+            } else {
+                self.bound.max(share.bytes())
+            };
+        }
+        assert!(charged.started <= self.bound);
         assert!(charged.started >= self.held(false));
         assert!(charged.requested >= self.held(true));
         if self.closed.is_some() {
@@ -144,12 +160,18 @@ impl Rig {
     }
 
     fn close(&mut self, cause: Close) {
-        assert!((1..=14).contains(&cause.transition()));
+        // Transition 7, the share check, is retired.
+        assert!((1..=14).contains(&cause.transition()) && cause.transition() != 7);
         assert_eq!(*self.closed.get_or_insert(cause), cause);
     }
 
-    /// Hand over a stream's bytes until they run out or the session closes.
+    /// Hand over a stream's bytes until they run out, the session closes, or
+    /// a message is delivered and its lease is held. Nothing is read while
+    /// a lease is held.
     fn feed(&mut self, mut stream: &[u8]) {
+        if !self.held.is_empty() {
+            return;
+        }
         loop {
             let before = self.receiver.charged();
             match self.receiver.receive(self.now, stream) {
@@ -158,9 +180,6 @@ impl Rig {
                     assert!(self.closed.is_none());
                     assert!(consumed >= CELL_HEADER_LEN && consumed <= stream.len());
                     let after = self.receiver.charged();
-                    if after.started > before.started {
-                        assert!(after.started <= self.share);
-                    }
                     assert!(after.requested <= before.requested);
                     match event {
                         Event::Dropped | Event::Appended => assert_eq!(after, before),
@@ -168,6 +187,8 @@ impl Rig {
                         Event::Delivered(message, charge) => {
                             assert_eq!(message.payload.len(), charge.declared().get() as usize);
                             self.held.push((message.reply, charge));
+                            self.check();
+                            return;
                         }
                     }
                     stream = &stream[consumed..];
@@ -192,7 +213,10 @@ impl Rig {
                 self.feed(script.take(length));
             }
             160..=183 => {
-                let id = MessageId::new(u32::from(script.byte()? % 4));
+                // Past R ids, so a full table is reached; a cell's id is
+                // under 4, so its replies are too.
+                let ids = u8::try_from(REQUEST_TABLE_CAPACITY + 2).expect("R is small");
+                let id = MessageId::new(u32::from(script.byte()? % ids));
                 let reply = Command::new([0, 2, 4][usize::from(script.byte()? % 3)]);
                 let entitled = u32::from(script.short()?);
                 let before = self.receiver.charged().requested;
@@ -208,13 +232,12 @@ impl Rig {
                 let charged = self.receiver.charged().requested - before;
                 let taken = sent.is_ok() && self.closed.is_none();
                 assert_eq!(charged, if taken { u64::from(entitled) } else { 0 });
+                if sent == Err(RequestRefused::Full) {
+                    assert!(self.closed.is_none());
+                }
             }
             184..=199 => self.receiver.establish(),
-            200..=211 => {
-                let caps = caps(script.short()?);
-                self.share = caps.share().bytes();
-                self.receiver.set_caps(caps);
-            }
+            200..=211 => self.receiver.set_caps(caps(script.short()?)),
             212..=223 => {
                 self.now += Duration::from_millis(u64::from(script.short()?));
                 let due = self.receiver.next_deadline().is_some_and(|by| by <= self.now);
@@ -254,7 +277,7 @@ fuzz_target!(|data: &[u8]| {
     let now = Duration::from_secs(1);
     let caps = caps(3_000);
     let mut rig = Rig {
-        share: caps.share().bytes(),
+        bound: caps.before_handshake().bytes(),
         receiver: Receiver::new(caps, now),
         now,
         held: Vec::new(),

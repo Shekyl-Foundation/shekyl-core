@@ -43,29 +43,43 @@ const TABLE: CommandTable<()> = CommandTable::new(
     ASK,
 );
 
-/// K counts a command whose cap is one byte past a cell, and one that
-/// follows the tip whatever its cap is now. It does not count a command
-/// whose cap fills a cell exactly, nor a reply.
+/// K counts every command a peer may start once the handshake is done,
+/// whatever its cap: one that fits a cell, one past it and one that follows
+/// the tip. It does not count the handshake, nor a reply.
 ///
-/// Red edit: compare with `<` in `Cap::one_cell`, or judge a tip command by
-/// its cap.
+/// Red edit: count the handshake, or count only commands past one cell.
 #[test]
-fn k_counts_the_commands_that_may_take_two_cells() {
+fn k_counts_every_command_a_peer_may_start_after_the_handshake() {
     const K: usize = TABLE.k();
-    assert_eq!(K, 2);
+    assert_eq!(K, 3);
+    assert_eq!(TABLE.in_force(|()| cap(7)).k(), K);
 }
 
-/// The share is the sum of the multi-cell caps and the largest one-cell
-/// cap, and it moves with the tip by exactly what the tip's cap moves.
+/// The share is the sum of the caps of every command a peer may start
+/// after the handshake, and it moves with the tip by exactly what the
+/// tip's cap moves. Before the handshake it is the handshake's cap.
 ///
-/// Red edit: take the largest multi-cell cap in place of the sum.
+/// Red edit: leave a command out of the sum, or count the handshake in it.
 #[test]
-fn the_share_is_the_multi_cell_sum_and_one_one_cell_message() {
+fn the_share_is_every_startable_cap_and_before_the_handshake_its_own() {
     let cell = u64::from(CELL);
     let small = TABLE.in_force(|()| cap(7));
-    assert_eq!(small.share().bytes(), (cell + 1) + 7 + cell);
+    assert_eq!(small.share().bytes(), cell + (cell + 1) + 7);
+    assert_eq!(small.before_handshake().bytes(), 10);
     let large = TABLE.in_force(|()| cap(5_000_007));
     assert_eq!(large.share().bytes() - small.share().bytes(), 5_000_000);
+    assert_eq!(large.before_handshake(), small.before_handshake());
+}
+
+/// N is K and the request table's capacity.
+///
+/// Red edit: leave R out of `CapsInForce::turns`.
+#[test]
+fn a_link_carries_k_and_r_at_once() {
+    assert_eq!(
+        TABLE.in_force(|()| cap(7)).turns(),
+        3 + crate::REQUEST_TABLE_CAPACITY
+    );
 }
 
 #[test]
