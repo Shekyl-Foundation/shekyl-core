@@ -1393,6 +1393,23 @@ test, and `:259`'s statement tail-merged there. Read in the whole function's lis
 `a`, `b`, `bitlen`, the input's length or a constant, ahead of the first byte load; the row carries that
 reason.
 
+**The re-read at fips204 0.5.2 (2026-12-22, #1980 and its follow-up).** 0.5.2 (RUSTSEC-2026-0707) puts
+the sign masks behind `core::hint::black_box` and rewrote no reviewed line, so every row moved to the
+new key with its line hash checked against 0.5.2's source. The line-table twins of every depends leg
+and the native x86_64 build, 26 binaries built at #1980's pin `c9191d64db`, were gated with each row's
+matches recorded, and the GUI wallet's MSVC exe on GUI #155's head. The masks keep three kinds of loop
+rolled that 0.5.1 unrolled, and the gate found each as an unreviewed back-edge on an unchanged line:
+`infinity_norm`'s outer row loop (`helpers.rs:165`, every build that signs), the outer row loops of
+ML-DSA-87's `PrivateKey::into_bytes` (`lib.rs:565`, `:574`, `:584`, the MinGW daemon), and
+`try_sign_with_rng`'s entry stack probe (`ml_dsa.rs:0`, the x86_64 macOS wallet binaries). Read in
+each listing, every one tests only a row counter or offset against a constant (L, K or `0x400*ROW`) or
+the stack pointer against the constant frame; no coefficient or key byte reaches its flags. The
+rows carry those readings. With them the MSVC exe passes at `222546cde6`, and the MinGW daemon and both
+x86_64 macOS wallet binaries pass when gated again with the final allowlists. No branch fell on
+`bit_pack`'s new casts (`conversion.rs:173`, `:176`), which stay unreviewed. `docs/formal/checkct`'s
+`fips204ct` pair passes on both nightlies (the 2026-12-22 rows). CA-3's registered timing run at 0.5.2
+is owed (`docs/FOLLOWUPS.md`); the instruction-count bench of the relay admission verify moved +0.02 %.
+
 **The signer's context check (2026-12-18, #1904).** The armored-proofs change moved message signing's
 encoding into `shekyl-encoding`, and with it x86_64's `shekyl-cli` and `shekyl-wallet-rpc` stopped
 inlining ML-DSA-65's `try_sign_with_rng` into its caller. Standing alone, the function keeps
