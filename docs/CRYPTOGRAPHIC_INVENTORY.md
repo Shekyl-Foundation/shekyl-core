@@ -36,13 +36,15 @@ the weekly upstream watch until it is read and recorded here, and the lock may n
 newer than the one read. Moving a pin re-runs that crate's registered timing and the branch gate
 ([`design/CRYPTO_AUDIT.md`](design/CRYPTO_AUDIT.md), the standing checks). Read: fips203 and
 fips205 0.5.0 (#1494, merged 2026-11-22); fips204 0.5.1 (2026-12-14), which carries the fixes the
-retired Shekyl fork of 0.5.0 did (GHSA-76g4-mq38-7mcv, GHSA-qm6h-6xvj-x26r). fn-dsa's record is
+retired Shekyl fork of 0.5.0 did (GHSA-76g4-mq38-7mcv, GHSA-qm6h-6xvj-x26r); fips204 0.5.2
+(2026-12-22), which hides the sign masks on secret coefficients from the optimizer
+(RUSTSEC-2026-0707, GHSA-p9j3-gfcv-m6fg). fn-dsa's record is
 [`design/FN_DSA_HYBRID.md`](design/FN_DSA_HYBRID.md) §2.
 
 | Primitive | Crate / pin | Role | Audit status |
 |---|---|---|---|
 | ML-KEM-768 | `fips203 =0.5.0` (**exact**) | Output encryption / address `ek` (hybrid KEM with X25519) | No external audit. Exact-pinned: the crate's internal `DummyRng { fill_bytes = unimplemented!() }` pattern makes silent minor-version drift a panic hazard (rationale at the pin) |
-| ML-DSA-65 | `fips204 =0.5.1` (**exact**), the crates.io release, no `[patch]` | PQ half of `HybridEd25519MlDsa` (all four §2 surfaces); per-persona archival signing key | No external audit. Same exact-pin rationale |
+| ML-DSA-65 | `fips204 =0.5.2` (**exact**), the crates.io release, no `[patch]` | PQ half of `HybridEd25519MlDsa` (all four §2 surfaces); per-persona archival signing key | No external audit. Same exact-pin rationale |
 | SLH-DSA-192s | `fips205 =0.5.0` (**exact**) | Wallet message signing (SM round; the last Module-LWE/SIS-**uncorrelated** signature surface) and the ratified address-v2 48-byte pk field | No external audit; **ACVP cross-check KATs vendored in our own `test_vectors/`** (NIST ACVP-Server `a7f283cdc`), which forecloses the unfixable nonconforming-keygen branch |
 | FN-DSA-1024 | `fn-dsa =0.4.0` with `fn-dsa-comm`, `-kgen`, `-sign`, `-vrfy` (**exact**, all five) | PQ half of `HybridEd25519FnDsa` (hybrid scheme 3). Each archival persona derives a receipt key under it (`ArchivalPKeys::receipt_sign_pk`), which signs the serve receipt (`SCHEME_DOMAIN_RECEIPT`). A block's witness signs its bundle commitment with a fresh scheme-3 key per block (`SCHEME_DOMAIN_WITNESS_BUNDLE`) | No external audit. **Pre-standard**: FIPS 206 is not final, and a genesis-tagged build on a pre-1.0 crate is refused (`check_fn_dsa_genesis_gate.py`). Dependency record: [`design/FN_DSA_HYBRID.md`](design/FN_DSA_HYBRID.md) §2 |
 | Ed25519 | `ed25519-dalek 2.2.0` / `curve25519-dalek` | Classical half of every hybrid signature; the **house Schnorr** (`crate::schnorr`, raw spend scalar — dalek `SigningKey` structurally cannot sign for it) for reserve proofs and the message-signing outer half | RustCrypto/dalek lineage (community-audited upstream); house Schnorr is ours, hedged-nonce |

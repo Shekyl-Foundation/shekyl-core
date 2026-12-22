@@ -35,6 +35,8 @@ use crate::volume_window::VolumeWindow;
 #[derive(Debug, Clone, Default)]
 pub(crate) struct ChainCursor {
     window: VolumeWindow,
+    #[cfg(test)]
+    pub(crate) floor: crate::fee_model::Floor,
     /// C2's window: each block's fees in units of its own Standard fee
     /// ([`crate::economy::fee_units_scaled`]), over the count's span. Read
     /// only on [`crate::economy::BurnSignal::FeesPaid`].
@@ -275,6 +277,8 @@ impl ChainCursor {
             BurnSignal::FeesPaid => fees_paid_burn_pct(self.fee_units.operand(), supply, economic),
         };
         let fee_point = FeePoint {
+            #[cfg(test)]
+            floor: self.floor,
             already_generated: generated,
             volume,
             long_term_median: medians.long_term_effective_median.to_raw(),
