@@ -129,6 +129,9 @@ impl fmt::Display for StandardMultiplier {
 /// twice.
 #[derive(Debug, Clone, Copy)]
 pub struct FeePoint<'a> {
+    /// Simulation-only floor choice, shared by every rung and admission.
+    #[cfg(test)]
+    pub(crate) floor: Floor,
     /// `already_generated_coins` entering the block.
     pub already_generated: u64,
     /// The volume operand the fold feeds the burn and the release multiplier.
@@ -406,6 +409,16 @@ fn rung_fee(rate_per_byte: u64, at: &FeePoint<'_>) -> u64 {
     .expect("a ladder rung does not price an ordinary transaction")
 }
 
+/// Alternatives for the fixed-release fee comparison only.
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) enum Floor {
+    #[default]
+    Current,
+    Unity,
+    Flat(u64),
+}
+
 /// The production ladder at `at`: every rung comes from this one call, so
 /// the ordinary fee and the admission rate are priced at the same state by
 /// construction.
@@ -416,6 +429,29 @@ fn ladder_at(at: &FeePoint<'_>) -> FeeLadder {
     let base_reward = base_block_reward(at.already_generated, at.params)
         .expect("sim neutral trajectory stays within the arithmetic domain");
     let correction = fee_correction(at.volume, at.sigma_scaled, at.burn_pct_scaled, at.params);
+    #[cfg(test)]
+    let correction = match at.floor {
+        Floor::Current => correction,
+        Floor::Unity => shekyl_economics::fee::FeeCorrection::UNITY,
+        Floor::Flat(rate) => {
+            // Freeze the entire ladder at the zone. Invert its integer
+            // floor once, without changing the actual reward or penalty.
+            let zone = at.params.full_reward_zone;
+            let reference = at.relay.ref_tx_weight;
+            let virtual_reward =
+                (u128::from(rate) * u128::from(zone).pow(2)).div_ceil(u128::from(reference));
+            let ladder = corrected_fee_ladder(
+                u64::try_from(virtual_reward).unwrap(),
+                zone,
+                reference,
+                shekyl_economics::fee::FeeCorrection::UNITY,
+                at.params,
+                at.relay,
+            );
+            assert_eq!(ladder.economy, rate);
+            return ladder;
+        }
+    };
     corrected_fee_ladder(
         base_reward,
         at.long_term_median,
@@ -447,6 +483,8 @@ mod tests {
 
     fn point(already_generated: u64, params: &EconomicParams) -> FeePoint<'_> {
         FeePoint {
+            #[cfg(test)]
+            floor: crate::fee_model::Floor::Current,
             already_generated,
             volume: TxVolume::per_block(params.tx_volume_baseline),
             long_term_median: params.full_reward_zone,

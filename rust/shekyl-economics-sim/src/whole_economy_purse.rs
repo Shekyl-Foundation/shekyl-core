@@ -17,6 +17,9 @@ use shekyl_archival_retention::SettlementSchedule;
 use std::collections::BTreeMap;
 use std::path::Path;
 
+#[path = "fixed_fees.rs"]
+mod fixed_fees;
+
 #[path = "volume_decision.rs"]
 mod volume;
 
