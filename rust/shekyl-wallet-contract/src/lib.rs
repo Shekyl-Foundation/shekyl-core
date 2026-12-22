@@ -31,6 +31,7 @@ pub mod transfer_id;
 mod transfer_state;
 
 pub use staking_wire::{
-    StakingOutcome, StakingOutcomeFunds, StakingRecordKind, StakingRecordState,
+    StakeStageWord, StakeVerbWord, StakingOutcome, StakingOutcomeFunds, StakingRecordKind,
+    StakingRecordState,
 };
 pub use transfer_state::{outgoing_transfer_state_of, TransferState};

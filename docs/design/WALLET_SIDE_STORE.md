@@ -636,7 +636,7 @@ Per-wallet siblings, from `shekyl-engine-file/src/paths.rs`.
 | File | State | What it reveals **without the password** |
 | --- | --- | --- |
 | `.wallet.keys`, `.wallet` | Sealed | Nothing about `P` |
-| `.wallet.pscan`, `.wallet.pending` | Sealed, **same** region-2 envelope with distinct `PayloadKind`s (`handle.rs:641`, `:712`) | *Contents:* nothing. **Existence:** written only once `P`-scan starts (`pscan/start.rs:331`, `:454`), so their presence says **"this wallet has staked"** — not which persona |
+| `.wallet.pscan`, `.wallet.pending`, `.wallet.outcomes` | Sealed, **same** region-2 envelope with distinct `PayloadKind`s (`payload.rs`) | *Contents:* nothing. **Existence:** written only once the wallet stakes, so their presence says **"this wallet has staked"** — not which persona. `.wallet.pending` exists only while a stake, claim or release is in progress, and `.wallet.outcomes` while an ending is kept, so each says that too |
 | `.wallet.curvetree` | **Plaintext** | **`P`**, through the pins (`WSS-18`). The known gap |
 | **Log file** (`--log-file`, mode `0600`) | **Plaintext** | **Nothing about `P`** — the released shard ids at `info` (`serve_set_source.rs:261-263`) that matched the chain's bond history were replaced by counts in PR #793, which also added the standing guard that keeps them out (`WSS-20`). **Closed** |
 | `.wallet.tor/` | Tor's own persistent state (entry guards, DQ-T0.7) | **Nothing about `P` — measured, not assumed (§6.2.7).** The pinned Tor records **no per-hosted-service data**: `state` holds only `Guard`, `CircuitBuildTimeBin`, `TotalBuildTimes`, `Dormant`, `LastWritten`, `TorVersion`; `keys/` stays empty; and the onion address appears nowhere under the data directory, nor in Tor's own log at `notice` **or** `info`. Residual: the directory's **existence** says the wallet ran Tor — `WSS-15`'s class |
@@ -648,8 +648,9 @@ Per-wallet siblings, from `shekyl-engine-file/src/paths.rs`.
    **strip the ids from the log** (count only, plus a test that no
    `P`-correlated id reaches a log at any level) and **seal the store**. The
    first landed in PR #793; **the store's seal is still owed.**
-2. **The existence of `.pscan` / `.pending` is an accepted residual.** It
-   reveals that the wallet has staked, not which persona — the same class as a
+2. **The existence of `.pscan`, `.pending` and `.outcomes` is an accepted
+   residual.** It reveals that the wallet has staked, and whether something is
+   in progress, not which persona — the same class as a
    multi-gigabyte store's existence, already accepted at `WSS-15`. **Recorded,
    not mitigated.**
 3. **The Tor `state` file question is CLOSED — the check was run** (§6.2.7):
@@ -990,9 +991,9 @@ entering it, and the shard's rows digest (§6.4.5; `ShardClose`,
 pinned to those records by hash and by continuity, places the transactions
 from the sealed total, and must land on the sealed total at the close
 (`stake_engine/fill.rs`). A scan halted on a break leaves the fill without
-the final shards it needs, so the fill refuses (`-29538
-STAKE_SCAN_BEHIND`). A walk off the scanned chain, or totals that do not
-match the sealed ones, refuses `-29540 STAKE_DAEMON_MISMATCH`. Either way
+the final shards it needs, so the fill waits (`PlanWait::ScanBehind`). A
+walk off the scanned chain, or totals that do not match the sealed ones,
+is a wait that names the node (`PlanWait::NodeMismatch`). Either way
 nothing is written and nothing is bonded.
 
 `c₀`, the cumulative length before shard `k`'s first transaction that carries
@@ -1320,12 +1321,12 @@ during the freeze epoch, before the post is admissible (§6.5.2).
   process's reorg cap below the claimed tip (`ClosedUniverse::final_before`
   for the next block), read from the sealed fold. A `CompleteTree` bond owes
   every final shard, and its fill needs the scan to have verified that far
-  (`-29538 STAKE_SCAN_BEHIND`). A market bond's named shards must each be
+  (`PlanWait::ScanBehind`). A market bond's named shards must each be
   final. The P-scan's production horizon reads the same latched cap.
-- **Where it runs.** `first_stake` takes the wallet's daemon target and
-  fills after the preflight funding sweep and before the durable point, so
-  a fill refusal is W1-clean. Each refusal has its own code, `-29538…-29544`
-  (`wallet_rpc.yaml`).
+- **Where it runs.** The stake engine's gather fills the store after the
+  request is saved and before anything is funded
+  (`MARKET_STAKE_ENTRY.md` SL-D11, `stake_engine/open_stake.rs`). A fill
+  that cannot finish is a wait `staking_info` shows, and is tried again.
 - **The support deadline.** The body-store leg runs a pass on every chain
   advance, one pass at a time, on its own runner task. A newly final shard
   is pulled at the first pass after the scan's fold shows it final, so a

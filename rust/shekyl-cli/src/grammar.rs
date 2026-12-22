@@ -215,6 +215,8 @@ fn parse_ready(id: CommandId, tail: Tail<'_>, args: &[&str]) -> ResolvedCommand 
         StakeRelease => parse_yes_only(id, args, |yes| ResolvedCommand::Unstake { yes }),
         StakeCollect => parse_yes_only(id, args, |yes| ResolvedCommand::CollectUnstaked { yes }),
         StakeJoin => parse_stake_join(args),
+        StakeConfirm => parse_yes_only(id, args, |yes| ResolvedCommand::StakeConfirm { yes }),
+        StakeCancel => bare(id, args, ResolvedCommand::StakeCancel),
         StakeAcknowledge => one_word(id, args, parse_stake_acknowledge),
         ShardListAll => bare(id, args, ResolvedCommand::ShardListAll),
         ShardListMine => bare(id, args, ResolvedCommand::ShardListMine),

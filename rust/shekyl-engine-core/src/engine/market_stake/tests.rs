@@ -16,10 +16,11 @@ use shekyl_types::{BlockCount, BlockHeight, ChainCount, ShardId};
 use shekyl_units::AtomicUnits;
 
 use super::{
-    choose, AdmissionClock, ChosenStake, InvalidShardChoice, NothingToBond, ShardChoice,
-    ShardNotReady, StakeQuote, StakeRequest,
+    authorize_stake_funding, choose, AdmissionClock, ChosenStake, InvalidShardChoice,
+    NothingToBond, ShardChoice, ShardNotReady, StakeQuote, StakeRequest,
 };
 use crate::engine::bond_orchestrator::{bond_fee_estimates, price_stake, StakeError};
+use crate::engine::error::SendError;
 use crate::engine::p_lane_fee::{funding_send_fee, StakeRequirement};
 use crate::engine::traits::daemon::UnfinalRow;
 use crate::engine::traits::{CoverageRow, FeeEstimates, ShardCoverage};
@@ -197,6 +198,51 @@ fn send_fee() -> AtomicUnits {
     })
     .expect("the rate validates");
     funding_send_fee(estimates, shekyl_tx_weight::ProofLayers::ONE).expect("the fee fits")
+}
+
+/// A balance that covers the stake and not the padding it may draw, or not
+/// the fee that sends it, is refused: the padding is drawn after the shards
+/// are here, and a stake saved or confirmed on such a balance would gather
+/// them all and then end for want of money. An agreed amount below what the
+/// set costs is that refusal, not a short balance. Red edits: check the
+/// amount alone; leave out the fee; skip the amount check.
+#[test]
+fn a_balance_must_cover_the_padding_and_the_fee() {
+    let table = coverage(vec![priced(1, 1)], Vec::new());
+    let stake = chosen(&named(&[1]), &table).expect("final and priced");
+    let fee = send_fee();
+    assert!(fee > AtomicUnits::ZERO);
+    let agreed = stake.amount;
+    let required =
+        agreed.to_raw() + StakeQuote::of(&stake, fee, clock()).padding_max.to_raw() + fee.to_raw();
+    let funds = |raw| {
+        authorize_stake_funding(
+            agreed,
+            stake.requirement.total(),
+            fee,
+            AtomicUnits::from_raw(raw),
+        )
+    };
+    assert!(funds(required).is_ok());
+    for short in [required - 1, required - fee.to_raw(), agreed.to_raw()] {
+        match funds(short) {
+            Err(StakeError::FundingBuild(SendError::InsufficientFunds {
+                needed: told,
+                available,
+            })) => assert_eq!((told, available), (required, short)),
+            other => panic!("a balance of {short} is short: {other:?}"),
+        }
+    }
+    let short_agreed = AtomicUnits::from_raw(agreed.to_raw() - 1);
+    assert!(matches!(
+        authorize_stake_funding(
+            short_agreed,
+            stake.requirement.total(),
+            fee,
+            AtomicUnits::from_raw(required)
+        ),
+        Err(StakeError::AmountCannotBond { .. })
+    ));
 }
 
 /// The quote names every fee of the stake's life at today's rate (Rick,

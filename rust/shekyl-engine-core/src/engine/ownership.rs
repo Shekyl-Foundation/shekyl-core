@@ -76,6 +76,7 @@
 //! remains the fallback — for an output the wallet did not build, and for a
 //! restart between a transaction's mining and the scan's confirmation.
 
+use super::pscan::pending_file::open_pending_records;
 use crate::engine::{
     curve_tree_actor::{CurveTreeHandle, OfferOwned, OfferReply},
     diagnostics::{DiagnosticSink, RefreshDiagnostic},
@@ -397,24 +398,12 @@ impl PersonaSeals<'_> {
     /// the output is still registered from the scan seal later. An
     /// unreadable seal is `None`, as for [`Self::funding_outputs`].
     fn expected_outputs(&self) -> Option<Vec<ExpectedOutput>> {
-        use shekyl_engine_state::pending_post_block::PendingPostBlock;
-
-        let sealed = self
-            .file
-            .open_pending_posts(self.wrap.as_bytes())
-            .map_err(|e| e.to_string())
-            .and_then(|body| {
-                body.map(|bytes| {
-                    PendingPostBlock::from_postcard_bytes(&bytes).map_err(|e| e.to_string())
-                })
-                .transpose()
-            });
-        let block = match sealed {
+        let block = match open_pending_records(self.file, self.wrap.as_bytes()) {
             Ok(Some(block)) => block,
             Ok(None) => return Some(Vec::new()),
-            Err(detail) => {
+            Err(error) => {
                 tracing::warn!(
-                    %detail,
+                    %error,
                     "curve tree: the persona's pending seal could not be read; \
                      the outputs of its unconfirmed transactions are not \
                      expected, and nothing is swept, until it reads"

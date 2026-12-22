@@ -18,7 +18,7 @@
 //! premise was refuted, not rescheduled). This method still fires once
 //! per caller intent, never on a loop of its own — the leg is the caller.
 //!
-//! Mirrors [`Engine::seal_bond_plan`](super::bond_orchestrator)'s shape:
+//! Mirrors [`Engine::bond_funding_at`](super::bond_orchestrator)'s shape:
 //! a self-arc method that clones its actor handles under one brief read
 //! lock, loads the sealed P-scan state and the live reservation set through
 //! the same independent stores the bond path uses, and hands everything to
@@ -77,7 +77,6 @@ use super::error::AmbiguousErrorKind;
 use super::prpc::WalletChainReader;
 use super::pscan::block_source::daemon_claimed_tip;
 use super::pscan::seal_basis::{load_seal_basis, SealBasisError};
-use super::pscan::start::pending_post_store_for_engine;
 use super::signer::EngineSignerKind;
 use super::stake_engine::{AssembledEmissionClaim, PSlot, StakeEngineError};
 use super::traits::{
@@ -262,7 +261,7 @@ impl EmissionClaimRequestError {
     }
 }
 
-#[allow(private_bounds)] // same Engine-trait privacy posture as seal_bond_plan
+#[allow(private_bounds)] // same Engine-trait privacy posture as start_pscan_with
 impl<S, D, L, E, R, P> Engine<S, D, L, E, R, P, WalletFile>
 where
     S: EngineSignerKind + Send + Sync + 'static,
@@ -298,8 +297,8 @@ where
         pruning_landed: &SpentRecordsDurablyPruned,
     ) -> Result<EmissionClaimReceipt, EmissionClaimRequestError> {
         // Brief read: clone the actor handles + the ledger snapshot the
-        // pipeline needs (same discipline as seal_bond_plan).
-        let (daemon, stake, curve_tree, pending_gate, snapshot) = {
+        // pipeline needs (same discipline as the stake's due sign).
+        let (daemon, stake, curve_tree, pending_gate, store, snapshot) = {
             let g = self_arc.read().await;
             let stake = g
                 .stake_handle()
@@ -309,11 +308,11 @@ where
                 stake,
                 g.curve_tree.clone(),
                 g.pending_gate.clone(),
+                g.pending_store(),
                 g.ledger.snapshot(),
             )
         };
         let block_hash_at = move |h: BlockHeight| snapshot.block_hash_at(h);
-        let store = pending_post_store_for_engine(self_arc.clone(), pending_gate.clone());
 
         // Three independent reads, joined: the claimant identity (a pure
         // actor projection — module docs; never a caller-supplied id that

@@ -7,6 +7,7 @@
 
 use std::collections::HashSet;
 use std::future::Future;
+use std::num::NonZeroUsize;
 
 use shekyl_curve_tree::{BlockHash, BlockHeight, CurveTreeRoot, ReferenceBlock};
 
@@ -528,6 +529,16 @@ where
             unsubmitted,
             submitting: state.in_flight.len(),
         }
+    }
+
+    fn when_idle<T>(&self, act: impl FnOnce() -> T) -> Result<T, NonZeroUsize> {
+        let state = self.state.lock().expect("pending-tx state lock poisoned");
+        if let Some(reservations) = NonZeroUsize::new(state.reservations()) {
+            return Err(reservations);
+        }
+        let done = act();
+        drop(state);
+        Ok(done)
     }
 
     #[cfg(test)]

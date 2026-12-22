@@ -25,7 +25,7 @@ use shekyl_engine_core::{
 };
 use shekyl_engine_file::paths::keys_path_from;
 use shekyl_engine_file::SafetyOverrides;
-use shekyl_wallet_contract::stake_request::StakeChoiceParams;
+use shekyl_wallet_contract::stake_request::{StakeChoiceParams, StakePosture};
 use shekyl_wallet_contract::StakingRecordState;
 use tokio::sync::RwLock;
 use zeroize::Zeroizing;
@@ -450,6 +450,9 @@ async fn take_and_close_tenant(
         (name, shared, tasks, tor_file)
     };
     tasks.shutdown().await;
+    // Nothing funds a stake while the wallet saves and closes; a close that
+    // does not complete takes the stake up again in `restart_tasks`.
+    StakeFacade::pause_stake(&shared).await;
     let lock = match Arc::try_unwrap(shared) {
         Ok(lock) => lock,
         Err(shared) => {
@@ -497,6 +500,7 @@ pub(crate) async fn close_for_shutdown(tenants: &tokio::sync::Mutex<TenantState>
         return;
     };
     tasks.shutdown().await;
+    StakeFacade::pause_stake(&shared).await;
     match Arc::try_unwrap(shared) {
         Ok(lock) => {
             let engine = lock.into_inner();
@@ -636,6 +640,23 @@ pub(crate) fn make_daemon(
     Ok(DaemonClient::verifying(rpc, DaemonExpectation { network }))
 }
 
+/// Close the engine of an open that was aborted after its tasks stopped.
+///
+/// Its owners share the wallet file, so dropping the engine would leave the
+/// file locked until the last of them had stopped on its own, and an open
+/// tried again at once would be refused. Nothing is written: the wallet was
+/// never recorded as open.
+async fn release_aborted(shared: SharedEngine) {
+    StakeFacade::pause_stake(&shared).await;
+    match Arc::try_unwrap(shared) {
+        Ok(lock) => lock.into_inner().release().await,
+        Err(_still_held) => tracing::error!(
+            "a wallet whose open was aborted is still held by a task; its file stays \
+             locked until that task ends"
+        ),
+    }
+}
+
 /// Wrap a freshly opened / created engine in its shared arc — via
 /// [`Engine::into_shared`], which spawns the cadence driver as a structural
 /// consequence of the wrap (`ENGINE_CADENCE_DRIVER.md` §1) — and, for a
@@ -675,6 +696,7 @@ async fn wrap_and_start_tasks(
             // open must take it down *and await it*, for the same reason the
             // serving-abort path below awaits the P-scan.
             cadence.shutdown().await;
+            release_aborted(shared).await;
             return Err(e.into());
         }
     };
@@ -713,6 +735,7 @@ async fn wrap_and_start_tasks(
                 "a staker's serving host could not be started; aborting the open \
                  (fail-closed — holdings that are not served accrue misses toward a slash)"
             );
+            release_aborted(shared).await;
             return Err(e.into());
         }
     }
@@ -746,9 +769,9 @@ struct StakeParams {
     /// *bounded* posture — a defaulted parameter that could land on the
     /// unbounded one is the §9.1 footgun this round exists to close.
     #[serde(default)]
-    posture: StakePostureParam,
+    posture: StakePosture,
     /// D-4's acknowledgment gate: required `true` for
-    /// [`StakePostureParam::SupportCompleteTree`], ignored for market.
+    /// [`StakePosture::SupportCompleteTree`], ignored for market.
     ///
     /// Not a validation nicety — the refusal it guards *is* the warning
     /// (see [`FOUNDATION_POSTURE_WARNING`](crate::FOUNDATION_POSTURE_WARNING)), so a client either shows the
@@ -758,20 +781,6 @@ struct StakeParams {
     /// a check the GUI could forget.
     #[serde(default)]
     acknowledge_non_earning_unbounded: bool,
-}
-
-/// The wire spelling of [`StakeRequest`]'s two arms, kept separate from the engine
-/// enum so the JSON contract and the engine's type can evolve without
-/// either silently redefining the other.
-#[derive(Debug, Default, Clone, Copy, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-enum StakePostureParam {
-    /// Ordinary market staking — the default, and the bounded obligation.
-    #[default]
-    Market,
-    /// The Foundation whole-corpus backstop; reachable only with the
-    /// acknowledgment.
-    SupportCompleteTree,
 }
 
 /// `stake` — stake at the next persona (`SINGLE_STAKE_ENTRY.md` SV-Q1), on
@@ -814,11 +823,11 @@ pub(crate) async fn stake(
     // dance would close a working wallet to tell someone what they were
     // about to agree to.
     let request = match (p.posture, p.acknowledge_non_earning_unbounded) {
-        (StakePostureParam::Market, _) => StakeRequest::Market(p.choice.into_market()?),
-        (StakePostureParam::SupportCompleteTree, true) => StakeRequest::SupportCompleteTree {
+        (StakePosture::Market, _) => StakeRequest::Market(p.choice.into_market()?),
+        (StakePosture::SupportCompleteTree, true) => StakeRequest::SupportCompleteTree {
             amount: p.choice.into_complete_tree_amount()?,
         },
-        (StakePostureParam::SupportCompleteTree, false) => {
+        (StakePosture::SupportCompleteTree, false) => {
             return Err(WalletRpcError::StakeFoundationUnacknowledged)
         }
     };
@@ -893,11 +902,10 @@ pub(crate) async fn stake(
 
     Ok(json!({
         "slot": outcome.p_slot,
-        "funding_tx": hex::encode(outcome.funding_tx.as_bytes()),
         // The shards the bond will hold (SL-D9); empty for a complete tree.
         "shard": outcome.shard_ids,
-        // The planned record's state, the word `staking_info` reads for it.
-        "state": StakingRecordState::Pending.as_str(),
+        // The saved stake's state, the word `staking_info` reads for it.
+        "state": StakingRecordState::Gathering.as_str(),
     }))
 }
 
@@ -1164,7 +1172,9 @@ async fn restart_tasks(shared: &SharedEngine, tor_file: &TorFile) -> OpenTasks {
 #[cfg(test)]
 mod tests {
     use super::{
-        close_wallet, create_wallet, open_wallet, restore_wallet, stake, take_and_close_tenant,
+        close_wallet, create_wallet, keys_path_from, make_daemon, open_wallet, restore_wallet,
+        stake, take_and_close_tenant, wrap_and_start_tasks, Credentials, Engine, OpenedEngine,
+        SafetyOverrides, SoloSigner,
     };
     use crate::error::WalletRpcErrorCode;
     use crate::tenant::{AtTip, TenantState};
@@ -1204,6 +1214,78 @@ mod tests {
 
     async fn assert_pscan(tenants: &Mutex<TenantState>, expected: bool, ctx: &str) {
         assert_eq!(tenants.lock().await.tenant.has_pscan(), expected, "{ctx}");
+    }
+
+    /// A wallet with a claim in progress that another version wrote refuses
+    /// the open with its own code (Rick, 2026-12-19): the data names that
+    /// file, the sentence says to leave it where it is, and it is still there
+    /// afterwards. The wallet has no staking flag, which is not asked.
+    /// Red edit: map the open's refusal to `-29530`.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn stakes_in_progress_from_another_version_refuse_the_open_and_stay() {
+        use shekyl_engine_state::pending_post_block::SealAdmission;
+        use shekyl_engine_state::{
+            PendingEmissionClaim, PendingPostBlock, PendingPostState, PENDING_POST_VERSION,
+        };
+        use shekyl_types::{BlockHeight, ChainCount, PCanonicalId};
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let tenants = tenants_in(dir.path());
+        let named = json!({"name": "held", "password": "pw"});
+        create_wallet(&tenants, &named, fast_kdf())
+            .await
+            .expect("create");
+        close_wallet(&tenants, &json!({})).await.expect("close");
+
+        let mut block = PendingPostBlock::empty();
+        let claim = PendingEmissionClaim {
+            persona: PCanonicalId::from_bytes([7; 32]),
+            tx_bytes: vec![7; 4],
+            spent_gindexes: Vec::new(),
+            state: PendingPostState::Pending,
+            reference_height: BlockHeight::from_raw(1_000),
+            terminal: None,
+        };
+        let admitted = block.seal_claim(claim, ChainCount::from_raw(1_006), 0);
+        assert_eq!(admitted, SealAdmission::Admit);
+        let mut body = block.to_postcard_bytes().expect("encode");
+        // The format version is the body's first varint, one byte long.
+        assert_eq!(u32::from(body[0]), PENDING_POST_VERSION);
+        body[0] -= 1;
+        let path = {
+            let (file, _outcome) = shekyl_engine_file::WalletFile::open(
+                &dir.path().join("held.wallet"),
+                b"pw",
+                Network::Testnet,
+                SafetyOverrides::none(),
+            )
+            .expect("the wallet's file opens");
+            file.save_pending_posts(file.session_wrap_key_region_2(), &body) // pending-post-write-allow
+                .expect("write the claim as the last version did");
+            file.pending_path().to_path_buf()
+        };
+        let written = std::fs::read(&path).expect("the pending file");
+
+        let refused = open_wallet(&tenants, &named)
+            .await
+            .expect_err("the open refuses");
+        assert_eq!(refused.code().as_i32(), -29556);
+        assert_eq!(
+            refused.data(),
+            Some(json!({
+                "file": "held.wallet.pending",
+                "found": PENDING_POST_VERSION - 1,
+                "expected": PENDING_POST_VERSION,
+            }))
+        );
+        let says = refused.message();
+        assert!(says.contains("held.wallet.pending"), "{says}");
+        assert!(says.contains("Do not move or delete it"), "{says}");
+        assert!(says.contains("in the version that wrote it"), "{says}");
+        assert!(!says.contains("Move "), "{says}");
+        let directory = dir.path().display().to_string();
+        assert!(!says.contains(&directory), "{says}");
+        assert_eq!(std::fs::read(&path).expect("still there"), written);
     }
 
     /// Non-staker lifecycle: neither create nor open parks a P-scan handle, and
@@ -1403,6 +1485,97 @@ mod tests {
             .await
             .expect("close shuts the P-scan task down and succeeds (shutdown wiring)");
         assert_pscan(&tenants, false, "close clears the parked handle").await;
+    }
+
+    /// An open aborted after the engine was built frees the wallet's files
+    /// before it answers, so an open tried again at once is not refused as in
+    /// use.
+    ///
+    /// The aborted open runs on a runtime of one thread, and the locks are
+    /// tried with no await after the answer. An owner that was only told to
+    /// stop has not run again by then, and still holds its file: the curve
+    /// tree's, for an engine that is dropped. Red edit: drop the engine
+    /// without releasing it.
+    #[test]
+    fn an_aborted_open_leaves_the_wallet_files_free() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let base = dir.path().join("staker.wallet");
+        // Creating and closing a wallet need a runtime that can block.
+        tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .expect("a runtime")
+            .block_on(async {
+                let tenants = tenants_in(dir.path());
+                create_wallet(
+                    &tenants,
+                    &json!({"name": "staker", "password": "pw"}),
+                    fast_kdf(),
+                )
+                .await
+                .expect("create");
+                {
+                    let shared = crate::tenant::require_open_engine(&tenants)
+                        .await
+                        .expect("open after create");
+                    let engine = shared.read().await;
+                    make_staker_for_test(&engine, 3).expect("a staker");
+                }
+                close_wallet(&tenants, &json!({})).await.expect("close");
+            });
+        std::fs::write(dir.path().join("staker.wallet.pscan"), b"not a scan file")
+            .expect("damage the scan file");
+
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("a runtime")
+            .block_on(async {
+                let daemon =
+                    shekyl_rpc_transport::fake_owner::FakeOwner::absent(Network::Testnet).daemon();
+                let daemon = make_daemon(
+                    &tokio::runtime::Handle::current(),
+                    &daemon,
+                    Network::Testnet,
+                )
+                .expect("a daemon client");
+                let opened = Engine::<SoloSigner>::open_full(
+                    &base,
+                    &Credentials::password_only(b"pw"),
+                    Network::Testnet,
+                    daemon,
+                    SafetyOverrides::none(),
+                )
+                .expect("the engine opens");
+                let OpenedEngine::Loaded(engine) = opened else {
+                    panic!("the saved state loads");
+                };
+                let files = [
+                    keys_path_from(&base),
+                    shekyl_engine_file::paths::curve_tree_store_path_from(&base),
+                ];
+                let held = || {
+                    files.each_ref().map(|path| {
+                        std::fs::OpenOptions::new()
+                            .read(true)
+                            .write(true)
+                            .open(path)
+                            .expect("the wallet's file")
+                            .try_lock()
+                            .is_err()
+                    })
+                };
+                assert_eq!(held(), [true, true], "an open engine holds both files");
+
+                let refused =
+                    wrap_and_start_tasks(engine, &crate::server::TorFile::discover()).await;
+                let held_after = held();
+                assert_eq!(
+                    refused.err().map(|error| error.code()),
+                    Some(WalletRpcErrorCode::StakeStateUnreadable)
+                );
+                assert_eq!(held_after, [false, false], "the answer came with both free");
+            });
     }
 
     /// The `stake` handler end-to-end: the full SA-R1-a intent dance runs

@@ -40,7 +40,8 @@
 //! | [`helpers`] | Shared funding/vout prep, P-secrets, entry-gap draw |
 //! | [`bond_post_assemble`] | Shared prove/sign/encode tail for JoinMarket and Release |
 //! | [`actor`] | `StakeEngine` struct, spawn, inherent methods, Actor |
-//! | [`persona`] | Mint / begin and end serving / identity / PlanBondPost |
+//! | [`persona`] | Mint / begin and end serving / identity |
+//! | [`open_stake`] | A stake from its request to its funding: gather, fund, confirm, cancel, withdraw, stop |
 //! | [`bond`] | AssembleBond (credit policy + identity-key slot) |
 //! | [`release`] | AssembleRelease (debit policy + `bond_spend_sk` slot) |
 //! | [`drain`] | AssembleDrain shell |
@@ -83,6 +84,7 @@ mod drain;
 pub(crate) mod fill;
 mod handle;
 mod helpers;
+mod open_stake;
 mod persona;
 mod retire;
 mod scan;
@@ -124,7 +126,10 @@ pub(crate) use bond::AssembledBondPost;
 pub(crate) use claim::{AssembleEmissionClaim, AssembledEmissionClaim};
 pub(crate) use handle::StakeEngineHandle;
 pub(crate) use helpers::{prepare_funding_inputs, split_across_minimum_outputs};
-pub(crate) use persona::PlannedDelay;
+pub(crate) use open_stake::{
+    ConfirmStake, OpenStakePhase, RequestStake, StakeProgress, WithdrawPlan,
+};
+pub use open_stake::{GatherWait, OpenStakeError};
 
 // `derive_funding_key_image` crosses the boundary for exactly one consumer,
 // `pscan/arm1_fire.rs`, which carries this same gate — so the re-export states

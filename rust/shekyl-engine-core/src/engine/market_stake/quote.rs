@@ -13,7 +13,7 @@ use shekyl_engine_file::WalletFile;
 use shekyl_engine_state::pending_post_block::PlannedPosture;
 use shekyl_standoff::CoverBounds;
 use shekyl_types::archival::SHARD_LENGTH;
-use shekyl_types::{BlockHeight, ChainCount, ShardId};
+use shekyl_types::{BlockHeight, ChainCount};
 use shekyl_units::AtomicUnits;
 use tokio::sync::RwLock;
 
@@ -23,11 +23,10 @@ use crate::engine::bond_orchestrator::{
     bond_fee_estimates, price_stake, probe_entropy, stake_layers, StakeError,
 };
 use crate::engine::curve_tree_actor::CurveTreeHandle;
+use crate::engine::error::SendError;
 use crate::engine::fee_policy::ValidatedFeeEstimates;
 use crate::engine::fee_snapshot::map_daemon_engine_fee_error;
-use crate::engine::holdings_fill::{
-    read_of_rpc, CompleteTreeFillError, FillFailure, MarketFillError,
-};
+use crate::engine::holdings_fill::node_fault;
 use crate::engine::p_lane_fee::{funding_send_fee, StakeRequirement};
 use crate::engine::signer::EngineSignerKind;
 use crate::engine::stake_timing::OsRngGapAdapter;
@@ -42,6 +41,10 @@ use crate::engine::Engine;
 /// [`Self::shard_ids`] at [`Self::amount`] commits to exactly this.
 #[derive(Clone, PartialEq, Eq)]
 pub struct StakeQuote {
+    /// The bond holds every shard, the ones still to close included, and
+    /// [`Self::shard_ids`] is empty. Only a saved stake is quoted so
+    /// ([`Engine::saved_stake_quote`]).
+    pub complete_tree: bool,
     /// The shards the bond would hold, ascending.
     pub shard_ids: Vec<u64>,
     /// The storage they take, in bytes.
@@ -100,15 +103,15 @@ impl StakeQuote {
         clock: AdmissionClock,
     ) -> Self {
         let shard_ids = chosen.holdings.shard_ids.as_slice().to_vec();
-        let shard_count = u64::try_from(shard_ids.len()).expect("a bond's shard count fits in u64");
+        let shard_count = counted_shards(shard_ids.len());
         let params = archival_params();
         let epoch_blocks = clock.schedule.blocks().get();
-        let cover = CoverBounds::of_rung(params.bond_floor_atomic)
-            .expect("the bond floor admits a cover strictly inside it");
+        let padding = padding_bounds();
         Self {
             archival_size: shard_count
                 .checked_mul(SHARD_LENGTH.to_raw())
                 .expect("shard count times shard length fits in u64"),
+            complete_tree: chosen.holdings.kind == HoldingsKind::CompleteTree,
             shard_ids,
             bond_total: chosen.requirement.bond,
             post_fee: chosen.requirement.post_fee,
@@ -116,8 +119,8 @@ impl StakeQuote {
             collect_fee: chosen.requirement.collect_fee,
             funding_fee,
             amount: chosen.amount,
-            padding_min: AtomicUnits::from_raw(cover.least),
-            padding_max: AtomicUnits::from_raw(cover.most),
+            padding_min: AtomicUnits::from_raw(padding.least),
+            padding_max: AtomicUnits::from_raw(padding.most),
             cooldown_blocks: params
                 .release_cooldown_epochs
                 .checked_mul(epoch_blocks)
@@ -131,6 +134,18 @@ impl StakeQuote {
     }
 }
 
+/// The padding a funding can draw: the two ends the quote shows, and the one
+/// the balance must cover.
+fn padding_bounds() -> CoverBounds {
+    CoverBounds::of_rung(archival_params().bond_floor_atomic)
+        .expect("the bond floor admits a cover strictly inside it")
+}
+
+/// A shard list's length as a count. A bond's shard count fits in `u64`.
+pub(crate) fn counted_shards(shards: usize) -> u64 {
+    u64::try_from(shards).expect("a bond's shard count fits in u64")
+}
+
 /// The fee snapshot and the tree depth a stake is priced against, read once
 /// so every set a choice considers, and the funding send, share one view.
 pub(crate) struct StakePricer {
@@ -139,6 +154,22 @@ pub(crate) struct StakePricer {
 }
 
 impl StakePricer {
+    /// Today's rate and the tree's depth. The request, the quote and the
+    /// funding all price through this read.
+    pub(crate) async fn load(
+        daemon: &impl DaemonEngine,
+        curve_tree: &CurveTreeHandle,
+    ) -> Result<Self, StakeError> {
+        let estimates = bond_fee_estimates(
+            daemon
+                .get_fee_estimates()
+                .await
+                .map_err(|e| StakeError::FeeEstimate(map_daemon_engine_fee_error(e)))?,
+        )?;
+        let layers = stake_layers(curve_tree).await?;
+        Ok(Self { estimates, layers })
+    }
+
     /// What `holdings` must carry to bond.
     pub(crate) fn price(
         &self,
@@ -154,19 +185,72 @@ impl StakePricer {
     }
 }
 
-/// A request ready to fill, fund and plan.
+/// Whether the owner may fund a stake of `agreed`.
+///
+/// `agreed` must cover `needed`: the bond and its three fees, before the
+/// padding. The balance must cover `agreed`, the most padding the funding can
+/// draw, and `funding_fee`. The request and the later confirmation both
+/// authorize here, so a short balance is refused while the owner is present.
+/// A stake saved on less would gather every shard and then end
+/// `balance_short` on its own padding.
+pub(crate) fn authorize_stake_funding(
+    agreed: AtomicUnits,
+    needed: AtomicUnits,
+    funding_fee: AtomicUnits,
+    balance: AtomicUnits,
+) -> Result<(), StakeError> {
+    if agreed < needed {
+        return Err(StakeError::AmountCannotBond {
+            amount: agreed.to_raw(),
+            required: needed.to_raw(),
+        });
+    }
+    // A sum past `u64` saturates, and no balance covers it.
+    let required = agreed
+        .to_raw()
+        .saturating_add(padding_bounds().most)
+        .saturating_add(funding_fee.to_raw());
+    if balance.to_raw() < required {
+        return Err(StakeError::FundingBuild(SendError::InsufficientFunds {
+            needed: required,
+            available: balance.to_raw(),
+        }));
+    }
+    Ok(())
+}
+
+/// A request ready to be saved and gathered.
 pub(crate) struct PreparedStake {
     /// The holdings the bond posts.
     pub(crate) holdings: HoldingsDescriptor,
     /// The same obligation as the plan saves it.
     pub(crate) posture: PlannedPosture,
-    /// The stake, before the padding.
+    /// The stake, before the padding. At least [`Self::needed`].
     pub(crate) amount: AtomicUnits,
+    /// What the set costs before the padding: the bond and its three fees.
+    pub(crate) needed: AtomicUnits,
+    /// The least fee of the send that funds the persona
+    /// ([`funding_send_fee`]).
+    pub(crate) funding_fee: AtomicUnits,
     /// The first count the join is admissible at, when it waits for a price.
     pub(crate) admissible_from: Option<ChainCount>,
 }
 
-#[allow(private_bounds)] // same Engine-trait privacy posture as seal_bond_plan
+/// The node's shard list could not be read.
+fn coverage_unread(error: &shekyl_rpc_client::RpcError) -> StakeError {
+    let (fault, detail) = node_fault(error);
+    StakeError::NodeRead { fault, detail }
+}
+
+/// The complete-tree holdings: every shard, none of them named.
+fn complete_tree() -> HoldingsDescriptor {
+    HoldingsDescriptor {
+        kind: HoldingsKind::CompleteTree,
+        shard_ids: ShardSet::empty(),
+    }
+}
+
+#[allow(private_bounds)] // same Engine-trait privacy posture as start_pscan_with
 impl<S, D, L, E, R, P> Engine<S, D, L, E, R, P, WalletFile>
 where
     S: EngineSignerKind + Send + Sync + 'static,
@@ -191,11 +275,70 @@ where
             let g = self_arc.read().await;
             (g.daemon().clone(), g.curve_tree.clone())
         };
-        let pricer = Self::stake_pricer(&daemon, &curve_tree).await?;
+        let pricer = StakePricer::load(&daemon, &curve_tree).await?;
         let clock = AdmissionClock::effective();
         let chosen =
             Self::choose_shards(&daemon, &choice, clock, |holdings| pricer.price(holdings)).await?;
         Ok(StakeQuote::of(&chosen, pricer.funding_fee()?, clock))
+    }
+
+    /// What the saved stake of `amount` would commit the user to now, shown
+    /// again before they agree to it in a later session (SL-D19). Its set is
+    /// the one it was saved with, and its amount is at least the saved one.
+    pub(crate) async fn saved_stake_quote(
+        self_arc: Arc<RwLock<Self>>,
+        posture: PlannedPosture,
+        amount: AtomicUnits,
+    ) -> Result<StakeQuote, StakeError> {
+        let (daemon, curve_tree) = {
+            let g = self_arc.read().await;
+            (g.daemon().clone(), g.curve_tree.clone())
+        };
+        let pricer = StakePricer::load(&daemon, &curve_tree).await?;
+        let funding_fee = pricer.funding_fee()?;
+        let clock = AdmissionClock::effective();
+        let mut quote = match posture {
+            PlannedPosture::Market { shard_ids } => {
+                let named = ShardChoice::Named {
+                    shard_ids,
+                    amount: None,
+                };
+                let chosen =
+                    Self::choose_shards(&daemon, &named, clock, |holdings| pricer.price(holdings))
+                        .await?;
+                StakeQuote::of(&chosen, funding_fee, clock)
+            }
+            PlannedPosture::SupportCompleteTree => {
+                let held = counted_shards(
+                    daemon
+                        .get_shard_coverage()
+                        .await
+                        .map_err(|e| coverage_unread(&e))?
+                        .shards
+                        .len(),
+                );
+                let holdings = complete_tree();
+                let requirement = pricer.price(&holdings)?;
+                StakeQuote {
+                    // What the whole set takes today; it grows with the chain.
+                    archival_size: held.saturating_mul(SHARD_LENGTH.to_raw()),
+                    ..StakeQuote::of(
+                        &ChosenStake {
+                            amount: requirement.total(),
+                            holdings,
+                            requirement,
+                            // The complete tree is outside the reward market.
+                            profit: Some(AtomicUnits::ZERO),
+                            admissible_from: None,
+                        },
+                        funding_fee,
+                        clock,
+                    )
+                }
+            }
+        };
+        quote.amount = quote.amount.max(amount);
+        Ok(quote)
     }
 
     /// Turn a request into the holdings, the money and the wait it comes to.
@@ -204,21 +347,22 @@ where
         curve_tree: &CurveTreeHandle,
         request: StakeRequest,
     ) -> Result<PreparedStake, StakeError> {
-        let pricer = Self::stake_pricer(daemon, curve_tree).await?;
+        let pricer = StakePricer::load(daemon, curve_tree).await?;
+        let funding_fee = pricer.funding_fee()?;
         match request {
             StakeRequest::SupportCompleteTree { amount } => {
-                let holdings = HoldingsDescriptor {
-                    kind: HoldingsKind::CompleteTree,
-                    shard_ids: ShardSet::empty(),
-                };
+                let holdings = complete_tree();
                 let requirement = pricer.price(&holdings)?;
-                if amount < requirement.total() {
+                let needed = requirement.total();
+                if amount < needed {
                     return Err(cannot_bond(amount, &requirement));
                 }
                 Ok(PreparedStake {
                     holdings,
                     posture: PlannedPosture::SupportCompleteTree,
                     amount,
+                    needed,
+                    funding_fee,
                     admissible_from: None,
                 })
             }
@@ -234,26 +378,12 @@ where
                     },
                     holdings: chosen.holdings,
                     amount: chosen.amount,
+                    needed: chosen.requirement.total(),
+                    funding_fee,
                     admissible_from: chosen.admissible_from,
                 })
             }
         }
-    }
-
-    /// Today's rate and the tree's depth, read once so every set a choice
-    /// considers is priced on one view.
-    async fn stake_pricer(
-        daemon: &D,
-        curve_tree: &CurveTreeHandle,
-    ) -> Result<StakePricer, StakeError> {
-        let estimates = bond_fee_estimates(
-            daemon
-                .get_fee_estimates()
-                .await
-                .map_err(|e| StakeError::FeeEstimate(map_daemon_engine_fee_error(e)))?,
-        )?;
-        let layers = stake_layers(curve_tree).await?;
-        Ok(StakePricer { estimates, layers })
     }
 
     async fn choose_shards(
@@ -265,46 +395,8 @@ where
         let coverage = daemon
             .get_shard_coverage()
             .await
-            .map_err(|e| StakeError::Fill(read_of_rpc(&e).into()))?;
+            .map_err(|e| coverage_unread(&e))?;
         probe_entropy()?;
         choose(choice, &coverage, clock, price, &mut OsRngGapAdapter)
-    }
-
-    /// Fill the shards `holdings` owes before anything durable is written
-    /// (`WSS-Q4`).
-    pub(crate) async fn fill_for_request(
-        self_arc: Arc<RwLock<Self>>,
-        holdings: HoldingsDescriptor,
-    ) -> Result<(), StakeError> {
-        match holdings.kind {
-            HoldingsKind::CompleteTree => Self::fill_complete_tree(self_arc, holdings)
-                .await
-                .map(drop)
-                .map_err(StakeError::Fill),
-            HoldingsKind::ShardSetCompact => Self::fill_market(self_arc, holdings)
-                .await
-                .map(drop)
-                .map_err(|e| StakeError::Fill(request_fill_error(e))),
-        }
-    }
-}
-
-/// A market fill's failure as a stake answers it. The node listed every
-/// shard here as final, so a scan that has read past the shard and disagrees
-/// is the node's reply not matching the verified chain.
-fn request_fill_error(e: MarketFillError) -> CompleteTreeFillError {
-    match e {
-        MarketFillError::ScanBehind {
-            scanned, needed, ..
-        } => CompleteTreeFillError::ScanBehind { scanned, needed },
-        MarketFillError::NotFinal { shard } => not_final_here(shard).into(),
-        MarketFillError::Fill(failure) => failure.into(),
-    }
-}
-
-fn not_final_here(shard: ShardId) -> FillFailure {
-    FillFailure::DaemonMismatch {
-        shard,
-        detail: "the node lists it as final, and the persona scan does not".to_owned(),
     }
 }

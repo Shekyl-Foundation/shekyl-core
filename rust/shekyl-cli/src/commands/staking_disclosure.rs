@@ -3,14 +3,14 @@
 // All rights reserved.
 // BSD-3-Clause
 
-//! The terms a market stake shows before the user agrees
+//! The terms a stake shows before the user agrees
 //! (`MARKET_STAKE_ENTRY.md` SL-D10).
 //!
 //! Distinct from `staking_lines`, which prints work already in flight. This
-//! is the disclosure that precedes the send.
+//! is the disclosure that precedes the stake.
 
 use shekyl_units::AtomicUnitsString;
-use shekyl_wallet_rpc::stake_request::StakeQuoteResult;
+use shekyl_wallet_rpc::stake_request::{StakePosture, StakeQuoteResult};
 
 use super::super::format_amount;
 
@@ -46,12 +46,20 @@ pub(super) fn lines(quote: &StakeQuoteResult) -> Vec<String> {
         0 => String::new(),
         rest => format!(" and {rest} more"),
     };
+    let complete_tree = quote.posture == StakePosture::SupportCompleteTree;
     let mut terms = vec![
-        format!(
-            "Storage: {} for as long as you stake, {count} shard{}: {named}{more}.",
-            gigabytes(quote.archival_size),
-            if count == 1 { "" } else { "s" }
-        ),
+        if complete_tree {
+            format!(
+                "Storage: {} today, every shard there is. It grows for as long as you stake.",
+                gigabytes(quote.archival_size)
+            )
+        } else {
+            format!(
+                "Storage: {} for as long as you stake, {count} shard{}: {named}{more}.",
+                gigabytes(quote.archival_size),
+                if count == 1 { "" } else { "s" }
+            )
+        },
         format!(
             "Bond: {} SKL is locked. It returns only after you release the stake and a \
              cooldown of {} blocks (about {} days) has passed, counted from the start of \
@@ -69,10 +77,10 @@ pub(super) fn lines(quote: &StakeQuoteResult) -> Vec<String> {
             money(&quote.collect_fee)
         ),
         format!(
-            "Sent now: {} SKL, plus a privacy amount between {} and {} SKL. Sending it costs \
-             {} SKL at today's rate, or more if it takes several of your coins. The privacy \
-             amount is drawn at random. It stays yours, in your staking balance, as does \
-             anything the bond and the fees do not use.",
+            "Sent: {} SKL once those shards are on this computer, plus a privacy amount \
+             between {} and {} SKL. Sending it costs {} SKL at today's rate, or more if it \
+             takes several of your coins. The privacy amount is drawn at random. It stays \
+             yours, in your staking balance, as does anything the bond and the fees do not use.",
             money(&quote.amount),
             money(&quote.padding_min),
             money(&quote.padding_max),
@@ -84,6 +92,7 @@ pub(super) fn lines(quote: &StakeQuoteResult) -> Vec<String> {
             quote.slash_failure_count, quote.slash_epoch_count
         ),
         match &quote.profit.0 {
+            _ if complete_tree => "Expected pay: none. This stake never earns.".to_owned(),
             Some(profit) => format!(
                 "Expected pay: about {} SKL an epoch (about {} days), if others' service \
                  stays as it is.",
@@ -129,8 +138,9 @@ mod tests {
     /// Red edit: drop a line from [`lines`].
     #[test]
     fn the_disclosure_names_every_term_of_the_stake() {
-        let quote = |pay: serde_json::Value, height: serde_json::Value| {
+        let quote = |posture: &str, pay: serde_json::Value, height: serde_json::Value| {
             serde_json::from_value(serde_json::json!({
+                "posture": posture,
                 "shard": [3, 8],
                 "archival_size": 6_000_000,
                 "bond_total": "1500000000",
@@ -150,7 +160,7 @@ mod tests {
             }))
             .expect("a quote")
         };
-        let said = lines(&quote("4000000".into(), serde_json::Value::Null)).join("\n");
+        let said = lines(&quote("market", "4000000".into(), serde_json::Value::Null)).join("\n");
         for term in [
             "0.006 GB",
             "2 shards: 3 8",
@@ -158,7 +168,9 @@ mod tests {
             "after you release the stake and a cooldown of 20000 blocks (about 28 days)",
             "0.020000000 SKL to post the bond, then 0.030000000 SKL to release it and \
              0.025000000 SKL to collect it",
-            "1.600000000 SKL, plus a privacy amount between 0.000000001 and 0.749999999 SKL",
+            "Storage: 0.006 GB for as long as you stake",
+            "1.600000000 SKL once those shards are on this computer, plus a privacy amount \
+             between 0.000000001 and 0.749999999 SKL",
             "Fees, at today's rate:",
             "Sending it costs 0.015000000 SKL at today's rate",
             "stay online and serve these shards over Tor",
@@ -169,11 +181,26 @@ mod tests {
         }
         assert!(!said.contains("no price yet"), "{said}");
 
-        let said = lines(&quote(serde_json::Value::Null, 41.into())).join("\n");
+        let said = lines(&quote("market", serde_json::Value::Null, 41.into())).join("\n");
         assert!(said.contains("Expected pay: not known yet."), "{said}");
         assert!(
             said.contains("no block before 41 can carry the bond"),
             "{said}"
         );
+
+        // The complete tree earns nothing, and its storage grows with the
+        // chain. Red edit: read the profit first.
+        let said = lines(&quote(
+            "support_complete_tree",
+            "4000000".into(),
+            serde_json::Value::Null,
+        ))
+        .join("\n");
+        for term in [
+            "every shard there is. It grows for as long as you stake.",
+            "Expected pay: none. This stake never earns.",
+        ] {
+            assert!(said.contains(term), "{term:?} is missing from:\n{said}");
+        }
     }
 }

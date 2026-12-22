@@ -30,11 +30,10 @@ use super::types::*;
 
 /// Assemble the **full, broadcast-ready** JoinMarket bond transaction inside
 /// the actor (`ARCHIVAL_BOND_WI2_ASSEMBLY.md` §3.3), at the plan's due block
-/// (`ARCHIVAL_BOND_POST_DELAY.md` BD-Q3). The request's half is
-/// [`PlanBondPost`](crate::engine::stake_engine::persona::PlanBondPost),
-/// which draws the delay and builds nothing.
+/// (`ARCHIVAL_BOND_POST_DELAY.md` BD-Q3). The funding's half is
+/// [`StakeEngine::plan_bond_post`], which draws the delay and builds nothing.
 ///
-/// Carries the same handle + ticket typed contracts as [`PlanBondPost`](crate::engine::stake_engine::persona::PlanBondPost), plus the
+/// Carries the handle and the ticket (typed contracts #2 and #1), plus the
 /// **public** funding contexts the Engine-side orchestrator selected (§3.2)
 /// and path-assembled: records, membership paths, and the tree context. The
 /// spend secrets are **not** in the message — they are re-derived from each

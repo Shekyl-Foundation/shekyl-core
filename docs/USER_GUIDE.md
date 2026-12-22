@@ -857,10 +857,17 @@ or any staking command's name — for usage):
   first two the wallet picks the shards at random and favours the ones that
   most need holders.
   Each shows the storage, the bond, the fees, the rule for losing it and the
-  profit to expect, and asks before anything is sent. It then sends the money,
-  plus a randomized privacy amount that stays yours, to a new staking
-  identity, and the bond is posted automatically once the network confirms
-  the send. Each stake gets a new identity, and one can be starting at a time.
+  profit to expect, and asks before anything is saved.
+  The wallet then collects everything the stake must keep, which can take a
+  while, and `stake` shows how far it is. Once it has everything it sends
+  the money, plus a randomized privacy amount that stays yours, to a new
+  staking identity, and the bond is posted automatically once the network
+  confirms the send. Each stake gets a new identity, and one can be starting
+  at a time.
+- **If the wallet closed, or fees rose, before the money was sent,** nothing
+  has left your balance. `stake` says the stake is ready to fund: `stake
+  confirm` shows the terms again at today's fees and asks. `stake cancel`
+  ends a stake any time before it is funded.
 - **On a new chain there may be nothing to hold yet.** The wallet says so,
   with the height at which the first shard is ready, and sends nothing.
 - **Foundation nodes** add `--archival-complete-tree` to `stake add`, which

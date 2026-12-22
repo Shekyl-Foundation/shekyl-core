@@ -52,7 +52,6 @@ use super::fee_policy::{FeeEstimatorError, ValidatedFeeEstimates};
 use super::fee_snapshot::map_daemon_engine_fee_error;
 use super::pending::TxHash;
 use super::pending_post_gate::{ForegroundSession, UserPendingPost};
-use super::pscan::start::pending_post_store_for_engine;
 use super::signer::EngineSignerKind;
 use super::spend_readiness::unserved;
 use super::traits::{DaemonEngine, EconomicsEngine, LedgerEngine, PendingTxEngine, RefreshEngine};
@@ -332,10 +331,15 @@ where
         // Brief read: the stake handle (refuse a non-staker before any I/O),
         // a daemon clone for the fee quote, and the pending-post write lock
         // for the advisory in-flight read below.
-        let (daemon, stake, pending_gate) = {
+        let (daemon, stake, pending_gate, store) = {
             let g = self_arc.read().await;
             let stake = g.stake_handle().ok_or(DrainToPrincipalError::NotStaker)?;
-            (g.daemon().clone(), stake, g.pending_gate.clone())
+            (
+                g.daemon().clone(),
+                stake,
+                g.pending_gate.clone(),
+                g.pending_store(),
+            )
         };
         // User work always wins (`ENGINE_CADENCE_DRIVER.md` §3): register
         // this user-initiated drain on the foreground gauge for its whole
@@ -372,7 +376,6 @@ where
                 context: "persona identity",
                 detail: e.to_string(),
             })?;
-        let store = pending_post_store_for_engine(self_arc.clone(), pending_gate);
         let already = store
             .read(|block| block.has_live_drain_for(&p_canonical_id))
             .await
@@ -656,7 +659,6 @@ mod tests {
     /// not a hand-built error value.
     #[tokio::test(flavor = "multi_thread")]
     async fn sealed_live_drain_refuses_in_flight_before_the_fee_quote() {
-        use crate::engine::pscan::start::pending_post_store_for_engine;
         use shekyl_engine_state::pending_post_block::{
             PendingDrain, PendingPostState, SealAdmission,
         };
@@ -668,15 +670,14 @@ mod tests {
 
         // Seal a live drain for the active persona, exactly as the dispatch
         // seam would (persona-keyed record; the reservation is the record).
-        let (stake, write_lock) = {
+        let (stake, store) = {
             let g = engine.read().await;
-            (g.stake_handle().expect("staker"), g.pending_gate.clone())
+            (g.stake_handle().expect("staker"), g.pending_store())
         };
         let persona = stake
             .persona_canonical_id(PSlot::from_raw(3))
             .await
             .expect("canonical id");
-        let store = pending_post_store_for_engine(engine.clone(), write_lock);
         let sealed = store
             .mutate(move |block| {
                 let g = block.generation();

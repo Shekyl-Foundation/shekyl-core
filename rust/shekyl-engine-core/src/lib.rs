@@ -24,21 +24,21 @@ pub use engine::payment_requests::{
 };
 pub use engine::{
     AcknowledgeOutcomeError, Capability, CapabilityInput, CollectOutcome, CollectUnstakedError,
-    CompleteTreeFillError, Credentials, CurveTreeIngestFault, DaemonClient, DaemonExpectation,
-    DaemonOp, DiagnosticSink, DrainBalanceReadError, DrainOutcome, DrainToPrincipalError, Engine,
-    EngineCreateParams, EngineSignerKind, FeePriority, FeeTierQuote, FillFailure, GroupDestination,
-    InFlightRecord, InFlightState, InputCount, InvalidShardChoice, IoError, KeyError, LocalRefresh,
-    MalformedKind, Network, NoopDiagnosticSink, NothingToBond, OpenError, OpenedEngine,
+    Credentials, CurveTreeIngestFault, DaemonClient, DaemonExpectation, DaemonOp, DiagnosticSink,
+    DrainBalanceReadError, DrainOutcome, DrainToPrincipalError, Engine, EngineCreateParams,
+    EngineSignerKind, FeePriority, FeeTierQuote, GatherWait, GroupDestination, InFlightRecord,
+    InFlightState, InputCount, InvalidShardChoice, IoError, KeyError, LocalRefresh, MalformedKind,
+    Network, NoopDiagnosticSink, NothingToBond, OpenError, OpenStakeError, OpenedEngine,
     OutputCount, OutstandingReservations, PScanHandle, PScanStartError, PendingTx, PendingTxError,
     PersistenceError, ProtocolErrorKind, RefreshDiagnostic, RefreshError, RefreshHandle,
     RefreshOptions, RefreshPhase, RefreshProgress, RefreshReorgEvent, RefreshSummary,
     ReportedOutcome, ReservationId, ScannableBlock, SendError, ShardAlarm, ShardAlarmCause,
-    ShardAlarmReport, ShardCheck, ShardChoice, ShardNotReady, ShardRefill, SignerFault, SoloSigner,
-    StakeError, StakeOutcome, StakeQuote, StakeRequest, StakedBalance, StakedOutput,
-    StakingLedgerSnapshot, StakingReadError, StakingReadView, StateWrapKey, SubmitOutcome,
-    SubmitReceipt, SuppressedClass, SweepPass, TracingDiagnosticSink, TxDestination, TxHash,
-    TxRecipient, TxRecipientSummary, TxRequest, TxShapeEstimate, UnstakeError, UnstakeOutcome,
-    ViewMaterial, DAEMON_METHODS,
+    ShardAlarmReport, ShardCheck, ShardChoice, ShardNotReady, ShardProgress, ShardRefill,
+    SignerFault, SoloSigner, StageMismatch, StageNow, StageVerb, StakeError, StakeOutcome,
+    StakeQuote, StakeRequest, StakedBalance, StakedOutput, StakingLedgerSnapshot, StakingReadError,
+    StakingReadView, StateWrapKey, SubmitOutcome, SubmitReceipt, SuppressedClass, SweepPass,
+    TracingDiagnosticSink, TxDestination, TxHash, TxRecipient, TxRecipientSummary, TxRequest,
+    TxShapeEstimate, UnstakeError, UnstakeOutcome, ViewMaterial, DAEMON_METHODS,
 };
 /// The MS-5 multisig signer marker — only present under `--features multisig`.
 #[cfg(feature = "multisig")]
