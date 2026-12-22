@@ -36,6 +36,8 @@ not projected). The input-count cells are `shekyl-wire`'s
 | `block_weight_full_reward_zone_bytes` | the block verify at the zone's fill |
 | `fcmp_max_inputs_per_tx` | the verify cost by input count, through the derived cap |
 | `fcmp_max_tree_depth` | the verify cost past depth 7, through the derived maximum (14) |
+| `pi4_hybrid_sig_1in_ms` | the hybrid signature verify (`block_connect_terms/pqc_per_input`) at the 1-input shape, in the door's session with every embargo cell (`ICD-R5`) |
+| `pi4_hybrid_sig_22in_ms` | the same term at the 22-input shape |
 
 ## 2. The serve path (`BA-T5`)
 

@@ -338,10 +338,7 @@ stale_through = [
   { through = "8b24038d1be2a9f0b131b876a1ba8d3a5dc5486f", note = "d1bd210b45 and 8b24038d1b (the first-party close-out, #1797): a dated line in shekyl-ec-gadgets' README, and in shekyl-curve-tree's assemble.rs module doc the prover's Path is cited at shekyl-fcmp-membership/src/prover/mod.rs instead of a deleted path. Docs and a comment only: no compiled item changes, so no source the cost reads changed. Not re-measured; the rows stay stale." },
   { through = "1b27028b4684b00e09db23ba1d91894fc69b2ac5", note = "#1838: fips204 moves from the retired Shekyl fork of 0.5.0 to the crates.io release 0.5.1, and this path set's spec gains rust/.cargo/crypto-closure.toml, the record every registry crate it runs on moves through, so it hears that record's history through this commit at once. 0.5.1 changes the ML-DSA-65 verify the hybrid signature term prices: inv_ntt reduces its own input in place of its callers' reductions. That stales pi4_hybrid_sig_1in_ms and pi4_hybrid_sig_22in_ms at this commit; the surge-factor and zone rows were stale already and stay stale. The record's earlier history is reviews, the crypto closure's admissions and the fork's pins, which the rows already captured or which stale nothing new here." },
   { through = "8f0a19dcda20fe90f5dd4290483c2b527e08e55c", note = "8f0a19dcda (SL-D13's fixed post, release and claim shapes, #1908): on this path set, three doc comments in shekyl-chain-rules' rules/proofs.rs, which call a claim's inputs its spends instead of its fee inputs. No compiled item changes, so no source the cost reads changed. Not re-measured; the rows stay stale." },
-]
-cleared = [
-  { through = "fad96334db4d9ebf1cc9a500e59b6e195aa68c47", reason = "fad96334db (the leaf check): shekyl-fcmp's tree.rs gains is_canonical_selene_scalar, a public name for the scalar decode it already ran. No prove or verify step calls it, and nothing this set prices moves." },
-  { through = "8f0a19dcda20fe90f5dd4290483c2b527e08e55c", reason = "8f0a19dcda (SL-D13's fixed post, release and claim shapes, #1908): on this path set, three doc comments in shekyl-chain-rules' rules/proofs.rs, which call a claim's inputs its spends instead of its fee inputs. No compiled item changes, so no source the cost reads changed. Not re-measured." },
+  { through = "83264a17f707875aa31e38818828760e63251e17", note = "83264a17f7: fips204 moves from 0.5.1 to 0.5.2 (RUSTSEC-2026-0707). 0.5.2 changes code the ML-DSA-65 verify the hybrid signature term prices: the sign masks of full_reduce32, center_mod, infinity_norm and decompose (use_hint) come through neg_mask, a shift behind core::hint::black_box, which keeps the optimizer from folding or vectorizing through them. The outputs are unchanged and the cost may move. That stales pi4_hybrid_sig_1in_ms and pi4_hybrid_sig_22in_ms at this commit; the surge-factor and zone rows were stale already and stay stale." },
 ]
 
 [[constant]]
@@ -556,12 +553,15 @@ name = "pi4_hybrid_sig_1in_ms"
 defined_in = "rust/shekyl-relay-privacy/src/verify_cost/door.rs"
 needle = "pub(super) const PI4_HYBRID_SIG_1IN_MS: f64 = 0.99527;"
 measured_by = ["BA-T10"]
-status = "current"
+status = "stale"
 compiler_built = true
+stale_since = "83264a17f707875aa31e38818828760e63251e17"
+carrier = "BA-T10, the door's floor session (ICD-R5: every embargo cell and its terms in one session on one binary). fips204 0.5.2 (83264a17f7, RUSTSEC-2026-0707) puts the sign masks of the ML-DSA-65 verify this term times behind core::hint::black_box; the session re-runs on the floor device at 0.5.2, with CA-3's registered timing run (CRYPTO_AUDIT.md §3.2) in the same claim."
 capture = "docs/benchmarks/relay_admission_verify_pi4_rust_20261214T032049Z.txt"
 capture_rev = "90bc1e5c3274bd38fffada25d111ddc82a30dd8f"
 rev_source = "capture header. pqc_per_input at the 1-input 2-output shape, on fips204 0.5.1, in the door's floor session (2026-12-14) with the cells it composes into."
 path_set = "block-weight"
+disposition = "floor"
 
 
 [[constant]]
@@ -569,12 +569,15 @@ name = "pi4_hybrid_sig_22in_ms"
 defined_in = "rust/shekyl-relay-privacy/src/verify_cost/door.rs"
 needle = "pub(super) const PI4_HYBRID_SIG_22IN_MS: f64 = 0.99461;"
 measured_by = ["BA-T10"]
-status = "current"
+status = "stale"
 compiler_built = true
+stale_since = "83264a17f707875aa31e38818828760e63251e17"
+carrier = "BA-T10, the door's floor session (ICD-R5: every embargo cell and its terms in one session on one binary). fips204 0.5.2 (83264a17f7, RUSTSEC-2026-0707) puts the sign masks of the ML-DSA-65 verify this term times behind core::hint::black_box; the session re-runs on the floor device at 0.5.2, with CA-3's registered timing run (CRYPTO_AUDIT.md §3.2) in the same claim."
 capture = "docs/benchmarks/relay_admission_verify_pi4_rust_20261214T032049Z.txt"
 capture_rev = "90bc1e5c3274bd38fffada25d111ddc82a30dd8f"
 rev_source = "capture header. pqc_per_input at the tail shape, which at the derived cap is 22 inputs. Same session as the cells; the cells take the larger of this reading and the 1-input one."
 path_set = "block-weight"
+disposition = "floor"
 
 
 [[constant]]
