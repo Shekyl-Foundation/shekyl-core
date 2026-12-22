@@ -11,24 +11,29 @@
 //! message's first cell carries the 6-byte message header once. The layout
 //! is `docs/design/LINK_LAYER_LAYOUT.md`.
 //!
-//! # What is here (slice 1)
+//! # What is here
 //!
-//! The cell codec (`docs/design/LINK_LAYER_SLICE_1_BRIEF.md`):
+//! The cell codec (slice 1, `docs/design/LINK_LAYER_SLICE_1_BRIEF.md`):
 //!
 //! - [`cell`]: the cell header ([`CellLength`], [`Flags`], [`MessageId`]),
 //!   [`decode`] over a stream's bytes and [`CellHeader::for_body`] for a
 //!   sender;
-//! - [`message`]: the message header ([`Command`], [`Declared`]);
-//! - [`budget`]: [`Cap`] and [`Charge`], the types admission turns a
-//!   [`Declared`] into. They are staged for slice 2, the receive side.
+//! - [`message`]: the message header ([`Command`], [`Declared`]).
+//!
+//! The receive side (slice 2):
+//!
+//! - [`receive`]: [`Receiver`], the layout's §4 and §5: admission, assembly,
+//!   delivery and the deadlines, each refusal one [`Close`];
+//! - [`table`]: [`CommandTable`], the closed command set, and what is
+//!   counted from it: K and the caps in force;
+//! - [`budget`]: [`Cap`], [`Share`] and [`Charge`], the types admission
+//!   turns a [`Declared`] into;
+//! - [`clock`]: the deadlines, on a clock that stops while an owner holds
+//!   the session's permit.
 //!
 //! Every refusal a cell shows on its own is one variant of [`CellRefusal`]
-//! (the layout's §5, transition 1). The refusals that need a table or a
-//! session's state (an unknown command, a cap, `declared` against the bytes
-//! that arrive, K, the share, the deadlines) are slice 2's, in this crate,
-//! beside the codec. A short non-final cell is reported
-//! ([`Cell::under_floor`]), not refused: the rule that closes on it is
-//! slice 2's.
+//! (the layout's §5, transition 1). A short non-final cell is reported by
+//! the codec ([`Cell::under_floor`]) and closed on by the receiver.
 //!
 //! # Why one crate for the layer
 //!
@@ -39,18 +44,27 @@
 //! (`shekyl-p2p-session`) and above the connector's channel
 //! (`shekyl-p2p-transport`), and depends on neither.
 //!
-//! No session sends or receives a cell yet: it moves onto this crate when the
-//! receive side and request ids land (`WSZ-8` step 3). `shekyl-levin` reads
+//! No session sends or receives a cell yet: it moves onto this crate with
+//! request ids (`WSZ-8` step 3, slice 3). `shekyl-levin` holds the one
+//! command table, whose caps it derives, and reads
 //! [`MAX_ONE_CELL_PAYLOAD`], which sizes the requests that must fit one cell.
 
 pub mod budget;
 pub mod cell;
+pub mod clock;
 pub mod message;
+pub mod receive;
+pub mod table;
 
-pub use budget::{Cap, Charge};
+pub use budget::{Cap, Charge, Share};
 pub use cell::{
     decode, Cell, CellBody, CellBuildError, CellHeader, CellLength, CellRefusal, Decoded, Flags,
     MessageId, CELL_HEADER_LEN, MAX_CELL_BODY, MAX_CELL_LEN, MAX_ONE_CELL_PAYLOAD,
     NON_FINAL_BODY_FLOOR,
 };
+pub use clock::{
+    total_deadline, RunningTime, DEADLINE_ALLOWANCE, MESSAGE_FLOOR_RATE, SECOND_CELL_DEADLINE,
+};
 pub use message::{Command, Declared, MessageHeader, MESSAGE_HEADER_LEN};
+pub use receive::{Charged, Close, Entitlement, Event, IdInUse, Message, Received, Receiver};
+pub use table::{CapRule, CapsInForce, CommandRow, CommandTable, Kind};

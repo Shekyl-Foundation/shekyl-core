@@ -1,0 +1,919 @@
+// Copyright (c) 2026, The Shekyl Foundation
+//
+// All rights reserved.
+// BSD-3-Clause
+
+//! The receive side against `LINK_LAYER_LAYOUT.md` §5: one test for each
+//! transition, the order of the checks, K, the share, the charges and the
+//! clocks. Each names the edit that turns it red.
+
+use super::*;
+use crate::cell::{CellHeader, MAX_CELL_BODY, MAX_ONE_CELL_PAYLOAD, NON_FINAL_BODY_FLOOR};
+use crate::clock::{DEADLINE_ALLOWANCE, MESSAGE_FLOOR_RATE};
+use crate::message::MESSAGE_HEADER_LEN;
+use crate::table::{CapRule, CommandRow, CommandTable, Kind};
+
+const HELLO: Command = Command::new(1);
+const BULK: Command = Command::new(2);
+const TIP: Command = Command::new(3);
+const ASK: Command = Command::new(4);
+const ANSWER: Command = Command::new(5);
+/// A request answered by [`TIP`], which is a notice too (2009 and 2008).
+const FETCH: Command = Command::new(6);
+const UNKNOWN: Command = Command::new(7);
+
+const HELLO_CAP: u32 = 900;
+const BULK_CAP: u32 = 200_000;
+const TIP_CAP: u32 = 300_000;
+const ASK_CAP: u32 = 2_000;
+const SHARE: u64 = 502_000;
+
+const fn cap(bytes: u32) -> Cap {
+    Cap::new(Declared::new(bytes))
+}
+
+const fn request(command: Command, bytes: u32, answer: Command) -> CommandRow<()> {
+    CommandRow {
+        command,
+        kind: Kind::Request {
+            cap: CapRule::Fixed(cap(bytes)),
+            answer,
+        },
+    }
+}
+
+const TABLE: CommandTable<()> = CommandTable::new(
+    &[
+        request(HELLO, HELLO_CAP, HELLO),
+        CommandRow {
+            command: BULK,
+            kind: Kind::Notice(CapRule::Fixed(cap(BULK_CAP))),
+        },
+        CommandRow {
+            command: TIP,
+            kind: Kind::Notice(CapRule::FollowsTip(())),
+        },
+        request(ASK, ASK_CAP, ANSWER),
+        request(FETCH, 100, TIP),
+        CommandRow {
+            command: ANSWER,
+            kind: Kind::Reply,
+        },
+    ],
+    HELLO,
+);
+
+fn caps() -> CapsInForce {
+    TABLE.in_force(|()| cap(TIP_CAP))
+}
+
+/// F as a payload length.
+const FLOOR: usize = NON_FINAL_BODY_FLOOR;
+const OPEN: Flags = Flags::OPEN;
+const LAST: Flags = Flags::LAST;
+const REPLY: Flags = Flags::REPLY;
+const NONE: Flags = Flags::NONE;
+const START: Duration = Duration::from_secs(1_000);
+
+fn cell_bytes(flags: Flags, id: u32, body: &[u8]) -> Vec<u8> {
+    let header = CellHeader::for_body(flags, MessageId::new(id), body.len()).expect("a cell");
+    let mut out = header.encode().to_vec();
+    out.extend_from_slice(body);
+    out
+}
+
+/// A session at [`START`], driven by whole cells.
+struct Peer {
+    receiver: Receiver,
+    now: Duration,
+}
+
+impl Peer {
+    fn before_handshake() -> Self {
+        assert_eq!(caps().share().bytes(), SHARE);
+        Self {
+            receiver: Receiver::new(caps(), START),
+            now: START,
+        }
+    }
+
+    fn established() -> Self {
+        let mut peer = Self::before_handshake();
+        peer.receiver.establish();
+        peer
+    }
+
+    fn raw(&mut self, bytes: &[u8]) -> Result<Event, Close> {
+        match self.receiver.receive(self.now, bytes)? {
+            Received::Cell { event, consumed } => {
+                assert_eq!(consumed, bytes.len(), "one cell at a time");
+                Ok(event)
+            }
+            Received::Incomplete => panic!("a whole cell"),
+        }
+    }
+
+    /// A message's first cell.
+    fn open(
+        &mut self,
+        flags: Flags,
+        id: u32,
+        command: Command,
+        declared: u32,
+        payload: usize,
+    ) -> Result<Event, Close> {
+        let header = MessageHeader {
+            command,
+            declared: Declared::new(declared),
+        };
+        let mut body = header.encode().to_vec();
+        body.resize(MESSAGE_HEADER_LEN + payload, 0xA5);
+        self.raw(&cell_bytes(OPEN | flags, id, &body))
+    }
+
+    /// A later cell.
+    fn more(&mut self, flags: Flags, id: u32, payload: usize) -> Result<Event, Close> {
+        self.raw(&cell_bytes(flags, id, &vec![0x5A; payload]))
+    }
+
+    fn asked(&mut self, id: u32, reply: Command, entitled: u32, secs: u64) {
+        self.receiver
+            .request_sent(
+                MessageId::new(id),
+                Entitlement {
+                    reply,
+                    entitled: cap(entitled),
+                    within: Duration::from_secs(secs),
+                },
+                self.now,
+            )
+            .expect("a new id");
+    }
+
+    fn started(&self) -> u64 {
+        self.receiver.charged().started
+    }
+
+    fn requested(&self) -> u64 {
+        self.receiver.charged().requested
+    }
+
+    fn wait(&mut self, time: Duration) {
+        self.now += time;
+    }
+}
+
+fn admitted(event: &Result<Event, Close>) {
+    assert!(matches!(event, Ok(Event::Admitted)), "{event:?}");
+}
+
+fn appended(event: &Result<Event, Close>) {
+    assert!(matches!(event, Ok(Event::Appended)), "{event:?}");
+}
+
+fn delivered(event: Result<Event, Close>) -> (Message, Charge) {
+    match event {
+        Ok(Event::Delivered(message, charge)) => (message, charge),
+        other => panic!("a whole message: {other:?}"),
+    }
+}
+
+/// The session closed under `transition`, and holds nothing.
+fn closed(peer: &mut Peer, event: Result<Event, Close>, transition: u8) -> Close {
+    let cause = event.expect_err("the session closes");
+    assert_eq!(cause.transition(), transition, "{cause}");
+    assert_eq!(peer.started(), 0, "{cause}");
+    assert_eq!(peer.requested(), 0, "{cause}");
+    assert_eq!(
+        peer.more(LAST, 1, 0).expect_err("closed for good"),
+        cause,
+        "a closed session answers its first cause"
+    );
+    cause
+}
+
+/// Transition 1. A cell the codec refuses, and one under the floor without `LAST`, a
+/// dummy included. At the floor the cell is taken.
+///
+/// Red edit: drop the `under_floor` check from `Session::cell`.
+#[test]
+fn transition_1_a_malformed_or_short_cell_closes() {
+    let mut peer = Peer::established();
+    let event = peer.raw(&[3, 0, 0]);
+    let cause = closed(&mut peer, event, 1);
+    assert_eq!(
+        cause,
+        Close::Cell(CellRefusal::LengthUnderHeader { length: 3 })
+    );
+
+    let header = MESSAGE_HEADER_LEN;
+    let mut peer = Peer::established();
+    let event = peer.open(NONE, 1, BULK, 5_000, FLOOR - header - 1);
+    let cause = closed(&mut peer, event, 1);
+    assert_eq!(cause, Close::UnderFloor { body: FLOOR - 1 });
+
+    let mut peer = Peer::established();
+    let event = peer.more(Flags::DUMMY, 0, FLOOR - 1);
+    closed(&mut peer, event, 1);
+
+    let mut peer = Peer::established();
+    admitted(&peer.open(NONE, 1, BULK, 5_000, FLOOR - header));
+    appended(&peer.more(NONE, 1, FLOOR));
+}
+
+/// Transition 2. A dummy changes nothing: no charge, no deadline, and it does not
+/// stand for a message's second cell.
+///
+/// Red edit: clear every open message's second-cell deadline on a dummy.
+#[test]
+fn transition_2_a_dummy_is_dropped() {
+    let mut peer = Peer::established();
+    // Long enough that its second cell is due before its last.
+    peer.receiver.set_caps(TABLE.in_force(|()| cap(4_000_000)));
+    admitted(&peer.open(NONE, 1, TIP, 4_000_000, FLOOR));
+    let before = (peer.receiver.charged(), peer.receiver.next_deadline());
+    assert_eq!(
+        before.1,
+        Some(START + SECOND_CELL_DEADLINE + Duration::from_nanos(1))
+    );
+    assert!(matches!(
+        peer.more(Flags::DUMMY, 0, FLOOR),
+        Ok(Event::Dropped)
+    ));
+    assert_eq!(
+        (peer.receiver.charged(), peer.receiver.next_deadline()),
+        before
+    );
+}
+
+/// Transition 3. An id the peer has open is not opened again. Its own ids and this
+/// node's request ids are apart, so the same number may be open on both.
+///
+/// Red edit: drop the `AlreadyOpen` check. The cell then closes under 6.
+#[test]
+fn transition_3_an_open_id_is_not_opened_again() {
+    let mut peer = Peer::established();
+    peer.asked(1, ANSWER, 5_000, 100);
+    admitted(&peer.open(NONE, 1, BULK, 5_000, FLOOR));
+    admitted(&peer.open(REPLY, 1, ANSWER, 5_000, FLOOR));
+    let event = peer.open(NONE, 1, BULK, 5_000, FLOOR);
+    let cause = closed(&mut peer, event, 3);
+    assert_eq!(
+        cause,
+        Close::AlreadyOpen {
+            id: MessageId::new(1)
+        }
+    );
+}
+
+/// Transition 4. An unknown command, and one that only answers.
+///
+/// Red edit: treat `Start::ReplyOnly` as startable under any cap.
+#[test]
+fn transition_4_an_unknown_or_reply_command_is_not_started() {
+    let mut peer = Peer::established();
+    let event = peer.open(LAST, 1, UNKNOWN, 0, 0);
+    let cause = closed(&mut peer, event, 4);
+    assert_eq!(cause, Close::UnknownCommand { command: UNKNOWN });
+
+    let mut peer = Peer::established();
+    let event = peer.open(LAST, 1, ANSWER, 0, 0);
+    let cause = closed(&mut peer, event, 4);
+    assert_eq!(cause, Close::StartedReply { command: ANSWER });
+}
+
+/// Before the handshake completes, only its command is admitted, at its own
+/// cap, whether the peer starts it or answers with it.
+///
+/// Red edit: start the session established.
+#[test]
+fn before_the_handshake_only_its_command_is_admitted() {
+    let mut peer = Peer::before_handshake();
+    let event = peer.open(LAST, 1, ASK, 10, 10);
+    let cause = closed(&mut peer, event, 4);
+    assert_eq!(cause, Close::BeforeHandshake { command: ASK });
+
+    let mut peer = Peer::before_handshake();
+    let event = peer.open(LAST, 1, HELLO, HELLO_CAP + 1, 901);
+    closed(&mut peer, event, 5);
+
+    let mut peer = Peer::before_handshake();
+    peer.asked(9, ANSWER, 100, 10);
+    let event = peer.open(REPLY | LAST, 9, ANSWER, 1, 1);
+    closed(&mut peer, event, 4);
+
+    let mut peer = Peer::before_handshake();
+    peer.asked(9, HELLO, HELLO_CAP, 10);
+    drop(delivered(peer.open(REPLY | LAST, 9, HELLO, 900, 900)));
+    drop(delivered(peer.open(LAST, 1, HELLO, 900, 900)));
+    peer.receiver.establish();
+    drop(delivered(peer.open(LAST, 2, ASK, 10, 10)));
+}
+
+/// Transition 5. One byte over a command's cap, the tip's caps included.
+///
+/// Red edit: compare with `<=` one byte up in `Cap::admits`.
+#[test]
+fn transition_5_a_message_over_its_cap_closes() {
+    for (command, most) in [(BULK, BULK_CAP), (TIP, TIP_CAP), (ASK, ASK_CAP)] {
+        let mut peer = Peer::established();
+        admitted(&peer.open(NONE, 1, command, most, FLOOR));
+        assert_eq!(peer.started(), u64::from(most));
+
+        let mut peer = Peer::established();
+        let event = peer.open(NONE, 1, command, most + 1, FLOOR);
+        let cause = closed(&mut peer, event, 5);
+        assert_eq!(
+            cause,
+            Close::OverCap {
+                command,
+                declared: Declared::new(most + 1),
+                cap: cap(most)
+            }
+        );
+    }
+}
+
+/// 6, K. A second message of a command whose last is unfinished closes, one
+/// that fits its cell included. Different commands interleave, and a
+/// finished command opens again.
+///
+/// Red edit: check only cells without `LAST`.
+#[test]
+fn transition_6_one_unfinished_message_a_command() {
+    for flags in [NONE, LAST] {
+        let mut peer = Peer::established();
+        admitted(&peer.open(NONE, 1, BULK, 5_000, FLOOR));
+        let declared = if flags == LAST { 600 } else { 5_000 };
+        let event = peer.open(flags, 2, BULK, declared, 600);
+        let cause = closed(&mut peer, event, 6);
+        assert_eq!(cause, Close::CommandOpen { command: BULK });
+    }
+
+    let mut peer = Peer::established();
+    admitted(&peer.open(NONE, 1, BULK, 1_536, 512));
+    admitted(&peer.open(NONE, 2, TIP, 1_536, 512));
+    drop(delivered(peer.open(LAST, 3, ASK, 100, 100)));
+    drop(delivered(peer.open(LAST, 4, ASK, 100, 100)));
+    appended(&peer.more(NONE, 1, 512));
+    appended(&peer.more(NONE, 2, 512));
+    let (second, _) = delivered(peer.more(LAST, 2, 512));
+    assert_eq!((second.command, second.payload.len()), (TIP, 1_536));
+    admitted(&peer.open(NONE, 5, TIP, 1_536, 512));
+    let (first, _) = delivered(peer.more(LAST, 1, 512));
+    assert_eq!((first.command, first.id.get()), (BULK, 1));
+}
+
+/// Transition 7. Every multi-cell command open at its cap at once, with the largest
+/// one-cell message beside them, fills the share to the byte. One byte
+/// more, which only a one-cell command cut into cells can ask for, closes.
+///
+/// Red edit: compare with `<` in `Account::charge_within`, or leave a
+/// command out of the share.
+#[test]
+fn transition_7_the_share_is_reached_and_not_passed() {
+    let mut peer = Peer::established();
+    admitted(&peer.open(NONE, 1, BULK, BULK_CAP, 60_000));
+    admitted(&peer.open(NONE, 2, TIP, TIP_CAP, 60_000));
+    let (_, held) = delivered(peer.open(LAST, 3, ASK, ASK_CAP, 2_000));
+    assert_eq!(peer.started(), SHARE);
+    let event = peer.open(LAST, 4, FETCH, 1, 1);
+    let cause = event.expect_err("past the share");
+    assert_eq!(cause.transition(), 7);
+    assert_eq!(
+        cause,
+        Close::OverShare {
+            declared: Declared::new(1),
+            charged: SHARE,
+            share: caps().share(),
+        }
+    );
+    // The close released all but what an owner holds.
+    assert_eq!(peer.started(), u64::from(ASK_CAP));
+    drop(held);
+    assert_eq!(peer.started(), 0);
+}
+
+/// Transition 8. Admission charges the declared length, whatever has arrived, and
+/// fixes both deadlines.
+///
+/// Red edit: charge the payload that arrived.
+#[test]
+fn transition_8_admission_charges_the_declared_length() {
+    let mut peer = Peer::established();
+    admitted(&peer.open(NONE, 1, BULK, 100_000, FLOOR));
+    assert_eq!(peer.started(), 100_000);
+    assert_eq!(peer.requested(), 0);
+    let bytes = Declared::new(100_000);
+    assert!(total_deadline(bytes) < SECOND_CELL_DEADLINE);
+    assert_eq!(
+        peer.receiver.next_deadline(),
+        Some(START + total_deadline(bytes) + Duration::from_nanos(1))
+    );
+}
+
+/// Transition 9. A reply opens under its request: at the command the request expects,
+/// within what it entitles, and once. The request's charge is lowered to
+/// what the reply declares.
+///
+/// Red edit: drop `charge.lower`, or leave the entry in the table.
+#[test]
+fn transition_9_a_reply_opens_under_its_request() {
+    let mut peer = Peer::established();
+    peer.asked(7, ANSWER, 400_000, 100);
+    assert_eq!(peer.requested(), 400_000, "charged when it is sent");
+    admitted(&peer.open(REPLY, 7, ANSWER, 1_000, FLOOR));
+    assert_eq!(peer.requested(), 1_000, "lowered at its first cell");
+    assert_eq!(peer.started(), 0, "a reply is not on the share");
+    let (message, charge) = delivered(peer.more(REPLY | LAST, 7, 1_000 - FLOOR));
+    assert!(message.reply);
+    assert_eq!(charge.declared(), Declared::new(1_000));
+    drop(charge);
+    assert_eq!(peer.requested(), 0);
+    let event = peer.open(REPLY | LAST, 7, ANSWER, 1, 1);
+    closed(&mut peer, event, 10);
+
+    let mut peer = Peer::established();
+    peer.asked(7, ANSWER, 1_000, 100);
+    let event = peer.open(REPLY | LAST, 7, TIP, 1, 1);
+    let cause = closed(&mut peer, event, 9);
+    assert_eq!(
+        cause,
+        Close::WrongReply {
+            expected: ANSWER,
+            got: TIP
+        }
+    );
+
+    let mut peer = Peer::established();
+    peer.asked(7, ANSWER, 1_000, 100);
+    let event = peer.open(REPLY | LAST, 7, ANSWER, 1_001, 1_001);
+    let cause = closed(&mut peer, event, 9);
+    assert_eq!(
+        cause,
+        Close::OverEntitled {
+            declared: Declared::new(1_001),
+            entitled: cap(1_000)
+        }
+    );
+}
+
+/// 9, a command that is a notice and a reply both. As a reply it is judged
+/// by its request alone: neither the peer's unfinished notice of the same
+/// command nor the notice's cap touches it.
+///
+/// Red edit: send a reply through `Session::admit`.
+#[test]
+fn a_notice_that_answers_is_judged_as_the_flag_says() {
+    let mut peer = Peer::established();
+    admitted(&peer.open(NONE, 1, TIP, TIP_CAP, FLOOR));
+    peer.asked(1, TIP, TIP_CAP + 1, 100);
+    admitted(&peer.open(REPLY, 1, TIP, TIP_CAP + 1, FLOOR));
+    assert_eq!(peer.started(), u64::from(TIP_CAP));
+    assert_eq!(peer.requested(), u64::from(TIP_CAP) + 1);
+}
+
+/// Transition 10. A reply to a request this node did not send.
+///
+/// Red edit: admit an unrequested reply as a peer-started message.
+#[test]
+fn transition_10_an_unrequested_reply_closes() {
+    let mut peer = Peer::established();
+    peer.asked(7, ANSWER, 1_000, 100);
+    let event = peer.open(REPLY | LAST, 8, ANSWER, 1, 1);
+    let cause = closed(&mut peer, event, 10);
+    assert_eq!(
+        cause,
+        Close::Unrequested {
+            id: MessageId::new(8)
+        }
+    );
+}
+
+/// Transition 11. A cell that continues nothing: an id never opened, one that has
+/// finished, and one open only in the other id space.
+///
+/// Red edit: look a continuing cell up in both id spaces.
+#[test]
+fn transition_11_a_cell_continues_only_what_is_open() {
+    let mut peer = Peer::established();
+    let event = peer.more(LAST, 1, 1);
+    closed(&mut peer, event, 11);
+
+    let mut peer = Peer::established();
+    drop(delivered(peer.open(LAST, 1, ASK, 1, 1)));
+    let event = peer.more(LAST, 1, 0);
+    closed(&mut peer, event, 11);
+
+    let mut peer = Peer::established();
+    admitted(&peer.open(NONE, 1, BULK, 5_000, FLOOR));
+    let event = peer.more(REPLY, 1, FLOOR);
+    let cause = closed(&mut peer, event, 11);
+    assert_eq!(
+        cause,
+        Close::NotOpen {
+            id: MessageId::new(1)
+        }
+    );
+}
+
+/// Transition 12. A message is exactly its declared length: one byte past closes at
+/// once, one byte short closes at `LAST`, in one cell or several. Its bytes
+/// come out in order.
+///
+/// Red edit: drop either length check from `Open::take`.
+#[test]
+fn transition_12_a_message_is_its_declared_length() {
+    let id = MessageId::new(1);
+    let declared = Declared::new(1_024);
+    for flags in [NONE, LAST] {
+        let mut peer = Peer::established();
+        admitted(&peer.open(NONE, 1, BULK, 1_024, 512));
+        let event = peer.more(flags, 1, 513);
+        let cause = closed(&mut peer, event, 12);
+        assert_eq!(cause, Close::PastDeclared { id, declared });
+    }
+    let mut peer = Peer::established();
+    admitted(&peer.open(NONE, 1, BULK, 1_024, 512));
+    let event = peer.more(LAST, 1, 511);
+    let cause = closed(&mut peer, event, 12);
+    assert_eq!(
+        cause,
+        Close::Short {
+            id,
+            declared,
+            received: 1_023
+        }
+    );
+    for payload in [9, 11] {
+        let mut peer = Peer::established();
+        let event = peer.open(LAST, 1, ASK, 10, payload);
+        closed(&mut peer, event, 12);
+    }
+
+    let mut peer = Peer::established();
+    admitted(&peer.open(NONE, 1, BULK, 1_024, 512));
+    appended(&peer.more(NONE, 1, 512));
+    let (message, charge) = delivered(peer.more(LAST, 1, 0));
+    assert_eq!(message.payload[..512], [0xA5; 512]);
+    assert_eq!(message.payload[512..], [0x5A; 512]);
+    assert_eq!(charge.declared(), declared);
+}
+
+/// Transition 13. A peer-started message's two deadlines. The second cell's ends once
+/// one arrives; neither is moved by bytes. A deadline is met at its last
+/// instant and missed one nanosecond later, and the cell that arrives late
+/// closes the session.
+///
+/// Red edit: extend either deadline when a cell arrives, or drop the clock
+/// check from `Receiver::receive`, or have `Clock::when` return the
+/// deadline's own instant.
+#[test]
+fn transition_13_a_started_message_is_late_once() {
+    let tick = Duration::from_nanos(1);
+    let id = MessageId::new(1);
+    // At its cap the total deadline is the later of the two.
+    let whole = total_deadline(Declared::new(TIP_CAP));
+    let big = Declared::new(4_000_000);
+    let table = TABLE.in_force(|()| Cap::new(big));
+    assert!(whole < SECOND_CELL_DEADLINE);
+    assert!(total_deadline(big) > SECOND_CELL_DEADLINE);
+
+    let open = |by: Duration| {
+        let mut peer = Peer::established();
+        peer.receiver.set_caps(table.clone());
+        admitted(&peer.open(NONE, 1, TIP, big.get(), FLOOR));
+        assert_eq!(
+            peer.receiver.next_deadline(),
+            Some(START + SECOND_CELL_DEADLINE + tick)
+        );
+        peer.wait(by);
+        peer
+    };
+    let mut peer = open(SECOND_CELL_DEADLINE);
+    assert_eq!(peer.receiver.expire(peer.now), Ok(()));
+    appended(&peer.more(NONE, 1, FLOOR));
+    assert_eq!(
+        peer.receiver.next_deadline(),
+        Some(START + total_deadline(big) + tick)
+    );
+    peer.now = START + total_deadline(big);
+    appended(&peer.more(NONE, 1, FLOOR));
+    peer.wait(tick);
+    let event = peer.more(NONE, 1, FLOOR);
+    assert_eq!(closed(&mut peer, event, 13), Close::MessageLate { id });
+
+    let mut peer = open(SECOND_CELL_DEADLINE + tick);
+    let event = peer.more(NONE, 1, FLOOR);
+    assert_eq!(closed(&mut peer, event, 13), Close::SecondCellLate { id });
+
+    // With no cell to read, the caller's own wake closes it.
+    let mut peer = open(SECOND_CELL_DEADLINE + tick);
+    assert_eq!(
+        peer.receiver.expire(peer.now),
+        Err(Close::SecondCellLate { id })
+    );
+}
+
+/// 13, the floor rate. A message sent at [`MESSAGE_FLOOR_RATE`] from its
+/// first cell to its last ends inside its deadline by the allowance. One
+/// whose last byte comes after it closes.
+///
+/// Red edit: leave the allowance out of `total_deadline`.
+#[test]
+fn a_drip_at_the_floor_rate_is_in_time_and_a_byte_late_is_not() {
+    let rate = usize::try_from(MESSAGE_FLOOR_RATE).expect("fits");
+    let second = Duration::from_secs(1);
+    let whole = usize::try_from(BULK_CAP).expect("fits");
+    let run = |stall: Duration| {
+        let mut peer = Peer::established();
+        admitted(&peer.open(NONE, 1, BULK, BULK_CAP, rate));
+        peer.wait(stall);
+        let mut left = whole - rate;
+        while left > rate {
+            peer.wait(second);
+            peer.more(NONE, 1, rate)?;
+            left -= rate;
+        }
+        peer.wait(second);
+        peer.more(LAST, 1, left).map(|event| (peer, event))
+    };
+    let (_, event) = run(DEADLINE_ALLOWANCE).expect("in time");
+    drop(delivered(Ok(event)));
+    let late = run(DEADLINE_ALLOWANCE + second).map(|_| ());
+    assert_eq!(late.map_err(|cause| cause.transition()), Err(13));
+}
+
+/// Transition 14. A request's reply is late whether or not it opened, on the request's
+/// own deadline: opening it buys no time, and it has no second-cell one.
+///
+/// Red edit: read the deadline of an awaited reply only, or set an opened
+/// reply's from its declared length. Second red edit: have `Clock::when`
+/// return the deadline's own instant, at which `expire` still finds it met.
+#[test]
+fn transition_14_a_reply_is_late_opened_or_not() {
+    let tick = Duration::from_nanos(1);
+    let by = Duration::from_secs(400);
+    let id = MessageId::new(7);
+    for opened in [false, true] {
+        let mut peer = Peer::established();
+        peer.asked(7, ANSWER, 100_000, by.as_secs());
+        if opened {
+            admitted(&peer.open(REPLY, 7, ANSWER, 100_000, FLOOR));
+        }
+        assert_eq!(peer.receiver.next_deadline(), Some(START + by + tick));
+        peer.wait(by);
+        assert_eq!(peer.receiver.expire(peer.now), Ok(()));
+        peer.wait(tick);
+        assert_eq!(peer.receiver.expire(peer.now), Err(Close::ReplyLate { id }));
+        assert_eq!(peer.requested(), 0);
+    }
+}
+
+/// The clocks stop while an owner holds the permit, for a message and a
+/// request alike, and run on from where they stopped.
+///
+/// Red edit: have `Clock::at` count a pause.
+#[test]
+fn a_paused_clock_passes_no_deadline() {
+    let hour = Duration::from_secs(3_600);
+    let tick = Duration::from_nanos(1);
+    let mut peer = Peer::established();
+    peer.asked(7, ANSWER, 1_000, 50);
+    admitted(&peer.open(NONE, 1, BULK, 100_000, FLOOR));
+    let first = total_deadline(Declared::new(100_000));
+    assert!(first < Duration::from_secs(50));
+    peer.wait(Duration::from_secs(20));
+    peer.receiver.pause(peer.now);
+    assert_eq!(peer.receiver.next_deadline(), None);
+    peer.wait(hour);
+    assert_eq!(peer.receiver.expire(peer.now), Ok(()));
+    // A second pause and a second resume change nothing.
+    peer.receiver.pause(peer.now);
+    peer.wait(hour);
+    peer.receiver.resume(peer.now);
+    peer.wait(Duration::from_secs(1));
+    peer.receiver.resume(peer.now);
+    let left = first.saturating_sub(Duration::from_secs(21));
+    assert_eq!(peer.receiver.next_deadline(), Some(peer.now + left + tick));
+    peer.wait(left);
+    assert_eq!(peer.receiver.expire(peer.now), Ok(()));
+    peer.wait(tick);
+    assert_eq!(
+        peer.receiver.expire(peer.now).map_err(|c| c.transition()),
+        Err(13)
+    );
+}
+
+/// Transition 15. Dropping a delivered message's charge releases exactly what it
+/// declared, on whatever thread drops it, once.
+///
+/// Red edit: release in `Open::deliver` as well.
+#[test]
+fn transition_15_dropping_a_charge_releases_it() {
+    let mut peer = Peer::established();
+    let (_, bulk) = delivered(peer.open(LAST, 1, BULK, 5_000, 5_000));
+    let (_, ask) = delivered(peer.open(LAST, 2, ASK, 700, 700));
+    assert_eq!(peer.started(), 5_700, "charged until the owner is done");
+    std::thread::spawn(move || drop(bulk))
+        .join()
+        .expect("dropped");
+    assert_eq!(peer.started(), 700);
+    drop(ask);
+    assert_eq!(peer.started(), 0);
+}
+
+/// Transition 16. The session's end releases everything it holds: open messages, open
+/// replies and requests still waiting. What an owner holds stays charged
+/// until the owner drops it.
+///
+/// Red edit: keep the session's state beside its cause on a close.
+#[test]
+fn transition_16_the_end_releases_everything() {
+    let mut peer = Peer::established();
+    let (_, held) = delivered(peer.open(LAST, 1, ASK, 700, 700));
+    admitted(&peer.open(NONE, 2, BULK, 5_000, FLOOR));
+    peer.asked(7, ANSWER, 1_000, 100);
+    peer.asked(8, ANSWER, 3_000, 100);
+    admitted(&peer.open(REPLY, 7, ANSWER, 900, FLOOR));
+    assert_eq!((peer.started(), peer.requested()), (5_700, 3_900));
+    peer.more(NONE, 99, FLOOR).expect_err("closes");
+    assert_eq!((peer.started(), peer.requested()), (700, 0));
+    let started = Arc::clone(&peer.receiver.started);
+    drop(peer);
+    assert_eq!(started.charged(), 700);
+    drop(held);
+    assert_eq!(started.charged(), 0);
+}
+
+/// A cell that fails two checks closes under the earlier. Each case fails
+/// its own check and every later one it can.
+///
+/// Red edit: move any check past its neighbour in `Session::cell` or
+/// `Session::admit`.
+#[test]
+fn a_cell_closes_under_the_first_check_it_fails() {
+    // 1 before 3: a short cell that opens an open id.
+    // 3 before 4: an open id under an unknown command.
+    // 4 before 5: a reply command, longer than any cap.
+    // 5 before 6: over its cap, with its command unfinished.
+    // 6 before 7: its command unfinished, past a share that shrank.
+    // 7 before 12: past the share, and past its declared length.
+    let over = BULK_CAP + 1;
+    let cases: [(u8, u32, Command, u32, usize); 6] = [
+        (1, 1, UNKNOWN, over, 0),
+        (3, 1, UNKNOWN, over, FLOOR),
+        (4, 2, ANSWER, u32::MAX, FLOOR),
+        (5, 2, BULK, over, FLOOR),
+        (6, 2, BULK, BULK_CAP, FLOOR),
+        (7, 2, TIP, 100, FLOOR),
+    ];
+    for (transition, id, command, declared, payload) in cases {
+        let mut peer = Peer::established();
+        admitted(&peer.open(NONE, 1, BULK, BULK_CAP, FLOOR));
+        let (_, held) = delivered(peer.open(LAST, 9, ASK, ASK_CAP, 2_000));
+        if transition >= 6 {
+            // The tip's cap falls to 100, and the share to 202,100. What
+            // is charged, 202,000, stays; one message of 100 fits beside
+            // it, and a second byte does not.
+            peer.receiver.set_caps(TABLE.in_force(|()| cap(100)));
+            if transition == 7 {
+                let (_, more) = delivered(peer.open(LAST, 10, FETCH, 1, 1));
+                std::mem::forget(more);
+            }
+        }
+        let cause = peer
+            .open(NONE, id, command, declared, payload)
+            .expect_err("closes");
+        assert_eq!(cause.transition(), transition, "{cause}");
+        drop(held);
+    }
+
+    // 9's command before its size.
+    let mut peer = Peer::established();
+    peer.asked(7, ANSWER, 10, 100);
+    let event = peer.open(REPLY | LAST, 7, TIP, 11, 12);
+    let cause = closed(&mut peer, event, 9);
+    assert!(matches!(cause, Close::WrongReply { .. }));
+    // 9 before 12.
+    let mut peer = Peer::established();
+    peer.asked(7, ANSWER, 10, 100);
+    let event = peer.open(REPLY | LAST, 7, ANSWER, 11, 12);
+    let cause = closed(&mut peer, event, 9);
+    assert!(matches!(cause, Close::OverEntitled { .. }));
+    // The clocks before the cell: a late, malformed cell.
+    let mut peer = Peer::established();
+    admitted(&peer.open(NONE, 1, BULK, 600, FLOOR));
+    peer.wait(SECOND_CELL_DEADLINE * 2);
+    let event = peer.raw(&[0, 0, 0]);
+    closed(&mut peer, event, 13);
+}
+
+/// A share that shrinks under what is charged closes nothing and bounds the
+/// next admission.
+///
+/// Red edit: close on `set_caps` when the account is over the share.
+#[test]
+fn a_smaller_share_bounds_the_next_admission_only() {
+    let mut peer = Peer::established();
+    admitted(&peer.open(NONE, 1, TIP, TIP_CAP, FLOOR));
+    peer.receiver.set_caps(TABLE.in_force(|()| cap(1)));
+    let share = TABLE.in_force(|()| cap(1)).share().bytes();
+    assert!(peer.started() > share);
+    appended(&peer.more(NONE, 1, FLOOR));
+    let event = peer.open(NONE, 2, BULK, 600, FLOOR);
+    closed(&mut peer, event, 7);
+}
+
+/// A request's id is one reply's: it is not asked again while that reply
+/// is awaited or unfinished, and is free once it is delivered.
+///
+/// Red edit: look only in the request table.
+#[test]
+fn a_request_id_is_in_use_until_its_reply_is_delivered() {
+    let mut peer = Peer::established();
+    let id = MessageId::new(7);
+    let again = |peer: &mut Peer| {
+        peer.receiver.request_sent(
+            id,
+            Entitlement {
+                reply: ANSWER,
+                entitled: cap(1_000),
+                within: Duration::from_secs(9),
+            },
+            peer.now,
+        )
+    };
+    assert_eq!(again(&mut peer), Ok(()));
+    assert_eq!(again(&mut peer), Err(IdInUse { id }));
+    admitted(&peer.open(REPLY, 7, ANSWER, 600, FLOOR));
+    assert_eq!(again(&mut peer), Err(IdInUse { id }));
+    assert_eq!(peer.requested(), 600, "a refused request charges nothing");
+    drop(delivered(peer.more(REPLY | LAST, 7, 600 - FLOOR)));
+    assert_eq!(again(&mut peer), Ok(()));
+}
+
+/// A stream cut anywhere is read the same: `Incomplete` takes nothing, and
+/// two cells in one buffer are two events.
+#[test]
+fn a_stream_is_read_cell_by_cell_however_it_is_cut() {
+    let header = MessageHeader {
+        command: ASK,
+        declared: Declared::new(3),
+    };
+    let body = [&header.encode()[..], &[1, 2, 3]].concat();
+    let one = cell_bytes(OPEN | LAST, 1, &body);
+    let two = [one.clone(), one.clone()].concat();
+    let mut receiver = Receiver::new(caps(), START);
+    receiver.establish();
+    for cut in 0..one.len() {
+        assert!(matches!(
+            receiver.receive(START, &one[..cut]),
+            Ok(Received::Incomplete)
+        ));
+    }
+    let mut rest = &two[..];
+    for _ in 0..2 {
+        let Ok(Received::Cell { event, consumed }) = receiver.receive(START, rest) else {
+            panic!("a cell");
+        };
+        let (message, _) = delivered(Ok(event));
+        assert_eq!(message.payload, [1, 2, 3]);
+        rest = &rest[consumed..];
+    }
+    assert!(rest.is_empty());
+}
+
+/// Memory follows the bytes that arrive, not the length declared, and never
+/// passes it.
+///
+/// Red edit: reserve the declared length at admission, or let the buffer
+/// double past it.
+#[test]
+fn a_buffer_grows_with_what_arrives_and_never_past_what_was_declared() {
+    let mut peer = Peer::established();
+    let whole = usize::try_from(BULK_CAP).expect("fits");
+    admitted(&peer.open(NONE, 1, BULK, BULK_CAP, FLOOR));
+    let mut arrived = FLOOR;
+    let capacity = |peer: &Peer| {
+        let session = peer.receiver.session.as_ref().expect("open");
+        session.started[&MessageId::new(1)].payload.capacity()
+    };
+    assert_eq!(capacity(&peer), FLOOR);
+    while arrived + 9_000 < whole {
+        appended(&peer.more(NONE, 1, 9_000));
+        arrived += 9_000;
+        assert!(capacity(&peer) <= (2 * arrived).min(whole));
+    }
+    let (message, _) = delivered(peer.more(LAST, 1, whole - arrived));
+    assert_eq!(message.payload.capacity(), whole);
+}
+
+/// The largest cell there is, as one whole message.
+#[test]
+fn a_full_cell_is_one_message() {
+    let mut peer = Peer::established();
+    let most = u32::try_from(MAX_ONE_CELL_PAYLOAD).expect("fits");
+    let (message, _) = delivered(peer.open(LAST, 1, BULK, most, MAX_ONE_CELL_PAYLOAD));
+    assert_eq!(message.payload.len() + MESSAGE_HEADER_LEN, MAX_CELL_BODY);
+}

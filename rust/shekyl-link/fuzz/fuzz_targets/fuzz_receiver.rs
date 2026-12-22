@@ -1,0 +1,265 @@
+// Copyright (c) 2026, The Shekyl Foundation
+//
+// All rights reserved.
+// BSD-3-Clause
+
+//! The receive side on bytes from anyone (`LINK_LAYER_LAYOUT.md` §5).
+//!
+//! The input is a script. Each step either hands the receiver bytes (raw,
+//! or a cell built from the script, so that a body long enough to pass the
+//! floor costs the fuzzer four bytes and not 512) or does what the session
+//! around it does: send a request, move the caps, let time pass, hold and
+//! give back the permit, drop a delivered message.
+//!
+//! After every step the charges are checked against a model that knows only
+//! what was delivered and is still held:
+//!
+//! - the peer's account is never past the share an admission was judged by;
+//! - a delivered message is exactly what it declared, and its drop
+//!   releases exactly that;
+//! - a close releases everything but what an owner still holds, and a
+//!   closed session answers its first cause for good.
+
+#![no_main]
+
+use std::time::Duration;
+
+use libfuzzer_sys::fuzz_target;
+use shekyl_link::{
+    Cap, CapRule, CapsInForce, Charge, Close, Command, CommandRow, CommandTable, Declared,
+    Entitlement, Event, Kind, MessageId, Received, Receiver, CELL_HEADER_LEN,
+};
+
+const fn cap(bytes: u32) -> Cap {
+    Cap::new(Declared::new(bytes))
+}
+
+const fn row(command: u16, kind: Kind<()>) -> CommandRow<()> {
+    CommandRow {
+        command: Command::new(command),
+        kind,
+    }
+}
+
+/// A table of every kind there is, with caps a short input can reach.
+const TABLE: CommandTable<()> = CommandTable::new(
+    &[
+        row(
+            0,
+            Kind::Request {
+                cap: CapRule::Fixed(cap(64)),
+                answer: Command::new(0),
+            },
+        ),
+        row(1, Kind::Notice(CapRule::Fixed(cap(70_000)))),
+        row(2, Kind::Notice(CapRule::FollowsTip(()))),
+        row(
+            3,
+            Kind::Request {
+                cap: CapRule::Fixed(cap(2_000)),
+                answer: Command::new(4),
+            },
+        ),
+        row(4, Kind::Reply),
+        row(
+            5,
+            Kind::Request {
+                cap: CapRule::Fixed(cap(700)),
+                answer: Command::new(2),
+            },
+        ),
+    ],
+    Command::new(0),
+);
+
+fn caps(tip: u16) -> CapsInForce {
+    TABLE.in_force(|()| cap(u32::from(tip)))
+}
+
+/// The script, read from the front.
+struct Script<'a>(&'a [u8]);
+
+impl<'a> Script<'a> {
+    fn byte(&mut self) -> Option<u8> {
+        let (first, rest) = self.0.split_first()?;
+        self.0 = rest;
+        Some(*first)
+    }
+
+    fn short(&mut self) -> Option<u16> {
+        Some(u16::from_le_bytes([self.byte()?, self.byte()?]))
+    }
+
+    fn take(&mut self, n: usize) -> &'a [u8] {
+        let (taken, rest) = self.0.split_at(n.min(self.0.len()));
+        self.0 = rest;
+        taken
+    }
+
+    /// One cell's bytes: a flag byte as it comes, a small id, a length, and
+    /// for an opening cell a small command and a declared length.
+    fn cell(&mut self) -> Option<Vec<u8>> {
+        let flags = self.byte()?;
+        let id = u32::from(self.byte()? % 4);
+        let payload = usize::from(self.short()? % 1_024);
+        let mut body = Vec::new();
+        if flags & 1 != 0 {
+            body.extend_from_slice(&u16::from(self.byte()? % 7).to_le_bytes());
+            body.extend_from_slice(&u32::from(self.short()?).to_le_bytes());
+        }
+        body.resize(body.len() + payload, 0);
+        let length = u16::try_from(CELL_HEADER_LEN + body.len()).expect("under 1,100");
+        let mut cell = length.to_le_bytes().to_vec();
+        cell.push(flags);
+        cell.extend_from_slice(&id.to_le_bytes());
+        cell.extend_from_slice(&body);
+        Some(cell)
+    }
+}
+
+struct Rig {
+    receiver: Receiver,
+    now: Duration,
+    share: u64,
+    /// Delivered messages' charges, with whether each was a reply.
+    held: Vec<(bool, Charge)>,
+    closed: Option<Close>,
+}
+
+impl Rig {
+    fn held(&self, reply: bool) -> u64 {
+        let charges = self.held.iter().filter(|(kind, _)| *kind == reply);
+        charges.map(|(_, c)| u64::from(c.declared().get())).sum()
+    }
+
+    fn check(&self) {
+        let charged = self.receiver.charged();
+        assert!(charged.started >= self.held(false));
+        assert!(charged.requested >= self.held(true));
+        if self.closed.is_some() {
+            assert_eq!(charged.started, self.held(false));
+            assert_eq!(charged.requested, self.held(true));
+            assert_eq!(self.receiver.next_deadline(), None);
+        }
+    }
+
+    fn close(&mut self, cause: Close) {
+        assert!((1..=14).contains(&cause.transition()));
+        assert_eq!(*self.closed.get_or_insert(cause), cause);
+    }
+
+    /// Hand over a stream's bytes until they run out or the session closes.
+    fn feed(&mut self, mut stream: &[u8]) {
+        loop {
+            let before = self.receiver.charged();
+            match self.receiver.receive(self.now, stream) {
+                Ok(Received::Incomplete) => return,
+                Ok(Received::Cell { event, consumed }) => {
+                    assert!(self.closed.is_none());
+                    assert!(consumed >= CELL_HEADER_LEN && consumed <= stream.len());
+                    let after = self.receiver.charged();
+                    if after.started > before.started {
+                        assert!(after.started <= self.share);
+                    }
+                    assert!(after.requested <= before.requested);
+                    match event {
+                        Event::Dropped | Event::Appended => assert_eq!(after, before),
+                        Event::Admitted => {}
+                        Event::Delivered(message, charge) => {
+                            assert_eq!(message.payload.len(), charge.declared().get() as usize);
+                            self.held.push((message.reply, charge));
+                        }
+                    }
+                    stream = &stream[consumed..];
+                }
+                Err(cause) => {
+                    self.close(cause);
+                    return;
+                }
+            }
+            self.check();
+        }
+    }
+
+    fn step(&mut self, script: &mut Script<'_>) -> Option<()> {
+        match script.byte()? {
+            0..=127 => {
+                let cell = script.cell()?;
+                self.feed(&cell);
+            }
+            128..=159 => {
+                let length = usize::from(script.short()?);
+                self.feed(script.take(length));
+            }
+            160..=183 => {
+                let id = MessageId::new(u32::from(script.byte()? % 4));
+                let reply = Command::new([0, 2, 4][usize::from(script.byte()? % 3)]);
+                let entitled = u32::from(script.short()?);
+                let before = self.receiver.charged().requested;
+                let sent = self.receiver.request_sent(
+                    id,
+                    Entitlement {
+                        reply,
+                        entitled: cap(entitled),
+                        within: Duration::from_secs(60),
+                    },
+                    self.now,
+                );
+                let charged = self.receiver.charged().requested - before;
+                let taken = sent.is_ok() && self.closed.is_none();
+                assert_eq!(charged, if taken { u64::from(entitled) } else { 0 });
+            }
+            184..=199 => self.receiver.establish(),
+            200..=211 => {
+                let caps = caps(script.short()?);
+                self.share = caps.share().bytes();
+                self.receiver.set_caps(caps);
+            }
+            212..=223 => {
+                self.now += Duration::from_millis(u64::from(script.short()?));
+                let due = self.receiver.next_deadline().is_some_and(|by| by <= self.now);
+                match self.receiver.expire(self.now) {
+                    Ok(()) => assert!(!due),
+                    Err(cause) => {
+                        assert!(due || self.closed.is_some());
+                        self.close(cause);
+                    }
+                }
+            }
+            224..=231 => self.receiver.pause(self.now),
+            232..=239 => self.receiver.resume(self.now),
+            240..=255 => {
+                let which = usize::from(script.byte()?);
+                if !self.held.is_empty() {
+                    let (reply, charge) = self.held.swap_remove(which % self.held.len());
+                    let bytes = u64::from(charge.declared().get());
+                    let before = self.receiver.charged();
+                    drop(charge);
+                    let after = self.receiver.charged();
+                    let released = if reply {
+                        before.requested - after.requested
+                    } else {
+                        before.started - after.started
+                    };
+                    assert_eq!(released, bytes);
+                }
+            }
+        }
+        self.check();
+        Some(())
+    }
+}
+
+fuzz_target!(|data: &[u8]| {
+    let now = Duration::from_secs(1);
+    let caps = caps(3_000);
+    let mut rig = Rig {
+        share: caps.share().bytes(),
+        receiver: Receiver::new(caps, now),
+        now,
+        held: Vec::new(),
+        closed: None,
+    };
+    let mut script = Script(data);
+    while rig.step(&mut script).is_some() {}
+});

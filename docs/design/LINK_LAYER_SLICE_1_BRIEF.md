@@ -1,6 +1,6 @@
 # Link layer, slice 1: the cell codec, and the layout brought up to the rulings
 
-**Status: OPEN** — issued 2026-12-06 (Rick). The cell codec is built in `rust/shekyl-link` (as of 2026-12-07, #1654) and no session uses it yet. Slice 2, the receive side, waits on §4.
+**Status: OPEN** — issued 2026-12-06 (Rick). The cell codec is built in `rust/shekyl-link` (as of 2026-12-07, #1654) and no session uses it yet. Slice 2, the receive side, is built there too (as of 2026-12-21), on the rulings of that day ([`LINK_LAYER_LAYOUT.md`](LINK_LAYER_LAYOUT.md) §5 and §6).
 **For:** the cover lane (also the relay lane).
 **Rulings:** [`WIRE_SIZE_SYSTEM.md`](WIRE_SIZE_SYSTEM.md) (`WSZ-0` to `WSZ-8` and their amendments); the §6 walk of [`LINK_LAYER_LAYOUT.md`](LINK_LAYER_LAYOUT.md), ruled 2026-12-06 and recorded in `WIRE_SIZE_SYSTEM.md` (*The layout's §6 walk*), with the cap census there.
 **Read at:** dev `598700aa59`. Re-read every anchor at your base.
@@ -10,7 +10,7 @@
 | Item | Ruled |
 | --- | --- |
 | 2 | The request id is 4 bytes. |
-| 3 | The per-session share is a protocol figure: the largest message a peer may start plus room for its one-cell messages. A peer past its share is closed. `WSZ-4`'s "refused" becomes "close". |
+| 3 | The per-session share is a protocol figure: the largest message a peer may start plus room for its one-cell messages (amended 2026-12-21: the sum of the multi-cell caps, plus one one-cell message). A peer past its share is closed. `WSZ-4`'s "refused" becomes "close". |
 | 4 | The charge counts wire bytes (`declared`). Decoding's extra memory is a derived multiple per command; it sets node-wide memory, never the share. |
 | 6, 7 | A reply that misses its deadline closes the session, started or not. The Discarding state and the expired-id list are deleted. `WSZ-5`'s "stays with the owner" becomes "the session closes". |
 | 1, 5, 8 | Item 1 (refusal signal) falls away with item 3; item 5 closes with item 3; item 8 is settled by `WSZ-4`'s amendment of 2026-11-28. |
@@ -44,8 +44,8 @@ One PR, defined by its end state. Two parts.
 
 ## 4. What waits, and owes
 
-- **Slice 2, the receive side,** waits for K's value and the cap census.
-- **K, from the protocol:** the most messages a peer legitimately starts on one session in one direction that run longer than one cell. Bring the derivation to Rick as a design item; it is a protocol constant.
+- **Slice 2, the receive side,** is built (as of 2026-12-21).
+- **K, from the protocol,** was ruled 2026-12-07 (`WSZ-6`): one unfinished peer-started message per command, counted from the command table. It is 4.
 - **The block caps** in the census are the cover lane's; write them as functions of the block-size rule, not numbers.
 - **The guard reading** for `CBS-E1` is still owed; it reads only the sampler's files.
 
