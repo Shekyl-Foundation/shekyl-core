@@ -79,6 +79,10 @@ pub mod codes {
     /// This node runs with Tor on, and its own Tor is down. Nobody was
     /// dialled, so no holder is blamed for it.
     pub const TOR_DOWN: &str = "shard.tor-down";
+    /// This node is further behind the chain than a holder allows a
+    /// request's anchor to be. Nobody was dialled, so no holder is blamed
+    /// for it, and the shard's state was not read from the stale tip.
+    pub const BEHIND: &str = "shard.behind";
     /// As many shard fetches are running as may run at once for this
     /// call, under class `OverResourceBound`: a bound, not one of the
     /// shard's states. The bounded callers share one fetch (IG-Q90), and
@@ -272,6 +276,11 @@ pub enum ShardRefusal {
     TorOff,
     /// This node's own Tor is down. Nothing was dialled.
     TorDown,
+    /// This node's chain ends at `height` and the best chain it has verified
+    /// ends at `target`, further ahead than a holder allows a request's
+    /// anchor to lag. Every holder would refuse the request, so nothing was
+    /// dialled, and nothing was read from the stale tip.
+    Behind { height: Height, target: Height },
 }
 
 /// The separator of the `outcomes` parameter. No outcome word holds one.
@@ -288,6 +297,7 @@ impl ShardRefusal {
             Self::Unavailable { .. } => codes::UNAVAILABLE,
             Self::TorOff => codes::TOR_OFF,
             Self::TorDown => codes::TOR_DOWN,
+            Self::Behind { .. } => codes::BEHIND,
         }
     }
 
@@ -325,6 +335,11 @@ impl ShardRefusal {
             Self::TorDown => {
                 "this node's own Tor is not running, so it could not fetch the shard".to_owned()
             }
+            Self::Behind { height, target } => format!(
+                "this node is still synchronizing: it is at block {} and the chain is at block \
+                 {}, so no holder was asked for the shard",
+                height.0, target.0
+            ),
         }
     }
 
@@ -371,6 +386,9 @@ impl ShardRefusal {
                         .join(OUTCOME_SEPARATOR),
                 ),
             Self::TorOff | Self::TorDown => diagnostic,
+            Self::Behind { height, target } => diagnostic
+                .param("height", height.0.to_string())
+                .param("target", target.0.to_string()),
         }
     }
 
@@ -413,6 +431,10 @@ impl ShardRefusal {
             }
             codes::TOR_OFF => Some(Self::TorOff),
             codes::TOR_DOWN => Some(Self::TorDown),
+            codes::BEHIND => Some(Self::Behind {
+                height: Height(number("height")?),
+                target: Height(number("target")?),
+            }),
             _ => None,
         }
     }
@@ -459,6 +481,10 @@ mod tests {
             },
             ShardRefusal::TorOff,
             ShardRefusal::TorDown,
+            ShardRefusal::Behind {
+                height: Height(3_096),
+                target: Height(9_412),
+            },
         ]
     }
 

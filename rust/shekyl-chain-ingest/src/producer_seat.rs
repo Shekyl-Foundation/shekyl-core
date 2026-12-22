@@ -26,6 +26,14 @@ use shekyl_bundle_producer::{DueRead, ReadOutcome, WitnessRing};
 pub type ReadFn =
     Arc<dyn Fn(DueRead) -> Pin<Box<dyn Future<Output = ReadOutcome> + Send>> + Send + Sync>;
 
+/// The best chain the node has verified, as its block count, while the
+/// node's own chain is behind it; `None` when there is none ahead. The node
+/// fills it from chain sync's published state. Read at each wake, so a
+/// challenge read is not started from a tip no holder would admit
+/// (`shekyl_archival_retention::requester_within_lag`). The shard view reads
+/// that state itself; this callback exists because the producer crate cannot.
+pub type BestAhead = Arc<dyn Fn() -> Option<shekyl_types::ChainCount> + Send + Sync>;
+
 /// What a node that produces bundles hands the service.
 #[cfg_attr(
     not(feature = "producer"),
@@ -43,18 +51,27 @@ pub struct ProducerSeat {
     /// `shekyl_bundle_producer::READ_START_SPREAD` in the node, the value
     /// the read ceiling is derived with.
     pub(crate) start_spread: std::time::Duration,
+    /// The best chain ahead of this node's, if any.
+    pub(crate) best_ahead: BestAhead,
 }
 
 impl ProducerSeat {
     /// A seat over `witness`, reading through `read`, each read's start
-    /// delay drawn below `start_spread`.
+    /// delay drawn below `start_spread`. `best_ahead` says how far the
+    /// chain runs ahead of this node while it synchronizes.
     #[cfg(feature = "producer")]
     #[must_use]
-    pub fn new(witness: Arc<WitnessRing>, read: ReadFn, start_spread: std::time::Duration) -> Self {
+    pub fn new(
+        witness: Arc<WitnessRing>,
+        read: ReadFn,
+        start_spread: std::time::Duration,
+        best_ahead: BestAhead,
+    ) -> Self {
         Self {
             witness,
             read,
             start_spread,
+            best_ahead,
         }
     }
 }
