@@ -17,6 +17,9 @@ use shekyl_archival_retention::SettlementSchedule;
 use std::collections::BTreeMap;
 use std::path::Path;
 
+#[path = "volume_decision.rs"]
+mod volume;
+
 #[path = "zone_decision.rs"]
 mod zone;
 

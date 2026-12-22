@@ -73,19 +73,14 @@ pub(crate) fn scheduler(
     )))
 }
 
-/// The best verified chain's count, which chain sync publishes while this
-/// node is behind it: what the shard view and the bundle producer ask
-/// before they read a shard from anyone.
+/// The seat's sample of [`crate::facts::published_sync`]: the best verified
+/// chain's count while this node is behind it. The shard view reads that
+/// function itself. The producer cannot, because its crate does not see
+/// chain sync, so the seat carries this callback.
 fn best_ahead(
     sync: tokio::sync::watch::Receiver<shekyl_chain_sync::SyncState>,
 ) -> shekyl_chain_ingest::producer_seat::BestAhead {
-    Arc::new(move || {
-        let state = *sync.borrow();
-        match state {
-            shekyl_chain_sync::SyncState::Behind { target, .. } => Some(target),
-            _ => None,
-        }
-    })
+    Arc::new(move || crate::facts::published_sync(&sync).chain_ahead())
 }
 
 /// The bundle producer, when this node mines and has a Tor.
@@ -132,7 +127,7 @@ pub(crate) fn shard_view(
     match scheduler {
         Some(scheduler) => Arc::new(crate::shard_view::DeskViewFacts::new(
             ViewDesk::new(Arc::clone(scheduler), VIEW_BUDGET),
-            best_ahead(sync),
+            sync,
         )),
         None => Arc::new(TorOff),
     }

@@ -1274,7 +1274,7 @@ immutable):
   `Market` leg bonds the shards that closed in an epoch as one post, once
   every shard in the batch is admissible
   ([`WALLET_SIDE_STORE.md`](WALLET_SIDE_STORE.md) §6.5.2, corrected
-  2026-11-19 against `first_admissible_compact_join`). A batch whose shards
+  2026-11-19 against `first_admissible_join`). A batch whose shards
   were all final by the second-to-last block of a close epoch `E ≥ 1` can
   connect from the first block of their freeze epoch. A batch that includes
   a shard closed in epoch 0, or a shard final later than that, waits until

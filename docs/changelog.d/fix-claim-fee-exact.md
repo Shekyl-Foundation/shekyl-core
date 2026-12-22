@@ -1,0 +1,1 @@
+- **Staking: a reward claim no longer overpays its fee by a few thousand atomic units.** At a few reward amounts the fee and the amount left after it change length together, and the wallet missed the exact fee and paid a slightly higher one. It now prices every combination and pays the lowest that is exact.

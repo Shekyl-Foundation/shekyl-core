@@ -27,7 +27,7 @@ pub mod scripted;
 mod signing;
 mod staking;
 
-pub use staking::StakePosture;
+pub use staking::StakeTarget;
 mod transfers;
 #[cfg(test)]
 pub(crate) use transfers::listed_tx_id;
@@ -406,11 +406,34 @@ pub fn run(
                 staking::cmd_stake_read(&rpc),
                 staking::show_stake,
             ),
-            ResolvedCommand::StakeJoin { shard_ids } => present(
+            ResolvedCommand::StakeJoin {
+                shard_ids,
+                amount,
+                yes,
+            } => present(
                 &presentation,
                 "stake join",
-                staking::cmd_stake_join(&rpc, &shard_ids),
-                |_| {},
+                staking::cmd_stake(
+                    &rpc,
+                    &presentation,
+                    password,
+                    "stake join",
+                    &StakeTarget::Shards { shard_ids, amount },
+                    yes,
+                ),
+                staking::show_stake_saved,
+            ),
+            ResolvedCommand::StakeConfirm { yes } => present(
+                &presentation,
+                "stake confirm",
+                staking::cmd_stake_confirm(&rpc, &presentation, yes),
+                staking::show_stake_confirmed,
+            ),
+            ResolvedCommand::StakeCancel => present(
+                &presentation,
+                "stake cancel",
+                staking::cmd_stake_cancel(&rpc),
+                staking::show_stake_cancelled,
             ),
             ResolvedCommand::StakedBalance => present(
                 &presentation,
@@ -424,15 +447,11 @@ pub fn run(
                 staking::cmd_staked_outputs(&rpc),
                 staking::show_staked_outputs,
             ),
-            ResolvedCommand::StakeAdd {
-                amount,
-                posture,
-                yes,
-            } => present(
+            ResolvedCommand::StakeAdd { target, yes } => present(
                 &presentation,
                 "stake add",
-                staking::cmd_stake_add(&rpc, &presentation, password, amount, &posture, yes),
-                staking::show_stake_add,
+                staking::cmd_stake(&rpc, &presentation, password, "stake add", &target, yes),
+                staking::show_stake_saved,
             ),
             ResolvedCommand::DrainBalance => present(
                 &presentation,

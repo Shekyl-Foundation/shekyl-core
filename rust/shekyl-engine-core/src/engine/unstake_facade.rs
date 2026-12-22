@@ -113,6 +113,7 @@ use super::pending::TxHash;
 use super::pending_post_gate::{ForegroundSession, UserPendingPost};
 use super::signer::EngineSignerKind;
 use super::stake_facade::StakeFacade;
+use super::stake_stage::StageMismatch;
 use super::staking_read::live_bonded_personas;
 
 use super::traits::{DaemonEngine, EconomicsEngine, LedgerEngine, PendingTxEngine, RefreshEngine};
@@ -158,6 +159,11 @@ pub enum UnstakeError {
     /// there is nothing to unstake.
     #[error("nothing is staked: no persona holds a live bond")]
     NothingStaked,
+    /// The stake has not been funded, so there is nothing to stop or to
+    /// withdraw: cancelling ends it, and nothing was set aside
+    /// (`MARKET_STAKE_ENTRY.md` SL-D11).
+    #[error(transparent)]
+    Stage(#[from] StageMismatch),
     /// The only bond activity is an in-flight bond **post** — its connect
     /// sets the balance the exit must debit exactly, so wait for it to
     /// confirm, then unstake.
@@ -385,12 +391,27 @@ enum UnstakeTarget {
     /// Nothing live-bonded, but a stake is still a plan: withdraw it.
     Withdraw(PCanonicalId),
     /// Nothing left to stop, but exits are owed, in flight or awaiting
-    /// collection.
-    ExitInProgress,
+    /// collection. `unfunded` is a stake still being gathered beside that
+    /// exit: `cancel` is the verb that applies to it.
+    ExitInProgress {
+        /// A stake that has not been funded is also in the block.
+        unfunded: bool,
+    },
     /// Nothing live-bonded, but a bond post is confirming.
     BondConfirming,
+    /// Nothing is bonded, and the stake in flight has not been funded:
+    /// `cancel` ends it.
+    NotFunded,
     /// Nothing staked at all.
     NothingStaked,
+}
+
+/// An exit is already underway. `unfunded` is read here, with the rest of
+/// the classification, so the handler does not scan the block again.
+fn exit_in_progress(pending: Option<&PendingPostBlock>) -> UnstakeTarget {
+    UnstakeTarget::ExitInProgress {
+        unfunded: pending.is_some_and(|block| block.unfunded().is_some()),
+    }
 }
 
 /// Resolve what `unstake` should do from the sealed evidence.
@@ -465,7 +486,7 @@ fn resolve_unstake_target(evidence: &ExitEvidence) -> Result<UnstakeTarget, &'st
     // "nothing staked": a live bond mid-exit (stopped or its exit sealed),
     // an observed exit (awaiting collection), then an in-flight bond post.
     if live.len() > candidates.len() || !pscan.pending_releases().is_empty() {
-        return Ok(UnstakeTarget::ExitInProgress);
+        return Ok(exit_in_progress(evidence.pending.as_ref()));
     }
     Ok(evidence
         .pending
@@ -475,15 +496,18 @@ fn resolve_unstake_target(evidence: &ExitEvidence) -> Result<UnstakeTarget, &'st
 
 /// What `unstake` does with a stake that has not bonded (BD-Q3 as ruled
 /// 2026-11-26): a plan not yet signed is withdrawn; a signed post refuses
-/// withdrawal and confirms first; a stake that ended and whose funds are
-/// returning is an exit already in progress.
+/// withdrawal and confirms first; a stake that has not been funded is
+/// cancelled instead (`MARKET_STAKE_ENTRY.md` SL-D11); a stake that ended and
+/// whose funds are returning is an exit already in progress.
 fn in_flight_target(pending: &PendingPostBlock) -> UnstakeTarget {
     if let Some(plan) = pending.plans().first() {
         UnstakeTarget::Withdraw(plan.persona)
     } else if !pending.posts().is_empty() {
         UnstakeTarget::BondConfirming
+    } else if pending.unfunded().is_some() {
+        UnstakeTarget::NotFunded
     } else if !pending.ended_plans().is_empty() {
-        UnstakeTarget::ExitInProgress
+        exit_in_progress(Some(pending))
     } else {
         UnstakeTarget::NothingStaked
     }
@@ -646,9 +670,9 @@ where
             })? {
                 UnstakeTarget::Stop(slot) => slot,
                 UnstakeTarget::Withdraw(persona) => {
-                    return super::plan_withdraw::withdraw_plan(engine, gate, persona).await;
+                    return super::plan_withdraw::withdraw_plan(engine, persona).await;
                 }
-                UnstakeTarget::ExitInProgress => {
+                UnstakeTarget::ExitInProgress { unfunded } => {
                     // A stop that was saved but whose host is still the one
                     // serving did not finish (an unconfirmed save returns
                     // before `end_serving`). Finish it instead of answering
@@ -657,13 +681,31 @@ where
                         let onion_down = Self::stop_serving_persona(&engine, slot).await?;
                         return Ok(UnstakeOutcome::Stopped { onion_down });
                     }
-                    return Err(UnstakeError::ExitInProgress);
+                    // The exit is on its way by itself. A stake that is not
+                    // funded yet is the one the caller can still act on; the
+                    // resolver already said whether one is there.
+                    return Err(if unfunded {
+                        Self::unfunded_stage(&engine).await.into()
+                    } else {
+                        UnstakeError::ExitInProgress
+                    });
+                }
+                UnstakeTarget::NotFunded => {
+                    return Err(Self::unfunded_stage(&engine).await.into());
                 }
                 UnstakeTarget::BondConfirming => return Err(UnstakeError::BondConfirming),
                 UnstakeTarget::NothingStaked => return Err(UnstakeError::NothingStaked),
             };
         let onion_down = Self::stop_serving_persona(&engine, slot).await?;
         Ok(UnstakeOutcome::Stopped { onion_down })
+    }
+
+    /// Where the stake that is not funded yet stands.
+    async fn unfunded_stage(
+        engine: &Arc<RwLock<Engine<S, D, LocalLedger, E, R, P, WalletFile>>>,
+    ) -> StageMismatch {
+        let stake = engine.read().await.stake_handle();
+        StageMismatch::unfunded(stake.and_then(|stake| stake.stake_progress()))
     }
 
     /// The persona at `slot` stops serving for good (`SINGLE_STAKE_ENTRY.md`
@@ -676,22 +718,20 @@ where
         engine: &Arc<RwLock<Engine<S, D, LocalLedger, E, R, P, WalletFile>>>,
         slot: PSlot,
     ) -> Result<bool, UnstakeError> {
-        let (stake, lane) = {
+        let (stake, services, lane) = {
             let guard = engine.read().await;
-            guard
-                .persist_stop(slot)
-                .map_err(UnstakeError::SealNotSaved)?;
-            (guard.stake_handle(), guard.open_slots.serving.clone())
+            let stake = guard.stake_handle().ok_or(UnstakeError::NotStaker)?;
+            let services = guard.stake_services(&stake);
+            (stake, services, guard.open_slots.serving.clone())
         };
-        if let Some(stake) = stake {
-            if let Err(e) = stake.end_serving(slot).await {
-                tracing::warn!(
-                    error = %e,
-                    "staking: the stopped persona could not be taken off the serving \
-                     slot; the serving leg shuts its host down"
-                );
-            }
-        }
+        stake
+            .stop_persona(services, slot)
+            .await
+            .map_err(|e| UnstakeError::Engine {
+                context: "stop the persona",
+                detail: e.to_string(),
+            })?
+            .map_err(UnstakeError::SealNotSaved)?;
         let onion_down = lane.wait_down(slot, ONION_DOWN_BOUND).await;
         if !onion_down {
             tracing::warn!(

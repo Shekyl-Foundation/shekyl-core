@@ -394,16 +394,19 @@ pub fn converge_fee_by(
 /// a byte shorter.
 ///
 /// `weight_at` is the claim's weight at a fee and at a width, in bytes, of the
-/// public amount; `price` is [`converge_fee_by`]'s.
+/// public amount, and takes the fee only through its varint's width
+/// ([`weight_at_fee`]); `price` is [`converge_fee_by`]'s. Neither may fall as
+/// its inputs grow, and each must answer for every input smaller than one it
+/// answers for: a price for wider fields then covers the narrower ones a claim
+/// writes. A weight and the lattice price do both.
 ///
-/// For a mint at such a step no fee is exactly the rate on its own weight, and
-/// a loop on both would swing between two. So the fee is converged at each
-/// width the amount can have, from the shortest, and the claim pays the first
-/// that covers the width the amount then has. The fee rises with the width it
-/// is converged at, and the amount left narrows as the fee rises, so that is
-/// the exact fee where there is one, and otherwise the fee of the wider side
-/// of the step, which pays for one byte the claim does not have. The mint's
-/// own width always holds, so the search ends.
+/// The two widths settle the weight, and there are few of each, so every pair
+/// is priced rather than looped over: a loop converges the fee's width at one
+/// width of the amount, and misses the fee at which both move. The claim pays
+/// the least of these prices that is exactly the rate on the weight it gives
+/// the claim. For a mint at a step of its public amount there may be none, and
+/// then it pays the least that covers that weight: the price of the wider side
+/// of the step, for bytes the narrower amount no longer has.
 ///
 /// A mint that does not exceed its fee leaves no public amount; it is priced
 /// as if it left zero, and the caller refuses to build it.
@@ -413,13 +416,24 @@ pub fn converge_claim_fee_by(
     weight_at: impl Fn(u64, usize) -> Option<u64>,
     price: impl Fn(u64) -> Option<u64>,
 ) -> Option<u64> {
-    for width in varint_len(0u64)..=varint_len(mint) {
-        let fee = converge_fee_by(|fee| weight_at(fee, width), 0, &price)?;
-        if varint_len(mint.saturating_sub(fee)) <= width {
-            return Some(fee);
+    let mut covering: Option<(bool, u64)> = None;
+    for fee_width in 1..=U64_VARINT_BYTES_MAX {
+        // The least fee written in `fee_width` bytes stands for them all.
+        let representative = 1u64 << (7 * (fee_width - 1));
+        for amount_width in varint_len(0u64)..=varint_len(mint) {
+            let Some(fee) = weight_at(representative, amount_width).and_then(&price) else {
+                continue;
+            };
+            let written = (varint_len(fee), varint_len(mint.saturating_sub(fee)));
+            if written.0 > fee_width || written.1 > amount_width {
+                continue;
+            }
+            // `false` sorts first: an exact price is taken before a covering one.
+            let candidate = (written != (fee_width, amount_width), fee);
+            covering = Some(covering.map_or(candidate, |least| least.min(candidate)));
         }
     }
-    None
+    covering.map(|(_, fee)| fee)
 }
 
 /// Unrounded fee fixed point: `fee = rate_per_weight × weight(fee)`, from a

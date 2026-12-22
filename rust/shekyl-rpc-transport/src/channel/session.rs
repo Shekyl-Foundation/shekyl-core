@@ -286,8 +286,9 @@ impl Session {
     /// [`ChannelFault::Closed`] when the node drops the session before
     /// `version` is answered. [`ChannelFault::SessionCap`] when that answer
     /// is `bound.sessions`: the session was not admitted.
+    /// [`ChannelFault::Budget`] when it is not answered inside `within`.
     /// [`ChannelFault::Local`] when the request cannot be built.
-    pub async fn confirm(&mut self) -> Result<(), ChannelFault> {
+    pub async fn confirm(&mut self, within: Duration) -> Result<(), ChannelFault> {
         if self.confirmed {
             return Ok(());
         }
@@ -301,7 +302,7 @@ impl Session {
         // A close before any answer is `Closed`. A `bound.sessions` answer
         // means this session was not admitted. Any other answer, including
         // a method refusal, means the node admitted the session.
-        let response = self.post(body).await?;
+        let response = self.post(body, within).await?;
         admission(&response)?;
         self.confirmed = true;
         Ok(())
@@ -325,15 +326,34 @@ impl Session {
         self.sender.is_closed()
     }
 
-    /// Send one request, its body whole, and read its whole response. A
-    /// body that calls `tx_submit` is sent with the submission mark armed,
-    /// as one complete body (`Full`); the session carries nothing else
-    /// until the response.
+    /// Send one request, its body whole, and read its whole response
+    /// inside `within`. A body that calls `tx_submit` is sent with the
+    /// submission mark armed, as one complete body (`Full`); the session
+    /// carries nothing else until the response.
+    ///
+    /// Every request a session carries goes through here, so none is sent
+    /// without a limit (`RPC_CHANNEL.md` `RT-O39`). A session whose limit
+    /// ran out still owes an answer and cannot carry another request: its
+    /// holder drops it.
     ///
     /// # Errors
     ///
     /// [`ChannelFault::Closed`] when the session ends under the request.
+    /// [`ChannelFault::Budget`] when the response is not whole inside
+    /// `within`.
     pub async fn send(
+        &mut self,
+        request: hyper::Request<Bytes>,
+        within: Duration,
+    ) -> Result<hyper::Response<Bytes>, ChannelFault> {
+        tokio::time::timeout(within, self.exchange(request))
+            .await
+            .unwrap_or(Err(ChannelFault::Budget))
+    }
+
+    /// [`Self::send`]'s exchange, which only it may call: the one place a
+    /// request is written.
+    async fn exchange(
         &mut self,
         request: hyper::Request<Bytes>,
     ) -> Result<hyper::Response<Bytes>, ChannelFault> {
@@ -366,18 +386,19 @@ impl Session {
         Ok(hyper::Response::from_parts(parts, body))
     }
 
-    /// POST `body` to the JSON-RPC path and return the response's body.
+    /// POST `body` to the JSON-RPC path and return the response's body,
+    /// inside `within`.
     ///
     /// # Errors
     ///
-    /// [`ChannelFault::Closed`] when the session ends under the request.
-    pub async fn post(&mut self, body: Vec<u8>) -> Result<Vec<u8>, ChannelFault> {
+    /// As [`Self::send`].
+    pub async fn post(&mut self, body: Vec<u8>, within: Duration) -> Result<Vec<u8>, ChannelFault> {
         let request = hyper::Request::post(shekyl_rpc_types::endpoint::JSON_RPC_PATH)
             .header(hyper::header::CONTENT_TYPE, "application/json")
             .header(hyper::header::HOST, "localhost")
             .body(Bytes::from(body))
             .map_err(|e| ChannelFault::Local(e.to_string()))?;
-        Ok(self.send(request).await?.into_body().to_vec())
+        Ok(self.send(request, within).await?.into_body().to_vec())
     }
 }
 

@@ -21,10 +21,11 @@ use shekyl_crypto_pq::wallet_envelope::KdfParams;
 use shekyl_engine_core::{
     creation_floor, CapabilityInput, Credentials, DaemonClient, DaemonExpectation, Engine,
     EngineCreateParams, Network, OpenedEngine, ServingStartError, SoloSigner, StakeFacade,
-    StakePosture, TorFile,
+    StakeRequest, TorFile,
 };
 use shekyl_engine_file::paths::keys_path_from;
 use shekyl_engine_file::SafetyOverrides;
+use shekyl_wallet_contract::stake_request::{StakeChoiceParams, StakePosture};
 use shekyl_wallet_contract::StakingRecordState;
 use tokio::sync::RwLock;
 use zeroize::Zeroizing;
@@ -449,6 +450,9 @@ async fn take_and_close_tenant(
         (name, shared, tasks, tor_file)
     };
     tasks.shutdown().await;
+    // Nothing funds a stake while the wallet saves and closes; a close that
+    // does not complete takes the stake up again in `restart_tasks`.
+    StakeFacade::pause_stake(&shared).await;
     let lock = match Arc::try_unwrap(shared) {
         Ok(lock) => lock,
         Err(shared) => {
@@ -496,6 +500,7 @@ pub(crate) async fn close_for_shutdown(tenants: &tokio::sync::Mutex<TenantState>
         return;
     };
     tasks.shutdown().await;
+    StakeFacade::pause_stake(&shared).await;
     match Arc::try_unwrap(shared) {
         Ok(lock) => {
             let engine = lock.into_inner();
@@ -635,6 +640,23 @@ pub(crate) fn make_daemon(
     Ok(DaemonClient::verifying(rpc, DaemonExpectation { network }))
 }
 
+/// Close the engine of an open that was aborted after its tasks stopped.
+///
+/// Its owners share the wallet file, so dropping the engine would leave the
+/// file locked until the last of them had stopped on its own, and an open
+/// tried again at once would be refused. Nothing is written: the wallet was
+/// never recorded as open.
+async fn release_aborted(shared: SharedEngine) {
+    StakeFacade::pause_stake(&shared).await;
+    match Arc::try_unwrap(shared) {
+        Ok(lock) => lock.into_inner().release().await,
+        Err(_still_held) => tracing::error!(
+            "a wallet whose open was aborted is still held by a task; its file stays \
+             locked until that task ends"
+        ),
+    }
+}
+
 /// Wrap a freshly opened / created engine in its shared arc — via
 /// [`Engine::into_shared`], which spawns the cadence driver as a structural
 /// consequence of the wrap (`ENGINE_CADENCE_DRIVER.md` §1) — and, for a
@@ -674,6 +696,7 @@ async fn wrap_and_start_tasks(
             // open must take it down *and await it*, for the same reason the
             // serving-abort path below awaits the P-scan.
             cadence.shutdown().await;
+            release_aborted(shared).await;
             return Err(e.into());
         }
     };
@@ -712,6 +735,7 @@ async fn wrap_and_start_tasks(
                 "a staker's serving host could not be started; aborting the open \
                  (fail-closed — holdings that are not served accrue misses toward a slash)"
             );
+            release_aborted(shared).await;
             return Err(e.into());
         }
     }
@@ -726,11 +750,13 @@ async fn wrap_and_start_tasks(
 
 /// Params for `stake`, the one staking entry (`SINGLE_STAKE_ENTRY.md`
 /// SV-Q1; `ARCHIVAL_STAKE_ACTIVATION_PLAN.md` SA-R1-d for the password).
+/// The cover is the protocol's and never a parameter.
 #[derive(serde::Deserialize)]
 struct StakeParams {
-    /// Decimal atomic-units string: the stake, before the system-drawn
-    /// cover. The cover is the protocol's and never a parameter.
-    amount: shekyl_units::AtomicUnitsString,
+    /// What to commit to: `amount`, `shard` or `archival_size`, read as
+    /// `stake_quote` reads them (`MARKET_STAKE_ENTRY.md` SL-D10).
+    #[serde(flatten)]
+    choice: StakeChoiceParams,
     /// Wallet password — load-bearing, not UX: a mid-session wallet holds no
     /// seed (dropped at open), and only a credentialed reopen re-materializes
     /// it for the bootstrap persona derivation. Crosses a local transport
@@ -743,9 +769,9 @@ struct StakeParams {
     /// *bounded* posture — a defaulted parameter that could land on the
     /// unbounded one is the §9.1 footgun this round exists to close.
     #[serde(default)]
-    posture: StakePostureParam,
+    posture: StakePosture,
     /// D-4's acknowledgment gate: required `true` for
-    /// [`StakePostureParam::SupportCompleteTree`], ignored for market.
+    /// [`StakePosture::SupportCompleteTree`], ignored for market.
     ///
     /// Not a validation nicety — the refusal it guards *is* the warning
     /// (see [`FOUNDATION_POSTURE_WARNING`](crate::FOUNDATION_POSTURE_WARNING)), so a client either shows the
@@ -757,22 +783,9 @@ struct StakeParams {
     acknowledge_non_earning_unbounded: bool,
 }
 
-/// The wire spelling of [`StakePosture`], kept separate from the engine
-/// enum so the JSON contract and the engine's type can evolve without
-/// either silently redefining the other.
-#[derive(Debug, Default, Clone, Copy, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-enum StakePostureParam {
-    /// Ordinary market staking — the default, and the bounded obligation.
-    #[default]
-    Market,
-    /// The Foundation whole-corpus backstop; reachable only with the
-    /// acknowledgment.
-    SupportCompleteTree,
-}
-
-/// `stake` — stake `amount` at the next persona (`SINGLE_STAKE_ENTRY.md`
-/// SV-Q1).
+/// `stake` — stake at the next persona (`SINGLE_STAKE_ENTRY.md` SV-Q1), on
+/// the shards the caller named or the ones drawn for the storage or amount
+/// they gave (`MARKET_STAKE_ENTRY.md` SL-D9).
 ///
 /// The user asks to stake; the protocol dance is hidden (rule 81). What
 /// actually runs:
@@ -809,10 +822,12 @@ pub(crate) async fn stake(
     // terms, and the answer is the terms. Putting it after the intent
     // dance would close a working wallet to tell someone what they were
     // about to agree to.
-    let posture = match (p.posture, p.acknowledge_non_earning_unbounded) {
-        (StakePostureParam::Market, _) => StakePosture::Market,
-        (StakePostureParam::SupportCompleteTree, true) => StakePosture::SupportCompleteTree,
-        (StakePostureParam::SupportCompleteTree, false) => {
+    let request = match (p.posture, p.acknowledge_non_earning_unbounded) {
+        (StakePosture::Market, _) => StakeRequest::Market(p.choice.into_market()?),
+        (StakePosture::SupportCompleteTree, true) => StakeRequest::SupportCompleteTree {
+            amount: p.choice.into_complete_tree_amount()?,
+        },
+        (StakePosture::SupportCompleteTree, false) => {
             return Err(WalletRpcError::StakeFoundationUnacknowledged)
         }
     };
@@ -879,20 +894,18 @@ pub(crate) async fn stake(
         drop(password); // unused on the continue path — zeroizes here
         shared
     };
-    // The posture the caller named, gated above. `Market` (the default, and
-    // every pre-parameter caller) still surfaces `NoShardsAvailable` until
-    // the assignment round builds the arm it needs.
     // The fill reads the bond's shards from the wallet's own node, the
     // tenant's daemon target (`WSS-Q4`).
-    let outcome = StakeFacade::stake(shared, slot, p.amount.to_atomic_units(), posture)
+    let outcome = StakeFacade::stake(shared, slot, request)
         .await
         .map_err(WalletRpcError::from)?;
 
     Ok(json!({
         "slot": outcome.p_slot,
-        "funding_tx": hex::encode(outcome.funding_tx.as_bytes()),
-        // The planned record's state, the word `staking_info` reads for it.
-        "state": StakingRecordState::Pending.as_str(),
+        // The shards the bond will hold (SL-D9); empty for a complete tree.
+        "shard": outcome.shard_ids,
+        // The saved stake's state, the word `staking_info` reads for it.
+        "state": StakingRecordState::Gathering.as_str(),
     }))
 }
 
@@ -1159,7 +1172,9 @@ async fn restart_tasks(shared: &SharedEngine, tor_file: &TorFile) -> OpenTasks {
 #[cfg(test)]
 mod tests {
     use super::{
-        close_wallet, create_wallet, open_wallet, restore_wallet, stake, take_and_close_tenant,
+        close_wallet, create_wallet, keys_path_from, make_daemon, open_wallet, restore_wallet,
+        stake, take_and_close_tenant, wrap_and_start_tasks, Credentials, Engine, OpenedEngine,
+        SafetyOverrides, SoloSigner,
     };
     use crate::error::WalletRpcErrorCode;
     use crate::tenant::{AtTip, TenantState};
@@ -1199,6 +1214,78 @@ mod tests {
 
     async fn assert_pscan(tenants: &Mutex<TenantState>, expected: bool, ctx: &str) {
         assert_eq!(tenants.lock().await.tenant.has_pscan(), expected, "{ctx}");
+    }
+
+    /// A wallet with a claim in progress that another version wrote refuses
+    /// the open with its own code (Rick, 2026-12-19): the data names that
+    /// file, the sentence says to leave it where it is, and it is still there
+    /// afterwards. The wallet has no staking flag, which is not asked.
+    /// Red edit: map the open's refusal to `-29530`.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn stakes_in_progress_from_another_version_refuse_the_open_and_stay() {
+        use shekyl_engine_state::pending_post_block::SealAdmission;
+        use shekyl_engine_state::{
+            PendingEmissionClaim, PendingPostBlock, PendingPostState, PENDING_POST_VERSION,
+        };
+        use shekyl_types::{BlockHeight, ChainCount, PCanonicalId};
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let tenants = tenants_in(dir.path());
+        let named = json!({"name": "held", "password": "pw"});
+        create_wallet(&tenants, &named, fast_kdf())
+            .await
+            .expect("create");
+        close_wallet(&tenants, &json!({})).await.expect("close");
+
+        let mut block = PendingPostBlock::empty();
+        let claim = PendingEmissionClaim {
+            persona: PCanonicalId::from_bytes([7; 32]),
+            tx_bytes: vec![7; 4],
+            spent_gindexes: Vec::new(),
+            state: PendingPostState::Pending,
+            reference_height: BlockHeight::from_raw(1_000),
+            terminal: None,
+        };
+        let admitted = block.seal_claim(claim, ChainCount::from_raw(1_006), 0);
+        assert_eq!(admitted, SealAdmission::Admit);
+        let mut body = block.to_postcard_bytes().expect("encode");
+        // The format version is the body's first varint, one byte long.
+        assert_eq!(u32::from(body[0]), PENDING_POST_VERSION);
+        body[0] -= 1;
+        let path = {
+            let (file, _outcome) = shekyl_engine_file::WalletFile::open(
+                &dir.path().join("held.wallet"),
+                b"pw",
+                Network::Testnet,
+                SafetyOverrides::none(),
+            )
+            .expect("the wallet's file opens");
+            file.save_pending_posts(file.session_wrap_key_region_2(), &body) // pending-post-write-allow
+                .expect("write the claim as the last version did");
+            file.pending_path().to_path_buf()
+        };
+        let written = std::fs::read(&path).expect("the pending file");
+
+        let refused = open_wallet(&tenants, &named)
+            .await
+            .expect_err("the open refuses");
+        assert_eq!(refused.code().as_i32(), -29556);
+        assert_eq!(
+            refused.data(),
+            Some(json!({
+                "file": "held.wallet.pending",
+                "found": PENDING_POST_VERSION - 1,
+                "expected": PENDING_POST_VERSION,
+            }))
+        );
+        let says = refused.message();
+        assert!(says.contains("held.wallet.pending"), "{says}");
+        assert!(says.contains("Do not move or delete it"), "{says}");
+        assert!(says.contains("in the version that wrote it"), "{says}");
+        assert!(!says.contains("Move "), "{says}");
+        let directory = dir.path().display().to_string();
+        assert!(!says.contains(&directory), "{says}");
+        assert_eq!(std::fs::read(&path).expect("still there"), written);
     }
 
     /// Non-staker lifecycle: neither create nor open parks a P-scan handle, and
@@ -1400,31 +1487,109 @@ mod tests {
         assert_pscan(&tenants, false, "close clears the parked handle").await;
     }
 
+    /// An open aborted after the engine was built frees the wallet's files
+    /// before it answers, so an open tried again at once is not refused as in
+    /// use.
+    ///
+    /// The aborted open runs on a runtime of one thread, and the locks are
+    /// tried with no await after the answer. An owner that was only told to
+    /// stop has not run again by then, and still holds its file: the curve
+    /// tree's, for an engine that is dropped. Red edit: drop the engine
+    /// without releasing it.
+    #[test]
+    fn an_aborted_open_leaves_the_wallet_files_free() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let base = dir.path().join("staker.wallet");
+        // Creating and closing a wallet need a runtime that can block.
+        tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .expect("a runtime")
+            .block_on(async {
+                let tenants = tenants_in(dir.path());
+                create_wallet(
+                    &tenants,
+                    &json!({"name": "staker", "password": "pw"}),
+                    fast_kdf(),
+                )
+                .await
+                .expect("create");
+                {
+                    let shared = crate::tenant::require_open_engine(&tenants)
+                        .await
+                        .expect("open after create");
+                    let engine = shared.read().await;
+                    make_staker_for_test(&engine, 3).expect("a staker");
+                }
+                close_wallet(&tenants, &json!({})).await.expect("close");
+            });
+        std::fs::write(dir.path().join("staker.wallet.pscan"), b"not a scan file")
+            .expect("damage the scan file");
+
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("a runtime")
+            .block_on(async {
+                let daemon =
+                    shekyl_rpc_transport::fake_owner::FakeOwner::absent(Network::Testnet).daemon();
+                let daemon = make_daemon(
+                    &tokio::runtime::Handle::current(),
+                    &daemon,
+                    Network::Testnet,
+                )
+                .expect("a daemon client");
+                let opened = Engine::<SoloSigner>::open_full(
+                    &base,
+                    &Credentials::password_only(b"pw"),
+                    Network::Testnet,
+                    daemon,
+                    SafetyOverrides::none(),
+                )
+                .expect("the engine opens");
+                let OpenedEngine::Loaded(engine) = opened else {
+                    panic!("the saved state loads");
+                };
+                let files = [
+                    keys_path_from(&base),
+                    shekyl_engine_file::paths::curve_tree_store_path_from(&base),
+                ];
+                let held = || {
+                    files.each_ref().map(|path| {
+                        std::fs::OpenOptions::new()
+                            .read(true)
+                            .write(true)
+                            .open(path)
+                            .expect("the wallet's file")
+                            .try_lock()
+                            .is_err()
+                    })
+                };
+                assert_eq!(held(), [true, true], "an open engine holds both files");
+
+                let refused =
+                    wrap_and_start_tasks(engine, &crate::server::TorFile::discover()).await;
+                let held_after = held();
+                assert_eq!(
+                    refused.err().map(|error| error.code()),
+                    Some(WalletRpcErrorCode::StakeStateUnreadable)
+                );
+                assert_eq!(held_after, [false, false], "the answer came with both free");
+            });
+    }
+
     /// The `stake` handler end-to-end: the full SA-R1-a intent dance runs
     /// (close → reopen-with-intent → actor + on-demand P-scan parked), the
     /// continuation refuses W1-clean, the wallet REMAINS OPEN as an
     /// intent-spawned tenant, and a retry takes the continue path (no
     /// second reopen) to the same clean outcome.
     ///
-    /// **The terminal diagnosis moved in slice 3, and honestly so**
-    /// (`COMPLETETREE_ACTIVATION.md` D-3). This surface passes
-    /// `StakePosture::Market` — the only posture it may choose on its own
-    /// until slice 4 adds the parameter and D-4's acknowledgment gate — and
-    /// market staking has no shard assignment yet, so the refusal is now
-    /// `-29505 StakeNoShardsAvailable` and it fires *before* the daemon is
-    /// touched. It used to be `-29102` (fee estimation) because the deleted
-    /// hardcode carried every caller past the posture point into the
-    /// dead-daemon fee estimate.
-    ///
-    /// What that costs, stated rather than left to be noticed: the
-    /// **RPC-layer** mapping of the daemon-seam W1-clean fault is not
-    /// exercised here until slice 4 lets a foundation call through. The
-    /// fault itself still has coverage one layer down —
-    /// `lifecycle_tests::first_stake_refuses_cleanly_before_the_durable_point`
-    /// drives `first_stake` with `SupportCompleteTree` against the same
-    /// dead daemon and asserts `StakeError::FeeEstimate`.
+    /// The node never answers here, so the refusal is the first read of it, the
+    /// fee estimate: `-29102`, whose remedy matches. A market stake reads the
+    /// node before anything else, and the shards it could hold are the node's
+    /// to say.
     #[tokio::test(flavor = "multi_thread")]
-    async fn stake_runs_the_intent_dance_and_refuses_w1_clean_without_shard_assignment() {
+    async fn stake_runs_the_intent_dance_and_refuses_w1_clean_when_the_node_does_not_answer() {
         let dir = tempfile::tempdir().expect("tempdir");
         let tenants = tenants_in(dir.path());
 
@@ -1446,25 +1611,33 @@ mod tests {
         .await
         .expect("create");
 
-        // Param shape: the amount and the password are required.
-        let err = stake(&tenants, &json!({}), AtTip::new(&tenants))
-            .await
-            .expect_err("params");
-        assert!(matches!(
-            err,
-            crate::error::WalletRpcError::InvalidParams(_)
-        ));
+        // Param shape: the password is required, and so is exactly one way of
+        // saying what to stake.
+        for params in [
+            json!({}),
+            json!({ "amount": STAKE }),
+            json!({ "password": "pw" }),
+            json!({ "amount": STAKE, "archival_size": 3_000_000, "password": "pw" }),
+        ] {
+            let err = stake(&tenants, &params, AtTip::new(&tenants))
+                .await
+                .expect_err("params");
+            assert!(
+                matches!(err, crate::error::WalletRpcError::InvalidParams(_)),
+                "{params}: {err:?}"
+            );
+        }
 
-        // The real call: intent dance + the W1-clean posture refusal.
+        // The real call: intent dance + the W1-clean refusal.
         let err = stake(
             &tenants,
             &json!({ "amount": STAKE, "password": "pw" }),
             AtTip::NotUnderTest(&tenants),
         )
         .await
-        .expect_err("market staking has no shard assignment yet");
+        .expect_err("the node does not answer");
         assert!(
-            matches!(err, crate::error::WalletRpcError::StakeNoShardsAvailable),
+            matches!(err, crate::error::WalletRpcError::FeeEstimationFailed),
             "got {err:?}"
         );
         // The wallet stayed open, now intent-spawned with the scan parked.
@@ -1492,7 +1665,7 @@ mod tests {
         .expect_err("retry fails identically");
         assert!(matches!(
             err,
-            crate::error::WalletRpcError::StakeNoShardsAvailable
+            crate::error::WalletRpcError::FeeEstimationFailed
         ));
 
         close_wallet(&tenants, &json!({})).await.expect("close");
@@ -1555,18 +1728,10 @@ mod tests {
         close_wallet(&tenants, &json!({})).await.expect("close");
     }
 
-    /// With the acknowledgment, the foundation posture reaches the engine —
-    /// **the RPC-layer coverage slice 3 had to give up.** Market refuses at
-    /// the posture (nothing downstream runs), so until this parameter
-    /// existed no RPC-level test could reach the daemon-touching pre-persist
-    /// step at all. Against the never-connecting daemon that step is the fee
-    /// estimate, mapped to `-29102` — the code whose remedy matches, never
+    /// With the acknowledgment, the foundation posture reaches the engine:
+    /// against a node that never answers, its first read of the node is the
+    /// fee estimate, mapped to `-29102`, the code whose remedy matches, never
     /// an internal fault (rule 82).
-    ///
-    /// This also proves the acknowledgment is *plumbed*, not merely
-    /// accepted: reaching a daemon fault at all means `first_stake` ran with
-    /// `SupportCompleteTree`, since `Market` returns before the daemon is
-    /// touched.
     #[tokio::test(flavor = "multi_thread")]
     async fn acknowledged_foundation_posture_reaches_the_engine_and_fails_w1_clean() {
         let dir = tempfile::tempdir().expect("tempdir");
@@ -1635,17 +1800,17 @@ mod tests {
             AtTip::NotUnderTest(&tenants),
         )
         .await
-        .expect_err("market has no shard assignment yet");
+        .expect_err("the node does not answer");
         let absent = stake(
             &tenants,
             &json!({ "amount": STAKE, "password": "pw" }),
             AtTip::NotUnderTest(&tenants),
         )
         .await
-        .expect_err("and neither does the default");
+        .expect_err("nor does it for the default");
         assert!(matches!(
             explicit,
-            crate::error::WalletRpcError::StakeNoShardsAvailable
+            crate::error::WalletRpcError::FeeEstimationFailed
         ));
         assert_eq!(
             explicit.code() as i32,

@@ -1,0 +1,528 @@
+{
+  "name": "StakingOutcomes",
+  "ty": {
+    "Struct": [
+      {
+        "name": "version",
+        "ty": {
+          "name": "u32",
+          "ty": "U32"
+        }
+      },
+      {
+        "name": "outcomes",
+        "ty": {
+          "name": "Vec<T>",
+          "ty": {
+            "Seq": {
+              "name": "StakingOutcome",
+              "ty": {
+                "Struct": [
+                  {
+                    "name": "kind",
+                    "ty": {
+                      "name": "RecordKind",
+                      "ty": {
+                        "Enum": [
+                          {
+                            "name": "Post",
+                            "ty": "UnitVariant"
+                          },
+                          {
+                            "name": "Claim",
+                            "ty": "UnitVariant"
+                          },
+                          {
+                            "name": "Drain",
+                            "ty": "UnitVariant"
+                          },
+                          {
+                            "name": "Release",
+                            "ty": "UnitVariant"
+                          }
+                        ]
+                      }
+                    }
+                  },
+                  {
+                    "name": "persona",
+                    "ty": {
+                      "name": "PCanonicalId",
+                      "ty": {
+                        "NewtypeStruct": {
+                          "name": "[T; N]",
+                          "ty": {
+                            "Tuple": [
+                              {
+                                "name": "u8",
+                                "ty": "U8"
+                              },
+                              {
+                                "name": "u8",
+                                "ty": "U8"
+                              },
+                              {
+                                "name": "u8",
+                                "ty": "U8"
+                              },
+                              {
+                                "name": "u8",
+                                "ty": "U8"
+                              },
+                              {
+                                "name": "u8",
+                                "ty": "U8"
+                              },
+                              {
+                                "name": "u8",
+                                "ty": "U8"
+                              },
+                              {
+                                "name": "u8",
+                                "ty": "U8"
+                              },
+                              {
+                                "name": "u8",
+                                "ty": "U8"
+                              },
+                              {
+                                "name": "u8",
+                                "ty": "U8"
+                              },
+                              {
+                                "name": "u8",
+                                "ty": "U8"
+                              },
+                              {
+                                "name": "u8",
+                                "ty": "U8"
+                              },
+                              {
+                                "name": "u8",
+                                "ty": "U8"
+                              },
+                              {
+                                "name": "u8",
+                                "ty": "U8"
+                              },
+                              {
+                                "name": "u8",
+                                "ty": "U8"
+                              },
+                              {
+                                "name": "u8",
+                                "ty": "U8"
+                              },
+                              {
+                                "name": "u8",
+                                "ty": "U8"
+                              },
+                              {
+                                "name": "u8",
+                                "ty": "U8"
+                              },
+                              {
+                                "name": "u8",
+                                "ty": "U8"
+                              },
+                              {
+                                "name": "u8",
+                                "ty": "U8"
+                              },
+                              {
+                                "name": "u8",
+                                "ty": "U8"
+                              },
+                              {
+                                "name": "u8",
+                                "ty": "U8"
+                              },
+                              {
+                                "name": "u8",
+                                "ty": "U8"
+                              },
+                              {
+                                "name": "u8",
+                                "ty": "U8"
+                              },
+                              {
+                                "name": "u8",
+                                "ty": "U8"
+                              },
+                              {
+                                "name": "u8",
+                                "ty": "U8"
+                              },
+                              {
+                                "name": "u8",
+                                "ty": "U8"
+                              },
+                              {
+                                "name": "u8",
+                                "ty": "U8"
+                              },
+                              {
+                                "name": "u8",
+                                "ty": "U8"
+                              },
+                              {
+                                "name": "u8",
+                                "ty": "U8"
+                              },
+                              {
+                                "name": "u8",
+                                "ty": "U8"
+                              },
+                              {
+                                "name": "u8",
+                                "ty": "U8"
+                              },
+                              {
+                                "name": "u8",
+                                "ty": "U8"
+                              }
+                            ]
+                          }
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "name": "outcome",
+                    "ty": {
+                      "name": "OutcomeKind",
+                      "ty": {
+                        "Enum": [
+                          {
+                            "name": "Rejected",
+                            "ty": {
+                              "NewtypeVariant": {
+                                "name": "TerminalCause",
+                                "ty": {
+                                  "Enum": [
+                                    {
+                                      "name": "DoubleSpend",
+                                      "ty": "UnitVariant"
+                                    },
+                                    {
+                                      "name": "FeeTooLow",
+                                      "ty": "UnitVariant"
+                                    },
+                                    {
+                                      "name": "Malformed",
+                                      "ty": "UnitVariant"
+                                    },
+                                    {
+                                      "name": "Unrecognized",
+                                      "ty": "UnitVariant"
+                                    },
+                                    {
+                                      "name": "JoinMarketUnsupported",
+                                      "ty": "UnitVariant"
+                                    },
+                                    {
+                                      "name": "ConsensusRule",
+                                      "ty": {
+                                        "StructVariant": [
+                                          {
+                                            "name": "row",
+                                            "ty": {
+                                              "name": "CenRowName",
+                                              "ty": {
+                                                "Struct": [
+                                                  {
+                                                    "name": "bytes",
+                                                    "ty": {
+                                                      "name": "[T; N]",
+                                                      "ty": {
+                                                        "Tuple": [
+                                                          {
+                                                            "name": "u8",
+                                                            "ty": "U8"
+                                                          },
+                                                          {
+                                                            "name": "u8",
+                                                            "ty": "U8"
+                                                          },
+                                                          {
+                                                            "name": "u8",
+                                                            "ty": "U8"
+                                                          },
+                                                          {
+                                                            "name": "u8",
+                                                            "ty": "U8"
+                                                          },
+                                                          {
+                                                            "name": "u8",
+                                                            "ty": "U8"
+                                                          },
+                                                          {
+                                                            "name": "u8",
+                                                            "ty": "U8"
+                                                          },
+                                                          {
+                                                            "name": "u8",
+                                                            "ty": "U8"
+                                                          },
+                                                          {
+                                                            "name": "u8",
+                                                            "ty": "U8"
+                                                          },
+                                                          {
+                                                            "name": "u8",
+                                                            "ty": "U8"
+                                                          },
+                                                          {
+                                                            "name": "u8",
+                                                            "ty": "U8"
+                                                          },
+                                                          {
+                                                            "name": "u8",
+                                                            "ty": "U8"
+                                                          },
+                                                          {
+                                                            "name": "u8",
+                                                            "ty": "U8"
+                                                          },
+                                                          {
+                                                            "name": "u8",
+                                                            "ty": "U8"
+                                                          },
+                                                          {
+                                                            "name": "u8",
+                                                            "ty": "U8"
+                                                          },
+                                                          {
+                                                            "name": "u8",
+                                                            "ty": "U8"
+                                                          },
+                                                          {
+                                                            "name": "u8",
+                                                            "ty": "U8"
+                                                          }
+                                                        ]
+                                                      }
+                                                    }
+                                                  },
+                                                  {
+                                                    "name": "len",
+                                                    "ty": {
+                                                      "name": "u8",
+                                                      "ty": "U8"
+                                                    }
+                                                  }
+                                                ]
+                                              }
+                                            }
+                                          }
+                                        ]
+                                      }
+                                    }
+                                  ]
+                                }
+                              }
+                            }
+                          },
+                          {
+                            "name": "Expired",
+                            "ty": "UnitVariant"
+                          },
+                          {
+                            "name": "EndedUnconfirmed",
+                            "ty": {
+                              "NewtypeVariant": {
+                                "name": "Option<T>",
+                                "ty": {
+                                  "Option": {
+                                    "name": "TerminalCause",
+                                    "ty": {
+                                      "Enum": [
+                                        {
+                                          "name": "DoubleSpend",
+                                          "ty": "UnitVariant"
+                                        },
+                                        {
+                                          "name": "FeeTooLow",
+                                          "ty": "UnitVariant"
+                                        },
+                                        {
+                                          "name": "Malformed",
+                                          "ty": "UnitVariant"
+                                        },
+                                        {
+                                          "name": "Unrecognized",
+                                          "ty": "UnitVariant"
+                                        },
+                                        {
+                                          "name": "JoinMarketUnsupported",
+                                          "ty": "UnitVariant"
+                                        },
+                                        {
+                                          "name": "ConsensusRule",
+                                          "ty": {
+                                            "StructVariant": [
+                                              {
+                                                "name": "row",
+                                                "ty": {
+                                                  "name": "CenRowName",
+                                                  "ty": {
+                                                    "Struct": [
+                                                      {
+                                                        "name": "bytes",
+                                                        "ty": {
+                                                          "name": "[T; N]",
+                                                          "ty": {
+                                                            "Tuple": [
+                                                              {
+                                                                "name": "u8",
+                                                                "ty": "U8"
+                                                              },
+                                                              {
+                                                                "name": "u8",
+                                                                "ty": "U8"
+                                                              },
+                                                              {
+                                                                "name": "u8",
+                                                                "ty": "U8"
+                                                              },
+                                                              {
+                                                                "name": "u8",
+                                                                "ty": "U8"
+                                                              },
+                                                              {
+                                                                "name": "u8",
+                                                                "ty": "U8"
+                                                              },
+                                                              {
+                                                                "name": "u8",
+                                                                "ty": "U8"
+                                                              },
+                                                              {
+                                                                "name": "u8",
+                                                                "ty": "U8"
+                                                              },
+                                                              {
+                                                                "name": "u8",
+                                                                "ty": "U8"
+                                                              },
+                                                              {
+                                                                "name": "u8",
+                                                                "ty": "U8"
+                                                              },
+                                                              {
+                                                                "name": "u8",
+                                                                "ty": "U8"
+                                                              },
+                                                              {
+                                                                "name": "u8",
+                                                                "ty": "U8"
+                                                              },
+                                                              {
+                                                                "name": "u8",
+                                                                "ty": "U8"
+                                                              },
+                                                              {
+                                                                "name": "u8",
+                                                                "ty": "U8"
+                                                              },
+                                                              {
+                                                                "name": "u8",
+                                                                "ty": "U8"
+                                                              },
+                                                              {
+                                                                "name": "u8",
+                                                                "ty": "U8"
+                                                              },
+                                                              {
+                                                                "name": "u8",
+                                                                "ty": "U8"
+                                                              }
+                                                            ]
+                                                          }
+                                                        }
+                                                      },
+                                                      {
+                                                        "name": "len",
+                                                        "ty": {
+                                                          "name": "u8",
+                                                          "ty": "U8"
+                                                        }
+                                                      }
+                                                    ]
+                                                  }
+                                                }
+                                              }
+                                            ]
+                                          }
+                                        }
+                                      ]
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          },
+                          {
+                            "name": "SpentElsewhere",
+                            "ty": "UnitVariant"
+                          },
+                          {
+                            "name": "Withdrawn",
+                            "ty": "UnitVariant"
+                          },
+                          {
+                            "name": "Unbondable",
+                            "ty": "UnitVariant"
+                          },
+                          {
+                            "name": "WaitedOut",
+                            "ty": "UnitVariant"
+                          },
+                          {
+                            "name": "Unfunded",
+                            "ty": "UnitVariant"
+                          },
+                          {
+                            "name": "Cancelled",
+                            "ty": "UnitVariant"
+                          },
+                          {
+                            "name": "Unheld",
+                            "ty": "UnitVariant"
+                          },
+                          {
+                            "name": "BalanceShort",
+                            "ty": "UnitVariant"
+                          }
+                        ]
+                      }
+                    }
+                  },
+                  {
+                    "name": "at_height",
+                    "ty": {
+                      "name": "BlockHeight",
+                      "ty": {
+                        "NewtypeStruct": {
+                          "name": "u64",
+                          "ty": "U64"
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "name": "sent",
+                    "ty": {
+                      "name": "bool",
+                      "ty": "Bool"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    ]
+  }
+}

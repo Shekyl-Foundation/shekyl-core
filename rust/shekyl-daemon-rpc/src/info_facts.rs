@@ -102,6 +102,9 @@ pub struct InfoStatusFacts {
     /// one source of that count. The quantity HA-R2 caps, an upper bound
     /// on the RandomX cache memory, never a reading of it.
     pub randomx_cache_places: u64,
+    /// About how far behind this node's clock appears to be, in seconds;
+    /// `None` when nothing says it is.
+    pub clock_behind: Option<u64>,
 }
 
 /// The Peers part's facts: whether P2P runs, and when it does, one row

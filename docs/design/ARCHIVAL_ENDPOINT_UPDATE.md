@@ -97,8 +97,7 @@ else's liveness to draw on instead.
    hazard (a single daemon makes both ends share a guard).
 5. **RPC is a separate layer.** The shard fetch is not a wallet-RPC method and
    not a daemon JSON-RPC method; it is a daemon-initiated outbound fetch. The
-   `-29505` refusal and its siblings live at the RPC layer and are not where
-   this is solved.
+   stake's refusals live at the RPC layer and are not where this is solved.
 
 ---
 
@@ -200,6 +199,7 @@ is REJECTED by §1. The numbers are kept so a citation resolves here.
 
 - **TJ-B** (the daemon-side fetcher): `EU-D1`, `EU-D4`, and the SP-T3
   daemon→wallet re-base obligation. This record does not specify it.
-- **Shard assignment** (`-29505`): its own unopened round.
+- **Shard assignment**: its own round,
+  [`MARKET_STAKE_ENTRY.md`](MARKET_STAKE_ENTRY.md).
 - **The credit-wire cutover deletion** (`ARCHIVAL_CREDIT_WIRE.md` §2):
   separately scoped.

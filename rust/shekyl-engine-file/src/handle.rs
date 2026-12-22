@@ -74,14 +74,16 @@ use shekyl_engine_state::{
 };
 use shekyl_types::{BlockCount, BlockHeight};
 
-use crate::atomic::{atomic_write_file, atomic_write_file_with, Durability};
+use shekyl_os_account::private_file::sync_dir;
+
+use crate::atomic::{atomic_write_file, atomic_write_file_with, Durability, Unconfirmed};
 use crate::capability::Capability;
 use crate::error::WalletFileError;
 use crate::lock::KeysFileLock;
 use crate::overrides::SafetyOverrides;
 use crate::paths::{
     keys_path_from, multisig_state_path_from, pending_post_path_from, pscan_state_path_from,
-    state_path_from,
+    staking_outcomes_path_from, state_path_from,
 };
 use crate::payload::{decode_payload, encode_payload, PayloadKind};
 
@@ -313,6 +315,9 @@ pub struct WalletFile {
     /// D-A4) — a sibling seal beside `pscan_path` with a different writer
     /// (the bond-assemble path), so each sealed file stays single-writer.
     pending_path: PathBuf,
+    /// The staking endings' path (`.wallet.outcomes`), written by the one
+    /// store that writes `pending_path`.
+    outcomes_path: PathBuf,
     state: Arc<Mutex<WalletFileState>>,
     opened_keys: Zeroizing<OpenedKeysFileOwned>,
     /// Decoded once at open/create time so the public `network()` and
@@ -336,6 +341,7 @@ impl std::fmt::Debug for WalletFile {
             .field("state_path", &self.state_path)
             .field("pscan_path", &self.pscan_path)
             .field("pending_path", &self.pending_path)
+            .field("outcomes_path", &self.outcomes_path)
             .field("state", &"<redacted>")
             .field("opened_keys", &"<redacted>")
             .field("network", &self.network)
@@ -436,6 +442,7 @@ impl WalletFile {
         let state_path = state_path_from(params.base_path);
         let pscan_path = pscan_state_path_from(params.base_path);
         let pending_path = pending_post_path_from(params.base_path);
+        let outcomes_path = staking_outcomes_path_from(params.base_path);
 
         let keys_bytes = seal_keys_file(
             params.password,
@@ -476,6 +483,7 @@ impl WalletFile {
             state_path,
             pscan_path,
             pending_path,
+            outcomes_path,
             state: Arc::new(Mutex::new(WalletFileState {
                 keys_file_bytes: Zeroizing::new(keys_bytes),
                 lock,
@@ -540,6 +548,7 @@ impl WalletFile {
         let state_path = state_path_from(base_path);
         let pscan_path = pscan_state_path_from(base_path);
         let pending_path = pending_post_path_from(base_path);
+        let outcomes_path = staking_outcomes_path_from(base_path);
 
         // One handle: the read goes through the handle that holds the lock.
         // On Windows the lock is mandatory for the locked byte, so a
@@ -609,6 +618,7 @@ impl WalletFile {
             state_path,
             pscan_path,
             pending_path,
+            outcomes_path,
             state: Arc::new(Mutex::new(WalletFileState {
                 keys_file_bytes: keys_bytes,
                 lock,
@@ -787,29 +797,117 @@ impl WalletFile {
         body: &[u8],
     ) -> Result<Durability, WalletFileError> {
         let framed = encode_payload(PayloadKind::PendingPostBlockPostcard, body)?;
-        let keys_file_bytes = self
-            .state
-            .lock()
-            .expect("wallet file mutex poisoned")
-            .keys_file_bytes
-            .clone();
-        let sealed =
-            seal_state_file_with_wrap_key_region_2(wrap_key_region_2, &keys_file_bytes, &framed)?;
+        let sealed = self.seal_sibling(wrap_key_region_2, &framed)?;
         atomic_write_file(&self.pending_path, &sealed)
+    }
+
+    /// Remove `.wallet.pending`: nothing in it is live, and a wallet of
+    /// another version would refuse it (Rick, 2026-12-19). A file that is
+    /// not there is removed.
+    ///
+    /// [`Durability::Unconfirmed`] when the folder could not be synced after
+    /// the removal: a power cut can bring the last saved records back.
+    ///
+    /// # Errors
+    ///
+    /// [`WalletFileError::Io`] when the removal itself failed: the file is
+    /// still there.
+    pub fn remove_pending_posts(&self) -> Result<Durability, WalletFileError> {
+        remove_sibling(&self.pending_path)
     }
 
     /// Load the pending-bond-post block from `.wallet.pending` using the
     /// session-cached `wrap_key_region_2`.
     ///
-    /// Returns `Ok(None)` when the file does not exist yet — a wallet that has
-    /// never assembled a bond post — so the caller starts from
+    /// Returns `Ok(None)` when the file does not exist — a wallet with no
+    /// stake, claim or exit in progress — so the caller starts from
     /// `PendingPostBlock::empty()`. Refuses a wrong payload kind
     /// ([`WalletFileError::UnexpectedPayloadKind`]) — the swap-detection guard.
     pub fn open_pending_posts(
         &self,
         wrap_key_region_2: &[u8; FILE_KEK_BYTES],
     ) -> Result<Option<Vec<u8>>, WalletFileError> {
-        let file_bytes = match std::fs::read(&self.pending_path) {
+        self.open_sibling(
+            wrap_key_region_2,
+            &self.pending_path,
+            PayloadKind::PendingPostBlockPostcard,
+        )
+    }
+
+    /// The `.wallet.pending` (`P`-isolated pending-bond-post) path.
+    pub fn pending_path(&self) -> &Path {
+        &self.pending_path
+    }
+
+    /// Seal and atomically write how the wallet's staking records ended to
+    /// `.wallet.outcomes`, as [`Self::save_pending_posts`] does its file.
+    /// `body` is the postcard-encoded `StakingOutcomes`.
+    pub fn save_staking_outcomes(
+        &self,
+        wrap_key_region_2: &[u8; FILE_KEK_BYTES],
+        body: &[u8],
+    ) -> Result<Durability, WalletFileError> {
+        let framed = encode_payload(PayloadKind::StakingOutcomesPostcard, body)?;
+        let sealed = self.seal_sibling(wrap_key_region_2, &framed)?;
+        atomic_write_file(&self.outcomes_path, &sealed)
+    }
+
+    /// Remove `.wallet.outcomes`: no ending is left to report. As
+    /// [`Self::remove_pending_posts`].
+    ///
+    /// # Errors
+    ///
+    /// [`WalletFileError::Io`] when the removal itself failed.
+    pub fn remove_staking_outcomes(&self) -> Result<Durability, WalletFileError> {
+        remove_sibling(&self.outcomes_path)
+    }
+
+    /// Load the staking endings from `.wallet.outcomes`, as
+    /// [`Self::open_pending_posts`] loads its file. `Ok(None)`: no ending.
+    pub fn open_staking_outcomes(
+        &self,
+        wrap_key_region_2: &[u8; FILE_KEK_BYTES],
+    ) -> Result<Option<Vec<u8>>, WalletFileError> {
+        self.open_sibling(
+            wrap_key_region_2,
+            &self.outcomes_path,
+            PayloadKind::StakingOutcomesPostcard,
+        )
+    }
+
+    /// The `.wallet.outcomes` (staking endings) path.
+    pub fn staking_outcomes_path(&self) -> &Path {
+        &self.outcomes_path
+    }
+
+    /// Seal `framed` for one of the wallet's sibling files.
+    fn seal_sibling(
+        &self,
+        wrap_key_region_2: &[u8; FILE_KEK_BYTES],
+        framed: &[u8],
+    ) -> Result<Vec<u8>, WalletFileError> {
+        let keys_file_bytes = self
+            .state
+            .lock()
+            .expect("wallet file mutex poisoned")
+            .keys_file_bytes
+            .clone();
+        Ok(seal_state_file_with_wrap_key_region_2(
+            wrap_key_region_2,
+            &keys_file_bytes,
+            framed,
+        )?)
+    }
+
+    /// Open the sibling file at `path`, whose payload must be `kind`.
+    /// `Ok(None)` when there is no file.
+    fn open_sibling(
+        &self,
+        wrap_key_region_2: &[u8; FILE_KEK_BYTES],
+        path: &Path,
+        kind: PayloadKind,
+    ) -> Result<Option<Vec<u8>>, WalletFileError> {
+        let file_bytes = match std::fs::read(path) {
             Ok(bytes) => bytes,
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(e) => return Err(WalletFileError::Io(e)),
@@ -826,18 +924,13 @@ impl WalletFile {
             &file_bytes,
         )?;
         let decoded = decode_payload(&framed)?;
-        if decoded.payload_kind != PayloadKind::PendingPostBlockPostcard {
+        if decoded.payload_kind != kind {
             return Err(WalletFileError::UnexpectedPayloadKind {
-                expected: PayloadKind::PendingPostBlockPostcard as u8,
+                expected: kind as u8,
                 got: decoded.payload_kind as u8,
             });
         }
         Ok(Some(decoded.body.to_vec()))
-    }
-
-    /// The `.wallet.pending` (`P`-isolated pending-bond-post) path.
-    pub fn pending_path(&self) -> &Path {
-        &self.pending_path
     }
 
     /// Rotate the wallet password. Rewrites `.wallet.keys` with a
@@ -1176,17 +1269,39 @@ fn prepare_new_wallet_path(base_path: &Path) -> Result<(), WalletFileError> {
     // was deleted from this path. Those files were sealed under the old
     // wallet's keys, so the new wallet could never open them: `.wallet.pscan`
     // (a re-scan rebuilds it), `.wallet.pending` (a prior wallet's post, not
-    // this one's), and `.wallet.multisig` (a prior group's ceremony records).
+    // this one's), `.wallet.outcomes` (how a prior wallet's posts ended), and
+    // `.wallet.multisig` (a prior group's ceremony records).
     // This runs only when `.wallet.keys` is absent, so each sibling here is
     // an orphan.
     for path in [
         pscan_state_path_from(base_path),
         pending_post_path_from(base_path),
+        staking_outcomes_path_from(base_path),
         multisig_state_path_from(base_path),
     ] {
         remove_orphaned_sibling(&path)?;
     }
     Ok(())
+}
+
+/// Remove a sibling file and sync its folder, so the removal survives a
+/// power cut. Absence is the removal's own end state, and needs no sync: a
+/// removal that was not synced when it was made was reported then.
+///
+/// On Windows there is no folder to sync, so nothing confirms a removal
+/// there: one lost to a power cut brings the last saved records back, which
+/// the next open reads as a restart before the removal.
+fn remove_sibling(path: &Path) -> Result<Durability, WalletFileError> {
+    match std::fs::remove_file(path) {
+        Ok(()) => {}
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Durability::Confirmed),
+        Err(e) => return Err(WalletFileError::Io(e)),
+    }
+    let folder = path.parent().filter(|p| !p.as_os_str().is_empty());
+    Ok(match sync_dir(folder.unwrap_or_else(|| Path::new("."))) {
+        Ok(()) => Durability::Confirmed,
+        Err(e) => Durability::Unconfirmed(Unconfirmed::DirectoryNotSynced(e)),
+    })
 }
 
 /// Delete an orphaned sibling. Absence is the clean slate; any other error
@@ -1756,6 +1871,79 @@ mod tests {
         );
     }
 
+    /// A removed pending file is gone, reads as none, and can be written
+    /// again; removing it twice is the same answer.
+    #[test]
+    fn a_removed_pending_file_reads_as_none_and_can_be_saved_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().join("x.wallet");
+        let fx = Fixture::new();
+        let cap = fx.capability();
+        let ledger = WalletLedger::empty();
+        let handle = {
+            let params = make_params(&fx, &base, b"pw", &ledger, &cap);
+            WalletFile::create(&params).expect("create")
+        };
+        let wk = *handle.session_wrap_key_region_2();
+        handle.save_pending_posts(&wk, b"live").expect("save");
+        for _ in 0..2 {
+            assert!(matches!(
+                handle.remove_pending_posts().expect("remove"),
+                Durability::Confirmed
+            ));
+            assert!(!handle.pending_path().exists());
+            assert!(handle.open_pending_posts(&wk).expect("open").is_none());
+        }
+        handle
+            .save_pending_posts(&wk, b"live again")
+            .expect("save again");
+        assert_eq!(
+            handle.open_pending_posts(&wk).expect("open").as_deref(),
+            Some(b"live again".as_slice())
+        );
+    }
+
+    /// The endings' file round-trips beside the pending one, and neither
+    /// loads in the other's place.
+    #[test]
+    fn staking_outcomes_round_trip_and_refuse_a_swapped_pending_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().join("x.wallet");
+        let fx = Fixture::new();
+        let cap = fx.capability();
+        let ledger = WalletLedger::empty();
+        let handle = {
+            let params = make_params(&fx, &base, b"pw", &ledger, &cap);
+            WalletFile::create(&params).expect("create")
+        };
+        let wk = *handle.session_wrap_key_region_2();
+        assert!(handle.open_staking_outcomes(&wk).expect("open").is_none());
+
+        handle.save_staking_outcomes(&wk, b"ends").expect("save");
+        assert_eq!(
+            handle.staking_outcomes_path(),
+            staking_outcomes_path_from(&base)
+        );
+        assert_eq!(
+            handle.open_staking_outcomes(&wk).expect("open").as_deref(),
+            Some(b"ends".as_slice())
+        );
+        assert!(!handle.pending_path().exists());
+
+        handle.save_pending_posts(&wk, b"live").expect("save");
+        std::fs::copy(handle.pending_path(), handle.staking_outcomes_path()).expect("swap");
+        assert!(matches!(
+            handle.open_staking_outcomes(&wk),
+            Err(WalletFileError::UnexpectedPayloadKind {
+                expected: 0x06,
+                got: 0x03
+            })
+        ));
+
+        handle.remove_staking_outcomes().expect("remove");
+        assert!(handle.open_staking_outcomes(&wk).expect("open").is_none());
+    }
+
     #[test]
     fn create_clears_a_stale_orphaned_pending_file() {
         let dir = tempfile::tempdir().unwrap();
@@ -1768,6 +1956,8 @@ mod tests {
         // base path — sealed under keys the new wallet can never derive.
         let pending = pending_post_path_from(&base);
         std::fs::write(&pending, b"stale orphaned pending bytes").unwrap();
+        let outcomes = staking_outcomes_path_from(&base);
+        std::fs::write(&outcomes, b"stale orphaned endings").unwrap();
         assert!(
             pending.exists(),
             "precondition: stale .wallet.pending present"
@@ -1782,6 +1972,7 @@ mod tests {
             !pending.exists(),
             "create must remove an orphaned .wallet.pending for a clean-slate wallet"
         );
+        assert!(!outcomes.exists(), "and an orphaned .wallet.outcomes");
     }
 
     #[test]

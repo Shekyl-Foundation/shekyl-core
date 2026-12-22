@@ -482,10 +482,12 @@ built:**
   consequence: a drain has no maximum, so while its fee stays above the
   funding it holds, the wallet cannot stake until the fee falls. The
   amount gate (§3.7) makes that rare.
-- **The market posture can be planned** (`PlannedPosture::Market`), and
-  `fill_market` is in production builds, so the emission walk's market-bond
-  fixture keeps running; the production request still refuses the market
-  posture until shard assignment exists.
+- **The market posture is planned** (`PlannedPosture::Market`) with the
+  shards the request chose, and filled through `fill_market`. A plan that
+  names a shard with no price yet saves its first admissible block and a
+  second draw of §3.1's delay, and posts after both
+  ([`MARKET_STAKE_ENTRY.md`](MARKET_STAKE_ENTRY.md) `SL-D17`); that wait is
+  not part of the plan's maximum.
 - **Absence is a spend only once scanned**: a record's funding counts as
   spent elsewhere, and an ended persona as drained, only once the sealed
   scan has covered the block its funding sits in (`funded_through`), so a
@@ -508,27 +510,29 @@ an ordinary send of its shape pays by default (`P_LANE_TIER`,
 
 ### 3.7 The `stake_in` fee gate — RULED 2026-11-27 and 2026-11-28 (Rick); built with PR A; on `stake` since 2026-12-09 (`stake_in` REJECTED, `SINGLE_STAKE_ENTRY.md` SV-Q1)
 
-`stake_in` accepts any amount today, zero included (`wallet_rpc.yaml`,
-`stake_in`). A persona funded below what can bond never bonds: the staker
-pays for a funding transfer and then for its drain, and gets nothing.
+A persona funded below what can bond never bonds: the staker pays for a
+funding transfer and then for its drain, and gets nothing. So `stake`
+refuses the amount before anything is built.
 
 - **The gate tests the user's amount alone,** never the amount plus cover.
   A gate that read the cover draw would let a staker retry until it passed,
   which skews the cover distribution; the cover design already guards
   against that.
-- **The amount required** is the cheapest bond, the bond post's fee at
-  today's standard rate, and the exit fee (`stake_requirement`; `stake_in_requirement` before 2026-12-09). The cheapest
-  bond is one floor: a CompleteTree bond and a one-shard market bond both
-  post it, and the CompleteTree input is the lighter. The post spends the
-  one output `stake_in` creates. The post splits its change across the
+- **The amount required** is the bond on the holdings the request names,
+  and the fees of the bond post, the exit and the collect at today's
+  standard rate (`stake_requirement`). The bond is consensus's
+  (`bond_floor_of`): one floor a shard for a market set, so it grows with
+  the set, and the post's fee grows with its shard list. The post spends
+  the one output the funding creates. The post splits its change across the
   consensus minimum of outputs, and the exit sweeps every eligible record,
   so the exit is a `Release` of that bond beside the post's change outputs
-  as its funding inputs. Both fees are the lane's fee on each
-  transaction's own weight at today's tree depth.
-- **No shard request is added to `stake_in`** (ruled 2026-11-28). Shard
-  assignment is its own unruled round; its `FOLLOWUPS.md` row records that
-  a persona is funded once, so the gate is sized for the whole assigned set
-  when assignment exists.
+  as its funding inputs. The collect then sweeps the exit's own outputs
+  (its fee added by Rick, 2026-12-19: the persona pays it, and nothing else
+  could). Each fee is the lane's fee on the transaction's own weight at
+  today's tree depth.
+- **A persona is funded once,** so the gate is sized for the whole set the
+  request chose ([`MARKET_STAKE_ENTRY.md`](MARKET_STAKE_ENTRY.md)
+  `SL-D10`).
 - **It is not a guarantee.** The fee can rise before the due block; the
   plan's wait rule and its maximum (one draw window) cover that.
 - **The refusal is local to the wallet** and puts nothing on chain. It is

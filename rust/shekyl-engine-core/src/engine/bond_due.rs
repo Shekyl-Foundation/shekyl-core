@@ -33,7 +33,6 @@ use super::fee_snapshot::map_daemon_engine_fee_error;
 use super::holdings_fill::{CompleteTreeFillError, FilledHoldings, MarketFillError};
 use super::p_lane_fee::{p_lane_estimates, BondFunding, PricedShape};
 use super::pscan::block_source::daemon_claimed_tip;
-use super::pscan::start::pending_post_store_for_engine;
 use super::signer::EngineSignerKind;
 use super::signing_assembly::membership_path_from;
 use super::stake_engine::serving::lane::ServingLane;
@@ -94,9 +93,9 @@ impl DueBlock {
     /// shard the node calls not final, or open, when the persona scan found
     /// it final is the node disagreeing with the scan (§3.10); no Tor, or
     /// one that is down, is limited; a node behind the chain is the wait a
-    /// synchronizing node already is; the node's one bounded fetch being out is temporary. A
-    /// refusal outside the method's own is the node breaking its contract,
-    /// logged and limited.
+    /// synchronizing node already is; the node's one bounded fetch being out is
+    /// temporary. A refusal outside the method's own is the node breaking its
+    /// contract, logged and limited.
     pub(crate) fn from_handoff(refusal: &shekyl_rpc_client::Refusal) -> Self {
         use shekyl_rpc_client::ErrorClass;
         use shekyl_rpc_types::shard_refusal::ShardRefusal;
@@ -122,12 +121,14 @@ impl DueBlock {
     }
 
     /// The market fill's failures: a named shard the scan has not reached is
-    /// temporary; a named shard that is not final is limited (it can become
-    /// final); the shared failures map as the complete-tree fill's do.
+    /// temporary; the shared failures map as the complete-tree fill's do. The
+    /// request names only final shards, so one that is not final at the due
+    /// means the wallet's node is on another chain than the one it was chosen
+    /// on (`MARKET_STAKE_ENTRY.md` §3.10, SL-D11).
     pub(crate) fn from_market_fill(e: MarketFillError) -> Self {
         match e {
             MarketFillError::ScanBehind { .. } => Self::Wait(PlanWait::WalletBehind),
-            MarketFillError::NotFinal { .. } => Self::Wait(PlanWait::AssemblyFailed),
+            MarketFillError::NotFinal { .. } => Self::Wait(PlanWait::NodeMismatch),
             MarketFillError::Fill(f) => Self::from_fill(CompleteTreeFillError::Fill(f)),
         }
     }
@@ -158,8 +159,6 @@ impl DueBlock {
                 BondAssemblyError::OutputNotYetDrained { .. }
                 | BondAssemblyError::OutputNotYetRegistered { .. },
             ) => Self::Wait(PlanWait::WalletBehind),
-            // A node fault is named and temporary: it never ends a plan.
-            StakeEngineError::Daemon(_) => Self::Wait(PlanWait::NodeUnreachable),
             other => Self::assembly("bond assembly", other),
         }
     }
@@ -249,11 +248,10 @@ where
         persona: PCanonicalId,
         tip: ChainCount,
     ) -> Result<PlanAttempt, DueBlock> {
-        let (daemon, pending_gate) = {
+        let (daemon, store) = {
             let g = self_arc.read().await;
-            (g.daemon().clone(), g.pending_gate.clone())
+            (g.daemon().clone(), g.pending_store())
         };
-        let store = pending_post_store_for_engine(self_arc.clone(), pending_gate);
 
         // The row decides what is signed. A sent post is Rule 1 and returns
         // before the fill: the bytes already sealed are the bytes that send.
@@ -275,7 +273,8 @@ where
                     },
                     due: post.due,
                 },
-                Some(StakeStage::Sent(_) | StakeStage::Ended(_)) | None => DueRow::NotSignable,
+                Some(StakeStage::Unfunded(_) | StakeStage::Sent(_) | StakeStage::Ended(_))
+                | None => DueRow::NotSignable,
             })
             .await
             .map_err(|e| DueBlock::assembly("pending read", e))?;
@@ -348,8 +347,13 @@ where
         // anything is signed (WSS-Q4): shards closed while the plan waited
         // are owed too. First, because it can take blocks: everything read
         // about the chain is read after it.
-        let holdings = planned_holdings(&posture)
-            .map_err(|e| DueBlock::assembly("planned holdings", format!("{e:?}")))?;
+        // The refusal would name a shard of the set, and no log does (SL-D12).
+        let holdings = planned_holdings(&posture).map_err(|_| {
+            DueBlock::assembly(
+                "planned holdings",
+                "the saved set is not one a bond can hold",
+            )
+        })?;
         let filled = match &posture {
             PlannedPosture::SupportCompleteTree => {
                 Self::fill_complete_tree(self_arc.clone(), holdings.clone())
@@ -479,11 +483,10 @@ where
         p_slot: PSlot,
         persona: PCanonicalId,
     ) {
-        let (daemon, pending_gate) = {
+        let (daemon, store) = {
             let g = self_arc.read().await;
-            (g.daemon().clone(), g.pending_gate.clone())
+            (g.daemon().clone(), g.pending_store())
         };
-        let store = pending_post_store_for_engine(self_arc.clone(), pending_gate);
         let witness = match store
             .read(|block| NoExitOwed::for_ended_plan(block, persona))
             .await

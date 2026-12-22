@@ -4,9 +4,11 @@
 // BSD-3-Clause
 
 //! Staking commands over the WI-RPC-1 staking surface (WI-RPC-2b):
-//! `stake`, `staked_balance`, `staked_outputs`, `staking_info` — plus
-//! `stake add` (the one staking entry, `SINGLE_STAKE_ENTRY.md` SV-Q1) and
-//! the WI-RPC-5 archival principal actions `drain_balance`, `drain`.
+//! `stake`, `staked_balance`, `staked_outputs`, `staking_info`, and the
+//! WI-RPC-5 archival principal actions `drain_balance`, `drain`.
+//!
+//! `stake add`, `stake join`, `stake confirm` and `stake cancel` — the ask,
+//! shown before anything is saved — are `staking_ask`.
 //!
 //! The user asks to stake; the protocol dance (persona derivation, P-scan,
 //! bond assembly, dispatch) stays hidden per rule 81. Read commands surface
@@ -16,7 +18,7 @@
 //! the wire, and the copy talks about "staking funds" and "this wallet",
 //! never personas or slots (rule 81).
 
-use crate::outcome::{failed, nothing_sent, refusal, CommandFailed, CommandResult, Presentation};
+use crate::outcome::{failed, refusal, CommandResult, Presentation};
 use serde_json::{json, Value};
 use shekyl_wallet_rpc::types::{
     CollectUnstakedResult, DrainResult, DrainVerdictView, StakingOutcomeEntry, SweepPassView,
@@ -24,155 +26,18 @@ use shekyl_wallet_rpc::types::{
 };
 
 use super::{format_amount, opt_amount, require_open};
-use crate::rpc_client::{params, RpcSession};
+use crate::rpc_client::RpcSession;
 
+#[path = "staking_disclosure.rs"]
+mod staking_disclosure;
 #[path = "staking_lines.rs"]
 mod staking_lines;
 use staking_lines::{kind_word, print_staking_work};
 
-/// The exact phrase a foundation stake requires, typed by the operator.
-///
-/// **A typed phrase rather than y/n, deliberately** (D-4). The action is
-/// capital-locking and its obligation is unbounded and permanent; a
-/// keystroke that means "yes" to every prompt is exactly the reflex that
-/// should not be able to reach it. Typing a sentence about serving without
-/// reward is a different act from dismissing a dialog.
-///
-/// Compared after trimming surrounding whitespace only — a trailing space
-/// or a stray newline from a terminal is not a different intent, while any
-/// other difference is.
-const FOUNDATION_PHRASE: &str = "serve without reward";
-
-/// The operator has accepted the Foundation terms.
-///
-/// A terminal run types [`FOUNDATION_PHRASE`] after the warning. A script
-/// passes the same phrase as `--archival-acknowledge`. Either way this
-/// returns before anything is sent, so a refusal costs nothing.
-fn accept_foundation_terms(
-    presentation: &Presentation,
-    acknowledge: Option<&str>,
-) -> Result<(), CommandFailed> {
-    // The terms print before either check. A script that already passed
-    // `--archival-acknowledge` still has to say them. JSON stdout is the
-    // command transcript, so the disclosure is not an envelope line.
-    presentation.disclose(shekyl_wallet_rpc::FOUNDATION_POSTURE_WARNING);
-    if !presentation.interactive() {
-        return if acknowledge.map(str::trim) == Some(FOUNDATION_PHRASE) {
-            Ok(())
-        } else {
-            Err(nothing_sent(format!(
-                "A script must end the line with --archival-acknowledge {FOUNDATION_PHRASE} \
-                 to stake with --archival-complete-tree. Nothing was sent."
-            )))
-        };
-    }
-    crate::err_inline!("Type exactly: {FOUNDATION_PHRASE}\n> ");
-    let _flushed = std::io::Write::flush(&mut std::io::stderr());
-    let mut typed = String::new();
-    if std::io::stdin().read_line(&mut typed).is_err() || typed.trim() != FOUNDATION_PHRASE {
-        return Err(nothing_sent(
-            "Foundation staking cancelled. Unbounded disk, no reward. Nothing was sent.",
-        ));
-    }
-    Ok(())
-}
-
-/// What `stake add` serves: the market, or the Foundation's whole corpus.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum StakePosture {
-    /// Ordinary staking, the bounded obligation.
-    Market,
-    /// `--archival-complete-tree`, with the phrase a script passed
-    /// (`--archival-acknowledge`), if any.
-    CompleteTree { acknowledge: Option<String> },
-}
-
-/// `stake add <amount>` — stake `amount` (`SINGLE_STAKE_ENTRY.md` SV-Q1).
-///
-/// One shot: the server funds the stake and plans its bond in the one
-/// `stake` call, so everything the user decides on is shown and confirmed
-/// BEFORE it fires. The GF-7 change-co-presence note is part of that: the
-/// funding carries this wallet's own change next to the staking funds
-/// (carrier: bond-funding-separation, `docs/FOLLOWUPS.md`).
-///
-/// Only the cover's BOUND is shown, from the enforcing constant: the
-/// draw is the protocol's and is not known before sending. The fee is set
-/// automatically, as for `stake return`.
-pub fn cmd_stake_add(
-    rpc: &RpcSession,
-    presentation: &Presentation,
-    source: Option<&super::scripted::PasswordSource>,
-    amount: u64,
-    posture: &StakePosture,
-    yes: bool,
-) -> CommandResult {
-    require_open(rpc)?;
-    if amount == 0 {
-        return failed("Nothing to stake: the amount must be greater than zero.");
-    }
-    if let StakePosture::CompleteTree { acknowledge } = posture {
-        accept_foundation_terms(presentation, acknowledge.as_deref())?;
-    }
-    presentation.say(format!(
-        "This stakes {} SKL from this wallet's balance.",
-        format_amount(amount)
-    ));
-    presentation.say(format!(
-        "A randomized privacy amount (less than {} SKL) is sent on top of it.",
-        format_amount(shekyl_wallet_rpc::archival_params().bond_floor_atomic)
-    ));
-    presentation.say("It stays yours: it becomes part of your staking balance. It is chosen");
-    presentation.say("automatically and cannot be shown before sending. The network fee is");
-    presentation.say("set automatically and is paid on top of both.");
-    presentation.say("");
-    presentation.say("Privacy note: like any send, this transaction also returns change to");
-    presentation.say("this wallet. An observer who can already link that change output to");
-    presentation.say("you could connect it to the staking funds in the same transaction.");
-    presentation.say("");
-
-    super::confirm_money(presentation, "Stake these funds?", "stake add", yes)?;
-
-    let password = match source {
-        Some(source) => source
-            .read()
-            .map_err(|fault| super::scripted::secret_refused(&fault))?,
-        None if presentation.interactive() => super::read_password("Wallet password: ")?,
-        None => {
-            return Err(nothing_sent(
-                "A script cannot prompt for a wallet password. Set wallet-password-file \
-                 to a file or stdin. Nothing was sent.",
-            ));
-        }
-    };
-    let request = match posture {
-        StakePosture::Market => params::Stake {
-            amount: amount.to_string(),
-            password: &password,
-            posture: "market",
-            acknowledge_non_earning_unbounded: false,
-        },
-        StakePosture::CompleteTree { .. } => params::Stake {
-            amount: amount.to_string(),
-            password: &password,
-            posture: "support_complete_tree",
-            acknowledge_non_earning_unbounded: true,
-        },
-    };
-    presentation.say("Sending (this may take a while)...");
-    match rpc.call("stake", request) {
-        Ok(val) => Ok(val),
-        Err(e) => Err(rpc.report("Failed to stake", &e)),
-    }
-}
-
-pub(crate) fn show_stake_add(val: &Value) {
-    let funding = val.get("funding_tx").and_then(Value::as_str).unwrap_or("?");
-    crate::out_line!("Stake sent: {funding}");
-    crate::out_line!(
-        "Its bond is posted automatically once the network confirms this \
-         transaction. \"stake\" shows its progress."
-    );
-}
+#[path = "staking_ask.rs"]
+mod staking_ask;
+pub use staking_ask::{cmd_stake, cmd_stake_cancel, cmd_stake_confirm, StakeTarget};
+pub(crate) use staking_ask::{show_stake_cancelled, show_stake_confirmed, show_stake_saved};
 
 /// `drain_balance` — how much staking money can be moved back to this
 /// wallet (WI-RPC-5).
@@ -471,10 +336,11 @@ pub fn cmd_unstake(rpc: &RpcSession, presentation: &Presentation, yes: bool) -> 
     presentation.say("Release stops this wallet's stake for good: it stops earning now.");
     presentation.say("This cannot be undone: the wallet then posts the release by itself once");
     presentation.say("the stake's waiting period ends, and staking again later means a whole");
-    presentation.say("new bond. The released funds return to your staking balance first;");
-    presentation.say("collect them to this wallet afterwards with \"stake collect\".");
-    presentation.say("If your stake has not been sent yet, this withdraws it instead:");
-    presentation.say("nothing is posted, and its funds come back to this wallet by themselves.");
+    presentation.say("new bond. After the release the wallet brings the money back to this");
+    presentation.say("balance by itself, while it is open.");
+    presentation.say("If your stake is funded and its bond has not been posted yet, this");
+    presentation.say("withdraws it instead: nothing is posted, and its funds come back to this");
+    presentation.say("wallet by themselves. \"stake cancel\" ends a stake that is not funded.");
 
     super::confirm_money(presentation, "Stop the stake?", "stake release", yes)?;
 
@@ -494,10 +360,8 @@ pub(crate) fn show_release(val: &Value) {
                     crate::out_line!("once this wallet is next opened.");
                 }
                 crate::out_line!("The wallet posts the release by itself when the waiting period");
-                crate::out_line!("ends, and \"stake info\" shows it on the way. Once it confirms,");
-                crate::out_line!(
-                    "run \"stake collect\" to move the released funds into this wallet."
-                );
+                crate::out_line!("ends, then brings the money back to this balance. Keep it open");
+                crate::out_line!("from time to time; \"stake info\" shows how far it is.");
             }
             UnstakeResult::Withdrawn => {
                 crate::out_line!("Your stake had not been sent yet, so it was withdrawn.");
@@ -652,54 +516,11 @@ pub(crate) fn show_stake(val: &Value) {
     }
 }
 
-/// `stake join` names a shard set and does not post it. Wallet-RPC `stake`
-/// still takes a posture, not shard ids, and a market call answers -29505.
-pub fn cmd_stake_join(_rpc: &crate::rpc_client::RpcSession, shard_ids: &[u64]) -> CommandResult {
-    let listed = shard_ids
-        .iter()
-        .map(ToString::to_string)
-        .collect::<Vec<_>>()
-        .join(" ");
-    failed(format!(
-        "stake join {listed}: nothing was written. Posting a chosen set of \
-         shards is not available yet."
-    ))
-}
-
 #[cfg(test)]
 mod tests {
     use super::staking_lines::in_flight_line;
-    use super::{kind_word, serving_posture_display, serving_priority_line, FOUNDATION_PHRASE};
+    use super::{kind_word, serving_posture_display, serving_priority_line};
     use shekyl_wallet_rpc::types::InFlightEntry;
-    use shekyl_wallet_rpc::FOUNDATION_POSTURE_WARNING;
-
-    /// **The phrase shown and the phrase required are one string.**
-    ///
-    /// The warning's closing line instructs the operator to type the
-    /// phrase, and [`FOUNDATION_PHRASE`] is what the prompt compares
-    /// against — two spellings of one fact. The warning is pinned to
-    /// `docs/api/wallet_rpc.yaml`, so a contract-side reword lands here
-    /// without touching this file: an operator would then be shown one
-    /// phrase while being required to type another, which is an
-    /// unpassable gate on the one command whose gate is the point.
-    ///
-    /// Asserted rather than interpolated. Building the warning with a
-    /// `format!` would make the served text no longer *verbatim* §5 —
-    /// the property the round ratified and the yaml gate enforces — so
-    /// the two stay separately readable and a test keeps them equal.
-    #[test]
-    fn the_required_phrase_is_the_phrase_the_warning_shows() {
-        assert!(
-            FOUNDATION_POSTURE_WARNING.contains(FOUNDATION_PHRASE),
-            "the warning must instruct exactly the phrase the prompt \
-             accepts; they have drifted"
-        );
-
-        // The gate must be able to fail: a phrase the warning does not
-        // contain has to be rejected, or the assertion above would pass
-        // over any string at all.
-        assert!(!FOUNDATION_POSTURE_WARNING.contains("serve for profit"));
-    }
 
     fn entry(state: &str, sent: Option<i64>, returns: Option<i64>) -> InFlightEntry {
         InFlightEntry {
@@ -753,9 +574,15 @@ mod tests {
             in_flight_line(&entry("pending", None, None)),
             "return: waiting to be sent"
         );
+        let mut offered = entry("dispatched", Some(5_010), None);
         assert_eq!(
-            in_flight_line(&entry("dispatched", Some(5_010), None)),
-            "return: sent at block 5010, 1 attempt"
+            in_flight_line(&offered),
+            "return: offered to the node at block 5010, not confirmed. Offered once."
+        );
+        offered.attempts = 3;
+        assert_eq!(
+            in_flight_line(&offered),
+            "return: first offered to the node at block 5010, not confirmed. Offered 3 times."
         );
         let refused = in_flight_line(&entry("refused", Some(5_010), Some(5_100)));
         assert!(refused.contains("fee as too low"), "{refused}");
@@ -774,6 +601,21 @@ mod tests {
         assert!(
             waiting.contains("waiting to be sent") && waiting.contains("network fees"),
             "a due stake's reason is shown: {waiting}"
+        );
+        let mut fetching = entry("gathering", None, None);
+        fetching.kind = "stake".to_owned();
+        fetching.reason = None.into();
+        assert_eq!(
+            in_flight_line(&fetching),
+            "stake: fetching what it must keep"
+        );
+        fetching.reason = Some("3 of 7 are here.".to_owned()).into();
+        assert!(in_flight_line(&fetching).contains("3 of 7"));
+        fetching.state = "ready".to_owned();
+        let ready = in_flight_line(&fetching);
+        assert!(
+            ready.contains("stake confirm") && ready.contains("stake cancel"),
+            "{ready}"
         );
         assert_eq!(kind_word("exit"), "release");
         assert_eq!(kind_word("stake"), "stake");

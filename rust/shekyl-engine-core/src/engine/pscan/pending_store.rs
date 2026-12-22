@@ -16,7 +16,7 @@ use shekyl_engine_state::PendingPostBlock;
 
 use super::offer::OfferBook;
 use crate::engine::error::PersistenceError;
-use crate::engine::pending_post_gate::{Coverage, PendingPostGate};
+use crate::engine::pending_post_gate::{Coverage, PendingPostGate, SealState};
 
 /// The durable sink for the pending-post block — the `.wallet.pending` seal,
 /// behind a trait so the driver is testable with an in-memory store and the
@@ -32,17 +32,17 @@ pub(crate) trait PendingSealStore: Send + Sync + 'static {
     /// [`DispatchError::Store`](super::dispatch::DispatchError::Store)).
     type Error: std::error::Error + Send + Sync + 'static;
 
-    /// Load the sealed block, or `None` for a wallet that has never
-    /// assembled a bond post (the store then starts from
-    /// [`PendingPostBlock::empty`]). A v1 seal under the v2 binary fails
-    /// closed inside the impl's decode (`from_postcard_bytes` refuses the
-    /// version) — pre-genesis, the operator re-assembles (rule 15).
+    /// Load the sealed block, or `None` for a wallet with no staking record
+    /// and no ending (the store then starts from
+    /// [`PendingPostBlock::empty`]). Another version's seal fails closed
+    /// inside the impl's decode.
     fn load(
         &self,
     ) -> impl std::future::Future<Output = Result<Option<PendingPostBlock>, Self::Error>> + Send;
 
-    /// Seal the whole block (one postcard blob → one AEAD envelope → one
-    /// atomic write; the R2-2 structural crash-atomicity). Returns the
+    /// Seal the block's records (one postcard blob → one AEAD envelope → one
+    /// atomic write; the R2-2 structural crash-atomicity), or leave no seal
+    /// when none is live ([`PendingPostBlock::has_live_entry`]). Returns the
     /// write's [`shekyl_engine_file::Durability`]. A broadcast requires
     /// [`shekyl_engine_file::Durability::Confirmed`].
     fn save(
@@ -87,8 +87,8 @@ pub(crate) enum SealError<E: std::error::Error + 'static> {
 /// What the open's one save of the seal did ([`PendingPostStore::cover_at_open`]).
 #[derive(Debug)]
 pub(crate) enum OpenCover<E> {
-    /// No seal on disk: nothing was loaded, so nothing is covered or sent
-    /// until a seal's own save.
+    /// No live record: there is nothing to cover or send until a seal's own
+    /// save, and no seal is left on disk.
     Empty,
     /// The loaded seal was saved; only [`Durability::Confirmed`] covers it.
     Saved(Durability),
@@ -138,12 +138,8 @@ impl<S: PendingSealStore> PendingPostStore<S> {
         &self,
         f: impl FnOnce(&PendingPostBlock) -> R,
     ) -> Result<R, S::Error> {
-        let _coverage = self.gate.lock().await;
-        let block = self
-            .seal
-            .load()
-            .await?
-            .unwrap_or_else(PendingPostBlock::empty);
+        let state = self.gate.lock().await;
+        let block = self.load(&state).await?;
         Ok(f(&block))
     }
 
@@ -172,15 +168,11 @@ impl<S: PendingSealStore> PendingPostStore<S> {
         &self,
         f: impl FnOnce(&mut PendingPostBlock) -> (bool, R),
     ) -> Result<(R, shekyl_engine_file::Durability), S::Error> {
-        let mut coverage = self.gate.lock().await;
-        let mut block = self
-            .seal
-            .load()
-            .await?
-            .unwrap_or_else(PendingPostBlock::empty);
+        let mut state = self.gate.lock().await;
+        let mut block = self.load(&state).await?;
         let (changed, out) = f(&mut block);
         let durability = if changed {
-            self.save(&mut coverage, &block).await?
+            self.save(&mut state, &block).await?
         } else {
             shekyl_engine_file::Durability::Confirmed
         };
@@ -197,18 +189,14 @@ impl<S: PendingSealStore> PendingPostStore<S> {
         &self,
         f: impl FnOnce(&mut PendingPostBlock, Coverage) -> (bool, R),
     ) -> Result<(R, Option<Covered>), S::Error> {
-        let mut coverage = self.gate.lock().await;
-        let mut block = self
-            .seal
-            .load()
-            .await?
-            .unwrap_or_else(PendingPostBlock::empty);
-        let (changed, out) = f(&mut block, *coverage);
+        let mut state = self.gate.lock().await;
+        let mut block = self.load(&state).await?;
+        let (changed, out) = f(&mut block, state.coverage());
         if changed {
-            let durability = self.save(&mut coverage, &block).await?;
+            let durability = self.save(&mut state, &block).await?;
             crate::engine::dispatch_durability::accept_applied(&durability);
         }
-        let covered = (*coverage == Coverage::Covered).then_some(Covered(()));
+        let covered = (state.coverage() == Coverage::Covered).then_some(Covered(()));
         Ok((out, covered))
     }
 
@@ -220,30 +208,47 @@ impl<S: PendingSealStore> PendingPostStore<S> {
     /// that fails or is not confirmed is the [`OpenCover`] answer, not an
     /// error: the seal stays uncovered, its records stay unsent, and the
     /// next confirmed save of the file covers them.
+    ///
+    /// With no live record the save leaves no seal on disk: one an earlier
+    /// process could not remove, or that a power cut brought back, goes here.
     pub(crate) async fn cover_at_open(&self) -> Result<OpenCover<S::Error>, S::Error> {
-        let mut coverage = self.gate.lock().await;
-        let Some(block) = self.seal.load().await? else {
-            return Ok(OpenCover::Empty);
-        };
-        Ok(match self.save(&mut coverage, &block).await {
+        let mut state = self.gate.lock().await;
+        let block = self.load(&state).await?;
+        Ok(match self.save(&mut state, &block).await {
+            Ok(_) if !block.has_live_entry() => OpenCover::Empty,
             Ok(durability) => OpenCover::Saved(durability),
             Err(error) => OpenCover::NotSaved(error),
         })
     }
 
+    /// Every read of the seal. Its release counter never reads lower than
+    /// the last one saved here, though the file that held it may be gone.
+    async fn load(&self, state: &SealState) -> Result<PendingPostBlock, S::Error> {
+        let mut block = self
+            .seal
+            .load()
+            .await?
+            .unwrap_or_else(PendingPostBlock::empty);
+        block.raise_generation(state.generation());
+        Ok(block)
+    }
+
     /// Every save of the seal: a confirmed one covers the whole file, an
-    /// unconfirmed one uncovers it, and a failed one wrote nothing, so the
-    /// coverage stands.
+    /// unconfirmed one uncovers it, and a failed one left the records as
+    /// they were, so the coverage stands.
     async fn save(
         &self,
-        coverage: &mut Coverage,
+        state: &mut SealState,
         block: &PendingPostBlock,
     ) -> Result<Durability, S::Error> {
         let durability = self.seal.save(block).await?;
-        *coverage = match durability {
-            Durability::Confirmed => Coverage::Covered,
-            Durability::Unconfirmed(_) => Coverage::Uncovered,
-        };
+        state.saved(
+            match durability {
+                Durability::Confirmed => Coverage::Covered,
+                Durability::Unconfirmed(_) => Coverage::Uncovered,
+            },
+            block.generation(),
+        );
         Ok(durability)
     }
 
@@ -269,19 +274,14 @@ impl<S: PendingSealStore> PendingPostStore<S> {
         seal: impl FnOnce(&mut PendingPostBlock) -> (bool, R),
         unseal: impl FnOnce(&mut PendingPostBlock) -> bool,
     ) -> Result<(R, shekyl_engine_file::Durability), SealError<S::Error>> {
-        let mut coverage = self.gate.lock().await;
-        let mut block = self
-            .seal
-            .load()
-            .await
-            .map_err(SealError::Store)?
-            .unwrap_or_else(PendingPostBlock::empty);
+        let mut state = self.gate.lock().await;
+        let mut block = self.load(&state).await.map_err(SealError::Store)?;
         let (changed, out) = seal(&mut block);
         if !changed {
             return Ok((out, shekyl_engine_file::Durability::Confirmed));
         }
         let durability =
-            self.save(&mut coverage, &block)
+            self.save(&mut state, &block)
                 .await
                 .map_err(|error| match S::save_cause(error) {
                     Ok(cause) => SealError::NotSaved(cause),
@@ -293,7 +293,7 @@ impl<S: PendingSealStore> PendingPostStore<S> {
                 unsealed,
                 "the seal just saved is in the block it was saved in"
             );
-            match self.save(&mut coverage, &block).await {
+            match self.save(&mut state, &block).await {
                 Ok(shekyl_engine_file::Durability::Confirmed) => {}
                 Ok(shekyl_engine_file::Durability::Unconfirmed(again)) => tracing::warn!(
                     %why,

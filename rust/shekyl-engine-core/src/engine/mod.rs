@@ -213,9 +213,8 @@ pub(crate) mod body_reconcile;
 // funding-sweep policy over the sealed `PFundingOutputRecord` set (GF-4b
 // sweep semantics), and the assemble path's typed failure surface.
 pub(crate) mod bond_assembly;
-// The Engine-side bond orchestrator (WI-2 §3.3): a stake request seals a plan
-// (`seal_bond_plan`), persisted before return through an independent
-// `PendingPostStore`; `bond_due` signs it at its due block.
+// The Engine-side bond orchestrator (WI-2 §3.3): the gates of a stake request,
+// and the funding sweep `bond_due` signs a plan over at its due block.
 pub(crate) mod bond_funding_send;
 pub(crate) mod bond_orchestrator;
 // SA-R-6 bond watch: shared `Input::BondPost` lift + merge sighting adoption.
@@ -349,6 +348,8 @@ pub(crate) mod local_ledger;
 pub mod local_pending_tx;
 pub(crate) mod local_persistence;
 pub(crate) mod local_refresh;
+/// What a user asks for when they stake, and what that comes to.
+pub(crate) mod market_stake;
 pub mod merge;
 pub mod message_signing;
 pub mod network;
@@ -394,18 +395,16 @@ pub(crate) mod sign_bridge;
 pub mod signer;
 pub(crate) mod signing_assembly;
 pub mod sync;
-// PR 2b/2c-2a (`docs/design/ARCHIVAL_BOND_CONSTRUCTION.md` §10.2): the
-// archival staking actor that owns the pre-derived archival personas `P` (the
-// Model D derive-forward set), not the seed. Landed inert — exercised by tests
-// only; the `assemble()` spawn and the JoinMarket request path (2c-2b) wire it
-// into the lifecycle.
+// The archival staking actor (`ARCHIVAL_BOND_CONSTRUCTION.md` §10.2): owns the
+// pre-derived personas `P`, not the seed, and the open stake.
 pub(crate) mod stake_engine;
 pub mod stake_facade;
 // PR 2c-2a (`ARCHIVAL_BOND_CONSTRUCTION.md` §10.2, typed contract #1): the
 // `PersistedBondTicket` persist-before-use typestate and its sole producer
-// `Engine::persist_bond_record`. Inert until 2c-2b's `plan_bond_post` consumes the
-// ticket; produced here so the cross-split contract is an unforgeable type.
+// `record_bond`.
 pub(crate) mod stake_persist;
+pub(crate) mod stake_services;
+pub(crate) mod stake_stage;
 /// Bond-PR 2c-2b (Round 2): the typed timing seam — `BlockSpan`, `NetworkGap` and
 /// the bond-post delay's window (`ARCHIVAL_BOND_POST_DELAY.md` BD-Q2; the
 /// funding-to-bond floor was deleted under BD-Q5).
@@ -514,8 +513,10 @@ pub use submit::SubmitReceipt;
 // handle embedder-held, not engine-held — see `pscan::start`'s docs) can name
 // the types without reaching into the `pub(crate)` pscan internals.
 pub use body_reconcile::{ShardAlarm, ShardAlarmCause, ShardAlarmReport, ShardCheck, ShardRefill};
-pub use bond_orchestrator::{StakeError, StakeOutcome, StakePosture};
-pub use holdings_fill::{CompleteTreeFillError, FillFailure};
+pub use bond_orchestrator::{StakeError, StakeOutcome};
+pub use market_stake::{
+    InvalidShardChoice, NothingToBond, ShardChoice, ShardNotReady, StakeQuote, StakeRequest,
+};
 // F-D2 aggregate drain-balance read error: two-armed (transient "syncing" vs.
 // non-transient state fault), re-exported flat so the wallet/GUI can match on
 // the arm across the command boundary without reaching into the `pub(crate)`
@@ -540,6 +541,9 @@ pub use signer::MultisigSignerV2;
 pub use signer::{
     EngineSignerKind, LocalSigner, SignedTransfer, Signer, SoloSigner, TransferSigningContext,
 };
+pub use stake_engine::{GatherWait, OpenStakeError};
+pub use stake_services::ShardProgress;
+pub use stake_stage::{StageMismatch, StageNow, StageVerb};
 pub use staking_outcomes::{
     AcknowledgeOutcomeError, InFlightRecord, InFlightState, ReportedOutcome,
 };
@@ -643,10 +647,13 @@ pub struct Engine<
 > {
     /// On-disk persistence: `.wallet.keys` (region 1) + `.wallet` (region 2).
     /// Stage 1 implementor: [`WalletFile`]; Stage 4: actor-backed `F`.
-    persistence: F,
+    ///
+    /// Shared, so a holder of this handle saves without the engine's lock;
+    /// [`Self::release`] stops each holder first, so the file closes with it.
+    persistence: Arc<F>,
 
     /// HKDF-derived `wrap_key_region_2` for steady-state ledger seals (F5(b)).
-    state_wrap_key: StateWrapKey,
+    state_wrap_key: Arc<StateWrapKey>,
 
     /// Handle to the wallet's [`KeyActor`](crate::engine::key_actor::KeyActor), which
     /// owns the full [`AllKeysBlob`](shekyl_crypto_pq::account::AllKeysBlob) inside its own task (Stage 2,
@@ -744,7 +751,7 @@ pub struct Engine<
     /// `outstanding_pending_txs()` and refuses with
     /// [`OpenError::OutstandingPendingTx`]
     /// when any reservation is in flight.
-    pub(crate) pending: P,
+    pub(crate) pending: Arc<P>,
 
     /// The §5.3 submit lifecycle driver's persistent overlay state
     /// (`docs/design/DAEMON_SUBMIT_VERDICT.md`): the escape-ladder wait
@@ -1262,7 +1269,7 @@ impl<
             curve_tree,
             merge_view_secret,
             ledger,
-            pending,
+            pending: Arc::new(pending),
             submit_driver,
             daemon,
             network,
@@ -1316,9 +1323,9 @@ impl<
     /// not implement the host contract do not expose this entry point.
     pub async fn run_submit_lifecycle_tick(&self) {
         let commit =
-            dispatch_durability::EngineLedgerCommit::new(&self.persistence, self.state_wrap_key());
+            dispatch_durability::EngineLedgerCommit::new(self.persistence(), self.state_wrap_key());
         let mut driver = self.submit_driver.lock().await;
-        driver.tick(&self.pending, &self.daemon, &commit).await;
+        driver.tick(&*self.pending, &self.daemon, &commit).await;
     }
 }
 

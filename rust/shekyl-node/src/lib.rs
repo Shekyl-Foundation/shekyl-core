@@ -548,6 +548,7 @@ impl Node {
             sync: sync.clone(),
             latch,
             view: sync_owner.view(),
+            clock: sync_owner.clock_behind(),
             network: Arc::new(network.clone()),
         });
         let mining =

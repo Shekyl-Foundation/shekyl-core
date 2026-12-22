@@ -248,7 +248,7 @@ pub(crate) enum ReconcileError {
     Store(String),
 }
 
-#[allow(private_bounds)] // same Engine-trait privacy posture as seal_bond_plan
+#[allow(private_bounds)] // same Engine-trait privacy posture as start_pscan_with
 impl<S, D, L, E, R, P> Engine<S, D, L, E, R, P, WalletFile>
 where
     S: EngineSignerKind + Send + Sync + 'static,
@@ -457,6 +457,10 @@ fn handoff_outcome(refusal: &shekyl_rpc_client::Refusal) -> (ShardRefill, &'stat
 mod tests {
     use super::*;
 
+    /// The four-node run: one node at this height, the chain's tip at the other.
+    const MEASURED_NODE_HEIGHT: u64 = 3_096;
+    const MEASURED_CHAIN_TIP: u64 = 9_412;
+
     fn shard(n: u64) -> ShardId {
         ShardId::from_raw(n)
     }
@@ -618,8 +622,9 @@ mod tests {
     }
 
     /// Only a shard nobody holds reads as unheld; a failed fetch, a node
-    /// whose Tor is off or down and an unreachable node are failed refills the next pass
-    /// retries. Red edit: map `shard.unavailable` to `Unheld`.
+    /// whose Tor is off or down, a node still synchronizing and an unreachable
+    /// node are failed refills the next pass retries. Red edit: map
+    /// `shard.unavailable` or `shard.behind` to `Unheld`.
     #[test]
     fn only_a_shard_nobody_holds_reads_as_unheld() {
         use shekyl_rpc_types::shard_refusal::{AttemptOutcome, FetchFailed, ShardRefusal};
@@ -634,6 +639,10 @@ mod tests {
             },
             ShardRefusal::TorOff,
             ShardRefusal::TorDown,
+            ShardRefusal::Behind {
+                height: shekyl_rpc_types::kinds::Height(MEASURED_NODE_HEIGHT),
+                target: shekyl_rpc_types::kinds::Height(MEASURED_CHAIN_TIP),
+            },
         ] {
             assert_eq!(
                 refill_outcome(&handoff(&refusal)),

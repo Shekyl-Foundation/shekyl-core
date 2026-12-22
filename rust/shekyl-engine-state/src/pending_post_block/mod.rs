@@ -46,10 +46,16 @@ pub use outcomes::{
 
 mod plan;
 pub use plan::{
-    DrainedEndedPlan, EndedPlan, EntryGap, FundingFate, PendingBondPlan, PlanEnding, PlanWait,
-    PlannedPosture, SignAdmission, StakeStage, WaitingStake, Withdrawal,
+    AdmissionWait, DrainedEndedPlan, EndedPlan, EntryGap, FundingFate, PendingBondPlan, PlanEnding,
+    PlanWait, PlannedPosture, SignAdmission, StakeStage, WaitingStake, Withdrawal,
 };
 pub use unsent_ending::UnsentEnding;
+
+mod saved_outcomes;
+pub use saved_outcomes::{StakingOutcomes, STAKING_OUTCOMES_BLOCK, STAKING_OUTCOMES_VERSION};
+
+mod unfunded;
+pub use unfunded::{UnfundedEnding, UnfundedStake};
 
 /// Schema version of the durable pending-post block. **v13** gives every
 /// record its end date and every ending a durable outcome
@@ -158,8 +164,23 @@ pub use unsent_ending::UnsentEnding;
 /// **v22** gives [`PlanEnding`] `NeverLanded`: a post that reaches its end
 /// date without landing leaves an [`EndedPlan`], so its funding is drained
 /// to the principal. A v21 file is refused.
+/// **v23** lets a plan wait for a named shard to be priced
+/// (`MARKET_STAKE_ENTRY.md` SL-D17): [`PendingBondPlan`] gains `admission`,
+/// the first count its join is admissible at and the fresh draw taken from
+/// it. A v22 file is refused.
+/// **v24** saves a stake before it is funded (`MARKET_STAKE_ENTRY.md`
+/// SL-D11): the block gains `unfunded`, the one stake whose shards are being
+/// gathered, and [`OutcomeKind`] gains `Cancelled`, `Unheld` and
+/// `BalanceShort`, the ways it ends with nothing set aside. The endings leave
+/// the block for their own file ([`StakingOutcomes`]), and the file exists
+/// only while it holds a live entry ([`PendingPostBlock::has_live_entry`]). A
+/// v23 file is refused.
 /// Pre-genesis: refuse, don't migrate.
-pub const PENDING_POST_VERSION: u32 = 22;
+pub const PENDING_POST_VERSION: u32 = 24;
+
+/// The block's name in a version refusal, which is how a caller tells the
+/// pending file from the wallet's other files.
+pub const PENDING_POST_BLOCK: &str = "pending_post_block";
 
 /// Dispatch state of a pending bond post. The WI-2 assemble path writes only
 /// [`Self::Pending`]; WI-3's block-timed dispatch driver owns the
@@ -547,12 +568,20 @@ impl SettledRetirement {
     }
 }
 
-/// The durable pending-post block: every live pending bond post, sealed as
-/// one atomic unit to the `P`-isolated `.wallet.pending` sibling file.
+/// The wallet's outstanding staking records: what `.wallet.pending` holds,
+/// and beside it how the ones that ended did ([`StakingOutcomes`]), which is
+/// its own sealed file.
+///
+/// The two are one value in memory, so a transition that ends a record and
+/// writes its ending is one mutation. On disk they part, because they live
+/// for different lengths: the pending file exists only while it holds a live
+/// entry ([`Self::has_live_entry`]), and a wallet of another version refuses
+/// it; an ending is history, and never stands in the way of an open
+/// (Rick, 2026-12-19).
 ///
 /// `Debug` is hand-written to redact the posts (contents and count) — the
 /// number of in-flight posts alone is `P`-activity volume.
-#[derive(Clone, Serialize, Deserialize, PartialEq, Eq, postcard_schema::Schema)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct PendingPostBlock {
     /// Per-block schema version — [`PENDING_POST_VERSION`] on construction,
     /// version-gated on load.
@@ -575,11 +604,15 @@ pub struct PendingPostBlock {
     /// have been spent. Only a monotonic counter distinguishes "unchanged" from
     /// "changed back".
     ///
-    /// Persisted rather than in-memory because the engine's pending-post store
-    /// reloads the block from the seal on every read and every mutation — an
-    /// unpersisted counter would reset to zero on each load and never refuse
-    /// anything.
+    /// Persisted because the engine's pending-post store reloads the block
+    /// from the seal on every read and every mutation. The seal is removed
+    /// when no live entry is left, so the store also carries the highest
+    /// count it has saved across a removal ([`PendingPostBlock::raise_generation`]);
+    /// an assembly never spans two processes, so that floor is the process's.
     generation: u64,
+    /// The stake whose shards are being gathered, with nothing funded yet
+    /// (v24). One per wallet.
+    unfunded: Option<UnfundedStake>,
     /// The live planned stakes, not yet signed (v15). A persona holds at
     /// most one plan or one post, never both: signing replaces the plan
     /// with the post in one mutation.
@@ -603,11 +636,23 @@ pub struct PendingPostBlock {
     /// (the exit seam refuses a second — the exit debits the record's whole
     /// bonded total, so a second is doomed by construction).
     releases: Vec<PendingRelease>,
-    /// Durable endings. A `(kind, persona)` has one entry, except
-    /// `spent_elsewhere`: that integrity signal stays when a later seal or
-    /// a later ending of the same pair is written, and only an
-    /// acknowledgement removes it. The two can therefore sit side by side.
+    /// How records ended ([`StakingOutcomes`]).
     outcomes: Vec<StakingOutcome>,
+}
+
+/// What `.wallet.pending` holds: [`PendingPostBlock`] without its endings,
+/// field for field in this order.
+#[derive(Serialize, Deserialize, postcard_schema::Schema)]
+pub(crate) struct PendingPostBody {
+    version: u32,
+    generation: u64,
+    unfunded: Option<UnfundedStake>,
+    plans: Vec<PendingBondPlan>,
+    ended_plans: Vec<EndedPlan>,
+    posts: Vec<PendingBondPost>,
+    claims: Vec<PendingEmissionClaim>,
+    drains: Vec<PendingDrain>,
+    releases: Vec<PendingRelease>,
 }
 
 impl std::fmt::Debug for PendingPostBlock {
@@ -620,6 +665,7 @@ impl std::fmt::Debug for PendingPostBlock {
             // strictly more telling than the in-flight count the doc names.
             // The field is kept so a reader can see the guard exists.
             .field("generation", &"<redacted release count>")
+            .field("unfunded", &"<redacted unfunded-stake>")
             .field("plans", &"<redacted pending-plans>")
             .field("ended_plans", &"<redacted ended-plans>")
             .field("posts", &"<redacted pending-posts>")
@@ -643,6 +689,7 @@ impl PendingPostBlock {
         Self {
             version: PENDING_POST_VERSION,
             generation: 0,
+            unfunded: None,
             plans: Vec::new(),
             ended_plans: Vec::new(),
             posts: Vec::new(),
@@ -681,8 +728,8 @@ impl PendingPostBlock {
         self.stake_stages().map(StakeStage::p_slot).collect()
     }
 
-    /// Whether `persona` already has a live stake record of any stage — the
-    /// `PendingPostExists` refusal predicate. A persona plans once: a plan,
+    /// Whether `persona` already has a live stake record of any stage. A
+    /// persona plans once: a plan,
     /// its post and its ending are the same persona's one stake.
     pub fn has_live_post_for(&self, persona: &PCanonicalId) -> bool {
         self.stake_stage(persona).is_some()
@@ -767,8 +814,7 @@ impl PendingPostBlock {
     }
 
     /// Append a pending post. Refuses (returns `false`, block unchanged) if
-    /// the persona already has a live post — the caller surfaces this as its
-    /// typed `PendingPostExists` error.
+    /// the persona already has a live post.
     #[must_use]
     /// **Test seeding only** (`#[cfg(test)]`), like its two siblings.
     ///
@@ -1210,10 +1256,98 @@ impl PendingPostBlock {
         out
     }
 
-    /// Serialize to postcard bytes (the inner half of the seal; the engine
-    /// layer applies the AEAD + atomic write to the sibling file).
+    /// Whether the pending file is still needed: something in the block is
+    /// unfinished. An ended plan counts, because its persona's funding is
+    /// still being drained; an ending does not.
+    ///
+    /// Destructured, so a field added to the block is decided here.
+    #[must_use]
+    pub fn has_live_entry(&self) -> bool {
+        let Self {
+            version: _,
+            generation: _,
+            unfunded,
+            plans,
+            ended_plans,
+            posts,
+            claims,
+            drains,
+            releases,
+            outcomes: _,
+        } = self;
+        unfunded.is_some()
+            || !plans.is_empty()
+            || !ended_plans.is_empty()
+            || !posts.is_empty()
+            || !claims.is_empty()
+            || !drains.is_empty()
+            || !releases.is_empty()
+    }
+
+    /// Carry the release counter across a removal of the pending file: an
+    /// assembly that read its snapshot before the file went must still find
+    /// the count moved. Never lowers it.
+    pub fn raise_generation(&mut self, floor: u64) {
+        self.generation = self.generation.max(floor);
+    }
+
+    /// The endings, as their own file holds them.
+    #[must_use]
+    pub fn endings(&self) -> StakingOutcomes {
+        StakingOutcomes::of(self.outcomes.clone())
+    }
+
+    /// This block with the endings its own file holds. An ending whose record
+    /// is still here was saved just before the record was to go, and that
+    /// save did not land: the record is not over, so the ending is left out
+    /// until the record ends again.
+    #[must_use]
+    pub fn with_endings(mut self, endings: StakingOutcomes) -> Self {
+        self.outcomes = endings.into_vec();
+        let live: Vec<(RecordKind, PCanonicalId)> = self
+            .waiting_stakes()
+            .map(|stake| (RecordKind::Post, stake.persona()))
+            .chain(
+                self.unfunded
+                    .iter()
+                    .map(|stake| (RecordKind::Post, stake.persona)),
+            )
+            .chain(self.sealed_records().map(|r| (r.kind, *r.persona)))
+            .collect();
+        for (kind, persona) in &live {
+            self.replace_outcome(*kind, persona);
+        }
+        self
+    }
+
+    /// Serialize what `.wallet.pending` holds (the inner half of the seal;
+    /// the engine layer applies the AEAD and the atomic write). The endings
+    /// are not in it: [`Self::endings`].
     pub fn to_postcard_bytes(&self) -> Result<Vec<u8>, WalletLedgerError> {
-        postcard::to_allocvec(self).map_err(Into::into)
+        let Self {
+            version,
+            generation,
+            unfunded,
+            plans,
+            ended_plans,
+            posts,
+            claims,
+            drains,
+            releases,
+            outcomes: _,
+        } = self.clone();
+        postcard::to_allocvec(&PendingPostBody {
+            version,
+            generation,
+            unfunded,
+            plans,
+            ended_plans,
+            posts,
+            claims,
+            drains,
+            releases,
+        })
+        .map_err(Into::into)
     }
 
     /// Deserialize from [`Self::to_postcard_bytes`] output. **Refuses a
@@ -1224,12 +1358,30 @@ impl PendingPostBlock {
     /// was the first to need that ordering; [`crate::version_gate`] now owns it
     /// for every persisted block.
     pub fn from_postcard_bytes(bytes: &[u8]) -> Result<Self, WalletLedgerError> {
-        crate::version_gate::gate_leading_version(
-            bytes,
-            "pending_post_block",
-            PENDING_POST_VERSION,
-        )?;
-        Ok(postcard::from_bytes(bytes)?)
+        crate::version_gate::gate_leading_version(bytes, PENDING_POST_BLOCK, PENDING_POST_VERSION)?;
+        let PendingPostBody {
+            version,
+            generation,
+            unfunded,
+            plans,
+            ended_plans,
+            posts,
+            claims,
+            drains,
+            releases,
+        } = postcard::from_bytes(bytes)?;
+        Ok(Self {
+            version,
+            generation,
+            unfunded,
+            plans,
+            ended_plans,
+            posts,
+            claims,
+            drains,
+            releases,
+            outcomes: Vec::new(),
+        })
     }
 }
 
@@ -1702,6 +1854,7 @@ mod tests {
         let wrong = PendingPostBlock {
             version: PENDING_POST_VERSION + 1,
             generation: 0,
+            unfunded: None,
             plans: Vec::new(),
             ended_plans: Vec::new(),
             posts: Vec::new(),
@@ -1710,7 +1863,7 @@ mod tests {
             releases: Vec::new(),
             outcomes: Vec::new(),
         };
-        let bytes = postcard::to_allocvec(&wrong).expect("encode");
+        let bytes = wrong.to_postcard_bytes().expect("encode");
         let err = PendingPostBlock::from_postcard_bytes(&bytes).expect_err("must refuse");
         assert!(matches!(
             err,
@@ -1753,6 +1906,7 @@ mod tests {
         let v1 = PendingPostBlock {
             version: 1,
             generation: 0,
+            unfunded: None,
             plans: Vec::new(),
             ended_plans: Vec::new(),
             posts: Vec::new(),
@@ -1761,7 +1915,7 @@ mod tests {
             releases: Vec::new(),
             outcomes: Vec::new(),
         };
-        let bytes = postcard::to_allocvec(&v1).expect("encode");
+        let bytes = v1.to_postcard_bytes().expect("encode");
         let err = PendingPostBlock::from_postcard_bytes(&bytes).expect_err("v1 must refuse");
         assert!(matches!(
             err,

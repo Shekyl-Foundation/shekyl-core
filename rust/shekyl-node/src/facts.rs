@@ -90,6 +90,9 @@ pub(crate) struct Surroundings {
     /// Chain sync's view, as its owner publishes it after every event
     /// (CS-5 §7): what `sync_info` renders.
     pub(crate) view: tokio::sync::watch::Receiver<SyncView<SocketId>>,
+    /// How far behind this node's clock appears to be, as chain sync's
+    /// owner publishes it.
+    pub(crate) clock: tokio::sync::watch::Receiver<Option<std::time::Duration>>,
     /// The network's counts: the board's sessions and the peers owner's
     /// lists.
     pub(crate) network: Arc<dyn NetworkCounts>,
@@ -115,25 +118,28 @@ impl NetworkCounts for Network {
     }
 }
 
+/// Chain sync's published state. A dropped sender is [`SyncState::NoView`]:
+/// the watch keeps its last value, and that value is not a chain the node
+/// still has. The facts, the shard view and the bundle producer read the
+/// watch through this, so a closed publisher means the same thing to each.
+pub(crate) fn published_sync(sync: &tokio::sync::watch::Receiver<SyncState>) -> SyncState {
+    if sync.has_changed().is_err() {
+        SyncState::NoView
+    } else {
+        *sync.borrow()
+    }
+}
+
 impl NodeFacts for Surroundings {
     fn sync(&self) -> Result<SyncFacts, FactsFault> {
         // Chain sync's state, the one the follower posts on (DX-Q3, Q13),
-        // read by the follower's rule: a closed watch says nothing about
-        // the chain, so it reads `NoView`, not its last value.
-        // The target is the best verified chain's count, which chain sync
-        // publishes with `Behind`. The latch is the store's, published by
-        // the connector. A closed watch keeps its last value: the latch is
-        // one-way until a resync.
-        let state = if self.sync.has_changed().is_err() {
-            SyncState::NoView
-        } else {
-            *self.sync.borrow()
-        };
+        // read by [`published_sync`]. The target is the best verified
+        // chain's count, which chain sync publishes with `Behind`. The
+        // latch is the store's, published by the connector. A closed watch
+        // keeps its last value: the latch is one-way until a resync.
+        let state = published_sync(&self.sync);
         Ok(SyncFacts {
-            target: match state {
-                SyncState::Behind { target, .. } => Some(target),
-                _ => None,
-            },
+            target: state.chain_ahead(),
             synchronized: state == SyncState::Synced,
             busy_syncing: matches!(
                 state,
@@ -141,6 +147,13 @@ impl NodeFacts for Surroundings {
             ),
             offline: self.offline,
             following_degraded: self.latch.borrow().is_some(),
+            // An owner that has ended reads no headers, so its last word
+            // says nothing about the clock now.
+            clock_behind: if self.clock.has_changed().is_err() {
+                None
+            } else {
+                *self.clock.borrow()
+            },
         })
     }
 
@@ -846,6 +859,7 @@ mod tests {
             sync,
             latch,
             view: tokio::sync::watch::channel(view).1,
+            clock: tokio::sync::watch::channel(None).1,
             network: Arc::new(NoNetwork),
         };
         let facts = surroundings.sync_view().expect("a view");
@@ -876,6 +890,7 @@ mod tests {
             sync,
             latch,
             view: tokio::sync::watch::channel(SyncView::empty()).1,
+            clock: tokio::sync::watch::channel(None).1,
             network: Arc::new(NoNetwork),
         };
         assert!(surroundings.sync().expect("open").synchronized);
@@ -884,6 +899,36 @@ mod tests {
         assert!(!closed.synchronized, "a closed watch is not Synced");
         assert!(!closed.busy_syncing);
         assert!(!closed.following_degraded);
+    }
+
+    /// The facts read what chain sync says of the clock, beside a state it
+    /// does not move; an owner that has ended says nothing of it.
+    ///
+    /// Red edit: read the closed watch's last value.
+    #[test]
+    fn the_sync_facts_read_the_clock_and_a_closed_watch_reads_as_none() {
+        let dir = tempfile::tempdir().expect("temp");
+        let (_sync_tx, sync) = tokio::sync::watch::channel(SyncState::Synced);
+        let (_latch_tx, latch) = tokio::sync::watch::channel(None);
+        let (clock_tx, clock) = tokio::sync::watch::channel(None);
+        let surroundings = Surroundings {
+            pool: Arc::new(Mutex::new(None)),
+            data_dir: dir.path().to_path_buf(),
+            offline: false,
+            sync,
+            latch,
+            view: tokio::sync::watch::channel(SyncView::empty()).1,
+            clock,
+            network: Arc::new(NoNetwork),
+        };
+        let behind = Some(std::time::Duration::from_secs(84_518));
+        assert_eq!(surroundings.sync().expect("open").clock_behind, None);
+        clock_tx.send_replace(behind);
+        let slow = surroundings.sync().expect("open");
+        assert_eq!(slow.clock_behind, behind);
+        assert!(slow.synchronized, "the clock moves no state");
+        drop(clock_tx);
+        assert_eq!(surroundings.sync().expect("closed").clock_behind, None);
     }
 
     /// The facts read the connector's latch. A closed watch keeps the
@@ -905,6 +950,7 @@ mod tests {
             sync,
             latch,
             view: tokio::sync::watch::channel(SyncView::empty()).1,
+            clock: tokio::sync::watch::channel(None).1,
             network: Arc::new(NoNetwork),
         };
         assert!(!surroundings.sync().expect("open").following_degraded);
@@ -932,6 +978,7 @@ mod tests {
             sync,
             latch,
             view: tokio::sync::watch::channel(SyncView::empty()).1,
+            clock: tokio::sync::watch::channel(None).1,
             network: Arc::new(NoNetwork),
         };
         let none = surroundings.sync().expect("open");
@@ -953,6 +1000,18 @@ mod tests {
         assert_eq!(
             (synced.target, synced.synchronized, synced.busy_syncing),
             (None, true, false)
+        );
+        sender.send_replace(SyncState::Behind {
+            have: shekyl_difficulty::CumulativeDifficulty::from_raw(80),
+            best: shekyl_difficulty::CumulativeDifficulty::from_raw(120),
+            target,
+        });
+        drop(sender);
+        let closed = surroundings.sync().expect("open");
+        assert_eq!(
+            (closed.target, closed.synchronized, closed.busy_syncing),
+            (None, false, false),
+            "a dropped publisher is no chain"
         );
     }
 }

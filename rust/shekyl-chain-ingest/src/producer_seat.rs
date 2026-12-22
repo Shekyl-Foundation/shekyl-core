@@ -27,9 +27,11 @@ pub type ReadFn =
     Arc<dyn Fn(DueRead) -> Pin<Box<dyn Future<Output = ReadOutcome> + Send>> + Send + Sync>;
 
 /// The best chain the node has verified, as its block count, while the
-/// node's own chain is behind it; `None` when there is none ahead. Read at
-/// each wake, so a challenge read is not started from a tip no holder
-/// would admit (`shekyl_archival_retention::requester_within_lag`).
+/// node's own chain is behind it; `None` when there is none ahead. The node
+/// fills it from chain sync's published state. Read at each wake, so a
+/// challenge read is not started from a tip no holder would admit
+/// (`shekyl_archival_retention::requester_within_lag`). The shard view reads
+/// that state itself; this callback exists because the producer crate cannot.
 pub type BestAhead = Arc<dyn Fn() -> Option<shekyl_types::ChainCount> + Send + Sync>;
 
 /// What a node that produces bundles hands the service.

@@ -18,6 +18,10 @@ use shekyl_engine_state::PlanWait;
 use shekyl_rpc_types::kinds::Height;
 use shekyl_rpc_types::shard_refusal::{codes, AttemptOutcome, FetchFailed, ShardRefusal};
 
+/// The four-node run: one node at this height, the chain's tip at the other.
+const MEASURED_NODE_HEIGHT: u64 = 3_096;
+const MEASURED_CHAIN_TIP: u64 = 9_412;
+
 fn attempt(block: DueBlock) -> PlanAttempt {
     block.into_attempt()
 }
@@ -93,8 +97,8 @@ fn every_handoff_refusal_maps_as_sl_d11_rules() {
         ),
         (
             refused(&ShardRefusal::Behind {
-                height: Height(3_096),
-                target: Height(9_412),
+                height: Height(MEASURED_NODE_HEIGHT),
+                target: Height(MEASURED_CHAIN_TIP),
             }),
             PlanAttempt::Wait(PlanWait::NodeSyncing),
         ),
@@ -207,17 +211,23 @@ fn only_limited_reasons_count_toward_the_maximum() {
 }
 
 /// The market fill: a named shard the scan has not reached waits; one not
-/// final is limited; the shared failures map as the complete tree's.
+/// final at the due contradicts the node that listed it final, so the two
+/// follow different chains, and the wait is limited; the shared failures map
+/// as the complete tree's.
 #[test]
 fn every_market_fill_failure_maps_to_its_class() {
     for (failure, expected) in [
         (
-            MarketFillError::ScanBehind { shard: shard() },
+            MarketFillError::ScanBehind {
+                shard: shard(),
+                scanned: BlockHeight::from_raw(4),
+                needed: BlockHeight::from_raw(9),
+            },
             PlanAttempt::Wait(PlanWait::WalletBehind),
         ),
         (
             MarketFillError::NotFinal { shard: shard() },
-            PlanAttempt::Wait(PlanWait::AssemblyFailed),
+            PlanAttempt::Wait(PlanWait::NodeMismatch),
         ),
         (
             MarketFillError::Fill(refused(&ShardRefusal::Unheld { id: 7 })),
@@ -301,4 +311,79 @@ fn begin_serving_refusals_map_to_their_class() {
         )),
         PlanAttempt::Wait(PlanWait::AssemblyFailed)
     );
+}
+
+/// A gather that fails says which class it failed in, and no log line of it
+/// names the shard (SL-D12): every failure that carries one, through the one
+/// classifier the gather and the due both use.
+/// Red edit: log `refusal.diagnostic` whole in `from_handoff`, or the failure
+/// in `from_fill`.
+#[test]
+fn a_failed_gather_logs_no_shard() {
+    use std::io::Write;
+    use std::sync::{Arc, Mutex};
+
+    use shekyl_rpc_client::{Diagnostic, ErrorClass};
+
+    const SHARD: u64 = 918_273_645_546;
+
+    #[derive(Clone, Default)]
+    struct Log(Arc<Mutex<Vec<u8>>>);
+    impl Write for Log {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().expect("log").extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    let shard = ShardId::from_raw(SHARD);
+    let named = || format!("shard {SHARD}");
+    let fail = || {
+        let failures: [CompleteTreeFillError; 5] = [
+            refused(&ShardRefusal::Unheld { id: SHARD }).into(),
+            handoff(
+                ErrorClass::RefusedByMethod,
+                Diagnostic::new("shard.elsewhere", named()),
+            )
+            .into(),
+            handoff(ErrorClass::Internal, Diagnostic::new("internal", named())).into(),
+            FillFailure::DaemonMismatch {
+                shard,
+                detail: named(),
+            }
+            .into(),
+            FillFailure::StoreFailed {
+                shard,
+                detail: named(),
+            }
+            .into(),
+        ];
+        for failure in failures {
+            let _class = DueBlock::from_fill(failure);
+        }
+        let _class = DueBlock::from_market_fill(MarketFillError::NotFinal { shard });
+    };
+    let log = Log::default();
+    let writer = log.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::TRACE)
+        .with_ansi(false)
+        .with_writer(move || writer.clone())
+        .finish();
+    tracing::subscriber::with_default(subscriber, || {
+        // Twice: a sibling test may have cached these callsites as disabled
+        // before this thread's subscriber existed.
+        fail();
+        tracing::callsite::rebuild_interest_cache();
+        fail();
+    });
+    let said = String::from_utf8(log.0.lock().expect("log").clone()).expect("text");
+    assert!(
+        said.contains("shard.elsewhere"),
+        "the capture is live: {said}"
+    );
+    assert!(!said.contains(&SHARD.to_string()), "{said}");
 }

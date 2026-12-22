@@ -62,7 +62,9 @@ durable it runs every gate:
 - the amount (`stake_in_requirement` at the ground, `engine/p_lane_fee.rs:370`,
   renamed `stake_requirement` by the build;
   `-29546 STAKE_AMOUNT_CANNOT_BOND`);
-- the posture (`-29505`, `-29506`);
+- the posture (`-29506`), and for a market stake the shards it names or
+  draws (`-29534`, `-29548`, `-29550`; `MARKET_STAKE_ENTRY.md` `SL-D9`,
+  `SL-D16`);
 - an owed drain (`-29545 STAKE_FUNDS_RETURNING`);
 - a plan already in flight (`-29501`);
 - the fill at request (`WALLET_SIDE_STORE.md` WSS-Q4).
@@ -115,8 +117,8 @@ No funds move to `S` before `S` is persisted.
   bound to it (`shekyl-engine-core/src/engine/bond_funding_send.rs`). A
   crash anywhere leaves the plan on the id that was sent, or on one nothing
   was sent under, so W3 never waits on an id the network never saw. After
-  `FUNDING_REBINDS` follows the stake sends nothing, ends unfunded, and
-  answers `-29547 STAKE_FUNDING_REANCHORED`.
+  `FUNDING_REBINDS` follows the stake sends nothing and ends unfunded,
+  which `staking_info` shows.
 - SA-R1-b's preflight sweep goes. The amount gate and the plan's maximum
   wait (one draw window, BD §3.6) cover what it covered.
 

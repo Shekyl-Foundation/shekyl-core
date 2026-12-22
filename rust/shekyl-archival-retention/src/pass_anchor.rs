@@ -108,18 +108,13 @@ pub const PASS_ANCHOR_DEPTH_BLOCKS: BlockCount = BlockCount::from_raw(ARCHIVAL_R
 pub const PASS_ANCHOR_LAG_BLOCKS: BlockCount =
     BlockCount::from_raw(ARCHIVAL_PASS_ANCHOR_LAG_BLOCKS);
 
-/// Whether a holder whose tip is `best_tip` admits a request anchored by a
-/// requester whose tip is `own_tip`.
+/// Whether `own_tip` is within [`PASS_ANCHOR_LAG_BLOCKS`] of `best_tip`.
 ///
 /// A requester anchors at its tip less [`PASS_ANCHOR_DEPTH_BLOCKS`], and a
-/// holder admits an anchor within [`PASS_ANCHOR_LAG_BLOCKS`] of the one its
-/// own tip gives (`SF-D5`). So a requester more than the lag below the best
-/// chain's tip is refused, with a 400, by every holder that has that chain.
-/// A node asks this before it reads a shard from anyone: the shard view and
-/// the handoff refuse (`shard.behind`), and a challenge read waits.
-///
-/// A requester ahead of `best_tip` is admitted here: what is ahead of the
-/// best chain a node has verified is its own chain.
+/// holder admits an anchor within the lag of the one its own tip gives
+/// (`SF-D5`). The depth cancels, so the tips compare directly. A tip ahead
+/// of `best_tip` is within the margin. A chain shorter than the lag has
+/// nobody behind it.
 #[must_use]
 pub fn requester_within_lag(own_tip: BlockHeight, best_tip: BlockHeight) -> bool {
     match best_tip.checked_sub_count(PASS_ANCHOR_LAG_BLOCKS) {

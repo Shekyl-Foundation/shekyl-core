@@ -208,8 +208,15 @@ pub const CORE_RPC_VERSION_MAJOR: u32 = 4;
 /// refused with `bound.queued`. A 4.20 reader parses `queued`
 /// as an unknown verdict, its ambiguous arm, and offers the bytes again.
 ///
-/// 4.23 (4.22 is #1961's): `shard_fetch` and `shard_show` refuse
-/// `shard.behind` when the
+/// 4.22: `daemon_status`'s Status part carries `clock_behind`, about how
+/// far behind other nodes' clocks this node's clock appears to be, or
+/// `null` (`P2P_3_CHAIN_SYNC_BRIEF.md` CS-Q2 step 3; Rick, 2026-12-21). It
+/// comes from the timestamps of peers' blocks, so it also stands without
+/// Tor, whose reading is the onion's `clock-behind`. A 4.21 reader refuses
+/// a 4.22 Status part, and a 4.22 reader a 4.21 one, each after the version
+/// read reports which side is older.
+///
+/// 4.23: `shard_fetch` and `shard_show` refuse `shard.behind` when the
 /// node's chain is further behind the best chain it has verified than a
 /// holder allows a request's anchor to lag, before the shard's state is
 /// read and before anybody is dialled (`SHARD_VIEW_FETCH.md` `SV-D5`). Such

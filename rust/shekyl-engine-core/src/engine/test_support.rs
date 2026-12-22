@@ -78,7 +78,9 @@ use shekyl_types::{BlockHash, ChainCount, SectionRoot};
 use shekyl_wire::{Block, BlockHeader, Ct, CtBase, Input, Transaction, TxPrefix};
 
 use crate::engine::pending::TxHash;
-use crate::engine::traits::{DaemonEngine, DaemonHealth, FeeEstimates, TxSubmitOutcome};
+use crate::engine::traits::{
+    DaemonEngine, DaemonHealth, FeeEstimates, ShardCoverage, TxSubmitOutcome,
+};
 
 /// Default 32-byte seed for tests that don't exercise the
 /// `ChaCha20Rng`-driven paths of [`TestDaemon`].
@@ -1060,6 +1062,12 @@ impl DaemonEngine for TestDaemon {
             Ok(state.health)
         }
     }
+
+    /// A chain with no closed shard. What a stake chooses from a fuller one is
+    /// `market_stake`'s own tests, over a table each writes.
+    async fn get_shard_coverage(&self) -> Result<ShardCoverage, RpcError> {
+        Ok(ShardCoverage::default())
+    }
 }
 
 /// A recovered output for ledger fixtures: its key is derived from `seed`
@@ -1152,6 +1160,18 @@ pub(crate) fn make_synthetic_block(height: u64, parent_hash: BlockHash) -> Scann
         first_output_index: None,
         archival_cumulative: shekyl_types::ArchivalLength::ZERO,
     }
+}
+
+/// Canonical wire bytes of a synthetic transaction, for a test that needs
+/// bytes with a transaction id.
+pub(crate) fn wire_tx_bytes() -> Vec<u8> {
+    let mut tx_bytes = Vec::new();
+    make_synthetic_block(0, shekyl_types::BlockHash::NULL)
+        .block
+        .miner_transaction
+        .write(&mut tx_bytes)
+        .expect("serialize synthetic coinbase to canonical wire");
+    tx_bytes
 }
 
 /// Canonical [`PFundingOutputRecord`] test fixture — delegates to the
@@ -1344,6 +1364,23 @@ pub(crate) async fn staker_engine(slot: u32, seed_multiplier: u8) -> (TempDir, E
         "a staker reopen spawns the StakeEngine"
     );
     (tmp, engine)
+}
+
+/// Put `plan` on `block` the way a stake does: saved unfunded at its request,
+/// then funded. `false` when a stake of this persona, or another unfunded
+/// one, is already there.
+pub(crate) fn plan_stake(
+    block: &mut shekyl_engine_state::PendingPostBlock,
+    plan: shekyl_engine_state::PendingBondPlan,
+) -> bool {
+    let saved = block.save_unfunded(shekyl_engine_state::UnfundedStake {
+        p_slot: plan.p_slot,
+        persona: plan.persona,
+        posture: plan.posture.clone(),
+        amount: shekyl_units::AtomicUnits::from_raw(1),
+        admissible_from: plan.admission.map(|wait| wait.from),
+    });
+    saved && block.fund(plan).is_some()
 }
 
 /// Begin serving persona `slot` on a staker engine.

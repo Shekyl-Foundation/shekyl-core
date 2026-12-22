@@ -3,13 +3,15 @@
 // All rights reserved.
 // BSD-3-Clause
 
-//! `MIN_BLOCK_WEIGHT` from `config/consensus_constants.json`.
+//! `MIN_BLOCK_WEIGHT` and the reference window, from
+//! `config/consensus_constants.json`.
 //!
-//! The key `block_weight_full_reward_zone_bytes` is the penalty-free zone.
-//! `shekyl-economics` reads the
-//! same key. This crate cannot depend on economics (the wire format is
-//! below it), so it reads the JSON itself — the same per-crate build
-//! pattern as `shekyl-difficulty`.
+//! The key `block_weight_full_reward_zone_bytes` is the penalty-free zone;
+//! `shekyl-economics` reads the same key. The key
+//! `fcmp_reference_block_max_age` is CEN-I11's window, which bounds the pool
+//! (`MAX_POOL_TXS`); `shekyl-chain-rules` reads the same key, and is above
+//! this crate. Each reads the JSON itself — the same per-crate build pattern
+//! as `shekyl-difficulty`.
 
 use std::collections::BTreeMap;
 use std::env;
@@ -42,6 +44,15 @@ fn main() {
                 config_path.display()
             )
         });
+    let max_age = map
+        .get("fcmp_reference_block_max_age")
+        .and_then(serde_json::Value::as_u64)
+        .unwrap_or_else(|| {
+            panic!(
+                "missing or invalid u64 key \"fcmp_reference_block_max_age\" in {}",
+                config_path.display()
+            )
+        });
     let zone_usize = usize::try_from(zone).unwrap_or_else(|_| {
         panic!(
             "block_weight_full_reward_zone_bytes {zone} does not fit usize ({})",
@@ -55,4 +66,9 @@ fn main() {
         format!("const GENERATED_FULL_REWARD_ZONE_USIZE: usize = {zone_usize};\n"),
     )
     .expect("failed writing generated block-weight constant");
+    fs::write(
+        out_dir.join("reference_window_generated.rs"),
+        format!("const GENERATED_REFERENCE_BLOCK_MAX_AGE: u64 = {max_age};\n"),
+    )
+    .expect("failed writing generated reference-window constant");
 }

@@ -24,20 +24,21 @@ pub use engine::payment_requests::{
 };
 pub use engine::{
     AcknowledgeOutcomeError, Capability, CapabilityInput, CollectOutcome, CollectUnstakedError,
-    CompleteTreeFillError, Credentials, CurveTreeIngestFault, DaemonClient, DaemonExpectation,
-    DaemonOp, DiagnosticSink, DrainBalanceReadError, DrainOutcome, DrainToPrincipalError, Engine,
-    EngineCreateParams, EngineSignerKind, FeePriority, FeeTierQuote, FillFailure, GroupDestination,
-    InFlightRecord, InFlightState, InputCount, IoError, KeyError, LocalRefresh, MalformedKind,
-    Network, NoopDiagnosticSink, OpenError, OpenedEngine, OutputCount, OutstandingReservations,
-    PScanHandle, PScanStartError, PendingTx, PendingTxError, PersistenceError, ProtocolErrorKind,
-    RefreshDiagnostic, RefreshError, RefreshHandle, RefreshOptions, RefreshPhase, RefreshProgress,
-    RefreshReorgEvent, RefreshSummary, ReportedOutcome, ReservationId, ScannableBlock, SendError,
-    ShardAlarm, ShardAlarmCause, ShardAlarmReport, ShardCheck, ShardRefill, SignerFault,
-    SoloSigner, StakeError, StakeOutcome, StakePosture, StakedBalance, StakedOutput,
-    StakingLedgerSnapshot, StakingReadError, StakingReadView, StateWrapKey, SubmitOutcome,
-    SubmitReceipt, SuppressedClass, SweepPass, TracingDiagnosticSink, TxDestination, TxHash,
-    TxRecipient, TxRecipientSummary, TxRequest, TxShapeEstimate, UnstakeError, UnstakeOutcome,
-    ViewMaterial, DAEMON_METHODS,
+    Credentials, CurveTreeIngestFault, DaemonClient, DaemonExpectation, DaemonOp, DiagnosticSink,
+    DrainBalanceReadError, DrainOutcome, DrainToPrincipalError, Engine, EngineCreateParams,
+    EngineSignerKind, FeePriority, FeeTierQuote, GatherWait, GroupDestination, InFlightRecord,
+    InFlightState, InputCount, InvalidShardChoice, IoError, KeyError, LocalRefresh, MalformedKind,
+    Network, NoopDiagnosticSink, NothingToBond, OpenError, OpenStakeError, OpenedEngine,
+    OutputCount, OutstandingReservations, PScanHandle, PScanStartError, PendingTx, PendingTxError,
+    PersistenceError, ProtocolErrorKind, RefreshDiagnostic, RefreshError, RefreshHandle,
+    RefreshOptions, RefreshPhase, RefreshProgress, RefreshReorgEvent, RefreshSummary,
+    ReportedOutcome, ReservationId, ScannableBlock, SendError, ShardAlarm, ShardAlarmCause,
+    ShardAlarmReport, ShardCheck, ShardChoice, ShardNotReady, ShardProgress, ShardRefill,
+    SignerFault, SoloSigner, StageMismatch, StageNow, StageVerb, StakeError, StakeOutcome,
+    StakeQuote, StakeRequest, StakedBalance, StakedOutput, StakingLedgerSnapshot, StakingReadError,
+    StakingReadView, StateWrapKey, SubmitOutcome, SubmitReceipt, SuppressedClass, SweepPass,
+    TracingDiagnosticSink, TxDestination, TxHash, TxRecipient, TxRecipientSummary, TxRequest,
+    TxShapeEstimate, UnstakeError, UnstakeOutcome, ViewMaterial, DAEMON_METHODS,
 };
 /// The MS-5 multisig signer marker — only present under `--features multisig`.
 #[cfg(feature = "multisig")]
@@ -295,6 +296,9 @@ pub mod __test_helpers {
                 height: shekyl_types::BlockHeight::from_raw(10),
                 p_canonical_id: persona,
                 post_kind: shekyl_wire::transaction::BOND_POST_KIND_JOINMARKET,
+                bonded_total: shekyl_units::AtomicUnits::from_raw(
+                    crate::archival_params().bond_floor_atomic,
+                ),
             }],
             vec![funding_record_for_test(
                 slot,

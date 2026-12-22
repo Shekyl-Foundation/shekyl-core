@@ -108,12 +108,13 @@ fn a_plan(persona_byte: u8, gindex: u64, draw: u64) -> shekyl_engine_state::Pend
         persona: persona(persona_byte),
         posture: shekyl_engine_state::PlannedPosture::SupportCompleteTree,
         draw: BlockCount::from_raw(draw),
-        requested_at: ChainCount::from_raw(1_000),
+        planned_at: ChainCount::from_raw(1_000),
         funding_tx: shekyl_types::TxHash::from_bytes([persona_byte ^ 0xFF; 32]),
         funding_gindexes: vec![shekyl_types::GlobalOutputIndex::from_raw(gindex)],
         funded_through: shekyl_types::BlockHeight::from_raw(1_000),
         wait: None,
         entry_gap: None,
+        admission: None,
     }
 }
 
@@ -130,11 +131,7 @@ fn driver_with_plans(
     let store = std::sync::Arc::new(MemStore::default());
     let mut block = PendingPostBlock::empty();
     for plan in plans {
-        let g = block.generation();
-        assert_eq!(
-            block.seal_plan(plan, g),
-            shekyl_engine_state::pending_post_block::SealAdmission::Admit
-        );
+        assert!(crate::engine::test_support::plan_stake(&mut block, plan));
     }
     *store.block.lock().expect("mem store") = Some(block);
     let broadcast = std::sync::Arc::new(ScriptedBroadcast::scripted(outcomes));
