@@ -1,7 +1,7 @@
 # F-D2 drain-send subsystem — pre-flight audit trail
 
 
-**Status:** see [`IMPLEMENTATION_INDEX.md`](IMPLEMENTATION_INDEX.md) for landing status (docs-flow repair 2026-08-26).
+**Status:** see [`IMPLEMENTATION_INDEX.md`](IMPLEMENTATION_INDEX.md) for landing status (docs-flow repair 2026-08-26). The user drain this pass prepared was deleted 2026-12-21 (`SL-D13`), and `drain_amount.rs` and `drain_select.rs` with it; the pass is a dated record.
 Sibling audit trail for `ARCHIVAL_DRAIN_SEND_FD2.md`, per
 `126-sub-pr-design-discipline.mdc` §"Pre-flight pass" (the pass is
 labeled **Round 0**; findings carry stable **R0-D#** IDs that must not

@@ -325,11 +325,9 @@ ARMED=(
 # Consensus gates too heavy for the per-PR lane (depth-3 spend, 13 min
 # measured 2026-09-08; the two slice-7 gates ~5 min each in a debug build,
 # fifty spends apiece). The nightly live-daemon workflow runs these with
-# GATE_LANE=slow. The three bonded walks joined on 2026-10-29, when the
+# GATE_LANE=slow. The two bonded walks joined on 2026-10-29, when the
 # Rust daemon first admitted a kind-5 JoinMarket (the DRS-X flip), each
 # observed green on that daemon before it moved here:
-#   e2e_drain_wire_shape_matches_a_real_transfer — the drain wire shape
-#     over a complete-tree bond, 165 s.
 #   The two market-bond walks stake a compact join onto shard 0, which
 #     CEN-J15 admits only once the shard is closed, final and priced by a
 #     slash pass. Each opens with `close_shard_through_the_daemon` from
@@ -353,8 +351,10 @@ ARMED=(
 # ARMED_TOR.
 #   e2e_a_withdrawn_plan_is_drained_to_the_principal_and_retired — a
 #     withdrawn plan, a reopen between its ending's save and the drain,
-#     one drain to the principal, the persona retired: green 358 s. Red
-#     with `drain_ended_persona` returning before it sends: no drain.
+#     one drain to the principal, the persona retired, and the drain's
+#     sealed bytes diffed against an ordinary transfer's (T-DS-6/7):
+#     green 280 s (2026-12-21, a release daemon). Red with
+#     `drain_ended_persona` returning before it sends: no drain.
 #   - e2e_a_stake_refused_after_its_funding_is_built_releases_the_funding:
 #     SINGLE_STAKE_ENTRY.md SV-Q2 W1. The wallet's saves are refused after
 #     the funding is built; nothing reaches the pool, no reservation holds,
@@ -411,7 +411,6 @@ ARMED_SLOW=(
   engine::regtest_e2e::e2e_fcmp_spend_over_depth3_tree_on_chain_l
   engine::regtest_e2e::e2e_cxx_template_fills_to_its_median
   engine::regtest_e2e::e2e_a_rust_block_at_the_consensus_bound_is_judged_by_the_cxx
-  engine::regtest_e2e::e2e_drain_wire_shape_matches_a_real_transfer
   engine::regtest_e2e::e2e_release_accepted_and_connected
   engine::regtest_e2e::e2e_unstake_collect_retire_composed_arc
   engine::regtest_e2e::e2e_a_withdrawn_plan_is_drained_to_the_principal_and_retired

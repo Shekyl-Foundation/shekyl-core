@@ -39,8 +39,7 @@ pub(crate) trait BondPlanSigner: Send + Sync + 'static {
     ) -> impl std::future::Future<Output = PlanAttempt> + Send;
 
     /// Send the drain that empties the ended persona at `p_slot` to the
-    /// principal: a sweep to zero with no exit reserve (it never bonded, so
-    /// it owes no exit). A fee above the funding, or any other refusal, waits
+    /// principal (it never bonded, so it owes no exit). A fee above the funding, or any other refusal, waits
     /// for the next tick; there is no maximum, because nothing else can return
     /// these funds.
     fn drain_ended(

@@ -70,13 +70,11 @@ use tokio::sync::RwLock;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
-use shekyl_engine_state::PendingPostBlock;
-
 use super::block_source::DaemonBlockSource;
 use super::cadence::FixedRateSchedule;
 use super::dispatch::{DispatchConfig, DispatchDriver, PendingPostStore};
 use super::offer::SealedBroadcast;
-use super::pending_file::{open_pending_records, PendingFileError, WalletFilePendingSealStore};
+use super::pending_file::WalletFilePendingSealStore;
 use super::pending_store::OpenCover;
 use super::task::{run_pscan_task, PScanConfig, PScanStore};
 use crate::engine::dispatch_durability::EngineLedgerCommit;
@@ -386,28 +384,6 @@ pub(crate) async fn load_pscan_state(
     files: SealedFiles,
 ) -> Result<Option<PScanState>, WalletFilePScanStoreError> {
     WalletFilePScanStore(files).load().await
-}
-
-/// Load the sealed [`PendingPostBlock`] — the read-only analog of
-/// [`load_pscan_state_for_engine`], through the one reader
-/// ([`open_pending_records`]). `None` when the wallet has no staking record
-/// and no ending; the caller reads that as "nothing reserved". Fail-closed on corrupt / version mismatch — a
-/// balance read must not invent an empty reservation set over a bad seal.
-#[allow(clippy::type_complexity)]
-pub(crate) async fn load_pending_posts_for_engine<S, D, L, E, R, P>(
-    engine: Arc<RwLock<Engine<S, D, L, E, R, P, WalletFile>>>,
-) -> Result<Option<PendingPostBlock>, PendingFileError>
-where
-    S: EngineSignerKind + Send + Sync + 'static,
-    D: DaemonEngine,
-    L: LedgerEngine,
-    E: EconomicsEngine,
-    R: RefreshEngine,
-    P: PendingTxEngine,
-    Engine<S, D, L, E, R, P, WalletFile>: Send + Sync,
-{
-    let files = engine.read().await.sealed_files();
-    files.run(open_pending_records)
 }
 
 /// Dispatch a persisted bond transaction through this wallet's operator-owned daemon.

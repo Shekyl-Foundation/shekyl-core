@@ -8,9 +8,9 @@
 //! A drain moves value **out** of an archival persona's `P`-space back to the
 //! wallet's own principal address: it spends the persona's sealed
 //! [`PFundingOutputRecord`](shekyl_engine_state::pscan_state::PFundingOutputRecord) funding slice (persona-keyed, exactly like a bond or
-//! claim fee sweep) and produces a **transfer-shaped** transaction — a
-//! confidential payment to the principal plus a confidential `P`-space change
-//! output.
+//! claim fee sweep) and produces a **transfer-shaped** transaction: two
+//! confidential outputs, both to the principal. It pays everything the coins
+//! hold less the fee, so it has no change (`MARKET_STAKE_ENTRY.md` SL-D13).
 //!
 //! # The composite wire-shape arm (T-DS-6 ∧ T-DS-7)
 //!
@@ -41,36 +41,17 @@
 //!   identity auth slot, nothing that a bond/claim carries and a transfer does
 //!   not.
 //!
-//! The one degree of freedom the shared constructor does *not* pin — that
-//! split-on-drain-all reshapes the amounts without perturbing the skeleton — is
-//! guarded by a **whole-tx normalized byte-diff** (`drain_assembly_shape::
-//! drain_partial_and_drain_all_are_wire_identical`): partial and drain-all
-//! serialize identically modulo the hidden/committed leaves.
-//! - **Two nonzero outputs, always** (T-DS-6): every valid tx already carries
-//!   `vout.size() >= 2` (consensus, `blockchain.cpp`) with **no zero-value**
-//!   output (the shared transfer prover rejects `ZeroOutputAmount`), so the modal
-//!   confidential tx is exactly *two nonzero* confidential outputs. A drain
-//!   matches that shape in both regimes:
-//!     - **partial** (`change > 0`): `[principal payment, P-space change]`;
-//!     - **drain-all** (`change == 0`): the principal payment is **split into two
-//!       nonzero principal outputs** `[principal a, principal b]` (a sweep to
-//!       self) — never a single output plus a distinguishable zero-value change.
+//! **Two nonzero outputs, always** (T-DS-6). Consensus requires
+//! `vout.size() >= 2`, and the shared prover rejects a zero-value output
+//! (`ZeroOutputAmount`), so the modal confidential tx is exactly *two nonzero*
+//! confidential outputs. A drain has no residual to return, so its payment is
+//! split into two nonzero principal outputs: never a single output plus a
+//! distinguishable zero-value change. Pedersen commitments are perfectly
+//! hiding, so an observer cannot tell the split from a payment and its change.
 //!
-//!   Because Pedersen commitments are perfectly hiding, both regimes serialize to
-//!   the same two-confidential-output wire shape; an observer cannot tell a
-//!   partial drain from a drain-all, nor either from an ordinary 2-out transfer.
-//!
-//! # Change returns to `P`, not to principal (T-DS-3)
-//!
-//! On a **partial** drain the change output pays **`P`'s own base spend key**
-//! (`keys.spend_pk`), the same destination the bond/claim change uses, so
-//! residual `P` value re-enters the funding set on the next sweep and never
-//! silently crosses the firewall to principal-space as an unrequested by-product
-//! of the drain. On a **drain-all** there is no residual `P` value, so both
-//! outputs are the (split) principal payment — nothing is left behind in `P` to
-//! return. The principal destination is **not** caller-supplied — the
-//! orchestrator resolves it engine-side from the wallet's own primary address
-//! (see the [`DrainDestination`] doc).
+//! The principal destination is **not** caller-supplied (T-DS-3): the
+//! dispatch seam resolves it from the wallet's own primary address (see the
+//! [`DrainDestination`] doc).
 //!
 //! # Secret-locality (rule 36)
 //!
@@ -110,52 +91,16 @@ use crate::engine::error::{ClassifiedFailure, PipelineFailure};
 /// arm nothing was persisted and no funding was reserved (§3.6).
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum DrainAssemblyError {
-    /// The caller asked to pay **zero** to the principal. A drain's whole
-    /// purpose is to move value out of `P`-space to the principal address; a
-    /// zero payment moves nothing and cannot form the mandatory nonzero
-    /// principal output. Refused as an invalid parameter **before**
-    /// any output construction or proving, rather than surfacing later as the
-    /// shared prover's opaque `ZeroOutputAmount` on a zero-value vout — a
-    /// caller-input error, diagnosed at its source. Non-terminal: re-request
-    /// with a nonzero payment.
-    #[error("drain payment amount is zero; a drain must pay a nonzero amount to the principal")]
-    PaymentZero,
+    /// What the coins hold past the fee cannot be split into two nonzero
+    /// principal outputs: less than 2 atomic units, or less than the fee. The
+    /// pipeline refuses such dust before it assembles anything
+    /// (`drain_orchestrator::sweep_payment`), so this is a defect; refused
+    /// loudly rather than shaped into a distinguishable 1-out (T-DS-6).
+    #[error("what the coins hold past the fee is too small to split into two nonzero outputs")]
+    PaymentUnsplittable,
 
-    /// A drain-all (`change == 0`) whose net payment (`available - fee`) is too
-    /// small to split into two nonzero principal outputs — i.e. `< 2` atomic
-    /// units. Every valid tx must carry two nonzero outputs (consensus
-    /// `vout >= 2` + the prover's zero-output rejection), so a 1-atomic net
-    /// drain cannot be shaped as a modal 2-out transfer. Pathological: the fee
-    /// dwarfs a single atomic unit, so a sane selection never reaches it —
-    /// refused loudly rather than shaped into a distinguishable 1-out (T-DS-6).
-    #[error(
-        "net payment {net} is too small to split into two nonzero outputs; \
-         a drain-all must leave at least 2 atomic units after the fee"
-    )]
-    PaymentUnsplittable {
-        /// The net (`available - fee`) that could not be split.
-        net: u64,
-    },
-
-    /// The selected funding set sums below `payment + fee`. Unlike a bond
-    /// (which funds a protocol floor from accrued earnings), a drain is a
-    /// user-initiated value-out, so the remedy is to lower the requested
-    /// payment or wait for further `P` accrual — never a reach-across to
-    /// principal outputs (the funding-seam linkage the firewall forbids).
-    #[error(
-        "insufficient P-side funding: {available} available < {required} required; \
-         lower the drain payment or wait for further P accrual"
-    )]
-    InsufficientFunding {
-        /// Sum of the selected funding records.
-        available: u64,
-        /// `payment + fee`.
-        required: u64,
-    },
-
-    /// The funding arithmetic (`payment + fee`, or the available sum)
-    /// overflowed `u64` — unreachable with consensus-bounded amounts; fail
-    /// closed rather than wrap.
+    /// The sum of the coins overflowed `u64` — unreachable with
+    /// consensus-bounded amounts; fail closed rather than wrap.
     #[error("funding amount arithmetic overflowed")]
     AmountOverflow,
 
@@ -240,39 +185,30 @@ pub(crate) struct DrainDestination {
 /// inside the actor (`ARCHIVAL_P_DRAIN.md` §DS-PR-1).
 ///
 /// Carries the held-slot capability plus the **public** funding contexts the
-/// Engine-side orchestrator selected and path-assembled (records, membership
+/// Engine-side orchestrator took and path-assembled (records, membership
 /// paths, tree context), the resolved principal [`DrainDestination`], and the
-/// payment/fee split. The spend secrets are **not** in the message — they are
+/// priced shape. It names no amount: the drain pays everything its coins hold
+/// less the fee. The spend secrets are **not** in the message — they are
 /// re-derived from each record's `(ciphertext, index)` inside the handler
 /// (rule 36).
-///
-/// Lint-visible: the stake-engine drain handler consumes this, so no
-/// suppression applies. The Engine orchestrator entry (DS-PR-2) and the RPC
-/// drain entry remain the outstanding wiring (rule-21).
 pub(crate) struct AssembleDrain {
     /// Operation-scoped capability proving the slot is currently held.
     pub handle: PersonaHandle,
-    /// The selected funding inputs with their assembled membership paths —
+    /// The coins the drain spends, with their assembled membership paths —
     /// public identity + public tree data only.
     pub funding: Vec<FundingInputContext>,
     /// The curve-tree reference context the paths were assembled against.
     pub tree_ctx: TreeContext,
     /// The wallet's own principal destination, resolved engine-side.
     pub dest: DrainDestination,
-    /// Value to pay to the principal. The `P`-space change is
-    /// `available - payment_amount - fee`, possibly zero.
-    pub payment_amount: u64,
-    /// The drain priced over `funding`: the fee the Engine-side selection was
-    /// run against, and the weight the built drain must have.
+    /// The drain priced over `funding`: its fee, and the weight the built
+    /// drain must have.
     pub priced: PricedShape,
 }
 
 /// Reply of [`AssembleDrain`]: the persona-bound wire bytes (minted at the
 /// single P-1 site, [`finalize_bond_tx`]) and the spent funding gindexes for
 /// the caller's reservation record. Secrets never cross the boundary.
-///
-/// Lint-visible: reply type of the assembly handler, so no suppression
-/// applies. Same outstanding wiring as [`AssembleDrain`].
 #[derive(Debug)]
 pub(crate) struct AssembledDrain {
     /// The fully-signed, wire-encoded drain transaction, persona-bound.
@@ -282,7 +218,7 @@ pub(crate) struct AssembledDrain {
 }
 
 /// Assemble a signed, wire-encoded, **transfer-shaped** drain from persona
-/// `keys`, the resolved principal `dest`, and the selected `funding` slice.
+/// `keys`, the resolved principal `dest`, and the `funding` it spends.
 ///
 /// The heavy lifting of [`AssembleDrain`]; the actor handler
 /// (`stake_engine.rs`) is the thin validate-and-delegate shell over this. See
@@ -295,118 +231,37 @@ pub(super) async fn assemble_drain_tx(
     dest: &DrainDestination,
     funding: Vec<FundingInputContext>,
     tree_ctx: TreeContext,
-    payment_amount: u64,
     priced: PricedShape,
     network: &shekyl_network::NetworkId,
 ) -> Result<AssembledDrain, StakeEngineError> {
     let fee = priced.fee().to_raw();
-    // ── Step 0: parameter precondition. A drain moves value OUT of `P` to the
-    // principal, so it must pay a nonzero amount there; a zero payment forms no
-    // valid principal output. Refuse here as a caller-input error rather than
-    // deferring to the shared prover's opaque `ZeroOutputAmount` on a
-    // zero-value principal output. ──
-    if payment_amount == 0 {
-        return Err(DrainAssemblyError::PaymentZero.into());
-    }
-
-    // ── Step 1: funding arithmetic (checked). `available == payment + fee +
-    // change` exactly; `change` is the residual returned to `P` (T-DS-3), zero
-    // on a drain-all. ──
-    let mut available: u64 = 0;
-    for ctx in &funding {
-        available = available
-            .checked_add(ctx.record.amount.to_raw())
-            .ok_or(DrainAssemblyError::AmountOverflow)?;
-    }
-    let required = payment_amount
-        .checked_add(fee)
+    // ── Step 1: what the coins hold less the fee, split into two nonzero
+    // shares, both to the principal. Every valid tx carries exactly two
+    // nonzero confidential outputs (consensus `vout >= 2` + the shared
+    // prover's zero-output rejection), so a net too small to give each output
+    // one atomic unit is refused (T-DS-6 never yields a 1-out). ──
+    let available = AtomicUnits::checked_sum(funding.iter().map(|ctx| ctx.record.amount))
         .ok_or(DrainAssemblyError::AmountOverflow)?;
-    if available < required {
-        return Err(DrainAssemblyError::InsufficientFunding {
-            available,
-            required,
-        }
-        .into());
-    }
-    let change = available - required;
+    let [second, first] = available
+        .to_raw()
+        .checked_sub(fee)
+        .and_then(split_across_minimum_outputs)
+        .ok_or(DrainAssemblyError::PaymentUnsplittable)?;
 
-    // ── Step 2: resolve the two output specs, which the builder places in the
-    // key's order (R-24). Every valid tx
-    // carries exactly two NONZERO confidential outputs (consensus `vout >= 2` +
-    // the shared prover's zero-output rejection), and a drain matches that modal
-    // shape in both regimes (T-DS-6):
-    //
-    //   - partial (`change > 0`): [principal payment, P-space change] — the
-    //     change returns to `P`'s own base spend key (T-DS-3);
-    //   - drain-all (`change == 0`): the principal payment is SPLIT into two
-    //     nonzero principal outputs (a sweep to self) — there is no residual `P`
-    //     value to return, and a single output + zero-value change would be a
-    //     distinguishable 1-out shape the prover rejects anyway.
-    //
-    // Because Pedersen commitments are perfectly hiding, both regimes serialize
-    // to the same two-confidential-output wire shape. Each spec is
-    // `(spend_pk, x25519_pk, ml_kem_ek, amount)`. ──
-    struct OutSpec<'a> {
-        spend_pk: &'a [u8; 32],
-        x25519_pk: &'a [u8; 32],
-        ml_kem_ek: &'a [u8],
-        amount: u64,
-    }
-    let p_change_spec = OutSpec {
-        spend_pk: keys.spend_pk.as_canonical_bytes(),
-        x25519_pk: &keys.x25519_pk,
-        ml_kem_ek: &keys.ml_kem_ek,
-        amount: change,
-    };
-    let [spec0, spec1] = if change > 0 {
-        [
-            OutSpec {
-                spend_pk: &dest.spend_pk,
-                x25519_pk: &dest.x25519_pk,
-                ml_kem_ek: &dest.ml_kem_ek,
-                amount: payment_amount,
-            },
-            p_change_spec,
-        ]
-    } else {
-        // Drain-all: split `payment_amount` into nonzero shares, all to the
-        // principal. A net drain too small to give each output one atomic unit
-        // is refused loudly (T-DS-6 never yields a 1-out).
-        let [second, first] = split_across_minimum_outputs(payment_amount).ok_or(
-            DrainAssemblyError::PaymentUnsplittable {
-                net: payment_amount,
-            },
-        )?;
-        [
-            OutSpec {
-                spend_pk: &dest.spend_pk,
-                x25519_pk: &dest.x25519_pk,
-                ml_kem_ek: &dest.ml_kem_ek,
-                amount: first,
-            },
-            OutSpec {
-                spend_pk: &dest.spend_pk,
-                x25519_pk: &dest.x25519_pk,
-                ml_kem_ek: &dest.ml_kem_ek,
-                amount: second,
-            },
-        ]
-    };
-
-    // Both outputs built by the transfer path's builder, so a drain vout is
-    // bit-for-bit an ordinary transfer vout.
+    // ── Step 2: both outputs built by the transfer path's builder, so a drain vout is
+    // bit-for-bit an ordinary transfer vout. ──
     let tx_key = shekyl_crypto_pq::TxKey::random()
         .map_err(|e| DrainAssemblyError::build("drain transaction key", e))?;
 
     let sentinel = sentinel_plaintext();
-    let recipients = [spec0, spec1].map(|spec| Recipient {
+    let recipients = [first, second].map(|amount| Recipient {
         payee: Payee::Single {
-            spend_key: spec.spend_pk,
-            view_x25519: spec.x25519_pk,
-            ml_kem_ek: spec.ml_kem_ek,
+            spend_key: &dest.spend_pk,
+            view_x25519: &dest.x25519_pk,
+            ml_kem_ek: &dest.ml_kem_ek,
             label_plaintext: &sentinel,
         },
-        amount: spec.amount,
+        amount,
     });
     // The builder places the two at the positions the key derives (R-24).
     let built = BuiltSpend::build(&tx_key, &recipients)

@@ -114,8 +114,8 @@ convention plus a uniformity argument. All three premises are false.
   `MIN_AGE` consensus change), not by preference."*
 - Production consumer: `bond_orchestrator.rs:442` `anchored_reference_block`,
   whose doc says *"**Not** a hand-rolled `tip − FCMP_REFERENCE_BLOCK_MIN_AGE`"*
-  — reached from `drain_orchestrator.rs:756`, `release_dispatch.rs:502`,
-  `drain_read.rs:245`. `reference.rs:~165` `two_sided_reference_height` is the
+  — reached from `drain_orchestrator.rs` and `release_dispatch.rs:502`.
+  `reference.rs:~165` `two_sided_reference_height` is the
   shared two-arm gate.
 
 **Consequence, and it is why this matters beyond bookkeeping.** The brief's

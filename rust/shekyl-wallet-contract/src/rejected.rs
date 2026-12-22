@@ -72,10 +72,17 @@ pub const REJECTED_METHODS: &[(&str, &str)] = &[
         "staking is one verb: stake funds a new persona and plans its bond in one call \
          (SINGLE_STAKE_ENTRY.md SV-Q1, REJECTED 2026-12-09)",
     ),
+    ("drain", MID_LIFE_DRAIN),
+    ("get_drain_balance", MID_LIFE_DRAIN),
     ("freeze", USER_FREEZE),
     ("thaw", USER_FREEZE),
     ("frozen", USER_FREEZE),
 ];
+
+/// Why a serving persona's drain and its balance read are refused (Rick,
+/// 2026-12-13).
+const MID_LIFE_DRAIN: &str = "a stake comes back whole, with what it earned, after its exit: \
+     call unstake, then collect_unstaked (MARKET_STAKE_ENTRY.md SL-D13, REJECTED 2026-12-13)";
 
 /// Why the user freeze is refused (Rick, 2026-11-15).
 const USER_FREEZE: &str = "the wallet has no user-set hold on outputs: FCMP++ hides which \

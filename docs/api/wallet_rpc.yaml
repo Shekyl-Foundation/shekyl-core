@@ -119,17 +119,6 @@
 #     get_transfers.attribution filter +           (FA-8 unattributed
 #       Transfer.attribution                        receives; CLI history
 #                                                   incoming --unattributed)
-#   SPECIFIED (WI-RPC-5 — archival principal staking actions):
-#     get_drain_balance                            (F-D2 aggregate drainable
-#                                                   read; two-armed result —
-#                                                   never "0" while syncing)
-#     drain                                        (DS-PR-2 P→principal drain
-#                                                   send. Amount only:
-#                                                   fee / destination / slot
-#                                                   are engine-resolved,
-#                                                   never parameters — the
-#                                                   P-lane CONTRACT PIN below
-#                                                   applied)
 #   SPECIFIED (PR-C — the composed exit; SHIPPED 2026-09-03):
 #     unstake                                      (the irreversible stop
 #                                                   of the first live-bonded
@@ -163,20 +152,17 @@
 #          irreversible exit, firing exactly when the caller's mental model
 #          and engine state have diverged. Multi-bonded is a routine state
 #          (rotation-while-bonded), so the fallback is a trap, not an edge.
-#       3. The sweep could not land on `drain`: its active-persona
-#          resolution is a FIREWALL pin, and the persona being collected is
-#          routinely not the active one — routing the sweep through it
-#          would have quietly deleted that pin. `collect_unstaked` is
-#          therefore a contract ADDITION beyond the reserved name, with
-#          engine-side exited-persona resolution.
+#       3. `collect_unstaked` is therefore a contract ADDITION beyond the
+#          reserved name, with engine-side exited-persona resolution: the
+#          persona being collected is routinely not the active one.
 #       "Decorrelated" post-F-W10 is structural: two separate, user-timed,
 #       FCMP-private transactions — never machinery.
 #
 #     THE FINDING THIS SHIPMENT DISCHARGES (recorded 2026-09-03, PR-C):
 #     the funded retirement gate had PASSING COVERAGE AND ZERO PRODUCTION
 #     REACH — emptying a slot needs a payment of exactly `spendable − fee`,
-#     the fee is an internal quote never exposed by any read, and
-#     get_drain_balance is gross-of-fee, so no user path could produce the
+#     and the fee is an internal quote never exposed by any read, so no
+#     user path could produce the
 #     zero the gate fires on; the retire engine walk observed it fire only
 #     on synthetically constructed states. A test that constructs a gate's
 #     trigger state proves the gate works and says nothing about whether
@@ -259,8 +245,8 @@
 #       archival firewall exists to keep dark, and any method shaped like
 #       "list my stakes with their personas" reconstructs it. The
 #       replacement surface already exists and is aggregate-only:
-#       get_staked_balance / get_staked_outputs / staking_info (WI-RPC-1)
-#       plus get_drain_balance (WI-RPC-5, F-D2 aggregate scalar). Reopen
+#       get_staked_balance / get_staked_outputs / staking_info
+#       (WI-RPC-1). Reopen
 #       when: never as an enumeration; a new aggregate read gets its own
 #       method and contract round instead.)
 #     get_tx_key, check_tx_key                     (WI-RPC-3, 2026-07-23;
@@ -338,6 +324,15 @@
 #       (stressnet a12-18). Codes -29500, -29502 and -29512, which only
 #       the two-step entry needed, are retired. Reopen when: never; a
 #       second entry would bring the unowned funding back.)
+#     drain, get_drain_balance                     (MARKET_STAKE_ENTRY.md
+#       SL-D13, Rick 2026-12-13. A persona has one funding and one drain,
+#       the one the wallet makes after its exit: a drain the user times
+#       while the persona serves is a repeated drain, and repeated drains
+#       form a cluster. The money comes back through unstake and
+#       collect_unstaked. The balance read answered only what `drain`
+#       could move; get_staked_balance is the aggregate read. Codes
+#       -29507..-29511, which only `drain` answered, are retired. Reopen
+#       when: never; a second drain is the cluster this refuses.)
 #   SPECIFIED (PR-SM-2 — message-signing projection; formerly the
 #   "sign, verify" RESERVED entry, which sat ambiguously below the
 #   REJECTED block — it was reserved, never rejected):
@@ -368,8 +363,8 @@
 #                            retired)
 #                            and -29545 live on
 #                            `stake`, as does -29546;
-#                            -29507..-29511 live on `drain`
-#                            (WI-RPC-5); -29513..-29516 live on
+#                            -29507..-29511 are retired;
+#                            -29513..-29516 live on
 #                            `unstake` (-29517..-29522 and -29528 are
 #                            retired) and -29523..-29527, -29529 and
 #                            -29557 on `collect_unstaked` (PR-C; -29513 is
@@ -416,16 +411,17 @@ info:
   # 0.3.0: PR-C — the composed exit: unstake / collect_unstaked (the
   # RESERVED unstake entry became the shipped contract; reconciliation in
   # the census), codes -29513..-29528, the {swept, remainder} completion
-  # contract (CollectUnstakedResult is oneOf: SWEPT requires remainder),
+  # contract (0.3.0: SWEPT requires remainder; 0.52.0 deletes the field),
   # and the released-vs-held dispatch dispositions.
   # 0.3.1: PR-C review — collect_unstaked gains -29529
   # COLLECT_DAEMON_UNREACHABLE, so a pre-seal daemon outage while preparing
   # the sweep is retryable ("check the daemon") rather than an opaque
   # internal -32603; the analogous unstake failure joins the existing
   # -29520 UNSTAKE_RETRY_TRANSIENT on data.cause "daemon". SWEPT gains
-  # required another_pool_remains (the lane-wide half of the completion
-  # fact: a per-persona remainder "0" must not read as lane-wide
-  # completion while another exited persona's pool is uncollected).
+  # required another_pool_remains (0.3.1: so a per-persona remainder "0"
+  # could not read as lane-wide completion while another exited persona's
+  # pool is uncollected; 0.52.0 deletes remainder and this field is the
+  # completion fact).
   # 0.4.0: wallet-rewrite audit step 1 (rule 23) — machine-readable
   # x-shekyl-method-registry / x-shekyl-error-ranges become the status of
   # record (header prose stays as rationale); match_transfer_to_request
@@ -870,7 +866,8 @@ info:
   #
   # 0.47.0: an exit spends the persona's two coins and returns two
   # (SL-D13), so collect_unstaked spends the whole of what the persona
-  # holds in one pass and SWEPT.remainder is always "0".
+  # holds in one pass (0.47.0 recorded SWEPT.remainder as always "0";
+  # 0.52.0 deletes the field).
   # -29557 COLLECT_CLAIMS_OWED is new (-29550 to -29556 are taken by the market
   # stake's work): a claim spends the same two coins, so
   # the collection waits until the wallet has made the persona's last claims.
@@ -931,13 +928,27 @@ info:
   # (data.required, data.shortfall; null for a drain).
   # api_version stays 1.
   #
-  # 0.52.0 (0.51.0 is #1958's): `get_shard_view`, and a stake's handoff,
+  # 0.51.0 (follows 0.50.0): drain and get_drain_balance are REJECTED
+  # (SL-D13): a persona's money comes back once, after its exit, through
+  # unstake and collect_unstaked. Both names answer -32601 with that
+  # reason, and -29507 to -29511, which only drain answered, are retired.
+  # -29101 INSUFFICIENT_FUNDS always carries data.required and
+  # data.shortfall: the drain was the one refusal without them.
+  # api_version stays 1.
+  #
+  # 0.52.0 (follows 0.51.0): collect_unstaked's SWEPT and QUEUED replies
+  # lose `remainder`. A pass spends every coin that persona holds, or it
+  # refuses, so the field was always "0" and carried no fact.
+  # `another_pool_remains` is the completion fact: true means another
+  # released stake still has funds to collect. api_version stays 1.
+  #
+  # 0.53.0 (follows 0.52.0): `get_shard_view`, and a stake's handoff,
   # which takes the view's codes, answer -29229 DAEMON_SYNCING when the
   # daemon is further behind the chain than a holder lets a request's
   # anchor lag (the daemon's shard.behind). Nobody was dialled. It was
   # -29535 SHARD_UNAVAILABLE, with every holder counted as refusing. -29543
   # STAKE_DAEMON_SYNCING stays retired. No code is new. api_version stays 1.
-  version: 0.52.0
+  version: 0.53.0
   description: >
     JSON-RPC 2.0 interface served by `shekyl-wallet-rpc` (Phase 4 of the
     wallet rewrite; replaces the C++ `wallet_rpc_server`). One wallet-bearing
@@ -1018,8 +1029,6 @@ x-shekyl-method-registry:
   shard_alarm: { status: SPECIFIED, gate: NONE }
   operator_alarm: { status: SPECIFIED, gate: NONE }
   operator_alarm_acknowledge: { status: SPECIFIED, gate: NONE }
-  get_drain_balance: { status: SPECIFIED, gate: AT_TIP }
-  drain: { status: SPECIFIED, gate: AT_TIP }
   unstake: { status: SPECIFIED, gate: AT_TIP }
   collect_unstaked: { status: SPECIFIED, gate: AT_TIP }
   acknowledge_staking_outcome: { status: SPECIFIED, gate: NONE }
@@ -1044,6 +1053,8 @@ x-shekyl-method-registry:
   thaw: { status: REJECTED, reason: "the wallet has no user-set hold on outputs: FCMP++ hides which outputs a spend uses, and the wallet's own reservations keep built and staking-held outputs out of selection (V3_WALLET_DECISION_LOG.md, 2026-11-15)" }
   frozen: { status: REJECTED, reason: "the wallet has no user-set hold on outputs: FCMP++ hides which outputs a spend uses, and the wallet's own reservations keep built and staking-held outputs out of selection (V3_WALLET_DECISION_LOG.md, 2026-11-15)" }
   stake_in: { status: REJECTED, reason: "staking is one verb: stake funds a new persona and plans its bond in one call (SINGLE_STAKE_ENTRY.md SV-Q1, REJECTED 2026-12-09)" }
+  drain: { status: REJECTED, reason: "a stake comes back whole, with what it earned, after its exit: call unstake, then collect_unstaked (MARKET_STAKE_ENTRY.md SL-D13, REJECTED 2026-12-13)" }
+  get_drain_balance: { status: REJECTED, reason: "a stake comes back whole, with what it earned, after its exit: call unstake, then collect_unstaked (MARKET_STAKE_ENTRY.md SL-D13, REJECTED 2026-12-13)" }
 
 # ── Error-code ranges (STATUS OF RECORD — rule 23) ────────────────────────
 # SPECIFIED ranges carry allocated codes (enumerated in WalletRpcErrorCode);
@@ -1165,8 +1176,6 @@ components:
             - shard_alarm
             - operator_alarm
             - operator_alarm_acknowledge
-            - get_drain_balance
-            - drain
             - unstake
             - collect_unstaked
             - acknowledge_staking_outcome
@@ -1350,11 +1359,10 @@ components:
         # stake now chooses its shards (SL-D9), and a chain with nothing to
         # bond answers -29550 (SL-D16).
         - -29506   # STAKE_FOUNDATION_UNACKNOWLEDGED
-        - -29507   # DRAIN_NOT_STAKER
-        - -29508   # DRAIN_NO_ACTIVE_PERSONA
-        - -29509   # DRAIN_RESERVE_BREACHED
-        - -29510   # DRAIN_UNANCHORABLE
-        - -29511   # DRAIN_IN_FLIGHT
+        # -29507 DRAIN_NOT_STAKER, -29508 DRAIN_NO_ACTIVE_PERSONA, -29509
+        # DRAIN_RESERVE_BREACHED, -29510 DRAIN_UNANCHORABLE and -29511
+        # DRAIN_IN_FLIGHT are RETIRED (never reuse): each answered drain,
+        # which moved a serving persona's money by hand (SL-D13).
         # -29512 STAKE_FUNDING_FRAGMENTED is RETIRED (never reuse): a stake's
         # funding is one structured output to its new persona (SV-Q1).
         - -29513   # UNSTAKE_NOT_STAKER
@@ -1556,8 +1564,8 @@ components:
           -29101 INSUFFICIENT_FUNDS       build and stake: the balance does
                                           not cover it. data: {"required":
                                           "...", "shortfall": "..."}, atomic
-                                          units, by -29546's names; null
-                                          for a drain. A stake must cover
+                                          units, by -29546's names. A
+                                          stake must cover
                                           the amount, the most padding it
                                           can draw and the funding's fee
           -29102 FEE_ESTIMATION_FAILED    build: daemon fee query failed
@@ -1628,8 +1636,9 @@ components:
                                           the membership-data rebuild (CT-5
                                           §3.2.1); retry when it finishes.
                                           Distinct from -29101. Amounts stay
-                                          off the wire. Also a drain whose
-                                          persona output the curve tree has
+                                          off the wire. Also a
+                                          collect_unstaked whose persona
+                                          output the curve tree has
                                           not registered yet (the window
                                           before the first refresh after
                                           the wallet opens, CA-7): sync and
@@ -1661,7 +1670,7 @@ components:
                                           wallet could not read. Distinct from
                                           -29102 (no answer) and -29109 (an
                                           answer refused as unreasonable)
-          -29119 SIGNER_FAILED            build (a send, stake, drain or
+          -29119 SIGNER_FAILED            build (a send, a stake or
                                           collect_unstaked): the
                                           wallet's own signer hit an
                                           internal fault — a bug, never
@@ -1716,8 +1725,8 @@ components:
                                           of an unsaved send is its own
                                           code, -29128..-29134, each of
                                           which also sent nothing and keeps
-                                          the reservation. stake, unstake,
-                                          drain and collect_unstaked answer
+                                          the reservation. stake, unstake
+                                          and collect_unstaked answer
                                           these codes by cause when their
                                           seal was saved but not confirmed:
                                           nothing was sent and the seal was
@@ -2107,90 +2116,22 @@ components:
                                           round-trip the acknowledgment, so
                                           the terms are seen or deliberately
                                           echoed. Nothing was written
-          -29507 DRAIN_NOT_STAKER         drain: this wallet runs no stake
-                                          engine — it is not an archival
-                                          staker, and the drain path does
-                                          not exist here
-          -29508 DRAIN_NO_ACTIVE_PERSONA  drain: the wallet is a staker but
-                                          no persona is currently active.
-                                          The drain façade resolves the
-                                          LIVE active persona from actor
-                                          state — there is no p_slot
-                                          parameter to point elsewhere
-                                          (type-level active-persona
-                                          restriction)
-          -29509 DRAIN_RESERVE_BREACHED   drain: the payment would spend a
-                                          LIVE persona's pool below the
-                                          exit-fee reserve (DS-4,
-                                          EXIT_FEE_RESERVE_ATOMIC) —
-                                          draining it there strands the
-                                          future terminal Release. Lower the
-                                          amount. Sweep-to-zero exists only
-                                          for a retired persona, which this
-                                          method cannot select. Scalar-free:
-                                          neither the payment nor the pool
-                                          magnitude is named
-          -29510 DRAIN_UNANCHORABLE       drain: the send-path reference
-                                          anchor is not yet available
-                                          (curve-tree ingest lagging, chain
-                                          shorter than the anchor age) —
-                                          transient; sync and retry. This is
-                                          the SEND-attempt mapping of the
-                                          syncing condition; get_drain_balance
-                                          renders the same condition as its
-                                          `status: syncing` result
-                                          discriminant, never this error
+          -29507 (RETIRED — never reuse)  was DRAIN_NOT_STAKER; -29508
+                                          DRAIN_NO_ACTIVE_PERSONA, -29509
+                                          DRAIN_RESERVE_BREACHED, -29510
+                                          DRAIN_UNANCHORABLE and -29511
+                                          DRAIN_IN_FLIGHT are retired with
+                                          it. Each answered drain, which
+                                          moved a serving persona's money by
+                                          hand. A persona pays its stake back
+                                          once, after its exit
+                                          (MARKET_STAKE_ENTRY.md SL-D13). The
+                                          numbers are retired, not freed
           -29512 (RETIRED — never reuse)  was STAKE_FUNDING_FRAGMENTED. A
                                           stake's funding is one structured
                                           output to its new persona (SV-Q1),
                                           so it cannot arrive fragmented;
                                           the number is retired, not freed
-          -29511 DRAIN_IN_FLIGHT          drain: a live pending drain already
-                                          exists for this persona (one live
-                                          drain per persona — the sealed
-                                          record IS the in-flight input
-                                          reservation). The SUCCESS path now
-                                          releases the seal: once the drain's
-                                          reserved inputs have left the wallet's
-                                          live funding set — its own verified
-                                          scan, at the reorg depth every other
-                                          confirmation uses — the record and its
-                                          reservation are released in one seal
-                                          and this lane reopens.
-                                          Two failure routes still hold this
-                                          refusal, and neither is wired: a
-                                          TERMINAL REJECTION, and an AMBIGUOUS
-                                          SUBMIT — the drain is sealed before a
-                                          single submit and a transport error
-                                          deliberately keeps the record, because
-                                          the bytes may already have reached the
-                                          network. If they did not, nothing
-                                          resubmits them (the driver resubmits
-                                          bond posts only), so the inputs stay
-                                          live and this refusal persists exactly
-                                          as in the terminal case. Both legs are
-                                          FOLLOWUPS "Drain/claim dispatch
-                                          driver", target V3.0 pre-genesis. A
-                                          stall alarm names such a drain in the
-                                          log rather than leaving it silent.
-                                          Also the refusal when this drain's
-                                          inputs stopped being current between
-                                          snapshot and seal — either another
-                                          live record (a bond post or an
-                                          emission claim, of ANY persona) now
-                                          reserves one, or a reservation was
-                                          released mid-assembly. Nothing is
-                                          sealed either way; that arm is
-                                          transient; retry. The two arms
-                                          share the code but carry a
-                                          structured discriminant:
-                                          error.data.cause is "pending"
-                                          (sealed drain live; retrying
-                                          cannot help until its record is
-                                          retired) or "raced" (nothing was
-                                          sealed; plain retry). Automation
-                                          MUST branch on data.cause, never
-                                          by parsing the message prose
           -29513 UNSTAKE_NOT_STAKER       unstake/collect_unstaked: this
                                           wallet runs no stake engine — the
                                           exit lane does not exist here
@@ -2244,20 +2185,19 @@ components:
                                           it stays in the persona's pool
                                           (and holds the funded retirement
                                           gate) until the fee falls.
-                                          Scalar-free by the drain path's
-                                          contract
-          -29526 COLLECT_PASS_IN_FLIGHT   collect_unstaked: one live drain
-                                          per persona — a previous pass (or
-                                          another drain) is still sealed
+                                          Scalar-free: no amount is named
+          -29526 COLLECT_PASS_IN_FLIGHT   collect_unstaked: one live pass
+                                          per persona — a previous pass is
+                                          still sealed
                                           (data.cause "pending": wait for it
                                           to settle) or this pass's inputs
                                           raced (data.cause "raced": plain
-                                          retry). The -29511 discriminant
-                                          discipline applies
+                                          retry). Automation MUST branch on
+                                          data.cause, never by parsing the
+                                          message prose
           -29527 COLLECT_SYNCING          collect_unstaked: no submittable
                                           reference can be anchored yet —
-                                          transient; sync and retry (the
-                                          -29510 sibling for the sweep)
+                                          transient; sync and retry
           -29528 (RETIRED — never reuse)  was UNSTAKE_LOCAL_NODE_REQUIRED. RT-W12
                                           deleted the plaintext daemon
                                           target, so the refusal is
@@ -4426,8 +4366,9 @@ components:
     # Read-only projections of the authoritative staking view (reconcile
     # evidence + sealed pending posts + funding outputs). NEVER derived
     # from the StakingBlock `bonded_slots` hint. Staking ACTIONS: stake
-    # (SV-Q1), drain (WI-RPC-5) and the exit pair unstake / collect_unstaked
-    # (PR-C); claim / get_stakes / stake_in are REJECTED (header registry).
+    # (SV-Q1) and the exit pair unstake / collect_unstaked (PR-C); claim,
+    # get_stakes, stake_in, drain and get_drain_balance are REJECTED (header
+    # registry).
     StakedBalance:
       type: object
       required:
@@ -4818,121 +4759,6 @@ components:
             How many endings were cleared. `0` when there were none, so a
             repeated acknowledgement is harmless.
 
-    # ── Archival principal staking actions — WI-RPC-5 ────────────────
-    # The P-side legs: get_drain_balance (F-D2 aggregate read) and drain
-    # (DS-PR-2 P→principal send); the principal→P funding is `stake`'s
-    # (SV-Q1, StakeParams above). Both params schemas carry
-    # `additionalProperties: false`, and the server enforces it with
-    # `#[serde(deny_unknown_fields)]` — an unknown key is -32602, never
-    # silently dropped. That is load-bearing on `drain`: fee, destination,
-    # and persona slot are engine-resolved by design (P-lane fee
-    # uniformity CONTRACT PIN, T-DS-3 destination pinning, type-level
-    # active-persona scoping), so a client that believes it is steering
-    # them must be told it is not.
-
-    GetDrainBalanceParams:
-      type: object
-      additionalProperties: false
-      description: No parameters. Extra keys are -32602 (F-1).
-
-    GetDrainBalanceResult:
-      description: >
-        Two-armed by contract (F-D2 / rule 82): a wallet that cannot yet
-        anchor the drainable set answers `syncing`, NEVER `"0"` — a zero
-        while syncing would be a lie a client cannot distinguish from an
-        empty pool. `spendable` is the aggregate drainable scalar across
-        the active persona's pool — the same slot-scoped set a `drain`
-        can actually spend, so an amount at or under the figure is never
-        refused as unaffordable for scope reasons; a wallet-wide sum
-        would advertise dormant held personas' funds `drain` cannot
-        move. A staker with no active persona reads a true `ready` "0":
-        nothing is drainable right now (`drain` itself would refuse
-        -29508). There is deliberately no per-epoch or per-output
-        breakdown (the aggregate is the firewall-safe read).
-      oneOf:
-        - type: object
-          required: [status, spendable]
-          additionalProperties: false
-          properties:
-            status:
-              type: string
-              const: ready
-            spendable:
-              $ref: "#/components/schemas/AtomicUnits"
-        - type: object
-          required: [status, detail]
-          additionalProperties: false
-          properties:
-            status:
-              type: string
-              const: syncing
-            detail:
-              type: string
-              description: >
-                Human-readable transient condition (e.g. curve-tree ingest
-                behind the anchor age). Scalar-free: no amounts, no
-                indices.
-
-    DrainParams:
-      type: object
-      required: [amount]
-      additionalProperties: false
-      description: >
-        Move staking funds back to this wallet's own principal balance.
-        `amount` is the ONLY parameter, and that is a contract property,
-        not a first-draft economy: the fee is the canonical P-lane fee
-        quoted inside the Engine (P-lane fee uniformity CONTRACT PIN — a
-        user fee control would be a wallet fingerprint in a cleartext
-        field), the destination is engine-pinned to this wallet's primary
-        address (T-DS-3), and the persona is the live active persona
-        resolved from actor state (there is no slot parameter to point at
-        another persona, and a live persona is never treated as retired —
-        the exit-fee reserve gate stays on). A request carrying `fee`,
-        `destination`, or `p_slot` is -32602, enforced by
-        `deny_unknown_fields`, not by prose. `amount` is user intent and
-        is never pre-filled from a reward vector (F-D2).
-      properties:
-        amount:
-          $ref: "#/components/schemas/AtomicUnits"
-          description: >
-            Amount to drain to principal; MUST be greater than zero (a
-            zero amount is -32602 at the params boundary — "lower the
-            payment" is no remedy for a request that moves nothing). The
-            canonical P-lane fee is paid FROM the pool on top of this; a
-            live persona refuses -29509 rather than dip below the
-            exit-fee reserve.
-
-    DrainResult:
-      type: object
-      required: [tx_hash, verdict]
-      description: >
-        The drain was durably sealed BEFORE dispatch (persist-then-send:
-        a crash between the two leaves a sealed record, never a lost
-        send) and then submitted. There is no confirm step — the drain
-        pipeline seals and dispatches in one call; the one-live-drain
-        seal (-29511) is the in-flight brake.
-      properties:
-        tx_hash:
-          $ref: "#/components/schemas/Hex32"
-        verdict:
-          type: string
-          enum: [BROADCAST, QUEUED, ALREADY_IN_CHAIN]
-          description: >
-            Success projection of the engine submit outcome. BROADCAST is
-            the normal arm: the daemon admitted the drain, or its pool
-            already held it. QUEUED is delivered with the verdict pending:
-            the daemon is behind the chain or busy, holds the bytes and has
-            not judged them. While it stays open, the wallet offers the same
-            bytes again until it has; a client sends nothing more. ALREADY_IN_CHAIN means a
-            previously-sealed identical drain was found confirmed at submit
-            time.
-        confirmed_height:
-          type: integer
-          format: int64
-          description: Present iff verdict is ALREADY_IN_CHAIN.
-
-
-
     # ── Composed exit — PR-C ─────────────────────────────────────────
     UnstakeParams:
       type: object
@@ -5018,24 +4844,20 @@ components:
         Internally tagged (status). SWEPT is a pass the daemon admitted.
         QUEUED is a pass the daemon holds and has not judged yet; it carries
         the same fields, and the wallet, while it stays open, offers the same
-        bytes again until the daemon has judged them. Neither reply alone is completion
-        — the completion fact is TWO required fields on both arms.
-        `remainder` is the SWEPT PERSONA's half: "0" means nothing remains
-        on that persona beyond this pass, and one pass spends everything
-        the persona holds, so it is always "0". `another_pool_remains`
-        is the LANE's half: true means another exited persona (a
-        dust-skipped slot included) still holds an uncollected pool — call
-        collect_unstaked again — so a per-persona "0" can never read as
-        lane-wide completion (normally false: one persona stakes at a
-        time, and true only as rotation residue). The engine knows both
-        and the caller cannot infer either from any payment figure, which
-        is why they are on the wire rather than implied. NOTHING_LEFT
-        means no exited pool holds anything: the collection is complete
-        and the funded-gated retirement proceeds engine-side on its own
-        (an active persona retires after its next rotation).
+        bytes again until the daemon has judged them. A pass spends every
+        coin that persona holds, or it refuses, so the persona is empty
+        when either arm is returned. `another_pool_remains` is the
+        completion fact: true means another exited persona (a dust-skipped
+        slot included) still holds an uncollected pool — call
+        collect_unstaked again. The caller cannot infer it from the
+        payment (normally false: one persona stakes at a time, and true
+        only as rotation residue). NOTHING_LEFT means no exited pool holds
+        anything: the collection is complete and the funded-gated
+        retirement proceeds engine-side on its own (an active persona
+        retires after its next rotation).
       oneOf:
         - type: object
-          required: [status, tx_hash, swept, remainder, another_pool_remains]
+          required: [status, tx_hash, swept, another_pool_remains]
           additionalProperties: false
           properties:
             status:
@@ -5047,19 +4869,13 @@ components:
             swept:
               $ref: "#/components/schemas/AtomicUnits"
               description: What this pass moves to principal.
-            remainder:
-              $ref: "#/components/schemas/AtomicUnits"
-              description: >
-                What the swept persona's pool still holds beyond this
-                pass: always "0", which is THAT PERSONA's completion; see
-                another_pool_remains for the lane.
             another_pool_remains:
               type: boolean
               description: >
                 Whether any OTHER exited persona still holds an
-                uncollected pool (dust-skipped slots count). false plus
-                remainder "0" = the exit lane is fully collected; true =
-                call collect_unstaked again.
+                uncollected pool (dust-skipped slots count). false means
+                the exit lane is fully collected; true means call
+                collect_unstaked again.
         - type: object
           required: [status]
           additionalProperties: false

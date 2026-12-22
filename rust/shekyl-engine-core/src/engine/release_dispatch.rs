@@ -376,8 +376,7 @@ where
     /// build condition 1; [`NoClaimOwed`]).
     ///
     /// **Takes a slot, not the active persona, on purpose** — the anti-shape
-    /// is `drain_to_principal`'s `active_persona()` resolution, which is
-    /// right for a `P`-lane spend and would brick releasing every
+    /// is an `active_persona()` resolution, which would brick releasing every
     /// retired-but-bonded persona here (see [`ClaimSourceFor`]'s note: the
     /// persona being exited is routinely *not* the active one).
     ///

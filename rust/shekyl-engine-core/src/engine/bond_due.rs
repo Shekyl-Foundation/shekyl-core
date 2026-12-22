@@ -27,7 +27,7 @@ use super::bond_assembly::{BondAssemblyError, FundingInputContext, SpentRecordsD
 use super::bond_orchestrator::planned_holdings;
 use super::bond_plan::{canonical_reference, PlanAttempt};
 use super::curve_tree_actor::{CurveTreeHandle, CurveTreeHandleError};
-use super::drain_orchestrator::{DrainIntent, NoExitOwed};
+use super::drain_orchestrator::NoExitOwed;
 use super::fee_policy::FeeEstimatorError;
 use super::fee_snapshot::map_daemon_engine_fee_error;
 use super::holdings_fill::{CompleteTreeFillError, FilledHoldings, MarketFillError};
@@ -472,9 +472,8 @@ where
     }
 
     /// Send the drain that empties a persona whose planned stake ended without
-    /// a bond (BD-Q3 as ruled 2026-11-26): the terminal sweep of the plan's own
-    /// funding, with no exit-fee reserve, under a [`NoExitOwed`] witness minted from the
-    /// pending block's [`EndedPlan`](shekyl_engine_state::EndedPlan). Any
+    /// a bond (BD-Q3 as ruled 2026-11-26): all of the plan's own funding that is
+    /// left, under a [`NoExitOwed`] witness minted from the pending block's [`EndedPlan`](shekyl_engine_state::EndedPlan). Any
     /// refusal — a fee above the funding, a drain already in flight, a node
     /// that cannot be read — waits for the next tick: there is no maximum,
     /// because nothing else can return these funds.
@@ -521,15 +520,7 @@ where
             }
         };
         let pruning = SpentRecordsDurablyPruned::arm1_watch_pruning_live();
-        match Self::submit_drain(
-            self_arc,
-            p_slot,
-            DrainIntent::TerminalSweep(witness),
-            estimates,
-            &pruning,
-        )
-        .await
-        {
+        match Self::submit_drain(self_arc, p_slot, witness, estimates, &pruning).await {
             Ok(receipt) => match receipt.submit {
                 SubmitSuccess::Queued { .. } => tracing::info!(
                     "staking: the node has queued the return of an ended stake's funds"
