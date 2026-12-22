@@ -4,11 +4,18 @@
 2026-12-21 follows [finding J](VOLUME_SIGNAL_DECISION_TABLE.md).
 Read against `dev` at `c31d1ccbb2`. No production change.
 
-At N = 90, routing 90% of fees to stakers without destruction
-raised their year-10 income by **7.73%** when demand quadrupled.
-Income per GB **fell 11.58%**. A flat price made income more
-responsive (+16.51%) but still left less per GB (−10.68%).
-These are changes from each price's own baseline.
+**Reading revised 2026-12-22.** At N = 90, splitting fees equally
+without destruction raised staker income **4.39%** when year-10
+demand quadrupled. Income per GB **fell 14.33%**. With a flat price
+the changes were +9.40% and −16.13% against its own baseline.
+The [budget comparison](SECURITY_STORAGE_BUDGET.md) uses this split.
+
+The earlier 90% headline is superseded. The gross template counts
+the whole fee when deciding how far to grow. At year 10 the first
+send past the median earns the miner 0.00625 SKL net at 50% but
+loses 0.00675 SKL at 90%. The latter's +7.73% assumes miners
+list those transactions anyway. Even a profitable first send
+does not establish that a miner would accept the entire template.
 
 The year-10 step lowered pay per GB in **all 354 comparisons**
 (118 cases across three seeds), even with all fees going to
@@ -77,8 +84,11 @@ cases. Public bids always pay the floor.
 
 ## Reading across zones
 
-The first row is the inherited zone with the shipped split. The
-other rows use 90% to stakers without destruction to show the
+The high-share figures below are gross-template sensitivities.
+A miner choosing by retained fees can stop earlier, reducing both
+fee income and bytes. The first row uses the inherited zone with
+the shipped split. Other rows send 90% to stakers without
+destruction to show the
 sensitivity to the zone and formula. Annual prices and crossings are
 from [Income](data/fixed_fees/income.tsv) and [Timing](data/fixed_fees/timing.tsv).
 The last three columns refer to the year-10 step.
@@ -105,7 +115,9 @@ transaction into current fee income.
 ## How much real demand reaches stakers
 
 For comparability use N = 90, the current price on fixed volume, a
-direct 90% share and no destruction as a common example throughout.
+direct 90% share and no destruction for the original comparison.
+Its high-demand gains assume gross listing beyond the median even
+when a miner loses on the extra send.
 It is one point in the sweep. Each pair below is the percentage change
 in staker funding / funding per GB of year-end archive from
 [the demand branches](data/fixed_fees/demand.tsv).
@@ -144,7 +156,9 @@ penalty and the weight cap admits the body.
 
 ### How much difference the split makes
 
-For the year-10 step at N = 90 without destruction, the table
+Above 50%, take particular care with the gross listing assumption.
+At 75% and 90% the first extra send already loses money at the
+year-10 current quote. For the step at N = 90 without destruction, the table
 shows the percentage change in total income / income per GB.
 With no fees reaching stakers, the small movement in total pay
 comes from the block penalty. Even with 100% going to stakers,
@@ -166,7 +180,8 @@ Keeping destruction and the shipped allocation gives +0.50% /
 ## The price basis, the user and the old archive
 
 At N = 90 with 90% to stakers and no destruction, each triple is
-current correction / unity / flat. The [annual incomes](data/fixed_fees/income.tsv)
+current correction / unity / flat. These historical rows assume
+gross listing even when the retained fee falls short. The [annual incomes](data/fixed_fees/income.tsv)
 use matched histories. The emission column shows the current formula.
 
 | Year | Standard send, SKL | Staker emission, SKL | Fees to stakers, SKL |
@@ -221,7 +236,9 @@ disconnect this price input.
 
 ### What one early shard earns
 
-At the common example's current price, annual staker income per GB
+The original 90% example assumes gross listing. A miner choosing
+by retained income could leave fees and bytes out. At the current
+price in that example, annual staker income per GB
 already in the year-end archive fell from 5,466.92 SKL in year 10
 to 91.99 SKL in year 30. Dividing the same annual income by **new**
 GB alone gives 54,475.18 and 2,708.89 SKL. That second ratio counts
@@ -234,7 +251,7 @@ transaction that created this shard. Later transactions fund the
 whole market, including earlier shards.
 
 Saving only fees **cannot level total pay per GB-year** over this
-horizon. At the common point, paying emission immediately already
+horizon. At that split, paying emission immediately already
 requires at least 241,274 SKL/GB in year 1. Even saving all funding
 would allow only 167.63 SKL/GB-year across the full stock through
 year 135. These are the lower and upper bounds in
@@ -251,8 +268,9 @@ depends on ending in year 135. No perpetual funding follows from it.
 
 At 90 the following two percentages compare gross fees and the fees
 the miner keeps with total miner income under the shipped split on B.
-The final column changes the allocation to the common example and
-reports the change as a percentage of the original miner income.
+The final column shows the percentage change in miner income with
+90% to stakers and no destruction. It retains gross listing even
+where the miner would lose money adding the next body.
 
 | Year | Gross fees, % | Retained fees, % | Miner income change, % |
 | --- | ---: | ---: | ---: |
@@ -301,8 +319,10 @@ fee on every send, including sends in blocks with room.
 
 ## Padding and side payments
 
-At the common point in year 1, each comparison below holds the
-actor's honest earnings fixed as its denominator. SKL flows are
+The year-1 comparison uses 90% to stakers without destruction
+and assumes gross listing even when a producer could earn more
+by omitting bodies. Each percentage uses the
+actor's honest earnings as its denominator. SKL flows are
 annual. An outsider with neither stake nor blocks pays 45,764 SKL
 for the public stream, recovers zero and loses that whole amount.
 
@@ -368,7 +388,7 @@ to a minimum protective share.
   tested share to lose was 90%. The cold prediction held.
 * The prediction that all paid padding loses was wrong. At 90 there
   were 27 positive private medians. The public prediction held.
-* The year-10 step added 7.73% to staker funding against a prediction
+* Under gross listing the year-10 step added 7.73% against a prediction
   of 7%. The forecast decline in funding per GB held.
 * Across all 118 allocation and pricing cases and all three seeds,
   the immediate emission minimum exceeded the total funding ceiling.
