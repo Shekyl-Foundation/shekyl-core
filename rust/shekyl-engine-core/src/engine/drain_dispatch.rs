@@ -76,13 +76,12 @@ use shekyl_engine_state::pending_post_block::{
 use super::pscan::offer::{settle_answer, FIRST_OFFER};
 use shekyl_engine_state::pscan_state::PFundingOutputRecord;
 use shekyl_types::BlockHeight;
+use shekyl_units::AtomicUnits;
 use tokio::sync::RwLock;
 
 use super::bond_assembly::SpentRecordsDurablyPruned;
 use super::drain_assembly::DrainDestination;
-use super::drain_orchestrator::{
-    orchestrate_drain, DrainCtx, DrainMoved, DrainOrchestrationError, NoExitOwed,
-};
+use super::drain_orchestrator::{orchestrate_drain, DrainCtx, DrainOrchestrationError, NoExitOwed};
 use super::pscan::block_source::daemon_claimed_tip;
 use super::pscan::seal_basis::{load_seal_basis, SealBasisError};
 use super::signer::EngineSignerKind;
@@ -91,14 +90,16 @@ use super::traits::{DaemonEngine, EconomicsEngine, LedgerEngine, PendingTxEngine
 use super::transaction_submitter::{BroadcastSubmitError, BroadcastSubmitter, SubmitSuccess};
 use super::Engine;
 
-/// What one dispatched drain did: what it moved and the network's verdict.
-/// `collect_unstaked` reads both.
+/// What one dispatched drain did: what the principal was paid, and the
+/// network's verdict. `collect_unstaked` reads both.
 #[derive(Debug)]
 pub(crate) struct DrainReceipt {
     /// The daemon's submit verdict (network-exposed / queued / already mined).
     pub submit: SubmitSuccess,
-    /// What this drain moved.
-    pub moved: DrainMoved,
+    /// What the principal was paid. The drain spends every coin the witness
+    /// covers, or it refuses, so this is the whole of what that persona held
+    /// less the fee.
+    pub payment: AtomicUnits,
 }
 
 /// Why the drain request refused, at any rung: before the pipeline (no stake
@@ -475,7 +476,7 @@ where
 
         Ok(DrainReceipt {
             submit,
-            moved: orchestrated.moved,
+            payment: orchestrated.payment,
         })
     }
 }

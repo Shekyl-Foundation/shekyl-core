@@ -51,8 +51,8 @@ by every intervening landing without lifting — is LIFTED**: the composed
 exit landed as two named actions (`unstake` stops the persona for good, and
 the wallet posts the exit by itself once consensus admits it,
 `SINGLE_STAKE_ENTRY.md` SV-Q5;
-`collect_unstaked` sweeps the released collateral, its reply carrying the
-two-part completion fact), with the RESERVED→shipped reconciliation recorded in
+`collect_unstaked` sweeps the released collateral; `another_pool_remains`
+says whether another released stake still has funds to collect), with the RESERVED→shipped reconciliation recorded in
 the OpenAPI census (a single overloaded verb was rejected for
 irreversible-step mis-selection). Codes `-29513..-29516` and
 `-29523..-29529`; `-29517..-29522` and `-29528` are retired, never reused.

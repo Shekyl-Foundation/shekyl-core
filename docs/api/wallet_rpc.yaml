@@ -411,16 +411,17 @@ info:
   # 0.3.0: PR-C — the composed exit: unstake / collect_unstaked (the
   # RESERVED unstake entry became the shipped contract; reconciliation in
   # the census), codes -29513..-29528, the {swept, remainder} completion
-  # contract (CollectUnstakedResult is oneOf: SWEPT requires remainder),
+  # contract (0.3.0: SWEPT requires remainder; 0.52.0 deletes the field),
   # and the released-vs-held dispatch dispositions.
   # 0.3.1: PR-C review — collect_unstaked gains -29529
   # COLLECT_DAEMON_UNREACHABLE, so a pre-seal daemon outage while preparing
   # the sweep is retryable ("check the daemon") rather than an opaque
   # internal -32603; the analogous unstake failure joins the existing
   # -29520 UNSTAKE_RETRY_TRANSIENT on data.cause "daemon". SWEPT gains
-  # required another_pool_remains (the lane-wide half of the completion
-  # fact: a per-persona remainder "0" must not read as lane-wide
-  # completion while another exited persona's pool is uncollected).
+  # required another_pool_remains (0.3.1: so a per-persona remainder "0"
+  # could not read as lane-wide completion while another exited persona's
+  # pool is uncollected; 0.52.0 deletes remainder and this field is the
+  # completion fact).
   # 0.4.0: wallet-rewrite audit step 1 (rule 23) — machine-readable
   # x-shekyl-method-registry / x-shekyl-error-ranges become the status of
   # record (header prose stays as rationale); match_transfer_to_request
@@ -865,7 +866,8 @@ info:
   #
   # 0.47.0: an exit spends the persona's two coins and returns two
   # (SL-D13), so collect_unstaked spends the whole of what the persona
-  # holds in one pass and SWEPT.remainder is always "0".
+  # holds in one pass (0.47.0 recorded SWEPT.remainder as always "0";
+  # 0.52.0 deletes the field).
   # -29557 COLLECT_CLAIMS_OWED is new (-29550 to -29556 are taken by the market
   # stake's work): a claim spends the same two coins, so
   # the collection waits until the wallet has made the persona's last claims.
@@ -933,7 +935,13 @@ info:
   # -29101 INSUFFICIENT_FUNDS always carries data.required and
   # data.shortfall: the drain was the one refusal without them.
   # api_version stays 1.
-  version: 0.51.0
+  #
+  # 0.52.0 (follows 0.51.0): collect_unstaked's SWEPT and QUEUED replies
+  # lose `remainder`. A pass spends every coin that persona holds, or it
+  # refuses, so the field was always "0" and carried no fact.
+  # `another_pool_remains` is the completion fact: true means another
+  # released stake still has funds to collect. api_version stays 1.
+  version: 0.52.0
   description: >
     JSON-RPC 2.0 interface served by `shekyl-wallet-rpc` (Phase 4 of the
     wallet rewrite; replaces the C++ `wallet_rpc_server`). One wallet-bearing
@@ -4829,24 +4837,20 @@ components:
         Internally tagged (status). SWEPT is a pass the daemon admitted.
         QUEUED is a pass the daemon holds and has not judged yet; it carries
         the same fields, and the wallet, while it stays open, offers the same
-        bytes again until the daemon has judged them. Neither reply alone is completion
-        — the completion fact is TWO required fields on both arms.
-        `remainder` is the SWEPT PERSONA's half: "0" means nothing remains
-        on that persona beyond this pass, and one pass spends everything
-        the persona holds, so it is always "0". `another_pool_remains`
-        is the LANE's half: true means another exited persona (a
-        dust-skipped slot included) still holds an uncollected pool — call
-        collect_unstaked again — so a per-persona "0" can never read as
-        lane-wide completion (normally false: one persona stakes at a
-        time, and true only as rotation residue). The engine knows both
-        and the caller cannot infer either from any payment figure, which
-        is why they are on the wire rather than implied. NOTHING_LEFT
-        means no exited pool holds anything: the collection is complete
-        and the funded-gated retirement proceeds engine-side on its own
-        (an active persona retires after its next rotation).
+        bytes again until the daemon has judged them. A pass spends every
+        coin that persona holds, or it refuses, so the persona is empty
+        when either arm is returned. `another_pool_remains` is the
+        completion fact: true means another exited persona (a dust-skipped
+        slot included) still holds an uncollected pool — call
+        collect_unstaked again. The caller cannot infer it from the
+        payment (normally false: one persona stakes at a time, and true
+        only as rotation residue). NOTHING_LEFT means no exited pool holds
+        anything: the collection is complete and the funded-gated
+        retirement proceeds engine-side on its own (an active persona
+        retires after its next rotation).
       oneOf:
         - type: object
-          required: [status, tx_hash, swept, remainder, another_pool_remains]
+          required: [status, tx_hash, swept, another_pool_remains]
           additionalProperties: false
           properties:
             status:
@@ -4858,19 +4862,13 @@ components:
             swept:
               $ref: "#/components/schemas/AtomicUnits"
               description: What this pass moves to principal.
-            remainder:
-              $ref: "#/components/schemas/AtomicUnits"
-              description: >
-                What the swept persona's pool still holds beyond this
-                pass: always "0", which is THAT PERSONA's completion; see
-                another_pool_remains for the lane.
             another_pool_remains:
               type: boolean
               description: >
                 Whether any OTHER exited persona still holds an
-                uncollected pool (dust-skipped slots count). false plus
-                remainder "0" = the exit lane is fully collected; true =
-                call collect_unstaked again.
+                uncollected pool (dust-skipped slots count). false means
+                the exit lane is fully collected; true means call
+                collect_unstaked again.
         - type: object
           required: [status]
           additionalProperties: false

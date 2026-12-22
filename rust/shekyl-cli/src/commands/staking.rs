@@ -273,16 +273,14 @@ pub(crate) fn show_release(val: &Value) {
     }
 }
 
-/// `stake collect` — move the released exit collateral back to this
-/// wallet's balance, one pass at a time (PR-C).
+/// `stake collect` — move one released stake back to this wallet's
+/// balance (PR-C).
 ///
-/// The amount is not asked for and cannot be shown up front: each pass
-/// sweeps everything currently spendable (the engine computes the exact
-/// figure so nothing is left stranded), and the reply says what moved and
-/// what still remains. **A success is not completion** — the reply's
-/// two-part completion fact (this persona's remainder, plus whether
-/// another exit's pool remains) is what this command renders explicitly
-/// rather than letting "sent" read as "done".
+/// The amount is not asked for. A pass spends every coin that stake holds,
+/// or it refuses. **A success is not always the end of the lane** —
+/// `another_pool_remains` says whether another released stake still has
+/// funds to collect, and this command says so rather than letting "sent"
+/// read as "done".
 pub fn cmd_collect_unstaked(
     rpc: &RpcSession,
     presentation: &Presentation,
@@ -339,27 +337,19 @@ pub(crate) fn show_collect(val: &Value) {
     }
 }
 
-/// What a collection pass leaves behind, on this release and on others.
+/// Whether this collection finished the lane.
 fn show_what_remains(pass: &SweepPassView) {
-    let remainder = pass.remainder.to_atomic_units();
-    if remainder.is_zero() && pass.another_pool_remains {
+    if pass.another_pool_remains {
         crate::out_line!(
             "This collection is complete, but released funds from \
              another release still remain."
         );
         crate::out_line!("Run \"stake collect\" again once this pass confirms.");
-    } else if remainder.is_zero() {
+    } else {
         crate::out_line!(
             "Nothing further remains: once this confirms, the \
              collection is complete."
         );
-    } else {
-        crate::out_line!(
-            "{} SKL still remains in the staking balance (not yet \
-             spendable, or beyond this pass's size).",
-            remainder.to_skl_string()
-        );
-        crate::out_line!("Run \"stake collect\" again once this pass confirms.");
     }
 }
 

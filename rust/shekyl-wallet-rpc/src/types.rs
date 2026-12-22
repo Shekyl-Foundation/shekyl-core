@@ -1426,31 +1426,28 @@ pub enum UnstakeResult {
 }
 
 /// One pass of `collect_unstaked`, as its `SWEPT` and `QUEUED` arms carry it.
+///
+/// A pass spends every coin that persona holds, so the persona is empty
+/// when this value exists. [`Self::another_pool_remains`] is the completion
+/// fact.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SweepPassView {
     /// The pass's transaction hash (lowercase hex).
     pub tx_hash: String,
     /// What this pass moves to the principal.
     pub swept: AtomicUnitsString,
-    /// What the pool still holds beyond this pass: always `"0"`, since a
-    /// pass spends all the persona holds. It is THIS persona's
-    /// completion — see `another_pool_remains` for the lane.
-    pub remainder: AtomicUnitsString,
     /// Whether any OTHER exited persona still holds an uncollected pool
-    /// (dust-skipped slots count). `false` + `remainder "0"` = the exit
-    /// lane is fully collected; `true` = call `collect_unstaked` again.
+    /// (dust-skipped slots count). `false` means the exit lane is fully
+    /// collected; `true` means call `collect_unstaked` again.
     pub another_pool_remains: bool,
 }
 
 /// `collect_unstaked` result (PR-C). Internally tagged to match
 /// [`shekyl_engine_core::CollectOutcome`]: the `SWEPT` and `QUEUED` arms
-/// *require* `tx_hash` / `swept` / `remainder` / `another_pool_remains`, so
-/// neither half of the completion fact can be omitted and rendered as
-/// silent completion. **The completion fact is two-part**: `remainder`
-/// is the swept persona's (`"0"` = nothing remains beyond this pass;
-/// nonzero = call again once the residue matures or this pass confirms),
-/// and `another_pool_remains` is the lane's (`true` = another exited
-/// persona still holds an uncollected pool — call again).
+/// *require* `tx_hash`, `swept` and `another_pool_remains`. A pass spends
+/// every coin that persona holds, so there is no residue field. Omitting
+/// `another_pool_remains` would let one persona's collection read as the
+/// lane being done.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "status", rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum CollectUnstakedResult {

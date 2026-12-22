@@ -62,15 +62,12 @@
 //!
 //! ## Completion is a reported fact, never an implication
 //!
-//! One call sends back one exited persona's coins, so a call may not finish
-//! the collection. The verb's name claims
-//! collection, not completion, and [`CollectOutcome::Swept`] carries the
-//! completion fact in two required halves: `remainder` (the swept
-//! persona's — `0` means nothing beyond this pass) and
-//! `another_pool_remains` (the lane's — another exited persona's
-//! uncollected pool means call again, so a per-persona `0` can never read
-//! as lane-wide completion). The engine knows both; the caller cannot
-//! infer either from any payment figure.
+//! One call sends back one exited persona's coins, all of them, so a call
+//! may not finish the collection: another exited persona can still hold a
+//! pool. [`CollectOutcome::Swept`] means this persona was emptied. The
+//! completion fact is [`SweepPass::another_pool_remains`]: another exited
+//! persona's uncollected pool means call again. The caller cannot infer
+//! that from the payment.
 //!
 //! ## Failure disposition (the irreversible-path posture)
 //!
@@ -97,7 +94,7 @@ use tokio::sync::RwLock;
 use super::backing_set::PersonaPairError;
 use super::bond_assembly::SpentRecordsDurablyPruned;
 use super::drain_dispatch::DrainRequestError;
-use super::drain_orchestrator::{DrainError, DrainMoved, DrainOrchestrationError, NoExitOwed};
+use super::drain_orchestrator::{DrainError, DrainOrchestrationError, NoExitOwed};
 use super::error::PersistenceError;
 use super::fee_policy::{FeeEstimatorError, ValidatedFeeEstimates};
 use super::fee_snapshot::map_daemon_engine_fee_error;
@@ -201,30 +198,24 @@ pub enum UnstakeError {
     },
 }
 
-/// One sweep pass of a released pool.
+/// One collection of a released persona.
+///
+/// A pass spends every coin that persona holds, or it refuses, so the
+/// persona is empty when this value exists. [`Self::another_pool_remains`]
+/// is the completion fact: another exited persona can still hold a pool.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SweepPass {
     /// The locally computed tx id of the pass.
     pub tx_hash: TxHash,
-    /// What this pass moves to the principal: the persona's two coins
+    /// What this pass moves to the principal: every coin the persona holds
     /// less the fee.
     pub swept: AtomicUnits,
-    /// What the persona still owes back beyond this pass. A pass spends
-    /// both of the persona's coins or refuses, so this is `0`:
-    /// **THIS SLOT's completion fact**, nothing remains on the swept
-    /// persona beyond this pass. Deliberately per-slot — it is the operand
-    /// the funded retirement gate acts on — and therefore NOT a
-    /// lane-wide claim; `another_pool_remains` carries that (a value
-    /// whose scope is narrower than its reading forges completion).
-    pub remainder: AtomicUnits,
-    /// Whether any OTHER exited persona still holds an uncollected
-    /// pool (a dust-skipped slot counts). The lane-wide fact: `false`
-    /// plus `remainder == 0` means the exit lane is fully collected;
-    /// `true` means run `collect_unstaked` again for the next persona.
-    /// Normally `false` — one persona stakes at a time — and `true`
-    /// only in the rotation-residue exception (sequential exits left
-    /// uncollected), which must not be able to forge lane-wide
-    /// completion.
+    /// Whether any OTHER exited persona still holds an uncollected pool
+    /// (a dust-skipped slot counts). `false` means the exit lane is fully
+    /// collected; `true` means run `collect_unstaked` again for the next
+    /// persona. Normally `false` — one persona stakes at a time — and
+    /// `true` only in the rotation-residue exception (sequential exits left
+    /// uncollected).
     pub another_pool_remains: bool,
 }
 
@@ -563,9 +554,9 @@ fn resolve_collect_target(
     Ok(CollectTarget::NothingLeft)
 }
 
-/// Whether any exited persona OTHER than `swept` still holds funding rows —
-/// the lane-wide half of the completion fact (a dust-skipped slot counts:
-/// its pool is uncollected even if unsweepable today). Runs only after
+/// Whether any exited persona OTHER than `swept` still holds funding rows.
+/// This is the completion fact (a dust-skipped slot counts: its pool is
+/// uncollected even if unsweepable today). Runs only after
 /// [`resolve_collect_target`] returned a sweep target, so the fail-closed
 /// index-completeness check over the exited set has already passed and a
 /// plain map walk cannot silently miss an exited persona.
@@ -772,8 +763,8 @@ where
     /// payment is the persona's two coins less the fee — exactly zero change,
     /// which is what lets the funded retirement gate finally fire — computed
     /// by the pipeline under a [`NoExitOwed`] witness; no caller
-    /// amount exists to get wrong. The reply carries the two-part
-    /// completion fact: see [`CollectOutcome::Swept`].
+    /// amount exists to get wrong. The reply's completion fact is
+    /// [`SweepPass::another_pool_remains`].
     pub async fn collect_unstaked(
         engine: Arc<RwLock<Engine<S, D, LocalLedger, E, R, P, WalletFile>>>,
     ) -> Result<CollectOutcome, CollectUnstakedError> {
@@ -921,15 +912,12 @@ where
                 SubmitSuccess::Broadcast { hash, .. }
                 | SubmitSuccess::AlreadyInChain { hash, .. } => (CollectOutcome::Swept, hash),
             };
-            let DrainMoved { payment, remainder } = receipt.moved;
             return Ok(outcome(SweepPass {
                 tx_hash,
-                swept: payment,
-                remainder,
-                // The lane-wide half of the completion fact, from the same
-                // evidence resolution read: another exited persona's pool
-                // (dust-skipped included) means "run collect_unstaked
-                // again", regardless of this slot's remainder.
+                swept: receipt.payment,
+                // Another exited persona's pool (dust-skipped included)
+                // means "run collect_unstaked again". This persona is
+                // empty: the pass spent every coin it holds.
                 another_pool_remains: other_exited_pools_remain(&evidence, slot),
             }));
         }

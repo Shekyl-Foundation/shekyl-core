@@ -66,7 +66,6 @@ fn collect_result(outcome: CollectOutcome) -> CollectUnstakedResult {
     let view = |pass: SweepPass| SweepPassView {
         tx_hash: pass.tx_hash.to_string(),
         swept: pass.swept.into(),
-        remainder: pass.remainder.into(),
         another_pool_remains: pass.another_pool_remains,
     };
     match outcome {
@@ -104,9 +103,11 @@ pub(crate) async fn unstake(params: &Value, at_tip: AtTip<'_>) -> Result<Value, 
 }
 
 /// `collect_unstaked` — sweep one pass of the released exit collateral to
-/// this wallet's principal. The reply carries the two-part completion fact
-/// (see [`CollectUnstakedResult`]); `NOTHING_LEFT` means the collection
-/// is already complete and the funded-gated retirement proceeds on its own.
+/// this wallet's principal. A pass spends every coin that persona holds.
+/// [`CollectUnstakedResult`] carries `another_pool_remains`: another
+/// released stake can still have funds to collect. `NOTHING_LEFT` means
+/// the collection is already complete and the funded-gated retirement
+/// proceeds on its own.
 pub(crate) async fn collect_unstaked(
     params: &Value,
     at_tip: AtTip<'_>,
@@ -156,17 +157,16 @@ mod tests {
     }
 
     /// `CollectUnstakedResult` is internally tagged: SWEPT and QUEUED carry
-    /// the same four required fields — neither half of the completion fact
-    /// is optional (a missing `remainder` OR a missing
-    /// `another_pool_remains` cannot deserialize, so neither the per-slot
-    /// nor the lane-wide claim can be forged by omission) — and NOTHING_LEFT
-    /// carries only the tag.
+    /// the same three required fields. A pass spends every coin that
+    /// persona holds, so there is no residue field. A missing
+    /// `another_pool_remains` cannot deserialize: omitting the lane fact
+    /// would let one persona's collection read as the whole lane being
+    /// done. NOTHING_LEFT carries only the tag.
     #[test]
     fn collect_unstaked_result_arms_match_the_contract_shapes() {
         let pass = SweepPass {
             tx_hash: TxHash::from_bytes([0xab; 32]),
             swept: shekyl_units::AtomicUnits::from_raw(100),
-            remainder: shekyl_units::AtomicUnits::from_raw(0),
             another_pool_remains: true,
         };
         // Red edit: fold `Queued` into `Swept`.
@@ -181,32 +181,20 @@ mod tests {
                     "status": status,
                     "tx_hash": "ab".repeat(32),
                     "swept": "100",
-                    "remainder": "0",
                     "another_pool_remains": true,
                 })
             );
         }
 
-        let empty = serde_json::from_value::<CollectUnstakedResult>(json!({
-            "status": "SWEPT",
-            "tx_hash": "ab".repeat(32),
-            "swept": "100",
-            "another_pool_remains": false
-        }));
-        assert!(
-            empty.is_err(),
-            "SWEPT without remainder must not deserialize: {empty:?}"
-        );
         let no_lane = serde_json::from_value::<CollectUnstakedResult>(json!({
             "status": "SWEPT",
             "tx_hash": "ab".repeat(32),
-            "swept": "100",
-            "remainder": "0"
+            "swept": "100"
         }));
         assert!(
             no_lane.is_err(),
-            "SWEPT without another_pool_remains must not deserialize — a \
-             per-slot 0 alone must not read as lane-wide completion: {no_lane:?}"
+            "SWEPT without another_pool_remains must not deserialize — one \
+             persona's collection must not read as the lane being done: {no_lane:?}"
         );
 
         let done = serde_json::to_value(CollectUnstakedResult::NothingLeft).expect("serialize");

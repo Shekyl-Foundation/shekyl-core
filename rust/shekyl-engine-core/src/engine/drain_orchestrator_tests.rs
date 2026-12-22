@@ -40,47 +40,6 @@ fn exited() -> NoExitOwed {
     }
 }
 
-/// The remainder is everything the slot owes back past what the sweep spent,
-/// an immature coin included: `0` is read as "the collection is complete", so
-/// it must not be reported while a coin of the persona's is still there.
-/// Another slot's record and a stranger's coin never enter the figure. It does
-/// NOT cover the wire rendering (the facade's).
-#[test]
-fn sweep_remainder_counts_the_immature_residue_never_zero() {
-    use super::super::stake_engine::PSlot;
-
-    let mut immature = mature(3, 1_000_000);
-    immature.spendable_height = BlockHeight::from_raw(REF); // matures at the reference: not in its tree
-    let mut other_slot = mature(9, 777);
-    other_slot.p_slot = PSlot::from_raw(1);
-    // The pass swept the two mature records (40 + 60).
-    let records = [mature(1, 40), mature(2, 60), immature, other_slot];
-
-    let remainder = sweep_slot_remainder(
-        &records,
-        PSlot::from_raw(0),
-        &exited(),
-        AtomicUnits::from_raw(100),
-    )
-    .expect("sums are small");
-    assert_eq!(
-        remainder,
-        AtomicUnits::from_raw(1_000_000),
-        "the immature payout IS the remainder; a zero here forges completion"
-    );
-
-    // Completion is exactly what the slot owes swept — the genuine zero,
-    // whatever somebody else has sent there.
-    let remainder = sweep_slot_remainder(
-        &[mature(1, 40), mature(2, 60), sent_by_a_stranger(5, 9_000)],
-        PSlot::from_raw(0),
-        &exited(),
-        AtomicUnits::from_raw(100),
-    )
-    .expect("sums are small");
-    assert_eq!(remainder, AtomicUnits::ZERO);
-}
-
 #[test]
 fn scoped_records_keeps_own_slot_and_drops_reserved() {
     use shekyl_types::PSlot;

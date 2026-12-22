@@ -8028,7 +8028,6 @@ async fn e2e_unstake_collect_retire_composed_arc() {
     let CollectOutcome::Swept(SweepPass {
         tx_hash: sweep_hash,
         swept,
-        remainder,
         another_pool_remains,
     }) = swept_outcome.expect("collect must sweep within the ladder")
     else {
@@ -8084,16 +8083,11 @@ async fn e2e_unstake_collect_retire_composed_arc() {
         swept.to_raw()
     );
     assert!(
-        remainder.is_zero(),
-        "the pool is exactly the payout pair: one pass collects everything, \
-         and the reply's remainder — the completion fact — must say 0"
-    );
-    assert!(
         !another_pool_remains,
-        "one persona exited: the lane-wide half of the completion fact must \
-         say no other exited pool remains"
+        "one persona exited: the completion fact must say no other exited \
+         pool remains"
     );
-    eprintln!("collect SWEPT {swept:?} to principal ({sweep_hash:?}), remainder 0");
+    eprintln!("collect SWEPT {swept:?} to principal ({sweep_hash:?})");
 
     // 5. Pass confirms; spent rows prune; the completion arm answers.
     mine_until_pool_drains(&daemon, "sweep pass", 1).await;

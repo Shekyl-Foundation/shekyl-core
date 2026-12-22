@@ -889,13 +889,13 @@ fn collect_skips_a_slot_the_caller_proved_unsweepable() {
     );
 }
 
-/// The completion fact is TWO-part: `remainder` is per-slot, and
-/// the lane-wide half is `other_exited_pools_remain` — with two exited
-/// personas, sweeping the first to remainder 0 must NOT read as lane-wide
-/// completion while the second still holds funds (including a dust-skipped
-/// slot, whose pool is uncollected even if unsweepable today). Red before
-/// the field existed: the CLI said "nothing further remains" over slot B's
-/// funds.
+/// The completion fact is `other_exited_pools_remain`: with two exited
+/// personas, sweeping the first must not read as lane-wide completion
+/// while the second still holds funds (including a dust-skipped slot,
+/// whose pool is uncollected even if unsweepable today). A pass spends
+/// every coin its persona holds, so this persona being empty is the
+/// outcome, not a field. Red before the field existed: the CLI said
+/// "nothing further remains" over slot B's funds.
 #[test]
 fn per_slot_zero_does_not_forge_lane_wide_completion() {
     let mut exited_both = exited(1);

@@ -237,16 +237,6 @@ impl std::fmt::Debug for NoExitOwed {
     }
 }
 
-/// What one drain moved.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct DrainMoved {
-    /// What the principal was paid: what the spent coins hold less the fee.
-    pub payment: AtomicUnits,
-    /// What the persona is still owed back past this drain. `0` is the
-    /// completion fact `collect_unstaked` reports ([`sweep_slot_remainder`]).
-    pub remainder: AtomicUnits,
-}
-
 /// Whether a record can be spent at `reference_height`: a
 /// record is provable (spendable) once its leaf is in the curve tree at the
 /// reference height — [`in_tree_at_reference`](shekyl_curve_tree::in_tree_at_reference),
@@ -372,43 +362,15 @@ pub(crate) struct DrainCtx<'a> {
     pub chain_tip: Option<shekyl_types::BlockHeight>,
 }
 
-/// The terminal sweep's pool residue: everything the pass leaves of what the
-/// slot owes back — Σ over ALL of the slot's unspent records the witness
-/// covers, minus the pass's input total. Summed whatever their maturity or
-/// reservation, on purpose: `0` from THIS sum is the genuine completion fact,
-/// no record of any maturity remains beyond the pass. The sweep spends all of
-/// what the witness covers or refuses ([`NoExitOwed::coins`]), so the figure
-/// is `0` for every sweep it assembles; it is measured, not assumed, because
-/// the caller reads it as "the collection is complete".
-///
-/// A record reserved by another in-flight operation still counts — it is
-/// still in the slot now, and if its holder releases rather than settles it
-/// will still need collecting; the conservative figure is the honest one.
-fn sweep_slot_remainder(
-    records: &[PFundingOutputRecord],
-    slot: super::stake_engine::PSlot,
-    witness: &NoExitOwed,
-    input_total: AtomicUnits,
-) -> Result<AtomicUnits, DrainError> {
-    let slot_total = AtomicUnits::checked_sum(
-        records
-            .iter()
-            .filter(|r| r.p_slot == slot && witness.covers(r))
-            .map(|r| r.amount),
-    )
-    .ok_or(DrainError::AmountOverflow)?;
-    slot_total
-        .checked_sub(input_total)
-        .ok_or(DrainError::AmountOverflow)
-}
-
-/// One orchestrated drain: the actor's assembled reply plus the pipeline's
-/// own resolution of what it moves.
+/// One orchestrated drain: the actor's assembled reply plus what the
+/// principal was paid.
 pub(crate) struct OrchestratedDrain {
     /// The actor's assembled, unbroadcast reply.
     pub assembled: AssembledDrain,
-    /// What this drain moved.
-    pub moved: DrainMoved,
+    /// What the principal was paid: what the spent coins hold less the fee.
+    /// The drain spends every coin the witness covers, or it refuses, so a
+    /// successful reply has emptied the persona.
+    pub payment: AtomicUnits,
     /// The FCMP++ reference height every input's membership path was proved
     /// against; the seam seals it on the pending record, whose end date it
     /// sets (`WALLET_RPC_STAKING_OUTCOMES.md` WR-Q3).
@@ -546,12 +508,7 @@ pub(crate) async fn orchestrate_drain(
     let priced = PLaneShape::new(PLaneLeg::Drain, InputCount::clamped(coins.len()), layers)
         .price(ctx.fee_estimates)
         .map_err(DrainOrchestrationError::Fee)?;
-    let moved = DrainMoved {
-        payment: sweep_payment(total, priced.fee())?,
-        // Summed over every record the slot owes back, whatever the sweep
-        // spends (its doc).
-        remainder: sweep_slot_remainder(ctx.funding_records, handle.p_slot(), &ctx.witness, total)?,
-    };
+    let payment = sweep_payment(total, priced.fee())?;
 
     // 3. Assemble every membership path against ONE reference snapshot, then
     //    zip records↔paths into the funding contexts (the exact
@@ -605,7 +562,7 @@ pub(crate) async fn orchestrate_drain(
         })?;
     Ok(OrchestratedDrain {
         assembled,
-        moved,
+        payment,
         reference_height,
     })
 }
