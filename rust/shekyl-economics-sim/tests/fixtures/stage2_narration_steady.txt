@@ -274,17 +274,19 @@ covers one claim tx (0.295176..0.226981 SKL early..late @ the production relay
 floor, via the production predictor at each year's tree depth). PRE-D1 vs
 POST-D1 scoring = the §1 Stage-0 coupling claim, measured: pre-D1 zeroes bulk
 holders past the co-holder cliff (r_market > g_milli = 1000), and a
-structural-zero cohort's slice never mints.
-archivers    mean_r        n  pre strand pre zero%  post strand post zero% post noclm%
-2000             25    22349       0.00%      0.0%        0.00%      0.0%       0.0%  early
-20000           250    22349       0.00%      0.0%        0.00%      0.0%       0.0%  early
-60000           751    22349       0.00%      0.0%        0.00%      0.0%       0.0%  early
-2000              4   137459       0.00%      0.0%        0.00%      0.0%       0.0%  mid
-20000            40   137459       0.00%      0.0%        0.00%      0.0%       0.0%  mid
-60000           122   137459       0.00%      0.0%        0.00%      0.0%       0.0%  mid
-2000              2   229864       0.00%      0.0%        0.00%      0.0%       0.0%  late
-20000            24   229864       0.00%      0.0%        0.00%      0.0%       0.0%  late
-60000            73   229864       0.00%      0.0%        0.00%      0.0%       0.0%  late
+structural-zero cohort's slice never mints. Both D1 columns use linear credit.
+The final columns compare post-D1 work in milli under linear credit and the
+retired plateau, with the plateau's stranded fraction alongside.
+archivers    mean_r        n  pre strand pre zero%  post strand post zero% post noclm%     linear Σ    plateau Σ plat strand
+2000             25    22349       0.00%      0.0%        0.00%      0.0%       0.0%     22400000      4976000       0.00%  early
+20000           250    22349       0.00%      0.0%        0.00%      0.0%       0.0%     22400000     14016000       0.00%  early
+60000           751    22349       0.00%      0.0%        0.00%      0.0%       0.0%     22335000     20157000       0.00%  early
+2000              4   137459       0.00%      0.0%        0.00%      0.0%       0.0%    140000000     10400000       0.00%  mid
+20000            40   137459       0.00%      0.0%        0.00%      0.0%       0.0%    140000000     39600000       0.00%  mid
+60000           122   137459       0.00%      0.0%        0.00%      0.0%       0.0%    137682000     60972000       0.00%  mid
+2000              2   229864       0.00%      0.0%        0.00%      0.0%       0.0%    280000000     13200000       0.00%  late
+20000            24   229864       0.00%      0.0%        0.00%      0.0%       0.0%    233317000     50654000       0.00%  late
+60000            73   229864       0.00%      0.0%        0.00%      0.0%       0.0%    230109000     85788000       0.00%  late
   -> Read: on this corpus no row reaches the co-holder cliff (g_milli = 1000): the
 largest mean_r in the table is 751, the largest pre-D1 stranded fraction 0.00%.
 The §1 Stage-0 claim, shown rather than asserted at 120000 archivers (mean_r 1503, past
@@ -366,20 +368,14 @@ floors independently, so splitting discards sub-milli remainders (the
 split-loss column). Consolidation is weakly preferred; nobody is pushed to sit
 at exactly the floor.
 
-OQ-4 (D3 round §12.8) — A4 gate under PLATEAU DELETION (scenario baseline_steady_stat, n=229864,
-steepest candidate, Δn=10000, H=10y). Prediction: the capped column vanishes and
-the realistic-end numbers become the only numbers.
-honest regime                       ROI     fee x -> 1
-kept, small bonds (h=4)          0.0076            0.0
-kept, capped (h=512)             0.0484            0.0
-DELETED (h irrelevant)           0.0076            0.0
-  -> Read: deletion reproduces the small-bond row exactly — under R2 there is no
-cap to dodge, so the honest-holdings axis stops mattering and A4 has ONE number
-per regime instead of a naive/rational spread. fee_mult_to_close is unchanged
-from the realistic end, so reopen (c)'s sizing evidence SURVIVES deletion
-(it was sized there already). The capped row is what deletion removes: a
-penalty that fell on non-optimizing honest archivers and doubled the stuffer's
-relative capture.
+OQ-4 (D3 round §12.8) — A4 with linear credit and the retired plateau
+(scenario baseline_steady_stat, n=229864, steepest candidate, Δn=10000, H=10y).
+Both arms floor work once per bond.
+credit     holdings    honest Σmilli          ROI     fee x -> 1
+Linear        4        229639961       0.0076            0.0
+Linear      512        229860589       0.0076            0.0
+Plateau        4        229639961       0.0076            0.0
+Plateau      512         27633666       0.0484            0.0
 
 A2 — distributional shift (W6, §12.2): does D1 bringing ex-zero bulk holders
 into Σwork dilute SCARCE holders below their marginal cost? Population =
@@ -453,26 +449,24 @@ is distributed by served work per bond, NOT by stake). Attacker serves the Δn
 stuffed shards at r=1 and captures reward_share_floor(pool(n+Δn), their work,
 Σwork) each year; cost = stuffing fees + the §6.2 coupled bond (0.75 SKL/shard
 held forever). Best over [years x Δn[100, 1000, 10000, 50000, 100000] x horizon[1, 5, 10]yr], shown at BOTH
-honest-holdings ends: hHold=4 (rational small bonds — the gate) and hHold=512
-(pathological fully-capped — a curve-cap concern, not the escalation's).
+honest-holdings ends under linear credit, hHold=4 (W9) and hHold=512.
+Plateau replays the retired curve at hHold=512 for comparison.
 Flat-25 has no share lever ⇒ 0. Attacker-favouring: min opp-rate 0.02, storage
 omitted, age-0. PASS iff realistic-end (hHold=4) ROI < 1 everywhere.
-scenario                flat-25    best@hHold4  best@hHold512     worst (n/Δn/H)
-baseline_steady_stat     0.0000         0.0539         0.1060      91256/100000/10
-boom_bust_cycle          0.0000         0.0589         0.1150      97571/100000/10
-sustained_growth         0.0000         0.3837         1.7501     790957/100000/10
-stuffing_attack          0.0000         0.0000         0.0000          0/    0/ 0
-stake_concentration      0.0000         0.0539         0.1060      91256/100000/10
-mass_unstaking           0.0000         0.0539         0.1058      91256/100000/10
-chain_bootstrap          0.0000         0.0757         0.1426      58664/100000/10
-late_chain_tail          0.0000         0.2818         1.3784     947985/100000/10
-high_history_low_act     0.0000         0.5171         1.9145     488173/100000/10
+scenario                flat-25    best@hHold4  best@hHold512      plateau     worst (n/Δn/H)
+baseline_steady_stat     0.0000         0.0539         0.0539       0.1060      91256/100000/10
+boom_bust_cycle          0.0000         0.0589         0.0589       0.1150      97571/100000/10
+sustained_growth         0.0000         0.3837         0.3833       1.7501     790957/100000/10
+stuffing_attack          0.0000         0.0000         0.0000       0.0000          0/    0/ 0
+stake_concentration      0.0000         0.0539         0.0539       0.1060      91256/100000/10
+mass_unstaking           0.0000         0.0539         0.0539       0.1058      91256/100000/10
+chain_bootstrap          0.0000         0.0757         0.0757       0.1426      58664/100000/10
+late_chain_tail          0.0000         0.2818         0.2815       1.3784     947985/100000/10
+high_history_low_act     0.0000         0.5171         0.5167       1.9145     488173/100000/10
   -> W9 gate (realistic hHold=4 end): PASS. Flat-25 = 0 (no share lever): the
 premium is purely the escalation's. A steeper share (higher asymptote /
 tighter knee) lets the marginal stuffed shard's Δpool slice out-earn its
 coupled bond — so the gate, not just A1, bounds escalation aggressiveness.
-The hHold=512 column is far worse but reflects a SEPARATE curve-cap
-dodgeability concern (naive big-bond archivers self-capped), not D2.
 
 A4 decomposition — realistic-end (hHold=4) worst config per scenario. Size the
 remedy against the DOMINANT term, not the ratio (§12.2, per the D-2 retraction):
@@ -496,10 +490,7 @@ fee-RATE cancels in fee×→1, so its 0.0→0.5x spread is volume/share-slope
 variation: one fee-floor sized for the worst regime over-charges benign traffic
 ~infx in the mildest — the remedy's real cost. Denominate it in WEIGHT (a
 virtual-weight surcharge rides the fee market over time; an atomic constant rots)
-— but weight alone can't erase the cross-regime spread. The D3 dodge is load-bearing
-at the CAPPED-honest end (prem>1, ROI several x higher); its undodgeable-cap fix
-prices concentration in bonded capital THERE. So the pair: fee-floor for the
-fee-flow regime, D3 for the capped one.
+— but weight alone can't erase the cross-regime spread.
 
 A5 — W10 proxy free-rider margin (SS 12.2/SS 11.1) at the test=job payload (TJ R1:
 a challenge moves the whole shard, SHARD_BYTES = 3.00e6 B). margin/epoch =

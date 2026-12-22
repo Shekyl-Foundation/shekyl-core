@@ -40,11 +40,10 @@ use crate::escalation::{
     family, flat_25, floor_share, steepest, EscalationCurve, KNEE_ARCHIVAL_LEN_BYTES, KNEE_BAND,
 };
 use crate::fee_model::OrdinaryTx;
-use crate::population::{
-    attacker_capped_work_milli, honest_sigma_work_milli, honest_sigma_work_milli_deleted, DQ2H_TAIL,
-};
+use crate::population::{attacker_work_milli, honest_sigma_work_milli, Credit, DQ2H_TAIL};
 use crate::rung_mix::{PerRung, RungTraffic};
 use crate::scenarios::all_scenarios;
+use crate::stranding::Scoring;
 use shekyl_archival_retention::{reward_share_floor, MAX_HOLDINGS_SHARDS};
 
 /// Atomic units per SKL ([`crate::burden::COIN`]).
@@ -1131,16 +1130,11 @@ const A4_HORIZON_BAND: [u64; 3] = [1, 5, 10];
 /// The gate takes the **max ROI** over this sweep — the attacker picks the block.
 const A4_DELTA_SWEEP: [u64; 5] = [100, 1_000, 10_000, 50_000, 100_000];
 
-/// Honest-archiver holdings per bond — the **concentration axis** the verdict is
-/// sensitive to (`population.rs`): small bonds dodge the `curve_milli` plateau
-/// (large `Σwork`, small attacker slice); large bonds are capped (small `Σwork`,
-/// large attacker slice). Swept, and the gate takes the worst (most concentrated,
-/// = most attacker-favouring) — so a pass is robust to however honest archivers
-/// actually group holdings.
+/// Honest holdings per bond. The historical W9 gate reads the first
+/// group. The plateau comparison repeats the same sweep.
 const A4_HONEST_HOLDINGS_BAND: [u64; 3] = [4, 64, 512];
 
-/// The stuffer groups its fresh shards **small** (4/bond) to stay under the
-/// plateau knee — full work credit, attacker-favouring (`population.rs`).
+/// Keep the same small attacker grouping in both arms.
 const A4_ATTACKER_HOLDINGS: u64 = 4;
 
 /// Opportunity-cost rate on the attacker's locked bond capital — the **minimum**
@@ -1162,7 +1156,7 @@ const A4_OPP_RATE: f64 = 0.02;
 ///   leg; emission is share-independent, so it drops out of the *delta*), and
 ///   `capture = reward_share_floor(Δpool, their_work, Σwork)` — the attacker's
 ///   served-work slice via the production distribution. They serve the `Δn` fresh
-///   shards at `r = 1` (sole first-mover), grouped small to dodge the cap.
+///   shards at `r = 1` (sole first-mover), with four holdings per bond.
 /// - **cost** = one-time stuffing weight-fees **+ the §6.2 coupled burden**: to
 ///   capture, the attacker must bond `ARCHIVAL_BOND_FLOOR` per fresh shard (r=1,
 ///   sole replica) and hold it every year. That coupling is the defense.
@@ -1189,7 +1183,7 @@ pub struct A4Decomp {
     /// `Δn/(n+Δn)` — the slice a non-premium (proportional) capture would take.
     pub proportional_frac: f64,
     /// `capture_frac / proportional_frac` — the **first-mover work premium** (>1
-    /// means r=1 density + honest capping let the attacker grab more than its
+    /// means the stuffer earns more than its
     /// shard share).
     pub premium: f64,
     pub revenue_skl: f64,
@@ -1207,24 +1201,34 @@ pub struct A4Decomp {
     pub fee_mult_to_close: f64,
 }
 
-/// Decompose one attacker configuration (§12.2 A4, DQ-2C) — the manipulation
-/// premium, served-work channel. See [`A4Decomp`]; revenue is `capture · Δpool ·
-/// horizon`, cost is stuffing fees + the coupled bond.
+/// Keep the honest denominator with its credit rule so the attacker
+/// always earns credit under the same rule.
+#[derive(Clone, Copy)]
+struct A4Work {
+    credit: Credit,
+    honest_milli: u64,
+}
+
+impl A4Work {
+    fn new(n: u64, holdings: u64, credit: Credit, run: &SimParams) -> Self {
+        Self {
+            credit,
+            honest_milli: honest_sigma_work_milli(n, DQ2H_TAIL, holdings, credit, run),
+        }
+    }
+}
+
+/// Decompose one attacker configuration (§12.2 A4, DQ-2C).
 #[must_use]
-// CLIPPY: too_many_arguments — the run is the eighth: the other seven are
-// this arm's own operands, and the run carries the parameter sets they are
-// priced under (ESR-16 completion, ruling 6).
-#[allow(clippy::too_many_arguments)]
 fn a4_decompose(
-    whole_burn_atomic: u128,
-    n: u64,
-    admission_rate: PerByteRate,
-    sigma_honest_milli: u64,
+    year: &A1YearAgg,
+    work: A4Work,
     candidate: &EscalationCurve,
     delta: u64,
     horizon_years: u64,
     run: &SimParams,
 ) -> A4Decomp {
+    let n = year.n;
     let n2 = n.saturating_add(delta);
     // The share-manipulation Δpool on the honest burn — production's floor on
     // the year aggregate. Only the fee leg is share-gated, so the emission leg
@@ -1232,18 +1236,20 @@ fn a4_decompose(
     // op and takes the chain's `u64`; a year's Δpool fits it in every A4 run
     // (A4 runs at the scenarios' own horizons), and the conversion is loud
     // rather than clipping if a schedule ever moves that.
-    let dpool_atomic = year_share_atomic(whole_burn_atomic, candidate.share(n2))
-        .saturating_sub(year_share_atomic(whole_burn_atomic, candidate.share(n)));
+    let dpool_atomic =
+        year_share_atomic(year.whole_burn_atomic, candidate.share(n2)).saturating_sub(
+            year_share_atomic(year.whole_burn_atomic, candidate.share(n)),
+        );
     let dpool_atomic = u64::try_from(dpool_atomic)
         .expect("a year's share-manipulation Δpool fits the chain's u64 budget operand");
     let dpool_skl_per_year = dpool_atomic as f64 / COIN;
     // Served-work capture of that Δpool: Δn fresh shards at r=1, grouped small.
-    let capped_att = attacker_capped_work_milli(delta, A4_ATTACKER_HOLDINGS, run);
-    let sigma_total = sigma_honest_milli.saturating_add(capped_att);
+    let attacker_milli = attacker_work_milli(delta, A4_ATTACKER_HOLDINGS, work.credit, run);
+    let sigma_total = work.honest_milli.saturating_add(attacker_milli);
     let capture_frac = if sigma_total == 0 {
         0.0
     } else {
-        capped_att as f64 / sigma_total as f64
+        attacker_milli as f64 / sigma_total as f64
     };
     let proportional_frac = if n2 == 0 {
         0.0
@@ -1255,7 +1261,7 @@ fn a4_decompose(
     } else {
         0.0
     };
-    let revenue_atomic = reward_share_floor(dpool_atomic, capped_att, sigma_total);
+    let revenue_atomic = reward_share_floor(dpool_atomic, attacker_milli, sigma_total);
     let revenue_skl = (u128::from(revenue_atomic) * u128::from(horizon_years)) as f64 / COIN;
 
     // Cost: one-time stuffing weight-fees + the coupled bond opportunity cost.
@@ -1267,7 +1273,7 @@ fn a4_decompose(
     let fee_skl = required_price(stuffer_campaign(
         crate::burden::honest_leaves_at_closed_shards(n),
         delta,
-        admission_rate,
+        year.admission_rate,
     ))
     .cost_atomic as f64
         / COIN;
@@ -1315,53 +1321,17 @@ fn a4_decompose(
     }
 }
 
-/// The scalar ROI (the gate quantity) — a thin projection of [`a4_decompose`].
-#[must_use]
-// CLIPPY: too_many_arguments — the run is the eighth: the other seven are
-// this arm's own operands, and the run carries the parameter sets they are
-// priced under (ESR-16 completion, ruling 6).
-#[allow(clippy::too_many_arguments)]
-fn a4_stuffing_roi(
-    whole_burn_atomic: u128,
-    n: u64,
-    admission_rate: PerByteRate,
-    sigma_honest_milli: u64,
-    candidate: &EscalationCurve,
-    delta: u64,
-    horizon_years: u64,
-    run: &SimParams,
-) -> f64 {
-    a4_decompose(
-        whole_burn_atomic,
-        n,
-        admission_rate,
-        sigma_honest_milli,
-        candidate,
-        delta,
-        horizon_years,
-        run,
-    )
-    .roi
-}
-
-/// A4 verdict for one candidate: the **max attacker ROI** over years × `Δn` ×
-/// horizon, reported **separately per honest-holdings environment** so the
-/// escalation's own manipulation effect (at the rational small-bond equilibrium,
-/// `hHold = 4`) is distinguishable from the curve-cap amplification (at the
-/// pathological fully-capped `hHold = 512`, a separate concern — the cap
-/// under-rewards naive big-bond archivers and inflates the stuffer's slice).
-///
-/// The gate binds on the **realistic** end (index 0, rational honest archivers
-/// dodge the cap): `passes` = `roi_by_hholdings[0] < 1`. The capped end is
-/// reported for visibility, not as the escalation's verdict.
+/// Max attacker ROI over years, stuffed shards and horizon by honest
+/// holdings. Only the first linear result enters the existing W9 gate.
 #[derive(Debug, Clone, Serialize)]
 pub struct A4CandidateResult {
     /// `None` for the flat-25 status-quo baseline.
     pub asymptote_pct: Option<f64>,
     pub knee_shards: Option<u64>,
-    /// Max attacker ROI per [`A4_HONEST_HOLDINGS_BAND`] member (realistic →
-    /// capped). Index 0 is the rational small-bond environment the gate binds on.
+    /// Production credit at each honest holding size.
     pub roi_by_hholdings: [f64; A4_HONEST_HOLDINGS_BAND.len()],
+    /// Retired plateau at the same holding sizes.
+    pub plateau_roi_by_hholdings: [f64; A4_HONEST_HOLDINGS_BAND.len()],
     /// The `(n, Δn, horizon_years)` achieving the realistic-end (index 0) max.
     pub worst_at: (u64, u64, u64),
     /// Decomposition at the realistic-end worst config (the row the fee-floor and
@@ -1379,34 +1349,26 @@ pub struct A4ScenarioResult {
     pub candidates: Vec<A4CandidateResult>,
 }
 
-/// Precomputed honest `Σwork` per sustained year, one value per
-/// [`A4_HONEST_HOLDINGS_BAND`] member. Built once per scenario (independent of the
-/// escalation candidate) since `Σwork_honest` depends only on `n` + holdings.
-struct SigmaCache {
-    /// `(year, n, [Σwork per honest-holdings band member])`.
-    rows: Vec<(u64, u64, [u64; A4_HONEST_HOLDINGS_BAND.len()])>,
+/// Cache honest work once per sustained year across all candidates.
+/// Two years with the same shard count can have different fee flows.
+struct A4Year<'a> {
+    year: &'a A1YearAgg,
+    linear: [A4Work; A4_HONEST_HOLDINGS_BAND.len()],
+    plateau: [A4Work; A4_HONEST_HOLDINGS_BAND.len()],
 }
 
-impl SigmaCache {
-    fn build(aggs: &[A1YearAgg], run: &SimParams) -> Self {
-        let rows = aggs
-            .iter()
-            .filter(|a| a.year > A1_RAMP_YEARS && a.n > 0)
-            .map(|a| {
-                let mut sig = [0u64; A4_HONEST_HOLDINGS_BAND.len()];
-                for (k, &h) in A4_HONEST_HOLDINGS_BAND.iter().enumerate() {
-                    sig[k] = honest_sigma_work_milli(a.n, DQ2H_TAIL, h, run);
-                }
-                (a.year, a.n, sig)
-            })
-            .collect();
-        Self { rows }
+impl<'a> A4Year<'a> {
+    fn new(year: &'a A1YearAgg, run: &SimParams) -> Self {
+        Self {
+            year,
+            linear: A4_HONEST_HOLDINGS_BAND.map(|h| A4Work::new(year.n, h, Credit::Linear, run)),
+            plateau: A4_HONEST_HOLDINGS_BAND.map(|h| A4Work::new(year.n, h, Credit::Plateau, run)),
+        }
     }
 }
 
 fn a4_candidate_result(
-    aggs: &[A1YearAgg],
-    sigma: &SigmaCache,
+    years: &[A4Year<'_>],
     curve: &EscalationCurve,
     is_flat: bool,
     run: &SimParams,
@@ -1414,38 +1376,20 @@ fn a4_candidate_result(
     let mut roi_by_hholdings = [0.0_f64; A4_HONEST_HOLDINGS_BAND.len()];
     let mut worst_at = (0u64, 0u64, 0u64);
     let mut worst_decomp: Option<A4Decomp> = None;
-    for &(_year, n, ref sig) in &sigma.rows {
-        let agg = aggs.iter().find(|a| a.n == n);
-        let Some(agg) = agg else { continue };
+    let mut plateau_roi_by_hholdings = [0.0_f64; A4_HONEST_HOLDINGS_BAND.len()];
+    for row in years {
         for &delta in &A4_DELTA_SWEEP {
             for &h in &A4_HORIZON_BAND {
-                for k in 0..A4_HONEST_HOLDINGS_BAND.len() {
-                    let roi = a4_stuffing_roi(
-                        agg.whole_burn_atomic,
-                        n,
-                        agg.admission_rate,
-                        sig[k],
-                        curve,
-                        delta,
-                        h,
-                        run,
-                    );
-                    if roi > roi_by_hholdings[k] {
-                        roi_by_hholdings[k] = roi;
-                        // Track config + decomposition at the realistic (index-0)
-                        // end, the gate the fee-floor/response analysis reads.
+                let evaluate = |work| a4_decompose(row.year, work, curve, delta, h, run);
+                for (k, &work) in row.linear.iter().enumerate() {
+                    plateau_roi_by_hholdings[k] =
+                        plateau_roi_by_hholdings[k].max(evaluate(row.plateau[k]).roi);
+                    let d = evaluate(work);
+                    if d.roi > roi_by_hholdings[k] {
+                        roi_by_hholdings[k] = d.roi;
                         if k == 0 {
-                            worst_at = (n, delta, h);
-                            worst_decomp = Some(a4_decompose(
-                                agg.whole_burn_atomic,
-                                n,
-                                agg.admission_rate,
-                                sig[k],
-                                curve,
-                                delta,
-                                h,
-                                run,
-                            ));
+                            worst_at = (row.year.n, delta, h);
+                            worst_decomp = Some(d);
                         }
                     }
                 }
@@ -1464,6 +1408,7 @@ fn a4_candidate_result(
             Some(curve.knee_shards)
         },
         roi_by_hholdings,
+        plateau_roi_by_hholdings,
         worst_at,
         worst_decomp,
         passes: roi_by_hholdings[0] < 1.0,
@@ -1485,8 +1430,8 @@ fn a4_stuffing_report(
          stuffed shards at r=1 and captures reward_share_floor(pool(n+Δn), their work,\n\
          Σwork) each year; cost = stuffing fees + the §6.2 coupled bond ({BOND} SKL/shard\n\
          held forever). Best over [years x Δn{DELTAS:?} x horizon{H:?}yr], shown at BOTH\n\
-         honest-holdings ends: hHold={H0} (rational small bonds — the gate) and hHold={H2}\n\
-         (pathological fully-capped — a curve-cap concern, not the escalation's).\n\
+         honest-holdings ends under linear credit, hHold={H0} (W9) and hHold={H2}.\n\
+         Plateau replays the retired curve at hHold={H2} for comparison.\n\
          Flat-25 has no share lever ⇒ 0. Attacker-favouring: min opp-rate {RATE}, storage\n\
          omitted, age-0. PASS iff realistic-end (hHold={H0}) ROI < 1 everywhere.",
         BOND = run.archival().bond_floor_atomic as f64 / COIN,
@@ -1498,11 +1443,12 @@ fn a4_stuffing_report(
     )?;
     writeln!(
         out,
-        "{:<20} {:>10} {:>14} {:>14} {:>18}",
+        "{:<20} {:>10} {:>14} {:>14} {:>12} {:>18}",
         "scenario",
         "flat-25",
         format!("best@hHold{}", A4_HONEST_HOLDINGS_BAND[0]),
         format!("best@hHold{}", A4_HONEST_HOLDINGS_BAND[2]),
+        "plateau",
         "worst (n/Δn/H)"
     )?;
 
@@ -1510,11 +1456,15 @@ fn a4_stuffing_report(
     let mut decomp_rows: Vec<(String, A4Decomp)> = Vec::new();
     for scenario in folded {
         let aggs = scenario.native();
-        let sigma = SigmaCache::build(aggs, run);
-        let flat25 = a4_candidate_result(aggs, &sigma, &flat_25(run), true, run);
+        let years: Vec<_> = aggs
+            .iter()
+            .filter(|a| a.year > A1_RAMP_YEARS && a.n > 0)
+            .map(|a| A4Year::new(a, run))
+            .collect();
+        let flat25 = a4_candidate_result(&years, &flat_25(run), true, run);
         let candidates: Vec<A4CandidateResult> = family(run)
             .iter()
-            .map(|c| a4_candidate_result(aggs, &sigma, c, false, run))
+            .map(|c| a4_candidate_result(&years, c, false, run))
             .collect();
         let last = A4_HONEST_HOLDINGS_BAND.len() - 1;
         // Worst candidate at the realistic (index-0) end — the gate binds here.
@@ -1527,18 +1477,22 @@ fn a4_stuffing_report(
             })
             .cloned()
             .unwrap_or_else(|| flat25.clone());
-        let worst_capped_roi = candidates
+        let worst_large_roi = candidates
             .iter()
             .map(|c| c.roi_by_hholdings[last])
             .fold(0.0_f64, f64::max);
         let (wn, wd, whz) = worst_real.worst_at;
         writeln!(
             out,
-            "{:<20} {:>10.4} {:>14.4} {:>14.4} {:>10}/{:>5}/{:>2}",
+            "{:<20} {:>10.4} {:>14.4} {:>14.4} {:>12.4} {:>10}/{:>5}/{:>2}",
             trunc(&scenario.name, 20),
             flat25.roi_by_hholdings[0],
             worst_real.roi_by_hholdings[0],
-            worst_capped_roi,
+            worst_large_roi,
+            candidates
+                .iter()
+                .map(|c| c.plateau_roi_by_hholdings[last])
+                .fold(0.0_f64, f64::max),
             wn,
             wd,
             whz,
@@ -1560,16 +1514,13 @@ fn a4_stuffing_report(
         "  -> W9 gate (realistic hHold={H0} end): {}. Flat-25 = 0 (no share lever): the\n\
          premium is purely the escalation's. A steeper share (higher asymptote /\n\
          tighter knee) lets the marginal stuffed shard's Δpool slice out-earn its\n\
-         coupled bond — so the gate, not just A1, bounds escalation aggressiveness.\n\
-         The hHold={H2} column is far worse but reflects a SEPARATE curve-cap\n\
-         dodgeability concern (naive big-bond archivers self-capped), not D2.",
+         coupled bond — so the gate, not just A1, bounds escalation aggressiveness.",
         if any_fail {
             "FAIL — rule-21 per-output fee-floor reopen (§11.3), NOT a D2 redesign (§8)"
         } else {
             "PASS"
         },
         H0 = A4_HONEST_HOLDINGS_BAND[0],
-        H2 = A4_HONEST_HOLDINGS_BAND[2],
     )?;
     a4_print_decomposition(out, &decomp_rows)?;
     Ok(results)
@@ -1639,10 +1590,7 @@ fn a4_print_decomposition(out: &mut impl fmt::Write, rows: &[(String, A4Decomp)]
          variation: one fee-floor sized for the worst regime over-charges benign traffic\n\
          ~{OVER:.0}x in the mildest — the remedy's real cost. Denominate it in WEIGHT (a\n\
          virtual-weight surcharge rides the fee market over time; an atomic constant rots)\n\
-         — but weight alone can't erase the cross-regime spread. The D3 dodge is load-bearing\n\
-         at the CAPPED-honest end (prem>1, ROI several x higher); its undodgeable-cap fix\n\
-         prices concentration in bonded capital THERE. So the pair: fee-floor for the\n\
-         fee-flow regime, D3 for the capped one.",
+         — but weight alone can't erase the cross-regime spread.",
         OVER = mult_hi / mult_lo,
         PREM = rows.iter().map(|(_, d)| d.premium).fold(0.0_f64, f64::max),
     )?;
@@ -1693,7 +1641,9 @@ fn a3_stranding_report(
          floor, via the production predictor at each year's tree depth). PRE-D1 vs\n\
          POST-D1 scoring = the §1 Stage-0 coupling claim, measured: pre-D1 zeroes bulk\n\
          holders past the co-holder cliff (r_market > g_milli = {G}), and a\n\
-         structural-zero cohort's slice never mints.",
+         structural-zero cohort's slice never mints. Both D1 columns use linear credit.\n\
+         The final columns compare post-D1 work in milli under linear credit and the\n\
+         retired plateau, with the plateau's stranded fraction alongside.",
         CC0 = claim_skl(first),
         CLAIM_AGE = params.archival().max_claim_age_w,
         CC1 = claim_skl(last),
@@ -1702,7 +1652,7 @@ fn a3_stranding_report(
     )?;
     writeln!(
         out,
-        "{:<10} {:>8} {:>8}  {:>10} {:>9}  {:>11} {:>9} {:>10}",
+        "{:<10} {:>8} {:>8}  {:>10} {:>9}  {:>11} {:>9} {:>10} {:>12} {:>12} {:>11}",
         "archivers",
         "mean_r",
         "n",
@@ -1710,7 +1660,10 @@ fn a3_stranding_report(
         "pre zero%",
         "post strand",
         "post zero%",
-        "post noclm%"
+        "post noclm%",
+        "linear Σ",
+        "plateau Σ",
+        "plat strand"
     )?;
     let picks = [0usize, years.len() / 2, years.len() - 1];
     let (mut max_mean_r, mut max_pre_stranded, mut max_post_noclaim) = (0u64, 0.0_f64, 0.0_f64);
@@ -1720,30 +1673,26 @@ fn a3_stranding_report(
             per_epoch_atomic(a1_shipped_budget_atomic(a, &flat_25(params)), params);
         let claim_cost = required_price(ordinary_tx_fee(a.cumulative_outputs, a.admission_rate));
         for &archivers in &A3_ARCHIVER_BAND {
-            let pre = crate::stranding::measure(
-                budget_per_epoch,
-                a.n,
-                archivers,
-                claim_cost,
-                crate::stranding::rational_claim_cadence_epochs(params),
-                crate::stranding::Scoring::PreD1,
-                params,
-            );
-            let post = crate::stranding::measure(
-                budget_per_epoch,
-                a.n,
-                archivers,
-                claim_cost,
-                crate::stranding::rational_claim_cadence_epochs(params),
-                crate::stranding::Scoring::PostD1,
-                params,
-            );
+            let measure = |rounding, credit| {
+                crate::stranding::measure(
+                    budget_per_epoch,
+                    a.n,
+                    archivers,
+                    claim_cost,
+                    crate::stranding::rational_claim_cadence_epochs(params),
+                    (rounding, credit),
+                    params,
+                )
+            };
+            let pre = measure(Scoring::PreD1, Credit::Linear);
+            let post = measure(Scoring::PostD1, Credit::Linear);
+            let plateau = measure(Scoring::PostD1, Credit::Plateau);
             max_mean_r = max_mean_r.max(pre.mean_r);
             max_pre_stranded = max_pre_stranded.max(pre.stranded_fraction);
             max_post_noclaim = max_post_noclaim.max(post.non_claiming_fraction);
             writeln!(
                 out,
-                "{:<10} {:>8} {:>8}  {:>9.2}% {:>8.1}%  {:>10.2}% {:>8.1}% {:>9.1}%  {label}",
+                "{:<10} {:>8} {:>8}  {:>9.2}% {:>8.1}%  {:>10.2}% {:>8.1}% {:>9.1}% {:>12} {:>12} {:>10.2}%  {label}",
                 archivers,
                 pre.mean_r,
                 a.n,
@@ -1752,6 +1701,7 @@ fn a3_stranding_report(
                 post.stranded_fraction * 100.0,
                 post.zero_work_fraction * 100.0,
                 post.non_claiming_fraction * 100.0,
+                post.sigma_milli, plateau.sigma_milli, plateau.stranded_fraction * 100.0,
             )?;
         }
     }
@@ -1779,7 +1729,7 @@ fn a3_stranding_report(
         cliff_archivers,
         early_claim,
         crate::stranding::rational_claim_cadence_epochs(params),
-        crate::stranding::Scoring::PreD1,
+        (Scoring::PreD1, Credit::Linear),
         params,
     );
     let cliff_post = crate::stranding::measure(
@@ -1788,7 +1738,7 @@ fn a3_stranding_report(
         cliff_archivers,
         early_claim,
         crate::stranding::rational_claim_cadence_epochs(params),
-        crate::stranding::Scoring::PostD1,
+        (Scoring::PostD1, Credit::Linear),
         params,
     );
     writeln!(
@@ -1830,10 +1780,7 @@ fn a3_stranding_report(
     Ok(())
 }
 
-/// **OQ-4** (D3 round §12.8) — re-run the A4 gate under **R2 (plateau deleted)**.
-/// Prediction: the capped column vanishes, the realistic-end numbers become the
-/// only numbers, and `fee_mult_to_close` is unchanged — because reopen (c) was
-/// sized against the realistic end already.
+/// OQ-4 (§12.8) holds the attack fixed and changes credit and grouping.
 fn oq4_deletion_recheck(
     out: &mut impl fmt::Write,
     baseline: &FoldedScenario,
@@ -1847,60 +1794,28 @@ fn oq4_deletion_recheck(
     let (delta, horizon) = (10_000u64, 10u64);
     writeln!(
         out,
-        "\nOQ-4 (D3 round §12.8) — A4 gate under PLATEAU DELETION (scenario {SC}, n={N},\n\
-         steepest candidate, Δn={D}, H={H}y). Prediction: the capped column vanishes and\n\
-         the realistic-end numbers become the only numbers.",
-        SC = trunc(&baseline.name, 20),
-        N = a.n,
-        D = delta,
-        H = horizon,
+        "\nOQ-4 (D3 round §12.8) — A4 with linear credit and the retired plateau\n\
+         (scenario {}, n={}, steepest candidate, Δn={delta}, H={horizon}y).\n\
+         Both arms floor work once per bond.",
+        trunc(&baseline.name, 20),
+        a.n,
     )?;
     writeln!(
         out,
-        "{:<26} {:>12} {:>14}",
-        "honest regime", "ROI", "fee x -> 1"
+        "{:<10} {:>8} {:>16} {:>12} {:>14}",
+        "credit", "holdings", "honest Σmilli", "ROI", "fee x -> 1"
     )?;
-    for (label, sigma) in [
-        (
-            "kept, small bonds (h=4)",
-            honest_sigma_work_milli(a.n, DQ2H_TAIL, 4, run),
-        ),
-        (
-            "kept, capped (h=512)",
-            honest_sigma_work_milli(a.n, DQ2H_TAIL, 512, run),
-        ),
-        (
-            "DELETED (h irrelevant)",
-            honest_sigma_work_milli_deleted(a.n, DQ2H_TAIL, 4, run),
-        ),
-    ] {
-        let d = a4_decompose(
-            a.whole_burn_atomic,
-            a.n,
-            a.admission_rate,
-            sigma,
-            &curve,
-            delta,
-            horizon,
-            run,
-        );
-        writeln!(
-            out,
-            "{:<26} {:>12.4} {:>14.1}",
-            label, d.roi, d.fee_mult_to_close
-        )?;
+    for credit in [Credit::Linear, Credit::Plateau] {
+        for holdings in [A4_HONEST_HOLDINGS_BAND[0], A4_HONEST_HOLDINGS_BAND[2]] {
+            let work = A4Work::new(a.n, holdings, credit, run);
+            let d = a4_decompose(a, work, &curve, delta, horizon, run);
+            writeln!(
+                out,
+                "{credit:<10?} {holdings:>8} {:>16} {:>12.4} {:>14.1}",
+                work.honest_milli, d.roi, d.fee_mult_to_close
+            )?;
+        }
     }
-    writeln!(
-        out,
-        "  -> Read: deletion reproduces the small-bond row exactly — under R2 there is no\n\
-         cap to dodge, so the honest-holdings axis stops mattering and A4 has ONE number\n\
-         per regime instead of a naive/rational spread. fee_mult_to_close is unchanged\n\
-         from the realistic end, so reopen (c)'s sizing evidence SURVIVES deletion\n\
-         (it was sized there already). The capped row is what deletion removes: a\n\
-         penalty that fell on non-optimizing honest archivers and doubled the stuffer's\n\
-         relative capture."
-    )?;
-
     Ok(())
 }
 
@@ -2544,11 +2459,6 @@ mod tests {
 
     #[test]
     fn a4_served_work_roi_responds_to_steepness_and_concentration() {
-        // The served-work ROI must move correctly with its levers: (a) a steeper
-        // escalation (higher asymptote, same knee) raises the pool the marginal
-        // stuffed shard is paid from, and (b) more-concentrated (capped) honest
-        // holdings shrink Σwork, enlarging the attacker's captured slice. Neither
-        // may lower ROI, else the gate measures nothing.
         let params = SimParams::default();
         let aggs = a1_year_aggs(&params, &all_scenarios(&params)[0]);
         let a = aggs
@@ -2567,60 +2477,39 @@ mod tests {
             crate::escalation::ASYMPTOTE_BAND[0],
             knee,
         );
-        let sigma = honest_sigma_work_milli(a.n, DQ2H_TAIL, 64, &SimParams::default());
-        let rate = a.admission_rate;
-        let roi_steep = a4_stuffing_roi(
-            a.whole_burn_atomic,
-            a.n,
-            rate,
-            sigma,
-            &steep,
-            10_000,
-            10,
-            &SimParams::default(),
-        );
-        let roi_shallow = a4_stuffing_roi(
-            a.whole_burn_atomic,
-            a.n,
-            rate,
-            sigma,
-            &shallow,
-            10_000,
-            10,
-            &SimParams::default(),
-        );
+        let roi = |credit, holdings, curve| {
+            let work = A4Work::new(a.n, holdings, credit, &params);
+            a4_decompose(a, work, curve, 10_000, 10, &params).roi
+        };
+        let roi_steep = roi(Credit::Linear, 64, &steep);
+        let roi_shallow = roi(Credit::Linear, 64, &shallow);
         assert!(
             roi_steep >= roi_shallow,
             "steeper share must not lower served-work ROI: {roi_steep} < {roi_shallow}"
         );
-        // Concentrated honest holdings (512, capped) → smaller Σwork → larger slice.
-        let sigma_capped = honest_sigma_work_milli(a.n, DQ2H_TAIL, 512, &SimParams::default());
-        let sigma_spread = honest_sigma_work_milli(a.n, DQ2H_TAIL, 4, &SimParams::default());
-        assert!(sigma_capped < sigma_spread, "capping must shrink Σwork");
-        let roi_capped = a4_stuffing_roi(
-            a.whole_burn_atomic,
-            a.n,
-            rate,
-            sigma_capped,
-            &steep,
-            10_000,
-            10,
-            &SimParams::default(),
+        let small = roi(Credit::Linear, 4, &steep);
+        let large = roi(Credit::Linear, 512, &steep);
+        assert_eq!(small, roi(Credit::Plateau, 4, &steep));
+        assert!(large <= small);
+        assert!(roi(Credit::Plateau, 512, &steep) > small);
+
+        // At a fixed shard count the second year's higher burn must
+        // still reach both sweeps, even if the first year earns nothing.
+        let mut no_burn = a.clone();
+        no_burn.whole_burn_atomic = 0;
+        let mut later = a.clone();
+        later.year += 1;
+        let years = [A4Year::new(&no_burn, &params), A4Year::new(&later, &params)];
+        let both = a4_candidate_result(&years, &steep, false, &params);
+        let second = a4_candidate_result(&years[1..], &steep, false, &params);
+        assert!(second.roi_by_hholdings[0] > 0.0);
+        assert_eq!(both.roi_by_hholdings, second.roi_by_hholdings);
+        assert_eq!(
+            both.plateau_roi_by_hholdings,
+            second.plateau_roi_by_hholdings
         );
-        let roi_spread = a4_stuffing_roi(
-            a.whole_burn_atomic,
-            a.n,
-            rate,
-            sigma_spread,
-            &steep,
-            10_000,
-            10,
-            &SimParams::default(),
-        );
-        assert!(
-            roi_capped >= roi_spread,
-            "capped honest holdings must not lower attacker ROI: {roi_capped} < {roi_spread}"
-        );
+        assert_eq!(both.plateau_roi_by_hholdings[0], both.roi_by_hholdings[0]);
+        assert!(both.plateau_roi_by_hholdings[2] > both.roi_by_hholdings[2]);
     }
 
     /// A fee arm of the `--stage2` report and the file that pins it.

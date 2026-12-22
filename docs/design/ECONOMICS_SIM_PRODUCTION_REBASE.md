@@ -516,7 +516,7 @@ it is fixed.
 | The f64 closed forms of the m-of-n rule (`mn_feasibility.rs`, `cartel.rs`, R22) | Production's rule is a predicate over one window, not a probability. The closed forms are the analysis of that predicate and are cross-checked against the predicate-backed kernel by test | Stated at each form | Arm (analysis, cross-checked against the predicate) |
 | Maturity operands (`EVIDENCE_PAIRS`, 4 096 and 324 000 pairs; `projected_pairs`, 40 000; D13) | Assumptions about a network that does not exist yet, not values of the chain | Named as assumptions where they are defined, `secret_draw.rs` and `mn_feasibility.rs` | Behaviour (the network) |
 | Gate-7's locked supply counts one shard per `blocks_per_shard` blocks (`engine.rs`, D1) | The partition is by archival bytes (`shard_of`), and the engine fold carries no byte fold to read it from. The default cadence is one shard per `SETTLEMENT_EPOCH_BLOCKS`; the sim's own stage-2 baseline closes 229,864 shards in ten years, one per eleven blocks, so the default understates the locked supply by a factor near 900. **Not a neutral choice:** a gate-7 figure is a floor on the lock, not an estimate of it | Stated at `ArchivalLockModel::blocks_per_shard`. Moving gate-7 onto the byte fold moves its committed figures and is its own step, with its predictions written first | **Fixed 2026-12-03.** The lock reads the closed shards of the engine fold's archival bytes; the year-10 lean lock is 1 034 388 coins, 877 × the old figure (`STAKER_ARCHIVAL_SIM.md`, *Gate 7 on the byte fold*) |
-| The A3 and A4 base paths score through the plateau curve (`population.rs`, `stranding.rs`, D3) | Credited work is linear in production; the curve is kept there for counterfactuals only. The two base paths predate that and still read `curve_milli` | `distribution.rs` and OQ-4 name themselves counterfactual; `redistribution.rs` is linear. Re-basing A3 and A4 moves both narration fixtures and is its own step, with its predictions written first | **Defect.** Production's credited work is linear. Scheduled: the A3/A4 re-base (FOLLOWUPS, EUP-4 prep) |
+| A3 and A4 previously credited work through the plateau (`population.rs`, `stranding.rs`, D3) | Production credits market work linearly | Both base paths now call `credited_work_milli`. The plateau remains a named comparison | **Fixed 2026-12-22.** See §5.43 for all four stage-2 fixtures |
 | Demand does not respond to the fee or to congestion | A schedule is a number of transactions per block, the same whatever they cost or however long they wait: no elasticity (but EI-6's elastic cell, above), no rung escalation, no resubmission after expiry. What the chain fails to carry expires; it is not deterred | Stated at the head of this document beside the result it governs | Behaviour (users) |
 | The engine, budget and recorder folds pass zero closed shards to `price_emission`; only the stage-2 fold passes the byte-fold count | Those folds carry no byte fold to read a count from. Inert while the escalation ships flat (the asymptote at the floor), and `the_shipped_split_is_flat_at_every_count` fails the moment it is not | Stated at `ChainCursor`'s `closed_shards` field; `engine.rs`, `budget.rs`, `record.rs` | **Defect,** inert while the escalation ships flat and held by `the_shipped_split_is_flat_at_every_count`. Moves with gate-7's byte fold |
 | The FL-C7 and FL-E1 feedback instruments run with no fill and a fixed median | They measure the fee loop's settling, not a chain: every elastic transaction is carried, the median is a grid parameter, and the emission advances unpenalised | `fee_ladder.rs`, `fee_floor.rs`; the grid is their label | Arm (instruments) |
@@ -6199,6 +6199,77 @@ They say nothing about how long a serving persona needs to afford
 exit. See the [input census](ECONOMICS_SIM_INPUTS.md) for the limits
 of applying this traffic to year one.
 
+### 5.43 A3 and A4 on linear credited work (2026-12-22)
+
+**Predictions before regeneration**, against `6aceb8af8d`. Both fee
+arms on standard and steady traffic will move, four stage-2 narrations
+in all. I expect the following changes.
+
+- A3 will credit more work in the sparse years, where the largest
+  holdings ran into the plateau. I expect no change to the displayed
+  stranded percentages or the one-shard rounding cliff.
+- A4 at four honest holdings per bond will hold at printed precision.
+  At 512 the peak will fall towards the four-holding result, slightly
+  below it where bigger bonds lose less work to rounding. The standard
+  baseline should stay near 0.0539 at four and fall from 0.1060 at 512.
+- On standard traffic the production fee arm's late tail, sustained
+  growth and high history should all fall below one at 512. The flat
+  control's late tail should remain above one. Replaying the plateau
+  should reproduce the old 512 column in all four fixtures.
+
+**Decision.** Regenerate the four stage-2 narrations for linear market
+credit. A3 uses the same credit for each class's reward and the sum
+across all classes. Pre-D1 and post-D1 still compare rounding, with
+credit held linear. The separate plateau column uses post-D1 rounding.
+For a corpus smaller than a holding, the reward now counts the same
+available shards as the replication calculation.
+
+A4 applies one credit rule to both the stuffer and the honest bonds.
+Its JSON retains the plateau sweep at 4, 64 and 512 holdings alongside
+the linear sweep. The text prints the two linear endpoints and the
+plateau at 512. Each year keeps its own fee burn and rate even if two
+years end with the same shard count. W9 still reads four holdings.
+OQ-4 holds the attack fixed and shows both groupings under both rules.
+
+**Results, 2026-12-22.** Regenerated with
+`stage2::tests::regen_stage2_narration_fixtures` under
+`SHEKYL_PINNED_REGEN_DECISION="2026-12-22 ECONOMICS_SIM_PRODUCTION_REBASE.md §5.43 A3 and A4 on linear credited work"`.
+All four reports changed in A3, OQ-4 and A4 only.
+
+**A3 held.** Across the nine sampled populations in each of the four
+reports, linear credit increased total post-D1 work in all 36 rows.
+For example, at 2,000 archivers and 229,864 shards on standard traffic
+and production fees, the total rose from 13,200,000 to 280,000,000
+milli. The displayed stranded, zero-work and non-claiming fractions
+were unchanged. The rounding cliff also stayed put. With 120,000
+archivers on that arm's early corpus, all classes still score zero
+before D1 and every class earns work after D1. The result depends on
+the modelled claim cost and cadence.
+
+**A4 held at printed precision.** The four-holding peak and its
+configuration reproduced in all 36 scenario rows. The plateau replay
+matched every old 512-holding peak. Selected maxima of stuffing ROI
+over the same candidates, years, increments and horizons follow.
+
+| Traffic | Fee | Scenario | Linear 4 | Linear 512 | Plateau 512 |
+| --- | --- | --- | ---: | ---: | ---: |
+| Standard | Production | Baseline | 0.0539 | 0.0539 | 0.1060 |
+| Standard | Production | Sustained growth | 0.3837 | 0.3833 | 1.7501 |
+| Standard | Production | Late tail | 0.2402 | 0.2400 | 1.1753 |
+| Standard | Production | High history, low activity | 0.5255 | 0.5250 | 1.9442 |
+| Standard | Flat control | Late tail | 1.5877 | 1.5864 | 7.7723 |
+| Steady | Production | Late tail | 0.2818 | 0.2815 | 1.3784 |
+| Steady | Flat control | Late tail | 1.5887 | 1.5873 | 7.7741 |
+
+The three predicted crossings held. The flat control's late tail
+still returns more than it costs under either traffic pattern.
+The old OQ-4 claim that grouping becomes irrelevant needs a
+qualification. In the standard production baseline's fixed attack,
+linear honest work at four and 512 was 229,639,961 and 229,860,589
+milli respectively. Larger groups discard fewer fractions of a milli.
+The two ROIs round to 0.0076 here. On the flat control they print as
+0.0347 and 0.0346.
+
 ## 6. The staking sim — the plan for staking, checked against what is built (a separate PR)
 
 **The check half landed 2026-11-08** (EUP-3, branch
@@ -6683,9 +6754,9 @@ they are defined (§4).
 
 | Status | Rows |
 | --- | --- |
-| Closed by import or call | The block-weight median every fold lacked (item 4); `SimParams::default`'s eleven literals (R1); `COIN` (R3); `BLOCKS_PER_YEAR` (R4); the swing model's epoch length, reorg depth and penalty-free ceiling (R5–R7); its penalty compensation (R8); the literal split epoch `0` (R9); the per-block reward chain assembled from primitives, now `price_emission` (R10); the instantaneous transaction volume, now the 720-block window (R11); the tail per year (R12); the flat `0.25` staker share (R13); `/ 10_000.0` for `SCALE` (R14); report strings that spelled a constant (R15, R16); the plateau curve value (R17); the age weight (R18); the gather's `n` bound (R19); `λ = 3` (R20); the slash settlement lag (R23); the fee instrument's local `C` and `round_money_up_2` (R24, R25); the release rails (R27); the baseline volume and reference-block age (R28); the reference weight `w_ref` (item 3, `629c49b4a`); the bond-floor test literals (R30's bond half); gross circulating supply into the burn (D2); proof-response widths (D5); the secret draw's count rule (N1); the recorder's block (N2); the stage-2 burn split (N3). Text fixed: stale line citations, the scenario count, the epoch length and a dated test input (D9–D12); a stale dependency comment (N4) |
+| Closed by import or call | The block-weight median every fold lacked (item 4); `SimParams::default`'s eleven literals (R1); `COIN` (R3); `BLOCKS_PER_YEAR` (R4); the swing model's epoch length, reorg depth and penalty-free ceiling (R5–R7); its penalty compensation (R8); the literal split epoch `0` (R9); the per-block reward chain assembled from primitives, now `price_emission` (R10); the instantaneous transaction volume, now the 720-block window (R11); the tail per year (R12); the flat `0.25` staker share (R13); `/ 10_000.0` for `SCALE` (R14); report strings that spelled a constant (R15, R16); the plateau curve value (R17); the age weight (R18); the gather's `n` bound (R19); `λ = 3` (R20); the slash settlement lag (R23); the fee instrument's local `C` and `round_money_up_2` (R24, R25); the release rails (R27); the baseline volume and reference-block age (R28); the reference weight `w_ref` (item 3, `629c49b4a`); the bond-floor test literals (R30's bond half); gross circulating supply into the burn (D2); linear market credit in A3 and A4 (D3, §5.43); proof-response widths (D5); the secret draw's count rule (N1); the recorder's block (N2); the stage-2 burn split (N3). Text fixed: stale line citations, the scenario count, the epoch length and a dated test input (D9–D12); a stale dependency comment (N4) |
 | Closed by deletion | Five copies of the `SimParams` → `EconomicParams` literal (R2); a mid-year height without the genesis offset (R31); "no Rust owner" for the genesis-epoch height (D8); the public urn's reproduction (R21) and the FL-R18 race with its retired 2 % buffer (D6), instruments of superseded designs; the nearest-pow2 arm (R26); the ArticMine transliteration and its KAT inputs (D7, R30's zone half, `7bcea06e9`) |
-| Closed by a §4 row | The stuffer's flat 300 atomic per byte (item 1) and the flat `0.1 SKL` fee (item 2), both the control arm; the fee-floor instrument's floor at `SCALE` resolution (R29); the f64 closed forms of the m-of-n rule (R22); gate-7's one shard per `blocks_per_shard` (D1); the A3 and A4 base paths' plateau curve (D3); the maturity operands (D13) |
+| Closed by a §4 row | The stuffer's flat 300 atomic per byte (item 1) and the flat `0.1 SKL` fee (item 2), both the control arm; the fee-floor instrument's floor at `SCALE` resolution (R29); the f64 closed forms of the m-of-n rule (R22); gate-7's one shard per `blocks_per_shard` (D1); the maturity operands (D13) |
 | Staking-excepted (ruled 2026-10-03) | The stake schedule and stake ratio (D4) |
 | **Open** | none |
 
@@ -6714,7 +6785,7 @@ ESR-8 did.
 | # | What remained | Closes by | In ESR-8 |
 | --- | --- | --- | --- |
 | D1 | One shard per `SETTLEMENT_EPOCH_BLOCKS` blocks (`engine.rs:83`), called a model parameter where it is defined | `shekyl_types::archival::shard_of`, or a §4 row | §4 row. The row says the default understates the lock by a factor near 900; moving gate-7 onto the byte fold is a separate step (`FOLLOWUPS.md`) |
-| D3 | The A3 and A4 base paths still score through the plateau curve; credited work is linear in production | A §4 row, or the linear owner | §4 row. Re-basing A3 and A4 on linear work is a separate step (`FOLLOWUPS.md`) |
+| D3 | A3 and A4 used the retired plateau for base credit | `shekyl_archival_retention::credited_work_milli` | Closed 2026-12-22 (§5.43). A3 class rewards and both sides of A4 use linear market credit. The plateau remains available for comparison |
 | D5 | Proof-response widths as literals (`proxy.rs:92`) | `shekyl_fcmp::tree` constants, which needs a new dependency | Closed by import: `RESPONSE_BYTES` is built from `shekyl_fcmp::tree`'s widths and `CHALLENGED_LEAF_LEN`, and a const-assert holds it at 6 784 |
 | D6 | The retired 2 % relay buffer, as `* 98` and `< 1020` (`fee_ladder.rs:1717`, `:2329`, `:2505`), in a file that also asserts the slack is 0 | `relay_floor_admits` | Deleted 2026-10-15: the race measured admission under FL-R19, which FL-R23 superseded and production runs. The race code was last at `4de99d1e1b` |
 | D7 | The ArticMine transliteration (`fee_ladder.rs:198-210`). §4 declares its KAT inputs, not the transliteration | A §4 row | §4 row. The transliteration and its KATs are deleted (`7bcea06e9`) |
