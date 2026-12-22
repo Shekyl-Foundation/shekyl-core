@@ -70,8 +70,6 @@ use tokio::sync::RwLock;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
-use shekyl_engine_state::PendingPostBlock;
-
 use super::block_source::DaemonBlockSource;
 use super::cadence::FixedRateSchedule;
 use super::dispatch::{DispatchConfig, DispatchDriver, PendingPostStore};

@@ -18,13 +18,13 @@
 //! the wire, and the copy talks about "staking funds" and "this wallet",
 //! never personas or slots (rule 81).
 
-use crate::outcome::{failed, refusal, CommandResult, Presentation};
+use crate::outcome::{refusal, CommandResult, Presentation};
 use serde_json::{json, Value};
 use shekyl_wallet_rpc::types::{
     CollectUnstakedResult, StakingOutcomeEntry, SweepPassView, UnstakeResult,
 };
 
-use super::{format_amount, opt_amount, require_open};
+use super::{opt_amount, require_open};
 use crate::rpc_client::RpcSession;
 
 #[path = "staking_disclosure.rs"]
@@ -523,7 +523,7 @@ mod tests {
             holding(Some(2_500_000_000)),
             format!(
                 "return: waiting to be sent. It holds {}.",
-                super::format_amount(2_500_000_000)
+                crate::commands::format_amount(2_500_000_000)
             )
         );
         assert_eq!(holding(Some(0)), "return: waiting to be sent");
@@ -547,7 +547,7 @@ mod tests {
                 "return: refused. The node refused its fee as too low. It holds {}; if its \
                  transaction was not mined, that returns once the staking scan has passed \
                  block 5100.",
-                super::format_amount(2_500_000_000)
+                crate::commands::format_amount(2_500_000_000)
             )
         );
         let nothing = refused(Some(0));

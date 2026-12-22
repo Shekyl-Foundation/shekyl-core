@@ -489,7 +489,6 @@ pub use bond_orchestrator::{StakeError, StakeOutcome};
 /// `--features multisig`.
 #[cfg(feature = "multisig")]
 pub use group_wallet::{GroupWallet, GroupWalletCreate, GroupWalletError};
-pub use holdings_fill::{CompleteTreeFillError, FillFailure};
 pub use market_stake::{
     InvalidShardChoice, NothingToBond, ShardChoice, ShardNotReady, StakeQuote, StakeRequest,
 };
