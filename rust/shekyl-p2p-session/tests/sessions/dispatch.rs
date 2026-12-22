@@ -44,6 +44,40 @@ session_test!(
     }
 );
 
+// The link layer's share is no room for messages owners hold, because the
+// session does not read while one does (Rick, 2026-12-21;
+// `docs/design/LINK_LAYER_LAYOUT.md` §5, "Clocks"). The peer sends a second
+// message and then bytes no reader accepts, in one frame, behind a message
+// an owner holds. Neither is parsed: the second is not delivered and the
+// bytes do not close the session. Each permit given back reads one message
+// more. The link receiver's session keeps this test.
+//
+// Red edit: in `read_loop`, take the permit after `next_message`.
+session_test!(nothing_is_parsed_while_an_owner_holds_a_message, async {
+    let mut rig = Rig::new(Settings::default());
+    let (mut wire, _gap) = rig.accept(inbound_clearnet(34));
+    let _session = rig.establish_inbound(&mut wire).await;
+    wire.inject(new_transactions(1)).await;
+    let Event::Relay(_, 1, first) = rig.event().await else {
+        panic!("2002 to the relay owner");
+    };
+
+    let not_a_header = [0xFF; shekyl_levin::HEADER_SIZE];
+    wire.inject([new_transactions(2), not_a_header.to_vec()].concat())
+        .await;
+    assert!(rig.no_event().await, "the second message waits");
+    drop(first);
+    let Event::Relay(_, 2, second) = rig.event().await else {
+        panic!("the second message once the permit is back");
+    };
+
+    assert!(rig.no_event().await, "the bytes after it are not parsed");
+    assert_eq!(rig.layer.len(), 1, "the session is open");
+    drop(second);
+    let (_, end) = rig.closed(wire.id).await;
+    assert_eq!(kind(end), CloseKind::SessionRefused);
+});
+
 session_test!(
     a_notification_command_framed_as_an_invoke_is_refused,
     async {

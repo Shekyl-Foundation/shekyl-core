@@ -7,7 +7,7 @@
 
 ## Why
 
-The link layer's per-session share is the largest message a peer may start, plus room for its one-cell messages, and it is the same on every node. It cannot be set while the largest caps are Monero's packet limit (100 MB) and inherited envelopes. Each cap below is replaced by a figure derived from Shekyl's own structure, with a const assertion tying it to that derivation, as `CAP_NEW_TRANSACTIONS`, `CAP_REQUEST_HEADERS` and `CAP_REQUEST_BODIES` already have.
+The link layer's per-session share is the largest message a peer may start, plus room for its one-cell messages (amended 2026-12-21: the sum of the multi-cell caps, plus one one-cell message; `WSZ-4`), and it is the same on every node. It cannot be set while the largest caps are Monero's packet limit (100 MB) and inherited envelopes. Each cap below is replaced by a figure derived from Shekyl's own structure, with a const assertion tying it to that derivation, as `CAP_NEW_TRANSACTIONS`, `CAP_REQUEST_HEADERS` and `CAP_REQUEST_BODIES` already have.
 
 ## The census
 

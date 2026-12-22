@@ -18,6 +18,13 @@ test = false
 doc = false
 bench = false
 
+[[bin]]
+name = "fuzz_receiver"
+path = "fuzz_targets/fuzz_receiver.rs"
+test = false
+doc = false
+bench = false
+
 [workspace]
 
 # Rule 145. This crate is outside the workspace, so it carries the workspace's
