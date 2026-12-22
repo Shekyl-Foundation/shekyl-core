@@ -89,6 +89,7 @@ fips204-0.5.2/src/helpers.rs:122	ca1b3e361c13	loop back-edge over a fixed count 
 fips204-0.5.2/src/helpers.rs:125	833e02d07bcc	loop back-edge over a fixed count (K or L, the 256 coefficients)
 fips204-0.5.2/src/helpers.rs:143	cc5725f51b3d	loop back-edge over a fixed count (K or L, the 256 coefficients)
 fips204-0.5.2/src/helpers.rs:166	dc8187cb6886	loop back-edge over a fixed count (K or L, the 256 coefficients)
+fips204-0.5.2/src/helpers.rs:165	e227d07aa226	loop back-edge of infinity_norm's `for row in w` over the fixed ROW polynomials (K or L), seen in the GUI wallet's MSVC build at 0.5.2 (read 2026-12-22): the jne's flags come only from `cmp $0x1800, %r9`, r9 the row offset stepping 0x400 a row (six rows), and the coefficient arithmetic between it and :166's back-edge is branch-free, neg_mask's black_box going through a stack slot
 fips204-0.5.2/src/high_low.rs:27	dbf8fe118240	loop back-edge over a fixed count (K or L, the 256 coefficients)
 fips204-0.5.2/src/high_low.rs:31	ac40ddd73f67	loop back-edge over a fixed count (K or L, the 256 coefficients)
 shekyl-helioselene/src/field/verified/invert.rs:193	9508bf7475bf	loop back-edge over a constant count (invert's limb loops) or the public constant exponent's bits (sqrt)
