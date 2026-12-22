@@ -21,11 +21,13 @@
 //!
 //! # What the share rests on
 //!
-//! The share bounds what a peer may have open. It is not room for messages
-//! an owner still holds, so the session must not read while an owner holds
-//! a delivered message (Rick, 2026-12-21). The session's reader holds that
-//! today (`shekyl-p2p-session`), and [`Receiver::pause`] is how it tells
-//! the clocks.
+//! Admission charges a message and does not check the share: the share is
+//! what the checks admission does make come to. Each command a peer may
+//! start has at most one unfinished message (transition 6), within its cap
+//! (transition 5), so what is open never passes the sum of the caps. A
+//! delivered message stays charged while an owner holds it, so the session
+//! reads nothing while an owner holds one (Rick, 2026-12-21 and
+//! 2026-12-22: the lease). [`Receiver::pause`] is how it tells the clocks.
 //!
 //! # Memory
 //!
@@ -38,7 +40,7 @@ use std::time::Duration;
 
 use crate::budget::{Account, Cap, Charge, Share};
 use crate::cell::{decode, Cell, CellBody, CellRefusal, Decoded, Flags, MessageId};
-use crate::clock::{total_deadline, Clock, RunningTime, SECOND_CELL_DEADLINE};
+use crate::clock::{second_cell_deadline, total_deadline, Clock, RunningTime};
 use crate::message::{Command, Declared, MessageHeader};
 use crate::table::{CapsInForce, Start};
 
@@ -123,6 +125,13 @@ pub enum Close {
         /// The command.
         command: Command,
     },
+    /// The peer started a second handshake on a session whose handshake
+    /// completed.
+    #[error("the peer started a second handshake, command {}", command.get())]
+    HandshakeAgain {
+        /// The handshake's command.
+        command: Command,
+    },
     /// The message is longer than its command's cap.
     #[error(
         "the peer declared {} bytes of command {}, whose cap is {}",
@@ -141,19 +150,6 @@ pub enum Close {
     CommandOpen {
         /// The command.
         command: Command,
-    },
-    /// The peer's open messages would pass the session's share.
-    #[error(
-        "the peer declared {} bytes beside {charged} charged, past its share of {}",
-        declared.get(), share.bytes()
-    )]
-    OverShare {
-        /// The length it declared.
-        declared: Declared,
-        /// What the session was charged already.
-        charged: u64,
-        /// The share.
-        share: Share,
     },
     /// A reply is not the command its request asks for.
     #[error("the peer answered with command {}, not {}", got.get(), expected.get())]
@@ -226,9 +222,12 @@ pub enum Close {
 }
 
 impl Close {
-    /// The transition of `LINK_LAYER_LAYOUT.md` §5 this cause is. The rule
-    /// that only the handshake is admitted before it completes stands where
-    /// a peer-started command is judged, transition 4.
+    /// The transition of `LINK_LAYER_LAYOUT.md` §5 this cause is. The rules
+    /// that only the handshake is admitted before it completes, and that it
+    /// is not started again after, stand where a peer-started command is
+    /// judged, transition 4. Transition 7, the share check, is retired
+    /// (2026-12-22): the share follows from transitions 5 and 6 and the
+    /// lease, so no cell can fail it.
     #[must_use]
     pub const fn transition(&self) -> u8 {
         match self {
@@ -236,10 +235,10 @@ impl Close {
             Self::AlreadyOpen { .. } => 3,
             Self::UnknownCommand { .. }
             | Self::StartedReply { .. }
-            | Self::BeforeHandshake { .. } => 4,
+            | Self::BeforeHandshake { .. }
+            | Self::HandshakeAgain { .. } => 4,
             Self::OverCap { .. } => 5,
             Self::CommandOpen { .. } => 6,
-            Self::OverShare { .. } => 7,
             Self::WrongReply { .. } | Self::OverEntitled { .. } => 9,
             Self::Unrequested { .. } => 10,
             Self::NotOpen { .. } => 11,
@@ -261,12 +260,43 @@ pub struct Entitlement {
     pub within: Duration,
 }
 
-/// A request's id is already waiting for a reply.
+/// The most requests this node may have awaiting their replies on one
+/// session at once, a reply that has opened included: R.
+///
+/// **PROVISIONAL**, a local figure counted from what this node's owners may
+/// have outstanding to one session today, until the session sends their
+/// requests through the table (`WSZ-8` step 3). It is not a protocol
+/// figure: a peer cannot see it. It counts in N, the messages a link may
+/// carry at once ([`crate::CapsInForce::turns`]).
+///
+/// Counted at dev `6aceb8af8d`, after the handshake (before it, the one
+/// handshake request is all there is):
+///
+/// - 1002, the timed sync: 1 (the session's one invoke).
+/// - 2010, the pool refill: 1 (one round for the node).
+/// - 2011, headers: 2 (the node's extending request and the session's
+///   follow-up). A request chain sync withdraws when its chain moves stays
+///   in the table until its reply or deadline, within this count.
+/// - 2013, bodies: 1 (a session holds one span).
+/// - 2016, bundle bodies: 4 (`AWAITING_PER_SESSION`).
+/// - 2009, missing transactions: 4. Nothing bounds these today; four is
+///   `AWAITING_PER_SESSION`'s assumption, a tip and a brief reorg.
+pub const REQUEST_TABLE_CAPACITY: usize = 1 + 1 + 2 + 1 + 4 + 4;
+const _: () = assert!(REQUEST_TABLE_CAPACITY == 13);
+
+/// Why [`Receiver::request_sent`] took no request. Nothing is charged.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
-#[error("request {} already awaits a reply", id.get())]
-pub struct IdInUse {
-    /// The id.
-    pub id: MessageId,
+pub enum RequestRefused {
+    /// The id is already waiting for a reply.
+    #[error("request {} already awaits a reply", id.get())]
+    IdInUse {
+        /// The id.
+        id: MessageId,
+    },
+    /// The session already has [`REQUEST_TABLE_CAPACITY`] requests awaiting
+    /// replies. The owner holds this one back until one is answered.
+    #[error("the session already has {REQUEST_TABLE_CAPACITY} requests awaiting replies")]
+    Full,
 }
 
 /// One request awaiting its reply, charged since it was sent.
@@ -386,8 +416,8 @@ struct Session {
 /// The bytes a session is charged now, on each of its accounts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Charged {
-    /// For the messages its peer started. Never over the share it was
-    /// admitted under.
+    /// For the messages its peer started. Never over the share, while the
+    /// session reads nothing as an owner holds a delivered message.
     pub started: u64,
     /// For the replies this node asked for, opened or not.
     pub requested: u64,
@@ -457,20 +487,25 @@ impl Receiver {
     ///
     /// # Errors
     ///
-    /// [`IdInUse`] when `id` still awaits a reply or its reply is
-    /// unfinished. A closed session takes the request and forgets it: its
-    /// reply will not come.
+    /// [`RequestRefused::IdInUse`] when `id` still awaits a reply or its
+    /// reply is unfinished, and [`RequestRefused::Full`] when the session
+    /// already has [`REQUEST_TABLE_CAPACITY`] requests awaiting replies.
+    /// Either way nothing is charged. A closed session takes the request
+    /// and forgets it: its reply will not come.
     pub fn request_sent(
         &mut self,
         id: MessageId,
         entitlement: Entitlement,
         now: Duration,
-    ) -> Result<(), IdInUse> {
+    ) -> Result<(), RequestRefused> {
         let Ok(session) = &mut self.session else {
             return Ok(());
         };
         if session.requests.0.contains_key(&id) || session.replies.contains_key(&id) {
-            return Err(IdInUse { id });
+            return Err(RequestRefused::IdInUse { id });
+        }
+        if session.requests.0.len() + session.replies.len() >= REQUEST_TABLE_CAPACITY {
+            return Err(RequestRefused::Full);
         }
         let Entitlement {
             reply,
@@ -530,6 +565,19 @@ impl Receiver {
     pub fn next_deadline(&self) -> Option<Duration> {
         let session = self.session.as_ref().ok()?;
         session.clock.when(session.first_deadline()?)
+    }
+
+    /// The share the session's peer is admitted under now: the handshake's
+    /// cap until it completes, and the sum of every startable command's cap
+    /// after. `None` once the session has closed.
+    #[must_use]
+    pub fn share(&self) -> Option<Share> {
+        let session = self.session.as_ref().ok()?;
+        Some(if session.established {
+            session.caps.share()
+        } else {
+            session.caps.before_handshake()
+        })
     }
 
     /// What the session is charged now, delivered messages an owner still
@@ -622,7 +670,7 @@ impl Session {
         }
     }
 
-    /// Transitions 3 to 8: the peer starts message `id`.
+    /// Transitions 3 to 8 (7 retired): the peer starts message `id`.
     fn admit(
         &self,
         now: Duration,
@@ -638,6 +686,9 @@ impl Session {
         // 4.
         if !self.established && command != self.caps.handshake() {
             return Err(Close::BeforeHandshake { command });
+        }
+        if self.established && command == self.caps.handshake() {
+            return Err(Close::HandshakeAgain { command });
         }
         let cap = match self.caps.start(command) {
             Start::Under(cap) => cap,
@@ -660,23 +711,15 @@ impl Session {
         {
             return Err(Close::CommandOpen { command });
         }
-        // 7.
-        let share = self.caps.share();
-        let Some(charge) = account.charge_within(declared, share) else {
-            return Err(Close::OverShare {
-                declared,
-                charged: account.charged(),
-                share,
-            });
-        };
-        // 8.
+        // 7 is retired. 8.
         let admitted = self.clock.at(now);
+        let turns = self.caps.turns();
         Ok(Open {
             header,
             payload: Vec::new(),
-            charge,
-            deadline: admitted.after(total_deadline(declared)),
-            second_cell: Some(admitted.after(SECOND_CELL_DEADLINE)),
+            charge: account.charge(declared),
+            deadline: admitted.after(total_deadline(declared, turns)),
+            second_cell: Some(admitted.after(second_cell_deadline(turns))),
         })
     }
 

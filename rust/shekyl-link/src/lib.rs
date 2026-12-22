@@ -63,8 +63,11 @@ pub use cell::{
     NON_FINAL_BODY_FLOOR,
 };
 pub use clock::{
-    total_deadline, RunningTime, DEADLINE_ALLOWANCE, MESSAGE_FLOOR_RATE, SECOND_CELL_DEADLINE,
+    second_cell_deadline, total_deadline, RunningTime, DEADLINE_ALLOWANCE, LINK_FLOOR_RATE,
 };
 pub use message::{Command, Declared, MessageHeader, MESSAGE_HEADER_LEN};
-pub use receive::{Charged, Close, Entitlement, Event, IdInUse, Message, Received, Receiver};
+pub use receive::{
+    Charged, Close, Entitlement, Event, Message, Received, Receiver, RequestRefused,
+    REQUEST_TABLE_CAPACITY,
+};
 pub use table::{CapRule, CapsInForce, CommandRow, CommandTable, Kind};

@@ -99,21 +99,19 @@ impl Clock {
     }
 }
 
-/// The bytes a second a message's total deadline allows for.
+/// The bytes a second the slowest link an honest peer is on carries,
+/// over the managed Tor (`WSZ-5`, amended 2026-12-22).
 ///
-/// **PROVISIONAL**, a placeholder at chain sync's deadline rate
-/// (`shekyl_levin::SYNC_RATE_FLOOR`, held equal there) until the platform
-/// tests on the built layer set it (`WSZ-8` step 5; `BA-T52`). The
-/// acceptance condition is Rick's, 2026-12-06: an honest Tor peer passes.
-///
-/// Chain sync's rate was read on whole responses, each alone on its stream.
-/// Here open messages take turns, one cell each (`WSZ-7`), so a message
-/// gets the link's rate divided by how many are open. What the platform
-/// tests must read is that figure.
-pub const MESSAGE_FLOOR_RATE: u64 = 8 * 1024;
+/// **PROVISIONAL**, a placeholder at chain sync's rate until the platform
+/// tests on the built layer set it (`WSZ-8` step 5; `BA-T52`, with every
+/// message open over the managed Tor). The acceptance condition is Rick's,
+/// 2026-12-06: an honest Tor peer passes. It is the link's rate, not one
+/// message's: open messages take byte-fair turns (`WSZ-7`), so each of the
+/// N a link can carry at once gets this divided by N.
+pub const LINK_FLOOR_RATE: u64 = 8 * 1024;
 
-/// What a message's total deadline adds to its declared length at
-/// [`MESSAGE_FLOOR_RATE`]: the link's round trips and stalls, which its
+/// What a message's deadlines add to its bytes at its share of
+/// [`LINK_FLOOR_RATE`]: the link's round trips and stalls, which its
 /// length does not count.
 ///
 /// **PROVISIONAL**, until `BA-T52`. Over the managed Tor the slowest body
@@ -121,27 +119,38 @@ pub const MESSAGE_FLOOR_RATE: u64 = 8 * 1024;
 /// request to arrival; this is about four times that.
 pub const DEADLINE_ALLOWANCE: Duration = Duration::from_secs(30);
 
-/// How long after its first cell a message's second must arrive.
-///
-/// **PROVISIONAL**, until `BA-T52`. A cell of 65,535 bytes takes 8 s at
-/// [`MESSAGE_FLOOR_RATE`], and every other open message may send one first.
-/// This is room for eleven such cells and the allowance.
-pub const SECOND_CELL_DEADLINE: Duration = Duration::from_secs(120);
-
-// The second-cell deadline leaves an honest peer at least its own cell and
-// the allowance.
-const _: () = assert!(
-    SECOND_CELL_DEADLINE.as_secs()
-        >= DEADLINE_ALLOWANCE.as_secs() + (MAX_CELL_LEN as u64).div_ceil(MESSAGE_FLOOR_RATE)
-);
+/// How long `bytes` take at a `turns`-th of [`LINK_FLOOR_RATE`], to the
+/// nanosecond and rounded up, and [`DEADLINE_ALLOWANCE`].
+#[allow(clippy::cast_possible_truncation)] // Each guarded by the line above it.
+const fn at_floor(bytes: u64, turns: usize) -> Duration {
+    const NANOS: u128 = 1_000_000_000;
+    // `u32::MAX` bytes, times any `usize` turns, times 10⁹, fits `u128`.
+    let nanos = (bytes as u128 * turns as u128 * NANOS).div_ceil(LINK_FLOOR_RATE as u128);
+    let secs = nanos / NANOS;
+    let secs = if secs > u64::MAX as u128 {
+        u64::MAX
+    } else {
+        secs as u64
+    };
+    // Under 10⁹, so it fits `u32`.
+    let sub = (nanos % NANOS) as u32;
+    Duration::new(secs, sub).saturating_add(DEADLINE_ALLOWANCE)
+}
 
 /// How long a message of `declared` bytes has from its admission to its
-/// last cell: its length at [`MESSAGE_FLOOR_RATE`], to the nanosecond and
-/// rounded up, and [`DEADLINE_ALLOWANCE`].
+/// last cell, on a link that may carry `turns` messages at once (N = K + R,
+/// `WSZ-5`, amended 2026-12-22): its length at a `turns`-th of
+/// [`LINK_FLOOR_RATE`], and [`DEADLINE_ALLOWANCE`].
 #[must_use]
-pub const fn total_deadline(declared: Declared) -> Duration {
-    const NANOS: u64 = 1_000_000_000;
-    // `u32::MAX` bytes times 10⁹ fits `u64`.
-    let nanos = (declared.get() as u64 * NANOS).div_ceil(MESSAGE_FLOOR_RATE);
-    Duration::from_nanos(nanos).saturating_add(DEADLINE_ALLOWANCE)
+pub const fn total_deadline(declared: Declared, turns: usize) -> Duration {
+    at_floor(declared.get() as u64, turns)
+}
+
+/// How long after its first cell a message's second must arrive, on a link
+/// that may carry `turns` messages at once: one largest cell from each of
+/// them at [`LINK_FLOOR_RATE`], and [`DEADLINE_ALLOWANCE`]. Every other
+/// open message may send its turn first.
+#[must_use]
+pub const fn second_cell_deadline(turns: usize) -> Duration {
+    at_floor(MAX_CELL_LEN as u64, turns)
 }

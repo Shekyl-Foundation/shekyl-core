@@ -5,14 +5,15 @@
 
 //! What admission turns a [`Declared`] into (`LINK_LAYER_LAYOUT.md` §7).
 //!
-//! Admission takes a message's [`Declared`] length, its command's [`Cap`]
-//! and the session's [`Share`], and mints the [`Charge`] the message owns.
+//! Admission takes a message's [`Declared`] length and its command's
+//! [`Cap`], and mints the [`Charge`] the message owns. The session's
+//! [`Share`] is what those charges can come to.
 //! Dropping the charge is the release (§5, transition 15), so a charge can
 //! be neither leaked nor released twice.
 //!
 //! A session has two accounts. One holds the messages the peer starts, and
-//! the share bounds it. The other holds the replies this node asked for:
-//! its own request table bounds it, so no share does (`WSZ-4`, `WSZ-6`).
+//! the share is what it can come to. The other holds the replies this node
+//! asked for: its own request table bounds it (`WSZ-4`, `WSZ-6`).
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -63,15 +64,16 @@ impl Cap {
     }
 }
 
-/// The most declared bytes one session's peer may have charged at once
-/// (`WSZ-4`; Rick, 2026-12-21).
+/// The most declared bytes one session's peer can have charged at once
+/// (`WSZ-4`, amended 2026-12-22).
 ///
-/// It is the sum of the caps in force of the multi-cell commands a peer may
-/// start, plus the largest one-cell command's cap. So every command K
-/// allows can be open at its cap at once with a one-cell message beside
-/// them, and a peer that sends each one-cell message whole never reaches
-/// it. One cut into smaller cells stays open too, and is charged beside
-/// the rest.
+/// Once the handshake is done it is the sum of the caps in force of every
+/// command a peer may start; before, the handshake's cap. Admission does
+/// not check it. It follows from the checks that admission does make: one
+/// unfinished message a command (transition 6), each within its command's
+/// cap (transition 5), and nothing read while an owner holds a delivered
+/// message (the session's lease). It is the session's memory figure, the
+/// one the node's session ceiling multiplies.
 ///
 /// It is computed by rule from the caps in force
 /// ([`crate::CapsInForce::share`]), so it is the same on every node at the
@@ -81,17 +83,13 @@ impl Cap {
 pub struct Share(u64);
 
 impl Share {
-    /// The share of a session under these caps: each multi-cell command's,
-    /// and the one-cell commands', of which the largest counts.
+    /// The share of a session under these caps, one for each command a
+    /// peer may start.
     ///
     /// The sum fits: a cap is at most `u32::MAX`, and a table holds far
     /// fewer than 2³² commands.
-    pub(crate) fn of(
-        multi_cell: impl Iterator<Item = Cap>,
-        one_cell: impl Iterator<Item = Cap>,
-    ) -> Self {
-        let bytes = |cap: Cap| u64::from(cap.largest().get());
-        Self(multi_cell.map(bytes).sum::<u64>() + one_cell.map(bytes).max().unwrap_or(0))
+    pub(crate) fn of(caps: impl Iterator<Item = Cap>) -> Self {
+        Self(caps.map(|cap| u64::from(cap.largest().get())).sum())
     }
 
     /// The share in bytes.
@@ -121,21 +119,6 @@ impl Account {
             declared,
             account: Arc::clone(self),
         }
-    }
-
-    /// Charge `declared` if the account stays within `share` with it.
-    /// `None` when it does not, and nothing is charged.
-    ///
-    /// One receiver charges an account and any owner may release from it.
-    /// A release between the read and the charge only makes room, so the
-    /// account never passes the share.
-    pub(crate) fn charge_within(
-        self: &Arc<Self>,
-        declared: Declared,
-        share: Share,
-    ) -> Option<Charge> {
-        let after = self.charged().checked_add(u64::from(declared.get()))?;
-        (after <= share.bytes()).then(|| self.charge(declared))
     }
 }
 

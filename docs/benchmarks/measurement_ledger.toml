@@ -107,7 +107,10 @@
 #                                    stale when there is none.
 #   derived from rows that are here  `ADOPTED_PROPAGATION_TIMEOUT_SECS`, from
 #                                    the transit, fluff-return and verify
-#                                    cells.
+#                                    cells; the link layer's total and
+#                                    second-cell deadlines, from
+#                                    `link_floor_rate`,
+#                                    `link_deadline_allowance_s` and N.
 #   Tor's protocol, not device work  `P2P_ANON_FAILED_ADDR_FORGET_SECONDS`,
 #                                    `P2P_DEFAULT_SOCKS_CONNECT_TIMEOUT`
 #                                    (BA-Q13).
@@ -2524,14 +2527,14 @@ spec = [
 ]
 
 [[constant]]
-name = "link_message_floor_rate"
+name = "link_floor_rate"
 defined_in = "rust/shekyl-link/src/clock.rs"
-needle = "pub const MESSAGE_FLOOR_RATE: u64 = 8 * 1024;"
+needle = "pub const LINK_FLOOR_RATE: u64 = 8 * 1024;"
 measured_by = ["BA-T52"]
 status = "unmeasured"
 compiler_built = false
-compiler_independent_reason = "The bytes a second one message gets on a Tor or clearnet link: set by the link and by how many messages share it, not by codegen."
-carrier = "BA-T52. PROVISIONAL (2026-12-21): chain sync's deadline rate, SYNC_RATE_FLOOR, which was set for one response alone on its stream. Open messages take turns on a link (WSZ-7), so one message gets the link's rate divided by how many are open; the run reads that figure. Owner: the link layer."
+compiler_independent_reason = "The bytes a second the slowest honest Tor link carries: set by the link and the Tor network, not by codegen."
+carrier = "BA-T52. PROVISIONAL (2026-12-22): starts at chain sync's 8 KiB/s and is no longer held equal to it. It is the link's rate, not one message's: open messages take byte-fair turns (WSZ-7), so each of the N = K + R a link carries gets an N-th, and the run reads the link with N open over the managed Tor. Owner: the link layer."
 path_set = "link-deadlines"
 disposition = "floor"
 
@@ -2548,13 +2551,13 @@ path_set = "link-deadlines"
 disposition = "floor"
 
 [[constant]]
-name = "link_second_cell_deadline_s"
-defined_in = "rust/shekyl-link/src/clock.rs"
-needle = "pub const SECOND_CELL_DEADLINE: Duration = Duration::from_secs(120);"
+name = "link_request_table_capacity"
+defined_in = "rust/shekyl-link/src/receive.rs"
+needle = "pub const REQUEST_TABLE_CAPACITY: usize = 1 + 1 + 2 + 1 + 4 + 4;"
 measured_by = ["BA-T52"]
 status = "unmeasured"
 compiler_built = false
-compiler_independent_reason = "The wait for a message's second cell on a Tor or clearnet link: set by the link and by the other messages open on it, not by codegen."
-carrier = "BA-T52. PROVISIONAL (2026-12-21): room for eleven of the largest cells at the floor rate, 8 s each, and the allowance. Owner: the link layer."
+compiler_independent_reason = "How many requests this node's owners keep awaiting replies on one session: a count of their own bounds, not a time codegen sets."
+carrier = "BA-T52. PROVISIONAL (2026-12-22): R, counted from what this node's owners may have outstanding to one session at dev 6aceb8af8d (1002: 1, 2010: 1, 2011: 2, 2013: 1, 2016: 4), and 4 for 2009, which nothing bounds today. It counts in N, so the run opens N = K + R messages. The session on cells sends the owners' requests through the table (WSZ-8 step 3), and the count is redone from their wired bounds. Owner: the link layer."
 path_set = "link-deadlines"
 disposition = "floor"

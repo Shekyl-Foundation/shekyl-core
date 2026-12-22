@@ -1,6 +1,6 @@
-# Link layer: cell layout and receive-state table (draft 3, 2026-12-21)
+# Link layer: cell layout and receive-state table (draft 4, 2026-12-22)
 
-**Status: OPEN — draft 3 (2026-12-21): the share's rule and its precondition, as Rick ruled them with slice 2.** The cell codec (slice 1, as of 2026-12-07, #1654; [`LINK_LAYER_SLICE_1_BRIEF.md`](LINK_LAYER_SLICE_1_BRIEF.md)) and the receive side of §4 and §5 (slice 2, as of 2026-12-21) are built in `rust/shekyl-link`. No session uses either yet, and every measured figure is provisional. It implements rulings `WSZ-0` to `WSZ-7` of [`WIRE_SIZE_SYSTEM.md`](WIRE_SIZE_SYSTEM.md) with their amendments and adds nothing to them. Draft 1 (2026-11-21) left eight points open; Rick ruled them on 2026-12-06 (§6). Read at dev `736a8eacc3`; the file and line citations are at that commit.
+**Status: OPEN — draft 4 (2026-12-22): the share is every startable command's cap and no longer a check, K counts every startable command, the deadlines are read at an N-th of the link's rate, and the lease (Rick, 2026-12-22).** The cell codec (slice 1, as of 2026-12-07, #1654; [`LINK_LAYER_SLICE_1_BRIEF.md`](LINK_LAYER_SLICE_1_BRIEF.md)) and the receive side of §4 and §5 (slice 2, as of 2026-12-21) are built in `rust/shekyl-link`. No session uses either yet, and every measured figure is provisional. It implements rulings `WSZ-0` to `WSZ-7` of [`WIRE_SIZE_SYSTEM.md`](WIRE_SIZE_SYSTEM.md) with their amendments and adds nothing to them. Draft 1 (2026-11-21) left eight points open; Rick ruled them on 2026-12-06 (§6). Read at dev `736a8eacc3`; the file and line citations are at that commit.
 
 Order of work is ruled (`WSZ-8`, Rick, 2026-11-21): #1489 lands as the interim bound; this design goes to the repo as a draft PR; the build follows in slices with provisional figures; the texture run on alpha.12 is the "before" reading; CPU and platform tests set the measured figures; the texture run is repeated on the new wire; the Noise flip follows on the final wire.
 
@@ -65,8 +65,8 @@ Checks run in the order listed. "Close" means close the session and release ever
 3. The id is Open: close.
 4. The command is unknown, or is a reply command: close.
 5. `declared` exceeds the command's cap (chain-state caps supplied by the session layer): close.
-6. A message of the same command is already Open: close, whether or not this cell carries `LAST`. A one-cell message does not stay Open, and it still closes the session while one of its command is unfinished (`WSZ-6`, amended 2026-12-07). K is the number of peer-started commands whose cap exceeds what one cell carries. It is the most peer-started entries one session holds at once when a message that fits one cell is sent in one; a sender may cut it smaller (`WSZ-1`), and it is then an entry of its own command.
-7. The session's share cannot cover `declared`: close.
+6. A message of the same command is already Open: close, whether or not this cell carries `LAST`. A one-cell message does not stay Open, and it still closes the session while one of its command is unfinished (`WSZ-6`, amended 2026-12-07). K is the number of commands a peer may start once the handshake is done, whatever their caps (`WSZ-6`, amended 2026-12-22): a message that fits one cell may be cut smaller (`WSZ-1`), and is then Open like any other.
+7. **Retired 2026-12-22** (Rick): the share check. Transitions 5 and 6 and the lease (§5, "Clocks") already keep what a peer has charged within the share, so no cell could fail it. The number is not reused.
 8. Otherwise charge `declared`, set the total deadline and the second-cell deadline, enter Open.
 
 **`OPEN` with `REPLY`**
@@ -81,9 +81,18 @@ Checks run in the order listed. "Close" means close the session and release ever
 
 **Clocks** (neither runs while an owner holds the session's permit)
 
-The session does not read while an owner holds a delivered message. **RULED 2026-12-21 (Rick):** this is an invariant with a test, because the share rests on it (§6, item 3): the share is room for the messages a peer may have open, not for messages owners still hold. A delivered message carries the session's one permit, and the reader takes the permit before it parses. `nothing_is_parsed_while_an_owner_holds_a_message` (`rust/shekyl-p2p-session/tests/sessions/dispatch.rs`) holds it on today's reader, and the session keeps that test when it moves onto cells.
+The session does not read while an owner holds a delivered message. **RULED 2026-12-21 (Rick):** this is an invariant with a test, because the share rests on it (§6, item 3): the share is room for the messages a peer may have open, not for messages owners still hold. A delivered message carries the session's one permit, and the reader takes the permit before it parses. `nothing_is_parsed_while_an_owner_holds_a_message` (`rust/shekyl-p2p-session/tests/sessions/dispatch.rs`) holds it on today's reader.
 
-Both deadlines are fixed when the message is admitted, and no arriving byte moves either. The total is `declared` at a floor rate, plus an allowance (`total_deadline` in `rust/shekyl-link/src/clock.rs`). The rate, the allowance and the second-cell deadline are provisional until `BA-T52` ([`BENCHMARK_ALIGNMENT.md`](BENCHMARK_ALIGNMENT.md)); the condition they must meet is that an honest Tor peer passes (Rick, 2026-12-06).
+**The lease. RULED 2026-12-22 (Rick), built with the session on cells (`WSZ-8` step 3):**
+- The owner's `Taken` owns the delivered message's `Charge`. Holding the message's bytes is holding the session's one permit, and dropping either drops both. `SESSION_QUEUE_DEPTH` stays 1. The session pauses the receiver's clocks when it hands a lease out and resumes them when the lease drops, and the test above moves onto the lease.
+- **The owner rule.** An owner keeps a lease only while it waits on local work: the pool judging a transaction batch, the store serving a request, a bundle judged against the tip. Otherwise it moves the bytes under its own bound and drops the lease, as the relay does with a batch while the node is behind. Each owner has a test of its rule.
+- **The hold time** is reported per command in the session's metrics. It is the measurement a slot per command would be reconsidered on.
+
+Both deadlines are fixed when the message is admitted, and no arriving byte moves either (`rust/shekyl-link/src/clock.rs`). **Amended 2026-12-22 (Rick):** a link carries at most N messages at once in one direction, N = K + R, the K commands a peer may start and the R requests this node may have awaiting replies (`REQUEST_TABLE_CAPACITY`). Open messages take byte-fair turns (`WSZ-7`), so each gets an N-th of the link's rate:
+- the total deadline is `declared` × N ÷ `LINK_FLOOR_RATE`, plus the allowance;
+- the second-cell deadline is N × `MAX_CELL_LEN` ÷ `LINK_FLOOR_RATE`, plus the allowance: a turn of every other open message may come first.
+
+Only the rate and the allowance are measured, by `BA-T52` ([`BENCHMARK_ALIGNMENT.md`](BENCHMARK_ALIGNMENT.md)) with N messages open over the managed Tor. Both are provisional until then; the condition they must meet is that an honest Tor peer passes (Rick, 2026-12-06). R is a local figure, provisional until the session sends its owners' requests through the table.
 
 13. A peer-started entry passes its second-cell or total deadline: close.
 14. A request's deadline passes before its reply has been delivered, whether the reply opened or not: close (closed on expiry).
@@ -93,7 +102,9 @@ Both deadlines are fixed when the message is admitted, and no arriving byte move
 15. The owner drops a delivered message: release its charge.
 16. The session ends: release everything.
 
-**Before the handshake completes,** only the handshake command is admitted, at its own derived cap (`CAP_HANDSHAKE`, `rust/shekyl-levin/src/ingress.rs:121`). This replaces the 256 KiB pre-handshake limit.
+**Before the handshake completes,** only the handshake command is admitted, at its own derived cap (`CAP_HANDSHAKE`, `rust/shekyl-levin/src/ingress.rs:121`). This replaces the 256 KiB pre-handshake limit. **Once it completes** (2026-12-22), a peer that starts the handshake again closes at its opening cell, under a cause of its own; both stand at transition 4.
+
+**The request table** holds at most R requests awaiting replies, those whose replies have opened included (2026-12-22). A request past R is refused before it is sent and charges nothing; the owner holds it back, and no session closes.
 
 ## 6. Draft 1's open points — RULED 2026-12-06 (Rick)
 
@@ -101,12 +112,13 @@ Draft 1 left eight points open for review. Rick walked them on 2026-12-06; the r
 
 1. **Refusal signal (`WSZ-4`).** Fell away with item 3: nothing is refused any more, so nothing is signalled (2026-12-06).
 2. **Id width.** **RULED 2026-12-06:** 4 bytes. Ids never wrap in practice, so no rule has to tell an old id from a new one; 2 bytes would save under 1 % of a link's bytes and let a late reply aim at a newer request.
-3. **One-cell messages and the share.** **RULED 2026-12-06:** the share is a protocol figure, not a local setting. A peer past its share is closed (transition 7), as a second unfinished message of one command closes it (transition 6); an honest peer never reaches it. Amends `WSZ-4`. **RULED 2026-12-21 (Rick), what it is:**
-   - **The sum.** The share is the sum of the caps in force of the multi-cell commands a peer may start, plus room for one held one-cell message, the largest there is. K lets every one of those commands be open at once, each at its cap, so a smaller share closes an honest peer. The room beside them is for one one-cell message sent whole; two one-cell commands cut into smaller cells, open beside every multi-cell command at its cap, pass it. Rejected: the largest message plus that room.
-   - **By rule.** It is computed from the session's caps in force, the advertised tip's floor included. So it is the same on every node at the same advertised tip, and it is neither a constant nor a setting. When a cap moves the share moves; one that shrinks under what is already charged closes nothing and bounds the next admission.
-   - **Its precondition** is that the session does not read while an owner holds a delivered message (§5, "Clocks").
+3. **One-cell messages and the share.** **RULED 2026-12-06:** the share is a protocol figure, not a local setting. Amends `WSZ-4`. **RULED 2026-12-21 and 2026-12-22 (Rick), what it is:**
+   - **The sum.** Once the handshake is done the share is the sum of the caps in force of every command a peer may start; before, it is the handshake's cap. K lets every one of those commands be open at once, each at its cap, a one-cell command cut smaller included (`WSZ-1`), so nothing smaller holds an honest peer. Rejected: the largest message plus room for one-cell messages (2026-12-21), and the multi-cell caps plus one held one-cell message (2026-12-21, reversed 2026-12-22: two one-cell commands cut smaller pass it).
+   - **Not a check (2026-12-22).** Transitions 5 and 6 and the lease keep what a peer has charged within the sum, so a cell judged against it could never fail. Transition 7 is retired. The share stays as the session's derived memory figure, the one this node's session ceiling multiplies.
+   - **By rule.** It is computed from the session's caps in force, the advertised tip's floor included. So it is the same on every node at the same advertised tip, and it is neither a constant nor a setting. When a cap moves the share moves; one that shrinks under what is already charged closes nothing.
+   - **Its precondition** is the lease: the session does not read while an owner holds a delivered message (§5, "Clocks").
 
-   The table is `LINK_COMMANDS` (`rust/shekyl-levin/src/link_commands.rs`): 2002, 2008, 2010 and 2015 take several cells, so K is 4, and the build stops if a cap moves it. At a tip with no archival section the share is 6,063,242 bytes; the caps of 2008 and 2015 grow it with the chain.
+   The table is `LINK_COMMANDS` (`rust/shekyl-levin/src/link_commands.rs`): 1002, 2002, 2008, 2009, 2010, 2011, 2013, 2015 and 2016 may be started once the handshake is done, so K is 9, and the build stops if the set moves it. At a tip with no archival section the share is 6,085,604 bytes; the caps of 2008 and 2015 grow it with the chain.
 4. **What the charge counts.** **RULED 2026-12-06:** wire bytes, the message's `declared` length. Decoding's extra memory is a derived upper-bound multiple per command, with a test that decodes each command's largest legal message; the multiple sets node-wide memory, never the share.
 5. **Discarding and K.** Closed by item 3 (2026-12-06); items 6 and 7 then deleted Discarding.
 6. **A reply whose deadline passes mid-flight.** **RULED 2026-12-06:** the session closes (transition 14), as a missed deadline on a message the peer started does (transition 13). Amends `WSZ-5`.
@@ -117,7 +129,7 @@ Draft 1 left eight points open for review. Rick walked them on 2026-12-06; the r
 
 Levin's caps are bare `u64` values compared with `min`, with `u64::MAX` standing for "no cap" (`rust/shekyl-levin/src/ingress.rs`, `ingress_payload_cap`; `reader.rs`, `limit_for`). That shape is the C++ one carried over. The link layer does not repeat it:
 
-- `Declared`, `Cap` and `Charge` are distinct types. A `Declared` becomes a `Charge` only through admission, which takes the command's `Cap` and the session's share.
+- `Declared`, `Cap` and `Charge` are distinct types. A `Declared` becomes a `Charge` only through admission, which takes the command's `Cap`.
 - No value means "unlimited". Every command has a `Cap`; a chain-state cap is supplied, never defaulted.
 - A delivered message owns its `Charge`, and dropping it is the release (rule 118), so a charge cannot be leaked or released twice. `Charge` is not `Clone`, and only admission makes one.
 
@@ -125,5 +137,5 @@ Levin's caps are bare `u64` values compared with `min`, with `u64::MAX` standing
 
 - The session on cells: request ids through the session and chain sync (`WSZ-8` step 3, slice 3), and Levin's deletion after it.
 - The send scheduler and its speed-up curve.
-- The measured figures: F, the piece size and the three deadline figures. The share is not one of them (§6, item 3).
+- The measured figures: F, the piece size, and the link's floor rate and allowance the deadlines are read at. The share and N are not among them (§5, "Clocks"; §6, item 3).
 - The memory multiple of decoding, one per command (§6, item 4).
