@@ -516,9 +516,14 @@ async fn a_rescan_after_the_gate_refuses_the_read_until_it_is_back_at_the_tip() 
         "no reset since the gate"
     );
 
+    // Held, so the leg cannot scan back to the tip before the read below:
+    // there the pass answers, and rightly.
+    let scan_back = rig.daemon.hold_block_fetch_at(COUNT / 2);
     Engine::reset_for_rescan(&rig.engine)
         .await
         .expect("the reset");
+    rig.advance(COUNT).await;
+    within("the scan back being under way", scan_back.reached()).await;
     match pass.check(&*rig.engine.read().await) {
         Err(TipRefusal::Behind {
             wallet_height,
@@ -535,7 +540,7 @@ async fn a_rescan_after_the_gate_refuses_the_read_until_it_is_back_at_the_tip() 
         other => panic!("a reset after the gate refuses the read: {other:?}"),
     }
 
-    rig.advance(COUNT).await;
+    scan_back.release();
     within("the scan back to the tip", async {
         while rig.wallet_count().await < COUNT {
             tokio::time::sleep(Duration::from_millis(10)).await;
