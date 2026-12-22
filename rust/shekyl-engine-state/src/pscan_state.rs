@@ -40,7 +40,10 @@ use shekyl_units::AtomicUnits;
 use crate::error::WalletLedgerError;
 use crate::pscan_cursor::PScanCursor;
 
-/// Schema version of the durable P-scan state. **v13** gives
+/// Schema version of the durable P-scan state. **v14** keeps the amount each
+/// bond-post locked ([`BondPostRecord::bonded_total`]): a market bond locks
+/// one floor per shard, so the count of bonds no longer says the principal. A
+/// v13 file is refused and the P-scan re-runs from genesis. **v13** gives
 /// [`PFundingOutputRecord`] its `tx_hash`: a bond plan reserves the output
 /// its own funding send paid, told from any other coin at the persona's
 /// address by the transaction that created it (`MARKET_STAKE_ENTRY.md`
@@ -93,7 +96,7 @@ use crate::pscan_cursor::PScanCursor;
 /// migration at any step: pre-genesis, a version mismatch means re-scan (rule 15).
 /// Distinct from the inner [`PScanCursor`]'s own version (nested, like the wallet
 /// ledger over its sub-blocks).
-pub const PSCAN_STATE_VERSION: u32 = 13;
+pub const PSCAN_STATE_VERSION: u32 = 14;
 
 /// Diagnostic name of this block. `crate::version_gate::gate_leading_version`
 /// stamps it on [`WalletLedgerError::UnsupportedBlockVersion`] when the outer
@@ -203,6 +206,10 @@ pub struct BondPostRecord {
     /// (`shekyl_wire::transaction::is_join_market_post_kind`); `0` is the
     /// retired keyless byte, not a bond. Reinstate is `1`, Release is `2`.
     pub post_kind: u8,
+    /// The post's `bonded_total_atomic`: for a JoinMarket, what the bond
+    /// locks. Consensus checked it against the shards the post names, so the
+    /// wallet reads it rather than pricing the bond again.
+    pub bonded_total: AtomicUnits,
 }
 
 impl std::fmt::Debug for BondPostRecord {
@@ -392,7 +399,7 @@ pub struct PScanState {
     /// `P`'s own posting.
     bond_post_matches: Vec<BondPostRecord>,
     /// Per-output funding-discovery records (WI-2 D-A1) — the `P`-local output
-    /// set bond assembly and the drain planner select funding from (the
+    /// set bond assembly and the drain take their coins from (the
     /// "steady-state funding-output discovery" reader of
     /// `ARCHIVAL_BOND_PR2_CHAIN.md` §3.6 reader (a)). Ordered by scan (height,
     /// then gindex); discovered behind the same finality horizon as `accruals`.
@@ -402,10 +409,9 @@ pub struct PScanState {
     /// so once anything is spent the per-epoch sums here are `≤` the cumulative
     /// `accruals` inflow, not equal. SP-R0 **arm #2** (retire) does **not** prune
     /// here — the retire is **funded-gated**, deferred until the slot's funding is
-    /// drained, so a retiring slot contributes no rows to remove. Draining is
-    /// amount-targeted coin selection (`plan_drain` / `select_for_drain`), not a
-    /// lump sweep, so the drain's own spends prune these records through arm #1
-    /// like any other spend. Bounded by `P`'s own funding inflow.
+    /// drained, so a retiring slot contributes no rows to remove: the drain's
+    /// own spends prune these records through arm #1 like any other spend.
+    /// Bounded by `P`'s own funding inflow.
     funding_outputs: Vec<PFundingOutputRecord>,
     /// The done-side slot ledger (SP-R0 arm #2): personas durably retired by
     /// the token-corroborated retire-time prune. Append-only; bounded by
@@ -621,6 +627,7 @@ mod tests {
                 height: BlockHeight::from_raw(height),
                 p_canonical_id: PCanonicalId::from_bytes([id; 32]),
                 post_kind,
+                bonded_total: AtomicUnits::from_raw(750_000_000),
             })
             .collect()
     }

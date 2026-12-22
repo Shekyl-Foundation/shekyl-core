@@ -636,7 +636,7 @@ Per-wallet siblings, from `shekyl-engine-file/src/paths.rs`.
 | File | State | What it reveals **without the password** |
 | --- | --- | --- |
 | `.wallet.keys`, `.wallet` | Sealed | Nothing about `P` |
-| `.wallet.pscan`, `.wallet.pending` | Sealed, **same** region-2 envelope with distinct `PayloadKind`s (`handle.rs:641`, `:712`) | *Contents:* nothing. **Existence:** written only once `P`-scan starts (`pscan/start.rs:331`, `:454`), so their presence says **"this wallet has staked"** — not which persona |
+| `.wallet.pscan`, `.wallet.pending`, `.wallet.outcomes` | Sealed, **same** region-2 envelope with distinct `PayloadKind`s (`payload.rs`) | *Contents:* nothing. **Existence:** written only once the wallet stakes, so their presence says **"this wallet has staked"** — not which persona. `.wallet.pending` exists only while a stake, claim or release is in progress, and `.wallet.outcomes` while an ending is kept, so each says that too |
 | `.wallet.curvetree` | **Plaintext** | **`P`**, through the pins (`WSS-18`). The known gap |
 | **Log file** (`--log-file`, mode `0600`) | **Plaintext** | **Nothing about `P`** — the released shard ids at `info` (`serve_set_source.rs:261-263`) that matched the chain's bond history were replaced by counts in PR #793, which also added the standing guard that keeps them out (`WSS-20`). **Closed** |
 | `.wallet.tor/` | Tor's own persistent state (entry guards, DQ-T0.7) | **Nothing about `P` — measured, not assumed (§6.2.7).** The pinned Tor records **no per-hosted-service data**: `state` holds only `Guard`, `CircuitBuildTimeBin`, `TotalBuildTimes`, `Dormant`, `LastWritten`, `TorVersion`; `keys/` stays empty; and the onion address appears nowhere under the data directory, nor in Tor's own log at `notice` **or** `info`. Residual: the directory's **existence** says the wallet ran Tor — `WSS-15`'s class |
@@ -648,8 +648,9 @@ Per-wallet siblings, from `shekyl-engine-file/src/paths.rs`.
    **strip the ids from the log** (count only, plus a test that no
    `P`-correlated id reaches a log at any level) and **seal the store**. The
    first landed in PR #793; **the store's seal is still owed.**
-2. **The existence of `.pscan` / `.pending` is an accepted residual.** It
-   reveals that the wallet has staked, not which persona — the same class as a
+2. **The existence of `.pscan`, `.pending` and `.outcomes` is an accepted
+   residual.** It reveals that the wallet has staked, and whether something is
+   in progress, not which persona — the same class as a
    multi-gigabyte store's existence, already accepted at `WSS-15`. **Recorded,
    not mitigated.**
 3. **The Tor `state` file question is CLOSED — the check was run** (§6.2.7):
@@ -990,9 +991,9 @@ entering it, and the shard's rows digest (§6.4.5; `ShardClose`,
 pinned to those records by hash and by continuity, places the transactions
 from the sealed total, and must land on the sealed total at the close
 (`stake_engine/fill.rs`). A scan halted on a break leaves the fill without
-the final shards it needs, so the fill refuses (`-29538
-STAKE_SCAN_BEHIND`). A walk off the scanned chain, or totals that do not
-match the sealed ones, refuses `-29540 STAKE_DAEMON_MISMATCH`. Either way
+the final shards it needs, so the fill waits (`PlanWait::ScanBehind`). A
+walk off the scanned chain, or totals that do not match the sealed ones,
+is a wait that names the node (`PlanWait::NodeMismatch`). Either way
 nothing is written and nothing is bonded.
 
 `c₀`, the cumulative length before shard `k`'s first transaction that carries
@@ -1086,8 +1087,8 @@ slash pass (`r_market` at the slash watermark). The first pass that prices
 `k` is the first epoch `w` whose pass, at `slash_deadline_height(w)` — the
 last block of `w + SLASH_GRACE_EPOCHS`, one epoch of grace — finds `k` final;
 the earliest admissible join is the block after it
-(`shekyl-chain-ingest/src/scenario_shard.rs`, `first_pricing_epoch` and
-`first_admissible_compact_join`). Passes are numbered from epoch `w = 0`.
+(`shekyl-archival-retention/src/join_admission.rs`, `first_pricing_epoch` and
+`first_admissible_join`). Passes are numbered from epoch `w = 0`.
 `slash_deadline_height(w)` is the last block of epoch `w + 1`
 (`last_block(w) + SEB`, one epoch of grace). There is no pass before `w = 0`.
 The join is the block after that pass.
@@ -1125,12 +1126,11 @@ the block after it.
 2026-11-18).** Every join-at-discard shard — all of epoch 0, and any later
 shard final late in its close epoch — becomes admissible on the block that
 deletes the bytes. The fill from the local daemon finishes during the freeze
-epoch, and the shard is chosen then. Market selection is not built
-(`StakePosture::Market` refuses `NoShardsAvailable`,
-`bond_orchestrator.rs:264`). The selection round picks among shards whose
-bytes the local daemon still holds, fills them, and posts once the bond is
-admissible. Until then `CompleteTree` is the fill's production caller, and
-the market path runs through the emission walk's fixture.
+epoch, and the shard is chosen then. A market stake's draw takes priced
+shards only, so it waits for none; a list the user names may hold a shard
+with no price yet, and the plan posts once a block can carry the bond
+(`MARKET_STAKE_ENTRY.md` `SL-D9`, `SL-D17`). A shard the local daemon has
+discarded comes through the handoff (§6.5.4).
 
 The post cannot outrun the fill. Where the join falls inside the freeze
 epoch, the fill finishes before the post. Where the join is the discard
@@ -1149,8 +1149,7 @@ with the immutable bond, [`PRINCIPAL_STAKE_LIFECYCLE.md`](PRINCIPAL_STAKE_LIFECY
 §5.3), so fill-then-post is the whole rule. Every `JoinMarket` is assembled by
 one function, `Engine::sign_bond_at_due`
 (`shekyl-engine-core/src/engine/bond_due.rs`), at the due block of a plan that
-`first_stake` seals, or that the emission walk's market-bond fixture seals with
-the shard set it names (`seal_bond_plan`). The fill and the refusal sit there,
+`stake` seals (`seal_bond_plan`). The fill and the refusal sit there,
 so no entry reaches the post without them.
 
 **This is also what makes §6.4.3's boundary refusal free.** A fill refused
@@ -1161,11 +1160,8 @@ bonded**, so the refusal costs nothing. Per
 know their daemon handed them a boundary that does not hold, because the
 alternative is bonding against it and being slashed.
 
-**`Market` posts are refused today for a different reason.**
-`StakePosture::Market` returns `NoShardsAvailable`
-(`bond_orchestrator.rs`, `FirstStakeError`): shard assignment is its own
-round (`COMPLETETREE_ACTIVATION.md` §10 item 1). The fill does not depend on
-it. Fill-then-post applies to whatever shard set reaches the post.
+**Fill-then-post applies to whatever shard set reaches the post.** A market
+stake's set is chosen at the request (`MARKET_STAKE_ENTRY.md` `SL-D9`).
 `CompleteTree` does not pick a subset. Its owed set is
 `ClosedUniverse::final_before`, and the post is refused unless the store
 holds that set (`WSS-Q15`). The deadlines are §6.5.9.
@@ -1325,12 +1321,12 @@ during the freeze epoch, before the post is admissible (§6.5.2).
   process's reorg cap below the claimed tip (`ClosedUniverse::final_before`
   for the next block), read from the sealed fold. A `CompleteTree` bond owes
   every final shard, and its fill needs the scan to have verified that far
-  (`-29538 STAKE_SCAN_BEHIND`). A market bond's named shards must each be
+  (`PlanWait::ScanBehind`). A market bond's named shards must each be
   final. The P-scan's production horizon reads the same latched cap.
-- **Where it runs.** `first_stake` takes the wallet's daemon target and
-  fills after the preflight funding sweep and before the durable point, so
-  a fill refusal is W1-clean. Each refusal has its own code, `-29538…-29544`
-  (`wallet_rpc.yaml`).
+- **Where it runs.** The stake engine's gather fills the store after the
+  request is saved and before anything is funded
+  (`MARKET_STAKE_ENTRY.md` SL-D11, `stake_engine/open_stake.rs`). A fill
+  that cannot finish is a wait `staking_info` shows, and is tried again.
 - **The support deadline.** The body-store leg runs a pass on every chain
   advance, one pass at a time, on its own runner task. A newly final shard
   is pulled at the first pass after the scan's fold shows it final, so a
@@ -1343,11 +1339,9 @@ during the freeze epoch, before the post is admissible (§6.5.2).
   (`shard_show`, §6.5.4; built 2026-12-18): `stake_engine/fill.rs`
   `handed_frame`, its checks in `fill_tests.rs`; the decode's arity
   refusal is `shekyl_wire::shard_frame::frame_rows_digest`'s.
-- **The market posture** still refuses before any fill (`-29505`) until
-  shard selection exists. `fill_market` is test-built, used by the emission
-  walk's market-bond fixture. That fixture fills in the close epoch, before
-  the discard block, and posts at the first admissible join (§6.5.2), as the
-  selection round it stands in for must.
+- **The market posture** fills through `fill_market`: at the request, every
+  shard the stake chose, before the funding is built, and again at the due
+  (`MARKET_STAKE_ENTRY.md` `SL-D9`).
 
 ### 6.6 The serving read — `WSS-Q7` (**RULED 2026-09-19**)
 

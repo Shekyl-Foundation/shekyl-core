@@ -13,14 +13,14 @@ use shekyl_chain_rules::{
     target_claim, AtHeight, Fault, FormAttempt, FormedHeader, HeaderView, OpenHeader, RuleSet,
 };
 use shekyl_levin::MAX_BLOCK_TXS;
-use shekyl_types::{BlockCount, BlockHash, BlockHeight};
+use shekyl_types::{BlockCount, BlockHash, BlockHeight, Timestamp};
 use shekyl_wire::{Block, BlockBody, PowBlob};
 
 use super::{retry_of, Judged, WallClock};
 use crate::branch::Pending;
 use crate::model::{
-    BoundArrival, CloseCause, Command, HashClass, Job, OfferedBody, Outcome, ProveItem, Proved,
-    Sync,
+    AheadOfClock, BoundArrival, CloseCause, Command, HashClass, Job, OfferedBody, Outcome,
+    ProveItem, Proved, Sync,
 };
 use crate::peer::Announced;
 
@@ -219,7 +219,13 @@ where
         ) {
             Ok(Ok(prospect)) => prospect,
             Ok(Err(refused)) => {
-                self.close(session, CloseCause::HeaderRefused(refused.rule), out);
+                let header = Timestamp::from_raw(pow.header.timestamp);
+                let dated = AheadOfClock {
+                    header,
+                    newest: header,
+                    clock: self.wall,
+                };
+                self.close_refused(session, refused.rule, dated, out);
                 return Ok(());
             }
             Err(fault) => match fault {
@@ -324,7 +330,13 @@ where
                         Err(fault)
                     }
                     Judged::Refused(row) => {
-                        self.close(session, CloseCause::HeaderRefused(row), out);
+                        let header = Timestamp::from_raw(formed.header().timestamp);
+                        let dated = AheadOfClock {
+                            header,
+                            newest: header,
+                            clock: formed.judged_at(),
+                        };
+                        self.close_refused(session, row, dated, out);
                         Ok(())
                     }
                     Judged::Gone => Ok(()),

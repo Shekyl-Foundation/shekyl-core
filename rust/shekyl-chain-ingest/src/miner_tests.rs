@@ -170,19 +170,22 @@ fn harness_address() -> String {
     .expect("the harness keys encode")
 }
 
-/// How long a ranked seed's cache may take to build before a test calls
-/// the hasher broken: one derive is about half a second on a desktop and
-/// about two on the floor device.
-const WARM_WITHIN: Duration = Duration::from_secs(120);
+/// Fail once a wait begun at `started` has run for [`HANG_AFTER`]. Every
+/// wait in this file for something a working node does without fail is
+/// bounded here and nowhere shorter: on a loaded host a tighter bound
+/// measures the host, as [`EXPECTED_MULTIPLE`] records.
+fn assert_not_hung(started: Instant, what: &str) {
+    assert!(
+        started.elapsed() < HANG_AFTER,
+        "hang: {what} in {HANG_AFTER:?}"
+    );
+}
 
 /// Wait until `seed`'s cache is built, which a warm loan needs.
 fn wait_warm(own: &OwnHasher, seed: &shekyl_types::BlockHash) {
     let started = Instant::now();
     while !own.pow.warm(seed) {
-        assert!(
-            started.elapsed() < WARM_WITHIN,
-            "the ranked seed {seed:?} was never built"
-        );
+        assert_not_hung(started, "the ranked seed was not built");
         std::thread::sleep(Duration::from_millis(20));
     }
 }
@@ -671,19 +674,12 @@ fn a_form_takes_the_permit_the_miner_left_free() {
     });
     let started = Instant::now();
     while budget.held(Class::Miner) == 0 {
-        assert!(
-            started.elapsed() < Duration::from_secs(60),
-            "the miner never took a permit"
-        );
+        assert_not_hung(started, "the miner took no permit");
         std::thread::yield_now();
     }
-    let asked = Instant::now();
-    let permit = shekyl_processor_budget::testing::HeldElsewhere::acquire(&budget, Class::Chain);
-    assert!(
-        asked.elapsed() < Duration::from_millis(500),
-        "the permit the miner left free is taken at once: {:?}",
-        asked.elapsed()
-    );
+    let permit =
+        shekyl_processor_budget::testing::HeldElsewhere::try_acquire(&budget, Class::Chain)
+            .expect("the permit the miner left free is taken without waiting");
     assert_eq!(
         budget.held(Class::Miner),
         1,
@@ -750,10 +746,7 @@ fn a_mining_job_whose_seed_leaves_the_list_is_cancelled_and_its_cache_freed() {
     });
     let started = Instant::now();
     while budget.held(BudgetClass::Miner) == 0 {
-        assert!(
-            started.elapsed() < Duration::from_secs(60),
-            "the miner never hashed"
-        );
+        assert_not_hung(started, "the miner did not hash");
         std::thread::yield_now();
     }
     // The tip moves on: the list names another seed and not the job's.
@@ -868,9 +861,11 @@ fn the_miners_rate_per_worker() {
 ///
 /// Red edit: in the follower's loop, drop the `seed_built` arm of the
 /// select: the first build finds genesis's seed still building, leaves no
-/// job, and nothing wakes it again.
+/// job, and nothing wakes it again. Nothing then fails it but the hang
+/// bound: a job that never comes has no count to judge it by.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_follower_waits_for_the_new_epochs_seed_and_the_miner_mines_its_first_block() {
+    use crate::follower::Posting;
     use crate::service::{Arrival, ArrivalTag, Follow, Origin, Service, ServiceConfig};
     let _lane = MINER_LANE.lock().await;
     let own = own_hasher();
@@ -889,7 +884,7 @@ async fn the_follower_waits_for_the_new_epochs_seed_and_the_miner_mines_its_firs
     let (_sync_tx, sync) = tokio::sync::watch::channel(shekyl_chain_sync::SyncState::Synced);
     // The node's own producer builds every job, paying the harness wallet,
     // stamped from the service's clock.
-    let (seat, sink, _posting) =
+    let (seat, sink, mut posting) =
         crate::test_support::job_seat(&board, Some(crate::test_support::harness_keys()), sync);
     let service = Service::start(
         Arc::new(store),
@@ -933,21 +928,41 @@ async fn the_follower_waits_for_the_new_epochs_seed_and_the_miner_mines_its_firs
         matches!(connected.reply, crate::service::Reply::Connected { .. }),
         "{connected:?}"
     );
+    // Block 1's job: the follower posts it once genesis's seed is warm. A
+    // refusal is the follower's own verdict; only a hang is timed.
     let started = Instant::now();
+    let posted = tokio::time::timeout(
+        HANG_AFTER,
+        posting.wait_for(|now| matches!(now, Posting::Posted(_)) || now.refusal().is_some()),
+    )
+    .await
+    .expect("hang: the follower posted no job for block 1")
+    .expect("the follower is running")
+    .clone();
+    assert!(
+        matches!(posted, Posting::Posted(_)),
+        "the follower refused block 1's job: {posted:?}"
+    );
+    // Block 1 itself, judged by the hashes tried for it as [`the_block`]
+    // judges a search, read before each wait for the same reason.
+    let workers = u64::try_from(miner.status().threads).expect("a worker count");
+    let before = miner.hashes_tried();
     loop {
-        let tip = *tips.borrow_and_update();
-        if tip
-            .tip
-            .is_some_and(|t| t.count.tip() >= Some(shekyl_types::BlockHeight::from_raw(1)))
-        {
+        let tried = miner.hashes_tried() - before;
+        let mined = tips.wait_for(|tip| {
+            tip.tip
+                .is_some_and(|t| t.count.tip() >= Some(shekyl_types::BlockHeight::from_raw(1)))
+        });
+        if let Ok(tip) = tokio::time::timeout(POLL, mined).await {
+            drop(tip.expect("the service is running"));
             break;
         }
         assert!(
-            started.elapsed() < Duration::from_secs(120),
-            "block 1 was never mined"
+            tried <= SEARCH_HASHES + workers,
+            "miner failure: {tried} hashes tried for block 1 and no block; a working search \
+             misses {SEARCH_HASHES} at difficulty {DIFFICULTY} with probability about e^-{EXPECTED_MULTIPLE}"
         );
-        let _waited: Result<_, tokio::time::error::Elapsed> =
-            tokio::time::timeout(Duration::from_secs(5), tips.changed()).await;
+        assert_not_hung(started, "block 1 was not mined");
     }
     assert!(
         own.pow.warm(&genesis[0].hash),

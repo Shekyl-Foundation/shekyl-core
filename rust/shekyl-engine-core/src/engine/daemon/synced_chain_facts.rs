@@ -563,6 +563,7 @@ impl DaemonStatusDocument {
         value["sync_connector"] = serde_json::json!(["clearnet"]);
         value["tor_quiet"] = Value::Null;
         value["tor"] = Value::Null;
+        value["clock_behind"] = Value::Null;
         value
     }
 
@@ -581,6 +582,7 @@ impl DaemonStatusDocument {
             "disk_free",
             "data_size",
             "randomx_cache_places",
+            "clock_behind",
             "revision",
             "peer_outbound_count",
             "peer_inbound_count",

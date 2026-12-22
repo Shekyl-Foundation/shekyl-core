@@ -569,17 +569,28 @@ fn a_stall_names_the_branch_whose_cap_does_not_read() {
         named: BlockHeight::from_raw(17),
         stored: BlockHeight::from_raw(16),
     });
-    let cause = stall_cause(Some(BlockHeight::from_raw(17)), Some(&fault));
+    let cause = stall_cause(Some(BlockHeight::from_raw(17)), Some(&fault), None);
     assert!(
         cause.contains("branch leaving the chain at 17") && cause.contains("Fork"),
         "{cause}"
     );
     assert_eq!(
-        stall_cause(Some(BlockHeight::from_raw(17)), None),
+        stall_cause(Some(BlockHeight::from_raw(17)), None, None),
         "the body cap of the branch leaving the chain at 17 does not read"
     );
     assert_eq!(
-        stall_cause(None, None),
+        stall_cause(None, None, None),
         "no session's chain serves what the node still needs"
+    );
+    // A clock that is behind refuses newer blocks whoever serves them, and
+    // does not hide a branch the node cannot read.
+    let behind = Some(std::time::Duration::from_secs(86_400));
+    assert_eq!(
+        stall_cause(None, None, behind),
+        "this computer's clock appears to be behind, so newer blocks are refused"
+    );
+    assert_eq!(
+        stall_cause(Some(BlockHeight::from_raw(17)), None, behind),
+        "the body cap of the branch leaving the chain at 17 does not read"
     );
 }

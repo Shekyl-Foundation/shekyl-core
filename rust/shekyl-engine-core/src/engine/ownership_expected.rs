@@ -66,8 +66,10 @@ async fn mutate_pending<R>(
     engine: &SharedEngine,
     f: impl FnOnce(&mut shekyl_engine_state::pending_post_block::PendingPostBlock) -> (bool, R),
 ) -> R {
-    let gate = engine.read().await.pending_gate.clone();
-    crate::engine::pscan::start::pending_post_store_for_engine(std::sync::Arc::clone(engine), gate)
+    engine
+        .read()
+        .await
+        .pending_store()
         .mutate(f)
         .await
         .expect("the pending seal writes")

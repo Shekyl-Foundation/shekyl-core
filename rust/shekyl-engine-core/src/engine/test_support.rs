@@ -78,7 +78,9 @@ use shekyl_types::{BlockHash, ChainCount, SectionRoot};
 use shekyl_wire::{Block, BlockHeader, Ct, CtBase, Input, Transaction, TxPrefix};
 
 use crate::engine::pending::TxHash;
-use crate::engine::traits::{DaemonEngine, DaemonHealth, FeeEstimates, TxSubmitOutcome};
+use crate::engine::traits::{
+    DaemonEngine, DaemonHealth, FeeEstimates, ShardCoverage, TxSubmitOutcome,
+};
 
 /// Default 32-byte seed for tests that don't exercise the
 /// `ChaCha20Rng`-driven paths of [`TestDaemon`].
@@ -156,15 +158,10 @@ pub(crate) fn whole_tx_wire_bytes(tx: &shekyl_wire::Transaction) -> Vec<u8> {
 /// and still fails the diff; only the hidden/committed/priced interior is
 /// flattened.
 ///
-/// The single source of truth for the FCMP wire-leaf enumeration — shared by
-/// the `stake_engine` drain-vs-drain diff (partial vs drain-all) and the
+/// The single source of truth for the FCMP wire-leaf enumeration, read by the
 /// `regtest_e2e` transfer-vs-drain diff (T-DS-6 ∧ T-DS-7). The **public `fee`
-/// varint** is flattened too: a real transfer is weight-priced and a real drain
-/// is caller-priced, so the fee is an expected difference the transfer-vs-drain
-/// skeleton comparison must absorb (both go to `0`, a 1-byte varint, so the
-/// length stays equal); the drain-vs-drain diff shares one fee, so zeroing it
-/// there is a no-op on an already-equal field. One enumeration means a future
-/// wire-format change updates exactly one place, never a lockstep pair.
+/// varint** is flattened too (to `0`, a 1-byte varint, so the length stays
+/// equal): the two may price at rates the daemon quoted at different blocks.
 pub(crate) fn normalize_fcmp_wire_shape(tx: &mut shekyl_wire::Transaction) {
     use shekyl_wire::{Ct, Input};
     for input in &mut tx.prefix.inputs {
@@ -1060,6 +1057,12 @@ impl DaemonEngine for TestDaemon {
             Ok(state.health)
         }
     }
+
+    /// A chain with no closed shard. What a stake chooses from a fuller one is
+    /// `market_stake`'s own tests, over a table each writes.
+    async fn get_shard_coverage(&self) -> Result<ShardCoverage, RpcError> {
+        Ok(ShardCoverage::default())
+    }
 }
 
 /// A recovered output for ledger fixtures: its key is derived from `seed`
@@ -1152,6 +1155,18 @@ pub(crate) fn make_synthetic_block(height: u64, parent_hash: BlockHash) -> Scann
         first_output_index: None,
         archival_cumulative: shekyl_types::ArchivalLength::ZERO,
     }
+}
+
+/// Canonical wire bytes of a synthetic transaction, for a test that needs
+/// bytes with a transaction id.
+pub(crate) fn wire_tx_bytes() -> Vec<u8> {
+    let mut tx_bytes = Vec::new();
+    make_synthetic_block(0, shekyl_types::BlockHash::NULL)
+        .block
+        .miner_transaction
+        .write(&mut tx_bytes)
+        .expect("serialize synthetic coinbase to canonical wire");
+    tx_bytes
 }
 
 /// Canonical [`PFundingOutputRecord`] test fixture — delegates to the
@@ -1263,8 +1278,8 @@ pub(crate) fn seeded_tx_leaves(
 // ---- Shared wallet fixtures (WI-RPC-5 hoist) -----------------------------
 //
 // One home for the never-connecting daemon / deterministic-seed / staker
-// wallet family that the staking suites (`principal_stake`, `drain_facade`,
-// `drain_read`, `stake_persist`, …) each carried a private copy of. The
+// wallet family that the staking suites (`principal_stake`, `stake_persist`,
+// …) each carried a private copy of. The
 // bodies were byte-identical per copy (the seed multiplier aside, which is
 // the one legitimate per-suite degree of freedom — distinct multipliers keep
 // suites on distinct wallets), so the copies were pure drift surface.
@@ -1344,6 +1359,23 @@ pub(crate) async fn staker_engine(slot: u32, seed_multiplier: u8) -> (TempDir, E
         "a staker reopen spawns the StakeEngine"
     );
     (tmp, engine)
+}
+
+/// Put `plan` on `block` the way a stake does: saved unfunded at its request,
+/// then funded. `false` when a stake of this persona, or another unfunded
+/// one, is already there.
+pub(crate) fn plan_stake(
+    block: &mut shekyl_engine_state::PendingPostBlock,
+    plan: shekyl_engine_state::PendingBondPlan,
+) -> bool {
+    let saved = block.save_unfunded(shekyl_engine_state::UnfundedStake {
+        p_slot: plan.p_slot,
+        persona: plan.persona,
+        posture: plan.posture.clone(),
+        amount: shekyl_units::AtomicUnits::from_raw(1),
+        admissible_from: plan.admission.map(|wait| wait.from),
+    });
+    saved && block.fund(plan).is_some()
 }
 
 /// Begin serving persona `slot` on a staker engine.

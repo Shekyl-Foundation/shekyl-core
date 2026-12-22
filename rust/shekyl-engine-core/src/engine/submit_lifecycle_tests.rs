@@ -28,7 +28,7 @@ use std::future::Future;
 use std::sync::{Arc, Mutex};
 
 use super::super::submit_watchdog::{RelaySight, PROBE_CEILING_BLOCKS};
-use super::super::traits::FeeEstimates;
+use super::super::traits::{FeeEstimates, ShardCoverage};
 use shekyl_rpc_client::Publication;
 use shekyl_rpc_client::{Rpc, RpcError};
 
@@ -417,6 +417,10 @@ impl DaemonEngine for StubDaemon {
             }
             Ok(s.health)
         }
+    }
+
+    fn get_shard_coverage(&self) -> impl Send + Future<Output = Result<ShardCoverage, RpcError>> {
+        async move { unimplemented!("StubDaemon: the driver never reads shard coverage") }
     }
 }
 

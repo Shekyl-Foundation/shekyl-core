@@ -20,7 +20,7 @@ fn in_flight(
     ledger_tip: BlockHeight,
     evidence: ScanEvidence<'_>,
 ) -> Vec<InFlightRecord> {
-    super::in_flight(block, Some(ledger_tip), evidence).expect("a fixture's amounts fit u64")
+    super::in_flight(block, Some(ledger_tip), evidence, None).expect("a fixture's amounts fit u64")
 }
 
 use std::collections::BTreeSet;
@@ -329,7 +329,6 @@ async fn an_acknowledgement_clears_every_personas_outcome_through_the_height_sho
     use crate::engine::test_support::staker_engine;
 
     let (_tmp, engine) = staker_engine(3, 21).await;
-    let wrap = *engine.state_wrap_key().as_bytes();
     let engine = Arc::new(RwLock::new(engine));
     assert_eq!(
         StakeFacade::acknowledge_staking_outcome(engine.clone(), RecordKind::Claim, END)
@@ -367,8 +366,10 @@ async fn an_acknowledgement_clears_every_personas_outcome_through_the_height_sho
         1
     );
     // Through the locked write path, the only writer of the seal.
-    let gate = engine.read().await.pending_gate.clone();
-    pending_post_store_for_engine(engine.clone(), gate)
+    engine
+        .read()
+        .await
+        .pending_store()
         .mutate(|sealed| {
             *sealed = block;
             (true, ())
@@ -381,16 +382,13 @@ async fn an_acknowledgement_clears_every_personas_outcome_through_the_height_sho
     assert_eq!(ack(RecordKind::Claim).await.expect("ack twice"), 0);
     assert_eq!(ack(RecordKind::Post).await.expect("no stake outcome"), 0);
 
-    let reread = PendingPostBlock::from_postcard_bytes(
-        &engine
-            .read()
-            .await
-            .persistence()
-            .open_pending_posts(&wrap)
-            .expect("open")
-            .expect("sealed"),
-    )
-    .expect("decode");
+    let reread = engine
+        .read()
+        .await
+        .sealed_staking_records()
+        .expect("read")
+        .1
+        .expect("two endings are left");
     let left: Vec<_> = reread
         .outcomes()
         .iter()
@@ -534,6 +532,7 @@ fn a_stake_with_every_input_spent_reads_held() {
         height: BlockHeight::from_raw(5_090),
         p_canonical_id: persona(0x82),
         post_kind: JOIN,
+        bonded_total: shekyl_units::AtomicUnits::from_raw(crate::ARCHIVAL_BOND_FLOOR_ATOMIC),
     };
     let state = |frontier: u64| {
         PScanState::new(
@@ -755,4 +754,68 @@ fn an_expired_record_reads_the_same_after_a_reload() {
             cause: None,
         }
     );
+}
+
+/// A stake that is not funded yet is listed first, reads its progress from
+/// the stake engine, and holds nothing (SL-D11, SL-D19). Progress published
+/// for another stake is not its own.
+/// Red edit: drop the persona filter in [`super::in_flight`].
+#[test]
+fn an_unfunded_stake_shows_how_far_it_is() {
+    use crate::engine::stake_engine::{GatherWait, OpenStakePhase, StakeProgress};
+    use crate::engine::stake_services::ShardProgress;
+
+    let mut block = PendingPostBlock::empty();
+    assert!(block.save_unfunded(shekyl_engine_state::UnfundedStake {
+        p_slot: PSlot::from_raw(1),
+        persona: persona(1),
+        posture: shekyl_engine_state::PlannedPosture::SupportCompleteTree,
+        amount: shekyl_units::AtomicUnits::from_raw(9),
+        admissible_from: None,
+    }));
+    let state = |open| {
+        let listed = super::in_flight(&block, None, ScanEvidence::unscanned(), open)
+            .expect("a fixture's amounts fit u64");
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].kind, RecordKind::Post);
+        assert_eq!(listed[0].reserved, Some(shekyl_units::AtomicUnits::ZERO));
+        listed[0].state
+    };
+    let shards = Some(ShardProgress { held: 3, owed: 7 });
+    let open = StakeProgress {
+        persona: persona(1),
+        opening: 1,
+        shards,
+        phase: OpenStakePhase::Gathering {
+            wait: Some(GatherWait::Blocked(PlanWait::NodeUnreachable)),
+        },
+    };
+
+    let unread = state(None);
+    assert_eq!(
+        unread,
+        InFlightState::Gathering {
+            shards: None,
+            wait: None
+        }
+    );
+    assert_eq!(unread.reason(), None);
+
+    let waiting = state(Some(open)).reason().expect("a reason");
+    assert!(waiting.starts_with("3 of 7 "), "{waiting}");
+    assert!(waiting.contains("cannot be reached"), "{waiting}");
+
+    let another = state(Some(StakeProgress {
+        persona: persona(2),
+        ..open
+    }));
+    assert_eq!(another, unread, "another stake's progress");
+
+    let amount = shekyl_units::AtomicUnits::from_raw(12);
+    let ready = state(Some(StakeProgress {
+        phase: OpenStakePhase::Ready { amount },
+        ..open
+    }));
+    assert_eq!(ready, InFlightState::Ready { amount });
+    assert!(ready.reason().expect("a reason").contains("onfirm"));
 }

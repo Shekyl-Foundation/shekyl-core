@@ -90,13 +90,14 @@ use shekyl_p2p_session::{
 use shekyl_runtime::{Pool, RuntimeBudget, ThreadName};
 use shekyl_timing_engine::{Clock, OwnerHandle, Tick};
 use shekyl_transport_layer::{declaration, Assessment};
-use shekyl_types::{BlockHash, BlockHeight, ChainCount};
+use shekyl_types::{BlockHash, BlockHeight, ChainCount, Timestamp};
 use shekyl_wire::{BlockBody, TxBody};
 use tokio::sync::{mpsc, watch};
 use tracing::Instrument;
 
 use crate::bundles::{relay_message, relayed, serve_bundle_bodies};
 use crate::caps::{read_bodies_cap, stall_cause, CapDisposition, CapNotRead};
+use crate::clock::{spoken, ClockWatch, Moment};
 use crate::executor::{Executor, ProveFault};
 use crate::outcome;
 use crate::port::Inbound;
@@ -106,9 +107,10 @@ use crate::serve::{
 };
 use crate::session::Session;
 use crate::transit::{micros, Transit};
+use crate::warning::{Edge, Warnings};
 use shekyl_chain_sync::{
-    BoundArrival, CapUnread, ClaimError, Command, Declaration, Event, Job, Outcome, PeerClaim,
-    Proved, Requesting, SpanOn, Sync as Model, SyncState, SyncView,
+    AheadOfClock, BoundArrival, CapUnread, ClaimError, Command, Declaration, Event, Job, Outcome,
+    PeerClaim, Proved, Requesting, SpanOn, Sync as Model, SyncState, SyncView,
 };
 
 /// The owner row's name in the thread ledger.
@@ -169,6 +171,7 @@ pub struct Running {
     state: watch::Receiver<SyncState>,
     alarm: watch::Receiver<bool>,
     view: watch::Receiver<SyncView<SocketId>>,
+    clock: watch::Receiver<Option<Duration>>,
     ended: watch::Receiver<Option<Ended>>,
     /// A test asks the task to publish. Production has no sender: the
     /// task publishes only what the model derives. `cfg(test)` does not
@@ -204,6 +207,14 @@ impl Running {
     #[must_use]
     pub fn view(&self) -> watch::Receiver<SyncView<SocketId>> {
         self.view.clone()
+    }
+
+    /// How far behind this node's clock appears to be, from the headers
+    /// its dialed peers were refused for; `None` when nothing says it is.
+    /// For the operator to read. Nothing in the node acts on it.
+    #[must_use]
+    pub fn clock_behind(&self) -> watch::Receiver<Option<Duration>> {
+        self.clock.clone()
     }
 
     /// Ask the task to stop, without joining it.
@@ -265,13 +276,18 @@ where
     let state = parts.state.subscribe();
     let (alarm_tx, alarm) = watch::channel(false);
     let (view_tx, view) = watch::channel(SyncView::empty());
+    let (clock_tx, clock) = watch::channel(None);
     let (stop_tx, stop_rx) = watch::channel(false);
     let (ended_tx, ended) = watch::channel(None);
     #[cfg(any(test, feature = "publish-for-test"))]
     let (publish_tx, publish_rx) = mpsc::unbounded_channel();
     let executor = Arc::clone(&parts.executor);
     // The owner's log lines carry the span it was started in.
-    let published = Published { alarm_tx, view_tx };
+    let published = Published {
+        alarm_tx,
+        view_tx,
+        clock_tx,
+    };
     let end_state = parts.state.clone();
     pool.spawn(
         reported(
@@ -295,6 +311,7 @@ where
         state,
         alarm,
         view,
+        clock,
         ended,
         #[cfg(any(test, feature = "publish-for-test"))]
         publish_tx,
@@ -434,6 +451,7 @@ where
 struct Published {
     alarm_tx: watch::Sender<bool>,
     view_tx: watch::Sender<SyncView<SocketId>>,
+    clock_tx: watch::Sender<Option<Duration>>,
 }
 
 /// What the owner's own spawned work reports back.
@@ -472,6 +490,8 @@ enum Wake {
     Request(Session, u64),
     /// A refused latch write's retry: [`Event::AlarmRetry`].
     AlarmRetry,
+    /// The standing warnings are weighed again ([`Warnings::next_wake`]).
+    Warnings,
 }
 
 /// An offer waiting on the entry.
@@ -643,6 +663,11 @@ struct Owner<C: Clock + Clone, R> {
     /// names, written in the same transition that marks it and dropped when
     /// that mark moves or clears.
     named_stall: Option<NamedStall>,
+    /// The headers refused by this node's clock. The operator is told what
+    /// it says; nothing the owner decides reads it.
+    clock: ClockWatch,
+    /// What the operator is being warned of.
+    warnings: Warnings,
 }
 
 /// One 2016 this owner sent: the block whose section names the bodies, and
@@ -738,6 +763,8 @@ where
         rules,
         memo: DrawableMemo::new(),
         named_stall: None,
+        clock: ClockWatch::default(),
+        warnings: Warnings::new(),
     };
     // The fill does not exist yet: the frontier is genesis (§4.7).
     owner.event(Event::Fill {
@@ -1750,6 +1777,10 @@ where
                     self.event(Event::Deadline { session, request });
                 }
                 Wake::AlarmRetry => self.alarm_retry(),
+                Wake::Warnings => {
+                    self.warnings.woken(self.now());
+                    self.publish_warnings();
+                }
             }
         }
         self.rearm();
@@ -1770,6 +1801,79 @@ where
         self.sessions
             .get(&session)
             .is_some_and(|handle| handle.request(message, answer_cap).is_ok())
+    }
+
+    /// A header refused by this node's clock. Its session is still held:
+    /// the model asks for the close after this record.
+    fn ahead_of_clock(&mut self, session: Session, dated: AheadOfClock) {
+        let endpoint = self.sessions.get(&session).map(|held| *held.endpoint());
+        let past = |at: Timestamp| at.to_raw().saturating_sub(dated.clock.to_raw());
+        let (header, newest) = (past(dated.header), past(dated.newest));
+        let standing = self.warnings.clock.standing().is_some();
+        let now = self.moment();
+        if self.clock.refused(endpoint.as_ref(), dated, now, standing) {
+            tracing::warn!(
+                %session,
+                header_ahead_s = header,
+                newest_ahead_s = newest,
+                limit_s = shekyl_difficulty::FTL_SECONDS,
+                "a peer's block is dated too far ahead of this computer's clock: it is refused, and the session closes"
+            );
+        } else {
+            tracing::debug!(
+                %session,
+                header_ahead_s = header,
+                newest_ahead_s = newest,
+                "a header dated too far ahead of the clock"
+            );
+        }
+    }
+
+    /// The owner's now, with the sleep its own clock leaves out.
+    fn moment(&self) -> Moment {
+        Moment {
+            at: self.now(),
+            asleep: self.timer.clock().asleep(),
+        }
+    }
+
+    /// Weigh every standing warning, tell the operator of each that begins
+    /// or ends, publish what they say, and arm the wake that weighs them
+    /// again. After everything the owner handles, and at that wake.
+    fn publish_warnings(&mut self) {
+        self.publish_clock();
+        self.publish_view();
+        if let Some(at) = self.warnings.next_wake(self.now()) {
+            self.arm_wake(at, Wake::Warnings);
+        }
+    }
+
+    /// Weigh the refusals against the clock as it reads now. A clock that
+    /// does not read says nothing, and what stood stands.
+    fn publish_clock(&mut self) {
+        // The clock first: a sleep between the two reads then makes the
+        // figure larger for one weighing, and never ends the warning.
+        let Ok(wall) = self.executor.wall() else {
+            return;
+        };
+        let reading = self.clock.behind(self.moment(), wall);
+        match (self.warnings.clock.weigh(reading), reading) {
+            (Some(Edge::Begins), Some(behind)) => tracing::warn!(
+                target: "global",
+                "This computer's clock appears to be about {} behind other nodes' clocks. This node cannot accept new blocks until it is corrected. Check this computer's date and time.",
+                spoken(behind)
+            ),
+            (Some(Edge::Over), _) => tracing::info!(
+                target: "global",
+                "This computer's clock no longer appears to be behind other nodes' clocks."
+            ),
+            (Some(Edge::Begins) | None, _) => {}
+        }
+        self.published.clock_tx.send_if_modified(|current| {
+            let moved = *current != reading;
+            *current = reading;
+            moved
+        });
     }
 
     /// Publish the model's view. The stall is logged once when it sets,
@@ -1793,18 +1897,22 @@ where
                 Err(err) => tracing::error!(%err, "the sync profile did not encode"),
             }
         }
-        let was = self.published.view_tx.borrow().stalled;
-        if view.stalled && !was {
-            let fork = self.sync.uncapped();
-            let cause = stall_cause(fork, self.live_stall_fault(fork));
-            tracing::warn!(
-                target_height = ?view.target.tip(),
-                sessions = view.sessions.len(),
-                %cause,
-                "sync is stalled"
-            );
-        } else if was && !view.stalled {
-            tracing::info!(sessions = view.sessions.len(), "sync is no longer stalled");
+        match self.warnings.stall.weigh(view.stalled.then_some(())) {
+            Some(Edge::Begins) => {
+                let fork = self.sync.uncapped();
+                let clock = self.warnings.clock.standing().copied();
+                let cause = stall_cause(fork, self.live_stall_fault(fork), clock);
+                tracing::warn!(
+                    target_height = ?view.target.tip(),
+                    sessions = view.sessions.len(),
+                    %cause,
+                    "sync is stalled"
+                );
+            }
+            Some(Edge::Over) => {
+                tracing::info!(sessions = view.sessions.len(), "sync is no longer stalled");
+            }
+            None => {}
         }
         self.published.view_tx.send_if_modified(|current| {
             if *current == view {
@@ -1918,6 +2026,7 @@ where
                     });
                 }
                 Command::Offer { arrivals } => self.offer(arrivals),
+                Command::AheadOfClock { session, dated } => self.ahead_of_clock(session, dated),
                 Command::Close { session, cause } => {
                     tracing::debug!(%session, ?cause, "chain sync closes a session");
                     self.close(session);
@@ -1974,7 +2083,7 @@ where
             self.event(held);
         }
         self.publish_frontier();
-        self.publish_view();
+        self.publish_warnings();
     }
 
     /// Offer bound arrivals to the entry. A refused span answers every

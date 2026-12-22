@@ -8,7 +8,7 @@
 //! Split from `bond_orchestrator_tests.rs` when that file crossed 1000 lines.
 
 use super::*;
-use crate::engine::test_support::test_block_link;
+use crate::engine::test_support::{plan_stake, test_block_link};
 use shekyl_curve_tree::BlockHash;
 use shekyl_types::BlockHeight;
 
@@ -26,19 +26,16 @@ fn an_owed_drain_refuses_a_new_stake_with_its_own_reason() {
         persona: PCanonicalId::from_bytes([byte; 32]),
         posture: PlannedPosture::SupportCompleteTree,
         draw: BlockCount::from_raw(20),
-        requested_at: ChainCount::from_raw(1_000),
+        planned_at: ChainCount::from_raw(1_000),
         funding_tx: shekyl_types::TxHash::from_bytes([byte ^ 0xFF; 32]),
         funding_gindexes: vec![GlobalOutputIndex::from_raw(u64::from(byte))],
         funded_through: BlockHeight::from_raw(1_000),
         wait: None,
         entry_gap: None,
+        admission: None,
     };
     let seal = |block: &mut PendingPostBlock, byte: u8| {
-        let g = block.generation();
-        assert_eq!(
-            block.seal_plan(plan(byte), g),
-            shekyl_engine_state::pending_post_block::SealAdmission::Admit
-        );
+        assert!(plan_stake(block, plan(byte)));
     };
     let refusal = |block: &PendingPostBlock| super::in_flight_refusal(block).map(|e| e.to_string());
 
@@ -135,11 +132,10 @@ async fn a_due_reference_is_the_named_one_while_the_wallet_has_reached_it() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_plan_awaiting_a_stop_draws_its_gap_once_the_other_has_stopped() {
     use crate::engine::bond_plan::PlanAttempt;
-    use crate::engine::pscan::start::pending_post_store_for_engine;
     use crate::engine::stake_timing::DEFAULT_ENTRY_GAP;
     use crate::engine::test_support::{serve_persona, staker_engine};
     use crate::SoloSigner;
-    use shekyl_engine_state::pending_post_block::{EntryGap, PlanWait, SealAdmission};
+    use shekyl_engine_state::pending_post_block::{EntryGap, PlanWait};
     use shekyl_engine_state::{PendingBondPlan, PlannedPosture};
     use shekyl_types::{BlockCount, ChainCount, GlobalOutputIndex, PSlot};
 
@@ -152,30 +148,32 @@ async fn a_plan_awaiting_a_stop_draws_its_gap_once_the_other_has_stopped() {
         .await
         .expect("the next slot is held");
     let arc = std::sync::Arc::new(tokio::sync::RwLock::new(engine));
-    let gate = arc.read().await.pending_gate.clone();
-    let admitted = pending_post_store_for_engine(arc.clone(), gate)
+    let admitted = arc
+        .read()
+        .await
+        .pending_store()
         .mutate(|block| {
-            let g = block.generation();
-            let admitted = block.seal_plan(
+            let admitted = plan_stake(
+                block,
                 PendingBondPlan {
                     p_slot: next,
                     persona,
                     posture: PlannedPosture::SupportCompleteTree,
                     draw: BlockCount::from_raw(20),
-                    requested_at: ChainCount::from_raw(1_000),
+                    planned_at: ChainCount::from_raw(1_000),
                     funding_tx: shekyl_types::TxHash::from_bytes([0x5A; 32]),
                     funding_gindexes: vec![GlobalOutputIndex::from_raw(9)],
                     funded_through: BlockHeight::from_raw(1_000),
                     wait: Some(PlanWait::PredecessorServing),
                     entry_gap: Some(EntryGap::AwaitingDrop),
+                    admission: None,
                 },
-                g,
             );
-            (admitted == SealAdmission::Admit, admitted)
+            (admitted, admitted)
         })
         .await
         .expect("seal the plan");
-    assert_eq!(admitted, SealAdmission::Admit);
+    assert!(admitted, "the plan is recorded");
 
     let tip = ChainCount::from_raw(2_000);
     assert_eq!(
@@ -212,10 +210,9 @@ async fn a_plan_awaiting_a_stop_draws_its_gap_once_the_other_has_stopped() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_attempt_for_an_ended_persona_is_raced_and_begins_nothing() {
     use crate::engine::bond_plan::PlanAttempt;
-    use crate::engine::pscan::start::pending_post_store_for_engine;
     use crate::engine::test_support::staker_engine;
     use crate::SoloSigner;
-    use shekyl_engine_state::pending_post_block::{EntryGap, SealAdmission};
+    use shekyl_engine_state::pending_post_block::EntryGap;
     use shekyl_engine_state::{PendingBondPlan, PlannedPosture};
     use shekyl_types::{BlockCount, ChainCount, GlobalOutputIndex, PSlot};
 
@@ -228,30 +225,32 @@ async fn an_attempt_for_an_ended_persona_is_raced_and_begins_nothing() {
             .await
             .expect("the slot is held");
         let arc = std::sync::Arc::new(tokio::sync::RwLock::new(engine));
-        let gate = arc.read().await.pending_gate.clone();
-        let admitted = pending_post_store_for_engine(arc.clone(), gate)
+        let admitted = arc
+            .read()
+            .await
+            .pending_store()
             .mutate(|block| {
-                let g = block.generation();
-                let admitted = block.seal_plan(
+                let admitted = plan_stake(
+                    block,
                     PendingBondPlan {
                         p_slot: slot,
                         persona,
                         posture: PlannedPosture::SupportCompleteTree,
                         draw: BlockCount::from_raw(20),
-                        requested_at: ChainCount::from_raw(1_000),
+                        planned_at: ChainCount::from_raw(1_000),
                         funding_tx: shekyl_types::TxHash::from_bytes([0x5A; 32]),
                         funding_gindexes: vec![GlobalOutputIndex::from_raw(9)],
                         funded_through: BlockHeight::from_raw(1_000),
                         wait: None,
                         entry_gap,
+                        admission: None,
                     },
-                    g,
                 );
-                (admitted == SealAdmission::Admit, admitted)
+                (admitted, admitted)
             })
             .await
             .expect("seal the plan");
-        assert_eq!(admitted, SealAdmission::Admit);
+        assert!(admitted, "the plan is recorded");
 
         stake.end_serving(slot).await.expect("the persona ends");
         let attempt = Engine::<SoloSigner>::sign_bond_at_due(

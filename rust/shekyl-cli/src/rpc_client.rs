@@ -328,11 +328,12 @@ pub mod params {
         pub new_password: &'a str,
     }
 
-    /// `stake`: the amount (decimal atomic units), the posture, D-4's
-    /// acknowledgment, and the password (`SINGLE_STAKE_ENTRY.md` SV-Q1).
+    /// `stake`: what to stake, the posture, D-4's acknowledgment, and the
+    /// password (`SINGLE_STAKE_ENTRY.md` SV-Q1).
     #[derive(Serialize)]
     pub struct Stake<'a> {
-        pub amount: String,
+        #[serde(flatten)]
+        pub choice: shekyl_wallet_rpc::stake_request::StakeChoiceParams,
         pub password: &'a str,
         pub posture: &'a str,
         pub acknowledge_non_earning_unbounded: bool,
@@ -1003,6 +1004,26 @@ mod tests {
         );
     }
 
+    /// A balance that falls short says by how much, from the refusal's data;
+    /// one that gives no figures is shown as it came. Red edit: show the
+    /// message alone.
+    #[test]
+    fn a_short_balance_says_how_much_is_missing() {
+        let refused = |data| RpcError::Rpc {
+            code: -29101,
+            message: "insufficient funds".into(),
+            data,
+        };
+        let short = refused(Some(
+            json!({ "required": "9000000000", "shortfall": "1000000" }),
+        ));
+        let said = sync_wait::failure_text(false, "Failed to save the stake", &short);
+        assert!(said.contains("9.000000000 SKL in all"), "{said}");
+        assert!(said.contains("0.001000000 SKL more"), "{said}");
+        let bare = sync_wait::failure_text(false, "Failed", &refused(None));
+        assert_eq!(bare, "Failed: insufficient funds (code -29101)");
+    }
+
     /// The line claims a save only when the close succeeded. Red edit: one
     /// sentence for every [`WalletClose`].
     #[test]
@@ -1112,7 +1133,10 @@ mod tests {
                 "commands/lifecycle.rs",
                 include_str!("commands/lifecycle.rs"),
             ),
-            ("commands/staking.rs", include_str!("commands/staking.rs")),
+            (
+                "commands/staking_ask.rs",
+                include_str!("commands/staking_ask.rs"),
+            ),
             ("commands/scripted.rs", include_str!("commands/scripted.rs")),
         ];
 

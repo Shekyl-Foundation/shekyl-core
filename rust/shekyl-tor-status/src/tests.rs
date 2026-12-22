@@ -371,6 +371,71 @@ fn every_status_round_trips() {
     }
 }
 
+/// `names_clock` is the clock sentence, not a mention of a clock or a date.
+/// A blocked path says "date and time" and a stranded bootstrap says "clock",
+/// and neither is the sentence. A figure this build does not know is not one
+/// either, unless the onion's own check still is. Red edit:
+/// `render(status, None).contains("clock")`.
+#[test]
+fn names_clock_is_the_clock_sentence() {
+    let speak = |cause: Option<TorCause>, onion: Option<OnionCause>| {
+        with_tor(|tor| {
+            tor.cause = cause;
+            tor.onion = onion.map(|cause| Onion {
+                state: OnionState::Unreachable,
+                age: 9,
+                cause: Some(cause),
+                directory: None,
+            });
+        })
+    };
+    let ahead = speak(Some(TorCause::ClockSkew(Some(Skew::Measured(3_600)))), None);
+    assert!(names_clock(&ahead), "{}", render(&ahead, None));
+    assert!(
+        render(&ahead, None).contains("ahead of the Tor network"),
+        "a clock ahead of Tor is still the clock sentence"
+    );
+    assert!(names_clock(&speak(
+        Some(TorCause::ClockSkew(Some(Skew::Measured(-3_600)))),
+        None,
+    )));
+    assert!(names_clock(&speak(
+        Some(TorCause::ClockSkew(Some(Skew::Minimum(7_200)))),
+        None,
+    )));
+    assert!(names_clock(&speak(Some(TorCause::ClockSkew(None)), None)));
+    assert!(!names_clock(&speak(
+        Some(TorCause::ClockSkew(Some(Skew::Unknown {
+            tag: unknown("estimated"),
+        }))),
+        None,
+    )));
+    assert!(names_clock(&speak(
+        Some(TorCause::ClockSkew(Some(Skew::Unknown {
+            tag: unknown("estimated"),
+        }))),
+        Some(OnionCause::ClockBehind(3_600)),
+    )));
+    assert!(names_clock(&speak(
+        None,
+        Some(OnionCause::ClockBehind(3_600))
+    )));
+
+    let blocked = speak(Some(TorCause::OutboundBlocked), None);
+    let blocked_text = render(&blocked, None);
+    assert!(blocked_text.contains("date and time"), "{blocked_text}");
+    assert!(!names_clock(&blocked), "{blocked_text}");
+
+    let stranded = speak(Some(TorCause::Stranded), None);
+    let stranded_text = render(&stranded, None);
+    assert!(stranded_text.contains("clock"), "{stranded_text}");
+    assert!(!names_clock(&stranded), "{stranded_text}");
+
+    let mut unmanaged = managed();
+    unmanaged.tor = None;
+    assert!(!names_clock(&unmanaged));
+}
+
 /// **The wire is §23's shape:** one-key objects, null for no cause, ages as
 /// integers. Fails if a payload is encoded under another key or nesting.
 #[test]

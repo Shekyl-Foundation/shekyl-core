@@ -103,12 +103,12 @@ pub(crate) enum CommandId {
     Stake,
     StakeBalance,
     StakeOutputs,
-    StakeAvailable,
     StakeAdd,
-    StakeReturn,
     StakeRelease,
     StakeCollect,
     StakeJoin,
+    StakeConfirm,
+    StakeCancel,
     StakeAcknowledge,
     Shard,
     ShardList,
@@ -167,12 +167,12 @@ const IDS: &[CommandId] = &[
     CommandId::Stake,
     CommandId::StakeBalance,
     CommandId::StakeOutputs,
-    CommandId::StakeAvailable,
     CommandId::StakeAdd,
-    CommandId::StakeReturn,
     CommandId::StakeRelease,
     CommandId::StakeCollect,
     CommandId::StakeJoin,
+    CommandId::StakeConfirm,
+    CommandId::StakeCancel,
     CommandId::StakeAcknowledge,
     CommandId::Shard,
     CommandId::ShardList,
@@ -316,7 +316,14 @@ const YES: &[Flag] = &[Flag::switch("--yes")];
 /// the other flags are read.
 pub(crate) const ARCHIVAL_ACKNOWLEDGE: &str = "--archival-acknowledge";
 pub(crate) const ARCHIVAL_COMPLETE_TREE: &str = "--archival-complete-tree";
+/// The storage offered, in place of the amount (`MARKET_STAKE_ENTRY.md`
+/// SL-D10).
+pub(crate) const ARCHIVAL_SIZE: &str = "--archival-size";
+/// The money to put on a named list, or to ask for in a URI.
+pub(crate) const AMOUNT: &str = "--amount";
+const STAKE_JOIN_FLAGS: &[Flag] = &[Flag::value(AMOUNT), Flag::switch("--yes")];
 const STAKE_ADD_FLAGS: &[Flag] = &[
+    Flag::value(ARCHIVAL_SIZE),
     Flag::switch(ARCHIVAL_COMPLETE_TREE),
     Flag::switch("--yes"),
     Flag::value(ARCHIVAL_ACKNOWLEDGE),
@@ -355,7 +362,7 @@ const REQUEST_NEW_FLAGS: &[Flag] = &[Flag::value("--expiry")];
 const SHARD_FETCH_FLAGS: &[Flag] = &[Flag::value("--png"), Flag::value("--size")];
 const REQUEST_LIST_FLAGS: &[Flag] = &[Flag::switch("--matched"), Flag::switch("--all")];
 const URI_MAKE_FLAGS: &[Flag] = &[
-    Flag::value("--amount"),
+    Flag::value(AMOUNT),
     Flag::value("--label"),
     Flag::value("--address"),
 ];
@@ -610,17 +617,28 @@ fn meta(id: CommandId) -> Meta {
         },
         StakeBalance => child("balance", "stake balance", Stake),
         StakeOutputs => child("outputs", "stake outputs", Stake),
-        StakeAvailable => child("available", "stake available", Stake),
         StakeAdd => flagged(
             "add",
-            "stake add <amount> [--archival-complete-tree] [--yes] [--archival-acknowledge <phrase>]",
+            "stake add <amount>|--archival-size <size> [--archival-complete-tree] [--yes] \
+             [--archival-acknowledge <phrase>]",
             Stake,
             STAKE_ADD_FLAGS,
         ),
-        StakeReturn => flagged("return", "stake return <amount> [--yes]", Stake, YES),
         StakeRelease => flagged("release", "stake release [--yes]", Stake, YES),
         StakeCollect => flagged("collect", "stake collect [--yes]", Stake, YES),
-        StakeJoin => child("join", "stake join <shard-id>...", Stake),
+        // The line names the bond's shard set, which is kept off the disk
+        // in the clear (`MARKET_STAKE_ENTRY.md` SL-D12).
+        StakeJoin => Meta {
+            omit_history: true,
+            ..flagged(
+                "join",
+                "stake join <shard-id>... [--amount <amount>] [--yes]",
+                Stake,
+                STAKE_JOIN_FLAGS,
+            )
+        },
+        StakeConfirm => flagged("confirm", "stake confirm [--yes]", Stake, YES),
+        StakeCancel => child("cancel", "stake cancel", Stake),
         StakeAcknowledge => child(
             "acknowledge",
             "stake acknowledge <stake|claim|return|release>",
@@ -1036,6 +1054,11 @@ enum Redirect {
     Say(&'static str),
 }
 
+/// Money leaves a stake once, after its release (`MARKET_STAKE_ENTRY.md`
+/// SL-D13), so the words that moved a serving stake's money name no command.
+const NO_MID_LIFE_RETURN: &str = "A stake comes back whole, with what it earned, after its \
+                                  release: stake release, then stake collect.";
+
 struct Retired {
     tokens: &'static [&'static str],
     redirect: Redirect,
@@ -1072,11 +1095,19 @@ const RETIRED: &[Retired] = &[
     },
     Retired {
         tokens: &["drain"],
-        redirect: Redirect::To(CommandId::StakeReturn),
+        redirect: Redirect::Say(NO_MID_LIFE_RETURN),
     },
     Retired {
         tokens: &["drain_balance"],
-        redirect: Redirect::To(CommandId::StakeAvailable),
+        redirect: Redirect::Say(NO_MID_LIFE_RETURN),
+    },
+    Retired {
+        tokens: &["stake", "return"],
+        redirect: Redirect::Say(NO_MID_LIFE_RETURN),
+    },
+    Retired {
+        tokens: &["stake", "available"],
+        redirect: Redirect::Say(NO_MID_LIFE_RETURN),
     },
     Retired {
         tokens: &["unstake"],
@@ -1288,12 +1319,12 @@ const HELP_GROUPS: &[(&str, &[CommandId])] = &[
             CommandId::Stake,
             CommandId::StakeBalance,
             CommandId::StakeOutputs,
-            CommandId::StakeAvailable,
             CommandId::StakeAdd,
-            CommandId::StakeReturn,
             CommandId::StakeRelease,
             CommandId::StakeCollect,
             CommandId::StakeJoin,
+            CommandId::StakeConfirm,
+            CommandId::StakeCancel,
             CommandId::StakeAcknowledge,
         ],
     ),
@@ -1591,6 +1622,28 @@ mod tests {
         assert!(!stake.1.iter().any(|word| word == "foundation"));
         let priority = complete("send 1 addr --priority ");
         assert!(priority.1.iter().any(|word| word == "economy"));
+    }
+
+    /// No word moves a serving stake's money (`MARKET_STAKE_ENTRY.md`
+    /// SL-D13). Each one that did names the exit, whatever follows it, and
+    /// completion offers neither.
+    #[test]
+    fn the_words_that_moved_a_serving_stakes_money_name_the_exit() {
+        for line in [
+            "drain 5",
+            "drain_balance",
+            "stake return 5",
+            "stake available",
+        ] {
+            let tokens: Vec<&str> = line.split_whitespace().collect();
+            let said = retired_message(&tokens).expect(line);
+            assert!(said.contains("stake release, then stake collect"), "{said}");
+        }
+        let offered = complete("stake ").1;
+        assert!(offered.iter().any(|word| word == "collect"));
+        assert!(!offered
+            .iter()
+            .any(|word| word == "return" || word == "available"));
     }
 
     #[test]

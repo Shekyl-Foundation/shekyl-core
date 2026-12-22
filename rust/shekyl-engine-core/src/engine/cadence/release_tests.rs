@@ -97,6 +97,9 @@ fn scanned(
                 height: BlockHeight::from_raw(1_000),
                 p_canonical_id: id,
                 post_kind: JOIN,
+                bonded_total: shekyl_units::AtomicUnits::from_raw(
+                    crate::ARCHIVAL_BOND_FLOOR_ATOMIC,
+                ),
             })
             .collect(),
         rows,
@@ -313,15 +316,17 @@ fn a_stopped_drain_is_owed_until_it_is_swept() {
 /// `first_stake`, and the first stake is refused for its slot instead.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_stopped_personas_returning_funds_refuse_a_new_stake() {
-    use super::super::super::{StakeError, StakePosture};
-    const AMOUNT: AtomicUnits = AtomicUnits::from_raw(1_000_000_000);
+    use super::super::super::{StakeError, StakeRequest};
+    let stake = StakeRequest::SupportCompleteTree {
+        amount: AtomicUnits::from_raw(1_000_000_000),
+    };
 
     let (_tmp, arc, _leg, _state) = sealed_staker(3, 61, |id| pooled(&[], &[id], &[3])).await;
     arc.read()
         .await
         .persist_stop(PSlot::from_raw(3))
         .expect("save the stop");
-    let err = Engine::stake_entry(arc.clone(), 0, AMOUNT, StakePosture::SupportCompleteTree)
+    let err = Engine::stake_entry(arc.clone(), 0, stake.clone())
         .await
         .expect_err("the stopped persona's funds are returning");
     assert!(
@@ -334,7 +339,7 @@ async fn a_stopped_personas_returning_funds_refuse_a_new_stake() {
         .await
         .persist_stop(PSlot::from_raw(3))
         .expect("save the stop");
-    let err = Engine::stake_entry(arc.clone(), 0, AMOUNT, StakePosture::SupportCompleteTree)
+    let err = Engine::stake_entry(arc.clone(), 0, stake.clone())
         .await
         .expect_err("slot 0 is behind the cursor");
     assert!(
@@ -373,7 +378,7 @@ fn a_drain_waits_for_what_lifts_it() {
     }
     for e in [
         DrainRequestError::NotStaker,
-        drain(DrainOrchestrationError::Plan(DrainError::EmptyRequest)),
+        drain(DrainOrchestrationError::Plan(DrainError::AmountOverflow)),
         drain(DrainOrchestrationError::Pair(PersonaPairError::NotAPair {
             coins: 3,
         })),
@@ -519,7 +524,7 @@ async fn the_exit_yields_while_user_work_is_in_flight() {
         .expect("save the stop");
     let gate = arc.read().await.pending_gate.clone();
 
-    let user_op = ForegroundSession::enter(UserPendingPost::DrainToPrincipal, &gate);
+    let user_op = ForegroundSession::enter(UserPendingPost::CollectUnstaked, &gate);
     leg.fire(tip()).await;
     assert!(
         state.lock().expect("state").warned.is_empty(),

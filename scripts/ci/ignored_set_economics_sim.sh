@@ -149,8 +149,11 @@ whole_economy::tests::regen_economies_full_fixtures
 whole_economy::tests::regen_economies_table_fixture
 whole_economy::purse::regenerate_eup3_purse
 whole_economy::tests::regen_economies_full_narration_digest'
-# The decision table reads ZONE_CELL, one selected fold per invocation.
+# The decision tables read ZONE_CELL or J_CELL per fold. The two rails run together.
 on_demand='whole_economy::purse::zone::decision_cell
+whole_economy::purse::volume::decision_path
+whole_economy::purse::volume::release_envelope
+whole_economy::purse::fixed_fees::fee_path
 esr10::tests::esr10_narration_matches_the_committed_fixture
 eup4::tests::eup4_narration_matches_the_committed_fixture
 jg_grid::tests::jg_grid_narration_matches_the_committed_fixture

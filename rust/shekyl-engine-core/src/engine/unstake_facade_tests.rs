@@ -41,6 +41,7 @@ fn bond_match(id: u8, kind: u8) -> BondPostRecord {
         height: BlockHeight::from_raw(1_000),
         p_canonical_id: persona(id),
         post_kind: kind,
+        bonded_total: shekyl_units::AtomicUnits::from_raw(crate::ARCHIVAL_BOND_FLOOR_ATOMIC),
     }
 }
 
@@ -146,7 +147,7 @@ fn in_progress_states_are_named_before_nothing_staked() {
     let ev = evidence(Some(state), None, &[(1, 1)]);
     assert_eq!(
         resolve_unstake_target(&ev).expect("resolvable"),
-        UnstakeTarget::ExitInProgress
+        UnstakeTarget::ExitInProgress { unfunded: false }
     );
 
     // Sealed-but-unconfirmed exit (dispatched, not yet observed): the
@@ -172,7 +173,7 @@ fn in_progress_states_are_named_before_nothing_staked() {
     let ev = evidence(Some(state), Some(block), &[(1, 1)]);
     assert_eq!(
         resolve_unstake_target(&ev).expect("resolvable"),
-        UnstakeTarget::ExitInProgress
+        UnstakeTarget::ExitInProgress { unfunded: false }
     );
 
     // In-flight bond post only: BondConfirming, not NothingStaked.
@@ -306,7 +307,7 @@ fn a_strangers_coin_does_not_hold_the_collection_open() {
     assert!(!other_exited_pools_remain(&ev, PSlot::from_raw(2)));
 }
 
-/// The façade's structural pins, `drain_facade`-tripwire style (comment
+/// The façade's structural pins, tripwire style (comment
 /// lines stripped; the test module excluded from the scan):
 ///
 /// 1. **No slot steering and no active-persona resolution:** the
@@ -316,8 +317,8 @@ fn a_strangers_coin_does_not_hold_the_collection_open() {
 ///    would steer the exit; the active persona would strand rotated
 ///    personas).
 /// 2. **Production witness mints:** the SP-R0 witness is
-///    `arm1_watch_pruning_live` (never `for_test`), and the sweep
-///    intent is built ONLY from `NoExitOwed::for_released` on
+///    `arm1_watch_pruning_live` (never `for_test`), and the sweep's
+///    witness is minted ONLY from `NoExitOwed::for_released` on
 ///    the same evidence the resolution read.
 /// 3. **The sweep rides the drain seam** (`submit_drain`), and the façade
 ///    sends no exit: `unstake` stops the persona, and the exit is the
@@ -349,7 +350,7 @@ fn facade_cannot_steer_slot_or_mint_test_witnesses() {
     );
     assert!(
         code.contains("NoExitOwed::for_released"),
-        "the sweep intent is built only from the observed-exit witness mint"
+        "the sweep's witness is only the observed-exit mint"
     );
     assert!(
         code.contains("Engine::submit_drain("),
@@ -425,7 +426,7 @@ fn a_stopped_persona_is_not_a_target_again() {
     ev.stopped.insert(PSlot::from_raw(2));
     assert_eq!(
         resolve_unstake_target(&ev).expect("resolvable"),
-        UnstakeTarget::ExitInProgress,
+        UnstakeTarget::ExitInProgress { unfunded: false },
     );
 }
 
@@ -692,7 +693,7 @@ async fn an_unconfirmed_exit_seal_answers_its_save_code_and_reopens_the_lane() {
     assert!(matches!(seal_exit(&confirmed).await, Durability::Confirmed));
     assert_eq!(
         retry_target(&confirmed).await,
-        UnstakeTarget::ExitInProgress,
+        UnstakeTarget::ExitInProgress { unfunded: false },
         "the test's own subject: a sealed exit closes the lane"
     );
 
@@ -811,15 +812,31 @@ async fn a_failed_exit_seal_answers_its_save_cause() {
 #[test]
 fn every_broadcast_seal_is_taken_through_seal_reporting() {
     let seams = [
-        ("bond_orchestrator.rs", include_str!("bond_orchestrator.rs")),
+        // The funding send, whose plan names it. This file also withdraws a
+        // plan, which no broadcast follows, so only the seal's own body is
+        // read; it ends the file's production text at the next method.
+        (
+            "stake_services.rs",
+            include_str!("stake_services.rs")
+                .rsplit_once("fn record_funding(")
+                .expect("the funding's seal")
+                .1
+                .split_once("fn send_funding")
+                .expect("the method after it")
+                .0,
+        ),
         ("claim_dispatch.rs", include_str!("claim_dispatch.rs")),
         ("drain_dispatch.rs", include_str!("drain_dispatch.rs")),
         ("release_dispatch.rs", include_str!("release_dispatch.rs")),
     ];
     for (name, text) in seams {
-        let (production, _) = text
-            .split_once("\n#[cfg(test)]\n")
-            .unwrap_or_else(|| panic!("{name} carries its test-module marker"));
+        let production = if name == "stake_services.rs" {
+            text
+        } else {
+            text.split_once("\n#[cfg(test)]\n")
+                .unwrap_or_else(|| panic!("{name} carries its test-module marker"))
+                .0
+        };
         let code: String = production
             .lines()
             .filter(|line| !line.trim_start().starts_with("//"))
@@ -872,13 +889,13 @@ fn collect_skips_a_slot_the_caller_proved_unsweepable() {
     );
 }
 
-/// The completion fact is TWO-part: `remainder` is per-slot, and
-/// the lane-wide half is `other_exited_pools_remain` — with two exited
-/// personas, sweeping the first to remainder 0 must NOT read as lane-wide
-/// completion while the second still holds funds (including a dust-skipped
-/// slot, whose pool is uncollected even if unsweepable today). Red before
-/// the field existed: the CLI said "nothing further remains" over slot B's
-/// funds.
+/// The completion fact is `other_exited_pools_remain`: with two exited
+/// personas, sweeping the first must not read as lane-wide completion
+/// while the second still holds funds (including a dust-skipped slot,
+/// whose pool is uncollected even if unsweepable today). A pass spends
+/// every coin its persona holds, so this persona being empty is the
+/// outcome, not a field. Red before the field existed: the CLI said
+/// "nothing further remains" over slot B's funds.
 #[test]
 fn per_slot_zero_does_not_forge_lane_wide_completion() {
     let mut exited_both = exited(1);
@@ -946,29 +963,18 @@ fn per_slot_zero_does_not_forge_lane_wide_completion() {
 fn a_signer_fault_keeps_its_type_through_every_staking_lane() {
     use crate::engine::bond_assembly::BondAssemblyError;
     use crate::engine::drain_assembly::DrainAssemblyError;
-    use crate::engine::drain_facade::DrainToPrincipalError;
     use crate::engine::stake_engine::StakeEngineError;
     use shekyl_tx_builder::{InternalSignFault, SignFault};
 
     let fault = SignFault::Internal(InternalSignFault::MembershipSelfCheck);
     let drain = || StakeEngineError::DrainAssembly(DrainAssemblyError::Signer(fault));
 
-    assert!(matches!(
-        DrainToPrincipalError::from(DrainRequestError::Drain(DrainOrchestrationError::Stake(
-            drain()
-        ))),
-        DrainToPrincipalError::Signer(f) if f == fault
-    ));
     let finalized = DrainAssemblyError::build("drain finalize", BondAssemblyError::Signer(fault));
     assert!(matches!(
-        DrainToPrincipalError::from(DrainRequestError::Drain(DrainOrchestrationError::Stake(
+        flatten_collect_error(DrainRequestError::Drain(DrainOrchestrationError::Stake(
             StakeEngineError::DrainAssembly(finalized)
         ))),
-        DrainToPrincipalError::Signer(f) if f == fault
-    ));
-    assert!(matches!(
-        DrainToPrincipalError::from(DrainRequestError::Stake(drain())),
-        DrainToPrincipalError::Signer(f) if f == fault
+        CollectUnstakedError::Signer(f) if f == fault
     ));
     assert!(matches!(
         flatten_collect_error(DrainRequestError::Drain(DrainOrchestrationError::Stake(
@@ -1026,4 +1032,45 @@ fn a_builder_error_cannot_be_stringified_at_the_assembly_boundary() {
         }
         other => panic!("a key-engine primitive failure is not a signer fault: {other:?}"),
     }
+}
+
+/// `unstake` on a stake that is not funded refuses and names `cancel`
+/// (SL-D11): nothing was set aside that it could withdraw.
+/// Red edit: answer `NothingStaked` for it in [`in_flight_target`].
+#[test]
+fn an_unfunded_stake_is_not_unstakes_to_withdraw() {
+    let mut block = PendingPostBlock::empty();
+    assert!(block.save_unfunded(shekyl_engine_state::UnfundedStake {
+        p_slot: PSlot::from_raw(1),
+        persona: persona(1),
+        posture: shekyl_engine_state::PlannedPosture::SupportCompleteTree,
+        amount: AtomicUnits::from_raw(9),
+        admissible_from: None,
+    }));
+    let ev = evidence(None, Some(block), &[(1, 1)]);
+    assert_eq!(
+        resolve_unstake_target(&ev).expect("resolvable"),
+        UnstakeTarget::NotFunded
+    );
+}
+
+/// An exit already underway still names a stake that has not been funded:
+/// `cancel` applies to that stake. Red edit: return
+/// `ExitInProgress { unfunded: false }` from the mid-exit arm.
+#[test]
+fn an_exit_in_progress_still_names_an_unfunded_stake() {
+    let state = pscan(vec![bond_match(1, JOIN)], exited(1), Vec::new(), Vec::new());
+    let mut block = PendingPostBlock::empty();
+    assert!(block.save_unfunded(shekyl_engine_state::UnfundedStake {
+        p_slot: PSlot::from_raw(2),
+        persona: persona(2),
+        posture: shekyl_engine_state::PlannedPosture::SupportCompleteTree,
+        amount: AtomicUnits::from_raw(9),
+        admissible_from: None,
+    }));
+    let ev = evidence(Some(state), Some(block), &[(1, 1)]);
+    assert_eq!(
+        resolve_unstake_target(&ev).expect("resolvable"),
+        UnstakeTarget::ExitInProgress { unfunded: true },
+    );
 }

@@ -43,40 +43,31 @@
 //! with the persisted slot↔id cache, lowest slot first; a multi-bonded
 //! wallet stops one persona per invocation. `collect_unstaked` picks the first slot
 //! whose persona has an **observed confirmed exit**
-//! ([`PScanState::pending_releases`]). Neither verb copies
-//! `drain_to_principal`'s active-persona resolution: the persona being
-//! exited or collected is routinely *not* the active one, and an
+//! ([`PScanState::pending_releases`]). Neither verb resolves the *active*
+//! persona: the one being exited or collected is routinely not it, and an
 //! active-only verb would strand every rotated-away persona's collateral
 //! (the `submit_release` slot rationale, one level up).
 //!
-//! ## The finding this façade discharges
+//! ## Why the sweep takes everything
 //!
-//! Until this PR, the funded retirement gate (`pscan/task.rs`
-//! `dispatch_retires` / `RetireOutcome::SkippedFunded`) had **passing
-//! coverage and zero production reach**: emptying a slot requires a drain
-//! of exactly `spendable − fee`, the fee is an internal quote over a live
-//! daemon estimate ([`p_lane_fee`](super::p_lane_fee::p_lane_fee)) — never a parameter, never
-//! exposed by any RPC read — and `get_drain_balance` is gross-of-fee, so no
-//! user path could construct the zero the gate fires on (the normal exit
-//! arc always leaves outputs on the slot: the bond post's change, then the
-//! exit's payout pair). The retire engine walk (#575) observed the gate
-//! fire only on synthetically constructed states. The terminal sweep is
-//! what makes it reachable: it spends the persona's two coins and pays the
-//! principal everything past the fee, zero change by construction, reachable
-//! only under a [`NoExitOwed`] witness — the carve-amendment rationale lives
-//! in `PRINCIPAL_STAKE_LIFECYCLE.md`.
+//! The funded retirement gate (`pscan/task.rs` `dispatch_retires` /
+//! `RetireOutcome::SkippedFunded`) fires only on an empty slot, and the exit
+//! always leaves outputs on it: its payout pair. The terminal sweep is what
+//! empties it. It spends the persona's two coins and pays the principal
+//! everything past the fee, which is the wallet's own quote
+//! ([`p_lane_fee`](super::p_lane_fee::p_lane_fee)), so no caller's amount
+//! could name the figure. It is reachable only under a [`NoExitOwed`]
+//! witness, and it is the only drain a persona has (`MARKET_STAKE_ENTRY.md`
+//! SL-D13).
 //!
 //! ## Completion is a reported fact, never an implication
 //!
-//! One call sends back one exited persona's coins, so a call may not finish
-//! the collection. The verb's name claims
-//! collection, not completion, and [`CollectOutcome::Swept`] carries the
-//! completion fact in two required halves: `remainder` (the swept
-//! persona's — `0` means nothing beyond this pass) and
-//! `another_pool_remains` (the lane's — another exited persona's
-//! uncollected pool means call again, so a per-persona `0` can never read
-//! as lane-wide completion). The engine knows both; the caller cannot
-//! infer either from any payment figure.
+//! One call sends back one exited persona's coins, all of them, so a call
+//! may not finish the collection: another exited persona can still hold a
+//! pool. [`CollectOutcome::Swept`] means this persona was emptied. The
+//! completion fact is [`SweepPass::another_pool_remains`]: another exited
+//! persona's uncollected pool means call again. The caller cannot infer
+//! that from the payment.
 //!
 //! ## Failure disposition (the irreversible-path posture)
 //!
@@ -103,9 +94,7 @@ use tokio::sync::RwLock;
 use super::backing_set::PersonaPairError;
 use super::bond_assembly::SpentRecordsDurablyPruned;
 use super::drain_dispatch::DrainRequestError;
-use super::drain_orchestrator::{
-    DrainError, DrainIntent, DrainMoved, DrainOrchestrationError, NoExitOwed,
-};
+use super::drain_orchestrator::{DrainError, DrainOrchestrationError, NoExitOwed};
 use super::error::PersistenceError;
 use super::fee_policy::{FeeEstimatorError, ValidatedFeeEstimates};
 use super::fee_snapshot::map_daemon_engine_fee_error;
@@ -113,6 +102,7 @@ use super::pending::TxHash;
 use super::pending_post_gate::{ForegroundSession, UserPendingPost};
 use super::signer::EngineSignerKind;
 use super::stake_facade::StakeFacade;
+use super::stake_stage::StageMismatch;
 use super::staking_read::live_bonded_personas;
 
 use super::traits::{DaemonEngine, EconomicsEngine, LedgerEngine, PendingTxEngine, RefreshEngine};
@@ -158,6 +148,11 @@ pub enum UnstakeError {
     /// there is nothing to unstake.
     #[error("nothing is staked: no persona holds a live bond")]
     NothingStaked,
+    /// The stake has not been funded, so there is nothing to stop or to
+    /// withdraw: cancelling ends it, and nothing was set aside
+    /// (`MARKET_STAKE_ENTRY.md` SL-D11).
+    #[error(transparent)]
+    Stage(#[from] StageMismatch),
     /// The only bond activity is an in-flight bond **post** — its connect
     /// sets the balance the exit must debit exactly, so wait for it to
     /// confirm, then unstake.
@@ -203,30 +198,24 @@ pub enum UnstakeError {
     },
 }
 
-/// One sweep pass of a released pool.
+/// One collection of a released persona.
+///
+/// A pass spends every coin that persona holds, or it refuses, so the
+/// persona is empty when this value exists. [`Self::another_pool_remains`]
+/// is the completion fact: another exited persona can still hold a pool.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SweepPass {
     /// The locally computed tx id of the pass.
     pub tx_hash: TxHash,
-    /// What this pass moves to the principal: the persona's two coins
+    /// What this pass moves to the principal: every coin the persona holds
     /// less the fee.
     pub swept: AtomicUnits,
-    /// What the persona still owes back beyond this pass. A pass spends
-    /// both of the persona's coins or refuses, so this is `0`:
-    /// **THIS SLOT's completion fact**, nothing remains on the swept
-    /// persona beyond this pass. Deliberately per-slot — it is the operand
-    /// the funded retirement gate acts on — and therefore NOT a
-    /// lane-wide claim; `another_pool_remains` carries that (a value
-    /// whose scope is narrower than its reading forges completion).
-    pub remainder: AtomicUnits,
-    /// Whether any OTHER exited persona still holds an uncollected
-    /// pool (a dust-skipped slot counts). The lane-wide fact: `false`
-    /// plus `remainder == 0` means the exit lane is fully collected;
-    /// `true` means run `collect_unstaked` again for the next persona.
-    /// Normally `false` — one persona stakes at a time — and `true`
-    /// only in the rotation-residue exception (sequential exits left
-    /// uncollected), which must not be able to forge lane-wide
-    /// completion.
+    /// Whether any OTHER exited persona still holds an uncollected pool
+    /// (a dust-skipped slot counts). `false` means the exit lane is fully
+    /// collected; `true` means run `collect_unstaked` again for the next
+    /// persona. Normally `false` — one persona stakes at a time — and
+    /// `true` only in the rotation-residue exception (sequential exits left
+    /// uncollected).
     pub another_pool_remains: bool,
 }
 
@@ -385,12 +374,27 @@ enum UnstakeTarget {
     /// Nothing live-bonded, but a stake is still a plan: withdraw it.
     Withdraw(PCanonicalId),
     /// Nothing left to stop, but exits are owed, in flight or awaiting
-    /// collection.
-    ExitInProgress,
+    /// collection. `unfunded` is a stake still being gathered beside that
+    /// exit: `cancel` is the verb that applies to it.
+    ExitInProgress {
+        /// A stake that has not been funded is also in the block.
+        unfunded: bool,
+    },
     /// Nothing live-bonded, but a bond post is confirming.
     BondConfirming,
+    /// Nothing is bonded, and the stake in flight has not been funded:
+    /// `cancel` ends it.
+    NotFunded,
     /// Nothing staked at all.
     NothingStaked,
+}
+
+/// An exit is already underway. `unfunded` is read here, with the rest of
+/// the classification, so the handler does not scan the block again.
+fn exit_in_progress(pending: Option<&PendingPostBlock>) -> UnstakeTarget {
+    UnstakeTarget::ExitInProgress {
+        unfunded: pending.is_some_and(|block| block.unfunded().is_some()),
+    }
 }
 
 /// Resolve what `unstake` should do from the sealed evidence.
@@ -465,7 +469,7 @@ fn resolve_unstake_target(evidence: &ExitEvidence) -> Result<UnstakeTarget, &'st
     // "nothing staked": a live bond mid-exit (stopped or its exit sealed),
     // an observed exit (awaiting collection), then an in-flight bond post.
     if live.len() > candidates.len() || !pscan.pending_releases().is_empty() {
-        return Ok(UnstakeTarget::ExitInProgress);
+        return Ok(exit_in_progress(evidence.pending.as_ref()));
     }
     Ok(evidence
         .pending
@@ -475,15 +479,18 @@ fn resolve_unstake_target(evidence: &ExitEvidence) -> Result<UnstakeTarget, &'st
 
 /// What `unstake` does with a stake that has not bonded (BD-Q3 as ruled
 /// 2026-11-26): a plan not yet signed is withdrawn; a signed post refuses
-/// withdrawal and confirms first; a stake that ended and whose funds are
-/// returning is an exit already in progress.
+/// withdrawal and confirms first; a stake that has not been funded is
+/// cancelled instead (`MARKET_STAKE_ENTRY.md` SL-D11); a stake that ended and
+/// whose funds are returning is an exit already in progress.
 fn in_flight_target(pending: &PendingPostBlock) -> UnstakeTarget {
     if let Some(plan) = pending.plans().first() {
         UnstakeTarget::Withdraw(plan.persona)
     } else if !pending.posts().is_empty() {
         UnstakeTarget::BondConfirming
+    } else if pending.unfunded().is_some() {
+        UnstakeTarget::NotFunded
     } else if !pending.ended_plans().is_empty() {
-        UnstakeTarget::ExitInProgress
+        exit_in_progress(Some(pending))
     } else {
         UnstakeTarget::NothingStaked
     }
@@ -547,9 +554,9 @@ fn resolve_collect_target(
     Ok(CollectTarget::NothingLeft)
 }
 
-/// Whether any exited persona OTHER than `swept` still holds funding rows —
-/// the lane-wide half of the completion fact (a dust-skipped slot counts:
-/// its pool is uncollected even if unsweepable today). Runs only after
+/// Whether any exited persona OTHER than `swept` still holds funding rows.
+/// This is the completion fact (a dust-skipped slot counts: its pool is
+/// uncollected even if unsweepable today). Runs only after
 /// [`resolve_collect_target`] returned a sweep target, so the fail-closed
 /// index-completeness check over the exited set has already passed and a
 /// plain map walk cannot silently miss an exited persona.
@@ -646,9 +653,9 @@ where
             })? {
                 UnstakeTarget::Stop(slot) => slot,
                 UnstakeTarget::Withdraw(persona) => {
-                    return super::plan_withdraw::withdraw_plan(engine, gate, persona).await;
+                    return super::plan_withdraw::withdraw_plan(engine, persona).await;
                 }
-                UnstakeTarget::ExitInProgress => {
+                UnstakeTarget::ExitInProgress { unfunded } => {
                     // A stop that was saved but whose host is still the one
                     // serving did not finish (an unconfirmed save returns
                     // before `end_serving`). Finish it instead of answering
@@ -657,13 +664,31 @@ where
                         let onion_down = Self::stop_serving_persona(&engine, slot).await?;
                         return Ok(UnstakeOutcome::Stopped { onion_down });
                     }
-                    return Err(UnstakeError::ExitInProgress);
+                    // The exit is on its way by itself. A stake that is not
+                    // funded yet is the one the caller can still act on; the
+                    // resolver already said whether one is there.
+                    return Err(if unfunded {
+                        Self::unfunded_stage(&engine).await.into()
+                    } else {
+                        UnstakeError::ExitInProgress
+                    });
+                }
+                UnstakeTarget::NotFunded => {
+                    return Err(Self::unfunded_stage(&engine).await.into());
                 }
                 UnstakeTarget::BondConfirming => return Err(UnstakeError::BondConfirming),
                 UnstakeTarget::NothingStaked => return Err(UnstakeError::NothingStaked),
             };
         let onion_down = Self::stop_serving_persona(&engine, slot).await?;
         Ok(UnstakeOutcome::Stopped { onion_down })
+    }
+
+    /// Where the stake that is not funded yet stands.
+    async fn unfunded_stage(
+        engine: &Arc<RwLock<Engine<S, D, LocalLedger, E, R, P, WalletFile>>>,
+    ) -> StageMismatch {
+        let stake = engine.read().await.stake_handle();
+        StageMismatch::unfunded(stake.and_then(|stake| stake.stake_progress()))
     }
 
     /// The persona at `slot` stops serving for good (`SINGLE_STAKE_ENTRY.md`
@@ -676,22 +701,20 @@ where
         engine: &Arc<RwLock<Engine<S, D, LocalLedger, E, R, P, WalletFile>>>,
         slot: PSlot,
     ) -> Result<bool, UnstakeError> {
-        let (stake, lane) = {
+        let (stake, services, lane) = {
             let guard = engine.read().await;
-            guard
-                .persist_stop(slot)
-                .map_err(UnstakeError::SealNotSaved)?;
-            (guard.stake_handle(), guard.open_slots.serving.clone())
+            let stake = guard.stake_handle().ok_or(UnstakeError::NotStaker)?;
+            let services = guard.stake_services(&stake);
+            (stake, services, guard.open_slots.serving.clone())
         };
-        if let Some(stake) = stake {
-            if let Err(e) = stake.end_serving(slot).await {
-                tracing::warn!(
-                    error = %e,
-                    "staking: the stopped persona could not be taken off the serving \
-                     slot; the serving leg shuts its host down"
-                );
-            }
-        }
+        stake
+            .stop_persona(services, slot)
+            .await
+            .map_err(|e| UnstakeError::Engine {
+                context: "stop the persona",
+                detail: e.to_string(),
+            })?
+            .map_err(UnstakeError::SealNotSaved)?;
         let onion_down = lane.wait_down(slot, ONION_DOWN_BOUND).await;
         if !onion_down {
             tracing::warn!(
@@ -740,8 +763,8 @@ where
     /// payment is the persona's two coins less the fee — exactly zero change,
     /// which is what lets the funded retirement gate finally fire — computed
     /// by the pipeline under a [`NoExitOwed`] witness; no caller
-    /// amount exists to get wrong. The reply carries the two-part
-    /// completion fact: see [`CollectOutcome::Swept`].
+    /// amount exists to get wrong. The reply's completion fact is
+    /// [`SweepPass::another_pool_remains`].
     pub async fn collect_unstaked(
         engine: Arc<RwLock<Engine<S, D, LocalLedger, E, R, P, WalletFile>>>,
     ) -> Result<CollectOutcome, CollectUnstakedError> {
@@ -808,9 +831,7 @@ where
             // A sweep already in flight is visible in the evidence we already
             // loaded; surface `PassInFlight` (-29526) here rather than after a
             // daemon fee round trip whose failure would mask it as -29102 and
-            // send the person to debug a healthy daemon. The sibling drain
-            // façade prechecks the seal before its fee I/O for exactly this
-            // reason; the seam still rechecks atomically under the write lock,
+            // send the person to debug a healthy daemon. The seam still rechecks atomically under the write lock,
             // so this is an advisory fast-answer, not the authoritative
             // serialization.
             if evidence
@@ -867,28 +888,23 @@ where
             };
 
             let pruning = SpentRecordsDurablyPruned::arm1_watch_pruning_live();
-            let receipt = match Engine::submit_drain(
-                engine.clone(),
-                slot,
-                DrainIntent::TerminalSweep(witness),
-                fee_estimates,
-                &pruning,
-            )
-            .await
-            {
-                Ok(receipt) => receipt,
-                // This slot's coins are dust, and they are all it has: skip it,
-                // so a lower stuck slot cannot strand a higher pool. The dust
-                // refusal comes before the seal, so a skipped attempt leaves
-                // no record.
-                Err(DrainRequestError::Drain(DrainOrchestrationError::Plan(
-                    DrainError::SweepDustPool,
-                ))) => {
-                    skip.insert(slot);
-                    continue;
-                }
-                Err(other) => return Err(flatten_collect_error(other)),
-            };
+            let receipt =
+                match Engine::submit_drain(engine.clone(), slot, witness, fee_estimates, &pruning)
+                    .await
+                {
+                    Ok(receipt) => receipt,
+                    // This slot's coins are dust, and they are all it has: skip it,
+                    // so a lower stuck slot cannot strand a higher pool. The dust
+                    // refusal comes before the seal, so a skipped attempt leaves
+                    // no record.
+                    Err(DrainRequestError::Drain(DrainOrchestrationError::Plan(
+                        DrainError::SweepDustPool,
+                    ))) => {
+                        skip.insert(slot);
+                        continue;
+                    }
+                    Err(other) => return Err(flatten_collect_error(other)),
+                };
 
             let (outcome, tx_hash): (fn(SweepPass) -> CollectOutcome, TxHash) = match receipt.submit
             {
@@ -896,25 +912,12 @@ where
                 SubmitSuccess::Broadcast { hash, .. }
                 | SubmitSuccess::AlreadyInChain { hash, .. } => (CollectOutcome::Swept, hash),
             };
-            // The receipt's arm is the completion fact: a Payment variant here
-            // means the payment path ran on a sweep intent — a defect, not a
-            // missing Option to default to zero.
-            let DrainMoved::Sweep { payment, remainder } = receipt.moved else {
-                return Err(CollectUnstakedError::Engine {
-                    context: "sweep receipt",
-                    detail:
-                        "the sweep receipt is a payment — the payment path ran on a sweep intent"
-                            .to_owned(),
-                });
-            };
             return Ok(outcome(SweepPass {
                 tx_hash,
-                swept: payment,
-                remainder,
-                // The lane-wide half of the completion fact, from the same
-                // evidence resolution read: another exited persona's pool
-                // (dust-skipped included) means "run collect_unstaked
-                // again", regardless of this slot's remainder.
+                swept: receipt.payment,
+                // Another exited persona's pool (dust-skipped included)
+                // means "run collect_unstaked again". This persona is
+                // empty: the pass spent every coin it holds.
                 another_pool_remains: other_exited_pools_remain(&evidence, slot),
             }));
         }

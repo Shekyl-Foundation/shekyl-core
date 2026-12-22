@@ -58,8 +58,8 @@ fn exchange_end(finished: Option<Result<Vec<u8>, ChannelFault>>) -> ExchangeEnd 
     match finished {
         Some(Ok(body)) => ExchangeEnd::Answer(body),
         Some(Err(ChannelFault::Closed)) => ExchangeEnd::HungUp,
+        Some(Err(ChannelFault::Budget)) | None => ExchangeEnd::Budget,
         Some(Err(fault)) => ExchangeEnd::Failed(fault),
-        None => ExchangeEnd::Budget,
     }
 }
 
@@ -256,7 +256,10 @@ pub struct Lent {
 }
 
 impl Lent {
-    /// The session.
+    /// The session, for a test that drives one itself. A shipped build
+    /// reaches a lent session only through [`Pool::post`] and
+    /// [`Pool::send`], each of which names the exchange's limit.
+    #[cfg(any(test, feature = "test-override"))]
     pub fn session(&mut self) -> &mut Session {
         &mut self.session
     }
@@ -635,9 +638,13 @@ impl Pool {
         // Nothing else will be sent until a caller arrives. The daemon
         // closes a session that sends no record within the handshake
         // deadline, so the kept session confirms itself before it is parked.
-        tokio::time::timeout(HANDSHAKE_DEADLINE, lent.session.confirm())
+        lent.session
+            .confirm(HANDSHAKE_DEADLINE)
             .await
-            .map_err(|_elapsed| ChannelFault::TimedOut)??;
+            .map_err(|fault| match fault {
+                ChannelFault::Budget => ChannelFault::TimedOut,
+                fault => fault,
+            })?;
         let granted = (lent.session.ceiling(), lent.session.granted());
         self.give_back(lent);
         Ok(granted)
@@ -776,15 +783,23 @@ impl Pool {
     /// the body is not sent again. A budget expiry is [`ChannelFault::Budget`]:
     /// the in-flight session is dropped and the pool does not dial.
     ///
+    /// `within` starts once a session is lent. The lend before it has a
+    /// bound and a fault of its own, the handshake deadline and
+    /// [`ChannelFault::PoolFull`], so a call ends
+    /// within the two together, and a full pool is never reported as a node
+    /// that was slow to answer.
+    ///
     /// # Errors
     ///
     /// [`ChannelFault`], from lending, the exchange, the budget, or the
     /// revocation recheck.
     pub async fn post(&self, body: Vec<u8>, within: Duration) -> Result<Vec<u8>, ChannelFault> {
         let mut lent = self.lend().await?;
+        // One limit for the whole exchange. Each step names it too, since
+        // a session sends nothing without one.
         let exchange = async {
-            lent.session().confirm().await?;
-            lent.session().post(body).await
+            lent.session.confirm(within).await?;
+            lent.session.post(body, within).await
         };
         match exchange_end(tokio::time::timeout(within, exchange).await.ok()) {
             ExchangeEnd::Answer(body) => {
@@ -954,8 +969,14 @@ impl Pool {
         drop(reply.send(opening));
     }
 
-    /// One exchange on a lent session, given back after it is answered. A
-    /// session that failed under the exchange is dropped, and closes.
+    /// One exchange on a lent session, bounded by `within` and given back
+    /// after it is answered. A session that failed under the exchange, or
+    /// whose answer did not come inside `within`, is dropped, and closes.
+    ///
+    /// The tunnel is the caller, and `within` is the limit of the method
+    /// the request names (`shekyl_rpc_types::wire::within_of`,
+    /// `RPC_CHANNEL.md` `RT-O39`). It starts once a session is lent, as
+    /// [`Self::post`]'s does: the lend has its own bound and its own fault.
     ///
     /// A hangup is not rechecked here. The tunnel is the caller, and its
     /// pool is asked to [`Self::keep`] a session: the upkeep opens the next
@@ -965,13 +986,16 @@ impl Pool {
     ///
     /// # Errors
     ///
-    /// [`ChannelFault`], from the lending or the exchange.
+    /// [`ChannelFault`], from the lending or the exchange;
+    /// [`ChannelFault::Budget`] when the answer is not whole inside
+    /// `within`.
     pub async fn send(
         &self,
         request: hyper::Request<Bytes>,
+        within: Duration,
     ) -> Result<hyper::Response<Bytes>, ChannelFault> {
         let mut lent = self.lend().await?;
-        let response = lent.session.send(request).await;
+        let response = lent.session.send(request, within).await;
         if response.is_ok() {
             self.give_back(lent);
         }

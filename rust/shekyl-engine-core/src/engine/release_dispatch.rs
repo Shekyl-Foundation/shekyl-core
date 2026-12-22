@@ -115,7 +115,6 @@ use super::pending_post_gate::NoClaimOwed;
 use super::prpc::WalletChainReader;
 use super::pscan::block_source::daemon_claimed_tip;
 use super::pscan::seal_basis::{load_seal_basis, SealBasisError};
-use super::pscan::start::pending_post_store_for_engine;
 use super::signer::EngineSignerKind;
 use super::signing_assembly::{membership_path_from, tree_context_from};
 use super::stake_engine::{
@@ -377,8 +376,7 @@ where
     /// build condition 1; [`NoClaimOwed`]).
     ///
     /// **Takes a slot, not the active persona, on purpose** — the anti-shape
-    /// is `drain_to_principal`'s `active_persona()` resolution, which is
-    /// right for a `P`-lane spend and would brick releasing every
+    /// is an `active_persona()` resolution, which would brick releasing every
     /// retired-but-bonded persona here (see [`ClaimSourceFor`]'s note: the
     /// persona being exited is routinely *not* the active one).
     ///
@@ -418,7 +416,7 @@ where
         // Brief read: clone the actor handles + the ledger snapshot the
         // assembly needs (same discipline as submit_drain). The exit anchors
         // off the wallet's own synced tip, like a bond post.
-        let (daemon, stake, curve_tree, pending_gate, chain_tip, snapshot) = {
+        let (daemon, stake, curve_tree, pending_gate, store, chain_tip, snapshot) = {
             let g = self_arc.read().await;
             let stake = g.stake_handle().ok_or(ReleaseRequestError::NotStaker)?;
             (
@@ -426,12 +424,12 @@ where
                 stake,
                 g.curve_tree.clone(),
                 g.pending_gate.clone(),
+                g.pending_store(),
                 g.ledger.synced_height(),
                 g.ledger.snapshot(),
             )
         };
         let block_hash_at = move |h: BlockHeight| snapshot.block_hash_at(h);
-        let store = pending_post_store_for_engine(self_arc.clone(), pending_gate.clone());
 
         // The daemon's fee snapshot, validated here so the RPC layer keeps the
         // -29109 (refused answer) vs -29102 (failed query) remedy split. The

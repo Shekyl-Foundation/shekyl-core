@@ -18,14 +18,10 @@
 //! A [`ValidatedFeeEstimates`] is checked once, at the boundary that fetched
 //! it; the pricers cannot be handed a raw snapshot.
 //!
-//! Two shapes of selection sit on that price:
-//!
-//! - The input count depends on the fee (an ordinary send, a drain
-//!   payment). [`super::fee_convergence::converge_selection`] selects,
-//!   prices the count and selects again while the fee rises.
-//! - The input count is fixed by the leg: a bond post spends its plan's one
-//!   output, a claim the persona's two coins. The caller prices that count
-//!   once. An exit and a terminal drain sweep price each count they weigh.
+//! The leg fixes its input count, and the caller prices that count once: a
+//! bond post spends its plan's one output, a claim the persona's two coins. An
+//! exit and the drain spend that pair too; an ended plan's drain prices the
+//! coins its funding left.
 
 use shekyl_archival_retention::{bond_floor, HoldingsDescriptor};
 use shekyl_curve_tree::ReferenceBlock;
@@ -36,7 +32,7 @@ use shekyl_units::AtomicUnits;
 use super::bond_assembly::BondAssemblyError;
 use super::fee_policy::{FeeEstimatorError, ValidatedFeeEstimates};
 use super::pending::FeePriority;
-use super::tx_fee_model::{InputCount, OutputCount, ProofLayers, Signer, SpendShape};
+use super::tx_fee_model::{converge_fee, InputCount, OutputCount, ProofLayers, Signer, SpendShape};
 
 /// The fee tier every `P`-lane transaction pays (`MARKET_STAKE_ENTRY.md` §4,
 /// ruled 2026-12-16): the bond post, the claim, the exit and the drain.
@@ -93,8 +89,8 @@ pub(crate) fn p_lane_fee(
 /// its kind fixes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PLaneLeg {
-    /// The drain: a transfer of `P`'s funds to the principal, a payment and
-    /// its change at the fewest outputs a transaction carries, priced as an
+    /// The drain: a transfer of `P`'s funds to the principal, split over the
+    /// fewest outputs a transaction carries, priced as an
     /// ordinary transfer of that shape so it pays what one pays
     /// (`ARCHIVAL_DRAIN_SEND_FD2.md`, T-DS-6/7).
     Drain,
@@ -381,19 +377,48 @@ pub(crate) fn join_market_input_len(
         .ok_or_else(|| BondAssemblyError::build("bond-post input", "does not encode"))
 }
 
-/// What a stake must carry for its persona to bond at all
-/// (`ARCHIVAL_BOND_POST_DELAY.md` §3.7, ruled 2026-11-27 and 2026-11-28):
-/// the bond it will post, its post's fee and the exit's fee, both at
-/// today's rate on their own weight at `layers`.
+/// What a stake must carry for its persona to bond at all, by its parts
+/// (`ARCHIVAL_BOND_POST_DELAY.md` §3.7; `MARKET_STAKE_ENTRY.md` SL-D10).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct StakeRequirement {
+    /// The bond the holdings post: consensus's own floor for them.
+    pub(crate) bond: AtomicUnits,
+    /// The bond post's fee.
+    pub(crate) post_fee: AtomicUnits,
+    /// The exit's fee.
+    pub(crate) exit_fee: AtomicUnits,
+    /// The fee of collecting the released bond.
+    pub(crate) collect_fee: AtomicUnits,
+    total: AtomicUnits,
+}
+
+impl StakeRequirement {
+    /// The bond and the three fees.
+    pub(crate) const fn total(&self) -> AtomicUnits {
+        self.total
+    }
+}
+
+/// The [`StakeRequirement`] of `holdings`: the bond it will post, and the fees
+/// of its post, its exit and the collect that follows, each at today's rate on
+/// its own weight at `layers`.
 ///
-/// - **The bond** is `holdings`' own (`bond_floor`): a market bond is one
-///   floor per shard, a CompleteTree bond the tree bond
-///   (`MARKET_STAKE_ENTRY.md` ABS-D1). Each posture is checked against its
-///   own collateral, never another's (`ALPHA_14_STAKING_PLAN.md`).
-/// - **The post** spends the one output the stake's funding creates.
+/// The persona pays all three and nothing adds money to it later, so a fee the
+/// stake does not carry can strand the bond.
+///
+/// - **The bond** is `holdings`' own ([`bond_floor()`]), so a bond-sizing change
+///   in consensus flows through unchanged: one floor a shard for a market
+///   bond, the tree bond for a complete tree (`MARKET_STAKE_ENTRY.md` ABS-D1).
+///   Each posture is checked against its own collateral, never another's.
+/// - **The post** spends the one output the stake's funding creates, and its
+///   input carries every shard id, so its fee grows with the set.
 /// - **The exit** is a `Release` of that bond. It spends the persona's two
-///   coins, which after the post are the post's two outputs
-///   (`MARKET_STAKE_ENTRY.md` SL-D13).
+///   coins, which with no claim made are the post's two outputs (SL-D13).
+/// - **The collect** is the drain that empties the persona after the exit. It
+///   spends the persona's two coins as well, the exit's outputs.
+///
+/// No claim is priced: one pays its own fee from its reward, and goes out
+/// only when the reward is more than the fee.
 ///
 /// # Errors
 ///
@@ -405,20 +430,59 @@ pub(crate) fn stake_requirement(
     holdings: &HoldingsDescriptor,
     estimates: ValidatedFeeEstimates,
     layers: ProofLayers,
-) -> Result<AtomicUnits, BondPostFeeError> {
+) -> Result<StakeRequirement, BondPostFeeError> {
     let bond = bond_floor(holdings, shekyl_archival_retention::archival_params());
     let post_leg = PLaneLeg::bond_post(holdings).map_err(BondPostFeeError::Holdings)?;
     let post = PLaneShape::new(post_leg, InputCount::clamped(1), layers)
         .price(estimates)
         .map_err(BondPostFeeError::Fee)?;
-    let exit_spends = InputCount::clamped(shekyl_archival_retention::persona_shape::PERSONA_SPENDS);
-    let exit = PLaneShape::new(PLaneLeg::exit(bond), exit_spends, layers)
+    let persona_coins =
+        InputCount::clamped(shekyl_archival_retention::persona_shape::PERSONA_SPENDS);
+    let exit = PLaneShape::new(PLaneLeg::exit(bond), persona_coins, layers)
         .price(estimates)
         .map_err(BondPostFeeError::Fee)?;
-    AtomicUnits::from_raw(bond)
+    let collect = PLaneShape::new(PLaneLeg::Drain, persona_coins, layers)
+        .price(estimates)
+        .map_err(BondPostFeeError::Fee)?;
+    let bond = AtomicUnits::from_raw(bond);
+    let total = bond
         .checked_add(post.fee())
         .and_then(|sum| sum.checked_add(exit.fee()))
-        .ok_or_else(|| BondPostFeeError::Fee(fee_does_not_fit()))
+        .and_then(|sum| sum.checked_add(collect.fee()))
+        .ok_or_else(|| BondPostFeeError::Fee(fee_does_not_fit()))?;
+    Ok(StakeRequirement {
+        bond,
+        post_fee: post.fee(),
+        exit_fee: exit.fee(),
+        collect_fee: collect.fee(),
+        total,
+    })
+}
+
+/// The least fee of the send that funds a persona: one input, the persona's
+/// output and the change, at the standard tier.
+///
+/// It does not depend on which shards the bond holds, so it is not a field of
+/// [`StakeRequirement`]. A caller prices it once for a fee snapshot and pays
+/// it on top of [`StakeRequirement::total`].
+///
+/// # Errors
+///
+/// [`fee_does_not_fit`] when the converged fee does not fit in `u64`.
+pub(crate) fn funding_send_fee(
+    estimates: ValidatedFeeEstimates,
+    layers: ProofLayers,
+) -> Result<AtomicUnits, FeeEstimatorError> {
+    converge_fee(
+        &estimates.rate(FeePriority::Standard),
+        InputCount::clamped(1),
+        OutputCount::clamped(2),
+        layers,
+        &[],
+        0,
+    )
+    .map(AtomicUnits::from_raw)
+    .ok_or_else(fee_does_not_fit)
 }
 
 /// What [`Engine::bond_funding_at`](super::Engine::bond_funding_at) hands

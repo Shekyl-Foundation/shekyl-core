@@ -712,13 +712,11 @@ pub(crate) async fn fetch_vouched_claim_source<R: Rpc>(
 /// once, and a caller really can pair one persona's record with another's
 /// handle. That is the arm `AssembleRelease` refuses.
 ///
-/// It is also why the exit must **not** copy `drain_to_principal`'s shape. That
-/// façade resolves `active_persona()` and takes no slot parameter, which is
-/// right for a `P`-lane spend and wrong here: applied to the exit it would brick
-/// releasing every retired-but-bonded persona. *One persona on the wire at a
-/// time* is the invariant (no simultaneous wire activity — the firewall permits
-/// the dormant balances); *"only the active persona can be released"* is not,
-/// and the two read alike.
+/// It is also why the exit must **not** resolve `active_persona()`: that would
+/// brick releasing every retired-but-bonded persona. *One persona on the wire
+/// at a time* is the invariant (no simultaneous wire activity — the firewall
+/// permits the dormant balances); *"only the active persona can be released"*
+/// is not, and the two read alike.
 #[derive(Debug, Clone)]
 pub struct ClaimSourceFor {
     p_id: PCanonicalId,

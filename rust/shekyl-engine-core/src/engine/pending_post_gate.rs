@@ -13,9 +13,11 @@
 //!    [`PendingPostStore`](super::pscan::dispatch::PendingPostStore) is the
 //!    sole consumer of the lock; nothing else takes it. The lock guards the
 //!    store's [`Coverage`] too: whether the seal's current contents are
-//!    covered by a save confirmed in this process (Rick, 2026-11-19). The
-//!    stores are rebuilt per call, so the flag lives here, once per wallet,
-//!    and only a holder of the lock reads or writes it.
+//!    covered by a save confirmed in this process (Rick, 2026-11-19), and the
+//!    release counter the last save carried, which the file takes with it
+//!    when it goes ([`SealState`]). The stores are rebuilt per call, so both
+//!    live here, once per wallet, and only a holder of the lock reads or
+//!    writes them.
 //! 2. **The foreground session** (`ENGINE_CADENCE_DRIVER.md` §3, "user work
 //!    always wins"): user-initiated pending-post operations — the closed
 //!    set [`UserPendingPost`] — register themselves for their whole
@@ -59,13 +61,12 @@ use super::pscan::offer::OfferBook;
 /// Closed set of user-initiated pending-post operations. The yield rule
 /// is this set: a background claim yields while any of these is in flight.
 ///
-/// Adding a fifth user pending-post facade is adding a variant here **and**
+/// Adding a fourth user pending-post facade is adding a variant here **and**
 /// calling [`ForegroundSession::enter`] at that facade. A variant with no
 /// call site fails `dead_code`; a facade that skips `enter` never raises
 /// the gauge — and `enter` is the only constructor that does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum UserPendingPost {
-    DrainToPrincipal,
     Unstake,
     CollectUnstaked,
     /// The `stake` entry (`StakeFacade::stake`).
@@ -90,12 +91,47 @@ pub(crate) enum Coverage {
     Uncovered,
 }
 
+/// What this process knows of the pending seal beyond its bytes. Read and
+/// written only under the gate's lock.
+#[derive(Debug)]
+pub(crate) struct SealState {
+    coverage: Coverage,
+    /// The release counter of the last save
+    /// (`PendingPostBlock::generation`). The seal is removed when nothing in
+    /// it is live, and an assembly that read its snapshot before that must
+    /// still find the counter moved, so the count outlives the file here.
+    generation: u64,
+}
+
+impl SealState {
+    fn new(coverage: Coverage) -> Self {
+        Self {
+            coverage,
+            generation: 0,
+        }
+    }
+
+    pub(crate) fn coverage(&self) -> Coverage {
+        self.coverage
+    }
+
+    pub(crate) fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    /// Record a save of the seal, which carried release counter `generation`.
+    pub(crate) fn saved(&mut self, coverage: Coverage, generation: u64) {
+        self.coverage = coverage;
+        self.generation = self.generation.max(generation);
+    }
+}
+
 /// Per-wallet coordination for the pending-post family: the seal write lock
 /// plus the foreground-operation gauge. See the module docs for both roles.
 pub(crate) struct PendingPostGate {
     /// The WI-3 §3.3 writer mutex over the `.wallet.pending` seal, and the
-    /// seal's [`Coverage`] it guards.
-    write_lock: tokio::sync::Mutex<Coverage>,
+    /// [`SealState`] it guards.
+    write_lock: tokio::sync::Mutex<SealState>,
     /// Count of user-initiated pending-post operations currently in flight
     /// (assemble→seal span). Read by the epoch-claim leg's yield rule.
     foreground_ops: AtomicUsize,
@@ -147,7 +183,7 @@ impl PendingPostGate {
     /// store and facade.
     pub(crate) fn new() -> Arc<Self> {
         Arc::new(Self {
-            write_lock: tokio::sync::Mutex::new(Coverage::Uncovered),
+            write_lock: tokio::sync::Mutex::new(SealState::new(Coverage::Uncovered)),
             foreground_ops: AtomicUsize::new(0),
             no_claim_owed: Mutex::default(),
             offers: OfferBook::default(),
@@ -160,7 +196,7 @@ impl PendingPostGate {
     #[cfg(test)]
     pub(crate) fn covered_for_test() -> Arc<Self> {
         Arc::new(Self {
-            write_lock: tokio::sync::Mutex::new(Coverage::Covered),
+            write_lock: tokio::sync::Mutex::new(SealState::new(Coverage::Covered)),
             foreground_ops: AtomicUsize::new(0),
             no_claim_owed: Mutex::default(),
             offers: OfferBook::default(),
@@ -168,8 +204,8 @@ impl PendingPostGate {
     }
 
     /// Take the pending-seal write lock (load→modify→seal critical section),
-    /// which holds the seal's [`Coverage`].
-    pub(crate) async fn lock(&self) -> tokio::sync::MutexGuard<'_, Coverage> {
+    /// which holds the seal's [`SealState`].
+    pub(crate) async fn lock(&self) -> tokio::sync::MutexGuard<'_, SealState> {
         self.write_lock.lock().await
     }
 
@@ -245,7 +281,7 @@ mod tests {
         let gate = PendingPostGate::new();
         assert!(!gate.foreground_in_flight(), "fresh gate reads idle");
 
-        let outer = ForegroundSession::enter(UserPendingPost::DrainToPrincipal, &gate);
+        let outer = ForegroundSession::enter(UserPendingPost::CollectUnstaked, &gate);
         assert!(gate.foreground_in_flight());
 
         // A second concurrent user operation nests; the gauge stays raised
@@ -301,11 +337,6 @@ mod tests {
     fn each_variant_has_an_enter_site() {
         let pins = [
             (
-                UserPendingPost::DrainToPrincipal,
-                "drain_facade.rs",
-                include_str!("drain_facade.rs"),
-            ),
-            (
                 UserPendingPost::Unstake,
                 "unstake_facade.rs",
                 include_str!("unstake_facade.rs"),
@@ -317,13 +348,12 @@ mod tests {
             ),
             (
                 UserPendingPost::Stake,
-                "bond_orchestrator.rs",
-                include_str!("bond_orchestrator.rs"),
+                "stake_services.rs",
+                include_str!("stake_services.rs"),
             ),
         ];
         for (kind, file, source) in pins {
             let token = match kind {
-                UserPendingPost::DrainToPrincipal => "UserPendingPost::DrainToPrincipal",
                 UserPendingPost::Unstake => "UserPendingPost::Unstake",
                 UserPendingPost::CollectUnstaked => "UserPendingPost::CollectUnstaked",
                 UserPendingPost::Stake => "UserPendingPost::Stake",

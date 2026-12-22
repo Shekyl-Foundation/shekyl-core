@@ -20,6 +20,7 @@ the host-role figures that reading rests on.
 | `BODIES_RESPONSE_BYTES` | 8 MiB | How much a body response adds after the first held block, which is sent whatever its size. Each body counts as it is encoded, framing included (`encoded_body_len`). Charged when the response is stored and when it is decoded. Not derived from the block-weight limit. | CS-Q11: bodies per second and peak memory on the floor device, after the cutover |
 | `SYNC_RATE_FLOOR` | 8 KiB/s | The deadline of a header request and of a body request. A full header response (`HEADERS_RESPONSE_BYTES`, 2 MiB) takes 256 seconds. A body deadline is `BODIES_RESPONSE_BYTES` at this rate, the same construction as the header deadline. The request names hashes; the bytes the peer may send are the body budget, which is known when the request is made. One rate: the two streams are not different measurements. Slow for one Tor stream, and not a clearnet rate, so an honest Tor peer is not declared late. | **Measured 2026-11-03 (CS-Q11), kept at 8 KiB/s.** Over the managed Tor on the §10 fleet, 122 body responses of 3–46 KiB arrived in 0.4–8.2 s: responses of 4–32 KiB at p10 6.8 / p50 13.4 KiB/s, of 32–262 KiB at p10 25 / p50 48 / max 74 KiB/s; the two under 8 KiB/s were sub-second round trips of small responses, not slow streams. The slowest transit, 8.2 s, was 1/125 of its deadline. The 26 header responses took 0.3–1.9 s, the large ones at p50 57 KiB/s. Clearnet bodies ran at p50 818 KiB/s. Nothing in the measurement separates the two streams: one floor stands. |
 | `BODY_REQUESTS_IN_FLIGHT` | 4 | How many body spans may be outstanding at once, before the entry's room is the limit. | **Measured 2026-11-03 (CS-Q11), kept at 4.** One node on the public host syncing 1,200 blocks over the managed Tor from eight servers, on builds capped at 2, 4 and 8 (4 is the tree's build): spans in flight at each request p50 / max 2 / 2, 4 / 4, 5 / 8; requests made at the cap 54 of 59, 35 of 63, 11 of 39; seated spans 53, 49, 39, none of them waited (`waited=true` 0, door refusals 0 at every cap: the door drained a 31-block span in about 0.6 s on that host, so its 32 seats never bound); body throughput 23.4, 36.7, 37.6 blocks/s, per-response p50 24, 28, 34 KiB/s. The reading rule written before the first run — the smallest cap at which the seats limit before the cap does — returned no cap up to 8, which is the most eight sessions can hold; the throughput knee is at 4 (+57% from 2, +2.5% from 4 to 8), and a request on a dead Tor circuit holds the apply line whatever the cap, with the exposure growing in the count (#1237 §12). Over clearnet the question did not arise: bodies at p50 818 KiB/s drained faster than they were asked for. |
+| The clock warning: `PEERS`, `MARGIN_SECONDS`, `EVIDENCE_AGE` | 3, 60 s, 1 h | When refusals by the clock name it (CS-Q2 step 3, 2026-12-21). Three dialed peers: one can lie, and two can be one operator's. A minute past the limit: a miner may date a block right at the limit, and a clock kept by a time service is well within a minute. An hour bounds a false warning; a slow clock refuses again at each new block, so a true one does not lapse. | Nothing planned: no rule reads them, and a wrong value costs a warning said late or for nothing |
 | `HEADERS_PER_PROOF_JOB` | 256 | The most headers one header proof job holds (CS-Q2 step 3, amended 2026-12-20, Rick). A job answers all at once, so its size is how long a node waits for its first verified headers. At 1.33 s of CPU per header on the floor device's 4 permits a job is about 85 s: a node is `Behind` at most about a minute and a half after its first headers arrive, and HA-R8's worst wait for a cache place, one job plus one build, is about 87 s. It divides the 2,048-block seed epoch. | A derivation from the floor device's measured hash time (`docs/FOLLOWUPS.md`) |
 
 ### What the §10 fleet measured, by host role (2026-11-03)
@@ -349,7 +350,36 @@ ingest deciding forks.**
    - **Cheap checks, on each response as it arrives, at almost no
      cost.** Any failure closes the session.
      - linkage;
-     - timestamp rules (MTP from the chain, FTL against the local clock);
+     - timestamp rules (MTP from the chain, FTL against the local clock).
+       **A refusal by the clock is also told to the operator (Rick,
+       2026-12-21).** A header past the limit and a local clock that is
+       behind are one observation, so the session closes as for any other
+       failure, and the node does no more about it: the header is not
+       marked invalid, the address is not blamed, and a session opened
+       once the clock is right syncs the chain. What was missing is the
+       reason. The owner logs the refusal at `warn`, at most once a
+       minute, with how far ahead of the clock the header was. When three
+       peers this node dialed have each shown a header at least a minute
+       past the limit, it says once that this computer's clock appears to
+       be behind, and by about how much: the smallest figure among those
+       peers, each read from the newest header it sent. `daemon_status`
+       carries it as `clock_behind`, and the stall line names the clock
+       instead of the peers. It ends when the clock is set right, or an
+       hour of awake time after the last such refusal.
+       **Every standing warning the owner gives is one type
+       (`Warning`; Rick, 2026-12-21)**, which is not made without saying
+       whether time alone can end it. One that time can end is weighed
+       again at least once a minute while it stands, by a wake armed in one
+       place for all of them, so it ends on a node no peer talks to. The
+       clock warning is such a one; the stall is not, being read from what
+       the model holds.
+       *Refused: keeping such a session, and reading "not synced" from
+       it.* The header is refused before its proof, or costs one block's
+       work, and can be dated a year ahead. A session kept for it is one
+       the node never cuts, and a state that followed it would let whoever
+       surrounds the node turn off its mining and its relay. No state,
+       relay or template reads the warning
+       (`clock_refusal_tests`, `clock_tests`, `warning_tests`);
      - the genesis pin (`GenesisPin`, CEN-E1);
      - each header's difficulty from `lwma1_next`, which needs only the
        chain's timestamps and work.

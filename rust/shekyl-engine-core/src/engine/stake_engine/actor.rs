@@ -17,16 +17,19 @@ use kameo::error::{ActorStopReason, PanicError};
 use rand_core::RngCore as _;
 use shekyl_archival_retention::id::p_canonical_id_from_hybrid_pubkey;
 use shekyl_crypto_pq::archival_p::ArchivalPKeys;
+use shekyl_engine_state::pending_post_block::AdmissionWait;
 #[cfg(feature = "gf7-hooks")]
 use shekyl_standoff::gf7::{BroadcastTimelineObserver, TimelineEvent};
-use shekyl_types::{BlockCount, PCanonicalId};
+use shekyl_types::{BlockCount, ChainCount, PCanonicalId};
 
 use crate::engine::pscan::persona_scanner::guaranteed_scanner_for_persona;
 use crate::engine::pscan::scan_step::{FundingOutputMatch, KeyImageWatchSet};
+use crate::engine::stake_persist::PersistedBondTicket;
 use crate::engine::stake_timing::{OsRngGapAdapter, DEFAULT_ENTRY_GAP};
 use shekyl_crypto_pq::archival_p::PersonaDestination;
 
 use super::helpers::{derive_funding_key_image, draw_entry_gap_guarded};
+use super::open_stake::{OpenStake, StakeProgress};
 use super::types::*;
 
 /// The `kameo` actor owning the held archival personas (the derive-forward
@@ -92,6 +95,17 @@ pub(crate) struct StakeEngine {
     /// engine assembles (bond post, emission claim, drain) signs under it
     /// (`NETWORK_IDENTITY.md` NI-Q4).
     pub(crate) network: shekyl_network::NetworkId,
+    /// The stake being gathered or waiting to be funded, if one is open
+    /// ([`super::open_stake`]).
+    pub(super) open: Option<OpenStake>,
+    /// The next [`OpenStake`] identity. A gather result and a confirm name
+    /// the opening they were started for, so a replacement that reuses the
+    /// persona does not inherit them.
+    pub(super) next_opening: u64,
+    /// How far [`Self::open`] is. Readers hold the receiver
+    /// (`StakeEngineHandle::stake_progress`), so a status read asks no
+    /// message.
+    pub(super) progress: tokio::sync::watch::Sender<Option<StakeProgress>>,
 }
 
 impl StakeEngine {
@@ -134,10 +148,9 @@ impl StakeEngine {
         Ok(())
     }
 
-    /// Steps 1–2 shared by the [`PlanBondPost`](crate::engine::stake_engine::persona::PlanBondPost)
-    /// and [`AssembleBond`](crate::engine::stake_engine::bond::AssembleBond)
-    /// handlers: validate the handle and cross-check it against the ticket's
-    /// slot. Returns the validated handle slot.
+    /// The [`AssembleBond`](crate::engine::stake_engine::bond::AssembleBond)
+    /// handler's first two steps: validate the handle and cross-check it
+    /// against the ticket's slot. Returns the validated handle slot.
     pub(crate) fn validate_bond_handle(
         &self,
         handle: &PersonaHandle,
@@ -158,10 +171,9 @@ impl StakeEngine {
         Ok(handle_slot)
     }
 
-    /// The bond-post delay draw, taken **once**, at the request
-    /// ([`PlanBondPost`](crate::engine::stake_engine::persona::PlanBondPost)),
-    /// after [`Self::validate_bond_handle`]: preflight the OS entropy source,
-    /// draw the guarded entry gap, and emit the GF-7 hooks. Returns the draw
+    /// The bond-post delay draw, taken **once**, when the stake is funded
+    /// ([`Self::plan_bond_post`]): preflight the OS entropy source, draw the
+    /// guarded entry gap, and emit the GF-7 hooks. Returns the draw
     /// `s ~ U[0, W]` the plan persists (`ARCHIVAL_BOND_POST_DELAY.md` BD-Q2).
     ///
     /// Assembly at the due block never draws: a second sample biases the post
@@ -384,6 +396,73 @@ impl StakeEngine {
         }
     }
 
+    /// Tag the persona at `slot` bonded once its bond record is saved, so the
+    /// persona scan finds its funding this session (`SINGLE_STAKE_ENTRY.md`
+    /// SV-Q6). Idempotent.
+    pub(super) fn tag_bonded(&mut self, slot: PSlot) -> Result<(), StakeEngineError> {
+        let held = self
+            .held
+            .remove(&slot)
+            .ok_or(StakeEngineError::LookaheadExhausted { requested: slot })?;
+        self.held.insert(slot, held.note_persisted_bond());
+        Ok(())
+    }
+
+    /// End the persona at `slot` for good: it stops being the one this wallet
+    /// serves, if it is, and never begins again this session.
+    pub(super) fn end_persona(&mut self, slot: PSlot) {
+        self.ended.insert(slot);
+        if self.active == Some(slot) {
+            self.set_active(None);
+        }
+    }
+
+    /// Plan the bond of the persona at `slot` (`ARCHIVAL_BOND_POST_DELAY.md`
+    /// BD-Q2, BD-Q3): draw the bond-post delay, once, and the wait for
+    /// admission's own when `admissible_from` names one
+    /// (`MARKET_STAKE_ENTRY.md` SL-D17). Nothing is built or signed: the post
+    /// is assembled at its due block by
+    /// [`AssembleBond`](super::bond::AssembleBond), which never draws.
+    ///
+    /// `ticket` proves the slot's live-bond record was durably committed
+    /// before the plan (typed contract #1); it is consumed, so "plan before
+    /// persist" has no expressible form.
+    ///
+    /// The draw preflights the OS entropy source and fails loudly: no silent
+    /// fallback to a weaker one (S4/S5). The generation does not advance:
+    /// this path wipes no persona.
+    // GF-7 SCOPE (`ARCHIVAL_BOND_2D2_SP_T4_BROADCAST.md` §4): the delay
+    // decorrelates the bond post from `P`'s own observable funding event
+    // (BD-Q2: measured from the funding's anchor) **only** — NOT from the
+    // principal's lifecycle timeline, nor from `P`'s other broadcasts.
+    // That correlation (GATE6 §10.12 GF-7) remains a **genesis gate**; the
+    // measurement pipeline is the `gf7-hooks` observer seam the draw
+    // emits to (`ARCHIVAL_BOND_2C_GF7_HOOKS.md`).
+    pub(super) fn plan_bond_post(
+        &mut self,
+        slot: PSlot,
+        ticket: PersistedBondTicket,
+        admissible_from: Option<ChainCount>,
+    ) -> Result<PlannedDelay, StakeEngineError> {
+        let ticket_slot = ticket.into_slot();
+        if ticket_slot != slot {
+            return Err(StakeEngineError::SlotMismatch {
+                handle_slot: slot,
+                ticket_slot,
+            });
+        }
+        let draw = self.draw_bond_delay(slot)?;
+        let admission = admissible_from
+            .map(|from| {
+                draw_gap_from_os().map(|spread| AdmissionWait {
+                    from,
+                    draw: BlockCount::from_raw(spread),
+                })
+            })
+            .transpose()?;
+        Ok(PlannedDelay { draw, admission })
+    }
+
     /// Build the bonded union's transient scan inputs for a [`ScanStep`]: a
     /// [`GuaranteedScanner`](shekyl_scanner::scan::GuaranteedScanner) per bonded persona (SP-1, burning-bug-immune) plus
     /// their cleartext `p_canonical_id` set (the public half of the SP-3 dual
@@ -480,6 +559,16 @@ impl StakeEngine {
     }
 }
 
+/// The delays [`StakeEngine::plan_bond_post`] drew, both sealed in the plan.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct PlannedDelay {
+    /// The delay from the funding's anchor (BD-Q2).
+    pub draw: BlockCount,
+    /// The wait for admission and its own fresh draw from the same window,
+    /// when the request named an unpriced shard (SL-D17).
+    pub admission: Option<AdmissionWait>,
+}
+
 /// One draw `s ~ U[0, W]` from the OS source, `W` the entry-gap window: the
 /// single definition of the RNG preflight and the degeneracy guard, shared
 /// by a plan's bond delay (BD-Q2) and the gap after another persona's stop
@@ -561,6 +650,9 @@ impl Actor for StakeEngine {
             #[cfg(feature = "gf7-hooks")]
             observer: args.observer,
             network: args.network,
+            open: None,
+            next_opening: 1,
+            progress: args.progress,
         })
     }
 
@@ -585,6 +677,9 @@ impl Actor for StakeEngine {
         _actor_ref: WeakActorRef<Self>,
         _reason: ActorStopReason,
     ) -> Result<(), Self::Error> {
+        // The gather first, awaited: it holds the wallet file and the stores,
+        // and the close expects them free once this actor has stopped.
+        self.forget_open_stake().await;
         // Dropping every held bundle runs each secret field's `ZeroizeOnDrop`.
         self.set_active(None);
         self.held.clear();

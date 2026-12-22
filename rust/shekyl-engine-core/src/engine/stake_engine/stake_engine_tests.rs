@@ -973,7 +973,7 @@ async fn plan_bond_post_slot_mismatch_is_rejected() {
     let ticket_for_slot_1 = PersistedBondTicket::__test_only_forge(PSlot::from_raw(1));
 
     let err = handle
-        .plan_bond_post(h0, ticket_for_slot_1)
+        .plan_bond_post(h0, ticket_for_slot_1, None)
         .await
         .expect_err("slot mismatch must fail");
 
@@ -1002,6 +1002,7 @@ async fn plan_bond_post_slot_mismatch_is_rejected() {
 async fn plan_bond_post_emits_gf7_draw_and_schedule_events() {
     use std::sync::{Arc, Mutex};
 
+    use crate::engine::stake_engine::actor::PlannedDelay;
     use crate::engine::stake_engine::types::StakeEngineArgs;
     use crate::engine::stake_persist::PersistedBondTicket;
     use kameo::actor::Spawn;
@@ -1018,15 +1019,18 @@ async fn plan_bond_post_emits_gf7_draw_and_schedule_events() {
     let bundles: BTreeMap<PSlot, ArchivalPKeys> = [(PSlot::from_raw(0), derive_bundle(0))]
         .into_iter()
         .collect();
+    let (progress, reading) = tokio::sync::watch::channel(None);
     let handle = StakeEngineHandle {
         actor: StakeEngine::spawn(StakeEngineArgs {
             bundles,
             bonded: BTreeSet::new(),
             active: None,
             network: shekyl_network::HARNESS_NETWORK_ID,
+            progress,
             observer: Box::new(Recorder(Arc::clone(&recorded))),
         }),
         bodies: super::body_store_actor::BodyStoreHandle::spawn(ephemeral_body_store()),
+        progress: reading,
     };
 
     let h0 = handle
@@ -1034,10 +1038,11 @@ async fn plan_bond_post_emits_gf7_draw_and_schedule_events() {
         .await
         .expect("mint handle for slot 0");
     let ticket = PersistedBondTicket::__test_only_forge(PSlot::from_raw(0));
-    let draw = handle
-        .plan_bond_post(h0, ticket)
+    let PlannedDelay { draw, admission } = handle
+        .plan_bond_post(h0, ticket, None)
         .await
         .expect("plan_bond_post succeeds for a held, matching slot");
+    assert_eq!(admission, None, "no unpriced shard, no admission wait");
 
     let events = recorded.lock().expect("recorder lock");
     assert_eq!(
@@ -1887,11 +1892,10 @@ mod emission_claim_assembly {
 /// asserted ABSENT, and every property a modal transfer has — exactly two
 /// confidential outputs, spend-only `pqc_auths` — asserted present.
 ///
-/// The full byte-diff against a live principal-keyed transfer and the
-/// scan-claim confirmation of the change output (T-DS-3) land with the
-/// DS-PR-2 regtest e2e (mirroring the emission daemon-side differential's
-/// own e2e placement); these in-crate arms fix the structural shape the
-/// e2e then confirms empirically.
+/// The full byte-diff against a live principal-keyed transfer is the regtest
+/// walk's (`e2e_a_withdrawn_plan_is_drained_to_the_principal_and_retired`);
+/// these in-crate arms fix the structural shape the walk then confirms on
+/// daemon-accepted bytes.
 mod drain_assembly_shape {
     use super::*;
 
@@ -1969,8 +1973,9 @@ mod drain_assembly_shape {
         (funding, tree_ctx, dest, 1_000_000)
     }
 
-    /// A partial drain (`payment < available - fee`, change > 0) is a modal
-    /// 2-out confidential transfer on the wire.
+    /// A drain is a modal 2-out confidential transfer on the wire. It has no
+    /// change, so its payment is split into two nonzero principal outputs: a
+    /// 1-out drain, the distinguishable shape, is never produced (T-DS-6).
     #[tokio::test(flavor = "multi_thread")]
     async fn drain_is_transfer_shaped() {
         let handle = spawn_over(&[0], &[], None);
@@ -1987,7 +1992,6 @@ mod drain_assembly_shape {
                 funding,
                 tree_ctx,
                 dest,
-                payment_amount: 600_000, // change = 1_000_000 - 600_000 - 10_000 > 0
                 priced: drain_at_fee(fee),
             })
             .await
@@ -2017,7 +2021,7 @@ mod drain_assembly_shape {
 
         // Modal 2-out (T-DS-6): exactly two outputs, both CONFIDENTIAL
         // (wire amount 0) — no loud reward vout, unlike an emission claim.
-        assert_eq!(tx.prefix.outputs.len(), 2, "principal payment + P change");
+        assert_eq!(tx.prefix.outputs.len(), 2, "the payment, split in two");
         assert!(
             tx.prefix.outputs.iter().all(|o| o.amount == 0),
             "both vouts are confidential (no plaintext amount on the wire)"
@@ -2082,7 +2086,6 @@ mod drain_assembly_shape {
                 funding,
                 tree_ctx,
                 dest,
-                payment_amount: 600_000,
                 priced: under_priced,
             })
             .await
@@ -2101,206 +2104,41 @@ mod drain_assembly_shape {
         );
     }
 
-    /// A drain-**all** (`payment == available - fee`, change == 0) STILL
-    /// emits two nonzero outputs: with no residual `P` value to return, the
-    /// principal payment is SPLIT into two nonzero principal outputs (a sweep
-    /// to self), so the vout count is the modal `2` (T-DS-6) and the daemon
-    /// prunable-tx floor holds — a 1-out drain (the distinguishable shape) is
-    /// never produced.
-    #[tokio::test(flavor = "multi_thread")]
-    async fn drain_all_still_emits_two_outputs() {
-        let handle = spawn_over(&[0], &[], None);
-        let h = handle
-            .mint_handle(PSlot::from_raw(0))
-            .await
-            .expect("slot 0 held");
-        let (funding, tree_ctx, dest, available) = drain_fixture();
-
-        let fee = 10_000u64;
-        let reply = handle
-            .assemble_drain(AssembleDrain {
-                handle: h,
-                funding,
-                tree_ctx,
-                dest,
-                payment_amount: available - fee, // change == 0
-                priced: drain_at_fee(fee),
-            })
-            .await
-            .expect("drain-all assembly completes end-to-end");
-
-        let mut cursor: &[u8] = reply.bound_tx.bytes();
-        let tx = Transaction::read(&mut cursor).expect("assembled bytes parse whole");
-        assert!(cursor.is_empty());
-        assert_eq!(
-            tx.prefix.outputs.len(),
-            2,
-            "drain-all splits the payment into two principal outputs — modal 2-out, never 1-out"
-        );
-        assert!(
-            tx.prefix.outputs.iter().all(|o| o.amount == 0),
-            "both vouts confidential (no plaintext amount on the wire)"
-        );
-    }
-
-    /// A drain-all whose net payment (`available - fee`) is a single atomic
-    /// unit cannot form two nonzero outputs, so it is refused **loudly** with
+    /// A drain whose net payment (`available - fee`) is a single atomic
+    /// unit, or nothing, cannot form two nonzero outputs, so it is refused **loudly** with
     /// [`DrainAssemblyError::PaymentUnsplittable`] rather than shaped into
     /// the distinguishable 1-out (T-DS-6). Pathological — the fee dwarfs one
     /// atomic unit — but the refusal is structural, not best-effort.
     #[tokio::test(flavor = "multi_thread")]
-    async fn drain_all_net_below_two_is_refused() {
+    async fn a_drain_net_below_two_is_refused() {
         let handle = spawn_over(&[0], &[], None);
-        let h = handle
-            .mint_handle(PSlot::from_raw(0))
-            .await
-            .expect("slot 0 held");
-        let (funding, tree_ctx, dest, available) = drain_fixture();
-
-        // fee = available - 1 ⇒ net payment == 1, change == 0 ⇒ unsplittable.
-        let fee = available - 1;
-        let err = handle
-            .assemble_drain(AssembleDrain {
-                handle: h,
-                funding,
-                tree_ctx,
-                dest,
-                payment_amount: 1,
-                priced: drain_at_fee(fee),
-            })
-            .await
-            .expect_err("a 1-atomic net drain-all cannot be a modal 2-out");
-        assert!(
-            matches!(
-                err,
-                StakeEngineError::DrainAssembly(DrainAssemblyError::PaymentUnsplittable { net: 1 })
-            ),
-            "expected DrainAssembly(PaymentUnsplittable {{ net: 1 }}), got {err:?}"
-        );
-    }
-
-    /// A drain that pays **zero** to the principal is not a drain: it is
-    /// refused up front with [`DrainAssemblyError::PaymentZero`] before any
-    /// output construction, rather than surfacing later as the shared
-    /// prover's opaque `ZeroOutputAmount` on a zero-value vout 0 — a
-    /// caller-input error, diagnosed at its source.
-    #[tokio::test(flavor = "multi_thread")]
-    async fn drain_zero_payment_is_refused() {
-        let handle = spawn_over(&[0], &[], None);
-        let h = handle
-            .mint_handle(PSlot::from_raw(0))
-            .await
-            .expect("slot 0 held");
-        let (funding, tree_ctx, dest, available) = drain_fixture();
-
-        // Ample funding, small fee ⇒ change > 0; the zero payment (not the
-        // funding) is what is rejected, before any output is built.
-        let fee = 10_000u64;
-        assert!(available > fee, "fixture funds exceed the fee (change > 0)");
-        let err = handle
-            .assemble_drain(AssembleDrain {
-                handle: h,
-                funding,
-                tree_ctx,
-                dest,
-                payment_amount: 0,
-                priced: drain_at_fee(fee),
-            })
-            .await
-            .expect_err("a zero-payment drain pays nothing to principal");
-        assert!(
-            matches!(
-                err,
-                StakeEngineError::DrainAssembly(DrainAssemblyError::PaymentZero)
-            ),
-            "expected DrainAssembly(PaymentZero), got {err:?}"
-        );
-    }
-
-    /// The composite wire-shape arm (T-DS-6 ∧ T-DS-7): the two drain regimes
-    /// an observer could try to tell apart — a **partial** drain (change > 0)
-    /// and a **drain-all** (change == 0, principal payment split) — must be
-    /// byte-identical modulo the hidden/committed leaves. Transfer-parity
-    /// itself is by construction (both regimes and an ordinary `sign_tx`
-    /// transfer share the single [`assemble_transfer_wire`] constructor), so
-    /// this diff guards the one remaining degree of freedom: that
-    /// split-on-drain-all reshaped the amounts WITHOUT perturbing the wire
-    /// skeleton. A whole-tx normalized byte-diff, not a sub-surface check.
-    #[tokio::test(flavor = "multi_thread")]
-    async fn drain_partial_and_drain_all_are_wire_identical() {
-        let fee = 10_000u64;
-
-        let partial = {
-            let handle = spawn_over(&[0], &[], None);
+        let refused_at = async |net: u64| {
             let h = handle
                 .mint_handle(PSlot::from_raw(0))
                 .await
                 .expect("slot 0 held");
             let (funding, tree_ctx, dest, available) = drain_fixture();
-            let reply = handle
+            handle
                 .assemble_drain(AssembleDrain {
                     handle: h,
                     funding,
                     tree_ctx,
                     dest,
-                    payment_amount: 600_000, // change = available - 600_000 - fee > 0
-                    priced: drain_at_fee(fee),
+                    priced: drain_at_fee(available - net),
                 })
                 .await
-                .expect("partial drain assembles");
+                .expect_err("a net below two atomic units cannot be a modal 2-out")
+        };
+        for net in [0, 1] {
+            let err = refused_at(net).await;
             assert!(
-                available - 600_000 - fee > 0,
-                "fixture keeps change positive"
+                matches!(
+                    err,
+                    StakeEngineError::DrainAssembly(DrainAssemblyError::PaymentUnsplittable)
+                ),
+                "net {net}: expected DrainAssembly(PaymentUnsplittable), got {err:?}"
             );
-            let mut cursor: &[u8] = reply.bound_tx.bytes();
-            let tx = Transaction::read(&mut cursor).expect("partial parses whole");
-            assert!(cursor.is_empty());
-            tx
-        };
-
-        let drain_all = {
-            let handle = spawn_over(&[0], &[], None);
-            let h = handle
-                .mint_handle(PSlot::from_raw(0))
-                .await
-                .expect("slot 0 held");
-            let (funding, tree_ctx, dest, available) = drain_fixture();
-            let reply = handle
-                .assemble_drain(AssembleDrain {
-                    handle: h,
-                    funding,
-                    tree_ctx,
-                    dest,
-                    payment_amount: available - fee, // change == 0 ⇒ split
-                    priced: drain_at_fee(fee),
-                })
-                .await
-                .expect("drain-all assembles");
-            let mut cursor: &[u8] = reply.bound_tx.bytes();
-            let tx = Transaction::read(&mut cursor).expect("drain-all parses whole");
-            assert!(cursor.is_empty());
-            tx
-        };
-
-        // Sanity: the raw bytes DIFFER (hidden values are genuinely distinct)
-        // — otherwise the normalized equality below would be vacuous.
-        assert_ne!(
-            crate::engine::test_support::whole_tx_wire_bytes(&partial),
-            crate::engine::test_support::whole_tx_wire_bytes(&drain_all),
-            "raw drain bytes must differ (distinct hidden amounts)"
-        );
-
-        let mut partial_norm = partial;
-        let mut drain_all_norm = drain_all;
-        crate::engine::test_support::normalize_fcmp_wire_shape(&mut partial_norm);
-        crate::engine::test_support::normalize_fcmp_wire_shape(&mut drain_all_norm);
-
-        assert_eq!(
-            crate::engine::test_support::whole_tx_wire_bytes(&partial_norm),
-            crate::engine::test_support::whole_tx_wire_bytes(&drain_all_norm),
-            "partial drain and drain-all are wire-identical modulo hidden \
-                 leaves — the split-on-drain-all path did not perturb the skeleton"
-        );
+        }
     }
 }
 

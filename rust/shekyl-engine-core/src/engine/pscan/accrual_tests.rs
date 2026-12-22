@@ -119,11 +119,13 @@ fn retire_persona_prunes_atomically_and_round_trips() {
         height: BlockHeight::from_raw(4),
         p_canonical_id: id,
         post_kind: shekyl_wire::transaction::BOND_POST_KIND_JOINMARKET,
+        bonded_total: shekyl_units::AtomicUnits::from_raw(crate::ARCHIVAL_BOND_FLOOR_ATOMIC),
     });
     r1.bond_post_matches.push(BondPostMatch {
         height: BlockHeight::from_raw(6),
         p_canonical_id: other,
         post_kind: shekyl_wire::transaction::BOND_POST_KIND_JOINMARKET,
+        bonded_total: shekyl_units::AtomicUnits::from_raw(crate::ARCHIVAL_BOND_FLOOR_ATOMIC),
     });
     acc.ingest(&r1, &VerifiedBatch::for_test(0, 10, [0x01; 32]))
         .expect("ingest");
@@ -185,6 +187,7 @@ fn match_post(height: u64, id: u8, kind: u8) -> BondPostMatch {
         height: BlockHeight::from_raw(height),
         p_canonical_id: PCanonicalId::from_bytes([id; 32]),
         post_kind: kind,
+        bonded_total: shekyl_units::AtomicUnits::from_raw(crate::ARCHIVAL_BOND_FLOOR_ATOMIC),
     }
 }
 
@@ -613,6 +616,7 @@ fn a_join_market_match_confirms_its_persona_and_byte_0_does_not() {
             height: BlockHeight::from_raw(height),
             p_canonical_id: id,
             post_kind,
+            bonded_total: shekyl_units::AtomicUnits::from_raw(crate::ARCHIVAL_BOND_FLOOR_ATOMIC),
         });
     }
     acc.ingest(&r1, &VerifiedBatch::for_test(0, 10, [0x01; 32]))

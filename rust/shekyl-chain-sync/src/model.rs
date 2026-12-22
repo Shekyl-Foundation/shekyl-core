@@ -35,8 +35,8 @@ use crate::tree::{HeaderTree, Star};
 pub const BODY_REQUESTS_IN_FLIGHT: usize = 4;
 
 pub use crate::protocol::{
-    BoundArrival, CapUnread, CloseCause, Command, Event, HashClass, HeadersFormFault, Job,
-    OfferedBody, Outcome, ProveItem, Proved, SpanOn, Spent,
+    AheadOfClock, BoundArrival, CapUnread, CloseCause, Command, Event, HashClass, HeadersFormFault,
+    Job, OfferedBody, Outcome, ProveItem, Proved, SpanOn, Spent,
 };
 
 /// How long a refused latch write waits before it is asked again.

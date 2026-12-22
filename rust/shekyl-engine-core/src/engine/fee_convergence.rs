@@ -6,16 +6,15 @@
 //! A spend whose fee depends on how many inputs it selects, converged to a
 //! selection that covers its own fee.
 //!
-//! The ordinary send and the `P`-lane drain payment both select for a target
-//! that includes the fee, and the fee is priced on the count the selection
-//! takes. [`converge_selection`] is that loop for both. It returns a
-//! [`Converged`] selection only when the selection covers the target at the
-//! fee it returns, so no caller restates the check and none can forget it.
+//! An ordinary send selects for a target that includes the fee, and the fee is
+//! priced on the count the selection takes. [`converge_selection`] is that
+//! loop. It returns a [`Converged`] selection only when the selection covers
+//! the target at the fee it returns, so no caller restates the check and none
+//! can forget it.
 //!
 //! The send path's change floor is [`converge_transfer`]: the same loop, then
 //! one more input when the change is under one input's marginal fee at the
-//! rung the send pays and that input lifts the change to the floor. The
-//! drain does not use it.
+//! rung the send pays and that input lifts the change to the floor.
 
 use shekyl_rpc_client::FeeRate;
 use shekyl_units::AtomicUnits;
@@ -40,8 +39,6 @@ pub(crate) struct Converged<S> {
     pub(crate) selection: S,
     /// The spend's fee on the selection's own input count.
     pub(crate) fee: AtomicUnits,
-    /// What the selection must cover at that fee. It covers at least this.
-    pub(crate) target: AtomicUnits,
 }
 
 /// Select, price the count selected, and select again while the fee rises.
@@ -81,11 +78,7 @@ pub(crate) fn converge_selection<S: Selection, E>(
             if selection.covered() < target {
                 return Err(short(target));
             }
-            return Ok(Converged {
-                selection,
-                fee,
-                target,
-            });
+            return Ok(Converged { selection, fee });
         }
         selected_at = fee;
     }
@@ -293,7 +286,6 @@ fn apply_change_floor<E>(
             total_covered: covered,
         },
         fee,
-        target,
     }
 }
 
@@ -348,8 +340,7 @@ mod tests {
         .expect("affordable");
         assert_eq!(converged.selection.count, 10);
         assert_eq!(converged.fee, units(1_000));
-        assert_eq!(converged.target, units(payment + 1_000));
-        assert!(converged.selection.covered() >= converged.target);
+        assert!(converged.selection.covered() >= units(payment + 1_000));
     }
 
     /// The loop as it stood selected twice: one input's fee, then the first

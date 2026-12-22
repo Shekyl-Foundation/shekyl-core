@@ -367,38 +367,37 @@ pub enum ResolvedCommand {
     },
 
     // -- Staking (WI-RPC-1) --
-    /// Bare `stake`: posture, bond state, and the returnable amount.
+    /// Bare `stake`: posture, bond state, and what is in progress.
     /// Not a write.
     Stake,
-    /// Named shard set for a market join. Does not post until wallet-RPC
-    /// accepts a shard set.
+    /// `stake join <shard-id>...` — stake on exactly these shards
+    /// (`MARKET_STAKE_ENTRY.md` SL-D9), with `amount` on them when one is
+    /// given.
     StakeJoin {
         shard_ids: Vec<u64>,
+        amount: Option<u64>,
+        yes: bool,
     },
+    /// `stake confirm` — agree to fund the stake that waits, after its terms
+    /// are shown again (`MARKET_STAKE_ENTRY.md` SL-D19).
+    StakeConfirm {
+        yes: bool,
+    },
+    /// `stake cancel` — end the stake that waits before it is funded
+    /// (SL-D11). It moves no money, so it asks nothing.
+    StakeCancel,
     StakedBalance,
     StakedOutputs,
 
-    /// `stake add <amount>` — stake `amount` in one call that funds the
-    /// stake and plans its bond (`SINGLE_STAKE_ENTRY.md` SV-Q1). Cover is
-    /// system-drawn and the `P` destination never appears on the wire.
+    /// `stake add` — stake an amount, or an amount of storage, in one call
+    /// that funds the stake and plans its bond (`SINGLE_STAKE_ENTRY.md`
+    /// SV-Q1). Cover is system-drawn and the `P` destination never appears
+    /// on the wire.
     StakeAdd {
-        amount: u64,
-        posture: crate::commands::StakePosture,
+        target: crate::commands::StakeTarget,
         yes: bool,
     },
 
-    // -- Archival principal staking actions (WI-RPC-5) --
-    /// `drain_balance` — the aggregate drainable staking amount, or an
-    /// honest "syncing" (never a zero that would lie, rule 82 / F-D2).
-    DrainBalance,
-    /// `drain <amount>` — move staking funds back to this wallet. No fee,
-    /// destination, or slot parameter exists, by contract (the
-    /// anti-fingerprint pin): the fee is the canonical P-lane fee and
-    /// the destination is this wallet's primary address, both engine-side.
-    Drain {
-        amount: u64,
-        yes: bool,
-    },
     /// `unstake` — post the permanent exit for the staked bond (PR-C).
     /// No arguments exist, by contract: the persona, fee, and amount are
     /// all engine-resolved, and the CLI's job is the irreversibility
@@ -763,6 +762,11 @@ pub(crate) fn diag(message: impl Into<String>) -> ResolvedCommand {
     ResolvedCommand::Diagnostic {
         message: message.into(),
     }
+}
+
+/// A typed refusal (IG-11), rendered with its code.
+pub(crate) fn refused(fault: &shekyl_options::Diagnostic) -> ResolvedCommand {
+    diag(fault.render())
 }
 
 /// A string flag. A present-but-empty value (`--flag`, `--flag=`) is

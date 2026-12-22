@@ -8,7 +8,7 @@
 //! Pure projections of [`shekyl_engine_core::Engine::stake`] /
 //! [`shekyl_engine_core::StakeFacade::staking_read_view`], the one
 //! authoritative aggregation over the sealed pscan / pending-post records —
-//! never the `bonded_slots` hint. All three methods are read-only (`&self`
+//! never the `bonded_slots` hint. Every method here is read-only (`&self`
 //! under the engine read guard). The façade is always a view, so non-stakers
 //! get honest zeros rather than a missing-handle error. Staking *actions*
 //! (unstake, claim) are out of scope: they land on
@@ -24,19 +24,23 @@
 use std::sync::Arc;
 
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{json, Value};
 use shekyl_engine_core::{
     Engine, InFlightRecord, ReportedOutcome, ServingPosture, ServingStatus, SoloSigner,
-    StakedOutput, StakingReadView,
+    StakeFacade, StakedOutput, StakingReadView,
 };
 use shekyl_types::BlockHeight;
+use shekyl_wallet_contract::stake_request::{
+    StakeChoiceParams, StakeConfirmParams, StakeQuoteResult, STAKE_CANCEL, STAKE_CONFIRM,
+    STAKE_QUOTE,
+};
 use shekyl_wallet_contract::{
     StakingOutcome, StakingOutcomeFunds, StakingRecordKind, StakingRecordState,
 };
 
 use crate::error::WalletRpcError;
-use crate::params::{parse_optional_object, require_empty_object};
-use crate::tenant::{AtTip, Gated, TenantState};
+use crate::params::{parse_optional_object, parse_required_object, require_empty_object};
+use crate::tenant::{require_open_engine, AtTip, Gated, TenantState};
 use crate::types::{
     AtomicUnitsString, GetStakedBalanceResult, GetStakedOutputsResult, InFlightEntry,
     StakedOutputView, StakingInfoResult, StakingOutcomeEntry,
@@ -91,6 +95,61 @@ pub(crate) async fn shard_alarm(
     };
     serde_json::to_value(crate::project::shard_alarm_result(&report))
         .map_err(|e| WalletRpcError::InternalError(format!("serialize shard_alarm: {e}")))
+}
+
+/// `stake_quote` (`MARKET_STAKE_ENTRY.md` SL-D10): what a market stake
+/// would commit its user to, shown before `stake` is called. Reads only.
+pub(crate) async fn stake_quote(
+    params: &Value,
+    at_tip: AtTip<'_>,
+) -> Result<Value, WalletRpcError> {
+    let choice = parse_required_object::<StakeChoiceParams>(params, STAKE_QUOTE)?;
+    // Nothing named asks about the stake that waits to be funded (SL-D19).
+    let choice = if choice.is_empty() {
+        None
+    } else {
+        Some(choice.into_market()?)
+    };
+    let gated = at_tip.reached().await?;
+    // Checked again here, then released: the read waits on the node, and no
+    // other method should wait on the engine for that.
+    drop(gated.read().await?);
+    let engine = gated.engine().clone();
+    let quote = match choice {
+        Some(choice) => StakeFacade::stake_quote(engine, choice)
+            .await
+            .map_err(WalletRpcError::from)?,
+        None => StakeFacade::open_stake_quote(engine)
+            .await
+            .map_err(WalletRpcError::from)?,
+    };
+    serde_json::to_value(StakeQuoteResult::from(quote))
+        .map_err(|e| WalletRpcError::InternalError(format!("serialize {STAKE_QUOTE}: {e}")))
+}
+
+/// `stake_confirm` (SL-D19): the owner agrees, in this session, to fund the
+/// stake that waits. It is funded once its shards are held.
+pub(crate) async fn stake_confirm(
+    params: &Value,
+    at_tip: AtTip<'_>,
+) -> Result<Value, WalletRpcError> {
+    let p = parse_required_object::<StakeConfirmParams>(params, STAKE_CONFIRM)?;
+    let gated = at_tip.reached().await?;
+    drop(gated.read().await?);
+    StakeFacade::confirm_stake(gated.engine().clone(), p.amount.to_atomic_units()).await?;
+    Ok(json!({}))
+}
+
+/// `stake_cancel` (SL-D11): end the stake that waits before it is funded. It
+/// asks the node nothing, so it answers with the node away.
+pub(crate) async fn stake_cancel(
+    tenants: &tokio::sync::Mutex<TenantState>,
+    params: &Value,
+) -> Result<Value, WalletRpcError> {
+    require_empty_object(params, STAKE_CANCEL)?;
+    let engine = require_open_engine(tenants).await?;
+    StakeFacade::cancel_stake(engine).await?;
+    Ok(json!({}))
 }
 
 pub(crate) async fn staking_info(

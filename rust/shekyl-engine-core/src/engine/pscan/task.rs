@@ -742,7 +742,7 @@ pub(crate) async fn run_pscan_task<B, S, Sched, D>(
             () = cancel.cancelled() => return,
             () = schedule.next_tick() => {}
         }
-        if let Err(e) = pscan_sweep(
+        let swept = pscan_sweep(
             &block_source,
             &stake,
             &store,
@@ -752,33 +752,32 @@ pub(crate) async fn run_pscan_task<B, S, Sched, D>(
             &config,
             &cancel,
         )
-        .await
-        {
-            match &e {
-                // The served chain diverged from our *own sealed* verified frontier.
-                // Given an honest tip this is a beyond-finality anomaly (the frontier is
-                // below the reorg cap of the *real* tip, so an ordinary
-                // reorg can't reach it); under an over-claiming source it may instead be
-                // an ordinary reorg the too-high horizon let the frontier advance into
-                // — tip-honesty is posture/2d-2 (see `PScanTaskError::Exhaustiveness`).
-                // The response is the same for both, which is why halting is right:
-                // retrying just re-fetches the same forked material and re-fails;
-                // rewinding the cursor or re-deriving the anchor would silently absorb
-                // the splice the verified frontier exists to refuse. So halt loudly and
-                // let the guard release the slot — not 2d-1's to resolve.
-                PScanTaskError::Exhaustiveness(_) => {
-                    tracing::error!(
-                        error = %e,
-                        "P-scan: chain-exhaustiveness verification failed below the \
-                         finality horizon — halting (no rewind, no re-fetch); resolution \
-                         is a posture / 2d-2 concern"
-                    );
-                    return;
-                }
-                // Transient transport / parse / actor / seal blip: log and retry next
-                // tick. A blip must not kill the firewalled scan.
-                _ => tracing::warn!(error = %e, "P-scan sweep failed; retrying next tick"),
+        .await;
+        match swept {
+            Ok(()) => stake.scan_swept(),
+            // The served chain diverged from our *own sealed* verified frontier.
+            // Given an honest tip this is a beyond-finality anomaly (the frontier is
+            // below the reorg cap of the *real* tip, so an ordinary
+            // reorg can't reach it); under an over-claiming source it may instead be
+            // an ordinary reorg the too-high horizon let the frontier advance into
+            // — tip-honesty is posture/2d-2 (see `PScanTaskError::Exhaustiveness`).
+            // The response is the same for both, which is why halting is right:
+            // retrying just re-fetches the same forked material and re-fails;
+            // rewinding the cursor or re-deriving the anchor would silently absorb
+            // the splice the verified frontier exists to refuse. So halt loudly and
+            // let the guard release the slot — not 2d-1's to resolve.
+            Err(e @ PScanTaskError::Exhaustiveness(_)) => {
+                tracing::error!(
+                    error = %e,
+                    "P-scan: chain-exhaustiveness verification failed below the \
+                     finality horizon — halting (no rewind, no re-fetch); resolution \
+                     is a posture / 2d-2 concern"
+                );
+                return;
             }
+            // Transient transport / parse / actor / seal blip: log and retry next
+            // tick. A blip must not kill the firewalled scan.
+            Err(e) => tracing::warn!(error = %e, "P-scan sweep failed; retrying next tick"),
         }
     }
 }

@@ -66,7 +66,9 @@ use shekyl_rpc_types::kinds::NoParams;
 use shekyl_scanner::ScannableBlock;
 use shekyl_wire::Transaction;
 
-use crate::engine::traits::{DaemonEngine, DaemonHealth, FeeEstimates, TxSubmitOutcome};
+use crate::engine::traits::{
+    DaemonEngine, DaemonHealth, FeeEstimates, ShardCoverage, TxSubmitOutcome,
+};
 use crate::engine::transaction_submitter::submit_outcome_from_verdict;
 
 /// Map the daemon's `fee` reply onto the three-tier [`FeeEstimates`]
@@ -423,6 +425,13 @@ impl DaemonEngine for DaemonClient {
         async move {
             let status = self.call::<wire::DaemonStatus>(NoParams).await?;
             Ok(synced_chain_facts::health_from_daemon_status(&status))
+        }
+    }
+
+    fn get_shard_coverage(&self) -> impl Send + Future<Output = Result<ShardCoverage, RpcError>> {
+        async move {
+            let reply = self.call::<wire::ShardCoverage>(NoParams).await?;
+            ShardCoverage::from_reply(&reply)
         }
     }
 }

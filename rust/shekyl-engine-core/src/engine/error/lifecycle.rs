@@ -101,6 +101,22 @@ pub enum OpenError {
         /// The platform this binary was built for, as `<os> <arch>`.
         platform: String,
     },
+
+    /// The wallet holds stakes in progress that another version of the
+    /// wallet wrote, which this one cannot read. Raised before anything is
+    /// started. The file exists only while something in it is unfinished, so
+    /// opening without it would abandon that.
+    #[error(
+        "{path} holds stakes in progress in format {found}; this build reads format {expected}"
+    )]
+    PendingStakeVersionUnsupported {
+        /// The file's path, for the log.
+        path: std::path::PathBuf,
+        /// The format version the file carries.
+        found: u32,
+        /// `PENDING_POST_VERSION` of this build.
+        expected: u32,
+    },
 }
 
 // --- Persistence -----------------------------------------------------------

@@ -179,14 +179,26 @@ impl<
     /// the curve-tree open polled the lock for up to two seconds.
     ///
     /// The stake actor stops before the body-store actor, and both before
-    /// the curve-tree actor; nothing else in the engine owns a file.
+    /// the curve-tree actor. The wallet file closes last, with the engine: the
+    /// close took the engine, so no task holds it.
     pub async fn release(self) {
         if let Some(stake) = &self.stake {
             stake.shutdown().await;
         }
         self.curve_tree.shutdown().await;
         // Explicit drop so the chain documented on `close` runs at a named
-        // program point.
+        // program point. The wallet file is shared with the owners stopped
+        // above, so this is also where a holder that outlived them shows: it
+        // would keep the file locked, and the next open would be refused.
+        let file = std::sync::Arc::downgrade(&self.persistence);
         drop(self);
+        let holders = file.strong_count();
+        if holders > 0 {
+            tracing::error!(
+                holders,
+                "the wallet was closed while something still holds its file; it stays locked"
+            );
+            debug_assert_eq!(holders, 0, "a holder of the wallet file outlived the close");
+        }
     }
 }

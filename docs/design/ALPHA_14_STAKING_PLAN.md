@@ -35,7 +35,7 @@ The ruled design is `MARKET_STAKE_ENTRY.md` (SL-D9…SL-D19, merged in #1832), o
 
 ## Ruled and waiting to be built
 
-The table has 26 staking items and the wallet's six ownership packages. Three concern claim and release consensus rules. ABS-D1 adds a separate consensus bond and changes the testnet genesis allocations. The market bond ruling may add further work. The ABS-D1 reader inventory was checked at `96bb663e8a`. The Chain L replay dependency was verified at `46547457a0`.
+The table has 20 staking items and the wallet's six ownership packages. Three concern claim and release consensus rules. ABS-D1 adds a separate consensus bond and changes the testnet genesis allocations. The market bond ruling may add further work. The ABS-D1 reader inventory was checked at `96bb663e8a`. The Chain L replay dependency was verified at `46547457a0`.
 
 | Work | Ruled in | Owner | Blocked by |
 | --- | --- | --- | --- |
@@ -43,23 +43,17 @@ The table has 26 staking items and the wallet's six ownership packages. Three co
 | Re-forge and re-pin Chain L with its tree persona funded for the new post. Rebuild the SL-D15 snapshot through production replay and run its consumers on the consensus-changing PR. The plan posts `first-complete-tree-join` before `settled-on-discarded`; replay under ABS-D1 rejects the old 0.75 SKL post. The plan file gains SL-D13's exit drain to the Principal after the release. The re-forge is part of the SL-D13 and ABS-D1 consensus PR, so Chain L is forged once, and it does not wait for the drain deletion: that code is the wallet engine's, which the forge does not link (Rick, 2026-12-19). | ABS-D1, CF-R30, SL-D15 | Chain forge and archival consensus lanes | The consensus PR's rules and builders; fixture funding |
 | Fund each of the six seed recipients in `config/genesis_recipients.testnet.json` for one 100 SKL bond plus fees. Regenerate and verify the alpha.14 genesis from those amounts. | ABS-D1 | Genesis and release lane | Rick’s exact allocation per seed (110 SKL proposed) |
 | Make wallet `stake` market-only and give complete-tree posting its own explicit command. Check each command’s own collateral and fees before funding. Recover remaining principal after slashes, restart and reorg as specified in ABS-D1. | ABS-D1, SL-D10 | Wallet and CLI lane | Market entry and the separate tree constant |
-| Three ways in (named list, storage, amount) and the disclosure, in the wallet and the CLI | SL-D10 | Wallet lane | Nothing |
-| Default pick: random draw weighted by join scarcity over priced rows | SL-D9, SL-D17 | Wallet lane | Nothing |
 | Gather then fund: an unfunded plan, background gather, funding when every shard is held. `StakeEngine` owns the plan and the gather from the start: `stake`, `cancel` and `unstake` are messages to it, the gather is a task whose result comes back as a message, and nothing in it holds the engine lock. It states its inbox's bound, what a full inbox does and its longest step | SL-D11, `OW-R2`, `OW-R4`; ruled 2026-12-19 | Wallet lane | The request side. The handoff (`shard_show`, #1903) and the wallet sync leg (#1875) are built |
 | `cancel` before funding is signed and recorded, `unstake` after | SL-D11 | Wallet lane | Gather then fund |
 | Who sends a delayed funding; confirmation at the next attended open | SL-D19 | Wallet lane | SWR-Q5 |
-| Fresh delay draw after the first admissible block | SL-D17 | `ARCHIVAL_BOND_POST_DELAY.md` | Nothing |
 | **Consensus:** claim fee from the mint (step 5, CEN-H22) | SL-D13 | `EMISSION_CLAIM_BUILDER.md` and the census rows | Nothing |
 | **Consensus:** release of exactly two spends (the persona's last reward and change) and two outputs, fee from the returned bond (CEN-H21) | SL-D13, amended 2026-12-18 | `ARCHIVAL_BOND_CONSTRUCTION.md` and the census rows | Nothing |
 | **Consensus:** only the fixed post, claim and release shapes accepted; Q11 re-run for every claim (recorded in `MARKET_STAKE_ENTRY.md` SL-D13, 2026-12-18) | SL-D13 | Census rows J24, H21, H22 | Nothing |
-| Delete the mid-life drain: `drain`, `get_drain_balance`, DS-4's check, `EXIT_FEE_RESERVE_ATOMIC`, `-29507`…`-29511` | SL-D13 | Wallet lane, `wallet_rpc.yaml` | Nothing |
-| New refusal when no shard can be bonded; retire `-29505` | SL-D16 | Wallet lane | Nothing |
-| No bond’s shard set is ever logged | SL-D12 | Wallet lane | Nothing |
+| The exit drain of a fully slashed persona, which has no release: the slash, once it is as deep as the wallet needs before it treats a transfer as final (`max_reorg_depth`), as a third case of the drain's witness ([`FOLLOWUPS.md`](../FOLLOWUPS.md), "A fully slashed persona has no exit") | SL-D13 | Wallet lane | Nothing |
 | `staking_info` shows bonded shards, claimed amount and accumulated balance | SL-D13 | Wallet lane | Nothing |
-| Pending-post schema bumps (rule 142), one with each change that alters the saved plan: the request side (SL-D9, SL-D10, SL-D12, SL-D16, SL-D17), then gather-then-fund (SL-D11). Each takes the next version after `dev`'s when it lands | `MARKET_STAKE_ENTRY.md` SL-D11 and SL-D17, each as amended 2026-12-19 | Wallet lane | Each lands with its change |
-| A wallet-RPC contract bump for the wallet rows above. The handoff took 0.44.0 | SL-D16 | Wallet lane | The wallet rows above |
+| Pending-post schema bumps (rule 142), one with each change that alters the saved plan: #1908 took v21, #1932 v22, the request side v23 and gather-then-fund v24. Each takes the next version after `dev`'s when it lands | `MARKET_STAKE_ENTRY.md` SL-D11 and SL-D17, each as amended 2026-12-19 | Wallet lane | Each lands with its change |
+| A wallet-RPC contract bump for the wallet rows above. The handoff took 0.44.0, #1908 0.47.0, #1932 0.47.1, #1944 0.48.0, the request side 0.49.0, gather-then-fund 0.50.0 and the drain deletion 0.51.0 | SL-D16 | Wallet lane | The wallet rows above |
 | Wallet server follows its own network's schedule (finding §3.15) | SL-D15 | Wallet lane | Nothing |
-| Delete `FixtureStake::MarketBond` (rule 15) | SL-D15 | Wallet lane | The real path serving its claim |
 | Show and release terminal bond rejections and held posts (rule 82) | Ruled 2026-10-14, PR #1075 | `WI-RPC`, `operator_alarm` | Nothing |
 | Staking service on macOS: the launchd agent | SWR-Q1, ruled 2026-12-16 (every platform is a cut goal) | RPC lane, `STAKING_WALLET_RESTART.md` | Nothing |
 | Staking service on Windows: the per-user scheduled task | SWR-Q1, ruled 2026-12-16 (every platform is a cut goal) | RPC lane, `STAKING_WALLET_RESTART.md` | Nothing |
@@ -137,7 +131,7 @@ flowchart TB
   end
   subgraph wallet["Wallet"]
     direction LR
-    ways["Three ways in<br/>storage, amount or list"] --> gather["Gather, then fund<br/>cancel, unstake, one drain"] --> delayed["Delayed funding<br/>confirmed at next login"]
+    gather["Gather, then fund<br/>cancel, unstake, one drain"] --> delayed["Delayed funding<br/>confirmed at next login"]
   end
   subgraph consensus["Consensus and daemon"]
     direction LR

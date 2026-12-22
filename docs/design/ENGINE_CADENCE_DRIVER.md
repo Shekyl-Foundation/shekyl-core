@@ -595,16 +595,16 @@ the progress read.
   one name (`INPUT_GRAMMAR.md` IG-5, §16.7).
 - `-29229 DAEMON_SYNCING`: the daemon says it is not synchronized, so the
   wallet cannot name the tip. No `data`: a syncing daemon's height is not
-  a value the wallet acts on. `-29305 PROOF_DAEMON_SYNCING` and
-  `-29543 STAKE_DAEMON_SYNCING` stay their methods' own: each answers a
-  later read inside its method, which the gate does not replace.
+  a value the wallet acts on. `-29305 PROOF_DAEMON_SYNCING` stays its
+  methods' own: it answers a later read inside them, which the gate does
+  not replace.
 - `-29200 REFRESH_IN_PROGRESS` stays in the catalogue as RETIRED, with
   its reason, and is never reused.
 
 The gated methods, each listing both refusals and `-29201` among its
 errors: `get_balance`, `get_transfers`, `get_transfer_by_id`,
 `build_pending_tx`, `stake`, `get_staked_balance`, `get_staked_outputs`,
-`staking_info`, `get_drain_balance`, `drain`, `unstake`,
+`staking_info`, `unstake`,
 `collect_unstaked`, `get_tx_proof` and `get_reserve_proof`. Every other
 method is ungated, and the server's dispatch classifies each method
 exhaustively, so a new method cannot go unclassified. Among the ungated:

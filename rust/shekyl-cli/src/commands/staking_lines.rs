@@ -11,8 +11,8 @@ use shekyl_wallet_rpc::types::{InFlightEntry, StakingOutcomeEntry};
 
 use super::super::format_amount;
 
-/// The word a person types for each wire kind (`stake add`, `stake return`,
-/// `stake release`; claims are the wallet's own). An unknown kind is a newer
+/// The word a person reads for each wire kind: `return` is the wallet sending
+/// a stake back, and claims are the wallet's own. An unknown kind is a newer
 /// server: echo it.
 pub(super) fn kind_word(kind: &str) -> &str {
     match kind {
@@ -134,15 +134,29 @@ fn funds_sentence(entry: &InFlightEntry) -> Option<String> {
 fn in_flight_state_line(entry: &InFlightEntry) -> String {
     let kind = kind_word(&entry.kind);
     match (entry.state.as_str(), entry.dispatched_at_height.0) {
+        // A stake not funded yet: how far its fetch is, or what it needs.
+        ("gathering", _) => match entry.reason.0.as_deref() {
+            Some(reason) => format!("{kind}: fetching what it must keep. {reason}"),
+            None => format!("{kind}: fetching what it must keep"),
+        },
+        ("ready", _) => format!(
+            "{kind}: ready to fund. {} Use \"stake confirm\" or \"stake cancel\".",
+            entry.reason.0.as_deref().unwrap_or("")
+        ),
         // A stake that is due and waiting says why (BD-Q3).
         ("pending", _) => match entry.reason.0.as_deref() {
             Some(reason) => format!("{kind}: waiting to be sent. {reason}"),
             None => format!("{kind}: waiting to be sent"),
         },
+        // The record is sealed before its first send, so this state covers a
+        // transaction the node admitted, only queued, or never answered for:
+        // the line says it was offered, never that it was sent.
+        ("dispatched", Some(h)) if entry.attempts <= 1 => {
+            format!("{kind}: offered to the node at block {h}, not confirmed. Offered once.")
+        }
         ("dispatched", Some(h)) => format!(
-            "{kind}: sent at block {h}, {} attempt{}",
-            entry.attempts,
-            if entry.attempts == 1 { "" } else { "s" }
+            "{kind}: first offered to the node at block {h}, not confirmed. Offered {} times.",
+            entry.attempts
         ),
         ("refused", _) => format!(
             "{kind}: refused. {}",

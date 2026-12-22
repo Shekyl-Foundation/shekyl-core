@@ -35,6 +35,8 @@ use crate::volume_window::VolumeWindow;
 #[derive(Debug, Clone, Default)]
 pub(crate) struct ChainCursor {
     window: VolumeWindow,
+    #[cfg(test)]
+    pub(crate) floor: crate::fee_model::Floor,
     /// C2's window: each block's fees in units of its own Standard fee
     /// ([`crate::economy::fee_units_scaled`]), over the count's span. Read
     /// only on [`crate::economy::BurnSignal::FeesPaid`].
@@ -254,6 +256,19 @@ impl ChainCursor {
         params: &'a SimParams,
         economic: &'a EconomicParams,
     ) -> PricedBlock<'a> {
+        self.price_with_extras(step, own, 0, params, economic)
+    }
+
+    /// Public floor bids join the ordinary pool, after the unchanged demand
+    /// draw. Producer-only bodies can fill residual space without admission.
+    pub(crate) fn price_with_extras<'a>(
+        &mut self,
+        step: ChainStep,
+        own: Option<OwnFee>,
+        public: u64,
+        params: &'a SimParams,
+        economic: &'a EconomicParams,
+    ) -> PricedBlock<'a> {
         let (volume, medians, generated) = self.operands(&step, params, economic);
         let supply = net_supply(step.already_generated, step.total_burned);
         let share = economic.emission_schedule().share_at(step.chain_height);
@@ -262,6 +277,8 @@ impl ChainCursor {
             BurnSignal::FeesPaid => fees_paid_burn_pct(self.fee_units.operand(), supply, economic),
         };
         let fee_point = FeePoint {
+            #[cfg(test)]
+            floor: self.floor,
             already_generated: generated,
             volume,
             long_term_median: medians.long_term_effective_median.to_raw(),
@@ -284,7 +301,7 @@ impl ChainCursor {
         let demand = params
             .traffic
             .arrivals(&mut self.split, mix, step.demand, step.chain_height);
-        let arrivals: Vec<Arrival> = ADMISSION
+        let mut arrivals: Vec<Arrival> = ADMISSION
             .into_iter()
             .filter(|&rung| demand[rung] > 0)
             .map(|rung| Arrival {
@@ -293,6 +310,16 @@ impl ChainCursor {
                 tx: txs[rung].expect("a rung the mix sends demand to is priced"),
             })
             .collect();
+        if public > 0 {
+            arrivals.push(Arrival {
+                rung: FeePriority::Economy,
+                count: public,
+                tx: params
+                    .fee
+                    .rung_tx(FeePriority::Economy, &fee_point)
+                    .expect("public floor bids require the production ladder"),
+            });
+        }
         // The pool's heights are the chain's: the reference window and the
         // received hour read them.
         let own = own.map(|own| {

@@ -34,7 +34,7 @@
 //! its frame then comes through the node's handoff, `shard_show` (§6.5.4,
 //! `WSS-Q9`, `SL-D18`): the node fetches it from a holder. That read is
 //! bounded by the node's whole fetch budget and the reply's way back
-//! ([`SHARD_SHOW_WAIT`]), not by the fill's per-read bound, and the frame is
+//! ([`HANDOFF_WITHIN`]), not by the fill's per-read bound, and the frame is
 //! checked against the persona scan's seal like a built one. A refusal of
 //! the handoff is the node's typed answer ([`FillFailure::Handoff`]).
 //!
@@ -49,7 +49,6 @@ use shekyl_archival_retention::{
 use shekyl_engine_file::WalletFile;
 use shekyl_engine_state::pscan_cursor::ArchivalFold;
 use shekyl_rpc_client::Refusal;
-use shekyl_rpc_types::shard_refusal::SHARD_SHOW_WAIT;
 use shekyl_types::{BlockCount, BlockHeight, ShardId};
 use tokio::sync::RwLock;
 
@@ -57,7 +56,7 @@ use std::sync::Arc;
 
 use super::prpc::WalletChainReader;
 use super::pscan::block_source::daemon_claimed_tip;
-use super::pscan::start::load_pscan_state_for_engine;
+use super::pscan::start::{load_pscan_state, SealedFiles};
 use super::signer::EngineSignerKind;
 use super::stake_engine::body_store_actor::BodyStoreHandle;
 use super::stake_engine::fill::{fill_shard, ShardFillError};
@@ -69,11 +68,17 @@ use super::Engine;
 /// whole bodies from the wallet's own node.
 const FILL_RPC_TIMEOUT: Duration = Duration::from_secs(60);
 
+/// The bound on a handoff: `shard_show`'s own limit, read from the method
+/// table, which is
+/// [`SHARD_SHOW_WAIT`](shekyl_rpc_types::shard_refusal::SHARD_SHOW_WAIT) (`RPC_CHANNEL.md` `RT-O39`).
+const HANDOFF_WITHIN: Duration =
+    <shekyl_rpc_types::wire::ShardShow as shekyl_rpc_types::method::RpcMethod>::WITHIN;
+
 /// Holdings whose every owed shard the persona body store holds: the only
 /// holdings a bond post is assembled from.
 ///
-/// Minted only by [`Engine::fill_complete_tree`] and the test-built
-/// `Engine::fill_market` after their fill completes. Deliberately **not** `Clone`: one completed
+/// Minted only by [`Engine::fill_complete_tree`] and
+/// [`Engine::fill_market`] after their fill completes. Deliberately **not** `Clone`: one completed
 /// fill authorizes one assembly; a retry fills again (held shards are
 /// skipped, so a second fill costs a held check per shard).
 pub(crate) struct FilledHoldings(HoldingsDescriptor);
@@ -109,7 +114,7 @@ impl FilledHoldings {
 /// that completed before the failure stays held, whole (each shard is one
 /// store write).
 #[derive(Debug, thiserror::Error)]
-pub enum FillFailure {
+pub(crate) enum FillFailure {
     /// The node could not be read. `fault` is the remedy; `detail` is the
     /// log line. A channel fault, a peer check, and a service at this
     /// computer keep their own sentences ([`shekyl_rpc_client::DaemonFault::has_own_remedy`]).
@@ -163,7 +168,7 @@ pub enum FillFailure {
 
 /// Why a `CompleteTree` fill did not complete.
 #[derive(Debug, thiserror::Error)]
-pub enum CompleteTreeFillError {
+pub(crate) enum CompleteTreeFillError {
     /// The persona scan has not yet verified the chain up to the finality
     /// horizon, so the set of final shards is not known yet.
     #[error(
@@ -185,11 +190,8 @@ pub enum CompleteTreeFillError {
 /// a `CompleteTree` fill never names a shard.
 ///
 /// Reached through `Engine::fill_market`, which signing a market plan at its
-/// due block calls (`ARCHIVAL_BOND_POST_DELAY.md` BD-Q3). The request
-/// refuses the market posture (`StakeError::NoShardsAvailable`) until
-/// shard selection exists (`COMPLETETREE_ACTIVATION.md` §10 item 1), so no
-/// production request plans one yet; the emission walk's market-bond fixture
-/// plans and fills through it.
+/// due block calls (`ARCHIVAL_BOND_POST_DELAY.md` BD-Q3), and which the
+/// request calls on the shards it chose (`MARKET_STAKE_ENTRY.md` SL-D9).
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum MarketFillError {
     /// The scan has not reached a named shard's close, and it is behind the
@@ -198,6 +200,10 @@ pub(crate) enum MarketFillError {
     ScanBehind {
         /// The shard named.
         shard: ShardId,
+        /// The scan's frontier (the first height it has not verified).
+        scanned: BlockHeight,
+        /// The frontier that settles whether the shard is final.
+        needed: BlockHeight,
     },
     /// A named shard is open, or closed within the reorg cap of the tip.
     #[error("shard {shard} is not final; a bond names only final shards")]
@@ -216,7 +222,7 @@ pub(crate) enum MarketFillError {
 /// is final or where a shard's blocks are.
 pub(crate) struct FillContext<R> {
     rpc: R,
-    /// The same node, bounded for a whole handoff ([`SHARD_SHOW_WAIT`]).
+    /// The same node, bounded for a whole handoff ([`HANDOFF_WITHIN`]).
     handoff: R,
     pub(crate) bodies: BodyStoreHandle,
     pub(crate) fold: ArchivalFold,
@@ -246,18 +252,69 @@ impl<R: WalletChainReader> FillContext<R> {
             .collect()
     }
 
+    /// What a `CompleteTree` bond owes now: every final shard, once the scan
+    /// has verified the chain up to the finality horizon.
+    ///
+    /// # Errors
+    ///
+    /// [`CompleteTreeFillError::ScanBehind`] before that.
+    pub(crate) fn complete_tree_shards(&self) -> Result<Vec<ShardId>, CompleteTreeFillError> {
+        if self.scanned < self.final_horizon {
+            return Err(CompleteTreeFillError::ScanBehind {
+                scanned: self.scanned,
+                needed: self.final_horizon,
+            });
+        }
+        Ok(self.final_shards())
+    }
+
+    /// What a market bond owes: the shards `holdings` names, each of them
+    /// final.
+    ///
+    /// # Errors
+    ///
+    /// [`MarketFillError::ScanBehind`] or [`MarketFillError::NotFinal`] for
+    /// the first named shard the scan cannot call final.
+    pub(crate) fn named_shards(
+        &self,
+        holdings: &HoldingsDescriptor,
+    ) -> Result<Vec<ShardId>, MarketFillError> {
+        holdings
+            .shard_ids
+            .as_slice()
+            .iter()
+            .copied()
+            .map(ShardId::from_raw)
+            .map(|shard| {
+                if self.is_final(shard) {
+                    Ok(shard)
+                } else if self.fold.close(shard).is_none() && self.scanned < self.final_horizon {
+                    Err(MarketFillError::ScanBehind {
+                        shard,
+                        scanned: self.scanned,
+                        needed: self.final_horizon,
+                    })
+                } else {
+                    Err(MarketFillError::NotFinal { shard })
+                }
+            })
+            .collect()
+    }
+
+    /// Whether the store holds `shard`.
+    pub(crate) async fn holds(&self, shard: ShardId) -> Result<bool, FillFailure> {
+        self.bodies
+            .holds(shard)
+            .await
+            .map_err(|detail| FillFailure::StoreFailed { shard, detail })
+    }
+
     /// Fill each of `shards` the store does not already hold.
     async fn fill(&self, shards: &[ShardId]) -> Result<(), FillFailure> {
         for &shard in shards {
-            let held = self
-                .bodies
-                .holds(shard)
-                .await
-                .map_err(|detail| FillFailure::StoreFailed { shard, detail })?;
-            if held {
-                continue;
+            if !self.holds(shard).await? {
+                self.fill_one(shard).await?;
             }
-            self.fill_one(shard).await?;
         }
         Ok(())
     }
@@ -288,15 +345,21 @@ fn read_sentence(fault: shekyl_rpc_client::DaemonFault, detail: &str) -> String 
 }
 
 /// One reading of an [`shekyl_rpc_client::RpcError`] for a fill. The fault is the remedy.
-fn read_of_rpc(error: &shekyl_rpc_client::RpcError) -> FillFailure {
+pub(crate) fn read_of_rpc(error: &shekyl_rpc_client::RpcError) -> FillFailure {
+    let (fault, detail) = node_fault(error);
+    FillFailure::Daemon { fault, detail }
+}
+
+/// A failed read of the node: the remedy, and the line a log or an unreachable
+/// node's refusal carries. A fault with its own remedy is logged here.
+pub(crate) fn node_fault(
+    error: &shekyl_rpc_client::RpcError,
+) -> (shekyl_rpc_client::DaemonFault, String) {
     let fault = error.fault();
     if fault.has_own_remedy() {
-        tracing::warn!(detail = error.detail(), %fault, "the fill could not read the node");
+        tracing::warn!(detail = error.detail(), %fault, "staking could not read the node");
     }
-    FillFailure::Daemon {
-        fault,
-        detail: error.log_line(),
-    }
+    (fault, error.log_line())
 }
 
 /// One reading of the tip clock for a fill.
@@ -325,7 +388,43 @@ fn failure_of(e: ShardFillError) -> FillFailure {
     }
 }
 
-#[allow(private_bounds)] // same Engine-trait privacy posture as seal_bond_plan
+/// Read what a fill needs: `daemon` re-bounded for the fill, the body store,
+/// the scan's sealed fold, and the finality horizon at the daemon's claimed
+/// tip. It takes its inputs apart from the engine, so the stake engine's
+/// gather reads them without the engine's lock.
+pub(crate) async fn fill_context<D: DaemonEngine>(
+    daemon: &D,
+    bodies: BodyStoreHandle,
+    files: SealedFiles,
+) -> Result<FillContext<D>, FillFailure> {
+    let rpc = daemon.bounded(FILL_RPC_TIMEOUT);
+    let handoff = daemon.bounded(HANDOFF_WITHIN);
+    let sealed = load_pscan_state(files)
+        .await
+        .map_err(|e| FillFailure::ScanStateUnreadable {
+            detail: e.to_string(),
+        })?;
+    let (fold, scanned) = match sealed {
+        Some(state) => (state.cursor().archival().clone(), state.synced_height()),
+        None => (ArchivalFold::genesis(), BlockHeight::ZERO),
+    };
+    let claimed = daemon_claimed_tip(&rpc).await.map_err(read_of_source)?;
+    // The P-scan's own horizon expression, with consensus's cap: a close
+    // below it sits at least the cap under the claimed tip.
+    let final_horizon = claimed
+        .saturating_sub_count(BlockCount::from_raw(effective_archival_reorg_depth_blocks()))
+        .next_height();
+    Ok(FillContext {
+        rpc,
+        handoff,
+        bodies,
+        fold,
+        scanned,
+        final_horizon,
+    })
+}
+
+#[allow(private_bounds)] // same Engine-trait privacy posture as start_pscan_with
 impl<S, D, L, E, R, P> Engine<S, D, L, E, R, P, WalletFile>
 where
     S: EngineSignerKind + Send + Sync + 'static,
@@ -336,13 +435,11 @@ where
     P: PendingTxEngine,
     Self: Send + Sync,
 {
-    /// Read what a fill needs: the wallet's daemon re-bounded for the fill,
-    /// the stake engine's body store, the scan's sealed fold, and the
-    /// finality horizon at the daemon's claimed tip.
+    /// [`fill_context`] over this engine's daemon, stores and scan.
     pub(crate) async fn fill_context(
         self_arc: Arc<RwLock<Self>>,
     ) -> Result<FillContext<D>, FillFailure> {
-        let (rpc, handoff, bodies) = {
+        let (daemon, bodies, files) = {
             let g = self_arc.read().await;
             let bodies = g
                 .stake_handle()
@@ -350,34 +447,9 @@ where
                 .ok_or_else(|| FillFailure::ScanStateUnreadable {
                     detail: "no stake engine is running".to_owned(),
                 })?;
-            (
-                g.daemon().bounded(FILL_RPC_TIMEOUT),
-                g.daemon().bounded(SHARD_SHOW_WAIT),
-                bodies,
-            )
+            (g.daemon().clone(), bodies, g.sealed_files())
         };
-        let (fold, scanned) = match load_pscan_state_for_engine(self_arc).await.map_err(|e| {
-            FillFailure::ScanStateUnreadable {
-                detail: e.to_string(),
-            }
-        })? {
-            Some(state) => (state.cursor().archival().clone(), state.synced_height()),
-            None => (ArchivalFold::genesis(), BlockHeight::ZERO),
-        };
-        let claimed = daemon_claimed_tip(&rpc).await.map_err(read_of_source)?;
-        // The P-scan's own horizon expression, with consensus's cap: a close
-        // below it sits at least the cap under the claimed tip.
-        let final_horizon = claimed
-            .saturating_sub_count(BlockCount::from_raw(effective_archival_reorg_depth_blocks()))
-            .next_height();
-        Ok(FillContext {
-            rpc,
-            handoff,
-            bodies,
-            fold,
-            scanned,
-            final_horizon,
-        })
+        fill_context(&daemon, bodies, files).await
     }
 
     /// Fill every final shard a `CompleteTree` bond owes (`WSS-Q15`) and
@@ -402,19 +474,12 @@ where
             "fill_complete_tree takes CompleteTree holdings"
         );
         let ctx = Self::fill_context(self_arc).await?;
-        if ctx.scanned < ctx.final_horizon {
-            return Err(CompleteTreeFillError::ScanBehind {
-                scanned: ctx.scanned,
-                needed: ctx.final_horizon,
-            });
-        }
-        ctx.fill(&ctx.final_shards()).await?;
+        ctx.fill(&ctx.complete_tree_shards()?).await?;
         Ok(FilledHoldings(holdings))
     }
 
     /// Fill the shards a market bond names and return `holdings` as the
-    /// holdings to post. Every named shard must be final. Test-built, for
-    /// the reason [`MarketFillError`] gives.
+    /// holdings to post. Every named shard must be final.
     ///
     /// # Panics
     ///
@@ -434,26 +499,7 @@ where
             "fill_market takes shard-set holdings"
         );
         let ctx = Self::fill_context(self_arc).await?;
-        let shards: Vec<ShardId> = holdings
-            .shard_ids
-            .as_slice()
-            .iter()
-            .copied()
-            .map(ShardId::from_raw)
-            .collect();
-        for &shard in &shards {
-            if ctx.is_final(shard) {
-                continue;
-            }
-            return Err(
-                if ctx.fold.close(shard).is_none() && ctx.scanned < ctx.final_horizon {
-                    MarketFillError::ScanBehind { shard }
-                } else {
-                    MarketFillError::NotFinal { shard }
-                },
-            );
-        }
-        ctx.fill(&shards).await?;
+        ctx.fill(&ctx.named_shards(&holdings)?).await?;
         Ok(FilledHoldings(holdings))
     }
 }

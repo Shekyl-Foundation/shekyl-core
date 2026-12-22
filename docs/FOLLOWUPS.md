@@ -523,7 +523,7 @@ Default. Lands before genesis if it should exist at launch.
 - **Release verify: record-floor belt (the `ReinstateRecordFloorBroken` twin)**
   - Target: pre-genesis
 
-- **A fully slashed persona has no exit.** SL-D13 rules that a persona whose whole bond was slashed stops its service and then makes the exit drain, with no release. The wallet's exit leg reads the node's `NothingToRelease` as a fault and tries again on every advance (`rust/shekyl-engine-core/src/engine/cadence/release.rs`), and the drain's witness exists only for a confirmed release or an ended plan (`NoExitOwed`, `drain_orchestrator.rs`), so the persona's two coins stay where they are. Found on #1908; older than it. Blocker: SL-D13's deletion of the mid-life drain rewrites that witness and the drain facade, and this is its third case. Falsify by: a test in which a persona slashed to zero stops, posts no release, and its drain pays the principal its two coins.
+- **A fully slashed persona has no exit.** SL-D13 rules that a persona whose whole bond was slashed stops its service and then makes the exit drain, with no release. The wallet's exit leg reads the node's `NothingToRelease` as a fault and tries again on every advance (`rust/shekyl-engine-core/src/engine/cadence/release.rs`), and the drain's witness exists only for a confirmed release or an ended plan (`NoExitOwed`, `drain_orchestrator.rs`), so the persona's two coins stay where they are, and since the user's drain was deleted (`SL-D13`, 2026-12-21) nothing else can move them. Found on #1908; older than it. Blocker: what proves a bond is fully slashed is not ruled. Only the node's bond record says it, and the release spends the same two coins the drain would, so a drain sent on a slash that a reorg then reverts strands the bond. The ruling is the evidence and the depth it must have. Falsify by: a test in which a persona slashed to zero stops, posts no release, and its drain pays the principal its two coins.
   - Owner: the wallet lane — [`MARKET_STAKE_ENTRY.md`](design/MARKET_STAKE_ENTRY.md) (SL-D13, "A fully slashed persona exits with no release")
   - Target: pre-genesis
 
@@ -764,11 +764,6 @@ Default. Lands before genesis if it should exist at launch.
 
 - **Market-bond wallet entry — `stake`'s genesis posture cannot earn an emission.**
   - Target: pre-genesis
-
-- **Shard assignment for market staking — the `NoShardsAvailable` stub's discharge.**
-  - Owner: `SL-D` — [`MARKET_STAKE_ENTRY.md`](design/MARKET_STAKE_ENTRY.md)
-  - Target: pre-genesis
-  - Carries: a persona is funded once (decision log 2026-09-20), so when assignment exists the `stake` bond gate (`ARCHIVAL_BOND_POST_DELAY.md` §3.7) is sized for the whole assigned set; today it sizes for the cheapest bond, one floor (ruled 2026-11-28).
 
 - **F5 pruning inherits two constraints from the CompleteTree round** (recorded 2026-08-16; `COMPLETETREE_ACTIVATION.md` §10 item 2).
   - Target: pre-genesis

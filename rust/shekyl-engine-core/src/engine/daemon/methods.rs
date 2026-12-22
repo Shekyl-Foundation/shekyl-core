@@ -17,7 +17,7 @@ use shekyl_rpc_client::wire;
 use shekyl_rpc_types::method::Row;
 
 /// The daemon methods the engine's production code calls, directly
-/// (`call::<M>`, the version handshake) or through `shekyl-rpc-client`'s
+/// (`call::<M>`, `call_or_refusal::<M>`, the version handshake) or through `shekyl-rpc-client`'s
 /// helpers (`get_height`, `get_block_hash`, `publish_transaction`).
 pub const DAEMON_METHODS: &[Row] = &[
     // The identity handshake, before any other request (`VC-4`).
@@ -37,6 +37,10 @@ pub const DAEMON_METHODS: &[Row] = &[
     Row::of::<wire::ChainSpent>(),
     // The emission source's settled claims.
     Row::of::<wire::ArchivalClaimShow>(),
+    // A market stake's choice of shards, and the handoff of one the node has
+    // discarded (`call_or_refusal::<M>`).
+    Row::of::<wire::ShardCoverage>(),
+    Row::of::<wire::ShardShow>(),
 ];
 
 #[cfg(test)]
@@ -233,7 +237,9 @@ mod tests {
         let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         let mut found = BTreeSet::new();
         for (_, text) in production_sources(&src) {
-            found.extend(named_after(&text, "call::<", '>'));
+            for marker in ["call::<", "call_or_refusal::<"] {
+                found.extend(named_after(&text, marker, '>'));
+            }
             // `<wire::M as RpcMethod>::NAME`: a request built by hand, as the
             // version handshake is.
             for (at, _) in text.match_indices(" as RpcMethod>") {
@@ -274,6 +280,8 @@ mod tests {
                 <wire::ArchivalClaimShow as RpcMethod>::NAME,
                 "ArchivalClaimShow",
             ),
+            (<wire::ShardCoverage as RpcMethod>::NAME, "ShardCoverage"),
+            (<wire::ShardShow as RpcMethod>::NAME, "ShardShow"),
         ];
         DAEMON_METHODS
             .iter()
@@ -292,7 +300,8 @@ mod tests {
     /// and so does a row whose last call is gone. Red edit: a
     /// `call::<wire::PeerConnections>` in a production module (`scan_floor.rs`),
     /// with no row; and one in `engine/mod.rs` just after its
-    /// `#[cfg(test)] mod daemon_observability;` line.
+    /// `#[cfg(test)] mod daemon_observability;` line. Dropping the row for
+    /// `ShardShow` is red only while the scan reads `call_or_refusal`.
     #[test]
     fn the_list_is_the_engine_s_daemon_calls() {
         assert_eq!(

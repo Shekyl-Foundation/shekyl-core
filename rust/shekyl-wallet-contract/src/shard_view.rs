@@ -158,32 +158,6 @@ pub fn shard_view_from_daemon(
     }
 }
 
-/// `stake`'s handoff refusal for `shard` (`shard_show`, SL-D18), as a
-/// wallet code: `get_shard_view`'s, except where the fill's own premise
-/// decides. The fill asks only for a shard final on the chain the wallet
-/// verified, so a node calling it open or not final disagrees with that
-/// chain: `-29540`, the node needs attention (SL-D11), not a wait.
-pub(crate) fn handoff_refusal(shard: u64, refusal: &Refusal) -> WalletRpcError {
-    if refusal.class == ErrorClass::RefusedByMethod {
-        if let Some(read @ (ShardRefusal::Open { .. } | ShardRefusal::Unfinal { .. })) =
-            ShardRefusal::read(&refusal.diagnostic)
-        {
-            return WalletRpcError::StakeDaemonMismatch {
-                shard,
-                detail: format!(
-                    "the node calls this shard {}, but it is final on the chain this wallet \
-                     verified",
-                    match read {
-                        ShardRefusal::Open { .. } => "still open",
-                        _ => "not final yet",
-                    }
-                ),
-            };
-        }
-    }
-    shard_view_refusal(refusal)
-}
-
 /// One daemon refusal to one wallet code, by its class and typed body.
 fn shard_view_refusal(refusal: &Refusal) -> WalletRpcError {
     let detail = refusal.diagnostic.message.clone();
@@ -203,7 +177,10 @@ fn shard_view_refusal(refusal: &Refusal) -> WalletRpcError {
         _ => None,
     };
     match read {
-        Some(ShardRefusal::Open { .. }) => WalletRpcError::ShardStillOpen { detail },
+        Some(ShardRefusal::Open { id, .. }) => WalletRpcError::ShardStillOpen {
+            shard_id: id,
+            detail,
+        },
         Some(ShardRefusal::Unfinal {
             id,
             closing_height,
@@ -308,7 +285,10 @@ mod tests {
         };
         let refused_open = by_method(&open);
         assert_eq!(refused_open.code(), WalletRpcErrorCode::ShardStillOpen);
-        assert_eq!(refused_open.data().unwrap()["detail"], open.message());
+        assert_eq!(
+            refused_open.data(),
+            Some(serde_json::json!({ "shard_id": 4, "detail": open.message() }))
+        );
 
         let unfinal = by_method(&ShardRefusal::Unfinal {
             id: 0,

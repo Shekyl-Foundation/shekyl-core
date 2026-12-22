@@ -8,12 +8,12 @@
 //!
 //! [`orchestrate_drain`] is the production preparer+assembler and deliberately
 //! returns its reply **unbroadcast** (CB-3: the builder never self-schedules).
-//! This module is the other half of that routing: one explicit drain intent in
-//! (a slot, a [`DrainIntent`], a fee snapshot), one assembled drain dispatched through the
+//! This module is the other half of that routing: one owed drain in
+//! (a slot, a [`NoExitOwed`] witness, a fee snapshot), one assembled drain dispatched through the
 //! audited posture→submitter choke point ([`BroadcastSubmitter::for_wallet`] →
-//! [`submit_bound`]) out. Scheduling policy — when a drain fires, how it is
-//! split, over what cadence — stays external (the GUI drain flow, §12.4); this
-//! method fires once per caller intent, never on a loop of its own.
+//! [`submit_bound`]) out. When a drain fires is its callers' (the exit legs,
+//! the ended-plan drain and `collect_unstaked`); this method fires once per
+//! call, never on a loop of its own.
 //!
 //! Mirrors [`Engine::submit_emission_claim`](super::claim_dispatch)'s shape: a
 //! self-arc method that clones its actor handles under one brief read lock,
@@ -76,44 +76,30 @@ use shekyl_engine_state::pending_post_block::{
 use super::pscan::offer::{settle_answer, FIRST_OFFER};
 use shekyl_engine_state::pscan_state::PFundingOutputRecord;
 use shekyl_types::BlockHeight;
+use shekyl_units::AtomicUnits;
 use tokio::sync::RwLock;
 
 use super::bond_assembly::SpentRecordsDurablyPruned;
-use super::drain_assembly::{AssembledDrain, DrainDestination};
-use super::drain_orchestrator::{
-    orchestrate_drain, DrainCtx, DrainIntent, DrainMoved, DrainOrchestrationError,
-};
+use super::drain_assembly::DrainDestination;
+use super::drain_orchestrator::{orchestrate_drain, DrainCtx, DrainOrchestrationError, NoExitOwed};
 use super::pscan::block_source::daemon_claimed_tip;
 use super::pscan::seal_basis::{load_seal_basis, SealBasisError};
-use super::pscan::start::pending_post_store_for_engine;
 use super::signer::EngineSignerKind;
 use super::stake_engine::{PSlot, StakeEngineError};
 use super::traits::{DaemonEngine, EconomicsEngine, LedgerEngine, PendingTxEngine, RefreshEngine};
 use super::transaction_submitter::{BroadcastSubmitError, BroadcastSubmitter, SubmitSuccess};
 use super::Engine;
 
-/// What one dispatched drain did: the assembled drain's public facts plus the
-/// network verdict. Secrets never cross the boundary — the contained
-/// [`PBoundBytes`](super::bond_assembly::PBoundBytes) redacts its own `Debug`.
-/// The production reader landed with WI-RPC-5: the drain façade
-/// ([`drain_facade`](super::drain_facade)) projects [`Self::submit`] into the
-/// public [`DrainOutcome`](super::drain_facade::DrainOutcome).
+/// What one dispatched drain did: what the principal was paid, and the
+/// network's verdict. `collect_unstaked` reads both.
 #[derive(Debug)]
 pub(crate) struct DrainReceipt {
-    /// The dispatched drain exactly as assembled (persona-bound bytes + the
-    /// swept-input reservation set) — the actor's reply embedded whole.
-    // Staging (not tolerated dead code, `15-deletion-and-debt.mdc`): this
-    // field's production reader is the drain confirmation/prune driver (the
-    // WI-3 sibling, still FOLLOWUPS); the PR e2e is the test consumer. The
-    // façade reads only `submit`.
-    #[allow(dead_code)]
-    pub drain: AssembledDrain,
     /// The daemon's submit verdict (network-exposed / queued / already mined).
     pub submit: SubmitSuccess,
-    /// What this drain moved — the output twin of the request's
-    /// [`DrainIntent`]. A sweep's remainder is required on that arm; a
-    /// payment cannot carry one.
-    pub moved: DrainMoved,
+    /// What the principal was paid. The drain spends every coin the witness
+    /// covers, or it refuses, so this is the whole of what that persona held
+    /// less the fee.
+    pub payment: AtomicUnits,
 }
 
 /// Why the drain request refused, at any rung: before the pipeline (no stake
@@ -195,7 +181,7 @@ pub(crate) enum DrainRequestError {
          one, or a reservation was released mid-assembly; retry"
     )]
     InputRaced,
-    /// The drain pipeline refused (reference anchor, exit-reserve, planning,
+    /// The drain pipeline refused (reference anchor, the coins owed,
     /// path assembly, or the actor's assembly itself).
     #[error(transparent)]
     Drain(#[from] DrainOrchestrationError),
@@ -258,21 +244,15 @@ where
     /// Assemble and dispatch one `P`→principal drain for the persona at
     /// `p_slot` — the CB-3 request path (module docs).
     ///
-    /// `intent` names what moves. `Payment(p)`: `p` is paid to the wallet's
-    /// own principal, and the residual (`swept − payment − fee`)
-    /// returns to `P` as change on a partial drain. `TerminalSweep`: the
-    /// payment is the pipeline's own `Σ selected − fee` (zero change), legal
-    /// only for a terminally-released persona — this seam's basis resolution
-    /// of `retired` is the AUTHORITATIVE check (the witness inside the
-    /// intent is the boundary's, minted from an earlier read; a divergence
-    /// refuses in the pipeline rather than trusting the token), and the
-    /// witness must name the very persona `p_slot` resolves to. Either way
-    /// the fee funds the tx from the swept `P` inputs: the `P`-lane fee
-    /// on the drain's own weight, priced from `fee_estimates` once the
-    /// selection is known. The reserve gate
-    /// ([`orchestrate_drain`]) refuses a live-persona drain that would spend
-    /// the pool below the exit-fee reserve (DS-4). The principal destination
-    /// is resolved engine-side (T-DS-3), not caller-supplied.
+    /// `exited` is the evidence that the persona owes no exit, and it names
+    /// the coins that move: all of them, to the wallet's own principal, less
+    /// the `P`-lane fee on the drain's own weight, priced from
+    /// `fee_estimates`. This seam's own basis resolution of `retired` is the
+    /// AUTHORITATIVE check (the witness is the caller's, minted from an
+    /// earlier read; a divergence refuses in the pipeline rather than trusting
+    /// the token), and the witness must name the very persona `p_slot`
+    /// resolves to. The principal destination is resolved engine-side
+    /// (T-DS-3), not caller-supplied.
     ///
     /// `pruning_landed` is the [`SpentRecordsDurablyPruned`] witness the drain
     /// shares with every other funding-output spender (bond post, emission
@@ -280,14 +260,10 @@ where
     /// until durable pruning of spent funding outputs lands, so a confirmed-but-
     /// unpruned output can never be re-swept into a double-spend; tests pass
     /// `SpentRecordsDurablyPruned::for_test`.
-    // The `dead_code` staging allow retired with WI-RPC-5: the production
-    // caller the rule-21 note reserved (the RPC drain entry) landed as
-    // [`Engine::drain_to_principal`](super::drain_facade), which calls this
-    // seam.
     pub(crate) async fn submit_drain(
         self_arc: Arc<RwLock<Self>>,
         p_slot: PSlot,
-        intent: DrainIntent,
+        exited: NoExitOwed,
         fee_estimates: super::fee_policy::ValidatedFeeEstimates,
         pruning_landed: &SpentRecordsDurablyPruned,
     ) -> Result<DrainReceipt, DrainRequestError> {
@@ -295,21 +271,20 @@ where
         // needs, and capture the wallet's own primary address (the drain
         // destination is engine-resolved, T-DS-3). A drain anchors off the
         // wallet's own synced tip (self-initiated, like a bond post).
-        let (daemon, stake, curve_tree, pending_gate, chain_tip, snapshot, primary) = {
+        let (daemon, stake, curve_tree, store, chain_tip, snapshot, primary) = {
             let g = self_arc.read().await;
             let stake = g.stake_handle().ok_or(DrainRequestError::NotStaker)?;
             (
                 g.daemon().clone(),
                 stake,
                 g.curve_tree.clone(),
-                g.pending_gate.clone(),
+                g.pending_store(),
                 g.ledger.synced_height(),
                 g.ledger.snapshot(),
                 g.primary_address(),
             )
         };
         let block_hash_at = move |h: BlockHeight| snapshot.block_hash_at(h);
-        let store = pending_post_store_for_engine(self_arc.clone(), pending_gate);
 
         // Resolve the principal destination triple with the SAME birational map
         // the transfer path applies to any recipient's view key, so a drain
@@ -346,25 +321,20 @@ where
             SealBasisError::PScan(e) => DrainRequestError::state("pscan state load", e),
         })?;
 
-        // Sealed funding records + this persona's exit-reserve exemption,
-        // borrowed from the loaded seal. No P-scan seal ⇒ no funding to drain
-        // (the pipeline refuses loudly downstream) and "not exempt" (the safe
-        // default: a live persona keeps its exit reserve).
+        // Sealed funding records, borrowed from the loaded seal. No P-scan
+        // seal ⇒ no funding to drain (the pipeline refuses loudly downstream).
         let pscan_state = basis.pscan();
         let funding_records: &[PFundingOutputRecord] = pscan_state
             .as_ref()
             .map(|s| s.funding_outputs())
             .unwrap_or(&[]);
-        // Exempt from the exit-fee reserve once the persona owes no exit: its
-        // terminal `Release` has confirmed (it lives in `pending_releases`,
-        // the authoritative "no future Release is owed" signal), or its
-        // planned stake ended without a bond (it never bonded). `retired_records()`
-        // is the WRONG source here: retirement is funded-gated (`retire_persona`
+        // Whether the persona owes no exit: its terminal `Release` has
+        // confirmed (it lives in `pending_releases`), or its planned stake
+        // ended without a bond (it never bonded). `retired_records()` is the
+        // WRONG source here: retirement is funded-gated (`retire_persona`
         // only writes a retired record once the slot holds no funding), so a
-        // just-released persona is absent from it throughout the very drain-all
-        // that would empty the slot. Reading it would keep the reserve pinned,
-        // refusing the sweep to zero (`ReserveBreached`) and deadlocking the
-        // funded-gated retirement (DS-4 post-retirement sweep).
+        // just-released persona is absent from it until the very drain that
+        // empties the slot, and reading it would refuse that drain forever.
         let retired = basis.owes_no_exit(&p_canonical_id);
         let snapshot_generation = basis.generation();
         let reserved = basis.reserved();
@@ -383,17 +353,15 @@ where
         }
 
         // A sweep witness naming a different persona than the slot resolves
-        // to is a caller defect (the façade mints the witness from the same
+        // to is a caller defect (the caller mints the witness from the same
         // resolution that picks the slot), never a user-recoverable state —
         // refuse before any proof work rather than sweep slot A on slot B's
         // certificate.
-        if let DrainIntent::TerminalSweep(w) = &intent {
-            if !w.names(p_slot, &p_canonical_id) {
-                return Err(DrainRequestError::state(
-                    "sweep witness",
-                    "the terminal-exit witness names a different persona than the slot",
-                ));
-            }
+        if !exited.names(p_slot, &p_canonical_id) {
+            return Err(DrainRequestError::state(
+                "sweep witness",
+                "the terminal-exit witness names a different persona than the slot",
+            ));
         }
 
         let handle = stake.mint_handle(p_slot).await?;
@@ -409,7 +377,7 @@ where
                 funding_records,
                 reserved,
                 dest,
-                intent,
+                witness: exited,
                 fee_estimates,
                 retired,
                 chain_tip,
@@ -507,9 +475,8 @@ where
         let submit = sent?;
 
         Ok(DrainReceipt {
-            drain: assembled,
             submit,
-            moved: orchestrated.moved,
+            payment: orchestrated.payment,
         })
     }
 }
@@ -526,7 +493,7 @@ mod tests {
     ///
     /// 1. assembly enters ONLY through the production pipeline
     ///    (`orchestrate_drain`) — never a direct actor `assemble_drain` ask
-    ///    that would skip the orchestrator's anchor/scope/reserve/path stages;
+    ///    that would skip the orchestrator's anchor/coins/price/path stages;
     /// 2. dispatch rides ONLY the audited persona-transport choke point (the
     ///    pre-bound `BroadcastSubmitter::for_wallet` construction + `submit_bound`)
     ///    — never a bare submitter and never a default `DaemonClient` (T-DS-2);
@@ -558,7 +525,7 @@ mod tests {
         let direct_ask = ".assemble_drain(";
         assert!(
             !code.contains(direct_ask),
-            "the seam must not ask the actor directly (the pipeline owns anchor/reserve/paths)"
+            "the seam must not ask the actor directly (the pipeline owns anchor/coins/paths)"
         );
 
         let choke_construct = "BroadcastSubmitter::for_wallet(";
