@@ -435,6 +435,14 @@ changes with this section.
 
 ### 4.3 The volume signal and the zone, one grid (Rick, 2026-11-15)
 
+**Budget comparison, 2026-12-22.** The [security and storage
+requirements](SECURITY_STORAGE_BUDGET.md) put the spending targets
+before the fee. B-1 through B-5 remain open alongside the zone,
+signal and fee split. Two alternatives to a schedule remain candidates.
+One raises the price above a target fraction of zone occupancy and
+lowers it below that fraction. The other moves a slow minimum with
+difficulty relative to reward. Neither is implemented in this round.
+
 **Direction, 2026-12-21, after the volume comparison.** Rick favours
 economy B. Release, the burn and the fee correction read baseline
 volume. This supersedes holding the direction open. Penalty sharing
