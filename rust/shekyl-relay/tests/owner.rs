@@ -26,7 +26,7 @@ use shekyl_relay_privacy::params::DandelionParams;
 use shekyl_relay_privacy::schedule::EmbargoTimer;
 use support::{
     blob, id_of, new_transactions, refill_answer, txpool_complement, Asked, Build, Draws,
-    FixedDraw, Rig, Sink, SETTLE,
+    FixedDraw, Rig, Sink, SETTLE, WAIT,
 };
 
 #[test]
@@ -681,11 +681,14 @@ fn falling_behind_gives_back_a_waiting_batchs_permit() {
 
 /// The next 2002 `wire` reads within `steps` minutes of the test's clock,
 /// passing over any other frame (the refill request a turn to
-/// synchronised may draw this session for).
+/// synchronised may draw this session for). As in
+/// [`Rig::read_batch_within`], the bound is on the manual clock: once all
+/// `steps` are taken the batch must come, so the reads wait [`WAIT`].
 fn next_batch(rig: &Rig, wire: &mut Wire, steps: u32) -> shekyl_levin::NewTransactions {
     let mut stepped = 0;
     loop {
-        if let Some(received) = rig.read_within(wire, SETTLE) {
+        let window = if stepped < steps { SETTLE } else { WAIT };
+        if let Some(received) = rig.read_within(wire, window) {
             if matches!(
                 &received,
                 shekyl_levin::Received::Notification { command, .. }

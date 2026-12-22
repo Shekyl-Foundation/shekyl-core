@@ -83,7 +83,11 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
                             "fluffing what could not stem: {}",
                             StemFallback::WriteFailed.reason()
                         );
-                        self.fluff_and_record(&[(stem.tx, TxBlob::clone(&stem.blob))], stem.source);
+                        self.fluff_and_record(
+                            &[(stem.tx, TxBlob::clone(&stem.blob))],
+                            stem.source,
+                            now,
+                        );
                     }
                 }
             }
@@ -154,7 +158,8 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
             // A forwarded stem the carrier dropped takes the failed-stem
             // fallback: it fluffs, which is what moves it along.
             tracing::debug!("the carrier discarded a forwarded stem; fluffing");
-            self.fluff_and_record(&one, pending.source);
+            let now = self.now();
+            self.fluff_and_record(&one, pending.source, now);
             return;
         }
         let Some(successor) = outcome.peer() else {
@@ -189,14 +194,16 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
 
     /// `dandelionpp_notify`: plan, then send on the carrier the plan names,
     /// retry once over refreshed stems, and fluff what could not stem.
+    /// `now` is the clock as the caller read it for the arrival, as for
+    /// [`Self::fluff_and_record`].
     pub(super) fn dispatch(
         &mut self,
         txs: &[(TxId, TxBlob)],
         source: Option<ConnectionId>,
         local: bool,
+        now: Millis,
     ) {
         let node_sync = *self.node_sync.borrow();
-        let now = self.now();
         let RelayDispatch { plan, carrier } = self.driver.zone_mut().plan_dispatch_with_refresh(
             source,
             local,
@@ -327,22 +334,28 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
                 fallback.reason()
             );
         }
-        self.fluff_and_record(&to_send, source);
+        self.fluff_and_record(&to_send, source, now);
     }
 
     /// The pool is told the transactions are shown, then the zone queues
     /// them for the next fluff release. One argument for both, so what is
     /// recorded is what is sent.
+    ///
+    /// `now` is the clock as the caller read it for the event that fluffs
+    /// them, read before the pool hears of them: once the pool is told,
+    /// the outside can act on it, and the release must already be planned
+    /// from the moment the fluff was decided, not from a clock read after
+    /// that (a clock that moved meanwhile would plan it later).
     pub(super) fn fluff_and_record(
         &mut self,
         txs: &[(TxId, TxBlob)],
         source: Option<ConnectionId>,
+        now: Millis,
     ) {
         for (tx, _) in txs {
             self.pool.shown(tx);
         }
         let blobs: Vec<TxBlob> = txs.iter().map(|(_, blob)| TxBlob::clone(blob)).collect();
-        let now = self.now();
         let accepted = self
             .driver
             .zone_mut()
