@@ -80,8 +80,8 @@ mod line;
 
 /// The default bound on one daemon call, connect to last byte, when the
 /// caller does not name one. The owner socket and the enrolled channel
-/// both use it.
-pub const CALL_WITHIN: Duration = Duration::from_secs(30);
+/// both use it. It is the method table's common limit.
+pub use shekyl_rpc_types::method::CALL_WITHIN;
 
 /// Why a call on "this computer" did not reach the daemon. The two classes
 /// RT-15 keeps apart: [`Self::is_security_failure`] is the wrong thing at
