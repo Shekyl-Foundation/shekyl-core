@@ -245,9 +245,9 @@ pub struct WalletHandle {
 }
 wire_names!(["wallet"] struct WalletHandle { name, capability, network, restore_height_hint });
 
-/// `create_wallet`'s reply. The handler adds `mnemonic`, the words of a new
-/// wallet's seed, to the encoded reply itself: they are moved there, never
-/// copied through a second string.
+/// `create_wallet`'s reply. [`crate::lifecycle::create_wallet_reply`] moves
+/// the new seed into [`Self::SEED_KEY`] after encoding this struct, so the
+/// words are not a field serde would copy.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct CreateWalletResult {
     /// The wallet, now open.
@@ -256,7 +256,17 @@ pub struct CreateWalletResult {
     pub restore_height: u32,
 }
 
-wire_names!(["wallet"] struct CreateWalletResult { wallet, restore_height } inserted { mnemonic });
+impl CreateWalletResult {
+    /// The key the reply function moves the new seed into.
+    pub(crate) const SEED_KEY: &'static str = "mnemonic";
+
+    /// Every key that function adds beside the fields serde reads.
+    /// One element: the function moves one seed. [`SEED_KEY`](Self::SEED_KEY)
+    /// is that element's spelling.
+    pub(crate) const ASSEMBLED_KEYS: [&'static str; 1] = [Self::SEED_KEY];
+}
+
+wire_names!(["wallet"] struct CreateWalletResult { wallet, restore_height });
 
 /// The reply of `open_wallet` and `restore_wallet`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -1772,6 +1782,41 @@ mod tests {
         for gone in ["economy_fee", "standard_fee", "priority_fee"] {
             assert!(json.get(gone).is_none(), "{gone}");
         }
+    }
+
+    /// The tag the name table publishes is the key a value of each variant
+    /// carries. The probe cannot see an internally tagged enum's tag.
+    #[test]
+    fn an_internally_tagged_reply_carries_the_tag_it_publishes() {
+        use shekyl_units::AtomicUnits;
+        use shekyl_wallet_contract::names::{Names, WireNames};
+
+        fn carries<T: WireNames + serde::Serialize>(value: &T) {
+            let names = Names::of::<T>();
+            assert!(names.faults.is_empty(), "{:?}", names.faults);
+            assert!(
+                !names.tags.is_empty(),
+                "{} publishes no tag",
+                std::any::type_name::<T>()
+            );
+            let json = serde_json::to_value(value).expect("encode");
+            for tag in &names.tags {
+                assert!(json.get(tag.name).is_some(), "{json} lacks {}", tag.name);
+            }
+        }
+
+        carries(&UnstakeResult::Stopped(UnstakeStopped {
+            onion_down: false,
+        }));
+        carries(&UnstakeResult::Withdrawn);
+        let pass = SweepPassView {
+            tx_hash: String::new(),
+            swept: AtomicUnits::from_raw(0).into(),
+            another_pool_remains: false,
+        };
+        carries(&CollectUnstakedResult::Swept(pass.clone()));
+        carries(&CollectUnstakedResult::Queued(pass));
+        carries(&CollectUnstakedResult::NothingLeft);
     }
     use crate::error::WalletRpcErrorCode;
     use serde_json::json;

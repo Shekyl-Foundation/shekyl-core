@@ -180,7 +180,12 @@ mod tests {
         for method in Method::ALL {
             let name = method.name();
             out.push_str(&format!("{name}\tmethod\t\t{name}\n"));
-            let (parameters, fields) = method.wire_names();
+            let (parameters, mut fields) = method.wire_names();
+            // `create_wallet` moves the seed in after encoding. The table
+            // publishes the keys of a value that function produced.
+            if *method == Method::CreateWallet {
+                crate::lifecycle::hold_create_wallet_names(&mut fields);
+            }
             for (kind, names) in [("parameter", parameters), ("field", fields)] {
                 for row in names.rows {
                     out.push_str(&format!("{name}\t{kind}\t{}\t{}\n", row.holder, row.name));

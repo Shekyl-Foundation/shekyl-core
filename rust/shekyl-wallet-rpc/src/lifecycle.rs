@@ -152,16 +152,14 @@ pub(crate) async fn create_wallet(
     };
     tenants.lock().await.tenant.set_open(p.name, shared, tasks);
 
-    let mut result = encode(&CreateWalletResult {
-        wallet: handle,
-        restore_height,
-    })?;
-    // Move the String out (leave empty behind for Zeroizing to wipe): no
-    // intermediate twin of the seed-backup material in memory. zeroize 1.x
-    // has no into_inner; mem::take is the house pattern.
     let SeedBackup(mut words) = backup;
-    result["mnemonic"] = Value::String(std::mem::take(&mut *words));
-    Ok(result)
+    create_wallet_reply(
+        &CreateWalletResult {
+            wallet: handle,
+            restore_height,
+        },
+        &mut words,
+    )
 }
 
 /// Slow half of create: seed gen + Argon2 `Engine::create`.
@@ -766,6 +764,22 @@ fn encode<T: serde::Serialize>(reply: &T) -> Result<Value, WalletRpcError> {
         .map_err(|e| WalletRpcError::InternalError(format!("encode the reply: {e}")))
 }
 
+/// `create_wallet`'s reply: the struct, then the seed moved into the one
+/// key of [`CreateWalletResult::ASSEMBLED_KEYS`]. Encoding happens first,
+/// so a failure there leaves the words in `seed` to be wiped on drop.
+pub(crate) fn create_wallet_reply(
+    reply: &CreateWalletResult,
+    seed: &mut Zeroizing<String>,
+) -> Result<Value, WalletRpcError> {
+    let mut value = encode(reply)?;
+    let object = value
+        .as_object_mut()
+        .expect("a struct encodes as an object");
+    let [key] = CreateWalletResult::ASSEMBLED_KEYS;
+    object.insert(key.to_owned(), Value::String(std::mem::take(&mut **seed)));
+    Ok(value)
+}
+
 /// The caller's own fields on `stake`, beside the flattened choice.
 ///
 /// A plain struct: a request that flattens its parts is read as a map and
@@ -815,7 +829,7 @@ pub(crate) struct StakeParams {
     #[serde(flatten)]
     call: StakeCall,
 }
-wire_names!(["stake"] struct StakeParams flat { choice, call });
+wire_names!(struct StakeParams flat { choice, call });
 
 /// `stake` — stake at the next persona (`SINGLE_STAKE_ENTRY.md` SV-Q1), on
 /// the shards the caller named or the ones drawn for the storage or amount
@@ -1201,6 +1215,30 @@ async fn restart_tasks(shared: &SharedEngine, tor_file: &TorFile) -> OpenTasks {
     }
 }
 
+/// Publish the keys [`create_wallet_reply`] adds, held to a value that
+/// function produced. The stand-in is not a seed.
+#[cfg(test)]
+pub(crate) fn hold_create_wallet_names(names: &mut shekyl_wallet_contract::names::Names) {
+    let mut seed = Zeroizing::new(String::from("stand-in"));
+    let value = create_wallet_reply(&stand_in_create_wallet(), &mut seed)
+        .expect("a stand-in reply encodes");
+    names.assembled::<CreateWalletResult>("wallet", &CreateWalletResult::ASSEMBLED_KEYS, &value);
+}
+
+/// A reply with empty fields, for the name table and the move test.
+#[cfg(test)]
+fn stand_in_create_wallet() -> CreateWalletResult {
+    CreateWalletResult {
+        wallet: WalletHandle {
+            name: String::new(),
+            capability: String::new(),
+            network: String::new(),
+            restore_height_hint: None,
+        },
+        restore_height: 0,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
@@ -1219,6 +1257,21 @@ mod tests {
     use shekyl_engine_core::__test_helpers::make_staker_for_test;
     use shekyl_engine_core::Network;
     use tokio::sync::Mutex;
+
+    /// The seed moves into the reply. Afterwards the wrapper holds an empty
+    /// string, which drop wipes.
+    #[test]
+    fn create_wallet_reply_moves_the_seed() {
+        use super::{create_wallet_reply, stand_in_create_wallet};
+        use crate::types::CreateWalletResult;
+        use zeroize::Zeroizing;
+
+        let mut seed = Zeroizing::new(String::from("stand-in words"));
+        let value = create_wallet_reply(&stand_in_create_wallet(), &mut seed)
+            .expect("a stand-in reply encodes");
+        assert_eq!(value[CreateWalletResult::SEED_KEY], "stand-in words");
+        assert!(seed.is_empty());
+    }
 
     /// The fastest valid Argon2 profile (`m_log2` lower bound 8, `t`/`p` = 1) —
     /// the wallet-envelope validator documents this loose lower bound precisely

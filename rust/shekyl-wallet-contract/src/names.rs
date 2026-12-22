@@ -17,13 +17,16 @@
 //! by a pattern with no `..`, so a field cannot be added without being
 //! listed. A plain struct's list is held equal to the names serde reads
 //! ([`Names::object`]), so a `rename` cannot hide a wire name. A struct
-//! that only flattens other structs, and an internally tagged enum,
-//! publish the names of those structs. An externally tagged enum's variant
-//! fields are held equal to the lists serde reads for those variants. A
-//! key the handler inserts beside a struct is named there; it is not a
-//! field serde reads.
+//! that only flattens other structs is one serde reads as a map
+//! ([`Names::flattened`]); it publishes the names of those structs. An
+//! internally tagged enum publishes its tag and the names of the plain
+//! structs its variants hold. An externally tagged enum's variant fields
+//! are held equal to the lists serde reads
+//! ([`Names::check_external_variants`]). A reply a handler assembles is
+//! held to a value that function produced ([`Names::assembled`]).
 
 use serde::de::{value::Error, Deserialize, Deserializer, Visitor};
+use serde_json::Value;
 use shekyl_rpc_types::nullable::Nullable;
 use shekyl_units::wire::AtomicUnitsString;
 
@@ -43,12 +46,11 @@ pub struct Names {
     pub rows: Vec<Name>,
     /// Types whose listed names are not the ones serde reads.
     pub faults: Vec<String>,
-    /// The field lists serde reads for an externally tagged enum, one per
-    /// variant in declaration order. Set for the span of [`Self::begin_enum`]
-    /// and cleared by [`Self::end_enum`].
-    enum_fields: Option<Vec<&'static [&'static str]>>,
-    /// The next variant [`Self::enum_variant`] checks.
-    enum_at: usize,
+    /// Tags an internally tagged enum publishes, in the order they are reached.
+    ///
+    /// The probe returns at `deserialize_any`, before serde names the tag.
+    /// A test serializes one value of each variant and requires the key.
+    pub tags: Vec<Name>,
 }
 
 impl Names {
@@ -97,63 +99,135 @@ impl Names {
         T::collect(self);
     }
 
-    /// Start checking an enum's variants against the field lists serde reads.
-    ///
-    /// The macro emits this, then one [`enum_variant`](Self::enum_variant)
-    /// per variant in declaration order, then [`end_enum`](Self::end_enum),
-    /// before it follows any payload. An internally tagged enum has no such
-    /// lists; a variant that still names its own fields is a fault, and the
-    /// fields belong on the plain struct it holds.
-    pub fn begin_enum<T: for<'de> Deserialize<'de>>(&mut self) {
-        self.enum_fields = serde_enum_fields::<T>();
-        self.enum_at = 0;
+    /// A struct that only flattens others. Serde reads it as a map, so it
+    /// has no names of its own. A struct serde reads by its own names is a
+    /// fault: those names would be nested on the wire and absent here.
+    pub fn flattened<T: for<'de> Deserialize<'de>>(&mut self) {
+        if let Some(read) = serde_fields::<T>() {
+            self.faults.push(format!(
+                "{}: marked flat, and serde reads it by {read:?}",
+                std::any::type_name::<T>()
+            ));
+        }
     }
 
-    /// Check one variant's field names, in the order [`begin_enum`](Self::begin_enum)
-    /// saw the variants, and publish them under `holder`.
-    pub fn enum_variant(
+    /// Record a tag an internally tagged enum publishes, and publish it
+    /// under `holder`.
+    pub fn tag(&mut self, holder: &'static str, tag: &'static str) {
+        self.name(holder, tag);
+        let row = Name { holder, name: tag };
+        if !self.tags.contains(&row) {
+            self.tags.push(row);
+        }
+    }
+
+    /// Hold an externally tagged enum's variant field lists equal to the
+    /// lists serde reads, in declaration order, and publish those fields
+    /// under `holder`.
+    ///
+    /// An internally tagged enum has no such lists. A variant that still
+    /// names fields is a fault: they belong on the plain struct it holds.
+    /// A unit or newtype variant names none.
+    ///
+    /// `listed` is one pair per variant, the Rust name and the field names,
+    /// in the enum's declaration order. The match that proves every variant
+    /// is listed does not constrain that order; two variants with different
+    /// fields that were swapped are a fault here.
+    pub fn check_external_variants<T: for<'de> Deserialize<'de>>(
         &mut self,
         holder: &'static str,
-        variant: &'static str,
-        listed: &[&'static str],
+        listed: &[(&'static str, &'static [&'static str])],
     ) {
-        match &self.enum_fields {
+        let type_name = std::any::type_name::<T>();
+        match serde_enum_fields::<T>() {
             Some(read) => {
-                let got = read.get(self.enum_at).copied();
-                self.enum_at += 1;
-                match got {
-                    Some(fields) if fields == listed => {}
-                    Some(fields) => self.faults.push(format!(
-                        "{variant}: lists {listed:?}, and serde reads {fields:?}"
-                    )),
-                    None => self.faults.push(format!(
-                        "{variant}: lists {listed:?}, and serde has no variant in that position"
-                    )),
+                if read.len() != listed.len() {
+                    self.faults.push(format!(
+                        "{type_name}: lists {} variants, and serde reads {}",
+                        listed.len(),
+                        read.len()
+                    ));
+                }
+                for (index, (variant, fields)) in listed.iter().enumerate() {
+                    match read.get(index).copied() {
+                        Some(got) if got == *fields => {}
+                        Some(got) => self.faults.push(format!(
+                            "{variant}: lists {fields:?}, and serde reads {got:?}"
+                        )),
+                        None => self.faults.push(format!(
+                            "{variant}: lists {fields:?}, and serde has no variant in that position"
+                        )),
+                    }
                 }
             }
-            None if !listed.is_empty() => self.faults.push(format!(
-                "{variant}: lists {listed:?}, and serde does not read an externally tagged enum. \
-                 The fields belong on the plain struct the variant holds"
-            )),
-            None => {}
+            None => {
+                for (variant, fields) in listed {
+                    if fields.is_empty() {
+                        continue;
+                    }
+                    self.faults.push(format!(
+                        "{variant}: lists {fields:?}, and serde does not read an externally \
+                         tagged enum. The fields belong on the plain struct the variant holds"
+                    ));
+                }
+            }
         }
-        for name in listed {
-            self.name(holder, name);
+        for (_, fields) in listed {
+            for name in *fields {
+                self.name(holder, name);
+            }
         }
     }
 
-    /// The enum listed a different number of variants than serde reads.
-    pub fn end_enum(&mut self, type_name: &str) {
-        if let Some(read) = self.enum_fields.take() {
-            if self.enum_at != read.len() {
+    /// Hold `value`'s top-level keys equal to the names serde reads `T` by,
+    /// plus `keys`, and publish `keys` under `holder`.
+    ///
+    /// `value` is what the function that builds the reply produced. A key
+    /// serde would omit is absent from `value`, so this is for a reply
+    /// whose fields are always written.
+    pub fn assembled<T: for<'de> Deserialize<'de>>(
+        &mut self,
+        holder: &'static str,
+        keys: &'static [&'static str],
+        value: &Value,
+    ) {
+        let type_name = std::any::type_name::<T>();
+        let Some(present) = value.as_object() else {
+            self.faults
+                .push(format!("{type_name}: the assembled reply is not an object"));
+            return;
+        };
+        let Some(read) = serde_fields::<T>() else {
+            self.faults.push(format!(
+                "{type_name}: the reply is assembled beside a type serde does not read as a struct"
+            ));
+            return;
+        };
+        for key in present.keys() {
+            let reads = read.iter().any(|field| *field == key);
+            let named = keys.iter().any(|field| *field == key);
+            if !reads && !named {
                 self.faults.push(format!(
-                    "{type_name}: lists {} variants, and serde reads {}",
-                    self.enum_at,
-                    read.len()
+                    "{type_name}: the reply carries {key:?}, and serde reads {read:?} \
+                     with the keys {keys:?} beside them"
                 ));
             }
         }
-        self.enum_at = 0;
+        for field in read {
+            if !present.contains_key(*field) {
+                self.faults.push(format!(
+                    "{type_name}: serde reads {field:?}, and the reply does not carry it"
+                ));
+            }
+        }
+        for key in keys {
+            if !present.contains_key(*key) {
+                self.faults.push(format!(
+                    "{type_name}: names {key:?} beside its fields, and the reply does not carry it"
+                ));
+            }
+            self.name(holder, key);
+        }
     }
 }
 
@@ -206,12 +280,12 @@ impl<T: WireNames> WireNames for Nullable<T> {
 
 /// State a wire type's holder and names, beside its definition.
 ///
-/// A struct lists its fields. Fields serde flattens into the object go in
-/// `flat`, and a key the handler writes itself goes in `inserted`:
+/// A struct lists its fields. One that only flattens other structs says
+/// `flat` and publishes nothing of its own; serde must read it as a map:
 ///
 /// ```ignore
 /// wire_names!(["tx"] struct TxAlarmView { id, alarm, sent_height });
-/// wire_names!(["stake"] struct StakeParams flat { choice, call });
+/// wire_names!(struct StakeParams flat { choice, call });
 /// ```
 ///
 /// An enum lists every variant in its own form. One tagged inside the
@@ -229,27 +303,26 @@ impl<T: WireNames> WireNames for Nullable<T> {
 macro_rules! wire_names {
     (
         [$holder:literal] struct $name:ident { $($field:ident),* $(,)? }
-        $(inserted { $($inserted:ident),* $(,)? })?
     ) => {
         const _: fn(&$name) = |v| { let $name { $($field: _,)* } = v; };
         impl $crate::names::WireNames for $name {
             fn collect(names: &mut $crate::names::Names) {
                 names.object::<Self>($holder, &[$(stringify!($field)),*]);
                 $(names.follow(|v: &Self| &v.$field);)*
-                $($(names.name($holder, stringify!($inserted));)*)?
             }
         }
     };
     // A struct that flattens others is read as a map, so serde has no field
     // list for it. It publishes nothing of its own: each flattened struct is
-    // plain, and that struct's own list is what serde reads.
+    // plain, and that struct's own list is what serde reads. The holder is
+    // those structs'.
     (
-        [$holder:literal] struct $name:ident flat { $($flat:ident),* $(,)? }
+        struct $name:ident flat { $($flat:ident),* $(,)? }
     ) => {
         const _: fn(&$name) = |v| { let $name { $($flat: _,)* } = v; };
-        const _: &'static str = $holder;
         impl $crate::names::WireNames for $name {
             fn collect(names: &mut $crate::names::Names) {
+                names.flattened::<Self>();
                 $(names.follow(|v: &Self| &v.$flat);)*
             }
         }
@@ -264,16 +337,11 @@ macro_rules! wire_names {
         };
         impl $crate::names::WireNames for $name {
             fn collect(names: &mut $crate::names::Names) {
-                $(names.name($holder, $tag);)?
-                names.begin_enum::<Self>();
-                $(
-                    names.enum_variant(
-                        $holder,
-                        stringify!($variant),
-                        &[$($(stringify!($field)),*)?],
-                    );
-                )*
-                names.end_enum(std::any::type_name::<Self>());
+                $(names.tag($holder, $tag);)?
+                names.check_external_variants::<Self>(
+                    $holder,
+                    &[$((stringify!($variant), &[$($(stringify!($field)),*)?]),)*],
+                );
                 $(
                     $(names.follow_variant(|v: &Self| {
                         // A one-variant enum makes the fallback unreachable.
@@ -505,7 +573,7 @@ mod tests {
         #[serde(flatten)]
         own: FlatOwn,
     }
-    wire_names!(["tx"] struct Flattened flat { inner, own });
+    wire_names!(struct Flattened flat { inner, own });
 
     #[derive(serde::Deserialize)]
     struct RenamedCall {
@@ -519,7 +587,7 @@ mod tests {
         #[serde(flatten)]
         call: RenamedCall,
     }
-    wire_names!(["stake"] struct RenamedParams flat { call });
+    wire_names!(struct RenamedParams flat { call });
 
     #[derive(serde::Deserialize)]
     enum Tagged {
@@ -558,6 +626,26 @@ mod tests {
         Ready(InternalReady),
     }
     wire_names!(["stake"] enum InternalHeld tag "status" { Ready(ready) });
+
+    #[derive(serde::Deserialize)]
+    struct ReadByName {
+        count: u64,
+    }
+    wire_names!(struct ReadByName flat { count });
+
+    #[derive(serde::Serialize, serde::Deserialize)]
+    struct HeldBody {
+        found: u64,
+    }
+    wire_names!(["stake"] struct HeldBody { found });
+
+    #[derive(serde::Serialize, serde::Deserialize)]
+    #[serde(tag = "status", rename_all = "snake_case")]
+    enum InternalNewtype {
+        Ready(HeldBody),
+        Done,
+    }
+    wire_names!(["stake"] enum InternalNewtype tag "status" { Ready(ready), Done });
 
     fn row(holder: &'static str, name: &'static str) -> Name {
         Name { holder, name }
@@ -637,6 +725,66 @@ mod tests {
             names.faults.iter().any(|fault| fault.contains("Ready")),
             "{:?}",
             names.faults
+        );
+    }
+
+    /// Removing `flatten` makes serde read the wrapper by its own names.
+    /// The table would keep publishing the inner names, and the wire would
+    /// nest them. That is a fault.
+    #[test]
+    fn a_flat_struct_serde_reads_by_name_is_a_fault() {
+        let names = Names::of::<ReadByName>();
+        assert!(
+            names
+                .faults
+                .iter()
+                .any(|fault| fault.contains("marked flat")),
+            "{:?}",
+            names.faults
+        );
+    }
+
+    /// The tag string is not a field list. It is recorded, and a value of
+    /// the enum carries it.
+    #[test]
+    fn an_internally_tagged_newtype_records_the_tag_a_value_carries() {
+        let names = Names::of::<InternalNewtype>();
+        assert!(names.faults.is_empty(), "{:?}", names.faults);
+        assert_eq!(names.tags, [row("stake", "status")]);
+        assert!(names.rows.contains(&row("stake", "found")));
+        for value in [
+            serde_json::to_value(InternalNewtype::Ready(HeldBody { found: 1 })).expect("ready"),
+            serde_json::to_value(InternalNewtype::Done).expect("done"),
+        ] {
+            for tag in &names.tags {
+                assert!(value.get(tag.name).is_some(), "{value} lacks {}", tag.name);
+            }
+        }
+    }
+
+    /// The keys a reply function adds are the keys of a value it produced.
+    #[test]
+    fn an_assembled_reply_is_held_to_the_value_it_produces() {
+        let carried = serde_json::json!({"index": 0, "extra": "stand-in"});
+        let mut names = Names::default();
+        names.assembled::<Inner>("output", &["extra"], &carried);
+        assert!(names.faults.is_empty(), "{:?}", names.faults);
+        assert_eq!(names.rows, [row("output", "extra")]);
+
+        let mut missing = Names::default();
+        missing.assembled::<Inner>("output", &["extra"], &serde_json::json!({"index": 0}));
+        assert!(
+            missing.faults.iter().any(|fault| fault.contains("extra")),
+            "{:?}",
+            missing.faults
+        );
+
+        let mut extra = Names::default();
+        extra.assembled::<Inner>("output", &[], &serde_json::json!({"index": 0, "other": 1}));
+        assert!(
+            extra.faults.iter().any(|fault| fault.contains("other")),
+            "{:?}",
+            extra.faults
         );
     }
 }
