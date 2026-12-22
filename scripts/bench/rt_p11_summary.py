@@ -42,6 +42,8 @@ import sys
 PROGRESS_WIRE_LEN = 529
 PROGRESS_INTERVAL_S = 30
 NS = 1_000_000_000
+# The gate: an arm with fewer of its samples answered is void.
+ANSWERED_PERCENT = 90
 
 
 def rows_of(path, columns):
@@ -92,7 +94,15 @@ def read_client(path, groups, errors):
     for (leg, kind, sample), events in samples.items():
         group = groups.setdefault(
             (leg, kind),
-            {"first": [], "later": [], "merged": 0, "samples": 0, "answered": 0},
+            {
+                "first": [],
+                "later": [],
+                "merged": 0,
+                "samples": 0,
+                "answered": 0,
+                "unanswered": [],
+                "short": 0,
+            },
         )
         group["samples"] += 1
         sent = None
@@ -100,10 +110,12 @@ def read_client(path, groups, errors):
         sealed = None
         received = 0
         arrivals = []  # one instant for each whole record, in order
+        ended = None
         for row in events:
             at = int(row["at_ns"])
             event = row["event"]
             if event == "error":
+                ended = at
                 errors.append(f"{path}: sample {sample} ({leg}, {kind}): {row['note']}")
             elif event == "answered":
                 group["answered"] += 1
@@ -118,15 +130,21 @@ def read_client(path, groups, errors):
                 arrivals.extend([at] * (received // PROGRESS_WIRE_LEN - before))
         if sent is None:
             continue
-        if sealed is not None:
-            if sealed > len(arrivals):
-                errors.append(
-                    f"{path}: sample {sample} ({leg}, {kind}): the node sealed {sealed} "
-                    f"progress records and {len(arrivals)} whole records were read"
-                )
-            progress = arrivals[:sealed]
-        else:
-            progress = arrivals
+        if sealed is None:
+            # Not answered. Its last wait has no arrival at its far end, so
+            # it is no gap: how long it waited is reported beside the gaps,
+            # and nothing of the sample is derived from.
+            if ended is not None:
+                group["unanswered"].append(ended - (arrivals[-1] if arrivals else sent))
+            continue
+        if sealed > len(arrivals):
+            # The gate: every record the node says it sealed was read.
+            group["short"] += 1
+            errors.append(
+                f"{path}: sample {sample} ({leg}, {kind}): the node sealed {sealed} "
+                f"progress records and {len(arrivals)} whole records were read"
+            )
+        progress = arrivals[:sealed]
         if progress:
             # To the first progress record whole, as the rule words it.
             group["first"].append(progress[0] - sent)
@@ -183,10 +201,20 @@ def main(directories):
             sys.exit(f"{directory}: no rows (no client.tsv or serve.tsv with a row in it)")
 
     longest = None
+    void = []
     for (leg, kind), group in sorted(groups.items()):
         print(
             f"leg {leg}, {kind}: {group['samples']} samples, {group['answered']} answered"
         )
+        if group["answered"] * 100 < group["samples"] * ANSWERED_PERCENT:
+            void.append(f"leg {leg}, {kind}: fewer than {ANSWERED_PERCENT} % answered")
+        if group["short"]:
+            void.append(
+                f"leg {leg}, {kind}: {group['short']} answered samples read fewer "
+                f"records than the node sealed"
+            )
+        if group["unanswered"]:
+            print(line_of("waited before an unanswered sample ended", group["unanswered"]))
         print(line_of("first silence", group["first"]))
         print(line_of("later gaps", group["later"]))
         print(f"  progress records made whole by the same read as the one before: {group['merged']}")
@@ -206,6 +234,11 @@ def main(directories):
 
     for error in errors:
         print(f"ERROR {error}", file=sys.stderr)
+    if void:
+        for why in void:
+            print(f"VOID: {why}")
+        print("VOID: nothing is derived from this attempt")
+        return 1
     if longest is None:
         print("no first silence or gap was measured", file=sys.stderr)
         return 1
@@ -214,7 +247,9 @@ def main(directories):
         f"PROGRESS_MISSED by the rule = max(longest first silence, longest later gap) "
         f"+ PROGRESS_INTERVAL = ceil({longest / NS:.3f} s) + {PROGRESS_INTERVAL_S} s = {missed} s"
     )
-    return 1 if errors else 0
+    # A sample that was not answered is reported above and derives nothing.
+    # Past the gates it does not fail the summary.
+    return 0
 
 
 if __name__ == "__main__":
