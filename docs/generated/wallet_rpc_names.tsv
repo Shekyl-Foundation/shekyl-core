@@ -336,15 +336,6 @@ operator_alarm	field	operator alarm	persona_count
 operator_alarm_acknowledge	method		operator_alarm_acknowledge
 operator_alarm_acknowledge	parameter	operator alarm	incident
 operator_alarm_acknowledge	field	operator alarm	acknowledged
-get_drain_balance	method		get_drain_balance
-get_drain_balance	field	stake	status
-get_drain_balance	field	stake	spendable
-get_drain_balance	field	stake	detail
-drain	method		drain
-drain	parameter	stake	amount
-drain	field	stake	tx_hash
-drain	field	stake	verdict
-drain	field	stake	confirmed_height
 unstake	method		unstake
 unstake	field	stake	verdict
 unstake	field	stake	onion_down
@@ -352,7 +343,6 @@ collect_unstaked	method		collect_unstaked
 collect_unstaked	field	stake	status
 collect_unstaked	field	stake	tx_hash
 collect_unstaked	field	stake	swept
-collect_unstaked	field	stake	remainder
 collect_unstaked	field	stake	another_pool_remains
 acknowledge_staking_outcome	method		acknowledge_staking_outcome
 acknowledge_staking_outcome	parameter	stake	kind

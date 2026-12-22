@@ -5,7 +5,7 @@
 
 //! Staking commands over the WI-RPC-1 staking surface (WI-RPC-2b):
 //! `stake`, `staked_balance`, `staked_outputs`, `staking_info`, and the
-//! WI-RPC-5 archival principal actions `drain_balance`, `drain`.
+//! exit pair `stake release` / `stake collect`.
 //!
 //! `stake add`, `stake join`, `stake confirm` and `stake cancel` — the ask,
 //! shown before anything is saved — are `staking_ask`.
@@ -13,19 +13,18 @@
 //! The user asks to stake; the protocol dance (persona derivation, P-scan,
 //! bond assembly, dispatch) stays hidden per rule 81. Read commands surface
 //! the never-conflated staked-balance breakdown exactly as the RPC reports
-//! it. The WI-RPC-5 actions carry no fee/destination/slot parameters by
+//! it. The exit pair carries no amount/fee/slot parameters by
 //! contract — the parser refuses flag-shaped tokens before anything reaches
 //! the wire, and the copy talks about "staking funds" and "this wallet",
 //! never personas or slots (rule 81).
 
-use crate::outcome::{failed, refusal, CommandResult, Presentation};
+use crate::outcome::{refusal, CommandResult, Presentation};
 use serde_json::{json, Value};
 use shekyl_wallet_rpc::types::{
-    CollectUnstakedResult, DrainResult, DrainVerdictView, StakingOutcomeEntry, SweepPassView,
-    UnstakeResult, UnstakeStopped,
+    CollectUnstakedResult, StakingOutcomeEntry, SweepPassView, UnstakeResult, UnstakeStopped,
 };
 
-use super::{format_amount, opt_amount, require_open};
+use super::{opt_amount, require_open};
 use crate::rpc_client::RpcSession;
 
 #[path = "staking_disclosure.rs"]
@@ -39,76 +38,6 @@ mod staking_ask;
 pub use staking_ask::{cmd_stake, cmd_stake_cancel, cmd_stake_confirm, StakeTarget};
 pub(crate) use staking_ask::{show_stake_cancelled, show_stake_confirmed, show_stake_saved};
 
-/// `drain_balance` — how much staking money can be moved back to this
-/// wallet (WI-RPC-5).
-///
-/// Two-armed by contract (F-D2 / rule 82): while the wallet cannot yet
-/// anchor the drainable set it says so — it NEVER prints a zero, which
-/// would read as "nothing to drain" and be indistinguishable from an
-/// empty pool.
-pub fn cmd_drain_balance(rpc: &RpcSession) -> CommandResult {
-    require_open(rpc)?;
-    match rpc.call("get_drain_balance", json!({})) {
-        Ok(val) => match val.get("status").and_then(Value::as_str) {
-            Some("ready" | "syncing") => Ok(val),
-            _ => failed("Malformed get_drain_balance response."),
-        },
-        Err(e) => Err(rpc.report("Failed to read the drainable balance", &e)),
-    }
-}
-
-pub(crate) fn show_drain_balance(val: &Value) {
-    match val.get("status").and_then(Value::as_str) {
-        Some("ready") => crate::out_line!(
-            "Staking funds available to move back to this wallet: {} SKL",
-            opt_amount(val, "spendable")
-        ),
-        Some("syncing") => {
-            crate::out_line!(
-                "The drainable amount is not known yet — the wallet is still syncing."
-            );
-            crate::out_line!("Run \"wallet refresh\" and try again.");
-        }
-        _ => {}
-    }
-}
-
-/// `drain <amount>` — move staking funds back to this wallet (WI-RPC-5).
-///
-/// One shot: unlike `send` there is no build-then-confirm
-/// reservation on the server, so the CLI confirms BEFORE firing — a drain
-/// cannot be discarded once sent. No fee or destination is shown as a
-/// choice because none exists (rule 81 / the anti-fingerprint pin): the fee
-/// is set automatically and the funds can only come back to this wallet.
-pub fn cmd_drain(
-    rpc: &RpcSession,
-    presentation: &Presentation,
-    amount: u64,
-    yes: bool,
-) -> CommandResult {
-    require_open(rpc)?;
-    // Refused locally, before the confirm prompt: a zero drain would
-    // otherwise print "This moves 0.000000000 SKL", ask for confirmation,
-    // and fire a request the server refuses as malformed (-32602).
-    if amount == 0 {
-        return failed("Nothing to move: the amount must be greater than zero.");
-    }
-    presentation.say(format!(
-        "This moves {} SKL of your staking funds back to this wallet's balance.",
-        format_amount(amount)
-    ));
-    presentation.say("The network fee is set automatically and is paid from the staking");
-    presentation.say("funds on top of this amount.");
-
-    super::confirm_money(presentation, "Move these funds?", "stake return", yes)?;
-
-    presentation.say("Sending (this may take a while)...");
-    match rpc.call("drain", json!({ "amount": amount.to_string() })) {
-        Ok(val) => Ok(val),
-        Err(e) => Err(rpc.report("Failed to return staking funds", &e)),
-    }
-}
-
 /// What follows a staking transaction the node has queued. The wallet offers
 /// it again only while it is open, so the text promises no more than that.
 fn show_queued_follow_up() {
@@ -118,39 +47,6 @@ fn show_queued_follow_up() {
          the same transaction until the node has checked it. If the network \
          never takes it, the funds become free to move again."
     );
-}
-
-pub(crate) fn show_drain(val: &Value) {
-    match serde_json::from_value::<DrainResult>(val.clone()) {
-        Ok(result) => match result.verdict {
-            DrainVerdictView::Broadcast => {
-                crate::out_line!("Return sent: {}", result.tx_hash);
-                crate::out_line!(
-                    "The funds arrive in this wallet's balance after the network \
-                     confirms the transaction."
-                );
-            }
-            DrainVerdictView::Queued => {
-                crate::out_line!("Return queued: {}", result.tx_hash);
-                show_queued_follow_up();
-            }
-            DrainVerdictView::AlreadyInChain => match result.confirmed_height {
-                Some(h) => crate::out_line!(
-                    "An identical earlier return is already confirmed on chain \
-                     (at block {h}): {}",
-                    result.tx_hash
-                ),
-                None => crate::out_line!(
-                    "An identical earlier return is already confirmed on chain: {}",
-                    result.tx_hash
-                ),
-            },
-        },
-        Err(_) => {
-            let tx_hash = val.get("tx_hash").and_then(|v| v.as_str()).unwrap_or("?");
-            crate::out_line!("Return sent (verdict not recognized): {tx_hash}");
-        }
-    }
 }
 
 pub fn cmd_staked_balance(rpc: &RpcSession) -> CommandResult {
@@ -377,16 +273,14 @@ pub(crate) fn show_release(val: &Value) {
     }
 }
 
-/// `stake collect` — move the released exit collateral back to this
-/// wallet's balance, one pass at a time (PR-C).
+/// `stake collect` — move one released stake back to this wallet's
+/// balance (PR-C).
 ///
-/// The amount is not asked for and cannot be shown up front: each pass
-/// sweeps everything currently spendable (the engine computes the exact
-/// figure so nothing is left stranded), and the reply says what moved and
-/// what still remains. **A success is not completion** — the reply's
-/// two-part completion fact (this persona's remainder, plus whether
-/// another exit's pool remains) is what this command renders explicitly
-/// rather than letting "sent" read as "done".
+/// The amount is not asked for. A pass spends every coin that stake holds,
+/// or it refuses. **A success is not always the end of the lane** —
+/// `another_pool_remains` says whether another released stake still has
+/// funds to collect, and this command says so rather than letting "sent"
+/// read as "done".
 pub fn cmd_collect_unstaked(
     rpc: &RpcSession,
     presentation: &Presentation,
@@ -443,27 +337,19 @@ pub(crate) fn show_collect(val: &Value) {
     }
 }
 
-/// What a collection pass leaves behind, on this release and on others.
+/// Whether this collection finished the lane.
 fn show_what_remains(pass: &SweepPassView) {
-    let remainder = pass.remainder.to_atomic_units();
-    if remainder.is_zero() && pass.another_pool_remains {
+    if pass.another_pool_remains {
         crate::out_line!(
             "This collection is complete, but released funds from \
              another release still remain."
         );
         crate::out_line!("Run \"stake collect\" again once this pass confirms.");
-    } else if remainder.is_zero() {
+    } else {
         crate::out_line!(
             "Nothing further remains: once this confirms, the \
              collection is complete."
         );
-    } else {
-        crate::out_line!(
-            "{} SKL still remains in the staking balance (not yet \
-             spendable, or beyond this pass's size).",
-            remainder.to_skl_string()
-        );
-        crate::out_line!("Run \"stake collect\" again once this pass confirms.");
     }
 }
 
@@ -494,25 +380,15 @@ fn serving_priority_line(field: Option<&Value>) -> Option<String> {
     ))
 }
 
-/// Bare `stake`: this wallet's posture and the returnable amount.
+/// Bare `stake`: this wallet's posture.
 pub fn cmd_stake_read(rpc: &RpcSession) -> CommandResult {
     let info = cmd_staking_info(rpc)?;
-    let drain = if rpc.is_open() {
-        cmd_drain_balance(rpc)?
-    } else {
-        Value::Null
-    };
-    Ok(json!({"staking_info": info, "drain_balance": drain}))
+    Ok(json!({"staking_info": info}))
 }
 
 pub(crate) fn show_stake(val: &Value) {
     if let Some(info) = val.get("staking_info") {
         show_staking_info(info);
-    }
-    if let Some(drain) = val.get("drain_balance") {
-        if !drain.is_null() {
-            show_drain_balance(drain);
-        }
     }
 }
 
@@ -637,7 +513,7 @@ mod tests {
             holding(Some(2_500_000_000)),
             format!(
                 "return: waiting to be sent. It holds {}.",
-                super::format_amount(2_500_000_000)
+                crate::commands::format_amount(2_500_000_000)
             )
         );
         assert_eq!(holding(Some(0)), "return: waiting to be sent");
@@ -661,7 +537,7 @@ mod tests {
                 "return: refused. The node refused its fee as too low. It holds {}; if its \
                  transaction was not mined, that returns once the staking scan has passed \
                  block 5100.",
-                super::format_amount(2_500_000_000)
+                crate::commands::format_amount(2_500_000_000)
             )
         );
         let nothing = refused(Some(0));

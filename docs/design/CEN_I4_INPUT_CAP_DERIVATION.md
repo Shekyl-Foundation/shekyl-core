@@ -17,7 +17,7 @@ derived from the cap; `ICD-R3` the maximum tree depth is derived here;
 named floor device for every embargo cell; `ICD-R6` CEN-I4 stays an explicit
 rule; `ICD-R7` no rounding to a padding boundary; `ICD-R8` the coupling to the
 weight limit is accepted; `ICD-R9` the maximum tree depth is 14; `ICD-R10` the
-standoff reserve is computed; `ICD-R11` the cap is checked before the weight;
+standoff reserve is computed (deleted with its reader 2026-12-21, `SL-D13`); `ICD-R11` the cap is checked before the weight;
 `ICD-R12` the row floors stay. **Handed to EUP-5 G (§10):** `ICD-Q6`,
 `ICD-F15`, `ICD-F22`. **Ruled 2026-11-27 (§11):** the cover carrier's fragment count is
 8, as derived; whether the carrier keeps fragments is cover-by-shape's.
@@ -597,7 +597,7 @@ equal to the first (`rust/shekyl-tx-builder/src/lib.rs:119`, `:139-142`).
   the claims-vin budget (one fee spend at the deepest tree), not a hand sum
   of two fee inputs at depth 24.
 
-**The standoff exit-fee reserve** (`rust/shekyl-standoff/src/reserve.rs:24-62`):
+**The standoff exit-fee reserve** (deleted 2026-12-21 with the drain it guarded):
 0.05 SKL from a worst-case `Release` of 80 456 bytes, priced at ≥ 600 atomic per
 weight byte. **`ICD-F11` — the P-lane ceiling scans cells the weight limit
 refuses.** `p_lane_weight_ceiling_bytes` takes the maximum of `predict_weight`
@@ -625,7 +625,7 @@ the 2026-09-14 proof-size re-measurement; the computed reserve replaces both
 figures.)
 
 **Wallet (read):** the engine's selection and refusals (`curve_tree_actor.rs`,
-`drain_select.rs`, `bond_assembly.rs`'s retention funding limit (the vin
+`bond_assembly.rs`'s retention funding limit (the vin
 count headroom, under each class's `max_spends_beside` at its depth), the
 wallet lane's new refusal at selection, `-29123 TOO_MANY_INPUTS`, which reads
 `shekyl_tx_builder::MAX_INPUTS`); `shekyl-wallet-contract`'s error limit;
@@ -1154,14 +1154,20 @@ the cap at the deepest tree stays 18.
   EUP-5 G rules block growth, and step 2 follows any weight-limit change
   through the build.
 
-#### `ICD-R10` — the standoff exit-fee reserve is computed, not pinned — RULED
+#### `ICD-R10` — the standoff exit-fee reserve is computed, not pinned — RULED, then deleted with its reader
 
-**The reserve is the heaviest legal `Release` weight times a headroom rate**,
+**UPDATE 2026-12-21 (`SL-D13`, [`MARKET_STAKE_ENTRY.md`](MARKET_STAKE_ENTRY.md)
+§4).** The reserve, `heaviest_legal_release_weight` and their tests are
+deleted. The reserve kept a serving persona's drain from spending the fee of
+its later release; no drain runs before the release, and the release pays its
+fee from the bond it returns. The ruling below is the dated record.
+
+**SUPERSEDED 2026-12-21: the reserve is the heaviest legal `Release` weight times a headroom rate**,
 as a constant expression, rounded up to the fee lattice
 (`shekyl_economics::FEE_QUANTIZATION_MASK`, 1 000 atomic units), because the
 fee a `Release` actually pays is quantized up to it.
 
-- **The heaviest legal `Release` weight** comes from the wire's weight model
+- **The heaviest legal `Release` weight** (SUPERSEDED, deleted) comes from the wire's weight model
   (`heaviest_legal_release_weight`, `shekyl-wire`'s `weight.rs`): over depths
   2 to 14 and every funding count the weight limit admits, a `Release` paying
   the minimum two outputs, its 2 046-byte bond-post input at the widest debit
@@ -1174,12 +1180,12 @@ fee a `Release` actually pays is quantized up to it.
   admits no more funding inputs beside it at any depth, and its heaviest
   admissible shape falls at a different count and depth, further below the
   limit.
-- **The headroom rate stays 600 atomic units per weight byte, an Assumption.**
+- **SUPERSEDED: the headroom rate stays 600 atomic units per weight byte, an Assumption.**
   Its basis, "600 times any observed floor", is replaced when the fee
   ladder's own maximum rate exists (EUP-5 G).
-- **Today's value:** 148 388 × 600 = 89 032 800, rounded up to **89 033 000
+- **The value when it was deleted** (SUPERSEDED): 148 388 × 600 = 89 032 800, rounded up to **89 033 000
   atomic units, about 0.0890 SKL** (from 0.05).
-- **What it costs.** A fresh persona's protocol cover draw, uniform over
+- **What it cost** (SUPERSEDED). A fresh persona's protocol cover draw, uniform over
   `[1, rung)` with the rung at 0.75 SKL, clears the reserve with probability
   1 − 89 033 000 / 750 000 000 ≈ **88.1 %**, down from 93.3 %; the reserve is
   about 1/8.4 of the rung, against 1/15. The larger corner refuses a live
@@ -1187,10 +1193,10 @@ fee a `Release` actually pays is quantized up to it.
   an underfunded pool: §7.2's zero-fee-input escape is not built, and
   `SL-D13` replaces it by paying the release's fee from the bond it returns
   (`ARCHIVAL_BOND_CONSTRUCTION.md` §7.2).
-- **Rule-175 bounds re-checked:** `0 < 89 033 000 < 750 000 000`. The engine's
+- **Rule-175 bounds** (SUPERSEDED, the assertion is deleted): `0 < 89 033 000 < 750 000 000`. The engine's
   assertion that the reserve is below one cover rung
   (`the_exit_fee_reserve_is_below_one_cover_rung`) holds.
-- **Placement.** `shekyl-standoff` computes the reserve as
+- **Placement** (SUPERSEDED, deleted). `shekyl-standoff` computes the reserve as
   `EXIT_RESERVE_WEIGHT` × the headroom rate, reading the wire's weight model
   and the fee lattice (`shekyl-wire`, `shekyl-economics`). No `P`-lane fee
   reads that weight: each spend pays the standard rate on its own. The rung

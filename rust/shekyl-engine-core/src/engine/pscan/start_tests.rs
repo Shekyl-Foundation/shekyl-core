@@ -560,7 +560,7 @@ async fn nothing_staking_leaves_on_a_fat_volume() {
     use shekyl_engine_state::pending_post_block::{
         PendingBondPost, PendingDrain, PendingEmissionClaim, PendingRelease, SealAdmission,
     };
-    use shekyl_engine_state::PendingPostState;
+    use shekyl_engine_state::{PendingPostBlock, PendingPostState};
     use shekyl_types::{BlockCount, ChainCount, GlobalOutputIndex, PSlot};
 
     use crate::engine::dispatch_durability::require_confirmed;

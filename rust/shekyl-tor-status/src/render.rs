@@ -8,7 +8,8 @@
 //!
 //! Clauses in order: what the node does with its traffic, or that its
 //! report contradicts itself; the named cause,
-//! or else the quiet line; the clock; the onion; the bootstrap; the fixes;
+//! or else the quiet line; the clock ([`names_clock`] says whether that
+//! clause was spoken); the onion; the bootstrap; the fixes;
 //! and, once, that the node reported something this version does not know.
 
 use crate::{
@@ -332,6 +333,21 @@ fn clock_sentence(tor: &ManagedTor, unknown: &mut bool) -> Option<String> {
         )),
         _ => None,
     }
+}
+
+/// Whether [`render`] appends [`clock_sentence`] for `status`.
+///
+/// A page that shows the rendering asks this so it does not say the clock a
+/// second time. The answer is the sentence's own `Some`: a line that mentions
+/// a date or the word clock for another reason is false, and so is a reading
+/// this build does not know.
+#[must_use]
+pub fn names_clock(status: &TorStatus) -> bool {
+    let Some(tor) = status.tor.as_ref() else {
+        return false;
+    };
+    let mut unknown = false;
+    clock_sentence(tor, &mut unknown).is_some()
 }
 
 /// Tor's figure. The reachability clause is the consensus check's.

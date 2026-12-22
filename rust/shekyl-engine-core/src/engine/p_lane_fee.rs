@@ -18,14 +18,10 @@
 //! A [`ValidatedFeeEstimates`] is checked once, at the boundary that fetched
 //! it; the pricers cannot be handed a raw snapshot.
 //!
-//! Two shapes of selection sit on that price:
-//!
-//! - The input count depends on the fee (an ordinary send, a drain
-//!   payment). [`super::fee_convergence::converge_selection`] selects,
-//!   prices the count and selects again while the fee rises.
-//! - The input count is fixed by the leg: a bond post spends its plan's one
-//!   output, a claim the persona's two coins. The caller prices that count
-//!   once. An exit and a terminal drain sweep price each count they weigh.
+//! The leg fixes its input count, and the caller prices that count once: a
+//! bond post spends its plan's one output, a claim the persona's two coins. An
+//! exit and the drain spend that pair too; an ended plan's drain prices the
+//! coins its funding left.
 
 use shekyl_archival_retention::{bond_floor, HoldingsDescriptor};
 use shekyl_curve_tree::ReferenceBlock;
@@ -93,8 +89,8 @@ pub(crate) fn p_lane_fee(
 /// its kind fixes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PLaneLeg {
-    /// The drain: a transfer of `P`'s funds to the principal, a payment and
-    /// its change at the fewest outputs a transaction carries, priced as an
+    /// The drain: a transfer of `P`'s funds to the principal, split over the
+    /// fewest outputs a transaction carries, priced as an
     /// ordinary transfer of that shape so it pays what one pays
     /// (`ARCHIVAL_DRAIN_SEND_FD2.md`, T-DS-6/7).
     Drain,

@@ -4524,6 +4524,20 @@ async fn submit_transfer(
     batch: u64,
     max_batches: usize,
 ) -> TxHash {
+    let pending = build_transfer(daemon, arc, recipient, amount, batch, max_batches).await;
+    submit_built(arc, &pending, "the transfer").await
+}
+
+/// Build a transfer of exactly `amount` to `recipient`, mining past the C2
+/// reference-spendability gate as needed, and send nothing.
+async fn build_transfer(
+    daemon: &RegtestDaemon,
+    arc: &Arc<RwLock<super::Engine<super::SoloSigner>>>,
+    recipient: super::pending::TxDestination,
+    amount: shekyl_units::AtomicUnits,
+    batch: u64,
+    max_batches: usize,
+) -> super::pending::PendingTx {
     use super::pending::{FeePriority, TxRecipient, TxRequest};
     let request = TxRequest {
         recipients: vec![TxRecipient {
@@ -4551,8 +4565,7 @@ async fn submit_transfer(
             Err(e) => panic!("build transfer: {e:?}"),
         }
     }
-    let pending = pending.expect("transfer must build once reference-spendable");
-    submit_built(arc, &pending, "the transfer").await
+    pending.expect("transfer must build once reference-spendable")
 }
 
 /// Submit a built pending transaction and require the daemon's fresh accept.
@@ -5058,10 +5071,6 @@ struct ConfirmedBondFixture {
     persona_id: shekyl_types::PCanonicalId,
     /// The sealed P-scan state path (for follow-on `pscan_until` calls).
     pscan_seal: std::path::PathBuf,
-    /// The sealed scan state at confirmation: carries the bond-post match
-    /// and the persona's surviving funding set (the `BondPostChange`
-    /// change — the emission claim's fee-input substrate).
-    state: shekyl_engine_state::pscan_state::PScanState,
     /// Tip height when the confirmation scan sealed — the geography anchor
     /// for the emission e2e's epoch-close/claim layout.
     confirmed_tip_height: u64,
@@ -5276,18 +5285,16 @@ async fn stake_persona_to_confirmed_bond(
     mine_until_pool_drains(daemon, "accepted bond post", 5).await;
     daemon.generate_blocks(PSCAN_TEST_REORG_DEPTH + 2).await;
     refresh(&arc).await;
-    let state = pscan_until(
+    pscan_until(
         &arc,
         &pscan_seal,
         "the bond-post match + BondPostChange change funding + swept-record prune",
         |s| {
             // The swept-prune leg makes the wait deterministic: the arm-1
-            // prune can land a seal batch AFTER the match does, and a
-            // fixture snapshot taken between the two would carry the swept
-            // pre-post record alongside the change — a phantom extra row
-            // that would flake any consumer counting the slot's records
-            // (the bond e2e's own prune assertion included). Wait for all
-            // three writes before snapshotting.
+            // prune can land a seal batch AFTER the match does, and a state
+            // read between the two would carry the swept pre-post record
+            // alongside the change, a phantom extra row that would flake any
+            // consumer counting the slot's records. Wait for all three.
             s.bond_post_matches()
                 .iter()
                 .any(|m| m.p_canonical_id == persona_id)
@@ -5308,7 +5315,6 @@ async fn stake_persona_to_confirmed_bond(
         principal,
         persona_id,
         pscan_seal,
-        state,
         confirmed_tip_height,
         funded,
         post_fee,
@@ -6259,10 +6265,59 @@ async fn replay_or_log_plan_draw(
     plan.funding_gindexes
 }
 
+/// The one transaction shape the drain may not leave: an ordinary transfer's
+/// (T-DS-6 ∧ T-DS-7), over bytes the daemon accepted for both.
+///
+/// Both are 1-in/2-out. Once their hidden, committed and priced leaves are
+/// flattened they must serialize byte-identically: no output-count, no
+/// `tx_extra` / `unlock_time` / `ct_type` distinguisher, no proof-arity tell.
+/// The fee is cleartext, and is held to an ordinary send's without a daemon
+/// (`every_leg_pays_the_standard_rate_and_the_drain_an_ordinary_sends_fee`).
+fn assert_drain_wears_the_transfers_shape(transfer_bytes: &[u8], drain_bytes: &[u8]) {
+    use shekyl_wire::{Ct, Input, Transaction};
+
+    let parse = |label: &str, bytes: &[u8]| {
+        let mut cursor = bytes;
+        let tx = Transaction::read(&mut cursor)
+            .unwrap_or_else(|e| panic!("the {label} parses whole: {e:?}"));
+        assert!(cursor.is_empty(), "{label} bytes fully consumed");
+        // The counts the normalizer does not flatten, named here so that a
+        // fixture change fails on the count and not on a byte mismatch.
+        assert_eq!(tx.prefix.outputs.len(), 2, "{label}: the modal 2-out shape");
+        let spends = tx
+            .prefix
+            .inputs
+            .iter()
+            .filter(|i| matches!(i, Input::ToKey { .. }))
+            .count();
+        assert_eq!(spends, 1, "{label} must spend exactly one ToKey input");
+        assert_eq!(tx.prefix.unlock_time, 0, "{label}: unlock_time");
+        assert!(matches!(tx.ct, Ct::Fcmp { .. }), "{label}: an FCMP++ spend");
+        tx
+    };
+    let mut transfer = parse("transfer", transfer_bytes);
+    let mut drain = parse("drain", drain_bytes);
+    // Non-vacuous: hidden amounts, keys and proofs differ.
+    assert_ne!(transfer_bytes, drain_bytes, "raw transfer/drain bytes");
+
+    super::test_support::normalize_fcmp_wire_shape(&mut transfer);
+    super::test_support::normalize_fcmp_wire_shape(&mut drain);
+    assert_eq!(
+        super::test_support::whole_tx_wire_bytes(&transfer),
+        super::test_support::whole_tx_wire_bytes(&drain),
+        "a real drain is wire-identical to a real modal 2-out transfer modulo \
+         hidden/committed/priced leaves"
+    );
+}
+
 /// A withdrawn plan on the real pathway: `unstake` withdraws the planned
 /// stake, the production driver sends the drain that empties the persona to
-/// the principal (a sweep to zero, no exit reserve), the drain lands, and the
-/// persona is retired the way a released one is (a durable retired record).
+/// the principal, the drain lands, and the persona is retired the way a
+/// released one is (a durable retired record).
+///
+/// The plan's funding is one coin, so its drain is 1-in/2-out, and the walk
+/// also sends an ordinary 1-in/2-out transfer: the drain's sealed bytes are
+/// diffed against it ([`assert_drain_wears_the_transfers_shape`]).
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "slow lane (run_live_daemon_gates.sh ARMED_SLOW): requires SHEKYLD_BIN; a withdrawn plan drained and retired"]
 async fn e2e_a_withdrawn_plan_is_drained_to_the_principal_and_retired() {
@@ -6289,9 +6344,23 @@ async fn e2e_a_withdrawn_plan_is_drained_to_the_principal_and_retired() {
     let PlannedPersonaStake {
         arc,
         tmp: _wallet_dir,
+        principal,
         plan_persona: persona,
         ..
     } = planned;
+
+    // The ordinary transfer the drain is diffed against: a small self-send
+    // one coinbase output covers, so 1-in/2-out.
+    let transfer = build_transfer(
+        &daemon,
+        &arc,
+        super::pending::TxDestination::Address(principal),
+        shekyl_units::AtomicUnits::from_raw(100_000_000),
+        10,
+        24,
+    )
+    .await;
+    submit_built(&arc, &transfer, "the transfer the drain is diffed against").await;
 
     let outcome = StakeFacade::unstake(arc.clone())
         .await
@@ -6312,12 +6381,16 @@ async fn e2e_a_withdrawn_plan_is_drained_to_the_principal_and_retired() {
 
     let pscan = start_driving_pscan(&arc).await;
     let mut retired = false;
-    let mut drains_seen = 0usize;
+    let mut drains_seen = std::collections::BTreeSet::new();
     for _ in 0..120 {
         let block = pending_block(&arc).await;
-        if block.has_live_drain_for(&persona) {
-            drains_seen = drains_seen.max(1);
-        }
+        drains_seen.extend(
+            block
+                .drains()
+                .iter()
+                .filter(|d| d.persona == persona)
+                .map(|d| d.tx_bytes.clone()),
+        );
         let state = load_pscan_state_for_engine(arc.clone())
             .await
             .expect("pscan seal");
@@ -6335,11 +6408,14 @@ async fn e2e_a_withdrawn_plan_is_drained_to_the_principal_and_retired() {
         tokio::time::sleep(Duration::from_millis(1_000)).await;
     }
     pscan.shutdown().await;
-    assert_eq!(drains_seen, 1, "one drain to the principal");
+    assert_eq!(drains_seen.len(), 1, "one drain to the principal");
     assert!(
         retired,
         "the drained persona is retired and its record dropped"
     );
+    // The daemon accepted it: the persona is retired on its confirmed spend.
+    let drain = drains_seen.pop_first().expect("one drain");
+    assert_drain_wears_the_transfers_shape(&transfer.tx_bytes, &drain);
 
     // Staking again is a new persona, in this session and after a reopen:
     // the retired slot is out of the live record and the cursor is past it,
@@ -7350,325 +7426,6 @@ async fn e2e_emission_claim_accepted_and_applied() {
     .await;
 }
 
-/// DS-PR-2 **T-DS-6 ∧ T-DS-7 composite wire-shape arm — the full
-/// transfer-vs-drain byte-diff over real end-to-end txs**
-/// (`ARCHIVAL_DRAIN_SEND_FD2.md` §5 composite arm; the in-slice
-/// drain-vs-drain normalized diff rode DS-PR-1, and the design pins the
-/// "against a real transfer" byte-diff to this DS-PR-2 regtest e2e — "a real
-/// end-to-end transfer tx must exist to diff against").
-///
-/// A real 1-in/2-out confidential **transfer** (the ordinary `sign_tx` send
-/// path) and a real 1-in/2-out `P`→principal **drain** ([`Engine::submit_drain`])
-/// must serialize byte-identically once their hidden/committed/priced leaves
-/// are flattened: the drain wears the modal transfer's wire skeleton — no
-/// output-count (T-DS-6), no `tx_extra` / `unlock_time` / `ct_type`
-/// distinguisher (T-DS-7), no proof-arity tell. Parity is already
-/// compile-time by construction (both build their `WireEncodeInput` through
-/// the single shared [`assemble_transfer_wire`](super::sign_bridge) constructor);
-/// this e2e is the final confirmation over the live boundary, and both txs are
-/// **daemon-accepted** (consensus verify at submit), so the arm is proven on
-/// real, on-chain-valid bytes rather than a builder artifact.
-///
-/// The transfer is a small principal self-send (one large coinbase input, two
-/// confidential outputs: recipient + change). The drain is a PARTIAL sweep of
-/// the persona's single `BondPostChange` funding record (one input, principal
-/// payment + `P`-space change), sized so change ≥ [`EXIT_FEE_RESERVE_ATOMIC`]
-/// — a live persona keeps its exit-fee reserve (DS-4). Fees differ (transfer
-/// weight-priced, drain caller-priced), so [`normalize_fcmp_wire_shape`]
-/// flattens the public `fee` alongside the hidden leaves; the raw bytes are
-/// asserted distinct first, so the normalized equality is not vacuous.
-///
-/// [`normalize_fcmp_wire_shape`]: super::test_support::normalize_fcmp_wire_shape
-///
-/// [`EXIT_FEE_RESERVE_ATOMIC`]: shekyl_standoff::EXIT_FEE_RESERVE_ATOMIC
-#[tokio::test(flavor = "multi_thread")]
-#[ignore = "slow lane (run_live_daemon_gates.sh ARMED_SLOW): requires SHEKYLD_BIN; a bonded walk (mine, fund, stake, confirm)"]
-async fn e2e_drain_wire_shape_matches_a_real_transfer() {
-    use super::drain_dispatch::DrainRequestError;
-    use super::drain_orchestrator::DrainOrchestrationError;
-    use super::pending::{FeePriority, TxDestination, TxRecipient, TxRequest};
-    use super::stake_engine::PSlot;
-    use super::traits::DaemonEngine;
-    use shekyl_standoff::EXIT_FEE_RESERVE_ATOMIC;
-    use shekyl_units::AtomicUnits;
-    use shekyl_wire::{Ct, Input, Transaction};
-
-    const SLOT: u32 = 0;
-    /// The bond's change — ≈ this cushion — returns to `P` as **two** split
-    /// halves (`bond.rs` `change_lo`/`change_hi`: every tx carries two
-    /// nonzero outputs, and the bond post's non-change vout is the bond vin's
-    /// side, not a spendable output). Sized so the LARGER half alone covers
-    /// `payment + fee + reserve`: largest-first selection then takes exactly
-    /// one input and the drain stays a 1-in/2-out partial — the shape the
-    /// byte-diff below compares against the 1-in/2-out transfer.
-    const FUNDING_CUSHION: u64 = 40_000_000_000;
-
-    let seed = [0x66u8; shekyl_crypto_pq::account::SEED_BYTES];
-    let daemon = RegtestDaemon::start_for_seed(&seed).await;
-    // Schedule guard (serial lock now held): a sibling e2e that armed the SEB
-    // lever in this process would bleed its schedule in silently (the
-    // `OnceLock` is irreversible) — fail loudly instead.
-    assert_eq!(
-        shekyl_archival_retention::effective_settlement_epoch_blocks(),
-        shekyl_archival_retention::SETTLEMENT_EPOCH_BLOCKS,
-        "another test latched a levered settlement-epoch schedule in this process; \
-         run the regtest e2es in separate processes"
-    );
-    let slot = PSlot::from_raw(SLOT);
-    let fixture = stake_persona_to_confirmed_bond(
-        &daemon,
-        &seed,
-        SLOT,
-        PersonaFunding::Live {
-            cushion: FUNDING_CUSHION,
-        },
-        FixtureStake::Stake,
-        None,
-    )
-    .await;
-    let principal = fixture.principal.clone();
-
-    // The confirmed bond leaves exactly TWO persona funding
-    // records — the change's split halves (`change_lo`/`change_hi`). This
-    // assertion said "exactly one" from its birth (2026-07-21) against an
-    // assembly that has split the change since 2026-07-05, so the count it
-    // pinned was never this fixture's real state — the mismatch surfaced
-    // only when this walk was next run (2026-09-03, the PR-C battery).
-    // Corrected to the assembly's actual invariant; the 1-in/2-out drain
-    // shape below is preserved by the cushion sizing (the larger half alone
-    // covers payment + fee, so largest-first selection takes one input).
-    let persona_records = fixture
-        .state
-        .funding_outputs()
-        .iter()
-        .filter(|r| r.p_slot == slot)
-        .count();
-    assert_eq!(
-        persona_records, 2,
-        "the confirmed bond must leave exactly the two split \
-         change halves as persona funding records"
-    );
-
-    // ── A real 1-in/2-out transfer: capture its build-time wire bytes ──
-    // A small principal self-send covered by a single coinbase output. Retry
-    // past the C2 reference-spendability gate exactly as `transfer_to` does;
-    // `PendingTx::tx_bytes` carries the signed bytes (build-time reference; the
-    // skeleton diff zeroes `reference_block`, so a submit-time re-anchor is
-    // irrelevant to the shape).
-    refresh(&fixture.arc).await;
-    let request = TxRequest {
-        recipients: vec![TxRecipient {
-            destination: TxDestination::Address(principal.clone()),
-            amount_atomic_units: AtomicUnits::from_raw(100_000_000),
-            rid: None,
-        }],
-        priority: FeePriority::Standard,
-    };
-    let mut built = None;
-    for _ in 0..24 {
-        let attempt = {
-            let g = fixture.arc.read().await;
-            g.build_pending_tx(&request).await
-        };
-        match attempt {
-            Ok(p) => {
-                built = Some(p);
-                break;
-            }
-            Err(super::error::SendError::OutputNotYetSpendable { .. }) => {
-                daemon.generate_blocks(10).await;
-                refresh(&fixture.arc).await;
-            }
-            Err(e) => panic!("build transfer: {e:?}"),
-        }
-    }
-    let built = built.expect("transfer must build once reference-spendable");
-    let transfer_bytes = built.tx_bytes.clone();
-    {
-        let g = fixture.arc.read().await;
-        g.submit_pending_tx(built.id, built.content_gen)
-            .await
-            .expect("daemon must accept the transfer (consensus verify)");
-    }
-    mine_until_pool_drains(&daemon, "accepted transfer", 1).await;
-    refresh(&fixture.arc).await;
-
-    // ── A real 1-in/2-out drain: assemble + dispatch through submit_drain ──
-    // The engine prices the drain at the standard rate × its own converged
-    // weight; the daemon's acceptance at submit is the real-bytes proof.
-    // `drain_fee` is an upper bound (a 32 KiB envelope at the same rate) the
-    // fixture check uses: payment + fee + reserve < record ⇒ change > 0 and
-    // ≥ the exit-fee reserve (live persona), so the drain stays a partial
-    // 1-in/2-out sweep.
-    let fee_estimates = fixture
-        .arc
-        .read()
-        .await
-        .daemon()
-        .get_fee_estimates()
-        .await
-        .expect("daemon fee estimates");
-    let drain_fee = fee_estimates.standard.calculate_fee_from_weight(32_768);
-    let drain_payment = AtomicUnits::from_raw(2_000_000_000);
-    // The 1-input guarantee: the LARGER change half (≥ cushion/2) must alone
-    // cover payment + fee (+ the reserve headroom the whole pool keeps).
-    assert!(
-        FUNDING_CUSHION / 2 > drain_payment.to_raw() + drain_fee + EXIT_FEE_RESERVE_ATOMIC,
-        "fixture must keep the partial drain's change ≥ the exit-fee reserve \
-         (payment {} + fee {drain_fee} + reserve {EXIT_FEE_RESERVE_ATOMIC} < cushion \
-         {FUNDING_CUSHION})",
-        drain_payment.to_raw(),
-    );
-    let mut receipt = None;
-    for attempt in 0..24 {
-        match super::Engine::submit_drain(
-            fixture.arc.clone(),
-            slot,
-            super::drain_orchestrator::DrainIntent::Payment(drain_payment),
-            super::fee_policy::ValidatedFeeEstimates::try_new(fee_estimates)
-                .expect("the regtest fee ladder is monotone"),
-            &super::bond_assembly::SpentRecordsDurablyPruned::for_test(),
-        )
-        .await
-        {
-            Ok(r) => {
-                receipt = Some(r);
-                break;
-            }
-            // Resync-and-retry: the tree or header window lags the tip, OR
-            // the change halves are not yet mature/provable at the anchored
-            // reference — the aggregate the affordability check reads is the
-            // MATURE subset, so `Unaffordable` is transient here exactly
-            // like the reference lag (the same maturity ladder every other
-            // walk stage runs).
-            Err(DrainRequestError::Drain(
-                e @ (DrainOrchestrationError::ReferenceUnanchorable { .. }
-                | DrainOrchestrationError::Plan(
-                    super::drain_orchestrator::DrainError::Unaffordable,
-                )),
-            )) => {
-                eprintln!("drain attempt {attempt}: {e}; mining and resyncing");
-                daemon.generate_blocks(3).await;
-                refresh(&fixture.arc).await;
-            }
-            Err(e) => daemon.panic_with_log("submit_drain", e),
-        }
-    }
-    let receipt = receipt.expect("drain must assemble and dispatch within the retry budget");
-    let drain_bytes = receipt.drain.bound_tx.bytes().to_vec();
-    eprintln!(
-        "drain accepted by daemon: {} swept input(s), payment {}",
-        receipt.drain.funding_gindexes.len(),
-        drain_payment.to_raw(),
-    );
-    mine_until_pool_drains(&daemon, "accepted drain", 1).await;
-
-    // ── The byte-diff: normalized skeletons identical, raw bytes distinct ──
-    let mut cursor: &[u8] = &transfer_bytes;
-    let transfer_tx = Transaction::read(&mut cursor).expect("transfer parses whole");
-    assert!(cursor.is_empty(), "transfer bytes fully consumed");
-    let mut cursor: &[u8] = &drain_bytes;
-    let drain_tx = Transaction::read(&mut cursor).expect("drain parses whole");
-    assert!(cursor.is_empty(), "drain bytes fully consumed");
-
-    // Structural variables the normalizer does NOT flatten — a count delta
-    // would survive the normalized diff, but pin them explicitly so a harness
-    // change (a 2-in coinbase spend, a builder dummy output) fails loudly here
-    // rather than as an opaque byte mismatch below.
-    for (label, tx) in [("transfer", &transfer_tx), ("drain", &drain_tx)] {
-        assert_eq!(
-            tx.prefix.outputs.len(),
-            2,
-            "{label} must be the modal 2-out shape"
-        );
-        let tokey = tx
-            .prefix
-            .inputs
-            .iter()
-            .filter(|i| matches!(i, Input::ToKey { .. }))
-            .count();
-        assert_eq!(tokey, 1, "{label} must spend exactly one ToKey input");
-        assert_eq!(
-            tx.prefix.unlock_time, 0,
-            "{label} unlock_time must be builder-zeroed"
-        );
-        assert!(
-            matches!(tx.ct, Ct::Fcmp { .. }),
-            "{label} must be an FCMP++ spend"
-        );
-    }
-
-    // Non-vacuous: the raw bytes genuinely differ (distinct hidden amounts,
-    // fees, keys) — otherwise the normalized equality below proves nothing.
-    assert_ne!(
-        super::test_support::whole_tx_wire_bytes(&transfer_tx),
-        super::test_support::whole_tx_wire_bytes(&drain_tx),
-        "raw transfer/drain bytes must differ"
-    );
-
-    // ── The drain pays what an ordinary transfer of its shape pays ──
-    // (P-lane fee ruling, 2026-11-23.) The fee is cleartext, so a drain priced
-    // off the lane's old ceiling marked itself however identical its bytes.
-    // At the standard rate, an ordinary send's default: its fee is the send
-    // path's converged fee for a solo 1-in/2-out spend at its depth, and it
-    // is the rate on the drain's own measured weight.
-    {
-        let Ct::Fcmp {
-            fee: drain_fee_paid,
-            prunable: Some(ref prunable),
-            ..
-        } = drain_tx.ct
-        else {
-            panic!("the drain is an FCMP++ spend with its proof")
-        };
-        // The wire carries the curve-tree depth, one less than the proof's
-        // layer count, which is what the fee model takes.
-        let layers = shekyl_tx_weight::ProofLayers::new(
-            u8::try_from(prunable.tree_depth + 1).expect("tree_depth + 1 fits u8"),
-        )
-        .expect("the drain's proof has a layer count the fee model takes");
-        let transfer_fee = super::tx_fee_model::converge_fee(
-            &fee_estimates.standard,
-            super::tx_fee_model::InputCount::clamped(1),
-            super::tx_fee_model::OutputCount::clamped(2),
-            layers,
-            &[],
-            0,
-        )
-        .expect("an ordinary transfer's fee converges");
-        assert_eq!(
-            drain_fee_paid, transfer_fee,
-            "a drain pays an ordinary transfer's fee for its shape, depth and rate"
-        );
-        assert_eq!(
-            drain_fee_paid,
-            shekyl_economics::quantized_fee(
-                drain_tx.weight() as u64,
-                fee_estimates.standard.per_weight()
-            )
-            .expect("the drain's fee fits"),
-            "the drain pays the standard rate on its own weight"
-        );
-    }
-
-    let mut transfer_norm = transfer_tx;
-    let mut drain_norm = drain_tx;
-    super::test_support::normalize_fcmp_wire_shape(&mut transfer_norm);
-    super::test_support::normalize_fcmp_wire_shape(&mut drain_norm);
-    assert_eq!(
-        super::test_support::whole_tx_wire_bytes(&transfer_norm),
-        super::test_support::whole_tx_wire_bytes(&drain_norm),
-        "a real drain is wire-identical to a real modal 2-out transfer modulo \
-         hidden/committed/priced leaves — no output-count (T-DS-6), tx_extra / \
-         unlock_time / ct_type (T-DS-7), or proof-arity distinguisher"
-    );
-
-    eprintln!(
-        "T-DS-6 ∧ T-DS-7 e2e: a real drain is byte-identical to a real transfer \
-         (normalized skeleton), both daemon-accepted"
-    );
-}
-
 /// The **daemon walk** (`PRINCIPAL_STAKE_LIFECYCLE.md` PR-P4; the FOLLOWUPS
 /// registration this discharges): the byte-level proposition the engine walk
 /// (`retire_walk.rs`) structurally cannot judge — *the `Release` bytes the
@@ -7977,8 +7734,9 @@ async fn e2e_release_accepted_and_connected() {
 /// 2. Connect: the daemon row reads back present with `bonded_total == 0`.
 /// 3. The production P-scan observes the exit (`pending_releases`) and the
 ///    payout pair as slot funding.
-/// 4. `collect_unstaked` → `Swept` with **`remainder == 0`** (the pool is
-///    exactly the payout pair, one pass) and a nonzero `swept`.
+/// 4. `collect_unstaked` → `Swept` with a nonzero `swept` and
+///    `another_pool_remains == false` (the pool is exactly the payout pair,
+///    and one pass empties it).
 /// 5. After the pass confirms and its spent rows prune, `collect_unstaked`
 ///    again → `NothingLeft` (the completion contract, end-to-end).
 /// 6. Active moves away (slot 1 activation — retirement skips the active
@@ -8271,7 +8029,6 @@ async fn e2e_unstake_collect_retire_composed_arc() {
     let CollectOutcome::Swept(SweepPass {
         tx_hash: sweep_hash,
         swept,
-        remainder,
         another_pool_remains,
     }) = swept_outcome.expect("collect must sweep within the ladder")
     else {
@@ -8327,16 +8084,11 @@ async fn e2e_unstake_collect_retire_composed_arc() {
         swept.to_raw()
     );
     assert!(
-        remainder.is_zero(),
-        "the pool is exactly the payout pair: one pass collects everything, \
-         and the reply's remainder — the completion fact — must say 0"
-    );
-    assert!(
         !another_pool_remains,
-        "one persona exited: the lane-wide half of the completion fact must \
-         say no other exited pool remains"
+        "one persona exited: the completion fact must say no other exited \
+         pool remains"
     );
-    eprintln!("collect SWEPT {swept:?} to principal ({sweep_hash:?}), remainder 0");
+    eprintln!("collect SWEPT {swept:?} to principal ({sweep_hash:?})");
 
     // 5. Pass confirms; spent rows prune; the completion arm answers.
     mine_until_pool_drains(&daemon, "sweep pass", 1).await;
@@ -8415,7 +8167,7 @@ async fn e2e_unstake_collect_retire_composed_arc() {
         0,
     );
     eprintln!(
-        "composed arc COMPLETE: unstake -> connect -> collect (remainder 0) -> \
+        "composed arc COMPLETE: unstake -> connect -> collect (one pass) -> \
          NothingLeft -> funded-gated retire on real-chain evidence — the gate \
          that had coverage without reach is now reached by the shipped verbs"
     );

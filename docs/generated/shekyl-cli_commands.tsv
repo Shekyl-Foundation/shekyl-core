@@ -41,14 +41,11 @@ uri read	command		uri read
 stake	command		stake
 stake balance	command		stake balance
 stake outputs	command		stake outputs
-stake available	command		stake available
 stake add	command		stake add
 stake add	flag	stake add	archival-size
 stake add	flag	stake add	archival-complete-tree
 stake add	flag	stake add	yes
 stake add	flag	stake add	archival-acknowledge
-stake return	command		stake return
-stake return	flag	stake return	yes
 stake release	command		stake release
 stake release	flag	stake release	yes
 stake collect	command		stake collect

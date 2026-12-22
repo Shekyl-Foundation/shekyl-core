@@ -73,7 +73,7 @@ COMMAND_KINDS = {"method", "command"}
 SURFACE_KINDS = COMMAND_KINDS | {"parameter", "field", "flag"}
 # The names that predate the wallet's rename, and how many are left.
 OLD_NAMES_REL = "scripts/ci/wallet_names_before_rename.tsv"
-OLD_NAMES_COUNT = 220
+OLD_NAMES_COUNT = 214
 
 QUALIFIERS = {"max", "min"}
 # Value keywords a parameters cell names that are values, not names.

@@ -1568,80 +1568,6 @@ pub struct AcknowledgeStakingOutcomeResult {
 }
 wire_names!(["stake"] struct AcknowledgeStakingOutcomeResult { cleared });
 
-/// The anchored arm of `get_drain_balance`. A plain struct so its field
-/// name is one serde reads; the result enum flattens it beside `status`.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct DrainBalanceReady {
-    /// Aggregate drainable amount (atomic units, decimal string).
-    pub spendable: AtomicUnitsString,
-}
-wire_names!(["stake"] struct DrainBalanceReady { spendable });
-
-/// The unanchored arm of `get_drain_balance`. `detail` is scalar-free:
-/// no amounts, no indices.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct DrainBalanceSyncing {
-    /// Human-readable transient condition.
-    pub detail: String,
-}
-wire_names!(["stake"] struct DrainBalanceSyncing { detail });
-
-/// `get_drain_balance` result (WI-RPC-5 archival staking actions).
-///
-/// Two-armed by contract (F-D2 / rule 82): a wallet that cannot yet anchor
-/// the drainable set answers `syncing`, NEVER `"0"` — a zero while syncing
-/// would be a lie a client cannot distinguish from an empty pool. The tag
-/// mirrors the yaml `oneOf` discriminant exactly. Each arm holds a plain
-/// struct, flattened beside the tag.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(tag = "status", rename_all = "snake_case")]
-pub enum GetDrainBalanceResult {
-    /// The drainable set is anchored; `spendable` is the aggregate scalar
-    /// across the active persona's pool (deliberately no per-epoch or
-    /// per-output breakdown — the aggregate is the firewall-safe read).
-    Ready(DrainBalanceReady),
-    /// The read is transiently unanchorable (e.g. curve-tree ingest behind
-    /// the anchor age).
-    Syncing(DrainBalanceSyncing),
-}
-wire_names!(["stake"] enum GetDrainBalanceResult tag "status" {
-    Ready(ready),
-    Syncing(syncing),
-});
-
-/// Success verdict projection for `drain` — the client image of the
-/// Engine's `DrainOutcome` (WI-RPC-5). A distinct vocabulary from
-/// [`SubmitVerdictView`]: the drain pipeline seals before dispatch, so it
-/// does not report the mempool-visibility ladder `submit_pending_tx` does.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
-pub enum DrainVerdictView {
-    /// The daemon admitted the drain, or its pool already held it (the
-    /// normal arm).
-    Broadcast,
-    /// The daemon holds the drain and has not judged it yet. The wallet
-    /// offers the same bytes again until it has.
-    Queued,
-    /// A previously-sealed identical drain was found confirmed at submit
-    /// time; `confirmed_height` carries the daemon-claimed height.
-    AlreadyInChain,
-}
-
-/// `drain` result (WI-RPC-5): the sealed-then-dispatched drain's receipt.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct DrainResult {
-    /// Transaction hash (lowercase hex).
-    pub tx_hash: String,
-    /// Success verdict.
-    pub verdict: DrainVerdictView,
-    /// Present iff verdict is `ALREADY_IN_CHAIN`: the daemon-claimed
-    /// confirming height (untrusted display metadata — the drain
-    /// confirmation driver, still FOLLOWUPS, is the settlement authority).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub confirmed_height: Option<i64>,
-}
-wire_names!(["stake"] struct DrainResult { tx_hash, verdict, confirmed_height });
-
 /// A stopped persona (`unstake`, verdict `STOPPED`). A plain struct so
 /// `onion_down` is a name serde reads; the result enum flattens it beside
 /// `verdict`.
@@ -1676,30 +1602,31 @@ wire_names!(["stake"] enum UnstakeResult tag "verdict" {
 });
 
 /// One pass of `collect_unstaked`, as its `SWEPT` and `QUEUED` arms carry it.
+///
+/// A pass spends every coin that persona holds, so the persona is empty
+/// when this value exists. [`Self::another_pool_remains`] is the completion
+/// fact.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SweepPassView {
     /// The pass's transaction hash (lowercase hex).
     pub tx_hash: String,
     /// What this pass moves to the principal.
     pub swept: AtomicUnitsString,
-    /// What the pool still holds beyond this pass: always `"0"`, since a
-    /// pass spends all the persona holds. It is THIS persona's
-    /// completion — see `another_pool_remains` for the lane.
-    pub remainder: AtomicUnitsString,
     /// Whether any OTHER exited persona still holds an uncollected pool
-    /// (dust-skipped slots count). `false` + `remainder "0"` = the exit
-    /// lane is fully collected; `true` = call `collect_unstaked` again.
+    /// (dust-skipped slots count). `false` means the exit lane is fully
+    /// collected; `true` means call `collect_unstaked` again.
     pub another_pool_remains: bool,
 }
 wire_names!(["stake"] struct SweepPassView {
-    tx_hash, swept, remainder, another_pool_remains,
+    tx_hash, swept, another_pool_remains,
 });
 
 /// `collect_unstaked` result (PR-C). Internally tagged to match
 /// [`shekyl_engine_core::CollectOutcome`]: the `SWEPT` and `QUEUED` arms
-/// *require* `tx_hash` / `swept` / `remainder` / `another_pool_remains`, so
-/// neither half of the completion fact can be omitted and rendered as
-/// silent completion.
+/// *require* `tx_hash`, `swept` and `another_pool_remains`. A pass spends
+/// every coin that persona holds, so there is no residue field. Omitting
+/// `another_pool_remains` would let one persona's collection read as the
+/// lane being done.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "status", rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum CollectUnstakedResult {
@@ -1816,7 +1743,6 @@ wire_values!(
     AlarmConditionView,
     DisarmedReasonView,
     PaymentRequestStateView,
-    DrainVerdictView,
     StakingRecordKind,
 );
 

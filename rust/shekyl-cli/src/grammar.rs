@@ -206,12 +206,7 @@ fn parse_ready(id: CommandId, tail: Tail<'_>, args: &[&str]) -> ResolvedCommand 
         }),
         StakeBalance => bare(id, args, ResolvedCommand::StakedBalance),
         StakeOutputs => bare(id, args, ResolvedCommand::StakedOutputs),
-        StakeAvailable => bare(id, args, ResolvedCommand::DrainBalance),
         StakeAdd => parse_stake_add(id, args),
-        StakeReturn => parse_amount_yes(id, args, |amount, yes| ResolvedCommand::Drain {
-            amount,
-            yes,
-        }),
         StakeRelease => parse_yes_only(id, args, |yes| ResolvedCommand::Unstake { yes }),
         StakeCollect => parse_yes_only(id, args, |yes| ResolvedCommand::CollectUnstaked { yes }),
         StakeJoin => parse_stake_join(args),
@@ -893,24 +888,6 @@ fn parse_uri_make(args: &[&str]) -> ResolvedCommand {
         address,
         amount,
         label,
-    }
-}
-
-fn parse_amount_yes(
-    id: CommandId,
-    args: &[&str],
-    build: impl FnOnce(u64, bool) -> ResolvedCommand,
-) -> ResolvedCommand {
-    let split = match flags(id, args) {
-        Ok(split) => split,
-        Err(command) => return command,
-    };
-    match split.positional.as_slice() {
-        [one] => match crate::commands::parse_amount(one) {
-            Some(amount) => build(amount, split.has("--yes")),
-            None => diag(format!("{}: invalid amount {one:?}", usage(id))),
-        },
-        _ => diag(usage(id)),
     }
 }
 

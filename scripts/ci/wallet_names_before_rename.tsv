@@ -43,11 +43,9 @@ wallet-rpc		collect_unstaked
 wallet-rpc		create_payment_request
 wallet-rpc		create_wallet
 wallet-rpc		discard_pending_tx
-wallet-rpc		drain
 wallet-rpc		estimate_tx_size_and_weight
 wallet-rpc		get_balance
 wallet-rpc		get_default_fee_priority
-wallet-rpc		get_drain_balance
 wallet-rpc		get_height
 wallet-rpc		get_primary_address
 wallet-rpc		get_reserve_proof
@@ -141,9 +139,7 @@ wallet-rpc	stake	at_height
 wallet-rpc	stake	attempts
 wallet-rpc	stake	cleared
 wallet-rpc	stake	confirmed
-wallet-rpc	stake	confirmed_height
 wallet-rpc	stake	confirmed_only
-wallet-rpc	stake	detail
 wallet-rpc	stake	dispatched_at_height
 wallet-rpc	stake	funds
 wallet-rpc	stake	funds_return_at
@@ -158,11 +154,9 @@ wallet-rpc	stake	password
 wallet-rpc	stake	pscan_synced_height
 wallet-rpc	stake	reason
 wallet-rpc	stake	recovery_pending_reopen
-wallet-rpc	stake	remainder
 wallet-rpc	stake	reserved
 wallet-rpc	stake	serving_priority_not_lowered
 wallet-rpc	stake	slot
-wallet-rpc	stake	spendable
 wallet-rpc	stake	staked_output_count
 wallet-rpc	stake	staked_outputs
 wallet-rpc	stake	staking_enabled

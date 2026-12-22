@@ -170,9 +170,7 @@ unsigned plan (BD §3.6) and still answers `-29515` for a signed post.
 Built with it, beyond the ruling's text: `-29518` through `-29522` retire too,
 because each answered an exit `unstake` assembled and sent, and `unstake` now
 sends nothing. A
-stopped persona's claims, Release and drain name that persona explicitly
-(at the ground `cadence/claim.rs:261` and `drain_facade.rs:354` read
-`active`).
+stopped persona's claims, Release and drain name that persona explicitly.
 
 This amends `COMPLETETREE_ACTIVATION.md` Q-5 ("serving follows the bond";
 no serve-time off-switch) and its §4 invariant 4: a persisted stop ends

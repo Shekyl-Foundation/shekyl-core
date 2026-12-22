@@ -145,9 +145,6 @@ methods! {
     OperatorAlarm = "operator_alarm"(()) -> OperatorAlarmResult => None,
     OperatorAlarmAcknowledge = "operator_alarm_acknowledge"(OperatorAlarmAcknowledgeParams)
         -> OperatorAlarmAcknowledgeResult => None,
-    GetDrainBalance = "get_drain_balance"(staking_actions::GetDrainBalanceParams)
-        -> GetDrainBalanceResult => AtTip,
-    Drain = "drain"(staking_actions::DrainParams) -> DrainResult => AtTip,
     Unstake = "unstake"(staking_actions::ExitParams) -> UnstakeResult => AtTip,
     CollectUnstaked = "collect_unstaked"(staking_actions::ExitParams)
         -> CollectUnstakedResult => AtTip,
@@ -239,8 +236,6 @@ mod tests {
                 "get_staked_balance",
                 "get_staked_outputs",
                 "staking_info",
-                "get_drain_balance",
-                "drain",
                 "unstake",
                 "collect_unstaked",
                 "get_tx_proof",

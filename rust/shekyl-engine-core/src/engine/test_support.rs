@@ -158,15 +158,10 @@ pub(crate) fn whole_tx_wire_bytes(tx: &shekyl_wire::Transaction) -> Vec<u8> {
 /// and still fails the diff; only the hidden/committed/priced interior is
 /// flattened.
 ///
-/// The single source of truth for the FCMP wire-leaf enumeration — shared by
-/// the `stake_engine` drain-vs-drain diff (partial vs drain-all) and the
+/// The single source of truth for the FCMP wire-leaf enumeration, read by the
 /// `regtest_e2e` transfer-vs-drain diff (T-DS-6 ∧ T-DS-7). The **public `fee`
-/// varint** is flattened too: a real transfer is weight-priced and a real drain
-/// is caller-priced, so the fee is an expected difference the transfer-vs-drain
-/// skeleton comparison must absorb (both go to `0`, a 1-byte varint, so the
-/// length stays equal); the drain-vs-drain diff shares one fee, so zeroing it
-/// there is a no-op on an already-equal field. One enumeration means a future
-/// wire-format change updates exactly one place, never a lockstep pair.
+/// varint** is flattened too (to `0`, a 1-byte varint, so the length stays
+/// equal): the two may price at rates the daemon quoted at different blocks.
 pub(crate) fn normalize_fcmp_wire_shape(tx: &mut shekyl_wire::Transaction) {
     use shekyl_wire::{Ct, Input};
     for input in &mut tx.prefix.inputs {
@@ -1283,8 +1278,8 @@ pub(crate) fn seeded_tx_leaves(
 // ---- Shared wallet fixtures (WI-RPC-5 hoist) -----------------------------
 //
 // One home for the never-connecting daemon / deterministic-seed / staker
-// wallet family that the staking suites (`principal_stake`, `drain_facade`,
-// `drain_read`, `stake_persist`, …) each carried a private copy of. The
+// wallet family that the staking suites (`principal_stake`, `stake_persist`,
+// …) each carried a private copy of. The
 // bodies were byte-identical per copy (the seed multiplier aside, which is
 // the one legitimate per-suite degree of freedom — distinct multipliers keep
 // suites on distinct wallets), so the copies were pure drift surface.
