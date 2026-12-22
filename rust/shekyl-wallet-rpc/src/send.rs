@@ -16,6 +16,7 @@ use shekyl_engine_core::{
 };
 
 use shekyl_units::AtomicUnitsString;
+use shekyl_wallet_contract::wire_names;
 
 use crate::error::WalletRpcError;
 use crate::params::{parse_hex32, parse_required_object, parse_rid};
@@ -27,46 +28,52 @@ use crate::types::{AbandonTxResult, DiscardPendingTxResult, TransferState};
 /// `TxRecipient.rid`: the payment request this send answers, echoed in the
 /// output's encrypted label.
 #[derive(Debug, Deserialize)]
-struct TxRecipientParams {
+pub(crate) struct TxRecipientParams {
     address: String,
     amount: AtomicUnitsString,
     rid: Option<String>,
 }
+wire_names!(["tx"] struct TxRecipientParams { address, amount, rid });
 
 /// Params for `build_pending_tx`.
 #[derive(Debug, Deserialize)]
-struct BuildPendingTxParams {
+pub(crate) struct BuildPendingTxParams {
     recipients: Vec<TxRecipientParams>,
     /// One of the three tiers, lowercase (IG-Q52). Anything else, an
     /// uppercase name or a `{custom: …}` rate, is refused `-32602` by the
     /// type, naming the closed set.
     priority: FeePriority,
 }
+wire_names!(["tx"] struct BuildPendingTxParams { recipients, priority });
 
 /// Params for `submit_pending_tx`.
 #[derive(Debug, Deserialize)]
-struct SubmitPendingTxParams {
+pub(crate) struct SubmitPendingTxParams {
     pending_tx_id: String,
     seen_gen: i64,
 }
+wire_names!(["tx"] struct SubmitPendingTxParams { pending_tx_id, seen_gen });
 
 /// Params for `discard_pending_tx`.
 #[derive(Debug, Deserialize)]
-struct DiscardPendingTxParams {
+pub(crate) struct DiscardPendingTxParams {
     pending_tx_id: String,
 }
+wire_names!(["tx"] struct DiscardPendingTxParams { pending_tx_id });
 
 /// Params for `abandon_tx`.
 #[derive(Debug, Deserialize)]
-struct AbandonTxParams {
+pub(crate) struct AbandonTxParams {
     tx_hash: String,
 }
+wire_names!(["tx"] struct AbandonTxParams { tx_hash });
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct TxResendParams {
+pub(crate) struct TxResendParams {
     id: String,
 }
+wire_names!(["tx"] struct TxResendParams { id });
 
 pub(crate) async fn build_pending_tx(
     tenants: &tokio::sync::Mutex<TenantState>,

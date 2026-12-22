@@ -37,6 +37,13 @@
 # test there holds the committed file equal to the rendering. This gate
 # walks that file. No table of names is kept by hand.
 #
+# The wallet has two more tables: the wallet RPC's methods, parameters and
+# fields (docs/generated/wallet_rpc_names.tsv, from shekyl-wallet-rpc's method
+# table) and the console's commands and flags (shekyl-cli_commands.tsv, from
+# shekyl-cli's catalog). They walk by the same rules (§16.11). The names that
+# predate the wallet's own rename (§16.1) are listed in
+# scripts/ci/wallet_names_before_rename.tsv; the list only shrinks.
+#
 # Whether a name holds the kind its last term requires (an `address` holding
 # an endpoint, a `_height` holding a count) is the types' own test,
 # `shekyl-rpc-types` `wire::tests::every_name_holds_its_kind`.
@@ -49,12 +56,24 @@
 from __future__ import annotations
 
 import os
+import pathlib
 import re
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 DOC = os.path.join(ROOT, "docs", "design", "INPUT_GRAMMAR.md")
 SCHEMA = os.path.join(ROOT, "docs", "generated", "rpc_wire_schema.tsv")
+
+# The wallet's two surfaces (§16.11), each rendered from its own types.
+SURFACES = {
+    "wallet-rpc": "docs/generated/wallet_rpc_names.tsv",
+    "shekyl-cli": "docs/generated/shekyl-cli_commands.tsv",
+}
+COMMAND_KINDS = {"method", "command"}
+SURFACE_KINDS = COMMAND_KINDS | {"parameter", "field", "flag"}
+# The names that predate the wallet's rename, and how many are left.
+OLD_NAMES_REL = "scripts/ci/wallet_names_before_rename.tsv"
+OLD_NAMES_COUNT = 214
 
 QUALIFIERS = {"max", "min"}
 # Value keywords a parameters cell names that are values, not names.
@@ -279,6 +298,106 @@ def python_client(schema: str) -> list[str]:
     return errors
 
 
+def walk_fault(where: str, obj: list[str] | None, segs: list[str], edges, subjects, defined, kinds) -> str | None:
+    """Why a name is not a path through the glossary, or None when it is.
+
+    `obj` is the holder's path, or None for a method or a command, which must
+    start at a subject and end in a view or a verb.
+    """
+    def pairs_bad(path: list[str]) -> list[tuple[str, str]]:
+        return [(a, b) for a, b in zip(path, path[1:]) if b not in QUALIFIERS and (a, b) not in edges]
+
+    undefined = [s for s in segs if s not in defined and s not in QUALIFIERS]
+    if undefined:
+        return f"undefined term: {where} uses {', '.join('`' + s + '`' for s in undefined)}"
+    if any(s in QUALIFIERS for s in segs[:-1]):
+        return f"misplaced qualifier: {where}: `max` and `min` may only end a path"
+    if obj is None:
+        if segs[0] not in subjects:
+            return f"non-edge: {where} starts at `{segs[0]}`, which is not a subject"
+        path = segs[1:] if segs[0] == "dev" and len(segs) > 1 and segs[1] in subjects else segs
+        bad = pairs_bad(path)
+        parent = path[-2] if len(path) > 1 else "—"
+        if not bad and kinds.get((path[-1], parent)) not in KINDS:
+            under = f"under `{parent}`" if parent != "—" else "bare"
+            return f"not a command: {where} ends in `{path[-1]}`, which is neither a view nor a verb {under}"
+    else:
+        bad = pairs_bad(obj + segs)
+        if bad and segs[0] in subjects and not pairs_bad(segs):
+            bad = []  # a reference
+    if bad:
+        return f"non-edge: {where}: " + ", ".join(f"`{a}` -> `{b}`" for a, b in bad) + " (and not a reference)"
+    return None
+
+
+def surface_rows(text: str, label: str, errors: list[str]) -> list[tuple[str, str, str, str]]:
+    """A wallet table's rows: (method or command, kind, holder, name)."""
+    rows = []
+    for n, line in enumerate(text.splitlines(), 1):
+        if not line or line.startswith("#"):
+            continue
+        cells = line.split("\t")
+        if len(cells) != 4 or cells[1] not in SURFACE_KINDS:
+            errors.append(f"{label} line {n} is not `method kind holder name`: {line!r}")
+            continue
+        rows.append(tuple(cells))
+    return rows
+
+
+def old_names(text: str, errors: list[str]) -> set[tuple[str, str, str]]:
+    """The names that predate the wallet's rename: (surface, holder, name)."""
+    old = set()
+    for n, line in enumerate(text.splitlines(), 1):
+        if not line or line.startswith("#"):
+            continue
+        cells = line.split("\t")
+        if len(cells) != 3 or cells[0] not in SURFACES:
+            errors.append(f"{OLD_NAMES_REL} line {n} is not `surface holder name`: {line!r}")
+        elif tuple(cells) in old:
+            errors.append(f"{OLD_NAMES_REL} line {n} repeats {line!r}")
+        else:
+            old.add(tuple(cells))
+    return old
+
+
+def check_wallet(doc: str, surfaces: dict[str, str], old_text: str, old_count: int = OLD_NAMES_COUNT) -> list[str]:
+    """The wallet RPC's and the console's names (§16.11).
+
+    A name is a glossary path, or it is on the list of names that predate the
+    wallet's own rename (§16.1). The list only shrinks: a row whose name is
+    gone, or now walks, is refused, and so is a list longer than its count.
+    """
+    errors: list[str] = []
+    edges, subjects, defined, kinds = glossary(doc, [])  # its own faults are check()'s
+    old = old_names(old_text, errors)
+    if len(old) != old_count:
+        errors.append(f"{OLD_NAMES_REL} holds {len(old)} names and OLD_NAMES_COUNT is {old_count}: "
+                      "the list only shrinks, and the count goes down with it")
+    unwalked = set()
+    for surface, text in surfaces.items():
+        rows = surface_rows(text, SURFACES[surface], errors)
+        if not any(kind in COMMAND_KINDS for _, kind, _, _ in rows):
+            errors.append(f"{SURFACES[surface]} names no method: no subject to check (rule 47)")
+        seen = set()
+        for method, kind, holder, name in rows:
+            key = (surface, holder, name)
+            if key in seen:
+                continue
+            seen.add(key)
+            obj = None if kind in COMMAND_KINDS else holder.split()
+            why = walk_fault(f"{surface}: {method} {kind}: `{name}`", obj, re.split(r"[ _-]", name),
+                             edges, subjects, defined, kinds)
+            if why is None:
+                continue
+            unwalked.add(key)
+            if key not in old:
+                errors.append(why)
+    for surface, holder, name in sorted(old - unwalked):
+        errors.append(f"stale: {OLD_NAMES_REL} lists `{name}` ({surface}, under `{holder or '—'}`), which is gone "
+                      "or is now a glossary path: delete the row")
+    return errors
+
+
 def check(doc: str, schema: str) -> list[str]:
     errors: list[str] = []
     edges, subjects, defined, kinds = glossary(doc, errors)
@@ -290,43 +409,63 @@ def check(doc: str, schema: str) -> list[str]:
     if not rows or not any(obj is None for _, obj, _ in rows):
         return errors + ["the schema has no names, or no methods: no subject to check (rule 47)"]
 
-    def pairs_bad(path: list[str]) -> list[tuple[str, str]]:
-        return [(a, b) for a, b in zip(path, path[1:]) if b not in QUALIFIERS and (a, b) not in edges]
-
     for label, obj, names in rows:
         for name in names:
-            segs = name.split("_")
-            where = f"{label}: `{name}`"
-            undefined = [s for s in segs if s not in defined and s not in QUALIFIERS]
-            if undefined:
-                errors.append(f"undefined term: {where} uses {', '.join('`' + s + '`' for s in undefined)}")
-                continue
-            if any(s in QUALIFIERS for s in segs[:-1]):
-                errors.append(f"misplaced qualifier: {where}: `max` and `min` may only end a path")
-                continue
-            if obj is None:
-                if segs[0] not in subjects:
-                    errors.append(f"non-edge: {where} starts at `{segs[0]}`, which is not a subject")
-                    continue
-                path = segs[1:] if segs[0] == "dev" and len(segs) > 1 and segs[1] in subjects else segs
-                bad = pairs_bad(path)
-                parent = path[-2] if len(path) > 1 else "—"
-                if not bad and kinds.get((path[-1], parent)) not in KINDS:
-                    under = f"under `{parent}`" if parent != "—" else "bare"
-                    errors.append(f"not a command: {where} ends in `{path[-1]}`, which is neither a view nor a verb {under}")
-                    continue
-            else:
-                bad = pairs_bad(obj + segs)
-                if bad and segs[0] in subjects and not pairs_bad(segs):
-                    bad = []  # a reference
-            if bad:
-                errors.append(f"non-edge: {where}: " + ", ".join(f"`{a}` -> `{b}`" for a, b in bad)
-                              + " (and not a reference)")
+            why = walk_fault(f"{label}: `{name}`", obj, name.split("_"), edges, subjects, defined, kinds)
+            if why:
+                errors.append(why)
     drift(doc, rows, errors, state_keys(schema))
     return errors
 
 
-def selftest(doc: str, schema: str) -> int:
+def selftest_wallet(doc: str, surfaces: dict[str, str], old_text: str) -> int:
+    """Red edits of the wallet's tables; returns the failing cases."""
+    def field(name: str, holder: str = "stake") -> dict[str, str]:
+        return {**surfaces, "wallet-rpc": surfaces["wallet-rpc"] + f"stake\tfield\t{holder}\t{name}\n"}
+
+    old_rows = [line for line in old_text.splitlines() if line and not line.startswith("#")]
+    gone = f"{old_text}wallet-rpc\tstake\tselftest_gone\n"
+    listed_path = f"{old_text}wallet-rpc\tstake\tarchival_size\n"
+    cases = [
+        ("a wallet field named `storage_bytes`", field("storage_bytes"), old_text, OLD_NAMES_COUNT, "undefined term"),
+        ("a wallet field that is a listed name under another holder",
+         field("restore_height_hint", "tx"), old_text, OLD_NAMES_COUNT, "undefined term"),
+        ("a wallet method `get_stake`",
+         {**surfaces, "wallet-rpc": surfaces["wallet-rpc"] + "get_stake\tmethod\t\tget_stake\n"},
+         old_text, OLD_NAMES_COUNT, "undefined term"),
+        ("a console flag `--storage-bytes`",
+         {**surfaces, "shekyl-cli": surfaces["shekyl-cli"] + "stake add\tflag\tstake add\tstorage-bytes\n"},
+         old_text, OLD_NAMES_COUNT, "undefined term"),
+        ("`storage_bytes` put on the list of old names",
+         field("storage_bytes"), old_text + "wallet-rpc\tstake\tstorage_bytes\n", OLD_NAMES_COUNT, "the list only shrinks"),
+        ("a listed name that no table carries", surfaces, gone, OLD_NAMES_COUNT + 1, "stale"),
+        ("a listed name that is a glossary path", surfaces, listed_path, OLD_NAMES_COUNT + 1, "stale"),
+        ("a listed name deleted from the list while the wire carries it",
+         surfaces, old_text.replace(old_rows[0] + "\n", "", 1), OLD_NAMES_COUNT - 1, "shekyl"),
+        ("rule 47: an empty wallet table", {**surfaces, "wallet-rpc": ""}, old_text, OLD_NAMES_COUNT, "no subject"),
+    ]
+    failed = 0
+    base = check_wallet(doc, surfaces, old_text)
+    if base:
+        print("FAIL  the wallet's tables as they stand must pass:\n  " + "\n  ".join(base))
+        failed += 1
+    else:
+        print("ok    the wallet's tables as they stand pass")
+    for title, edited, old, count, expect in cases:
+        if edited == surfaces and old == old_text:
+            print(f"FAIL  {title}: the edit did not apply")
+            failed += 1
+            continue
+        errs = check_wallet(doc, edited, old, count)
+        if any(expect in e for e in errs):
+            print(f"ok    {title}: refused ({next(e for e in errs if expect in e)})")
+        else:
+            print(f"FAIL  {title}: expected a `{expect}` refusal, got {errs or 'none'}")
+            failed += 1
+    return failed
+
+
+def selftest(doc: str, schema: str, surfaces: dict[str, str], old_text: str) -> int:
     def add_name(holder: str, name: str, kind: str = "field") -> str:
         return schema + f"selftest\t{kind}\t{holder}\t{name}\tstatus\ttext\n"
 
@@ -390,6 +529,7 @@ def selftest(doc: str, schema: str) -> int:
         else:
             print(f"FAIL  {title}: expected a `{expect}` refusal, got {errs or 'none'}")
             failed += 1
+    failed += selftest_wallet(doc, surfaces, old_text)
     print(f"{failed} failing case(s)")
     return 1 if failed else 0
 
@@ -398,7 +538,8 @@ def main(argv: list[str]) -> int:
     args = [a for a in argv if not a.startswith("--")]
     path = args[0] if args else DOC
     schema_path = args[1] if len(args) > 1 else SCHEMA
-    for p in (path, schema_path):
+    wallet_files = [os.path.join(ROOT, rel) for rel in (*SURFACES.values(), OLD_NAMES_REL)]
+    for p in (path, schema_path, *wallet_files):
         if not os.path.exists(p):
             print(f"input grammar walk: {p} is missing: no subject to check (rule 47)")
             return 1
@@ -406,10 +547,13 @@ def main(argv: list[str]) -> int:
         doc = source.read()
     with open(schema_path, encoding="utf-8") as source:
         schema = source.read()
+    *tables, old_text = (pathlib.Path(p).read_text(encoding="utf-8") for p in wallet_files)
+    surfaces = dict(zip(SURFACES, tables))
     if "--selftest" in argv:
-        return selftest(doc, schema)
+        return selftest(doc, schema, surfaces, old_text)
     errors = check(doc, schema)
     errors.extend(python_client(schema))
+    errors.extend(check_wallet(doc, surfaces, old_text))
     for e in errors:
         print(e)
     if errors:
@@ -419,6 +563,11 @@ def main(argv: list[str]) -> int:
     print(
         f"input grammar walk: {len(rows)} names walked over the glossary, "
         "acyclic; the python client matches the method table"
+    )
+    carried = {(k, r[2], r[3]) for k, t in surfaces.items() for r in surface_rows(t, k, [])}
+    print(
+        f"input grammar walk: {len(carried)} names on the wallet's surfaces, "
+        f"{OLD_NAMES_COUNT} of them from before its rename"
     )
     return 0
 

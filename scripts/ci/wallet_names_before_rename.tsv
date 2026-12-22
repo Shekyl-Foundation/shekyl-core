@@ -1,0 +1,230 @@
+# Copyright (c) 2026, The Shekyl Foundation
+#
+# All rights reserved.
+# BSD-3-Clause
+#
+# The wallet's names that are not glossary paths: the wallet RPC's methods,
+# parameters and fields, and the console's commands and flags. The wallet
+# keeps its names until its own rename (docs/design/INPUT_GRAMMAR.md §16.1),
+# so these are the ones that rename must settle.
+#
+# The list only shrinks (§16.11). A new name is a glossary path, with its row
+# in §19 before it is used; it is never added here. Renaming one deletes its
+# row and lowers OLD_NAMES_COUNT in scripts/ci/check_input_grammar_walk.py,
+# which walks every name not listed and refuses a row no longer needed.
+#
+# surface	holder	name
+shekyl-cli		operator alarm
+shekyl-cli		operator alarm acknowledge
+shekyl-cli		request new
+shekyl-cli		shard list mine
+shekyl-cli		stake
+shekyl-cli		stake acknowledge
+shekyl-cli		status
+shekyl-cli		wallet
+shekyl-cli		wallet password
+shekyl-cli	address	out
+shekyl-cli	fee	inputs
+shekyl-cli	fee	outputs
+shekyl-cli	request new	expiry
+shekyl-cli	rpc client add	ceiling
+shekyl-cli	rpc client set	ceiling
+shekyl-cli	shard fetch	size
+shekyl-cli	tx list	in
+shekyl-cli	tx list	out
+wallet-rpc		abandon_tx
+wallet-rpc		acknowledge_staking_outcome
+wallet-rpc		build_pending_tx
+wallet-rpc		change_password
+wallet-rpc		check_reserve_proof
+wallet-rpc		check_tx_proof
+wallet-rpc		close_wallet
+wallet-rpc		collect_unstaked
+wallet-rpc		create_payment_request
+wallet-rpc		create_wallet
+wallet-rpc		discard_pending_tx
+wallet-rpc		estimate_tx_size_and_weight
+wallet-rpc		get_balance
+wallet-rpc		get_default_fee_priority
+wallet-rpc		get_height
+wallet-rpc		get_primary_address
+wallet-rpc		get_reserve_proof
+wallet-rpc		get_shard_view
+wallet-rpc		get_staked_balance
+wallet-rpc		get_staked_outputs
+wallet-rpc		get_transfer_by_id
+wallet-rpc		get_transfers
+wallet-rpc		get_tx_note
+wallet-rpc		get_tx_proof
+wallet-rpc		get_version
+wallet-rpc		get_wallet_info
+wallet-rpc		list_payment_requests
+wallet-rpc		make_uri
+wallet-rpc		open_wallet
+wallet-rpc		operator_alarm
+wallet-rpc		operator_alarm_acknowledge
+wallet-rpc		parse_uri
+wallet-rpc		refresh
+wallet-rpc		rescan_blockchain
+wallet-rpc		restore_wallet
+wallet-rpc		set_tx_note
+wallet-rpc		sign_message
+wallet-rpc		stake
+wallet-rpc		staking_info
+wallet-rpc		submit_pending_tx
+wallet-rpc		unstake
+wallet-rpc		verify_message
+wallet-rpc	balance	amount
+wallet-rpc	balance	claimable_rewards
+wallet-rpc	balance	incoming_wait
+wallet-rpc	balance	message
+wallet-rpc	balance	output_count
+wallet-rpc	balance	proof
+wallet-rpc	balance	spent
+wallet-rpc	balance	staked
+wallet-rpc	balance	total
+wallet-rpc	balance	unspendable
+wallet-rpc	balance	valid
+wallet-rpc	fee	tree_depth
+wallet-rpc	operator alarm	acknowledged
+wallet-rpc	operator alarm	age
+wallet-rpc	operator alarm	alarm
+wallet-rpc	operator alarm	amount
+wallet-rpc	operator alarm	announced
+wallet-rpc	operator alarm	arming
+wallet-rpc	operator alarm	cause
+wallet-rpc	operator alarm	condition
+wallet-rpc	operator alarm	conditions
+wallet-rpc	operator alarm	count
+wallet-rpc	operator alarm	decoded
+wallet-rpc	operator alarm	dropped_count
+wallet-rpc	operator alarm	epoch
+wallet-rpc	operator alarm	epoch_count
+wallet-rpc	operator alarm	fault
+wallet-rpc	operator alarm	free
+wallet-rpc	operator alarm	free_min
+wallet-rpc	operator alarm	frozen_count
+wallet-rpc	operator alarm	height
+wallet-rpc	operator alarm	held_count
+wallet-rpc	operator alarm	incident
+wallet-rpc	operator alarm	late
+wallet-rpc	operator alarm	member_count
+wallet-rpc	operator alarm	minted_height
+wallet-rpc	operator alarm	persona_count
+wallet-rpc	operator alarm	pre_flight
+wallet-rpc	operator alarm	record_count
+wallet-rpc	operator alarm	unacknowledged
+wallet-rpc	request	amount
+wallet-rpc	request	created_at
+wallet-rpc	request	expiry
+wallet-rpc	request	filter
+wallet-rpc	request	id
+wallet-rpc	request	label
+wallet-rpc	request	matched_output_index
+wallet-rpc	request	matched_tx_hash
+wallet-rpc	request	payment_requests
+wallet-rpc	request	state
+wallet-rpc	shard	alarms
+wallet-rpc	shard	archival_len
+wallet-rpc	shard	close_height
+wallet-rpc	shard	height
+wallet-rpc	shard	last_check
+wallet-rpc	shard	shards
+wallet-rpc	shard	time_range_seconds
+wallet-rpc	sign	message
+wallet-rpc	sign	signature
+wallet-rpc	stake	acknowledge_non_earning_unbounded
+wallet-rpc	stake	another_pool_remains
+wallet-rpc	stake	at_height
+wallet-rpc	stake	attempts
+wallet-rpc	stake	cleared
+wallet-rpc	stake	confirmed
+wallet-rpc	stake	confirmed_only
+wallet-rpc	stake	dispatched_at_height
+wallet-rpc	stake	funds
+wallet-rpc	stake	funds_return_at
+wallet-rpc	stake	gindex
+wallet-rpc	stake	in_flight
+wallet-rpc	stake	kind
+wallet-rpc	stake	onion_down
+wallet-rpc	stake	outcome
+wallet-rpc	stake	outcomes
+wallet-rpc	stake	p_slot
+wallet-rpc	stake	password
+wallet-rpc	stake	pscan_synced_height
+wallet-rpc	stake	reason
+wallet-rpc	stake	recovery_pending_reopen
+wallet-rpc	stake	reserved
+wallet-rpc	stake	serving_priority_not_lowered
+wallet-rpc	stake	slot
+wallet-rpc	stake	staked_output_count
+wallet-rpc	stake	staked_outputs
+wallet-rpc	stake	staking_enabled
+wallet-rpc	stake	state
+wallet-rpc	stake	swept
+wallet-rpc	stake	through_height
+wallet-rpc	stake	tx_hash
+wallet-rpc	stake	unlock_height
+wallet-rpc	stake	verdict
+wallet-rpc	stake balance	bonded_principal_confirmed
+wallet-rpc	stake balance	bonded_principal_pending
+wallet-rpc	stake balance	rewards_received_unspent
+wallet-rpc	tx	amount
+wallet-rpc	tx	attribution
+wallet-rpc	tx	built_at_height
+wallet-rpc	tx	built_at_tip_hash
+wallet-rpc	tx	confirmed_height
+wallet-rpc	tx	content_gen
+wallet-rpc	tx	direction
+wallet-rpc	tx	dispute_reason
+wallet-rpc	tx	echoed_label_hash
+wallet-rpc	tx	in_pool
+wallet-rpc	tx	kind
+wallet-rpc	tx	message
+wallet-rpc	tx	n_inputs
+wallet-rpc	tx	n_outputs
+wallet-rpc	tx	outputs
+wallet-rpc	tx	pending_tx_id
+wallet-rpc	tx	priority
+wallet-rpc	tx	proof
+wallet-rpc	tx	received
+wallet-rpc	tx	recipients
+wallet-rpc	tx	request_id
+wallet-rpc	tx	rid
+wallet-rpc	tx	seen_gen
+wallet-rpc	tx	sent_height
+wallet-rpc	tx	since_height
+wallet-rpc	tx	size
+wallet-rpc	tx	spent_height
+wallet-rpc	tx	state
+wallet-rpc	tx	transfer
+wallet-rpc	tx	transfers
+wallet-rpc	tx	tree_depth
+wallet-rpc	tx	tx_hash
+wallet-rpc	tx	txid
+wallet-rpc	tx	unspendable_reason
+wallet-rpc	tx	valid
+wallet-rpc	tx	verdict_saved
+wallet-rpc	tx output	amount
+wallet-rpc	tx output	output_index
+wallet-rpc	uri	amount
+wallet-rpc	uri	expiry
+wallet-rpc	uri	label
+wallet-rpc	uri	rid
+wallet-rpc	verify	message
+wallet-rpc	verify	signature
+wallet-rpc	verify	verified
+wallet-rpc	version	api_version
+wallet-rpc	wallet	blocks_processed
+wallet-rpc	wallet	capability
+wallet-rpc	wallet	language
+wallet-rpc	wallet	mnemonic
+wallet-rpc	wallet	name
+wallet-rpc	wallet	new_password
+wallet-rpc	wallet	old_password
+wallet-rpc	wallet	reorg_fork_height
+wallet-rpc	wallet	restore_height_hint
+wallet-rpc	wallet	staking
+wallet-rpc	wallet	synced_height
+wallet-rpc	wallet	transfers_detected
+wallet-rpc	wallet	wallet_height

@@ -190,4 +190,5 @@ scripts/ci/test_check_fuzz_inventory.py	fuzz-harness:scope,fuzz-nightly:fuzz-tar
 scripts/ci/fuzz_coverage.py	fuzz-harness:scope,fuzz-nightly:fuzz-targets
 scripts/ci/fuzz_run.py	fuzz-harness:scope,fuzz-nightly:fuzz,fuzz-nightly:fuzz-build,fuzz-nightly:fuzz-summary,fuzz-nightly:fuzz-targets,fuzz-nightly:fuzz-weekly,fuzz-nightly:report-red
 scripts/ci/fuzz_coverage_floors.tsv	fuzz-harness:scope,fuzz-nightly:fuzz,fuzz-nightly:fuzz-weekly
+scripts/ci/wallet_names_before_rename.tsv	docs-gates:check-doc-links
 scripts/ci/workflow_pass.py	build:pass,grep-gates:grep-gates,report-dev-red:report,rust-audit-test:pass

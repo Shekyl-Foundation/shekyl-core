@@ -1,0 +1,135 @@
+# command	kind	holder	name
+wallet	command		wallet
+wallet create	command		wallet create
+wallet create	flag	wallet create	mnemonic-file
+wallet open	command		wallet open
+wallet close	command		wallet close
+wallet restore	command		wallet restore
+wallet restore	flag	wallet restore	mnemonic-file
+wallet restore	flag	wallet restore	wallet-restore-height
+wallet password	command		wallet password
+wallet refresh	command		wallet refresh
+wallet rescan	command		wallet rescan
+balance	command		balance
+send	command		send
+send	flag	send	priority
+send	flag	send	yes
+fee	command		fee
+fee	flag	fee	inputs
+fee	flag	fee	outputs
+tx list	command		tx list
+tx list	flag	tx list	in
+tx list	flag	tx list	out
+tx list	flag	tx list	unmatched
+tx show	command		tx show
+tx show	flag	tx show	body
+tx relay	command		tx relay
+tx note	command		tx note
+tx abandon	command		tx abandon
+tx alarm	command		tx alarm
+tx resend	command		tx resend
+request new	command		request new
+request new	flag	request new	expiry
+request list	command		request list
+request list	flag	request list	matched
+request list	flag	request list	all
+uri make	command		uri make
+uri make	flag	uri make	amount
+uri make	flag	uri make	label
+uri make	flag	uri make	address
+uri read	command		uri read
+stake	command		stake
+stake balance	command		stake balance
+stake outputs	command		stake outputs
+stake add	command		stake add
+stake add	flag	stake add	archival-size
+stake add	flag	stake add	archival-complete-tree
+stake add	flag	stake add	yes
+stake add	flag	stake add	archival-acknowledge
+stake release	command		stake release
+stake release	flag	stake release	yes
+stake collect	command		stake collect
+stake collect	flag	stake collect	yes
+stake join	command		stake join
+stake join	flag	stake join	amount
+stake join	flag	stake join	yes
+stake confirm	command		stake confirm
+stake confirm	flag	stake confirm	yes
+stake cancel	command		stake cancel
+stake acknowledge	command		stake acknowledge
+shard list all	command		shard list all
+shard list mine	command		shard list mine
+shard show	command		shard show
+shard fetch	command		shard fetch
+shard fetch	flag	shard fetch	png
+shard fetch	flag	shard fetch	size
+shard alarm	command		shard alarm
+operator alarm	command		operator alarm
+operator alarm acknowledge	command		operator alarm acknowledge
+mine start	command		mine start
+mine stop	command		mine stop
+mine status	command		mine status
+prove payment	command		prove payment
+prove reserve	command		prove reserve
+check payment	command		check payment
+check reserve	command		check reserve
+sign	command		sign
+verify	command		verify
+address	command		address
+address	flag	address	full
+address	flag	address	out
+status	command		status
+chain	command		chain
+chain height	command		chain height
+chain difficulty	command		chain difficulty
+chain stats	command		chain stats
+chain stats	flag	chain stats	last
+chain alt	command		chain alt
+chain spent	command		chain spent
+chain coinbase sum	command		chain coinbase sum
+chain coinbase sum	flag	chain coinbase sum	from
+chain coinbase sum	flag	chain coinbase sum	to
+block show	command		block show
+block header list	command		block header list
+block header list	flag	block header list	from
+block header list	flag	block header list	to
+peer list	command		peer list
+peer list	flag	peer list	white
+peer list	flag	peer list	gray
+peer list	flag	peer list	max
+peer stats	command		peer stats
+peer connections	command		peer connections
+p2p stats	command		p2p stats
+sync status	command		sync status
+daemon status	command		daemon status
+daemon stop	command		daemon stop
+txpool stats	command		txpool stats
+txpool list	command		txpool list
+txpool list	flag	txpool list	short
+txpool flush	command		txpool flush
+ban list	command		ban list
+ban add	command		ban add
+ban add	flag	ban add	duration
+ban remove	command		ban remove
+ban show	command		ban show
+rpc client add	command		rpc client add
+rpc client add	flag	rpc client add	ceiling
+rpc client set	command		rpc client set
+rpc client set	flag	rpc client set	ceiling
+rpc client remove	command		rpc client remove
+rpc client list	command		rpc client list
+rpc bundle show	command		rpc bundle show
+rpc key create	command		rpc key create
+rpc key show	command		rpc key show
+service daemon install	command		service daemon install
+service daemon install	flag	service daemon install	rpc-client-fingerprint
+service daemon remove	command		service daemon remove
+service daemon remove	flag	service daemon remove	data
+service tunnel install	command		service tunnel install
+service tunnel remove	command		service tunnel remove
+service tunnel remove	flag	service tunnel remove	data
+option set	command		option set
+option show	command		option show
+version	command		version
+help	command		help
+exit	command		exit

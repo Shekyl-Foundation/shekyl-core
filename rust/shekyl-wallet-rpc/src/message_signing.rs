@@ -40,6 +40,7 @@
 use serde::Deserialize;
 use serde_json::Value;
 use shekyl_engine_core::engine::message_signing as engine_signing;
+use shekyl_wallet_contract::wire_names;
 
 use crate::error::WalletRpcError;
 use crate::params::parse_required_object;
@@ -50,15 +51,16 @@ use crate::types::{SignMessageResult, Verified, VerifyMessageResult};
 
 /// Params for `sign_message`.
 #[derive(Debug, Deserialize)]
-struct SignMessageParams {
+pub(crate) struct SignMessageParams {
     /// The exact string to sign. Bound byte-for-byte (UTF-8): the
     /// verifier must supply the identical string.
     message: String,
 }
+wire_names!(["sign"] struct SignMessageParams { message });
 
 /// Params for `verify_message`.
 #[derive(Debug, Deserialize)]
-struct VerifyMessageParams {
+pub(crate) struct VerifyMessageParams {
     /// The claimed signer's full Shekyl address.
     address: String,
     /// The exact string the signer claims to have signed.
@@ -66,6 +68,7 @@ struct VerifyMessageParams {
     /// The armored `shekylmsgsig1.` signature string.
     signature: String,
 }
+wire_names!(["verify"] struct VerifyMessageParams { address, message, signature });
 
 // ── Handlers ─────────────────────────────────────────────────────────
 

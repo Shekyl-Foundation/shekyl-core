@@ -497,6 +497,17 @@ other rows use. Rendered by `python3 docs/formal/checkct/summarize.py docs/forma
 | `2026-12-14/fips204-tag.nightly-2025-12-04.txt` | fips204-tag | nightly-2025-12-04 | `--timeout 600` | x86_64-unknown-linux-gnu | 0 / 5 / 0 | insecure: fips204_decompose_44, fips204_decompose_65, fips204_infinity_norm, fips204_make_hint_44, fips204_make_hint_65 |
 | `2026-12-14/fips204-tag.nightly-2026-06-13.txt` | fips204-tag | nightly-2026-06-13 | `--timeout 600` | x86_64-unknown-linux-gnu | 0 / 5 / 0 | insecure: fips204_decompose_44, fips204_decompose_65, fips204_infinity_norm, fips204_make_hint_44, fips204_make_hint_65 |
 
+The 2026-12-22 rows read the release core pins at fips204 0.5.2 (#1980, RUSTSEC-2026-0707):
+`fips204-fix` at tag v0.5.2 (`efc34cf316`), the control at tag v0.5.0, on both nightlies.
+Rendered by `python3 docs/formal/checkct/summarize.py docs/formal/checkct/results/2026-12-22`.
+
+| record | workspace | toolchain | options | target | secure / insecure / unknown | not secure |
+| --- | --- | --- | --- | --- | --- | --- |
+| `2026-12-22/fips204-fix.nightly-2025-12-04.txt` | fips204-fix | nightly-2025-12-04 | `--timeout 500` | x86_64-unknown-linux-gnu | 5 / 0 / 0 | — |
+| `2026-12-22/fips204-fix.nightly-2026-06-13.txt` | fips204-fix | nightly-2026-06-13 | `--timeout 500` | x86_64-unknown-linux-gnu | 5 / 0 / 0 | — |
+| `2026-12-22/fips204-tag.nightly-2025-12-04.txt` | fips204-tag | nightly-2025-12-04 | `--timeout 600` | x86_64-unknown-linux-gnu | 0 / 5 / 0 | insecure: fips204_decompose_44, fips204_decompose_65, fips204_infinity_norm, fips204_make_hint_44, fips204_make_hint_65 |
+| `2026-12-22/fips204-tag.nightly-2026-06-13.txt` | fips204-tag | nightly-2026-06-13 | `--timeout 600` | x86_64-unknown-linux-gnu | 0 / 5 / 0 | insecure: fips204_decompose_44, fips204_decompose_65, fips204_infinity_norm, fips204_make_hint_44, fips204_make_hint_65 |
+
 ## Record table 2026-12-05
 
 Rendered by `python3 docs/formal/checkct/summarize.py docs/formal/checkct/results/2026-12-05`;

@@ -949,6 +949,12 @@ ARMED_CLI=(
   tx_show::regtest::a_failed_wallet_read_does_not_ask_the_daemon
   tx_show::regtest::section_13_words_answer_a_regtest_daemon
 )
+DARK_CLI_LIB=(
+  # The writer of docs/generated/shekyl-cli_commands.tsv, run by hand after
+  # a change to a command. It checks nothing; the non-ignored
+  # the_committed_commands_are_the_catalogs is the gate on that file.
+  catalog::tests::write_the_commands
+)
 DARK_CLI=(
   # The wallet script against an offline testnet daemon. Not a §13 word
   # gate; the three lib tests above are the console coverage.
@@ -961,14 +967,14 @@ cli_ignored=$(grep -c ': test$' "$ignored" || true)
   echo "FATAL: shekyl-cli --lib lists no ignored test — the module moved or the enumeration broke" >&2
   exit 1
 }
-for name in "${ARMED_CLI[@]}"; do
+for name in "${ARMED_CLI[@]}" "${DARK_CLI_LIB[@]}"; do
   grep -qx "$name: test" "$ignored" || {
     echo "FATAL: listed gate '$name' names no shekyl-cli ignored test — it was renamed or deleted" >&2
     exit 1
   }
 done
-if [ "$cli_ignored" -ne "${#ARMED_CLI[@]}" ]; then
-  echo "FATAL: shekyl-cli --lib lists $cli_ignored ignored test(s), but ${#ARMED_CLI[@]} are armed here." >&2
+if [ "$cli_ignored" -ne $(( ${#ARMED_CLI[@]} + ${#DARK_CLI_LIB[@]} )) ]; then
+  echo "FATAL: shekyl-cli --lib lists $cli_ignored ignored test(s), but ${#ARMED_CLI[@]} are armed and ${#DARK_CLI_LIB[@]} decided dark here." >&2
   echo "A new #[ignore]d lib test must be armed (observe it red first) or decided dark." >&2
   exit 1
 fi

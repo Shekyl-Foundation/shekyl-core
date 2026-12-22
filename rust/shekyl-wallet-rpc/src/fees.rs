@@ -16,6 +16,7 @@ use serde_json::Value;
 use shekyl_engine_core::{InputCount, OutputCount};
 
 use shekyl_units::AtomicUnitsString;
+use shekyl_wallet_contract::wire_names;
 
 use crate::error::WalletRpcError;
 use crate::params::{parse_optional_object, parse_required_object};
@@ -24,21 +25,23 @@ use crate::types::{EstimateTxSizeAndWeightResult, GetDefaultFeePriorityResult};
 
 /// Params for `estimate_tx_size_and_weight`.
 #[derive(Debug, Deserialize)]
-struct EstimateTxSizeAndWeightParams {
+pub(crate) struct EstimateTxSizeAndWeightParams {
     n_inputs: i64,
     n_outputs: i64,
     /// Expected fee in atomic units (feeds the weight's own `varint(fee)`
     /// term). Omitted → `0`, a floor estimate within 9 bytes of exact.
     fee: Option<AtomicUnitsString>,
 }
+wire_names!(["tx"] struct EstimateTxSizeAndWeightParams { n_inputs, n_outputs, fee });
 
 /// Params for `get_default_fee_priority`. The shape defaults to the
 /// canonical 2-in/2-out transfer when omitted.
 #[derive(Debug, Default, Deserialize)]
-struct GetDefaultFeePriorityParams {
+pub(crate) struct GetDefaultFeePriorityParams {
     n_inputs: Option<i64>,
     n_outputs: Option<i64>,
 }
+wire_names!(["tx"] struct GetDefaultFeePriorityParams { n_inputs, n_outputs });
 
 pub(crate) async fn estimate_tx_size_and_weight(
     tenants: &tokio::sync::Mutex<TenantState>,
