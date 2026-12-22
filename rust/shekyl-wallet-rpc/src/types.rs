@@ -1134,7 +1134,9 @@ wire_names!(["operator alarm"] enum AlarmView {
     ServeLookupFailing { count },
     ServeListenerFailing { count },
     ServeCapacityFull { count },
-    OnionUnreachable { cause, age },
+    // `OnionCause` is a one-key state. Its keys are the daemon schema's,
+    // and this crate does not own the type, so the field is a leaf.
+    OnionUnreachable { cause: leaf, age },
     ServePersonaAmbiguous { persona_count },
     ServeHeld { cause },
     ServeSlept { epoch },
@@ -1609,6 +1611,9 @@ pub enum UnstakeResult {
 wire_names!(["stake"] enum UnstakeResult tag "verdict" {
     Stopped(stopped),
     Withdrawn,
+} witness {
+    Self::Stopped(UnstakeStopped { onion_down: false }),
+    Self::Withdrawn,
 });
 
 /// One pass of `collect_unstaked`, as its `SWEPT` and `QUEUED` arms carry it.
@@ -1649,10 +1654,23 @@ pub enum CollectUnstakedResult {
     /// funded-gated retirement proceeds on its own.
     NothingLeft,
 }
+/// A pass with nothing in it. The tag witness encodes it; the server never sends it.
+fn witness_pass() -> SweepPassView {
+    SweepPassView {
+        tx_hash: String::new(),
+        swept: shekyl_units::AtomicUnits::from_raw(0).into(),
+        another_pool_remains: false,
+    }
+}
+
 wire_names!(["stake"] enum CollectUnstakedResult tag "status" {
     Swept(swept),
     Queued(queued),
     NothingLeft,
+} witness {
+    Self::Swept(witness_pass()),
+    Self::Queued(witness_pass()),
+    Self::NothingLeft,
 });
 
 /// `get_tx_proof` result (WI-RPC-3 proofs).
@@ -1784,40 +1802,6 @@ mod tests {
         }
     }
 
-    /// The tag the name table publishes is the key a value of each variant
-    /// carries. The probe cannot see an internally tagged enum's tag.
-    #[test]
-    fn an_internally_tagged_reply_carries_the_tag_it_publishes() {
-        use shekyl_units::AtomicUnits;
-        use shekyl_wallet_contract::names::{Names, WireNames};
-
-        fn carries<T: WireNames + serde::Serialize>(value: &T) {
-            let names = Names::of::<T>();
-            assert!(names.faults.is_empty(), "{:?}", names.faults);
-            assert!(
-                !names.tags.is_empty(),
-                "{} publishes no tag",
-                std::any::type_name::<T>()
-            );
-            let json = serde_json::to_value(value).expect("encode");
-            for tag in &names.tags {
-                assert!(json.get(tag.name).is_some(), "{json} lacks {}", tag.name);
-            }
-        }
-
-        carries(&UnstakeResult::Stopped(UnstakeStopped {
-            onion_down: false,
-        }));
-        carries(&UnstakeResult::Withdrawn);
-        let pass = SweepPassView {
-            tx_hash: String::new(),
-            swept: AtomicUnits::from_raw(0).into(),
-            another_pool_remains: false,
-        };
-        carries(&CollectUnstakedResult::Swept(pass.clone()));
-        carries(&CollectUnstakedResult::Queued(pass));
-        carries(&CollectUnstakedResult::NothingLeft);
-    }
     use crate::error::WalletRpcErrorCode;
     use serde_json::json;
 

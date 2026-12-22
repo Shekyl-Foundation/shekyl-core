@@ -17,8 +17,6 @@ serde_json = { workspace = true }
 thiserror = { workspace = true }
 tracing = "0.1"
 shekyl-crypto-pq = { path = "../shekyl-crypto-pq" }
-# `FeePriority`, a parameter value (names.rs).
-shekyl-economics = { path = "../shekyl-economics" }
 shekyl-engine-core = { path = "../shekyl-engine-core" }
 shekyl-engine-file = { path = "../shekyl-engine-file" }
 shekyl-engine-state = { path = "../shekyl-engine-state" }
@@ -26,8 +24,6 @@ shekyl-rpc-client = { path = "../shekyl-rpc-client" }
 # `request_archival_shard`'s wire type and refusal codes, which `get_shard_view`
 # projects and maps (shard_view.rs).
 shekyl-rpc-types = { path = "../shekyl-rpc-types" }
-# `OnionCause`, a reply value (names.rs).
-shekyl-tor-status = { path = "../shekyl-tor-status" }
 shekyl-types = { path = "../shekyl-types" }
 shekyl-units = { path = "../shekyl-units" }
 

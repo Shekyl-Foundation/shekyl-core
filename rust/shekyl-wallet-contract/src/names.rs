@@ -19,11 +19,14 @@
 //! ([`Names::object`]), so a `rename` cannot hide a wire name. A struct
 //! that only flattens other structs is one serde reads as a map
 //! ([`Names::flattened`]); it publishes the names of those structs. An
-//! internally tagged enum publishes its tag and the names of the plain
-//! structs its variants hold. An externally tagged enum's variant fields
-//! are held equal to the lists serde reads
-//! ([`Names::check_external_variants`]). A reply a handler assembles is
-//! held to a value that function produced ([`Names::assembled`]).
+//! internally tagged enum names one witness value for each variant. The tag
+//! is a fault unless every witness encodes it as a string discriminant
+//! ([`Names::prove_tag`]). An externally tagged enum's variant fields are
+//! held equal to the lists serde reads
+//! ([`Names::check_external_variants`]). A field marked `leaf` publishes its
+//! own name and is not walked: a keyword this crate does not own. A reply a
+//! handler assembles is held to a value that function produced
+//! ([`Names::assembled`]).
 
 use serde::de::{value::Error, Deserialize, Deserializer, Visitor};
 use serde_json::Value;
@@ -49,7 +52,8 @@ pub struct Names {
     /// Tags an internally tagged enum publishes, in the order they are reached.
     ///
     /// The probe returns at `deserialize_any`, before serde names the tag.
-    /// A test serializes one value of each variant and requires the key.
+    /// [`Names::prove_tag`] holds the published key to a witness value of
+    /// each variant.
     pub tags: Vec<Name>,
 }
 
@@ -118,6 +122,47 @@ impl Names {
         let row = Name { holder, name: tag };
         if !self.tags.contains(&row) {
             self.tags.push(row);
+        }
+    }
+
+    /// Hold `tag` to the witness values of an internally tagged enum.
+    ///
+    /// Each witness is one variant, encoded by serde. The tag is a fault
+    /// unless every witness carries it as a string discriminant, and two
+    /// witnesses of one variant are a fault. The macro requires one witness
+    /// per variant, so a new variant cannot publish a tag without one.
+    pub fn prove_tag(&mut self, type_name: &str, tag: &'static str, witnesses: &[Value]) {
+        if witnesses.is_empty() {
+            self.faults
+                .push(format!("{type_name}: tag {tag:?} has no witness value"));
+            return;
+        }
+        let mut discriminants: Vec<&str> = Vec::new();
+        for (index, value) in witnesses.iter().enumerate() {
+            let Some(object) = value.as_object() else {
+                self.faults.push(format!(
+                    "{type_name}: witness {index} of tag {tag:?} is not an object"
+                ));
+                continue;
+            };
+            match object.get(tag) {
+                Some(Value::String(discriminant)) => {
+                    let discriminant = discriminant.as_str();
+                    if discriminants.contains(&discriminant) {
+                        self.faults.push(format!(
+                            "{type_name}: tag {tag:?} witness {index} repeats {discriminant:?}"
+                        ));
+                    } else {
+                        discriminants.push(discriminant);
+                    }
+                }
+                Some(_) => self.faults.push(format!(
+                    "{type_name}: tag {tag:?} on witness {index} is not a discriminant string"
+                )),
+                None => self.faults.push(format!(
+                    "{type_name}: tag {tag:?} is not a key of witness {index}: {value}"
+                )),
+            }
         }
     }
 
@@ -254,11 +299,14 @@ wire_values!(
     i64,
     String,
     AtomicUnitsString,
-    shekyl_economics::FeePriority,
-    shekyl_tor_status::OnionCause,
     crate::stake_request::StakePosture,
     crate::transfer_state::TransferState,
 );
+
+// A keyword (`economy`, `standard`, `high`). The engine already re-exports
+// it, so this crate does not depend on `shekyl-economics` to say a tier has
+// no fields.
+impl WireNames for shekyl_engine_core::FeePriority {}
 
 impl<T: WireNames> WireNames for Option<T> {
     fn collect(names: &mut Names) {
@@ -281,34 +329,44 @@ impl<T: WireNames> WireNames for Nullable<T> {
 /// State a wire type's holder and names, beside its definition.
 ///
 /// A struct lists its fields. One that only flattens other structs says
-/// `flat` and publishes nothing of its own; serde must read it as a map:
+/// `flat` and publishes nothing of its own; serde must read it as a map.
+/// A field this crate does not own, whose value is a keyword, is `leaf`:
+/// its name is published and the value is not walked.
 ///
 /// ```ignore
 /// wire_names!(["tx"] struct TxAlarmView { id, alarm, sent_height });
 /// wire_names!(struct StakeParams flat { choice, call });
+/// wire_names!(["operator alarm"] enum AlarmView {
+///     OnionUnreachable { cause: leaf, age },
+/// });
 /// ```
 ///
-/// An enum lists every variant in its own form. One tagged inside the
-/// object names its tag and follows each payload, which is a plain struct
-/// when the variant has fields. One tagged outside has no tag, and its
-/// struct variants' fields are held equal to the lists serde reads
-/// (`INPUT_GRAMMAR.md` IG-Q70):
+/// An enum lists every variant in its own form. One tagged outside has no
+/// tag, and its struct variants' fields are held equal to the lists serde
+/// reads. One tagged inside the object names its tag, one witness value
+/// for each variant, and follows each payload, which is a plain struct
+/// when the variant has fields (`INPUT_GRAMMAR.md` §16.11):
 ///
 /// ```ignore
 /// wire_names!(["stake"] enum UnstakeResult tag "verdict" {
 ///     Stopped(stopped), Withdrawn,
+/// } witness {
+///     Self::Stopped(UnstakeStopped { onion_down: false }),
+///     Self::Withdrawn,
 /// });
 /// ```
 #[macro_export]
 macro_rules! wire_names {
     (
-        [$holder:literal] struct $name:ident { $($field:ident),* $(,)? }
+        [$holder:literal] struct $name:ident {
+            $($field:ident $(: $leaf:ident)?),* $(,)?
+        }
     ) => {
         const _: fn(&$name) = |v| { let $name { $($field: _,)* } = v; };
         impl $crate::names::WireNames for $name {
             fn collect(names: &mut $crate::names::Names) {
                 names.object::<Self>($holder, &[$(stringify!($field)),*]);
-                $(names.follow(|v: &Self| &v.$field);)*
+                $($crate::wire_names!(@follow_struct names $name $field $($leaf)?);)*
             }
         }
     };
@@ -328,8 +386,8 @@ macro_rules! wire_names {
         }
     };
     (
-        [$holder:literal] enum $name:ident $(tag $tag:literal)? {
-            $($variant:ident $(($payload:ident))? $({ $($field:ident),* $(,)? })?),* $(,)?
+        [$holder:literal] enum $name:ident {
+            $($variant:ident $(($payload:ident))? $({ $($field:ident $(: $leaf:ident)?),* $(,)? })?),* $(,)?
         }
     ) => {
         const _: fn(&$name) = |v| match v {
@@ -337,33 +395,91 @@ macro_rules! wire_names {
         };
         impl $crate::names::WireNames for $name {
             fn collect(names: &mut $crate::names::Names) {
-                $(names.tag($holder, $tag);)?
                 names.check_external_variants::<Self>(
                     $holder,
                     &[$((stringify!($variant), &[$($(stringify!($field)),*)?]),)*],
                 );
-                $(
-                    $(names.follow_variant(|v: &Self| {
-                        // A one-variant enum makes the fallback unreachable.
-                        #[allow(unreachable_patterns)]
-                        match v {
-                            Self::$variant($payload) => Some($payload),
-                            _ => None,
-                        }
-                    });)?
-                    $($(
-                        names.follow_variant(|v: &Self| {
-                            // A one-variant enum makes the fallback unreachable.
-                            #[allow(unreachable_patterns)]
-                            match v {
-                                Self::$variant { $field, .. } => Some($field),
-                                _ => None,
-                            }
-                        });
-                    )*)?
-                )*
+                $crate::wire_names!(@follow_variants names $($variant $(($payload))? $({ $($field $(: $leaf)?),* })? ),*);
             }
         }
+    };
+    (
+        [$holder:literal] enum $name:ident tag $tag:literal {
+            $($variant:ident $(($payload:ident))? $({ $($field:ident $(: $leaf:ident)?),* $(,)? })?),* $(,)?
+        } witness { $($sample:expr),+ $(,)? }
+    ) => {
+        const _: fn(&$name) = |v| match v {
+            $($name::$variant $(($payload))? $({ $($field: _),* })? => { $(let _ = $payload;)? })*
+        };
+        impl $crate::names::WireNames for $name {
+            fn collect(names: &mut $crate::names::Names) {
+                const VARIANTS: usize = 0 $(+ { let _: &str = stringify!($variant); 1 })*;
+                const WITNESSES: usize = 0 $(+ { let _: &str = stringify!($sample); 1 })*;
+                const _: () = assert!(
+                    VARIANTS == WITNESSES,
+                    "an internally tagged enum has one witness value for each variant"
+                );
+                names.tag($holder, $tag);
+                let mut witnessed = ::std::vec::Vec::new();
+                $(
+                    match ::serde_json::to_value(&$sample) {
+                        Ok(value) => witnessed.push(value),
+                        Err(error) => names.faults.push(format!(
+                            "{}: witness `{}` did not encode: {error}",
+                            ::std::any::type_name::<Self>(),
+                            stringify!($sample),
+                        )),
+                    }
+                )*
+                names.prove_tag(::std::any::type_name::<Self>(), $tag, &witnessed);
+                names.check_external_variants::<Self>(
+                    $holder,
+                    &[$((stringify!($variant), &[$($(stringify!($field)),*)?]),)*],
+                );
+                $crate::wire_names!(@follow_variants names $($variant $(($payload))? $({ $($field $(: $leaf)?),* })? ),*);
+            }
+        }
+    };
+    (
+        [$holder:literal] enum $name:ident tag $tag:literal {
+            $($variant:ident $(($payload:ident))? $({ $($field:ident $(: $leaf:ident)?),* $(,)? })?),* $(,)?
+        }
+    ) => {
+        compile_error!(
+            "an internally tagged enum lists one witness value per variant: witness { ... }"
+        );
+    };
+    (@follow_struct $names:ident $ty:ident $field:ident leaf) => {};
+    (@follow_struct $names:ident $ty:ident $field:ident) => {
+        $names.follow(|v: &$ty| &v.$field);
+    };
+    (@follow_variants $names:ident $($variant:ident $(($payload:ident))? $({ $($field:ident $(: $leaf:ident)?),* $(,)? })? ),*) => {
+        $(
+            $(
+                $names.follow_variant(|v: &Self| {
+                    // A one-variant enum makes the fallback unreachable.
+                    #[allow(unreachable_patterns)]
+                    match v {
+                        Self::$variant($payload) => Some($payload),
+                        _ => None,
+                    }
+                });
+            )?
+            $(
+                $($crate::wire_names!(@follow_enum $names $variant $field $($leaf)?);)*
+            )?
+        )*
+    };
+    (@follow_enum $names:ident $variant:ident $field:ident leaf) => {};
+    (@follow_enum $names:ident $variant:ident $field:ident) => {
+        $names.follow_variant(|v: &Self| {
+            // A one-variant enum makes the fallback unreachable.
+            #[allow(unreachable_patterns)]
+            match v {
+                Self::$variant { $field, .. } => Some($field),
+                _ => None,
+            }
+        });
     };
 }
 
@@ -595,7 +711,7 @@ mod tests {
         Held(Inner),
         Nothing,
     }
-    wire_names!(["stake"] enum Tagged tag "status" { Ready { found }, Held(inner), Nothing });
+    wire_names!(["stake"] enum Tagged { Ready { found }, Held(inner), Nothing });
 
     #[derive(serde::Deserialize)]
     enum RenamedVariant {
@@ -606,26 +722,34 @@ mod tests {
     }
     wire_names!(["stake"] enum RenamedVariant { Ready { found } });
 
-    #[derive(serde::Deserialize)]
+    #[derive(serde::Serialize, serde::Deserialize)]
     #[serde(tag = "status", rename_all = "snake_case")]
     enum Internal {
         Ready { found: u64 },
     }
-    wire_names!(["stake"] enum Internal tag "status" { Ready { found } });
+    wire_names!(["stake"] enum Internal tag "status" {
+        Ready { found },
+    } witness {
+        Self::Ready { found: 0 },
+    });
 
-    #[derive(serde::Deserialize)]
+    #[derive(serde::Serialize, serde::Deserialize)]
     struct InternalReady {
         #[serde(rename = "storage_bytes")]
         found: u64,
     }
     wire_names!(["stake"] struct InternalReady { found });
 
-    #[derive(serde::Deserialize)]
+    #[derive(serde::Serialize, serde::Deserialize)]
     #[serde(tag = "status", rename_all = "snake_case")]
     enum InternalHeld {
         Ready(InternalReady),
     }
-    wire_names!(["stake"] enum InternalHeld tag "status" { Ready(ready) });
+    wire_names!(["stake"] enum InternalHeld tag "status" {
+        Ready(ready),
+    } witness {
+        Self::Ready(InternalReady { found: 0 }),
+    });
 
     #[derive(serde::Deserialize)]
     struct ReadByName {
@@ -645,7 +769,50 @@ mod tests {
         Ready(HeldBody),
         Done,
     }
-    wire_names!(["stake"] enum InternalNewtype tag "status" { Ready(ready), Done });
+    wire_names!(["stake"] enum InternalNewtype tag "status" {
+        Ready(ready),
+        Done,
+    } witness {
+        Self::Ready(HeldBody { found: 1 }),
+        Self::Done,
+    });
+
+    #[derive(serde::Serialize, serde::Deserialize)]
+    #[serde(tag = "status", rename_all = "snake_case")]
+    enum WrongTag {
+        Done,
+    }
+    wire_names!(["stake"] enum WrongTag tag "verdict" {
+        Done,
+    } witness {
+        Self::Done,
+    });
+
+    #[derive(serde::Serialize, serde::Deserialize)]
+    #[serde(tag = "status", rename_all = "snake_case")]
+    enum Repeated {
+        Done,
+        Held,
+    }
+    wire_names!(["stake"] enum Repeated tag "status" {
+        Done,
+        Held,
+    } witness {
+        Self::Done,
+        Self::Done,
+    });
+
+    #[derive(serde::Deserialize)]
+    struct NotFollowed {
+        hidden: u64,
+    }
+
+    #[derive(serde::Deserialize)]
+    struct WithLeaf {
+        count: u64,
+        keyword: NotFollowed,
+    }
+    wire_names!(["tx"] struct WithLeaf { count, keyword: leaf });
 
     fn row(holder: &'static str, name: &'static str) -> Name {
         Name { holder, name }
@@ -673,24 +840,11 @@ mod tests {
     }
 
     #[test]
-    fn an_enum_gives_its_tag_and_its_variants_fields() {
+    fn an_external_enum_gives_its_variants_fields() {
         let names = Names::of::<Tagged>();
-        assert_eq!(
-            names.rows,
-            [
-                row("stake", "status"),
-                row("stake", "found"),
-                row("output", "index")
-            ]
-        );
-        // Each form is built once, so the sample has no dead variant.
-        let inner = || Inner { index: 0 };
-        let built = [
-            Tagged::Ready { found: inner() },
-            Tagged::Held(inner()),
-            Tagged::Nothing,
-        ];
-        assert_eq!(built.len(), 3);
+        assert!(names.faults.is_empty(), "{:?}", names.faults);
+        assert!(names.tags.is_empty());
+        assert_eq!(names.rows, [row("stake", "found"), row("output", "index")]);
     }
 
     /// A wire name that is not the Rust name is a fault, so the rendering
@@ -744,22 +898,47 @@ mod tests {
         );
     }
 
-    /// The tag string is not a field list. It is recorded, and a value of
-    /// the enum carries it.
+    /// The tag is proved by the witness values, one per variant. A key the
+    /// witnesses do not carry, and two witnesses of one variant, are faults.
     #[test]
-    fn an_internally_tagged_newtype_records_the_tag_a_value_carries() {
+    fn an_internally_tagged_newtype_proves_the_tag_its_witnesses_carry() {
         let names = Names::of::<InternalNewtype>();
         assert!(names.faults.is_empty(), "{:?}", names.faults);
         assert_eq!(names.tags, [row("stake", "status")]);
         assert!(names.rows.contains(&row("stake", "found")));
-        for value in [
-            serde_json::to_value(InternalNewtype::Ready(HeldBody { found: 1 })).expect("ready"),
-            serde_json::to_value(InternalNewtype::Done).expect("done"),
-        ] {
-            for tag in &names.tags {
-                assert!(value.get(tag.name).is_some(), "{value} lacks {}", tag.name);
-            }
-        }
+
+        let wrong = Names::of::<WrongTag>();
+        assert!(
+            wrong.faults.iter().any(|fault| fault.contains("verdict")),
+            "{:?}",
+            wrong.faults
+        );
+
+        let repeated = Names::of::<Repeated>();
+        assert!(
+            repeated
+                .faults
+                .iter()
+                .any(|fault| fault.contains("repeats")),
+            "{:?}",
+            repeated.faults
+        );
+    }
+
+    /// A leaf field's name is published. What it holds is not walked, so a
+    /// keyword this crate does not own adds no dependency and no names.
+    #[test]
+    fn a_leaf_field_publishes_its_name_and_not_what_it_holds() {
+        let names = Names::of::<WithLeaf>();
+        assert!(names.faults.is_empty(), "{:?}", names.faults);
+        assert_eq!(names.rows, [row("tx", "count"), row("tx", "keyword")]);
+        // The value is real. The table's rows are what say it was not walked.
+        let held = WithLeaf {
+            count: 1,
+            keyword: NotFollowed { hidden: 2 },
+        };
+        assert_eq!(held.count, 1);
+        assert_eq!(held.keyword.hidden, 2);
     }
 
     /// The keys a reply function adds are the keys of a value it produced.
