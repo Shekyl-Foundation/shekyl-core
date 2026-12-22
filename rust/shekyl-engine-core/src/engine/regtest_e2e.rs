@@ -7734,8 +7734,9 @@ async fn e2e_release_accepted_and_connected() {
 /// 2. Connect: the daemon row reads back present with `bonded_total == 0`.
 /// 3. The production P-scan observes the exit (`pending_releases`) and the
 ///    payout pair as slot funding.
-/// 4. `collect_unstaked` → `Swept` with **`remainder == 0`** (the pool is
-///    exactly the payout pair, one pass) and a nonzero `swept`.
+/// 4. `collect_unstaked` → `Swept` with a nonzero `swept` and
+///    `another_pool_remains == false` (the pool is exactly the payout pair,
+///    and one pass empties it).
 /// 5. After the pass confirms and its spent rows prune, `collect_unstaked`
 ///    again → `NothingLeft` (the completion contract, end-to-end).
 /// 6. Active moves away (slot 1 activation — retirement skips the active
@@ -8166,7 +8167,7 @@ async fn e2e_unstake_collect_retire_composed_arc() {
         0,
     );
     eprintln!(
-        "composed arc COMPLETE: unstake -> connect -> collect (remainder 0) -> \
+        "composed arc COMPLETE: unstake -> connect -> collect (one pass) -> \
          NothingLeft -> funded-gated retire on real-chain evidence — the gate \
          that had coverage without reach is now reached by the shipped verbs"
     );
