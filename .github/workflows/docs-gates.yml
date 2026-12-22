@@ -446,11 +446,12 @@ jobs:
         if: '!cancelled()'
         run: python3 scripts/bench/test_rpc_capture.py
 
-      - name: Check zone and volume decision tables
+      - name: Check zone, volume and fee decision tables
         if: '!cancelled()'
         run: |
           python3 scripts/bench/test_zone_table.py
           python3 scripts/bench/test_volume_table.py
+          python3 scripts/bench/test_fixed_fees.py
 
       - name: Run benchmark comparator tests
         # `scripts/bench/compare.py` decides the per-PR benchmark gate: which

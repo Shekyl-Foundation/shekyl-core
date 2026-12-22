@@ -67,6 +67,8 @@ fn alpha13_standard_matches_the_daemon_and_live_quotes() {
         };
         let daemon = fee_ladder_from(operands, params, relay).unwrap();
         let at = FeePoint {
+            #[cfg(test)]
+            floor: crate::fee_model::Floor::Current,
             already_generated: row.generated_atomic,
             volume,
             long_term_median: median,

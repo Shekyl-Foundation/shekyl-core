@@ -376,6 +376,8 @@ struct Block<'a> {
 impl<'a> Block<'a> {
     fn new(last: &LastBlock, economic: &'a EconomicParams, relay: &'a RelayPolicy) -> Self {
         let at = FeePoint {
+            #[cfg(test)]
+            floor: crate::fee_model::Floor::Current,
             already_generated: last.already_generated,
             volume: last.volume,
             long_term_median: last.medians.long_term_effective_median.to_raw(),
@@ -1023,6 +1025,8 @@ mod tests {
         )
         .expect("nothing burned");
         let at = FeePoint {
+            #[cfg(test)]
+            floor: crate::fee_model::Floor::Current,
             already_generated,
             volume,
             long_term_median: zone,
