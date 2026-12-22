@@ -3,6 +3,11 @@
 **Status:** Measured, awaiting Rick’s decisions. Read against
 `dev` at `90fc4d45b4` on 2026-12-21. No production changes.
 
+**Follow-up to #1956.** The [volume table](VOLUME_SIGNAL_DECISION_TABLE.md)
+adds N = 30 and 45 at comparable payment prices, compares cost ceilings
+for market holders and reports gains relative to the same miners'
+honest income. Read J with these zone choices.
+
 ## 1. Audit and predictions before the run, 2026-12-21
 
 The [rebase record](ECONOMICS_SIM_PRODUCTION_REBASE.md) §§5.33 and 5.36
