@@ -11,52 +11,6 @@
 //! counts the workflow file, not its test suite (the
 //! `transfer/transfer_pending_tx_tests.rs` pattern).
 
-/// The funding carries `amount + cover` with the cover strictly inside one
-/// rung (`ARCHIVAL_COVER_DRAW.md` §8): never the amount verbatim, never a
-/// full rung on top. The invariant, not a value: the draw is random. Red
-/// edit: return `Ok(amount)` from `funded_with_cover` and the first
-/// assertion fails.
-#[test]
-fn the_funding_carries_a_sub_rung_cover_on_top_of_the_amount() {
-    let rung = shekyl_archival_retention::archival_params().bond_floor_atomic;
-    let amount = AtomicUnits::from_raw(50_000);
-    for _ in 0..64 {
-        let funded = super::funded_with_cover(amount).expect("a live entropy source");
-        assert!(funded > amount, "{funded:?}: the cover must be positive");
-        assert!(
-            funded < AtomicUnits::from_raw(50_000 + rung),
-            "{funded:?}: the cover must stay under one rung"
-        );
-    }
-}
-
-/// The funding is one output to the persona being staked, carrying the
-/// funded amount, so its bond post spends one input from it (GF4b-2,
-/// `SINGLE_STAKE_ENTRY.md` SV-Q1). Red edit: push a second recipient in
-/// `stake_funding_request` and the count assertion fails.
-#[tokio::test(flavor = "multi_thread")]
-async fn the_funding_is_one_output_to_the_persona_being_staked() {
-    let (_tmp, engine) = crate::engine::test_support::staker_engine(3, 7).await;
-    let stake = engine.stake_handle().expect("a staker");
-    let handle = stake.mint_handle(PSlot::from_raw(3)).await.expect("mint");
-    let destination = stake
-        .persona_payment_destination(handle)
-        .await
-        .expect("the persona's payment keys");
-    let funded = AtomicUnits::from_raw(50_123);
-
-    let request = super::stake_funding_request(destination.clone(), funded);
-
-    assert_eq!(request.recipients.len(), 1, "one funding output");
-    assert_eq!(
-        request.recipients[0].destination,
-        TxDestination::OwnPersona(destination),
-        "the output pays the persona's keys, not an address"
-    );
-    assert_eq!(request.recipients[0].amount_atomic_units, funded);
-    assert_eq!(request.recipients[0].rid, None);
-}
-
 /// The stake error surface never carries persona funding amounts or
 /// gindexes (the most-logged-surface discipline): every numeric-bearing
 /// arm is reduced to its name, on BOTH the preflight sanitizer and the
@@ -92,59 +46,20 @@ fn funding_refusal_detail_is_amount_free() {
 }
 
 use super::*;
+use crate::engine::ShardChoice;
 use shekyl_curve_tree::{should_reanchor, BlockHash, CurveTreeRoot, REF_ANCHOR_AGE};
 use shekyl_types::BlockHeight;
 
-/// The posture is the conversion: Market has nothing to post until
-/// assignment exists, Foundation is CompleteTree with the empty-set
-/// *encoding*. These are the two facts `first_stake` must not re-derive
-/// inline — they live on [`StakePosture::planned`].
-#[test]
-fn market_posture_has_no_holdings_until_assignment_exists() {
-    assert!(matches!(
-        StakePosture::Market.planned(),
-        Err(StakeError::NoShardsAvailable)
-    ));
-}
-
+/// The Foundation posture is CompleteTree with the empty-set *encoding*.
 #[test]
 fn foundation_posture_is_complete_tree_with_the_empty_encoding() {
-    let planned = StakePosture::SupportCompleteTree
-        .planned()
-        .expect("foundation posts");
-    let holdings =
-        super::planned_holdings(&planned).expect("a complete tree has no shard list to refuse");
+    let holdings = super::planned_holdings(&PlannedPosture::SupportCompleteTree)
+        .expect("a complete tree has no shard list to refuse");
     assert_eq!(
         holdings.kind,
         shekyl_archival_retention::HoldingsKind::CompleteTree
     );
     assert!(holdings.shard_ids.is_empty());
-}
-
-/// F-2 (i): a stake request stamps `requested_at` via [`daemon_claimed_tip`]; the
-/// pscan `BlockSource::tip_height` path also routes through that same
-/// named function (see `block_source.rs`). This KAT pins that both
-/// modules name the same item.
-#[test]
-fn assemble_imports_named_daemon_claimed_tip() {
-    // `daemon_claimed_tip` is in scope in this module (assemble path) and
-    // is the body of `DaemonBlockSource::tip_height`.
-    // A rename that forked the two clocks would break this shared import.
-    let assemble_name =
-        std::any::type_name_of_val(&daemon_claimed_tip::<crate::engine::test_support::TestDaemon>);
-    let source_name = std::any::type_name_of_val(
-        &crate::engine::pscan::block_source::daemon_claimed_tip::<
-            crate::engine::test_support::TestDaemon,
-        >,
-    );
-    assert_eq!(
-        assemble_name, source_name,
-        "assemble and BlockSource must share one daemon_claimed_tip symbol"
-    );
-    assert!(
-        assemble_name.contains("daemon_claimed_tip"),
-        "unexpected tip-clock symbol name: {assemble_name}"
-    );
 }
 
 /// F-6: when ingest lags such that `should_reanchor` fires on the
@@ -201,6 +116,10 @@ use crate::engine::test_support::dummy_daemon;
 /// amount is weighed.
 const AMOUNT: shekyl_units::AtomicUnits = shekyl_units::AtomicUnits::from_raw(1_000_000_000);
 
+fn complete_tree(amount: shekyl_units::AtomicUnits) -> StakeRequest {
+    StakeRequest::SupportCompleteTree { amount }
+}
+
 /// This suite's deterministic seed (multiplier 3).
 fn fixed_seed() -> [u8; shekyl_crypto_pq::account::SEED_BYTES] {
     crate::engine::test_support::fixed_seed(3)
@@ -236,7 +155,7 @@ async fn first_stake_refuses_a_fresh_slot_off_the_cursor() {
     .into_wallet();
     let arc = StdArc::new(TokioRwLock::new(engine));
 
-    let err = Engine::stake_entry(arc, 7, AMOUNT, StakePosture::SupportCompleteTree)
+    let err = Engine::stake_entry(arc, 7, complete_tree(AMOUNT))
         .await
         .expect_err("off-cursor");
     assert!(
@@ -251,20 +170,12 @@ async fn first_stake_refuses_a_fresh_slot_off_the_cursor() {
     );
 }
 
-/// **The Market posture is a typed refusal, and it costs nothing**
-/// (`COMPLETETREE_ACTIVATION.md` D-3): shard assignment is an unbuilt
-/// round, so a market first-stake refuses `NoShardsAvailable` **on the
-/// cursor slot** — the slot a fresh stake is entitled to, so the refusal
-/// is the posture's and not a guard's — with no durable staker state
-/// written and no daemon round trip spent.
-///
-/// The dummy daemon is the negative control that makes "no daemon round
-/// trip" checkable rather than asserted: it points at a dead port, so a
-/// fee estimate would surface `FeeEstimate`, and a sweep would surface
-/// `Funding`/`State`. Getting `NoShardsAvailable` proves the refusal
-/// landed ahead of both.
+/// **A market stake its node never answers costs nothing**: the price and the
+/// shards are both the node's to say, so the refusal is the first read of it,
+/// the fee estimate, on the cursor slot, with no durable staker state
+/// written.
 #[tokio::test(flavor = "multi_thread")]
-async fn market_posture_refuses_before_any_daemon_work_or_durable_write() {
+async fn a_market_stake_the_node_never_answers_writes_nothing() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let base_path = tmp.path().join("wallet");
     let creds = Credentials::password_only(b"pw");
@@ -290,10 +201,11 @@ async fn market_posture_refuses_before_any_daemon_work_or_durable_write() {
     .into_wallet();
     let arc = StdArc::new(TokioRwLock::new(engine));
 
-    let err = Engine::stake_entry(arc.clone(), 0, AMOUNT, StakePosture::Market)
+    let market = StakeRequest::Market(ShardChoice::Amount(AMOUNT));
+    let err = Engine::stake_entry(arc.clone(), 0, market)
         .await
-        .expect_err("market staking has no shard to bond over yet");
-    assert!(matches!(err, StakeError::NoShardsAvailable), "got {err:?}");
+        .expect_err("no node answers, so nothing can be chosen or priced");
+    assert!(matches!(err, StakeError::FeeEstimate(_)), "got {err:?}");
 
     // W1-clean: the wallet is not a staker, no slot was recorded, and the
     // monotone cursor did not move. A refusal that had written any of
@@ -348,7 +260,7 @@ async fn staker_first_stake_takes_only_the_cursor_past_its_bonded_slots() {
         .await
         .expect("bonded persona id");
     let arc = StdArc::new(TokioRwLock::new(opened));
-    let err = Engine::stake_entry(arc.clone(), 3, AMOUNT, StakePosture::SupportCompleteTree)
+    let err = Engine::stake_entry(arc.clone(), 3, complete_tree(AMOUNT))
         .await
         .expect_err("a bonded slot on a staker");
     assert!(
@@ -387,6 +299,9 @@ async fn staker_first_stake_takes_only_the_cursor_past_its_bonded_slots() {
                 height: BlockHeight::from_raw(10),
                 p_canonical_id: persona_3,
                 post_kind: shekyl_wire::transaction::BOND_POST_KIND_JOINMARKET,
+                bonded_total: shekyl_units::AtomicUnits::from_raw(
+                    crate::ARCHIVAL_BOND_FLOOR_ATOMIC,
+                ),
             }],
             Vec::new(),
             Vec::new(),
@@ -406,7 +321,7 @@ async fn staker_first_stake_takes_only_the_cursor_past_its_bonded_slots() {
     .expect("reopen with evidence")
     .into_wallet();
     let arc = StdArc::new(TokioRwLock::new(opened));
-    let err = Engine::stake_entry(arc.clone(), 3, AMOUNT, StakePosture::SupportCompleteTree)
+    let err = Engine::stake_entry(arc.clone(), 3, complete_tree(AMOUNT))
         .await
         .expect_err("the serving persona's slot");
     assert!(
@@ -419,7 +334,7 @@ async fn staker_first_stake_takes_only_the_cursor_past_its_bonded_slots() {
         ),
         "got {err:?}"
     );
-    let err = Engine::stake_entry(arc.clone(), 4, AMOUNT, StakePosture::SupportCompleteTree)
+    let err = Engine::stake_entry(arc.clone(), 4, complete_tree(AMOUNT))
         .await
         .expect_err("the dummy daemon answers nothing");
     assert!(
@@ -475,7 +390,7 @@ async fn probe_adopted_slot_refuses_first_stake_before_pscan_corroboration() {
         "the sighting bridge survives the reopen (no seal to refute it)"
     );
     let arc = StdArc::new(TokioRwLock::new(opened));
-    let err = Engine::stake_entry(arc, 0, AMOUNT, StakePosture::SupportCompleteTree)
+    let err = Engine::stake_entry(arc, 0, complete_tree(AMOUNT))
         .await
         .expect_err("a sighted slot is never funded again");
     assert!(
@@ -613,7 +528,7 @@ async fn recovered_mid_session_first_stake_names_the_reopen_remedy() {
     );
 
     let arc = std::sync::Arc::new(tokio::sync::RwLock::new(engine));
-    let err = Engine::stake_entry(arc, 0, AMOUNT, StakePosture::SupportCompleteTree)
+    let err = Engine::stake_entry(arc, 0, complete_tree(AMOUNT))
         .await
         .expect_err("no actor is resident this session");
     assert!(
@@ -794,26 +709,12 @@ async fn apply_scan_result_adopts_a_cached_slot_and_advances_the_tip() {
 /// stake answers `-32603` and this fails.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_wallet_with_no_synced_block_is_refused_as_not_synced() {
-    use super::{bond_fee_estimates, refuse_unbondable, StakeError};
-    use crate::engine::traits::FeeEstimates;
-    use shekyl_rpc_client::FeeRate;
+    use super::{stake_layers, StakeError};
 
     let (_tmp, engine) = crate::engine::test_support::non_staker_engine(3);
-    let estimates = bond_fee_estimates(FeeEstimates {
-        economy: FeeRate::new(333).expect("economy"),
-        standard: FeeRate::new(1_332).expect("standard"),
-        high: FeeRate::new(66_666).expect("high"),
-    })
-    .expect("an honest snapshot");
-    let err = refuse_unbondable(
-        &engine.curve_tree,
-        &super::planned_holdings(&shekyl_engine_state::PlannedPosture::SupportCompleteTree)
-            .expect("a tree posture"),
-        estimates,
-        AMOUNT,
-    )
-    .await
-    .expect_err("a fresh wallet has no tip to price against");
+    let err = stake_layers(&engine.curve_tree)
+        .await
+        .expect_err("a fresh wallet has no tip to price against");
     assert!(matches!(err, StakeError::NotSynced), "got {err:?}");
 }
 
@@ -824,27 +725,13 @@ async fn a_wallet_with_no_synced_block_is_refused_as_not_synced() {
 /// read's error to `StakeError::NotSynced`, and this fails.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_tree_that_cannot_be_read_is_a_fault_not_an_unsynced_wallet() {
-    use super::{bond_fee_estimates, refuse_unbondable, StakeError};
-    use crate::engine::traits::FeeEstimates;
-    use shekyl_rpc_client::FeeRate;
+    use super::{stake_layers, StakeError};
 
     let (_tmp, engine) = crate::engine::test_support::non_staker_engine(3);
-    let estimates = bond_fee_estimates(FeeEstimates {
-        economy: FeeRate::new(333).expect("economy"),
-        standard: FeeRate::new(1_332).expect("standard"),
-        high: FeeRate::new(66_666).expect("high"),
-    })
-    .expect("an honest snapshot");
     engine.curve_tree.kill_and_wait_for_test().await;
-    let err = refuse_unbondable(
-        &engine.curve_tree,
-        &super::planned_holdings(&shekyl_engine_state::PlannedPosture::SupportCompleteTree)
-            .expect("a tree posture"),
-        estimates,
-        AMOUNT,
-    )
-    .await
-    .expect_err("a stopped tree cannot price a stake");
+    let err = stake_layers(&engine.curve_tree)
+        .await
+        .expect_err("a stopped tree cannot price a stake");
     match err {
         StakeError::State(detail) => assert!(
             detail.contains("tip could not be read") && detail.contains("Unavailable"),

@@ -16,9 +16,12 @@ use shekyl_address::Network;
 use shekyl_crypto_pq::account::MASTER_SEED_BYTES;
 use shekyl_crypto_pq::archival_p::derive_archival_p_keys;
 use shekyl_engine_file::WalletFile;
-use shekyl_engine_state::{LedgerIndexes, StakingBlock, WalletLedger};
+use shekyl_engine_state::{
+    LedgerIndexes, StakingBlock, WalletLedger, WalletLedgerError, PENDING_POST_BLOCK,
+};
 
 use crate::engine::error::{IoError, KeyError, OpenError};
+use crate::engine::pscan::pending_file::{open_pending_records, PendingFileError};
 use crate::engine::stake_engine::{PSlot, StakeEngineHandle, ARCHIVAL_PERSONA_LOOKAHEAD};
 use crate::engine::{Capability, DaemonClient, Engine, SoloSigner};
 
@@ -44,6 +47,7 @@ impl Engine<SoloSigner> {
         stake_intent: Option<StakeIntent>,
     ) -> Result<Self, OpenError> {
         let state_wrap_key = crate::engine::sealing_keys::state_wrap_key_from_wallet_file(&file);
+        refuse_another_versions_stakes(&file, &state_wrap_key)?;
 
         // A19: a send whose verdict never arrived — the process ended
         // between its dispatch save and the verdict — may already be on the
@@ -214,6 +218,7 @@ impl Engine<SoloSigner> {
         // `WSS-Q1`(a): the body store belongs to the stake actor, and only
         // a staker opens one. `file_kek` is wiped on the next line, so the
         // key is derived here, and only when a stake engine will spawn.
+        let stake_intent = stake_intent.or_else(|| unfunded_stake_intent(&file, &state_wrap_key));
         let opens_stake = ledger.staking.staking_enabled || stake_intent.is_some();
         let p_store_key =
             opens_stake.then(|| shekyl_p_store::derive_store_key(&file.opened_keys().file_kek));
@@ -389,13 +394,13 @@ impl Engine<SoloSigner> {
             tokio::sync::Mutex::new(crate::engine::submit_lifecycle::SubmitLifecycleDriver::new());
 
         Ok(Self {
-            persistence: file,
-            state_wrap_key,
+            persistence: std::sync::Arc::new(file),
+            state_wrap_key: std::sync::Arc::new(state_wrap_key),
             key,
             curve_tree,
             merge_view_secret,
             ledger,
-            pending,
+            pending: std::sync::Arc::new(pending),
             submit_driver,
             daemon,
             network,
@@ -460,13 +465,15 @@ impl Engine<SoloSigner> {
     ) -> Result<Option<PreparedStakeEngine>, OpenError> {
         // SA-R1-a (ARCHIVAL_STAKE_ACTIVATION_PLAN.md §5.6/§5.7, RATIFIED):
         // first-stake needs a spawned StakeEngine to assemble against BEFORE
-        // `persist_bond_record` flips `staking_enabled`, so the gate admits a
-        // transient first-stake intent. Pin (firewall gate): the intent is
-        // NEVER persisted — it is set only by the credentialed `stake` RPC's
-        // open-with-intent parameter and is `None` in every other open. An
-        // aborted first-stake (spawn without persist) leaves only transient
-        // derivation, dropped when the actor dies at close; the durable
-        // staker state is exactly what `persist_bond_record` writes.
+        // `record_bond` flips `staking_enabled`, so the gate admits a
+        // transient first-stake intent. Pin (firewall gate): the flag is
+        // NEVER persisted. The intent is set by the credentialed `stake`
+        // RPC's open-with-intent parameter, or read from a stake its owner
+        // saved and that is not funded yet ([`unfunded_stake_intent`]), and
+        // is `None` in every other open. An aborted first-stake (spawn
+        // without a saved stake) leaves only transient derivation, dropped
+        // when the actor dies at close; the durable staker state is exactly
+        // what `record_bond` writes.
         if !staking.staking_enabled && stake_intent.is_none() {
             return Ok(None);
         }
@@ -547,7 +554,7 @@ impl Engine<SoloSigner> {
         // the P-scan before the plan can reserve it, and an activation must
         // not wipe the elect's keys mid-bootstrap. If the first-stake aborts,
         // the tag dies with the actor (transient); durable bondedness remains
-        // solely `persist_bond_record`'s write.
+        // solely `record_bond`'s write.
         if let Some(intent) = stake_intent {
             bonded.insert(intent.slot());
         }
@@ -732,26 +739,68 @@ fn load_open_staking_evidence(
         .map(|r| r.p_slot.to_raw())
         .collect();
     let live_bonded = crate::engine::staking_read::live_bonded_personas(&state);
-    let pending_slots: std::collections::BTreeSet<u32> = match file
-        .open_pending_posts(state_wrap_key.as_bytes())
-        .map_err(|e| format!("pending seal read failed: {e}"))?
-    {
-        Some(bytes) => {
-            shekyl_engine_state::pending_post_block::PendingPostBlock::from_postcard_bytes(&bytes)
-                .map_err(|e| format!("pending seal decode failed: {e}"))?
-                .stake_slots()
-                .into_iter()
-                .map(shekyl_types::PSlot::to_raw)
-                .collect()
-        }
-        None => std::collections::BTreeSet::new(),
-    };
+    let pending_slots: std::collections::BTreeSet<u32> =
+        open_pending_records(file, state_wrap_key.as_bytes())
+            .map_err(|e| format!("pending seal read failed: {e}"))?
+            .map(|block| block.stake_slots())
+            .unwrap_or_default()
+            .into_iter()
+            .map(shekyl_types::PSlot::to_raw)
+            .collect();
     Ok(Some(OpenStakingEvidence {
         evidence,
         pending_slots,
         retired_slots,
         live_bonded,
     }))
+}
+
+/// Refuse a wallet whose stakes in progress another version wrote (Rick,
+/// 2026-12-19). The file exists only while something in it is live, so this
+/// wallet can neither finish that nor see it, and going on as if it were not
+/// there would spend what it reserves. Every wallet is asked, not a staker's
+/// alone: a stake that is not funded yet has set no staking flag.
+///
+/// Any other fault of the file is left to the callers that read it.
+fn refuse_another_versions_stakes(
+    file: &WalletFile,
+    state_wrap_key: &crate::engine::sealing_keys::StateWrapKey,
+) -> Result<(), OpenError> {
+    match open_pending_records(file, state_wrap_key.as_bytes()) {
+        Err(PendingFileError::Codec(WalletLedgerError::UnsupportedBlockVersion {
+            block: PENDING_POST_BLOCK,
+            file: found,
+            binary: expected,
+        })) => Err(OpenError::PendingStakeVersionUnsupported {
+            path: file.pending_path().to_path_buf(),
+            found,
+            expected,
+        }),
+        _ => Ok(()),
+    }
+}
+
+/// The slot of a stake an earlier session saved and did not fund
+/// (`MARKET_STAKE_ENTRY.md` SL-D11). Its persona is derived at this open, so
+/// the stake can gather, be confirmed and be funded; `staking_enabled` is not
+/// set until its funding is recorded.
+///
+/// A pending file that cannot be read is logged and opens without the stake,
+/// and every staking call names that file's fault. One of another version
+/// never reaches here ([`refuse_another_versions_stakes`]).
+fn unfunded_stake_intent(
+    file: &WalletFile,
+    state_wrap_key: &crate::engine::sealing_keys::StateWrapKey,
+) -> Option<StakeIntent> {
+    match open_pending_records(file, state_wrap_key.as_bytes()) {
+        Ok(block) => block?
+            .unfunded()
+            .map(|stake| StakeIntent::for_slot(stake.p_slot)),
+        Err(error) => {
+            warn!(%error, "open: a stake waiting to be funded could not be looked for");
+            None
+        }
+    }
 }
 
 #[cfg(all(test, feature = "conformance"))]

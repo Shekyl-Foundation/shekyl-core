@@ -22,11 +22,16 @@
 #
 #   1. `WalletFile::save_pending_posts` (`rust/shekyl-engine-file/src/handle.rs`)
 #      is the sole writer of `.wallet.pending` and the sole
-#      `encode_payload(PayloadKind::PendingPostBlockPostcard, ..)` site.
+#      `encode_payload(PayloadKind::PendingPostBlockPostcard, ..)` site, and
+#      `WalletFile::remove_pending_posts` its sole remover (the file exists
+#      only while it holds a live entry; Rick, 2026-12-19).
 #   2. The driver's locked `PendingPostStore` path — the production
 #      `PendingSealStore` impl in
-#      `rust/shekyl-engine-core/src/engine/pscan/start.rs` — is the sole
-#      production caller of that writer.
+#      `rust/shekyl-engine-core/src/engine/pscan/pending_file.rs` — is the
+#      sole production caller of that writer and that remover.
+#
+# The endings' file, `.wallet.outcomes`, is the other half of the same save
+# and is pinned the same way.
 #
 # Escape hatch: a line carrying the marker `pending-post-write-allow` is
 # exempt (for a genuinely-benign, reviewed use). The marker forces the
@@ -48,7 +53,7 @@ FAIL=0
 
 HANDLE="rust/shekyl-engine-file/src/handle.rs"
 PAYLOAD="rust/shekyl-engine-file/src/payload.rs"
-SEAL_STORE="rust/shekyl-engine-core/src/engine/pscan/start.rs"
+SEAL_STORE="rust/shekyl-engine-core/src/engine/pscan/pending_file.rs"
 
 # Path-exact exemption regexes: the exemption filters below anchor an
 # alternation of these paths as `^(<file>|<file>):`. The paths contain `.`
@@ -95,42 +100,52 @@ fi
 
 # -- Invariant 2: sole production caller of the writer -----------------------
 #
-# `.save_pending_posts(` may appear only in handle.rs (the definition and the
-# file layer's own tests) and in the driver's production `PendingSealStore`
-# impl (start.rs). A caller anywhere else is a second write path around the
-# locked `PendingPostStore` — the writer-discipline breach gate 11 exists to
-# catch at commit time, not at audit time.
-CALLER_PATTERN='\.save_pending_posts\('
-if CALLER_STRAYS="$(rg -n "$CALLER_PATTERN" rust/ --glob '*.rs' \
-  | rg -v 'pending-post-write-allow' \
-  | rg -v "^(${HANDLE_RE}|${SEAL_STORE_RE}):")"; then
-  echo "FAIL: save_pending_posts caller outside the locked PendingPostStore path" >&2
-  echo "  (sole production caller: the PendingSealStore impl in $SEAL_STORE)" >&2
-  echo "$CALLER_STRAYS" >&2
-  FAIL=1
-fi
+# Each of the four methods may be called only in handle.rs (the definition
+# and the file layer's own tests) and in the production `PendingSealStore`
+# impl (pending_file.rs). A caller anywhere else is a second write path around
+# the locked `PendingPostStore` — the writer-discipline breach gate 11 exists
+# to catch at commit time, not at audit time. A remover is a writer: a file
+# removed outside the lock loses what another writer has just sealed.
+for METHOD in save_pending_posts remove_pending_posts \
+  save_staking_outcomes remove_staking_outcomes; do
+  CALLER_PATTERN="\\.${METHOD}\\("
+  if CALLER_STRAYS="$(rg -n "$CALLER_PATTERN" rust/ --glob '*.rs' \
+    | rg -v 'pending-post-write-allow' \
+    | rg -v "^(${HANDLE_RE}|${SEAL_STORE_RE}):")"; then
+    echo "FAIL: ${METHOD} caller outside the locked PendingPostStore path" >&2
+    echo "  (sole production caller: the PendingSealStore impl in $SEAL_STORE)" >&2
+    echo "$CALLER_STRAYS" >&2
+    FAIL=1
+  fi
 
-# Positive control: the production delegation must exist in start.rs.
-if ! rg -q "$CALLER_PATTERN" "$SEAL_STORE"; then
-  echo "FAIL: positive control — no save_pending_posts delegation in $SEAL_STORE" >&2
-  echo "  (if the production PendingSealStore impl moved, update this gate)" >&2
-  FAIL=1
-fi
+  # Positive control: the production delegation must exist.
+  if ! rg -q "$CALLER_PATTERN" "$SEAL_STORE"; then
+    echo "FAIL: positive control — no ${METHOD} delegation in $SEAL_STORE" >&2
+    echo "  (if the production PendingSealStore impl moved, update this gate)" >&2
+    FAIL=1
+  fi
+done
 
 # -- Invariant 3: no raw write to the pending file ----------------------------
 #
 # The seal commits through `atomic_write_file(&self.pending_path, ..)` inside
 # save_pending_posts — exactly once. Any other write against `pending_path`
 # (a second atomic_write_file, an fs::write, a File::create) is a split write.
-ATOMIC_HITS="$(rg -c 'atomic_write_file\(&self\.pending_path' "$HANDLE" || true)"
-if [[ "${ATOMIC_HITS:-0}" -ne 1 ]]; then
-  echo "FAIL: expected exactly one atomic_write_file(&self.pending_path) in $HANDLE, found ${ATOMIC_HITS:-0}" >&2
-  FAIL=1
-fi
-RAW_WRITE_PATTERN='(fs::write|File::create|OpenOptions)[^\n]*pending_path'
+# The removal is `remove_sibling(&self.pending_path)`, exactly once too. The
+# endings' file follows the same rule.
+for TARGET in pending_path outcomes_path; do
+  for CALL in atomic_write_file remove_sibling; do
+    HITS="$(rg -c "${CALL}\\(&self\\.${TARGET}" "$HANDLE" || true)"
+    if [[ "${HITS:-0}" -ne 1 ]]; then
+      echo "FAIL: expected exactly one ${CALL}(&self.${TARGET}) in $HANDLE, found ${HITS:-0}" >&2
+      FAIL=1
+    fi
+  done
+done
+RAW_WRITE_PATTERN='(fs::write|fs::remove_file|File::create|OpenOptions)[^\n]*(pending_path|outcomes_path)'
 if RAW_WRITES="$(rg -n "$RAW_WRITE_PATTERN" rust/ --glob '*.rs' \
   | rg -v 'pending-post-write-allow')"; then
-  echo "FAIL: raw write against pending_path (bypasses the crash-atomic seal)" >&2
+  echo "FAIL: raw write against pending_path or outcomes_path (bypasses the crash-atomic seal)" >&2
   echo "$RAW_WRITES" >&2
   FAIL=1
 fi

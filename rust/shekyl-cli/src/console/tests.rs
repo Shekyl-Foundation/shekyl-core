@@ -315,6 +315,7 @@ pub(crate) fn daemon_status_value(count: u64) -> serde_json::Value {
     value["sync_connector"] = serde_json::json!(["clearnet"]);
     value["tor_quiet"] = serde_json::Value::Null;
     value["tor"] = serde_json::Value::Null;
+    value["clock_behind"] = serde_json::Value::Null;
     value
 }
 
@@ -335,6 +336,7 @@ const STATUS_PART_KEYS: &[&str] = &[
     "disk_free",
     "data_size",
     "randomx_cache_places",
+    "clock_behind",
     "revision",
     "peer_outbound_count",
     "peer_inbound_count",
@@ -1353,6 +1355,37 @@ fn the_status_line_reads_the_way_the_daemon_has_always_printed_it() {
         out.contains(", RandomX cache places 1 (at most 256 MiB)"),
         "{out}"
     );
+}
+
+/// **A node whose clock appears to be behind says so**, by about how much
+/// and on which computer; one whose clock does not, and one that withholds
+/// Status, say nothing of it.
+///
+/// Red edit: drop the line from `show_status`.
+#[test]
+fn a_node_with_a_slow_clock_says_so_in_its_status() {
+    let status = |value: serde_json::Value| {
+        let address = route_server(vec![
+            (rpc::<wire::DaemonStatus>(), rpc_result(value)),
+            (
+                rpc::<wire::MineStatus>(),
+                mining_reply(true, speed(2500, 1), None),
+            ),
+        ]);
+        run(&["daemon", "status"], Some(&address)).expect("renders")
+    };
+    let mut slow = daemon_status_value(100);
+    slow["clock_behind"] = serde_json::json!(84_600);
+    let out = status(slow);
+    assert!(
+        out.contains("The node's clock appears to be about 23.5 hours behind"),
+        "{out}"
+    );
+    assert!(out.contains("on the node's computer"), "{out}");
+    for quiet in [daemon_status_value(100), status_withheld(100)] {
+        let out = status(quiet);
+        assert!(!out.contains("clock"), "{out}");
+    }
 }
 
 /// Eight hashes in ten seconds is 0.80 H/s.

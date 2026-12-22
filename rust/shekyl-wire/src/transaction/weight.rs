@@ -489,6 +489,37 @@ pub const MAX_BLOCK_TXS: usize = {
 // The figure at the provisional maximum block weight: 4,000,000 / 13,198.
 const _: () = assert!(MAX_BLOCK_TXS == 303);
 
+include!(concat!(env!("OUT_DIR"), "/reference_window_generated.rs"));
+
+/// The most transactions any node's pool holds: CEN-M10's limit at the
+/// maximum block weight over the lightest transaction's weight.
+///
+/// The pool's limit is the reference window's blocks at the block weight
+/// limit in force (`shekyl_mempool::Limits::of_block_limit`), and no limit in
+/// force passes
+/// [`BLOCK_WEIGHT_MAX_BYTES`](shekyl_economics::BLOCK_WEIGHT_MAX_BYTES).
+/// Taken at that maximum and not at the tip's limit, it holds whatever the
+/// chain does: a pool whose limit has just shrunk may still hold what a
+/// posted template lists, and two nodes at different tips have different
+/// limits. A pool refill request (2010) names at most this many.
+/// `shekyl-mempool`'s tests hold this to its own limit.
+pub const MAX_POOL_TXS: usize = {
+    let max = match GENERATED_REFERENCE_BLOCK_MAX_AGE
+        .checked_mul(shekyl_economics::BLOCK_WEIGHT_MAX_BYTES)
+    {
+        Some(weight) => weight / MIN_TX_WEIGHT as u64,
+        None => panic!("the pool's largest weight passes u64"),
+    };
+    assert!(max <= 4_294_967_295);
+    #[allow(clippy::cast_possible_truncation)]
+    let max = max as usize;
+    max
+};
+
+// The figure at the provisional maximum block weight: 100 blocks of
+// 4,000,000 over 13,198.
+const _: () = assert!(MAX_POOL_TXS == 30_307);
+
 const _: () = {
     let Some(lightest_post) = BesideSpend::new(1, pqc_auth_weight()) else {
         panic!("a one-byte vin is a vin")

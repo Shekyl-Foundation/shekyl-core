@@ -2,8 +2,8 @@
 
 **Status:** R1 — **RULED 2026-10-09** (Rick). Design of record. It
 authorizes no implementation; slices are authorized one at a time (§13).
-One question is open: `RT-O38`, the node's progress record, **PROPOSED
-2026-12-20** (§10).
+`RT-O38`, the node's progress record, is **RULED 2026-12-21** (§10); its
+slice, `RT-W16`, is authorized and not built (§13).
 RT-W8 and RT-W9 have landed (RT-W9 on 2026-10-25); no listener is built.
 §3's rulings were given on 2026-10-08 and 2026-10-09; §4–§8 (mechanism,
 failure modes, keys, authorization, listeners, tunnel) were ratified whole
@@ -27,7 +27,7 @@ clatter name their own commit (§4.1).
 [`RPC_TRANSPORT_POSTURE.md`](RPC_TRANSPORT_POSTURE.md) (R0): rulings
 `RT-10…RT-16`; open items `RT-O5…RT-O15`, every one now ruled (RT-O5 and
 RT-O5′ into RT-15; RT-O9 in four parts, `RT-O9.1`…`RT-O9.4`); probes
-`RT-P4…RT-P9`; slices `RT-W8…RT-W15`. RT-O11…RT-O15 are the RT-W8
+`RT-P4…RT-P9`; slices `RT-W8…RT-W16`. RT-O11…RT-O15 are the RT-W8
 pre-flight's. `RT-O16…RT-O22` are the RT-W9 pre-flight's
 ([`RPC_CHANNEL_RT_W9_PREFLIGHT.md`](../completed/RPC_CHANNEL_RT_W9_PREFLIGHT.md)),
 ruled 2026-10-11. `RT-O16`, `RT-O18`, `RT-O20` and the sequencing half of
@@ -38,7 +38,8 @@ by the daemon-configuration cutover and ruled 2026-10-14. `RT-O28` and
 `RT-O30…RT-O36` are the RT-W10 pre-flight's
 ([`RPC_CHANNEL_RT_W10_PREFLIGHT.md`](RPC_CHANNEL_RT_W10_PREFLIGHT.md)),
 ruled 2026-10-25. `RT-O37` is RT-W11's (§6.3), ruled 2026-11-15. `RT-O38`
-is the progress record (§10), proposed 2026-12-20, with its probe `RT-P11`.
+is the progress record (§10), ruled 2026-12-21, with its probe `RT-P11`
+and its slice `RT-W16`.
 Slice `RT-W15` is the daemon console's move to `shekyl-cli` (§13). No new
 family (rule 194).
 **Decision authority:** Rick.
@@ -1262,6 +1263,12 @@ drives it):
   - **Timing stays visible** — when a connection opens and how long a burst
     lasts. Cover traffic is out of scope. *Rule-21 reopen:* a measured
     timing correlation on a real wallet leg.
+  - **The channel is not a connector** (Rick, 2026-12-21, with `RT-O38`).
+    It joins an operator to their own node. It is not one of the
+    connectors `WIRE_SIZE_SYSTEM.md` `WSZ-0` puts one link layer under, so
+    that link layer and shaped cover do not apply to it, and cover traffic
+    stays out of scope here. The channel keeps its own record layer, and
+    the progress record (`RT-O38`, §10) is one of its records.
 
 ### 4.5 Failure modes (rule 82)
 
@@ -2665,7 +2672,7 @@ the settings are written. The launch-recipe gate holds the macOS files
 | RT-P8 | Windows: does RT-15's same-user pipe and RT-16's service shape hold on a real box? | Windows lane, on the built daemon: (1) the GUI dials its `shekyld` child through the rendezvous file and the peer check passes; (2) another user's pipe pre-created under a guessed daemon-style name has no effect on startup or dial; (3) a same-user client in a second logon session is refused by the pipe and the client reports it from the rendezvous without dialling; (4) every Windows-side caller of the daemon RPC (GUI backend including its mining control, `shekyld <command>`, the wallet stack) is named with its leg; (5) per-service virtual account: network access, restricted service-SID type, minimal required-privilege list, the bundled Tor as its child; (6) the `%ProgramData%` data home is created with its owner and protected DACL in one `CreateDirectoryW` call, reads back as admitting the service account and Administrators only, and an unelevated process racing the creation cannot place an entry inside; (7) the side-by-side refusal between the two modes; (8) the service's rendezvous record, a value under `HKLM\SOFTWARE\Shekyl\Rendezvous` (Rick, 2026-11-18, replacing the 2026-11-14 directory): the installer creates the key once, with the service account, owned by Administrators or SYSTEM, readable by every account, writable by the service account, Administrators and SYSTEM only; the daemon refuses a missing or exposed key; an unelevated user reads the record and cannot write it; a reader holding the key does not stop a publish or a removal; a client denied the record reports an access failure, not "not running" | RT-15, RT-16; RT-W10; RT-W14 |
 | RT-P9 | How long does the handshake take on a real network leg to the floor device, over Tor and over a LAN? | The real handshake, mac1 and the budget in place, one TCP connection per sample from the development workstation to a daemon role on the floor device: through Tor to a temporary onion service, each connection on its own circuit, and directly over the LAN, 300 each. Each side stamps each message; the daemon's clock starts at `accept`. **Registered and run 2026-10-20** ([`rt_p9_handshake_round_trips_20261020.md`](../benchmarks/rt_p9_handshake_round_trips_20261020.md)), with the derivation fixed before the run: each deadline is twice the onion leg's 99th percentile from `accept`, rounded up to a whole second, the LAN figure beside it. **Attempt 2 met its gates:** message 1 within 4 s (onion p99 1,803.4 ms; LAN 0.7 ms), the whole handshake within 11 s (onion p99 5,231.9 ms; LAN 8.6 ms). Attempt 1 was void: the client looped without pause on the LAN and the handshake budget dropped part of it, as designed | The message-1 deadline and the whole-handshake deadline (derived from this, not chosen) |
 | RT-P10 | Is the tunnel's pool, `SESSIONS_PER_CLIENT` sessions with extras closing after `EXTRA_SESSION_IDLE`, the right size under load? | Tunnels on a build VM against a regtest daemon on the floor device, through a loopback consumer that does not keep HTTP connections alive, at stepped request rates: requests per second served, each consumer's wait from its connect, the sessions the tunnel opens (counted by a forwarder before the daemon), and the daemon's CPU; a two-key arm, a churn series, bursts that must show no reset, and held strangers whose memory and descriptors are the input to `rpc-connections-max`'s share. **Registered 2026-12-11** ([`rt_p10_tunnel_pool_load_20261211.md`](../benchmarks/rt_p10_tunnel_pool_load_20261211.md), BA-T51; pass lines ruled 2026-12-10 and 2026-12-11), with the handshake's daemon cost re-measured at rustc 1.97.1 on the same claim | `SESSIONS_PER_CLIENT`, `EXTRA_SESSION_IDLE` |
-| RT-P11 | How long can a healthy onion leg deliver nothing? (`RT-O38`, §10) | On an onion leg to the floor device, a record sent every `PROGRESS_INTERVAL` for several hours, from several client hosts: the gaps between arrivals, and the node's CPU for sending them; and the whole first silence (the request's last record sent to the first progress record's arrival) for a submission and for the largest ordinary request a client sends. **Not run**; registered 2026-12-20 with `RT-O38`, and run only once that is ruled | `PROGRESS_INTERVAL`, `PROGRESS_MISSED` |
+| RT-P11 | How long can a healthy onion leg deliver nothing? (`RT-O38`, §10) | On an onion leg to the floor device, a record sent every `PROGRESS_INTERVAL` for several hours, from several client hosts: the gaps between arrivals, and the node's CPU for sending them; and the whole first silence (the request's last record sent to the first progress record's arrival) for a submission and for the largest ordinary request a client sends. **Not run**; registered 2026-12-20 with `RT-O38` (ruled 2026-12-21). It is run before `RT-W16` lands, and sets `PROGRESS_MISSED` by the rule fixed in §10 before the run: the longest first silence or later gap, plus one `PROGRESS_INTERVAL` | `PROGRESS_INTERVAL`, `PROGRESS_MISSED` |
 
 ---
 
@@ -2950,7 +2957,7 @@ each other row says why the device does not enter it.
 
 ## 10. Open items
 
-Every item but RT-O38 is ruled; it is the last in this section. What message 4 carries is RT-O30 (§6.2),
+Every item is ruled; RT-O38 is the last in this section. What message 4 carries is RT-O30 (§6.2),
 ruled 2026-10-25 with the rest of the RT-W10 pre-flight's questions.
 
 - **RT-O30…RT-O36 — the RT-W10 pre-flight's questions. RULED 2026-10-25**
@@ -3092,7 +3099,7 @@ ruled 2026-10-25 with the rest of the RT-W10 pre-flight's questions.
   2026-10-25:** the time-bound message 1 is not built; it is out of scope
   (§12).
 
-### RT-O38 — PROPOSED 2026-12-20: the node's progress record
+### RT-O38 — RULED 2026-12-21: the node's progress record
 
 **The question.** How does a caller waiting for an answer know that its
 node is still there?
@@ -3107,7 +3114,7 @@ session nobody uses, and it ends a wait for an answer that never comes
 (§6.3). The longest call, `shard_show`, is sized to fit under it.
 
 **The constraints** (Rick, 2026-12-20). They are fixed. The design below
-is proposed inside them.
+was proposed inside them and is ruled as proposed (Rick, 2026-12-21).
 
 1. The record is part of the channel. The node's call dispatcher sends it
    during any call still running. No method sends one or knows of it.
@@ -3120,7 +3127,12 @@ is proposed inside them.
 Once records exist, the idle's only job is to give back a session nobody
 uses.
 
-**Default (proposed).**
+**Scope** (Rick, 2026-12-21). The RPC channel joins the operator to their
+own node and is not a connector under `WIRE_SIZE_SYSTEM.md` `WSZ-0`.
+Shaped cover and the link layer do not apply to it, and §4.4's cover out
+of scope stands.
+
+**The design.**
 
 1. **Who sends, and when.** The node's side of a channel session sends a
    progress record every `PROGRESS_INTERVAL` from the request's last
@@ -3187,8 +3199,10 @@ uses.
    whose progress write stalls still completes, and its session is counted
    until it has.
 
-**Open question 1: the interval.** Proposed: `PROGRESS_INTERVAL` 30
-seconds and `PROGRESS_MISSED` 90 seconds, both Assumptions until measured.
+**The interval** (ruled). `PROGRESS_INTERVAL` is 30 seconds and
+`PROGRESS_MISSED` 90 seconds, both Assumptions. RT-P11 is run before the
+slice lands and sets `PROGRESS_MISSED` by the rule at the end of this
+item, which was fixed before the run.
 
 - 30 seconds is the limit a call has when its caller names none
   (`CALL_WITHIN`). A call that ends inside it never sends a record, so
@@ -3202,7 +3216,7 @@ seconds and `PROGRESS_MISSED` 90 seconds, both Assumptions until measured.
 - What is not known: how long a live onion leg can deliver nothing. RT-P9
   timed a handshake's round trips, not a quiet stream's gaps. If gaps over
   90 seconds occur on a healthy leg, `PROGRESS_MISSED` cuts live calls.
-  **RT-P11** (registered here, not run): on an onion leg to the floor
+  **RT-P11** (registered here, run before the slice lands): on an onion leg to the floor
   device, the gaps between records sent every `PROGRESS_INTERVAL` for
   several hours, from several client hosts, and the node's CPU for
   sending them; and the whole first silence, from the request's last
@@ -3212,12 +3226,13 @@ seconds and `PROGRESS_MISSED` 90 seconds, both Assumptions until measured.
   longest later gap, plus one `PROGRESS_INTERVAL` as margin. The margin is
   fixed here, before the run.
 
-**Open question 2: the version bump.** An old client refuses a record it
-does not know, and that ends its session. An old node sends none, and a
-client that expected them would end every long call. So each side has to
-say what it does, before the first request.
+**The version** (ruled): a clean break to `shekyl/rpc-channel-v2`, with no
+mixed-version operation. An old client refuses a record it does not know,
+and that ends its session. An old node sends none, and a client that
+expected them would end every long call. So each side has to say what it
+does, before the first request.
 
-- *Proposed:* the prologue becomes `shekyl/rpc-channel-v2`, and every
+- *Ruled:* the prologue becomes `shekyl/rpc-channel-v2`, and every
   session of that version reads and sends progress records. A peer of the
   other version then fails at message 1, which §4.5 already has a row
   for: the client is told to check its bundle, the network and the
@@ -3225,17 +3240,16 @@ say what it does, before the first request.
   wallets that reach it update together.
   The cost is a new registered string and the handshake's known answers
   made again.
-- *Not proposed: a new version of the 16-byte payload alone* (messages 3
+- *Not taken: a new version of the 16-byte payload alone* (messages 3
   and 4, RT-O30, RT-O31). A node refuses a payload version it does not
   read by closing after message 3, and a client reads that close as "the
   node has not enrolled this client" (§4.5). The person would be sent to
   enroll a key that is enrolled.
-- *If the two versions must work together,* the payload's version 2
-  carries one byte that says "progress records", and both payload
-  versions are read. Records flow, and `PROGRESS_MISSED` applies, only
-  when both sides said so; with an older peer a session behaves as it does
-  today, idle included. That keeps two behaviours alive in every client
-  and node until version 1 is dropped.
+- *Refused: the two versions working together.* The payload's version 2
+  would carry one byte that says "progress records", with both payload
+  versions read, and records flowing only when both sides said so. That
+  keeps two behaviours alive in every client and node until version 1 is
+  dropped.
 - *How the record is told from the others* is part of this question,
   because the three classes leave no free small record: occupancy 0 in the
   smallest class is the close record, occupancy 0 in the largest is a
@@ -3248,11 +3262,18 @@ say what it does, before the first request.
   | Occupancy 0 in the middle class | 16,401 bytes | No change to `shekyl-noise`; 31 times the bytes, 1.9 MB for a whole `shard_show` |
   | A fourth class | Its own | Every class index a peer holds moves, or the table stops being ordered by size (RT-O20) |
 
-  Proposed: the first. It has not been checked against `shekyl-noise`'s
-  vectors or the P2P framer that shares its direction types.
+  Ruled: the first. The record is the reserved occupancy value in the
+  smallest class, 529 bytes. The value is 65,535 (`u16::MAX`), the one
+  the slice takes of the two the ruling leaves; the bytes after the
+  occupancy are zero, checked as any record's pad is. 65,534 stays
+  refused in every class, and so does 65,535 in the two larger classes.
+  Three build conditions come with it:
+  - new known answers in `shekyl-noise`;
+  - a test that the P2P framer, which shares its direction types, refuses
+    the value;
+  - a test that a progress record out of place ends the session.
 
-**Open question 3: whether a record carries the attempt number.**
-Proposed: no. A record carries nothing.
+**The attempt number** (ruled): none. A record carries nothing.
 
 - A number that a method supplies breaks constraint 1, and a caller would
   read it as progress, which constraint 2 says a record is not.
@@ -3285,11 +3306,13 @@ Proposed: no. A record carries nothing.
   node's hang-up watch reads as the next request (§6.3). Not proposed: the
   node already learns of a dead client from the path's end.
 
-**Decided by.** Rick. The ruling names the slice that builds it; nothing is
-built before it.
+**The slice** (Rick, 2026-12-21) is `RT-W16` (§13). Its order is part of
+the ruling: it starts with the inventory of item 4 and that inventory's
+failing test, and gives `Pool::send` a limit of its own, before any
+progress record is sent.
 
-**Falsifier of a silent land.** `rg 'PROGRESS_INTERVAL|PROGRESS_MISSED|rpc-channel-v2' rust/`
-returns a line before this question is RULED.
+**Not built.** `rg 'PROGRESS_INTERVAL|PROGRESS_MISSED|rpc-channel-v2' rust/`
+returns nothing until `RT-W16` lands.
 
 ---
 
@@ -3482,3 +3505,4 @@ not only the daemon's owner.
 | RT-W13 | The check that §11.2 is empty: every row gone, no reader of a deleted flag or field left | lands with RT-W10; re-run after RT-W12 and RT-W14 | **authorized 2026-12-06** (Rick). After RT-W12: §11.2 holds RT-W14's row alone, and no name RT-W12's pull requests or the one-latch pair deleted is read anywhere in core or the GUI wallet (the sweep and its command are in the [RT-W12 pre-flight](RPC_CHANNEL_RT_W12_PREFLIGHT.md#acceptance-and-the-rt-w13-sweep-2026-12-11)). After RT-W14 (2026-12-18): §11.2 is empty, and no name RT-W14's merges deleted is read in core or the GUI wallet ([RT-W14 pre-flight](RPC_CHANNEL_RT_W14_PREFLIGHT.md#51-the-record-2026-12-18)) |
 | RT-W14 | Service mode (RT-16): the declared-mode switch; console key and its offline reset; enroll at install; machine-wide rendezvous (on Windows a value under `HKLM\SOFTWARE\Shekyl\Rendezvous`: the installer creates the key once, together with the service account, with its final DACL, owner Administrators or SYSTEM, every account may read, only the service account, Administrators and SYSTEM may write, and no installer amends an existing key's DACL; the daemon checks it and never creates it; §7.1, Rick 2026-11-18); Windows service under a virtual account and its installer step (service first, fresh data home never adopted, inheritance broken); Linux unit under a dedicated user; machine-wide data home and ACL; Tor as the service's child; side-by-side refusal | RT-W10, RT-P8, the Rust process entry (the daemon-configuration cutover, PR #1066) | **authorized 2026-12-10** (Rick); design and steps in [`RPC_CHANNEL_RT_W14_PREFLIGHT.md`](RPC_CHANNEL_RT_W14_PREFLIGHT.md), with one subkey per network under `Rendezvous` on Windows (ruled 2026-12-10); RT-P8 items 5–8 hold the label on its Windows steps |
 | RT-W15 | R8: `shekyl-cli` serves the daemon console (`INPUT_GRAMMAR.md` §13), on `shekyl-rpc-client` and `shekyl-rpc-types` (RK-D1, `RPC_WIRE.md`); the Rust console's renderers move into it with their tests; its private HTTP client, its reply types and its free-text status matching go; the C++ console, `shekyld <command>`'s client mode and `rpc_client.h` are deleted | — | **LANDED 2026-11-03** (PR #1259). A refusal is the error class and the diagnostic code. The daemon client now posts on the owner's leg or an enrolled channel, and the wallet session's agent is the transport's `wallet_http` (RT-W12). |
+| RT-W16 | The node's progress record (`RT-O38`, §10). In this order: the inventory that every way a client sends a request on a channel names a time limit, with the test that fails when one does not; a limit of its own for `Pool::send`; then the record (the reserved occupancy value in the smallest class, 529 bytes), sent by the node's side of a session every `PROGRESS_INTERVAL` while a call runs, and the client's `PROGRESS_MISSED` limit on silence; the prologue `shekyl/rpc-channel-v2`, with no mixed-version operation. Build conditions: new known answers in `shekyl-noise`; a test that the P2P framer refuses the value; a test that a progress record out of place ends the session; a test that a call marked `Finishes` whose progress write stalls still completes. RT-P11 is run before it lands and sets `PROGRESS_MISSED` | RT-W12 (the clients on the channel) | **authorized 2026-12-21** (Rick, with the ruling of `RT-O38`). Not built |

@@ -83,6 +83,13 @@
 #     get_staked_balance, get_staked_outputs,
 #     staking_info                                 (authoritative staking
 #                                                   read view; read-only)
+#     stake_quote                              (SL-D10 — what a market
+#                                                   stake would commit to,
+#                                                   read before `stake`)
+#     stake_confirm, stake_cancel              (SL-D19, SL-D11 — agree to
+#                                                   fund the saved stake, or
+#                                                   end it before it is
+#                                                   funded)
 #     shard_alarm                                  (WSS-Q17 — the shards
 #                                                   the bond owes that the
 #                                                   body store lost, and
@@ -351,9 +358,9 @@
 #                            operation that reaches the daemon)
 #   -29300..-29399           proofs (RESERVED range)
 #   -29400..-29499           transfers / history queries
-#   -29500..-29599           staking (-29501, -29503..-29506,
-#                            -29538, -29540, -29542..-29544 (the fill,
-#                            WSS-Q4; -29539 and -29541 are retired)
+#   -29500..-29599           staking (-29501, -29503, -29504, -29506,
+#                            -29544 (-29538..-29543 and -29547 are
+#                            retired)
 #                            and -29545 live on
 #                            `stake`, as does -29546;
 #                            -29507..-29511 are retired;
@@ -363,8 +370,10 @@
 #                            -29557 on `collect_unstaked` (PR-C; -29513 is
 #                            shared by the exit pair); -29530..-29533 are a staker's
 #                            open-time refusals; -29534..-29537, -29548,
-#                            -29549 and -29558 live on
-#                            `get_shard_view` (SV-D); rest reserved — never
+#                            -29549 and -29558 live on `get_shard_view`
+#                            (SV-D), -29534 and -29548 also on `stake`; -29550
+#                            lives on `stake` and `stake_quote` (-29505
+#                            is retired); rest reserved — never
 #                            reuse an allocated code)
 #   -29600..-29699           payment requests (RESERVED range)
 #   -29700..-29799           air-gapped bundles (RESERVED, UNUSED — and
@@ -879,11 +888,51 @@ info:
   # client of 0.47.1 that matched these exhaustively must add the arms.
   # api_version stays 1.
   #
-  # 0.51.0: drain and get_drain_balance are REJECTED (SL-D13): a persona's
-  # money comes back once, after its exit, through unstake and
-  # collect_unstaked. Both names answer -32601 with that reason, and
-  # -29507 to -29511, which only drain answered, are retired. api_version
-  # stays 1.
+  # 0.49.0 (follows 0.48.0): market staking. `stake` without the
+  # foundation posture chooses shards (MARKET_STAKE_ENTRY.md SL-D9,
+  # SL-D10): its `amount` is now optional, beside two new optional fields,
+  # `shard` (a list) and `archival_size`, and exactly one way of saying what to
+  # stake is accepted (a list may carry an amount). Its result gains
+  # `shard` (required). stake_quote is new: what a market stake
+  # would commit the user to, read before `stake` is called. -29550
+  # STAKE_NOTHING_TO_BOND is new (data.cause, data.height; SL-D16) and
+  # -29505 STAKE_NO_SHARDS_AVAILABLE is retired. `stake` also answers
+  # -29534 and -29548 for a shard the caller named that has not closed or
+  # is not final, and -29534's data gains shard_id. api_version stays 1.
+  #
+  # 0.50.0 (follows 0.49.0): a stake gathers its shards first, then is
+  # funded (MARKET_STAKE_ENTRY.md SL-D11, SL-D19). `stake` saves the stake
+  # and returns: StakeResult loses funding_tx, and its `state` is
+  # `gathering`. stake_confirm and stake_cancel are new: agree, in a later
+  # session or after the fees rose, to fund the stake that waits, and end it
+  # before it is funded. stake_quote with no parameters quotes that stake,
+  # and its result gains `posture` (required). staking_info's in_flight has
+  # two new states, `gathering` and `ready`, and its outcomes three new
+  # words, `cancelled`, `unheld` and `balance-short`. New refusals:
+  # -29555 STAKE_STAGE_MISMATCH (unstake, stake_cancel, stake_confirm, and
+  # stake_quote with no parameters; data.stage, data.verb): a verb used
+  # outside its stage. -29554 STAKE_SUPERSEDED (stake_confirm): the stake
+  # that was shown was replaced before the agreement was saved. -29556
+  # STAKE_PENDING_VERSION_UNSUPPORTED (open_wallet; data.file, data.found,
+  # data.expected): another version of the wallet wrote its stakes in
+  # progress. `stake` no longer
+  # answers for a shard that could not be fetched or a funding the node
+  # refused: the first is a wait staking_info shows, the second an outcome.
+  # So -29535, -29536, -29537, -29549 and -29558 are get_shard_view's alone,
+  # and -29538 STAKE_SCAN_BEHIND, -29540 STAKE_DAEMON_MISMATCH, -29542
+  # STAKE_BODY_STORE_FAILED, -29543 STAKE_DAEMON_SYNCING and -29547
+  # STAKE_FUNDING_REANCHORED are retired. -29544 is the node not answering
+  # when its shard list is read. -29101 INSUFFICIENT_FUNDS gains data
+  # (data.required, data.shortfall; null for a drain).
+  # api_version stays 1.
+  #
+  # 0.51.0 (follows 0.50.0): drain and get_drain_balance are REJECTED
+  # (SL-D13): a persona's money comes back once, after its exit, through
+  # unstake and collect_unstaked. Both names answer -32601 with that
+  # reason, and -29507 to -29511, which only drain answered, are retired.
+  # -29101 INSUFFICIENT_FUNDS always carries data.required and
+  # data.shortfall: the drain was the one refusal without them.
+  # api_version stays 1.
   version: 0.51.0
   description: >
     JSON-RPC 2.0 interface served by `shekyl-wallet-rpc` (Phase 4 of the
@@ -949,7 +998,10 @@ x-shekyl-method-registry:
   rescan_blockchain: { status: SPECIFIED, gate: NONE }
   get_height: { status: SPECIFIED, gate: NONE }
   get_version: { status: SPECIFIED, gate: NONE }
+  stake_quote: { status: SPECIFIED, gate: AT_TIP }
   stake: { status: SPECIFIED, gate: AT_TIP }
+  stake_confirm: { status: SPECIFIED, gate: AT_TIP }
+  stake_cancel: { status: SPECIFIED, gate: NONE }
   create_payment_request: { status: SPECIFIED, gate: NONE }
   list_payment_requests: { status: SPECIFIED, gate: NONE }
   make_uri: { status: SPECIFIED, gate: NONE }
@@ -1093,7 +1145,10 @@ components:
             - rescan_blockchain
             - get_height
             - get_version
+            - stake_quote
             - stake
+            - stake_confirm
+            - stake_cancel
             - create_payment_request
             - list_payment_requests
             - make_uri
@@ -1285,7 +1340,9 @@ components:
         # again, each stake a new persona (SV-Q6).
         - -29503   # STAKE_RECORD_MOVED
         - -29504   # STAKE_RECOVERED_PENDING_REOPEN
-        - -29505   # STAKE_NO_SHARDS_AVAILABLE
+        # -29505 STAKE_NO_SHARDS_AVAILABLE is RETIRED (never reuse): a market
+        # stake now chooses its shards (SL-D9), and a chain with nothing to
+        # bond answers -29550 (SL-D16).
         - -29506   # STAKE_FOUNDATION_UNACKNOWLEDGED
         # -29507 DRAIN_NOT_STAKER, -29508 DRAIN_NO_ACTIVE_PERSONA, -29509
         # DRAIN_RESERVE_BREACHED, -29510 DRAIN_UNANCHORABLE and -29511
@@ -1320,23 +1377,33 @@ components:
         - -29535   # SHARD_UNAVAILABLE
         - -29536   # SHARD_VIEW_NOT_OFFERED
         - -29537   # SHARD_VIEW_BUSY
-        - -29538   # STAKE_SCAN_BEHIND
+        # -29538 STAKE_SCAN_BEHIND is RETIRED (never reuse): stake no longer
+        # fetches its shards before it answers (SL-D11), so a scan that is
+        # behind is a wait staking_info shows. The same change retired -29540,
+        # -29542, -29543 and -29547. Recorded so none is ever reallocated.
         # -29539 STAKE_SHARD_DISCARDED is RETIRED (never reuse): it refused a
         # bond whose shard the node had discarded; the node's handoff
         # (shard_show, SL-D18) now fetches it. Recorded so it is never
         # reallocated.
-        - -29540   # STAKE_DAEMON_MISMATCH
+        # -29540 STAKE_DAEMON_MISMATCH is RETIRED (never reuse), as -29538.
         # -29541 STAKE_LOCAL_NODE_REQUIRED is RETIRED (never reuse): it refused a
         # plaintext daemon address on another computer, and RT-W12 deleted
         # the plaintext target. Recorded here so it is never reallocated.
-        - -29542   # STAKE_BODY_STORE_FAILED
-        - -29543   # STAKE_DAEMON_SYNCING
+        # -29542 STAKE_BODY_STORE_FAILED and -29543 STAKE_DAEMON_SYNCING are
+        # RETIRED (never reuse), as -29538.
         - -29544   # STAKE_DAEMON_UNREACHABLE
         - -29545   # STAKE_FUNDS_RETURNING
         - -29546   # STAKE_AMOUNT_CANNOT_BOND
-        - -29547   # STAKE_FUNDING_REANCHORED
+        # -29547 STAKE_FUNDING_REANCHORED is RETIRED (never reuse), as -29538.
         - -29548   # SHARD_NOT_FINAL
         - -29549   # SHARD_NO_HOLDER
+        - -29550   # STAKE_NOTHING_TO_BOND
+        # -29551 STAKE_NOT_FUNDED, -29552 STAKE_ALREADY_FUNDED and -29553
+        # STAKE_NONE_OPEN are RETIRED (never reuse): each said a verb was
+        # used outside its stage, which -29555 says for all of them.
+        - -29554   # STAKE_SUPERSEDED
+        - -29555   # STAKE_STAGE_MISMATCH
+        - -29556   # STAKE_PENDING_VERSION_UNSUPPORTED
         - -29557   # COLLECT_CLAIMS_OWED
         - -29558   # SHARD_NODE_TOR_DOWN
         - -29800   # MSG_SIG_VERIFY_FAILED
@@ -1479,7 +1546,13 @@ components:
                                           a solo address or a group whose
                                           points or KEM no payment can be
                                           made to (refused before selection)
-          -29101 INSUFFICIENT_FUNDS       build: spendable balance too low
+          -29101 INSUFFICIENT_FUNDS       build and stake: the balance does
+                                          not cover it. data: {"required":
+                                          "...", "shortfall": "..."}, atomic
+                                          units, by -29546's names. A
+                                          stake must cover
+                                          the amount, the most padding it
+                                          can draw and the funding's fee
           -29102 FEE_ESTIMATION_FAILED    build: daemon fee query failed
           -29103 RESERVATION_NOT_FOUND    submit: unknown/expired handle
           -29104 SNAPSHOT_INVALIDATED     submit: reorg raced the reservation;
@@ -2013,11 +2086,10 @@ components:
                                           a staked slot; staking becomes
                                           operational at the next wallet
                                           open — close and reopen, then retry
-          -29505 STAKE_NO_SHARDS_AVAILABLE
-                                          stake: market staking assigns a
-                                          shard automatically, and shard
-                                          assignment is not available yet;
-                                          nothing was written
+          -29505 (RETIRED — never reuse)  was STAKE_NO_SHARDS_AVAILABLE. A
+                                          market stake now chooses its
+                                          shards (SL-D9), and a chain with
+                                          nothing to bond answers -29550
           -29506 STAKE_FOUNDATION_UNACKNOWLEDGED
                                           stake: posture
                                           "support_complete_tree" was
@@ -2156,10 +2228,13 @@ components:
           -29534 SHARD_STILL_OPEN         get_shard_view: the shard has not
                                           closed, so it has no view yet (the
                                           daemon's shard.open). A viewer
-                                          shows "still open", not a picture
-          -29535 SHARD_UNAVAILABLE        get_shard_view, and stake for a
-                                          shard its node had discarded: the
-                                          shard is final, holders were tried and none served
+                                          shows "still open", not a picture.
+                                          Also stake and stake_quote, for
+                                          a shard the caller named: an open
+                                          shard cannot be staked on.
+                                          data is {shard_id, detail}
+          -29535 SHARD_UNAVAILABLE        get_shard_view: the shard is final,
+                                          holders were tried and none served
                                           its body (the daemon's
                                           shard.unavailable). Transient —
                                           retry later. data is {shard_id,
@@ -2178,8 +2253,7 @@ components:
                                           unsigned, malformed,
                                           bad-countersignature, mismatch. No
                                           field names a holder
-          -29536 SHARD_VIEW_NOT_OFFERED   get_shard_view, and stake for a
-                                          shard its node had discarded: this
+          -29536 SHARD_VIEW_NOT_OFFERED   get_shard_view: this
                                           daemon does not fetch shards from
                                           their holders. data.cause is
                                           "restricted" (the call is outside
@@ -2188,53 +2262,42 @@ components:
                                           daemon runs with Tor
                                           off and has no client to fetch a
                                           shard through). Not transient
-          -29537 SHARD_VIEW_BUSY          get_shard_view, and stake for a
-                                          shard its node had discarded: the
-                                          daemon was
+          -29537 SHARD_VIEW_BUSY          get_shard_view: the daemon was
                                           already running as many shard
                                           fetches as it may: one for its
                                           bounded callers, and one handoff
                                           whoever asks (bound.shard); a view it
                                           already held would have answered.
                                           Transient — retry shortly
-          -29538 STAKE_SCAN_BEHIND        stake: the persona scan has not
-                                          verified the chain up to the
-                                          finality horizon, so the shards a
-                                          CompleteTree bond owes are not
-                                          known yet (data.scanned,
-                                          data.needed). The scan runs on its
-                                          own; retry once it has caught up.
-                                          Nothing was written
+          -29538 (RETIRED — never reuse)  was STAKE_SCAN_BEHIND. stake
+                                          no longer fetches its shards before
+                                          it answers (SL-D11); a scan that is
+                                          behind is a wait staking_info shows
           -29539 (RETIRED — never reuse)  was STAKE_SHARD_DISCARDED. The
                                           node's handoff (shard_show,
                                           SL-D18) fetches a discarded shard
                                           from a holder; its refusals take
                                           the shard codes. Retired, not
                                           freed
-          -29540 STAKE_DAEMON_MISMATCH    stake: the node's reply for a
-                                          shard the bond owes does not match
-                                          the chain the persona scan
-                                          verified (data.shard, data.detail).
-                                          Bonding against it would be
-                                          slashed; nothing was written —
-                                          check the node
+          -29540 (RETIRED — never reuse)  was STAKE_DAEMON_MISMATCH, as
+                                          -29538: a node whose shard does not
+                                          match the scanned chain is a wait
+                                          staking_info shows
           -29541 (RETIRED — never reuse)  was STAKE_LOCAL_NODE_REQUIRED. RT-W12
                                           deleted the plaintext daemon
                                           target, so the refusal is
                                           unreachable; the number is
                                           retired, not freed
-          -29542 STAKE_BODY_STORE_FAILED  stake: the body store could not
-                                          write a shard the bond owes
-                                          (data.shard, data.detail). Nothing
-                                          was posted; check the disk
-          -29543 STAKE_DAEMON_SYNCING     stake: the node is still
-                                          synchronizing, so finality cannot
-                                          be judged. Retry once it has
-                                          caught up
-          -29544 STAKE_DAEMON_UNREACHABLE stake: the node could not be read
-                                          while filling the body store
-                                          (data.detail). Nothing was
-                                          posted; check the node and retry
+          -29542 (RETIRED — never reuse)  was STAKE_BODY_STORE_FAILED, as
+                                          -29538
+          -29543 (RETIRED — never reuse)  was STAKE_DAEMON_SYNCING, as
+                                          -29538; a node still synchronizing
+                                          answers -29229
+          -29544 STAKE_DAEMON_UNREACHABLE stake, stake_quote and
+                                          stake_confirm: the node's shard list
+                                          could not be read (data.detail).
+                                          Nothing was written; check the node
+                                          and retry
           -29545 STAKE_FUNDS_RETURNING    stake: the last stake ended
                                           without bonding, or was unstaked
                                           and released, and its funds are
@@ -2242,19 +2305,19 @@ components:
                                           balance; staking again waits until
                                           they arrive
           -29546 STAKE_AMOUNT_CANNOT_BOND stake: the amount is below
-                                          the cheapest bond plus its post's
+                                          the bond of the shards named (or
+                                          of one shard, for an amount alone)
+                                          plus its post's
                                           fee and the exit's fee at today's
                                           network fee. data: {"required":
                                           "...", "shortfall": "..."}, atomic
                                           units. Local; nothing was built.
                                           Stake more, or wait for a lower
                                           fee
-          -29547 STAKE_FUNDING_REANCHORED stake: the network's latest
-                                          blocks changed while the funding
-                                          was being sent, more times than
-                                          the stake follows. Nothing was
-                                          sent and the stake ended; staking
-                                          again funds the next persona
+          -29547 (RETIRED — never reuse)  was STAKE_FUNDING_REANCHORED. The
+                                          funding is sent after stake answers;
+                                          one the stake stops following is an
+                                          outcome staking_info shows
           -29548 SHARD_NOT_FINAL          get_shard_view: the shard is closed
                                           and the chain can still undo the
                                           block that closed it, so nobody
@@ -2262,22 +2325,67 @@ components:
                                           (the daemon's shard.unfinal). data
                                           is {shard_id, close_height,
                                           final_height, current_height,
-                                          detail}. Wait for final_height
-          -29549 SHARD_NO_HOLDER          get_shard_view, and stake for a
-                                          shard its node had discarded: the
-                                          shard is final
+                                          detail}. Wait for final_height.
+                                          Also stake and stake_quote, for
+                                          a shard the caller named: only a
+                                          final shard can be staked on
+          -29549 SHARD_NO_HOLDER          get_shard_view: the shard is final
                                           and no bonded persona holds it, so
                                           there is nobody to fetch it from
                                           (the daemon's shard.unheld). data
                                           is {shard_id, detail}
+          -29550 STAKE_NOTHING_TO_BOND    stake and stake_quote: the
+                                          chain has no shard a stake can
+                                          hold yet. data is {cause, height}:
+                                          "open", every shard is still
+                                          filling, height null;
+                                          "unfinal", shards have closed
+                                          and the first is final at height;
+                                          "unpriced", shards are final
+                                          and the first can be staked on
+                                          from block height. Nothing was
+                                          written; wait for that block
+          -29554 STAKE_SUPERSEDED         stake_confirm: the stake that was
+                                          shown was replaced before the
+                                          agreement was saved. Nothing was
+                                          changed. Show the quote again
+          -29555 STAKE_STAGE_MISMATCH     unstake, stake_cancel,
+                                          stake_confirm, and stake_quote with
+                                          no parameters: the stake is in
+                                          another stage than the method is
+                                          for. Nothing was changed. data is
+                                          {stage, verb}. stage, one of "idle"
+                                          (no stake waits), "gathering" and
+                                          "ready" (not funded), "pending",
+                                          "dispatched" and "refused"
+                                          (funded), as staking_info's
+                                          in_flight says it. verb, the method
+                                          that applies: "stake",
+                                          "stake_cancel" or "unstake", or
+                                          null when none does yet
+          -29556 STAKE_PENDING_VERSION_UNSUPPORTED
+                                          open_wallet, at any wallet: its
+                                          file of stakes in progress was
+                                          written by another version of the
+                                          wallet. That file exists only while
+                                          a stake, a claim or a release in it
+                                          is unfinished, and nothing else
+                                          records them, so it must not be
+                                          moved or deleted: open the wallet
+                                          in the version that wrote it, and
+                                          finish or cancel them there. data
+                                          is {file, found, expected}: the
+                                          file's name (null when it is not
+                                          Unicode), the format version it
+                                          carries, and the one this wallet
+                                          reads
           -29557 COLLECT_CLAIMS_OWED      collect_unstaked: the exited
                                           persona may still be owed a claim,
                                           and a claim spends the coins the
                                           collection would. The wallet makes
                                           the last claims, then returns the
                                           funds itself; wait and retry
-          -29558 SHARD_NODE_TOR_DOWN      get_shard_view, and stake for a
-                                          shard its node had discarded: the
+          -29558 SHARD_NODE_TOR_DOWN      get_shard_view: the
                                           daemon runs with Tor on and its own
                                           Tor was down, so it could not fetch
                                           the shard (the daemon's
@@ -2518,14 +2626,137 @@ components:
       type: object
       description: Empty object on success.
 
+    StakeQuoteParams:
+      type: object
+      description: >
+        What a market stake would commit the user to (MARKET_STAKE_ENTRY.md
+        SL-D10), asked with the three fields `stake` takes and the same rule:
+        exactly one of `shard`, `archival_size` and `amount`, where a list
+        may carry an amount. Reads only. Each call draws afresh, so a client
+        shows the quote, gets the user's agreement, and then stakes the
+        quoted `shard` at the quoted `amount`. It refuses as `stake`
+        does: -32602, -29534, -29546, -29548, -29550, and the fee query's
+        codes. With no parameters it quotes the stake that waits to be
+        funded, at today's fees, so its owner can see the terms again before
+        stake_confirm; with none waiting it refuses -29555.
+      properties:
+        amount: { type: string, description: "Decimal atomic units." }
+        shard: { type: array, items: { type: integer, minimum: 0 }, minItems: 1 }
+        archival_size: { type: integer, minimum: 0 }
+
+    StakeQuoteResult:
+      type: object
+      required:
+        - posture
+        - shard
+        - archival_size
+        - bond_total
+        - post_fee
+        - release_fee
+        - collect_fee
+        - funding_fee
+        - amount
+        - padding_min
+        - padding_max
+        - cooldown_blocks
+        - epoch_blocks
+        - slash_failure_count
+        - slash_epoch_count
+        - profit
+        - admissible_height
+      description: >
+        The terms a client shows before it calls `stake`: the storage
+        committed, the bond and when it returns, the fees and the privacy padding, the
+        rule for losing a shard's share of the bond, and the expected profit.
+        Amounts are decimal atomic units.
+      properties:
+        posture:
+          type: string
+          enum: [market, support_complete_tree]
+          description: >
+            Which obligation the bond takes on, as StakeParams.posture. A
+            quote of a new choice is always `market`.
+        shard:
+          type: array
+          items: { type: integer, minimum: 0 }
+          description: >
+            The shards the stake would hold, ascending. Empty for
+            `support_complete_tree`, which holds every one.
+        archival_size:
+          type: integer
+          description: >
+            The storage they take, in bytes; for `support_complete_tree`,
+            what the whole set takes today.
+        bond_total:
+          type: string
+          description: >
+            The bond, locked until the stake is released and its cooldown has
+            passed.
+        post_fee: { type: string, description: "The bond post's fee at today's rate." }
+        release_fee:
+          type: string
+          description: The release's fee at today's rate, carried so the stake can end.
+        collect_fee:
+          type: string
+          description: >
+            The fee of collecting the released bond at today's rate, carried
+            so the bond can come back.
+        funding_fee:
+          type: string
+          description: >
+            The least fee of the send that funds the stake at today's rate,
+            paid beside `amount`. It is more when the wallet has to spend
+            several coins.
+        amount:
+          type: string
+          description: What is sent to fund the stake, before the padding and `funding_fee`.
+        padding_min: { type: string, description: The least privacy padding added on top. }
+        padding_max: { type: string, description: The most privacy padding added on top. }
+        cooldown_blocks:
+          type: integer
+          description: >
+            The blocks, counted from the start of the last epoch served,
+            before a release returns the bond.
+        epoch_blocks: { type: integer, description: The blocks in one epoch. }
+        slash_failure_count:
+          type: integer
+          description: >
+            A shard that misses this many of its last `slash_epoch_count`
+            checked epochs loses its share of the bond.
+        slash_epoch_count:
+          type: integer
+          description: How many of a shard's last checked epochs are counted over.
+        profit:
+          type: [string, "null"]
+          description: >
+            What the set would earn over one epoch at the last settled
+            epoch's budget and work. `null`: not known yet.
+        admissible_height:
+          type: [integer, "null"]
+          description: >
+            The first block that can carry the bond, when a named shard has
+            no price yet. `null`: a block can carry it now.
+
     StakeParams:
       type: object
-      required: [amount, password]
+      required: [password]
       description: >
-        Stake an amount at the next persona (SINGLE_STAKE_ENTRY.md SV-Q1).
-        The wallet builds the persona's funding (the amount plus a cover
-        the protocol draws), plans the bond and sends the funding; nothing
-        else is sent on this call. The engine entry is posture-mandatory,
+        Stake at the next persona (SINGLE_STAKE_ENTRY.md SV-Q1). A market
+        stake says what to commit to in exactly one of three ways
+        (MARKET_STAKE_ENTRY.md SL-D10): `shard`, `archival_size` or
+        `amount`. A list may carry an `amount` beside it, the money to put
+        on that list. Storage and an amount alone draw their shards at
+        random, weighted by scarcity; a draw is fresh on every call, so a
+        client that showed a quote stakes the quote's `shard` at the
+        quote's `amount`. None, or two that cannot both hold, refuses
+        -32602. The call saves the stake and returns; nothing is sent. The
+        wallet then gathers the stake's shards in the background, and once
+        every one is held it builds the persona's funding (the amount plus a
+        padding the protocol draws), plans the bond and sends the funding,
+        without asking again while this session lasts. In a later session, or
+        when the fees rose past what was agreed, staking_info shows the stake
+        `ready` and stake_confirm agrees to it; stake_cancel ends it
+        before it is funded. One stake waits at a time (-29501). The engine entry is posture-mandatory,
         and this surface offers both: `posture` selects which obligation
         the bond takes on, and omitting it means market staking. The
         foundation posture is reachable ONLY by also
@@ -2533,15 +2764,15 @@ components:
         refuses -29506 and the refusal message is the full warning (D-4).
         A wallet that has not synced a block yet refuses -29110
         WALLET_NOT_SYNCED, as a send does: nothing was built; let the wallet
-        sync, then stake again. Market staking today refuses -29505: shard assignment is its own
-        round, so a well-funded wallet is told so rather than silently
-        owing the corpus. Fill first, then post (WSS-Q4): after the amount
-        check and before the funding is built, the persona body store is filled
-        from the wallet's own node with every shard the bond owes — for
-        CompleteTree every closed and final shard — and each is checked
-        against the chain the persona scan verified. A fill that cannot
-        complete refuses with its own code (-29538..-29544), having written
-        nothing.
+        sync, then stake again. A chain with no shard to hold yet refuses
+        -29550; a named shard that has not closed or is not final refuses
+        -29534 or -29548. A named shard that is final and has no price yet is
+        taken, and the bond is posted once a block can carry it. Every shard
+        the bond owes — for CompleteTree every closed and final shard — comes
+        from the wallet's own node and is checked against the chain the
+        persona scan verified (WSS-Q4). A shard that cannot be had yet is a
+        wait staking_info explains; one nobody holds ends the stake
+        (`unheld`) with nothing sent.
 
         GF-7 change-co-presence disclosure (clients MUST surface this
         before calling): the funding transaction also creates a change
@@ -2554,20 +2785,41 @@ components:
         amount:
           type: string
           description: >
-            Decimal atomic units: the stake, before the cover. Below the
-            cheapest bond plus its post's fee and the exit's fee at today's
-            network fee, the call refuses -29546 and builds nothing. The
-            test reads `amount` alone, never the cover
+            Decimal atomic units: the stake, before the padding. Required for
+            `support_complete_tree`. Alone on a market stake it takes the
+            most shards it covers; what is left, less than one more shard
+            costs, stays in the staking balance for fees, and when the chain
+            has fewer shards than it covers, only what they need is sent.
+            Below the bond plus the fees of posting, releasing and collecting
+            it at today's rate, for the shards named or for one shard, the call
+            refuses -29546 and builds nothing. The
+            test reads `amount` alone, never the padding
             (ARCHIVAL_BOND_POST_DELAY.md §3.7), and it is not a guarantee:
             the fee can rise before the bond is posted. The funding output
-            carries `amount` PLUS a system-drawn privacy cover, strictly
-            positive and strictly under 0.75 SKL (the cover rung), so the
-            principal debit exceeds `amount` by that cover and by the
-            funding's fee; the cover credits the staking balance as working
+            carries the stake PLUS a system-drawn privacy padding, strictly
+            positive and strictly under 0.75 SKL (one bond floor), so the
+            principal debit exceeds the stake by that padding and by the
+            funding's fee; the padding credits the staking balance as working
             capital (it is not a cost). Clients MUST disclose the bounded
-            cover before calling — the CLI summary does — and the exact
-            per-draw figure is deliberately never returned (a retry loop
-            could otherwise steer the submitted cover distribution).
+            padding before calling (stake_quote gives its bounds, as `padding_min` and
+            `padding_max`), and the
+            exact per-draw figure is deliberately never returned (a retry loop
+            could otherwise steer the submitted padding distribution).
+        shard:
+          type: array
+          items: { type: integer, minimum: 0 }
+          minItems: 1
+          description: >
+            The shards to hold, in any order, at most the number one bond may
+            hold. Used as given; the bond lists them ascending, so the order
+            they were typed in is not on the chain. Without `amount` the
+            stake is exactly what the list needs.
+        archival_size:
+          type: integer
+          minimum: 0
+          description: >
+            The storage offered, in bytes, given alone: as many drawn shards
+            as fit. Less than one shard refuses -32602.
         password:
           type: string
           description: >
@@ -2589,8 +2841,9 @@ components:
             holdings shape, unbounded and monotone in disk, and fully
             inside the penalty economy. Absent means `market`, which is
             what makes this parameter additive rather than breaking.
-            A posture, never a shard set and never a raw holdings kind —
-            there is no select-all affordance on this API.
+            A posture, never a raw holdings kind: there is no select-all
+            affordance on this API. `support_complete_tree` takes `amount`
+            alone.
         acknowledge_non_earning_unbounded:
           type: boolean
           default: false
@@ -2626,25 +2879,64 @@ components:
 
     StakeResult:
       type: object
-      required: [slot, funding_tx, state]
+      required: [slot, shard, state]
       description: >
-        The funding was sent and the bond is planned. The plan waits for
-        the funding to be found, and the bond post is signed and sent at
-        its due block (BD-Q2). A funding the daemon took but did not answer
-        for is held and resent; it is reported here as sent.
+        The stake is saved and its shards are being gathered. Nothing has
+        been sent. It is funded once every shard is held, and its bond post
+        is signed and sent at its due block (BD-Q2).
       properties:
         slot:
           type: integer
-          description: The persona slot the bond is planned for.
-        funding_tx:
-          type: string
-          description: The funding's transaction id, 64 hexadecimal characters.
+          description: The persona slot the stake is saved for.
+        shard:
+          type: array
+          items: { type: integer, minimum: 0 }
+          description: >
+            The shards the bond will hold, ascending. Empty for
+            `support_complete_tree`, which names none.
         state:
           type: string
-          enum: [pending]
+          enum: [gathering]
           description: >
-            `pending`: saved, not yet sent, the keyword staking_info's
-            `state` uses for the same record (INPUT_GRAMMAR.md §16.5).
+            `gathering`: the keyword staking_info's `state` uses for the same
+            record (INPUT_GRAMMAR.md §16.5).
+
+    StakeConfirmParams:
+      type: object
+      required: [amount]
+      additionalProperties: false
+      description: >
+        The owner agrees, in this session, to fund the stake that waits
+        (MARKET_STAKE_ENTRY.md SL-D19). A client shows stake_quote's answer
+        to a call with no parameters first, and sends the `amount` it showed.
+        An amount below what the stake needs now refuses -29546 with the
+        requirement: show the quote again. Also -29555 when no stake waits
+        for it, and -29554 when the stake that was shown has been replaced.
+      properties:
+        amount:
+          type: string
+          description: Decimal atomic units, the quote's `amount`.
+
+    StakeConfirmResult:
+      type: object
+      description: >
+        Empty object on success. The stake is funded as soon as its shards
+        are held; staking_info shows it.
+
+    StakeCancelParams:
+      type: object
+      additionalProperties: false
+      description: >
+        End the stake that waits, before it is funded (SL-D11). Nothing was
+        set aside for it and nothing is sent. It asks the node nothing.
+        Refuses -29555 once the stake is funded, where unstake applies, and
+        when none waits.
+
+    StakeCancelResult:
+      type: object
+      description: >
+        Empty object on success. The stake's ending is `cancelled` in
+        staking_info's outcomes.
 
     # ── Balance / address ────────────────────────────────────────────
     GetBalanceParams:
@@ -4288,15 +4580,23 @@ components:
         state:
           type: string
           description: >
-            Values at this contract version. `pending`: saved, not yet
-            sent. A stake is `pending` from the request until it is sent
+            Values at this contract version. `gathering`: a stake whose
+            shards are being fetched; nothing has been sent, and `reason`
+            says how many are held and what it waits for. `ready`: a
+            stake that has every shard and needs its owner's agreement
+            (stake_confirm), because an earlier session saved it or because
+            the fees rose past what was agreed. Once they agree it reads
+            `gathering` until it is funded. `pending`: saved, not yet
+            sent. A stake is `pending` from its funding until it is sent
             at its due block; while it is due and cannot yet be sent,
             `reason` says why (a fee above its funds, a node that cannot be
-            reached), and a stake that waits too long for a reason that
+            reached), and a funded stake that waits too long for a reason that
             does not clear stops and its funds come back (outcome
-            `waited_out`). `dispatched`: sent and still able to land. `refused`: a
-            node refused it and its end date has not passed. Not final:
-            nothing more is sent, and the record stays until
+            `waited_out`). `dispatched`: offered to the node and still able
+            to land. The node may have admitted it, only queued it, or not
+            answered; this entry does not tell those apart, so a client
+            must not show it as sent. `refused`: a node refused it and
+            its end date has not passed. Not final: nothing more is sent, and the record stays until
             funds_return_at, because only the chain can say whether it
             landed. What it still holds is `reserved`, which is "0" when
             the record reserved nothing, as a zero-fee claim does. A stake
@@ -4317,12 +4617,14 @@ components:
           format: int64
           nullable: true
           description: >
-            The tip height the record's first send was judged against.
-            `null` when it was never sent.
+            The tip height the record was first offered to the node at.
+            `null` when it was never offered.
         attempts:
           type: integer
           minimum: 0
-          description: Sends so far, the first included; `0` when never sent.
+          description: >
+            Times it was offered to the node, the first included; `0` when
+            never offered.
         funds_return_at:
           type: integer
           format: int64
@@ -4350,7 +4652,9 @@ components:
           description: >
             What a node said, whenever one refused the record (`refused`,
             and `expired` after a refusal), and for `held` why the stake is
-            kept, as a sentence for the user. `null` otherwise.
+            kept, and for a stake that waits (`gathering`, `ready`,
+            `pending`) what for, as a sentence for the user. `null`
+            otherwise.
 
     StakingOutcomeEntry:
       type: object
@@ -4374,14 +4678,18 @@ components:
             spent by another transaction, which should not happen.
             `withdrawn`: the owner withdrew a stake before it was sent
             (unstake). `unbondable`: a stake could not be made because the
-            wallet's node no longer holds the archive data it would keep.
+            wallet's node no longer holds a shard it would keep.
             `waited_out`: a stake was due but could not be sent for too
             long. Nothing was sent for any of these three, nor for a
             `spent_elsewhere` stake that was never sent; their funds are
             returned to the principal balance by a drain, shown in
             in_flight until it lands. `unfunded`: a stake's funding never
             reached its persona, so the stake held no funds and nothing is
-            drained (`funds` is `none_held`).
+            drained (`funds` is `none_held`). Three endings come before a
+            stake is funded, so it held nothing and nothing was sent:
+            `cancelled`, the owner cancelled it (stake_cancel); `unheld`,
+            nobody holds a shard it names; `balance-short`, the balance no
+            longer covered it when its shards were held.
         reason:
           type: string
           description: >
@@ -4398,8 +4706,9 @@ components:
             `returned`: the funds it held are spendable again (for
             `spent_elsewhere`, the unspent rest), or, for a stake, are
             being returned to the principal balance by a drain, shown in
-            in_flight until it lands. `none_held`: it held none (`ended_unconfirmed`,
-            `unfunded`).
+            in_flight until it lands. `none_held`: it held none
+            (`ended_unconfirmed`, `unfunded`, `cancelled`, `unheld`,
+            `balance-short`).
 
     AcknowledgeStakingOutcomeParams:
       type: object
@@ -4474,7 +4783,8 @@ components:
         signed is not withdrawn and answers -29515. A withdrawal while the
         wallet has scanned no block yet (a rescan under way) refuses -29110
         WALLET_NOT_SYNCED: nothing is written; let the wallet sync, then
-        unstake again.
+        unstake again. A stake that has not been funded yet refuses -29555,
+        and its data.verb is `stake_cancel`, which ends it.
       oneOf:
         - type: object
           required: [verdict, onion_down]

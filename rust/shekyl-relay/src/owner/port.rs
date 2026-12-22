@@ -105,6 +105,12 @@ impl Batch {
                     "a received transaction was past the session's bound; ignored"
                 );
             }
+            Admit::Dropped => {
+                tracing::debug!(
+                    ?id,
+                    "a received transaction was dropped unjudged: its session closed, or sent a malformed one"
+                );
+            }
             Admit::Fault => {
                 tracing::error!(?id, "the pool could not judge a received transaction");
             }

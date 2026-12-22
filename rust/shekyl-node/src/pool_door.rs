@@ -27,6 +27,7 @@
 //! starts after the pool's owner, so the hook is a slot the node fills once
 //! the network is up. A departure before that has nothing to forget.
 
+use std::collections::HashSet;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use shekyl_mempool::owner::{
@@ -106,8 +107,11 @@ impl PoolDoor for NodePoolDoor {
         let Some(rows) = self.shown_rows() else {
             return Vec::new();
         };
+        // The request names up to `MAX_POOL_TXS` ids and the pool shows as
+        // many, so each row is a lookup, never a scan of the request.
+        let known: HashSet<&[u8; 32]> = known.iter().map(TxId::as_bytes).collect();
         rows.iter()
-            .filter(|row| !known.iter().any(|k| k.as_bytes() == &row.id.to_bytes()))
+            .filter(|row| !known.contains(&row.id.to_bytes()))
             .map(|row| row.tx.serialize())
             .collect()
     }
@@ -170,8 +174,10 @@ impl OfferReply for RelayReply {
                 Admit::RefusedState(self.id)
             }
             Answer::Ignored => Admit::Ignored,
-            // Only a caller's offer ages out; a peer's waits as it always has.
-            Answer::Dropped | Answer::AgedOut | Answer::Fault => Admit::Fault,
+            Answer::Dropped => Admit::Dropped,
+            // Only a caller's offer ages out; a peer's waits as it always
+            // has, so an aged-out one here is the pool's fault.
+            Answer::AgedOut | Answer::Fault => Admit::Fault,
         };
         (self.answered)(admit);
     }

@@ -60,7 +60,7 @@
 //! |--------|-------|-------------------|---------------------------------|
 //! | 0      | 4     | `magic = "SWSP"`  | ASCII, fixed                    |
 //! | 4      | 1     | `payload_version` | `0x01` for V3.0                 |
-//! | 5      | 1     | `payload_kind`    | `0x01`=ledger, `0x02`=pscan-state, `0x03`=pending-post, `0x04`=multisig-state, `0x05`=group-ledger |
+//! | 5      | 1     | `payload_kind`    | `0x01`=ledger, `0x02`=pscan-state, `0x03`=pending-post, `0x04`=multisig-state, `0x05`=group-ledger, `0x06`=staking-outcomes |
 //! | 6      | 2     | `_reserved = 00`  | must be zero on V3.0            |
 //! | 8      | 4     | `body_len` (LE)   | u32, length of `body` in bytes  |
 //! | 12     | N     | `body`            | kind-specific bytes             |
@@ -143,6 +143,10 @@ pub enum PayloadKind {
     /// the group ledger is its own type and version, never read as a solo
     /// ledger.
     GroupWalletLedgerPostcard = 0x05,
+    /// `body` is a postcard-encoded
+    /// `shekyl_engine_state::pending_post_block::StakingOutcomes`: how the
+    /// records `.wallet.pending` held ended (`.wallet.outcomes`).
+    StakingOutcomesPostcard = 0x06,
 }
 
 impl PayloadKind {
@@ -155,6 +159,7 @@ impl PayloadKind {
             0x03 => Ok(Self::PendingPostBlockPostcard),
             0x04 => Ok(Self::MultisigStatePostcard),
             0x05 => Ok(Self::GroupWalletLedgerPostcard),
+            0x06 => Ok(Self::StakingOutcomesPostcard),
             other => Err(PayloadError::UnknownPayloadKind(other)),
         }
     }
@@ -536,6 +541,28 @@ mod tests {
         let decoded = decode_payload(&encoded).unwrap();
         assert_eq!(decoded.payload_kind, PayloadKind::PendingPostBlockPostcard);
         assert_eq!(decoded.body, b"post");
+    }
+
+    /// KAT: the staking-outcomes kind encodes the frozen `0x06` kind byte and
+    /// round-trips. Bumping the byte is a format-breaking change.
+    #[test]
+    fn kat_staking_outcomes_kind_byte_is_byte_stable() {
+        let encoded = encode_payload(PayloadKind::StakingOutcomesPostcard, b"ends").unwrap();
+        assert_eq!(
+            encoded,
+            [
+                b'S', b'W', b'S', b'P', // magic
+                0x01, // payload_version
+                0x06, // payload_kind = StakingOutcomesPostcard
+                0x00, 0x00, // reserved
+                0x04, 0x00, 0x00, 0x00, // body_len = 4 (LE)
+                b'e', b'n', b'd', b's',
+            ],
+            "StakingOutcomes kind byte 0x06 is frozen; bumping it is a format-breaking change"
+        );
+        let decoded = decode_payload(&encoded).unwrap();
+        assert_eq!(decoded.payload_kind, PayloadKind::StakingOutcomesPostcard);
+        assert_eq!(decoded.body, b"ends");
     }
 
     /// The kinds are distinguished on decode — the swap-detection guarantee

@@ -2460,13 +2460,13 @@ sender's.
   answer command framed as an invoke or a response is refused by the
   session and spends none. Its cap comes
   from the sizes of the epochs its blocks can name, which the clip
-  guarantees the node holds. `body_budget_bytes` charges each block's
-  references and bodies against `BODIES_RESPONSE_BYTES`: the first block
-  goes out whatever its size, and later ones only while the sum fits. An
-  answer's charged bytes are therefore at most the larger of
-  `BODIES_RESPONSE_BYTES` and one largest block body, which is the weight
-  term plus `references + bodies` at those sizes; per-block framing comes on
-  top. Every legal answer fits, so an answer over the cap closes the session
+  guarantees the node holds. `encoded_body_len` charges each block's
+  encoded length, references, bodies and framing included, against
+  `BODIES_RESPONSE_BYTES`: the first block goes out whatever its size, and
+  later ones only while the sum fits. An answer's bodies are therefore at
+  most the larger of `BODIES_RESPONSE_BYTES` and one largest encoded block
+  body, which is the weight term plus `references + bodies` at those sizes
+  and their framing; the root and the two hash lists come on top. Every legal answer fits, so an answer over the cap closes the session
   as a form fault.
 - **2017, the bundle bodies.** A request names references the requester
   holds, and each reference fixes its body's length (`BundleRef::body_len`).

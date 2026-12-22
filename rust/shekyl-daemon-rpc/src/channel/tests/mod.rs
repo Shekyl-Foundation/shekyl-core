@@ -346,7 +346,11 @@ impl Session {
             "jsonrpc": "2.0", "id": 1, "method": method, "params": params,
         }))
         .unwrap();
-        let reply = self.inner.post(body).await.ok()?;
+        let reply = self
+            .inner
+            .post(body, shekyl_rpc_types::method::CALL_WITHIN)
+            .await
+            .ok()?;
         serde_json::from_slice(&reply).ok()
     }
 }

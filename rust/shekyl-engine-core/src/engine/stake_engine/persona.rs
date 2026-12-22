@@ -3,8 +3,7 @@
 // All rights reserved.
 // BSD-3-Clause
 
-//! Persona lifecycle messages (mint, begin and end serving, identity,
-//! PlanBondPost).
+//! Persona lifecycle messages (mint, begin and end serving, identity).
 
 use kameo::message::{Context, Message};
 
@@ -12,7 +11,10 @@ use shekyl_archival_retention::PassTranscript;
 use shekyl_crypto_pq::fn_dsa_hybrid::FnDsaHybridSignature;
 use shekyl_p_host::OnionIdentity;
 
+#[cfg(test)]
 use shekyl_crypto_pq::archival_p::PersonaDestination;
+#[cfg(test)]
+use shekyl_types::ChainCount;
 
 use super::actor::StakeEngine;
 use super::types::*;
@@ -48,33 +50,6 @@ impl Message<MintPersonaHandle> for StakeEngine {
                 requested: msg.p_slot,
             })
         }
-    }
-}
-
-/// The ledger persisted a bond record for `p_slot`. An ephemeral hold becomes
-/// bonded so the persona scan finds the funding this session
-/// (`SINGLE_STAKE_ENTRY.md` SV-Q6). Idempotent for a slot already bonded.
-/// An unheld slot is [`StakeEngineError::LookaheadExhausted`].
-pub(crate) struct NotePersistedBond {
-    /// The slot whose bond record was just saved.
-    pub p_slot: PSlot,
-}
-
-impl Message<NotePersistedBond> for StakeEngine {
-    type Reply = Result<(), StakeEngineError>;
-
-    async fn handle(
-        &mut self,
-        msg: NotePersistedBond,
-        _ctx: &mut Context<Self, Self::Reply>,
-    ) -> Self::Reply {
-        let Some(held) = self.held.remove(&msg.p_slot) else {
-            return Err(StakeEngineError::LookaheadExhausted {
-                requested: msg.p_slot,
-            });
-        };
-        self.held.insert(msg.p_slot, held.note_persisted_bond());
-        Ok(())
     }
 }
 
@@ -185,10 +160,7 @@ impl Message<EndServing> for StakeEngine {
         msg: EndServing,
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
-        self.ended.insert(msg.p_slot);
-        if self.active == Some(msg.p_slot) {
-            self.set_active(None);
-        }
+        self.end_persona(msg.p_slot);
         Ok(())
     }
 }
@@ -378,16 +350,16 @@ impl Message<ActivePersona> for StakeEngine {
     }
 }
 
-/// The payment destination of the persona a handle names: where a stake's
-/// funding goes (`SINGLE_STAKE_ENTRY.md` SV-Q1, SV-Q4: the funding is paid
-/// to the slot being staked, not to whichever persona serves). The reply
-/// holds public keys only (rule 36) and is taken **in-actor** from the live
-/// bundle.
+/// Test-only: the payment destination of the persona a handle names. In
+/// production the funding's handler reads it
+/// ([`StakeEngine::payment_destination_of`]).
+#[cfg(test)]
 pub(crate) struct PersonaPaymentDestination {
     /// Proves the slot is held at the generation the message was minted for.
     pub handle: PersonaHandle,
 }
 
+#[cfg(test)]
 impl Message<PersonaPaymentDestination> for StakeEngine {
     type Reply = Result<PersonaDestination, StakeEngineError>;
 
@@ -401,57 +373,26 @@ impl Message<PersonaPaymentDestination> for StakeEngine {
     }
 }
 
-/// Plan a stake at the request (`ARCHIVAL_BOND_POST_DELAY.md` BD-Q2, BD-Q3):
-/// validate the persist-before-use typestate and draw the bond-post delay,
-/// once. Nothing is built or signed: the post is assembled at its due block
-/// by [`AssembleBond`](super::bond::AssembleBond), which never draws.
-///
-/// Both `handle` and `ticket` must name the same persona slot: the handle
-/// proves the slot is currently held at the generation this message was minted
-/// for; the ticket proves its live-bond record was durably committed before
-/// the plan. This structural pairing makes "plan before persist" and "plan
-/// for an unheld persona" unexpressible (typed contracts #1 and #2).
-///
-/// The draw runs inside the handler (S4/S5): the OS entropy source is
-/// preflighted via `try_fill_bytes` (fail-loud on source failure — no silent
-/// fallback to a weaker source), then [`super::helpers::draw_entry_gap_guarded`]
-/// draws a run of pairs. An equal pair is drawn again inside the guard. The
-/// handler rejects only when the whole run collided, which is a stuck source.
-///
-/// Does **not** advance the generation — this path wipes no persona.
-///
-/// # Caller workflow
-///
-/// ```text
-/// engine.persist_bond_record(slot) → ticket (durable; Engine, not actor)
-/// stake.mint_handle(slot)          → handle
-/// stake.plan_bond_post(handle, ticket) → draw (sealed in the plan)
-/// ```
+/// Test-only: [`StakeEngine::plan_bond_post`] behind a [`PersonaHandle`], for
+/// a test that drives the plan without an open stake. In production the
+/// funding's handler plans ([`super::open_stake`]).
+#[cfg(test)]
 pub(crate) struct PlanBondPost {
-    /// Operation-scoped capability proving the slot is currently held (typed
-    /// contract #2). Must match `ticket.p_slot()`.
     pub handle: PersonaHandle,
-    /// Proof that the live-bond record was durably persisted for this slot
-    /// before the plan (typed contract #1). Must match `handle.p_slot()`.
     pub ticket: crate::engine::stake_persist::PersistedBondTicket,
+    pub admissible_from: Option<ChainCount>,
 }
 
+#[cfg(test)]
 impl Message<PlanBondPost> for StakeEngine {
-    type Reply = Result<BlockCount, StakeEngineError>;
+    type Reply = Result<super::actor::PlannedDelay, StakeEngineError>;
 
     async fn handle(
         &mut self,
         msg: PlanBondPost,
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
-        // GF-7 SCOPE (`ARCHIVAL_BOND_2D2_SP_T4_BROADCAST.md` §4): the delay
-        // decorrelates the bond post from `P`'s own observable funding event
-        // (BD-Q2: measured from the funding's anchor) **only** — NOT from the
-        // principal's lifecycle timeline, nor from `P`'s other broadcasts.
-        // That correlation (GATE6 §10.12 GF-7) remains a **genesis gate**; the
-        // measurement pipeline is the `gf7-hooks` observer seam the draw
-        // emits to (`ARCHIVAL_BOND_2C_GF7_HOOKS.md`).
-        let handle_slot = self.validate_bond_handle(&msg.handle, msg.ticket.p_slot())?;
-        self.draw_bond_delay(handle_slot)
+        self.validate_handle(&msg.handle)?;
+        self.plan_bond_post(msg.handle.p_slot, msg.ticket, msg.admissible_from)
     }
 }

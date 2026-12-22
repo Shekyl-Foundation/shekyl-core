@@ -49,6 +49,7 @@ pub(crate) mod dispatch_select;
 pub(crate) mod end_date;
 pub(crate) mod exhaustiveness;
 pub(crate) mod offer;
+pub(crate) mod pending_file;
 pub(crate) mod pending_store;
 pub(crate) mod persona_scanner;
 pub(crate) mod plan_tick;

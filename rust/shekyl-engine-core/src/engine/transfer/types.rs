@@ -380,6 +380,21 @@ pub(crate) struct PendingTxState {
     pub rescan_queue: Vec<RescanRequest>,
 }
 
+impl PendingTxState {
+    /// Every reservation there is: built, submitting, or still being built.
+    /// A build locks its inputs when it selects them and joins
+    /// `consumer_held` only once its proof is made, so in between the locks
+    /// are the only trace of it.
+    pub(super) fn reservations(&self) -> usize {
+        self.output_locks
+            .values()
+            .chain(self.consumer_held.keys())
+            .chain(self.in_flight.keys())
+            .collect::<HashSet<_>>()
+            .len()
+    }
+}
+
 /// A targeted re-scan request enqueued by
 /// [`LocalPendingTx::finalize_submit_already_in_chain`](super::engine::LocalPendingTx::finalize_submit_already_in_chain)
 /// and drained by

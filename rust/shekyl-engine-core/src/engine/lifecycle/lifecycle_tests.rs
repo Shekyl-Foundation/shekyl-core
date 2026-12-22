@@ -459,9 +459,12 @@ async fn stake_intent_spawns_transiently_and_aborts_clean() {
 /// wallet remains a clean non-staker after any pre-persist failure.
 #[tokio::test(flavor = "multi_thread")]
 async fn first_stake_refuses_cleanly_before_the_durable_point() {
-    use crate::engine::{StakeError, StakePosture};
+    use crate::engine::{StakeError, StakeRequest};
     use tokio::sync::RwLock;
 
+    let stake = StakeRequest::SupportCompleteTree {
+        amount: shekyl_units::AtomicUnits::from_raw(1_000_000_000_000),
+    };
     let fix = make_create_fixture();
     let creds = Credentials::password_only(b"correct horse");
     let seed = fixed_seed();
@@ -485,14 +488,9 @@ async fn first_stake_refuses_cleanly_before_the_durable_point() {
     .expect("plain open")
     .into_wallet();
     let arc = std::sync::Arc::new(RwLock::new(plain));
-    let err = Engine::stake_entry(
-        arc.clone(),
-        0,
-        shekyl_units::AtomicUnits::from_raw(1_000_000_000_000),
-        StakePosture::SupportCompleteTree,
-    )
-    .await
-    .expect_err("no stake engine must refuse");
+    let err = Engine::stake_entry(arc.clone(), 0, stake.clone())
+        .await
+        .expect_err("no stake engine must refuse");
     assert!(matches!(err, StakeError::NoStakeEngine), "got {err:?}");
     {
         let g = arc.read().await;
@@ -521,14 +519,9 @@ async fn first_stake_refuses_cleanly_before_the_durable_point() {
     .expect("intent open")
     .into_wallet();
     let arc = std::sync::Arc::new(RwLock::new(intent));
-    let err = Engine::stake_entry(
-        arc.clone(),
-        0,
-        shekyl_units::AtomicUnits::from_raw(1_000_000_000_000),
-        StakePosture::SupportCompleteTree,
-    )
-    .await
-    .expect_err("unreachable daemon must refuse pre-persist");
+    let err = Engine::stake_entry(arc.clone(), 0, stake.clone())
+        .await
+        .expect_err("unreachable daemon must refuse pre-persist");
     assert!(matches!(err, StakeError::FeeEstimate(_)), "got {err:?}");
     {
         let g = arc.read().await;
@@ -1482,4 +1475,89 @@ fn for_test_full_helper_produces_creatable_params() {
     }
     // KDF profile is the minimum-wall-clock fast variant.
     let _: KdfParams = params.kdf;
+}
+
+/// A stake saved and not funded is taken up again by the next open: its
+/// persona is derived although the wallet is not a staker yet, so it can
+/// gather, be confirmed and be cancelled (SL-D11, SL-D19). Once it is
+/// cancelled the wallet opens as the plain one it was.
+/// Red edit: answer `None` from `unfunded_stake_intent`.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unfunded_stake_is_taken_up_at_the_next_open() {
+    use crate::engine::stake_services::{SavedStake, StakeServices as _};
+    use shekyl_engine_state::{PlannedPosture, UnfundedStake};
+
+    let fix = make_create_fixture();
+    let creds = Credentials::password_only(b"correct horse");
+    let seed = fixed_seed();
+    let params = EngineCreateParams::for_test_full(&fix.base_path, &creds, &seed);
+    let network = params.network;
+    Engine::<SoloSigner>::create(params, dummy_daemon())
+        .expect("create")
+        .close(&creds)
+        .await
+        .expect("close after create");
+    let open = || {
+        Engine::<SoloSigner>::open_full(
+            &fix.base_path,
+            &creds,
+            network,
+            dummy_daemon(),
+            SafetyOverrides::none(),
+        )
+        .expect("open")
+        .into_wallet()
+    };
+
+    let first = Engine::<SoloSigner>::open_full_with_stake_intent(
+        &fix.base_path,
+        &creds,
+        network,
+        dummy_daemon(),
+        SafetyOverrides::none(),
+        0,
+    )
+    .expect("the first stake's open")
+    .into_wallet();
+    let slot = shekyl_types::PSlot::from_raw(0);
+    let (stake, services) = first.stake_parts().expect("a stake engine");
+    let persona = stake.persona_canonical_id(slot).await.expect("held");
+    services
+        .save_unfunded(UnfundedStake {
+            p_slot: slot,
+            persona,
+            posture: PlannedPosture::Market { shard_ids: vec![4] },
+            amount: shekyl_units::AtomicUnits::from_raw(9),
+            admissible_from: None,
+        })
+        .await
+        .expect("saved");
+    drop((stake, services));
+    first.close(&creds).await.expect("close with a stake open");
+
+    let next = open();
+    assert!(!next.ledger().staking.staking_enabled, "not a staker yet");
+    let (stake, services) = next.stake_parts().expect("the stake is taken up");
+    assert_eq!(
+        stake.persona_canonical_id(slot).await.expect("held"),
+        persona
+    );
+    assert!(matches!(
+        services.saved_stake().await.expect("read"),
+        SavedStake::Unfunded(saved) if saved.persona == persona
+    ));
+    services
+        .end_unfunded(
+            persona,
+            shekyl_engine_state::UnfundedEnding::Cancelled,
+            shekyl_types::BlockHeight::from_raw(1),
+        )
+        .await
+        .expect("cancelled");
+    drop((stake, services));
+    next.close(&creds).await.expect("close after the cancel");
+
+    let plain = open();
+    assert!(!plain.has_stake_engine(), "a plain wallet again");
+    plain.close(&creds).await.expect("close");
 }

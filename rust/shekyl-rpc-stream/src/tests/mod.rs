@@ -977,3 +977,247 @@ async fn a_record_after_the_close_is_refused() {
     let error = daemon.read_to_end(&mut got).await.unwrap_err();
     assert!(is::<RecordShapeRefused>(&error), "{error}");
 }
+
+// ------------------------------------- RT-W16 step 3: progress records
+
+/// How long the client under test waits in silence for an owed answer.
+const MISSED: Duration = Duration::from_secs(90);
+
+/// The node's sealer, for tests that put the node's records on the wire by
+/// hand, and a client's stream of the same session, which reads progress
+/// records when `expects` is set.
+fn node_sealer_and_client(
+    expects: bool,
+) -> (ClassedSealer, RecordStream<DuplexStream>, DuplexStream) {
+    let ((c_send, c_recv), (d_send, _)) = directions();
+    let (feed, x) = duplex(1 << 20);
+    let mut client = RecordStream::new(x, c_send, c_recv, MESSAGE1_DEADLINE);
+    if expects {
+        client.expect_progress(MISSED);
+    }
+    (ClassedSealer::new(d_send, class_table()), client, feed)
+}
+
+/// The client asks: one request, flushed, so an answer is owed.
+async fn ask(client: &mut RecordStream<DuplexStream>) {
+    client.write_all(b"question").await.unwrap();
+    client.flush().await.unwrap();
+}
+
+/// Progress records while the answer is owed yield no bytes, and the
+/// answer after them is read whole. Red edit: hand a progress record to the
+/// reader as an empty payload, or let it begin the answer.
+#[tokio::test]
+async fn progress_records_before_an_answer_yield_nothing() {
+    let (mut node, mut client, mut feed) = node_sealer_and_client(true);
+    ask(&mut client).await;
+    for _ in 0..3 {
+        feed.write_all(&node.seal_progress().unwrap())
+            .await
+            .unwrap();
+    }
+    feed.write_all(&node.seal(ClassId(0), b"answer").unwrap())
+        .await
+        .unwrap();
+    feed.write_all(&node.seal(CLOSE_CLASS, &[]).unwrap())
+        .await
+        .unwrap();
+    drop(feed);
+    let mut got = Vec::new();
+    client.read_to_end(&mut got).await.unwrap();
+    assert_eq!(got, b"answer");
+}
+
+/// A progress record with no question asked ends the session.
+#[tokio::test]
+async fn a_progress_record_with_nothing_asked_ends_the_session() {
+    let (mut node, mut client, mut feed) = node_sealer_and_client(true);
+    feed.write_all(&node.seal_progress().unwrap())
+        .await
+        .unwrap();
+    let mut got = Vec::new();
+    let error = client.read_to_end(&mut got).await.unwrap_err();
+    assert!(is::<RecordShapeRefused>(&error), "{error}");
+    assert!(got.is_empty());
+}
+
+/// A progress record inside an answer ends the session: once the answer's
+/// first record has come, nothing is owed until the client asks again. Red
+/// edit: keep the answer owed until the client's next request.
+#[tokio::test]
+async fn a_progress_record_inside_an_answer_ends_the_session() {
+    let (mut node, mut client, mut feed) = node_sealer_and_client(true);
+    ask(&mut client).await;
+    feed.write_all(&node.seal(ClassId(0), b"first").unwrap())
+        .await
+        .unwrap();
+    feed.write_all(&node.seal_progress().unwrap())
+        .await
+        .unwrap();
+    let mut got = [0u8; 5];
+    client.read_exact(&mut got).await.unwrap();
+    assert_eq!(&got, b"first");
+    let error = client.read_u8().await.unwrap_err();
+    assert!(is::<RecordShapeRefused>(&error), "{error}");
+}
+
+/// A client that was not told to expect progress records refuses one even
+/// while an answer is owed: until a node sends them, no session reads them.
+#[tokio::test]
+async fn a_stream_that_expects_no_progress_refuses_a_progress_record() {
+    let (mut node, mut client, mut feed) = node_sealer_and_client(false);
+    ask(&mut client).await;
+    feed.write_all(&node.seal_progress().unwrap())
+        .await
+        .unwrap();
+    let error = client.read_u8().await.unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::InvalidData, "{error}");
+}
+
+/// What a read came to inside `within`; `Err` when it was still waiting.
+async fn waited(
+    client: &mut RecordStream<DuplexStream>,
+    within: Duration,
+) -> Result<io::Result<u8>, tokio::time::error::Elapsed> {
+    tokio::time::timeout(within, client.read_u8()).await
+}
+
+/// A node that goes silent under an owed answer ends the session at the
+/// limit, and each progress record starts the limit again. With nothing
+/// owed the limit does not run: the session waits its idle. Red edit: let
+/// a progress record through without restarting the wait, or run the limit
+/// with nothing asked.
+#[tokio::test(start_paused = true)]
+async fn a_silent_node_ends_the_session_at_the_limit_and_progress_restarts_it() {
+    let (mut node, mut client, mut feed) = node_sealer_and_client(true);
+    // Nothing asked: no limit but the idle.
+    assert!(waited(&mut client, MISSED * 3).await.is_err());
+
+    ask(&mut client).await;
+    // Two thirds of the limit, a progress record, two thirds again: past
+    // the limit since the question, inside it since the record.
+    assert!(waited(&mut client, MISSED * 2 / 3).await.is_err());
+    feed.write_all(&node.seal_progress().unwrap())
+        .await
+        .unwrap();
+    assert!(waited(&mut client, MISSED * 2 / 3).await.is_err());
+    // Then silence.
+    let ended = waited(&mut client, MISSED)
+        .await
+        .expect("the session ends at the limit");
+    assert_eq!(ended.unwrap_err().kind(), io::ErrorKind::TimedOut);
+}
+
+/// The answer's first record ends the wait: a client that has its answer
+/// and asks nothing more is not ended at the limit.
+#[tokio::test(start_paused = true)]
+async fn an_answered_client_is_not_ended_at_the_limit() {
+    let (mut node, mut client, mut feed) = node_sealer_and_client(true);
+    ask(&mut client).await;
+    feed.write_all(&node.seal(ClassId(0), b"a").unwrap())
+        .await
+        .unwrap();
+    assert_eq!(client.read_u8().await.unwrap(), b'a');
+    assert!(tokio::time::timeout(MISSED * 3, client.read_u8())
+        .await
+        .is_err());
+}
+
+/// A request of several records, leaving over longer than the limit, is
+/// not ended by it: each record this side sends starts the wait again,
+/// since the node says nothing until it has the whole request. Red edit:
+/// start the wait at the first record only.
+#[tokio::test(start_paused = true)]
+async fn a_request_that_takes_longer_than_the_limit_to_send_is_not_ended() {
+    let (_node, mut client, _feed) = node_sealer_and_client(true);
+    for _ in 0..4 {
+        ask(&mut client).await;
+        assert!(waited(&mut client, MISSED * 2 / 3).await.is_err());
+    }
+    let ended = waited(&mut client, MISSED)
+        .await
+        .expect("silence after the last record ends the session");
+    assert_eq!(ended.unwrap_err().kind(), io::ErrorKind::TimedOut);
+}
+
+/// A run of progress records yields the task now and then, as a run of
+/// padding does: after two, the read returns pending with its own wake.
+/// Red edit: loop over progress records inside `open_buffered`, and the
+/// first poll takes all of them.
+#[test]
+fn a_run_of_progress_records_yields() {
+    const RUN: usize = 9;
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let (mut node, mut client, mut feed) = node_sealer_and_client(true);
+        ask(&mut client).await;
+        for _ in 0..RUN {
+            feed.write_all(&node.seal_progress().unwrap())
+                .await
+                .unwrap();
+        }
+        feed.write_all(&node.seal(ClassId(0), b"a").unwrap())
+            .await
+            .unwrap();
+        let mut polls = 0usize;
+        let mut byte = [0u8; 1];
+        let mut read = ReadBuf::new(&mut byte);
+        std::future::poll_fn(|cx| {
+            polls += 1;
+            Pin::new(&mut client).poll_read(cx, &mut read)
+        })
+        .await
+        .unwrap();
+        assert_eq!(read.filled(), b"a");
+        // Two records for each poll, and the answer in the last.
+        assert_eq!(polls, RUN / EMPTY_RECORDS_PER_POLL + 1, "{polls} polls");
+    });
+}
+
+/// The wait for an answer starts when the question's record has left for
+/// the transport, not when it is sealed: a path that is slow to take the
+/// record is not the node's silence. The path here takes 64 bytes every
+/// three seconds, inside the write stall, so one middle-class record needs
+/// many times the limit to leave. Red edit: set `owed` in `seal`, and the
+/// session ends at the limit with the record still leaving.
+#[tokio::test(start_paused = true)]
+async fn the_wait_starts_when_the_question_has_left() {
+    const SLACK: Duration = Duration::from_secs(5);
+    let ((c_send, c_recv), _) = directions();
+    let (x, mut path) = duplex(64);
+    let mut client = RecordStream::new(x, c_send, c_recv, MESSAGE1_DEADLINE);
+    client.expect_progress(MISSED);
+    let taking = tokio::spawn(async move {
+        let mut taken = [0u8; 64];
+        loop {
+            tokio::time::sleep(Duration::from_secs(3)).await;
+            if !matches!(path.read(&mut taken).await, Ok(n) if n > 0) {
+                return;
+            }
+        }
+    });
+    let (mut reader, mut writer) = tokio::io::split(client);
+    let began = tokio::time::Instant::now();
+    let reading = tokio::spawn(async move {
+        let ended = reader.read_u8().await;
+        (ended, tokio::time::Instant::now())
+    });
+    // More than the smallest class holds, so the record is a middle-class
+    // one.
+    writer.write_all(&bytes(2_000)).await.unwrap();
+    writer.flush().await.unwrap();
+    let left = began.elapsed();
+    assert!(left > MISSED * 2, "the record left in {left:?}");
+
+    let (ended, at) = reading.await.unwrap();
+    assert_eq!(ended.unwrap_err().kind(), io::ErrorKind::TimedOut);
+    let waited = at.duration_since(began);
+    assert!(
+        waited + SLACK > left + MISSED && waited <= left + MISSED + SLACK,
+        "the record left after {left:?} and the session ended after {waited:?}"
+    );
+    taking.abort();
+}

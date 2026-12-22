@@ -185,7 +185,7 @@ A term listed under two parents is one term. Part B's terms are §11; a parent a
 | blocks | epoch | a length in blocks | |
 | lag | epoch | the seed lag in blocks | |
 | settlement | dev | the archival settlement schedule | |
-| archival | dev, add, — | the archival layer; under `add`, the CompleteTree posture's flags (IG-Q28) | |
+| archival | dev, add, — | the archival layer; under `add`, what a stake commits to serve: the storage offered (`archival-size`, IG-Q126) and the CompleteTree posture's flags (IG-Q28) | |
 | depth | reorg | a reorganization depth in blocks | |
 | max | any | qualifiers | |
 | min | any | qualifiers | |
@@ -473,11 +473,11 @@ Rows below add to §3; a term already in §3 is not repeated (its Part B parents
 | matched | list | requests already paid | |
 | all | list | *view* — every entry | list:view |
 | held | list | *view* — the shards this wallet holds | list:view |
-| amount | make | an amount (kind `amount`) | |
+| amount | make, join | an amount (kind `amount`); under `join`, the money to put on the shards named (IG-Q126) | |
 | label | make | a human label | |
 | expiry | create | how long a request stays valid: a duration | |
 | priority | send | `economy`, `standard` or `high` | |
-| yes | send, add, release, collect | confirm without a prompt | |
+| yes | send, add, release, collect, join, confirm | confirm without a prompt | |
 | full | address | the whole address, not the display form | |
 | count | input, output | how many | |
 | input | fee | a transaction input | |
@@ -520,6 +520,8 @@ Rows below add to §3; a term already in §3 is not repeated (its Part B parents
 | release | stake | *verb* — post the bond's exit | stake:verb |
 | collect | stake | *verb* — collect the released funds | stake:verb |
 | join | stake | *verb* — name the shards to serve | stake:verb |
+| confirm | stake | *verb* — agree to fund the stake that waits (SL-D19) | stake:verb |
+| cancel | stake | *verb* — end a stake before it is funded (SL-D11) | stake:verb |
 | fetch | shard | *verb* — fetch | shard:verb |
 | start | mine | *verb* — start | mine:verb |
 | payment | prove, check | *view* — a payment proof, or the verdict on one | prove:view, check:view |
@@ -604,9 +606,11 @@ A command's last term is a verb or a view, and a command that changes state ends
 | `stake` | `stake status` | | | R (IG-Q33) |
 | `stake balance`, `stake outputs` | same | | | K |
 | `stake available`, `stake return <amount>` | — | | | X (Rick, 2026-12-13, `SL-D13`): repeated withdrawals from a serving stake form a cluster an observer can follow. `stake release`, then `stake collect`, returns the whole stake with what it earned |
-| `stake add <amount> [--yes]` | same | amount | `--archival-complete-tree`; `--archival-acknowledge <phrase>`, the rest of the line; `--yes` | K; the wallet RPC's `stake` (`SINGLE_STAKE_ENTRY.md` SV-Q1). `--archival-complete-tree` takes the CompleteTree posture (IG-Q28): at a terminal the phrase is typed at a prompt, and with stdin not a terminal `--archival-acknowledge` carries it; given without `--archival-complete-tree` it is refused |
+| `stake add <amount> [--yes]` | same; `stake add --archival-size <size> [--yes]` (IG-Q126) | amount | `--archival-size` bytes, in place of the amount, and refused beside one or beside `--archival-complete-tree` with `config.value.conflict`; `--archival-complete-tree`; `--archival-acknowledge <phrase>`, the rest of the line; `--yes` | K; the wallet RPC's `stake` (`SINGLE_STAKE_ENTRY.md` SV-Q1). `--archival-complete-tree` takes the CompleteTree posture (IG-Q28): at a terminal the phrase is typed at a prompt, and with stdin not a terminal `--archival-acknowledge` carries it; given without `--archival-complete-tree` it is refused |
 | `stake release [--yes]`, `stake collect [--yes]` | same | | `--yes` | K |
-| `stake join <shard-id>...` | same | integer… | | K |
+| `stake join <shard-id>... [--yes]` | same | integer… | `--amount` amount, the money to put on them; `--yes` (IG-Q126) | K; stakes on exactly those shards (`MARKET_STAKE_ENTRY.md` SL-D9). Without `--amount` the stake is what they need, as on the wallet RPC |
+| — | `stake confirm [--yes]` | | `--yes` | N (SL-D19): shows the terms of the stake that waits again, at today's fees, and agrees to fund it |
+| — | `stake cancel` | | | N (SL-D11): ends a stake before it is funded. `stake release` is for one that is |
 | — | `stake acknowledge <kind>` | one of `stake`, `claim`, `return`, `release` | | N, RULED 2026-10-17 (Rick, #1109). Clears the endings of that kind that `stake` showed, through the newest one shown (`acknowledge_staking_outcome { kind, through_height }`, `WALLET_RPC_STAKING_OUTCOMES.md` WR-Q2, §7.3); the kind words are the ones `stake` prints |
 | `shard list`, `shard list all`, `shard list mine` | `shard list`, `shard list all`, `shard list held` | | | R (IG-Q22) |
 | `shard show <id>` | same | integer | | K |
@@ -806,7 +810,7 @@ The body-store fill (`WALLET_SIDE_STORE.md` `WSS-Q4`, `WSS-Q17`; Rick, 2026-11-1
 |---|---|---|---|---|
 | `shard_alarm` | `shard alarm` (§12.3) | — | `{last_check, alarms}`: `last_check` is `{height, shards}`, absent until a check completes; `alarms` a list (IG-Q53) of `{shard, alarm, refill}` | a view, in `tx_alarm`'s shape: re-derived each open, nothing stored; `last_check` is the last pass that read every owed shard (the chain height it ran at, how many shards), so an empty `alarms` before the first check is not read as a clean store (WSS-Q17, 2026-11-20); `shard` is the shard's id (integer), `alarm` one keyword (IG-Q86): `missing`, `corrupt`; `refill` one keyword: `pending`, `refilled`, `unheld`, `failed` (§16.8) |
 
-`stake` gains seven refusals, each W1-clean: `-29538 STAKE_SCAN_BEHIND` (`data`: `scanned`, `needed`, heights), `-29539 STAKE_SHARD_DISCARDED` (`data`: `shard`; retired at wallet RPC 0.43.0 with SL-D18, §16.8), `-29540 STAKE_DAEMON_MISMATCH` (`data`: `shard`, `detail`), `-29541 STAKE_LOCAL_NODE_REQUIRED` (`data`: `detail`; retired at wallet RPC 0.31.0 with RT-W12, because no wallet's node is a plaintext address that could be another host), `-29542 STAKE_BODY_STORE_FAILED` (`data`: `shard`, `detail`), `-29543 STAKE_DAEMON_SYNCING`, and `-29544 STAKE_DAEMON_UNREACHABLE` (`data`: `detail`). Value keywords added: `missing`, `corrupt` (shard alarm); `pending`, `refilled`, `discarded` (replaced by `unheld` at 0.43.0, §16.8), `failed` (refill). `refill` joins the glossary under `shard`.
+`stake` gains seven refusals, each W1-clean (only `-29544` still answers; §16.10 retires the rest at 0.50.0): `-29538 STAKE_SCAN_BEHIND` (`data`: `scanned`, `needed`, heights), `-29539 STAKE_SHARD_DISCARDED` (`data`: `shard`; retired at wallet RPC 0.43.0 with SL-D18, §16.8), `-29540 STAKE_DAEMON_MISMATCH` (`data`: `shard`, `detail`), `-29541 STAKE_LOCAL_NODE_REQUIRED` (`data`: `detail`; retired at wallet RPC 0.31.0 with RT-W12, because no wallet's node is a plaintext address that could be another host), `-29542 STAKE_BODY_STORE_FAILED` (`data`: `shard`, `detail`), `-29543 STAKE_DAEMON_SYNCING`, and `-29544 STAKE_DAEMON_UNREACHABLE` (`data`: `detail`). Value keywords added: `missing`, `corrupt` (shard alarm); `pending`, `refilled`, `discarded` (replaced by `unheld` at 0.43.0, §16.8), `failed` (refill). `refill` joins the glossary under `shard`.
 
 ### 16.4 The wallet RPC's names added for CA-7
 
@@ -857,6 +861,46 @@ A shard the wallet's node has discarded comes back through the node's handoff, `
 | `shard_alarm` | `refill` | keyword `discarded` → `unheld` | the node had discarded the shard and nobody holds it; the next pass asks again, as for `failed`. One keyword (IG-Q86) |
 
 No new name: the codes keep their names, and the shard codes are no longer `get_shard_view`'s alone.
+
+### 16.9 The wallet RPC's market stake
+
+A market stake says what it commits to in one of three ways, and a client shows the terms before it is made (`MARKET_STAKE_ENTRY.md` SL-D9, SL-D10, SL-D16). Wallet RPC 0.49.0. Its names are glossary paths, as the daemon's are (IG-Q126).
+
+| Method | Field or parameter | Change | Notes |
+|---|---|---|---|
+| `stake` | `shard` (a list of integers), `archival_size` (bytes) | new | exactly one of these and `amount`, except that a list may carry an amount, as `stake join` does; the reply gains `shard` |
+| `stake`, `stake_quote` | — | refusal `-29550 STAKE_NOTHING_TO_BOND` | `data`: `cause`, one keyword (IG-Q86), what every shard still is: `open`, `unfinal`, `unpriced`; `height`, null for `open` |
+| `stake` | — | `-29505 STAKE_NO_SHARDS_AVAILABLE` retired, never reused | a market stake chooses its shards |
+| `stake_quote` | `stake`'s three | new, a view | `shard`, `archival_size`, `bond_total`, `post_fee`, `release_fee`, `collect_fee`, `funding_fee`, `amount`, `padding_min`, `padding_max` (amounts), `cooldown_blocks`, `epoch_blocks` (blocks), `slash_failure_count`, `slash_epoch_count` (counts: a shard that fails that many of its last `slash_epoch_count` checked epochs loses its share of the bond), `profit` (amount an epoch, null when not known yet), `admissible_height` (height, null when a block can carry the bond now) |
+
+**IG-Q126 — the market stake's names — RULED 2026-12-19 (Rick).** Every new segment has a §19 row before it is used.
+
+- **The console.** `stake add --archival-size <size>` offers storage, and `archival` (§3) covers it. Beside an amount or beside `--archival-complete-tree` it is refused with a typed code, `config.value.conflict`. `stake join` takes `--yes`, because it sends money.
+- **A shard list can carry an amount, on both surfaces.** The wallet RPC's `stake` takes `amount` beside `shard`, and `stake join` takes `--amount`. A client stakes the list and the amount its user was shown, so the list alone cannot be the whole request: a fee that rose since would be paid without asking.
+- **The wallet RPC.** The names are the table's. The slash rule is two counts under terms the tree had, `failure` and `epoch`; `window` keeps its one meaning, an observation window in seconds (§3). The cooldown is in blocks, the wire's unit for a length of chain.
+- **`padding`** is the random amount added to a stake's funding so the sum sent does not give the stake away. `cover` is relay traffic (§3).
+
+### 16.10 The wallet RPC's gather, then fund
+
+A stake is saved, gathers its shards, and is funded once it holds them (`MARKET_STAKE_ENTRY.md` SL-D11, SL-D19). Wallet RPC 0.50.0, under the same rules as §16.1:
+
+| Method | Field or parameter | Change | Notes |
+|---|---|---|---|
+| `stake` | `state` | value: `gathering` replaces `pending` | the keyword `staking_info` gives the same record (§16.5) |
+| `stake` | `funding_tx` | deleted | nothing is sent when `stake` answers |
+| `stake_confirm` | `amount` | new | the owner agrees, in this session, to fund the stake that waits, for up to this amount |
+| `stake_cancel` | — | new | ends a stake before it is funded |
+| `stake_quote` | no parameter | new | quotes the stake that waits |
+| `stake_quote` | `posture` | new | one keyword (IG-Q86), `stake`'s: `market`, `support_complete_tree` |
+| `staking_info` | `in_flight`'s `state` | keywords `gathering`, `ready` | nothing is funded in either; `pending` stays the stake that is funded and not posted |
+| `staking_info` | `outcomes`' `outcome` | keywords `cancelled`, `unheld`, `balance-short` | how a stake ended before it was funded |
+| `build_pending_tx`, `stake` | — | refusal `-29101 INSUFFICIENT_FUNDS` gains `data`: `required`, `shortfall` (amounts) | `-29546`'s names (SL-D10): what it needs in all, and how far the balance falls short |
+| `unstake`, `stake_confirm`, `stake_cancel`, `stake_quote` | — | refusal `-29555 STAKE_STAGE_MISMATCH` | `data`: `stage`, one keyword: `idle`, `gathering`, `ready`, `pending`, `dispatched`, `refused`; `verb`, the method that applies, or null. `-29551`, `-29552` and `-29553` are retired, never reused: one fact, the stage, had three codes (Rick, 2026-12-19) |
+| `stake_confirm` | — | refusal `-29554 STAKE_SUPERSEDED` | a replaced stake is shown again |
+| `open_wallet` | — | refusal `-29556 STAKE_PENDING_VERSION_UNSUPPORTED` | `data`: `file`, `found`, `expected`, `-29530`'s names. Another version wrote the wallet's stakes in progress; the file is kept where it is (Rick, 2026-12-19) |
+| `stake` | — | `-29538`, `-29540`, `-29542`, `-29543`, `-29547` retired, never reused | `stake` neither fetches a shard nor sends the funding. Each is now a reason or an outcome in `staking_info` |
+
+The new keywords of two parts join them with `-` (IG-Q86; Rick, 2026-12-19). On the console, `stake cancel` and `stake confirm` (§12.3).
 
 ## 17. The method census
 
@@ -988,7 +1032,7 @@ Each shape's fields today, and their names under this Part. The names the types 
 | `connectors` (a list of rows) | `connector`, a map from connector to its counts (IG-Q82) | `p2p` (`running`, `offline`) | goes: it repeats `offline` |
 | `pool_retired` | goes: the pool has no file, so nothing retires it (IG-Q74) | `tx_pool_unbroadcast_count` (host-only, RT-O9.3) | `txpool_private_count` (host-only) |
 | `restricted` | `grant` (the grants the caller holds, `RPC_CHANNEL.md` §6.2) | — | `writer` (health; IG-Q92) |
-| — | `randomx_cache_places` (status; the places the hasher has in use for RandomX caches, a count and an upper bound on that memory: [`RANDOMX_CACHE_ACTOR.md`](RANDOMX_CACHE_ACTOR.md) §5.6; wire 4.4) | | |
+| — | `randomx_cache_places` (status; the places the hasher has in use for RandomX caches, a count and an upper bound on that memory: [`RANDOMX_CACHE_ACTOR.md`](RANDOMX_CACHE_ACTOR.md) §5.6; wire 4.4) | — | `clock_behind` (status; duration, or null when nothing says it: about how far the node's clock appears to be behind other nodes' clocks; [`P2P_3_CHAIN_SYNC_BRIEF.md`](P2P_3_CHAIN_SYNC_BRIEF.md) CS-Q2 step 3; wire 4.22) |
 
 A connector's counts (`connector`'s values): `incoming_sockets` → `inbound_count`; `outgoing_sockets` → `outbound_count`; `white_peerlist_size` → `peer_white_count`; `gray_peerlist_size` → `peer_gray_count`. `txpool_count` and `txpool_private_count` are counts, never `null`.
 
@@ -1079,6 +1123,8 @@ Rows below add to §3 and §11. A term already there that gains a parent here ke
 | syncing | daemon, balance | under `daemon`, the node is syncing; under `balance`, money spendable by the rule and not yet, while the wallet syncs its membership data, an amount (§16.4) | |
 | degraded | daemon | following, degraded | |
 | peered | daemon | at least one handshaken session (`has_peers`) | |
+| clock | daemon | the clock of the computer the node runs on | |
+| behind | clock | about how far it appears to be behind other nodes' clocks, a duration; null when nothing says it is | |
 | protocol | daemon | the P2P protocol; with `version`, its version | |
 | emission | coinbase, daemon, sum, template | coins emitted | |
 | burn | daemon | the share the next coinbase burns (micro) and, with `total`, what has burned | |
@@ -1161,7 +1207,7 @@ Rows below add to §3 and §11. A term already there that gains a parent here ke
 | scarcity | coverage, shard | the join scarcity (micro, IG-Q54) | |
 | profit | coverage, shard | the expected profit, an amount | |
 | hiding | daemon | an address-hiding session exists now, with no pin state: the class part of the hop-0 verdict (IG-Q67) | |
-| posture | daemon | the connector settings in force: `tor` and `clearnet` (IG-Q68) | |
+| posture | daemon, stake, quote | under `daemon`, the connector settings in force: `tor` and `clearnet` (IG-Q68); under `stake` and `quote`, the archival obligation the bond takes on: one-of `market`, `support_complete_tree` | |
 | origination | daemon | what happens to the node's own transactions (`OwnTx`), from the relay's two verdict parts (IG-Q68) | |
 | respawn | tor | a restart of the managed Tor; with `count`, how many | |
 | progress | tor | how far bootstrap has come, an integer from 0 to 100 | |
@@ -1190,6 +1236,15 @@ Rows below add to §3 and §11. A term already there that gains a parent here ke
 | quiet | tor | the quiet line: no Tor peer known, or none answering through Tor (IG-Q99) | |
 | needed | disk | the space Tor needs there, in bytes (IG-Q97) | |
 | pace | bootstrap | the reading of a bootstrap against the supervisor's own window: one-of `advancing`, `slow`, `stalled`, `held` (IG-Q98) | |
+| quote | stake | *view* — what a market stake would commit to, shown before it is made (IG-Q126) | stake:view |
+| post | quote | the bond's posting; with `fee`, what it costs | |
+| admissible | quote | a block can carry the bond; with `height`, the first that can | |
+| funding | quote | the send that pays the stake's money to the staking balance; with `fee`, the least it costs | |
+| padding | quote | the random amount added to a stake's funding for privacy, an amount; with `min` and `max`, its bounds | |
+| stage | stake | where a stake stands between its request and its bond, one keyword (§16.10) | |
+| verb | stake | the method that applies to a stake at its stage, or null | |
+| found | file | the format version a file carries | |
+| cooldown | quote | the wait before a released bond returns, from the start of the last epoch served | |
 
 **Terms of §3, §11 and §14.2 that gain a parent:**
 
@@ -1202,22 +1257,22 @@ Rows below add to §3 and §11. A term already there that gains a parent here ke
 | relay | — | §3's `relay` is also a subject: transaction relay, whose statistics `relay stats` reads | |
 | endpoint | connection, peer, session | §11's `endpoint`: the peer's | |
 | version | header, daemon, protocol, template | the version of what its parent names: under `header` and `template`, the block format's; under `protocol`, the P2P protocol's; under `daemon`, the RPC contract's, the field RW-Q6 freezes. Bare, §3's `version` is the binary's, so none of these is a reference to it | |
-| blocks | span | a length in blocks | |
+| blocks | span, cooldown | a length in blocks | |
 | add | client | *verb* — §11's `add`: enroll a client | client:verb |
 | set | client | *verb* — §11's `set`: assign an enrolled client's ceiling | client:verb |
 | remove | client | *verb* — §11's `remove`: revoke an enrollment | client:verb |
 | offset | nonce | where its bytes start | |
 | body | block, template, tx, section, shard | a block's, transaction's, bundle's or shard's serialized bytes, kind `bytes`; a shard's is its frame | |
 | complete | bond | the whole corpus | |
-| count | alt, block, bonded, chain, failure, frozen, gray, inbound, leaf, outbound, private, sender, served, speed, tx, txpool, white, respawn | how many | |
+| count | alt, block, bonded, chain, epoch, failure, frozen, gray, inbound, leaf, outbound, private, sender, served, speed, tx, txpool, white, respawn | how many | |
 | depth | header | a depth in blocks | |
 | difficulty | alt, daemon, header, mine, template | a mining difficulty (`HexU128`) | |
 | download | connection, session, bootstrap | bytes we receive | |
-| epoch | claim, joined, served, settled, slash | a fixed-length run of blocks: the epoch its parent names | |
+| epoch | claim, joined, quote, served, settled, slash | a fixed-length run of blocks: the epoch its parent names; under `quote`, with `blocks`, its length; under `slash`, with `count`, how many checked epochs the rule counts over | |
 | from | block, failure, span | the first height | |
 | gray | peer | the gray peer list | |
 | hash | alt, auth, chain, claim, daemon, header, prunable, shard | a 32-byte hash that identifies what its parent names; under `auth`, the digest of the `pqc_auths` region | |
-| height | alt, claim, closing, connection, coverage, curve, daemon, final, freeze, header, mine, mined, pow, seed, session, sync, target, template, writer | a block height, an ordinal: the height of what its parent names (a tip, a target, a block) | |
+| height | admissible, alt, claim, closing, connection, coverage, curve, daemon, final, freeze, header, mine, mined, pow, seed, session, sync, target, template, writer | a block height, an ordinal: the height of what its parent names (a tip, a target, a block) | |
 | inbound | clearnet, connection, peer, tor | connections other nodes open to us | |
 | list | block, header, client | *verb* — print the entries; on the wire, a bounded list (RW-Q1) | block:verb, header:verb, client:verb |
 | local | connection, peer | endpoints not dialable on the public internet | |
@@ -1230,8 +1285,18 @@ Rows below add to §3 and §11. A term already there that gains a parent here ke
 | upload | connection | bytes we send | |
 | weight | block, header, template, tx | a weight, in bytes | |
 | white | peer | the white peer list | |
+| amount | stake, quote | an amount (kind `amount`): the stake, before its padding | |
+| fee | post, release, collect, funding | the network fee of what its parent names, an amount | |
+| release | quote | the bond's exit, with `fee` | |
+| collect | quote | bringing the released bond back to the wallet's balance, with `fee` | |
+| slash | quote | the rule that takes a shard's share of the bond: `slash_failure_count` failed epochs of the last `slash_epoch_count` checked | |
+| failure | slash | an epoch the shard's service was checked and failed | |
+| profit | quote | the expected profit of the set over one epoch, an amount | |
+| cause | stake | why there is nothing to bond: what every shard still is | |
+| expected | file | beside `found`, the format version this binary reads | |
+| height | stake | beside `cause`, the block that ends it | |
 
-Value keywords added: `unspent` (spent), `shards`, `complete-tree` (holding), `clearnet`, `tor` (connector), `white`, `gray` (tier); by Part F, `live`, `halted` (writer), `held`, `overdue`, `public`, `untracked` (publication), `unpeered`, `behind`, `following`, `synced` (sync state), the session modes, and the verdict and cause keywords of IG-Q86.
+Value keywords added: `open`, `unfinal`, `unpriced` (cause, under `stake`), `idle`, `gathering`, `ready`, `pending`, `dispatched`, `refused` (stage), `cancelled`, `unheld`, `balance-short` (outcome, under `stake`), `unspent` (spent), `shards`, `complete-tree` (holding), `clearnet`, `tor` (connector), `white`, `gray` (tier); by Part F, `live`, `halted` (writer), `held`, `overdue`, `public`, `untracked` (publication), `unpeered`, `behind`, `following`, `synced` (sync state), the session modes, and the verdict and cause keywords of IG-Q86.
 
 Every term of §3 and §11 used as a field (`height`, `hash`, `count`, `weight`, `fee`, `address`, `size`, `depth`, `seed`, `threads`, `difficulty`, `from`, `to`, `blocks`, `download`, `upload`, `inbound`, `local`, `endpoint`, `white`, `gray`, …) gains the object that holds it as a parent and keeps its one meaning; the schema RW-Q7's table generates lists those edges for the gate. The implementing PR builds the field table from the reply types (RW-Q7) and brings any term this census missed as a row for ruling in its review.
 

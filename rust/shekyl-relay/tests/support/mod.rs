@@ -11,6 +11,7 @@
 #![allow(dead_code)]
 
 use std::collections::HashMap;
+use std::io::Write;
 use std::net::{IpAddr, Ipv4Addr};
 use std::sync::{Arc, Condvar, Mutex, Weak};
 use std::thread;
@@ -39,6 +40,20 @@ use shekyl_timing_engine::{
 };
 use shekyl_transport_layer::Sockets;
 use tokio::sync::watch;
+
+/// Log lines captured as text, for a `tracing_subscriber` writer.
+pub struct Sink(pub Arc<Mutex<Vec<u8>>>);
+
+impl Write for Sink {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().expect("the log").extend_from_slice(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
 
 pub const NETWORK: [u8; 16] = [7; 16];
 pub const SEND_CAP: usize = 64 * 1024;

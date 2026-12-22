@@ -27,7 +27,7 @@
 //! - `staking.staking_enabled`, `p_slot`, `bonded_slots`, **and the bond
 //!   watch's `persona_id_cache` / `bond_sightings`**. `bonded_slots` is a
 //!   durable bond record whose writers are all *additive from real
-//!   evidence*: [`Engine::persist_bond_record`](super::Engine) at
+//!   evidence*: `stake_persist::record_bond` at
 //!   bond-commit time, and — since the SA-R-6 bond watch — the scan merge,
 //!   which **adopts** a slot when it observes that slot's bond post
 //!   on-chain (`merge::adopt_bond_sightings`; positive evidence only, so
@@ -258,29 +258,30 @@ impl<
                 .map_err(|e| RefreshError::Io(e.into()))?;
         }
 
-        // 3. Guard, reset, and persist under one exclusive engine hold, so
-        //    no reservation can appear between the check and the wipe.
+        // 3. Guard, reset, and persist. The pending-tx engine runs the wipe
+        //    while it holds no reservation and can make none, so none can
+        //    appear between the check and the wipe, whoever is building.
         //    `drive_persistence` is synchronous by design — nothing here
         //    `.await`s while a `std::sync::RwLock` guard is alive (that
         //    would make this future `!Send`).
         let synced_height = {
             let engine = self_arc.write().await;
-            let reservations = engine.outstanding_pending_txs();
-            {
-                let mut guard = engine.ledger.write();
-                let state = &mut *guard;
-                // PR-SJ-1: the unconfirmed half of this refusal retired —
-                // the send journal carries dispatched input sets across
-                // the wipe and the merge reconciler re-derives the F14
-                // locks during replay (`WALLET_SEND_RECORD.md` P3-1).
-                // Pre-dispatch reservations still refuse: no journal row
-                // exists, and their in-memory locks index the rows the
-                // wipe destroys. Discard-then-rescan is the remedy.
-                if reservations > 0 {
-                    return Err(RefreshError::RescanBlocked { reservations });
-                }
-                reset_scan_derived_state(&mut state.ledger, &mut state.indexes);
-            }
+            // PR-SJ-1: the unconfirmed half of this refusal retired — the
+            // send journal carries dispatched input sets across the wipe and
+            // the merge reconciler re-derives the F14 locks during replay
+            // (`WALLET_SEND_RECORD.md` P3-1). Pre-dispatch reservations still
+            // refuse: no journal row exists, and their in-memory locks index
+            // the rows the wipe destroys. Discard-then-rescan is the remedy.
+            engine
+                .pending
+                .when_idle(|| {
+                    let mut guard = engine.ledger.write();
+                    let state = &mut *guard;
+                    reset_scan_derived_state(&mut state.ledger, &mut state.indexes);
+                })
+                .map_err(|reservations| RefreshError::RescanBlocked {
+                    reservations: reservations.get(),
+                })?;
             // Under the engine's write guard, so a call that passed the
             // catch-up gate before it sees it when it reads (`TipPass`).
             engine.scanner.port().reset_done();
@@ -288,7 +289,7 @@ impl<
                 let ledger_guard = engine.ledger.read();
                 if let Err(e) = super::lifecycle::drive_persistence(
                     super::traits::PersistenceEngine::save_state(
-                        &engine.persistence,
+                        engine.persistence(),
                         engine.state_wrap_key(),
                         &ledger_guard.ledger,
                     ),

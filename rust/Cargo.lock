@@ -3959,6 +3959,7 @@ dependencies = [
  "shekyl-archival-retention",
  "shekyl-crypto-hash",
  "shekyl-economics",
+ "shekyl-link",
  "shekyl-net-address",
  "shekyl-network",
  "shekyl-os-account",
@@ -4006,6 +4007,7 @@ dependencies = [
  "shekyl-chain-rules",
  "shekyl-chain-store",
  "shekyl-difficulty",
+ "shekyl-economics",
  "shekyl-network",
  "shekyl-processor-budget",
  "shekyl-types",
@@ -5155,6 +5157,7 @@ dependencies = [
  "shekyl-rpc-client",
  "shekyl-rpc-types",
  "shekyl-types",
+ "shekyl-units",
  "thiserror",
  "tracing",
 ]

@@ -65,7 +65,7 @@
 pub mod cover;
 pub mod draw;
 
-pub use cover::draw_cover_amount;
+pub use cover::{draw_cover_amount, CoverBounds};
 pub use draw::{bounded_uniform, draw_entry_gap, GapRng, DEFAULT_ENTRY_GAP_WINDOW};
 
 #[cfg(feature = "conformance")]

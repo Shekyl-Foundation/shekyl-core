@@ -32,6 +32,7 @@
 //! safe side of this runtime behavior; these tests pin the runtime side.
 
 use shekyl_rpc_types::kinds::Text;
+use shekyl_rpc_types::wire::daemon::DaemonStatus;
 use shekyl_rpc_types::wire::tx::{Rejection, Verdict};
 
 fn rejected(cause: Rejection) -> Verdict {
@@ -217,4 +218,31 @@ fn a_3x_daemon_is_refused_on_the_wire_axis_before_its_shape_is_read() {
         refusal.evidence, None,
         "a version mismatch, not a parse failure"
     );
+}
+
+/// A Status part from a daemon of another minor is refused whole, either
+/// way: a field this build requires and an older daemon does not send, and
+/// one a newer daemon sends that this build does not know. Neither reads as
+/// `null`, which is an answer (4.22, `clock_behind`: nothing says the clock
+/// is behind).
+#[test]
+fn a_status_part_of_another_minor_is_refused_not_read_as_null() {
+    let ours: serde_json::Value =
+        serde_json::from_str(include_str!("vectors/rpc/wire/daemon_status.reply.json"))
+            .expect("the vector is JSON");
+    let read = |reply: &serde_json::Value| serde_json::from_value::<DaemonStatus>(reply.clone());
+    read(&ours).expect("this build's own reply");
+
+    let mut older = ours.clone();
+    let removed = older
+        .as_object_mut()
+        .and_then(|reply| reply.remove("clock_behind"));
+    assert_eq!(removed, Some(serde_json::Value::Null));
+    let refused = read(&older).expect_err("an older daemon's reply");
+    assert!(refused.to_string().contains("partly present"), "{refused}");
+
+    let mut newer = ours;
+    newer["not_yet_named"] = serde_json::json!(1);
+    let refused = read(&newer).expect_err("a newer daemon's reply");
+    assert!(refused.to_string().contains("not_yet_named"), "{refused}");
 }

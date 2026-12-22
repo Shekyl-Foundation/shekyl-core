@@ -435,6 +435,12 @@ changes with this section.
 
 ### 4.3 The volume signal and the zone, one grid (Rick, 2026-11-15)
 
+**UPDATE 2026-12-21, finding J.** Read the
+[volume comparison](VOLUME_SIGNAL_DECISION_TABLE.md) together with
+[the zone](ZONE_DECISION_TABLE.md) and the separate floor-device
+measurements. Rick will rule on J and Z-1 through Z-5 together before
+the bond sweep plan. The 720-block length still belongs to EUP-5.
+
 **UPDATE 2026-12-21, Rick's direction of 2026-12-20.** Bring finding G's
 [zone and fee decision table](ZONE_DECISION_TABLE.md) forward between
 the free-entry comparison (#1946) and the bond sweep plan. Rick rules
@@ -470,7 +476,8 @@ found the median's resistance rested on honest traffic that never varies,
 and arm 5 decoupled in `M_r` alone. So the grid also crosses honest
 traffic, steady or variable block to block as production's is, at three
 seeds, and arm 5 reads the baseline in place of volume in release, the
-burn and `C` (§5.34 there). J is ruled on §5.34's numbers.
+burn and `C` (§5.34 there). The proposed ruling from §5.34 alone was
+superseded on 2026-11-16 when Rick held J for the whole comparison.
 
 **Rick's, 2026-11-15: variable traffic is the sim's standard.** "We want
 this sim to be as accurate as possible. We can test edge scenarios, but

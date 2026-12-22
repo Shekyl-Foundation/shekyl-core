@@ -4,14 +4,13 @@
 // BSD-3-Clause
 
 //! A sparse locator, newest first: the 10 newest hashes, then a
-//! doubling step, then genesis. At most the wire's locator cap
-//! (CS-Q2 step 2). The chain is named by height. Only those heights
-//! are read.
+//! doubling step, then genesis (CS-Q2 step 2). At most
+//! [`MAX_LOCATOR_IDS`](shekyl_levin::MAX_LOCATOR_IDS), the wire's count,
+//! which is these steps counted at the highest tip there can be. The chain
+//! is named by height. Only those heights are read.
 
-use shekyl_levin::BLOCKS_IDS_SYNCHRONIZING_MAX_COUNT;
+use shekyl_levin::{LOCATOR_DENSE, LOCATOR_FIRST_STEP};
 use shekyl_types::{BlockCount, BlockHash, BlockHeight, ChainCount};
-
-const DENSE: u64 = 10;
 
 /// `count` is the block count of the chain the request extends (`H*`).
 /// `at` answers one height. An empty chain locates the null hash and
@@ -40,7 +39,6 @@ pub(crate) fn locator_heights(count: ChainCount) -> Vec<BlockHeight> {
     let Some(tip) = count.tip() else {
         return vec![BlockHeight::ZERO];
     };
-    let cap = usize::try_from(BLOCKS_IDS_SYNCHRONIZING_MAX_COUNT).unwrap_or(usize::MAX);
     let mut out = Vec::new();
     let mut saw_genesis = false;
     let mut push = |height: BlockHeight, out: &mut Vec<BlockHeight>| {
@@ -49,17 +47,17 @@ pub(crate) fn locator_heights(count: ChainCount) -> Vec<BlockHeight> {
         }
         out.push(height);
     };
-    let dense = DENSE.min(count.to_raw());
+    let dense = LOCATOR_DENSE.min(count.to_raw());
     for index in 0..dense {
         let Some(height) = tip.checked_sub_count(BlockCount::from_raw(index)) else {
             break;
         };
         push(height, &mut out);
     }
-    let mut step = 2u64;
+    let mut step = LOCATOR_FIRST_STEP;
     let mut index = dense;
     let last = tip.to_raw();
-    while index < last && out.len() + 1 < cap {
+    while index < last {
         let Some(height) = tip.checked_sub_count(BlockCount::from_raw(index)) else {
             break;
         };
@@ -67,7 +65,7 @@ pub(crate) fn locator_heights(count: ChainCount) -> Vec<BlockHeight> {
         index = index.saturating_add(step);
         step = step.saturating_mul(2);
     }
-    if !saw_genesis && out.len() < cap {
+    if !saw_genesis {
         out.push(BlockHeight::ZERO);
     }
     out
@@ -141,6 +139,24 @@ mod tests {
             heights,
             vec![19, 18, 17, 16, 15, 14, 13, 12, 11, 10, 9, 7, 3, 0]
         );
+    }
+
+    /// The wire's count is this locator's length at the highest tip there
+    /// can be, and genesis is still named there. A shorter chain names no
+    /// more. Red edit: end `MAX_LOCATOR_IDS`'s walk at `u32::MAX`, or start
+    /// `step` at 1 here; the lengths differ.
+    #[test]
+    fn the_longest_chain_fills_the_wires_count_and_names_genesis() {
+        let most = usize::try_from(shekyl_levin::MAX_LOCATOR_IDS).expect("fits");
+        let asked = asked(u64::MAX);
+        assert_eq!(asked.len(), most);
+        assert_eq!(asked.last(), Some(&BlockHeight::ZERO));
+        for shift in 0..64 {
+            assert!(
+                self::asked(u64::MAX >> shift).len() <= most,
+                "shift {shift}"
+            );
+        }
     }
 
     #[test]

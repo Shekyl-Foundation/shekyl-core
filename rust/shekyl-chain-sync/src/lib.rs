@@ -24,6 +24,8 @@ mod announce_connected_tests;
 #[cfg(test)]
 mod announce_tests;
 #[cfg(test)]
+mod clock_refusal_tests;
+#[cfg(test)]
 mod continuation_tests;
 #[cfg(test)]
 mod earned_seed_tests;
@@ -75,9 +77,9 @@ mod view;
 pub use claim::{PayloadRefused, PeerClaim};
 pub use locator::locator;
 pub use model::{
-    BoundArrival, CapUnread, ClaimError, CloseCause, Command, Event, HashClass, HeadersFormFault,
-    Job, OfferedBody, Outcome, ProveItem, Proved, Requesting, SpanOn, Spent, Sync, ALARM_RETRY,
-    BODY_REQUESTS_IN_FLIGHT, HEADERS_PER_PROOF_JOB,
+    AheadOfClock, BoundArrival, CapUnread, ClaimError, CloseCause, Command, Event, HashClass,
+    HeadersFormFault, Job, OfferedBody, Outcome, ProveItem, Proved, Requesting, SpanOn, Spent,
+    Sync, ALARM_RETRY, BODY_REQUESTS_IN_FLIGHT, HEADERS_PER_PROOF_JOB,
 };
 pub use runs::awaiting::{AWAITING_AGE, AWAITING_PER_SESSION, AWAITING_TOTAL};
 pub use shekyl_chain_rules::HeaderView;

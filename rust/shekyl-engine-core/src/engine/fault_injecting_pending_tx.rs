@@ -15,6 +15,7 @@
 //! compiled into (it exists only under `test` or `test-helpers`).
 
 use std::collections::VecDeque;
+use std::num::NonZeroUsize;
 use std::sync::Mutex;
 
 use super::dispatch_durability::LedgerCommit;
@@ -198,6 +199,10 @@ impl<P: PendingTxEngine> PendingTxEngine for FaultInjecting<P> {
         self.inner.outstanding_reservations()
     }
 
+    fn when_idle<T>(&self, act: impl FnOnce() -> T) -> Result<T, NonZeroUsize> {
+        self.inner.when_idle(act)
+    }
+
     fn watchdog_host(&self) -> Option<&dyn crate::engine::submit_lifecycle::WatchdogHost> {
         self.inner.watchdog_host()
     }
@@ -205,6 +210,7 @@ impl<P: PendingTxEngine> PendingTxEngine for FaultInjecting<P> {
 
 #[cfg(test)]
 mod tests {
+    use std::num::NonZeroUsize;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use super::*;
@@ -290,6 +296,13 @@ mod tests {
             OutstandingReservations {
                 unsubmitted: Vec::new(),
                 submitting: self.outstanding.load(Ordering::SeqCst),
+            }
+        }
+
+        fn when_idle<T>(&self, act: impl FnOnce() -> T) -> Result<T, NonZeroUsize> {
+            match NonZeroUsize::new(self.outstanding()) {
+                Some(reservations) => Err(reservations),
+                None => Ok(act()),
             }
         }
     }

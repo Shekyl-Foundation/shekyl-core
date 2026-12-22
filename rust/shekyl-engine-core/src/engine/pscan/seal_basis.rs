@@ -22,10 +22,8 @@ use shekyl_types::{GlobalOutputIndex, PCanonicalId};
 use tokio::sync::RwLock;
 
 use super::dispatch::PendingPostStore;
-use super::start::{
-    load_pscan_state_for_engine, WalletFilePScanStoreError, WalletFilePendingSealStore,
-    WalletFilePendingStoreError,
-};
+use super::pending_file::{PendingFileError, WalletFilePendingSealStore};
+use super::start::{load_pscan_state_for_engine, WalletFilePScanStoreError};
 use crate::engine::{
     DaemonEngine, EconomicsEngine, Engine, EngineSignerKind, LedgerEngine, PendingTxEngine,
     RefreshEngine,
@@ -78,7 +76,7 @@ impl SealBasis {
 /// state refusal without inventing a shared error enum.
 pub(crate) enum SealBasisError {
     /// The pending-block read failed.
-    Pending(WalletFilePendingStoreError),
+    Pending(PendingFileError),
     /// The pscan-seal load failed.
     PScan(WalletFilePScanStoreError),
 }
@@ -128,7 +126,7 @@ pub(crate) enum SealBasisError {
 #[allow(clippy::type_complexity)] // same engine-arc shape as load_pscan_state_for_engine
 pub(crate) async fn load_seal_basis<S, D, L, E, R, P>(
     engine: Arc<RwLock<Engine<S, D, L, E, R, P, WalletFile>>>,
-    store: &PendingPostStore<WalletFilePendingSealStore<S, D, L, E, R, P>>,
+    store: &PendingPostStore<WalletFilePendingSealStore>,
 ) -> Result<SealBasis, SealBasisError>
 where
     S: EngineSignerKind + Send + Sync + 'static,

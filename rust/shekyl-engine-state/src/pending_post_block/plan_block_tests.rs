@@ -14,13 +14,14 @@ use shekyl_types::{
 
 use super::super::{
     OutcomeKind, PendingBondPost, PendingDrain, PendingPostBlock, PendingPostState, RecordKind,
-    SealAdmission,
+    SealAdmission, UnfundedStake,
 };
 use super::{
     EntryGap, FundingFate, PendingBondPlan, PlanEnding, PlanWait, PlannedPosture, SignAdmission,
     StakeStage, UnsentEnding, Withdrawal,
 };
 use crate::{SendDestination, SendEndRule, SendInputRef, SendRecipient, SendRecord, SendState};
+use shekyl_units::AtomicUnits;
 
 /// The reference every test post is built at.
 const TEST_REFERENCE: BlockHeight = BlockHeight::from_raw(5_000);
@@ -68,7 +69,7 @@ fn plan(persona_byte: u8, gindexes: &[u64]) -> PendingBondPlan {
         persona: PCanonicalId::from_bytes([persona_byte; 32]),
         posture: PlannedPosture::SupportCompleteTree,
         draw: BlockCount::from_raw(37),
-        requested_at: ChainCount::from_raw(1_000),
+        planned_at: ChainCount::from_raw(1_000),
         funding_tx: funding_tx(persona_byte),
         funding_gindexes: gindexes
             .iter()
@@ -78,6 +79,7 @@ fn plan(persona_byte: u8, gindexes: &[u64]) -> PendingBondPlan {
         funded_through: BlockHeight::from_raw(1_000),
         wait: None,
         entry_gap: None,
+        admission: None,
     }
 }
 
@@ -88,10 +90,21 @@ fn funding_tx(persona_byte: u8) -> TxHash {
 fn planned(plans: &[PendingBondPlan]) -> PendingPostBlock {
     let mut block = PendingPostBlock::empty();
     for p in plans {
-        let g = block.generation();
-        assert_eq!(block.seal_plan(p.clone(), g), SealAdmission::Admit);
+        assert!(block.save_unfunded(unfunded_of(p)));
+        assert!(block.fund(p.clone()).is_some());
     }
     block
+}
+
+/// The unfunded stake `plan` is funded from.
+fn unfunded_of(plan: &PendingBondPlan) -> UnfundedStake {
+    UnfundedStake {
+        p_slot: plan.p_slot,
+        persona: plan.persona,
+        posture: plan.posture.clone(),
+        amount: AtomicUnits::from_raw(1_000),
+        admissible_from: None,
+    }
 }
 
 const AT: BlockHeight = BlockHeight::from_raw(2_000);
@@ -110,16 +123,13 @@ fn a_plan_reserves_its_funding_and_is_its_personas_one_stake() {
     );
     assert!(!block.plans().is_empty() || !block.posts().is_empty());
     let g = block.generation();
-    assert_eq!(
-        block.seal_plan(plan(0xA1, &[3]), g),
-        SealAdmission::PersonaLive
-    );
+    assert!(!block.save_unfunded(unfunded_of(&plan(0xA1, &[3]))));
     assert_eq!(
         block.seal_post(post(0xA1, &[3]), g),
         SealAdmission::PersonaLive
     );
     assert_eq!(
-        block.seal_plan(plan(0xA2, &[2]), g),
+        block.seal_post(post(0xA2, &[2]), g),
         SealAdmission::InputRaced
     );
 }
@@ -387,11 +397,11 @@ fn a_plan_takes_one_gap_per_stop_it_awaited() {
     assert!(!block.start_entry_gap(&persona, gap_end));
 }
 
-/// A v22 block round-trips with a plan, a plan waiting for its funding, a
+/// A block round-trips with a plan, a plan waiting for its funding, a
 /// post, an ended plan and an ended plan still waiting for its funding, and
 /// a plan's gap after another's stop.
 #[test]
-fn a_v22_block_round_trips_every_stake_stage() {
+fn a_block_round_trips_every_stake_stage() {
     let mut gapped = plan(0xA6, &[6]);
     gapped.entry_gap = Some(EntryGap::Until(ChainCount::from_raw(1_234)));
     let mut awaiting = plan(0xA7, &[7]);
@@ -416,7 +426,9 @@ fn a_v22_block_round_trips_every_stake_stage() {
         Withdrawal::Withdrawn(_)
     ));
     let bytes = block.to_postcard_bytes().expect("encode");
-    let back = PendingPostBlock::from_postcard_bytes(&bytes).expect("decode");
+    let back = PendingPostBlock::from_postcard_bytes(&bytes)
+        .expect("decode")
+        .with_endings(block.endings());
     assert_eq!(back, block);
     assert_eq!(back.version(), super::super::PENDING_POST_VERSION);
 }

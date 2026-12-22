@@ -85,7 +85,6 @@ use super::drain_orchestrator::{
 };
 use super::pscan::block_source::daemon_claimed_tip;
 use super::pscan::seal_basis::{load_seal_basis, SealBasisError};
-use super::pscan::start::pending_post_store_for_engine;
 use super::signer::EngineSignerKind;
 use super::stake_engine::{PSlot, StakeEngineError};
 use super::traits::{DaemonEngine, EconomicsEngine, LedgerEngine, PendingTxEngine, RefreshEngine};
@@ -271,21 +270,20 @@ where
         // needs, and capture the wallet's own primary address (the drain
         // destination is engine-resolved, T-DS-3). A drain anchors off the
         // wallet's own synced tip (self-initiated, like a bond post).
-        let (daemon, stake, curve_tree, pending_gate, chain_tip, snapshot, primary) = {
+        let (daemon, stake, curve_tree, store, chain_tip, snapshot, primary) = {
             let g = self_arc.read().await;
             let stake = g.stake_handle().ok_or(DrainRequestError::NotStaker)?;
             (
                 g.daemon().clone(),
                 stake,
                 g.curve_tree.clone(),
-                g.pending_gate.clone(),
+                g.pending_store(),
                 g.ledger.synced_height(),
                 g.ledger.snapshot(),
                 g.primary_address(),
             )
         };
         let block_hash_at = move |h: BlockHeight| snapshot.block_hash_at(h);
-        let store = pending_post_store_for_engine(self_arc.clone(), pending_gate);
 
         // Resolve the principal destination triple with the SAME birational map
         // the transfer path applies to any recipient's view key, so a drain

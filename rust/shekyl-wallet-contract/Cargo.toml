@@ -25,6 +25,7 @@ shekyl-rpc-client = { path = "../shekyl-rpc-client" }
 # projects and maps (shard_view.rs).
 shekyl-rpc-types = { path = "../shekyl-rpc-types" }
 shekyl-types = { path = "../shekyl-types" }
+shekyl-units = { path = "../shekyl-units" }
 
 [lints]
 workspace = true

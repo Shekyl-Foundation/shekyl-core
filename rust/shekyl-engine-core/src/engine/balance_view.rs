@@ -156,7 +156,7 @@ fn degrade_or_loud(
             tracing::warn!(error = %e, "staking read failed; balance degrades its staking fields");
             Ok(None)
         }
-        Err(e @ StakingReadError::Overflow) => {
+        Err(e @ (StakingReadError::Overflow | StakingReadError::InvalidHoldings)) => {
             tracing::warn!(error = %e, "staking read corrupt; balance fails loud");
             Err(BalanceViewError::SealedTotals)
         }

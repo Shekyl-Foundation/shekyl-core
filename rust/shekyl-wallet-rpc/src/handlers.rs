@@ -73,6 +73,10 @@ pub async fn dispatch(
         Method::BuildPendingTx => {
             send::build_pending_tx(tenants, params, AtTip::new(tenants)).await
         }
+        // SL-D10: what a stake would commit to, read before `stake` is called.
+        Method::StakeQuote => staking::stake_quote(params, AtTip::new(tenants)).await,
+        Method::StakeConfirm => staking::stake_confirm(params, AtTip::new(tenants)).await,
+        Method::StakeCancel => staking::stake_cancel(tenants, params).await,
         Method::Stake => lifecycle::stake(tenants, params, AtTip::new(tenants)).await,
         Method::SubmitPendingTx => send::submit_pending_tx(tenants, params).await,
         Method::DiscardPendingTx => send::discard_pending_tx(tenants, params).await,
@@ -453,7 +457,13 @@ mod tests {
     #[tokio::test]
     async fn staking_actions_without_open_wallet_are_wallet_not_open() {
         let tenants = test_tenants();
-        for (method, params) in [("unstake", json!({})), ("collect_unstaked", json!({}))] {
+        for (method, params) in [
+            ("unstake", json!({})),
+            ("collect_unstaked", json!({})),
+            ("stake_quote", json!({})),
+            ("stake_confirm", json!({ "amount": "5" })),
+            ("stake_cancel", json!({})),
+        ] {
             let err = dispatch(&tenants, method, &params, KdfParams::default())
                 .await
                 .unwrap_err();
@@ -471,6 +481,9 @@ mod tests {
             ("unstake", json!({ "p_slot": 0 })),
             ("unstake", json!({ "amount": "5" })),
             ("unstake", json!({ "fee": "1" })),
+            ("stake_confirm", json!({})),
+            ("stake_confirm", json!({ "amount": "5", "shard": [1] })),
+            ("stake_cancel", json!({ "p_slot": 0 })),
             ("collect_unstaked", json!({ "p_slot": 0 })),
             ("collect_unstaked", json!({ "amount": "all" })),
         ] {

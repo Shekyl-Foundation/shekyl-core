@@ -40,7 +40,10 @@ use shekyl_units::AtomicUnits;
 use crate::error::WalletLedgerError;
 use crate::pscan_cursor::PScanCursor;
 
-/// Schema version of the durable P-scan state. **v13** gives
+/// Schema version of the durable P-scan state. **v14** keeps the amount each
+/// bond-post locked ([`BondPostRecord::bonded_total`]): a market bond locks
+/// one floor per shard, so the count of bonds no longer says the principal. A
+/// v13 file is refused and the P-scan re-runs from genesis. **v13** gives
 /// [`PFundingOutputRecord`] its `tx_hash`: a bond plan reserves the output
 /// its own funding send paid, told from any other coin at the persona's
 /// address by the transaction that created it (`MARKET_STAKE_ENTRY.md`
@@ -93,7 +96,7 @@ use crate::pscan_cursor::PScanCursor;
 /// migration at any step: pre-genesis, a version mismatch means re-scan (rule 15).
 /// Distinct from the inner [`PScanCursor`]'s own version (nested, like the wallet
 /// ledger over its sub-blocks).
-pub const PSCAN_STATE_VERSION: u32 = 13;
+pub const PSCAN_STATE_VERSION: u32 = 14;
 
 /// Diagnostic name of this block. `crate::version_gate::gate_leading_version`
 /// stamps it on [`WalletLedgerError::UnsupportedBlockVersion`] when the outer
@@ -203,6 +206,10 @@ pub struct BondPostRecord {
     /// (`shekyl_wire::transaction::is_join_market_post_kind`); `0` is the
     /// retired keyless byte, not a bond. Reinstate is `1`, Release is `2`.
     pub post_kind: u8,
+    /// The post's `bonded_total_atomic`: for a JoinMarket, what the bond
+    /// locks. Consensus checked it against the shards the post names, so the
+    /// wallet reads it rather than pricing the bond again.
+    pub bonded_total: AtomicUnits,
 }
 
 impl std::fmt::Debug for BondPostRecord {
@@ -620,6 +627,7 @@ mod tests {
                 height: BlockHeight::from_raw(height),
                 p_canonical_id: PCanonicalId::from_bytes([id; 32]),
                 post_kind,
+                bonded_total: AtomicUnits::from_raw(750_000_000),
             })
             .collect()
     }

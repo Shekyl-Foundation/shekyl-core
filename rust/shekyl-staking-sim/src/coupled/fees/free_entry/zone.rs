@@ -49,9 +49,19 @@ fn capacity(exp: Experiment<'_>, n: usize, actual: bool) -> usize {
 #[test]
 #[ignore = "reads the honest decision-table handoff from ZONE_PURSE"]
 fn decision_book() {
-    let path = std::env::var("ZONE_PURSE").unwrap();
+    books("ZONE_PURSE", 48);
+}
+
+#[test]
+#[ignore = "reads five honest volume-decision paths at three years"]
+fn volume_book() {
+    books("J_PURSE", 15);
+}
+
+fn books(input: &str, expected: usize) {
+    let path = std::env::var(input).unwrap();
     let rows = std::fs::read_to_string(path).unwrap();
-    assert_eq!(rows.lines().count(), 48);
+    assert_eq!(rows.lines().count(), expected);
     for line in rows.lines() {
         let data: serde_json::Value = serde_json::from_str(line).unwrap();
         assert_eq!(data["arm"], "honest");
@@ -100,7 +110,7 @@ fn decision_book() {
                 let (tx, gross) = quote(exp, size, period, false).unwrap();
                 for seed in SEEDS {
                     exp.seed = seed;
-                    let row = json!({"zone":zone,"w_ref":data["w_ref"],"year":y.year,
+                    let row = json!({"life":exp.life,"zone":zone,"w_ref":data["w_ref"],"year":y.year,
                         "limit":limit,"sizes":sizes,"size":size,"seed":seed,
                         "quote":tx,"gross":gross,"target":Market::new(exp,size).target()});
                     println!("BOOK {row}");

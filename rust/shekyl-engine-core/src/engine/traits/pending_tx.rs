@@ -97,6 +97,7 @@
 //! [`LocalPendingTx`]: super::super::local_pending_tx::LocalPendingTx
 
 use std::future::Future;
+use std::num::NonZeroUsize;
 
 use crate::engine::diagnostics::DiscardReason;
 use crate::engine::dispatch_durability::LedgerCommit;
@@ -400,6 +401,24 @@ pub(crate) trait PendingTxEngine: Send + Sync + 'static {
     fn outstanding(&self) -> usize {
         self.outstanding_reservations().count()
     }
+
+    /// Run `act` while no reservation exists and none can appear, or answer
+    /// how many stand in the way without running it.
+    ///
+    /// Every reservation counts: one still being built (its inputs are
+    /// locked before its proof is made), one built and not submitted, and
+    /// one whose submit is running. The rescan wipes the rows a
+    /// reservation's locks point at, so it runs its wipe here; a build that
+    /// starts meanwhile waits, and then selects from the wiped ledger.
+    ///
+    /// `act` may take the ledger's lock: a build takes this engine's state
+    /// first and the ledger inside it, and `act` keeps that order. It must
+    /// not call back into this engine.
+    ///
+    /// # Errors
+    ///
+    /// The number of reservations, when there is one; `act` did not run.
+    fn when_idle<T>(&self, act: impl FnOnce() -> T) -> Result<T, NonZeroUsize>;
 
     /// This engine as the submit lifecycle's host for its held sends, when
     /// it is one. A stake's funding send is offered to the daemon again at

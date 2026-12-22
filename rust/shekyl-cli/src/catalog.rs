@@ -107,6 +107,8 @@ pub(crate) enum CommandId {
     StakeRelease,
     StakeCollect,
     StakeJoin,
+    StakeConfirm,
+    StakeCancel,
     StakeAcknowledge,
     Shard,
     ShardList,
@@ -169,6 +171,8 @@ const IDS: &[CommandId] = &[
     CommandId::StakeRelease,
     CommandId::StakeCollect,
     CommandId::StakeJoin,
+    CommandId::StakeConfirm,
+    CommandId::StakeCancel,
     CommandId::StakeAcknowledge,
     CommandId::Shard,
     CommandId::ShardList,
@@ -312,7 +316,14 @@ const YES: &[Flag] = &[Flag::switch("--yes")];
 /// the other flags are read.
 pub(crate) const ARCHIVAL_ACKNOWLEDGE: &str = "--archival-acknowledge";
 pub(crate) const ARCHIVAL_COMPLETE_TREE: &str = "--archival-complete-tree";
+/// The storage offered, in place of the amount (`MARKET_STAKE_ENTRY.md`
+/// SL-D10).
+pub(crate) const ARCHIVAL_SIZE: &str = "--archival-size";
+/// The money to put on a named list, or to ask for in a URI.
+pub(crate) const AMOUNT: &str = "--amount";
+const STAKE_JOIN_FLAGS: &[Flag] = &[Flag::value(AMOUNT), Flag::switch("--yes")];
 const STAKE_ADD_FLAGS: &[Flag] = &[
+    Flag::value(ARCHIVAL_SIZE),
     Flag::switch(ARCHIVAL_COMPLETE_TREE),
     Flag::switch("--yes"),
     Flag::value(ARCHIVAL_ACKNOWLEDGE),
@@ -351,7 +362,7 @@ const REQUEST_NEW_FLAGS: &[Flag] = &[Flag::value("--expiry")];
 const SHARD_FETCH_FLAGS: &[Flag] = &[Flag::value("--png"), Flag::value("--size")];
 const REQUEST_LIST_FLAGS: &[Flag] = &[Flag::switch("--matched"), Flag::switch("--all")];
 const URI_MAKE_FLAGS: &[Flag] = &[
-    Flag::value("--amount"),
+    Flag::value(AMOUNT),
     Flag::value("--label"),
     Flag::value("--address"),
 ];
@@ -608,13 +619,26 @@ fn meta(id: CommandId) -> Meta {
         StakeOutputs => child("outputs", "stake outputs", Stake),
         StakeAdd => flagged(
             "add",
-            "stake add <amount> [--archival-complete-tree] [--yes] [--archival-acknowledge <phrase>]",
+            "stake add <amount>|--archival-size <size> [--archival-complete-tree] [--yes] \
+             [--archival-acknowledge <phrase>]",
             Stake,
             STAKE_ADD_FLAGS,
         ),
         StakeRelease => flagged("release", "stake release [--yes]", Stake, YES),
         StakeCollect => flagged("collect", "stake collect [--yes]", Stake, YES),
-        StakeJoin => child("join", "stake join <shard-id>...", Stake),
+        // The line names the bond's shard set, which is kept off the disk
+        // in the clear (`MARKET_STAKE_ENTRY.md` SL-D12).
+        StakeJoin => Meta {
+            omit_history: true,
+            ..flagged(
+                "join",
+                "stake join <shard-id>... [--amount <amount>] [--yes]",
+                Stake,
+                STAKE_JOIN_FLAGS,
+            )
+        },
+        StakeConfirm => flagged("confirm", "stake confirm [--yes]", Stake, YES),
+        StakeCancel => child("cancel", "stake cancel", Stake),
         StakeAcknowledge => child(
             "acknowledge",
             "stake acknowledge <stake|claim|return|release>",
@@ -1299,6 +1323,8 @@ const HELP_GROUPS: &[(&str, &[CommandId])] = &[
             CommandId::StakeRelease,
             CommandId::StakeCollect,
             CommandId::StakeJoin,
+            CommandId::StakeConfirm,
+            CommandId::StakeCancel,
             CommandId::StakeAcknowledge,
         ],
     ),

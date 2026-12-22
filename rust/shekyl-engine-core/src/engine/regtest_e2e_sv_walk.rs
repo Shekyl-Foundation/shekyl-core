@@ -50,9 +50,6 @@ const SHARD: u64 = 0;
 /// `error.rs`): the amount cannot pay a bond and its fees, and the reply's
 /// data names what can.
 const STAKE_AMOUNT_CANNOT_BOND: i64 = -29546;
-/// `STAKE_SCAN_BEHIND`: the persona scan has not reached the finality
-/// horizon the bond's fill reads to.
-const STAKE_SCAN_BEHIND: i64 = -29538;
 /// `WALLET_NOT_SYNCED`, `SPEND_UNAVAILABLE_REBUILDING` and
 /// `OUTPUT_NOT_YET_SPENDABLE`: the funding's build asks for blocks.
 const FUNDING_NEEDS_BLOCKS: [i64; 3] = [-29110, -29111, -29112];
@@ -573,42 +570,71 @@ async fn stake(rig: &Rig) -> u32 {
         )),
     };
     fund(&rig.daemon, &rig.server, required).await;
-    let scan_deadline = Instant::now() + SCAN_BUDGET;
     let mut mined = 0u64;
-    loop {
+    let slot = loop {
         match rig.server.call("stake", request(&required.to_string())) {
             Ok(staked) => {
-                assert_eq!(staked["state"], "pending", "{staked}");
-                let slot = staked["slot"]
+                assert_eq!(staked["state"], "gathering", "{staked}");
+                break staked["slot"]
                     .as_u64()
                     .and_then(|slot| u32::try_from(slot).ok())
                     .unwrap_or_else(|| panic!("the entry names its slot: {staked}"));
-                eprintln!("stake: slot {slot}, funded by {}", staked["funding_tx"]);
-                return slot;
-            }
-            // The fill reads every final shard, and the persona scan says
-            // which are final: it runs in the server, on a chain that
-            // stands still while it does.
-            Err(RpcRefusal {
-                code: STAKE_SCAN_BEHIND,
-                ..
-            }) => {
-                if Instant::now() >= scan_deadline {
-                    rig.fail("the persona scan did not reach the finality horizon");
-                }
-                refresh(&rig.server);
-                tokio::time::sleep(ROUND_PAUSE).await;
             }
             Err(RpcRefusal { code, .. }) if FUNDING_NEEDS_BLOCKS.contains(&code) => {
                 assert!(
                     mined < scan_lag(),
-                    "the stake's funding still asks for blocks {mined} blocks on"
+                    "the stake still asks for blocks {mined} blocks on"
                 );
                 rig.round(MINE_BATCH).await;
                 mined += MINE_BATCH;
             }
             Err(other) => rig.fail(&format!("stake refused: {other:?}")),
         }
+    };
+    gathered_and_funded(rig, slot).await;
+    slot
+}
+
+/// Waits until the stake at `slot` holds its shards and its funding is sent
+/// (SL-D11). The session that made the stake is open, so it funds it with no
+/// second word from its owner (SL-D19).
+///
+/// The gather reads every final shard, and the persona scan says which are
+/// final: both run in the server on a chain that stands still. Money that is
+/// not spendable yet needs blocks, so a few are mined now and then.
+async fn gathered_and_funded(rig: &Rig, slot: u32) {
+    let deadline = Instant::now() + SCAN_BUDGET;
+    let mut nudged = Instant::now();
+    let mut mined = 0u64;
+    loop {
+        let entry = rig.stake_in_flight().unwrap_or_else(|| {
+            rig.fail(&format!(
+                "slot {slot}'s stake ended before it was funded: {}",
+                rig.staking_info()["outcomes"]
+            ))
+        });
+        match entry["state"].as_str() {
+            Some("pending") => {
+                eprintln!("stake: slot {slot} is funded, {mined} blocks after its request");
+                return;
+            }
+            Some("gathering") => {}
+            _ => rig.fail(&format!(
+                "slot {slot}'s stake is neither gathering nor funded: {entry}"
+            )),
+        }
+        if Instant::now() >= deadline {
+            rig.fail(&format!(
+                "slot {slot}'s stake did not gather its shards: {entry}"
+            ));
+        }
+        if nudged.elapsed() >= AT_DUE_NUDGE && mined < scan_lag() {
+            rig.daemon.generate_blocks(1).await;
+            mined += 1;
+            nudged = Instant::now();
+        }
+        refresh(&rig.server);
+        tokio::time::sleep(ROUND_PAUSE).await;
     }
 }
 

@@ -86,6 +86,16 @@ pub enum OutcomeKind {
     /// (`SINGLE_STAKE_ENTRY.md` SV-Q2). Nothing reached the persona, so
     /// nothing is drained, and its slot retires.
     Unfunded,
+    /// The owner cancelled a stake before it was funded (v24). Nothing was
+    /// set aside for it.
+    Cancelled,
+    /// A stake ended before it was funded because nobody serves a shard it
+    /// names (v24). Nothing was set aside for it.
+    Unheld,
+    /// A stake ended before it was funded because the balance no longer
+    /// covered it once its shards were held (v24). Nothing was set aside for
+    /// it.
+    BalanceShort,
 }
 
 impl super::PlanEnding {
@@ -96,9 +106,9 @@ impl super::PlanEnding {
     /// post that reserved nothing: a bond post spends its funding, so an
     /// empty reservation did not land and holds nothing. A partly spent
     /// reservation is [`Self::SpentElsewhere`], the same label an unsent
-    /// stake uses. The remaining outcomes are an [`super::UnsentEnding`] or
-    /// the zero-fee claim's, and the disposition does not return them for a
-    /// post.
+    /// stake uses. The remaining outcomes are an [`super::UnsentEnding`], an
+    /// [`super::UnfundedEnding`] or the zero-fee claim's, and the disposition
+    /// does not return them for a post.
     pub(crate) fn of_released_post(outcome: OutcomeKind) -> Self {
         match outcome {
             OutcomeKind::SpentElsewhere => Self::SpentElsewhere,
@@ -107,7 +117,10 @@ impl super::PlanEnding {
             | OutcomeKind::Withdrawn
             | OutcomeKind::Unbondable
             | OutcomeKind::WaitedOut
-            | OutcomeKind::Unfunded => unreachable!(
+            | OutcomeKind::Unfunded
+            | OutcomeKind::Cancelled
+            | OutcomeKind::Unheld
+            | OutcomeKind::BalanceShort => unreachable!(
                 "a post's end date does not produce an unsent ending or the claim's outcome"
             ),
         }
@@ -116,13 +129,14 @@ impl super::PlanEnding {
 
 /// The durable last outcome for one `(kind, persona)` (WR-Q2).
 ///
-/// Written in the same seal that removes the record. A later ending of the
+/// Written just before the save that removes the record, in the wallet's own
+/// file for endings ([`super::StakingOutcomes`]). A later ending of the
 /// same kind for the same persona replaces it, and so does that persona's
 /// next admitted seal of the kind, and so does an acknowledgement
 /// ([`PendingPostBlock::acknowledge_outcomes`]). A `spent_elsewhere`
-/// outcome is the exception: neither a later ending nor a new seal touches
-/// it, and only an acknowledgement clears it, so the two endings sit side
-/// by side.
+/// outcome is the exception: neither another kind of ending nor a new seal
+/// touches it, and only an acknowledgement clears it, so the two endings sit
+/// side by side.
 #[derive(Clone, Copy, Serialize, Deserialize, PartialEq, Eq, postcard_schema::Schema)]
 pub struct StakingOutcome {
     /// The record kind that ended.
@@ -589,8 +603,7 @@ impl PendingPostBlock {
                 if record.kind == RecordKind::Post {
                     continue;
                 }
-                self.replace_outcome(record.kind, &record.persona);
-                self.outcomes.push(StakingOutcome {
+                self.write_ending(StakingOutcome {
                     kind: record.kind,
                     persona: record.persona,
                     outcome: record.outcome,
@@ -637,6 +650,19 @@ impl PendingPostBlock {
         self.outcomes
             .retain(|outcome| !(outcome.kind == kind && outcome.at_height <= through_height));
         before - self.outcomes.len()
+    }
+
+    /// Write how a record ended, over its persona's last ending of the kind.
+    /// `spent_elsewhere` gives way only to itself: an ending whose record was
+    /// saved as still live is written again when the record ends again, and
+    /// the two are one event.
+    pub(super) fn write_ending(&mut self, ending: StakingOutcome) {
+        self.replace_outcome(ending.kind, &ending.persona);
+        if ending.outcome == OutcomeKind::SpentElsewhere {
+            self.outcomes
+                .retain(|old| !(old.kind == ending.kind && old.persona == ending.persona));
+        }
+        self.outcomes.push(ending);
     }
 
     /// A new seal or a new ending of `kind` for `persona` replaces its last
@@ -1081,6 +1107,69 @@ mod tests {
         );
     }
 
+    /// The pending file is kept for what is unfinished, an ended plan whose
+    /// funding is still draining included (`plan_block_tests`), and not for
+    /// an ending.
+    /// Red edit: count `outcomes` in `has_live_entry`.
+    #[test]
+    fn every_record_keeps_the_pending_file_and_an_ending_does_not() {
+        assert!(!PendingPostBlock::empty().has_live_entry());
+        assert!(sealed(|b| assert!(b.push_post(post(0x50, &[1])))).has_live_entry());
+        assert!(sealed(|b| assert!(b.push_claim(claim(0x50, &[])))).has_live_entry());
+        let exit = sealed(|b| {
+            let g = b.generation();
+            let admitted = b.seal_release(release(0x50, &[1]), ChainCount::from_raw(5_001), g);
+            assert_eq!(admitted, SealAdmission::Admit);
+        });
+        assert!(exit.has_live_entry());
+        let mut block = sealed(|b| assert!(b.push_drain(drain(0x50, &[1]))));
+        assert!(block.has_live_entry());
+        let ended = block.release_ended(TEST_END, &live(&[1]), TEST_MAX_AGE, TEST_END);
+        assert_eq!(ended.released.len(), 1);
+        assert_eq!(block.outcomes().len(), 1);
+        assert!(!block.has_live_entry());
+    }
+
+    /// An ending read beside its own live record is not reported, whatever
+    /// kind of ending but `spent_elsewhere`; that one stays, and is one entry
+    /// when its record ends that way again.
+    /// Red edit: drop the fold in `write_ending`.
+    #[test]
+    fn an_ending_saved_before_its_record_went_is_one_ending() {
+        let before = sealed(|b| {
+            assert!(b.push_drain(drain(0x51, &[1])));
+            assert!(b.push_drain(drain(0x52, &[2, 3])));
+        });
+        let end = |block: &mut PendingPostBlock| {
+            let ended = block.release_ended(TEST_END, &live(&[1, 2]), TEST_MAX_AGE, TEST_END);
+            assert_eq!(ended.released.len(), 2);
+            assert!(!block.has_live_entry());
+        };
+        let mut after = before.clone();
+        end(&mut after);
+        let mut replayed = before.with_endings(after.endings());
+        assert_eq!(
+            replayed
+                .outcomes()
+                .iter()
+                .map(|o| o.outcome)
+                .collect::<Vec<_>>(),
+            vec![OutcomeKind::SpentElsewhere]
+        );
+        end(&mut replayed);
+        let written = |block: &PendingPostBlock| {
+            let mut rows: Vec<_> = block
+                .outcomes()
+                .iter()
+                .map(|o| (o.persona, o.outcome))
+                .collect();
+            rows.sort_by_key(|(persona, _)| *persona);
+            rows
+        };
+        assert_eq!(written(&replayed), written(&after));
+        assert_eq!(replayed.outcomes().len(), 2);
+    }
+
     /// The acknowledgement as ruled 2026-10-17: every outcome of the kind,
     /// across personas, written at or below the height shown; a newer one is
     /// never cleared unseen.
@@ -1174,8 +1263,12 @@ mod tests {
                 .len(),
             1
         );
-        let back =
-            PendingPostBlock::from_postcard_bytes(&block.to_postcard_bytes().unwrap()).unwrap();
+        let endings =
+            StakingOutcomes::from_postcard_bytes(&block.endings().to_postcard_bytes().unwrap())
+                .unwrap();
+        let back = PendingPostBlock::from_postcard_bytes(&block.to_postcard_bytes().unwrap())
+            .unwrap()
+            .with_endings(endings);
         assert_eq!(back, block);
         assert_eq!(
             back.outcomes()[0].outcome,
