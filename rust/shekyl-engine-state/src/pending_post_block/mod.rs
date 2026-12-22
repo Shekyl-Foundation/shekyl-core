@@ -735,9 +735,8 @@ impl PendingPostBlock {
         self.stake_stage(persona).is_some()
     }
 
-    /// Whether `persona`'s plan ended and its drain is owed: its drain sweeps
-    /// to zero with no exit reserve, because it never bonded and so owes no
-    /// exit.
+    /// Whether `persona`'s plan ended and its drain is owed: its drain
+    /// empties it, because it never bonded and so owes no exit.
     pub fn has_ended_plan_for(&self, persona: &PCanonicalId) -> bool {
         self.ended_plans.iter().any(|p| &p.persona == persona)
     }

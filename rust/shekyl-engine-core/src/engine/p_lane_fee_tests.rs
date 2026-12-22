@@ -11,23 +11,6 @@
 
 use shekyl_archival_retention::{HoldingsDescriptor, HoldingsKind, ShardSet};
 
-/// The reserve pays the heaviest legal `Release` at the headroom rate: the
-/// fee the lane quotes for that weight at that rate, through the wallet's fee
-/// path, is what the computed reserve holds back. Bites against the reserve
-/// and the quoted fee being rounded differently.
-#[test]
-fn the_reserve_pays_the_quoted_release_fee_at_the_headroom_rate() {
-    use super::p_lane_fee;
-    use shekyl_standoff::{EXIT_FEE_HEADROOM_RATE, EXIT_FEE_RESERVE_ATOMIC};
-
-    let quoted = p_lane_fee(
-        estimates(EXIT_FEE_HEADROOM_RATE),
-        shekyl_standoff::EXIT_RESERVE_WEIGHT,
-    )
-    .expect("the headroom rate is a valid estimate");
-    assert_eq!(quoted.to_raw(), EXIT_FEE_RESERVE_ATOMIC);
-}
-
 /// A monotone snapshot at `rate` on every tier.
 fn estimates(rate: u64) -> crate::engine::fee_policy::ValidatedFeeEstimates {
     use crate::engine::fee_policy::ValidatedFeeEstimates;

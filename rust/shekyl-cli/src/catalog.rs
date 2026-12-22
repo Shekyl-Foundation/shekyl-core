@@ -103,9 +103,7 @@ pub(crate) enum CommandId {
     Stake,
     StakeBalance,
     StakeOutputs,
-    StakeAvailable,
     StakeAdd,
-    StakeReturn,
     StakeRelease,
     StakeCollect,
     StakeJoin,
@@ -169,9 +167,7 @@ const IDS: &[CommandId] = &[
     CommandId::Stake,
     CommandId::StakeBalance,
     CommandId::StakeOutputs,
-    CommandId::StakeAvailable,
     CommandId::StakeAdd,
-    CommandId::StakeReturn,
     CommandId::StakeRelease,
     CommandId::StakeCollect,
     CommandId::StakeJoin,
@@ -621,7 +617,6 @@ fn meta(id: CommandId) -> Meta {
         },
         StakeBalance => child("balance", "stake balance", Stake),
         StakeOutputs => child("outputs", "stake outputs", Stake),
-        StakeAvailable => child("available", "stake available", Stake),
         StakeAdd => flagged(
             "add",
             "stake add <amount>|--archival-size <size> [--archival-complete-tree] [--yes] \
@@ -629,7 +624,6 @@ fn meta(id: CommandId) -> Meta {
             Stake,
             STAKE_ADD_FLAGS,
         ),
-        StakeReturn => flagged("return", "stake return <amount> [--yes]", Stake, YES),
         StakeRelease => flagged("release", "stake release [--yes]", Stake, YES),
         StakeCollect => flagged("collect", "stake collect [--yes]", Stake, YES),
         // The line names the bond's shard set, which is kept off the disk
@@ -1060,6 +1054,11 @@ enum Redirect {
     Say(&'static str),
 }
 
+/// Money leaves a stake once, after its release (`MARKET_STAKE_ENTRY.md`
+/// SL-D13), so the words that moved a serving stake's money name no command.
+const NO_MID_LIFE_RETURN: &str = "A stake comes back whole, with what it earned, after its \
+                                  release: stake release, then stake collect.";
+
 struct Retired {
     tokens: &'static [&'static str],
     redirect: Redirect,
@@ -1096,11 +1095,19 @@ const RETIRED: &[Retired] = &[
     },
     Retired {
         tokens: &["drain"],
-        redirect: Redirect::To(CommandId::StakeReturn),
+        redirect: Redirect::Say(NO_MID_LIFE_RETURN),
     },
     Retired {
         tokens: &["drain_balance"],
-        redirect: Redirect::To(CommandId::StakeAvailable),
+        redirect: Redirect::Say(NO_MID_LIFE_RETURN),
+    },
+    Retired {
+        tokens: &["stake", "return"],
+        redirect: Redirect::Say(NO_MID_LIFE_RETURN),
+    },
+    Retired {
+        tokens: &["stake", "available"],
+        redirect: Redirect::Say(NO_MID_LIFE_RETURN),
     },
     Retired {
         tokens: &["unstake"],
@@ -1312,9 +1319,7 @@ const HELP_GROUPS: &[(&str, &[CommandId])] = &[
             CommandId::Stake,
             CommandId::StakeBalance,
             CommandId::StakeOutputs,
-            CommandId::StakeAvailable,
             CommandId::StakeAdd,
-            CommandId::StakeReturn,
             CommandId::StakeRelease,
             CommandId::StakeCollect,
             CommandId::StakeJoin,
@@ -1617,6 +1622,28 @@ mod tests {
         assert!(!stake.1.iter().any(|word| word == "foundation"));
         let priority = complete("send 1 addr --priority ");
         assert!(priority.1.iter().any(|word| word == "economy"));
+    }
+
+    /// No word moves a serving stake's money (`MARKET_STAKE_ENTRY.md`
+    /// SL-D13). Each one that did names the exit, whatever follows it, and
+    /// completion offers neither.
+    #[test]
+    fn the_words_that_moved_a_serving_stakes_money_name_the_exit() {
+        for line in [
+            "drain 5",
+            "drain_balance",
+            "stake return 5",
+            "stake available",
+        ] {
+            let tokens: Vec<&str> = line.split_whitespace().collect();
+            let said = retired_message(&tokens).expect(line);
+            assert!(said.contains("stake release, then stake collect"), "{said}");
+        }
+        let offered = complete("stake ").1;
+        assert!(offered.iter().any(|word| word == "collect"));
+        assert!(!offered
+            .iter()
+            .any(|word| word == "return" || word == "available"));
     }
 
     #[test]
