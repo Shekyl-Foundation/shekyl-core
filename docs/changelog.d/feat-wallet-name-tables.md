@@ -1,0 +1,1 @@
+- **New wallet names follow the input grammar, and CI checks it.** The wallet RPC's methods, parameters and reply fields and the console's commands and flags are listed in `docs/generated/`, from the code, and a name the glossary does not give is refused. The names from before the wallet's rename are listed and can only be removed. Nothing on the wire or the command line changes.

@@ -19,6 +19,7 @@ use shekyl_engine_state::{
     check_payment_request_label, PaymentRequest, PaymentRequestId, PaymentRequestState,
 };
 use shekyl_units::{AtomicUnits, AtomicUnitsString};
+use shekyl_wallet_contract::wire_names;
 
 use crate::error::WalletRpcError;
 use crate::params::{parse_optional_object, parse_required_object, parse_rid};
@@ -30,34 +31,38 @@ use crate::types::{
 
 /// Params for `create_payment_request`.
 #[derive(Debug, Deserialize)]
-struct CreatePaymentRequestParams {
+pub(crate) struct CreatePaymentRequestParams {
     label: String,
     amount: AtomicUnitsString,
     expiry: Option<i64>,
 }
+wire_names!(["request"] struct CreatePaymentRequestParams { label, amount, expiry });
 
 /// Params for `list_payment_requests`.
 #[derive(Debug, Default, Deserialize)]
-struct ListPaymentRequestsParams {
+pub(crate) struct ListPaymentRequestsParams {
     filter: Option<String>,
 }
+wire_names!(["request"] struct ListPaymentRequestsParams { filter });
 
 /// Params for `make_uri`. `address` defaults to the open wallet's primary
 /// address when omitted.
 #[derive(Debug, Deserialize)]
-struct MakeUriParams {
+pub(crate) struct MakeUriParams {
     address: Option<String>,
     amount: Option<AtomicUnitsString>,
     label: Option<String>,
     rid: Option<String>,
     expiry: Option<i64>,
 }
+wire_names!(["uri"] struct MakeUriParams { address, amount, label, rid, expiry });
 
 /// Params for `parse_uri`.
 #[derive(Debug, Deserialize)]
-struct ParseUriParams {
+pub(crate) struct ParseUriParams {
     uri: String,
 }
+wire_names!(["uri"] struct ParseUriParams { uri });
 
 pub(crate) async fn create_payment_request(
     tenants: &tokio::sync::Mutex<TenantState>,

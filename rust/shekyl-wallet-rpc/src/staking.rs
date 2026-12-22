@@ -34,6 +34,7 @@ use shekyl_wallet_contract::stake_request::{
     StakeChoiceParams, StakeConfirmParams, StakeQuoteResult, STAKE_CANCEL, STAKE_CONFIRM,
     STAKE_QUOTE,
 };
+use shekyl_wallet_contract::wire_names;
 use shekyl_wallet_contract::{
     StakingOutcome, StakingOutcomeFunds, StakingRecordKind, StakingRecordState,
 };
@@ -48,12 +49,13 @@ use crate::types::{
 
 /// Params for `get_staked_outputs`.
 #[derive(Debug, Default, Deserialize)]
-struct GetStakedOutputsParams {
+pub(crate) struct GetStakedOutputsParams {
     /// Accepted for wire-shape stability; the authoritative set contains
     /// only finality-confirmed outputs at V3.0, so `false` changes nothing.
     #[allow(dead_code)]
     confirmed_only: Option<bool>,
 }
+wire_names!(["stake"] struct GetStakedOutputsParams { confirmed_only });
 
 pub(crate) async fn get_staked_balance(
     params: &Value,

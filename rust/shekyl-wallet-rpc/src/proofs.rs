@@ -47,6 +47,7 @@ use shekyl_engine_core::Network;
 use shekyl_types::TxHash;
 
 use shekyl_units::{AtomicUnits, AtomicUnitsString};
+use shekyl_wallet_contract::wire_names;
 
 use crate::error::WalletRpcError;
 use crate::lifecycle::make_daemon;
@@ -61,40 +62,44 @@ use crate::types::{
 
 /// Params for `get_tx_proof`.
 #[derive(Debug, Deserialize)]
-struct GetTxProofParams {
+pub(crate) struct GetTxProofParams {
     txid: String,
     address: String,
     #[serde(default)]
     message: String,
 }
+wire_names!(["tx"] struct GetTxProofParams { txid, address, message });
 
 /// Params for `check_tx_proof`.
 #[derive(Debug, Deserialize)]
-struct CheckTxProofParams {
+pub(crate) struct CheckTxProofParams {
     txid: String,
     address: String,
     proof: String,
     #[serde(default)]
     message: String,
 }
+wire_names!(["tx"] struct CheckTxProofParams { txid, address, proof, message });
 
 /// Params for `get_reserve_proof` (all fields optional: omitted
 /// `amount` = prove the full eligible balance).
 #[derive(Debug, Default, Deserialize)]
-struct GetReserveProofParams {
+pub(crate) struct GetReserveProofParams {
     amount: Option<AtomicUnitsString>,
     #[serde(default)]
     message: String,
 }
+wire_names!(["balance"] struct GetReserveProofParams { amount, message });
 
 /// Params for `check_reserve_proof`.
 #[derive(Debug, Deserialize)]
-struct CheckReserveProofParams {
+pub(crate) struct CheckReserveProofParams {
     address: String,
     proof: String,
     #[serde(default)]
     message: String,
 }
+wire_names!(["balance"] struct CheckReserveProofParams { address, proof, message });
 
 // ── Handlers ─────────────────────────────────────────────────────────
 
