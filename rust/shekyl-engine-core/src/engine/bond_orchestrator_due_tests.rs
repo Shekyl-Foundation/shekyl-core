@@ -32,6 +32,7 @@ fn an_owed_drain_refuses_a_new_stake_with_its_own_reason() {
         funded_through: BlockHeight::from_raw(1_000),
         wait: None,
         entry_gap: None,
+        admission: None,
     };
     let seal = |block: &mut PendingPostBlock, byte: u8| {
         let g = block.generation();
@@ -168,6 +169,7 @@ async fn a_plan_awaiting_a_stop_draws_its_gap_once_the_other_has_stopped() {
                     funded_through: BlockHeight::from_raw(1_000),
                     wait: Some(PlanWait::PredecessorServing),
                     entry_gap: Some(EntryGap::AwaitingDrop),
+                    admission: None,
                 },
                 g,
             );
@@ -244,6 +246,7 @@ async fn an_attempt_for_an_ended_persona_is_raced_and_begins_nothing() {
                         funded_through: BlockHeight::from_raw(1_000),
                         wait: None,
                         entry_gap,
+                        admission: None,
                     },
                     g,
                 );

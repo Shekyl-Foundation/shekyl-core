@@ -973,7 +973,7 @@ async fn plan_bond_post_slot_mismatch_is_rejected() {
     let ticket_for_slot_1 = PersistedBondTicket::__test_only_forge(PSlot::from_raw(1));
 
     let err = handle
-        .plan_bond_post(h0, ticket_for_slot_1)
+        .plan_bond_post(h0, ticket_for_slot_1, None)
         .await
         .expect_err("slot mismatch must fail");
 
@@ -1034,10 +1034,11 @@ async fn plan_bond_post_emits_gf7_draw_and_schedule_events() {
         .await
         .expect("mint handle for slot 0");
     let ticket = PersistedBondTicket::__test_only_forge(PSlot::from_raw(0));
-    let draw = handle
-        .plan_bond_post(h0, ticket)
+    let PlannedDelay { draw, admission } = handle
+        .plan_bond_post(h0, ticket, None)
         .await
         .expect("plan_bond_post succeeds for a held, matching slot");
+    assert_eq!(admission, None, "no unpriced shard, no admission wait");
 
     let events = recorded.lock().expect("recorder lock");
     assert_eq!(

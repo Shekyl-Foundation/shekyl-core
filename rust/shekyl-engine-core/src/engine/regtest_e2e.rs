@@ -5065,6 +5065,10 @@ struct ConfirmedBondFixture {
     /// Tip height when the confirmation scan sealed — the geography anchor
     /// for the emission e2e's epoch-close/claim layout.
     confirmed_tip_height: u64,
+    /// What the stake sent the persona, as the scan found it before the post.
+    funded: shekyl_engine_state::pscan_state::PFundingOutputRecord,
+    /// The fee the bond post paid.
+    post_fee: shekyl_units::AtomicUnits,
 }
 
 /// What `stake_persona_and_submit_bond` hands back: the staker wallet with
@@ -5091,6 +5095,20 @@ struct SubmittedBondPost {
         super::transaction_submitter::SubmitSuccess,
         super::transaction_submitter::BroadcastSubmitError,
     >,
+    /// What the stake sent the persona, as the scan found it before the post.
+    funded: shekyl_engine_state::pscan_state::PFundingOutputRecord,
+    /// The fee the bond post paid.
+    post_fee: shekyl_units::AtomicUnits,
+}
+
+/// The fee a signed spend's bytes pay.
+fn fee_paid(tx_bytes: &[u8]) -> shekyl_units::AtomicUnits {
+    let mut cursor: &[u8] = tx_bytes;
+    let tx = shekyl_wire::Transaction::read(&mut cursor).expect("the wallet's own bytes parse");
+    let shekyl_wire::Ct::Fcmp { fee, .. } = tx.ct else {
+        panic!("a spend carries its fee")
+    };
+    shekyl_units::AtomicUnits::from_raw(fee)
 }
 
 /// How much the persona's funding carries.
@@ -5122,17 +5140,71 @@ enum FixtureStake {
     /// never carry Σwork — it exercises the stake entry, not the reward
     /// market.
     Stake,
-    /// The composed production steps — the fill, the funding to the
-    /// persona, `mint_handle` → `persist_bond_record` →
-    /// [`Engine::seal_bond_plan`] (which seals the plan exactly as
-    /// `first_stake` does) — with caller-chosen holdings: the **market**
-    /// bond shape (`ShardSetCompact`) the emission-claim e2e earns from.
-    /// Named deviation (PR-4c finding): no wallet entry posts a market
-    /// bond today — `first_stake` refuses `Market` with
-    /// `NoShardsAvailable` until shard assignment lands — so this
-    /// composition of the same production functions is the claimable-bond
-    /// path.
-    MarketBond(shekyl_archival_retention::HoldingsDescriptor),
+    /// A **market** bond (`ShardSetCompact`), the shape the emission-claim e2e
+    /// earns from, asked for one of the three ways a user can
+    /// (`MARKET_STAKE_ENTRY.md` SL-D10). `holdings` is what the request must
+    /// come to: the shards it names, or every priced shard its storage or its
+    /// amount covers.
+    ///
+    /// [`Engine::stake_entry`] does not branch on the way. It calls
+    /// [`Engine::prepare_stake`], and that call is where the way is read.
+    /// The live walks drive the entry with a named list, which sends the
+    /// persona the fixture's whole amount, and with storage, which sends
+    /// only what the bond needs: the unstake walk shows that this is enough
+    /// to bring the bond home.
+    /// A funding already on the chain ([`PersonaFunding::OnChain`]) cannot
+    /// take the entry: the entry would build a second funding, so that
+    /// fixture calls `prepare_stake` itself. The body-fill walk is that
+    /// fixture and asks by amount, which runs the amount's choice against
+    /// the live node's coverage.
+    Market {
+        way: MarketWay,
+        holdings: shekyl_archival_retention::HoldingsDescriptor,
+    },
+}
+
+/// The way a live market stake says what to commit to.
+#[derive(Clone, Copy, Debug)]
+enum MarketWay {
+    /// The shards by id, with the fixture's amount on them.
+    Named,
+    /// Storage for as many shards as `holdings` names, and no amount.
+    Storage,
+    /// The fixture's amount, for as many shards as it covers.
+    Amount,
+}
+
+impl FixtureStake {
+    /// The request the production entry takes for this stake at `amount`.
+    fn request(&self, amount: shekyl_units::AtomicUnits) -> super::StakeRequest {
+        use super::{ShardChoice, StakeRequest};
+        match self {
+            Self::Stake => StakeRequest::SupportCompleteTree { amount },
+            Self::Market { way, holdings } => StakeRequest::Market(match way {
+                MarketWay::Named => ShardChoice::Named {
+                    shard_ids: holdings.shard_ids.as_slice().to_vec(),
+                    amount: Some(amount),
+                },
+                MarketWay::Storage => ShardChoice::Storage {
+                    bytes: shekyl_types::archival::SHARD_LENGTH.to_raw()
+                        * holdings.shard_ids.as_slice().len() as u64,
+                },
+                MarketWay::Amount => ShardChoice::Amount(amount),
+            }),
+        }
+    }
+
+    /// Whether the request carries the amount, so one that is too small is
+    /// refused for it.
+    fn carries_an_amount(&self) -> bool {
+        !matches!(
+            self,
+            Self::Market {
+                way: MarketWay::Storage,
+                ..
+            }
+        )
+    }
 }
 
 /// Fund → stake → dispatch → confirm: the production staking sequence both
@@ -5156,10 +5228,10 @@ enum FixtureStake {
 /// The post this builds is a kind-5 JoinMarket (`FN_DSA_HYBRID.md` §8),
 /// which the Rust daemon admits. Every caller runs in
 /// `scripts/ci/run_live_daemon_gates.sh`'s slow lane. A caller naming a
-/// market bond (`FixtureStake::MarketBond`) closes and prices the shard
-/// it names first ([`shard::close_shard_through_the_daemon`]): CEN-J15 refuses a
-/// compact join onto a shard that is not closed, final and priced at the
-/// parent, and the pool door judges it at commit.
+/// market bond (`FixtureStake::Market`) closes the shard it names first:
+/// CEN-J15 refuses a compact join onto a shard that is not closed, final and
+/// priced at the parent, and the pool door judges it at commit. One that is
+/// not priced yet can be staked on by name, and the post waits for it.
 async fn stake_persona_to_confirmed_bond(
     daemon: &RegtestDaemon,
     seed: &[u8; shekyl_crypto_pq::account::SEED_BYTES],
@@ -5180,6 +5252,8 @@ async fn stake_persona_to_confirmed_bond(
         pscan_seal,
         swept_gindexes,
         verdict,
+        funded,
+        post_fee,
     } = stake_persona_and_submit_bond(daemon, seed, slot_raw, funding, stake_entry, wallet).await;
 
     // Accepted-and-applied (the promoted PR-4a tripwire): the daemon's
@@ -5236,6 +5310,8 @@ async fn stake_persona_to_confirmed_bond(
         pscan_seal,
         state,
         confirmed_tip_height,
+        funded,
+        post_fee,
     }
 }
 
@@ -5279,12 +5355,10 @@ async fn plan_persona_stake(
     let slot = PSlot::from_raw(slot_raw);
     // The production entry persists the record itself; the composed paths
     // write theirs after discovery, on a wallet that already stakes.
-    let (arc, tmp, principal) = match (wallet, &stake_entry, &funding) {
-        (Some(opened), ..) => opened,
-        (None, FixtureStake::Stake, PersonaFunding::Live { .. }) => {
-            stake_wallet(daemon.wallet_rpc(), seed, slot).await
-        }
-        (None, ..) => staker_wallet(daemon.wallet_rpc(), seed, slot).await,
+    let (arc, tmp, principal) = match (wallet, &funding) {
+        (Some(opened), _) => opened,
+        (None, PersonaFunding::Live { .. }) => stake_wallet(daemon.wallet_rpc(), seed, slot).await,
+        (None, PersonaFunding::OnChain) => staker_wallet(daemon.wallet_rpc(), seed, slot).await,
     };
 
     // The persona is funded for its bond post's fee at the weight limit:
@@ -5310,7 +5384,7 @@ async fn plan_persona_stake(
             kind: HoldingsKind::CompleteTree,
             shard_ids: ShardSet::empty(),
         },
-        FixtureStake::MarketBond(h) => h.clone(),
+        FixtureStake::Market { holdings, .. } => holdings.clone(),
     };
     let floor = bond_floor(&holdings, shekyl_archival_retention::archival_params());
     let pscan_seal = shekyl_engine_file::paths::pscan_state_path_from(&tmp.path().join("wallet"));
@@ -5337,54 +5411,45 @@ async fn plan_persona_stake(
     // The stake entry. Every path ends with a plan sealed in
     // `.wallet.pending` that names the persona's funding, so everything
     // downstream is shared.
-    let composed = match (&stake_entry, amount) {
+    let composed = match amount {
         // The production entry, driven exactly as the credentialed `stake`
         // RPC drives it (`SINGLE_STAKE_ENTRY.md` SV-Q1): the gates, the
         // fill, the funding to the cursor persona, `persist_bond_record`,
         // the plan's seal and the submit, in one call. The posture is
         // stated explicitly (D-3); the acknowledgment D-4 requires is an
         // RPC-layer fact and has no engine parameter.
-        (FixtureStake::Stake, Some(amount)) => {
+        Some(amount) => {
             // The bond gate (`ARCHIVAL_BOND_POST_DELAY.md` §3.7): an amount
             // that cannot bond is refused before anything is built, naming
             // what a bond and its fees need, and the fixture's amount
             // clears it.
-            match super::Engine::stake_entry(
-                arc.clone(),
-                slot_raw,
-                AtomicUnits::from_raw(1),
-                super::StakePosture::SupportCompleteTree,
-            )
-            .await
-            {
-                Err(StakeError::AmountCannotBond {
-                    amount: refused_amount,
-                    required,
-                }) => {
-                    assert_eq!(refused_amount, 1);
-                    assert!(
-                        required > floor,
-                        "the requirement carries the bond and its fees"
-                    );
-                    assert!(
-                        amount.to_raw() >= required,
-                        "the fixture stakes at least what a bond needs"
-                    );
+            if stake_entry.carries_an_amount() {
+                let too_little = stake_entry.request(AtomicUnits::from_raw(1));
+                match super::Engine::stake_entry(arc.clone(), slot_raw, too_little).await {
+                    Err(StakeError::AmountCannotBond {
+                        amount: refused_amount,
+                        required,
+                    }) => {
+                        assert_eq!(refused_amount, 1);
+                        assert!(
+                            required > floor,
+                            "the requirement carries the bond and its fees"
+                        );
+                        assert!(
+                            amount.to_raw() >= required,
+                            "the fixture stakes at least what a bond needs"
+                        );
+                    }
+                    other => daemon.panic_with_log(
+                        "the bond gate refuses one atomic unit",
+                        format!("{other:?}"),
+                    ),
                 }
-                other => daemon.panic_with_log(
-                    "the bond gate refuses one atomic unit",
-                    format!("{other:?}"),
-                ),
             }
             let mut outcome = None;
             for _ in 0..MAX_MINE_BATCHES {
-                match super::Engine::stake_entry(
-                    arc.clone(),
-                    slot_raw,
-                    amount,
-                    super::StakePosture::SupportCompleteTree,
-                )
-                .await
+                match super::Engine::stake_entry(arc.clone(), slot_raw, stake_entry.request(amount))
+                    .await
                 {
                     Ok(o) => {
                         outcome = Some(o);
@@ -5418,17 +5483,34 @@ async fn plan_persona_stake(
                 outcome.p_slot,
                 hex::encode(outcome.funding_tx.as_bytes())
             );
+            assert_eq!(
+                outcome.shard_ids,
+                holdings.shard_ids.as_slice(),
+                "the reply names the shards the bond will hold"
+            );
+            // The plan waits for a price exactly when a shard has none, read
+            // from the node before another block is mined.
+            let unpriced = daemon.shard_coverage().await.shard.iter().any(|row| {
+                holdings.shard_ids.as_slice().contains(&row.id.0) && row.served_count.0.is_none()
+            });
+            let waits = pending_block(&arc)
+                .await
+                .plans()
+                .first()
+                .expect("the stake sealed its plan")
+                .admission
+                .is_some();
+            assert_eq!(waits, unpriced, "the plan waits for a missing price");
             daemon.generate_blocks(1).await;
             None
         }
-        // The same production functions `first_stake` composes, for what
-        // the entry does not take: a market posture (see
-        // [`FixtureStake::MarketBond`]) or a funding already on the chain
-        // (see [`PersonaFunding::OnChain`]). The fill comes first
-        // (WSS-Q4), then the live funding; `persist_bond_record` and the
-        // plan's seal naming the funding come after discovery.
-        (entry, amount) => {
-            match entry {
+        // The same production functions the entry composes, for what it does
+        // not take: a funding already on the chain (see
+        // [`PersonaFunding::OnChain`]). The fill comes first (WSS-Q4);
+        // `persist_bond_record` and the plan's seal naming the funding come
+        // after discovery.
+        None => {
+            match &stake_entry {
                 FixtureStake::Stake => {
                     let mut filled = false;
                     for _ in 0..MAX_MINE_BATCHES {
@@ -5453,7 +5535,7 @@ async fn plan_persona_stake(
                     assert!(filled, "the fill must complete once the scan reaches it");
                 }
                 // A scan that has not reached a named shard's close runs on.
-                FixtureStake::MarketBond(_) => {
+                FixtureStake::Market { .. } => {
                     let mut filled = false;
                     for _ in 0..MAX_MINE_BATCHES {
                         match super::Engine::fill_market(arc.clone(), holdings.clone()).await {
@@ -5461,7 +5543,7 @@ async fn plan_persona_stake(
                                 filled = true;
                                 break;
                             }
-                            Err(MarketFillError::ScanBehind { shard }) => {
+                            Err(MarketFillError::ScanBehind { shard, .. }) => {
                                 eprintln!(
                                     "persona scan has not reached shard {shard}'s close; scanning"
                                 );
@@ -5479,29 +5561,31 @@ async fn plan_persona_stake(
                     );
                 }
             }
-            let sent = match amount {
-                Some(amount) => {
-                    let tx = submit_transfer(
-                        daemon,
-                        &arc,
-                        persona_destination(seed, slot_raw),
-                        amount,
-                        MINE_BATCH_BLOCKS,
-                        MAX_MINE_BATCHES,
-                    )
-                    .await;
-                    daemon.generate_blocks(1).await;
-                    Some(tx)
-                }
-                None => None,
+            // The choice prices its fees at the wallet's tree depth, so the
+            // wallet is synced first, as it is for any stake.
+            refresh(&arc).await;
+            // The entry's own choice, over the node's live coverage: the
+            // same set, posture and wait it would seal.
+            let (client, curve_tree) = {
+                let g = arc.read().await;
+                (g.daemon().clone(), g.curve_tree.clone())
             };
-            let posture = match entry {
-                FixtureStake::Stake => shekyl_engine_state::PlannedPosture::SupportCompleteTree,
-                FixtureStake::MarketBond(h) => shekyl_engine_state::PlannedPosture::Market {
-                    shard_ids: h.shard_ids.as_slice().to_vec(),
-                },
+            let offered = AtomicUnits::from_raw(floor + bond_fee);
+            let prepared = match super::Engine::<super::SoloSigner>::prepare_stake(
+                &client,
+                &curve_tree,
+                stake_entry.request(offered),
+            )
+            .await
+            {
+                Ok(prepared) => prepared,
+                Err(e) => daemon.panic_with_log("choose the composed stake's shards", e),
             };
-            Some((posture, sent))
+            assert_eq!(
+                prepared.holdings, holdings,
+                "the request comes to the fixture's holdings"
+            );
+            Some(prepared)
         }
     };
     // Drain and claims read the serving persona until they name theirs
@@ -5527,11 +5611,8 @@ async fn plan_persona_stake(
     // The composed seal comes after discovery: the plan's first tick then
     // reserves the funding the scan already holds, so a funding with no
     // send-journal row (the forged chain's) is never judged unfunded.
-    if let Some((posture, sent)) = composed {
-        let funding_tx = match sent {
-            Some(tx) => tx,
-            None => forged_funding_tx(&arc, &state, slot).await,
-        };
+    if let Some(prepared) = composed {
+        let funding_tx = forged_funding_tx(&arc, &state, slot).await;
         let (handle, ticket) = {
             let g = arc.read().await;
             let stake = g.stake_handle().expect("staker wallet has a stake engine");
@@ -5539,8 +5620,15 @@ async fn plan_persona_stake(
             let ticket = g.persist_bond_record(slot).expect("persist bond record");
             (handle, ticket)
         };
-        if let Err(e) =
-            super::Engine::seal_bond_plan(arc.clone(), handle, ticket, posture, funding_tx).await
+        if let Err(e) = super::Engine::seal_bond_plan(
+            arc.clone(),
+            handle,
+            ticket,
+            prepared.posture,
+            prepared.admissible_from,
+            funding_tx,
+        )
+        .await
         {
             daemon.panic_with_log("seal the composed stake's plan", format!("{e:?}"));
         }
@@ -5610,6 +5698,37 @@ async fn stake_persona_and_submit_bond(
     // a plan with none has no due. The sign below skips the driver, so it
     // takes the funding up first.
     take_up_plan_funding(&arc, &plan_persona).await;
+
+    // A stake on a shard with no price yet names the first block its join is
+    // admissible at (SL-D17). The plan is due no earlier than that, and the
+    // chain is mined to exactly there, so the daemon below judges the join at
+    // the block the wallet computed.
+    if let Some(admission) = pending_block(&arc)
+        .await
+        .plans()
+        .iter()
+        .find(|p| p.persona == plan_persona)
+        .expect("the stake's plan is sealed")
+        .admission
+    {
+        let due = sealed_plan_due(&arc, &plan_persona)
+            .await
+            .expect("the funding is found, so the plan has a due");
+        let from = admission.from.to_raw();
+        assert!(
+            due >= from + admission.draw.to_raw(),
+            "due {due} waits for admission at {from} and the fresh draw {}",
+            admission.draw
+        );
+        let count = daemon.height().await;
+        assert!(
+            count <= from,
+            "the wait must still be ahead of the chain ({count} blocks) to be tested at {from}"
+        );
+        daemon.generate_blocks(from - count).await;
+        refresh(&arc).await;
+        eprintln!("the named shard is priced; its join is admissible from count {from}");
+    }
 
     // Sign the plan as the dispatch driver does at its due block
     // (`ARCHIVAL_BOND_POST_DELAY.md` BD-Q3), through the production
@@ -5696,6 +5815,15 @@ async fn stake_persona_and_submit_bond(
             "the bond post pays the standard rate on its own weight"
         );
     }
+    let funded = super::pscan::start::load_pscan_state_for_engine(arc.clone())
+        .await
+        .expect("pscan seal")
+        .expect("the persona scan has sealed its state")
+        .funding_outputs()
+        .iter()
+        .find(|r| post.funding_gindexes == [r.gindex])
+        .expect("the post spends the one output its funding send paid")
+        .clone();
     let bound = seal.covered(covered);
     let persona_id = *bound.persona();
     let swept_gindexes: Vec<u64> = post.funding_gindexes.iter().map(|g| g.to_raw()).collect();
@@ -5713,6 +5841,8 @@ async fn stake_persona_and_submit_bond(
         pscan_seal,
         swept_gindexes,
         verdict,
+        funded,
+        post_fee: fee_paid(&post.tx_bytes),
     }
 }
 
@@ -6226,8 +6356,9 @@ async fn e2e_a_withdrawn_plan_is_drained_to_the_principal_and_retired() {
     match super::Engine::stake_entry(
         arc.clone(),
         next,
-        shekyl_units::AtomicUnits::from_raw(1),
-        super::StakePosture::SupportCompleteTree,
+        super::StakeRequest::SupportCompleteTree {
+            amount: shekyl_units::AtomicUnits::from_raw(1),
+        },
     )
     .await
     {
@@ -6249,8 +6380,9 @@ async fn e2e_a_withdrawn_plan_is_drained_to_the_principal_and_retired() {
     match super::Engine::stake_entry(
         arc.clone(),
         next,
-        shekyl_units::AtomicUnits::from_raw(1),
-        super::StakePosture::SupportCompleteTree,
+        super::StakeRequest::SupportCompleteTree {
+            amount: shekyl_units::AtomicUnits::from_raw(1),
+        },
     )
     .await
     {
@@ -6298,8 +6430,9 @@ async fn e2e_a_stake_refused_after_its_funding_is_built_releases_the_funding() {
     let required = match super::Engine::stake_entry(
         arc.clone(),
         SLOT,
-        AtomicUnits::from_raw(1),
-        super::StakePosture::SupportCompleteTree,
+        super::StakeRequest::SupportCompleteTree {
+            amount: AtomicUnits::from_raw(1),
+        },
     )
     .await
     {
@@ -6325,8 +6458,7 @@ async fn e2e_a_stake_refused_after_its_funding_is_built_releases_the_funding() {
         let outcome = super::Engine::stake_entry(
             arc.clone(),
             SLOT,
-            amount,
-            super::StakePosture::SupportCompleteTree,
+            super::StakeRequest::SupportCompleteTree { amount },
         )
         .await;
         drop(blocked);
@@ -6381,8 +6513,7 @@ async fn e2e_a_stake_refused_after_its_funding_is_built_releases_the_funding() {
     let outcome = match super::Engine::stake_entry(
         arc.clone(),
         SLOT,
-        amount,
-        super::StakePosture::SupportCompleteTree,
+        super::StakeRequest::SupportCompleteTree { amount },
     )
     .await
     {
@@ -6594,7 +6725,7 @@ async fn e2e_emission_claim_accepted_and_applied() {
     // retention prune that discards their bodies two epochs after the
     // shard closes; a wallet opened after that prune cannot scan them from
     // this node (the helper's docs).
-    let wallet = staker_wallet(daemon.wallet_rpc(), &seed, slot).await;
+    let wallet = stake_wallet(daemon.wallet_rpc(), &seed, slot).await;
     let pscan_seal =
         shekyl_engine_file::paths::pscan_state_path_from(&wallet.1.path().join("wallet"));
     // The persona's serving host runs its own tor, whose notice log is in
@@ -6643,7 +6774,10 @@ async fn e2e_emission_claim_accepted_and_applied() {
         PersonaFunding::Live {
             cushion: CLAIM_FUNDING_CUSHION,
         },
-        FixtureStake::MarketBond(market_holdings),
+        FixtureStake::Market {
+            way: MarketWay::Named,
+            holdings: market_holdings,
+        },
         Some(wallet),
     )
     .await;
@@ -7478,12 +7612,14 @@ async fn e2e_drain_wire_shape_matches_a_real_transfer() {
 /// walk — "the walk ran" must never be read as "the served-exit arc is
 /// covered".
 ///
-/// **The schedule is levered (`SEB = 32`), for the join and not for the
+/// **The schedule is levered (`SEB = 500`), for the join and not for the
 /// exit.** The bond is a market bond, and CEN-J15 admits a compact join
-/// only onto a shard that is closed, final and priced by a slash pass
-/// ([`shard::close_shard_through_the_daemon`]); the production epoch never
-/// settles inside a test, so the walk takes a short one and arms the
-/// wallet to match; an unserved persona's exit itself needs no lever.
+/// only onto a shard that is closed, final and priced by a slash pass; the
+/// production epoch never settles inside a test, so the walk takes a short
+/// one and arms the wallet to match; an unserved persona's exit itself needs
+/// no lever. The stake names the shard **before its price**, inside the
+/// chain's first two epochs, and the daemon admits the join at exactly the
+/// block the wallet computed (`MARKET_STAKE_ENTRY.md` SL-D17).
 ///
 /// Reachability history: when this walk landed (PR-B) the seam's only
 /// caller was this test and wallet-RPC `unstake` was RESERVED; PR-C's
@@ -7510,10 +7646,11 @@ async fn e2e_release_accepted_and_connected() {
     /// sweeps (its fee is covered by the released collateral, so the cushion
     /// only needs to exist, not to price anything).
     const FUNDING_CUSHION: u64 = 12_000_000_000;
-    /// A short epoch so the shard's pricing pass is a few dozen blocks
-    /// away (doc comment); the cap sits inside it and is the shard's
-    /// finality wait.
-    const SEB: u64 = 32;
+    /// The fill closes the shard inside epoch 0, so the first pass, the last
+    /// block of epoch 1, prices it. The epoch is long enough that the stake
+    /// is asked for, funded and found well before that pass; the cap sits
+    /// inside it and is the shard's finality wait.
+    const SEB: u64 = 500;
     const SCHEDULE: RegtestSchedule = RegtestSchedule {
         seb: SEB,
         reorg_cap: 8,
@@ -7531,17 +7668,20 @@ async fn e2e_release_accepted_and_connected() {
     let slot = PSlot::from_raw(SLOT);
 
     // The shard the market bond names must be closed, final and priced
-    // before the join (CEN-J15): fill it on the empty chain and mine
-    // through the pass that prices it.
+    // before the join (CEN-J15): fill it on the empty chain. The plan waits
+    // for the price.
     // The staker wallet opens before the fill and is the fill's spender:
     // its refresh and its P-scan then cover the fill blocks ahead of the
     // retention prune that discards their bodies two epochs after the
     // shard closes; a wallet opened after that prune cannot scan them from
     // this node (the helper's docs).
-    let wallet = staker_wallet(daemon.wallet_rpc(), &seed, slot).await;
+    let wallet = stake_wallet(daemon.wallet_rpc(), &seed, slot).await;
     let pscan_seal =
         shekyl_engine_file::paths::pscan_state_path_from(&wallet.1.path().join("wallet"));
-    let closed = shard::close_shard_through_the_daemon(
+    // The stake is asked for while the shard is final and not priced yet, as a
+    // user can by naming it: the plan waits for the block its join is
+    // admissible at (SL-D17).
+    let closed = shard::close_shard(
         &daemon,
         &wallet.0,
         &wallet.2,
@@ -7550,14 +7690,18 @@ async fn e2e_release_accepted_and_connected() {
         SCHEDULE,
     )
     .await;
+    shard::fill_closed_shard(&daemon, &wallet.0, &closed).await;
+    let coverage = daemon.shard_coverage().await;
+    assert!(
+        coverage
+            .shard
+            .iter()
+            .any(|row| row.id.0 == SHARD_ID && row.served_count.0.is_none()),
+        "shard {SHARD_ID} is final and no pass has priced it yet"
+    );
     eprintln!(
-        "shard {} closed at {} by {} spends ({} archival bytes) and priced by epoch {}; \
-         staking onto it",
-        closed.shard.to_raw(),
-        closed.close_height,
-        closed.spends,
-        closed.archival_bytes,
-        closed.priced_by_epoch
+        "shard {SHARD_ID} closed at {} and final; staking onto it before its price",
+        closed.close_height
     );
 
     // A MARKET bond (the ordinary staker shape); the persona never serves,
@@ -7579,7 +7723,10 @@ async fn e2e_release_accepted_and_connected() {
         PersonaFunding::Live {
             cushion: FUNDING_CUSHION,
         },
-        FixtureStake::MarketBond(market_holdings),
+        FixtureStake::Market {
+            way: MarketWay::Named,
+            holdings: market_holdings,
+        },
         Some(wallet),
     )
     .await;
@@ -7757,6 +7904,7 @@ async fn e2e_unstake_collect_retire_composed_arc() {
     use super::unstake_facade::{
         CollectOutcome, CollectUnstakedError, SweepPass, UnstakeError, UnstakeOutcome,
     };
+    use super::ShardChoice;
     use crate::StakeFacade;
     use shekyl_archival_retention::bond_floor;
 
@@ -7768,8 +7916,8 @@ async fn e2e_unstake_collect_retire_composed_arc() {
         seb: SEB,
         reorg_cap: 2,
     };
-    /// Cushion above `floor + bond fee` (the PR-B walk's shape): becomes the
-    /// bond's two `BondPostChange` outputs, the pair the exit spends.
+    /// What the principal holds beyond its own needs. A storage stake names
+    /// no amount, so none of this reaches the persona.
     const FUNDING_CUSHION: u64 = 12_000_000_000;
 
     // Arm the levered schedule BEFORE any wallet-side epoch arithmetic (the
@@ -7791,7 +7939,7 @@ async fn e2e_unstake_collect_retire_composed_arc() {
     // retention prune that discards their bodies two epochs after the
     // shard closes; a wallet opened after that prune cannot scan them from
     // this node (the helper's docs).
-    let wallet = staker_wallet(daemon.wallet_rpc(), &seed, slot).await;
+    let wallet = stake_wallet(daemon.wallet_rpc(), &seed, slot).await;
     let pscan_seal =
         shekyl_engine_file::paths::pscan_state_path_from(&wallet.1.path().join("wallet"));
     let closed = shard::close_shard_through_the_daemon(
@@ -7821,6 +7969,36 @@ async fn e2e_unstake_collect_retire_composed_arc() {
         &market_holdings,
         shekyl_archival_retention::archival_params(),
     );
+    // Offered storage comes to the same shard over the live node's coverage,
+    // funded with exactly the bond and the fees the quote names.
+    let offered = StakeFacade::stake_quote(
+        wallet.0.clone(),
+        ShardChoice::Storage {
+            bytes: shekyl_types::archival::SHARD_LENGTH.to_raw(),
+        },
+    )
+    .await
+    .unwrap_or_else(|e| daemon.panic_with_log("quote one shard of storage", e));
+    assert_eq!(offered.shard_ids, [SHARD_ID], "the one priced shard");
+    assert_eq!(offered.bond_total.to_raw(), expected_bonded);
+    assert_eq!(
+        offered.amount.to_raw(),
+        expected_bonded
+            + offered.post_fee.to_raw()
+            + offered.release_fee.to_raw()
+            + offered.collect_fee.to_raw(),
+        "storage sends the bond and the three fees the quote names"
+    );
+    assert_eq!(offered.admissible_at, None, "the shard has its price");
+    eprintln!(
+        "one shard of storage, quoted: bond {}, funding fee {}, post fee {}, release fee {}, \
+         collect fee {}",
+        offered.bond_total.to_raw(),
+        offered.funding_fee.to_raw(),
+        offered.post_fee.to_raw(),
+        offered.release_fee.to_raw(),
+        offered.collect_fee.to_raw()
+    );
     let fixture = stake_persona_to_confirmed_bond(
         &daemon,
         &seed,
@@ -7828,7 +8006,15 @@ async fn e2e_unstake_collect_retire_composed_arc() {
         PersonaFunding::Live {
             cushion: FUNDING_CUSHION,
         },
-        FixtureStake::MarketBond(market_holdings),
+        // By storage, so the persona gets the bond, its three fees and the
+        // padding, and nothing more. On this chain one shard's bond is worth
+        // less than the collect's fee, so the collect below succeeds only
+        // because the stake carried that fee. Red edit: leave it out of
+        // `stake_requirement`, and the collect answers `DustRemainder`.
+        FixtureStake::Market {
+            way: MarketWay::Storage,
+            holdings: market_holdings,
+        },
         Some(wallet),
     )
     .await;
@@ -7891,7 +8077,7 @@ async fn e2e_unstake_collect_retire_composed_arc() {
     let alarms = fixture.arc.read().await.operator_alarms();
     let [mut claim_leg, mut release_leg] =
         super::cadence::exit_legs(std::sync::Arc::downgrade(&fixture.arc), &alarms);
-    let mut sealed = false;
+    let mut release_fee = None;
     for attempt in 0..24 {
         let tip = daemon.status().await.height.0;
         claim_leg.fire(tip).await;
@@ -7902,18 +8088,22 @@ async fn e2e_unstake_collect_retire_composed_arc() {
             .await
             .sealed_staking_records()
             .expect("the staking records read");
-        if pending.is_some_and(|p| p.releases().iter().any(|r| r.persona == fixture.persona_id)) {
-            sealed = true;
+        release_fee = pending.and_then(|p| {
+            let sent = p
+                .releases()
+                .iter()
+                .find(|r| r.persona == fixture.persona_id)?;
+            Some(fee_paid(&sent.tx_bytes))
+        });
+        if release_fee.is_some() {
             break;
         }
         eprintln!("release leg look {attempt}: no exit sent yet; mining more");
         daemon.generate_blocks(3).await;
         refresh(&fixture.arc).await;
     }
-    assert!(
-        sealed,
-        "the release leg must send the stopped persona's exit within the ladder"
-    );
+    let release_fee = release_fee
+        .expect("the release leg must send the stopped persona's exit within the ladder");
     eprintln!("the release leg sent the stopped persona's exit");
 
     // The exit in flight does not reopen the lane.
@@ -7993,7 +8183,55 @@ async fn e2e_unstake_collect_retire_composed_arc() {
     else {
         panic!("the first collection over a funded exited pool must be Swept");
     };
-    assert!(!swept.is_zero(), "the sweep moves the released collateral");
+    let collect_fee = fee_paid(
+        &pending_block(&fixture.arc)
+            .await
+            .drains()
+            .iter()
+            .find(|d| d.persona == fixture.persona_id)
+            .expect("the sweep is in flight")
+            .tx_bytes,
+    );
+    // The whole life of a stake that earned nothing (Rick, 2026-12-19):
+    // everything the stake sent comes back except the three fees the persona
+    // paid, the bond and the padding included.
+    let spent_on_fees = [fixture.post_fee, release_fee, collect_fee]
+        .iter()
+        .map(|fee| fee.to_raw())
+        .sum::<u64>();
+    assert_eq!(
+        swept.to_raw(),
+        fixture.funded.amount.to_raw() - spent_on_fees,
+        "the collect returns everything but the three fees"
+    );
+    assert!(
+        collect_fee.to_raw() > expected_bonded,
+        "one shard's bond must be worth less than the fee, or this walk would \
+         pass on a stake that does not carry it"
+    );
+    let funding_height = usize::try_from(fixture.funded.height.to_raw()).expect("fits usize");
+    let client = fixture.arc.read().await.daemon().clone();
+    let funding_fee = client
+        .fetch_scannable_block(funding_height)
+        .await
+        .expect("fetch the funding's block")
+        .transactions
+        .iter()
+        .find(|tx| tx.txid() == fixture.funded.tx_hash)
+        .map(|tx| match tx.tx().ct {
+            shekyl_wire::Ct::Fcmp { fee, .. } => fee,
+            _ => panic!("the funding send carries its fee"),
+        })
+        .expect("the block carries the funding send");
+    eprintln!(
+        "one shard of storage, paid: sent {}, funding fee {funding_fee}, post fee {}, \
+         release fee {}, collect fee {}, returned {}",
+        fixture.funded.amount.to_raw(),
+        fixture.post_fee.to_raw(),
+        release_fee.to_raw(),
+        collect_fee.to_raw(),
+        swept.to_raw()
+    );
     assert!(
         remainder.is_zero(),
         "the pool is exactly the payout pair: one pass collects everything, \

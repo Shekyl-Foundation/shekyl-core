@@ -142,6 +142,16 @@ crate::wire_parted! {
             /// build counts, and so does a derive still filling its pages,
             /// and a cache whose 256 MiB is still being returned.
             randomx_cache_places: Count,
+            /// About how far behind other nodes' clocks this node's clock
+            /// appears to be, `null` when nothing says it is. Set when the
+            /// newest blocks of several peers this node dialed are dated
+            /// too far past its clock to accept, which stops it following
+            /// the chain. For an operator to read, and to correct on the
+            /// node's computer: `synchronized` and `syncing` do not follow
+            /// it. Read from blocks and not from Tor, whose own reading is
+            /// `tor.cause`'s `clock-skew` and `tor.onion.cause`'s
+            /// `clock-behind`.
+            clock_behind: Nullable<Duration>,
             revision: Text,
             /// `null` while P2P is off.
             peer_outbound_count: Nullable<Count>,

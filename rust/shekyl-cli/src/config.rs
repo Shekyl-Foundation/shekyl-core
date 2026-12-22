@@ -79,7 +79,8 @@ pub struct Options {
     pub reply_target: crate::reply::RunTarget,
 }
 
-fn conflict(option: &str, with: &str) -> Diagnostic {
+/// `option` was given together with something it excludes.
+pub(crate) fn conflict(option: &str, with: &str) -> Diagnostic {
     Diagnostic::new(Code::ValueConflict, Source::Cli)
         .option(option)
         .param("conflict", with)

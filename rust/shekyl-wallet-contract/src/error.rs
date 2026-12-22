@@ -15,13 +15,15 @@ use shekyl_engine_core::engine::{ResendError, SubmitError};
 use shekyl_engine_core::CreatePaymentRequestError;
 use shekyl_engine_core::{
     CompleteTreeFillError, CurveTreeIngestFault, DrainToPrincipalError, IoError, KeyError,
-    OpenError, PScanStartError, PendingTxError, PersistenceError, RefreshError, SendError,
-    ServingStartError, SetTxNoteError, SignFault, StakeError, StoreOpenFault, MAX_OUTPUTS,
+    NothingToBond, OpenError, PScanStartError, PendingTxError, PersistenceError, RefreshError,
+    SendError, ServingStartError, SetTxNoteError, ShardNotReady, SignFault, StakeError,
+    StoreOpenFault, MAX_OUTPUTS,
 };
 use shekyl_engine_file::{PayloadError, WalletEnvelopeError, WalletFileError};
 use shekyl_engine_state::WalletLedgerError;
 use shekyl_engine_state::{PaymentRequestLabelTooLong, SetNoteError, TxNoteTooLong};
 use shekyl_rpc_client::{DaemonFault, HashHex, IdentityMismatch, Network};
+use shekyl_types::ShardId;
 use thiserror::Error;
 
 pub use crate::shard_view::ShardViewNotOfferedCause;
@@ -466,9 +468,11 @@ wallet_rpc_error_codes! {
     /// Stake: this session's scan recovered a staked slot; staking becomes
     /// operational at the next wallet open — close and reopen, then retry.
     StakeRecoveredPendingReopen = -29504 => "STAKE_RECOVERED_PENDING_REOPEN",
-    /// Stake: market staking has no shard to bond over — shard assignment
-    /// is an unbuilt round (`COMPLETETREE_ACTIVATION.md` §10 item 1).
-    StakeNoShardsAvailable = -29505 => "STAKE_NO_SHARDS_AVAILABLE",
+    // -29505 STAKE_NO_SHARDS_AVAILABLE is RETIRED (never reuse): a market
+    // stake now chooses its shards (`MARKET_STAKE_ENTRY.md` SL-D9), and a
+    // chain with nothing to bond answers -29550, which says when that ends
+    // (SL-D16). The number stays recorded in wallet_rpc.yaml so it is never
+    // reallocated.
     /// Stake: the foundation posture was requested without the
     /// acknowledgment; the refusal message is the warning itself (D-4).
     StakeFoundationUnacknowledged = -29506 => "STAKE_FOUNDATION_UNACKNOWLEDGED",
@@ -555,11 +559,11 @@ wallet_rpc_error_codes! {
     // deleted the plaintext target (a wallet's node is this computer or an
     // enrolled channel), so the refusal is unreachable. The number stays
     // recorded in wallet_rpc.yaml so it is never reallocated.
-    /// `get_shard_view`: the shard is still open — the chain has not filled
-    /// it, so it has no view yet (the daemon's `shard.open`). Wait for it to
-    /// close. `stake` never answers it: a shard its bond owes is closed by
-    /// the chain the wallet verified, so a node saying otherwise is
-    /// `STAKE_DAEMON_MISMATCH`.
+    /// `get_shard_view`, and `stake` or `stake_quote` for a shard the
+    /// caller named: the shard is still open — the chain has not filled it,
+    /// so it has no view (the daemon's `shard.open`) and nothing to bond.
+    /// Wait for it to close. A shard the wallet's own scan verified closed
+    /// and the node then calls open is `STAKE_DAEMON_MISMATCH`.
     ShardStillOpen = -29534 => "SHARD_STILL_OPEN",
     /// `get_shard_view`, and `stake` for a shard its node had discarded: the
     /// shard is final, the daemon tried holders and none of them served it
@@ -612,24 +616,29 @@ wallet_rpc_error_codes! {
     /// arrive (`ARCHIVAL_BOND_POST_DELAY.md` §3.6).
     StakeFundsReturning = -29545 => "STAKE_FUNDS_RETURNING",
     /// `stake`: the amount cannot bond — it is below the cheapest bond
-    /// plus its post's fee and the exit's fee at today's network fee
+    /// plus the fees of its post, its exit and the collect at today's rate
     /// (`ARCHIVAL_BOND_POST_DELAY.md` §3.7). Local; nothing was built.
     StakeAmountCannotBond = -29546 => "STAKE_AMOUNT_CANNOT_BOND",
     /// `stake`: the chain reorganized under the stake's funding while it was
     /// being sent, more times than the stake follows. Nothing was sent;
     /// the stake ended and its slot retired, so a retry funds the next slot.
     StakeFundingReanchored = -29547 => "STAKE_FUNDING_REANCHORED",
-    /// `get_shard_view`: the shard is closed and not final yet, so nobody
-    /// holds it and the daemon dialled nobody (`shard.unfinal`). `data`
-    /// carries the height it becomes final at. Wait for that height.
-    /// `stake` never answers it: its bond owes only shards final on the
-    /// chain the wallet verified, so a node saying otherwise is
+    /// `get_shard_view`, and `stake` or `stake_quote` for a shard the
+    /// caller named: the shard is closed and not final yet, so nobody holds
+    /// it (`shard.unfinal`) and no bond may name it. `data` carries the
+    /// height it becomes final at. Wait for that height. A shard the
+    /// wallet's own scan verified final and the node then calls unfinal is
     /// `STAKE_DAEMON_MISMATCH`.
     ShardNotFinal = -29548 => "SHARD_NOT_FINAL",
     /// `get_shard_view`, and `stake` for a shard its node had discarded: the
     /// shard is final and no bonded persona holds it, so there is nobody to
     /// fetch it from (`shard.unheld`).
     ShardNoHolder = -29549 => "SHARD_NO_HOLDER",
+    /// `stake` and `stake_quote`: the chain has no shard a bond can hold
+    /// yet (`MARKET_STAKE_ENTRY.md` SL-D16). `data.cause` says which of three
+    /// things is missing, and `data.height` the block that ends it. Nothing
+    /// was written.
+    StakeNothingToBond = -29550 => "STAKE_NOTHING_TO_BOND",
     /// `get_shard_view`, and `stake` for a shard its node had discarded: the
     /// daemon runs with Tor on and its own Tor was down, so it could not
     /// fetch the shard (`shard.tor-down`). It says nothing about the shard
@@ -1345,17 +1354,12 @@ pub enum WalletRpcError {
     )]
     StakeRecoveredPendingReopen,
 
-    /// `stake` (`-29505`): market staking bonds over an **assigned** shard
-    /// subset, and the assignment mechanism is its own unbuilt round — so
-    /// there is nothing for a market bond to cover yet. A domain refusal
-    /// with a named remedy, its own code because "fund and retry" is the
-    /// wrong instruction for a wallet whose funding is fine (rule 82).
-    /// Nothing durable was written.
-    #[error(
-        "market staking assigns a shard automatically, and shard assignment \
-         is not available yet; nothing was written"
-    )]
-    StakeNoShardsAvailable,
+    /// `stake` and `stake_quote` (`-29550`): there is no shard a bond can
+    /// hold yet. Its own code because "fund and retry" is the wrong
+    /// instruction for a wallet whose money is fine (rule 82): the remedy is
+    /// to wait, and the cause says for what.
+    #[error("there is nothing to stake on yet: {0}. Nothing was sent")]
+    StakeNothingToBond(NothingToBond),
 
     /// `stake` (`-29506`): posture `support_complete_tree` was requested
     /// without `acknowledge_non_earning_unbounded`.
@@ -1539,8 +1543,10 @@ pub enum WalletRpcError {
     /// would change every block, so no view exists until it closes
     /// (`SHARD_VIEW_FETCH.md` `SV-D5`). `data.detail` is the daemon's own
     /// sentence, which names how far the open shard is from closing.
-    #[error("this shard is still open — it has no view until the chain closes it")]
+    #[error("this shard is still open: it has no view, and cannot be staked on, until it closes")]
     ShardStillOpen {
+        /// The shard asked for.
+        shard_id: u64,
         /// The daemon's message (secret-free by contract).
         detail: String,
     },
@@ -1549,8 +1555,8 @@ pub enum WalletRpcError {
     /// was dialled.
     #[error(
         "shard {shard_id} closed at block {close_height} and becomes final at block \
-         {final_height}; the chain is at block {current_height} — it can be fetched once it is \
-         final"
+         {final_height}; the chain is at block {current_height} — it can be fetched or staked on \
+         once it is final"
     )]
     ShardNotFinal {
         /// The shard asked for.
@@ -1675,12 +1681,14 @@ pub enum WalletRpcError {
     StakeFundsReturning,
     /// `stake` (`-29546`): the amount cannot bond.
     #[error(
-        "this amount cannot become a stake: a bond and its network fees need {required} \
-         atomic units at today's fee, {shortfall} more than the amount. Nothing was sent"
+        "this amount cannot become a stake: a bond and its network fees need {} SKL at \
+         today's fee, {} SKL more than the amount. Nothing was sent",
+        shekyl_units::AtomicUnits::from_raw(*required).to_skl_string(),
+        shekyl_units::AtomicUnits::from_raw(*shortfall).to_skl_string()
     )]
     StakeAmountCannotBond {
-        /// The cheapest bond, its post's fee and the exit's fee at today's
-        /// fee, atomic units.
+        /// The cheapest bond and the fees of its post, its exit and the
+        /// collect at today's rate, atomic units.
         required: u64,
         /// How far the amount falls short of `required`, atomic units.
         shortfall: u64,
@@ -1809,7 +1817,6 @@ impl WalletRpcError {
             Self::StakeInFlight => WalletRpcErrorCode::StakeInFlight,
             Self::StakeRecordMoved => WalletRpcErrorCode::StakeRecordMoved,
             Self::StakeRecoveredPendingReopen => WalletRpcErrorCode::StakeRecoveredPendingReopen,
-            Self::StakeNoShardsAvailable => WalletRpcErrorCode::StakeNoShardsAvailable,
             Self::StakeFoundationUnacknowledged => {
                 WalletRpcErrorCode::StakeFoundationUnacknowledged
             }
@@ -1839,6 +1846,7 @@ impl WalletRpcError {
             Self::ShardStillOpen { .. } => WalletRpcErrorCode::ShardStillOpen,
             Self::ShardNotFinal { .. } => WalletRpcErrorCode::ShardNotFinal,
             Self::ShardNoHolder { .. } => WalletRpcErrorCode::ShardNoHolder,
+            Self::StakeNothingToBond(_) => WalletRpcErrorCode::StakeNothingToBond,
             Self::ShardUnavailable { .. } => WalletRpcErrorCode::ShardUnavailable,
             Self::ShardViewNotOffered { .. } => WalletRpcErrorCode::ShardViewNotOffered,
             Self::ShardViewBusy { .. } => WalletRpcErrorCode::ShardViewBusy,
@@ -1884,10 +1892,13 @@ impl WalletRpcError {
             | Self::DrainUnanchorable { detail }
             | Self::CollectSyncing { detail }
             | Self::CollectDaemonUnreachable { detail }
-            | Self::ShardStillOpen { detail }
             | Self::ShardViewBusy { detail }
             | Self::ShardNodeTorDown { detail }
             | Self::StakeDaemonUnreachable { detail } => Some(json!({ "detail": detail })),
+            Self::ShardStillOpen { shard_id, detail } => Some(json!({
+                "shard_id": shard_id,
+                "detail": detail,
+            })),
             Self::StakeAmountCannotBond {
                 required,
                 shortfall,
@@ -1897,6 +1908,10 @@ impl WalletRpcError {
             })),
             Self::StakeScanBehind { scanned, needed } => {
                 Some(json!({ "scanned": scanned, "needed": needed }))
+            }
+            Self::StakeNothingToBond(why) => {
+                let (cause, height) = nothing_to_bond_data(why);
+                Some(json!({ "cause": cause, "height": height }))
             }
             Self::ShardNotFinal {
                 shard_id,
@@ -3408,7 +3423,7 @@ impl From<StakeError> for WalletRpcError {
         match error {
             E::BondInFlight => WalletRpcError::StakeInFlight,
             E::EndedStakeReturning => WalletRpcError::StakeFundsReturning,
-            // The amount cannot pay the cheapest bond and its two fees:
+            // The amount cannot pay the cheapest bond and its three fees:
             // `-29546`, which names the shortfall (§3.7).
             E::AmountCannotBond { amount, required } => WalletRpcError::StakeAmountCannotBond {
                 required,
@@ -3422,16 +3437,16 @@ impl From<StakeError> for WalletRpcError {
             // later `stake` takes the next slot.
             E::FundingNotSent(e) => e.into(),
             // Category-only on the wire: the overflow's Display carries the
-            // stake and its cover, which never leave the wallet's own log.
+            // stake and its padding, which never leave the wallet's own log.
             E::RngSourceFailed(e) => {
                 tracing::warn!(error = %e, "stake: entropy source unavailable");
                 WalletRpcError::InternalError(
-                    "entropy source unavailable for the cover draw".into(),
+                    "entropy source unavailable for the padding draw".into(),
                 )
             }
             e @ E::CoverOverflow { .. } => {
-                tracing::warn!(error = %e, "stake: cover arithmetic overflow");
-                WalletRpcError::InternalError("stake cover arithmetic overflow".into())
+                tracing::warn!(error = %e, "stake: padding arithmetic overflow");
+                WalletRpcError::InternalError("stake padding arithmetic overflow".into())
             }
             // A failed fee query: the build path's mapping, so the same
             // cause answers the same code — never the "fund and retry"
@@ -3479,17 +3494,49 @@ impl From<StakeError> for WalletRpcError {
             E::Persist(d) | E::Engine(d) => WalletRpcError::InternalError(format!(
                 "stake failed before the funding was sent ({d}); nothing was sent"
             )),
-            // A designed refusal with a named remedy, not an internal
-            // fault and not a funding problem: shard assignment is an
-            // unbuilt round, so market staking has nothing to bond over
-            // yet. Its own code, because funding is not what is missing
-            // (rule 82).
-            E::NoShardsAvailable => WalletRpcError::StakeNoShardsAvailable,
+            // What to bond (SL-D9, SL-D16). A request no chain could meet is
+            // the caller's to correct; a shard that is not ready, and a
+            // chain with none ready, are each waited out and say until when.
+            E::InvalidShardChoice(why) => WalletRpcError::InvalidParams(why.to_string()),
+            E::ShardNotReady { shard, why } => shard_not_ready(shard, why),
+            E::NothingToBond(why) => WalletRpcError::StakeNothingToBond(why),
             // Fill first (WSS-Q4, WSS-Q15): each refusal names its own
             // remedy, so each has its own code (rule 82). All are
             // W1-clean: the fill runs before the durable point.
             E::Fill(fill) => stake_fill_error(fill),
         }
+    }
+}
+
+/// A shard the caller named and cannot bond yet: the same two facts, and the
+/// same remedy, as `get_shard_view` answers for it.
+fn shard_not_ready(shard: ShardId, why: ShardNotReady) -> WalletRpcError {
+    match why {
+        ShardNotReady::NotClosed => WalletRpcError::ShardStillOpen {
+            shard_id: shard.to_raw(),
+            detail: format!("shard {shard} {why}"),
+        },
+        ShardNotReady::NotFinal {
+            closed_at,
+            final_at,
+            as_of,
+        } => WalletRpcError::ShardNotFinal {
+            shard_id: shard.to_raw(),
+            close_height: closed_at.to_raw(),
+            final_height: final_at.to_raw(),
+            current_height: as_of.to_raw(),
+        },
+    }
+}
+
+/// `-29550`'s `data`: the cause's wire word, and the block that ends it.
+/// `None` while the first shard is still filling: how long that takes
+/// depends on the transactions to come, so no height is known.
+fn nothing_to_bond_data(why: &NothingToBond) -> (&'static str, Option<u64>) {
+    match why {
+        NothingToBond::NoneClosed => ("open", None),
+        NothingToBond::NoneFinal { final_at } => ("unfinal", Some(final_at.to_raw())),
+        NothingToBond::NonePriced { admissible_at } => ("unpriced", Some(admissible_at.to_raw())),
     }
 }
 
@@ -5384,6 +5431,99 @@ mod tests {
                 .contains("runs mainnet, but this wallet is for stagenet"),
             "{network}"
         );
+    }
+
+    /// SL-D16: a chain with nothing to bond answers one code whose data says
+    /// which of three things is missing and the block that ends it; only a
+    /// chain whose first shard is still filling names none.
+    #[test]
+    fn nothing_to_bond_names_its_cause_and_the_block_that_ends_it() {
+        let at = shekyl_types::BlockHeight::from_raw(41);
+        for (why, cause, height) in [
+            (NothingToBond::NoneClosed, "open", None),
+            (
+                NothingToBond::NoneFinal { final_at: at },
+                "unfinal",
+                Some(41),
+            ),
+            (
+                NothingToBond::NonePriced { admissible_at: at },
+                "unpriced",
+                Some(41),
+            ),
+        ] {
+            let err: WalletRpcError = StakeError::NothingToBond(why).into();
+            assert_eq!(err.code() as i32, -29550);
+            assert_eq!(
+                err.data(),
+                Some(json!({ "cause": cause, "height": height })),
+                "{why}"
+            );
+        }
+    }
+
+    /// A shortfall reads in SKL, the unit the user typed; `data` keeps atomic
+    /// units for a program (SL-D10). Red edit: print the raw numbers.
+    #[test]
+    fn a_stake_that_falls_short_says_so_in_skl() {
+        let err: WalletRpcError = StakeError::AmountCannotBond {
+            amount: 500_000_000,
+            required: 1_600_000_000,
+        }
+        .into();
+        assert!(
+            err.message()
+                .contains("need 1.600000000 SKL at today's fee, 1.100000000 SKL more"),
+            "{err}"
+        );
+        assert_eq!(
+            err.data(),
+            Some(json!({ "required": "1600000000", "shortfall": "1100000000" }))
+        );
+    }
+
+    /// A named shard that is not ready answers the codes `get_shard_view`
+    /// gives for it, with the same data; a list no bond could hold is the
+    /// caller's to correct (SL-D9).
+    #[test]
+    fn a_named_shard_that_is_not_ready_is_refused_by_name() {
+        let at = shekyl_types::BlockHeight::from_raw;
+        let refuse = |why| -> WalletRpcError {
+            StakeError::ShardNotReady {
+                shard: ShardId::from_raw(7),
+                why,
+            }
+            .into()
+        };
+        let open = refuse(ShardNotReady::NotClosed);
+        assert_eq!(open.code(), WalletRpcErrorCode::ShardStillOpen);
+        assert_eq!(
+            open.data(),
+            Some(json!({ "shard_id": 7, "detail": "shard 7 has not closed yet" }))
+        );
+        let unfinal = refuse(ShardNotReady::NotFinal {
+            closed_at: at(30),
+            final_at: at(50),
+            as_of: at(40),
+        });
+        assert_eq!(unfinal.code(), WalletRpcErrorCode::ShardNotFinal);
+        let data = unfinal.data().expect("data");
+        assert_eq!(
+            (
+                &data["shard_id"],
+                &data["close_height"],
+                &data["final_height"],
+                &data["current_height"]
+            ),
+            (&json!(7), &json!(30), &json!(50), &json!(40))
+        );
+        let twice: WalletRpcError =
+            StakeError::InvalidShardChoice(shekyl_engine_core::InvalidShardChoice::Duplicate {
+                shard: ShardId::from_raw(7),
+            })
+            .into();
+        assert_eq!(twice.code(), WalletRpcErrorCode::InvalidParams);
+        assert!(twice.message().contains("shard 7"), "{twice}");
     }
 
     /// The fee query keeps its own "no answer" code (`-29102`); every other

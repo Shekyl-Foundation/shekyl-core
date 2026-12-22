@@ -80,6 +80,7 @@ impl TestNode {
                 busy_syncing: false,
                 offline: false,
                 following_degraded: false,
+                clock_behind: None,
             },
             pool: PoolCounts {
                 broadcast: 3,

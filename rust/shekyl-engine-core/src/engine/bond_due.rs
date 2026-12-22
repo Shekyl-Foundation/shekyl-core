@@ -120,12 +120,14 @@ impl DueBlock {
     }
 
     /// The market fill's failures: a named shard the scan has not reached is
-    /// temporary; a named shard that is not final is limited (it can become
-    /// final); the shared failures map as the complete-tree fill's do.
+    /// temporary; the shared failures map as the complete-tree fill's do. The
+    /// request names only final shards, so one that is not final at the due
+    /// means the wallet's node is on another chain than the one it was chosen
+    /// on (`MARKET_STAKE_ENTRY.md` §3.10, SL-D11).
     pub(crate) fn from_market_fill(e: MarketFillError) -> Self {
         match e {
             MarketFillError::ScanBehind { .. } => Self::Wait(PlanWait::WalletBehind),
-            MarketFillError::NotFinal { .. } => Self::Wait(PlanWait::AssemblyFailed),
+            MarketFillError::NotFinal { .. } => Self::Wait(PlanWait::NodeMismatch),
             MarketFillError::Fill(f) => Self::from_fill(CompleteTreeFillError::Fill(f)),
         }
     }
@@ -346,8 +348,13 @@ where
         // anything is signed (WSS-Q4): shards closed while the plan waited
         // are owed too. First, because it can take blocks: everything read
         // about the chain is read after it.
-        let holdings = planned_holdings(&posture)
-            .map_err(|e| DueBlock::assembly("planned holdings", format!("{e:?}")))?;
+        // The refusal would name a shard of the set, and no log does (SL-D12).
+        let holdings = planned_holdings(&posture).map_err(|_| {
+            DueBlock::assembly(
+                "planned holdings",
+                "the saved set is not one a bond can hold",
+            )
+        })?;
         let filled = match &posture {
             PlannedPosture::SupportCompleteTree => {
                 Self::fill_complete_tree(self_arc.clone(), holdings.clone())

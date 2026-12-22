@@ -411,6 +411,7 @@ mod tests {
             height: BlockHeight::from_raw(150),
             p_canonical_id: staker,
             post_kind: shekyl_wire::transaction::BOND_POST_KIND_JOINMARKET,
+            bonded_total: shekyl_units::AtomicUnits::from_raw(crate::ARCHIVAL_BOND_FLOOR_ATOMIC),
         }])
         .await;
         let matched = Arc::new(OperatorAlarms::new());

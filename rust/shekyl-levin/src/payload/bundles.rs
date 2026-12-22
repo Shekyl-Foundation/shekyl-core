@@ -24,8 +24,8 @@ use shekyl_portable_storage::{Section, Value};
 
 use super::error::Error;
 use super::get::{self, HASH_SIZE};
+use super::notifies::hash_list_request_len;
 use super::PortableMap;
-use crate::ingress::hash_list_cap;
 
 /// `NOTIFY_NEW_BUNDLE`: a bundle relayed between queues.
 pub const NOTIFY_NEW_BUNDLE: u32 = 2015;
@@ -39,13 +39,14 @@ pub const NOTIFY_RESPONSE_BUNDLE_BODIES: u32 = 2017;
 pub const MAX_BUNDLE_BODY_REQUEST_COUNT: u64 = super::block::MAX_BUNDLE_REFERENCES as u64;
 
 /// Encoded cap of [`RequestBundleBodies`].
-pub const CAP_REQUEST_BUNDLE_BODIES: u64 = hash_list_cap(MAX_BUNDLE_BODY_REQUEST_COUNT);
+pub const CAP_REQUEST_BUNDLE_BODIES: u64 =
+    hash_list_request_len("hashes", MAX_BUNDLE_BODY_REQUEST_COUNT);
 
 // 2015 and 2017 carry a bundle body, whose bytes grow with the drawable
 // pairs `D`. Their caps are not constants: 2015 follows this node's tip and
 // 2017 is fixed by the request it answers (`super::section_caps`).
 
-const _: () = assert!(CAP_REQUEST_BUNDLE_BODIES == 24_256);
+const _: () = assert!(CAP_REQUEST_BUNDLE_BODIES == 16_020);
 
 /// Body of [`NOTIFY_NEW_BUNDLE`] (2015).
 #[derive(Clone, Debug, PartialEq, Eq)]

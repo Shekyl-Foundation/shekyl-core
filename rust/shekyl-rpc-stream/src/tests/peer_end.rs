@@ -12,7 +12,7 @@ use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 use super::{bytes, pair, PeerEnd, RecordStream};
-use crate::RECORD_IDLE;
+use crate::{MAX_PAYLOAD, RECORD_IDLE};
 
 /// The watch, for as long as `within`. `None` while the peer is still
 /// there and no record is ahead: the socket has not woken the watch.
@@ -91,19 +91,49 @@ async fn an_early_record_is_kept_and_leaves_the_claim_as_it_was() {
 }
 
 /// What a peer sends early is buffered up to one record and no further,
-/// however much it sends. Red edit: keep filling once a record is ahead.
+/// however much it sends and however often the watch is asked. Red edits,
+/// each of which fails here: in `peer_end_step`, drop the `return` after a
+/// record is set ahead; drop the check at its top that a record is ahead;
+/// or fill until the transport is empty once one is.
+///
+/// The transport holds a mebibyte, and the sender fills it before the
+/// watch first looks: on this one-thread runtime a yield runs the sender
+/// until it can write no more. So far more than a record is there to take,
+/// and a watch that took it would hold it.
 #[tokio::test]
 async fn the_watch_buffers_one_record_and_no_more() {
-    let (mut client, mut daemon) = pair(4096);
+    const WAITING: usize = 1 << 20;
+    let (mut client, mut daemon) = pair(WAITING);
+    let daemon_counters = daemon.counters();
     let sending = tokio::spawn(async move {
         client.write_all(&bytes(4 << 20)).await.unwrap();
         client.flush().await.unwrap();
         client
     });
+    for _ in 0..8 {
+        tokio::task::yield_now().await;
+    }
     assert_eq!(
         found(peer_end(&mut daemon, Duration::from_millis(500)).await),
         PeerEnd::Ahead
     );
+    // One record is opened, the one ahead. What is left unopened is what
+    // the last read took past it, less than a second record.
+    let opened = || daemon_counters.lock().unwrap().received.iter().sum::<u64>();
+    assert_eq!(opened(), 1, "the watch opened past the record ahead");
+    let held = daemon.unread_wire();
+    assert!(
+        held < MAX_PAYLOAD,
+        "the watch read {held} bytes past the record ahead"
+    );
+    // Asked again, with the sender refilling the transport between: the
+    // watch reads nothing more.
+    for _ in 0..64 {
+        tokio::task::yield_now().await;
+        assert_eq!(found(peer_end(&mut daemon, A_MOMENT).await), PeerEnd::Ahead);
+        assert_eq!(daemon.unread_wire(), held, "the watch went on reading");
+    }
+    assert_eq!(opened(), 1, "the watch opened past the record ahead");
     assert!(!sending.is_finished(), "the daemon took it all in");
     let mut got = vec![0; 4 << 20];
     daemon.read_exact(&mut got).await.unwrap();

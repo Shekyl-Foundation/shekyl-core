@@ -55,7 +55,9 @@ pub(crate) mod pending_tx;
 pub(crate) mod persistence;
 pub(crate) mod refresh;
 
-pub(crate) use daemon::{DaemonEngine, DaemonHealth, FeeEstimates, TxSubmitOutcome};
+pub(crate) use daemon::{
+    CoverageRow, DaemonEngine, DaemonHealth, FeeEstimates, ShardCoverage, TxSubmitOutcome,
+};
 pub(crate) use economics::EconomicsEngine;
 pub(crate) use ledger::LedgerEngine;
 pub(crate) use pending_tx::PendingTxEngine;

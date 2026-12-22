@@ -90,6 +90,9 @@ pub(crate) struct Surroundings {
     /// Chain sync's view, as its owner publishes it after every event
     /// (CS-5 §7): what `sync_info` renders.
     pub(crate) view: tokio::sync::watch::Receiver<SyncView<SocketId>>,
+    /// How far behind this node's clock appears to be, as chain sync's
+    /// owner publishes it.
+    pub(crate) clock: tokio::sync::watch::Receiver<Option<std::time::Duration>>,
     /// The network's counts: the board's sessions and the peers owner's
     /// lists.
     pub(crate) network: Arc<dyn NetworkCounts>,
@@ -141,6 +144,13 @@ impl NodeFacts for Surroundings {
             ),
             offline: self.offline,
             following_degraded: self.latch.borrow().is_some(),
+            // An owner that has ended reads no headers, so its last word
+            // says nothing about the clock now.
+            clock_behind: if self.clock.has_changed().is_err() {
+                None
+            } else {
+                *self.clock.borrow()
+            },
         })
     }
 
@@ -846,6 +856,7 @@ mod tests {
             sync,
             latch,
             view: tokio::sync::watch::channel(view).1,
+            clock: tokio::sync::watch::channel(None).1,
             network: Arc::new(NoNetwork),
         };
         let facts = surroundings.sync_view().expect("a view");
@@ -876,6 +887,7 @@ mod tests {
             sync,
             latch,
             view: tokio::sync::watch::channel(SyncView::empty()).1,
+            clock: tokio::sync::watch::channel(None).1,
             network: Arc::new(NoNetwork),
         };
         assert!(surroundings.sync().expect("open").synchronized);
@@ -884,6 +896,36 @@ mod tests {
         assert!(!closed.synchronized, "a closed watch is not Synced");
         assert!(!closed.busy_syncing);
         assert!(!closed.following_degraded);
+    }
+
+    /// The facts read what chain sync says of the clock, beside a state it
+    /// does not move; an owner that has ended says nothing of it.
+    ///
+    /// Red edit: read the closed watch's last value.
+    #[test]
+    fn the_sync_facts_read_the_clock_and_a_closed_watch_reads_as_none() {
+        let dir = tempfile::tempdir().expect("temp");
+        let (_sync_tx, sync) = tokio::sync::watch::channel(SyncState::Synced);
+        let (_latch_tx, latch) = tokio::sync::watch::channel(None);
+        let (clock_tx, clock) = tokio::sync::watch::channel(None);
+        let surroundings = Surroundings {
+            pool: Arc::new(Mutex::new(None)),
+            data_dir: dir.path().to_path_buf(),
+            offline: false,
+            sync,
+            latch,
+            view: tokio::sync::watch::channel(SyncView::empty()).1,
+            clock,
+            network: Arc::new(NoNetwork),
+        };
+        let behind = Some(std::time::Duration::from_secs(84_518));
+        assert_eq!(surroundings.sync().expect("open").clock_behind, None);
+        clock_tx.send_replace(behind);
+        let slow = surroundings.sync().expect("open");
+        assert_eq!(slow.clock_behind, behind);
+        assert!(slow.synchronized, "the clock moves no state");
+        drop(clock_tx);
+        assert_eq!(surroundings.sync().expect("closed").clock_behind, None);
     }
 
     /// The facts read the connector's latch. A closed watch keeps the
@@ -905,6 +947,7 @@ mod tests {
             sync,
             latch,
             view: tokio::sync::watch::channel(SyncView::empty()).1,
+            clock: tokio::sync::watch::channel(None).1,
             network: Arc::new(NoNetwork),
         };
         assert!(!surroundings.sync().expect("open").following_degraded);
@@ -932,6 +975,7 @@ mod tests {
             sync,
             latch,
             view: tokio::sync::watch::channel(SyncView::empty()).1,
+            clock: tokio::sync::watch::channel(None).1,
             network: Arc::new(NoNetwork),
         };
         let none = surroundings.sync().expect("open");

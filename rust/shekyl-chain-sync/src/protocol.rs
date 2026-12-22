@@ -16,7 +16,7 @@ use shekyl_chain_rules::{
 };
 use shekyl_difficulty::CumulativeDifficulty;
 use shekyl_levin::{BodiesFormFault, RequestBodies, RequestHeaders};
-use shekyl_types::{BlockHash, BlockHeight};
+use shekyl_types::{BlockHash, BlockHeight, Timestamp};
 use shekyl_wire::{BlockBody, TxBody};
 
 use crate::state::SyncState;
@@ -81,7 +81,7 @@ pub enum Event<K> {
     /// How many arrivals the entry can take.
     Room {
         /// Seats free.
-        seats: u32,
+        seats: usize,
     },
     /// The header request's deadline passed.
     Deadline {
@@ -399,6 +399,33 @@ pub enum Command<K> {
         /// What the response, or its proof, came to.
         cause: Spent,
     },
+    /// A header this session sent is dated further ahead of this node's
+    /// clock than CEN-C1 allows. The session closes as it does for any
+    /// refused header, by the [`Command::Close`] that follows. A record:
+    /// either the header is from the future or this node's clock is
+    /// behind, and one header does not say which, so the owner logs it and
+    /// weighs it with other peers'. No state is derived from it.
+    AheadOfClock {
+        /// The session.
+        session: K,
+        /// What the header and the clock said.
+        dated: AheadOfClock,
+    },
+}
+
+/// A header refused at CEN-C1, against the clock it was judged by.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AheadOfClock {
+    /// The refused header's timestamp.
+    pub header: Timestamp,
+    /// The newest timestamp on what the session sent with it. A page is a
+    /// chain in order, so the header refused is the first one past the
+    /// limit and is barely past it however far behind the clock is. The
+    /// newest one is near the peer's tip, and says how far. Unproven, as
+    /// the refused header is.
+    pub newest: Timestamp,
+    /// This node's clock when the header was judged.
+    pub clock: Timestamp,
 }
 
 /// Why a session's headers from `H*` yielded nothing

@@ -20,6 +20,8 @@
 //! either closes every honest peer or admits what the bound refuses. A
 //! caller that cannot read a cap does not send the request it would cap.
 
+use std::time::Duration;
+
 use shekyl_archival_retention::section_bytes::{
     bundle_byte_bound, section_byte_bound, DrawableSizes, SectionBytes,
 };
@@ -482,7 +484,14 @@ pub(crate) fn read_bodies_cap(
 /// not read, named by its fork and the fault, or no session's chain
 /// covering what is still wanted. `fault` is the fault of that fork, or
 /// none when the model has marked a fork this runtime did not read.
-pub(crate) fn stall_cause(uncapped: Option<BlockHeight>, fault: Option<&CapNotRead>) -> String {
+/// `clock` is how far behind this node's clock appears to be: while it
+/// does, newer blocks are refused whoever serves them, so the stall is not
+/// put down to the peers.
+pub(crate) fn stall_cause(
+    uncapped: Option<BlockHeight>,
+    fault: Option<&CapNotRead>,
+    clock: Option<Duration>,
+) -> String {
     match (uncapped, fault) {
         (Some(fork), Some(fault)) => format!(
             "the body cap of the branch leaving the chain at {} does not read: {fault}",
@@ -492,6 +501,9 @@ pub(crate) fn stall_cause(uncapped: Option<BlockHeight>, fault: Option<&CapNotRe
             "the body cap of the branch leaving the chain at {} does not read",
             fork.to_raw()
         ),
+        (None, _) if clock.is_some() => {
+            "this computer's clock appears to be behind, so newer blocks are refused".to_owned()
+        }
         (None, _) => "no session's chain serves what the node still needs".to_owned(),
     }
 }

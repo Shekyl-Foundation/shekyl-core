@@ -29,16 +29,16 @@ use crate::scenarios::{NoDraw, Prefix};
 use crate::{Command, ProveItem, SyncState};
 
 /// A node, its main chain, and a block to build headers from.
-struct Node {
-    sync: Sync<u8, Box<dyn Fn(BlockHeight) -> RuleSet>>,
-    main: Vec<HeaderRecord>,
-    block: Block,
+pub(crate) struct Node {
+    pub(crate) sync: Sync<u8, Box<dyn Fn(BlockHeight) -> RuleSet>>,
+    pub(crate) main: Vec<HeaderRecord>,
+    pub(crate) block: Block,
 }
 
 impl Node {
     /// Main is blocks 0 to 7. Sessions 1 and 2 are open and the opening
     /// has resolved: the node is `Synced`.
-    fn synced() -> Self {
+    pub(crate) fn synced() -> Self {
         let rules = fixed(1, 64);
         let chain = chain_of(8);
         let block = candidate_on(&chain, Vec::new()).block;
@@ -68,7 +68,7 @@ impl Node {
     }
 
     /// One event, its proof jobs left for the test to answer.
-    fn step(&mut self, event: Event<u8>) -> Vec<Command<u8>> {
+    pub(crate) fn step(&mut self, event: Event<u8>) -> Vec<Command<u8>> {
         let mut out = Vec::new();
         self.sync
             .handle(
@@ -92,7 +92,7 @@ impl Node {
     }
 
     /// `count` headers above main's tip.
-    fn headers(&mut self, count: usize) -> Vec<Vec<u8>> {
+    pub(crate) fn headers(&mut self, count: usize) -> Vec<Vec<u8>> {
         let tip = self.main.last().expect("a tip");
         let (hash, when) = (tip.hash, tip.header.timestamp);
         headers_on(&mut self.block, hash, when, count)
@@ -132,7 +132,7 @@ impl Node {
     }
 }
 
-fn one(jobs: Vec<(Job, Vec<ProveItem>)>) -> (Job, Vec<ProveItem>) {
+pub(crate) fn one(jobs: Vec<(Job, Vec<ProveItem>)>) -> (Job, Vec<ProveItem>) {
     let [job] = jobs.try_into().expect("one job");
     job
 }

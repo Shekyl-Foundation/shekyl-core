@@ -63,6 +63,7 @@ async fn seal_plan(arc: &StdArc<TokioRwLock<Engine<SoloSigner>>>, persona: PCano
                     funded_through: BlockHeight::from_raw(1_000),
                     wait: None,
                     entry_gap: None,
+                    admission: None,
                 },
                 generation,
             );

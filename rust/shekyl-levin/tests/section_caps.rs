@@ -11,10 +11,10 @@
 
 use shekyl_economics::BLOCK_WEIGHT_MAX_BYTES;
 use shekyl_levin::{
-    body_budget_bytes, new_bundle_cap, new_compact_block_cap, response_bodies_cap,
+    encoded_body_len, new_bundle_cap, new_compact_block_cap, response_bodies_cap,
     BlockCompleteEntry, HeldBundleBody, NewBundle, NewCompactBlock, PortableMap, ResponseBodies,
     ResponseBundleBodies, ResponseBundleBodiesSize, TxBlobEntry, BODIES_RESPONSE_BYTES, HASH_SIZE,
-    MAX_BLOCK_TXS, MAX_OBJECT_REQUEST_COUNT,
+    MAX_BLOCK_TXS, MAX_BODIES_REQUESTED,
 };
 use shekyl_types::archival::SectionBytes;
 use shekyl_types::{ArchivalLength, PqcAuthHash, PrunableHash};
@@ -180,10 +180,8 @@ fn hashes(count: usize) -> Vec<[u8; HASH_SIZE]> {
 /// skeletons filling block weight, and the whole section at the bound. At
 /// [`caps::SIZES`] and at [`caps::LARGE`].
 ///
-/// Red edit: drop the bodies term from `response_bodies_cap`'s largest
-/// body. The answer at `LARGE` is then over the cap. (At `SIZES` the
-/// framing of a hundred bodies, which the cap carries for the framing-heavy
-/// answer, outweighs the section's bodies.)
+/// Red edit: drop the bodies array from `response_bodies_cap`'s largest
+/// body. The answer is then over the cap.
 #[test]
 fn one_largest_body_is_within_the_bodies_cap() {
     for sizes in [caps::SIZES, caps::LARGE] {
@@ -201,8 +199,8 @@ fn one_largest_body_at(section: SectionBytes) {
         bundle_references: blobs(section.elements(), section.references()),
         bundle_bodies: blobs(section.elements(), section.bodies()),
     };
-    assert!(u64::try_from(body_budget_bytes(&body)).expect("fits") > BODIES_RESPONSE_BYTES);
-    let rest = usize_of(MAX_OBJECT_REQUEST_COUNT) - 1;
+    assert!(u64::try_from(encoded_body_len(&body)).expect("fits") > BODIES_RESPONSE_BYTES);
+    let rest = MAX_BODIES_REQUESTED - 1;
     let answer = ResponseBodies {
         bodies: vec![body],
         deferred: hashes(rest),
@@ -213,46 +211,50 @@ fn one_largest_body_at(section: SectionBytes) {
     assert!(encoded <= cap, "{encoded} over {cap}");
 }
 
-/// The budget filled with as many sections as fit, the framing-heaviest
-/// answer: every requested block sent, each listing its most transactions
-/// as minimum skeletons and carrying the section's most references and
-/// bodies, the references as short as their encoding allows and the
-/// bundle bodies sharing the rest of the block's share of the budget. The
-/// bodies charge the whole budget, so the transactions' framing is past
-/// it.
+/// The budget filled to its last byte by as many bodies as one request may
+/// name: every requested block sent, each listing minimum skeletons, the
+/// framing-heaviest transactions. A body charges its encoded length, so the
+/// framing is inside the budget, and the cap has no term that grows with
+/// how many blocks a request names beyond the hash lists. At a section
+/// small enough that the budget is the cap's larger term.
 ///
-/// Red edit: drop the per-transaction framing from `response_bodies_cap`.
-/// The answer is then over the cap.
+/// Red edit: take the largest body's bytes alone as the sent bodies in
+/// `response_bodies_wide`. The answer is then over the cap.
 #[test]
-fn a_budget_of_framing_is_within_the_bodies_cap() {
-    let section = caps::section();
-    let count = usize_of(MAX_OBJECT_REQUEST_COUNT);
-    let txs = u64::try_from(MAX_BLOCK_TXS).expect("fits");
+fn a_budget_of_small_bodies_is_within_the_bodies_cap() {
+    let budget = usize_of(BODIES_RESPONSE_BYTES);
+    let count = MAX_BODIES_REQUESTED;
     let segment = u64::try_from(MIN_PRUNED_SEGMENT).expect("fits");
-    let short = BlockBody {
-        block: block_blob(),
-        txs: skeletons(txs, txs * segment),
-        bundle_references: blobs(section.elements(), section.elements()),
-        bundle_bodies: blobs(section.elements(), section.elements()),
+    let txs = 20;
+    let small = |total: usize| {
+        let bare = BlockBody {
+            block: Vec::new(),
+            txs: skeletons(txs, txs * segment),
+            bundle_references: Vec::new(),
+            bundle_bodies: Vec::new(),
+        };
+        // The block's length varint is one byte when empty and two here.
+        let block = vec![0x5A; total - encoded_body_len(&bare) - 1];
+        let body = BlockBody { block, ..bare };
+        assert_eq!(encoded_body_len(&body), total);
+        body
     };
-    let share = BODIES_RESPONSE_BYTES / MAX_OBJECT_REQUEST_COUNT;
-    let pad = share - u64::try_from(body_budget_bytes(&short)).expect("fits");
-    let body = BlockBody {
-        bundle_bodies: blobs(section.elements(), section.elements() + pad),
-        ..short
-    };
-    let one = u64::try_from(body_budget_bytes(&body)).expect("fits");
-    assert_eq!(one, share, "each body charges its share");
-    assert!(
-        one * MAX_OBJECT_REQUEST_COUNT <= BODIES_RESPONSE_BYTES,
-        "every body fits the budget"
-    );
+    let each = budget / count;
+    let extra = budget % count;
+    let bodies: Vec<BlockBody> = (0..count)
+        .map(|i| small(each + usize::from(i < extra)))
+        .collect();
+    assert_eq!(bodies.iter().map(encoded_body_len).sum::<usize>(), budget);
     let answer = ResponseBodies {
-        bodies: vec![body; count],
+        bodies,
         deferred: Vec::new(),
         missed_ids: Vec::new(),
     };
-    let encoded = len(&answer.store().expect("stores"));
-    let cap = response_bodies_cap(section);
+    let encoded = len(&answer.store().expect("the budget admits it"));
+    assert!(encoded > BODIES_RESPONSE_BYTES);
+    let cap = response_bodies_cap(SectionBytes::EMPTY);
     assert!(encoded <= cap, "{encoded} over {cap}");
+    // What the cap holds above this answer is the two hash lists.
+    let lists = 2 * u64::try_from(count * HASH_SIZE).expect("fits") + 64;
+    assert!(cap - encoded <= lists, "{encoded} far under {cap}");
 }

@@ -25,6 +25,7 @@ mod message_sig_errors;
 mod proof_errors;
 pub mod rejected;
 pub mod shard_view;
+pub mod stake_request;
 mod staking_wire;
 pub mod transfer_id;
 mod transfer_state;

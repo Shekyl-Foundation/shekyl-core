@@ -35,7 +35,7 @@
 use shekyl_chain_rules::AtHeight;
 use shekyl_chain_store::store::{ArchivalGood, AtIndex, ChainStore, ReadSnapshot, StoreError};
 use shekyl_levin::{
-    body_budget_bytes, BlockCompleteEntry, BodyPlanner, NewCompactBlock, RequestBodies,
+    encoded_body_len, BlockCompleteEntry, BodyPlanner, NewCompactBlock, RequestBodies,
     RequestCompactMissingTx, RequestHeaders, ResponseBodies, ResponseHeaders, TxBlobEntry,
     HASH_SIZE, HEADERS_RESPONSE_BYTES,
 };
@@ -167,7 +167,7 @@ fn answer_bodies<E>(
         match body(id)? {
             None => planner.miss(*hash),
             Some(found) => {
-                if planner.charge(*hash, body_budget_bytes(&found)) {
+                if planner.charge(*hash, encoded_body_len(&found)) {
                     bodies.push(found);
                 }
             }

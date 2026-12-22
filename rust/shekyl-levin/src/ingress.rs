@@ -79,10 +79,10 @@ use shekyl_peer_bounds::DISCLOSE_COUNT;
 use crate::header::{Flags, HEADER_SIZE};
 use crate::payload::TipCaps;
 use crate::{
-    Error, CAP_NEW_TRANSACTIONS, CAP_REQUEST_BODIES, CAP_REQUEST_BUNDLE_BODIES,
-    CAP_REQUEST_COMPACT_MISSING_TX, CAP_REQUEST_HEADERS, CAP_RESPONSE_HEADERS,
-    CAP_RESPONSE_TXPOOL_COMPLEMENT, COMMAND_HANDSHAKE, COMMAND_TIMED_SYNC, HASH_SIZE,
-    NOTIFY_GET_TXPOOL_COMPLEMENT, NOTIFY_NEW_BUNDLE, NOTIFY_NEW_COMPACT_BLOCK,
+    Error, CAP_GET_TXPOOL_COMPLEMENT, CAP_NEW_TRANSACTIONS, CAP_REQUEST_BODIES,
+    CAP_REQUEST_BUNDLE_BODIES, CAP_REQUEST_COMPACT_MISSING_TX, CAP_REQUEST_HEADERS,
+    CAP_RESPONSE_HEADERS, CAP_RESPONSE_TXPOOL_COMPLEMENT, COMMAND_HANDSHAKE, COMMAND_TIMED_SYNC,
+    HASH_SIZE, NOTIFY_GET_TXPOOL_COMPLEMENT, NOTIFY_NEW_BUNDLE, NOTIFY_NEW_COMPACT_BLOCK,
     NOTIFY_NEW_TRANSACTIONS, NOTIFY_REQUEST_BODIES, NOTIFY_REQUEST_BUNDLE_BODIES,
     NOTIFY_REQUEST_COMPACT_MISSING_TX, NOTIFY_REQUEST_HEADERS, NOTIFY_RESPONSE_BODIES,
     NOTIFY_RESPONSE_BUNDLE_BODIES, NOTIFY_RESPONSE_HEADERS, NOTIFY_RESPONSE_TXPOOL_COMPLEMENT,
@@ -114,21 +114,6 @@ pub const PEERLIST_ENTRY_MAX_ENCODED_BYTES: u64 = 98;
 /// the same way.
 pub const HANDSHAKE_FIXED_MAX_BYTES: u64 = 239;
 
-/// `CURRENCY_PROTOCOL_MAX_OBJECT_REQUEST_COUNT`
-/// (`cryptonote_protocol_handler.h`).
-pub const MAX_OBJECT_REQUEST_COUNT: u64 = 100;
-
-/// `BLOCKS_IDS_SYNCHRONIZING_MAX_COUNT` (`cryptonote_config.h`).
-/// The locator's cap: how many block ids a short history may name.
-pub const BLOCKS_IDS_SYNCHRONIZING_MAX_COUNT: u64 = 25_000;
-
-/// Portable-storage over-bound for an array of `count` 32-byte hashes:
-/// 48 bytes/entry covers type tag + length + blob + array share; +256
-/// for the enclosing section.
-pub(crate) const fn hash_list_cap(count: u64) -> u64 {
-    count.saturating_mul(48).saturating_add(256)
-}
-
 /// A handshake or timed-sync frame holds at most [`DISCLOSE_COUNT`]
 /// entries (the lists send that many and refuse more, D3), each at most
 /// [`PEERLIST_ENTRY_MAX_ENCODED_BYTES`], beside a fixed part of at most
@@ -136,10 +121,6 @@ pub(crate) const fn hash_list_cap(count: u64) -> u64 {
 /// envelope the C++ reconstructed from 250 entries is gone with the C++.
 const CAP_HANDSHAKE: u64 =
     DISCLOSE_COUNT as u64 * PEERLIST_ENTRY_MAX_ENCODED_BYTES + HANDSHAKE_FIXED_MAX_BYTES;
-
-/// Inherited 4 MiB envelope for `NOTIFY_GET_TXPOOL_COMPLEMENT` (2010).
-/// There is no pool-cardinality bound on the framing seam.
-const CAP_TXPOOL_COMPLEMENT: u64 = 1024 * 1024 * 4;
 
 const _: () = assert!(CAP_HANDSHAKE < 65_536);
 const _: () = assert!(HASH_SIZE == 32);
@@ -260,7 +241,7 @@ impl Command {
             Self::NewTransactions => PayloadCap::Fixed(CAP_NEW_TRANSACTIONS),
             Self::NewCompactBlock => PayloadCap::Tip(TipCommand::CompactBlock),
             Self::RequestCompactMissingTx => PayloadCap::Fixed(CAP_REQUEST_COMPACT_MISSING_TX),
-            Self::GetTxpoolComplement => PayloadCap::Fixed(CAP_TXPOOL_COMPLEMENT),
+            Self::GetTxpoolComplement => PayloadCap::Fixed(CAP_GET_TXPOOL_COMPLEMENT),
             Self::RequestHeaders => PayloadCap::Fixed(CAP_REQUEST_HEADERS),
             Self::ResponseHeaders => PayloadCap::Fixed(CAP_RESPONSE_HEADERS),
             Self::RequestBodies => PayloadCap::Fixed(CAP_REQUEST_BODIES),
