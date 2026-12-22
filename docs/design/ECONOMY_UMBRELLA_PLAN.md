@@ -435,6 +435,14 @@ changes with this section.
 
 ### 4.3 The volume signal and the zone, one grid (Rick, 2026-11-15)
 
+**Direction, 2026-12-21, after the volume comparison.** Rick favours
+economy B. Release, the burn and the fee correction read baseline
+volume. This supersedes holding the direction open. Penalty sharing
+is set aside. At N = 90 even redirecting the entire penalty moved
+less than 1 SKL in the step year. The formal ruling remains with
+the zone. Read [fixed-release fees](FIXED_RELEASE_FEES.md) for the
+next questions, F-1 through F-5, before planning the bond sweep.
+
 **UPDATE 2026-12-21, finding J.** Read the
 [volume comparison](VOLUME_SIGNAL_DECISION_TABLE.md) together with
 [the zone](ZONE_DECISION_TABLE.md) and the separate floor-device

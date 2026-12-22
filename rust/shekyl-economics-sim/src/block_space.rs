@@ -190,7 +190,7 @@ fn stop_of(refusal: Refusal) -> FillStop {
 
 /// Production's empty fill for a block judged under `medians`: the coinbase
 /// reserve, its emission priced once ([`Fill::empty`]).
-fn empty_fill<'a>(
+pub(crate) fn empty_fill<'a>(
     medians: EffectiveMedian,
     already_generated: u64,
     volume: TxVolume,
