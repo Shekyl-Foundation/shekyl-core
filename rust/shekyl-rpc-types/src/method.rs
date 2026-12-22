@@ -111,6 +111,13 @@ pub fn admit_armed(row: &Row, switch_on: bool) -> Result<Armed, crate::errors::R
 }
 
 use crate::schema::{Schema, Shape};
+use std::time::Duration;
+
+/// The longest a caller waits for a call that names no longer limit of its
+/// own, connect to last byte: the limit of every method that only reads or
+/// changes the node's own state, and of a request whose method the table
+/// does not have (`RPC_CHANNEL.md` `RT-O39`).
+pub const CALL_WITHIN: Duration = Duration::from_secs(30);
 
 /// One method of the daemon's RPC.
 pub trait RpcMethod {
@@ -120,6 +127,10 @@ pub trait RpcMethod {
     const POLICY: Policy;
     /// What the call does when its caller hangs up.
     const ON_HANG_UP: OnHangUp;
+    /// The longest a caller waits for this call's answer, from sending the
+    /// request to the answer's last byte (`RPC_CHANNEL.md` `RT-O39`). A
+    /// caller may wait less; nothing waits longer.
+    const WITHIN: Duration;
     /// Its `params`: a named object, or [`NoParams`](crate::kinds::NoParams).
     type Request: serde::Serialize + serde::de::DeserializeOwned + Schema;
     /// Its `result`; [`Done`](crate::kinds::Done) when success is all it says.
@@ -143,6 +154,8 @@ pub struct Row {
     pub policy: Policy,
     /// What the call does when its caller hangs up.
     pub on_hang_up: OnHangUp,
+    /// The longest a caller waits for this call's answer.
+    pub within: Duration,
     /// The request's shape.
     pub request: fn() -> Shape,
     /// The reply's shape.
@@ -157,6 +170,7 @@ impl Row {
             name: M::NAME,
             policy: M::POLICY,
             on_hang_up: M::ON_HANG_UP,
+            within: M::WITHIN,
             request: <M::Request as Schema>::shape,
             reply: <M::Reply as Schema>::shape,
         }
@@ -248,18 +262,19 @@ pub const fn assert_table(rows: &[Row]) {
 
 /// List every method once.
 ///
-/// Each entry is `Type = "name": Request => Reply, policy, on_hang_up;`.
+/// Each entry is
+/// `Type = "name": Request => Reply, policy, on_hang_up, within;`.
 /// The macro
 /// writes the unit type and its [`RpcMethod`], the identifier enum `$id`
 /// with one variant for each method, and the table `$table`.
 ///
 /// ```
 /// use shekyl_rpc_types::kinds::{Integer, NoParams};
-/// use shekyl_rpc_types::method::{OnHangUp, Policy, RpcMethod};
+/// use shekyl_rpc_types::method::{OnHangUp, Policy, RpcMethod, CALL_WITHIN};
 /// shekyl_rpc_types::rpc_methods! {
 ///     id Id; table TABLE;
 ///     /// The version read.
-///     Version = "version": NoParams => Integer, Policy::Authenticated, OnHangUp::Finishes;
+///     Version = "version": NoParams => Integer, Policy::Authenticated, OnHangUp::Finishes, CALL_WITHIN;
 /// }
 /// assert_eq!(Id::of("version"), Some(Id::Version));
 /// assert_eq!(TABLE.len(), 1);
@@ -270,11 +285,11 @@ pub const fn assert_table(rows: &[Row]) {
 ///
 /// ```compile_fail
 /// use shekyl_rpc_types::kinds::{Integer, NoParams};
-/// use shekyl_rpc_types::method::{OnHangUp, Policy};
+/// use shekyl_rpc_types::method::{OnHangUp, Policy, CALL_WITHIN};
 /// shekyl_rpc_types::rpc_methods! {
 ///     id Id; table TABLE;
-///     Version = "version": NoParams => Integer, Policy::Authenticated, OnHangUp::Finishes;
-///     Again = "version": NoParams => Integer, Policy::Authenticated, OnHangUp::Finishes;
+///     Version = "version": NoParams => Integer, Policy::Authenticated, OnHangUp::Finishes, CALL_WITHIN;
+///     Again = "version": NoParams => Integer, Policy::Authenticated, OnHangUp::Finishes, CALL_WITHIN;
 /// }
 /// ```
 ///
@@ -282,10 +297,10 @@ pub const fn assert_table(rows: &[Row]) {
 ///
 /// ```compile_fail
 /// use shekyl_rpc_types::kinds::{Integer, NoParams};
-/// use shekyl_rpc_types::method::{OnHangUp, Policy};
+/// use shekyl_rpc_types::method::{OnHangUp, Policy, CALL_WITHIN};
 /// shekyl_rpc_types::rpc_methods! {
 ///     id Id; table TABLE;
-///     Version = "get-version": NoParams => Integer, Policy::Authenticated, OnHangUp::Finishes;
+///     Version = "get-version": NoParams => Integer, Policy::Authenticated, OnHangUp::Finishes, CALL_WITHIN;
 /// }
 /// ```
 #[macro_export]
@@ -294,7 +309,7 @@ macro_rules! rpc_methods {
         id $id:ident; table $table:ident;
         $(
             $(#[$meta:meta])*
-            $ty:ident = $name:literal : $request:ty => $reply:ty, $policy:expr, $on_hang_up:expr;
+            $ty:ident = $name:literal : $request:ty => $reply:ty, $policy:expr, $on_hang_up:expr, $within:expr;
         )+
     ) => {
         $(
@@ -306,6 +321,7 @@ macro_rules! rpc_methods {
                 const NAME: &'static str = $name;
                 const POLICY: $crate::method::Policy = $policy;
                 const ON_HANG_UP: $crate::method::OnHangUp = $on_hang_up;
+                const WITHIN: ::core::time::Duration = $within;
                 type Request = $request;
                 type Reply = $reply;
             }
@@ -372,11 +388,11 @@ mod tests {
     crate::rpc_methods! {
         id Id; table TABLE;
         /// The version read.
-        Version = "version": NoParams => Integer, Policy::Authenticated, OnHangUp::Finishes;
+        Version = "version": NoParams => Integer, Policy::Authenticated, OnHangUp::Finishes, CALL_WITHIN;
         /// The tip.
-        ChainHeight = "chain_height": NoParams => Tip, Policy::Grant(Grant::Chain), OnHangUp::Finishes;
+        ChainHeight = "chain_height": NoParams => Tip, Policy::Grant(Grant::Chain), OnHangUp::Finishes, CALL_WITHIN;
         /// A lever.
-        DevChainPop = "dev_chain_pop": Tip => Tip, Policy::Armed, OnHangUp::Finishes;
+        DevChainPop = "dev_chain_pop": Tip => Tip, Policy::Armed, OnHangUp::Finishes, CALL_WITHIN;
     }
 
     /// The identifier, the type and the row are one method: a name finds

@@ -35,8 +35,8 @@ use crate::tree::{HeaderTree, Star};
 pub const BODY_REQUESTS_IN_FLIGHT: usize = 4;
 
 pub use crate::protocol::{
-    BoundArrival, CapUnread, CloseCause, Command, Event, HashClass, HeadersFormFault, Job,
-    OfferedBody, Outcome, ProveItem, Proved, SpanOn, Spent,
+    AheadOfClock, BoundArrival, CapUnread, CloseCause, Command, Event, HashClass, HeadersFormFault,
+    Job, OfferedBody, Outcome, ProveItem, Proved, SpanOn, Spent,
 };
 
 /// How long a refused latch write waits before it is asked again.
@@ -141,7 +141,7 @@ pub struct Sync<K, R> {
     pub(crate) next_tag: u64,
     /// Seats still free. `None` until the first `Room`. An offer spends
     /// one per arrival. `NoRoom` freezes this at zero until the next `Room`.
-    pub(crate) seats: Option<u32>,
+    pub(crate) seats: Option<usize>,
     /// The entry could not read the store. Body planning stays stopped:
     /// a later seat report does not ask for the body or offer it again.
     pub(crate) unreadable: bool,

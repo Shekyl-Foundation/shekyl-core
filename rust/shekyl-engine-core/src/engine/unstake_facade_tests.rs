@@ -147,7 +147,7 @@ fn in_progress_states_are_named_before_nothing_staked() {
     let ev = evidence(Some(state), None, &[(1, 1)]);
     assert_eq!(
         resolve_unstake_target(&ev).expect("resolvable"),
-        UnstakeTarget::ExitInProgress
+        UnstakeTarget::ExitInProgress { unfunded: false }
     );
 
     // Sealed-but-unconfirmed exit (dispatched, not yet observed): the
@@ -173,7 +173,7 @@ fn in_progress_states_are_named_before_nothing_staked() {
     let ev = evidence(Some(state), Some(block), &[(1, 1)]);
     assert_eq!(
         resolve_unstake_target(&ev).expect("resolvable"),
-        UnstakeTarget::ExitInProgress
+        UnstakeTarget::ExitInProgress { unfunded: false }
     );
 
     // In-flight bond post only: BondConfirming, not NothingStaked.
@@ -426,7 +426,7 @@ fn a_stopped_persona_is_not_a_target_again() {
     ev.stopped.insert(PSlot::from_raw(2));
     assert_eq!(
         resolve_unstake_target(&ev).expect("resolvable"),
-        UnstakeTarget::ExitInProgress,
+        UnstakeTarget::ExitInProgress { unfunded: false },
     );
 }
 
@@ -693,7 +693,7 @@ async fn an_unconfirmed_exit_seal_answers_its_save_code_and_reopens_the_lane() {
     assert!(matches!(seal_exit(&confirmed).await, Durability::Confirmed));
     assert_eq!(
         retry_target(&confirmed).await,
-        UnstakeTarget::ExitInProgress,
+        UnstakeTarget::ExitInProgress { unfunded: false },
         "the test's own subject: a sealed exit closes the lane"
     );
 
@@ -1059,9 +1059,29 @@ fn an_unfunded_stake_is_not_unstakes_to_withdraw() {
         admissible_from: None,
     }));
     let ev = evidence(None, Some(block), &[(1, 1)]);
-    assert!(ev.has_unfunded());
     assert_eq!(
         resolve_unstake_target(&ev).expect("resolvable"),
         UnstakeTarget::NotFunded
+    );
+}
+
+/// An exit already underway still names a stake that has not been funded:
+/// `cancel` applies to that stake. Red edit: return
+/// `ExitInProgress { unfunded: false }` from the mid-exit arm.
+#[test]
+fn an_exit_in_progress_still_names_an_unfunded_stake() {
+    let state = pscan(vec![bond_match(1, JOIN)], exited(1), Vec::new(), Vec::new());
+    let mut block = PendingPostBlock::empty();
+    assert!(block.save_unfunded(shekyl_engine_state::UnfundedStake {
+        p_slot: PSlot::from_raw(2),
+        persona: persona(2),
+        posture: shekyl_engine_state::PlannedPosture::SupportCompleteTree,
+        amount: AtomicUnits::from_raw(9),
+        admissible_from: None,
+    }));
+    let ev = evidence(Some(state), Some(block), &[(1, 1)]);
+    assert_eq!(
+        resolve_unstake_target(&ev).expect("resolvable"),
+        UnstakeTarget::ExitInProgress { unfunded: true },
     );
 }

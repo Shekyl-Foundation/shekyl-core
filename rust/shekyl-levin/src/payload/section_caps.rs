@@ -35,8 +35,7 @@ use shekyl_wire::varint::MAX_VARINT_LEN;
 
 use super::get::HASH_SIZE;
 use super::notifies::MAX_BLOCK_TXS;
-use super::sync::BODIES_RESPONSE_BYTES;
-use crate::ingress::MAX_OBJECT_REQUEST_COUNT;
+use super::sync::{BODIES_RESPONSE_BYTES, MAX_BODIES_REQUESTED};
 
 /// The caps that move with this node's tip (§18.5): the compact block
 /// (2008) and the bundle relay (2015). The same on every node at the same
@@ -232,58 +231,45 @@ pub fn new_bundle_cap(bundle: SectionBytes) -> u64 {
     ))
 }
 
-/// A body-response transaction section beyond what its body charges
-/// against [`BODIES_RESPONSE_BYTES`], at most: the skeleton form, whose
-/// `form`, keys, tags and length varints are uncharged (its two hashes and
-/// archival length are charged, `body_budget_bytes`).
-const BODIES_TX_FRAMING: u128 = ps_varint(5)
+/// A body response's transaction section beyond its transaction's own
+/// bytes, at most: the skeleton form, whose two hashes, archival length and
+/// framing ride beside an unprunable segment no longer than the
+/// transaction.
+const BODIES_TX_EXTRA: u128 = ps_varint(5)
     + byte_member("form")
     + (key("unprunable") + TYPE_TAG + TX_LENGTH_VARINT)
-    + (key("prunable_hash") + TYPE_TAG + ps_varint(32))
-    + (key("pqc_auth_hash") + TYPE_TAG + ps_varint(32))
-    + (key("archival_len") + TYPE_TAG);
+    + string_member("prunable_hash", 32)
+    + string_member("pqc_auth_hash", 32)
+    + u64_member("archival_len");
 
-/// What a skeleton charges beyond its transaction's own bytes, at most:
-/// its two hashes and its archival length, over an unprunable segment no
-/// longer than the transaction.
-const SKELETON_EXTRA_CHARGE: u128 = 32 + 32 + 8;
-
-/// One block body's charged bytes, at most (`body_budget_bytes`): the
-/// block and transactions, each skeleton's extra, and the whole section.
-const fn largest_body_charge(refs: u128, bodies: u128) -> u128 {
-    BLOCK_AND_TXS_BYTES + wide_usize(MAX_BLOCK_TXS) * SKELETON_EXTRA_CHARGE + refs + bodies
-}
-
-/// One block body's framing beyond its charged bytes, at most.
-const fn body_framing(elements: u128, charged: u128) -> u128 {
+/// One block body's encoded bytes, at most (`encoded_body_len`): the block
+/// and its transactions, and the whole section, as many bundle bodies as
+/// references.
+const fn largest_body(refs: u128, bodies: u128, elements: u128) -> u128 {
     // `block`, `txs`, `bundle_references`, `bundle_bodies`.
     ps_varint(4)
-        + key("block")
-        + TYPE_TAG
-        + ps_varint(BLOCK_AND_TXS_BYTES)
+        + (key("block") + TYPE_TAG + ps_varint(BLOCK_AND_TXS_BYTES))
         + array_member("txs", wide_usize(MAX_BLOCK_TXS))
-        + wide_usize(MAX_BLOCK_TXS) * BODIES_TX_FRAMING
-        + array_member("bundle_references", elements)
-        + elements * ps_varint(charged)
-        + array_member("bundle_bodies", elements)
-        + elements * ps_varint(charged)
+        + wide_usize(MAX_BLOCK_TXS) * BODIES_TX_EXTRA
+        + BLOCK_AND_TXS_BYTES
+        + string_array("bundle_references", elements, refs)
+        + string_array("bundle_bodies", elements, bodies)
 }
 
 /// [`response_bodies_cap`] over `refs` reference bytes, `bodies` body
 /// bytes and `elements` references, in `u128`.
 const fn response_bodies_wide(refs: u128, bodies: u128, elements: u128) -> u128 {
-    let one = largest_body_charge(refs, bodies);
-    let charged = if one > wide(BODIES_RESPONSE_BYTES) {
+    let one = largest_body(refs, bodies, elements);
+    let sent = if one > wide(BODIES_RESPONSE_BYTES) {
         one
     } else {
         wide(BODIES_RESPONSE_BYTES)
     };
-    let count = wide(MAX_OBJECT_REQUEST_COUNT);
+    let count = wide_usize(MAX_BODIES_REQUESTED);
     let hashes = count * wide_usize(HASH_SIZE);
     root(3)
         + array_member("bodies", count)
-        + count * body_framing(elements, charged)
-        + charged
+        + sent
         + string_member("deferred", hashes)
         + string_member("missed_ids", hashes)
 }
@@ -291,12 +277,11 @@ const fn response_bodies_wide(refs: u128, bodies: u128, elements: u128) -> u128 
 /// The cap of a body response (2014) at `section`, the bound over the
 /// epochs the requested span's blocks can name.
 ///
-/// Every body charges its block, transactions and whole section against
-/// [`BODIES_RESPONSE_BYTES`] (`body_budget_bytes`): the first is sent
-/// whatever its size and later ones only while the sum fits. So the
-/// charged bytes are at most the larger of the budget and one largest
-/// body, beside the framing of at most [`MAX_OBJECT_REQUEST_COUNT`] bodies
-/// and the `deferred` and `missed_ids` hash lists.
+/// Every body charges its encoded length against [`BODIES_RESPONSE_BYTES`]
+/// (`encoded_body_len`): the first is sent whatever its size and later ones
+/// only while the sum fits. So the sent bodies are at most the larger of
+/// the budget and one largest body, beside the root and the `deferred` and
+/// `missed_ids` lists, each at most every hash a request may name.
 #[must_use]
 pub fn response_bodies_cap(section: SectionBytes) -> u64 {
     narrow(response_bodies_wide(

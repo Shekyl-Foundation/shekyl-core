@@ -39,8 +39,9 @@
 //! (`shekyl-p2p-session`) and above the connector's channel
 //! (`shekyl-p2p-transport`), and depends on neither.
 //!
-//! Nothing calls this crate yet. The session moves onto it when the receive
-//! side and request ids land (`WSZ-8` step 3).
+//! No session sends or receives a cell yet: it moves onto this crate when the
+//! receive side and request ids land (`WSZ-8` step 3). `shekyl-levin` reads
+//! [`MAX_ONE_CELL_PAYLOAD`], which sizes the requests that must fit one cell.
 
 pub mod budget;
 pub mod cell;
@@ -49,6 +50,7 @@ pub mod message;
 pub use budget::{Cap, Charge};
 pub use cell::{
     decode, Cell, CellBody, CellBuildError, CellHeader, CellLength, CellRefusal, Decoded, Flags,
-    MessageId, CELL_HEADER_LEN, MAX_CELL_BODY, MAX_CELL_LEN, NON_FINAL_BODY_FLOOR,
+    MessageId, CELL_HEADER_LEN, MAX_CELL_BODY, MAX_CELL_LEN, MAX_ONE_CELL_PAYLOAD,
+    NON_FINAL_BODY_FLOOR,
 };
 pub use message::{Command, Declared, MessageHeader, MESSAGE_HEADER_LEN};

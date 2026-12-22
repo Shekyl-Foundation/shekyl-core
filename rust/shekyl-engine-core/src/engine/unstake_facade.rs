@@ -391,8 +391,12 @@ enum UnstakeTarget {
     /// Nothing live-bonded, but a stake is still a plan: withdraw it.
     Withdraw(PCanonicalId),
     /// Nothing left to stop, but exits are owed, in flight or awaiting
-    /// collection.
-    ExitInProgress,
+    /// collection. `unfunded` is a stake still being gathered beside that
+    /// exit: `cancel` is the verb that applies to it.
+    ExitInProgress {
+        /// A stake that has not been funded is also in the block.
+        unfunded: bool,
+    },
     /// Nothing live-bonded, but a bond post is confirming.
     BondConfirming,
     /// Nothing is bonded, and the stake in flight has not been funded:
@@ -402,11 +406,11 @@ enum UnstakeTarget {
     NothingStaked,
 }
 
-impl ExitEvidence {
-    fn has_unfunded(&self) -> bool {
-        self.pending
-            .as_ref()
-            .is_some_and(|p| p.unfunded().is_some())
+/// An exit is already underway. `unfunded` is read here, with the rest of
+/// the classification, so the handler does not scan the block again.
+fn exit_in_progress(pending: Option<&PendingPostBlock>) -> UnstakeTarget {
+    UnstakeTarget::ExitInProgress {
+        unfunded: pending.is_some_and(|block| block.unfunded().is_some()),
     }
 }
 
@@ -482,7 +486,7 @@ fn resolve_unstake_target(evidence: &ExitEvidence) -> Result<UnstakeTarget, &'st
     // "nothing staked": a live bond mid-exit (stopped or its exit sealed),
     // an observed exit (awaiting collection), then an in-flight bond post.
     if live.len() > candidates.len() || !pscan.pending_releases().is_empty() {
-        return Ok(UnstakeTarget::ExitInProgress);
+        return Ok(exit_in_progress(evidence.pending.as_ref()));
     }
     Ok(evidence
         .pending
@@ -503,7 +507,7 @@ fn in_flight_target(pending: &PendingPostBlock) -> UnstakeTarget {
     } else if pending.unfunded().is_some() {
         UnstakeTarget::NotFunded
     } else if !pending.ended_plans().is_empty() {
-        UnstakeTarget::ExitInProgress
+        exit_in_progress(Some(pending))
     } else {
         UnstakeTarget::NothingStaked
     }
@@ -668,7 +672,7 @@ where
                 UnstakeTarget::Withdraw(persona) => {
                     return super::plan_withdraw::withdraw_plan(engine, persona).await;
                 }
-                UnstakeTarget::ExitInProgress => {
+                UnstakeTarget::ExitInProgress { unfunded } => {
                     // A stop that was saved but whose host is still the one
                     // serving did not finish (an unconfirmed save returns
                     // before `end_serving`). Finish it instead of answering
@@ -677,9 +681,10 @@ where
                         let onion_down = Self::stop_serving_persona(&engine, slot).await?;
                         return Ok(UnstakeOutcome::Stopped { onion_down });
                     }
-                    // With that exit on its way by itself, a stake that is not
-                    // funded yet is the one the caller can still act on.
-                    return Err(if evidence.has_unfunded() {
+                    // The exit is on its way by itself. A stake that is not
+                    // funded yet is the one the caller can still act on; the
+                    // resolver already said whether one is there.
+                    return Err(if unfunded {
                         Self::unfunded_stage(&engine).await.into()
                     } else {
                         UnstakeError::ExitInProgress

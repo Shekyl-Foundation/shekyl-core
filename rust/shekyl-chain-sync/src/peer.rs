@@ -317,6 +317,11 @@ pub(crate) struct Chain {
 }
 
 impl Chain {
+    /// The newest timestamp among the run's headers.
+    pub(crate) fn newest(&self) -> Option<u64> {
+        self.checked.iter().map(|c| c.header.timestamp).max()
+    }
+
     /// The index of the header at `height`, in O(1). `checked` is one
     /// chain, contiguous by height, so a height is its offset from the
     /// first header. `None` when the run does not hold that height.

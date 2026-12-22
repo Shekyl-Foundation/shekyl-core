@@ -37,7 +37,8 @@ branch="${BRANCH:-the checked-out ref}"
 
 run_tests='l11_l13_pin::l11_l13_five_seed_pins
 l11_l13_pin::l11_l13_five_seed_production_pins'
-on_demand='coupled::fees::free_entry::zone::decision_book'
+on_demand='coupled::fees::free_entry::zone::decision_book
+coupled::fees::free_entry::zone::volume_book'
 
 # Rule 47 for this script's own list: it must name at least one test to
 # run. Counted by awk, which exits 0 on an empty list where `grep -c`

@@ -71,6 +71,12 @@ impl Held {
         self.running.view()
     }
 
+    /// How far behind this node's clock appears to be.
+    #[must_use]
+    pub(crate) fn clock_behind(&self) -> tokio::sync::watch::Receiver<Option<std::time::Duration>> {
+        self.running.clock_behind()
+    }
+
     /// Ask the task to stop, without joining it.
     pub(crate) fn request_stop(&self) {
         self.running.request_stop();

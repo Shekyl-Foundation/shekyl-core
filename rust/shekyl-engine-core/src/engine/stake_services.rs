@@ -35,18 +35,14 @@ use shekyl_units::AtomicUnits;
 
 use super::bond_due::DueBlock;
 use super::bond_funding_send::{follow_reanchored_funding, send_bound_funding};
-use super::bond_orchestrator::{
-    bond_fee_estimates, in_flight_refusal, planned_holdings, price_stake, probe_entropy,
-    stake_layers, StakeError,
-};
+use super::bond_orchestrator::{in_flight_refusal, planned_holdings, probe_entropy, StakeError};
 use super::curve_tree_actor::CurveTreeHandle;
 use super::diagnostics::DiscardReason;
 use super::dispatch_durability::{require_confirmed, EngineLedgerCommit};
 use super::error::{PersistenceError, ReservationAfterSubmit, SubmitError};
 use super::fee_estimator::FeePriority;
-use super::fee_snapshot::map_daemon_engine_fee_error;
 use super::holdings_fill::{fill_context, CompleteTreeFillError};
-use super::p_lane_fee::funding_send_fee;
+use super::market_stake::{counted_shards, StakePricer};
 use super::pending::{PendingTx, ReservationId, TxDestination, TxRecipient, TxRequest};
 use super::pending_post_gate::{ForegroundSession, PendingPostGate, UserPendingPost};
 use super::pscan::block_source::daemon_claimed_tip;
@@ -73,6 +69,20 @@ pub struct ShardProgress {
     pub held: u64,
     /// The shards the stake owes.
     pub owed: u64,
+}
+
+impl ShardProgress {
+    /// `missing` of `owed` shards are not on this computer yet.
+    fn reporting(owed: usize, missing: usize) -> Self {
+        let owed = counted_shards(owed);
+        let missing = counted_shards(missing);
+        Self {
+            held: owed
+                .checked_sub(missing)
+                .expect("the shards still missing are some of the shards owed"),
+            owed,
+        }
+    }
 }
 
 /// What a stake needs at the moment it is read.
@@ -432,10 +442,7 @@ impl<D: DaemonEngine, P: PendingTxEngine> StakeServices for EngineStakeServices<
                     missing.push(*shard);
                 }
             }
-            let count = |missing: usize| ShardProgress {
-                held: (owed.len() - missing) as u64,
-                owed: owed.len() as u64,
-            };
+            let count = |missing: usize| ShardProgress::reporting(owed.len(), missing);
             progress(count(missing.len()));
             // A shard whose holders did not answer does not hold up the
             // others: what can be gathered now is. Every other failure is the
@@ -469,13 +476,7 @@ impl<D: DaemonEngine, P: PendingTxEngine> StakeServices for EngineStakeServices<
         Box::pin(async move {
             let holdings =
                 planned_holdings(posture).map_err(|e| StakeError::State(e.to_string()))?;
-            let estimates = bond_fee_estimates(
-                self.daemon
-                    .get_fee_estimates()
-                    .await
-                    .map_err(|e| StakeError::FeeEstimate(map_daemon_engine_fee_error(e)))?,
-            )?;
-            let layers = stake_layers(&self.curve_tree).await?;
+            let pricer = StakePricer::load(&self.daemon, &self.curve_tree).await?;
             let claimed = daemon_claimed_tip(&self.daemon).await.map_err(|e| {
                 e.remedy().map_or_else(
                     || StakeError::State(format!("the node's tip: {e}")),
@@ -483,9 +484,8 @@ impl<D: DaemonEngine, P: PendingTxEngine> StakeServices for EngineStakeServices<
                 )
             })?;
             Ok(FundingTerms {
-                needed: price_stake(&holdings, estimates, layers)?.total(),
-                funding_fee: funding_send_fee(estimates, layers)
-                    .map_err(StakeError::FeeEstimate)?,
+                needed: pricer.price(&holdings)?.total(),
+                funding_fee: pricer.funding_fee()?,
                 claimed,
             })
         })

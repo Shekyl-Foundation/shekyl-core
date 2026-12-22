@@ -410,6 +410,9 @@ async fn forward(
             ))
         }
     };
+    // The forwarded request waits as long as the method it names may take,
+    // and no longer (`RPC_CHANNEL.md` `RT-O39`).
+    let within = shekyl_rpc_types::wire::within_of(&body);
     let mut forwarded = Request::new(body);
     *forwarded.method_mut() = parts.method;
     *forwarded.uri_mut() = parts.uri;
@@ -418,7 +421,7 @@ async fn forward(
             .headers_mut()
             .insert(hyper::header::CONTENT_TYPE, kind.clone());
     }
-    match pool.send(forwarded).await {
+    match pool.send(forwarded, within).await {
         Ok(response) => {
             let (parts, body) = response.into_parts();
             Ok(Response::from_parts(parts, Full::new(body)))
@@ -427,10 +430,14 @@ async fn forward(
             if pool.stopped().is_some() {
                 ended.send_replace(Some(fault.clone()));
             }
-            Ok(answer(
-                StatusCode::BAD_GATEWAY,
-                &said(&fault, pool.request()),
-            ))
+            // A node that did not answer in time is a gateway's timeout; any
+            // other fault is the leg to the node failing.
+            let status = if fault == ChannelFault::Budget {
+                StatusCode::GATEWAY_TIMEOUT
+            } else {
+                StatusCode::BAD_GATEWAY
+            };
+            Ok(answer(status, &said(&fault, pool.request())))
         }
     }
 }
