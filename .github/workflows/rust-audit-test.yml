@@ -351,6 +351,11 @@ jobs:
         # (refined in the same commit) makes "leave the file you
         # touched fmt-clean" the going-forward expectation.
         run: cargo fmt --all -- --check
+      - name: Check the economics and staking input census
+        # A scoped nextest run for either simulator need not select xtask.
+        # Run the census and its mutation tests on every Rust job.
+        working-directory: rust
+        run: cargo test --locked -p xtask --test sim_inputs
       - name: cargo clippy -D warnings (workspace, all targets)
         working-directory: rust
         # Fails CI on any clippy finding (warning or error). The

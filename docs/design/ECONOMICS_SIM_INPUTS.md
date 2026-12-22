@@ -1,6 +1,6 @@
 # Inputs to the bond series and the whole economy
 
-**Status: OPEN, 2026-12-19.** Audit of the [bond series](ARCHIVAL_BOND_SIZING.md)
+**Status: OPEN, 2026-12-22.** Audit of the [bond series](ARCHIVAL_BOND_SIZING.md)
 at `5b49e4420a`, including the zero-carry change over `dev` at `dd8b0c451b`.
 This records the inputs to the published runs. The December 19 decisions
 below govern their replacement. They do not change the historical runs.
@@ -22,6 +22,78 @@ rounding and encoding. Array indices, display precision, unit identities,
 test vectors and numbers calculated from other rows are outside the
 inventory. A sweep identifies variation. Picking one point to represent
 the network requires separate evidence.
+
+## Current dispositions, 2026-12-22
+
+Read at `b69cba2b47` after #1988. This review supersedes the actions
+on all 27 rows marked unsourced in the December 19 inventory below.
+Three assessment inputs come first, thirteen further groups have
+replacements or explicit comparisons, and eleven need decisions.
+These are instructions for reading the results. No historical run has
+been reclassified as a measurement of the market.
+
+### The three assessment inputs
+
+| Input | Disposition | What to compare |
+| --- | --- | --- |
+| 50 offered per block | **Production reference** from P `shekyl_tx_volume_baseline` through E `scenario_1_baseline`. The variable traffic driver samples block intervals and arrivals. Steady is the matched control. | Keep the production reference as a scenario. The separate [alpha.13 measurement](#measured-alpha13-inputs-2026-12-20) is 9,674 included transactions in 3,504 blocks, about 2.76 per block. It omits the queue and refusals. It cannot calibrate offered demand. Load moves inclusion, fee feedback, release, archive size and the purse. |
+| 150/800/50 per mille | **Sweep** the registered mixes. E `FeeModel::PRODUCTION_DEFAULT` is all Standard. E `RungMix::DEFAULTED` is the mixed comparison used for the zone bidder. | Compare all Standard with the mixed case, High at 25, 10 and zero per mille and elastic High (E `esr10`, `eup4::HIGH_CELLS`). Hold offered traffic fixed. Report fill, price steps and income across mixes. No mix estimates demand. |
+| Honest seed 1 | **Sweep** E `HONEST_SEEDS` (1, 2, 3) for stochastic comparisons. E `seed_spread::across_seeds` exposes the range on supported instruments. | Preserve seed 1 for pins and the paired purse and zone controls. Compare inclusion, fee steps and purse across seeds before generalising. E `whole_economy_purse::series` still hands off one economy stream. [Zone §8](ZONE_DECISION_TABLE.md#8-reproduction) varies staking seeds separately. Those draws cannot establish variation in the economy. |
+
+### Replacements and comparisons
+
+Each row maps one historical group. The [bond record](ARCHIVAL_BOND_SIZING.md)
+§13 and S `coupled/fees/free_entry` describe the balanced free-entry
+model. It estimates what a fixed purse supports. It cannot measure who
+will enter or how long they will stay.
+
+| Earlier reference | Disposition and source | What changes |
+| --- | --- | --- |
+| Carry of 1.5% each epoch | **Ruled** zero for locked SKL (ABS §12, 2026-12-19). Retain the baseline switch for sensitivity. | Net and entry still include capital locked and fee funding. This ruling does not set the separate A4 attacker's rate. |
+| Reservation of 2% per epoch | **Sweep** zero and the historical 2% (`--reservation=baseline`). | Measure the change in participation separately from carry. The positive-margin test now reprices the whole population. |
+| 240 slots and 80 actors | **Production basis** from actual simulated closure counts and the pruning rule (ABS §13, S `free_entry::run`). | Use the two-epoch lower bound on the eligible prefix and report the upper bound. Entry determines population. The thin sample is a stress. |
+| Storage of 22 or 10, half rich | **Production bounds** from `MAX_HOLDINGS_SHARDS` and claim fit. [Zone §4](ZONE_DECISION_TABLE.md#4-the-three-holder-comparison) prices the actual basket in `free_entry/zone::capacity`. | Size the large comparison at claim capacity for the chosen schedule. The wire maximum alone does not imply a 12-epoch claim fits. ABS §13's maximum-size control remains distinct. |
+| Uniform depth, unit size and five reporting bands | **Production basis** from `SHARD_LENGTH` and closure history in the simulated purse (Rebase §6.4, ABS §13). | Sample actual shard identifiers at age-stratum midpoints. Placement within a class remains approximate. Report counts on the eligible prefix. |
+| 80 wallets rotated over three capitals | **Sweep** separate small and large marginal markets, plus small entry at the large boundary (ABS §13). | Quote traffic, net and recovery conditionally for each. No weights for a population average. |
+| Six arrivals and three epochs of patience | **Sweep** population on each side of the last paying entrant (S `Market::bracket`, ABS §13). | The economic boundary replaces arrival and exit timing for the support calculation. It says nothing about churn. |
+| 96 epochs and two 24-epoch stability windows | **Sweep** the same boundary and its neighbours (S `Market::report`). | Preserve non-monotone and supply-censored results. The test concerns marginal affordability, with no stability threshold. |
+| 32 floors at 1/16 cost | **Sweep** all 11 S `coupled::COSTS` and report the inverse cost at the goal (ABS §13). | No point sets the expected population or section load. Preserve the old projections as conditional capacity examples. |
+| Cooldown and oldest-band margins of 10% and 5% | **Ruled** goal of three bonded market holders across ages and no pass line (ABS §9, 2026-12-19). | Report the minimum and counts at zero, one and two. The old margins remain diagnostics. |
+| Cap 8 and extra pseudonym cost 0.05 | **Production basis** of linear market credit (`credited_work_milli`, Rebase §5.43). | Free entry prices persona transactions directly. The historical split incentive and plateau have no role in the linear base calculation. |
+| Typical two-year life | **Sweep** one, two and five years (S `free_entry::run`, ABS §13). | Compare fee recovery and net at fixed snapshot prices for each life. No duration is an observed lifetime. |
+| 100 co-holders | **Sweep** no recapture, one of 100 and full recapture (E `miner_stuffer::PoolShare`). | Show the attacker's retained fee across the three cases. The middle point supplies no estimate of concentration. |
+
+### Decisions for Rick
+
+None of these numbers is selected for the assessment here. Where a
+historical instrument needs a fixed value to reproduce an old table,
+keep that table conditional until its input is settled.
+
+| Question | What the answer moves |
+| --- | --- |
+| Which incident histories or named stresses should stand for the three-day outage, 12-epoch bad upgrade, two-epoch interruption, annual risk and recovery horizon? | Operator and provider losses and recovery. A frequency is required for an expected loss. |
+| What bundle inclusion trace or delay range should replace half the challenge window, floored at one block? | S `Profile::project_with` sets in-flight work, retries, short draws, pay and egress even under free entry. |
+| What separate storage and response prices, or price ranges, should replace the 1/81 and 80/81 split? | S `Prices::new` still allocates the cost grid with that ratio. Changing issued reads changes seat margin and the entry boundary. A total cost sweep cannot identify the split. |
+| Which posted-capital series should replace the 5–35% stake path where a yield denominator is needed? | Legacy yield and lock comparisons. This schedule does not populate the market. |
+| Should a tail year require more than half its blocks at the tail subsidy? Keep the 1.25× median ratchet and age bands at 10 and 40 years? | Which years, attack sizes and age groups enter comparisons. Report actual shares and crossing heights separately. |
+| Which evidence or range should set A1's two ramp years and A4's two-year replication delay? | The first year entering clearance and the time a stuffer retains the sole-server share. |
+| Which holder history and tariffs should replace six replicas and 0.01 or 0.24 fiat per GB-year? | Storage burden and the comparison with hosted service. The three-holder goal is separate from a count of observed copies. |
+| Which age, replication and holding-size distributions should replace the A3 classes and the A4 replica tail? | Thresholds for claiming, rounding of credited work, total work and the stuffer's share. Linear credit removes the plateau penalty but leaves per-bond rounding. |
+| What should replace or justify A4’s four holdings per attacker bond and 2% annual carry? | The attacker pays carry for the entire horizon. At age zero and one server, linear work is insensitive to grouping. The rate still changes ROI. |
+| What convergence evidence should replace the displaced start ×8 and the 30,000-block trace with 3,000 sampled? | Whether fee oscillation or settling is a transient of the observation window. |
+| Which service objective and measured uptime, latency, read profile and incentive costs should replace the retrieval assumptions? | Availability, audit share and refusal incentives. The incident and service controls cannot establish achieved service quality. |
+
+**Input for EUP-4 preparation.** Reprice padding under the candidate
+fee form with its consensus minimum and actual split to stakers.
+E `FeeModel::SECTION_12_14_CONTROL` pairs a 0.1 SKL ordinary fee with
+a separate stuffer admission rate of 300 atomic units per weight unit.
+A4 isolates the extra pool from moving the share curve. A constant
+share makes that increment zero by construction. Separate it from
+the overall return after fees, bond cost and any other resulting pay.
+The old control's late-tail 1.5864 at 512 holdings (Rebase §5.43)
+cannot price the candidate. No candidate run is part of this census.
+
+## December 19 inventory (historical)
 
 | Input and value | Definition or reader | Class and evidence | Affected result and action |
 | --- | --- | --- | --- |
@@ -161,25 +233,94 @@ relative coverage of the policies require another run.
 
 The older standalone clustering, bootstrapping, failure-confirmation,
 registered plateau, secret-draw scenario grids and legacy scenarios in
-E scenarios:96 onward remain a separate inventory where they do not feed
-these reports. The stuffing constants reused by EUP are included above.
+E scenarios:96 onward are tracked for changes. Their historical
+controls have no claim to represent the market. The stuffing constants reused by EUP are included above.
 Before reusing a legacy path for assessment, trace its readers into this
 table. The [rebase appendices](ECONOMICS_SIM_PRODUCTION_REBASE.md) track
 the wider production comparison. A production match does not validate a
 traffic forecast or a reference cost.
 
-**Open, 2026-12-19.** The economics sim lane owns the input drift check in
-[FOLLOWUPS](../FOLLOWUPS.md). Parse the non-test Rust items for the two report
-entry points and their input modules, record numeric literals by
-enclosing item and field, and compare with a reviewed manifest linking
-each to a census row or to a documented mechanical exclusion. Include
-literal assignments and defaults as well as named constants and verify
-the referenced configuration values. Changing `entry_per_epoch = 6` to
-7, inserting an inline multiplier in `Prices::new` or adding a new
-unmapped default must fail. A negative fixture should exercise each
-mutation. The present table is a manual audit. Neither a digest nor
-matching literals can establish that a measurement applies or that a
-reference point was authorised.
+**Built 2026-12-22.** The Rust CI job runs
+`cargo test --locked -p xtask --test sim_inputs` from `rust/` even when
+a crate-specific test selection would omit xtask. The
+[reader](../../rust/xtask/tests/sim_inputs.rs) walks both sim source
+directories recursively, including subsequently added Rust files.
+It parses Rust items with `syn`, keeps integer and float literals
+in source order within each item, and records repetitions, local
+names, assignment destinations, structure fields and direct numeric
+operands. A literal inside a macro is counted from its tokens. Only
+ordinary unit-test functions are skipped. The ignored report drivers,
+including the purse and the decision tables, and their helpers count.
+The configuration check reads each non-comment key in C, P and R.
+
+The initial review covered 649 economics and 345 staking items plus 58 configuration
+keys. Each tab-separated line gives a class from the key below, a
+source item or configuration key and its ordered values. An item may
+include several fields. On drift, inspect the recorded and observed
+values, trace the use, update the applicable evidence or decision
+and edit just the affected rows. A new item needs an explicit class.
+Removed readers, missing classes, duplicate rows and empty inputs fail.
+A numeric zero is checked too. Mutations at S `population`, S
+`Prices::new` and E `SimParams::default` exercise a changed assignment,
+a new multiplier and a new default. They must fail independently.
+
+**Limits.** This compares numeric source literals. It cannot infer the
+meaning of a change that preserves those records, such as selecting a
+different named constant or moving a calculation between branches.
+It does not expand macros, interpret numbers in strings, run generators,
+follow imports outside these trees, or check new runtime overrides,
+external traces and decision-table scripts. Macro tokens retain order,
+without semantic field names. Those inputs require source review.
+Approving a classification is also a human decision. The check cannot
+infer that a measured sample represents the network.
+
+### Source inventory key
+
+Each row of [the manifest](../../rust/xtask/tests/sim_inputs.tsv)
+assigns the literal sites in one item to a row below. The key gives
+the scope of the evidence. A class covers the item's arithmetic too.
+For instance, a denominator of 1,000 in a per-mille sweep is a unit
+conversion. Only the swept values vary. Adding a number to an item
+already classified still requires reviewing the changed row.
+
+| Class | Evidence and limits |
+| --- | --- |
+| `shipped` | Production. Each named key and its integer value in C, P or R. Includes adjacent keys to catch additions. Presence alone does not imply the sim reads the key. |
+| `traffic` | Scenario sweep. E scenarios and the baseline, growth, alternating, bootstrap and stress paths above. This includes historical gate-7 contrasts. |
+| `tiers` | Fee-tier sweep. All Standard, the defaulted mix, reduced High and elastic High. |
+| `seeds` | Matched seeds. Standard traffic uses the first registered stream for reproduction. Sweep all three for spread. |
+| `stake-path` | Legacy stake schedule. See the decision list above. |
+| `boundaries` | Tail, age and ratchet conventions. See the decision list above. |
+| `assessment` | Horizon and reporting years, escalation and scenario grids, shocks, volume arms, adversary shares and quantiles. EUP §4 and the EUP-4, lifecycle and J×G sweeps above. |
+| `pricing` | Fee ladder, floor and pair derivation grids. Includes the historical admission and flat-fee controls and the registered FL-E1 amplitude diagnostic. |
+| `feedback` | Feedback trace limits and displacement. See the decision list above. |
+| `tables` | Paired controls and sweeps in the zone, volume and fixed-release decision tables. Includes the capacity handoff and its row counts. No alternative is selected here. |
+| `calibration` | Historical calibration and constructed attack shapes. Only the cited incident measurements are observations. |
+| `burden` | Historical cost, price, decline and opportunity-cost grids and onset samples. No reference price implied. |
+| `tariffs` | A1 replication and storage prices. See the decision list above. |
+| `work` | A3 and A4 accounting, group sizes, observation points and fixed OQ comparisons. Rebase §5.43. |
+| `profiles` | A3 classes and A4 replica profile. See the decision list above. |
+| `timing` | A1 ramp and A4 response times. See the decision list above. |
+| `attacker` | A4 grouping and opportunity rate. See the decision list above. |
+| `padding` | Archiver counts, attack sizes and horizons, campaign windows, groupings and miner recapture comparisons. EUP §4 and the A3, A4 and miner sweeps above. |
+| `recapture` | One of 100 holders is the middle recapture sensitivity only. |
+| `draws` | Issue, packing and service controls. Includes the historical maturity scenarios, retry stresses, service-time sweep and measured capacity controls of Rebase §5.41. |
+| `lag` | Bundle return delay. See the decision list above. |
+| `egress` | Storage to serving price ratio. See the decision list above. |
+| `purse` | Rebase §6.4 snapshot selection, aggregation, closure history and series dimensions. A simulated input. |
+| `grid` | Historical capital, cost, start, organic fetch and seed grids. ABS §§9–13. |
+| `goal` | Ruled accessibility capital and three-holder goal in ABS §13. |
+| `entry` | ABS §13 free-entry design and sensitivities, including the balanced placement approximation, bracket search, claim opportunities and exit funding. |
+| `claims` | Persona shapes, quote and policy controls of ABS §§11–13. The keyed period is provisional. |
+| `selection` | ABS §§6 and 9 bond and selection designs, including timing and masking controls. |
+| `actors` | Fixed population, activation, costs, payout, sampling and diagnostic filters. Reproduction of the earlier coupled controls only. |
+| `thin` | ABS §11 thin fee cohorts, rotations and offered-traffic controls. |
+| `incidents` | Correlated incident stresses and domain groupings. No measured occurrence probabilities. See the decision list above. |
+| `sla` | Transport and service assumptions. See the decision list above. |
+| `diagnostics` | Historical diagnostic instruments including admission, distribution, growth gates, cartel, proxy and feasibility probes. Retain as scenario controls outside the assessment baseline. |
+| `legacy` | Standalone staking scenarios, threshold, uptime, privacy, failure, transport and timing diagnostics. Historical controls outside the bond calibration. |
+| `mechanics` | Mechanical operations including units, state initialisation, counters, indexing, fixture encoding, RNG arithmetic, worker counts and override probes. No forecast evidence. |
+| `pins` | Test helpers, vectors and historical regression pins. Excluded from economic interpretation. |
 
 ## Measured alpha.13 inputs, 2026-12-20
 
