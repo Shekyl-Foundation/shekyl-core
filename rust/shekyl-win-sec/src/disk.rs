@@ -83,16 +83,20 @@ pub fn free_bytes_available(path: &Path) -> std::io::Result<u64> {
 /// (`C:\`, a mount-point folder, or a share's root), NUL-terminated.
 ///
 /// The path is first checked to exist, since `GetVolumePathNameW` names a
-/// volume for a path that is not there. It goes through
-/// `OsStrExt::encode_wide` rather than a lossy `to_string_lossy`, so a
-/// wallet path containing unpaired surrogates probes the path the user
-/// actually named.
+/// volume for a path that is not there. It is then made absolute against
+/// the current directory, as `metadata` and `GetDiskFreeSpaceExW` read it:
+/// `GetVolumePathNameW` answers a relative path with the boot volume, so a
+/// wallet named relative to a directory on another volume would otherwise
+/// be measured on the wrong disk. It goes through `OsStrExt::encode_wide`
+/// rather than a lossy `to_string_lossy`, so a wallet path containing
+/// unpaired surrogates probes the path the user actually named.
 #[allow(unsafe_code)]
 fn volume_root(path: &Path) -> std::io::Result<Vec<u16>> {
     use std::os::windows::ffi::OsStrExt;
 
     std::fs::metadata(path)?;
-    let wide: Vec<u16> = path
+    let absolute = std::path::absolute(path)?;
+    let wide: Vec<u16> = absolute
         .as_os_str()
         .encode_wide()
         .chain(std::iter::once(0))
@@ -122,7 +126,7 @@ fn volume_root(path: &Path) -> std::io::Result<Vec<u16>> {
 
 #[cfg(test)]
 mod tests {
-    use super::free_bytes_available;
+    use super::{free_bytes_available, volume_root};
 
     // The serving store hands the probe the wallet file, not its directory.
     // Before the probe read the file's volume, every tick on Windows failed
@@ -135,6 +139,19 @@ mod tests {
         let of_file = free_bytes_available(&file).expect("a file's volume is read");
         let of_dir = free_bytes_available(dir.path()).expect("a directory's volume is read");
         assert!(of_file > 0 && of_dir > 0, "{of_file} {of_dir}");
+    }
+
+    // A relative path is on the current directory's volume. Without making
+    // it absolute, `GetVolumePathNameW` names the boot volume, which differs
+    // whenever the working directory is on another drive (a CI checkout on
+    // `D:`, a wallet run from a data drive).
+    #[test]
+    fn a_relative_path_is_read_on_the_current_directory_s_volume() {
+        let here = std::env::current_dir().expect("the current directory");
+        assert_eq!(
+            volume_root(std::path::Path::new(".")).expect("`.` resolves"),
+            volume_root(&here).expect("the current directory resolves"),
+        );
     }
 
     #[test]
