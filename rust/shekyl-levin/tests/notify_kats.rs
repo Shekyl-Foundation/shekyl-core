@@ -9,11 +9,13 @@
 //! unpruned `txs`, and the bundle-references transport cap.
 
 use shekyl_levin::{
-    missing_tx_request_len, notify, BlockCompleteEntry, BucketReader, Command, GetTxpoolComplement,
-    NewCompactBlock, NewTransactions, PayloadError, PortableMap, Received, RequestCompactMissingTx,
-    ResponseTxpoolComplement, ResponseTxpoolComplementSize, TxBlobEntry,
+    hash_list_request_len, missing_tx_request_len, notify, BlockCompleteEntry, BucketReader,
+    Command, GetTxpoolComplement, NewCompactBlock, NewTransactions, PayloadCap, PayloadError,
+    PortableMap, Received, RequestBodies, RequestBundleBodies, RequestCompactMissingTx,
+    RequestHeaders, ResponseTxpoolComplement, ResponseTxpoolComplementSize, TxBlobEntry,
     CAP_REQUEST_COMPACT_MISSING_TX, CAP_RESPONSE_TXPOOL_COMPLEMENT, HASH_SIZE, MAX_BLOCK_TXS,
-    MAX_BUNDLE_REFERENCES, NOTIFY_NEW_TRANSACTIONS, NOTIFY_REQUEST_COMPACT_MISSING_TX,
+    MAX_BODIES_REQUESTED, MAX_BUNDLE_BODY_REQUEST_COUNT, MAX_BUNDLE_REFERENCES, MAX_LOCATOR_IDS,
+    MAX_POOL_TXS, NOTIFY_NEW_TRANSACTIONS, NOTIFY_REQUEST_COMPACT_MISSING_TX,
     NOTIFY_RESPONSE_TXPOOL_COMPLEMENT,
 };
 use shekyl_portable_storage::{store_to_binary, Array, Section, Value};
@@ -286,6 +288,85 @@ fn the_missing_tx_request_cap_is_a_request_for_a_full_block() {
         ))
     );
     const { assert!(CAP_REQUEST_COMPACT_MISSING_TX <= 65_522, "one cell body") };
+}
+
+fn ids(count: u64) -> Vec<[u8; HASH_SIZE]> {
+    vec![[0x7C; HASH_SIZE]; usize::try_from(count).expect("fits")]
+}
+
+/// Each request that is one list of hashes (2010, 2011, 2013, 2016) has the
+/// cap the encoder writes at its largest count, and the count matches the
+/// encoder at the widths where the length varint grows and at the empty
+/// list, whose key is omitted. All but 2010 are one cell, so 2010 alone of
+/// them counts toward K.
+///
+/// Red edit: drop the varint of the blob's length from
+/// `hash_list_request_len`, or give any of the four another figure.
+#[test]
+fn a_hash_list_request_cap_is_its_largest_request() {
+    for count in [0, 1, 2, 511, 512, MAX_POOL_TXS as u64] {
+        let refill = GetTxpoolComplement { hashes: ids(count) };
+        assert_eq!(
+            stored_len(&refill),
+            hash_list_request_len("hashes", count),
+            "{count} hashes"
+        );
+    }
+    let largest = [
+        (
+            Command::GetTxpoolComplement,
+            stored_len(&GetTxpoolComplement {
+                hashes: ids(MAX_POOL_TXS as u64),
+            }),
+        ),
+        (
+            Command::RequestHeaders,
+            stored_len(&RequestHeaders {
+                block_ids: ids(MAX_LOCATOR_IDS),
+            }),
+        ),
+        (
+            Command::RequestBodies,
+            stored_len(&RequestBodies {
+                hashes: ids(MAX_BODIES_REQUESTED as u64),
+            }),
+        ),
+        (
+            Command::RequestBundleBodies,
+            stored_len(&RequestBundleBodies {
+                hashes: ids(MAX_BUNDLE_BODY_REQUEST_COUNT),
+            }),
+        ),
+    ];
+    for (command, len) in largest {
+        assert_eq!(command.payload_cap(), PayloadCap::Fixed(len), "{command:?}");
+        assert_eq!(
+            len > u64::try_from(shekyl_link::MAX_ONE_CELL_PAYLOAD).expect("fits"),
+            command == Command::GetTxpoolComplement,
+            "{command:?} against one cell body"
+        );
+    }
+}
+
+/// `MAX_POOL_TXS` hashes pass both ways; one more is refused on either side
+/// of the codec. Red edit: drop either check; the side without it accepts
+/// the oversized list.
+#[test]
+fn a_refill_request_past_the_pools_count_is_refused() {
+    let most = MAX_POOL_TXS as u64;
+    round_trip(&GetTxpoolComplement { hashes: ids(most) });
+    let refused = PayloadError::OverCount {
+        field: "hashes",
+        got: MAX_POOL_TXS + 1,
+        max: MAX_POOL_TXS,
+    };
+    let over = GetTxpoolComplement {
+        hashes: ids(most + 1),
+    };
+    assert_eq!(over.to_section(), Err(refused.clone()));
+    let mut section = Section::new();
+    section.insert("hashes", Value::Bytes(over.hashes.concat()));
+    assert_eq!(GetTxpoolComplement::from_section(&section), Err(refused));
 }
 
 /// `MAX_BLOCK_TXS` indices pass both ways; one more is refused on either

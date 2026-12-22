@@ -128,7 +128,7 @@ fn seven_block_epochs() -> RuleSet {
 /// The body span the model plans for a heavier branch off height 17 of a
 /// chain whose tip is 20, running to 29, when the entry has already taken
 /// the branch blocks from 18 through `17 + taken`, with `seats` free.
-fn branch_span(taken: u64, seats: u32) -> (SpanOn, Vec<BlockHash>) {
+fn branch_span(taken: u64, seats: usize) -> (SpanOn, Vec<BlockHash>) {
     let rules = seven_block_epochs();
     let main = chain_of(21);
     let fork = chain_of(18);

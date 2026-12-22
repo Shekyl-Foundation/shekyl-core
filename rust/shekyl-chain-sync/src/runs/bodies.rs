@@ -11,7 +11,7 @@ use std::time::Instant;
 
 use shekyl_chain_rules::IncludingBlocks;
 use shekyl_chain_rules::RuleSet;
-use shekyl_levin::{BodiesFormFault, RequestBodies, ResponseBodies, MAX_OBJECT_REQUEST_COUNT};
+use shekyl_levin::{BodiesFormFault, RequestBodies, ResponseBodies, MAX_BODIES_REQUESTED};
 use shekyl_types::{BlockCount, BlockHash, BlockHeight};
 use shekyl_wire::Block;
 
@@ -175,9 +175,10 @@ where
         let mut hashes = Vec::new();
         let mut first = None;
         let mut last = None;
-        let span_cap = usize::try_from(MAX_OBJECT_REQUEST_COUNT).unwrap_or(0);
-        let room = usize::try_from(seats).unwrap_or(span_cap);
-        while height.to_raw() <= star_height.to_raw() && hashes.len() < span_cap.min(room) {
+        // At most the free seats, this node's own figure, and at most what
+        // the wire lets one request name.
+        let most = seats.min(MAX_BODIES_REQUESTED);
+        while height.to_raw() <= star_height.to_raw() && hashes.len() < most {
             if self.past_dispute(height) {
                 break;
             }
@@ -334,9 +335,8 @@ where
         let Some(mut height) = self.tree.branch_base(self.star.hash) else {
             return;
         };
-        let room = usize::try_from(seats).unwrap_or(0);
         let mut wanted = Vec::new();
-        while height.to_raw() <= star_height.to_raw() && wanted.len() < room {
+        while height.to_raw() <= star_height.to_raw() && wanted.len() < seats {
             if self.past_dispute(height) {
                 break;
             }
@@ -373,8 +373,7 @@ where
         if arrivals.is_empty() {
             return;
         }
-        let spent = u32::try_from(arrivals.len()).unwrap_or(seats);
-        self.seats = Some(seats.saturating_sub(spent));
+        self.seats = Some(seats.saturating_sub(arrivals.len()));
         for arrival in &arrivals {
             self.outstanding.insert(arrival.clone());
         }

@@ -320,6 +320,14 @@ pub fn daemon_status(
             on,
             Count(status.as_ref().map_or(0, |(s, _)| s.randomx_cache_places)),
         ),
+        clock_behind: shown(
+            on,
+            status
+                .as_ref()
+                .and_then(|(s, _)| s.clock_behind)
+                .map(Duration)
+                .into(),
+        ),
         revision: shown(
             on,
             Text(

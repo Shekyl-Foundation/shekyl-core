@@ -34,7 +34,7 @@
 //! its frame then comes through the node's handoff, `shard_show` (§6.5.4,
 //! `WSS-Q9`, `SL-D18`): the node fetches it from a holder. That read is
 //! bounded by the node's whole fetch budget and the reply's way back
-//! ([`SHARD_SHOW_WAIT`]), not by the fill's per-read bound, and the frame is
+//! ([`HANDOFF_WITHIN`]), not by the fill's per-read bound, and the frame is
 //! checked against the persona scan's seal like a built one. A refusal of
 //! the handoff is the node's typed answer ([`FillFailure::Handoff`]).
 //!
@@ -49,7 +49,6 @@ use shekyl_archival_retention::{
 use shekyl_engine_file::WalletFile;
 use shekyl_engine_state::pscan_cursor::ArchivalFold;
 use shekyl_rpc_client::Refusal;
-use shekyl_rpc_types::shard_refusal::SHARD_SHOW_WAIT;
 use shekyl_types::{BlockCount, BlockHeight, ShardId};
 use tokio::sync::RwLock;
 
@@ -68,6 +67,12 @@ use super::Engine;
 /// re-bounded for it ([`DaemonEngine::bounded`]): a `tx_list` of a hundred
 /// whole bodies from the wallet's own node.
 const FILL_RPC_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// The bound on a handoff: `shard_show`'s own limit, read from the method
+/// table, which is
+/// [`SHARD_SHOW_WAIT`](shekyl_rpc_types::shard_refusal::SHARD_SHOW_WAIT) (`RPC_CHANNEL.md` `RT-O39`).
+const HANDOFF_WITHIN: Duration =
+    <shekyl_rpc_types::wire::ShardShow as shekyl_rpc_types::method::RpcMethod>::WITHIN;
 
 /// Holdings whose every owed shard the persona body store holds: the only
 /// holdings a bond post is assembled from.
@@ -217,7 +222,7 @@ pub(crate) enum MarketFillError {
 /// is final or where a shard's blocks are.
 pub(crate) struct FillContext<R> {
     rpc: R,
-    /// The same node, bounded for a whole handoff ([`SHARD_SHOW_WAIT`]).
+    /// The same node, bounded for a whole handoff ([`HANDOFF_WITHIN`]).
     handoff: R,
     pub(crate) bodies: BodyStoreHandle,
     pub(crate) fold: ArchivalFold,
@@ -393,7 +398,7 @@ pub(crate) async fn fill_context<D: DaemonEngine>(
     files: SealedFiles,
 ) -> Result<FillContext<D>, FillFailure> {
     let rpc = daemon.bounded(FILL_RPC_TIMEOUT);
-    let handoff = daemon.bounded(SHARD_SHOW_WAIT);
+    let handoff = daemon.bounded(HANDOFF_WITHIN);
     let sealed = load_pscan_state(files)
         .await
         .map_err(|e| FillFailure::ScanStateUnreadable {

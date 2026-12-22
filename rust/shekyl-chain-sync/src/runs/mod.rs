@@ -21,7 +21,9 @@ use shekyl_difficulty::CumulativeDifficulty;
 use shekyl_types::{BlockCount, BlockHash, BlockHeight, PowHash, Timestamp};
 
 use crate::branch::{BranchView, Pending};
-use crate::model::{CloseCause, Command, HashClass, Job, ProveItem, Proved, Spent, Sync};
+use crate::model::{
+    AheadOfClock, CloseCause, Command, HashClass, Job, ProveItem, Proved, Spent, Sync,
+};
 use crate::peer::{HeaderRequest, Run};
 
 pub(crate) mod awaiting;
@@ -208,7 +210,19 @@ where
                     match judged {
                         Judged::View(fault) => return Err(fault),
                         Judged::Refused(row) => {
-                            self.close(session, CloseCause::HeaderRefused(row), out);
+                            let header = formed.header().timestamp;
+                            let newest = self
+                                .peers
+                                .get(&session)
+                                .and_then(|s| s.run.as_ref())
+                                .and_then(|run| run.chain.newest())
+                                .map_or(header, |newest| newest.max(header));
+                            let dated = AheadOfClock {
+                                header: Timestamp::from_raw(header),
+                                newest: Timestamp::from_raw(newest),
+                                clock: formed.judged_at(),
+                            };
+                            self.close_refused(session, row, dated, out);
                             return Ok(());
                         }
                         Judged::Stale(stale) => {
@@ -423,6 +437,22 @@ where
     fn close(&mut self, session: K, cause: CloseCause, out: &mut Vec<Command<K>>) {
         self.release_session(session);
         out.push(Command::Close { session, cause });
+    }
+
+    /// Close `session` on a header a rule refused. A refusal by the clock
+    /// (CEN-C1) is recorded first, with what was read
+    /// ([`Command::AheadOfClock`]).
+    fn close_refused(
+        &mut self,
+        session: K,
+        row: CenRow,
+        dated: AheadOfClock,
+        out: &mut Vec<Command<K>>,
+    ) {
+        if row == CenRow::C1 {
+            out.push(Command::AheadOfClock { session, dated });
+        }
+        self.close(session, CloseCause::HeaderRefused(row), out);
     }
 
     fn drop_run(&mut self, session: K) {

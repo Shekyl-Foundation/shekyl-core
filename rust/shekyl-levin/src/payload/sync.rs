@@ -15,18 +15,22 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use shekyl_crypto_hash::keccak256;
+use shekyl_link::MAX_ONE_CELL_PAYLOAD;
 use shekyl_portable_storage::{load_from_binary, Limits, Section, Value};
 use shekyl_types::{ArchivalLength, PqcAuthHash, PrunableHash};
-use shekyl_wire::{Block, BlockBody, SkeletonTx, TxBody, MIN_POW_BLOB_SIZE, MIN_PRUNED_SEGMENT};
+use shekyl_wire::{
+    Block, BlockBody, SkeletonTx, TxBody, MIN_BLOCK_BLOB_SIZE, MIN_POW_BLOB_SIZE,
+    MIN_PRUNED_SEGMENT,
+};
 
 use super::block::{check_references, opt_references, MAX_BUNDLE_REFERENCES};
 use super::error::Error;
 use super::get::{self, HASH_SIZE};
 use super::notifies::{
-    NOTIFY_REQUEST_BODIES, NOTIFY_REQUEST_HEADERS, NOTIFY_RESPONSE_BODIES, NOTIFY_RESPONSE_HEADERS,
+    hash_list_request_len, NOTIFY_REQUEST_BODIES, NOTIFY_REQUEST_HEADERS, NOTIFY_RESPONSE_BODIES,
+    NOTIFY_RESPONSE_HEADERS,
 };
 use super::PortableMap;
-use crate::ingress::{hash_list_cap, BLOCKS_IDS_SYNCHRONIZING_MAX_COUNT, MAX_OBJECT_REQUEST_COUNT};
 
 /// A full transaction body (`form` on the wire).
 const FORM_FULL: u8 = 1;
@@ -41,7 +45,8 @@ const FORM_SKELETON: u8 = 2;
 /// per second and peak memory, after the cutover.
 pub const HEADERS_RESPONSE_BYTES: u64 = 2 * 1024 * 1024;
 
-/// Byte budget of the blocks a body response adds after the first held one.
+/// Byte budget of the blocks a body response adds after the first held one,
+/// counted as they are encoded ([`encoded_body_len`]).
 ///
 /// `Assumption` (Ruling B): written down, not measured. The first held
 /// block is sent whatever its size — consensus weight and the packet cap
@@ -92,23 +97,75 @@ const RESPONSE_HEADERS_OVERHEAD: u64 = (HEADERS_RESPONSE_BYTES / TWO_BYTE_LENGTH
     * PREIMAGE_LENGTH_PREFIX
     + RESPONSE_HEADERS_SECTION;
 
-/// Encoded cap of [`RequestHeaders`]. Derived from the locator count
-/// the retired chain request (2006) used.
-pub const CAP_REQUEST_HEADERS: u64 = hash_list_cap(BLOCKS_IDS_SYNCHRONIZING_MAX_COUNT);
+/// How many of its newest blocks a locator names one by one, before its
+/// step starts to double.
+pub const LOCATOR_DENSE: u64 = 10;
+
+/// The first step past the dense prefix. Each later step is twice the last.
+pub const LOCATOR_FIRST_STEP: u64 = 2;
+
+/// The most ids a locator names, at the highest tip a height can hold.
+///
+/// The locator is the [`LOCATOR_DENSE`] newest blocks, then blocks a
+/// doubling step apart, then genesis (`shekyl_chain_sync::locator`). Its
+/// length grows with the logarithm of the chain, so one count covers every
+/// chain a `u64` height can name, and nothing here assumes how long the
+/// chain will be. This walks the same steps the locator does.
+pub const MAX_LOCATOR_IDS: u64 = {
+    let last = u64::MAX - 1;
+    let mut ids = LOCATOR_DENSE;
+    let mut below = LOCATOR_DENSE;
+    let mut step = LOCATOR_FIRST_STEP;
+    while below < last {
+        ids += 1;
+        below = below.saturating_add(step);
+        step = step.saturating_mul(2);
+    }
+    // Genesis.
+    ids + 1
+};
+
+/// Encoded cap of [`RequestHeaders`]: a request naming
+/// [`MAX_LOCATOR_IDS`] blocks. One cell.
+pub const CAP_REQUEST_HEADERS: u64 = hash_list_request_len("block_ids", MAX_LOCATOR_IDS);
 
 /// Encoded cap of [`ResponseHeaders`]: the preimage budget plus the section.
 pub const CAP_RESPONSE_HEADERS: u64 = HEADERS_RESPONSE_BYTES + RESPONSE_HEADERS_OVERHEAD;
 
-/// Encoded cap of [`RequestBodies`]. Derived from
-/// [`MAX_OBJECT_REQUEST_COUNT`].
-pub const CAP_REQUEST_BODIES: u64 = hash_list_cap(MAX_OBJECT_REQUEST_COUNT);
+/// What one cell carries, as a cap.
+const ONE_CELL: u64 = MAX_ONE_CELL_PAYLOAD as u64;
+
+/// The most blocks one body request may name (2013): as many hashes as fit
+/// one cell (Rick, 2026-12-21). So the request is always one cell, and it
+/// is outside K and the session's share (`WSZ-6`).
+///
+/// This is what any peer may ask of a node, the same on every node. It is
+/// not how many blocks a node asks for: chain sync names at most the seats
+/// its entry reports free at run time, a local figure that moves without a
+/// protocol change.
+pub const MAX_BODIES_REQUESTED: usize = {
+    let mut count: usize = 0;
+    while hash_list_request_len("hashes", count as u64 + 1) <= ONE_CELL {
+        count += 1;
+    }
+    count
+};
+
+/// Encoded cap of [`RequestBodies`]: a request naming
+/// [`MAX_BODIES_REQUESTED`] blocks. One cell.
+pub const CAP_REQUEST_BODIES: u64 = hash_list_request_len("hashes", MAX_BODIES_REQUESTED as u64);
 
 // [`ResponseBodies`] (2014) has no constant cap: each body carries its
 // bundle section, whose bytes grow with the drawable pairs `D`, so the
 // request fixes the cap of its answer (`super::section_caps`).
 
-const _: () = assert!(CAP_REQUEST_HEADERS == 1_200_256);
-const _: () = assert!(CAP_REQUEST_BODIES == 5_056);
+const _: () = assert!(MAX_LOCATOR_IDS == 74);
+const _: () = assert!(CAP_REQUEST_HEADERS == 2_391);
+const _: () = assert!(CAP_REQUEST_HEADERS <= ONE_CELL);
+// A body request at its count fits one cell, and one more hash does not.
+const _: () = assert!(MAX_BODIES_REQUESTED == 2_046);
+const _: () = assert!(CAP_REQUEST_BODIES <= ONE_CELL);
+const _: () = assert!(hash_list_request_len("hashes", MAX_BODIES_REQUESTED as u64 + 1) > ONE_CELL);
 const _: () = assert!(CAP_RESPONSE_HEADERS == HEADERS_RESPONSE_BYTES + RESPONSE_HEADERS_OVERHEAD);
 const _: () = assert!(HEADERS_RESPONSE_BYTES == 2 * 1024 * 1024);
 const _: () = assert!(BODIES_RESPONSE_BYTES == 8 * 1024 * 1024);
@@ -150,9 +207,19 @@ const fn u64_field(chars: usize) -> usize {
     key_len(chars) + 1 + 8
 }
 
+/// A string with its length varint: an array's element, or a field's value.
+const fn blob_len(n: usize) -> usize {
+    ps_varint_len(n) + n
+}
+
 /// A string field: key, type tag, length varint, bytes.
 const fn bytes_field(chars: usize, n: usize) -> usize {
-    key_len(chars) + 1 + ps_varint_len(n) + n
+    key_len(chars) + 1 + blob_len(n)
+}
+
+/// An array field before its elements: key, type tag, count varint.
+const fn array_field(chars: usize, count: usize) -> usize {
+    key_len(chars) + 1 + ps_varint_len(count)
 }
 
 /// A full transaction section at [`MIN_PRUNED_SEGMENT`]: `form` and `blob`.
@@ -186,35 +253,61 @@ pub const RESPONSE_HEADERS_MAX_STRINGS: usize = (cap_usize(CAP_RESPONSE_HEADERS)
     / (MIN_POW_BLOB_SIZE + cap_usize(PREIMAGE_LENGTH_PREFIX)))
     + RESPONSE_HEADERS_OWN_STRINGS;
 
-/// Transactions a body response of `payload_len` bytes may declare: its
-/// bytes divided by the smaller transaction section. Bounded by the
-/// payload, not a cap: the reader admitted it under the cap in force, and
-/// the decoder allocates from a declared count only under this limit.
+/// The smallest body section an accepted response can contain: a block at
+/// [`MIN_BLOCK_BLOB_SIZE`] and nothing else.
+pub const MIN_BODY_SECTION_BYTES: usize =
+    ps_varint_len(1) + bytes_field("block".len(), MIN_BLOCK_BLOB_SIZE);
+
+/// The shortest bundle reference: its fixed fields, with no support bitmap.
+/// A bundle body is longer. Pinned to the retention crate's
+/// `BUNDLE_REF_FIXED_LEN` by test.
+pub const MIN_BUNDLE_REFERENCE_LEN: usize = 76;
+
+// How many elements a body response of `payload_len` bytes may declare.
+// Each kind is bounded by the payload divided by the least that kind takes
+// on the wire, never by how many blocks a request may name: the reader
+// admitted the payload under the cap in force, and the decoder allocates
+// from a declared count only under these limits, so what it allocates is in
+// proportion to the bytes that arrived.
+
+/// Bodies a response of `payload_len` bytes may declare.
+#[must_use]
+pub const fn response_bodies_max_bodies(payload_len: usize) -> usize {
+    payload_len / MIN_BODY_SECTION_BYTES
+}
+
+/// Transactions a response of `payload_len` bytes may declare: its bytes
+/// divided by the smaller transaction section.
 #[must_use]
 pub const fn response_bodies_max_txs(payload_len: usize) -> usize {
     payload_len / MIN_TX_SECTION_BYTES
 }
 
+/// Bundle references and bundle bodies a response of `payload_len` bytes
+/// may declare, together.
+const fn response_bodies_max_bundle_strings(payload_len: usize) -> usize {
+    payload_len / blob_len(MIN_BUNDLE_REFERENCE_LEN)
+}
+
 /// Objects: one per body, plus one per transaction.
 #[must_use]
 pub const fn response_bodies_max_objects(payload_len: usize) -> usize {
-    cap_usize(MAX_OBJECT_REQUEST_COUNT) + response_bodies_max_txs(payload_len)
+    response_bodies_max_bodies(payload_len) + response_bodies_max_txs(payload_len)
 }
 
-/// Strings in the minimum (full) section: the blob. A body adds `block`
-/// and, at most, one per bundle reference and one per bundle body the
-/// server holds (no more bodies than references). The root adds
-/// `deferred` and `missed_ids`.
+/// Strings in the minimum (full) section: the blob. A body adds `block`,
+/// beside its bundle strings. The root adds `deferred` and `missed_ids`.
 const FULL_TX_STRINGS: usize = 1;
-const BODY_STRINGS: usize = 1 + 2 * MAX_BUNDLE_REFERENCES;
+const BODY_STRINGS: usize = 1;
 const ROOT_STRINGS: usize = 2;
 
 /// Strings a body response of `payload_len` bytes may declare.
 #[must_use]
 pub const fn response_bodies_max_strings(payload_len: usize) -> usize {
     ROOT_STRINGS
-        + cap_usize(MAX_OBJECT_REQUEST_COUNT) * BODY_STRINGS
+        + response_bodies_max_bodies(payload_len) * BODY_STRINGS
         + response_bodies_max_txs(payload_len) * FULL_TX_STRINGS
+        + response_bodies_max_bundle_strings(payload_len)
 }
 
 /// Fields: the root's three, at most four on a body (`block`, `txs`,
@@ -228,7 +321,7 @@ const FULL_TX_FIELDS: usize = 2;
 #[must_use]
 pub const fn response_bodies_max_fields(payload_len: usize) -> usize {
     ROOT_FIELDS
-        + cap_usize(MAX_OBJECT_REQUEST_COUNT) * BODY_FIELDS
+        + response_bodies_max_bodies(payload_len) * BODY_FIELDS
         + response_bodies_max_txs(payload_len) * FULL_TX_FIELDS
 }
 
@@ -258,6 +351,7 @@ const _: () = assert!(FULL_TX_SECTION_BYTES < SKELETON_TX_SECTION_BYTES);
 const _: () = assert!(MIN_TX_SECTION_BYTES == FULL_TX_SECTION_BYTES);
 const _: () = assert!(MIN_TX_SECTION_BYTES == 21);
 const _: () = assert!(SKELETON_TX_SECTION_BYTES == 145);
+const _: () = assert!(MIN_BODY_SECTION_BYTES == 122);
 const _: () = assert!(RESPONSE_HEADERS_MAX_STRINGS > 0);
 const _: () = assert!(NOTIFY_REQUEST_HEADERS == 2011);
 const _: () = assert!(NOTIFY_RESPONSE_HEADERS == 2012);
@@ -279,7 +373,7 @@ fn capped<T: PortableMap>(bytes: &[u8], cap: u64, limits: Limits) -> Result<T, E
     T::from_section(&load_from_binary(bytes, limits)?)
 }
 
-fn within_count(field: &'static str, got: usize, max: u64) -> Result<(), Error> {
+pub(super) fn within_count(field: &'static str, got: usize, max: u64) -> Result<(), Error> {
     let max = usize::try_from(max).expect("a count cap fits usize");
     if got > max {
         return Err(Error::OverCount { field, got, max });
@@ -305,22 +399,14 @@ impl RequestHeaders {
     /// the locator count, or a schema error.
     pub fn decode(bytes: &[u8]) -> Result<Self, Error> {
         let value = capped::<Self>(bytes, CAP_REQUEST_HEADERS, REQUEST_LIMITS)?;
-        within_count(
-            "block_ids",
-            value.block_ids.len(),
-            BLOCKS_IDS_SYNCHRONIZING_MAX_COUNT,
-        )?;
+        within_count("block_ids", value.block_ids.len(), MAX_LOCATOR_IDS)?;
         Ok(value)
     }
 }
 
 impl PortableMap for RequestHeaders {
     fn to_section(&self) -> Result<Section, Error> {
-        within_count(
-            "block_ids",
-            self.block_ids.len(),
-            BLOCKS_IDS_SYNCHRONIZING_MAX_COUNT,
-        )?;
+        within_count("block_ids", self.block_ids.len(), MAX_LOCATOR_IDS)?;
         let mut section = Section::new();
         get::insert_pod_hashes(&mut section, "block_ids", &self.block_ids);
         Ok(section)
@@ -452,7 +538,7 @@ impl std::fmt::Debug for ResponseHeaders {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RequestBodies {
     /// Block hashes, `CONTAINER_POD_AS_BLOB`, at most
-    /// [`MAX_OBJECT_REQUEST_COUNT`].
+    /// [`MAX_BODIES_REQUESTED`].
     pub hashes: Vec<[u8; HASH_SIZE]>,
 }
 
@@ -465,14 +551,14 @@ impl RequestBodies {
     /// [`Error::OverCap`], [`Error::OverCount`], or a schema error.
     pub fn decode(bytes: &[u8]) -> Result<Self, Error> {
         let value = capped::<Self>(bytes, CAP_REQUEST_BODIES, REQUEST_LIMITS)?;
-        within_count("hashes", value.hashes.len(), MAX_OBJECT_REQUEST_COUNT)?;
+        within_count("hashes", value.hashes.len(), MAX_BODIES_REQUESTED as u64)?;
         Ok(value)
     }
 }
 
 impl PortableMap for RequestBodies {
     fn to_section(&self) -> Result<Section, Error> {
-        within_count("hashes", self.hashes.len(), MAX_OBJECT_REQUEST_COUNT)?;
+        within_count("hashes", self.hashes.len(), MAX_BODIES_REQUESTED as u64)?;
         let mut section = Section::new();
         get::insert_pod_hashes(&mut section, "hashes", &self.hashes);
         Ok(section)
@@ -620,7 +706,7 @@ impl ResponseBodies {
         Ok(())
     }
 
-    /// The sent bodies, measured by [`body_budget_bytes`] and admitted by
+    /// The sent bodies, measured by [`encoded_body_len`] and admitted by
     /// [`charge`], the same step [`plan_bodies`] uses. The first body is
     /// exempt. A later body that does not fit is [`Error::OverBudget`].
     fn enforce_budget(&self) -> Result<(), Error> {
@@ -628,7 +714,7 @@ impl ResponseBodies {
         let mut sent_bytes = 0usize;
         let mut sent_one = false;
         for body in &self.bodies {
-            let size = body_budget_bytes(body);
+            let size = encoded_body_len(body);
             match charge(sent_bytes, size, sent_one) {
                 Some(next) => {
                     sent_bytes = next;
@@ -710,7 +796,7 @@ pub struct BodyPlan {
 /// Partition `requested` by what the responder holds.
 ///
 /// `held` is the body the responder has for that hash, or `None` when it
-/// does not. The size is [`body_budget_bytes`], the measure
+/// does not. The size is [`encoded_body_len`], the measure
 /// [`ResponseBodies::decode`] and [`PortableMap::to_section`] charge. A
 /// responder reading bodies from a store plans with [`BodyPlanner`]
 /// instead, so it never reads a body the budget defers.
@@ -723,7 +809,7 @@ pub fn plan_bodies<'a>(
         match held(hash) {
             None => planner.miss(*hash),
             Some(body) => {
-                planner.charge(*hash, body_budget_bytes(body));
+                planner.charge(*hash, encoded_body_len(body));
             }
         }
     }
@@ -736,7 +822,7 @@ pub fn plan_bodies<'a>(
 /// whatever its size, and [`deferring`](Self::deferring) says so: from
 /// there a responder asks only whether it holds a hash ([`defer`] or
 /// [`miss`]) and reads no body. Before that it charges each held body's
-/// [`body_budget_bytes`], and keeps the body only when [`charge`] sends it.
+/// [`encoded_body_len`], and keeps the body only when [`charge`] sends it.
 ///
 /// [`charge`]: Self::charge
 /// [`defer`]: Self::defer
@@ -794,7 +880,7 @@ impl BodyPlanner {
     }
 
     /// The next requested hash is held, and its body charges `bytes`
-    /// ([`body_budget_bytes`]). `true` when it is sent. The first held
+    /// ([`encoded_body_len`]). `true` when it is sent. The first held
     /// body is sent whatever its size; a later one while the sent bytes
     /// fit [`BODIES_RESPONSE_BYTES`]. One that does not fit is deferred.
     pub fn charge(&mut self, hash: [u8; HASH_SIZE], bytes: usize) -> bool {
@@ -823,38 +909,60 @@ impl BodyPlanner {
     }
 }
 
-/// The bytes one sent body counts toward [`BODIES_RESPONSE_BYTES`]: the
-/// block, each carried transaction, each bundle reference and each bundle
-/// body. [`plan_bodies`] and
-/// the body codec ([`ResponseBodies::decode`], [`PortableMap::to_section`])
-/// both charge this and nothing else.
+/// The bytes one body takes in a response's `bodies` array, counted without
+/// building it: exactly what [`block_body_section`] encodes to, its keys,
+/// tags, counts and length varints included. This is what one sent body
+/// counts toward [`BODIES_RESPONSE_BYTES`]: [`plan_bodies`] and the body
+/// codec ([`ResponseBodies::decode`], [`PortableMap::to_section`]) both
+/// charge it and nothing else.
+///
+/// The sums fit: a decoded body is no longer than the payload it came
+/// from, and a served one is a stored block.
 #[must_use]
-pub fn body_budget_bytes(body: &BlockBody) -> usize {
-    let mut n = body.block.len();
-    for reference in &body.bundle_references {
-        n = n.saturating_add(reference.len());
+pub fn encoded_body_len(body: &BlockBody) -> usize {
+    let mut members = 1;
+    let mut n = bytes_field("block".len(), body.block.len());
+    if !body.txs.is_empty() {
+        members += 1;
+        n += array_field("txs".len(), body.txs.len());
+        n += body.txs.iter().map(encoded_tx_len).sum::<usize>();
     }
-    for bundle in &body.bundle_bodies {
-        n = n.saturating_add(bundle.len());
+    for (key, blobs) in [
+        ("bundle_references", &body.bundle_references),
+        ("bundle_bodies", &body.bundle_bodies),
+    ] {
+        if !blobs.is_empty() {
+            members += 1;
+            n += array_field(key.len(), blobs.len());
+            n += blobs.iter().map(|blob| blob_len(blob.len())).sum::<usize>();
+        }
     }
-    for tx in &body.txs {
-        n = n.saturating_add(match tx {
-            TxBody::Full(bytes) => bytes.len(),
-            TxBody::Skeleton(skeleton) => {
-                let auth = skeleton
-                    .pqc_auth_hash
-                    .map(|hash| hash.as_bytes().len())
-                    .unwrap_or(0);
-                skeleton
-                    .unprunable
-                    .len()
-                    .saturating_add(skeleton.prunable_hash.as_bytes().len())
-                    .saturating_add(auth)
-                    .saturating_add(std::mem::size_of::<u64>())
-            }
-        });
+    ps_varint_len(members) + n
+}
+
+/// The bytes one transaction takes in a body's `txs` array: what
+/// [`tx_section`] encodes to.
+fn encoded_tx_len(tx: &TxBody) -> usize {
+    match tx {
+        TxBody::Full(bytes) => {
+            ps_varint_len(2) + u8_field("form".len()) + bytes_field("blob".len(), bytes.len())
+        }
+        TxBody::Skeleton(skeleton) => {
+            let (members, auth) = match skeleton.pqc_auth_hash {
+                Some(hash) => (5, bytes_field("pqc_auth_hash".len(), hash.as_bytes().len())),
+                None => (4, 0),
+            };
+            ps_varint_len(members)
+                + u8_field("form".len())
+                + bytes_field("unprunable".len(), skeleton.unprunable.len())
+                + bytes_field(
+                    "prunable_hash".len(),
+                    skeleton.prunable_hash.as_bytes().len(),
+                )
+                + auth
+                + u64_field("archival_len".len())
+        }
     }
-    n
 }
 
 /// Admit `size` onto `sent_bytes`. The first body is admitted whatever its

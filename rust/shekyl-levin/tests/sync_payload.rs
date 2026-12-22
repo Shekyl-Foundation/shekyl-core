@@ -9,12 +9,13 @@
 //! body-response partition. The ids are [`Command`] arms.
 
 use shekyl_levin::{
-    body_budget_bytes, plan_bodies, response_bodies_cap, response_bodies_max_objects,
-    response_bodies_max_strings, AnswerCommand, BodiesFormFault, BodyPlanner, Command, PayloadCap,
-    PayloadError, PortableMap, RequestBodies, RequestHeaders, ResponseBodies, ResponseHeaders,
-    BODIES_RESPONSE_BYTES, CAP_REQUEST_BODIES, CAP_REQUEST_HEADERS, CAP_RESPONSE_HEADERS,
-    HASH_SIZE, HEADERS_RESPONSE_BYTES, MIN_TX_SECTION_BYTES, NOTIFY_REQUEST_BODIES,
-    NOTIFY_REQUEST_HEADERS, NOTIFY_RESPONSE_BODIES, NOTIFY_RESPONSE_HEADERS,
+    encoded_body_len, plan_bodies, response_bodies_cap, response_bodies_max_fields,
+    response_bodies_max_objects, response_bodies_max_strings, AnswerCommand, BodiesFormFault,
+    BodyPlanner, Command, PayloadCap, PayloadError, PortableMap, RequestBodies, RequestHeaders,
+    ResponseBodies, ResponseHeaders, BODIES_RESPONSE_BYTES, CAP_REQUEST_BODIES,
+    CAP_REQUEST_HEADERS, CAP_RESPONSE_HEADERS, HASH_SIZE, HEADERS_RESPONSE_BYTES,
+    MAX_BODIES_REQUESTED, MIN_BODY_SECTION_BYTES, MIN_BUNDLE_REFERENCE_LEN, MIN_TX_SECTION_BYTES,
+    NOTIFY_REQUEST_BODIES, NOTIFY_REQUEST_HEADERS, NOTIFY_RESPONSE_BODIES, NOTIFY_RESPONSE_HEADERS,
     RESPONSE_HEADERS_MAX_STRINGS,
 };
 
@@ -303,18 +304,26 @@ fn many_small_skeletons_round_trip() {
     assert_eq!(ResponseBodies::decode(&bytes).expect("decode"), msg);
 }
 
-/// One hundred and one hashes fit under the encoded over-bound and are
-/// still refused: the count is the request's cap.
+/// A request naming the most blocks one cell holds is stored and read
+/// back. One more hash is refused before it is stored.
+///
+/// Red edit: drop `within_count` from `RequestBodies::to_section`.
 #[test]
-fn body_request_refuses_a_count_over_the_object_cap() {
+fn body_request_refuses_one_hash_more_than_a_cell_holds() {
+    let most = RequestBodies {
+        hashes: vec![[0u8; HASH_SIZE]; MAX_BODIES_REQUESTED],
+    };
+    let bytes = most.store().expect("stores");
+    assert!(bytes.len() <= shekyl_link::MAX_ONE_CELL_PAYLOAD);
+    assert_eq!(RequestBodies::decode(&bytes).expect("decodes"), most);
     let msg = RequestBodies {
-        hashes: vec![[0u8; HASH_SIZE]; 101],
+        hashes: vec![[0u8; HASH_SIZE]; MAX_BODIES_REQUESTED + 1],
     };
     match msg.store() {
         Err(PayloadError::OverCount { field, got, max }) => {
             assert_eq!(field, "hashes");
-            assert_eq!(got, 101);
-            assert_eq!(max, 100);
+            assert_eq!(got, MAX_BODIES_REQUESTED + 1);
+            assert_eq!(max, MAX_BODIES_REQUESTED);
         }
         other => panic!("expected OverCount, got {other:?}"),
     }
@@ -494,7 +503,7 @@ fn the_planner_sends_the_first_held_block_then_fits_the_budget() {
     assert_eq!(plan.missed, vec![have[0]]);
     assert_eq!(plan.send, vec![have[1]]);
     assert_eq!(plan.deferred, vec![have[2], have[3]]);
-    assert!(body_budget_bytes(&over) > budget);
+    assert!(encoded_body_len(&over) > budget);
 
     let small = sized_body(10);
     let plan = plan_bodies(&have[..3], |hash| {
@@ -817,6 +826,77 @@ fn the_minimum_sections_are_the_sizes_the_limits_use() {
     assert!(skeleton_len > MIN_TX_SECTION_BYTES);
 }
 
+/// What one body charges against the budget is what the encoder writes for
+/// it, for every shape a body takes and across the length varints' bands.
+///
+/// Red edit: charge the content alone in `encoded_body_len`, or drop any
+/// one field's framing.
+#[test]
+fn the_counted_body_is_the_encoder() {
+    let skeleton = |len: usize, auth: bool| {
+        TxBody::Skeleton(SkeletonTx {
+            unprunable: vec![1; len],
+            prunable_hash: PrunableHash::from_bytes([2; 32]),
+            pqc_auth_hash: auth.then(|| shekyl_types::PqcAuthHash::from_bytes([3; 32])),
+            archival_len: ArchivalLength::from_raw(4),
+        })
+    };
+    let mut shapes = Vec::new();
+    for len in [0, 63, 64, 16_383, 16_384] {
+        shapes.push(sized_body(len));
+        shapes.push(BlockBody {
+            txs: vec![TxBody::Full(vec![5; len]), skeleton(len, false)],
+            ..sized_body(len)
+        });
+        shapes.push(BlockBody {
+            txs: vec![skeleton(len, true); 64],
+            bundle_references: vec![vec![6; len]; 65],
+            bundle_bodies: vec![vec![7; len]; 3],
+            ..sized_body(1)
+        });
+    }
+    // The root around one body: the storage header, the member count, the
+    // `bodies` key and tag, and the element count.
+    let around = shekyl_portable_storage::HEADER.len() + 1 + (1 + "bodies".len()) + 1 + 1;
+    for body in shapes {
+        let counted = encoded_body_len(&body);
+        let msg = ResponseBodies {
+            bodies: vec![body],
+            deferred: Vec::new(),
+            missed_ids: Vec::new(),
+        };
+        assert_eq!(msg.store().expect("stores").len(), around + counted);
+    }
+}
+
+/// The least a body and a bundle reference take, which the decode limits
+/// divide the payload by, are what the encoder and the retention crate say.
+#[test]
+fn the_minimum_body_and_reference_are_the_sizes_the_limits_use() {
+    assert_eq!(
+        encoded_body_len(&sized_body(shekyl_wire::MIN_BLOCK_BLOB_SIZE)),
+        MIN_BODY_SECTION_BYTES
+    );
+    assert_eq!(
+        MIN_BUNDLE_REFERENCE_LEN,
+        shekyl_archival_retention::BUNDLE_REF_FIXED_LEN
+    );
+}
+
+/// The decode limits follow the payload's bytes and nothing else: a short
+/// payload may declare few elements, however many blocks a request may
+/// name.
+///
+/// Red edit: add `MAX_BODIES_REQUESTED` to any of the three.
+#[test]
+fn the_decode_limits_are_in_proportion_to_the_payload() {
+    for len in [0, 1_000, 100_000, bodies_cap()] {
+        assert!(response_bodies_max_objects(len) <= len / 16);
+        assert!(response_bodies_max_strings(len) <= 2 + len / 12);
+        assert!(response_bodies_max_fields(len) <= 3 + len / 7);
+    }
+}
+
 /// A cap-sized array of one-byte objects is refused before the decoder
 /// allocates it. The count is one past the derived object limit.
 #[test]
@@ -850,8 +930,9 @@ fn a_cap_of_empty_strings_is_too_many() {
     }
 }
 
-/// One hundred bodies of minimum skeletons fill the body budget and still
-/// decode. That is the honest maximum the derived limits have to admit.
+/// Bodies of minimum skeletons fill the body budget and still decode, one
+/// block or as many as a request may name. That is the honest maximum the
+/// derived limits have to admit.
 #[test]
 fn a_budget_of_minimum_skeletons_decodes() {
     let segment = {
@@ -878,43 +959,29 @@ fn a_budget_of_minimum_skeletons_decodes() {
         pqc_auth_hash: None,
         archival_len: ArchivalLength::from_raw(0),
     });
-    let one = BlockBody {
+    let budget = usize::try_from(BODIES_RESPONSE_BYTES).expect("budget");
+    let body = |n: usize| BlockBody {
         block: vec![0x11],
-        txs: vec![skeleton.clone()],
+        txs: vec![skeleton.clone(); n],
         bundle_references: Vec::new(),
         bundle_bodies: Vec::new(),
     };
-    let each = body_budget_bytes(&one) - one.block.len();
-    let budget = usize::try_from(BODIES_RESPONSE_BYTES).expect("budget");
-    let blocks = 100usize;
-    let total = (budget - blocks) / each;
-    assert!(
-        total >= blocks,
-        "a minimum skeleton is smaller than the budget"
-    );
-    let base = total / blocks;
-    let extra = total % blocks;
-    let bodies = (0..blocks)
-        .map(|i| {
-            let n = base + usize::from(i < extra);
-            BlockBody {
-                block: vec![0x11],
-                txs: vec![skeleton.clone(); n],
-                bundle_references: Vec::new(),
-                bundle_bodies: Vec::new(),
-            }
-        })
-        .collect::<Vec<_>>();
-    let charged: usize = bodies.iter().map(body_budget_bytes).sum();
-    assert!(charged <= budget);
-    assert!(budget - charged < each);
-    let msg = ResponseBodies {
-        bodies,
-        deferred: Vec::new(),
-        missed_ids: Vec::new(),
-    };
-    let bytes = msg.store().expect("an honest maximum stores");
-    assert_eq!(ResponseBodies::decode(&bytes).expect("and decodes"), msg);
+    let each = encoded_body_len(&body(2)) - encoded_body_len(&body(1));
+    for blocks in [1, 100, MAX_BODIES_REQUESTED] {
+        // Each body's share of the budget, less a skeleton for its own
+        // framing: the counts' varints and the block.
+        let share = budget / blocks;
+        let one = body(share / each - 1);
+        assert!(encoded_body_len(&one) <= share);
+        assert!(share - encoded_body_len(&one) < 2 * each);
+        let msg = ResponseBodies {
+            bodies: vec![one; blocks],
+            deferred: Vec::new(),
+            missed_ids: Vec::new(),
+        };
+        let bytes = msg.store().expect("an honest maximum stores");
+        assert_eq!(ResponseBodies::decode(&bytes).expect("and decodes"), msg);
+    }
 }
 
 /// The four chain-sync commands are arms of the one set: each id
@@ -970,9 +1037,15 @@ fn bundle_bodies_ride_a_body_response_up_to_the_section_bound() {
     let bytes = msg.store().expect("encodes");
     let back = ResponseBodies::decode(&bytes).expect("decodes");
     assert_eq!(back.bodies[0].bundle_bodies, body.bundle_bodies);
+    let bare = BlockBody {
+        bundle_bodies: Vec::new(),
+        ..back.bodies[0].clone()
+    };
+    // The key and its length byte (14), the tag, the count, and each body
+    // behind a one-byte length.
     assert_eq!(
-        body_budget_bytes(&back.bodies[0]),
-        back.bodies[0].block.len() + 2 + 81,
+        encoded_body_len(&back.bodies[0]),
+        encoded_body_len(&bare) + 14 + 1 + 1 + (1 + 40) + (1 + 41),
         "the bodies count toward the response budget"
     );
 

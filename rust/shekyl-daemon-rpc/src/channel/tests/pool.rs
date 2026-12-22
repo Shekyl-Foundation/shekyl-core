@@ -20,6 +20,7 @@ use serde_json::json;
 use shekyl_rpc_channel::handshake::StaticKeypair;
 use shekyl_rpc_grants::{GrantSet, Preset};
 use shekyl_rpc_transport::channel as client;
+use shekyl_rpc_types::method::CALL_WITHIN;
 use shekyl_rpc_types::wire::rpc::CeilingWord;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
@@ -46,7 +47,10 @@ async fn the_pool_reuses_its_sessions_and_waits_at_its_cap() {
     for _ in 0..2 {
         let mut lent = pool.lend().await.expect("a session");
         lent.session()
-            .post(br#"{"jsonrpc":"2.0","id":1,"method":"version","params":{}}"#.to_vec())
+            .post(
+                br#"{"jsonrpc":"2.0","id":1,"method":"version","params":{}}"#.to_vec(),
+                CALL_WITHIN,
+            )
             .await
             .expect("an answer");
         pool.give_back(lent);
@@ -116,7 +120,7 @@ async fn a_renewed_pool_lends_no_old_session_and_stays_inside_the_cap() {
         async move {
             let mut lent = pool.lend().await.expect("a session");
             lent.session()
-                .confirm()
+                .confirm(CALL_WITHIN)
                 .await
                 .expect("admitted, inside the cap");
             lent
@@ -213,7 +217,7 @@ async fn a_session_no_lend_takes_is_closed_and_its_place_comes_back() {
 pub(super) async fn admitted_lend(pool: Arc<client::Pool>) -> client::Lent {
     let mut lent = pool.lend().await.expect("a session");
     lent.session()
-        .confirm()
+        .confirm(CALL_WITHIN)
         .await
         .expect("admitted, inside the cap");
     lent
@@ -454,6 +458,100 @@ async fn a_node_that_never_answers_does_not_hold_the_kept_session() {
         client::ChannelFault::TimedOut
     );
     assert_eq!(pool.stopped(), None, "a silent node is not a refusal");
+}
+
+/// **Every way a client sends a request on a channel names a limit, and
+/// ends at it** (`RPC_CHANNEL.md` `RT-O38`, `RT-O39`; `RT-W16` step 1). The
+/// node here completes the handshake, takes each request and never answers.
+/// The ways are the pool's two, [`client::Pool::post`] for a wallet and
+/// [`client::Pool::send`] for the tunnel, and a session's own three, which
+/// only a test can reach. The pool's opener is the sixth, with a bound of
+/// its own (`a_node_that_never_answers_does_not_hold_the_kept_session`).
+///
+/// Each takes a key of its own: the node counts a session it has not
+/// answered, and five on one key would wait at the cap, not at the limit.
+/// Red edit: send in `Session::send` with no timeout, and the first of
+/// these is still waiting when the test's bound ends.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn no_request_waits_past_its_limit_on_a_node_that_never_answers() {
+    const LIMIT: Duration = Duration::from_millis(300);
+    const VERSION: &[u8] = br#"{"jsonrpc":"2.0","id":1,"method":"version","params":{}}"#;
+    let served = Served::start_with(
+        false,
+        shekyl_rpc_channel::deadline::HANDSHAKE_DEADLINE,
+        |router| {
+            router.layer(axum::middleware::from_fn(
+                |_: axum::extract::Request, _: axum::middleware::Next| {
+                    std::future::pending::<axum::response::Response>()
+                },
+            ))
+        },
+    )
+    .await;
+    let pool = || {
+        let key = StaticKeypair::generate().unwrap();
+        served.enroll(&key, &[CeilingWord::View]);
+        pool_to(&served, key, Preset::View.grants())
+    };
+    let request = || {
+        hyper::Request::post("/json_rpc")
+            .header("content-type", "application/json")
+            .body(hyper::body::Bytes::from_static(VERSION))
+            .unwrap()
+    };
+    /// The longest a path may take. It is under every other timer a path
+    /// could end at instead, the shortest being the handshake's message-1
+    /// deadline: a path that ends inside it ended at `LIMIT`.
+    const SOON: Duration = Duration::from_secs(3);
+    const { assert!(SOON.as_secs() < shekyl_rpc_channel::deadline::MESSAGE1_DEADLINE.as_secs()) };
+    /// The fault a path ended with, which it must reach inside `SOON`.
+    async fn ended<T>(
+        path: &str,
+        call: impl std::future::Future<Output = Result<T, client::ChannelFault>>,
+    ) -> client::ChannelFault {
+        match tokio::time::timeout(SOON, call).await {
+            Ok(Err(fault)) => fault,
+            Ok(Ok(_)) => panic!("{path}: a node that never answers answered"),
+            Err(_) => panic!("{path}: still waiting {SOON:?} in, at a limit of {LIMIT:?}"),
+        }
+    }
+    let budget = client::ChannelFault::Budget;
+
+    let wallet = pool();
+    assert_eq!(
+        ended("Pool::post", wallet.post(VERSION.to_vec(), LIMIT)).await,
+        budget
+    );
+    let tunnel = pool();
+    assert_eq!(
+        ended("Pool::send", tunnel.send(request(), LIMIT)).await,
+        budget
+    );
+    let own = pool();
+    let mut lent = own.lend().await.expect("a session");
+    assert_eq!(
+        ended("Session::confirm", lent.session().confirm(LIMIT)).await,
+        budget
+    );
+    let own = pool();
+    let mut lent = own.lend().await.expect("a session");
+    assert_eq!(
+        ended(
+            "Session::post",
+            lent.session().post(VERSION.to_vec(), LIMIT)
+        )
+        .await,
+        budget
+    );
+    let own = pool();
+    let mut lent = own.lend().await.expect("a session");
+    assert_eq!(
+        ended("Session::send", lent.session().send(request(), LIMIT)).await,
+        budget
+    );
+    for stopped in [&wallet, &tunnel, &own] {
+        assert_eq!(stopped.stopped(), None, "a silent node is not a refusal");
+    }
 }
 
 /// A call outlives its bound: a call the node answers only when the test
@@ -794,7 +892,7 @@ async fn a_failed_streams_connection_is_read_until_the_node_has_closed() {
     .await
     .expect("http");
     session
-        .post(SLOW_CALL.to_vec())
+        .post(SLOW_CALL.to_vec(), CALL_WITHIN)
         .await
         .expect_err("the stream fails at its idle, under the call");
     drop(session);
@@ -846,7 +944,7 @@ async fn a_revocation_stops_the_pool_and_it_does_not_dial_again() {
                     br#"{"jsonrpc":"2.0","id":1,"method":"version","params":{}}"#,
                 ))
                 .unwrap();
-            pool.send(request).await
+            pool.send(request, CALL_WITHIN).await
         }
     };
     call().await.expect("an enrolled key is served");
@@ -1044,7 +1142,7 @@ async fn a_session_handed_before_a_renewal_is_not_lent() {
         .expect("the waiting lend is served")
         .expect("a session of the new generation");
     lent.session()
-        .confirm()
+        .confirm(CALL_WITHIN)
         .await
         .expect("admitted, inside the cap");
     assert_eq!(
@@ -1094,7 +1192,7 @@ async fn a_session_the_node_closes_after_its_hand_off_is_not_lent() {
         .expect("the waiting lend is served")
         .expect("a new session");
     lent.session()
-        .confirm()
+        .confirm(CALL_WITHIN)
         .await
         .expect("admitted, inside the cap");
     assert_eq!(

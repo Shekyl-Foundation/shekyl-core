@@ -61,7 +61,7 @@ use std::task::{ready, Context, Poll};
 use std::time::Duration;
 
 use shekyl_noise::{
-    ClassId, ClassedError, ClassedOpener, ClassedSealer, RecvDirection, SendDirection,
+    ClassId, ClassedError, ClassedOpener, ClassedSealer, Record, RecvDirection, SendDirection,
 };
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::time::{sleep, Sleep};
@@ -94,9 +94,19 @@ pub const RECORD_IDLE: Duration = Duration::from_secs(60 * 60);
 /// How much the adapter asks of the transport at once when reading.
 const READ_CHUNK: usize = 16 * 1024;
 
-/// Empty records opened in one read before the read yields, so a run of
-/// them cannot hold the task.
+/// Records that deliver nothing (padding, progress records) opened in one
+/// read before the read yields, so a run of them cannot hold the task.
 const EMPTY_RECORDS_PER_POLL: usize = 2;
+
+/// What is at the front of the read buffer.
+enum Front {
+    /// A data record, opened and taken off the buffer.
+    Data(ClassId, Zeroizing<Vec<u8>>),
+    /// A progress record, taken where one may come. It delivers nothing.
+    Progress,
+    /// Not a whole record yet.
+    Short,
+}
 
 /// The switch a client sets before a submission is classified.
 ///
@@ -263,6 +273,19 @@ pub struct RecordStream<T> {
     read_stall: Duration,
     read_wait: Option<Pin<Box<Sleep>>>,
     read_wait_for: Duration,
+    /// How long this side waits in silence for an answer it is owed, when
+    /// its peer sends progress records ([`Self::expect_progress`]). `None`
+    /// reads none: a progress record is then refused wherever it comes.
+    progress: Option<Duration>,
+    /// This side has sent a record and the answer's first record has not
+    /// come. A progress record may come only here.
+    owed: bool,
+    /// The reader's waker at its last pending read, woken when `owed`
+    /// turns so the reader arms the limit that now applies.
+    read_waker: Option<std::task::Waker>,
+    /// The record in `out` is one of this side's message: when it has left,
+    /// an answer is owed.
+    out_asks: bool,
     write_wait: Option<Pin<Box<Sleep>>>,
     write_wait_for: Duration,
     #[cfg(test)]
@@ -341,6 +364,10 @@ impl<T: AsyncRead + AsyncWrite + Unpin> RecordStream<T> {
             read_stall,
             read_wait: None,
             read_wait_for: RECORD_IDLE,
+            progress: None,
+            owed: false,
+            read_waker: None,
+            out_asks: false,
             write_wait: None,
             write_wait_for: WRITE_STALL,
             #[cfg(test)]
@@ -386,6 +413,22 @@ impl<T: AsyncRead + AsyncWrite + Unpin> RecordStream<T> {
     /// still fails at the read stall the stream was given.
     pub fn set_idle(&mut self, idle: Duration) {
         self.idle = idle;
+    }
+
+    /// Read the peer's progress records (`RPC_CHANNEL.md` `RT-O38`), and
+    /// end the session when an answer this side is owed is `missed` in
+    /// coming with no record at all. The caller is a client whose node
+    /// sends them; a node never calls this, since a client sends none.
+    ///
+    /// A progress record yields no bytes and restarts the wait. It may come
+    /// only while an answer is owed: after this side has sent a record and
+    /// before the answer's first record. Anywhere else it ends the session,
+    /// as a record out of place does. It does not begin the answer.
+    ///
+    /// The limit runs only while an answer is owed. A session with nothing
+    /// asked waits its idle, as before.
+    pub fn expect_progress(&mut self, missed: Duration) {
+        self.progress = Some(missed);
     }
 
     /// The transport, once this stream's session is over. Nothing more is
@@ -435,18 +478,26 @@ impl<T: AsyncRead + AsyncWrite + Unpin> RecordStream<T> {
         if self.ahead.is_some() {
             return Poll::Ready(Ok(PeerEnd::Ahead));
         }
+        let mut empty_run = 0;
         while !self.peer_closed && !self.eof {
             match self.open_buffered()? {
                 // The close, where a sender may close. Anywhere else the
                 // shape refuses it, as a read would.
-                Some((CLOSE_CLASS, payload)) if payload.is_empty() => {
+                Front::Data(CLOSE_CLASS, payload) if payload.is_empty() => {
                     self.peer_closed = self.admit_shape(CLOSE_CLASS, 0)?;
                 }
-                Some(early) => {
-                    self.ahead = Some(early);
+                Front::Data(class, payload) => {
+                    self.ahead = Some((class, payload));
                     return Poll::Ready(Ok(PeerEnd::Ahead));
                 }
-                None => ready!(self.poll_fill(cx))?,
+                Front::Progress => {
+                    empty_run += 1;
+                    if empty_run >= EMPTY_RECORDS_PER_POLL {
+                        cx.waker().wake_by_ref();
+                        return Poll::Pending;
+                    }
+                }
+                Front::Short => ready!(self.poll_fill(cx))?,
             }
         }
         Poll::Ready(Ok(PeerEnd::Ended))
@@ -462,6 +513,13 @@ impl<T: AsyncRead + AsyncWrite + Unpin> RecordStream<T> {
     #[must_use]
     pub fn inbound_shape(&self) -> InboundShape {
         self.shape.clone()
+    }
+
+    /// How many bytes the stream has read off the transport and not yet
+    /// opened.
+    #[cfg(test)]
+    pub(crate) fn unread_wire(&self) -> usize {
+        self.wire_len
     }
 
     #[cfg(test)]
@@ -538,6 +596,9 @@ impl<T: AsyncRead + AsyncWrite + Unpin> RecordStream<T> {
         }
         self.out.clear();
         self.out_pos = 0;
+        if std::mem::take(&mut self.out_asks) {
+            self.set_owed(true);
+        }
         Poll::Ready(Ok(()))
     }
 
@@ -557,6 +618,9 @@ impl<T: AsyncRead + AsyncWrite + Unpin> RecordStream<T> {
         #[cfg(test)]
         self.note_sent(plan.class, wire.len());
         self.install_out(wire);
+        // An answer is owed once this record has left, not before: see
+        // `poll_drain`.
+        self.out_asks = true;
         Ok(())
     }
 
@@ -572,6 +636,30 @@ impl<T: AsyncRead + AsyncWrite + Unpin> RecordStream<T> {
         self.out_pos = 0;
         // Whatever this side sends ends the peer's message before it.
         self.frame.sent();
+    }
+
+    /// An answer is owed, or its first record has come. The wait a pending
+    /// read armed is dropped and the reader woken to arm the one that
+    /// applies now.
+    ///
+    /// Every record this side sends starts the wait again, not only the
+    /// first: the node sends no progress record until it has the whole
+    /// request, so a request of many records is silent for as long as it
+    /// takes to leave, and that silence is this side's own. For the same
+    /// reason the wait starts when a record has left for the transport
+    /// ([`Self::poll_drain`]), not when it is sealed: a record that is slow
+    /// to leave is not the node's silence either.
+    fn set_owed(&mut self, owed: bool) {
+        if !owed && !self.owed {
+            return;
+        }
+        self.owed = owed;
+        if self.progress.is_some() {
+            self.read_wait = None;
+            if let Some(reader) = self.read_waker.take() {
+                reader.wake();
+            }
+        }
     }
 
     /// The message's last record has left: count it and go idle.
@@ -721,6 +809,9 @@ impl<T: AsyncRead + AsyncWrite + Unpin> RecordStream<T> {
         match self.frame.admit(class, empty, largest) {
             Ok(Admit::Close) => Ok(true),
             Ok(Admit::Data) => {
+                // The answer has begun: nothing is owed until this side
+                // sends again.
+                self.set_owed(false);
                 if payload_len > 0 && opens {
                     self.origin = self.queued;
                 }
@@ -759,7 +850,18 @@ impl<T: AsyncRead + AsyncWrite + Unpin> RecordStream<T> {
             }
             let next = match self.ahead.take() {
                 Some(early) => Some(early),
-                None => self.open_buffered()?,
+                None => match self.open_buffered()? {
+                    Front::Data(class, payload) => Some((class, payload)),
+                    Front::Progress => {
+                        empty_run += 1;
+                        if empty_run >= EMPTY_RECORDS_PER_POLL {
+                            cx.waker().wake_by_ref();
+                            return Poll::Pending;
+                        }
+                        continue;
+                    }
+                    Front::Short => None,
+                },
             };
             if let Some((class, payload)) = next {
                 let payload_len = payload.len();
@@ -790,8 +892,40 @@ impl<T: AsyncRead + AsyncWrite + Unpin> RecordStream<T> {
         }
     }
 
-    /// Open the record at the front of the buffer, once all of it is there.
-    fn open_buffered(&mut self) -> io::Result<Option<(ClassId, Zeroizing<Vec<u8>>)>> {
+    /// Open the record at the front of the buffer, once all of it is
+    /// there. One record for each call: a progress record restarts the wait
+    /// for the answer and delivers nothing, and the caller counts a run of
+    /// them as it counts padding, so the run cannot hold the task.
+    fn open_buffered(&mut self) -> io::Result<Front> {
+        let Some(record) = self.open_front()? else {
+            return Ok(Front::Short);
+        };
+        match record {
+            Record::Data(opened) => {
+                #[cfg(test)]
+                {
+                    let index = usize::from(opened.class.0);
+                    let mut counters = self.counters.lock().unwrap();
+                    debug_assert!(index < counters.received.len());
+                    counters.received[index] += 1;
+                }
+                Ok(Front::Data(opened.class, Zeroizing::new(opened.payload)))
+            }
+            Record::Progress { .. } => {
+                // Out of place unless an answer is owed and has not begun.
+                if !self.owed {
+                    return Err(shape_refused());
+                }
+                // The peer is alive: the wait for its answer starts again.
+                self.read_wait = None;
+                Ok(Front::Progress)
+            }
+        }
+    }
+
+    /// Open whatever record is at the front of the buffer, once all of it
+    /// is there, and take it off the buffer.
+    fn open_front(&mut self) -> io::Result<Option<Record>> {
         if self.next_len.is_none() && self.wire_len > 0 {
             let header = self.wire[0];
             self.next_len = Some(self.recv.record_len(header).map_err(read_error)?);
@@ -799,21 +933,23 @@ impl<T: AsyncRead + AsyncWrite + Unpin> RecordStream<T> {
         if self.next_len.is_none_or(|len| self.wire_len < len) {
             return Ok(None);
         }
-        let opened = self
-            .recv
-            .open(&self.wire[..self.wire_len])
-            .map_err(read_error)?;
-        self.wire.copy_within(opened.consumed..self.wire_len, 0);
-        self.wire_len -= opened.consumed;
-        self.next_len = None;
-        #[cfg(test)]
-        {
-            let index = usize::from(opened.class.0);
-            let mut counters = self.counters.lock().unwrap();
-            debug_assert!(index < counters.received.len());
-            counters.received[index] += 1;
+        let wire = &self.wire[..self.wire_len];
+        // A side that expects no progress record opens every record as
+        // data, where one is refused by the opener itself.
+        let record = if self.progress.is_some() {
+            self.recv.open_record(wire)
+        } else {
+            self.recv.open(wire).map(Record::Data)
         }
-        Ok(Some((opened.class, Zeroizing::new(opened.payload))))
+        .map_err(read_error)?;
+        let consumed = match &record {
+            Record::Data(opened) => opened.consumed,
+            Record::Progress { consumed } => *consumed,
+        };
+        self.wire.copy_within(consumed..self.wire_len, 0);
+        self.wire_len -= consumed;
+        self.next_len = None;
+        Ok(Some(record))
     }
 
     /// Read what the transport has, or learn that it has ended.
@@ -871,7 +1007,12 @@ impl<T: AsyncRead + AsyncWrite + Unpin> RecordStream<T> {
         if self.wire_len > 0 || self.next_len.is_some() {
             self.read_stall
         } else {
-            self.idle
+            match self.progress {
+                // Silence while an answer is owed. Never longer than the
+                // idle the session has anyway.
+                Some(missed) if self.owed => missed.min(self.idle),
+                _ => self.idle,
+            }
         }
     }
 }
@@ -945,6 +1086,9 @@ impl<T: AsyncRead + AsyncWrite + Unpin> AsyncRead for RecordStream<T> {
         let this = self.get_mut();
         let result = this.read_step(cx, buf);
         if matches!(result, Poll::Pending) {
+            if this.progress.is_some() {
+                this.read_waker = Some(cx.waker().clone());
+            }
             let limit = this.read_limit();
             if let Poll::Ready(timed_out) = poll_deadline(
                 &mut this.read_wait,

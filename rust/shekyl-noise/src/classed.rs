@@ -26,6 +26,12 @@
 //!   0 is a valid record. A receiver refuses a record whose occupancy
 //!   overruns its class or whose pad is not zero, so one payload has one
 //!   encoding.
+//! - **The progress record** is the one plaintext that carries no payload
+//!   and is not occupancy 0: occupancy [`PROGRESS_OCCUPANCY`] in the
+//!   smallest class, every byte after it zero (`RPC_CHANNEL.md` `RT-O38`).
+//!   No payload has that occupancy, since no class holds that many bytes.
+//!   It is its own outcome of opening ([`Record::Progress`]), read only
+//!   where the caller says one may come ([`ClassedOpener::open_record`]).
 //!
 //! There are two types, one per direction (close-out F3, 2026-10-22): a
 //! [`ClassedSealer`] over a [`SendDirection`] and a [`ClassedOpener`] over a
@@ -60,6 +66,12 @@ pub const HEADER_LEN: usize = 1;
 /// The occupancy at the front of every plaintext: how many payload bytes
 /// follow, the rest being pad.
 pub const OCCUPANCY_LEN: usize = 2;
+
+/// The occupancy of a progress record (`RPC_CHANNEL.md` `RT-O38`): the
+/// largest value the field holds. A payload's occupancy is at most
+/// [`MAX_RECORD_PLAINTEXT`] less [`OCCUPANCY_LEN`], so this value and the
+/// one below it name no payload. The one below it stays refused.
+pub const PROGRESS_OCCUPANCY: u16 = u16::MAX;
 
 /// The largest plaintext one record carries, occupancy included.
 pub const MAX_RECORD_PLAINTEXT: usize = u16::MAX as usize;
@@ -153,6 +165,12 @@ impl ClassTable {
         u8::try_from(index).ok().map(ClassId)
     }
 
+    /// The smallest class: the first row, since the lengths increase.
+    #[must_use]
+    pub const fn smallest(&self) -> ClassId {
+        ClassId(0)
+    }
+
     /// The largest class.
     #[must_use]
     pub fn largest(&self) -> ClassId {
@@ -196,6 +214,20 @@ impl std::fmt::Display for ClassedError {
 }
 
 impl std::error::Error for ClassedError {}
+
+/// What opening a record can yield where a progress record may come
+/// ([`ClassedOpener::open_record`]).
+#[derive(Debug, Eq, PartialEq)]
+pub enum Record {
+    /// A payload, which may be empty.
+    Data(Opened),
+    /// A progress record: the sender is alive and has nothing to say yet.
+    /// It carries nothing.
+    Progress {
+        /// How many wire bytes it took; the next record starts after them.
+        consumed: usize,
+    },
+}
 
 /// One opened record. Its `Debug` shows the payload's length, never its
 /// bytes: they are channel plaintext.
@@ -295,7 +327,7 @@ fn open_next(
     table: &ClassTable,
     header_key: &mut HeaderKey,
     wire: &[u8],
-) -> Result<Opened, ClassedError> {
+) -> Result<Record, ClassedError> {
     let header = *wire.first().ok_or(ClassedError::Truncated)?;
     let (class, len) = announced(direction, table, header_key, header)?;
     let record = wire.get(..len).ok_or(ClassedError::Truncated)?;
@@ -306,18 +338,43 @@ fn open_next(
     let Some((occupancy_bytes, body)) = plaintext.split_first_chunk::<OCCUPANCY_LEN>() else {
         return Err(ClassedError::Refused);
     };
-    let occupancy = usize::from(u16::from_le_bytes(*occupancy_bytes));
+    let occupancy = u16::from_le_bytes(*occupancy_bytes);
+    if occupancy == PROGRESS_OCCUPANCY {
+        // One encoding: the smallest class, and nothing after the
+        // occupancy. The value in a larger class is no record.
+        if class != table.smallest() || body.iter().any(|&b| b != 0) {
+            return Err(ClassedError::Refused);
+        }
+        return Ok(Record::Progress { consumed: len });
+    }
     let (payload, pad) = body
-        .split_at_checked(occupancy)
+        .split_at_checked(usize::from(occupancy))
         .ok_or(ClassedError::Refused)?;
     if pad.iter().any(|&b| b != 0) {
         return Err(ClassedError::Refused);
     }
-    Ok(Opened {
+    Ok(Record::Data(Opened {
         payload: payload.to_vec(),
         class,
         consumed: len,
-    })
+    }))
+}
+
+/// Seal `plaintext`, a whole class's length, as one record of `class`.
+fn seal_plaintext(
+    direction: &mut SendDirection,
+    header_key: &mut HeaderKey,
+    class: ClassId,
+    plaintext: &[u8],
+) -> Result<Vec<u8>, ClassedError> {
+    let header = class.0 ^ header_key.mask(direction);
+    let (ciphertext, _) = direction
+        .seal(plaintext, &[class.0])
+        .map_err(ClassedError::from)?;
+    let mut wire = Vec::with_capacity(HEADER_LEN + ciphertext.len());
+    wire.push(header);
+    wire.extend_from_slice(&ciphertext);
+    Ok(wire)
 }
 
 /// Seal `payload` as one record of `class` with `direction`.
@@ -338,14 +395,7 @@ fn seal_record(
     let mut plaintext = Zeroizing::new(vec![0u8; length]);
     plaintext[..OCCUPANCY_LEN].copy_from_slice(&occupancy.to_le_bytes());
     plaintext[OCCUPANCY_LEN..OCCUPANCY_LEN + payload.len()].copy_from_slice(payload);
-    let header = class.0 ^ header_key.mask(direction);
-    let (ciphertext, _) = direction
-        .seal(&plaintext, &[class.0])
-        .map_err(ClassedError::from)?;
-    let mut wire = Vec::with_capacity(HEADER_LEN + ciphertext.len());
-    wire.push(header);
-    wire.extend_from_slice(&ciphertext);
-    Ok(wire)
+    seal_plaintext(direction, header_key, class, &plaintext)
 }
 
 /// The record framer over a session's [`SendDirection`].
@@ -391,6 +441,28 @@ impl ClassedSealer {
             payload,
         )
     }
+
+    /// Seal one progress record: the smallest class, occupancy
+    /// [`PROGRESS_OCCUPANCY`], and zeros. It carries nothing.
+    ///
+    /// # Errors
+    ///
+    /// [`ClassedError::Poisoned`] when the direction is already dead;
+    /// [`ClassedError::State`] when it cannot advance, which kills it.
+    pub fn seal_progress(&mut self) -> Result<Vec<u8>, ClassedError> {
+        refuse_if_dead(self.direction.is_dead())?;
+        let class = self.table.smallest();
+        let length = self
+            .table
+            .plaintext_len(class)
+            .ok_or(ClassedError::UnknownClass)?;
+        let mut plaintext = vec![0u8; length];
+        plaintext
+            .first_chunk_mut::<OCCUPANCY_LEN>()
+            .ok_or(ClassedError::UnknownClass)?
+            .copy_from_slice(&PROGRESS_OCCUPANCY.to_le_bytes());
+        seal_plaintext(&mut self.direction, &mut self.header_key, class, &plaintext)
+    }
 }
 
 /// The record framer over a session's [`RecvDirection`].
@@ -430,7 +502,10 @@ impl ClassedOpener {
         self.poison_unless_truncated(result.map(|(_, len)| len))
     }
 
-    /// Open the record at the front of `wire`.
+    /// Open the record at the front of `wire`, which must be a payload. A
+    /// progress record here is out of place and is refused: this is the
+    /// opener for a place where the sender owes data, the first record of a
+    /// session among them.
     ///
     /// # Errors
     ///
@@ -439,6 +514,23 @@ impl ClassedOpener {
     /// [`ClassedError::Refused`], [`ClassedError::State`], and
     /// [`ClassedError::Poisoned`] after any of them.
     pub fn open(&mut self, wire: &[u8]) -> Result<Opened, ClassedError> {
+        refuse_if_dead(self.direction.is_dead())?;
+        let result = open_next(&mut self.direction, &self.table, &mut self.header_key, wire)
+            .and_then(|record| match record {
+                Record::Data(opened) => Ok(opened),
+                Record::Progress { .. } => Err(ClassedError::Refused),
+            });
+        self.poison_unless_truncated(result)
+    }
+
+    /// Open the record at the front of `wire`, where a progress record may
+    /// come: a payload or [`Record::Progress`]. Whether one may come at
+    /// this point of the exchange is the caller's rule, not this half's.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::open`], less its refusal of a progress record.
+    pub fn open_record(&mut self, wire: &[u8]) -> Result<Record, ClassedError> {
         refuse_if_dead(self.direction.is_dead())?;
         let result = open_next(&mut self.direction, &self.table, &mut self.header_key, wire);
         self.poison_unless_truncated(result)
@@ -783,6 +875,110 @@ mod tests {
             hex(&digest),
             "c853046b4a0e203a91ccf1ac0be7d607ac98a80fa6fc8e8cb8c98e2c069fabf6"
         );
+    }
+
+    /// Known answer for the progress record, computed independently in
+    /// Python (the same script): record key 0x22..22, nonce 0, class 0,
+    /// occupancy 65,535 little-endian and 510 zeros. It opens as progress,
+    /// and consumes its 529 bytes.
+    #[test]
+    fn the_progress_record_matches_an_independent_implementation() {
+        let (mut send, mut recv) = pair();
+        let wire = send.seal_progress().unwrap();
+        assert_eq!(wire.len(), 529);
+        assert_eq!(wire[0], 0xc1);
+        assert_eq!(
+            hex(&wire[wire.len() - 16..]),
+            "b02f494d52c24e93f60b971a6e48a5e5"
+        );
+        let digest = <blake2::Blake2s256 as blake2::Digest>::digest(&wire);
+        assert_eq!(
+            hex(&digest),
+            "a3fe7318f98e16efb5961c71e9846f06717ae8f29aa023cd7a61b6a9a329a84e"
+        );
+        assert_eq!(
+            recv.open_record(&wire),
+            Ok(Record::Progress { consumed: 529 })
+        );
+    }
+
+    /// A plaintext of `class` with `occupancy` in front and `body` after
+    /// it, sealed as it stands: what a sender that is not this crate could
+    /// put on the wire.
+    fn sealed_raw(send: &mut ClassedSealer, class: ClassId, occupancy: u16, tail: u8) -> Vec<u8> {
+        let length = send.table.plaintext_len(class).unwrap();
+        let mut plaintext = vec![0u8; length];
+        plaintext[..OCCUPANCY_LEN].copy_from_slice(&occupancy.to_le_bytes());
+        plaintext[length - 1] = tail;
+        seal_plaintext(&mut send.direction, &mut send.header_key, class, &plaintext).unwrap()
+    }
+
+    /// Progress records and payloads interleave on one direction, each
+    /// opened as what it is, and an empty payload is still a payload.
+    #[test]
+    fn a_progress_record_is_neither_a_payload_nor_an_empty_one() {
+        let (mut send, mut recv) = pair();
+        let wires = [
+            send.seal_progress().unwrap(),
+            send.seal(ClassId(0), b"").unwrap(),
+            send.seal_progress().unwrap(),
+            send.seal(ClassId(1), b"answer").unwrap(),
+        ];
+        assert!(matches!(
+            recv.open_record(&wires[0]),
+            Ok(Record::Progress { consumed: 529 })
+        ));
+        let Ok(Record::Data(empty)) = recv.open_record(&wires[1]) else {
+            panic!("an empty payload is data");
+        };
+        assert!(empty.payload.is_empty());
+        assert!(matches!(
+            recv.open_record(&wires[2]),
+            Ok(Record::Progress { .. })
+        ));
+        let Ok(Record::Data(answer)) = recv.open_record(&wires[3]) else {
+            panic!("a payload is data");
+        };
+        assert_eq!(answer.payload, b"answer");
+    }
+
+    /// The value means progress in one encoding only. In either larger
+    /// class it is refused; with a byte set after it, it is refused; and
+    /// the value below it, which names no payload either, is refused in
+    /// every class. Each refusal poisons. Red edit: accept the value in any
+    /// class, or skip the check of what follows it.
+    #[test]
+    fn the_progress_value_is_refused_anywhere_but_its_one_encoding() {
+        let below = PROGRESS_OCCUPANCY - 1;
+        let cases = [
+            (ClassId(1), PROGRESS_OCCUPANCY, 0),
+            (ClassId(2), PROGRESS_OCCUPANCY, 0),
+            (ClassId(0), PROGRESS_OCCUPANCY, 1),
+            (ClassId(0), below, 0),
+            (ClassId(1), below, 0),
+            (ClassId(2), below, 0),
+        ];
+        for (class, occupancy, tail) in cases {
+            let (mut send, mut recv) = pair();
+            let wire = sealed_raw(&mut send, class, occupancy, tail);
+            assert_eq!(
+                recv.open_record(&wire),
+                Err(ClassedError::Refused),
+                "{class:?} {occupancy} {tail}"
+            );
+            assert!(recv.into_direction().is_dead());
+        }
+    }
+
+    /// Where the sender owes data, a progress record is out of place:
+    /// [`ClassedOpener::open`] refuses it and the direction is dead. Red
+    /// edit: let `open` return an empty payload for one.
+    #[test]
+    fn a_progress_record_where_data_is_owed_is_refused() {
+        let (mut send, mut recv) = pair();
+        let wire = send.seal_progress().unwrap();
+        assert_eq!(recv.open(&wire), Err(ClassedError::Refused));
+        assert!(recv.into_direction().is_dead());
     }
 
     /// Two records back to back in one buffer: each open consumes exactly
