@@ -216,7 +216,7 @@ fn step() -> Step {
         }
         [first, eves @ ..] if first == VERIFY && !eves.is_empty() => Step::Verify(eves.to_vec()),
         _ => panic!(
-            "pb_d1 takes `whole`, `section`, `{EVES}`, `{SEALS}`, or `{SNAPSHOT}` or \
+            "pb_d1 takes `corpus <file>`, `whole`, `section`, `{EVES}`, `{SEALS}`, or `{SNAPSHOT}` or \
              `{VERIFY}` and one or more snapshot events, got {named:?}"
         ),
     }
@@ -495,22 +495,47 @@ fn runtime() -> tokio::runtime::Runtime {
         .expect("a runtime for the snapshots' replays")
 }
 
+/// Check the process that will actually replay and measure the block. The
+/// floor runner sets up its scope and temporary store before launching us.
+fn require_floor_environment() {
+    let membership = std::fs::read_to_string("/proc/self/cgroup").expect("read the bench cgroup");
+    let group = membership
+        .lines()
+        .find_map(|line| line.strip_prefix("0::/"))
+        .expect("the floor bench requires a cgroup v2 scope");
+    let limit = std::path::Path::new("/sys/fs/cgroup")
+        .join(group)
+        .join("memory.max");
+    let limit = std::fs::read_to_string(limit).expect("read the bench scope's memory.max");
+    assert_eq!(
+        limit.trim().parse::<u64>().ok(),
+        Some(4 * 1024_u64.pow(3)),
+        "run the timed bench in a scope with MemoryMax=4G (found {})",
+        limit.trim()
+    );
+
+    let mount = std::process::Command::new("findmnt")
+        .args(["-no", "FSTYPE", "-T"])
+        .arg(tempfile::env::temp_dir())
+        .output()
+        .expect("identify the file system holding the temporary store");
+    assert!(mount.status.success(), "findmnt could not identify TMPDIR");
+    let fstype = std::str::from_utf8(&mount.stdout)
+        .expect("file system type")
+        .trim();
+    assert!(
+        !matches!(fstype, "" | "ramfs" | "tmpfs"),
+        "set TMPDIR to a directory on the measured storage"
+    );
+}
+
 fn main() {
-    let pass = match step() {
+    let step = step();
+    if matches!(step, Step::Pass(_) | Step::Corpus(_)) {
+        require_floor_environment();
+    }
+    let pass = match step {
         Step::Corpus(path) => {
-            let mount = std::process::Command::new("findmnt")
-                .args(["-no", "FSTYPE", "-T"])
-                .arg(std::env::temp_dir())
-                .output()
-                .expect("identify the file system holding the temporary store");
-            assert!(mount.status.success(), "findmnt could not identify TMPDIR");
-            let fstype = std::str::from_utf8(&mount.stdout)
-                .expect("file system type")
-                .trim();
-            assert!(
-                !matches!(fstype, "" | "ramfs" | "tmpfs"),
-                "set TMPDIR to a directory on the measured storage"
-            );
             let corpus = std::fs::read(path).expect("an extend-only block-path corpus");
             let (mut chain, subject) = BlockPath::replayed(&corpus);
             drop(corpus);
