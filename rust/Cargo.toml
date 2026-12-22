@@ -848,9 +848,12 @@ toml = { version = "1.2", default-features = false, features = ["std", "serde", 
 # `[patch]`: 0.5.1 carries the fixes the Shekyl fork of 0.5.0 did
 # (GHSA-76g4-mq38-7mcv, no conditional branch on a secret coefficient under
 # `overflow-checks = true`; GHSA-qm6h-6xvj-x26r, inv_ntt reduces its own
-# input), so the fork is retired.
+# input), so the fork is retired. Checked again for fips204 at 0.5.2: the
+# crates.io package is tag v0.5.2 (efc34cf316) file for file, `traits.rs`
+# is unchanged from 0.5.1, `DummyRng` still at `traits.rs:391`; 0.5.2 hides
+# the sign masks from the optimizer (RUSTSEC-2026-0707, GHSA-p9j3-gfcv-m6fg).
 fips203 = "=0.5.0"
-fips204 = "=0.5.1"
+fips204 = "=0.5.2"
 fips205 = "=0.5.0"
 
 # `kameo` actor framework — pinned per the 2026-04-27 *Engine binary

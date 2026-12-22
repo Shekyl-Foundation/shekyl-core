@@ -22,6 +22,8 @@ use shekyl_types::{TxHash, UnixSeconds};
 fn at(run: &SimParams) -> FeePoint<'_> {
     let params = run.economic();
     FeePoint {
+        #[cfg(test)]
+        floor: crate::fee_model::Floor::Current,
         already_generated: 0,
         volume: TxVolume::per_block(params.tx_volume_baseline),
         long_term_median: params.full_reward_zone,

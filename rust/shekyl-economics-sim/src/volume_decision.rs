@@ -159,7 +159,7 @@ fn cases() -> Vec<(Economy, PathKind)> {
 
 // Keep the horizon with the zone. The two intermediate points extend
 // the zone comparison only, so do not project them into the tail.
-fn places_for_j(base: &SimParams) -> [(Place, u64); 5] {
+pub(super) fn places_for_j(base: &SimParams) -> [(Place, u64); 5] {
     let spends = |n| spend_zone_bytes(reference_spend_weight(base), n);
     [
         ("Inherited", INHERITED_ZONE, 3000, HORIZON_YEARS),

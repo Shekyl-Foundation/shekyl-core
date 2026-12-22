@@ -63,10 +63,10 @@ fips203-0.5.0/src/ml_kem.rs:110	705198db4c6f	decaps_internal: bounds check of `d
 fips203-0.5.0/src/ml_kem.rs:113	5db5e7397e47	decaps_internal: bounds check of `dk[768*K+64..768*K+96]` (fixed length, constant for a valid key); seen in the aarch64 build
 fips203-0.5.0/src/traits.rs:325	bdfec3d1d186	DummyRng::try_fill_bytes: `copy_from_slice` length check (lengths public); seen in the aarch64 build
 fips203-0.5.0/src/helpers.rs:16	cb31fc375b13	ensure!'s error return in DecapsKey::try_from_bytes: its tests are the embedded ek's decode, h(ek) against the stored hash (both public) and the s_hat range check, accumulated over every coefficient without a branch and tested once, so each outcome is the key's validity, constant for every valid key and otherwise the function's own Err; seen in the GUI's MSVC build
-fips204-0.5.1/src/high_low.rs:80	5fd083a4e3e4	the public parameter gamma2 (ML-DSA-44 against 65/87): `if gamma2 & (1 << 17) == 0` in decompose
-fips204-0.5.1/src/helpers.rs:26	a01a4af62da0	is_in_range in bit_unpack: decode validity; on a secret key the outcome is constant for every valid key, otherwise public (a signature)
-fips204-0.5.1/src/helpers.rs:15	cb31fc375b13	ensure!'s error return: its tests are decode validity (sk_decode's s1/s2 range check, bit_unpack's is_in_range), constant for every valid key and otherwise public (a signature), and public lengths (the pre-hash OID and digest, ctx); seen in the GUI's MSVC build, inlined into sk_decode
-fips204-0.5.1/src/helpers.rs:87	979413317c09	bit_length on the fixed security parameters (public, documented in the source)
+fips204-0.5.2/src/high_low.rs:80	5fd083a4e3e4	the public parameter gamma2 (ML-DSA-44 against 65/87): `if gamma2 & (1 << 17) == 0` in decompose
+fips204-0.5.2/src/helpers.rs:26	a01a4af62da0	is_in_range in bit_unpack: decode validity; on a secret key the outcome is constant for every valid key, otherwise public (a signature)
+fips204-0.5.2/src/helpers.rs:15	cb31fc375b13	ensure!'s error return: its tests are decode validity (sk_decode's s1/s2 range check, bit_unpack's is_in_range), constant for every valid key and otherwise public (a signature), and public lengths (the pre-hash OID and digest, ctx); seen in the GUI's MSVC build, inlined into sk_decode
+fips204-0.5.2/src/helpers.rs:97	979413317c09	bit_length on the fixed security parameters (public, documented in the source)
 fips203-0.5.0/src/byte_fns.rs:53	5eeec5ffdd56	loop back-edge over a fixed count (K, the 256 coefficients, the NTT's len/start, byte lengths) or public data (sample_ntt's rejection on rho); a derived Zeroize over a fixed array
 fips203-0.5.0/src/helpers.rs:147	9d2938e8d4e5	loop back-edge over a fixed count (K, the 256 coefficients, the NTT's len/start, byte lengths) or public data (sample_ntt's rejection on rho); a derived Zeroize over a fixed array
 fips203-0.5.0/src/helpers.rs:256	29210643de7c	loop back-edge over a fixed count (K, the 256 coefficients, the NTT's len/start, byte lengths) or public data (sample_ntt's rejection on rho); a derived Zeroize over a fixed array
@@ -85,12 +85,13 @@ fips203-0.5.0/src/sampling.rs:53	b712292f6674	loop back-edge over a fixed count 
 fips203-0.5.0/src/types.rs:12	dd73dcb5ae81	loop back-edge over a fixed count (K, the 256 coefficients, the NTT's len/start, byte lengths) or public data (sample_ntt's rejection on rho); a derived Zeroize over a fixed array
 fips203-0.5.0/src/types.rs:18	dd73dcb5ae81	loop back-edge over a fixed count (K, the 256 coefficients, the NTT's len/start, byte lengths) or public data (sample_ntt's rejection on rho); a derived Zeroize over a fixed array
 fips203-0.5.0/src/types.rs:6	dd73dcb5ae81	loop back-edge over a fixed count (K, the 256 coefficients, the NTT's len/start, byte lengths) or public data (sample_ntt's rejection on rho); a derived Zeroize over a fixed array
-fips204-0.5.1/src/helpers.rs:112	ca1b3e361c13	loop back-edge over a fixed count (K or L, the 256 coefficients)
-fips204-0.5.1/src/helpers.rs:115	833e02d07bcc	loop back-edge over a fixed count (K or L, the 256 coefficients)
-fips204-0.5.1/src/helpers.rs:133	cc5725f51b3d	loop back-edge over a fixed count (K or L, the 256 coefficients)
-fips204-0.5.1/src/helpers.rs:155	dc8187cb6886	loop back-edge over a fixed count (K or L, the 256 coefficients)
-fips204-0.5.1/src/high_low.rs:27	dbf8fe118240	loop back-edge over a fixed count (K or L, the 256 coefficients)
-fips204-0.5.1/src/high_low.rs:31	ac40ddd73f67	loop back-edge over a fixed count (K or L, the 256 coefficients)
+fips204-0.5.2/src/helpers.rs:122	ca1b3e361c13	loop back-edge over a fixed count (K or L, the 256 coefficients)
+fips204-0.5.2/src/helpers.rs:125	833e02d07bcc	loop back-edge over a fixed count (K or L, the 256 coefficients)
+fips204-0.5.2/src/helpers.rs:143	cc5725f51b3d	loop back-edge over a fixed count (K or L, the 256 coefficients)
+fips204-0.5.2/src/helpers.rs:166	dc8187cb6886	loop back-edge over a fixed count (K or L, the 256 coefficients)
+fips204-0.5.2/src/helpers.rs:165	e227d07aa226	loop back-edge of infinity_norm's `for row in w` over the fixed ROW polynomials (K or L), seen in the GUI wallet's MSVC build and the MinGW build at 0.5.2 (read 2026-12-22): the jne's flags come only from `cmp $0x400*ROW, %r9` (0x1800 at six rows), r9 the row offset stepping 0x400 a row, and the coefficient arithmetic between it and :166's back-edge is branch-free, neg_mask's black_box going through a stack slot
+fips204-0.5.2/src/high_low.rs:27	dbf8fe118240	loop back-edge over a fixed count (K or L, the 256 coefficients)
+fips204-0.5.2/src/high_low.rs:31	ac40ddd73f67	loop back-edge over a fixed count (K or L, the 256 coefficients)
 shekyl-helioselene/src/field/verified/invert.rs:193	9508bf7475bf	loop back-edge over a constant count (invert's limb loops) or the public constant exponent's bits (sqrt)
 shekyl-helioselene/src/field/verified/invert.rs:197	6dcc48b22168	loop back-edge over a constant count (invert's limb loops) or the public constant exponent's bits (sqrt)
 shekyl-helioselene/src/field/verified/sqrt.rs:78	3490dad0c522	loop back-edge over a constant count (invert's limb loops) or the public constant exponent's bits (sqrt)
@@ -136,21 +137,21 @@ ff-0.13.1/src/batch.rs:78	746cf79e8d55	loop over the batch (public length)
 ff-0.13.1/src/batch.rs:82	ead924d0b42d	never-taken panic: unwrap of the inverse of a product that skips zero elements, so is never zero
 ff-0.13.1/src/batch.rs:85	d989cd388c2f	reverse loop over the batch (public length)
 fips203-0.5.0/src/lib.rs:1	3c04c282fdfe	MSVC line-table artifact: ml_kem_decaps_internal's slice bounds checks on the stored key's fixed layout and its `?` on decoding results (public ciphertext, valid key), attributed to line 1
-fips204-0.5.1/src/helpers.rs:37	deca1211e0c9	never-taken overflow check in partial_reduce64 (input bound stated by its debug_assert; constant direction)
-fips204-0.5.1/src/helpers.rs:39	deca1211e0c9	never-taken overflow check in partial_reduce64 (constant direction)
-fips204-0.5.1/src/helpers.rs:40	03bd95920b23	never-taken overflow check in partial_reduce64 (constant direction)
-fips204-0.5.1/src/helpers.rs:116	5fb078244748	never-taken overflow check on mat_vec_mul's accumulation of L bounded Montgomery products (constant direction)
+fips204-0.5.2/src/helpers.rs:37	deca1211e0c9	never-taken overflow check in partial_reduce64 (input bound stated by its debug_assert; constant direction)
+fips204-0.5.2/src/helpers.rs:39	deca1211e0c9	never-taken overflow check in partial_reduce64 (constant direction)
+fips204-0.5.2/src/helpers.rs:40	03bd95920b23	never-taken overflow check in partial_reduce64 (constant direction)
+fips204-0.5.2/src/helpers.rs:126	5fb078244748	never-taken overflow check on mat_vec_mul's accumulation of L bounded Montgomery products (constant direction)
 shekyl-helioselene/src/field/verified/pow.rs:29	cedbbb12027b	pow's loop over the exponent's bit iterator (fixed length) and its bounds check; the bits themselves go only through ct_eq/conditional_select; seen in the windows-gnu build
 shekyl-helioselene/src/field/verified/pow.rs:35	3cad9387bd65	pow: `(i + 1) % 4 == 0` on the public loop counter; seen in the windows-gnu build
 shekyl-helioselene/src/field/verified/pow.rs:36	be09da580c23	pow: `i != 3` on the public loop counter; seen in the windows-gnu build
 shekyl-helioselene/src/field/verified/pow.rs:37	37af1af9bd26	pow: `for _ in 0..4` (constant count); seen in the windows-gnu build
 shekyl-helioselene/src/field/verified/pow.rs:43	e5339d831729	pow: the loop exit of the walk over the constant 15-entry window table (the select is `conditional_select`'s masks; constant count)
 shekyl-helioselene/src/field/verified/pow.rs:54	d10b36aa74a5	pow: the end of its window loop over the bits (public counters) and a bounds check; seen in the windows-gnu build
-fips204-0.5.1/src/helpers.rs:25	813d47b4664d	is_in_range: never-taken overflow check negating the public bound `lo`; seen in the windows-gnu build
-fips204-0.5.1/src/high_low.rs:171	04e9647f6c9b	use_hint: called only from verify_internal (public signature and hints); seen in the windows-gnu build
-fips204-0.5.1/src/high_low.rs:177	5fd083a4e3e4	use_hint: on the public parameter set gamma2 and verification data (verify_internal only); seen in the windows-gnu build
-fips204-0.5.1/src/high_low.rs:179	a82f7e543b18	use_hint: on verification data only (verify_internal); seen in the windows-gnu build
-fips204-0.5.1/src/high_low.rs:191	a82f7e543b18	use_hint: on verification data only (verify_internal); seen in the windows-gnu build
+fips204-0.5.2/src/helpers.rs:25	813d47b4664d	is_in_range: never-taken overflow check negating the public bound `lo`; seen in the windows-gnu build
+fips204-0.5.2/src/high_low.rs:173	04e9647f6c9b	use_hint: called only from verify_internal (public signature and hints); seen in the windows-gnu build
+fips204-0.5.2/src/high_low.rs:179	5fd083a4e3e4	use_hint: on the public parameter set gamma2 and verification data (verify_internal only); seen in the windows-gnu build
+fips204-0.5.2/src/high_low.rs:181	a82f7e543b18	use_hint: on verification data only (verify_internal); seen in the windows-gnu build
+fips204-0.5.2/src/high_low.rs:193	a82f7e543b18	use_hint: on verification data only (verify_internal); seen in the windows-gnu build
 fips203-0.5.0/src/byte_fns.rs:0	98c78336612f	byte_encode inlined at k_pke.rs:216 (line 0 in DWARF): cbz on the remaining output length, computed from public slice lengths, leaving the byte-store loop for the bounds-check panic. Public; never taken for valid lengths. aarch64-apple-darwin and aarch64-unknown-linux-gnu, 2026-11-29.
 shekyl-helioselene/src/field/limbs.rs:214	119fe0b5b92f	`from_le_slice`'s `assert_eq!` of the slice's length with the integer's width: every caller passes a fixed-width slice (the halves of a 64-byte array, a `[u8; 32]`); a length, never taken
 shekyl-helioselene/src/field/limbs.rs:507	36fcc98dbd83	`Debug`: the writer's error checks and core's hex digit loop, inlined at this line. It runs only when a value is printed, which discloses the value outright; no production path prints a secret
@@ -159,8 +160,8 @@ shekyl-helioselene/src/field/limbs.rs:509	57d3b15811e2	`Debug`: the writer's err
 # The 1.97.1 read of 2026-12-05 (#1628; CRYPTO_AUDIT.md §5): the lines rustc 1.97.1 moved or newly
 # branches on, read in the release twins of every target. The re-read of 2026-12-08 (CRYPTO_AUDIT.md §5), with the
 # GUI at 1.97.1, removed the rows no release binary branches on, the GUI's MSVC exe included.
-fips204-0.5.1/src/high_low.rs:0	a412cbb7f25f	decompose inlined into use_hint at :168: called only from verify_internal (public signature, hints and public key); line 0 at rustc 1.97.1
-fips204-0.5.1/src/high_low.rs:168	a412cbb7f25f	use_hint's decompose call: called only from verify_internal (public signature, hints and public key); seen in the windows-gnu build
+fips204-0.5.2/src/high_low.rs:0	a412cbb7f25f	decompose inlined into use_hint at :170: called only from verify_internal (public signature, hints and public key); line 0 at rustc 1.97.1
+fips204-0.5.2/src/high_low.rs:170	a412cbb7f25f	use_hint's decompose call: called only from verify_internal (public signature, hints and public key); seen in the windows-gnu build
 fips203-0.5.0/src/helpers.rs:275	e9437dda4903	decompress_vector's loop back-edge (the slice iterator's end test) over the fixed K*256 or 256 coefficients, attributed to the `for` line at rustc 1.97.1; read in k_pke_encrypt and k_pke_decrypt
 fips203-0.5.0/src/helpers.rs:57	ca1b3e361c13	mul_mat_vec's loop back-edge over 0..K (constant; the range iterator's end test), attributed to the `for` line at rustc 1.97.1; seen in the windows-gnu build
 fips203-0.5.0/src/helpers.rs:77	ca1b3e361c13	mul_mat_t_vec's loop back-edge over 0..K (constant; the range iterator's end test), attributed to the `for` line at rustc 1.97.1
@@ -175,5 +176,5 @@ fips203-0.5.0/src/types.rs:87	9948d6464d7e	aarch64, base_mul's overflow-checked 
 # The 0.5.1 read of 2026-12-14 (#1838): the lines 0.5.1 rewrote that a release binary branches on, read
 # in the release twins of every target. Each is a public-count loop or the published hint; none is a
 # coefficient's value.
-fips204-0.5.1/src/helpers.rs:141	db5f627e7b91	loop back-edge of to_mont's outer core::array::from_fn over the fixed L polynomials
-fips204-0.5.1/src/helpers.rs:142	5a9ea85de0a5	loop back-edge of to_mont's core::array::from_fn over the fixed 256 coefficients (partial_reduce64 of the shifted value, branch-free)
+fips204-0.5.2/src/helpers.rs:151	db5f627e7b91	loop back-edge of to_mont's outer core::array::from_fn over the fixed L polynomials
+fips204-0.5.2/src/helpers.rs:152	5a9ea85de0a5	loop back-edge of to_mont's core::array::from_fn over the fixed 256 coefficients (partial_reduce64 of the shifted value, branch-free)
