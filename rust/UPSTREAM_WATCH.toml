@@ -253,7 +253,7 @@ record = "docs/CRYPTOGRAPHIC_INVENTORY.md"
 
 [[dependency]]
 package = "fips204"
-reviewed = "0.5.1"
+reviewed = "0.5.2"
 record = "docs/CRYPTOGRAPHIC_INVENTORY.md"
 
 [[dependency]]
