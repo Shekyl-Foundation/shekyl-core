@@ -22,6 +22,19 @@ const ROOMY: Limits = Limits {
     max_weight: u64::MAX,
 };
 
+/// `MAX_POOL_TXS`, the most hashes a pool refill request (2010) names, is
+/// this crate's limit at the maximum block weight over the lightest
+/// transaction. The wire crate derives it below this one, so the two are
+/// held equal here. Red edit: change the window in either; the request then
+/// refuses a full pool's ids, or admits more than a pool holds.
+#[test]
+fn the_refill_requests_count_is_this_limit_at_the_maximum_block_weight() {
+    use shekyl_wire::transaction::weight::{MAX_POOL_TXS, MIN_TX_WEIGHT};
+    let limit = Limits::of_block_limit(shekyl_economics::BLOCK_WEIGHT_MAX_BYTES).max_weight;
+    let lightest = u64::try_from(MIN_TX_WEIGHT).expect("fits");
+    assert_eq!(limit / lightest, u64::try_from(MAX_POOL_TXS).expect("fits"));
+}
+
 /// An empty pool under `limits`. `_name` names the test's pool.
 fn pool(_name: &str, limits: Limits) -> Pool {
     Pool::with_limits(limits, shekyl_chain_rules::HARNESS_NETWORK_ID)

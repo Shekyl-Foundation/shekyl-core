@@ -67,7 +67,8 @@ mod hash;
 pub(crate) const READ_LEN_CAP: usize = 1_000_000;
 
 pub use block::{
-    identity_of_pow_blob, BlobOffsets, Block, BlockHeader, PowBlob, MIN_POW_BLOB_SIZE,
+    identity_of_pow_blob, BlobOffsets, Block, BlockHeader, PowBlob, MIN_BLOCK_BLOB_SIZE,
+    MIN_POW_BLOB_SIZE,
 };
 pub use sync_body::{BlockBody, BoundBody, BoundTx, SkeletonTx, SpendOperands, TxBody};
 pub use transaction::{
