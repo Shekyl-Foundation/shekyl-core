@@ -1,6 +1,6 @@
-# Link layer: cell layout and receive-state table (draft 2, 2026-12-06)
+# Link layer: cell layout and receive-state table (draft 3, 2026-12-21)
 
-**Status: OPEN — draft 2 (2026-12-06), brought up to the rulings of the §6 walk.** The cell codec is built in `rust/shekyl-link` (slice 1, as of 2026-12-07, #1654; [`LINK_LAYER_SLICE_1_BRIEF.md`](LINK_LAYER_SLICE_1_BRIEF.md)); the receive side is not, and no figure is set. It implements rulings `WSZ-0` to `WSZ-7` of [`WIRE_SIZE_SYSTEM.md`](WIRE_SIZE_SYSTEM.md) with their amendments and adds nothing to them. Draft 1 (2026-11-21) left eight points open; Rick ruled them on 2026-12-06 (§6). Read at dev `736a8eacc3`; the file and line citations are at that commit.
+**Status: OPEN — draft 3 (2026-12-21): the share's rule and its precondition, as Rick ruled them with slice 2.** The cell codec (slice 1, as of 2026-12-07, #1654; [`LINK_LAYER_SLICE_1_BRIEF.md`](LINK_LAYER_SLICE_1_BRIEF.md)) and the receive side of §4 and §5 (slice 2, as of 2026-12-21) are built in `rust/shekyl-link`. No session uses either yet, and every measured figure is provisional. It implements rulings `WSZ-0` to `WSZ-7` of [`WIRE_SIZE_SYSTEM.md`](WIRE_SIZE_SYSTEM.md) with their amendments and adds nothing to them. Draft 1 (2026-11-21) left eight points open; Rick ruled them on 2026-12-06 (§6). Read at dev `736a8eacc3`; the file and line citations are at that commit.
 
 Order of work is ruled (`WSZ-8`, Rick, 2026-11-21): #1489 lands as the interim bound; this design goes to the repo as a draft PR; the build follows in slices with provisional figures; the texture run on alpha.12 is the "before" reading; CPU and platform tests set the measured figures; the texture run is repeated on the new wire; the Noise flip follows on the final wire.
 
@@ -65,7 +65,7 @@ Checks run in the order listed. "Close" means close the session and release ever
 3. The id is Open: close.
 4. The command is unknown, or is a reply command: close.
 5. `declared` exceeds the command's cap (chain-state caps supplied by the session layer): close.
-6. A message of the same command is already Open: close, whether or not this cell carries `LAST`. A one-cell message does not stay Open, and it still closes the session while one of its command is unfinished (`WSZ-6`, amended 2026-12-07). K, the most peer-started entries one session holds at once, is the number of peer-started commands whose cap exceeds what one cell carries.
+6. A message of the same command is already Open: close, whether or not this cell carries `LAST`. A one-cell message does not stay Open, and it still closes the session while one of its command is unfinished (`WSZ-6`, amended 2026-12-07). K is the number of peer-started commands whose cap exceeds what one cell carries. It is the most peer-started entries one session holds at once when a message that fits one cell is sent in one; a sender may cut it smaller (`WSZ-1`), and it is then an entry of its own command.
 7. The session's share cannot cover `declared`: close.
 8. Otherwise charge `declared`, set the total deadline and the second-cell deadline, enter Open.
 
@@ -80,6 +80,10 @@ Checks run in the order listed. "Close" means close the session and release ever
 12. The id is Open: append. More bytes than `declared`: close. On `LAST` with fewer bytes than `declared`: close. On `LAST` with exactly `declared`: deliver the message with its charge attached and remove the entry.
 
 **Clocks** (neither runs while an owner holds the session's permit)
+
+The session does not read while an owner holds a delivered message. **RULED 2026-12-21 (Rick):** this is an invariant with a test, because the share rests on it (§6, item 3): the share is room for the messages a peer may have open, not for messages owners still hold. A delivered message carries the session's one permit, and the reader takes the permit before it parses. `nothing_is_parsed_while_an_owner_holds_a_message` (`rust/shekyl-p2p-session/tests/sessions/dispatch.rs`) holds it on today's reader, and the session keeps that test when it moves onto cells.
+
+Both deadlines are fixed when the message is admitted, and no arriving byte moves either. The total is `declared` at a floor rate, plus an allowance (`total_deadline` in `rust/shekyl-link/src/clock.rs`). The rate, the allowance and the second-cell deadline are provisional until `BA-T52` ([`BENCHMARK_ALIGNMENT.md`](BENCHMARK_ALIGNMENT.md)); the condition they must meet is that an honest Tor peer passes (Rick, 2026-12-06).
 
 13. A peer-started entry passes its second-cell or total deadline: close.
 14. A request's deadline passes before its reply has been delivered, whether the reply opened or not: close (closed on expiry).
@@ -97,7 +101,12 @@ Draft 1 left eight points open for review. Rick walked them on 2026-12-06; the r
 
 1. **Refusal signal (`WSZ-4`).** Fell away with item 3: nothing is refused any more, so nothing is signalled (2026-12-06).
 2. **Id width.** **RULED 2026-12-06:** 4 bytes. Ids never wrap in practice, so no rule has to tell an old id from a new one; 2 bytes would save under 1 % of a link's bytes and let a late reply aim at a newer request.
-3. **One-cell messages and the share.** **RULED 2026-12-06:** the share is a protocol figure, the same on every node: the largest message a peer may start, plus room for its one-cell messages. A peer past its share is closed (transition 7), as a second unfinished message of one command closes it (transition 6); an honest peer never reaches it. Amends `WSZ-4`.
+3. **One-cell messages and the share.** **RULED 2026-12-06:** the share is a protocol figure, not a local setting. A peer past its share is closed (transition 7), as a second unfinished message of one command closes it (transition 6); an honest peer never reaches it. Amends `WSZ-4`. **RULED 2026-12-21 (Rick), what it is:**
+   - **The sum.** The share is the sum of the caps in force of the multi-cell commands a peer may start, plus room for one held one-cell message, the largest there is. K lets every one of those commands be open at once, each at its cap, so a smaller share closes an honest peer. The room beside them is for one one-cell message sent whole; two one-cell commands cut into smaller cells, open beside every multi-cell command at its cap, pass it. Rejected: the largest message plus that room.
+   - **By rule.** It is computed from the session's caps in force, the advertised tip's floor included. So it is the same on every node at the same advertised tip, and it is neither a constant nor a setting. When a cap moves the share moves; one that shrinks under what is already charged closes nothing and bounds the next admission.
+   - **Its precondition** is that the session does not read while an owner holds a delivered message (§5, "Clocks").
+
+   The table is `LINK_COMMANDS` (`rust/shekyl-levin/src/link_commands.rs`): 2002, 2008, 2010 and 2015 take several cells, so K is 4, and the build stops if a cap moves it. At a tip with no archival section the share is 6,063,242 bytes; the caps of 2008 and 2015 grow it with the chain.
 4. **What the charge counts.** **RULED 2026-12-06:** wire bytes, the message's `declared` length. Decoding's extra memory is a derived upper-bound multiple per command, with a test that decodes each command's largest legal message; the multiple sets node-wide memory, never the share.
 5. **Discarding and K.** Closed by item 3 (2026-12-06); items 6 and 7 then deleted Discarding.
 6. **A reply whose deadline passes mid-flight.** **RULED 2026-12-06:** the session closes (transition 14), as a missed deadline on a message the peer started does (transition 13). Amends `WSZ-5`.
@@ -110,12 +119,11 @@ Levin's caps are bare `u64` values compared with `min`, with `u64::MAX` standing
 
 - `Declared`, `Cap` and `Charge` are distinct types. A `Declared` becomes a `Charge` only through admission, which takes the command's `Cap` and the session's share.
 - No value means "unlimited". Every command has a `Cap`; a chain-state cap is supplied, never defaulted.
-- A delivered message owns its `Charge`, and dropping it is the release (rule 118), so a charge cannot be leaked or released twice. That drop is the receive side's (slice 2). Slice 1's `Charge` holds the declared length, is not `Clone`, and has no constructor; it does not release.
+- A delivered message owns its `Charge`, and dropping it is the release (rule 118), so a charge cannot be leaked or released twice. `Charge` is not `Clone`, and only admission makes one.
 
-## 8. What the receive side waits on
+## 8. What is not here
 
-The receive side (slice 2: admission, the share, the deadlines) waits on the cap census. K is ruled (`WSZ-6`, amended 2026-12-07): one unfinished peer-started message per command, its value counted at compile time from the command table, so it moves with the census on its own.
-
-- **The cap census** ([`WIRE_SIZE_SYSTEM.md`](WIRE_SIZE_SYSTEM.md), 2026-12-06; [`CAP_DERIVATION_BRIEF.md`](CAP_DERIVATION_BRIEF.md)): every cap a message may be sent under derived from Shekyl's own figures, each with a const assertion tying it to its derivation. The share is the largest of them plus room for one-cell messages, so it cannot be set before them.
-
-Not in this draft: the send-side scheduler's speed-up curve, every measured figure (F, the share, deadlines, piece size), and the command table's request and reply pairing, which is mechanical.
+- The session on cells: request ids through the session and chain sync (`WSZ-8` step 3, slice 3), and Levin's deletion after it.
+- The send scheduler and its speed-up curve.
+- The measured figures: F, the piece size and the three deadline figures. The share is not one of them (§6, item 3).
+- The memory multiple of decoding, one per command (§6, item 4).

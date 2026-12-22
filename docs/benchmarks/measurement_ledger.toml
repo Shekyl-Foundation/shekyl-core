@@ -2515,3 +2515,50 @@ capture = "docs/benchmarks/tor_wake_floor_20261211.md"
 capture_rev = "294b47c8abdb34e8c90c50c6651a9a1da9871ca2"
 rev_source = "the record names the build: #1791 at 294b47c8ab, a release build with Policy::wake_floor raised to 30 min for the run so a slow round is read and not cut off (Rick, 2026-12-11). A freeze, not a suspend: the daemon and its Tor stopped and the node's link down for 11,400 s. One wake, one reading, 75.646 s; twice it, to the second above, is 152 s (Rick, 2026-12-11: one long freeze, the floor at twice the worst reading). The short leg (300 s, 5 wakes, at the 180 s the constant held then) gave no reading."
 path_set = "tor-wake"
+
+# The link layer's deadlines (`LINK_LAYER_LAYOUT.md` §5, "Clocks"): how fast
+# a message a peer started must arrive. The link and the Tor network set
+# these times, not this tree's code. No session sends a cell yet, so nothing
+# can read them before the session moves onto cells (`WSZ-8` step 3).
+
+[[path_set]]
+id = "link-deadlines"
+spec = [
+  "rust/shekyl-link/src",
+]
+
+[[constant]]
+name = "link_message_floor_rate"
+defined_in = "rust/shekyl-link/src/clock.rs"
+needle = "pub const MESSAGE_FLOOR_RATE: u64 = 8 * 1024;"
+measured_by = ["BA-T52"]
+status = "unmeasured"
+compiler_built = false
+compiler_independent_reason = "The bytes a second one message gets on a Tor or clearnet link: set by the link and by how many messages share it, not by codegen."
+carrier = "BA-T52. PROVISIONAL (2026-12-21): chain sync's deadline rate, SYNC_RATE_FLOOR, which was set for one response alone on its stream. Open messages take turns on a link (WSZ-7), so one message gets the link's rate divided by how many are open; the run reads that figure. Owner: the link layer."
+path_set = "link-deadlines"
+disposition = "floor"
+
+[[constant]]
+name = "link_deadline_allowance_s"
+defined_in = "rust/shekyl-link/src/clock.rs"
+needle = "pub const DEADLINE_ALLOWANCE: Duration = Duration::from_secs(30);"
+measured_by = ["BA-T52"]
+status = "unmeasured"
+compiler_built = false
+compiler_independent_reason = "The round trips and stalls of a Tor or clearnet link: set by the network, not by codegen."
+carrier = "BA-T52. PROVISIONAL (2026-12-21): about four times the slowest body response of CS-Q11's run over the managed Tor, 8.2 s from request to arrival (2026-11-03, 122 responses). Owner: the link layer."
+path_set = "link-deadlines"
+disposition = "floor"
+
+[[constant]]
+name = "link_second_cell_deadline_s"
+defined_in = "rust/shekyl-link/src/clock.rs"
+needle = "pub const SECOND_CELL_DEADLINE: Duration = Duration::from_secs(120);"
+measured_by = ["BA-T52"]
+status = "unmeasured"
+compiler_built = false
+compiler_independent_reason = "The wait for a message's second cell on a Tor or clearnet link: set by the link and by the other messages open on it, not by codegen."
+carrier = "BA-T52. PROVISIONAL (2026-12-21): room for eleven of the largest cells at the floor rate, 8 s each, and the allowance. Owner: the link layer."
+path_set = "link-deadlines"
+disposition = "floor"
