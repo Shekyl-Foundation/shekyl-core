@@ -9,13 +9,15 @@ use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::convert::Infallible;
 
-use shekyl_levin::{BODIES_RESPONSE_BYTES, HASH_SIZE};
+use shekyl_levin::{
+    encoded_body_len, PortableMap, BODIES_RESPONSE_BYTES, HASH_SIZE, MAX_BODIES_REQUESTED,
+};
 use shekyl_types::BlockHash;
 use shekyl_wire::BlockBody;
 
 use super::answer_bodies;
 
-/// A body that charges `bytes` against the budget.
+/// A body whose block is `bytes` long.
 fn body(bytes: usize) -> BlockBody {
     BlockBody {
         block: vec![0; bytes],
@@ -84,4 +86,34 @@ fn the_first_held_body_is_sent_whatever_its_size() {
     assert_eq!(response.bodies.len(), 1);
     assert_eq!(response.missed_ids, vec![hash(1)]);
     assert_eq!(response.deferred, vec![hash(3)]);
+}
+
+/// Many small bodies whose framing passes the budget though their content
+/// does not: the budget counts encoded bytes, so the server stops at it,
+/// defers the rest, and the answer it built is one the codec stores.
+///
+/// Red edit: charge the content alone in `encoded_body_len`. Every body is
+/// then sent, past the budget.
+#[test]
+fn the_budget_stops_a_reply_whose_framing_passes_it() {
+    let budget = usize::try_from(BODIES_RESPONSE_BYTES).expect("fits");
+    let requested: Vec<[u8; HASH_SIZE]> = (0..MAX_BODIES_REQUESTED)
+        .map(|i| {
+            let mut hash = [0; HASH_SIZE];
+            hash[..8].copy_from_slice(&i.to_le_bytes());
+            hash
+        })
+        .collect();
+    let small = body(budget / MAX_BODIES_REQUESTED);
+    assert!(small.block.len() * requested.len() <= budget);
+    let each = encoded_body_len(&small);
+    assert!(each * requested.len() > budget);
+    let response =
+        answer_bodies::<Infallible>(&requested, |_| Ok(Some(small.clone())), |_| Ok(true))
+            .expect("infallible");
+    let sent = budget / each;
+    assert_eq!(response.bodies.len(), sent);
+    assert_eq!(response.deferred, requested[sent..]);
+    assert!(response.missed_ids.is_empty());
+    response.store().expect("within the budget the codec holds");
 }

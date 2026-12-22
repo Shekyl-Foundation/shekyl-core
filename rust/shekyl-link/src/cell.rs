@@ -35,6 +35,11 @@ pub const MAX_CELL_LEN: usize = u16::MAX as usize;
 /// The largest body a cell can carry.
 pub const MAX_CELL_BODY: usize = MAX_CELL_LEN - CELL_HEADER_LEN;
 
+/// The largest payload a message in one cell can carry: an opening cell's
+/// body less the message header. A command whose cap is at most this is a
+/// one-cell command (`WSZ-6`).
+pub const MAX_ONE_CELL_PAYLOAD: usize = MAX_CELL_BODY - MESSAGE_HEADER_LEN;
+
 /// F: the fewest body bytes a cell without `LAST` carries (`WSZ-7`, the
 /// layout's transition 1). The body is everything after the cell header, an
 /// opening cell's message header included.
@@ -62,6 +67,7 @@ const ID_LEN: usize = 4;
 // message into cells that meet the floor.
 const _: () = assert!(CELL_HEADER_LEN == 7);
 const _: () = assert!(MESSAGE_HEADER_LEN <= MAX_CELL_BODY);
+const _: () = assert!(MAX_ONE_CELL_PAYLOAD == 65_522);
 const _: () = assert!(MESSAGE_HEADER_LEN <= NON_FINAL_BODY_FLOOR);
 const _: () = assert!(NON_FINAL_BODY_FLOOR <= MAX_CELL_BODY);
 

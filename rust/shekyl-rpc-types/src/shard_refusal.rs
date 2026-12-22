@@ -32,6 +32,8 @@ const FETCHES_PER_HOLDER: u64 = 2;
 /// The longest one fetch can take, in seconds: 60 to connect, 30 to send
 /// the request, 30 for the reply's head, 600 for the body.
 const ATTEMPT_LIMIT_SECS: u64 = 60 + 30 + 30 + 600;
+/// The daemon's whole fetch budget for one shard, in seconds.
+const FETCH_BUDGET_SECS: u64 = VIEW_HOLDERS * FETCHES_PER_HOLDER * ATTEMPT_LIMIT_SECS;
 /// The time the reply is given on its way back, in seconds: what a holder is
 /// given to send the same body, since a wallet may reach its node over Tor
 /// too.
@@ -51,8 +53,14 @@ const DELIVERY_SECS: u64 = 600;
 /// (`check_p_fetch_dep_cut.py`); `shekyl-node`, which sees them all, holds
 /// this value equal to them and below the idle. Nothing else is waited for:
 /// a handoff the node cannot start at once is refused ([`codes::BOUND`]).
-pub const SHARD_SHOW_WAIT: Duration =
-    Duration::from_secs(VIEW_HOLDERS * FETCHES_PER_HOLDER * ATTEMPT_LIMIT_SECS + DELIVERY_SECS);
+pub const SHARD_SHOW_WAIT: Duration = Duration::from_secs(FETCH_BUDGET_SECS + DELIVERY_SECS);
+
+/// How long a caller waits for `shard_fetch`: the same fetch budget, and
+/// then the time any small answer is given
+/// ([`CALL_WITHIN`](crate::method::CALL_WITHIN)), since the answer is the
+/// shard's view and not its body.
+pub const SHARD_FETCH_WAIT: Duration =
+    Duration::from_secs(FETCH_BUDGET_SECS + crate::method::CALL_WITHIN.as_secs());
 
 /// The dotted codes (`INPUT_GRAMMAR.md` IG-Q86).
 pub mod codes {

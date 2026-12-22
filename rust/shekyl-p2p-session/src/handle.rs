@@ -373,7 +373,7 @@ impl Deref for Established {
 
 #[cfg(test)]
 mod tests {
-    use shekyl_levin::{Command, GetTxpoolComplement, PayloadError};
+    use shekyl_levin::{Command, NewTransactions, PayloadError};
 
     use super::Message;
 
@@ -381,21 +381,23 @@ mod tests {
     /// the peer's ingress would close the session for is ever queued.
     #[test]
     fn a_payload_over_its_commands_cap_is_not_encoded() {
-        let shekyl_levin::PayloadCap::Fixed(cap) = Command::GetTxpoolComplement.payload_cap()
-        else {
-            panic!("2010's cap is fixed");
+        let shekyl_levin::PayloadCap::Fixed(cap) = Command::NewTransactions.payload_cap() else {
+            panic!("2002's cap is fixed");
         };
         let cap = usize::try_from(cap).expect("fits");
-        let over = Message::GetTxpoolComplement(GetTxpoolComplement {
-            hashes: vec![[7u8; 32]; cap / 32 + 1],
-        });
+        let notice = |len: usize| {
+            Message::NewTransactions(NewTransactions {
+                txs: vec![vec![7u8; len]],
+                padding: Vec::new(),
+                dandelionpp_fluff: true,
+            })
+        };
+        let over = notice(cap + 1);
         assert!(matches!(
             over.encode(),
             Err(PayloadError::OverCap { got, max }) if got > max && max == cap
         ));
-        let under = Message::GetTxpoolComplement(GetTxpoolComplement {
-            hashes: vec![[7u8; 32]; 16],
-        });
+        let under = notice(16);
         assert!(under.encode().is_ok());
     }
 }

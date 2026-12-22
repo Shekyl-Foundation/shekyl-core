@@ -144,7 +144,7 @@ where
         Ok(())
     }
 
-    pub(crate) fn on_room(&mut self, seats: u32, out: &mut Vec<Command<K>>) {
+    pub(crate) fn on_room(&mut self, seats: usize, out: &mut Vec<Command<K>>) {
         self.seats = Some(seats);
         self.flush_offers(out);
     }

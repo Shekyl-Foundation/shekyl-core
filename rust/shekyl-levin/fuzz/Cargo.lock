@@ -1031,6 +1031,7 @@ version = "3.1.0"
 dependencies = [
  "shekyl-crypto-hash",
  "shekyl-economics",
+ "shekyl-link",
  "shekyl-net-address",
  "shekyl-peer-bounds",
  "shekyl-portable-storage",
@@ -1045,6 +1046,13 @@ version = "0.0.0"
 dependencies = [
  "libfuzzer-sys",
  "shekyl-levin",
+]
+
+[[package]]
+name = "shekyl-link"
+version = "3.1.0"
+dependencies = [
+ "thiserror",
 ]
 
 [[package]]

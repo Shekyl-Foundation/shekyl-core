@@ -1727,9 +1727,7 @@ where
             return;
         }
         self.seats = Some(room);
-        self.event(Event::Room {
-            seats: u32::try_from(room).unwrap_or(u32::MAX),
-        });
+        self.event(Event::Room { seats: room });
     }
 
     /// Close `session` for a fault of the peer's. The session layer

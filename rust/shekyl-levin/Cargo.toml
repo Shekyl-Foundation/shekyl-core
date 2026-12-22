@@ -19,6 +19,9 @@ shekyl-crypto-hash = { path = "../shekyl-crypto-hash" }
 # The maximum block weight, which bounds how many transactions a block lists
 # (`MAX_BLOCK_TXS`) and so the missing-transactions request's cap.
 shekyl-economics = { path = "../shekyl-economics" }
+# What one cell carries, which bounds how many blocks a body request names
+# (`MAX_BODIES_REQUESTED`).
+shekyl-link = { path = "../shekyl-link" }
 shekyl-types = { path = "../shekyl-types" }
 shekyl-wire = { path = "../shekyl-wire" }
 
