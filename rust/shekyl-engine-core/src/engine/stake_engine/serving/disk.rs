@@ -80,7 +80,8 @@ pub(crate) fn spawn_disk_probe(
     })
 }
 
-/// Free space available *to this writer*, per platform (**WP-D9**).
+/// Free space available *to this writer*, per platform (**WP-D9**), on the
+/// volume that holds `path`: any existing path on it, a file or a directory.
 ///
 /// The two implementations are chosen to answer the same question, which is
 /// the only thing that makes the cross-platform reading comparable: **how many
@@ -155,6 +156,20 @@ mod tests {
         assert_eq!(
             observe_disk(Path::new("/no/such/shekyl-serving-disk-probe"), 1),
             DiskObservation::Unreadable
+        );
+    }
+
+    // The serving site hands over the wallet file, not a directory
+    // (`start.rs`). Every platform reads the volume of a file.
+    #[test]
+    fn a_file_is_measured() {
+        let dir = tempfile::tempdir().expect("a temp dir");
+        let file = dir.path().join("probe.wallet");
+        std::fs::write(&file, b"x").expect("a file to probe");
+        let reading = observe_disk(&file, 1);
+        assert!(
+            matches!(reading, DiskObservation::Measured { .. }),
+            "a file on a real volume must resolve, not disarm: {reading:?}"
         );
     }
 

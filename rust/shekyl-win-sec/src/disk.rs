@@ -27,39 +27,47 @@
 
 use std::path::Path;
 
-/// Free space available *to this writer*, in bytes.
+/// The longest path Win32 takes, in UTF-16 units with its NUL (the `\\?\`
+/// limit). The volume root [`GetVolumePathNameW`] writes is never longer,
+/// so a buffer this size cannot be the reason the call fails.
+///
+/// [`GetVolumePathNameW`]: windows_sys::Win32::Storage::FileSystem::GetVolumePathNameW
+const MAX_WIDE_PATH: usize = 32_768;
+
+/// Free space available *to this writer*, in bytes, on the volume that holds
+/// `path`.
+///
+/// `path` is any existing path on the volume, a file or a directory, as
+/// `statvfs` takes it on Unix. `GetDiskFreeSpaceExW` takes only a directory
+/// and answers a file with `ERROR_DIRECTORY` (267), so the probe first reads
+/// the root of the volume the path is on ([`volume_root`]) and asks about
+/// that. A caller that hands over the file whose disk it watches, as the
+/// serving store does with the wallet file, gets a reading rather than an
+/// error on every tick. A path that does not exist is an error, as
+/// `statvfs` makes it.
 ///
 /// `GetDiskFreeSpaceExW`'s `lpFreeBytesAvailableToCaller` — the exact semantic
 /// analog of `statvfs`'s `f_bavail`, which is what the Unix half reads. It
 /// already accounts for per-user disk quotas, so it answers "how much can the
 /// process filling this disk actually write" rather than "how much is
 /// unallocated on the volume". `lpTotalNumberOfFreeBytes` would be the
-/// `f_bfree` mistake: space that exists but this caller may not have.
-///
-/// The path goes through `OsStrExt::encode_wide` rather than a lossy
-/// `to_string_lossy`, so a wallet directory containing unpaired surrogates
-/// probes the directory the user actually named.
+/// `f_bfree` mistake: space that exists but this caller may not have. A quota
+/// is per volume, so the root gives the same figure as any directory on it.
 ///
 /// An error is returned rather than a guess: the caller's contract keeps
 /// "the disk has room" and "I cannot tell" apart, and a fabricated figure
 /// would collapse them.
 #[allow(unsafe_code)]
 pub fn free_bytes_available(path: &Path) -> std::io::Result<u64> {
-    use std::os::windows::ffi::OsStrExt;
-
-    let wide: Vec<u16> = path
-        .as_os_str()
-        .encode_wide()
-        .chain(std::iter::once(0))
-        .collect();
+    let root = volume_root(path)?;
     let mut available: u64 = 0;
-    // SAFETY: `wide` is NUL-terminated and outlives the call; `available` is a
+    // SAFETY: `root` is NUL-terminated and outlives the call; `available` is a
     // local. The two unused out-params are documented as optional and are
     // passed null because this probe deliberately wants only the
     // available-to-caller figure.
     let ok = unsafe {
         windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW(
-            wide.as_ptr(),
+            root.as_ptr(),
             &raw mut available,
             std::ptr::null_mut(),
             std::ptr::null_mut(),
@@ -69,4 +77,69 @@ pub fn free_bytes_available(path: &Path) -> std::io::Result<u64> {
         return Err(std::io::Error::last_os_error());
     }
     Ok(available)
+}
+
+/// The root of the volume `path` is on, as `GetVolumePathNameW` names it
+/// (`C:\`, a mount-point folder, or a share's root), NUL-terminated.
+///
+/// The path is first checked to exist, since `GetVolumePathNameW` names a
+/// volume for a path that is not there. It goes through
+/// `OsStrExt::encode_wide` rather than a lossy `to_string_lossy`, so a
+/// wallet path containing unpaired surrogates probes the path the user
+/// actually named.
+#[allow(unsafe_code)]
+fn volume_root(path: &Path) -> std::io::Result<Vec<u16>> {
+    use std::os::windows::ffi::OsStrExt;
+
+    std::fs::metadata(path)?;
+    let wide: Vec<u16> = path
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let mut root = vec![0u16; MAX_WIDE_PATH];
+    let capacity = u32::try_from(root.len()).map_err(std::io::Error::other)?;
+    // SAFETY: `wide` is NUL-terminated and outlives the call; `root` is a
+    // writable buffer of exactly `capacity` UTF-16 units, which the call
+    // never writes past.
+    let ok = unsafe {
+        windows_sys::Win32::Storage::FileSystem::GetVolumePathNameW(
+            wide.as_ptr(),
+            root.as_mut_ptr(),
+            capacity,
+        )
+    };
+    if ok == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    let end = root
+        .iter()
+        .position(|&unit| unit == 0)
+        .ok_or_else(|| std::io::Error::other("the volume root came back without its NUL"))?;
+    root.truncate(end + 1);
+    Ok(root)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::free_bytes_available;
+
+    // The serving store hands the probe the wallet file, not its directory.
+    // Before the probe read the file's volume, every tick on Windows failed
+    // with ERROR_DIRECTORY (267).
+    #[test]
+    fn a_file_is_read_on_its_volume() {
+        let dir = tempfile::tempdir().expect("a temp dir");
+        let file = dir.path().join("probe.wallet");
+        std::fs::write(&file, b"x").expect("a file to probe");
+        let of_file = free_bytes_available(&file).expect("a file's volume is read");
+        let of_dir = free_bytes_available(dir.path()).expect("a directory's volume is read");
+        assert!(of_file > 0 && of_dir > 0, "{of_file} {of_dir}");
+    }
+
+    #[test]
+    fn a_path_that_is_not_there_is_an_error() {
+        let dir = tempfile::tempdir().expect("a temp dir");
+        assert!(free_bytes_available(&dir.path().join("absent")).is_err());
+    }
 }
