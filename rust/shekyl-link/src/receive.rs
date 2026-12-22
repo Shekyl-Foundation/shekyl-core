@@ -523,8 +523,9 @@ impl Receiver {
         }
     }
 
-    /// When the first deadline passes on the caller's clock, if nothing
-    /// pauses the session before it. `None` when none is running.
+    /// When the first deadline has passed on the caller's clock, if nothing
+    /// pauses the session before it: [`Self::expire`] at that instant
+    /// closes the session. `None` when none is running.
     #[must_use]
     pub fn next_deadline(&self) -> Option<Duration> {
         let session = self.session.as_ref().ok()?;
@@ -683,9 +684,9 @@ impl Session {
     /// peer-started message's before a reply's.
     fn late(&self, ran: RunningTime) -> Option<Close> {
         let started = self.started.iter().find_map(|(id, open)| {
-            if open.second_cell.is_some_and(|by| ran > by) {
+            if open.second_cell.is_some_and(|by| by.passed(ran)) {
                 Some(Close::SecondCellLate { id: *id })
-            } else if ran > open.deadline {
+            } else if open.deadline.passed(ran) {
                 Some(Close::MessageLate { id: *id })
             } else {
                 None
@@ -696,7 +697,7 @@ impl Session {
             let opened = self.replies.iter().map(|(id, open)| (id, open.deadline));
             awaited
                 .chain(opened)
-                .find(|(_, by)| ran > *by)
+                .find(|(_, by)| by.passed(ran))
                 .map(|(id, _)| Close::ReplyLate { id: *id })
         };
         started.or_else(replies)

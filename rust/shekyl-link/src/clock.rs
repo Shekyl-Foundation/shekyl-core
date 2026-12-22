@@ -30,6 +30,22 @@ impl RunningTime {
     pub const fn after(self, more: Duration) -> Self {
         Self(self.0.saturating_add(more))
     }
+
+    /// The first running time at which a deadline at this time has passed.
+    /// A deadline is met at its own instant, so it is missed one nanosecond
+    /// after: the instant a caller wakes to expire it, and the instant from
+    /// which [`Self::passed`] holds, so the two cannot disagree.
+    #[must_use]
+    pub(crate) const fn missed(self) -> Self {
+        self.after(Duration::from_nanos(1))
+    }
+
+    /// Whether a deadline at this time has passed once the clock has run
+    /// `ran`.
+    #[must_use]
+    pub(crate) fn passed(self, ran: Self) -> bool {
+        ran >= self.missed()
+    }
 }
 
 /// A session's clock.
@@ -71,11 +87,13 @@ impl Clock {
         }
     }
 
-    /// When, on the caller's clock, `deadline` passes if nothing pauses
-    /// this one; `None` while it is paused.
+    /// When, on the caller's clock, `deadline` has passed if nothing pauses
+    /// this one: the first instant it is [`RunningTime::missed`], so a
+    /// caller that wakes then and expires the session closes it. `None`
+    /// while it is paused.
     pub(crate) const fn when(&self, deadline: RunningTime) -> Option<Duration> {
         match self.since {
-            Some(since) => Some(since.saturating_add(deadline.0.saturating_sub(self.ran))),
+            Some(since) => Some(since.saturating_add(deadline.missed().0.saturating_sub(self.ran))),
             None => None,
         }
     }

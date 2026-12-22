@@ -217,7 +217,7 @@ impl Rig {
             }
             212..=223 => {
                 self.now += Duration::from_millis(u64::from(script.short()?));
-                let due = self.receiver.next_deadline().is_some_and(|by| by < self.now);
+                let due = self.receiver.next_deadline().is_some_and(|by| by <= self.now);
                 match self.receiver.expire(self.now) {
                     Ok(()) => assert!(!due),
                     Err(cause) => {

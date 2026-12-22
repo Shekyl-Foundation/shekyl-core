@@ -232,7 +232,10 @@ fn transition_2_a_dummy_is_dropped() {
     peer.receiver.set_caps(TABLE.in_force(|()| cap(4_000_000)));
     admitted(&peer.open(NONE, 1, TIP, 4_000_000, FLOOR));
     let before = (peer.receiver.charged(), peer.receiver.next_deadline());
-    assert_eq!(before.1, Some(START + SECOND_CELL_DEADLINE));
+    assert_eq!(
+        before.1,
+        Some(START + SECOND_CELL_DEADLINE + Duration::from_nanos(1))
+    );
     assert!(matches!(
         peer.more(Flags::DUMMY, 0, FLOOR),
         Ok(Event::Dropped)
@@ -405,7 +408,7 @@ fn transition_8_admission_charges_the_declared_length() {
     assert!(total_deadline(bytes) < SECOND_CELL_DEADLINE);
     assert_eq!(
         peer.receiver.next_deadline(),
-        Some(START + total_deadline(bytes))
+        Some(START + total_deadline(bytes) + Duration::from_nanos(1))
     );
 }
 
@@ -563,7 +566,8 @@ fn transition_12_a_message_is_its_declared_length() {
 /// closes the session.
 ///
 /// Red edit: extend either deadline when a cell arrives, or drop the clock
-/// check from `Receiver::receive`.
+/// check from `Receiver::receive`, or have `Clock::when` return the
+/// deadline's own instant.
 #[test]
 fn transition_13_a_started_message_is_late_once() {
     let tick = Duration::from_nanos(1);
@@ -581,7 +585,7 @@ fn transition_13_a_started_message_is_late_once() {
         admitted(&peer.open(NONE, 1, TIP, big.get(), FLOOR));
         assert_eq!(
             peer.receiver.next_deadline(),
-            Some(START + SECOND_CELL_DEADLINE)
+            Some(START + SECOND_CELL_DEADLINE + tick)
         );
         peer.wait(by);
         peer
@@ -591,7 +595,7 @@ fn transition_13_a_started_message_is_late_once() {
     appended(&peer.more(NONE, 1, FLOOR));
     assert_eq!(
         peer.receiver.next_deadline(),
-        Some(START + total_deadline(big))
+        Some(START + total_deadline(big) + tick)
     );
     peer.now = START + total_deadline(big);
     appended(&peer.more(NONE, 1, FLOOR));
@@ -644,7 +648,8 @@ fn a_drip_at_the_floor_rate_is_in_time_and_a_byte_late_is_not() {
 /// own deadline: opening it buys no time, and it has no second-cell one.
 ///
 /// Red edit: read the deadline of an awaited reply only, or set an opened
-/// reply's from its declared length.
+/// reply's from its declared length. Second red edit: have `Clock::when`
+/// return the deadline's own instant, at which `expire` still finds it met.
 #[test]
 fn transition_14_a_reply_is_late_opened_or_not() {
     let tick = Duration::from_nanos(1);
@@ -656,7 +661,7 @@ fn transition_14_a_reply_is_late_opened_or_not() {
         if opened {
             admitted(&peer.open(REPLY, 7, ANSWER, 100_000, FLOOR));
         }
-        assert_eq!(peer.receiver.next_deadline(), Some(START + by));
+        assert_eq!(peer.receiver.next_deadline(), Some(START + by + tick));
         peer.wait(by);
         assert_eq!(peer.receiver.expire(peer.now), Ok(()));
         peer.wait(tick);
@@ -690,7 +695,7 @@ fn a_paused_clock_passes_no_deadline() {
     peer.wait(Duration::from_secs(1));
     peer.receiver.resume(peer.now);
     let left = first.saturating_sub(Duration::from_secs(21));
-    assert_eq!(peer.receiver.next_deadline(), Some(peer.now + left));
+    assert_eq!(peer.receiver.next_deadline(), Some(peer.now + left + tick));
     peer.wait(left);
     assert_eq!(peer.receiver.expire(peer.now), Ok(()));
     peer.wait(tick);
