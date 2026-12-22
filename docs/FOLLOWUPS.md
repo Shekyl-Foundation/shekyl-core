@@ -251,10 +251,6 @@ Default. Lands before genesis if it should exist at launch.
   - Owner: EUP-4 ([`ECONOMY_UMBRELLA_PLAN.md`](design/ECONOMY_UMBRELLA_PLAN.md)); the row is [`ECONOMICS_SIM_PRODUCTION_REBASE.md`](design/ECONOMICS_SIM_PRODUCTION_REBASE.md) §4, Appendix A2
   - Target: pre-genesis
 
-- **Re-base the A3 and A4 base paths on linear credited work.** `population.rs` and `stranding.rs` still score through the plateau `curve_milli`, which production keeps for counterfactuals only. Declared in §4 at ESR-8 (Appendix A2, D3): the change moves both stage-2 narration fixtures, so its predictions are written first. The fix is EUP-4's, with the assessment run.
-  - Owner: EUP-4 ([`ECONOMY_UMBRELLA_PLAN.md`](design/ECONOMY_UMBRELLA_PLAN.md)); the row is [`ECONOMICS_SIM_PRODUCTION_REBASE.md`](design/ECONOMICS_SIM_PRODUCTION_REBASE.md) §4, Appendix A2
-  - Target: pre-genesis
-
 - **Re-derive the readings of the escalation doc's §12.13–§12.14 on the assessment run.** Both sections are dated runs on the flat `0.1 SKL` fee (`c0e5704b4`, `235c2b841`), and neither arm of today's `--stage2` reproduces them: on the production fee the late-chain tail fails A1, and the baseline's onset at 10 % is y31 flat / y34 best against their y24 / y28. Their readings (the three eras, the onset band, the lever table, and what §12.14's ruling rests on) are re-derived from EUP-4's run. Until then no live sentence cites them as the current state (ESR-9).
   - Owner: EUP-4 ([`ECONOMY_UMBRELLA_PLAN.md`](design/ECONOMY_UMBRELLA_PLAN.md)); the sections are [`ARCHIVAL_WORK_PRECISION_AND_ESCALATION.md`](design/ARCHIVAL_WORK_PRECISION_AND_ESCALATION.md) §12.13–§12.14
   - Target: pre-genesis
