@@ -8,7 +8,9 @@
 //!
 //! A pure projection over the sealed [`PendingPostBlock`] and the wallet
 //! ledger's synced tip. Every state comes from sealed records, never from the
-//! dispatcher's in-memory sets, so a restart reads the same answer.
+//! dispatcher's in-memory sets, so a restart reads the same answer. The one
+//! addition is how far an unfunded stake's gather is, which the stake engine
+//! publishes ([`StakeProgress`]) and a restart starts over.
 //!
 //! Nothing here names a persona, a slot, a funding output or the bond-post
 //! delay (WR-Q5): the report says what kind of work it was and where it
@@ -30,9 +32,10 @@ use tokio::sync::RwLock;
 
 use super::local_ledger::LocalLedger;
 use super::pscan::end_date::REFERENCE_MAX_AGE;
-use super::pscan::start::pending_post_store_for_engine;
 use super::signer::EngineSignerKind;
+use super::stake_engine::{GatherWait, OpenStakePhase, StakeProgress};
 use super::stake_facade::StakeFacade;
+use super::stake_services::ShardProgress;
 use super::traits::{DaemonEngine, EconomicsEngine, PendingTxEngine, RefreshEngine};
 use super::Engine;
 
@@ -85,6 +88,21 @@ pub struct Sends {
 /// after it, still carrying the cause.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InFlightState {
+    /// A stake whose shards are being gathered (`MARKET_STAKE_ENTRY.md`
+    /// SL-D11). Nothing is funded.
+    Gathering {
+        /// How many of its shards are held; `None` until the gather has read
+        /// which are owed.
+        shards: Option<ShardProgress>,
+        /// Why the last pass did not finish, if it did not.
+        wait: Option<GatherWait>,
+    },
+    /// A stake whose shards are all held, waiting for its owner to agree to
+    /// fund it (SL-D19). Nothing is funded.
+    Ready {
+        /// What it would be funded with, before the privacy padding.
+        amount: AtomicUnits,
+    },
     /// A stake that has not been sent (`ARCHIVAL_BOND_POST_DELAY.md` BD-Q3):
     /// a plan, or a post never sent whose re-sign is blocked. `wait` is why
     /// its last attempt at or past due was not signed, if one was blocked
@@ -96,7 +114,7 @@ pub enum InFlightState {
     },
     /// Sealed, not yet sent.
     Pending,
-    /// Sent at least once and still able to land.
+    /// Offered to the node at least once and still able to land.
     Dispatched,
     /// A daemon refused it outright and its end date has not passed. Not
     /// final: nothing more is sent, and the record stays until the end
@@ -140,7 +158,12 @@ impl InFlightState {
             | Self::Expired {
                 funds_return_at, ..
             } => Some(*funds_return_at),
-            Self::Planned { .. } | Self::Pending | Self::Dispatched | Self::Held => None,
+            Self::Gathering { .. }
+            | Self::Ready { .. }
+            | Self::Planned { .. }
+            | Self::Pending
+            | Self::Dispatched
+            | Self::Held => None,
         }
     }
 
@@ -163,6 +186,28 @@ impl InFlightState {
                  did land is not lost. This should not happen; check the wallet's logs."
                     .to_owned(),
             ),
+            // How many pieces are held says whether the stake moves; once
+            // all are, only the wait is news.
+            Self::Gathering { shards, wait } => {
+                let held = shards
+                    .filter(|shards| shards.held < shards.owed)
+                    .map(|shards| {
+                        format!(
+                            "{} of {} shards are on this computer.",
+                            shards.held, shards.owed
+                        )
+                    });
+                let wait = wait.map(|wait| gather_wait(wait).to_owned());
+                match (held, wait) {
+                    (Some(held), Some(wait)) => Some(format!("{held} {wait}")),
+                    (held, wait) => held.or(wait),
+                }
+            }
+            Self::Ready { .. } => Some(
+                "Everything this stake must keep is on this computer. Confirm it to \
+                 fund it, or cancel it."
+                    .to_owned(),
+            ),
             Self::Planned { wait: Some(wait) } => Some(plan_wait(*wait).to_owned()),
             Self::Planned { wait: None }
             | Self::Pending
@@ -172,64 +217,125 @@ impl InFlightState {
     }
 }
 
-/// Why a due stake was not signed, in the user's words (rule 81). Exhaustive
-/// with no wildcard: a new reason does not compile until it has a sentence.
-fn plan_wait(wait: PlanWait) -> &'static str {
+/// The two sentences for one [`PlanWait`] (rule 81).
+///
+/// `gathering` is a stake that has not been funded: nothing has left the
+/// balance, so that sentence never says funds come back. `due` is a stake
+/// that is due, whose funds can still return. A new wait reason supplies
+/// both, in this one match.
+struct WaitSentences {
+    gathering: &'static str,
+    due: &'static str,
+}
+
+/// Both sentences for `wait`. Exhaustive: a new [`PlanWait`] does not
+/// compile until each sentence is written.
+fn wait_sentences(wait: PlanWait) -> WaitSentences {
     match wait {
-        PlanWait::NodeUnreachable => {
-            "Your stake is due, but your node cannot be reached. It is sent once it can be."
-        }
-        PlanWait::NodeSyncing => {
-            "Your stake is due, but your node is still catching up. It is sent once it has."
-        }
-        PlanWait::WalletBehind => {
-            "Your stake is due, but this wallet is still catching up with the chain. It is \
-             sent once it has."
-        }
-        PlanWait::FeeAboveFunding => {
-            "Your stake is due, but network fees are above what its funds can pay. It is \
-             sent when fees fall; if they stay high too long, it stops and its funds come \
-             back to this wallet."
-        }
-        PlanWait::NodeMismatch => {
-            "Your stake is due, but your node's answers do not match the chain this wallet \
-             checked. It is retried; if this lasts too long, the stake stops and its funds \
-             come back to this wallet."
-        }
-        PlanWait::StoreFailed => {
-            "Your stake is due, but the archive data it must keep could not be written to \
-             disk. Check free space; if this lasts too long, the stake stops and its funds \
-             come back to this wallet."
-        }
-        PlanWait::AssemblyFailed => {
-            "Your stake is due, but it could not be put together (the wallet's log says \
-             why). It is retried; if this lasts too long, the stake stops and its funds \
-             come back to this wallet."
-        }
-        PlanWait::PredecessorServing => {
-            "Your stake is due, but another of your stakes is still being served from this \
-             wallet. Only one is served at a time, so this one starts when that one stops."
-        }
-        PlanWait::ShardUnavailable => {
-            "Your stake is due, but your node could not get a piece of the archive it must \
-             keep: none of the stakers who hold it answered. It is retried; if this lasts too \
-             long, the stake stops and its funds come back to this wallet."
-        }
-        PlanWait::ShardFetchBusy => {
-            "Your stake is due, and your node is busy fetching another piece of the archive. \
-             It is sent once that fetch is done."
-        }
-        PlanWait::NodeTorOff => {
-            "Your stake is due, but your node runs without Tor, so it cannot get the pieces \
-             of the archive it no longer keeps. Turn Tor on for your node; if this lasts too \
-             long, the stake stops and its funds come back to this wallet."
-        }
-        PlanWait::NodeTorDown => {
-            "Your stake is due, but your node's Tor is not running right now, so it cannot get \
-             the pieces of the archive it no longer keeps. It is retried; if this lasts too \
-             long, the stake stops and its funds come back to this wallet."
-        }
+        PlanWait::NodeUnreachable => WaitSentences {
+            gathering: "Your node cannot be reached. The stake goes on once it can be.",
+            due: "Your stake is due, but your node cannot be reached. It is sent once it can be.",
+        },
+        PlanWait::NodeSyncing => WaitSentences {
+            gathering:
+                "Your node is still catching up with the chain. The stake goes on once it has.",
+            due: "Your stake is due, but your node is still catching up. It is sent once it has.",
+        },
+        PlanWait::WalletBehind => WaitSentences {
+            gathering:
+                "This wallet is still reading the chain for your stake. The stake goes on once \
+                 it has.",
+            due: "Your stake is due, but this wallet is still catching up with the chain. It is \
+                 sent once it has.",
+        },
+        PlanWait::FeeAboveFunding => WaitSentences {
+            gathering: "Network fees are above what this stake can pay. It goes on when fees fall.",
+            due: "Your stake is due, but network fees are above what its funds can pay. It is \
+                 sent when fees fall; if they stay high too long, it stops and its funds come \
+                 back to this wallet.",
+        },
+        PlanWait::NodeMismatch => WaitSentences {
+            gathering: "Your node's answers do not match the chain this wallet checked. They are \
+                 asked for again.",
+            due: "Your stake is due, but your node's answers do not match the chain this wallet \
+                 checked. It is retried; if this lasts too long, the stake stops and its funds \
+                 come back to this wallet.",
+        },
+        PlanWait::StoreFailed => WaitSentences {
+            gathering: "The data this stake must keep could not be written to disk. Check free \
+                 space; it is tried again.",
+            due: "Your stake is due, but a shard it must keep could not be written to disk. \
+                 Check free space; if this lasts too long, the stake stops and its funds \
+                 come back to this wallet.",
+        },
+        PlanWait::AssemblyFailed => WaitSentences {
+            gathering:
+                "The stake's funding could not be put together (the wallet's log says why). \
+                 It is tried again.",
+            due: "Your stake is due, but it could not be put together (the wallet's log says \
+                 why). It is retried; if this lasts too long, the stake stops and its funds \
+                 come back to this wallet.",
+        },
+        PlanWait::PredecessorServing => WaitSentences {
+            gathering:
+                "Another of your stakes is still being served from this wallet. This one goes \
+                 on when that one stops.",
+            due: "Your stake is due, but another of your stakes is still being served from this \
+                 wallet. Only one is served at a time, so this one starts when that one stops.",
+        },
+        PlanWait::ShardUnavailable => WaitSentences {
+            gathering: "Your node could not get a shard this stake must keep: none of the \
+                 stakers who hold it answered. It is asked for again.",
+            due: "Your stake is due, but your node could not get a shard it must keep: \
+                 none of the stakers who hold it answered. It is retried; if this lasts too \
+                 long, the stake stops and its funds come back to this wallet.",
+        },
+        PlanWait::ShardFetchBusy => WaitSentences {
+            gathering:
+                "Your node is busy fetching another shard. The stake goes on once that fetch \
+                 is done.",
+            due: "Your stake is due, and your node is busy fetching another shard. It \
+                 is sent once that fetch is done.",
+        },
+        PlanWait::NodeTorOff => WaitSentences {
+            gathering: "Your node runs without Tor, so it cannot get the shards it no longer \
+                 keeps. Turn Tor on for your node.",
+            due: "Your stake is due, but your node runs without Tor, so it cannot get the \
+                 shards it no longer keeps. Turn Tor on for your node; if this lasts too \
+                 long, the stake stops and its funds come back to this wallet.",
+        },
+        PlanWait::NodeTorDown => WaitSentences {
+            gathering:
+                "Your node's Tor is not running right now, so it cannot get the shards it no \
+                 longer keeps. They are asked for again.",
+            due:
+                "Your stake is due, but your node's Tor is not running right now, so it cannot get \
+                 the pieces of the archive it no longer keeps. It is retried; if this lasts too \
+                 long, the stake stops and its funds come back to this wallet.",
+        },
     }
+}
+
+/// What an unfunded stake waits for, in the user's words (rule 81). Nothing
+/// has left the wallet's balance and no wait has a limit, so no sentence
+/// speaks of funds coming back.
+fn gather_wait(wait: GatherWait) -> &'static str {
+    match wait {
+        GatherWait::BalanceNotReady => {
+            "Everything this stake must keep is on this computer. Part of your balance \
+             cannot be spent yet, so the stake is funded once it can be."
+        }
+        GatherWait::FundsReturning => {
+            "Everything this stake must keep is on this computer. An earlier stake's funds \
+             are still returning to your balance, so this one is funded after that."
+        }
+        GatherWait::Blocked(wait) => wait_sentences(wait).gathering,
+    }
+}
+
+/// Why a due stake was not signed, in the user's words (rule 81).
+fn plan_wait(wait: PlanWait) -> &'static str {
+    wait_sentences(wait).due
 }
 
 /// A durable outcome as reported: the sealed [`StakingOutcome`] without its
@@ -328,8 +434,8 @@ impl ReportedOutcome {
             ),
             OutcomeKind::Unbondable => (
                 format!(
-                    "This {} could not be made: your node no longer holds the archive \
-                     data it would have to keep. Nothing was sent, and its funds are \
+                    "This {} could not be made: your node no longer holds a shard \
+                     it would have to keep. Nothing was sent, and its funds are \
                      being returned to this wallet.",
                     noun(self.kind)
                 ),
@@ -353,6 +459,29 @@ impl ReportedOutcome {
                 ),
                 false,
             ),
+            OutcomeKind::Cancelled => (
+                format!(
+                    "You cancelled this {} before it was funded. Nothing was set aside for it.",
+                    noun(self.kind)
+                ),
+                false,
+            ),
+            OutcomeKind::Unheld => (
+                format!(
+                    "This {} could not be made: nobody could be found who still holds \
+                     a shard it would have to keep. Nothing was set aside for it.",
+                    noun(self.kind)
+                ),
+                false,
+            ),
+            OutcomeKind::BalanceShort => (
+                format!(
+                    "Your balance no longer covered this {} when it was ready to be funded, \
+                     so it was stopped. Nothing was set aside for it.",
+                    noun(self.kind)
+                ),
+                false,
+            ),
         };
         if linkable && self.sent {
             format!("{sentence} {LINKAGE_SENTENCE}")
@@ -362,12 +491,16 @@ impl ReportedOutcome {
     }
 
     /// Whether the ending returned funds: every ending but the zero-fee
-    /// claim's and the unfunded stake's, which held none.
+    /// claim's and those of a stake that was never funded, which held none.
     #[must_use]
     pub fn returned_funds(&self) -> bool {
         !matches!(
             self.outcome,
-            OutcomeKind::EndedUnconfirmed(_) | OutcomeKind::Unfunded
+            OutcomeKind::EndedUnconfirmed(_)
+                | OutcomeKind::Unfunded
+                | OutcomeKind::Cancelled
+                | OutcomeKind::Unheld
+                | OutcomeKind::BalanceShort
         )
     }
 }
@@ -624,7 +757,8 @@ pub(crate) struct ReservedOverflow;
 
 /// Every live record in `block`, judged at `ledger_tip` (the wallet ledger's
 /// synced height, inclusive; `None` before the first block is scanned)
-/// against `evidence`.
+/// against `evidence`. `open` is how far the stake engine says an unfunded
+/// stake is; one of another persona is not read.
 ///
 /// # Errors
 ///
@@ -633,8 +767,29 @@ pub(crate) fn in_flight(
     block: &PendingPostBlock,
     ledger_tip: Option<BlockHeight>,
     evidence: ScanEvidence<'_>,
+    open: Option<StakeProgress>,
 ) -> Result<Vec<InFlightRecord>, ReservedOverflow> {
-    // Plans first (a stake not yet signed), then the sealed records.
+    // The stake not yet funded, then plans (not yet signed), then the sealed
+    // records.
+    let unfunded = block.unfunded().map(|stake| {
+        let open = open.filter(|open| open.persona == stake.persona);
+        let state = match open.map(|open| (open.shards, open.phase)) {
+            Some((_, OpenStakePhase::Ready { amount })) => InFlightState::Ready { amount },
+            Some((shards, OpenStakePhase::Gathering { wait })) => {
+                InFlightState::Gathering { shards, wait }
+            }
+            None => InFlightState::Gathering {
+                shards: None,
+                wait: None,
+            },
+        };
+        Ok(InFlightRecord {
+            kind: RecordKind::Post,
+            state,
+            sends: None,
+            reserved: Some(AtomicUnits::ZERO),
+        })
+    });
     let plans = block.plans().iter().map(|plan| {
         Ok(InFlightRecord {
             kind: RecordKind::Post,
@@ -657,7 +812,7 @@ pub(crate) fn in_flight(
             reserved: reserved_amount(record.reserved, evidence)?,
         })
     });
-    plans.chain(sealed).collect()
+    unfunded.into_iter().chain(plans).chain(sealed).collect()
 }
 
 /// Stakes [`project`] reads as [`InFlightState::Held`] at `ledger_tip`.
@@ -734,8 +889,8 @@ where
         kind: RecordKind,
         through_height: BlockHeight,
     ) -> Result<usize, AcknowledgeOutcomeError> {
-        let gate = engine.read().await.pending_gate.clone();
-        pending_post_store_for_engine(engine, gate)
+        let store = engine.read().await.pending_store();
+        store
             .mutate(|block| {
                 let cleared = block.acknowledge_outcomes(kind, through_height);
                 (cleared > 0, cleared)

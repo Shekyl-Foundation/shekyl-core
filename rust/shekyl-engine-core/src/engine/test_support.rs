@@ -1162,6 +1162,18 @@ pub(crate) fn make_synthetic_block(height: u64, parent_hash: BlockHash) -> Scann
     }
 }
 
+/// Canonical wire bytes of a synthetic transaction, for a test that needs
+/// bytes with a transaction id.
+pub(crate) fn wire_tx_bytes() -> Vec<u8> {
+    let mut tx_bytes = Vec::new();
+    make_synthetic_block(0, shekyl_types::BlockHash::NULL)
+        .block
+        .miner_transaction
+        .write(&mut tx_bytes)
+        .expect("serialize synthetic coinbase to canonical wire");
+    tx_bytes
+}
+
 /// Canonical [`PFundingOutputRecord`] test fixture — delegates to the
 /// feature-gated `__test_helpers` builder, which owns the full field list
 /// (one owner: a field added to the record is applied there once, and the
@@ -1352,6 +1364,23 @@ pub(crate) async fn staker_engine(slot: u32, seed_multiplier: u8) -> (TempDir, E
         "a staker reopen spawns the StakeEngine"
     );
     (tmp, engine)
+}
+
+/// Put `plan` on `block` the way a stake does: saved unfunded at its request,
+/// then funded. `false` when a stake of this persona, or another unfunded
+/// one, is already there.
+pub(crate) fn plan_stake(
+    block: &mut shekyl_engine_state::PendingPostBlock,
+    plan: shekyl_engine_state::PendingBondPlan,
+) -> bool {
+    let saved = block.save_unfunded(shekyl_engine_state::UnfundedStake {
+        p_slot: plan.p_slot,
+        persona: plan.persona,
+        posture: plan.posture.clone(),
+        amount: shekyl_units::AtomicUnits::from_raw(1),
+        admissible_from: plan.admission.map(|wait| wait.from),
+    });
+    saved && block.fund(plan).is_some()
 }
 
 /// Begin serving persona `slot` on a staker engine.

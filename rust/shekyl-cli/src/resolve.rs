@@ -378,6 +378,14 @@ pub enum ResolvedCommand {
         amount: Option<u64>,
         yes: bool,
     },
+    /// `stake confirm` — agree to fund the stake that waits, after its terms
+    /// are shown again (`MARKET_STAKE_ENTRY.md` SL-D19).
+    StakeConfirm {
+        yes: bool,
+    },
+    /// `stake cancel` — end the stake that waits before it is funded
+    /// (SL-D11). It moves no money, so it asks nothing.
+    StakeCancel,
     StakedBalance,
     StakedOutputs,
 

@@ -17,9 +17,7 @@ use http::Request;
 use http_body_util::BodyExt;
 use serde_json::{json, Value};
 use shekyl_crypto_pq::wallet_envelope::KdfParams;
-use shekyl_engine_core::{
-    CompleteTreeFillError, FillFailure, InvalidShardChoice, Network, ShardNotReady, StakeError,
-};
+use shekyl_engine_core::{InvalidShardChoice, Network, ShardNotReady, StakeError};
 use shekyl_rpc_transport::fake_owner::{ChainState, FakeOwner};
 use shekyl_types::{BlockHeight, ShardId};
 use shekyl_wallet_rpc::auth::AuthConfig;
@@ -72,7 +70,9 @@ async fn rpc(state: &Arc<AppState>, method: &str, params: Value) -> Value {
 }
 
 /// A quote and a stake that name a set, the refusals that carry a shard, and
-/// `staking_info` leave no shard id in the log at any level. Red edit: log
+/// `staking_info` leave no shard id in the log at any level. What a failed
+/// gather logs is the engine's own test (`a_failed_gather_logs_no_shard`).
+/// Red edit: log
 /// the request's params, or a refusal's message, anywhere on the way.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn no_log_line_names_a_shard_of_the_set() {
@@ -143,14 +143,6 @@ async fn no_log_line_names_a_shard_of_the_set() {
             },
         },
         StakeError::InvalidShardChoice(InvalidShardChoice::Duplicate { shard }),
-        StakeError::Fill(CompleteTreeFillError::Fill(FillFailure::DaemonMismatch {
-            shard,
-            detail: "a running total".into(),
-        })),
-        StakeError::Fill(CompleteTreeFillError::Fill(FillFailure::StoreFailed {
-            shard,
-            detail: "the disk".into(),
-        })),
     ] {
         let answered = WalletRpcError::from(refused);
         assert!(

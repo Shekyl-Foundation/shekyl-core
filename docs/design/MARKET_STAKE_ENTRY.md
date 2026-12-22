@@ -4,8 +4,9 @@
 **RULED** 2026-12-13 (Rick); the persona's fee tier and the cut's wipe
 **RULED** 2026-12-16 (§4, after SL-D19); SL-D13's release **AMENDED**
 2026-12-18 (Rick). Built: SL-D18 (#1903), SL-D13's consensus rules and
-wallet (#1908), and the request side, which is SL-D9, SL-D10, SL-D12,
-SL-D16 and SL-D17 (2026-12-19). SL-D11, SL-D15 and SL-D19 are not. The
+wallet (#1908), the request side, which is SL-D9, SL-D10, SL-D12, SL-D16
+and SL-D17, and gather-then-fund, which is SL-D11 and SL-D19 (all
+2026-12-19). SL-D15 is not. The
 maintainer opened this round on 2026-12-12, when a market stake was
 refused before anything was read (`-29505`, retired). Target alpha.14;
 alpha.13 does not wait for it.
@@ -477,6 +478,58 @@ Bandwidth is added to the disclosure once it has been measured.
   One persona serves at a time and carries one bond. Two personas coexist
   only during a handover.
 
+**As built (2026-12-19), SL-D11 and SL-D19.** `StakeEngine` owns the
+stake from the request to the funding (`stake_engine/open_stake.rs`).
+
+- **Saved.** The pending block holds one `UnfundedStake`: its persona, its
+  shards, the amount the owner approved, and the first admissible count.
+  Nothing is reserved for it and its slot is still the next one
+  (pending-post v24).
+- **Messages.** `RequestStake` saves and returns. One task gathers and
+  hands `StakeGathered` back; that handler prices, builds, records and
+  sends. `CancelStake`, `ConfirmStake` and `WithdrawPlan` are messages to
+  the same owner, so none meets a funding half made, and nothing in the
+  gather takes the engine's lock.
+- **The inbox** (`OW-R4`) is the stake engine's one mailbox: 64 messages,
+  and a sender waits for a place when it is full. Nothing a handler waits
+  on waits on the stake engine.
+- **The longest step** (`OW-R2`) is the funding: its proof, its confirmed
+  saves and its submit. On the floor device the proof alone takes 6.05 s
+  for two inputs (`BENCHMARK_ALIGNMENT.md` BA-I98), and it is made again at
+  most `FUNDING_REBINDS` times if the chain reorganizes under the submit.
+  A serving persona's receipt signatures wait behind it, and a fetch gives
+  up after 30 s without progress. The whole step is timed on the floor
+  device with the keys package (`OWNERSHIP_ROUND.md` OW-R5), before the
+  alpha.14 cut.
+- **An approval is the session's and is not saved.** It covers the amount
+  the owner saw. A stake that has come to need more, because fees rose, is
+  not funded: it reads `ready` until its owner agrees to the new
+  amount. A stake taken up at a later open gathers, and then waits the same
+  way.
+- **The balance is checked when the owner authorizes it,** at the request
+  and again at `stake confirm`: it must cover the amount, the most padding
+  that can be drawn, and the least fee the funding can pay. A stake
+  authorized on less would gather every shard and then end for want of
+  money. The funding fee does not depend on the shard set, so it is priced
+  once per fee snapshot, beside the bond's own requirement.
+- **Endings.** Nobody holds a shard it owes: `unheld`. The balance no
+  longer covers it: `balance-short`. The owner ended it: `cancelled`.
+  Nothing was set aside in any of the three, so nothing returns.
+  `PlanEnding::Unbondable` stays the ending of a stake that was funded.
+- **Each verb refuses outside its stage and names the other,** with one
+  code: `-29555`, whose data carries the stage and the verb that applies,
+  or null when none does.
+- **`.wallet.pending` exists only while it holds a live entry** (Rick,
+  2026-12-19): a stake not yet funded, a plan, an ended plan still
+  draining, or a post, claim, drain or release not yet over. The save that
+  ends the last one removes the file. How each ended is kept in
+  `.wallet.outcomes`, a sealed file of its own with its own version
+  (`WALLET_RPC_STAKING_OUTCOMES.md` WR-Q2). So a wallet with nothing in
+  progress opens after any format change, and one with something in
+  progress refuses it with `-29556`, which names the file and says to leave
+  it where it is.
+- **Surface.** Wallet RPC 0.50.0 (`INPUT_GRAMMAR.md` §16.10).
+
 ### SL-D12 — RULED 2026-12-13 — the posture mismatch (AF-1)
 
 - **No error is created:** there is no reachable site (§3.9, rule 23).
@@ -901,9 +954,8 @@ limited waits start at that block (`engine/bond_plan.rs`).
   `shard.tor-down` (`NodeTorDown`, pending-post schema v20) are
   limited waits; `bound.shard` is a temporary one; `shard.unfinal` and
   `shard.open` are `NodeMismatch`. The three new waits bump the
-  pending-post schema to v19. `stake` answers the shard code
-  `get_shard_view` gives the same refusal, and `-29540` for not final or
-  open. The reconcile's refill records `unheld` for a shard nobody holds
+  pending-post schema to v19. The gather shows each as the stake's
+  reason in `staking_info`, and tries again. The reconcile's refill records `unheld` for a shard nobody holds
   (wallet RPC 0.44.0) and asks again at its next pass.
 
 ### SL-D19 — RULED 2026-12-13 — who sends the funding

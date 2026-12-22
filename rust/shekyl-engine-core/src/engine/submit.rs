@@ -6,7 +6,7 @@
 //! The engine's submit.
 //!
 //! Specialized to [`LocalLedger`], like `abandon_tx_persisted` and
-//! `persist_bond_record`: both saves write the whole `WalletLedger`,
+//! `record_bond`: both saves write the whole `WalletLedger`,
 //! which only the local ledger hands out. The dispatch record is saved
 //! before the bytes leave, and the verdict's journal edit is saved with
 //! that edit, inside [`PendingTxEngine::submit`]
@@ -62,7 +62,7 @@ impl<
         id: ReservationId,
         seen_gen: u64,
     ) -> Result<SubmitReceipt, SubmitError> {
-        let commit = EngineLedgerCommit::new(&self.persistence, self.state_wrap_key());
+        let commit = EngineLedgerCommit::new(self.persistence(), self.state_wrap_key());
         self.pending.submit(id, seen_gen, &commit).await
     }
 
@@ -79,7 +79,7 @@ impl<
         seen_gen: u64,
         bound: TxHash,
     ) -> Result<SubmitReceipt, SubmitError> {
-        let commit = EngineLedgerCommit::new(&self.persistence, self.state_wrap_key());
+        let commit = EngineLedgerCommit::new(self.persistence(), self.state_wrap_key());
         self.pending
             .submit_bound(id, seen_gen, bound, &commit)
             .await

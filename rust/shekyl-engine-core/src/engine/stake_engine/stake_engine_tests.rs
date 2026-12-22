@@ -1002,6 +1002,7 @@ async fn plan_bond_post_slot_mismatch_is_rejected() {
 async fn plan_bond_post_emits_gf7_draw_and_schedule_events() {
     use std::sync::{Arc, Mutex};
 
+    use crate::engine::stake_engine::actor::PlannedDelay;
     use crate::engine::stake_engine::types::StakeEngineArgs;
     use crate::engine::stake_persist::PersistedBondTicket;
     use kameo::actor::Spawn;
@@ -1018,15 +1019,18 @@ async fn plan_bond_post_emits_gf7_draw_and_schedule_events() {
     let bundles: BTreeMap<PSlot, ArchivalPKeys> = [(PSlot::from_raw(0), derive_bundle(0))]
         .into_iter()
         .collect();
+    let (progress, reading) = tokio::sync::watch::channel(None);
     let handle = StakeEngineHandle {
         actor: StakeEngine::spawn(StakeEngineArgs {
             bundles,
             bonded: BTreeSet::new(),
             active: None,
             network: shekyl_network::HARNESS_NETWORK_ID,
+            progress,
             observer: Box::new(Recorder(Arc::clone(&recorded))),
         }),
         bodies: super::body_store_actor::BodyStoreHandle::spawn(ephemeral_body_store()),
+        progress: reading,
     };
 
     let h0 = handle

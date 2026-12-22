@@ -251,6 +251,28 @@ pub fn pending_post_path_from(base: &Path) -> PathBuf {
     PathBuf::from(os)
 }
 
+/// Extension suffix appended to the base path to derive the staking endings'
+/// path: how the records `.wallet.pending` held ended. Its own file because
+/// the pending file goes when nothing in it is live (Rick, 2026-12-19).
+pub const STAKING_OUTCOMES_SUFFIX: &str = ".outcomes";
+
+/// Derive the `.wallet.outcomes` path from a user-provided base, the same
+/// way [`pending_post_path_from`] does.
+///
+/// ```
+/// use shekyl_engine_file::paths::staking_outcomes_path_from;
+/// use std::path::Path;
+/// assert_eq!(
+///     staking_outcomes_path_from(Path::new("/tmp/primary.wallet")),
+///     Path::new("/tmp/primary.wallet.outcomes"),
+/// );
+/// ```
+pub fn staking_outcomes_path_from(base: &Path) -> PathBuf {
+    let mut os: OsString = base.as_os_str().to_owned();
+    os.push(STAKING_OUTCOMES_SUFFIX);
+    PathBuf::from(os)
+}
+
 /// Extension suffix appended to the base path to derive a group wallet's
 /// ceremony-records path (`.wallet.multisig`, R-30). Appended as raw bytes
 /// (same rule as [`KEYS_FILE_SUFFIX`]) so a base like `group.wallet`

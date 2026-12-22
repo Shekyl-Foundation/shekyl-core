@@ -24,7 +24,7 @@ use shekyl_engine_state::{
 use shekyl_types::{BlockHeight, ChainCount};
 use shekyl_wire::Transaction;
 
-use super::super::pscan::start::{load_pscan_state_for_engine, pending_post_store_for_engine};
+use super::super::pscan::start::load_pscan_state_for_engine;
 use super::{
     pending_block, plan_persona_stake, refresh, start_driving_pscan, FixtureStake, PersonaFunding,
     PlannedPersonaStake, RegtestDaemon,
@@ -61,8 +61,7 @@ async fn a_sent_post_that_never_lands_returns_its_coin_to_the_principal() {
         .expect("pscan seal")
         .expect("a scanned wallet");
     let height = daemon.height().await;
-    let pending_gate = { arc.read().await.pending_gate.clone() };
-    let store = pending_post_store_for_engine(arc.clone(), pending_gate);
+    let store = arc.read().await.pending_store();
     let coins = store
         .mutate(|block| {
             let plan = block

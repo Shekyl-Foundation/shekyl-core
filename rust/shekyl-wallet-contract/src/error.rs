@@ -6,6 +6,7 @@
 //! `WalletRpcError` and the stable JSON-RPC error-code table from
 //! `docs/api/wallet_rpc.yaml` (`WalletRpcErrorCode`).
 
+use crate::staking_wire::{StakeStageWord, StakeVerbWord};
 use serde_json::{json, Value};
 use shekyl_engine_core::engine::error::{
     FeeEstimatorError, FinalityBreach, FinalityStop, RetryableRejectCause, TerminalErrorKind,
@@ -14,9 +15,9 @@ use shekyl_engine_core::engine::sync::{RescanFailure, TipRefusal};
 use shekyl_engine_core::engine::{ResendError, SubmitError};
 use shekyl_engine_core::CreatePaymentRequestError;
 use shekyl_engine_core::{
-    CompleteTreeFillError, CurveTreeIngestFault, DrainToPrincipalError, IoError, KeyError,
-    NothingToBond, OpenError, PScanStartError, PendingTxError, PersistenceError, RefreshError,
-    SendError, ServingStartError, SetTxNoteError, ShardNotReady, SignFault, StakeError,
+    CurveTreeIngestFault, DrainToPrincipalError, IoError, KeyError, NothingToBond, OpenError,
+    PScanStartError, PendingTxError, PersistenceError, RefreshError, SendError, ServingStartError,
+    SetTxNoteError, ShardNotReady, SignFault, StageMismatch, StageNow, StageVerb, StakeError,
     StoreOpenFault, MAX_OUTPUTS,
 };
 use shekyl_engine_file::{PayloadError, WalletEnvelopeError, WalletFileError};
@@ -565,8 +566,7 @@ wallet_rpc_error_codes! {
     /// Wait for it to close. A shard the wallet's own scan verified closed
     /// and the node then calls open is `STAKE_DAEMON_MISMATCH`.
     ShardStillOpen = -29534 => "SHARD_STILL_OPEN",
-    /// `get_shard_view`, and `stake` for a shard its node had discarded: the
-    /// shard is final, the daemon tried holders and none of them served it
+    /// `get_shard_view`: the shard is final, the daemon tried holders and none of them served it
     /// (the daemon's `shard.unavailable`).
     /// `data` carries how many holders, how many attempts, and how each
     /// attempt ended. Transient; retry.
@@ -582,34 +582,26 @@ wallet_rpc_error_codes! {
     /// its bounded callers, and one handoff whoever asks (`bound.shard`).
     /// Transient; retry shortly.
     ShardViewBusy = -29537 => "SHARD_VIEW_BUSY",
-    /// Stake: the persona scan has not yet verified the chain up to the
-    /// finality horizon, so the shards a `CompleteTree` bond owes are not
-    /// known yet (`WSS-Q15`). Nothing was written; retry once the scan has
-    /// caught up.
-    StakeScanBehind = -29538 => "STAKE_SCAN_BEHIND",
+    // -29538 STAKE_SCAN_BEHIND is RETIRED (never reuse): `stake` waited for
+    // the persona scan before it could fetch a bond's shards. They are fetched
+    // after the stake is saved (SL-D11), so that is a wait `staking_info`
+    // shows. -29540 STAKE_DAEMON_MISMATCH, -29542 STAKE_BODY_STORE_FAILED and
+    // -29543 STAKE_DAEMON_SYNCING are RETIRED for the same reason, and -29547
+    // STAKE_FUNDING_REANCHORED because the funding is sent after the reply.
+    // Each number stays recorded in wallet_rpc.yaml.
     // -29539 STAKE_SHARD_DISCARDED is RETIRED (never reuse): it refused a
     // bond whose shard the wallet's node had discarded, because the node
     // could not hand the bodies back. The node's handoff (`shard_show`,
     // SL-D18) now fetches them from a holder, and its refusals take the
     // shard codes below. The number stays recorded in wallet_rpc.yaml so it
     // is never reallocated.
-    /// Stake: the node's reply for a shard the bond owes does not match the
-    /// chain the persona scan verified. Nothing was written; the node needs
-    /// attention.
-    StakeDaemonMismatch = -29540 => "STAKE_DAEMON_MISMATCH",
     // -29541 STAKE_LOCAL_NODE_REQUIRED is RETIRED (never reuse): it
     // refused a plaintext daemon address on another computer. RT-W12
     // deleted the plaintext target (a wallet's node is this computer or an
     // enrolled channel), so the refusal is unreachable. The number stays
     // recorded in wallet_rpc.yaml so it is never reallocated.
-    /// Stake: the persona body store could not write a shard the bond owes.
-    /// Nothing was posted; check the disk.
-    StakeBodyStoreFailed = -29542 => "STAKE_BODY_STORE_FAILED",
-    /// Stake: the node reports that it is still synchronizing, so finality
-    /// cannot be judged yet. Retry once it has caught up.
-    StakeDaemonSyncing = -29543 => "STAKE_DAEMON_SYNCING",
-    /// Stake: the node could not be read while filling the persona body
-    /// store. Nothing was posted; check the node and retry.
+    /// `stake` and `stake_quote`: the node's shard list could not be read.
+    /// Nothing was saved; check the node and retry.
     StakeDaemonUnreachable = -29544 => "STAKE_DAEMON_UNREACHABLE",
     /// Stake: a stake ended without bonding and its funds are still
     /// returning to the principal balance; staking again waits until they
@@ -619,19 +611,12 @@ wallet_rpc_error_codes! {
     /// plus the fees of its post, its exit and the collect at today's rate
     /// (`ARCHIVAL_BOND_POST_DELAY.md` §3.7). Local; nothing was built.
     StakeAmountCannotBond = -29546 => "STAKE_AMOUNT_CANNOT_BOND",
-    /// `stake`: the chain reorganized under the stake's funding while it was
-    /// being sent, more times than the stake follows. Nothing was sent;
-    /// the stake ended and its slot retired, so a retry funds the next slot.
-    StakeFundingReanchored = -29547 => "STAKE_FUNDING_REANCHORED",
     /// `get_shard_view`, and `stake` or `stake_quote` for a shard the
     /// caller named: the shard is closed and not final yet, so nobody holds
     /// it (`shard.unfinal`) and no bond may name it. `data` carries the
-    /// height it becomes final at. Wait for that height. A shard the
-    /// wallet's own scan verified final and the node then calls unfinal is
-    /// `STAKE_DAEMON_MISMATCH`.
+    /// height it becomes final at. Wait for that height.
     ShardNotFinal = -29548 => "SHARD_NOT_FINAL",
-    /// `get_shard_view`, and `stake` for a shard its node had discarded: the
-    /// shard is final and no bonded persona holds it, so there is nobody to
+    /// `get_shard_view`: the shard is final and no bonded persona holds it, so there is nobody to
     /// fetch it from (`shard.unheld`).
     ShardNoHolder = -29549 => "SHARD_NO_HOLDER",
     /// `stake` and `stake_quote`: the chain has no shard a bond can hold
@@ -639,9 +624,27 @@ wallet_rpc_error_codes! {
     /// things is missing, and `data.height` the block that ends it. Nothing
     /// was written.
     StakeNothingToBond = -29550 => "STAKE_NOTHING_TO_BOND",
-    /// `get_shard_view`, and `stake` for a shard its node had discarded: the
-    /// daemon runs with Tor on and its own Tor was down, so it could not
-    /// fetch the shard (`shard.tor-down`). It says nothing about the shard
+    // -29551 STAKE_NOT_FUNDED, -29552 STAKE_ALREADY_FUNDED and -29553
+    // STAKE_NONE_OPEN are RETIRED (never reuse): each said a verb was used
+    // outside its stage, which -29555 STAKE_STAGE_MISMATCH says with the
+    // stage and the verb in its data. The numbers stay recorded in
+    // wallet_rpc.yaml so they are never reallocated.
+    /// `stake_confirm`: the stake that was shown was replaced before the
+    /// agreement was saved. Show the quote again.
+    StakeSuperseded = -29554 => "STAKE_SUPERSEDED",
+    /// `unstake`, `stake_cancel`, `stake_confirm`, and `stake_quote` with no
+    /// parameters: the stake is in another stage than the verb is for
+    /// (`MARKET_STAKE_ENTRY.md` SL-D11). `data.stage` says which, and
+    /// `data.verb` the method that applies, or `null` when none does.
+    StakeStageMismatch = -29555 => "STAKE_STAGE_MISMATCH",
+    /// Opening a wallet: its file of stakes in progress was written by
+    /// another version of the wallet. The file exists only while something in
+    /// it is unfinished, so it is never to be moved or deleted; the stakes
+    /// are finished or cancelled in the version that wrote it. `data` names
+    /// the file and both format versions.
+    StakePendingVersionUnsupported = -29556 => "STAKE_PENDING_VERSION_UNSUPPORTED",
+    /// `get_shard_view`: the daemon runs with Tor on and its own Tor was
+    /// down, so it could not fetch the shard (`shard.tor-down`). It says nothing about the shard
     /// or its holders. Transient; retry once the node's Tor is back.
     ShardNodeTorDown = -29558 => "SHARD_NODE_TOR_DOWN",
     /// `verify_message`: well-formed, intact, and **not** a valid signature
@@ -666,6 +669,17 @@ impl WalletRpcErrorCode {
     pub const fn as_i32(self) -> i32 {
         self as i32
     }
+}
+
+/// How far a balance falls short of what it was asked to cover, in atomic
+/// units: `-29101`'s `data`, by `-29546`'s names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FundsShort {
+    /// All of it: the amount, its fees, and for a stake the most padding it
+    /// can draw.
+    pub required: u64,
+    /// How far the balance falls short of [`Self::required`].
+    pub shortfall: u64,
 }
 
 /// Unified RPC-boundary error. Domain errors from `shekyl-engine-core`
@@ -991,9 +1005,14 @@ pub enum WalletRpcError {
     /// Build: address parse / network check failed.
     #[error("invalid recipient")]
     InvalidRecipient,
-    /// Build: spendable balance too low.
+    /// Build and `stake`: the balance does not cover it. The message carries
+    /// no amount; `data` does.
     #[error("insufficient funds")]
-    InsufficientFunds,
+    InsufficientFunds {
+        /// What it needs and how far the balance falls short, when the
+        /// refusal knows them (a drain's planner does not say).
+        short: Option<FundsShort>,
+    },
     /// Build: daemon fee query failed.
     #[error("fee estimation failed")]
     FeeEstimationFailed,
@@ -1361,6 +1380,16 @@ pub enum WalletRpcError {
     #[error("there is nothing to stake on yet: {0}. Nothing was sent")]
     StakeNothingToBond(NothingToBond),
 
+    /// A staking verb used outside its stage (`-29555`). Nothing was
+    /// changed; the sentence names what applies instead.
+    #[error("{}", stage_mismatch_sentence(.0))]
+    StakeStageMismatch(StageMismatch),
+
+    /// `stake_confirm` (`-29554`): the agreement was for a stake that has
+    /// since been replaced. Nothing was changed. Show the quote again.
+    #[error("the stake is no longer the one that was shown; look at it again")]
+    StakeSuperseded,
+
     /// `stake` (`-29506`): posture `support_complete_tree` was requested
     /// without `acknowledge_non_earning_unbounded`.
     ///
@@ -1532,6 +1561,25 @@ pub enum WalletRpcError {
         /// The format version this wallet reads.
         expected: u32,
     },
+    /// `-29556`: another version of the wallet wrote the file that holds the
+    /// wallet's stakes in progress (Rick, 2026-12-19). Not the `-29530`
+    /// remedy: that file is rebuilt from the chain, and this one is the only
+    /// record of what it holds.
+    #[error(
+        "the wallet will not open: {} holds stakes in progress and was written by another \
+         version of this wallet (file format {found}; this version reads format {expected}). \
+         Do not move or delete it: nothing else records those stakes. Open the wallet in the \
+         version that wrote it and finish or cancel them there",
+        .file.as_deref().unwrap_or("its file ending in .pending")
+    )]
+    StakePendingVersionUnsupported {
+        /// The file's name, or `None` when the name is not Unicode.
+        file: Option<String>,
+        /// The format version the file carries.
+        found: u32,
+        /// The format version this wallet reads.
+        expected: u32,
+    },
     /// `-29531`: the wallet's Tor configuration is unusable.
     #[error("the wallet's Tor configuration is unusable, so serving cannot start")]
     ServingTorUnusable,
@@ -1620,54 +1668,9 @@ pub enum WalletRpcError {
         /// The daemon's message.
         detail: String,
     },
-
-    /// `stake` (`-29538`): the persona scan has verified the chain to
-    /// `scanned` and must reach `needed`, the finality horizon at the
-    /// node's tip, before the shards a `CompleteTree` bond owes are known
-    /// (`WALLET_SIDE_STORE.md` `WSS-Q15`). The scan runs on its own; nothing
-    /// was written.
-    #[error(
-        "the staking scan has checked the chain up to block {scanned} and needs to reach block \
-         {needed} before this bond's shards are known; nothing was written — try again once it \
-         has caught up"
-    )]
-    StakeScanBehind {
-        /// The scan's frontier: the first height it has not verified.
-        scanned: u64,
-        /// The frontier the fill needs.
-        needed: u64,
-    },
-    /// `stake` (`-29540`): the node's reply for `shard` does not match the
-    /// chain the persona scan verified (a block off that chain, totals or
-    /// bodies that do not add up). Bonding against it would be slashed, so
-    /// nothing was written.
-    #[error(
-        "your node's reply for shard {shard} does not match the chain this wallet verified, so \
-         nothing was written — check the node: {detail}"
-    )]
-    StakeDaemonMismatch {
-        /// The shard being filled.
-        shard: u64,
-        /// What disagreed.
-        detail: String,
-    },
-    /// `stake` (`-29542`): the persona body store could not write `shard`.
-    #[error("the staking body store could not write shard {shard}, so nothing was posted — check the disk: {detail}")]
-    StakeBodyStoreFailed {
-        /// The shard being written.
-        shard: u64,
-        /// The store's reason.
-        detail: String,
-    },
-    /// `stake` (`-29543`): the node is still synchronizing, so which shards
-    /// are final cannot be judged yet.
-    #[error(
-        "your node is still synchronizing; nothing was written — try again once it has caught up"
-    )]
-    StakeDaemonSyncing,
-    /// `stake` (`-29544`): the node could not be read while filling the
-    /// persona body store.
-    #[error("your node could not be read while filling the staking body store, so nothing was posted — check the node and retry")]
+    /// `stake` and `stake_quote` (`-29544`): the node's shard list could not
+    /// be read.
+    #[error("your node could not be read, so nothing was saved — check the node and retry")]
     StakeDaemonUnreachable {
         /// The transport's reason.
         detail: String,
@@ -1693,13 +1696,6 @@ pub enum WalletRpcError {
         /// How far the amount falls short of `required`, atomic units.
         shortfall: u64,
     },
-    /// `stake` (`-29547`): the funding was re-anchored under the send more
-    /// times than the stake follows.
-    #[error(
-        "the network's latest blocks changed while this stake's payment was being sent, \
-         so nothing was sent and the stake did not start. Try again"
-    )]
-    StakeFundingReanchored,
 
     /// `verify_message` (`-29800`): the signature is well-formed and intact
     /// but does not verify for that address, message, and network. This is
@@ -1773,7 +1769,7 @@ impl WalletRpcError {
             Self::ChainUnstable => WalletRpcErrorCode::ChainUnstable,
             Self::ResyncRequired { .. } => WalletRpcErrorCode::ResyncRequired,
             Self::InvalidRecipient => WalletRpcErrorCode::InvalidRecipient,
-            Self::InsufficientFunds => WalletRpcErrorCode::InsufficientFunds,
+            Self::InsufficientFunds { .. } => WalletRpcErrorCode::InsufficientFunds,
             Self::FeeEstimationFailed => WalletRpcErrorCode::FeeEstimationFailed,
             Self::DaemonFeeUnreasonable { .. } => WalletRpcErrorCode::DaemonFeeUnreasonable,
             Self::WalletNotSynced => WalletRpcErrorCode::WalletNotSynced,
@@ -1847,18 +1843,18 @@ impl WalletRpcError {
             Self::ShardNotFinal { .. } => WalletRpcErrorCode::ShardNotFinal,
             Self::ShardNoHolder { .. } => WalletRpcErrorCode::ShardNoHolder,
             Self::StakeNothingToBond(_) => WalletRpcErrorCode::StakeNothingToBond,
+            Self::StakeStageMismatch(_) => WalletRpcErrorCode::StakeStageMismatch,
+            Self::StakePendingVersionUnsupported { .. } => {
+                WalletRpcErrorCode::StakePendingVersionUnsupported
+            }
+            Self::StakeSuperseded => WalletRpcErrorCode::StakeSuperseded,
             Self::ShardUnavailable { .. } => WalletRpcErrorCode::ShardUnavailable,
             Self::ShardViewNotOffered { .. } => WalletRpcErrorCode::ShardViewNotOffered,
             Self::ShardViewBusy { .. } => WalletRpcErrorCode::ShardViewBusy,
             Self::ShardNodeTorDown { .. } => WalletRpcErrorCode::ShardNodeTorDown,
-            Self::StakeScanBehind { .. } => WalletRpcErrorCode::StakeScanBehind,
-            Self::StakeDaemonMismatch { .. } => WalletRpcErrorCode::StakeDaemonMismatch,
-            Self::StakeBodyStoreFailed { .. } => WalletRpcErrorCode::StakeBodyStoreFailed,
-            Self::StakeDaemonSyncing => WalletRpcErrorCode::StakeDaemonSyncing,
             Self::StakeDaemonUnreachable { .. } => WalletRpcErrorCode::StakeDaemonUnreachable,
             Self::StakeFundsReturning => WalletRpcErrorCode::StakeFundsReturning,
             Self::StakeAmountCannotBond { .. } => WalletRpcErrorCode::StakeAmountCannotBond,
-            Self::StakeFundingReanchored => WalletRpcErrorCode::StakeFundingReanchored,
             Self::MessageSigVerifyFailed => WalletRpcErrorCode::MessageSigVerifyFailed,
             Self::MessageSigCorrupted => WalletRpcErrorCode::MessageSigCorrupted,
             Self::MessageSigUnsupportedScheme { .. } => {
@@ -1902,17 +1898,25 @@ impl WalletRpcError {
             Self::StakeAmountCannotBond {
                 required,
                 shortfall,
+            }
+            | Self::InsufficientFunds {
+                short:
+                    Some(FundsShort {
+                        required,
+                        shortfall,
+                    }),
             } => Some(json!({
                 "required": required.to_string(),
                 "shortfall": shortfall.to_string(),
             })),
-            Self::StakeScanBehind { scanned, needed } => {
-                Some(json!({ "scanned": scanned, "needed": needed }))
-            }
             Self::StakeNothingToBond(why) => {
                 let (cause, height) = nothing_to_bond_data(why);
                 Some(json!({ "cause": cause, "height": height }))
             }
+            Self::StakeStageMismatch(at) => Some(json!({
+                "stage": StakeStageWord::from(at.stage).as_str(),
+                "verb": at.verb.map(|verb| StakeVerbWord::from(verb).as_str()),
+            })),
             Self::ShardNotFinal {
                 shard_id,
                 close_height,
@@ -1936,10 +1940,6 @@ impl WalletRpcError {
                 "outcomes": failed.outcomes().iter().map(|o| o.word()).collect::<Vec<_>>(),
                 "detail": failed.summary(),
             })),
-            Self::StakeDaemonMismatch { shard, detail }
-            | Self::StakeBodyStoreFailed { shard, detail } => {
-                Some(json!({ "shard": shard, "detail": detail }))
-            }
             Self::ShardViewNotOffered { cause, detail } => {
                 Some(json!({ "cause": cause.as_str(), "detail": detail }))
             }
@@ -1947,6 +1947,11 @@ impl WalletRpcError {
             // needs to show the remedy; the unreadable form carries nothing
             // (its cause is in the server log), so `data` is absent there.
             Self::StakeStateVersionUnsupported {
+                file,
+                found,
+                expected,
+            } => Some(json!({ "file": file, "found": found, "expected": expected })),
+            Self::StakePendingVersionUnsupported {
                 file,
                 found,
                 expected,
@@ -2168,6 +2173,23 @@ impl From<OpenError> for WalletRpcError {
             OpenError::DerivationSelfCheckFailed { platform } => {
                 Self::DerivationSelfCheckFailed { platform }
             }
+            OpenError::PendingStakeVersionUnsupported {
+                path,
+                found,
+                expected,
+            } => {
+                tracing::error!(
+                    path = %path.display(),
+                    found,
+                    expected,
+                    "the wallet's stakes in progress were written by another version"
+                );
+                Self::StakePendingVersionUnsupported {
+                    file: wallet_file_name(&path),
+                    found,
+                    expected,
+                }
+            }
         }
     }
 }
@@ -2281,8 +2303,7 @@ impl From<PScanStartError> for WalletRpcError {
             // A mid-session bond-watch recovery: a domain state with a
             // user-doable remedy (reopen), never an internal fault.
             PScanStartError::RecoveredPendingReopen => Self::StakeRecoveredPendingReopen,
-            // A corrupt seal, a pending-post version mismatch, or a nested
-            // cursor version. The boxed cause can carry a local path; it is
+            // A corrupt seal, or a nested cursor version. The boxed cause can carry a local path; it is
             // logged at the reachable call site (`lifecycle::wrap_and_start_tasks`),
             // not handed to the client.
             PScanStartError::LoadFailed(_source) => Self::StakeStateUnreadable,
@@ -2294,7 +2315,7 @@ impl From<PScanStartError> for WalletRpcError {
                 path,
                 found,
                 expected,
-            } => match staking_scan_file_name(&path) {
+            } => match wallet_file_name(&path) {
                 Some(file) => Self::StakeStateVersionUnsupported {
                     file,
                     found,
@@ -2306,9 +2327,9 @@ impl From<PScanStartError> for WalletRpcError {
     }
 }
 
-/// The scan-state file's name, for the client. `None` when the path has no
+/// A wallet file's name, for the client. `None` when the path has no
 /// final component, that component is empty, or it is not Unicode.
-fn staking_scan_file_name(path: &std::path::Path) -> Option<String> {
+fn wallet_file_name(path: &std::path::Path) -> Option<String> {
     path.file_name()
         .and_then(|name| name.to_str())
         .filter(|name| !name.is_empty())
@@ -2370,7 +2391,12 @@ impl From<SendError> for WalletRpcError {
         match err {
             SendError::InvalidRecipient { .. } => Self::InvalidRecipient,
             SendError::Fee(e) => e.into(),
-            SendError::InsufficientFunds { .. } => Self::InsufficientFunds,
+            SendError::InsufficientFunds { needed, available } => Self::InsufficientFunds {
+                short: Some(FundsShort {
+                    required: needed,
+                    shortfall: needed.saturating_sub(available),
+                }),
+            },
             SendError::Io(io) => from_io_error(&io),
             SendError::Sign(fault) => fault.into(),
             SendError::NotSynced => Self::WalletNotSynced,
@@ -3125,7 +3151,7 @@ impl From<DrainToPrincipalError> for WalletRpcError {
                 // its own EmptyRequest arm above); logged server-side,
                 // category code on the wire.
                 tracing::info!(detail = %detail, "drain payment refused by the planner");
-                Self::InsufficientFunds
+                Self::InsufficientFunds { short: None }
             }
             DrainToPrincipalError::FeeEstimate(e) => e.into(),
             DrainToPrincipalError::FeeUnreasonable {
@@ -3166,6 +3192,7 @@ impl From<shekyl_engine_core::UnstakeError> for WalletRpcError {
             E::NothingStaked => Self::UnstakeNothingStaked,
             E::BondConfirming => Self::UnstakeBondConfirming,
             E::ExitInProgress => Self::UnstakeExitInProgress,
+            E::Stage(at) => Self::StakeStageMismatch(at),
             // A withdrawal waits for the wallet's first scanned block: the
             // shared not-synced refusal, the stake and send paths' code.
             E::NotSynced => Self::WalletNotSynced,
@@ -3250,9 +3277,11 @@ impl From<SubmitError> for WalletRpcError {
             SubmitError::DispatchNotSaved { source, .. } => {
                 from_unsaved_send(&source, SaveOf::Send)
             }
-            // Only a stake binds its submit, and only a stake reaches this
-            // after following the re-anchored id as often as it will.
-            SubmitError::BoundIdChanged { .. } => Self::StakeFundingReanchored,
+            // Only the stake engine binds its submit, and it reads this
+            // itself: no front end's submit can answer it.
+            bound @ SubmitError::BoundIdChanged { .. } => {
+                internal_detail("a bound submit outside the stake engine", bound)
+            }
             // `SubmitError` is `#[non_exhaustive]` (Phase 0a); every variant is
             // named above, so inside one workspace build this is unreachable.
             other => internal_detail("submit variant unmapped at the RPC boundary", other),
@@ -3414,6 +3443,35 @@ impl From<PendingTxError> for WalletRpcError {
     }
 }
 
+/// What a verb used outside its stage says (rule 81): where the stake stands,
+/// and what to do with it instead.
+fn stage_mismatch_sentence(at: &StageMismatch) -> &'static str {
+    match (at.verb, at.stage) {
+        (Some(StageVerb::Cancel), _) => {
+            "the stake has not been funded yet, so there is nothing to release; cancel it instead"
+        }
+        (Some(StageVerb::Unstake), _) => "the stake has been funded; release it instead",
+        (Some(StageVerb::Stake), _) => "no stake is waiting to be funded",
+        (None, StageNow::Idle) => {
+            "no stake is waiting to be funded; the last one's funds are still returning to your \
+             balance"
+        }
+        (None, _) => "the stake has been funded and signed; wait until it confirms or ends",
+    }
+}
+
+/// The answer for a refused `stake_cancel` or `stake_confirm`.
+impl From<shekyl_engine_core::OpenStakeError> for WalletRpcError {
+    fn from(error: shekyl_engine_core::OpenStakeError) -> Self {
+        use shekyl_engine_core::OpenStakeError as E;
+        match error {
+            E::Stage(at) => Self::StakeStageMismatch(at),
+            E::Superseded => Self::StakeSuperseded,
+            E::Stake(e) => e.into(),
+        }
+    }
+}
+
 /// The answer for a refused `stake`, the one mapping every front end uses
 /// (the wallet RPC and the desktop wallet), so each refusal answers the
 /// same code wherever it is made.
@@ -3432,10 +3490,6 @@ impl From<StakeError> for WalletRpcError {
             // Building the funding is an ordinary transfer build: its
             // refusals answer the send path's codes (funds, fee, sync).
             E::FundingBuild(e) => e.into(),
-            // The daemon refused the funding, or it could not be sent: the
-            // submit's own code. The plan ended unfunded (SV-Q2), so a
-            // later `stake` takes the next slot.
-            E::FundingNotSent(e) => e.into(),
             // Category-only on the wire: the overflow's Display carries the
             // stake and its padding, which never leave the wallet's own log.
             E::RngSourceFailed(e) => {
@@ -3500,10 +3554,14 @@ impl From<StakeError> for WalletRpcError {
             E::InvalidShardChoice(why) => WalletRpcError::InvalidParams(why.to_string()),
             E::ShardNotReady { shard, why } => shard_not_ready(shard, why),
             E::NothingToBond(why) => WalletRpcError::StakeNothingToBond(why),
-            // Fill first (WSS-Q4, WSS-Q15): each refusal names its own
-            // remedy, so each has its own code (rule 82). All are
-            // W1-clean: the fill runs before the durable point.
-            E::Fill(fill) => stake_fill_error(fill),
+            // A plain miss is this verb's unreachable code. A fault that names
+            // its own remedy uses the shared catalog, so enrollment is not
+            // reported as "the node could not be read".
+            E::NodeRead {
+                fault: shekyl_rpc_client::DaemonFault::Unreachable,
+                detail,
+            } => WalletRpcError::StakeDaemonUnreachable { detail },
+            E::NodeRead { fault, detail } => from_daemon_fault(fault, &detail),
         }
     }
 }
@@ -3537,47 +3595,6 @@ fn nothing_to_bond_data(why: &NothingToBond) -> (&'static str, Option<u64>) {
         NothingToBond::NoneClosed => ("open", None),
         NothingToBond::NoneFinal { final_at } => ("unfinal", Some(final_at.to_raw())),
         NothingToBond::NonePriced { admissible_at } => ("unpriced", Some(admissible_at.to_raw())),
-    }
-}
-
-/// The contract code for a refused fill: each refusal its own remedy.
-fn stake_fill_error(fill: CompleteTreeFillError) -> WalletRpcError {
-    use shekyl_engine_core::FillFailure as F;
-    use CompleteTreeFillError as C;
-    match fill {
-        C::ScanBehind { scanned, needed } => WalletRpcError::StakeScanBehind {
-            scanned: scanned.to_raw(),
-            needed: needed.to_raw(),
-        },
-        // A plain miss is this verb's unreachable code. A fault that names
-        // its own remedy uses the shared catalog, so enrollment is not
-        // reported as "the node could not be read".
-        C::Fill(F::Daemon {
-            fault: shekyl_rpc_client::DaemonFault::Unreachable,
-            detail,
-        }) => WalletRpcError::StakeDaemonUnreachable { detail },
-        C::Fill(F::Daemon { fault, detail }) => from_daemon_fault(fault, &detail),
-        C::Fill(F::DaemonSyncing) => WalletRpcError::StakeDaemonSyncing,
-        // The node had discarded the shard and handed it over from a
-        // holder (`shard_show`, SL-D18); its refusal keeps the shard code
-        // `get_shard_view` gives it, so one daemon answer is one wallet code.
-        C::Fill(F::Handoff { shard, refusal }) => {
-            crate::shard_view::handoff_refusal(shard.to_raw(), &refusal)
-        }
-        C::Fill(F::DaemonMismatch { shard, detail }) => WalletRpcError::StakeDaemonMismatch {
-            shard: shard.to_raw(),
-            detail,
-        },
-        C::Fill(F::StoreFailed { shard, detail }) => WalletRpcError::StakeBodyStoreFailed {
-            shard: shard.to_raw(),
-            detail,
-        },
-        // A staker's scan state loaded when the wallet opened (it does not
-        // open without it), so failing to read it now is a fault of this
-        // process, not a state the operator can act on.
-        C::Fill(F::ScanStateUnreadable { detail }) => WalletRpcError::InternalError(format!(
-            "stake: the persona scan state could not be read for the fill ({detail})"
-        )),
     }
 }
 
@@ -4333,6 +4350,123 @@ mod tests {
         assert_eq!(wire.code().as_i32(), -32603);
     }
 
+    /// One code refuses a staking verb outside its stage, and its data names
+    /// the stage and the verb that applies, or `null` when none does (SL-D11).
+    /// Red edit: name `unstake` for a stake that is not funded.
+    #[test]
+    fn a_verb_outside_its_stage_names_the_stage_and_the_verb_that_applies() {
+        use shekyl_engine_core::{OpenStakeError, UnstakeError};
+        let rows = [
+            (
+                StageNow::Idle,
+                Some(StageVerb::Stake),
+                "idle",
+                json!("stake"),
+                "no stake",
+            ),
+            (
+                StageNow::Gathering,
+                Some(StageVerb::Cancel),
+                "gathering",
+                json!("stake_cancel"),
+                "cancel",
+            ),
+            (
+                StageNow::Ready,
+                Some(StageVerb::Cancel),
+                "ready",
+                json!("stake_cancel"),
+                "cancel",
+            ),
+            (
+                StageNow::Pending,
+                Some(StageVerb::Unstake),
+                "pending",
+                json!("unstake"),
+                "release",
+            ),
+            (
+                StageNow::Pending,
+                None,
+                "pending",
+                serde_json::Value::Null,
+                "wait",
+            ),
+            (
+                StageNow::Dispatched,
+                None,
+                "dispatched",
+                serde_json::Value::Null,
+                "wait",
+            ),
+            (
+                StageNow::Refused,
+                None,
+                "refused",
+                serde_json::Value::Null,
+                "wait",
+            ),
+            (
+                StageNow::Idle,
+                None,
+                "idle",
+                serde_json::Value::Null,
+                "returning",
+            ),
+        ];
+        for (stage, verb, word, named, says) in rows {
+            let at = StageMismatch { stage, verb };
+            for refusal in [
+                WalletRpcError::from(OpenStakeError::from(at)),
+                WalletRpcError::from(UnstakeError::from(at)),
+            ] {
+                assert_eq!(refusal.code().as_i32(), -29555);
+                assert_eq!(
+                    refusal.data(),
+                    Some(json!({ "stage": word, "verb": named }))
+                );
+                assert!(refusal.message().contains(says), "{refusal}");
+            }
+        }
+        let replaced = WalletRpcError::from(OpenStakeError::Superseded);
+        assert_eq!(replaced.code().as_i32(), -29554);
+        assert!(
+            replaced.message().contains("look at it again"),
+            "{replaced}"
+        );
+        let short = WalletRpcError::from(OpenStakeError::Stake(StakeError::AmountCannotBond {
+            amount: 5,
+            required: 7,
+        }));
+        assert_eq!(short.code().as_i32(), -29546);
+    }
+
+    /// A balance that falls short says by how much, in `data` and never in the
+    /// message, for a send and for a stake's funding alike; a drain's refusal
+    /// knows no figures and gives none. Red edit: drop the engine's amounts.
+    #[test]
+    fn insufficient_funds_says_how_short_the_balance_is() {
+        let short = || SendError::InsufficientFunds {
+            needed: 9_000_000_000,
+            available: 8_999_999_993,
+        };
+        for refusal in [
+            WalletRpcError::from(short()),
+            WalletRpcError::from(StakeError::FundingBuild(short())),
+        ] {
+            assert_eq!(refusal.code().as_i32(), -29101);
+            assert_eq!(
+                refusal.data(),
+                Some(json!({ "required": "9000000000", "shortfall": "7" }))
+            );
+            assert_eq!(refusal.message(), "insufficient funds");
+        }
+        assert_eq!(
+            WalletRpcError::InsufficientFunds { short: None }.data(),
+            None
+        );
+    }
+
     /// Every `unstake` refusal maps to its own named code, never `-32603`.
     /// Red edit: map an arm to `internal_detail`, and its code is `-32603`.
     #[test]
@@ -4343,6 +4477,14 @@ mod tests {
             (E::NothingStaked.into(), -29514),
             (E::BondConfirming.into(), -29515),
             (E::ExitInProgress.into(), -29516),
+            (
+                E::Stage(StageMismatch {
+                    stage: StageNow::Gathering,
+                    verb: Some(StageVerb::Cancel),
+                })
+                .into(),
+                -29555,
+            ),
             (E::NotSynced.into(), -29110),
         ];
         for (err, code) in &cases {

@@ -477,7 +477,7 @@ Rows below add to §3; a term already in §3 is not repeated (its Part B parents
 | label | make | a human label | |
 | expiry | create | how long a request stays valid: a duration | |
 | priority | send | `economy`, `standard` or `high` | |
-| yes | send, add, return, release, collect, join | confirm without a prompt | |
+| yes | send, add, return, release, collect, join, confirm | confirm without a prompt | |
 | full | address | the whole address, not the display form | |
 | count | input, output | how many | |
 | input | fee | a transaction input | |
@@ -522,6 +522,8 @@ Rows below add to §3; a term already in §3 is not repeated (its Part B parents
 | release | stake | *verb* — post the bond's exit | stake:verb |
 | collect | stake | *verb* — collect the released funds | stake:verb |
 | join | stake | *verb* — name the shards to serve | stake:verb |
+| confirm | stake | *verb* — agree to fund the stake that waits (SL-D19) | stake:verb |
+| cancel | stake | *verb* — end a stake before it is funded (SL-D11) | stake:verb |
 | fetch | shard | *verb* — fetch | shard:verb |
 | start | mine | *verb* — start | mine:verb |
 | payment | prove, check | *view* — a payment proof, or the verdict on one | prove:view, check:view |
@@ -609,6 +611,8 @@ A command's last term is a verb or a view, and a command that changes state ends
 | `stake return <amount> [--yes]` | same | amount | `--yes` | K |
 | `stake release [--yes]`, `stake collect [--yes]` | same | | `--yes` | K |
 | `stake join <shard-id>... [--yes]` | same | integer… | `--amount` amount, the money to put on them; `--yes` (IG-Q126) | K; stakes on exactly those shards (`MARKET_STAKE_ENTRY.md` SL-D9). Without `--amount` the stake is what they need, as on the wallet RPC |
+| — | `stake confirm [--yes]` | | `--yes` | N (SL-D19): shows the terms of the stake that waits again, at today's fees, and agrees to fund it |
+| — | `stake cancel` | | | N (SL-D11): ends a stake before it is funded. `stake release` is for one that is |
 | — | `stake acknowledge <kind>` | one of `stake`, `claim`, `return`, `release` | | N, RULED 2026-10-17 (Rick, #1109). Clears the endings of that kind that `stake` showed, through the newest one shown (`acknowledge_staking_outcome { kind, through_height }`, `WALLET_RPC_STAKING_OUTCOMES.md` WR-Q2, §7.3); the kind words are the ones `stake` prints |
 | `shard list`, `shard list all`, `shard list mine` | `shard list`, `shard list all`, `shard list held` | | | R (IG-Q22) |
 | `shard show <id>` | same | integer | | K |
@@ -808,7 +812,7 @@ The body-store fill (`WALLET_SIDE_STORE.md` `WSS-Q4`, `WSS-Q17`; Rick, 2026-11-1
 |---|---|---|---|---|
 | `shard_alarm` | `shard alarm` (§12.3) | — | `{last_check, alarms}`: `last_check` is `{height, shards}`, absent until a check completes; `alarms` a list (IG-Q53) of `{shard, alarm, refill}` | a view, in `tx_alarm`'s shape: re-derived each open, nothing stored; `last_check` is the last pass that read every owed shard (the chain height it ran at, how many shards), so an empty `alarms` before the first check is not read as a clean store (WSS-Q17, 2026-11-20); `shard` is the shard's id (integer), `alarm` one keyword (IG-Q86): `missing`, `corrupt`; `refill` one keyword: `pending`, `refilled`, `unheld`, `failed` (§16.8) |
 
-`stake` gains seven refusals, each W1-clean: `-29538 STAKE_SCAN_BEHIND` (`data`: `scanned`, `needed`, heights), `-29539 STAKE_SHARD_DISCARDED` (`data`: `shard`; retired at wallet RPC 0.43.0 with SL-D18, §16.8), `-29540 STAKE_DAEMON_MISMATCH` (`data`: `shard`, `detail`), `-29541 STAKE_LOCAL_NODE_REQUIRED` (`data`: `detail`; retired at wallet RPC 0.31.0 with RT-W12, because no wallet's node is a plaintext address that could be another host), `-29542 STAKE_BODY_STORE_FAILED` (`data`: `shard`, `detail`), `-29543 STAKE_DAEMON_SYNCING`, and `-29544 STAKE_DAEMON_UNREACHABLE` (`data`: `detail`). Value keywords added: `missing`, `corrupt` (shard alarm); `pending`, `refilled`, `discarded` (replaced by `unheld` at 0.43.0, §16.8), `failed` (refill). `refill` joins the glossary under `shard`.
+`stake` gains seven refusals, each W1-clean (only `-29544` still answers; §16.10 retires the rest at 0.50.0): `-29538 STAKE_SCAN_BEHIND` (`data`: `scanned`, `needed`, heights), `-29539 STAKE_SHARD_DISCARDED` (`data`: `shard`; retired at wallet RPC 0.43.0 with SL-D18, §16.8), `-29540 STAKE_DAEMON_MISMATCH` (`data`: `shard`, `detail`), `-29541 STAKE_LOCAL_NODE_REQUIRED` (`data`: `detail`; retired at wallet RPC 0.31.0 with RT-W12, because no wallet's node is a plaintext address that could be another host), `-29542 STAKE_BODY_STORE_FAILED` (`data`: `shard`, `detail`), `-29543 STAKE_DAEMON_SYNCING`, and `-29544 STAKE_DAEMON_UNREACHABLE` (`data`: `detail`). Value keywords added: `missing`, `corrupt` (shard alarm); `pending`, `refilled`, `discarded` (replaced by `unheld` at 0.43.0, §16.8), `failed` (refill). `refill` joins the glossary under `shard`.
 
 ### 16.4 The wallet RPC's names added for CA-7
 
@@ -877,6 +881,28 @@ A market stake says what it commits to in one of three ways, and a client shows 
 - **A shard list can carry an amount, on both surfaces.** The wallet RPC's `stake` takes `amount` beside `shard`, and `stake join` takes `--amount`. A client stakes the list and the amount its user was shown, so the list alone cannot be the whole request: a fee that rose since would be paid without asking.
 - **The wallet RPC.** The names are the table's. The slash rule is two counts under terms the tree had, `failure` and `epoch`; `window` keeps its one meaning, an observation window in seconds (§3). The cooldown is in blocks, the wire's unit for a length of chain.
 - **`padding`** is the random amount added to a stake's funding so the sum sent does not give the stake away. `cover` is relay traffic (§3).
+
+### 16.10 The wallet RPC's gather, then fund
+
+A stake is saved, gathers its shards, and is funded once it holds them (`MARKET_STAKE_ENTRY.md` SL-D11, SL-D19). Wallet RPC 0.50.0, under the same rules as §16.1:
+
+| Method | Field or parameter | Change | Notes |
+|---|---|---|---|
+| `stake` | `state` | value: `gathering` replaces `pending` | the keyword `staking_info` gives the same record (§16.5) |
+| `stake` | `funding_tx` | deleted | nothing is sent when `stake` answers |
+| `stake_confirm` | `amount` | new | the owner agrees, in this session, to fund the stake that waits, for up to this amount |
+| `stake_cancel` | — | new | ends a stake before it is funded |
+| `stake_quote` | no parameter | new | quotes the stake that waits |
+| `stake_quote` | `posture` | new | one keyword (IG-Q86), `stake`'s: `market`, `support_complete_tree` |
+| `staking_info` | `in_flight`'s `state` | keywords `gathering`, `ready` | nothing is funded in either; `pending` stays the stake that is funded and not posted |
+| `staking_info` | `outcomes`' `outcome` | keywords `cancelled`, `unheld`, `balance-short` | how a stake ended before it was funded |
+| `build_pending_tx`, `stake` | — | refusal `-29101 INSUFFICIENT_FUNDS` gains `data`: `required`, `shortfall` (amounts) | `-29546`'s names (SL-D10): what it needs in all, and how far the balance falls short |
+| `unstake`, `stake_confirm`, `stake_cancel`, `stake_quote` | — | refusal `-29555 STAKE_STAGE_MISMATCH` | `data`: `stage`, one keyword: `idle`, `gathering`, `ready`, `pending`, `dispatched`, `refused`; `verb`, the method that applies, or null. `-29551`, `-29552` and `-29553` are retired, never reused: one fact, the stage, had three codes (Rick, 2026-12-19) |
+| `stake_confirm` | — | refusal `-29554 STAKE_SUPERSEDED` | a replaced stake is shown again |
+| `open_wallet` | — | refusal `-29556 STAKE_PENDING_VERSION_UNSUPPORTED` | `data`: `file`, `found`, `expected`, `-29530`'s names. Another version wrote the wallet's stakes in progress; the file is kept where it is (Rick, 2026-12-19) |
+| `stake` | — | `-29538`, `-29540`, `-29542`, `-29543`, `-29547` retired, never reused | `stake` neither fetches a shard nor sends the funding. Each is now a reason or an outcome in `staking_info` |
+
+The new keywords of two parts join them with `-` (IG-Q86; Rick, 2026-12-19). On the console, `stake cancel` and `stake confirm` (§12.3).
 
 ## 17. The method census
 
@@ -1183,7 +1209,7 @@ Rows below add to §3 and §11. A term already there that gains a parent here ke
 | scarcity | coverage, shard | the join scarcity (micro, IG-Q54) | |
 | profit | coverage, shard | the expected profit, an amount | |
 | hiding | daemon | an address-hiding session exists now, with no pin state: the class part of the hop-0 verdict (IG-Q67) | |
-| posture | daemon | the connector settings in force: `tor` and `clearnet` (IG-Q68) | |
+| posture | daemon, stake, quote | under `daemon`, the connector settings in force: `tor` and `clearnet` (IG-Q68); under `stake` and `quote`, the archival obligation the bond takes on: one-of `market`, `support_complete_tree` | |
 | origination | daemon | what happens to the node's own transactions (`OwnTx`), from the relay's two verdict parts (IG-Q68) | |
 | respawn | tor | a restart of the managed Tor; with `count`, how many | |
 | progress | tor | how far bootstrap has come, an integer from 0 to 100 | |
@@ -1217,6 +1243,9 @@ Rows below add to §3 and §11. A term already there that gains a parent here ke
 | admissible | quote | a block can carry the bond; with `height`, the first that can | |
 | funding | quote | the send that pays the stake's money to the staking balance; with `fee`, the least it costs | |
 | padding | quote | the random amount added to a stake's funding for privacy, an amount; with `min` and `max`, its bounds | |
+| stage | stake | where a stake stands between its request and its bond, one keyword (§16.10) | |
+| verb | stake | the method that applies to a stake at its stage, or null | |
+| found | file | the format version a file carries | |
 | cooldown | quote | the wait before a released bond returns, from the start of the last epoch served | |
 
 **Terms of §3, §11 and §14.2 that gain a parent:**
@@ -1266,9 +1295,10 @@ Rows below add to §3 and §11. A term already there that gains a parent here ke
 | failure | slash | an epoch the shard's service was checked and failed | |
 | profit | quote | the expected profit of the set over one epoch, an amount | |
 | cause | stake | why there is nothing to bond: what every shard still is | |
+| expected | file | beside `found`, the format version this binary reads | |
 | height | stake | beside `cause`, the block that ends it | |
 
-Value keywords added: `open`, `unfinal`, `unpriced` (cause, under `stake`), `unspent` (spent), `shards`, `complete-tree` (holding), `clearnet`, `tor` (connector), `white`, `gray` (tier); by Part F, `live`, `halted` (writer), `held`, `overdue`, `public`, `untracked` (publication), `unpeered`, `behind`, `following`, `synced` (sync state), the session modes, and the verdict and cause keywords of IG-Q86.
+Value keywords added: `open`, `unfinal`, `unpriced` (cause, under `stake`), `idle`, `gathering`, `ready`, `pending`, `dispatched`, `refused` (stage), `cancelled`, `unheld`, `balance-short` (outcome, under `stake`), `unspent` (spent), `shards`, `complete-tree` (holding), `clearnet`, `tor` (connector), `white`, `gray` (tier); by Part F, `live`, `halted` (writer), `held`, `overdue`, `public`, `untracked` (publication), `unpeered`, `behind`, `following`, `synced` (sync state), the session modes, and the verdict and cause keywords of IG-Q86.
 
 Every term of §3 and §11 used as a field (`height`, `hash`, `count`, `weight`, `fee`, `address`, `size`, `depth`, `seed`, `threads`, `difficulty`, `from`, `to`, `blocks`, `download`, `upload`, `inbound`, `local`, `endpoint`, `white`, `gray`, …) gains the object that holds it as a parent and keeps its one meaning; the schema RW-Q7's table generates lists those edges for the gate. The implementing PR builds the field table from the reply types (RW-Q7) and brings any term this census missed as a row for ruling in its review.
 

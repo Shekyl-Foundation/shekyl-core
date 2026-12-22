@@ -5343,7 +5343,6 @@ async fn plan_persona_stake(
 ) -> PlannedPersonaStake {
     use super::bond_orchestrator::StakeError;
     use super::holdings_fill::{CompleteTreeFillError, MarketFillError};
-    use super::pscan::start::pending_post_store_for_engine;
     use super::stake_engine::PSlot;
     use super::traits::DaemonEngine;
     use shekyl_archival_retention::{bond_floor, HoldingsDescriptor, HoldingsKind, ShardSet};
@@ -5413,11 +5412,10 @@ async fn plan_persona_stake(
     // downstream is shared.
     let composed = match amount {
         // The production entry, driven exactly as the credentialed `stake`
-        // RPC drives it (`SINGLE_STAKE_ENTRY.md` SV-Q1): the gates, the
-        // fill, the funding to the cursor persona, `persist_bond_record`,
-        // the plan's seal and the submit, in one call. The posture is
-        // stated explicitly (D-3); the acknowledgment D-4 requires is an
-        // RPC-layer fact and has no engine parameter.
+        // RPC drives it (`MARKET_STAKE_ENTRY.md` SL-D11): the gates and the
+        // saved request, then the stake engine's own gather and funding. The
+        // posture is stated explicitly (D-3); the acknowledgment D-4 requires
+        // is an RPC-layer fact and has no engine parameter.
         Some(amount) => {
             // The bond gate (`ARCHIVAL_BOND_POST_DELAY.md` §3.7): an amount
             // that cannot bond is refused before anything is built, naming
@@ -5446,43 +5444,22 @@ async fn plan_persona_stake(
                     ),
                 }
             }
-            let mut outcome = None;
-            for _ in 0..MAX_MINE_BATCHES {
-                match super::Engine::stake_entry(arc.clone(), slot_raw, stake_entry.request(amount))
-                    .await
-                {
-                    Ok(o) => {
-                        outcome = Some(o);
-                        break;
-                    }
-                    // Fill first (WSS-Q4): the bond owes every final shard, and
-                    // which shards are final is the persona scan's to know.
-                    // Run it to the horizon the fill named, then retry.
-                    Err(StakeError::Fill(CompleteTreeFillError::ScanBehind { needed, .. })) => {
-                        eprintln!("persona scan behind the finality horizon {needed}; scanning");
-                        pscan_until(&arc, &pscan_seal, "the finality horizon", |s| {
-                            s.synced_height() >= needed
-                        })
-                        .await;
-                    }
-                    // The principal's funds are not yet spendable at the
-                    // reference block; nothing durable was written.
-                    Err(StakeError::FundingBuild(
-                        super::error::SendError::OutputNotYetSpendable { .. },
-                    )) => {
-                        eprintln!("the stake's funding is not yet spendable; mining more");
-                        daemon.generate_blocks(MINE_BATCH_BLOCKS).await;
-                        refresh(&arc).await;
-                    }
-                    Err(e) => daemon.panic_with_log("stake", e),
-                }
-            }
-            let outcome = outcome.expect("the stake must fund once the principal can spend");
-            eprintln!(
-                "stake funded slot {} by {}",
-                outcome.p_slot,
-                hex::encode(outcome.funding_tx.as_bytes())
+            let outcome = match super::Engine::stake_entry(
+                arc.clone(),
+                slot_raw,
+                stake_entry.request(amount),
+            )
+            .await
+            {
+                Ok(outcome) => outcome,
+                Err(e) => daemon.panic_with_log("stake", e),
+            };
+            assert!(
+                pending_block(&arc).await.unfunded().is_some(),
+                "the request is saved, and answered, before anything is funded"
             );
+            gather_until_funded(daemon, &arc, &pscan_seal).await;
+            eprintln!("stake funded slot {}", outcome.p_slot);
             assert_eq!(
                 outcome.shard_ids,
                 holdings.shard_ids.as_slice(),
@@ -5497,7 +5474,7 @@ async fn plan_persona_stake(
                 .await
                 .plans()
                 .first()
-                .expect("the stake sealed its plan")
+                .expect("the funded stake recorded its plan")
                 .admission
                 .is_some();
             assert_eq!(waits, unpriced, "the plan waits for a missing price");
@@ -5507,8 +5484,8 @@ async fn plan_persona_stake(
         // The same production functions the entry composes, for what it does
         // not take: a funding already on the chain (see
         // [`PersonaFunding::OnChain`]). The fill comes first (WSS-Q4);
-        // `persist_bond_record` and the plan's seal naming the funding come
-        // after discovery.
+        // the bond record and the plan naming the funding come after
+        // discovery.
         None => {
             match &stake_entry {
                 FixtureStake::Stake => {
@@ -5613,31 +5590,50 @@ async fn plan_persona_stake(
     // send-journal row (the forged chain's) is never judged unfunded.
     if let Some(prepared) = composed {
         let funding_tx = forged_funding_tx(&arc, &state, slot).await;
-        let (handle, ticket) = {
+        let (stake, ticket, client, funded_through, store) = {
             let g = arc.read().await;
             let stake = g.stake_handle().expect("staker wallet has a stake engine");
-            let handle = stake.mint_handle(slot).await.expect("mint handle");
             let ticket = g.persist_bond_record(slot).expect("persist bond record");
-            (handle, ticket)
+            let tip = g.synced_height().expect("the wallet has scanned");
+            (stake, ticket, g.daemon().clone(), tip, g.pending_store())
         };
-        if let Err(e) = super::Engine::seal_bond_plan(
-            arc.clone(),
-            handle,
-            ticket,
-            prepared.posture,
-            prepared.admissible_from,
+        let handle = stake.mint_handle(slot).await.expect("mint handle");
+        let persona = stake.persona_canonical_id(slot).await.expect("persona id");
+        let delay = stake
+            .plan_bond_post(handle, ticket, prepared.admissible_from)
+            .await
+            .expect("draw the composed stake's delay");
+        let planned_at = super::pscan::block_source::daemon_claimed_tip(&client)
+            .await
+            .expect("the daemon's claimed tip");
+        let plan = shekyl_engine_state::PendingBondPlan {
+            p_slot: slot,
+            persona,
+            posture: prepared.posture,
+            draw: delay.draw,
+            planned_at,
             funding_tx,
-        )
-        .await
-        {
-            daemon.panic_with_log("seal the composed stake's plan", format!("{e:?}"));
-        }
+            funding_gindexes: Vec::new(),
+            funded_through,
+            wait: None,
+            entry_gap: None,
+            admission: delay.admission,
+        };
+        let planned = store
+            .mutate(|block| {
+                let planned = super::test_support::plan_stake(block, plan);
+                (planned, planned)
+            })
+            .await
+            .expect("save the composed stake's plan");
+        assert!(planned, "the composed stake's plan is recorded");
         eprintln!("planned the composed stake");
     }
 
     let plan_persona = {
-        let pending_gate = { arc.read().await.pending_gate.clone() };
-        pending_post_store_for_engine(arc.clone(), pending_gate)
+        arc.read()
+            .await
+            .pending_store()
             .read(|block| block.plans().first().map(|p| p.persona))
             .await
             .expect("pending-post read")
@@ -5668,7 +5664,6 @@ async fn stake_persona_and_submit_bond(
     wallet: Option<StakerWallet>,
 ) -> SubmittedBondPost {
     use super::bond_assembly::PBoundBytes;
-    use super::pscan::start::pending_post_store_for_engine;
     use super::transaction_submitter::BroadcastSubmitter;
 
     const MINE_BATCH_BLOCKS: u64 = 10;
@@ -5771,8 +5766,7 @@ async fn stake_persona_and_submit_bond(
     // under the store's witness that a save confirmed in this process
     // covers it, which `first_stake`'s own confirmed seal gave.
     let ((post, seal), covered) = {
-        let pending_gate = { arc.read().await.pending_gate.clone() };
-        let store = pending_post_store_for_engine(arc.clone(), pending_gate);
+        let store = arc.read().await.pending_store();
         let (post, covered) = store
             .mutate_covering(|block, _| {
                 let seal = block
@@ -5850,8 +5844,9 @@ async fn stake_persona_and_submit_bond(
 async fn pending_block(
     arc: &Arc<RwLock<super::Engine<super::SoloSigner>>>,
 ) -> shekyl_engine_state::PendingPostBlock {
-    let pending_gate = { arc.read().await.pending_gate.clone() };
-    super::pscan::start::pending_post_store_for_engine(arc.clone(), pending_gate)
+    arc.read()
+        .await
+        .pending_store()
         .read(Clone::clone)
         .await
         .expect("pending-post read")
@@ -5917,8 +5912,8 @@ async fn take_up_plan_funding(
     persona: &shekyl_types::PCanonicalId,
 ) {
     let landed = super::bond_plan::landed_funding(&sealed_funding(arc).await);
-    let pending_gate = { arc.read().await.pending_gate.clone() };
-    let reserved = super::pscan::start::pending_post_store_for_engine(arc.clone(), pending_gate)
+    let store = arc.read().await.pending_store();
+    let reserved = store
         .mutate(|block| {
             let (changed, ended) = block.resolve_funding(
                 &landed,
@@ -6213,13 +6208,11 @@ async fn replay_or_log_plan_draw(
     arc: &Arc<RwLock<super::Engine<super::SoloSigner>>>,
     persona: &shekyl_types::PCanonicalId,
 ) -> Vec<shekyl_types::GlobalOutputIndex> {
-    use super::pscan::start::pending_post_store_for_engine;
     let replay = std::env::var("SHEKYL_TEST_REPLAY_PLAN_DRAW").ok().map(|v| {
         v.parse::<u64>()
             .expect("SHEKYL_TEST_REPLAY_PLAN_DRAW is a block count")
     });
-    let pending_gate = { arc.read().await.pending_gate.clone() };
-    let store = pending_post_store_for_engine(arc.clone(), pending_gate);
+    let store = arc.read().await.pending_store();
     let plan = store
         .mutate(|block| {
             let Some(draw) = replay else {
@@ -6232,15 +6225,25 @@ async fn replay_or_log_plan_draw(
                         .cloned(),
                 );
             };
-            let mut plan = block.remove_plan(persona).expect("the persona's plan");
+            let mut plan = block
+                .plans()
+                .iter()
+                .find(|p| &p.persona == persona)
+                .cloned()
+                .expect("the persona's plan");
             plan.draw = BlockCount::from_raw(draw);
-            let generation = block.generation();
+            // Back to unfunded and funded again: the one way a plan enters
+            // the block.
+            let unfunded = shekyl_engine_state::UnfundedStake {
+                p_slot: plan.p_slot,
+                persona: plan.persona,
+                posture: plan.posture.clone(),
+                amount: shekyl_units::AtomicUnits::from_raw(1),
+                admissible_from: plan.admission.map(|wait| wait.from),
+            };
             assert!(
-                matches!(
-                    block.seal_plan(plan.clone(), generation),
-                    shekyl_engine_state::pending_post_block::SealAdmission::Admit
-                ),
-                "the replayed plan re-seals"
+                block.unfund(unfunded).is_some() && block.fund(plan.clone()).is_some(),
+                "the replayed plan is recorded again"
             );
             (true, Some(plan))
         })
@@ -6392,19 +6395,22 @@ async fn e2e_a_withdrawn_plan_is_drained_to_the_principal_and_retired() {
 }
 
 /// W1 (`SINGLE_STAKE_ENTRY.md` SV-Q2): a stake refused after its funding is
-/// built and before its plan is sealed sends nothing and holds nothing. With
-/// every save of the wallet refused
-/// ([`BlockedStateSave`](super::test_support::BlockedStateSave)) the entry
-/// builds the funding against the live daemon and `persist_bond_record`
+/// built and before its plan is recorded sends nothing and holds nothing.
+/// With every save of the wallet's ledger refused
+/// ([`BlockedStateSave`](super::test_support::BlockedStateSave)) the stake
+/// engine builds the funding against the live daemon and the bond record
 /// refuses at its save. The funding is discarded: no reservation holds its
-/// inputs, the daemon's pool is empty, no plan is sealed and the cursor has
-/// not moved. With saves possible again the same slot stakes and sends.
+/// inputs, the daemon's pool is empty, no plan is recorded and the cursor has
+/// not moved. The stake is still saved, and with saves possible again it is
+/// funded and sent.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "slow lane (run_live_daemon_gates.sh ARMED_SLOW): requires SHEKYLD_BIN; a stake refused after its funding is built"]
 async fn e2e_a_stake_refused_after_its_funding_is_built_releases_the_funding() {
     use super::bond_orchestrator::StakeError;
-    use super::holdings_fill::CompleteTreeFillError;
     use super::stake_engine::PSlot;
+    use super::GatherWait;
+    use crate::StakeFacade;
+    use shekyl_engine_state::PlanWait;
     use shekyl_units::AtomicUnits;
 
     const SLOT: u32 = 0;
@@ -6452,42 +6458,48 @@ async fn e2e_a_stake_refused_after_its_funding_is_built_releases_the_funding() {
     )
     .await;
 
-    let mut refused = None;
+    // Saved, with its gather held back while the scan reaches the horizon, so
+    // the funding is first built with every later save refused.
+    let outcome = match super::Engine::stake_entry(
+        arc.clone(),
+        SLOT,
+        super::StakeRequest::SupportCompleteTree { amount },
+    )
+    .await
+    {
+        Ok(outcome) => outcome,
+        Err(e) => daemon.panic_with_log("the request is saved", e),
+    };
+    assert_eq!(outcome.p_slot, SLOT);
+    StakeFacade::pause_stake(&arc).await;
+
+    let mut refused = false;
     for _ in 0..MAX_MINE_BATCHES {
-        let blocked = super::test_support::BlockedStateSave::block(&base_path);
-        let outcome = super::Engine::stake_entry(
-            arc.clone(),
-            SLOT,
-            super::StakeRequest::SupportCompleteTree { amount },
-        )
+        let horizon = final_horizon(&arc).await;
+        pscan_until(&arc, &pscan_seal, "the finality horizon", |s| {
+            s.synced_height() >= horizon
+        })
         .await;
+        let blocked = super::test_support::BlockedStateSave::block(&base_path);
+        let wait = gather_again(&arc, amount).await;
+        StakeFacade::pause_stake(&arc).await;
         drop(blocked);
-        match outcome {
-            Err(StakeError::Persist(e)) => {
-                refused = Some(e);
+        match wait {
+            Some(GatherWait::Blocked(PlanWait::StoreFailed)) => {
+                refused = true;
                 break;
             }
-            Err(StakeError::Fill(CompleteTreeFillError::ScanBehind { needed, .. })) => {
-                eprintln!("persona scan behind the finality horizon {needed}; scanning");
-                pscan_until(&arc, &pscan_seal, "the finality horizon", |s| {
-                    s.synced_height() >= needed
-                })
-                .await;
-            }
-            Err(StakeError::FundingBuild(super::error::SendError::OutputNotYetSpendable {
-                ..
-            })) => {
+            Some(GatherWait::BalanceNotReady) => {
                 daemon.generate_blocks(MINE_BATCH_BLOCKS).await;
                 refresh(&arc).await;
             }
             other => daemon.panic_with_log(
-                "a stake whose record cannot be saved is refused at the save",
+                "a funding whose bond record cannot be saved waits on the save",
                 format!("{other:?}"),
             ),
         }
     }
-    let refused = refused.expect("the funding builds once the principal can spend");
-    eprintln!("the stake was refused at its save: {refused}");
+    assert!(refused, "the funding builds once the principal can spend");
 
     assert_eq!(daemon.tx_pool_size().await, 0, "nothing reached the daemon");
     {
@@ -6505,23 +6517,105 @@ async fn e2e_a_stake_refused_after_its_funding_is_built_releases_the_funding() {
             "the cursor did not move"
         );
     }
+    let block = pending_block(&arc).await;
+    assert!(block.plans().is_empty(), "no plan was recorded");
     assert!(
-        pending_block(&arc).await.plans().is_empty(),
-        "no plan was sealed"
+        block.unfunded().is_some(),
+        "the stake is still there to be funded"
     );
 
-    let outcome = match super::Engine::stake_entry(
-        arc.clone(),
-        SLOT,
-        super::StakeRequest::SupportCompleteTree { amount },
-    )
-    .await
-    {
-        Ok(outcome) => outcome,
-        Err(e) => daemon.panic_with_log("the same slot stakes once saves are possible", e),
-    };
-    assert_eq!(outcome.p_slot, SLOT);
+    gather_again(&arc, amount).await;
+    gather_until_funded(&daemon, &arc, &pscan_seal).await;
     assert_eq!(daemon.tx_pool_size().await, 1, "the funding was sent");
+}
+
+/// The horizon the gather asks the persona scan to have reached.
+async fn final_horizon(
+    arc: &Arc<RwLock<super::Engine<super::SoloSigner>>>,
+) -> shekyl_types::BlockHeight {
+    super::Engine::fill_context(arc.clone())
+        .await
+        .expect("the fill's view of the chain")
+        .final_horizon
+}
+
+/// Have the open stake's gather run a pass now, by agreeing again to the
+/// `amount` it already has, and answer what the pass then waits for; `None`
+/// when it funded the stake.
+async fn gather_again(
+    arc: &Arc<RwLock<super::Engine<super::SoloSigner>>>,
+    amount: shekyl_units::AtomicUnits,
+) -> Option<super::GatherWait> {
+    use super::stake_engine::OpenStakePhase;
+    use super::OpenStakeError;
+
+    let stake = { arc.read().await.stake_handle() }.expect("a stake engine");
+    // A pause ends the last pass, and the confirm starts a new gather whose
+    // progress begins empty, so the wait read below is the new pass's.
+    stake.pause_gather().await;
+    match crate::StakeFacade::confirm_stake(arc.clone(), amount).await {
+        Ok(()) => {}
+        Err(OpenStakeError::Stage(at)) if at.stage != super::StageNow::Idle => return None,
+        Err(e) => panic!("agree to the open stake again: {e}"),
+    }
+    for _ in 0..1_200 {
+        match stake.stake_progress() {
+            None => return None,
+            Some(progress) => match progress.phase {
+                OpenStakePhase::Gathering { wait: Some(wait) } => return Some(wait),
+                OpenStakePhase::Gathering { wait: None } | OpenStakePhase::Ready { .. } => {
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                }
+            },
+        }
+    }
+    panic!(
+        "the gather's pass did not end: {:?}",
+        stake.stake_progress()
+    );
+}
+
+/// Bring the open stake from its saved request to its funding: the persona
+/// scan runs to the horizon the gather names, blocks are mined until the
+/// principal's money can be spent, and the gather runs again after each.
+async fn gather_until_funded(
+    daemon: &RegtestDaemon,
+    arc: &Arc<RwLock<super::Engine<super::SoloSigner>>>,
+    pscan_seal: &std::path::Path,
+) {
+    use super::GatherWait;
+    use shekyl_engine_state::PlanWait;
+
+    const PASSES: usize = 60;
+    for _ in 0..PASSES {
+        let block = pending_block(arc).await;
+        let Some(stake) = block.unfunded() else {
+            assert!(
+                !block.plans().is_empty() || !block.posts().is_empty(),
+                "the stake ended unfunded: {:?}",
+                block.outcomes()
+            );
+            return;
+        };
+        match gather_again(arc, stake.amount).await {
+            None => {}
+            Some(GatherWait::Blocked(PlanWait::WalletBehind)) => {
+                let horizon = final_horizon(arc).await;
+                eprintln!("the gather waits for the persona scan to reach {horizon}");
+                pscan_until(arc, pscan_seal, "the finality horizon", |s| {
+                    s.synced_height() >= horizon
+                })
+                .await;
+            }
+            Some(GatherWait::BalanceNotReady) => {
+                eprintln!("the stake's funding is not yet spendable; mining more");
+                daemon.generate_blocks(10).await;
+                refresh(arc).await;
+            }
+            other => daemon.panic_with_log("gather the stake's shards", format!("{other:?}")),
+        }
+    }
+    daemon.panic_with_log("fund the stake", "its gather never finished");
 }
 
 /// Close a staker wallet the harness opened and open it again, as

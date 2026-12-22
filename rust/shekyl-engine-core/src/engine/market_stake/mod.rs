@@ -27,8 +27,8 @@ mod choose;
 mod quote;
 
 pub(crate) use choose::{choose, AdmissionClock, ChosenStake};
-pub(crate) use quote::PreparedStake;
 pub use quote::StakeQuote;
+pub(crate) use quote::{authorize_stake_funding, counted_shards, PreparedStake, StakePricer};
 
 /// What a stake asks for: which obligation the bond takes on
 /// (`COMPLETETREE_ACTIVATION.md` D-3), and how much of it.
