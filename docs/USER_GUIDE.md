@@ -736,7 +736,7 @@ The Monero-era sweep family (`sweep_all`, `sweep_below`, `sweep_single`,
 `sweep_unmixable`) does not exist: with a single primary address, no
 accounts, and no mixin rules there is nothing to consolidate toward. To
 move your funds, `send` the amount `balance` shows as spendable.
-(`stake return` is staking-side: it moves staking funds back to this
+(`stake collect` is staking-side: it returns a released stake to this
 wallet.)
 
 ### Transaction verification and proofs
@@ -847,7 +847,7 @@ timing and funding footguns that matter for your privacy.
 The staking commands are in interactive `shekyl-cli` (type `help stake` —
 or any staking command's name — for usage):
 
-- **Read:** `stake` shows this wallet's posture and what can move back.
+- **Read:** `stake` shows this wallet's posture and what is in progress.
   `stake balance` and `stake outputs` are the breakdowns.
 - **Staking:** there are three ways to say how much. `stake add <amount>`
   takes as many shards as that money covers. `stake add --archival-size
@@ -874,13 +874,12 @@ or any staking command's name — for usage):
   states the terms and requires the phrase `serve without reward`: typed at
   the prompt, or ending the line as `--archival-acknowledge serve without
   reward` in a script. Unbounded disk, no reward. No startup option stakes.
-- **Principal movement:** `stake available` shows what can move back;
-  `stake return <amount>` moves it back (fee and destination are automatic).
-- **Release:** `stake release` stops the stake for good. While it is open, the
-  wallet posts the release once the waiting period ends and then returns the
-  collateral by itself; `stake collect` does that last step on request.
-  `stake exit` and `unstake` name `stake release`
-  and do not run. The wallet-rpc method is still `unstake`.
+- **Release:** a stake comes back whole, with what it earned, after its
+  release; no part of it can be moved back earlier. `stake release` stops the
+  stake for good. While it is open, the wallet posts the release once the
+  waiting period ends and then returns the collateral by itself; `stake
+  collect` does that last step on request. `stake exit` and `unstake` name
+  `stake release` and do not run. The wallet-rpc method is still `unstake`.
 - **Work in progress and endings:** `stake` also lists each stake, reward
   claim, return or release still in progress, and how each last ended if it
   did not complete, with the amount each one holds. A node can refuse one; it
@@ -895,8 +894,7 @@ or any staking command's name — for usage):
   check its logs.
 
 **Wallet RPC** exposes the same verbs (`stake`, `get_staked_balance`,
-`get_staked_outputs`, `staking_info`, `drain`,
-`get_drain_balance`, `unstake`, `collect_unstaked`,
+`get_staked_outputs`, `staking_info`, `unstake`, `collect_unstaked`,
 `acknowledge_staking_outcome`); reward-related reads
 never conflate bonded principal with received rewards. **The desktop GUI**
 exposes staker activation directly.
@@ -1253,11 +1251,13 @@ contract's `x-shekyl-method-registry`):
   `list_payment_requests`, `make_uri`, `parse_uri`
 - **Staking:** `stake` (funds a new persona and plans its bond in one
   call), `get_staked_balance`, `get_staked_outputs`, `staking_info`
-  (reads); `drain`, `get_drain_balance` (WI-RPC-5); `unstake` and
+  (reads); `unstake` and
   `collect_unstaked` (the composed exit, PR-C); `acknowledge_staking_outcome`
   (clears an ending `staking_info` reports). There is no `claim` RPC — emission claims are
   engine-side automation, and that name is rejected, not reserved. There is
   no `stake_in` either: `stake` does the funding, and that name is rejected.
+  `drain` and `get_drain_balance` are rejected too: a stake's money comes back
+  after its exit, through `unstake` and `collect_unstaked`.
 - **Proofs and signing:** `get_tx_proof`, `check_tx_proof`,
   `get_reserve_proof`, `check_reserve_proof`, `sign_message`,
   `verify_message`

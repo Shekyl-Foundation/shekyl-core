@@ -60,8 +60,7 @@ impl SealBasis {
         self.pscan.as_ref()
     }
 
-    /// Whether `persona` owes no exit, so its drain sweeps to zero with no
-    /// exit-fee reserve: its terminal `Release` is confirmed in the pscan
+    /// Whether `persona` owes no exit, so its drain may empty it: its terminal `Release` is confirmed in the pscan
     /// seal, or its planned stake ended without a bond. The dispatch seam's
     /// authoritative re-resolution of [`NoExitOwed`](crate::engine::drain_orchestrator::NoExitOwed).
     pub(crate) fn owes_no_exit(&self, persona: &PCanonicalId) -> bool {

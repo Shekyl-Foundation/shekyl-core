@@ -416,7 +416,7 @@ impl<S: PendingSealStore, T: SealedBroadcast, G: BondPlanSigner> DispatchTick
                 // (R2-4). This is what releases the one-live gates — until it
                 // existed, a settled claim left `has_live_claim_for` true
                 // forever (the persona silently stopped claiming) and a settled
-                // drain left the lane refusing `-29511` across sessions.
+                // drain left the lane refusing as in flight across sessions.
                 let settled = block.remove_settled(evidence.live_funding);
                 if !settled.is_empty() {
                     changed = true;

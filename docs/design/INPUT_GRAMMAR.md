@@ -477,7 +477,7 @@ Rows below add to §3; a term already in §3 is not repeated (its Part B parents
 | label | make | a human label | |
 | expiry | create | how long a request stays valid: a duration | |
 | priority | send | `economy`, `standard` or `high` | |
-| yes | send, add, return, release, collect, join, confirm | confirm without a prompt | |
+| yes | send, add, release, collect, join, confirm | confirm without a prompt | |
 | full | address | the whole address, not the display form | |
 | count | input, output | how many | |
 | input | fee | a transaction input | |
@@ -516,9 +516,7 @@ Rows below add to §3; a term already in §3 is not repeated (its Part B parents
 | make | uri | *verb* — compose | uri:verb |
 | read | uri | *verb* — decode | uri:verb |
 | outputs | stake | *view* — the staking-side outputs | stake:view |
-| available | stake | *view* — what can move back to the wallet | stake:view |
 | add | stake, ban | *verb* — add | stake:verb, ban:verb |
-| return | stake | *verb* — move staking funds back | stake:verb |
 | release | stake | *verb* — post the bond's exit | stake:verb |
 | collect | stake | *verb* — collect the released funds | stake:verb |
 | join | stake | *verb* — name the shards to serve | stake:verb |
@@ -606,9 +604,9 @@ A command's last term is a verb or a view, and a command that changes state ends
 | `uri make [--amount X] [--label L] [--address A]` | same | | `--amount` amount; `--label` text; `--address` address | K |
 | `uri read <uri>` | same | a `shekyl:` URI | | K |
 | `stake` | `stake status` | | | R (IG-Q33) |
-| `stake balance`, `stake outputs`, `stake available` | same | | | K |
+| `stake balance`, `stake outputs` | same | | | K |
+| `stake available`, `stake return <amount>` | — | | | X (Rick, 2026-12-13, `SL-D13`): repeated withdrawals from a serving stake form a cluster an observer can follow. `stake release`, then `stake collect`, returns the whole stake with what it earned |
 | `stake add <amount> [--yes]` | same; `stake add --archival-size <size> [--yes]` (IG-Q126) | amount | `--archival-size` bytes, in place of the amount, and refused beside one or beside `--archival-complete-tree` with `config.value.conflict`; `--archival-complete-tree`; `--archival-acknowledge <phrase>`, the rest of the line; `--yes` | K; the wallet RPC's `stake` (`SINGLE_STAKE_ENTRY.md` SV-Q1). `--archival-complete-tree` takes the CompleteTree posture (IG-Q28): at a terminal the phrase is typed at a prompt, and with stdin not a terminal `--archival-acknowledge` carries it; given without `--archival-complete-tree` it is refused |
-| `stake return <amount> [--yes]` | same | amount | `--yes` | K |
 | `stake release [--yes]`, `stake collect [--yes]` | same | | `--yes` | K |
 | `stake join <shard-id>... [--yes]` | same | integer… | `--amount` amount, the money to put on them; `--yes` (IG-Q126) | K; stakes on exactly those shards (`MARKET_STAKE_ENTRY.md` SL-D9). Without `--amount` the stake is what they need, as on the wallet RPC |
 | — | `stake confirm [--yes]` | | `--yes` | N (SL-D19): shows the terms of the stake that waits again, at today's fees, and agrees to fund it |

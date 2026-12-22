@@ -27,8 +27,6 @@ use shekyl_units::AtomicUnits;
 use tokio::sync::RwLock;
 
 use super::bond_orchestrator::{StakeError, StakeOutcome};
-use super::drain_facade::{DrainOutcome, DrainToPrincipalError};
-use super::drain_read::DrainBalanceReadError;
 use super::market_stake::{authorize_stake_funding, ShardChoice, StakeQuote, StakeRequest};
 use super::pscan::start::{PScanHandle, PScanStartError};
 use super::stake_engine::serving::{ServingHandle, ServingStartError};
@@ -135,21 +133,6 @@ where
     P: PendingTxEngine,
     Engine<S, D, L, E, R, P, WalletFile>: Send + Sync,
 {
-    /// Drain the live active persona's pool to principal.
-    pub async fn drain_to_principal(
-        engine: Arc<RwLock<Engine<S, D, L, E, R, P, WalletFile>>>,
-        payment: AtomicUnits,
-    ) -> Result<DrainOutcome, DrainToPrincipalError> {
-        Engine::drain_to_principal(engine, payment).await
-    }
-
-    /// Aggregate drainable `P` scalar (F-D2).
-    pub async fn drain_balance_aggregate(
-        engine: Arc<RwLock<Engine<S, D, L, E, R, P, WalletFile>>>,
-    ) -> Result<AtomicUnits, DrainBalanceReadError> {
-        Engine::drain_balance_aggregate(engine).await
-    }
-
     /// Start the serving host iff this wallet is a staker with an active persona.
     pub async fn start_serving_if_staker(
         engine: Arc<RwLock<Engine<S, D, L, E, R, P, WalletFile>>>,

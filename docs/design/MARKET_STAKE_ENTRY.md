@@ -259,11 +259,12 @@ fill reads a shard only if the store lost its body after the gather.
   refuses `NothingToRelease` when the bonded total is zero
   (`rust/shekyl-archival-retention/src/bond_post.rs`), and `CEN-J16` runs
   it.
-- **The drain.** `get_drain_balance` and `drain` move a persona's balance
-  to the principal on the user's request (`docs/api/wallet_rpc.yaml`).
-  `drain` resolves the serving persona (`engine/drain_facade.rs`), so a
-  serving persona's reward can be drained at any time the user chooses.
-  The exit's drain is automatic (SV-Q5).
+- **No drain while a persona serves.** `submit_drain`
+  (`engine/drain_dispatch.rs`) takes a witness that the persona owes no exit
+  (`NoExitOwed`, `engine/drain_orchestrator.rs`), and its two constructors
+  are a confirmed release and an ended plan. `drain` and `get_drain_balance`
+  are REJECTED method names (`docs/api/wallet_rpc.yaml`). The exit's drain is
+  automatic (SV-Q5), and `collect_unstaked` asks for the same one.
 - **`staking_info`** carries the posture, the balance, the records in
   flight and the last outcomes (`rust/shekyl-wallet-rpc/src/types.rs`).
   It does not carry the shards a persona bonded.

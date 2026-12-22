@@ -367,7 +367,7 @@ pub enum ResolvedCommand {
     },
 
     // -- Staking (WI-RPC-1) --
-    /// Bare `stake`: posture, bond state, and the returnable amount.
+    /// Bare `stake`: posture, bond state, and what is in progress.
     /// Not a write.
     Stake,
     /// `stake join <shard-id>...` — stake on exactly these shards
@@ -398,18 +398,6 @@ pub enum ResolvedCommand {
         yes: bool,
     },
 
-    // -- Archival principal staking actions (WI-RPC-5) --
-    /// `drain_balance` — the aggregate drainable staking amount, or an
-    /// honest "syncing" (never a zero that would lie, rule 82 / F-D2).
-    DrainBalance,
-    /// `drain <amount>` — move staking funds back to this wallet. No fee,
-    /// destination, or slot parameter exists, by contract (the
-    /// anti-fingerprint pin): the fee is the canonical P-lane fee and
-    /// the destination is this wallet's primary address, both engine-side.
-    Drain {
-        amount: u64,
-        yes: bool,
-    },
     /// `unstake` — post the permanent exit for the staked bond (PR-C).
     /// No arguments exist, by contract: the persona, fee, and amount are
     /// all engine-resolved, and the CLI's job is the irreversibility
