@@ -9,21 +9,21 @@
   "prologue": [
     {
       "expected": {
-        "prologue_hex": "7368656b796c2f7270632d6368616e6e656c2d763100000000000000000000000000000000"
+        "prologue_hex": "7368656b796c2f7270632d6368616e6e656c2d763200000000000000000000000000000000"
       },
       "id": "prologue_all_zero",
       "network_id_hex": "00000000000000000000000000000000"
     },
     {
       "expected": {
-        "prologue_hex": "7368656b796c2f7270632d6368616e6e656c2d7631000102030405060708090a0b0c0d0e0f"
+        "prologue_hex": "7368656b796c2f7270632d6368616e6e656c2d7632000102030405060708090a0b0c0d0e0f"
       },
       "id": "prologue_counting",
       "network_id_hex": "000102030405060708090a0b0c0d0e0f"
     },
     {
       "expected": {
-        "prologue_hex": "7368656b796c2f7270632d6368616e6e656c2d7631ffffffffffffffffffffffffffffffff"
+        "prologue_hex": "7368656b796c2f7270632d6368616e6e656c2d7632ffffffffffffffffffffffffffffffff"
       },
       "id": "prologue_all_ff",
       "network_id_hex": "ffffffffffffffffffffffffffffffff"

@@ -1,0 +1,8 @@
+# start	1797994851633207236
+sample	leg	kind	event	at_ns	bytes	note
+0	south-america	submission	connected	1797994853792545546		
+0	south-america	submission	error	1797994854237934494		message 2: early eof
+1	south-america	submission	connected	1797994856296511002		
+1	south-america	submission	error	1797994856791675078		message 2: early eof
+2	south-america	submission	connected	1797994858433195619		
+2	south-america	submission	error	1797994859346077801		message 2: early eof

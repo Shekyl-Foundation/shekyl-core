@@ -1,0 +1,10 @@
+# start	1797994828120779728
+sample	leg	kind	event	at_ns	bytes	note
+0	asia	ordinary	connected	1797994830626301266		
+0	asia	ordinary	error	1797994831496752801		message 2: early eof
+1	asia	ordinary	connected	1797994833954725786		
+1	asia	ordinary	error	1797994834632410186		message 2: early eof
+2	asia	ordinary	connected	1797994836866579434		
+2	asia	ordinary	error	1797994837416098176		message 2: early eof
+3	asia	ordinary	connected	1797994840051606690		
+3	asia	ordinary	error	1797994840714306668		message 2: early eof

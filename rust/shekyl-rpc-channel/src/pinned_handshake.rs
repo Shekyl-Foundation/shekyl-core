@@ -34,8 +34,9 @@ use serde_json::Value;
 use shekyl_noise::KeyEpoch;
 
 use super::{
-    Client, Daemon, Message1Admission, StaticKeypair, MESSAGE1_LEN, MESSAGE1_WIRE_LEN,
-    MESSAGE2_LEN, MESSAGE3_OVERHEAD, MESSAGE4_OVERHEAD, PAYLOAD_LEN, TRANSPORT_AD,
+    Client, Daemon, HandshakeError, Message1Admission, StaticKeypair, MESSAGE1_LEN,
+    MESSAGE1_WIRE_LEN, MESSAGE2_LEN, MESSAGE3_OVERHEAD, MESSAGE4_OVERHEAD, PAYLOAD_LEN,
+    TRANSPORT_AD,
 };
 use crate::budget::HandshakeBudget;
 use crate::{NetworkId, MAC1_LEN};
@@ -273,4 +274,43 @@ fn our_message_sizes_are_the_designs() {
     assert_eq!(MESSAGE2_LEN, 2320);
     assert_eq!(MESSAGE3_OVERHEAD, 1264);
     assert_eq!(MESSAGE4_OVERHEAD, 1120);
+}
+
+/// Message 1's last 16 bytes, its payload's tag, as the oracle produced
+/// them under the retired label `shekyl/rpc-channel-v1` from the same
+/// seeded streams. Kept as this test's other side and used nowhere else.
+const RETIRED_MESSAGE1_TAG_HEX: &str = "278d0b5677a801a6df479072388fb559";
+
+/// **A client of the retired channel version is refused at message 1**
+/// (`RPC_CHANNEL.md` `RT-O38`, the version: a clean break). The label is
+/// in the prologue, so the two versions start from different handshake
+/// hashes. With the same keys and the same randomness their first
+/// messages differ in the tag alone, and the retired one does not verify.
+/// The node answers nothing, which a client reports as it reports a wrong
+/// bundle or another network (§4.5). The other direction is the same
+/// check with the sides exchanged, and nothing in this tree can play the
+/// retired node. Red edit: put `CHANNEL_DST` back to the retired label,
+/// and the retired message is admitted.
+#[test]
+fn a_message_1_of_the_retired_version_is_refused() {
+    let run = run();
+    let network_id = network_id(&pinned());
+    let tag = hex::decode(RETIRED_MESSAGE1_TAG_HEX).expect("hex");
+    let ours = &run.messages[0];
+    let (shared, our_tag) = ours.split_at(ours.len() - tag.len());
+    assert_ne!(our_tag, tag.as_slice(), "the label did not change");
+    let read = |noise: &[u8]| {
+        // The bundle's mac1 over the bytes sent, so the Noise tag is what
+        // the reading turns on.
+        let wire = [noise, run.daemon_static.mac1(noise).as_slice()].concat();
+        let budget = HandshakeBudget::new(std::time::Instant::now());
+        Daemon::new(&network_id, &run.daemon_static)
+            .read_message1(&wire, &budget, std::time::Instant::now())
+            .map(|_| ())
+    };
+    assert_eq!(
+        read(&[shared, &tag].concat()),
+        Err(HandshakeError::Message1)
+    );
+    assert_eq!(read(ours), Ok(()));
 }

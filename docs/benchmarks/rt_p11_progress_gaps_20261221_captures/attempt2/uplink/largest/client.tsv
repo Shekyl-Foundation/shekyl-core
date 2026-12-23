@@ -1,0 +1,182 @@
+# start	1798010897264816358
+sample	leg	kind	event	at_ns	bytes	note
+0	uplink	ordinary	connected	1798010898503243982		
+0	uplink	ordinary	handshaken	1798010899335075592		
+0	uplink	ordinary	sent	1798010899338277780		
+0	uplink	ordinary	read	1798010931139189588	529	
+0	uplink	ordinary	read	1798010961141814557	529	
+0	uplink	ordinary	answered	1798010961142283543	1	
+1	uplink	ordinary	connected	1798010962395495601		
+1	uplink	ordinary	handshaken	1798010963202095865		
+1	uplink	ordinary	sent	1798010963205105656		
+1	uplink	ordinary	read	1798010994885890165	529	
+1	uplink	ordinary	read	1798011024881325998	529	
+1	uplink	ordinary	answered	1798011024881671467	1	
+2	uplink	ordinary	connected	1798011026180962531		
+2	uplink	ordinary	handshaken	1798011027021745169		
+2	uplink	ordinary	sent	1798011027024020572		
+2	uplink	ordinary	read	1798011058903898137	529	
+2	uplink	ordinary	read	1798011088910356258	529	
+2	uplink	ordinary	answered	1798011088910760281	1	
+3	uplink	ordinary	connected	1798011090415110468		
+3	uplink	ordinary	handshaken	1798011091151624416		
+3	uplink	ordinary	sent	1798011091153359464		
+3	uplink	ordinary	read	1798011122808413967	529	
+3	uplink	ordinary	read	1798011152796349175	529	
+3	uplink	ordinary	answered	1798011152796649109	1	
+4	uplink	ordinary	connected	1798011154854998559		
+4	uplink	ordinary	handshaken	1798011156164210921		
+4	uplink	ordinary	sent	1798011156165805192		
+4	uplink	ordinary	read	1798011189425242981	529	
+4	uplink	ordinary	read	1798011219423194747	529	
+4	uplink	ordinary	answered	1798011219423651070	1	
+5	uplink	ordinary	connected	1798011221049696097		
+5	uplink	ordinary	handshaken	1798011221882292418		
+5	uplink	ordinary	sent	1798011221883904778		
+5	uplink	ordinary	read	1798011253704545327	529	
+5	uplink	ordinary	read	1798011283705423496	529	
+5	uplink	ordinary	answered	1798011283705658013	1	
+6	uplink	ordinary	connected	1798011285109385136		
+6	uplink	ordinary	handshaken	1798011286020280987		
+6	uplink	ordinary	sent	1798011286021835028		
+6	uplink	ordinary	read	1798011317817157992	529	
+6	uplink	ordinary	read	1798011347820149638	529	
+6	uplink	ordinary	answered	1798011347820211547	1	
+7	uplink	ordinary	connected	1798011349297078222		
+7	uplink	ordinary	handshaken	1798011350164756343		
+7	uplink	ordinary	sent	1798011350354426080		
+7	uplink	ordinary	read	1798011382180495896	529	
+7	uplink	ordinary	read	1798011412181711521	529	
+7	uplink	ordinary	answered	1798011412181850706	1	
+8	uplink	ordinary	connected	1798011413677004212		
+8	uplink	ordinary	handshaken	1798011414497486610		
+8	uplink	ordinary	sent	1798011414500002861		
+8	uplink	ordinary	read	1798011446469781645	529	
+8	uplink	ordinary	read	1798011476471456510	529	
+8	uplink	ordinary	answered	1798011476639842300	1	
+9	uplink	ordinary	connected	1798011477829971225		
+9	uplink	ordinary	handshaken	1798011478582243106		
+9	uplink	ordinary	sent	1798011478583909928		
+9	uplink	ordinary	read	1798011510609940922	529	
+9	uplink	ordinary	read	1798011540600949011	529	
+9	uplink	ordinary	answered	1798011540601006633	1	
+10	uplink	ordinary	connected	1798011541989471405		
+10	uplink	ordinary	handshaken	1798011542813357865		
+10	uplink	ordinary	sent	1798011542815170317		
+10	uplink	ordinary	read	1798011574484229193	529	
+10	uplink	ordinary	read	1798011604491796555	529	
+10	uplink	ordinary	answered	1798011604492007220	1	
+11	uplink	ordinary	connected	1798011605874465037		
+11	uplink	ordinary	handshaken	1798011606713948037		
+11	uplink	ordinary	sent	1798011606715808954		
+11	uplink	ordinary	read	1798011638414009560	529	
+11	uplink	ordinary	read	1798011668412365369	529	
+11	uplink	ordinary	answered	1798011668412539597	1	
+12	uplink	ordinary	connected	1798011669925460963		
+12	uplink	ordinary	handshaken	1798011670913427638		
+12	uplink	ordinary	sent	1798011670915303719		
+12	uplink	ordinary	read	1798011702751978763	529	
+12	uplink	ordinary	read	1798011732749952218	529	
+12	uplink	ordinary	answered	1798011732762101575	1	
+13	uplink	ordinary	connected	1798011733994453313		
+13	uplink	ordinary	handshaken	1798011734858612669		
+13	uplink	ordinary	sent	1798011734861121971		
+13	uplink	ordinary	read	1798011766652940673	529	
+13	uplink	ordinary	read	1798011796641214345	529	
+13	uplink	ordinary	answered	1798011796641443677	1	
+14	uplink	ordinary	connected	1798011798437908454		
+14	uplink	ordinary	handshaken	1798011799517331231		
+14	uplink	ordinary	sent	1798011799518664798		
+14	uplink	ordinary	read	1798011832018891702	529	
+14	uplink	ordinary	read	1798011862021529329	529	
+14	uplink	ordinary	answered	1798011862099737965	1	
+15	uplink	ordinary	connected	1798011863469398004		
+15	uplink	ordinary	handshaken	1798011864198014435		
+15	uplink	ordinary	sent	1798011864199529383		
+15	uplink	ordinary	read	1798011895896629126	529	
+15	uplink	ordinary	read	1798011925888431898	529	
+15	uplink	ordinary	answered	1798011925888699238	1	
+16	uplink	ordinary	connected	1798011927900747417		
+16	uplink	ordinary	handshaken	1798011928912048459		
+16	uplink	ordinary	sent	1798011928913522501		
+16	uplink	ordinary	read	1798011961353172737	529	
+16	uplink	ordinary	read	1798011991349897859	529	
+16	uplink	ordinary	answered	1798011991350175171	1	
+17	uplink	ordinary	connected	1798011992633519689		
+17	uplink	ordinary	handshaken	1798011993455718880		
+17	uplink	ordinary	sent	1798011993460293704		
+17	uplink	ordinary	read	1798012025208382430	529	
+17	uplink	ordinary	read	1798012055214739646	529	
+17	uplink	ordinary	answered	1798012055214990451	1	
+18	uplink	ordinary	connected	1798012056608967061		
+18	uplink	ordinary	handshaken	1798012057429561114		
+18	uplink	ordinary	sent	1798012057430839691		
+18	uplink	ordinary	read	1798012089364295073	529	
+18	uplink	ordinary	read	1798012119354418973	529	
+18	uplink	ordinary	answered	1798012119354698651	1	
+19	uplink	ordinary	connected	1798012120716194918		
+19	uplink	ordinary	handshaken	1798012121720646579		
+19	uplink	ordinary	sent	1798012121722275520		
+19	uplink	ordinary	read	1798012153532740065	529	
+19	uplink	ordinary	read	1798012183533054409	529	
+19	uplink	ordinary	answered	1798012183533118502	1	
+20	uplink	ordinary	connected	1798012184803615069		
+20	uplink	ordinary	handshaken	1798012185499260849		
+20	uplink	ordinary	sent	1798012185501731718		
+20	uplink	ordinary	read	1798012217253150760	529	
+20	uplink	ordinary	read	1798012247256987809	529	
+20	uplink	ordinary	answered	1798012247257408400	1	
+21	uplink	ordinary	connected	1798012249658586685		
+21	uplink	ordinary	handshaken	1798012251162612512		
+21	uplink	ordinary	sent	1798012251164371648		
+21	uplink	ordinary	read	1798012284369568888	529	
+21	uplink	ordinary	read	1798012314326908201	529	
+21	uplink	ordinary	answered	1798012314327332441	1	
+22	uplink	ordinary	connected	1798012315565489232		
+22	uplink	ordinary	handshaken	1798012316246974682		
+22	uplink	ordinary	sent	1798012316251490109		
+22	uplink	ordinary	read	1798012348101389802	529	
+22	uplink	ordinary	read	1798012378074497348	529	
+22	uplink	ordinary	answered	1798012378074714230	1	
+23	uplink	ordinary	connected	1798012379477657931		
+23	uplink	ordinary	handshaken	1798012380394025925		
+23	uplink	ordinary	sent	1798012380399551511		
+23	uplink	ordinary	read	1798012412344467706	529	
+23	uplink	ordinary	read	1798012442314952384	529	
+23	uplink	ordinary	answered	1798012442315042015	1	
+24	uplink	ordinary	connected	1798012443950716436		
+24	uplink	ordinary	handshaken	1798012444837512022		
+24	uplink	ordinary	sent	1798012444838863139		
+24	uplink	ordinary	read	1798012476694207216	529	
+24	uplink	ordinary	read	1798012506693103894	529	
+24	uplink	ordinary	answered	1798012506693217219	1	
+25	uplink	ordinary	connected	1798012508311201151		
+25	uplink	ordinary	handshaken	1798012508973512058		
+25	uplink	ordinary	sent	1798012508975448399		
+25	uplink	ordinary	read	1798012540685980181	529	
+25	uplink	ordinary	read	1798012570709669879	529	
+25	uplink	ordinary	answered	1798012570709801419	1	
+26	uplink	ordinary	connected	1798012572015262253		
+26	uplink	ordinary	handshaken	1798012572901342985		
+26	uplink	ordinary	sent	1798012572904083672		
+26	uplink	ordinary	read	1798012604564165744	529	
+26	uplink	ordinary	read	1798012634532956362	529	
+26	uplink	ordinary	answered	1798012634533073439	1	
+27	uplink	ordinary	connected	1798012636594369320		
+27	uplink	ordinary	handshaken	1798012637954094672		
+27	uplink	ordinary	sent	1798012637956609021		
+27	uplink	ordinary	read	1798012671132924927	529	
+27	uplink	ordinary	read	1798012701127620061	529	
+27	uplink	ordinary	answered	1798012701127712121	1	
+28	uplink	ordinary	connected	1798012702595941568		
+28	uplink	ordinary	handshaken	1798012703356857650		
+28	uplink	ordinary	sent	1798012703359240242		
+28	uplink	ordinary	read	1798012735378053784	529	
+28	uplink	ordinary	read	1798012765329219204	529	
+28	uplink	ordinary	answered	1798012765329346329	1	
+29	uplink	ordinary	connected	1798012766812755670		
+29	uplink	ordinary	handshaken	1798012767687770279		
+29	uplink	ordinary	sent	1798012767690179837		
+29	uplink	ordinary	read	1798012799537901787	529	
+29	uplink	ordinary	read	1798012829526167981	529	
+29	uplink	ordinary	answered	1798012829526273689	1	

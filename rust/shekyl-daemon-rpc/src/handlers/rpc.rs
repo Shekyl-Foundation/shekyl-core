@@ -170,9 +170,12 @@ async fn answer(
         return refused(id, error);
     }
     note_admitted(authority, row);
-    // Held across the call, so a hang-up sees this method's mark. Dropping
-    // it tells the connection the call is done.
-    let running = caller.watch.map(|watch| watch.begin(row.on_hang_up));
+    // Held across the call, so a hang-up sees this method's mark and the
+    // channel sends progress records no longer than its limit. Dropping it
+    // tells the connection the call is done.
+    let running = caller
+        .watch
+        .map(|watch| watch.begin(row.on_hang_up, row.within));
     let response = match dispatch(state, authority, caller, called, params).await {
         Ok(result) => JsonRpcResponse::success(id, result),
         Err(Failure::Error(error)) => {
