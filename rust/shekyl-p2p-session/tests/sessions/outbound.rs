@@ -260,8 +260,8 @@ fn the_framing_before_cells_refuses_a_dials_opening_cells() {
 // with bytes that are not a cell is judged, where the same bytes opening
 // an accepted connection are another framing and judge nobody.
 //
-// Red edit: in `Task::refused_end`, answer `framing_mismatch()` whatever
-// the state.
+// Red edit: in `route::refused_end`, answer `framing_mismatch()` whatever
+// the phase.
 session_test!(
     a_malformed_answer_to_an_outbound_handshake_is_the_peers_refusal,
     async {

@@ -92,7 +92,7 @@ session_test!(a_message_of_many_cells_is_queued_as_one_piece, async {
 // session, and so does a second reply to one request: the link layer
 // refuses both (transition 10).
 //
-// Red edit: in `Task::established`, hand the owner the id of the peer's
+// Red edit: in `route::route`, hand the owner the id of the peer's
 // last message, not the reply's.
 session_test!(a_reply_reaches_the_owner_under_its_requests_id, async {
     let mut rig = Rig::new(Settings::default());

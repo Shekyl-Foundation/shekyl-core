@@ -73,7 +73,7 @@ fn slow_sync() -> Settings {
 // this node's: the link's deadlines do not run while the lease is held, so
 // the session stays, and the reply is read once the lease is back.
 //
-// Red edit: in `Task::lease`, do not pause the receiver.
+// Red edit: in `Taken::lease`, do not pause the receiver.
 session_test!(
     an_owner_holding_the_session_is_not_the_peers_timeout,
     async {
