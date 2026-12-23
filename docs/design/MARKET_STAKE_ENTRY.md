@@ -261,8 +261,9 @@ fill reads a shard only if the store lost its body after the gather.
   it.
 - **No drain while a persona serves.** `submit_drain`
   (`engine/drain_dispatch.rs`) takes a witness that the persona owes no exit
-  (`NoExitOwed`, `engine/drain_orchestrator.rs`), and its two constructors
-  are a confirmed release and an ended plan. `drain` and `get_drain_balance`
+  (`NoExitOwed`, `engine/drain_orchestrator.rs`), and its three
+  constructors are a confirmed release, an ended plan and a slash to zero
+  as deep as the wallet's `max_reorg_depth`. `drain` and `get_drain_balance`
   are REJECTED method names (`docs/api/wallet_rpc.yaml`). The exit's drain is
   automatic (SV-Q5), and `collect_unstaked` asks for the same one.
 - **`staking_info`** carries the posture, the balance, the records in
@@ -663,6 +664,18 @@ exit drain spends exactly two.
 **A fully slashed persona exits with no release** (§3.11). It stops its
 service and then makes the exit drain. Slashes are public, so an exit
 without a release reveals nothing new.
+
+What proves the slash (ruled 2026-12-23): the node's bond record at a
+bonded total of zero, read at a block the wallet names by height and
+hash, once that block is as deep as the wallet's `max_reorg_depth` in
+the wallet's own chain. That is the depth at which the wallet treats a
+transfer as final, and it is the third way to build the drain's witness.
+A reorg that replaces the block voids the reading, and the persona
+releases as usual if its bond comes back. The finding is saved
+(`SlashedExit`, pending-post v25), so a restart does not wait again,
+and it is dropped when the persona retires after its drain. The drain
+spends the persona's change and last reward and pays the principal,
+like every exit drain.
 
 **Backing and spending the same coin in one claim** (Q11,
 [`REWARD_EMISSION_E3_GATING_ROUND.md`](../completed/REWARD_EMISSION_E3_GATING_ROUND.md)
