@@ -1,0 +1,2 @@
+start 2026-12-23T03:00:19Z load 0.03 0.55 0.96 temp_mC 63296 governor ondemand throttled 0
+void-end 2026-12-23T03:01:14Z load 0.05 0.47 0.91 temp_mC 63296 governor ondemand throttled 0

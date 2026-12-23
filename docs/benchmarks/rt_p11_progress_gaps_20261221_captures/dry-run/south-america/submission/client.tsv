@@ -1,0 +1,10 @@
+# start	1797994485917790084
+sample	leg	kind	event	at_ns	bytes	note
+0	south-america	submission	connected	1797994488612517225		
+0	south-america	submission	handshaken	1797994489835750512		
+0	south-america	submission	sent	1797994489837069506		
+0	south-america	submission	read	1797994522785587354	529	
+0	south-america	submission	read	1797994552886718535	529	
+0	south-america	submission	read	1797994582773342985	529	
+0	south-america	submission	read	1797994612786388672	529	
+0	south-america	submission	answered	1797994612786453852	3	

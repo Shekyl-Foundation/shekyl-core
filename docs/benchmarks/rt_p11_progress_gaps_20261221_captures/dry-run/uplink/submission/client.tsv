@@ -1,0 +1,10 @@
+# start	1797994466832857379
+sample	leg	kind	event	at_ns	bytes	note
+0	uplink	submission	connected	1797994468259326511		
+0	uplink	submission	handshaken	1797994468909710685		
+0	uplink	submission	sent	1797994468911975256		
+0	uplink	submission	read	1797994500293220138	529	
+0	uplink	submission	read	1797994530284965194	529	
+0	uplink	submission	read	1797994560277065094	529	
+0	uplink	submission	read	1797994590279756434	529	
+0	uplink	submission	answered	1797994590280198464	3	

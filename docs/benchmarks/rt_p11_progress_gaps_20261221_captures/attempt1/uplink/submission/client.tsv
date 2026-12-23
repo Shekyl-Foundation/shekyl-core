@@ -1,0 +1,19 @@
+# start	1797994829791894224
+sample	leg	kind	event	at_ns	bytes	note
+0	uplink	submission	connected	1797994831161983128		
+0	uplink	submission	error	1797994831455151284		message 2: early eof
+1	uplink	submission	connected	1797994834438364094		
+1	uplink	submission	error	1797994835073920823		message 2: early eof
+2	uplink	submission	connected	1797994836573068600		
+2	uplink	submission	error	1797994836936475235		message 2: early eof
+3	uplink	submission	connected	1797994838579547506		
+3	uplink	submission	error	1797994839118143787		message 2: early eof
+4	uplink	submission	connected	1797994841096413362		
+4	uplink	submission	error	1797994841677605900		message 2: early eof
+5	uplink	submission	connected	1797994843053995824		
+5	uplink	submission	error	1797994843571367950		message 2: early eof
+6	uplink	submission	connected	1797994845234916053		
+6	uplink	submission	error	1797994845674884908		message 2: early eof
+7	uplink	submission	connected	1797994848073911117		
+7	uplink	submission	error	1797994848460228530		message 2: early eof
+8	uplink	submission	connected	1797994850705309781		

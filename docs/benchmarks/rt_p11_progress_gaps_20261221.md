@@ -1,8 +1,9 @@
 # `RT-P11`: how long a healthy onion leg delivers nothing. Registration of 2026-12-21
 
 **State of this record: registered 2026-12-21; the dry run done
-2026-12-23; the first registered attempt void (its node role never
-started); the second running.** Results are added
+2026-12-23; both registered attempts void (the first's node role never
+started; in the second, two of sixteen gaps samples lost their circuit).
+Nothing is derived. A further attempt waits for the maintainer.** Results are added
 under "Results"; "Registered before the run" is not edited afterwards. An
 amendment made before any registered result is read is dated and says
 what changed.
@@ -168,8 +169,9 @@ and the second is made under the same lines.
 - The floor device: a Raspberry Pi 4 Model B Rev 1.4 with 8 GB, set up for
   this probe (rustc 1.97.1 by rustup, `tor` 0.4.8.10 from the
   distribution with its default service disabled). It runs Ubuntu 24.04.5
-  (kernel 6.8.0-1068-raspi), not the release of the Pi that carries the
-  other floor figures. Nothing else ran on it. The harness was built there
+  (kernel 6.8.0-1068-raspi), not the release of the first floor Pi; the
+  maintainer ruled on 2026-12-23 that every Pi 4 in the fleet is a floor
+  device. Nothing else ran on it. The harness was built there
   in release from a fresh clone of the commit (7 min 22 s); the binary's
   SHA-256 is `f281826cda3020160793f38861bb15f474f23a047a9fada448fb92b8171f349d`.
 - The clients: a build VM on the Foundation's uplink, and three hosts in
@@ -214,6 +216,32 @@ The cause is fixed: the floor device's script now refuses to start a node
 role while one runs or the port is held, and checks that the new one is
 listening before any client starts.
 
-### Attempt 2, from 2026-12-23 03:01:47Z
+### Attempt 2, 2026-12-23 03:01:47Z to 08:01Z: void
 
-Running.
+The gaps arm answered 14 of its 16 samples, under the 90 % the gate
+requires, so the attempt is void and nothing is derived from it. The
+first-silence arms answered 120 of 120 (the largest ordinary request) and
+119 of 120 (the submission).
+
+Three samples ended without their answer, each the same way: the
+connection closed in the middle of a record ("the record is short of its
+length"):
+- the gaps arm's second sample from Asia: records every 30 s until
+  04:08:51Z, then nothing, and the close 36.8 s after the last record;
+- the gaps arm's second sample from Oceania: records until 04:08:55Z,
+  then nothing, and the close 136.4 s after the last record;
+- the submission arm's twenty-third sample from the build VM: its one
+  record at 07:18:02Z, then no answer, and the close 120.9 s later.
+
+For the first two, the node role's next writes failed with "broken pipe"
+(record 20 at 04:09:51Z, record 24 at 04:11:55Z): the circuits were gone,
+both within a minute of 04:09Z, while the build VM's and South America's
+samples of that hour ran on. The onion service's `tor` logged nothing
+then. What failed was the leg, not the pace of the records on a live one.
+
+The floor device's conditions: 63.3 °C, load 0.27, governor `ondemand`,
+no throttling flag at the start; 60.9 °C, load 0.00, the same at the end.
+The node role sealed 1,892 progress records at 847 clock ticks of process
+CPU, 0.45 ticks a record.
+
+The summary's full output and every host's rows are with the captures.
