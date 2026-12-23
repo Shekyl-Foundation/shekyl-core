@@ -397,27 +397,59 @@ fn a_block_whose_bundle_body_arrives_is_offered_with_it() {
     assert!(closed(&out).is_empty());
 }
 
+impl World {
+    /// The bound arrival a block waits under.
+    fn waiting_arrival(&self, block: BlockHash) -> crate::protocol::BoundArrival<u8> {
+        self.sync
+            .awaiting
+            .get(&block)
+            .expect("the block waits")
+            .arrival
+            .clone()
+    }
+
+    /// `arrival` comes again, still without its bundle bodies. A block
+    /// whose wait ran out is planned into a body span like any body this
+    /// node does not hold, and its 2014 answer binds it again: this is
+    /// that binding's result, given to the model where the answer's is.
+    fn arrives_again(
+        &mut self,
+        arrival: crate::protocol::BoundArrival<u8>,
+        after: Duration,
+    ) -> Vec<Command<u8>> {
+        let mut out = Vec::new();
+        self.sync
+            .hold_or_await(arrival, self.start + after, &mut out);
+        out
+    }
+
+    /// Make `session`'s ask for `block` a 2014 server's: this node asked
+    /// the session for the block, which served what it held. The fixtures
+    /// announce, so the fact is set on the wait and on the 2016 that is
+    /// out.
+    fn asked_as_a_server(&mut self, session: u8, block: BlockHash) {
+        if let Some(waiting) = self.sync.awaiting.get_mut(&block) {
+            waiting.asked.insert(session, super::Sender::Asked);
+        }
+        self.sync
+            .peers
+            .get_mut(&session)
+            .expect("the session is open")
+            .bundle_asks
+            .insert(block, super::Sender::Asked);
+    }
+}
+
 /// A block whose body never comes from a session this node asked for the
-/// block (a 2014 answer) is dropped at [`AWAITING_AGE`], not refused: the
-/// session served what it held, so it is not closed, and a late answer
-/// finds nothing waiting and offers nothing. The wait is made a 2014
-/// answer's by marking its one ask. Red edits: drop the expiry — the late
-/// answer offers the block; close every silent sender — session 1 closes.
+/// block (a 2014 answer) is dropped at [`AWAITING_AGE`], not refused, and
+/// a late answer finds nothing waiting and offers nothing. Red edit: drop
+/// the expiry — the late answer offers the block.
 #[test]
 fn a_block_a_server_was_asked_for_expires_and_the_server_stays() {
     let mut world = World::new();
     let block = world.block_with_section(3);
     world.announce(&block);
-    for ask in world
-        .sync
-        .awaiting
-        .get_mut(&block.hash)
-        .expect("the block waits")
-        .asked
-        .values_mut()
-    {
-        ask.sender = super::Sender::Asked;
-    }
+    world.asked_as_a_server(1, block.hash);
     let late = AWAITING_AGE + Duration::from_secs(1);
     let out = world.drive(
         Event::BundleBodies {
@@ -432,14 +464,35 @@ fn a_block_a_server_was_asked_for_expires_and_the_server_stays() {
     assert!(world.sync.awaiting.is_empty());
 }
 
-/// An announcer that is asked and sends nothing for [`AWAITING_AGE`] is
-/// closed, as one that answers with nothing is (Rick, 2026-11-10): the
-/// first event at or after the age drops the wait and closes it. Session 2
-/// announced the same block one second before the age and is not closed:
-/// its answer may be on its way. Red edit: expire the wait and close
-/// nobody — a silent announcer keeps its session.
+/// A session asked because it served the block in a 2014 served what it
+/// held: its empty answer closes nobody, and it leaves the wait. Red edit:
+/// close on every empty answer, whoever sent the block.
 #[test]
-fn an_announcer_silent_for_the_age_is_closed_and_a_later_asked_one_is_not() {
+fn a_servers_empty_answer_closes_nobody() {
+    let mut world = World::new();
+    let block = world.block_with_section(4);
+    world.announce(&block);
+    world.asked_as_a_server(1, block.hash);
+    let out = world.drive(
+        Event::BundleBodies {
+            session: 1,
+            block: block.hash,
+            bodies: Vec::new(),
+        },
+        Duration::from_secs(1),
+    );
+    assert!(closed(&out).is_empty(), "it served what it held: {out:?}");
+    assert!(world.sync.awaiting.is_empty(), "no sender is left");
+}
+
+/// The age ends a wait and closes nobody (Rick, 2026-12-22): an announcer
+/// that was asked and has sent nothing for [`AWAITING_AGE`] keeps its
+/// session, and so does one asked a second before. The link layer's
+/// deadline on each 2017, which this model does not see, is the clock that
+/// closes for silence. Red edit: in `expire_waiting`, close each announcer
+/// the dropped wait had asked.
+#[test]
+fn the_age_ends_a_silent_announcers_wait_and_closes_nobody() {
     let mut world = World::new();
     world.open(2);
     let block = world.block_with_section(800);
@@ -454,45 +507,76 @@ fn an_announcer_silent_for_the_age_is_closed_and_a_later_asked_one_is_not() {
             .expect("the age is over a second"),
     );
     assert_eq!(asked(&out), vec![(2, block.hash, 1)]);
-    assert!(closed(&out).is_empty(), "the age has not run");
     let out = world.drive(Event::Room { seats: 4 }, AWAITING_AGE);
-    assert_eq!(
-        closed(&out),
-        vec![(1, &CloseCause::BundleBodiesWithheld)],
-        "the silent announcer is closed; the one just asked is not"
+    assert!(
+        closed(&out).is_empty(),
+        "silence closes nobody here: {out:?}"
     );
     assert!(world.sync.awaiting.is_empty(), "the wait is dropped");
     assert!(offered(&out).is_empty());
 }
 
-/// An announcer that sent part of what was asked is not silent: at the age
-/// the wait is dropped and the session stays. The block names one bundle,
-/// so "part" is marked on the ask. Red edit: close an announcer whatever
-/// it has sent.
+/// An announcer's empty answer closes it whenever it arrives. Silent past
+/// the age, its wait has run out; the empty 2017 that follows withholds
+/// all the same. Red edit: in `on_bundle_bodies`, return when the block no
+/// longer waits before reading who sent it — a peer that waits out the age
+/// and then answers with nothing keeps its session.
 #[test]
-fn an_announcer_that_sent_a_body_is_not_closed_at_the_age() {
+fn an_announcers_empty_answer_closes_it_after_its_wait_ran_out() {
     let mut world = World::new();
-    let block = world.block_with_section(900);
+    let block = world.block_with_section(810);
     world.announce(&block);
-    for ask in world
-        .sync
-        .awaiting
-        .get_mut(&block.hash)
-        .expect("the block waits")
-        .asked
-        .values_mut()
-    {
-        ask.answered = true;
-    }
     let out = world.drive(Event::Room { seats: 4 }, AWAITING_AGE);
-    assert!(closed(&out).is_empty(), "it answered: {out:?}");
-    assert!(world.sync.awaiting.is_empty(), "the wait is dropped");
+    assert!(closed(&out).is_empty());
+    assert!(world.sync.awaiting.is_empty(), "the wait ran out");
+    let out = world.drive(
+        Event::BundleBodies {
+            session: 1,
+            block: block.hash,
+            bodies: Vec::new(),
+        },
+        AWAITING_AGE + Duration::from_secs(1),
+    );
+    assert_eq!(closed(&out), vec![(1, &CloseCause::BundleBodiesWithheld)]);
+}
+
+/// A session is asked for a block once while its 2016 is out. The wait
+/// runs out with the 2016 unanswered; the session sends the block
+/// again; the block waits again, on the 2016 the session already has, and
+/// that 2016's answer completes it. One (session, block) is one request,
+/// so its answer is told from every other without an order. Red edit: in
+/// `hold_or_await`, ask whenever the session is not in the wait — a second
+/// 2016 goes out for the same block.
+#[test]
+fn a_session_whose_2016_is_out_joins_the_blocks_next_wait_on_it() {
+    let mut world = World::new();
+    let block = world.block_with_section(820);
+    assert_eq!(asked(&world.announce(&block)).len(), 1);
+    let arrival = world.waiting_arrival(block.hash);
+    world.drive(Event::Room { seats: 4 }, AWAITING_AGE);
+    assert!(world.sync.awaiting.is_empty(), "the wait ran out");
+    let again = AWAITING_AGE + Duration::from_secs(1);
+    let out = world.arrives_again(arrival, again);
+    assert!(asked(&out).is_empty(), "its 2016 is still out: {out:?}");
+    assert!(
+        world.sync.awaiting.contains_key(&block.hash),
+        "the block waits again"
+    );
+    let out = world.drive(
+        Event::BundleBodies {
+            session: 1,
+            block: block.hash,
+            bodies: vec![block.bundle.as_bytes().to_vec()],
+        },
+        again + Duration::from_secs(1),
+    );
+    assert_eq!(offered(&out), vec![block.hash], "its answer completes it");
+    assert!(closed(&out).is_empty());
 }
 
 /// One session holds at most [`AWAITING_PER_SESSION`] blocks waiting. The
-/// next is held back: not asked for, and no wait is evicted for it, so the
-/// asks out to the session never pass the owner's bound (`runs::awaiting`
-/// module docs). The oldest wait still completes on its answer. The blocks
+/// next is held back: not asked for, and no wait is evicted for it
+/// (`runs::awaiting` module docs). The oldest wait still completes on its answer. The blocks
 /// are siblings on main's tip; the bound is read off the waiting set. Red
 /// edit: evict the oldest wait at the bound — the fifth block is asked
 /// for, a fifth ask out to a session that has done nothing wrong.
@@ -559,11 +643,7 @@ fn the_total_bound_holds_back_a_new_block_and_evicts_no_other_wait() {
             super::Waiting {
                 asked: std::collections::BTreeMap::from([(
                     arrival.session,
-                    super::Ask {
-                        sender: super::Sender::Announced,
-                        at: since,
-                        answered: false,
-                    },
+                    super::Sender::Announced,
                 )]),
                 arrival,
                 since,
@@ -770,15 +850,17 @@ fn a_withholders_empty_answer_leaves_the_wait_to_the_other_sender() {
     );
 }
 
-/// Copilot's case on #1327. Session 1 has [`AWAITING_PER_SESSION`] asks
-/// out, and session 2 completes one of those blocks. The wait ends, but
-/// session 1's 2016 for it is still unanswered, and the owner counts it.
-/// Asked once more, the owner would close session 1 before any of its asks
-/// is [`AWAITING_AGE`] old. Its late answer then frees the slot. Red edit:
-/// count a session's asks by the waits it is in, so the next block is
-/// asked for.
+/// How many 2016s a session has unanswered is the link layer's bound, not
+/// this model's. Session 1 is in [`AWAITING_PER_SESSION`] waits, and
+/// session 2 completes one of those blocks. Session 1's 2016 for it is
+/// still out, but the wait is over, so the next block waits on session 1
+/// and the owner is told to ask. The session's command table has no room
+/// for a fifth 2016, so the owner reports the ask as not sent, and the
+/// session leaves that wait with nothing closed. Session 1's late answer
+/// for the completed block offers nothing. Red edit: in `at_wait_bound`,
+/// count the 2016s a session has out — the next block never waits.
 #[test]
-fn an_ask_another_sender_answered_still_counts_until_its_own_answer() {
+fn a_block_another_sender_completed_frees_its_wait_and_the_table_bounds_the_asks() {
     let mut world = World::new();
     world.open(2);
     let blocks: Vec<Announced> = (0..=AWAITING_PER_SESSION)
@@ -810,9 +892,24 @@ fn an_ask_another_sender_answered_still_counts_until_its_own_answer() {
         "session 2 completed the wait"
     );
     let out = world.announce(&past[0]);
+    assert_eq!(
+        asked(&out),
+        vec![(1, past[0].hash, 1)],
+        "the wait session 2 ended is session 1's to give: {out:?}"
+    );
+    let out = world.drive(
+        Event::HeldBundleBodies {
+            session: 1,
+            block: past[0].hash,
+            bodies: Vec::new(),
+            asked: false,
+        },
+        Duration::from_secs(2),
+    );
+    assert!(closed(&out).is_empty(), "nobody is closed for a full table");
     assert!(
-        asked(&out).is_empty(),
-        "session 1's four 2016s are all unanswered: {out:?}"
+        !world.sync.awaiting.contains_key(&past[0].hash),
+        "the one sender was not asked, so the block does not wait"
     );
     let out = world.drive(
         Event::BundleBodies {
@@ -824,84 +921,14 @@ fn an_ask_another_sender_answered_still_counts_until_its_own_answer() {
     );
     assert!(offered(&out).is_empty(), "the late answer offers nothing");
     assert!(closed(&out).is_empty());
-    let next = world.block_with_section(900);
-    assert_eq!(
-        asked(&world.announce(&next)),
-        vec![(1, next.hash, 1)],
-        "the answer freed a slot"
-    );
-}
-
-/// A wait ends at its own age, which a later sender's ask has not
-/// reached. That ask is still the owner's to match, so it still counts:
-/// the sender is not asked again until the ask is [`AWAITING_AGE`] old.
-/// After that the owner's bound is the one that closes. Red edit: count a
-/// session's asks by the waits it is in, so an expired wait frees a slot
-/// its young ask still holds.
-#[test]
-fn an_expired_wait_keeps_a_young_ask_counted() {
-    let mut world = World::new();
-    world.open(2);
-    let first = world.block_with_section(1000);
-    world.announce(&first);
-    let joined = Duration::from_secs(20);
-    let out = world.drive(
-        Event::Announce {
-            session: 2,
-            body: first.body.clone(),
-        },
-        joined,
-    );
-    assert_eq!(asked(&out), vec![(2, first.hash, 1)]);
-    for n in 1..AWAITING_PER_SESSION {
-        let block = world.block_with_section(1000 + u32::try_from(n).expect("small"));
-        world.announce(&block);
-        let out = world.drive(
-            Event::Announce {
-                session: 2,
-                body: block.body.clone(),
-            },
-            joined,
-        );
-        assert_eq!(asked(&out), vec![(2, block.hash, 1)]);
-        let out = world.drive(
-            Event::BundleBodies {
-                session: 1,
-                block: block.hash,
-                bodies: vec![block.bundle.as_bytes().to_vec()],
-            },
-            joined,
-        );
-        assert!(closed(&out).is_empty());
-        assert!(!world.sync.awaiting.contains_key(&block.hash));
-    }
-    let expired = world.drive(Event::Room { seats: 4 }, AWAITING_AGE);
-    assert!(!world.sync.awaiting.contains_key(&first.hash));
-    assert_eq!(
-        closed(&expired),
-        vec![(1, &CloseCause::BundleBodiesWithheld)]
-    );
-    let late = world.block_with_section(1100);
-    let out = world.announce_by(2, &late, AWAITING_AGE + Duration::from_secs(1));
-    assert!(
-        asked(&out).is_empty(),
-        "session 2's four asks are younger than the age: {out:?}"
-    );
-    let aged = joined + AWAITING_AGE;
-    world.drive(Event::Room { seats: 4 }, aged);
-    let again = world.block_with_section(1101);
-    assert_eq!(
-        asked(&world.announce_by(2, &again, aged)),
-        vec![(2, again.hash, 1)],
-        "at the age the owner's bound decides"
-    );
 }
 
 /// The store held one of a block's two bodies, and the other went to the
 /// announcer as a 2016. The store's part is not the announcer's answer:
-/// silent until [`AWAITING_AGE`], the announcer is closed as a withholder.
-/// Red edit: take the store's bodies as the asked session's answer, so the
-/// silent announcer is marked answered and stays.
+/// its 2016 is still out, and its empty 2017 closes it as a withholder.
+/// Red edit: take the store's bodies as the asked session's answer (end
+/// its ask on every `HeldBundleBodies`), so the empty answer that follows
+/// answers nothing on record and the announcer stays.
 #[test]
 fn bodies_the_store_held_are_not_the_announcers_answer() {
     let mut world = World::new();
@@ -926,38 +953,65 @@ fn bodies_the_store_held_are_not_the_announcers_answer() {
         world.sync.awaiting.contains_key(&hash),
         "one body is still asked for"
     );
-    let out = world.drive(Event::Room { seats: 4 }, AWAITING_AGE);
+    let out = world.drive(
+        Event::BundleBodies {
+            session: 1,
+            block: hash,
+            bodies: Vec::new(),
+        },
+        Duration::from_secs(2),
+    );
     assert_eq!(closed(&out), vec![(1, &CloseCause::BundleBodiesWithheld)]);
 }
 
-/// The store held every body a block names, so the owner sent no 2016:
-/// the block is complete and the ask it would have been is settled, so it
-/// does not hold a slot. Red edit: settle no ask on the store's answer —
-/// a session at its bound is not asked for the next block.
+/// A 2016 the owner did not send is not out. The store held nothing and
+/// the owner sent no 2016 (the session's table had no room): the session
+/// leaves the wait, and when it sends the block again it is asked.
+/// Red edit: in `on_held_bundle_bodies`, keep the ask on record when no
+/// 2016 went out — the block then waits on a request nobody sent, and the
+/// second copy asks for nothing.
 #[test]
-fn a_block_the_store_completed_frees_its_ask() {
+fn a_2016_the_owner_did_not_send_is_not_out() {
     let mut world = World::new();
-    let blocks: Vec<Announced> = (0..=AWAITING_PER_SESSION)
-        .map(|n| world.block_with_section(1300 + u32::try_from(n).expect("small")))
-        .collect();
-    let (within, past) = blocks.split_at(AWAITING_PER_SESSION);
-    for block in within {
-        assert_eq!(asked(&world.announce(block)).len(), 1);
-    }
+    let block = world.block_with_section(1300);
+    assert_eq!(asked(&world.announce(&block)).len(), 1);
+    let arrival = world.waiting_arrival(block.hash);
     let out = world.drive(
         Event::HeldBundleBodies {
             session: 1,
-            block: within[0].hash,
-            bodies: vec![within[0].bundle.as_bytes().to_vec()],
+            block: block.hash,
+            bodies: Vec::new(),
             asked: false,
         },
         Duration::ZERO,
     );
     assert!(closed(&out).is_empty());
-    assert!(!world.sync.awaiting.contains_key(&within[0].hash));
+    assert!(!world.sync.awaiting.contains_key(&block.hash));
+    let out = world.arrives_again(arrival, Duration::from_secs(1));
     assert_eq!(
-        asked(&world.announce(&past[0])),
-        vec![(1, past[0].hash, 1)],
-        "the store's answer left a slot free"
+        asked(&out),
+        vec![(1, block.hash, 1)],
+        "nothing is out for the block, so it is asked for"
     );
+}
+
+/// The store held every body a block names, so the owner sent no 2016:
+/// the block is complete and offered, and nobody was asked.
+#[test]
+fn a_block_the_store_completed_is_offered() {
+    let mut world = World::new();
+    let block = world.block_with_section(1310);
+    assert_eq!(asked(&world.announce(&block)).len(), 1);
+    let out = world.drive(
+        Event::HeldBundleBodies {
+            session: 1,
+            block: block.hash,
+            bodies: vec![block.bundle.as_bytes().to_vec()],
+            asked: false,
+        },
+        Duration::ZERO,
+    );
+    assert!(closed(&out).is_empty());
+    assert_eq!(offered(&out), vec![block.hash]);
+    assert!(!world.sync.awaiting.contains_key(&block.hash));
 }

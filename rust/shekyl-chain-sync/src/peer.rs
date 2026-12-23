@@ -876,10 +876,9 @@ pub(crate) struct Peer<K> {
     /// What the opening waits for from this session once its bound has
     /// passed. Set only at the bound.
     pub owed: Option<Owed>,
-    /// The 2016s this session was sent and has not answered, oldest first
-    /// (`runs::awaiting`). Counted apart from the waits: a wait can end
-    /// while its ask is still out.
-    pub bundle_asks: Vec<crate::runs::awaiting::AskOut>,
+    /// The blocks this session has a 2016 out for (`runs::awaiting`). Kept
+    /// apart from the waits: a wait can end while its 2016 is still out.
+    pub(crate) bundle_asks: crate::runs::awaiting::AsksOut,
 }
 
 impl<K> Peer<K> {
@@ -900,7 +899,7 @@ impl<K> Peer<K> {
             rate: None,
             reply: HeaderReply::Waiting,
             owed: None,
-            bundle_asks: Vec::new(),
+            bundle_asks: std::collections::BTreeMap::new(),
         }
     }
 }

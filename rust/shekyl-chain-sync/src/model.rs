@@ -618,7 +618,7 @@ where
         out: &mut Vec<Command<K>>,
     ) -> Result<(), H::Fault> {
         let before = self.state();
-        self.expire_waiting(now, out);
+        self.expire_waiting(now);
         let header_response = match &event {
             Event::Headers { session, .. } => Some(*session),
             _ => None,
