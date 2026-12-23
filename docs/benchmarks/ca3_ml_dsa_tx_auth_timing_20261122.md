@@ -2,7 +2,8 @@
 
 **State of this record: revision 5 (fips204 0.5.2) REGISTERED 2026-12-23;
 the floor's shake-down was VOID (2026-12-23), so its registered attempt was not
-made; the void's localisation is below.** Revision 4 (fips204 0.5.1) passed on the
+made; the void did not reproduce in either localisation run (below), and the
+registered attempt waits for the maintainer.** Revision 4 (fips204 0.5.1) passed on the
 floor device and on the physical Windows desktop (2026-12-14). Revision 3 on the fork passed on a Pi 4 (2026-11-24) and the
 physical Windows desktop (2026-11-25), and closed CA-3; a version change of
 fips204 re-runs this line (`CRYPTO_AUDIT.md`, the standing checks). Revision 2 on published
@@ -1707,3 +1708,53 @@ build. If both cross, it is the device or its conditions. The reading, and
 which device the registered attempt then runs on, go to the maintainer
 before the registered seed is drawn. A second shake-down on 0.5.2 takes a
 fresh seed fixed in an amendment first.
+
+### Revision 5: the localisation runs (2026-12-23): the void does not reproduce
+
+**Status: neither run crosses; closes nothing; the registered seed is
+unspent.** One quiet session on the same device, 11:41:46–12:47:01Z, with
+nothing else running. Revision 4's harness came from a fresh checkout of
+`90bc1e5c3274bd38fffada25d111ddc82a30dd8f`, clean, built the same way (binary
+SHA-256 `2b5bb8d0dbb6c755b7834526d8c475ef619d1afd77c9be230d102296c100a168`).
+Each run started after the SoC was below 55 °C under `ondemand` (0 s and
+170 s of waiting), then the governor `performance` and a 60 s settle. Both
+ran at 1.8 GHz from 55.5–57.0 °C to 66.7 °C; the minute log's
+`get_throttled` read `0x80000` in every sample (the sticky bit, set before
+the void's run) and never a live bit. Every check held in both; each
+comparison returned all 50,500 calls and verified all 790 retained results.
+
+1. **The revision-5 binary, seed `2026122302`,** 12:04:07–12:25:17Z, exit 0.
+   The keys matched after 57 candidates, on 2,525 ExpandS bytes and eight
+   ExpandA rejections.
+
+   ```text
+   pass-line=sign-fixed-a-vs-fixed-b max_abs_t=1.75 median_ns=2530268
+   null=sign-fixed-a-vs-fixed-a-again max_abs_t=2.97 median_ns=2532286
+   control=sign-planted-leak planted_ns=12661 max_abs_t=260.22 delta10_ns=487
+   result=PASS sign_pair=1.75 sign_null=2.97 sign_control=260.22 delta10_ns=487 information_composed_pair=1.92 information_keygen_pair=11.03
+   ```
+
+2. **Revision 4's harness (fips204 0.5.1), seed `2026121401`,**
+   12:29:08–12:47:01Z, exit 0. The keys matched after 72 candidates, on 2,481
+   ExpandS bytes and nine ExpandA rejections. The same inputs read pair 1.82,
+   null 1.97 and control 225.74 on revision 4's floor unit.
+
+   ```text
+   pass-line=sign-fixed-a-vs-fixed-b max_abs_t=1.15 median_ns=2025342
+   null=sign-fixed-a-vs-fixed-a-again max_abs_t=2.46 median_ns=2026065
+   control=sign-planted-leak planted_ns=10130 max_abs_t=212.44 delta10_ns=477
+   result=PASS sign_pair=1.15 sign_null=2.46 sign_control=212.44 delta10_ns=477 information_composed_pair=3.84 information_keygen_pair=22.41
+   ```
+
+**Reading, as fixed before the runs:** run 1's null is below 4.5 and so is
+run 2's, so **the void is not reproduced**. The 0.5.2 build on a fresh seed
+reads clean on this device, and so does revision 4's harness on its own
+shake-down inputs. The two runs started from the shake-down's temperature
+and reached the same peak, so temperature does not separate them either.
+No cause is identified. The `result=PASS` lines are the harness's verdicts
+on diagnostic inputs, not attempts. Which device the registered attempt runs
+on, and whether a fresh-seed shake-down comes first, go to the maintainer.
+
+**Captures:** `floor_reg5_diag1_rev5_seed2026122302.txt`,
+`floor_reg5_diag2_rev4_seed2026121401.txt` and
+`floor_reg5_diag2_binary_sha256.txt`, with SHA256SUMS.
