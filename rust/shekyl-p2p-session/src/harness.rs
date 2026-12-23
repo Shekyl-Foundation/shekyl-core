@@ -71,7 +71,7 @@ pub struct Heard {
 /// The session's cells, put back together by id. Nothing is judged: no
 /// cap, no table, no deadline.
 #[derive(Default)]
-struct Reassembly {
+pub struct Reassembly {
     bytes: Vec<u8>,
     open: BTreeMap<(u32, bool), (MessageHeader, Vec<u8>)>,
     /// Dummy cells read, by the whole cell's length.
@@ -79,16 +79,33 @@ struct Reassembly {
 }
 
 impl Reassembly {
-    fn feed(&mut self, bytes: &[u8]) {
+    /// More of the stream.
+    pub fn feed(&mut self, bytes: &[u8]) {
         self.bytes.extend_from_slice(bytes);
     }
 
     /// The next whole message in what was fed, if one is there.
+    ///
+    /// # Panics
+    /// What was fed is not what a session writes ([`Self::try_next`]).
     fn next(&mut self) -> Option<Heard> {
+        self.try_next()
+            .unwrap_or_else(|why| panic!("the session wrote what a reader refuses: {why}"))
+    }
+
+    /// The next whole message in what was fed, or `None` when what is left
+    /// is the start of a cell.
+    ///
+    /// # Errors
+    /// What was fed is not what a session writes: a cell a reader refuses,
+    /// a message opened twice or continued unopened, a message that is not
+    /// its declared length, or a command outside the set. The text says
+    /// which.
+    pub fn try_next(&mut self) -> Result<Option<Heard>, String> {
         loop {
             let (consumed, done) = match decode(&self.bytes) {
-                Ok(Decoded::Incomplete) => return None,
-                Err(refusal) => panic!("the session wrote a cell a reader refuses: {refusal}"),
+                Ok(Decoded::Incomplete) => return Ok(None),
+                Err(refusal) => return Err(format!("a cell a reader refuses: {refusal}")),
                 Ok(Decoded::Cell { cell, consumed }) => {
                     let header = cell.header();
                     let key = (header.id().get(), header.flags().contains(Flags::REPLY));
@@ -98,13 +115,14 @@ impl Reassembly {
                             self.dummies.push(consumed);
                         }
                         CellBody::Opening { message, payload } => {
-                            let replaced = self.open.insert(key, (message, payload.to_vec()));
-                            assert!(replaced.is_none(), "the session opened {key:?} twice");
+                            if self.open.insert(key, (message, payload.to_vec())).is_some() {
+                                return Err(format!("{key:?} opened twice"));
+                            }
                         }
                         CellBody::Continuing { payload } => {
                             self.open
                                 .get_mut(&key)
-                                .unwrap_or_else(|| panic!("the session continued {key:?} unopened"))
+                                .ok_or_else(|| format!("{key:?} continued unopened"))?
                                 .1
                                 .extend_from_slice(payload);
                         }
@@ -114,21 +132,21 @@ impl Reassembly {
             };
             self.bytes.drain(..consumed);
             if let Some(key) = done {
-                let (message, payload) =
-                    self.open.remove(&key).expect("a last cell has its message");
-                assert_eq!(
-                    usize::try_from(message.declared.get()).expect("fits"),
-                    payload.len(),
-                    "the session's message is not its declared length"
-                );
+                let (message, payload) = self
+                    .open
+                    .remove(&key)
+                    .ok_or_else(|| format!("{key:?} ended unopened"))?;
+                if usize::try_from(message.declared.get()).ok() != Some(payload.len()) {
+                    return Err(format!("{key:?} is not its declared length"));
+                }
                 let command = Command::from_wire(u32::from(message.command.get()))
-                    .expect("the session writes a command of the set");
-                return Some(Heard {
+                    .ok_or_else(|| format!("{key:?} has a command outside the set"))?;
+                return Ok(Some(Heard {
                     command,
                     id: key.0,
                     reply: key.1,
                     payload,
-                });
+                }));
             }
         }
     }

@@ -9,7 +9,7 @@
 //! Two nodes, each a real store, ingest service, sync owner and session
 //! layer, hold the same chain: the spend corpus and one more block whose
 //! `0x0C` commits to a witness key and seed this test holds. A bridge
-//! carries each node's buckets to the other through the session layers, as
+//! carries each node's messages to the other through the session layers, as
 //! a link between two daemons does. A bundle filed on A is admitted by A's
 //! queue, relayed as 2015, admitted by B's queue against B's own tip, and
 //! held there.
@@ -22,6 +22,7 @@
 //! 2008, which carries the references alone. B's own body store holds
 //! the body, so B connects the block without a 2016 (`SCS-P27`).
 
+use std::collections::HashMap;
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
@@ -36,9 +37,9 @@ use shekyl_chain_ingest::connector::{BundleOffered, TemplateFacts};
 use shekyl_chain_ingest::service::{ArrivalTag, Reply};
 use shekyl_chain_ingest::ChainRules;
 use shekyl_crypto_pq::fn_dsa_hybrid::{FnDsaHybridSecretKey, HybridEd25519FnDsa};
-use shekyl_levin::{NOTIFY_NEW_COMPACT_BLOCK, NOTIFY_REQUEST_BUNDLE_BODIES};
+use shekyl_levin::Command;
 use shekyl_miner::Job;
-use shekyl_p2p_harness::sync::{Node, PeerDial, SyncPeer};
+use shekyl_p2p_harness::sync::{reply, request, Heard, Node, PeerDial, SyncPeer};
 use shekyl_transport_layer::SocketId;
 use shekyl_types::{BlockHeight, SectionRoot, Timestamp};
 
@@ -51,26 +52,32 @@ mod support;
 use support::{logs, rng, session_rng, spend, LIMIT};
 
 /// The commands one node sent across the bridge, in order.
-type Carried = Arc<Mutex<Vec<u32>>>;
+type Carried = Arc<Mutex<Vec<Command>>>;
 
-/// The far side of one node's session: every bucket the node sends goes to
-/// the other node, and its command is recorded.
+/// The requests one node has open across the bridge: the id each went
+/// into the other node's session under, and the id its own node gave it.
+/// The other node's reply comes back under the first and is handed to the
+/// asker under the second.
+type Asked = Arc<Mutex<HashMap<u32, u32>>>;
+
+/// The far side of one node's session: every message the node sends goes
+/// to the other node, and its command is recorded.
 struct Bridge {
-    to: mpsc::Sender<(u32, Vec<u8>)>,
+    to: mpsc::Sender<Heard>,
     carried: Carried,
 }
 
 impl SyncPeer for Bridge {
-    fn on_message(&mut self, command: u32, payload: &[u8]) -> Vec<Vec<u8>> {
-        self.carried.lock().expect("carried").push(command);
+    fn on_message(&mut self, heard: &Heard) -> Vec<Vec<u8>> {
+        self.carried.lock().expect("carried").push(heard.command);
         // The other side gone is the test ending.
-        let _gone = self.to.send((command, payload.to_vec()));
+        let _gone = self.to.send(heard.clone());
         Vec::new()
     }
 }
 
 /// How many of `carried`'s commands are `command`.
-fn sent(carried: &Carried, command: u32) -> usize {
+fn sent(carried: &Carried, command: Command) -> usize {
     carried
         .lock()
         .expect("carried")
@@ -80,21 +87,37 @@ fn sent(carried: &Carried, command: u32) -> usize {
 }
 
 /// Carry what one node sent into the other node's session, once that
-/// session is established.
+/// session is established. A message the node started goes in under a new
+/// id, kept in `asked`. A reply goes in under the id the other node gave
+/// the request it answers, which `answered` holds.
 fn pump(
-    from: mpsc::Receiver<(u32, Vec<u8>)>,
+    from: mpsc::Receiver<Heard>,
     into: Arc<PeerDial>,
     session: Arc<OnceLock<SocketId>>,
+    asked: Asked,
+    answered: Asked,
 ) -> thread::JoinHandle<()> {
     thread::spawn(move || {
-        for (command, payload) in from {
+        for heard in from {
             let id = loop {
                 if let Some(id) = session.get() {
                     break *id;
                 }
                 thread::sleep(Duration::from_millis(5));
             };
-            let _open = into.inject(id, shekyl_levin::notify(command, &payload));
+            let cells = if heard.reply {
+                let theirs = answered
+                    .lock()
+                    .expect("answered")
+                    .remove(&heard.id)
+                    .expect("a reply answers a request that crossed the bridge");
+                reply(theirs, heard.command, &heard.payload)
+            } else {
+                let (ours, cells) = request(heard.command, &heard.payload);
+                asked.lock().expect("asked").insert(ours, heard.id);
+                cells
+            };
+            let _open = into.inject(id, cells);
         }
     })
 }
@@ -116,8 +139,22 @@ async fn link(a: &mut Node, b: &mut Node) -> Link {
     let (to_a, from_b) = mpsc::channel();
     let a_session = Arc::new(OnceLock::new());
     let b_session = Arc::new(OnceLock::new());
-    let _into_b = pump(from_a, Arc::clone(&b.dial), Arc::clone(&b_session));
-    let _into_a = pump(from_b, Arc::clone(&a.dial), Arc::clone(&a_session));
+    let asked_by_a = Asked::default();
+    let asked_by_b = Asked::default();
+    let _into_b = pump(
+        from_a,
+        Arc::clone(&b.dial),
+        Arc::clone(&b_session),
+        Arc::clone(&asked_by_a),
+        Arc::clone(&asked_by_b),
+    );
+    let _into_a = pump(
+        from_b,
+        Arc::clone(&a.dial),
+        Arc::clone(&a_session),
+        asked_by_b,
+        asked_by_a,
+    );
     let carried_a = Carried::default();
     let carried_b = Carried::default();
     let a_id = a
@@ -459,11 +496,11 @@ async fn a_bundle_filed_after_the_job_is_built_lands_in_the_next_block_without_a
 
     assert_eq!(b.chain.tip(), a.chain.tip(), "B holds A's chain");
     assert!(
-        sent(&from_a, NOTIFY_NEW_COMPACT_BLOCK) >= 1,
+        sent(&from_a, Command::NewCompactBlock) >= 1,
         "A relayed no 2008 for the block it mined"
     );
     assert_eq!(
-        sent(&from_b, NOTIFY_REQUEST_BUNDLE_BODIES),
+        sent(&from_b, Command::RequestBundleBodies),
         0,
         "B sent a 2016 for a body its store holds"
     );

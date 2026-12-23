@@ -25,7 +25,7 @@ use shekyl_chain_sync::SyncState;
 use shekyl_levin::{Command, RequestBodies, ResponseBodies, ResponseHeaders};
 use shekyl_p2p_harness::sync::{
     announcement, fork_headers, frame, own_hasher, request_headers, Bodies, Corpus,
-    HeaderChainPeer, Node, ServingPeer, Silent, Step, SyncPeer,
+    HeaderChainPeer, Heard, Node, ServingPeer, Silent, Step, SyncPeer,
 };
 use shekyl_p2p_session::harness::new_transactions;
 use shekyl_transport_layer::CloseKind;
@@ -857,10 +857,12 @@ async fn an_announce_flood_does_not_stall_a_solicited_sync() {
     held.stop().await;
 }
 
-/// A bucket whose header does not read is the session layer's refusal:
-/// its ingress refuses the bytes, and the session closes as refused.
+/// A cell whose header does not read is the session layer's refusal: its
+/// ingress refuses the bytes, and the session closes as refused. The cell
+/// here sets a flag bit the layout does not define, in the header's third
+/// byte, after the two of its length.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_malformed_bucket_is_refused_by_the_ingress() {
+async fn a_malformed_cell_is_refused_by_the_ingress() {
     logs();
     let (corpus, steps) = spend();
     let mut node = Node::start(
@@ -875,7 +877,7 @@ async fn a_malformed_bucket_is_refused_by_the_ingress() {
     let (peer, _) = HeaderChainPeer::new(Vec::new(), 0);
     let id = node.connect(Box::new(peer), None).await;
     let mut bad = request_headers(vec![[0; 32]]);
-    bad[0] ^= 0xFF;
+    bad[2] |= 0x80;
     assert!(node.inject(id, bad).await);
     assert!(
         node.wait(LIMIT, |node| node.closed(id).is_some()).await,
@@ -897,15 +899,15 @@ struct Answers {
 struct Asker(Arc<Mutex<Answers>>);
 
 impl SyncPeer for Asker {
-    fn on_message(&mut self, command: u32, payload: &[u8]) -> Vec<Vec<u8>> {
+    fn on_message(&mut self, heard: &Heard) -> Vec<Vec<u8>> {
         let mut answers = self.0.lock().expect("answers");
-        match Command::from_wire(command) {
-            Some(Command::ResponseHeaders) => answers
-                .headers
-                .push(ResponseHeaders::decode(payload).expect("the node's response decodes")),
-            Some(Command::ResponseBodies) => answers
+        match (heard.command, heard.reply) {
+            (Command::ResponseHeaders, true) => answers.headers.push(
+                ResponseHeaders::decode(&heard.payload).expect("the node's response decodes"),
+            ),
+            (Command::ResponseBodies, true) => answers
                 .bodies
-                .push(ResponseBodies::decode(payload).expect("the node's response decodes")),
+                .push(ResponseBodies::decode(&heard.payload).expect("the node's response decodes")),
             _ => {}
         }
         Vec::new()
