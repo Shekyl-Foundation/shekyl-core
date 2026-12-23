@@ -367,19 +367,6 @@ one a fault (`claim_orchestrator.rs`, `anchor_claim`). A bond that has
 just posted is the case that decides the order. Its persona has no
 output until the bond's change is spendable, and no epoch either.
 
-**A bond the scan has not reached is a wait, not a fault.** The staking
-scan runs a reorg depth (720 blocks) behind the tip, so an epoch can
-settle while the persona's bond is still beyond the scan, and the
-persona then has an epoch to claim and no output to claim with. While
-the pending book holds that persona's plan or post, the lack of an
-output is `ClaimOrchestrationError::BondUnscanned`, which the leg treats
-as a yield: no warn, no fault streak, no `EpochUnclaimed` alarm. The
-claim window (26 epochs) is far longer than the scan's depth, so the wait
-loses no epoch. The book's record is read in the same locked read as the
-reservations, before the pscan seal (`SealBasis`): once the scan settles
-the post, its coins are already in that seal. With no stake in the book,
-no output stays a fault.
-
 **Amendment (in-PR): emission claims currently require a loopback
 daemon.** The leg's claim-source fetch is persona-attributable, so it
 rides a `PersonaIsolatedTransport`; the only production

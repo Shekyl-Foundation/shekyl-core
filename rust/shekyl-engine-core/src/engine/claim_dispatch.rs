@@ -205,9 +205,8 @@ pub(crate) enum ClaimTickOutcome {
     Idle,
     /// Not this tick, and not a fault: a live claim is already in flight
     /// (`ClaimPending`), the node had no room to queue the one just sealed,
-    /// user work won an input race (`InputRaced`), the foreground gauge
-    /// was raised at seal (`ForegroundHold`), or the persona's bond is not
-    /// yet in the staking scan (`BondUnscanned`).
+    /// user work won an input race (`InputRaced`), or the foreground gauge
+    /// was raised at seal (`ForegroundHold`).
     Yield,
     /// A real refusal (transport, state read, assembly, dispatch).
     Fault,
@@ -245,15 +244,11 @@ impl EmissionClaimRequestError {
                 kind: AmbiguousErrorKind::NotTaken,
             }))
             // The persona's two coins are in a transaction not yet
-            // confirmed, or were paid too recently to be proved, or its
-            // bond is on its way and the scan has not reached it: blocks
-            // lift all three, so the same close is tried again. The claim
-            // window is far longer than the scan's depth, so the last
-            // waits out no epoch.
-            | Self::Claim(
-                O::Pair(PersonaPairError::InFlight | PersonaPairError::NotYetProvable { .. })
-                | O::BondUnscanned,
-            ) => ClaimTickOutcome::Yield,
+            // confirmed, or were paid too recently to be proved: blocks
+            // lift both, so the same close is tried again.
+            | Self::Claim(O::Pair(
+                PersonaPairError::InFlight | PersonaPairError::NotYetProvable { .. },
+            )) => ClaimTickOutcome::Yield,
             Self::Claim(O::Stake(SE::EmissionClaim(claim)) | O::Shape(claim)) => match claim {
                 C::NoClaimableEpochs => ClaimTickOutcome::Idle,
                 C::ValueDeferred { value_deferred, .. } => {
@@ -379,7 +374,6 @@ where
                 funding_records,
                 reserved,
                 p_canonical_id,
-                bond_on_its_way: basis.bond_on_its_way(&p_canonical_id),
             },
             estimates,
             block_hash_at,

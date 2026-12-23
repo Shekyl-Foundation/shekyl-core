@@ -80,20 +80,6 @@ fn claim_classify_maps_the_refusal_taxonomy() {
         E::NotStaker.tick_outcome(),
         ClaimTickOutcome::Fault
     ));
-    // A persona whose bond the scan has not reached waits; one with no coin
-    // and no bond on its way is refused.
-    // Red edit: drop `BondUnscanned` from the yields.
-    assert!(matches!(
-        E::Claim(O::BondUnscanned).tick_outcome(),
-        ClaimTickOutcome::Yield
-    ));
-    assert!(matches!(
-        E::Claim(O::Pair(PersonaPairError::NoCoins {
-            tip: shekyl_types::BlockHeight::from_raw(9),
-        }))
-        .tick_outcome(),
-        ClaimTickOutcome::Fault
-    ));
 }
 
 /// A refusal that names the height it was read at is warned once, not at

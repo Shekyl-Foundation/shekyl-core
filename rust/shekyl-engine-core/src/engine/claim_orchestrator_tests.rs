@@ -389,7 +389,6 @@ mod end_to_end {
                     funding_records: &funding_records,
                     reserved: &reserved,
                     p_canonical_id: p_id,
-                    bond_on_its_way: false,
                 },
                 estimates,
                 |_| panic!("a refused lane must not reach the block-hash lookup"),
@@ -410,15 +409,8 @@ mod end_to_end {
         //
         // A persona with no coin of its own. With its one settled epoch
         // already claimed there is nothing to claim, and it says so; with
-        // that epoch open, the missing pair is the refusal, unless the book
-        // holds the persona's bond on its way: then the claim waits for the
-        // scan to reach that bond.
-        // Red edit: map `NoCoins` to `Pair` whatever `bond_on_its_way` says.
-        for (claimed, open, bond_on_its_way) in [
-            (vec![2], false, false),
-            (vec![], true, false),
-            (vec![], true, true),
-        ] {
+        // that epoch open, the missing pair is the refusal.
+        for (claimed, open) in [(vec![2], false), (vec![], true)] {
             let source = source_at_count(chain_height, claimed, vec![snapshot(2)]);
             let err = orchestrate_emission_claim(
                 &ClaimSourceDaemon::synced(Arc::new(source_json(&source))),
@@ -433,7 +425,6 @@ mod end_to_end {
                     funding_records: &[],
                     reserved: &reserved,
                     p_canonical_id: p_id,
-                    bond_on_its_way,
                 },
                 estimates,
                 |_| panic!("a refused claim must not reach the block-hash lookup"),
@@ -450,12 +441,10 @@ mod end_to_end {
                 err,
                 ClaimOrchestrationError::Pair(PersonaPairError::NoCoins { .. })
             );
-            let waits = matches!(err, ClaimOrchestrationError::BondUnscanned);
             assert_eq!(
-                (nothing_to_claim, no_backing, waits),
-                (!open, open && !bond_on_its_way, open && bond_on_its_way),
-                "an epoch open to claim: {open}; bond on its way: {bond_on_its_way}; \
-                 refused as {err:?}"
+                (nothing_to_claim, no_backing),
+                (!open, open),
+                "an epoch open to claim: {open}; refused as {err:?}"
             );
         }
 
@@ -471,7 +460,6 @@ mod end_to_end {
                 funding_records: &funding_records,
                 reserved: &reserved,
                 p_canonical_id: p_id,
-                bond_on_its_way: false,
             },
             estimates,
             |height| {
