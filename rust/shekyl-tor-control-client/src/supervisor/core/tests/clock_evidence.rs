@@ -86,7 +86,7 @@ fn one_relay_or_two_lines_leave_the_blocked_wording() {
     core.on(Input::ExternalBlocked, secs(3));
     let status = core.status();
     assert_eq!(status.cause, Cause::ExternalBlocked, "two lines");
-    assert!(said_of(&status).contains("Check this computer's date and time, then"));
+    assert!(said_of(&status).contains("Check the date and time on the computer it runs on, then"));
 }
 
 /// The evidence must stand inside one window: lines from one stretch do not
