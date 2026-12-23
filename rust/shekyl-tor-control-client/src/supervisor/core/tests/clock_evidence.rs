@@ -203,6 +203,27 @@ fn the_count_again_after_a_jump_holds_again() {
     assert_eq!(core.status().cause, Cause::CertificatesOutOfDate);
 }
 
+/// A jump yields Tor's own skew report too. The certificates' full count
+/// after the jump means the clock is still wrong, so the report's cause
+/// holds again past the window. Fails if the count again re-holds only a
+/// clock the certificates named.
+#[test]
+fn the_count_again_after_a_jump_holds_a_reported_skew() {
+    let window = policy().clock_evidence_within;
+    let skew = ReportedSkew::Measured(259_200);
+    let mut core = bootstrapping();
+    core.on(Input::ClockSkew { skew }, secs(1));
+    core.on(Input::ClockJumped, secs(5));
+    for _ in 0..3 {
+        core.on(Input::CertificateOutOfDate, secs(10));
+    }
+    for n in 1..=3 {
+        closed(&mut core, n, secs(11));
+    }
+    core.on(Input::ExternalBlocked, secs(11) + duration_ns(window));
+    assert_eq!(core.status().cause, Cause::ClockSkew { skew });
+}
+
 /// Tor's own `CLOCK_SKEW` carries the offset; the certificates' evidence
 /// does not replace it.
 #[test]

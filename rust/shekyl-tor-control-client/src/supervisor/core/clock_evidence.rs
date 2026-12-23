@@ -144,17 +144,16 @@ impl Core {
     /// consensus check already spoke the lower bound. Completing the count
     /// after either must not announce the same line.
     ///
-    /// The count completed is the certificates' own hold: a jump had yielded
-    /// the clock they named, and the count again after it means the clock
-    /// is still wrong, so they own a block again, without saying it twice.
+    /// The count completed is a hold of its own: a jump had yielded the
+    /// clock named before it, by the certificates or by Tor's report, and
+    /// the count again after it means the clock is still wrong, so the
+    /// standing cause owns a block again, without saying it twice.
     fn clock_named(&mut self, now: u64) -> Vec<Action> {
         if !self.clock_stands(now) {
             return Vec::new();
         }
         if self.clock_named_already() {
-            if self.cause == Cause::CertificatesOutOfDate {
-                self.clock_hold = super::clock::ClockHold::Holding;
-            }
+            self.clock_hold = super::clock::ClockHold::Holding;
             return Vec::new();
         }
         self.clock_hold = super::clock::ClockHold::Holding;
