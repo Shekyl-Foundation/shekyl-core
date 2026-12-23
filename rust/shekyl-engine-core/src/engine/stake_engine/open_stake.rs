@@ -30,10 +30,15 @@
 //! never waits on the gather except to stop it, after aborting it.
 //!
 //! **The longest step** (`OW-R2`) is [`StakeGathered`] when it funds: it
-//! builds the funding's proof and submits it, and every other message waits
-//! meanwhile, the receipt signatures of a serving persona among them. The
-//! proof alone takes 6.05 s for two inputs on the floor device
-//! (`BENCHMARK_ALIGNMENT.md` BA-I98).
+//! builds the funding's proof, saves it and submits it, and every other
+//! message waits meanwhile, the receipt signatures of a serving persona
+//! among them. On the floor device (a Pi 4) the step took 4.3 s for a
+//! funding of one input and 81 s for one at the input cap, almost all of it
+//! the proof (`BENCHMARK_ALIGNMENT.md` BA-G13). A rebind proves again, up to
+//! [`FUNDING_REBINDS`](crate::engine::bond_funding_send::FUNDING_REBINDS)
+//! times. That is longer than a requester waits for a shard, so the proof
+//! leaves this mailbox with the keys package: no owner's handler runs a
+//! proof (`OWNERSHIP_ROUND.md` `OW-R5`, package 3).
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
