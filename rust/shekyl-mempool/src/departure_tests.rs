@@ -16,36 +16,37 @@ fn chain(rule: CenRow) -> Removed {
     Removed::Refused(Judged::Chain(InvalidBlock::new(rule, Locus::Block)))
 }
 
-/// **A reconcile's removal names its reason** (shekyl-dev #46): a
-/// reference too old, a spent input and the fee floor each by name, any
-/// other row by its id, and mined apart from them all.
+/// **A reconcile's removal is the door's row** (shekyl-dev #46): mined
+/// apart from a refusal, and a reference too old, a spent input and the
+/// fee floor each said as that fact. Any other row is said by its id.
 ///
-/// Red edit: map every chain refusal to `Consensus`, and an expiry by
-/// reference age is no longer said as one.
+/// Red edit: say CEN-I11 as "refused by CEN-I11", and an expiry by
+/// reference age is no longer said as one. Say CEN-M4 as "refused by
+/// CEN-M4", and the admission-policy sentence is no longer said.
 #[test]
 fn a_reconcile_removal_names_its_reason() {
-    assert_eq!(
-        Departure::of_removed(&Removed::Mined),
-        Some(Departure::Mined)
-    );
-    assert_eq!(
-        Departure::of_removed(&chain(CenRow::I11)),
-        Some(Departure::ReferenceAge)
-    );
-    assert_eq!(
-        Departure::of_removed(&chain(CenRow::I7)),
-        Some(Departure::InputSpent)
-    );
-    assert_eq!(
-        Departure::of_removed(&chain(CenRow::I12)),
-        Some(Departure::Consensus(CenRow::I12))
-    );
+    assert_eq!(Departure::of_removed(&Removed::Mined), Departure::Mined);
+    let expired = Departure::of_removed(&chain(CenRow::I11));
+    assert_eq!(expired, Departure::Consensus(CenRow::I11));
+    assert_eq!(expired.to_string(), "expired by reference age");
+    let spent = Departure::of_removed(&chain(CenRow::I7));
+    assert_eq!(spent, Departure::Consensus(CenRow::I7));
+    assert_eq!(spent.to_string(), "an input spent by a block");
+    let other = Departure::of_removed(&chain(CenRow::I12));
+    assert_eq!(other, Departure::Consensus(CenRow::I12));
+    assert_eq!(other.to_string(), "refused by CEN-I12");
     let floor = Removed::Refused(Judged::Policy(PolicyRefused {
         rule: PolicyRow::M3,
     }));
+    let below = Departure::of_removed(&floor);
+    assert_eq!(below, Departure::Policy(PolicyRow::M3));
+    assert_eq!(below.to_string(), "below the fee floor");
+    let weight = Removed::Refused(Judged::Policy(PolicyRefused {
+        rule: PolicyRow::M4,
+    }));
     assert_eq!(
-        Departure::of_removed(&floor),
-        Some(Departure::BelowFeeFloor)
+        Departure::of_removed(&weight).to_string(),
+        "refused by admission policy CEN-M4"
     );
     assert_eq!(
         Departure::of_evicted(Evicted::OverWeight),
@@ -68,10 +69,10 @@ fn the_count_is_by_reason_and_leaves_mined_out() {
     assert_eq!(tally([]), None);
     assert_eq!(
         tally([
-            Departure::ReferenceAge,
+            Departure::Consensus(CenRow::I11),
             Departure::Mined,
-            Departure::BelowFeeFloor,
-            Departure::ReferenceAge,
+            Departure::Policy(PolicyRow::M3),
+            Departure::Consensus(CenRow::I11),
             Departure::Consensus(CenRow::I12),
         ])
         .as_deref(),

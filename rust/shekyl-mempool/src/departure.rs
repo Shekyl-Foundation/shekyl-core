@@ -5,15 +5,18 @@
 
 //! Why a transaction left the pool (shekyl-dev #46; Rick, 2026-12-23).
 //!
-//! Every departure the owner reports carries its reason, so the one place
-//! that tells the operator can count them. A node's log at `info` holds a
-//! count per reason. A mined transaction is the pool's ordinary leaving and
-//! is not counted.
+//! Every departure the owner reports carries the reason the pool acted on,
+//! so the one place that tells the operator can count them. A reconcile's
+//! reason is the door's row. An eviction's is the tag the pool returned.
+//! A node's log at `info` holds a count per reason. A reference past
+//! CEN-I11's window, an input a block spent (CEN-I7) and a fee under the
+//! floor (CEN-M3) are said as those facts. Every other row is said by its
+//! id. A mined transaction is the pool's ordinary leaving and is not counted.
 //!
-//! The node logs no transaction hashes, at any level: a log that named them
-//! would be a record of which transactions this node held, those in their
-//! stem phase included, and when each left. A send's fate is read from the
-//! wallet's send journal.
+//! The node logs no transaction hashes, at any level (`RPC_CHANNEL.md`
+//! §6.4, RT-O27): a log that named them would be a record of which
+//! transactions this node held, those in their stem phase included, and
+//! when each left. A send's fate is read from the wallet's send journal.
 //!
 //! The pool keeps no record of what it dropped, and the RPC says nothing
 //! more about a transaction it no longer holds. A send whose reference block
@@ -33,16 +36,9 @@ use crate::reconcile::Removed;
 pub enum Departure {
     /// A block holds it.
     Mined,
-    /// CEN-I11: its reference block is now older than consensus allows
-    /// (`REFERENCE_BLOCK_MAX_AGE`), so no block can include it.
-    ReferenceAge,
-    /// CEN-I7: a block spent one of its inputs.
-    InputSpent,
-    /// CEN-M3: its fee is below the relay floor at the new tip.
-    BelowFeeFloor,
-    /// Another consensus row refused it at the new tip.
+    /// A consensus row refused it at the new tip.
     Consensus(CenRow),
-    /// Another admission-policy row refused it at the new tip.
+    /// An admission-policy row refused it at the new tip.
     Policy(PolicyRow),
     /// CEN-M10: refused against the parent of the block being built.
     TemplateRefused,
@@ -57,30 +53,31 @@ pub enum Departure {
 }
 
 impl Departure {
-    /// Why a reconcile at the tip removed an entry. `None` for a removal the
-    /// door admitted, which a reconcile never makes.
+    /// Why a reconcile at the tip removed an entry: the door's row.
+    ///
+    /// # Panics
+    ///
+    /// When `removed` is a refusal of an entry the door admitted. A
+    /// reconcile splits that verdict off before it builds [`Removed`]
+    /// ([`crate::door::rejudge`]). Publishing nothing for the id would
+    /// leave it with the relay.
     #[must_use]
-    pub const fn of_removed(removed: &Removed) -> Option<Self> {
-        Some(match removed {
+    pub(crate) const fn of_removed(removed: &Removed) -> Self {
+        match removed {
             Removed::Mined => Self::Mined,
             Removed::Refused(Judged::Chain(refused) | Judged::Stateless(refused)) => {
-                match refused.rule {
-                    CenRow::I11 => Self::ReferenceAge,
-                    CenRow::I7 => Self::InputSpent,
-                    rule => Self::Consensus(rule),
-                }
+                Self::Consensus(refused.rule)
             }
-            Removed::Refused(Judged::Policy(refused)) => match refused.rule {
-                PolicyRow::M3 => Self::BelowFeeFloor,
-                rule => Self::Policy(rule),
-            },
-            Removed::Refused(Judged::Admitted { .. }) => return None,
-        })
+            Removed::Refused(Judged::Policy(refused)) => Self::Policy(refused.rule),
+            Removed::Refused(Judged::Admitted { .. }) => {
+                panic!("a reconcile does not remove an entry the door admitted")
+            }
+        }
     }
 
-    /// Why an eviction removed an entry.
+    /// Why an eviction removed an entry: the tag the pool returned.
     #[must_use]
-    pub const fn of_evicted(evicted: Evicted) -> Self {
+    pub(crate) const fn of_evicted(evicted: Evicted) -> Self {
         match evicted {
             Evicted::Refused => Self::TemplateRefused,
             Evicted::OverWeight => Self::OverWeight,
@@ -90,7 +87,7 @@ impl Departure {
 
     /// Whether the operator is told of it: every departure but a mined one.
     #[must_use]
-    pub const fn is_dropped(self) -> bool {
+    const fn is_dropped(self) -> bool {
         !matches!(self, Self::Mined)
     }
 }
@@ -99,10 +96,10 @@ impl fmt::Display for Departure {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Mined => f.write_str("mined"),
-            Self::ReferenceAge => f.write_str("expired by reference age"),
-            Self::InputSpent => f.write_str("an input spent by a block"),
-            Self::BelowFeeFloor => f.write_str("below the fee floor"),
+            Self::Consensus(CenRow::I11) => f.write_str("expired by reference age"),
+            Self::Consensus(CenRow::I7) => f.write_str("an input spent by a block"),
             Self::Consensus(rule) => write!(f, "refused by {}", rule.as_str()),
+            Self::Policy(PolicyRow::M3) => f.write_str("below the fee floor"),
             Self::Policy(rule) => write!(f, "refused by admission policy {}", rule.as_str()),
             Self::TemplateRefused => f.write_str("refused against the template's parent"),
             Self::OverWeight => f.write_str("over the pool's weight limit"),

@@ -503,19 +503,16 @@ impl Owner {
 
     fn flush(&mut self, ids: Option<Vec<TxHash>>) -> Vec<TxHash> {
         let ids = ids.unwrap_or_else(|| self.pool.held().keys().copied().collect());
-        let gone: Vec<TxHash> = self
-            .pool
-            .flush(&ids)
-            .into_iter()
-            .map(|(id, _)| id)
-            .collect();
+        let gone = self.pool.flush(&ids);
         if !gone.is_empty() {
             self.touched();
             (self.events)(PoolEvent::Departed(
-                gone.iter().map(|id| (*id, Departure::Flushed)).collect(),
+                gone.iter()
+                    .map(|(id, why)| (*id, Departure::of_evicted(*why)))
+                    .collect(),
             ));
         }
-        gone
+        gone.into_iter().map(|(id, _)| id).collect()
     }
 
     /// Give free workers their next job ([`Self::serve_pass`]). A pass

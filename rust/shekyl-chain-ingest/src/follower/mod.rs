@@ -547,8 +547,6 @@ where
                 removed = reconciled.removed.len(),
                 "the pool reconciled to the tip"
             );
-            // What was dropped, and why, the node says from the pool's own
-            // departure event (`shekyl_mempool::departure`).
         }
         None | Some(Err(NotReconciled::Unjudged | NotReconciled::TipMoved)) => {}
         Some(Err(NotReconciled::ChainUnread)) => shared.fail(ServiceFault::PoolChainUnread),
@@ -662,8 +660,6 @@ where
         block_reward = produced.block_reward.to_raw(),
         "posted the template"
     );
-    // What the template evicted, and why, the node says from the pool's own
-    // departure event (`shekyl_mempool::departure`).
     // The sink reads the body list by generation, and a reader of what was
     // posted reads the job, from this one insert. It happens before
     // `publish` returns, so a block the miner finds on this job cannot

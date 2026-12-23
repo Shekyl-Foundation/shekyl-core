@@ -287,7 +287,7 @@ impl Owner {
             let left: Vec<(TxHash, Departure)> = reconciled
                 .removed
                 .iter()
-                .filter_map(|(id, removed)| Departure::of_removed(removed).map(|why| (*id, why)))
+                .map(|(id, removed)| (*id, Departure::of_removed(removed)))
                 .collect();
             if !left.is_empty() {
                 (self.events)(PoolEvent::Departed(left));
