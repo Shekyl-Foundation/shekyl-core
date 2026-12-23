@@ -1410,6 +1410,8 @@ mod hidden_class_tests;
 #[cfg(test)]
 mod hidden_slot_tests;
 #[cfg(test)]
+mod lane_tests;
+#[cfg(test)]
 mod stem_draw;
 #[cfg(test)]
 mod synthetic;

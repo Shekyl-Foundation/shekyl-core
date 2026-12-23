@@ -13,7 +13,8 @@ use shekyl_relay_privacy::schedule::{EmbargoTimer, PeerDirection};
 
 use shekyl_relay_privacy::schedule::Millis;
 
-use super::{id, lane_zone, originate, sessions, stem_of, stem_zone, transit_ms, tx};
+use super::embargo_tests::{id, lane_zone, originate, sessions, stem_of, stem_zone, tx};
+use super::transit_ms;
 use crate::graph::{EmbargoWork, NodeSync, Relay, RelayPlan, StemWork, TxBlob};
 use crate::stem_watch::TxId;
 use crate::{ConnectionId, ConnectorId};

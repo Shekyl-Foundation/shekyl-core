@@ -18,13 +18,13 @@ use super::*;
 use crate::driver::{Driver, Effect};
 use crate::stem_watch::TxId;
 
-fn id(byte: u8) -> ConnectionId {
+pub(super) fn id(byte: u8) -> ConnectionId {
     let mut b = [0u8; 16];
     b[0] = byte;
     ConnectionId::from_bytes(b)
 }
 
-fn tx(byte: u8) -> (TxId, TxBlob) {
+pub(super) fn tx(byte: u8) -> (TxId, TxBlob) {
     (
         TxId::from_bytes([byte; 32]),
         TxBlob::from(&[byte, 0xAB, 0xCD][..]),
@@ -32,7 +32,7 @@ fn tx(byte: u8) -> (TxId, TxBlob) {
 }
 
 /// A clearnet zone in a stem epoch with outbound sessions on `peers`.
-fn stem_zone(peers: &[u8], rng: &mut SplitMix64) -> Relay {
+pub(super) fn stem_zone(peers: &[u8], rng: &mut SplitMix64) -> Relay {
     for _ in 0..10_000 {
         let mut z = Relay::new(
             DandelionParams::inherited(),
@@ -61,7 +61,11 @@ fn stem_zone(peers: &[u8], rng: &mut SplitMix64) -> Relay {
 
 /// Plan this node's own transaction and record its stem, as the C++ does
 /// after a successful send. Returns the successor.
-fn originate(z: &mut Relay, sent: &(TxId, TxBlob), rng: &mut SplitMix64) -> ConnectionId {
+pub(super) fn originate(
+    z: &mut Relay,
+    sent: &(TxId, TxBlob),
+    rng: &mut SplitMix64,
+) -> ConnectionId {
     z.set_node_sync(NodeSync::Synchronised, 0);
     let RelayPlan::Stem(successor) = z.plan_relay(None, true, NodeSync::Synchronised, rng) else {
         panic!("the origin has a stem");
@@ -1027,7 +1031,7 @@ fn the_unsent_hold_is_for_await_sync_and_no_own_edge_and_never_for_a_busy_lane()
 
 /// A clearnet zone that runs the carrier, in a stem epoch, with outbound
 /// sessions on `peers`. Its two stem slots are two lanes.
-fn lane_zone(peers: &[u8], rng: &mut SplitMix64) -> Relay {
+pub(super) fn lane_zone(peers: &[u8], rng: &mut SplitMix64) -> Relay {
     for _ in 0..10_000 {
         let mut z = Relay::new(
             DandelionParams::inherited(),
@@ -1055,13 +1059,17 @@ fn lane_zone(peers: &[u8], rng: &mut SplitMix64) -> Relay {
 }
 
 /// Inbound sessions on `peers`: the sources stems arrive from.
-fn sessions(z: &mut Relay, peers: impl IntoIterator<Item = u8>, rng: &mut SplitMix64) {
+pub(super) fn sessions(z: &mut Relay, peers: impl IntoIterator<Item = u8>, rng: &mut SplitMix64) {
     for peer in peers {
         z.on_session_established(id(peer), PeerDirection::Inbound, ConnectorId::Clearnet, rng);
     }
 }
 
-fn stem_of(sent: &(TxId, TxBlob), peer: ConnectionId, source: Option<ConnectionId>) -> StemWork {
+pub(super) fn stem_of(
+    sent: &(TxId, TxBlob),
+    peer: ConnectionId,
+    source: Option<ConnectionId>,
+) -> StemWork {
     StemWork {
         peer,
         tx: sent.0,
@@ -1069,6 +1077,3 @@ fn stem_of(sent: &(TxId, TxBlob), peer: ConnectionId, source: Option<ConnectionI
         source,
     }
 }
-
-#[path = "lane_tests.rs"]
-mod lane;
