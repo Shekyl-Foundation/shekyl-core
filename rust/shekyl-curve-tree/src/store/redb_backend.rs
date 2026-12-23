@@ -12,6 +12,7 @@ use super::held::{check_capture_widths, HeldBody, HeldCaptures};
 
 use redb::backends::InMemoryBackend;
 use redb::{Database, Durability, ReadableDatabase, ReadableTable, TableDefinition};
+use shekyl_os_account::private_file::{self, Access, CreateError};
 
 use crate::segment::{
     leaves_per_segment, segment_freeze_eligible, SegmentId, FINALITY_DEPTH_BLOCKS, LEAF_BYTES,
@@ -561,6 +562,20 @@ pub enum StoreError {
     /// of it is refused until the store is opened again, which reloads it
     /// from the table.
     HeldCapturesPoisoned,
+    /// The file at the store's path is not a redb database: it is empty, or
+    /// it does not start with redb's magic number. redb writes that number
+    /// last when it makes a file, so a wallet stopped while its store was
+    /// being made by a build before this one could leave such a file. It
+    /// holds nothing, and it is left as it is.
+    NotAStore {
+        /// The file.
+        path: std::path::PathBuf,
+        /// redb's refusal.
+        why: String,
+    },
+    /// The store's file could not be made, or what a stopped create left
+    /// beside it could not be removed.
+    Create(private_file::CommitError),
 }
 
 impl StoreError {
@@ -604,6 +619,8 @@ impl StoreError {
             | StoreError::SnapshotBelowSyncTip { .. }
             | StoreError::CaptureNotFullWidth { .. }
             | StoreError::HeldCapturesPoisoned => StoreOpenFault::Internal,
+            StoreError::NotAStore { .. } => StoreOpenFault::NotAStore,
+            StoreError::Create(_) => StoreOpenFault::Io,
         }
     }
 }
@@ -624,6 +641,10 @@ pub enum StoreOpenFault {
     /// The store was written by a different schema, or in a shape this
     /// build cannot resume.
     Unsupported,
+    /// The file at the store's path is not a store at all
+    /// ([`StoreError::NotAStore`]). Remedy: delete it; the wallet makes a
+    /// new one and rebuilds it.
+    NotAStore,
     /// The filesystem failed underneath the store.
     Io,
     /// Not an open-time outcome: only a programming error reaches it here.
@@ -699,27 +720,107 @@ macro_rules! read_leaf_slot {
     }};
 }
 
+/// Make every table and the meta cells a new store holds, and stamp it with
+/// [`SCHEMA_VERSION`]: a new store's fill (`shekyl_store_image`), and every
+/// open's after its check.
+fn make_tables(db: &Database) -> Result<(), StoreError> {
+    let txn = db.begin_write()?;
+    txn.open_table(LEAVES_TABLE)?;
+    txn.open_table(LEAF_META_TABLE)?;
+    txn.open_table(FROZEN_SEGMENTS_TABLE)?;
+    txn.open_table(OWNED_IDENTITIES_TABLE)?;
+    txn.open_table(PINNED_SEGMENTS_TABLE)?;
+    txn.open_table(PENDING_TABLE)?;
+    txn.open_table(FRONTIER_SNAPSHOTS_TABLE)?;
+    txn.open_table(BLOCK_HASHES_TABLE)?;
+    txn.open_table(CAPTURED_CHUNKS_TABLE)?;
+    {
+        let mut meta = txn.open_table(META_TABLE)?;
+        if meta.get(META_LEAF_COUNT)?.is_none() {
+            meta.insert(META_LEAF_COUNT, &0u64)?;
+        }
+        if meta.get(META_SYNC_TIP)?.is_none() {
+            meta.insert(META_SYNC_TIP, &0u64)?;
+        }
+        if meta.get(META_NEXT_FREEZE_SEG)?.is_none() {
+            meta.insert(META_NEXT_FREEZE_SEG, &0u64)?;
+        }
+        // Safe to stamp unconditionally: `open` checks an existing
+        // file's version before this runs, so the only values that
+        // can reach this insert are "absent" (fresh create / `clear`)
+        // or the current version (idempotent re-stamp).
+        meta.insert(META_SCHEMA_VERSION, &SCHEMA_VERSION)?;
+    }
+    txn.commit()?;
+    Ok(())
+}
+
+/// Open the store's file, which is there. A file that is not a redb
+/// database is [`StoreError::NotAStore`]; redb refuses it before it writes
+/// anything.
+fn open_file(path: &Path) -> Result<Database, StoreError> {
+    match Database::open(path) {
+        Err(redb::DatabaseError::Storage(redb::StorageError::Io(why)))
+            if why.kind() == std::io::ErrorKind::InvalidData =>
+        {
+            Err(StoreError::NotAStore {
+                path: path.to_path_buf(),
+                why: why.to_string(),
+            })
+        }
+        opened => Ok(opened?),
+    }
+}
+
 impl LeafStore {
-    /// Open (or create) a persistent store at `path`.
+    /// Open the persistent store at `path`, making it first when nothing is
+    /// there.
     ///
-    /// Stamp-on-create-only contract: a newly created database file is
-    /// stamped with the current [`SCHEMA_VERSION`]; an **existing** file
-    /// has its version cell read-and-checked **before any write
-    /// whatsoever** — reaching the open-or-create [`Self::init_tables`]
-    /// path first would stamp a stale store to the current version in
-    /// passing and the mismatch could never fire. On
+    /// A new store is built in memory and put in place in one step, mode
+    /// `0600` on Unix like the wallet's own files ([`Access::Private`]), so
+    /// the path is absent or holds a whole store whatever stops the process.
+    /// redb's own create writes a file in several synced steps, and a file
+    /// stopped before the last is one no open reads.
+    ///
+    /// The file there is opened, never created: one that is not a redb
+    /// database is [`StoreError::NotAStore`] and left as it is. One redb
+    /// made that holds no table yet (a build before this one was stopped
+    /// before its first commit) holds nothing, and its tables are made as a
+    /// new store's are.
+    ///
+    /// Stamp-on-create-only contract: an existing store has its version
+    /// cell read-and-checked **before any write whatsoever** — reaching
+    /// [`Self::init_tables`] first would stamp a stale store to the current
+    /// version in passing and the mismatch could never fire. On
     /// [`StoreError::SchemaVersionMismatch`] the store is unmodified
     /// (error-without-mutation at the open boundary).
     pub fn open(path: impl AsRef<Path>) -> Result<Self, StoreError> {
-        let existed = path.as_ref().exists();
-        let db = Database::create(path).map_err(StoreError::from)?;
-        let store = Self::over(db);
-        if existed {
+        let path = path.as_ref();
+        if !private_file::created_file(path).map_err(StoreError::Create)? {
+            let bytes = shekyl_store_image::new_store_bytes(&redb::Builder::new(), make_tables)?;
+            match private_file::create_whole(path, &bytes, Access::Private) {
+                // `Unconfirmed` is Windows alone: the store is in place, and
+                // its survival of a power loss now is not confirmed. A store
+                // lost to one is rebuilt from the chain like a deleted one.
+                // `Exists`: another opener made it first; open what is there.
+                Ok(_) | Err(CreateError::Exists(_)) => {}
+                Err(CreateError::Commit(e)) => return Err(StoreError::Create(e)),
+            }
+        }
+        let store = Self::over(open_file(path)?);
+        if store.holds_a_table()? {
             store.check_schema_version()?;
         }
         store.init_tables()?;
         store.load_held_captures()?;
         Ok(store)
+    }
+
+    /// Whether the store holds any table. A database redb made whose first
+    /// commit never landed holds none.
+    fn holds_a_table(&self) -> Result<bool, StoreError> {
+        let txn = self.read_txn("holds_a_table")?;
+        Ok(txn.list_tables()?.next().is_some() || txn.list_multimap_tables()?.next().is_some())
     }
 
     /// The store over an open database, before its tables are checked.
@@ -889,35 +990,7 @@ impl LeafStore {
     }
 
     fn init_tables(&self) -> Result<(), StoreError> {
-        let txn = self.db.begin_write()?;
-        txn.open_table(LEAVES_TABLE)?;
-        txn.open_table(LEAF_META_TABLE)?;
-        txn.open_table(FROZEN_SEGMENTS_TABLE)?;
-        txn.open_table(OWNED_IDENTITIES_TABLE)?;
-        txn.open_table(PINNED_SEGMENTS_TABLE)?;
-        txn.open_table(PENDING_TABLE)?;
-        txn.open_table(FRONTIER_SNAPSHOTS_TABLE)?;
-        txn.open_table(BLOCK_HASHES_TABLE)?;
-        txn.open_table(CAPTURED_CHUNKS_TABLE)?;
-        {
-            let mut meta = txn.open_table(META_TABLE)?;
-            if meta.get(META_LEAF_COUNT)?.is_none() {
-                meta.insert(META_LEAF_COUNT, &0u64)?;
-            }
-            if meta.get(META_SYNC_TIP)?.is_none() {
-                meta.insert(META_SYNC_TIP, &0u64)?;
-            }
-            if meta.get(META_NEXT_FREEZE_SEG)?.is_none() {
-                meta.insert(META_NEXT_FREEZE_SEG, &0u64)?;
-            }
-            // Safe to stamp unconditionally: `open` checks an existing
-            // file's version before this runs, so the only values that
-            // can reach this insert are "absent" (fresh create / `clear`)
-            // or the current version (idempotent re-stamp).
-            meta.insert(META_SCHEMA_VERSION, &SCHEMA_VERSION)?;
-        }
-        txn.commit()?;
-        Ok(())
+        make_tables(&self.db)
     }
 
     /// Wipe all leaves and metadata (full chain replay / reorg rebuild).
@@ -5944,5 +6017,221 @@ mod tests {
         }
 
         std::fs::remove_file(&path).unwrap();
+    }
+
+    /// Every file redb's own create leaves when the process stops after one
+    /// of its writes, the way a build before this one made the store: the
+    /// open refuses it as not a store and leaves it as it is, or it opens a
+    /// store that takes a leaf and keeps it. Nothing else. The early files
+    /// (a length of zeros, a header without the magic number) are what a
+    /// wallet stopped while it was being created left (shekyl-dev #59).
+    /// Red edit: open the file with `Database::create` in `open_file`, and
+    /// the empty and zero-filled states are made into stores in passing.
+    #[test]
+    fn every_file_redb_s_own_create_left_is_refused_as_not_a_store_or_opens() {
+        let states = Arc::new(Mutex::new(Vec::new()));
+        let db = redb::Builder::new()
+            .create_with_backend(Recording {
+                memory: InMemoryBackend::new(),
+                states: Arc::clone(&states),
+            })
+            .expect("a store in memory");
+        make_tables(&db).expect("the tables");
+        drop(db);
+        let states = std::mem::take(&mut *states.lock().unwrap());
+        let (mut refused, mut opened) = (0, 0);
+        for (i, bytes) in states.iter().enumerate() {
+            let dir = tempfile::tempdir().expect("tempdir");
+            let path = dir.path().join("tree.redb");
+            std::fs::write(&path, bytes).expect("the state");
+            match LeafStore::open(&path) {
+                Ok(store) => {
+                    store
+                        .append_drained(&[sample_entry(0, 0)], BlockHeight::from_raw(1))
+                        .unwrap_or_else(|e| panic!("state {i}: {e:?}"));
+                    drop(store);
+                    let reopened = LeafStore::open(&path).expect("reopens");
+                    assert_eq!(reopened.leaf_count().unwrap(), 1, "state {i}");
+                    opened += 1;
+                }
+                Err(StoreError::NotAStore { path: named, .. }) => {
+                    assert_eq!(named, path, "state {i}");
+                    assert_eq!(
+                        std::fs::read(&path).unwrap(),
+                        *bytes,
+                        "state {i} was written"
+                    );
+                    refused += 1;
+                }
+                Err(other) => panic!("state {i} of {}: {other:?}", states.len()),
+            }
+        }
+        assert!(
+            refused > 0 && opened > 0,
+            "{refused} refused, {opened} opened"
+        );
+    }
+
+    /// A file that is not a store, the one the GUI lane found after the kill
+    /// among them (zeros, then a header without the magic number, 73,728
+    /// bytes), is refused as not a store, with the remedy's fault, and left
+    /// byte-identical. Red edit: drop the `InvalidData` arm of `open_file`,
+    /// and it is an I/O fault.
+    #[test]
+    fn a_file_that_is_not_a_store_is_refused_and_left_as_it_is() {
+        let mut found = vec![0u8; 73_728];
+        found[9..16].copy_from_slice(&[0x04, 0, 0, 0, 0x10, 0, 0]);
+        for bytes in [
+            Vec::new(),
+            b"never a store".to_vec(),
+            vec![0; 73_728],
+            found,
+        ] {
+            let dir = tempfile::tempdir().expect("tempdir");
+            let path = dir.path().join("tree.redb");
+            std::fs::write(&path, &bytes).expect("the file");
+            let refused = LeafStore::open(&path)
+                .err()
+                .unwrap_or_else(|| panic!("{} bytes that are no store opened", bytes.len()));
+            assert!(
+                matches!(&refused, StoreError::NotAStore { path: named, .. } if *named == path),
+                "{refused:?}"
+            );
+            assert_eq!(refused.open_fault(), StoreOpenFault::NotAStore);
+            assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        }
+    }
+
+    /// A database redb made whose first commit never landed holds no table,
+    /// and it opens as a new store, stamped and usable. Red edit: check the
+    /// schema whatever the store holds, and it is refused as version 1.
+    #[test]
+    fn a_database_with_no_table_opens_as_a_new_store() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("tree.redb");
+        drop(Database::create(&path).expect("an empty database"));
+        let store = LeafStore::open(&path).expect("opens");
+        store
+            .append_drained(&[sample_entry(0, 0)], BlockHeight::from_raw(1))
+            .expect("takes a leaf");
+        drop(store);
+        assert_eq!(LeafStore::open(&path).unwrap().leaf_count().unwrap(), 1);
+    }
+
+    /// What a first open stopped at each step of its create leaves, and the
+    /// next open: it opens a working store and leaves nothing beside it. The
+    /// states are those of `private_file`'s create: nothing, a staged file
+    /// empty, part-written or whole, the store alone, and the store under
+    /// both names (the link landing, Unix). Red edit: test only that the
+    /// path exists instead of `created_file`, and the second name stays.
+    #[test]
+    fn an_open_after_a_stop_at_any_step_of_the_create_opens_a_whole_store() {
+        use shekyl_os_account::private_file::Create;
+        let whole = shekyl_store_image::new_store_bytes(&redb::Builder::new(), make_tables)
+            .expect("a new store's bytes");
+        let half = &whole[..whole.len() / 2];
+        let staged = |dir: &Path| private_file::staged_file::<Create>(&dir.join("tree.redb"));
+        type Leave<'a> = Box<dyn Fn(&Path) + 'a>;
+        let mut left: Vec<(&str, Leave<'_>)> = vec![
+            ("nothing", Box::new(|_| {})),
+            (
+                "an empty staged file",
+                Box::new(|dir| private_file::write_private(&staged(dir), &[]).unwrap()),
+            ),
+            (
+                "a part-written staged file",
+                Box::new(|dir| private_file::write_private(&staged(dir), half).unwrap()),
+            ),
+            (
+                "a whole staged file",
+                Box::new(|dir| private_file::write_private(&staged(dir), &whole).unwrap()),
+            ),
+            (
+                "the store",
+                Box::new(|dir| {
+                    private_file::write_private(&dir.join("tree.redb"), &whole).unwrap()
+                }),
+            ),
+        ];
+        if cfg!(unix) {
+            left.push((
+                "the store under both names",
+                Box::new(|dir| {
+                    private_file::write_private(&dir.join("tree.redb"), &whole).unwrap();
+                    std::fs::hard_link(dir.join("tree.redb"), staged(dir)).unwrap();
+                }),
+            ));
+        }
+        for (what, leave) in left {
+            let dir = tempfile::tempdir().expect("tempdir");
+            leave(dir.path());
+            let path = dir.path().join("tree.redb");
+            let store = LeafStore::open(&path).unwrap_or_else(|e| panic!("{what}: {e:?}"));
+            store
+                .append_drained(&[sample_entry(0, 0)], BlockHeight::from_raw(1))
+                .unwrap_or_else(|e| panic!("{what}: {e:?}"));
+            drop(store);
+            assert!(!staged(dir.path()).exists(), "{what}: a staged file stayed");
+            let reopened =
+                LeafStore::open(&path).unwrap_or_else(|e| panic!("{what}, again: {e:?}"));
+            assert_eq!(reopened.leaf_count().unwrap(), 1, "{what}");
+        }
+    }
+
+    /// A new store is the account's alone, mode `0600`, as the wallet's own
+    /// files are: its rows mark which outputs are the wallet's. Red edit:
+    /// create it with `Access::Default`, and it takes the umask's mode.
+    #[cfg(unix)]
+    #[test]
+    fn a_new_store_is_the_accounts_alone() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("tree.redb");
+        drop(LeafStore::open(&path).expect("made"));
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+    }
+
+    /// redb's in-memory storage, keeping after every write and resize the
+    /// bytes a file would hold had the process stopped there.
+    #[derive(Debug)]
+    struct Recording {
+        memory: InMemoryBackend,
+        states: Arc<Mutex<Vec<Vec<u8>>>>,
+    }
+
+    impl Recording {
+        fn keep(&self) -> std::io::Result<()> {
+            let len = usize::try_from(redb::StorageBackend::len(&self.memory)?)
+                .map_err(std::io::Error::other)?;
+            let mut bytes = vec![0; len];
+            redb::StorageBackend::read(&self.memory, 0, &mut bytes)?;
+            self.states.lock().expect("unpoisoned").push(bytes);
+            Ok(())
+        }
+    }
+
+    impl redb::StorageBackend for Recording {
+        fn len(&self) -> std::io::Result<u64> {
+            redb::StorageBackend::len(&self.memory)
+        }
+
+        fn read(&self, offset: u64, out: &mut [u8]) -> std::io::Result<()> {
+            redb::StorageBackend::read(&self.memory, offset, out)
+        }
+
+        fn set_len(&self, len: u64) -> std::io::Result<()> {
+            redb::StorageBackend::set_len(&self.memory, len)?;
+            self.keep()
+        }
+
+        fn sync_data(&self) -> std::io::Result<()> {
+            redb::StorageBackend::sync_data(&self.memory)
+        }
+
+        fn write(&self, offset: u64, data: &[u8]) -> std::io::Result<()> {
+            redb::StorageBackend::write(&self.memory, offset, data)?;
+            self.keep()
+        }
     }
 }
