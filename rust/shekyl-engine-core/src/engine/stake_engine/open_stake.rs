@@ -30,13 +30,19 @@
 //! never waits on the gather except to stop it, after aborting it.
 //!
 //! **The longest step** (`OW-R2`) is [`StakeGathered`] when it funds: it
-//! builds the funding's proof and submits it, and every other message waits
-//! meanwhile, the receipt signatures of a serving persona among them. The
-//! proof alone takes 6.05 s for two inputs on the floor device
-//! (`BENCHMARK_ALIGNMENT.md` BA-I98).
+//! builds the funding's proof, saves it and submits it, and every other
+//! message waits meanwhile, the receipt signatures of a serving persona
+//! among them. On the floor device (a Pi 4) the step took 4.3 s for a
+//! funding of one input and 81 s for one at the input cap, almost all of it
+//! the proof (`BENCHMARK_ALIGNMENT.md` BA-G13). A rebind proves again, up to
+//! [`FUNDING_REBINDS`](crate::engine::bond_funding_send::FUNDING_REBINDS)
+//! times. That is longer than a requester waits for a shard, so the proof
+//! leaves this mailbox with the keys package: no owner's handler runs a
+//! proof (`OWNERSHIP_ROUND.md` `OW-R5`, package 3).
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
+use std::time::Instant;
 
 use kameo::actor::{ActorRef, WeakActorRef};
 use kameo::message::{Context, Message};
@@ -82,8 +88,9 @@ pub enum GatherWait {
 pub(crate) enum OpenStakePhase {
     /// A pass has not held every shard, or it is still walking them.
     Gathering {
-        /// Why the last pass did not finish. `None` while one is in progress
-        /// or before the first.
+        /// Why the last pass did not finish, kept while the next one runs.
+        /// `None` before the first pass ends, and once a pass has held every
+        /// shard: from there the stake waits on nothing while it is funded.
         wait: Option<GatherWait>,
     },
     /// Every shard is held. Funded with `amount` once the owner has agreed
@@ -128,6 +135,15 @@ impl StakeProgress {
 
     fn note_wait(&mut self, wait: GatherWait) {
         self.phase = OpenStakePhase::Gathering { wait: Some(wait) };
+    }
+
+    /// A pass has held every shard, so the last pass's wait no longer holds.
+    /// A stake that is [`OpenStakePhase::Ready`] stays ready: the owner's
+    /// agreement is still what it waits for.
+    fn note_held(&mut self) {
+        if matches!(self.phase, OpenStakePhase::Gathering { wait: Some(_) }) {
+            self.phase = OpenStakePhase::Gathering { wait: None };
+        }
     }
 
     /// The owner has agreed, so a stake that was [`OpenStakePhase::Ready`]
@@ -338,6 +354,7 @@ impl StakeEngine {
         stake: UnfundedStake,
         terms: FundingTerms,
     ) -> GatherNext {
+        let started = Instant::now();
         let persona = stake.persona;
         if terms.needed > stake.amount {
             // The owner approved less than it needs now: nothing is sent
@@ -374,6 +391,7 @@ impl StakeEngine {
 
         let _foreground = services.foreground();
         let destination = self.payment_destination_of(stake.p_slot);
+        let building = Instant::now();
         let funding = match services.build_funding(destination, stake.amount).await {
             Ok(funding) => funding,
             Err(StakeError::FundingBuild(SendError::InsufficientFunds { .. })) => {
@@ -383,9 +401,12 @@ impl StakeEngine {
             }
             Err(e) => return self.wait_on_error("building the funding", &e),
         };
+        let built = building.elapsed();
+        let saving = Instant::now();
         let recorded = self
             .record_funding(services, stake, &funding, terms.claimed, funded_through)
             .await;
+        let saved = saving.elapsed();
         match recorded {
             Ok(true) => {}
             Ok(false) => {
@@ -398,7 +419,17 @@ impl StakeEngine {
             }
         }
         let funding_tx = canonical_tx_id(&funding.tx_bytes);
-        match services.send_funding(persona, &funding, funding_tx).await {
+        let submitting = Instant::now();
+        let sent = services.send_funding(persona, &funding, funding_tx).await;
+        tracing::info!(
+            inputs = funding_inputs(&funding.tx_bytes),
+            build_ms = built.as_millis(),
+            saves_ms = saved.as_millis(),
+            submit_ms = submitting.elapsed().as_millis(),
+            total_ms = started.elapsed().as_millis(),
+            "staking: the stake's funding step is done"
+        );
+        match sent {
             FundingSent::Sent => {}
             // Nothing reached the persona: no drain is owed and the slot
             // retires (SV-Q2). The outcome says so.
@@ -469,6 +500,12 @@ impl StakeEngine {
     }
 }
 
+/// How many inputs a built funding spends: the proof's cost grows with it, so
+/// the funding step's time is read against it.
+fn funding_inputs(tx_bytes: &[u8]) -> usize {
+    shekyl_wire::Transaction::from_bytes(tx_bytes).map_or(0, |tx| tx.prefix.inputs.len())
+}
+
 /// What a stake waits for after `error`.
 fn wait_for(error: &StakeError) -> GatherWait {
     let blocked = match error {
@@ -532,7 +569,10 @@ async fn gather(
                 None
             }
             Ok(()) => match services.terms(&posture).await {
-                Ok(terms) => Some(GatherResult::Held(terms)),
+                Ok(terms) => {
+                    update(&|p| p.note_held());
+                    Some(GatherResult::Held(terms))
+                }
                 Err(error) => {
                     tracing::warn!(%error, "staking: an open stake could not be priced");
                     blocked(wait_for(&error));

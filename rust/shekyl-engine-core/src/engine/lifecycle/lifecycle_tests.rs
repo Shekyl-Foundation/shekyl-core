@@ -198,6 +198,122 @@ async fn a_failed_derivation_check_refuses_open_and_leaves_the_wallet() {
     .expect("the wallet opens once the check passes");
 }
 
+/// The `.curvetree` file a wallet stopped while it was being created left
+/// (shekyl-dev #59: zeros, then redb's header without its magic number) is
+/// refused at open as not a store, named for the remedy rather than as a
+/// disk fault, and nothing of the wallet's is written. Once it is deleted
+/// the wallet opens and makes the store again, whole and mode `0600`; a
+/// staged file a stopped create left beside it is removed. Red edit: open
+/// the store's file with `Database::create`, and the refusal is the I/O
+/// fault the GUI lane saw (`-29013`).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_curve_tree_file_that_is_not_a_store_is_refused_then_made_again() {
+    let fix = make_create_fixture();
+    let creds = Credentials::password_only(b"correct horse battery staple");
+    let seed = fixed_seed();
+    let params = EngineCreateParams::for_test_full(&fix.base_path, &creds, &seed);
+    let network = params.network;
+    let created = Engine::<SoloSigner>::create(params, dummy_daemon()).expect("create");
+    created.close(&creds).await.expect("close");
+    let tree = shekyl_engine_file::paths::curve_tree_store_path_from(&fix.base_path);
+    let open = || {
+        Engine::<SoloSigner>::open_full(
+            &fix.base_path,
+            &creds,
+            network,
+            dummy_daemon(),
+            SafetyOverrides::none(),
+        )
+    };
+    let dir = fix.base_path.parent().expect("a directory").to_path_buf();
+    let files = || {
+        let mut all: Vec<(PathBuf, Vec<u8>)> = std::fs::read_dir(&dir)
+            .expect("lists")
+            .map(|entry| {
+                let path = entry.expect("an entry").path();
+                let bytes = std::fs::read(&path).expect("reads");
+                (path, bytes)
+            })
+            .collect();
+        all.sort();
+        all
+    };
+
+    let mut found = vec![0u8; 73_728];
+    found[9..16].copy_from_slice(&[0x04, 0, 0, 0, 0x10, 0, 0]);
+    std::fs::write(&tree, &found).expect("the half-made store");
+    let before = files();
+    let refused = open().err();
+    assert!(
+        matches!(
+            &refused,
+            Some(OpenError::Io(IoError::CurveTreeStore {
+                fault: shekyl_curve_tree::StoreOpenFault::NotAStore,
+                ..
+            }))
+        ),
+        "{refused:?}"
+    );
+    assert!(before == files(), "a refused open wrote the wallet's files");
+
+    std::fs::remove_file(&tree).expect("the remedy");
+    let staged = shekyl_os_account::private_file::staged_file::<
+        shekyl_os_account::private_file::Create,
+    >(&tree);
+    shekyl_os_account::private_file::write_private(&staged, &found[..4096])
+        .expect("a stopped create's staged file");
+    open()
+        .expect("the wallet opens and makes its store again")
+        .into_wallet()
+        .close(&creds)
+        .await
+        .expect("close");
+    assert!(!staged.exists(), "the staged file stayed");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&tree).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+    }
+}
+
+/// A staker's `.pstore` file that is not a store is refused at open with
+/// its own fault, not as an internal one, and once it is deleted the wallet
+/// opens and makes it again. Red edit: map every body-store open failure to
+/// `IoError::PStore`.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_body_store_file_that_is_not_a_store_is_refused_then_made_again() {
+    let (tmp, engine) = crate::engine::test_support::staker_engine(3, 7).await;
+    let creds = crate::engine::test_support::test_creds();
+    let network = engine.network();
+    engine.close(&creds).await.expect("close");
+    let base = tmp.path().join("wallet");
+    let bodies = shekyl_engine_file::paths::p_store_path_from(&base);
+    std::fs::write(&bodies, []).expect("an empty file");
+    let open = || {
+        Engine::<SoloSigner>::open_full(
+            &base,
+            &creds,
+            network,
+            dummy_daemon(),
+            SafetyOverrides::none(),
+        )
+    };
+    let refused = open().err();
+    assert!(
+        matches!(
+            &refused,
+            Some(OpenError::Io(IoError::BodyStoreNotAStore { .. }))
+        ),
+        "{refused:?}"
+    );
+    assert_eq!(std::fs::read(&bodies).unwrap(), Vec::<u8>::new());
+    std::fs::remove_file(&bodies).expect("the remedy");
+    let wallet = open().expect("the wallet opens").into_wallet();
+    assert!(wallet.stake_handle().is_some(), "still a staker");
+    wallet.close(&creds).await.expect("close");
+}
+
 /// `CURVE_TREE_CLIENT.md` §11 and §11.1: when `close` returns, the
 /// wallet's curve-tree store and persona body store are closed, so either
 /// file opens at once, with no retry anywhere. Checked on the files
