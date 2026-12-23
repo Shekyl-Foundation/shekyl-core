@@ -984,3 +984,30 @@ fn the_personas_onion_words_are_the_stakes() {
     assert!(full.contains("Answering challenges"), "{full}");
     assert!(!full.contains("published again"), "{full}");
 }
+
+/// A node's words name the node, and a staking wallet's clock sentence
+/// names "this computer" (Rick, 2026-12-23). A node is often read on
+/// another computer than the one it runs on (the GUI's remote node); a
+/// wallet's words are read on its own. Every status in the table is
+/// rendered, and every onion cause the wallet says. Fails if a node
+/// sentence says "this computer" or "this machine", or if the two
+/// constants are merged back so the wallet's ending changes.
+#[test]
+fn a_node_names_the_node_and_a_wallet_names_this_computer() {
+    let table = table();
+    assert!(!table.is_empty());
+    for status in &table {
+        let text = render(status, Some("/data/tor")).to_lowercase();
+        assert!(
+            !text.contains("this computer") && !text.contains("this machine"),
+            "{text}"
+        );
+    }
+    let wallet = persona_onion_sentence(&OnionCause::ClockBehind(3_600), 0, false)
+        .expect("the wallet says the clock");
+    assert!(
+        wallet.contains("this computer's clock is at least")
+            && wallet.contains("Check this computer's date and time."),
+        "{wallet}"
+    );
+}

@@ -59,7 +59,7 @@ The table has 20 staking items and the wallet's six ownership packages. Three co
 | Staking service on Windows: the per-user scheduled task | SWR-Q1, ruled 2026-12-16 (every platform is a cut goal) | RPC lane, `STAKING_WALLET_RESTART.md` | Nothing |
 | GUI wallet: the picker, the disclosure, the drain control removed | SL-D10, SL-D13 | GUI sync lane | The contract bump |
 | **Owners, package 1:** the ledger owner. Merges are messages, and saves follow `OW-R6` | `OW-R5` | Wallet lane | Gather then fund |
-| **Owners, package 3:** keys stay in `KeyActor`, on its own thread. Scan and signing are timed on the floor device before and after | `OW-R5`, `OW-R3` | Wallet lane | Package 1 |
+| **Owners, package 3:** keys stay in `KeyActor`, on its own thread. Its secret steps stay there, proofs run on a prover with no long-term key, and no owner waits on a proof (Rick, 2026-12-23: the funding at the input cap took 81 s on the floor). Scan and signing are timed on the floor device before and after | `OW-R5`, `OW-R3`, `OW-R4` | Wallet lane | Package 1 |
 | **Owners, package 2:** the persistence owner | `OW-R5` | Wallet lane | Package 3 |
 | **Owners, package 4:** the curve tree on its own thread | `OW-R5`, `OW-R2`, `OW-R3` | Wallet lane | Package 2 |
 | **Owners, package 5:** the pending-tx owner with the submit driver | `OW-R5` | Wallet lane | Package 4 |
