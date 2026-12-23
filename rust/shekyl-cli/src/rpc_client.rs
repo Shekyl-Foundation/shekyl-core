@@ -27,7 +27,7 @@
 //!   platform), or on Windows this account's server for the network
 //!   (`wallet-rpc-pipe`): its record is read at each call and its pipe
 //!   opened through `shekyl_win_sec::open_verified`
-//!   ([`shekyl_rpc_transport::pipe_rendezvous::dial`]).
+//!   (`shekyl_rpc_transport::pipe_rendezvous::dial`, on Windows only).
 //!   "Server" throughout, never "daemon" — in this codebase the daemon is the
 //!   *node* (`daemon::DaemonClient`), and the CLI talks to both at once.
 //!
