@@ -511,8 +511,12 @@ impl Engine<SoloSigner> {
             p_store_key,
         )
         .map_err(|e| {
-            OpenError::Io(IoError::PStore {
-                detail: e.to_string(),
+            let detail = e.to_string();
+            OpenError::Io(match e {
+                shekyl_p_store::StoreError::NotAStore { .. } => {
+                    IoError::BodyStoreNotAStore { detail }
+                }
+                _ => IoError::PStore { detail },
             })
         })?;
 
