@@ -189,6 +189,18 @@ not directly compare to iai's per-call cost for this workload class.*
 | Stage 0 PR-2 | `0276d210e` | `10` | `0.6221` | baseline | baseline |
 | Stage 1 PR 1 | `6c6ecbd67` | `10` | `0.6224` | `0%` (no change) | `+0.05%` |
 | Stage 1 PR 2 | `8efae3a40` | `49` | `5.5117` | `+390%` | `+786%` |
+| OW-R5 package 1 | `f839a6f04` | `10` | not captured | `0%` | — |
+
+OW-R5 package 1 (the ledger owner, `design/OWNERSHIP_ROUND.md`) took
+the lock away: the ledger has one owner and the read is a message. The
+iai half now counts the owner's step alone, so it is back at the
+field read's 10 instructions. The run id changed with the workload, from
+`fresh_engine` to `owner_step`. On the same host and toolchain
+(a build VM, Intel Xeon E5-4650 v4; rustc 1.97.1, valgrind 3.24.0,
+gungraun-runner 0.19.4; 2026-12-23), `dev` at `233b476ec1` counted 56
+for the old row, the lock included. The round trip to the owner is
+criterion's to time and has no instruction count; it was not captured on
+that host, which is not quiet enough for a wall-clock figure.
 
 Stage 1 PR 2 (`LedgerEngine` extraction; `Engine<S, D, L: LedgerEngine
 = LocalLedger>` parameterization with `LocalLedger` wrapping
@@ -356,6 +368,18 @@ metric.
 | PR | SHA | iai instructions | criterion median_ns | Δ vs frozen (iai) | Δ vs frozen (criterion) |
 |---|---|---|---|---|---|
 | Stage 1 PR 2 | `8efae3a40` | `20580` | `2394.6` | baseline | baseline |
+| OW-R5 package 1 | `e645a1e55` | `13533` | not captured | `-34.2%` | — |
+
+The rows between Stage 1 PR 2 and OW-R5 package 1 were not recorded;
+the walk got cheaper in between, and on the same host and toolchain as
+the synced-height row above, `dev` at `233b476ec1` counted 13,562. OW-R5
+package 1 counts the owner's balance step over a standalone
+`WalletLedger` instead of through the engine's lock: 13,533. Its first
+capture read 28,888, because a classifier this change split out of
+`TransferDetails::standing` was not `#[inline]` and the walk paid a call
+per output across crates; `e645a1e55` restores it. The engine-state
+crate's `hot_path_bench_balance_compute` agrees with `dev` within 11
+instructions at 100, 1,000 and 10,000 transfers.
 
 Stage 1 PR 2 freezes this bench's baseline; subsequent Stage 1 PRs
 append one row per merge, computed against the frozen-baseline row.
