@@ -21,7 +21,7 @@
 //! derived state, not a peer's. A session that fails a universal rule is
 //! removed; a missed deadline is not that failure.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 
 use shekyl_chain_rules::{seed_height, FormAttempt, HeaderJudged, RuleSet, Target};
@@ -277,6 +277,18 @@ pub(crate) fn rate(bytes: usize, sent: Instant, now: Instant) -> u64 {
 pub(crate) struct Dispute<K> {
     pub(crate) fork: BlockHeight,
     pub(crate) sessions: BTreeSet<K>,
+}
+
+/// An announced block a session sent short of its transactions, kept while
+/// the 2009 for the rest is out. The reply is merged into it; a reply is
+/// never itself asked about, so one announce costs one 2009.
+pub(crate) struct Short {
+    /// The announce: the block, the transactions it carried, its bundle
+    /// references and bodies.
+    pub body: BlockBody,
+    /// The indices asked for, in the order asked: the order the reply
+    /// carries them in.
+    pub asked: Vec<u64>,
 }
 
 /// An announce proving beside the header run. It does not replace the run.
@@ -859,11 +871,6 @@ pub(crate) struct Peer<K> {
     /// this node does not hold. One is in flight. The coordinator's one
     /// frontier request is not stored here.
     pub follow_up: Option<HeaderRequest<K>>,
-    /// Ids of frontier requests to this peer that a new `H*` withdrew
-    /// (`reselect`): their locator went stale before they were answered.
-    /// Each is still owed its answer, which arrives in request order and
-    /// is discarded unjudged, or passes its deadline. Ascending.
-    pub withdrawn: Vec<u64>,
     /// The body span this peer is serving.
     pub span: Option<BodySpan>,
     /// Announces proving beside the run.
@@ -876,6 +883,11 @@ pub(crate) struct Peer<K> {
     /// What the opening waits for from this session once its bound has
     /// passed. Set only at the bound.
     pub owed: Option<Owed>,
+    /// The announces this session sent short, each with a 2009 out for its
+    /// missing transactions (`runs::entry`). The session's command table
+    /// bounds how many: the owner reports a 2009 it had no room for as not
+    /// asked, and its entry leaves.
+    pub(crate) short: BTreeMap<BlockHash, Short>,
     /// The blocks this session has a 2016 out for (`runs::awaiting`). Kept
     /// apart from the waits: a wait can end while its 2016 is still out.
     pub(crate) bundle_asks: crate::runs::awaiting::AsksOut,
@@ -893,13 +905,13 @@ impl<K> Peer<K> {
             inventory: Inventory::default(),
             run: None,
             follow_up: None,
-            withdrawn: Vec::new(),
             span: None,
             announced: Vec::new(),
             rate: None,
             reply: HeaderReply::Waiting,
             owed: None,
-            bundle_asks: std::collections::BTreeMap::new(),
+            short: BTreeMap::new(),
+            bundle_asks: BTreeMap::new(),
         }
     }
 }

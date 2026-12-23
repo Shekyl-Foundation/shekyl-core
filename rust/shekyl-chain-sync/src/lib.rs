@@ -38,6 +38,8 @@ mod long_run;
 #[cfg(test)]
 mod mid_sync_tests;
 #[cfg(test)]
+mod missing_txs_tests;
+#[cfg(test)]
 mod model_inspect;
 #[cfg(test)]
 mod offer_tests;

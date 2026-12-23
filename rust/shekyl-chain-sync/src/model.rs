@@ -603,6 +603,29 @@ where
         (self.rules)(height)
     }
 
+    /// Whether this model still awaits the answer to `request`, a header
+    /// or body request it issued to `session` under that id.
+    ///
+    /// The owner asks before it hands an answer over. The link layer
+    /// matches every answer to its request by id, and the owner keeps the
+    /// model's id beside the link's; an answer to a request this model
+    /// has withdrawn or let pass its deadline is dropped there, with no
+    /// fault to the peer, which did what it was asked.
+    #[must_use]
+    pub fn awaits(&self, session: K, request: u64) -> bool {
+        let frontier = self
+            .header_request
+            .as_ref()
+            .is_some_and(|asked| asked.session == session && asked.id == request);
+        frontier
+            || self.peers.get(&session).is_some_and(|peer| {
+                peer.follow_up
+                    .as_ref()
+                    .is_some_and(|asked| asked.id == request)
+                    || peer.span.as_ref().is_some_and(|span| span.id == request)
+            })
+    }
+
     /// Apply one event. `main` is the chain as of `now`.
     ///
     /// # Errors
@@ -681,6 +704,14 @@ where
             Event::Room { seats } => self.on_room(seats, out),
             Event::Announce { session, body } => {
                 self.on_announce(main, session, &body, now, out)?
+            }
+            Event::MissingTxs {
+                session,
+                block,
+                txs,
+            } => self.on_missing_txs(session, block, txs, now, out),
+            Event::MissingTxsUnasked { session, block } => {
+                self.on_missing_txs_unasked(session, block);
             }
             Event::BundleBodies {
                 session,
@@ -764,23 +795,19 @@ where
             self.tree
                 .select(main, Star::local(local.hash, local.work), local.height, cap)?;
         if self.star.hash != previous {
-            // The request in flight carries the old locator. Its answer
-            // is still owed, and it is this node's doing, not the peer's:
-            // the session remembers the id so the answer is discarded
-            // rather than judged as unasked-for (defect 10, 2026-11-03).
-            if let Some(request) = self.header_request.take() {
-                if let Some(peer) = self.peers.get_mut(&request.session) {
-                    peer.withdrawn.push(request.id);
-                }
-            }
+            // The request in flight carries the old locator, so it is
+            // withdrawn: forgotten. Its answer is still owed, and it is
+            // this node's doing, not the peer's. The answer arrives under
+            // the request's id, which this model no longer awaits
+            // ([`Self::awaits`]), and the owner drops it unjudged (defect
+            // 10, 2026-11-03). On the session the request keeps its place
+            // in the link layer's table until that answer or its deadline.
+            self.header_request = None;
             for peer in self.peers.values_mut() {
                 // A body span in flight stays until its answer or its
-                // deadline: the answer is still owed, and arrives judged
-                // against the span it answers. A new span on the session
-                // before then would put a second request in flight, whose
-                // answer the first one's would be judged against (and the
-                // reader holds one body-answer cap a session, §18.5). The
-                // session is planned under the new `H*` once it is free.
+                // deadline: the answer is still owed, and what it carries
+                // is still wanted. The session is planned under the new
+                // `H*` once it is free.
                 peer.bodies = crate::peer::BodySource::Open;
                 // A new `H*` is a new locator: an answer that yielded
                 // nothing from the old one says nothing about this one,

@@ -14,7 +14,7 @@ use shekyl_chain_rules::{
 };
 use shekyl_levin::MAX_BLOCK_TXS;
 use shekyl_types::{BlockCount, BlockHash, BlockHeight, Timestamp};
-use shekyl_wire::{Block, BlockBody, PowBlob};
+use shekyl_wire::{Block, BlockBody, PowBlob, TxBody};
 
 use super::{retry_of, Judged, WallClock};
 use crate::branch::Pending;
@@ -22,7 +22,7 @@ use crate::model::{
     AheadOfClock, BoundArrival, CloseCause, Command, HashClass, Job, OfferedBody, Outcome,
     ProveItem, Proved, Sync,
 };
-use crate::peer::Announced;
+use crate::peer::{Announced, Short};
 
 impl<K, R> Sync<K, R>
 where
@@ -85,13 +85,13 @@ where
                 }
             }
             Outcome::MissingBodies { indices } => {
-                if self.requests() {
-                    out.push(Command::RequestMissingTxs {
-                        session,
-                        block: hash,
-                        indices,
-                    });
-                }
+                let body = BlockBody {
+                    block: arrival.body.block,
+                    txs: arrival.body.txs.into_iter().map(TxBody::Full).collect(),
+                    bundle_references: arrival.body.bundle_references,
+                    bundle_bodies: arrival.body.bundle_bodies,
+                };
+                self.ask_missing(session, hash, body, indices, out);
             }
             Outcome::NoRoom => {
                 // The allowance that authorized the offer was already spent.
@@ -400,29 +400,136 @@ where
         now: Instant,
         out: &mut Vec<Command<K>>,
     ) {
+        // A block that does not parse lists nothing to ask for: it goes on
+        // to the binding, which refuses it.
+        if let Ok(block) = Block::from_bytes(&body.block) {
+            // More than any valid block lists: asking for its transactions
+            // would send a request the server must refuse, and the answer
+            // could only be a block that does not bind. The counts are
+            // carried as `u32` from here, which every count within that
+            // bound fits; one that does not fit is refused the same way.
+            let listed = Some(block.transaction_hashes.len())
+                .filter(|listed| *listed <= MAX_BLOCK_TXS)
+                .and_then(|listed| u32::try_from(listed).ok());
+            let carried = u32::try_from(body.txs.len()).ok();
+            let (Some(listed), Some(carried)) = (listed, carried) else {
+                self.close(session, CloseCause::Oversize, out);
+                return;
+            };
+            if carried < listed {
+                let indices = (carried..listed).map(u64::from).collect();
+                self.ask_missing(session, hash, body.clone(), indices, out);
+                return;
+            }
+        }
+        self.bind_announced(session, hash, body, now, out);
+    }
+
+    /// Ask `session` for the transactions at `indices` of `block`, which
+    /// it sent short, and keep `body` for the reply to be merged into.
+    /// Nothing while this node is not asking peers, or while the session
+    /// already has a 2009 out for the block.
+    fn ask_missing(
+        &mut self,
+        session: K,
+        block: BlockHash,
+        body: BlockBody,
+        indices: Vec<u64>,
+        out: &mut Vec<Command<K>>,
+    ) {
+        if !self.requests() {
+            return;
+        }
+        let Some(peer) = self.peers.get_mut(&session) else {
+            return;
+        };
+        if peer.short.contains_key(&block) {
+            return;
+        }
+        peer.short.insert(
+            block,
+            Short {
+                body,
+                asked: indices.clone(),
+            },
+        );
+        out.push(Command::RequestMissingTxs {
+            session,
+            block,
+            indices,
+        });
+    }
+
+    /// A session's reply to the 2009 it has out for `block`: its
+    /// transactions go into the announce at the indices asked, and the
+    /// whole is bound. The reply is not asked about in turn. Until
+    /// 2026-12-22 it was read as a fresh announce, so an announce that
+    /// carried some of its transactions was asked for the rest from the
+    /// reply's count, each round short again, without end.
+    ///
+    /// A reply that leaves the announce short of what its block lists
+    /// does not bind, and closes its sender as any body that does not
+    /// match its header does. A reply to a 2009 this model has no record
+    /// of changes nothing.
+    pub(crate) fn on_missing_txs(
+        &mut self,
+        session: K,
+        block: BlockHash,
+        txs: Vec<TxBody>,
+        now: Instant,
+        out: &mut Vec<Command<K>>,
+    ) {
+        let Some(short) = self
+            .peers
+            .get_mut(&session)
+            .and_then(|peer| peer.short.remove(&block))
+        else {
+            return;
+        };
+        // Another copy bound while this one was asked about.
+        if self.body_accounted(block) {
+            return;
+        }
+        let Short { mut body, asked } = short;
+        for (index, tx) in asked.into_iter().zip(txs) {
+            match usize::try_from(index).ok().map(|at| (at, body.txs.len())) {
+                Some((at, len)) if at < len => {
+                    if let Some(slot) = body.txs.get_mut(at) {
+                        *slot = tx;
+                    }
+                }
+                Some((at, len)) if at == len => body.txs.push(tx),
+                // Past the end with a gap before it: the body stays short
+                // and does not bind.
+                _ => {}
+            }
+        }
+        self.bind_announced(session, block, &body, now, out);
+    }
+
+    /// The owner sent no 2009 for `block` to `session`. The announce is
+    /// dropped, not refused: its header is in `T`, and the body planner
+    /// asks for the block like any body this node does not hold.
+    pub(crate) fn on_missing_txs_unasked(&mut self, session: K, block: BlockHash) {
+        if let Some(peer) = self.peers.get_mut(&session) {
+            peer.short.remove(&block);
+        }
+    }
+
+    /// Bind `body`, whole as far as its sender goes, to the header now in
+    /// `T`, and hold it for the entry or make it wait for its bundle
+    /// bodies.
+    fn bind_announced(
+        &mut self,
+        session: K,
+        hash: BlockHash,
+        body: &BlockBody,
+        now: Instant,
+        out: &mut Vec<Command<K>>,
+    ) {
         let Some(judged) = self.judged_in_tree(hash) else {
             return;
         };
-        let listed = Block::from_bytes(&body.block)
-            .map(|block| block.transaction_hashes.len())
-            .unwrap_or(0);
-        // More than any valid block lists: asking for its transactions
-        // would send a request the server must refuse, and the answer
-        // could only be a block that does not bind.
-        if listed > MAX_BLOCK_TXS {
-            self.close(session, CloseCause::Oversize, out);
-            return;
-        }
-        if body.txs.len() < listed {
-            let start = u64::try_from(body.txs.len()).unwrap_or(0);
-            let end = u64::try_from(listed).unwrap_or(start);
-            out.push(Command::RequestMissingTxs {
-                session,
-                block: hash,
-                indices: (start..end).collect(),
-            });
-            return;
-        }
         if let Err(refused) = shekyl_chain_rules::bind_body(&judged, body) {
             self.close(session, CloseCause::Bind(refused.rule), out);
             return;

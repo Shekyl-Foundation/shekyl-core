@@ -5,9 +5,10 @@
 
 //! A new `H*` withdraws the header request in flight: its locator is
 //! stale. The peer still owes that request its answer, and sends it. The
-//! answer is to a request this node made, so it is not the peer's fault;
-//! it is discarded, and the next answer is judged against the request that
-//! replaced it.
+//! answer is to a request this node made, so it is not the peer's fault.
+//! It arrives under its request's id, which the model has forgotten, and
+//! the owner drops it; the answer to the request that replaced it is
+//! judged.
 
 #![cfg(test)]
 
@@ -67,9 +68,12 @@ fn requests(out: &[Command<u8>]) -> Vec<u64> {
 /// case): `H*` moves, and the request is withdrawn. The answer is `X1..X6`
 /// from main's block 7, well formed for the locator it was asked with.
 ///
-/// It is discarded: no close, nothing judged. The request that replaced it
-/// is answered with the same page, and that answer is judged: `X1` is
-/// held, `X2..X6` are the run.
+/// The model awaits that answer no longer, so the owner drops it: no
+/// close, nothing judged. The request that replaced it is answered with
+/// the same page, and that answer is judged: `X1` is held, `X2..X6` are
+/// the run. Red edit: in `Sync::reselect`, keep the request in flight
+/// when `H*` moves — the stale request is still awaited, and its page is
+/// judged against a locator this node has left.
 ///
 /// Before 2026-11-03 the withdrawn request was forgotten. Its answer
 /// matched no request and closed the session at
@@ -78,7 +82,7 @@ fn requests(out: &[Command<u8>]) -> Vec<u64> {
 /// blocks connected once a second, and every header request in flight
 /// across one of them cost the session.
 #[test]
-fn an_answer_to_a_withdrawn_request_is_discarded_and_the_next_is_judged() {
+fn a_withdrawn_request_is_awaited_no_longer_and_its_replacement_is_judged() {
     let rules = fixed(1, 64);
     let fixture = chain_of(8);
     let template = candidate_on(&fixture, Vec::new()).block;
@@ -161,36 +165,27 @@ fn an_answer_to_a_withdrawn_request_is_discarded_and_the_next_is_judged() {
     let view = Prefix(&records);
     let tip = view.tip().expect("answers").expect("a tip");
     let out = drive(&mut sync, &view, Event::Tip { tip });
-    let mut later = requests(&out);
+    let later = requests(&out);
     assert!(closes(&out).is_empty(), "a new tip closes nothing: {out:?}");
 
-    // The answer to the withdrawn request: discarded, not judged.
-    let out = drive(
-        &mut sync,
-        &view,
-        Event::Headers {
-            session: 1,
-            bytes: response(&x_pows, above, false),
-        },
-    );
-    later.extend(requests(&out));
-    assert!(
-        closes(&out).is_empty(),
-        "an answer this node asked for is not the peer's fault: {:?}",
-        closes(&out)
-    );
-    assert_eq!(sync.run_len(1), 0, "a stale answer is not judged");
-    assert!(
-        !out.iter()
-            .any(|command| matches!(command, Command::Prove { .. })),
-        "a stale answer is not proven: {out:?}"
-    );
+    // The withdrawn request is forgotten: its answer comes under its id,
+    // which this model awaits no longer, so the owner drops it unjudged
+    // and nothing of it reaches the model. The replacement is awaited.
     assert_eq!(
         later.len(),
         1,
         "the withdrawn request is replaced by one: {later:?}"
     );
     assert_ne!(later[0], first[0], "the replacement is a new request");
+    assert!(
+        !sync.awaits(1, first[0]),
+        "the withdrawn request's answer is nobody's"
+    );
+    assert!(
+        sync.awaits(1, later[0]),
+        "the replacement's answer is awaited"
+    );
+    assert_eq!(sync.run_len(1), 0, "nothing is judged yet");
 
     // The answer to the replacement is judged: `X1` is held, `X2..X6` run.
     let out = drive(

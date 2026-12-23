@@ -128,6 +128,27 @@ pub enum Event<K> {
         /// The block, its transactions, and its bundle references.
         body: BlockBody,
     },
+    /// A session's reply to a 2009 ([`Command::RequestMissingTxs`]): the
+    /// transactions asked for, in the order asked. The owner matched it to
+    /// its request by id.
+    MissingTxs {
+        /// The session that answered.
+        session: K,
+        /// The block the request named.
+        block: BlockHash,
+        /// The transactions, in the order their indices were asked.
+        txs: Vec<TxBody>,
+    },
+    /// A [`Command::RequestMissingTxs`] the owner did not send: the
+    /// session's command table had no room for another 2009, or the
+    /// session was gone. The announce is dropped, not refused: the body
+    /// planner fetches the block like any body this node does not hold.
+    MissingTxsUnasked {
+        /// The session the command named.
+        session: K,
+        /// The block.
+        block: BlockHash,
+    },
     /// A session's 2017: its answer to a 2016 the owner sent it for a block
     /// awaiting bundle bodies ([`Command::RequestBundleBodies`]). Each body
     /// is already held to the reference it answers (length and hash, §7.5).
@@ -381,7 +402,9 @@ pub enum Command<K> {
         /// The references whose bodies were not sent, undecoded.
         references: Vec<Vec<u8>>,
     },
-    /// An announce is missing transactions.
+    /// An announce is missing transactions (2009). The reply is
+    /// [`Event::MissingTxs`]; a request the owner does not send is
+    /// [`Event::MissingTxsUnasked`].
     RequestMissingTxs {
         /// The session.
         session: K,

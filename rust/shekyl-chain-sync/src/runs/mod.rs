@@ -124,13 +124,6 @@ where
             self.draw_wake = None;
             return;
         }
-        // A withdrawn request's deadline: its answer is no longer owed.
-        if let Some(peer) = self.peers.get_mut(&session) {
-            if let Some(at) = peer.withdrawn.iter().position(|id| *id == request) {
-                peer.withdrawn.remove(at);
-                return;
-            }
-        }
         let header = self
             .header_request
             .as_ref()
