@@ -304,15 +304,14 @@ whole plausible range of S (a review recommendation).
 ## 4. The assessment set, written before EUP-4 runs
 
 Graded at EUP-4 against the design curve, both fee arms, every scenario.
-Each row's measure has an instrument in the sim (EUP-4 prep 2,
-[`ECONOMICS_SIM_PRODUCTION_REBASE.md`](ECONOMICS_SIM_PRODUCTION_REBASE.md)
-§5.32), which prints the measure and grades nothing; `--eup4` runs them
-all. A
-criterion with an April number takes it; a criterion April did not set is
-**PROPOSED** until Rick ratifies it, before EUP-4 runs — setting a
-threshold after seeing the numbers is the failure this section exists to
-prevent. Rick ratified the set as written on 2026-11-13. The Tail's `k`
-stays his, provisional at 1 on the 95th-percentile block, and needs no
+The instruments in `--eup4` print measures and leave grading to Rick
+([EUP-4 prep 2](ECONOMICS_SIM_PRODUCTION_REBASE.md) §5.32). The new
+joint reading for goal 6 still needs instrumentation. Rick ratified
+the original set on 2026-11-13 and restated goal 6 on 2026-12-22.
+Keep April's figures where they still apply. New thresholds remain
+**PROPOSED** until Rick ratifies them before the run. Where a target
+remains unset, print the measure and leave the comparison open.
+The Tail's `k` stays his, provisional at 1 on the 95th-percentile block, and needs no
 ruling before EUP-4 runs (Rick, 2026-12-03).
 
 | Design goal (`DESIGN_CONCEPTS.md` §1) | Measured as | April's figure | Criterion |
@@ -320,7 +319,7 @@ ruling before EUP-4 runs (Rick, 2026-12-03).
 | 2. Long-run security budget | Miner income (reward + kept fees) per block, by year; the tail era's share that is fee. Instrument: `--miner-income` (EI-1) | Miner income ≥ 85 % of no-share in year 1, 95 % by year 10 | Holds on the baseline and the boom/bust schedule. **RATIFIED (Rick, 2026-11-13):** no year in which the tail-era miner income falls below the tail subsidy alone |
 | 3. Predictability | Emitted fraction by year; release multiplier's range. Instrument: `--predictability` (EI-2) | 50 % ~year 11, 80 % ~year 25 | The owner's curve test pins April's figures on the neutral trajectory. **RESTATED (Rick, 2026-11-17):** on every scenario the emitted fraction by year stays inside the envelope the release rails allow, and total supply is unchanged. The rails alone put the halfway point between about year 8.5 (`M_r` held at 1.3) and year 13.8 (held at 0.8) |
 | 5. Demand-responsive emission | Release multiplier and burn under step, boom/bust and stuffing schedules; the 720 window's step response. Instrument: `--demand-response` (EI-3, with the window-edge stuffer) | M_r in [0.8, 1.3] | **RATIFIED (Rick, 2026-11-13):** a stuffer working the window's edge cannot hold M_r above 1.0 for longer than the window at a cost below the ESR-7 envelope |
-| 6. Self-regulating balance | Staker yield; A1 clearance; onset year; coverage | Staker yield 4–6 % years 1–5, ~1.7 % at year 10 | **RATIFIED (Rick, 2026-11-13):** yields within a factor of two of April's in years 1–10; A1 flat-25 clearance ≥ 1 through year 20 at 10 % on the baseline |
+| 6. Sustained three-way balance (the overarching goal) | Miner and staker income, staking fees, holders at each shard age, send cost, demand carried, settling time and gains from padding or archive stuffing | Superseded below | **RESTATED (Rick, 2026-12-22).** Apply all five tests below together each year, on every scenario. Both annual budget targets remain unset. |
 | Capacity (no April row) | Transactions carried per block against demand; years to carry the baseline's 50. Instrument: `--capacity` (EI-4) | — (April assumed blocks carry demand) | **RATIFIED (Rick, 2026-11-13):** the default rung carries the baseline's demand from genesis, or the deviation is a ruled choice |
 | Usability (no April row) | Standard-rung fee for an ordinary transaction, by year | — | **RATIFIED (Rick, 2026-11-06):** the year-1 Standard-rung fee for an ordinary 1-in/2-out transaction is at most **0.05 %** of the year-1 block reward: about 0.496 SKL (496 289 839 atomic) on the design curve, whose year-1 mean block reward is 992.58 SKL (`projected_already_generated` over the first 262 800 blocks, read at `b8b11453e`). The floor is the stuffing criterion, applied in year 1. Set before ESR-10 runs, which prints this fee for every cell |
 | Tail (no April row; ruled a criterion, §3.2) | Per-block fee revenue, median and variance, on the baseline, in the structural arms to about year 135 | — | **RATIFIED except `k` (Rick, 2026-11-13; Rick sets `k`):** at maturity the tail is at least `k` × the median per-block fee revenue, `k ≥ 1`. The tail's ratio of the asymptote per year is read off this table and then ratified. **Basis RULED (Rick, 2026-11-19): the miner's net on both sides** (the tail after the stakers' cut, the fees after the burn). **Starting point PROVISIONAL (Rick, 2026-11-19), set before any run: the 95th-percentile block, `k` = 1.** It is an exploration: a later change to the percentile or to `k` is recorded as an adjustment made after seeing the numbers, with the numbers that prompted it. EUP-4 prep 3 prints the measure gross and net, at the median, 95th and 99th percentile, with the deciles ([`ECONOMICS_SIM_PRODUCTION_REBASE.md`](ECONOMICS_SIM_PRODUCTION_REBASE.md) §5.37) |
@@ -328,6 +327,54 @@ ruling before EUP-4 runs (Rick, 2026-12-03).
 
 Goals 1 (denomination) and 4 (`uint64_t` safety) are code properties, held by
 their own tests, and are not graded here.
+
+**Goal 6 over the life of the chain (Rick, 2026-12-22).** Assess
+[three-way balance](../DESIGN_CONCEPTS.md#1-design-goals) from genesis
+through the ratified horizon of about 135 years. Match miner income,
+staker income and transaction service by scenario, fee arm and year.
+The separate goal 2, capacity and usability rows stand. Goal 6 extends
+the send and capacity checks to every year.
+
+1. **Miners.** Check that miner income meets that year's security budget.
+2. **Stakers.** Check that staker income meets that year's storage budget,
+   covers the chain's own staking fees and supports three market holders
+   at every shard age.
+3. **Transactions.** Check that an ordinary Standard send stays within
+   the usability limit above and the chain carries the demand offered.
+4. **Recovery.** After a demand step, a boom and bust, or a padding
+   run, print the time to settle with all parameters unchanged. Check
+   the first three conditions throughout the disturbance and recovery.
+   A later recovery cannot erase a failure along the way.
+5. **Incentives.** Read the padding and archive-stuffing measures
+   together to check whether any participant can profit by causing
+   another to fail.
+
+The [security and storage budgets](SECURITY_STORAGE_BUDGET.md) define
+the two annual target inputs. The **security budget target** and
+**storage budget target** are both **unset**. Print both incomes and
+leave the budget comparisons ungraded until Rick sets the targets.
+No example from the budget tables supplies a default.
+
+**Report without grading** each year's staker earnings in SKL per
+GB-year after on-chain staking fees and each leg's share of total payout.
+
+**Readings recorded before the restatement.** The current design is
+expected to fall short. On the [N = 90 budget history](data/budget/history.tsv)
+(fixed release, `Current`, `Honest`), stakers received 14.26% of annual
+emission in year 1 and 0.67% in year 30. Their emission per GB-year
+fell from 241,274 SKL to 58.41 SKL over those years.
+Miner emission first fell below the illustrative 0.5% of year-end
+supply in year 43. These are emission-only readings.
+They predate the joint test and exclude fee income.
+
+**SUPERSEDED (Rick, 2026-12-22), former goal 6 row ratified 2026-11-13.** Staker yield had to stay within a factor of two of April's figures in years 1–10 (4–6% in years 1–5 and about 1.7% in year 10). Baseline A1 flat-25 clearance had to reach at least 1 through year 20 at 10%. The row also tracked onset defined by that clearance and coverage.
+
+The yield denominator came from an assumed 5–35% of supply staked.
+Clearance priced storage at a fiat tariff converted at an assumed SKL
+price and charged a 10% annual alternative return. Those inputs were
+ruled out. The row also tested only the staker side of a three-way
+goal. Those two defects prompted this change. No threshold was adjusted
+to fit the earlier results.
 
 ### 4.1 The horizon, and one reading registered before the tables run (2026-10-04)
 
@@ -342,9 +389,12 @@ knee's band, whose high fell to 2,079,614 against a shipped knee of 2,250,000;
 the knee is held, not re-pinned (`docs/FOLLOWUPS.md`).
 
 **Horizon — RATIFIED (Rick, 2026-11-13), a decision about the assessment.** The structural
-questions (onset, fee era, tail) are tail-era questions, and a 60-year run no
-longer sees them. The structural arms run to about 135 years; the remaining
-arms stay at 60. Measured cost on the control arm: the baseline to 135 years
+questions reach the fee and tail eras, beyond year 60. Structural arms
+run to about 135 years. The 60-year limit on the remaining arms still
+applies to the other rows. Goal 6 follows every scenario to about year
+135 or its last valid year.
+
+Measured cost on the control arm: the baseline to 135 years
 is 64 s. The penalty zone is admitted in closed form (§3.2 b), so the fill no
 longer bounds a growth arm's horizon: every scenario's fold cost at 135 years
 is [`ECONOMICS_SIM_PRODUCTION_REBASE.md`](ECONOMICS_SIM_PRODUCTION_REBASE.md)
@@ -355,9 +405,13 @@ emitted, and the sim's supply invariant refuses the fold (§5.28.1).
 runs until it stops. A growth row ends at the supply's break above, at the
 reward's domain edge, or at the horizon (year 135); the economies table
 names which for each seed ([`ECONOMICS_SIM_PRODUCTION_REBASE.md`](ECONOMICS_SIM_PRODUCTION_REBASE.md)
-§5.37.1, its `stops` column). It is not graded against §4's criteria. The
-structural arms carry a per-block fee revenue and variance column for the
-tail criterion (§3.2, 3).
+§5.37.1, its `stops` column).
+
+**Growth exemption narrowed for goal 6 (Rick, 2026-12-22).** Grade goal 6 through the last valid year of every
+scenario, including growth. Flag an incomplete horizon with its last
+valid year and stop reason. Leave missing years ungraded. Growth stays
+an ungraded stress for every other row. The structural arms carry a
+per-block fee revenue and variance column for the tail criterion (§3.2, 3).
 
 Scenario 9 (high history, low activity) is the first of the structural arms.
 It was built to be the fee-era case, and its 60 years no longer reach that

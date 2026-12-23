@@ -1,6 +1,6 @@
 # Shekyl Design Concepts
 
-> **Last updated:** 2026-12-21 (staker pay stated as linear in verified work, with no cap; `2^32` stated as the curve's asymptote throughout)
+> **Last updated:** 2026-12-22 (goal 6 restated as sustained three-way balance)
 
 > **Staking-model correction (2026-07-19).** Earlier revisions of this document
 > described a **passive lock-tier PoS** staking model ("lock SKL for a duration
@@ -116,9 +116,12 @@ Shekyl monetary policy should satisfy six constraints at once:
    - High transaction activity accelerates emission; low activity conserves supply.
    - Gross issuance remains anchored to the curve's asymptote plus the perpetual tail — only the release timeline is elastic, and net supply is bounded in practice by the fee burn (FL-R12′).
 
-6. **Self-regulating economic balance**
-   - Miners, stakers, and transactors should form interlocking constituencies with complementary incentives.
-   - The system should self-stabilize without manual governance intervention.
+6. **Sustained three-way balance (the overarching goal).** The coin
+   sustains its economic relationship over its entire life by balancing
+   fair returns to stakers and miners while facilitating transactions. The
+   three depend on each other, and the balance holds without manual
+   intervention.
+
    - ~~Staking behavior should implicitly govern deflationary parameters.~~
      **Struck (F-D, recorded 2026-10-04):** the `(1 + stake_ratio)` burn term
      that carried this was deleted
