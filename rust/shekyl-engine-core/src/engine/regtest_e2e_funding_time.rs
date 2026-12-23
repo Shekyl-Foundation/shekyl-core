@@ -40,6 +40,9 @@ const FUNDING_NEEDS_BLOCKS: [i64; 3] = [-29110, -29111, -29112];
 const MINE_BATCH: u64 = 16;
 /// Blocks past the scan's lag that the funding may still ask for.
 const BLOCK_MARGIN: u64 = 64;
+/// How many times the fee may move under the request before the walk gives
+/// up: each move costs a round of funding.
+const FEE_MOVES: u32 = 8;
 /// The pause between two reads of the stake.
 const ROUND_PAUSE: Duration = Duration::from_millis(1_500);
 /// How long the stake may take to fund once the chain is deep enough.
@@ -83,7 +86,7 @@ async fn the_funding_step_on_this_host() {
             "acknowledge_non_earning_unbounded": true,
         })
     };
-    let required = match server.call("stake", request("1")) {
+    let mut required = match server.call("stake", request("1")) {
         Err(RpcRefusal {
             code: STAKE_AMOUNT_CANNOT_BOND,
             data: Some(data),
@@ -94,11 +97,26 @@ async fn the_funding_step_on_this_host() {
     fund(&daemon, &server, required).await;
 
     let mut mined = 0u64;
+    let mut fee_moves = 0u32;
     loop {
         match server.call("stake", request(&required.to_string())) {
             Ok(staked) => {
                 assert_eq!(staked["state"], "gathering", "{staked}");
                 break;
+            }
+            // The fee moved while the wallet was funded: the entry names the
+            // new amount, as it would to an operator, who stakes that.
+            Err(RpcRefusal {
+                code: STAKE_AMOUNT_CANNOT_BOND,
+                data: Some(data),
+                ..
+            }) => {
+                let named = amount(&data, "required");
+                assert!(named > required, "a refusal names more: {data}");
+                fee_moves += 1;
+                assert!(fee_moves <= FEE_MOVES, "the fee moved {fee_moves} times");
+                required = named;
+                fund(&daemon, &server, required).await;
             }
             Err(RpcRefusal { code, .. }) if FUNDING_NEEDS_BLOCKS.contains(&code) => {
                 assert!(
