@@ -169,7 +169,7 @@ fn a_cause_and_the_pace_are_said_together() {
         .find("cannot reach the Tor network")
         .expect("the cause");
     let fix = text
-        .find("Check this computer's date and time")
+        .find("Check the date and time on the computer it runs on")
         .expect("the fix, the clock first");
     let stall = text.find("Nothing arrived").expect("the stall");
     assert!(

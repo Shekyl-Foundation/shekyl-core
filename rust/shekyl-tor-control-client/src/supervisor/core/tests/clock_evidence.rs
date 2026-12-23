@@ -60,7 +60,10 @@ fn three_lines_and_three_relays_name_the_clock_and_hold_it() {
     assert_eq!(status.shown, Shown::Degraded);
     assert_eq!(status.respawn_count, 0, "the clock is never a respawn");
     let text = said_of(&status);
-    assert!(text.contains("date or time looks wrong"), "{text}");
+    assert!(
+        text.contains("the date or time on this node's computer looks wrong"),
+        "{text}"
+    );
 }
 
 /// One hostile relay presenting an expired certificate is one relay,
@@ -86,7 +89,7 @@ fn one_relay_or_two_lines_leave_the_blocked_wording() {
     core.on(Input::ExternalBlocked, secs(3));
     let status = core.status();
     assert_eq!(status.cause, Cause::ExternalBlocked, "two lines");
-    assert!(said_of(&status).contains("Check this computer's date and time, then"));
+    assert!(said_of(&status).contains("Check the date and time on the computer it runs on, then"));
 }
 
 /// The evidence must stand inside one window: lines from one stretch do not
