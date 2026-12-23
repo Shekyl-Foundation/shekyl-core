@@ -1891,3 +1891,57 @@ classes; the floor harness refuses to run unless pinned to one CPU
 `0x4341_335f_4d4c_4636`. The fix is checked on fresh seeds (every null below
 4.5, every control above 10) before the floor attempt runs; the x86 run
 uses the same harness.
+
+### Revision 5: the laptop's shake-down and registered attempt 1 on the fixed harness (2026-12-23): PASS
+
+**Status: PASS on the registered signing line.** An agent session on the
+laptop ran it on the maintainer's word, under the device amendment's
+conditions, on the fixed harness. It built a fresh recursive checkout of
+`6dbe00b50043e6c1fe98dae9c3bd7dc5c998e07d`, clean, natively: rustc 1.97.1
+(`x86_64-pc-windows-msvc`, LLVM 22.1.6), release with locked dependencies,
+the workspace's static CRT, no extra RUSTFLAGS, 17:12:52–17:14:02Z, under a
+limited token. Binary SHA-256:
+`afdee8c48763b526ef6bce02f759c6a58cb1bbb6825958d844fe1297eb9e279e`; both
+runs' logs read the same hash back. Each run used logical 4 (affinity `0x10`,
+read back) at Normal priority. Conditions at both ends of both runs: the
+Balanced plan on mains power, Defender's real-time protection on, no browser,
+not elevated.
+
+**The shake-down, not an attempt:** seed `2026122360`, drawn by no earlier
+run, 18:13:49–18:18:20Z, exit 0, `inputs=NOT-REGISTERED`. Valid, and it
+passed: pair 1.64, null 1.45, control 82.70, delta10 314 ns. The ten-second
+monitor took 26 samples of logical 5, at most 0.78 %. Its full output is
+`laptop_reg5_shakedown.txt`.
+
+**Registered attempt 1:** 18:22:21–18:26:42Z, no seed argument,
+`inputs=registered`, exit 0. The two keys matched after 22 candidates, on
+2,526 ExpandS bytes and eight ExpandA rejections; both replicas agreed with
+the library. The four quiet samples before it read Defender 0.1–0.5 % of one
+logical, the machine 0.3–0.7 %, logical 5 at most 0.2 %. The monitor took 25
+samples of logical 5 during the run, at most 0.34 %, so nothing stopped it.
+
+```text
+pass-line=sign-fixed-a-vs-fixed-b max_abs_t=2.42 median_ns=519900
+null=sign-fixed-a-vs-fixed-a-again max_abs_t=2.28
+control=sign-planted-leak planted_ns=2608 max_abs_t=89.67 delta10_ns=291
+result=PASS sign_pair=2.42 sign_null=2.28 sign_control=89.67 delta10_ns=291 information_composed_pair=2.75 information_keygen_pair=2.01
+```
+
+Read in the registered order: every check held in every comparison; the
+control exceeds 10; the null is below 4.5; the signing pair is below 4.5.
+**PASS.** Each comparison returned all 50,500 calls and verified all 790
+retained results, with no malformed hint sections.
+
+The stated sensitivity is delta10 291 ns, about 0.056 % of the signing
+median. The pass says nothing below that bound. Information, outside the
+registered line: the composed pair reads 2.75 and the key-generation pair
+2.01. The fix's own check holds in both runs: every null is below 4.5
+(attempt: signing 2.28, composed 1.55, key generation 2.50; shake-down 1.45,
+1.69, 1.42) and every control above 10 (attempt 89.67, 27.08, 68.59;
+shake-down 82.70, 20.32, 98.10). The matched keys' hint counts differ (mean
+38.80 against 37.93); within equal hint counts the pair reads 1.81.
+
+**Captures:** `laptop_reg5_registered_attempt1.txt`,
+`laptop_reg5_shakedown.txt`, `laptop_reg5_rustc_vV.txt` and
+`laptop_reg5_binary_sha256.txt`, with SHA256SUMS. The run's conditions and
+process logs are in the private estate record.
