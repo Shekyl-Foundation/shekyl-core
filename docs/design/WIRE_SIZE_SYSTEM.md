@@ -1,6 +1,6 @@
 # Wire size system: rulings
 
-**Status: OPEN — rulings `WSZ-0`–`WSZ-8` recorded (Rick, 2026-11-20 and 2026-11-21); `WSZ-1` is provisional; every measured figure is unset. Last ruling recorded: 2026-12-22 (the share is every startable command's cap and no longer a check; K is every startable command, 9; the deadlines are read at an N-th of the link's rate, N = K + R; open messages take byte-fair turns; the lease).** The cell codec (slice 1, as of 2026-12-07, #1654) and the receive side (slice 2, as of 2026-12-21) are built in `rust/shekyl-link`. No session uses them yet, and every measured figure is provisional. This is the running record of the round, opened 2026-11-20, that puts one link layer below messages for every connector. The cell layout and the receive-state table that implement these rulings are in [`LINK_LAYER_LAYOUT.md`](LINK_LAYER_LAYOUT.md), draft 3.
+**Status: OPEN — rulings `WSZ-0`–`WSZ-8` recorded (Rick, 2026-11-20 and 2026-11-21); `WSZ-1` is provisional; every measured figure is unset. Last ruling recorded: 2026-12-22 (the share is every startable command's cap and no longer a check; K is every startable command, 9; the deadlines are read at an N-th of the link's rate, N = K + R; open messages take byte-fair turns; the lease).** The cell codec (slice 1, as of 2026-12-07, #1654) and the receive side (slice 2, as of 2026-12-21) are built in `rust/shekyl-link`. The session reads and sends through them (slice 3, as of 2026-12-23). Every measured figure is provisional. This is the running record of the round, opened 2026-11-20, that puts one link layer below messages for every connector. The cell layout and the receive-state table that implement these rulings are in [`LINK_LAYER_LAYOUT.md`](LINK_LAYER_LAYOUT.md), draft 3.
 
 **Identifier family:** `WSZ-`, registered at birth (rule 194) in [`IMPLEMENTATION_INDEX.md`](IMPLEMENTATION_INDEX.md) §2. `WSZ-0`–`WSZ-8` are the rulings below. `CBS-` identifiers are [`COVER_BY_SHAPE.md`](COVER_BY_SHAPE.md)'s.
 
@@ -209,4 +209,4 @@ Items 2, 3, 4, 6 and 7 ruled; item 1 fell away with item 3; item 5 closed by ite
 
 ## Open
 
-The deadline figures (`BA-T52`) and F, which the platform tests set (`WSZ-8` step 5). Next in the build is request ids through the session and chain sync (`WSZ-8` step 3).
+The deadline figures (`BA-T52`) and F, which the platform tests set (`WSZ-8` step 5). Request ids through the session and chain sync are built (`WSZ-8` step 3, as of 2026-12-23). Next in the build is the byte-fair send scheduler (`WSZ-7`).
