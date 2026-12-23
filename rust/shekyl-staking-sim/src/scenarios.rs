@@ -181,46 +181,13 @@ pub struct SimConfig {
     /// stays short: a **graceful loud failure** (the fee market cannot fund the deep
     /// history; a higher terminal subsidy or the foundation floor is required).
     pub budget_ceiling: f64,
-    /// **Price-coupling / death-spiral strength.** A deep retrieval shortfall lifts every
-    /// actor's effective reservation by `price_coupling · shortfall` (lost trust ⇒
-    /// expected token depreciation ⇒ higher opportunity cost ⇒ more exit ⇒ worse
-    /// coverage). `0.0` ⇒ no coupling. The L13 question is whether the adaptive servo
-    /// damps this loop (bounded) or it runs away (priority-1 durability failure).
-    pub price_coupling: f64,
-    /// **Fiat flow cost (P2 / second death-spiral leg).** When on, the per-actor flow
-    /// expenses are fiat-denominated and divided by `token_price` in the exit APR
-    /// (`apr = R/B − K/B − F/(B·p)`; the capital carry `K` stays in tokens, P11), so a
-    /// low/falling price raises the real flow-cost drag and can force exit with **no**
-    /// trust-loss trigger. Off ⇒ token-denominated flow cost (the price cancels; every
-    /// pre-P2 scenario), byte-identical.
-    pub flow_cost_fiat: bool,
-    /// Initial token price (fiat per token) used when `flow_cost_fiat`. `1.0` ⇒ the fiat
-    /// flow cost equals the token-denominated one (the cancellation case).
-    pub token_price: f64,
-    /// Per-epoch geometric decay of the token price toward `price_floor` — a *static*
-    /// price decline independent of coverage trust (isolates the level channel from the
-    /// expectation channel). `0.0` ⇒ constant price.
-    pub price_decay: f64,
-    /// Terminal token price the decay approaches.
-    pub price_floor: f64,
-
-    // L17 black-swan / acute-shock axis (inert when `shock_at == 0`). The L13/P2
-    // machinery stresses *gradual* declines (geometric subsidy/price decay); real
-    // crises are step discontinuities: March-2020 / FTX-class price gap-downs,
-    // 2008-class flight-to-liquidity (outside yields spike), custody-collapse
-    // contagion (a cohort of participants vanishes overnight), and LUNA-class
-    // compound events. One epoch, several channels at once.
+    /// Historical reservation adjustment per unit of coverage shortfall.
+    pub shortfall_coupling: f64,
+    /// Conditional one-off voluntary exit, applied to bonded holders only.
+    pub departure_share: Option<f64>,
     /// Epoch at which the acute shock fires. `0` ⇒ no shock (every prior scenario,
     /// byte-identical).
     pub shock_at: usize,
-    /// One-time multiplicative step on the token price at the shock epoch (e.g.
-    /// `0.25` = a −75 % gap-down). Bites only with `flow_cost_fiat` (the fiat
-    /// flow-cost leg). `1.0` ⇒ no price leg.
-    pub shock_price_mult: f64,
-    /// Per-epoch geometric recovery of the token price back toward its pre-shock
-    /// level (the V-shaped crash — March-2020 class). `0.0` ⇒ the gap-down is
-    /// permanent (FTX / deep-bear class).
-    pub shock_price_relax: f64,
     /// Multiplier on every actor's reservation yield at the shock — the
     /// flight-to-liquidity leg (outside opportunities suddenly pay more / capital
     /// wants out of risk). `1.0` ⇒ no reservation leg.
@@ -245,7 +212,7 @@ pub struct SimConfig {
     /// ⇒ off. Composes with `shock_exit_frac` (both legs fire if both set).
     pub shock_exit_domains: usize,
     /// **Aftershock** (swan-2 / W3): a second shock epoch re-firing every configured
-    /// shock leg against the survivors (price gaps again, ρ re-steps, exit legs
+    /// shock leg against the survivors (ρ re-steps, exit legs
     /// re-sample the *current* active set). Models the 2022 sequence
     /// (LUNA→3AC→FTX) landing inside the first shock's recovery window. `0` ⇒ off.
     pub aftershock_at: usize,
@@ -386,6 +353,10 @@ pub struct SubClaims {
 pub struct ScenarioResult {
     pub name: String,
     pub axis: String,
+    pub reservation_range_per_epoch: [f64; 2],
+    pub conditional_departure_share: Option<f64>,
+    pub departure_holders: usize,
+    pub departures: usize,
     pub bond_rate: f64,
     pub age_weight: f64,
     pub cap: f64,
@@ -1102,16 +1073,13 @@ pub(crate) fn run_observed(
     // L13 fee-era: the base subsidy decays toward `budget_floor`; the adaptive servo may
     // top it up toward `budget_ceiling`; the realized purse per epoch is tracked here.
     // `signal` is the previous epoch's *serving* deep retrieval shortfall (the trust
-    // proxy) — it drives both the servo (top-up) and the price-coupling reservation bump,
+    // proxy) — it drives both the servo (top-up) and the historical reservation bump,
     // a one-epoch-delayed feedback controller. Inert when `!fee_era`.
     let mut base_budget = cfg.budget;
     let mut signal = 0.0_f64;
     let mut series_fee_budget = Vec::with_capacity(cfg.epochs);
-    // P2: the (exogenous) token price. Decays toward `price_floor` when `price_decay > 0`
-    // (a static price decline, independent of the coverage-trust signal — so the fiat
-    // flow-cost level channel is isolated from the expectation channel). Constant at
-    // `token_price` otherwise; consulted only when `flow_cost_fiat`.
-    let mut tok_price = cfg.token_price;
+    let mut departure_holders = 0;
+    let mut departures = 0;
     // L17 acute shock: multiplicative reservation stress, 1.0 outside a shock. Steps to
     // `shock_rho_mult` at the shock epoch and relaxes geometrically back toward 1.0 at
     // `shock_rho_relax` per epoch (panic subsides; 0.0 = permanent regime change).
@@ -1177,7 +1145,7 @@ pub(crate) fn run_observed(
         // L13 fee-era: shrink the base subsidy toward the terminal floor, then (if the
         // adaptive servo is on) raise the effective purse toward the fee-market ceiling in
         // proportion to last epoch's deep retrieval shortfall. The realized `rp.budget`
-        // drives this epoch's reward share. `res_add` is the price-coupling reservation
+        // drives this epoch's reward share. `res_add` is the historical reservation
         // bump applied at exit. Inert when `!fee_era` (purse stays `cfg.budget`).
         let res_add = if cfg.fee_era {
             base_budget =
@@ -1194,24 +1162,31 @@ pub(crate) fn run_observed(
                 base_budget
             };
             rp.budget = budget_eff;
-            cfg.price_coupling * signal
+            cfg.shortfall_coupling * signal
         } else {
             0.0
         };
 
-        // L17 acute shock: one epoch, up to three channels at once. Price gaps down
-        // (bites via the fiat flow-cost leg), every reservation steps up
-        // (flight-to-liquidity), and/or a cohort of active actors is forced out
-        // instantly (custody collapse — holdings dropped, actors return to the entry
-        // pool). Fires BEFORE entry so the same epoch's dynamics respond. An
-        // aftershock epoch (swan-2 / W3) re-fires every configured leg against the
-        // survivors — price gaps *again*, ρ re-steps, exits re-sample the current
-        // active set.
         let shock_now = cfg.shock_at > 0
             && (ep == cfg.shock_at || (cfg.aftershock_at > 0 && ep == cfg.aftershock_at));
         let mut at_shock = None;
         if shock_now {
-            tok_price *= cfg.shock_price_mult;
+            if let Some(share) = cfg.departure_share {
+                let holders: Vec<_> = (0..world.actors.len())
+                    .filter(|&a| {
+                        world.active[a]
+                            && crate::participation::committed_bond_capital(&world, a, &ap) > 0.
+                    })
+                    .collect();
+                departure_holders = holders.len();
+                departures = (share * holders.len() as f64).round() as usize;
+                // An orderly release locks the bond through cooldown. It never burns it.
+                for i in 0..departures {
+                    let a = holders[i * holders.len() / departures];
+                    let bond = crate::participation::committed_bond_capital(&world, a, &ap);
+                    world.release_exit(a, bond, ap.exit_cooldown_epochs);
+                }
+            }
             rho_shock = cfg.shock_rho_mult;
             if cfg.shock_exit_frac > 0.0 {
                 let active_idx: Vec<usize> = (0..world.actors.len())
@@ -1274,7 +1249,8 @@ pub(crate) fn run_observed(
             // empties here is a foundation-as-sole-source transition (swan-4; see
             // ScenarioResult::deep_extinct_total) that the same-epoch re-seat
             // would otherwise hide from the count.
-            if cfg.shock_exit_frac > 0.0
+            if cfg.shock_exit_frac > 0.
+                || departures > 0
                 || cfg.shock_exit_domains > 0
                 || cfg.shock_exit_top_deep > 0.0
             {
@@ -1293,21 +1269,17 @@ pub(crate) fn run_observed(
                     *acc += n;
                 }
             }
-        } else if cfg.shock_at > 0 && ep > cfg.shock_at {
-            if rho_shock != 1.0 && cfg.shock_rho_relax > 0.0 {
-                rho_shock = 1.0 + (rho_shock - 1.0) * (1.0 - cfg.shock_rho_relax);
-            }
-            // V-shaped price recovery toward the pre-shock level (inert when 0.0 or
-            // when the price never gapped).
-            if cfg.shock_price_relax > 0.0 {
-                tok_price =
-                    cfg.token_price + (tok_price - cfg.token_price) * (1.0 - cfg.shock_price_relax);
-            }
+        } else if cfg.shock_at > 0
+            && ep > cfg.shock_at
+            && rho_shock != 1.0
+            && cfg.shock_rho_relax > 0.0
+        {
+            rho_shock = 1.0 + (rho_shock - 1.0) * (1.0 - cfg.shock_rho_relax);
         }
 
         // L11 entry: trickle inactive actors into the active set (inert when
         // `entry_per_epoch == 0`, i.e. every non-endogenous scenario).
-        let admitted = if cfg.endogenous {
+        let admitted = if cfg.endogenous && !(shock_now && departures > 0) {
             admit_entrants(&mut world, &pp)
         } else {
             0
@@ -1510,24 +1482,12 @@ pub(crate) fn run_observed(
         // who hold no bond) for `patience` consecutive epochs leave and drop their
         // holdings. Realized rewards come from the just-computed `last_eval`. Inert when
         // `!endogenous`.
-        if cfg.price_decay > 0.0 {
-            tok_price = cfg.price_floor + (tok_price - cfg.price_floor) * (1.0 - cfg.price_decay);
-        }
         // End-of-epoch serving view: refreshed after exits when endogenous (the only
         // path that changes holdings between here and epoch end), otherwise the
         // mid-epoch view is still current.
         let mut exit_count = 0;
         let serving_end = if cfg.endogenous {
-            exit_count = process_exits(
-                &mut world,
-                &last_eval,
-                &ap,
-                &pp,
-                res_add,
-                rho_shock,
-                cfg.flow_cost_fiat,
-                tok_price,
-            );
+            exit_count = process_exits(&mut world, &last_eval, &ap, &pp, res_add, rho_shock);
             // swan-2 / W1: re-scan after voluntary exits. Exits land after the
             // per-epoch scan, and next epoch's re-acquisition would hide the
             // orphaning before the next scan runs — without this pass the
@@ -1605,9 +1565,9 @@ pub(crate) fn run_observed(
         }
 
         // L13: record the realized purse and refresh the feedback signal. The signal is an
-        // EMA of the *serving* deep shortfall, not its instantaneous value — trust/price is
+        // EMA of the *serving* deep shortfall, not its instantaneous value — trust is
         // STICKY (it does not snap to "fine" after one good epoch, nor crater after one bad
-        // one). The smoothing is load-bearing: a servo (or depreciation premium) keyed to
+        // one). The smoothing is load-bearing: a servo (or historical reservation bump) keyed to
         // the raw shortfall relaxes the instant coverage is briefly met, which — with
         // rate-limited entry and hysteretic exit — lets the population bleed back down and
         // oscillate; the EMA holds the response across the few epochs entry needs to
@@ -1935,6 +1895,10 @@ pub(crate) fn run_observed(
     ScenarioResult {
         name: cfg.name.clone(),
         axis: cfg.axis.clone(),
+        reservation_range_per_epoch: [cfg.reservation_lo, cfg.reservation_hi],
+        conditional_departure_share: cfg.departure_share,
+        departure_holders,
+        departures,
         bond_rate: cfg.bond_rate,
         age_weight: cfg.age_weight,
         cap: cfg.cap,
@@ -2130,19 +2094,11 @@ pub(crate) fn baseline() -> SimConfig {
         adaptive_share: false,
         share_gain: 0.0,
         budget_ceiling: 0.0,
-        price_coupling: 0.0,
-        // P2: token-denominated flow cost by default (price cancels; every pre-P2
-        // scenario). The fiat-flow-cost scenarios opt in. `token_price = 1.0` keeps the
-        // fiat path identical to the token path even when a scenario flips the flag.
-        flow_cost_fiat: false,
-        token_price: 1.0,
-        price_decay: 0.0,
-        price_floor: 1.0,
+        shortfall_coupling: 0.0,
+        departure_share: None,
         // L17 acute shock: off by default (`shock_at = 0` ⇒ inert, byte-identical).
         // The swan_* scenarios opt in.
         shock_at: 0,
-        shock_price_mult: 1.0,
-        shock_price_relax: 0.0,
         shock_rho_mult: 1.0,
         shock_rho_relax: 0.0,
         shock_exit_frac: 0.0,
@@ -2808,7 +2764,7 @@ pub fn build_scenarios() -> Vec<SimConfig> {
     // fees / a bounded terminal subsidy, so the purse SHRINKS. Mature chain (dynamic full
     // window, deep history present and aging), start at a healthy population, then decay
     // the subsidy toward `budget_floor` and read: (a) does the lean equilibrium thin and
-    // the OLDEST tail go under first (the irreplaceable band)? (b) with price coupling on,
+    // the OLDEST tail go under first (the irreplaceable band)? (b) with shortfall coupling on,
     // does coverage collapse run away (death spiral) or stay bounded? (c) does the
     // adaptive reward-share servo (burn.rs template) damp it, and where does the fee-market
     // ceiling turn damping into a graceful loud failure? (d) the arms are the bare
@@ -2851,8 +2807,8 @@ pub fn build_scenarios() -> Vec<SimConfig> {
         out.push(c);
     }
 
-    // (2) DEATH-SPIRAL: price coupling on, unsustainable floor, NO servo. A deep retrieval
-    // shortfall lifts every reservation (lost trust ⇒ expected depreciation), forcing more
+    // (2) DEATH-SPIRAL: shortfall coupling on, unsustainable floor, NO servo. A deep retrieval
+    // shortfall lifts every reservation in the historical control, forcing more
     // exit, deepening the shortfall. If `fee_deep_under_peak` runs to ~1 and `bondA`
     // collapses, the loop is undamped — a priority-1 durability failure absent a damping
     // mechanism. This is the unmanaged fee-era at the bad end.
@@ -2861,7 +2817,7 @@ pub fn build_scenarios() -> Vec<SimConfig> {
         c.name = "l13_spiral".into();
         c.axis = "fee_spiral".into();
         c.budget_floor = 40.0;
-        c.price_coupling = 0.10;
+        c.shortfall_coupling = 0.10;
         out.push(c);
     }
 
@@ -2875,7 +2831,7 @@ pub fn build_scenarios() -> Vec<SimConfig> {
         c.name = "l13_servo".into();
         c.axis = "fee_servo".into();
         c.budget_floor = 40.0;
-        c.price_coupling = 0.10;
+        c.shortfall_coupling = 0.10;
         c.adaptive_share = true;
         c.share_gain = 8.0;
         c.budget_ceiling = 200.0; // adequate fee-market capacity
@@ -2932,7 +2888,7 @@ pub fn build_scenarios() -> Vec<SimConfig> {
         c.name = format!("l13_ceiling_{label}");
         c.axis = "fee_ceiling".into();
         c.budget_floor = 40.0;
-        c.price_coupling = 0.10;
+        c.shortfall_coupling = 0.10;
         c.adaptive_share = true;
         c.share_gain = 8.0;
         c.budget_ceiling = ceil;
@@ -2995,59 +2951,29 @@ pub fn build_scenarios() -> Vec<SimConfig> {
         out.push(c);
     }
 
-    // --- P2 (flow-cost denomination / second death-spiral leg): is the L13 disposition
-    // complete? The price-coupling insight (token-denominated reward and bond cancel in
-    // the APR ratio, so only *expected depreciation* bites) holds only if EVERY term is
-    // token-denominated. The operational flow cost (bandwidth, storage hardware) is paid
-    // in fiat. With `flow_cost_fiat`, the exit APR is `R/B − K/B − F/(B·p)`: a low/falling price
-    // raises the real flow-cost drag — a LEVEL channel that can ignite exit with NO
-    // trust-loss trigger (`price_coupling = 0`). These scenarios fund the token side
-    // ADEQUATELY (`budget_floor = 100`, the L11 knee) and set `price_coupling = 0`, so any
-    // collapse is the fiat leg alone, not subsidy starvation or expectation feedback.
-    let l13_fiat_base = || {
-        let mut c = l13_base();
-        c.budget_floor = 100.0; // token side sustainable (above the L11 knee)
-        c.price_coupling = 0.0; // NO expectation channel — isolate the level channel
-        c.flow_cost_fiat = true; // flow cost paid in fiat
-        c.token_price = 1.0; // start at parity (fiat cost == token cost)
-        c
-    };
-    // (P2a) CONTROL: fiat flow cost, price stays at parity. `F/(B·1) = F/B`, so this must
-    // reproduce the token-denominated behavior — coverage holds. Confirms the flag is
-    // inert at `p = 1`.
-    {
-        let mut c = l13_fiat_base();
-        c.name = "p2_fiat_stable".into();
-        c.axis = "p2_fiat".into();
-        out.push(c);
-    }
-    // (P2b) FALLING PRICE, no trust trigger: the token loses 75% of its value over the run
-    // (`price_floor = 0.25`) while coverage funding stays adequate and `price_coupling = 0`.
-    // If `fee_deep_under_peak` lights up and `bondA` thins, the fiat drag alone forced exit
-    // — the level channel ignites WITHOUT trust loss, and the L13 disposition is incomplete
-    // (the spiral has two legs, not one).
-    {
-        let mut c = l13_fiat_base();
-        c.name = "p2_fiat_fall".into();
-        c.axis = "p2_fiat".into();
-        c.price_decay = 0.02;
-        c.price_floor = 0.25;
-        out.push(c);
-    }
-    // (P2c) SERVO vs the level channel: the burn.rs servo tops up the *token* purse. Higher
-    // token reward R lifts `R/B` and can offset `F/(B·p)` — but only with enough ceiling
-    // headroom to over-pay the fiat drag. Tests whether the SAME damping apparatus that
-    // caught the expectation channel also catches the level channel, and at what ceiling.
-    {
-        let mut c = l13_fiat_base();
-        c.name = "p2_fiat_fall_servo".into();
-        c.axis = "p2_fiat".into();
-        c.price_decay = 0.02;
-        c.price_floor = 0.25;
-        c.adaptive_share = true;
-        c.share_gain = 8.0;
-        c.budget_ceiling = 400.0; // more headroom than the expectation-channel servo needed
-        out.push(c);
+    // Bracket the fraction of bonded holders that leaves at midlife.
+    // The midpoint is a conditional stress between no departure and all leaving.
+    let departure_shares = [0., 0.5, 1.];
+    for share in departure_shares {
+        for servo in [false, true] {
+            let mut c = l13_base();
+            c.axis = "p2_departure".into();
+            c.name = format!(
+                "p2_departure_{}_{}",
+                share * 100.,
+                if servo { "servo" } else { "bare" }
+            );
+            c.shock_at = c.epochs / 2;
+            c.departure_share = Some(share);
+            c.budget_floor = 100.;
+            c.shortfall_coupling = 0.;
+            if servo {
+                c.adaptive_share = true;
+                c.share_gain = 8.;
+                c.budget_ceiling = 400.;
+            }
+            out.push(c);
+        }
     }
 
     // --- L15 (retrieval availability / correlated failure): coverage ≠ retrieval. Every
@@ -3523,27 +3449,7 @@ pub fn build_scenarios() -> Vec<SimConfig> {
         out.push(c);
     }
 
-    // --- L17: black-swan / acute-shock axis (STAKER_ARCHIVAL_SIM.md §L17). The
-    // L13/P2 layers stress GRADUAL declines (geometric subsidy and price decay);
-    // historical crises are step events. Channel mapping, each grounded in an
-    // observed pattern:
-    //   price gap-down   (shock_price_mult, via the P2 fiat flow-cost leg) —
-    //     BTC −50% in 2 days (2020-03), FTX contagion (2022-11); the live analog is
-    //     Filecoin's provider exodus when FIL fell: fiat opex vs token rewards
-    //     turned negative and providers terminated sectors (SPs 4 100 → ~1 900,
-    //     capacity 17 → 4.2 EiB from 2022-Q3 to 2024-Q4).
-    //   flight-to-liquidity (shock_rho_mult + relax) — the 2008 class: outside
-    //     yields/liquidity preference spike, staked capital's opportunity cost
-    //     jumps as a factor, then subsides (relax) or persists (regime change).
-    //   exit cascade     (shock_exit_frac) — custody collapse: a cohort of
-    //     participants vanishes overnight (FTX-held stakes; exchange-run nodes).
-    //   compound + trust coupling (all three + price_coupling) — the LUNA-class
-    //     event: price, panic, and forced exits land together while the trust
-    //     signal feeds back into reservations.
-    // World: the mature pinned-economics attractor (bond 0.75, g 2.0, ρ=0.02,
-    // budget 100 — bare-lean), healthy at t=0; shock at epoch 120 of 240 so there
-    // is a settled pre-shock baseline and a 120-epoch recovery read. Servo arms
-    // give the L13 adaptive purse a 130 ceiling (the Layer-2 +30 % static image).
+    // L17. Separate departures, slash cascades and historical reservation stresses.
     let swan_base = || {
         let mut c = l11_base();
         c.bond_rate = BOND_FLOOR; // the gate-4 pin (genesis economics, not baseline 2.0)
@@ -3566,49 +3472,18 @@ pub fn build_scenarios() -> Vec<SimConfig> {
         c.share_gain = 8.0;
         c.budget_ceiling = 130.0;
     };
-    // (1) Price gap-down, bare vs servo: −75% step at parity, fiat flow cost.
-    {
-        let mut c = swan_base();
-        c.name = "swan_price_gap".into();
-        c.axis = "swan_price".into();
-        c.flow_cost_fiat = true;
-        c.shock_price_mult = 0.25;
-        out.push(c);
-    }
-    {
-        let mut c = swan_base();
-        c.name = "swan_price_gap_servo".into();
-        c.axis = "swan_price".into();
-        c.flow_cost_fiat = true;
-        c.shock_price_mult = 0.25;
-        swan_servo(&mut c);
-        out.push(c);
-    }
-    // A −75% gap with 4× real flow costs needs ≈4× purse headroom (the P2c
-    // lesson against the gradual fall): give the servo a 400 ceiling and ask
-    // whether the step ignition is also caught when the response CAN scale.
-    {
-        let mut c = swan_base();
-        c.name = "swan_price_gap_servo400".into();
-        c.axis = "swan_price".into();
-        c.flow_cost_fiat = true;
-        c.shock_price_mult = 0.25;
-        swan_servo(&mut c);
-        c.budget_ceiling = 400.0;
-        out.push(c);
-    }
-    // V-shaped crash (March-2020 class): same −75% gap, price recovers toward
-    // parity with a ~14-epoch half-life. Exit patience is 3 epochs, so the
-    // trough WILL evict; the question is whether the attractor pulls the
-    // population back once the price normalizes — transient damage vs ratchet.
-    {
-        let mut c = swan_base();
-        c.name = "swan_price_vshape".into();
-        c.axis = "swan_price".into();
-        c.flow_cost_fiat = true;
-        c.shock_price_mult = 0.25;
-        c.shock_price_relax = 0.05;
-        out.push(c);
+    for share in departure_shares {
+        for ceiling in [None, Some(130.), Some(400.)] {
+            let mut c = swan_base();
+            c.axis = "swan_departure".into();
+            c.name = format!("swan_departure_{}_{ceiling:?}", share * 100.);
+            c.departure_share = Some(share);
+            if let Some(limit) = ceiling {
+                swan_servo(&mut c);
+                c.budget_ceiling = limit;
+            }
+            out.push(c);
+        }
     }
     // (2) Flight-to-liquidity: ρ ×3 panic that subsides (~14-epoch half-life), and
     // a ρ ×2 PERMANENT regime change (the rates-era read).
@@ -3635,35 +3510,28 @@ pub fn build_scenarios() -> Vec<SimConfig> {
         c.shock_exit_frac = frac;
         out.push(c);
     }
-    // (4) The compound black swan: price gap + panic + cascade with the trust
-    // coupling live, bare vs servo. The unmanaged arm is the worst-case read; the
-    // servo arm asks whether the L13 damping apparatus also catches a STEP
-    // ignition (its banked result was against gradual decay).
+    // Compound forced exits, historical reservation shock and trust feedback.
     {
         let mut c = swan_base();
         c.name = "swan_perfect".into();
         c.axis = "swan_combo".into();
-        c.flow_cost_fiat = true;
-        c.shock_price_mult = 0.25;
         c.shock_rho_mult = 2.0;
         c.shock_rho_relax = 0.02;
         c.shock_exit_frac = 0.30;
         c.fee_era = true;
         c.budget_decay = 0.0;
         c.budget_floor = 100.0;
-        c.price_coupling = 0.10;
+        c.shortfall_coupling = 0.10;
         out.push(c);
     }
     {
         let mut c = swan_base();
         c.name = "swan_perfect_servo".into();
         c.axis = "swan_combo".into();
-        c.flow_cost_fiat = true;
-        c.shock_price_mult = 0.25;
         c.shock_rho_mult = 2.0;
         c.shock_rho_relax = 0.02;
         c.shock_exit_frac = 0.30;
-        c.price_coupling = 0.10;
+        c.shortfall_coupling = 0.10;
         swan_servo(&mut c);
         out.push(c);
     }
@@ -3728,11 +3596,6 @@ pub fn build_scenarios() -> Vec<SimConfig> {
     }
 
     // --- swan-3 (W12–W15 wargame response, STAKER_ARCHIVAL_SIM.md §L17 swan-3). The
-    // swan-2 price-row extinctions (vshape 37, servo400 99) were measured BARE-LEAN
-    // (no foundation floor in the swan worlds), so the gate-5
-    // floor-completeness export was sized by inference; and the benign domain results
-    // ran with NO placement-side diversity floor in the model (the L15 machinery is
-    // scoring-only), so they are luck of the bucketing, not a floor working.
     //
     // (3) W15 holder-class-correlated exit: the actors holding the most deep shards
     // exit at once — the honest worst case for the FTX pattern (custody membership
@@ -3747,42 +3610,20 @@ pub fn build_scenarios() -> Vec<SimConfig> {
         out.push(c);
     }
 
-    // --- swan-4 (foundation-retention correction, STAKER_ARCHIVAL_SIM.md §L17
-    // swan-4). The genesis foundation seeds hold COMPLETE trees permanently
-    // (V3_STAKER_ARCHIVAL.md gate-list item 5 — "permanent foundation floor, no
-    // decay_pop withdrawal"; §*Foundation complete-tree seeds*), so a market
-    // holder-set wipe-out is never data loss — it is a transition to
-    // foundation-as-sole-source, and the model's sourceless backfill coincidentally
-    // models the real recovery path (fetch from a public foundation seed) minus its
-    // bandwidth bound. These arms add the bound: `reseed_rate` = network-wide fresh
-    // fetches per epoch of zero-serving-holder shards (this 2026-06 run's
-    // three seats, one seeding flow each ⇒ 3; 12 = 4× provisioning
-    // sensitivity). The protocol does not pin a seat count. The verdict the
-    // price rows should carry is "deep retrieval degraded for X epochs with the
-    // foundation as sole source" (`ssSE`/`ssMxW`/`ssOpn`), not extinction.
-    for (name, rate) in [
-        ("swan4_vshape_reseed3", 3usize),
-        ("swan4_vshape_reseed12", 12),
-    ] {
-        let mut c = swan_base();
-        c.name = name.into();
-        c.axis = "swan4_reseed".into();
-        c.flow_cost_fiat = true;
-        c.shock_price_mult = 0.25;
-        c.shock_price_relax = 0.05;
-        c.reseed_rate = rate;
-        out.push(c);
-    }
-    {
-        let mut c = swan_base();
-        c.name = "swan4_servo400_reseed3".into();
-        c.axis = "swan4_reseed".into();
-        c.flow_cost_fiat = true;
-        c.shock_price_mult = 0.25;
-        swan_servo(&mut c);
-        c.budget_ceiling = 400.0;
-        c.reseed_rate = 3;
-        out.push(c);
+    // Reseeding with slow and fast recovery, plus the high-ceiling servo.
+    for share in departure_shares {
+        for (rate, servo) in [(3, false), (12, false), (3, true)] {
+            let mut c = swan_base();
+            c.name = format!("swan4_departure_{}_reseed{rate}_servo{servo}", share * 100.);
+            c.axis = "swan4_reseed".into();
+            c.departure_share = Some(share);
+            c.reseed_rate = rate;
+            if servo {
+                swan_servo(&mut c);
+                c.budget_ceiling = 400.;
+            }
+            out.push(c);
+        }
     }
 
     // --- L18: HoldingsUpdate release-cooldown reconciliation (genesis friction; R-3).

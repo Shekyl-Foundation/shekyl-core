@@ -40,7 +40,6 @@
 //! forgotten regen cannot silently pass.
 
 use serde::{Deserialize, Serialize};
-use shekyl_economics::params::SCALE;
 use shekyl_economics::{
     base_block_reward, base_emission_at, calc_release_multiplier, neutral_height_reaching,
     params_digest, ClosedShardCount, EconomicParams,
@@ -110,9 +109,9 @@ pub struct RecordedChainFixture {
     /// pass.
     pub params_digest: String,
     pub scenario: String,
-    /// `"live"` when any `records[]` row has `total_staked > 0` and the
-    /// recording used real stake aggregation (G3); `"stub"` otherwise.
+    /// The live engine path uses a synthetic principal solely in this fixture.
     pub staking_state: String,
+    pub principal_source: String,
     pub records: Vec<RecordedRow>,
     pub neutral_milestones: Vec<NeutralMilestone>,
 }
@@ -222,12 +221,9 @@ pub fn record_baseline_fixture() -> RecordedChainFixture {
             // is recorded beside them and is not an operand.
             let ag_start = priced.fee_point.already_generated;
             let circulating = priced.supply.to_raw();
-            let stake_ratio = (config.stake.get_stake_ratio)(block, blocks_per_year, circulating);
-            let total_staked = if stake_ratio > 0 && circulating > 0 {
-                (u128::from(circulating) * u128::from(stake_ratio) / u128::from(SCALE)) as u64
-            } else {
-                0
-            };
+            // Test input for ActivityMetric only. Never feed this principal into a scenario.
+            let total_staked = sim.archival().bond_floor_atomic;
+            assert!(total_staked > 0 && total_staked <= circulating);
             let multiplier = calc_release_multiplier(
                 priced.volume,
                 sim.economic().tx_volume_baseline,
@@ -291,6 +287,7 @@ pub fn record_baseline_fixture() -> RecordedChainFixture {
         params_digest: digest_label(&params_digest(params)),
         scenario: config.name,
         staking_state: staking_state.to_string(),
+        principal_source: "engine test fixture, one market bond floor".to_string(),
         records,
         neutral_milestones,
     }
@@ -313,10 +310,12 @@ mod tests {
 
     #[test]
     fn recorder_marks_staking_live() {
-        // The baseline scenario stakes from year 0, so any row with a
-        // non-zero principal must report `staking_state: "live"` (G3).
+        // Exercise a live ActivityMetric with the labelled fixture principal.
         let fx = record_baseline_fixture();
-        assert!(fx.records.iter().any(|r| r.total_staked > 0));
+        assert!(fx
+            .records
+            .iter()
+            .all(|r| r.total_staked == SimParams::default().archival().bond_floor_atomic));
         assert_eq!(fx.staking_state, "live");
     }
 

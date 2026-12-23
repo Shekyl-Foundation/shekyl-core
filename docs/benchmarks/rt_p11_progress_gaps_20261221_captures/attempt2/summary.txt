@@ -1,0 +1,63 @@
+ERROR attempt2/node/node/serve.tsv: connection 5: progress record 20's flush: Broken pipe (os error 32)
+ERROR attempt2/node/node/serve.tsv: connection 6: progress record 24's flush: Broken pipe (os error 32)
+ERROR attempt2/asia/gaps/client.tsv: sample 1 (asia, ordinary): the answer: the record is short of its length
+ERROR attempt2/oceania/gaps/client.tsv: sample 1 (oceania, ordinary): the answer: the record is short of its length
+ERROR attempt2/uplink/submission/client.tsv: sample 22 (uplink, submission): the answer: the record is short of its length
+arm gaps, leg asia, ordinary: 4 samples, 3 answered
+  waited before an unanswered sample ended: count 1, min 36.750 s, median 36.750 s, p99 36.750 s, max 36.750 s
+  first silence: count 3, min 30.915 s, median 30.920 s, p99 31.366 s, max 31.366 s
+  later gaps: count 342, min 27.534 s, median 30.000 s, p99 30.323 s, max 33.026 s
+  progress records made whole by the same read as the one before: 0
+arm gaps, leg oceania, ordinary: 4 samples, 3 answered
+  waited before an unanswered sample ended: count 1, min 136.392 s, median 136.392 s, p99 136.392 s, max 136.392 s
+  first silence: count 3, min 30.808 s, median 30.951 s, p99 31.045 s, max 31.045 s
+  later gaps: count 342, min 29.768 s, median 29.999 s, p99 30.113 s, max 30.228 s
+  progress records made whole by the same read as the one before: 0
+arm gaps, leg south-america, ordinary: 4 samples, 4 answered
+  first silence: count 4, min 30.737 s, median 30.751 s, p99 31.110 s, max 31.110 s
+  later gaps: count 456, min 28.875 s, median 30.000 s, p99 30.209 s, max 31.242 s
+  progress records made whole by the same read as the one before: 0
+arm gaps, leg uplink, ordinary: 4 samples, 4 answered
+  first silence: count 4, min 30.632 s, median 30.700 s, p99 30.895 s, max 30.895 s
+  later gaps: count 456, min 29.738 s, median 30.000 s, p99 30.115 s, max 30.262 s
+  progress records made whole by the same read as the one before: 0
+arm largest, leg asia, ordinary: 30 samples, 30 answered
+  first silence: count 30, min 32.105 s, median 32.722 s, p99 33.886 s, max 33.886 s
+  later gaps: none
+  progress records made whole by the same read as the one before: 0
+arm largest, leg oceania, ordinary: 30 samples, 30 answered
+  first silence: count 30, min 32.488 s, median 32.784 s, p99 34.049 s, max 34.049 s
+  later gaps: none
+  progress records made whole by the same read as the one before: 0
+arm largest, leg south-america, ordinary: 30 samples, 30 answered
+  first silence: count 30, min 32.112 s, median 32.463 s, p99 34.872 s, max 34.872 s
+  later gaps: none
+  progress records made whole by the same read as the one before: 0
+arm largest, leg uplink, ordinary: 30 samples, 30 answered
+  first silence: count 30, min 31.655 s, median 31.826 s, p99 33.259 s, max 33.259 s
+  later gaps: none
+  progress records made whole by the same read as the one before: 0
+arm submission, leg asia, submission: 30 samples, 30 answered
+  first silence: count 30, min 31.897 s, median 32.534 s, p99 47.673 s, max 47.673 s
+  later gaps: none
+  progress records made whole by the same read as the one before: 0
+arm submission, leg oceania, submission: 30 samples, 30 answered
+  first silence: count 30, min 32.164 s, median 32.593 s, p99 45.230 s, max 45.230 s
+  later gaps: none
+  progress records made whole by the same read as the one before: 0
+arm submission, leg south-america, submission: 30 samples, 30 answered
+  first silence: count 30, min 31.971 s, median 32.210 s, p99 33.524 s, max 33.524 s
+  later gaps: none
+  progress records made whole by the same read as the one before: 0
+arm submission, leg uplink, submission: 30 samples, 29 answered
+  waited before an unanswered sample ended: count 1, min 120.883 s, median 120.883 s, p99 120.883 s, max 120.883 s
+  first silence: count 29, min 31.344 s, median 31.673 s, p99 32.535 s, max 32.535 s
+  later gaps: none
+  progress records made whole by the same read as the one before: 0
+arm gaps: 16 samples, 14 answered, over every leg
+arm largest: 120 samples, 120 answered, over every leg
+arm submission: 120 samples, 119 answered, over every leg
+node: 1892 progress records sent
+  process CPU from the first record sent to the last: 847 ticks, 0.4477 a record
+VOID: arm gaps: fewer than 90 % answered
+VOID: nothing is derived from this attempt

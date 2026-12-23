@@ -11,14 +11,15 @@
 //! the phase writes them, so a host that stops reading is measured on the
 //! socket.
 
-use std::io::{Read, Write};
+use std::io::{ErrorKind, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpStream};
+use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant};
 
 use shekyl_levin::BucketReader;
 use shekyl_p2p_transport::{Initiator, RecvHalf, SendHalf};
 
-use crate::script::{script, AfterHandshake, Phase, PEER_SEND_OVER_DRAIN, SEAM_NETWORK_ID};
+use crate::script::{script, AfterHandshake, Phase, SEAM_NETWORK_ID};
 use crate::transcript::{End, Event, Role, Transcript, TranscriptVersion};
 use crate::Error;
 
@@ -60,6 +61,16 @@ impl Channel {
 
 /// Dial `addr` and run `seed`. The seed is stored on the transcript.
 pub fn run_peer(addr: SocketAddr, seed: u64) -> Result<Transcript, Error> {
+    run_peer_telling(addr, seed, None)
+}
+
+/// [`run_peer`], and tell `answers_read` once every message the script
+/// expects has been read.
+pub(crate) fn run_peer_telling(
+    addr: SocketAddr,
+    seed: u64,
+    answers_read: Option<Sender<()>>,
+) -> Result<Transcript, Error> {
     let plan = script(seed)?;
     let sock = TcpStream::connect_timeout(&addr, PEER_IO_WAIT)?;
     sock.set_read_timeout(Some(PEER_IO_WAIT))?;
@@ -83,8 +94,14 @@ pub fn run_peer(addr: SocketAddr, seed: u64) -> Result<Transcript, Error> {
             &mut events,
         )?;
     }
+    if let Some(answers_read) = answers_read {
+        // A host that already failed has dropped its end, and `finish`
+        // reports why.
+        let _host_gone = answers_read.send(());
+    }
     if plan.after == AfterHandshake::SendOver {
-        std::thread::sleep(PEER_SEND_OVER_DRAIN);
+        // The refusal is the host's cap only while this socket is open.
+        wait_for_close(&mut channel.sock)?;
     }
     let end = if plan.recv_matches(&recv) {
         plan.end
@@ -205,6 +222,28 @@ fn write_wire(
     }
     if note_stall {
         channel.sock.set_write_timeout(Some(PEER_IO_WAIT))?;
+    }
+    Ok(())
+}
+
+/// Read and drop bytes until the host closes, or [`PEER_IO_WAIT`] passes.
+/// A host that accepts the oversized send does not close.
+fn wait_for_close(sock: &mut TcpStream) -> Result<(), Error> {
+    let start = Instant::now();
+    let mut buf = [0u8; PEER_READ_CHUNK];
+    while start.elapsed() < PEER_IO_WAIT {
+        match sock.read(&mut buf) {
+            Ok(0) => return Ok(()),
+            Ok(_) => {}
+            Err(err) => match err.kind() {
+                ErrorKind::Interrupted => {}
+                ErrorKind::ConnectionReset
+                | ErrorKind::ConnectionAborted
+                | ErrorKind::WouldBlock
+                | ErrorKind::TimedOut => return Ok(()),
+                _ => return Err(err.into()),
+            },
+        }
     }
     Ok(())
 }

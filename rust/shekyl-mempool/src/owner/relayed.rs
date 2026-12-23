@@ -28,6 +28,7 @@ use super::reading::{
     scope_of, Answer, Carriage, Facts, FirstReading, KeyedChain, KeyedPool, OwedReply, PoolEvent,
     ProvedReading,
 };
+use crate::departure::Departure;
 use crate::door::Judged;
 use crate::pool::{Admission, Arrival, Step1};
 
@@ -335,7 +336,12 @@ impl Owner {
                     carriage,
                 });
                 if !evicted.is_empty() {
-                    (self.events)(PoolEvent::Departed(evicted.clone()));
+                    (self.events)(PoolEvent::Departed(
+                        evicted
+                            .iter()
+                            .map(|id| (*id, Departure::MadeRoom))
+                            .collect(),
+                    ));
                 }
                 // A refill is admitted shown: the shown set changed now, not
                 // at a fluff event.

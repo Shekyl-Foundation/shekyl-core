@@ -1,0 +1,10 @@
+# start	1797994839855484855
+sample	leg	kind	event	at_ns	bytes	note
+0	south-america	ordinary	connected	1797994842216080275		
+0	south-america	ordinary	error	1797994842836030850		message 2: early eof
+1	south-america	ordinary	connected	1797994844916694390		
+1	south-america	ordinary	error	1797994845327638072		message 2: early eof
+2	south-america	ordinary	connected	1797994847767809002		
+2	south-america	ordinary	error	1797994848219978665		message 2: early eof
+3	south-america	ordinary	connected	1797994851079070341		
+3	south-america	ordinary	error	1797994851626766809		message 2: early eof

@@ -275,7 +275,10 @@ async fn a_long_answer_arrives_whole_after_a_half_close() {
         axum::routing::post({
             let held = Arc::clone(&held);
             move |axum::Extension(watch): axum::Extension<crate::hangup::CallWatch>| async move {
-                let _running = watch.begin(shekyl_rpc_types::method::OnHangUp::Finishes);
+                let _running = watch.begin(
+                    shekyl_rpc_types::method::OnHangUp::Finishes,
+                    shekyl_rpc_types::method::CALL_WITHIN,
+                );
                 held.hold().await;
                 vec![b'x'; REPLY]
             }

@@ -46,6 +46,16 @@ pub enum IoError {
         detail: String,
     },
 
+    /// The file at `P`'s body-store path is not a store
+    /// ([`shekyl_p_store::StoreError::NotAStore`]): it holds nothing, and
+    /// the remedy is to delete it. `detail` names the file, for the log
+    /// only.
+    #[error("persona body store is not a store: {detail}")]
+    BodyStoreNotAStore {
+        /// The store's diagnosis, for the log.
+        detail: String,
+    },
+
     /// A daemon RPC failed. `fault` is what the failure means for the
     /// remedy, classified where it was raised ([`RpcError::fault`]);
     /// `detail` is the failure's own rendering, for the log. It can carry

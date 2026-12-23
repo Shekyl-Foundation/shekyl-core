@@ -1,0 +1,182 @@
+# start	1798008853988122635
+sample	leg	kind	event	at_ns	bytes	note
+0	south-america	submission	connected	1798008860897224745		
+0	south-america	submission	handshaken	1798008862221548439		
+0	south-america	submission	sent	1798008862224561634		
+0	south-america	submission	read	1798008894338052257	529	
+0	south-america	submission	read	1798008926343441181	1058	
+0	south-america	submission	answered	1798008926343561261	1	
+1	south-america	submission	connected	1798008928723782470		
+1	south-america	submission	handshaken	1798008930133979469		
+1	south-america	submission	sent	1798008930134950854		
+1	south-america	submission	read	1798008962234314023	529	
+1	south-america	submission	read	1798008992207662608	529	
+1	south-america	submission	answered	1798008992207711217	1	
+2	south-america	submission	connected	1798008993903953004		
+2	south-america	submission	handshaken	1798008995094476348		
+2	south-america	submission	sent	1798008995095374913		
+2	south-america	submission	read	1798009027207813216	529	
+2	south-america	submission	read	1798009057223527705	529	
+2	south-america	submission	answered	1798009057223580525	1	
+3	south-america	submission	connected	1798009063551071656		
+3	south-america	submission	handshaken	1798009064532718833		
+3	south-america	submission	sent	1798009064533834588		
+3	south-america	submission	read	1798009096625686490	529	
+3	south-america	submission	read	1798009126618867983	529	
+3	south-america	submission	answered	1798009126618921473	1	
+4	south-america	submission	connected	1798009128535780065		
+4	south-america	submission	handshaken	1798009129654772528		
+4	south-america	submission	sent	1798009129655834532		
+4	south-america	submission	read	1798009161750975836	529	
+4	south-america	submission	read	1798009191758494104	529	
+4	south-america	submission	answered	1798009191758567073	1	
+5	south-america	submission	connected	1798009193424142705		
+5	south-america	submission	handshaken	1798009194369597271		
+5	south-america	submission	sent	1798009194370528297		
+5	south-america	submission	read	1798009226812170904	529	
+5	south-america	submission	read	1798009256534111029	529	
+5	south-america	submission	answered	1798009256534162898	1	
+6	south-america	submission	connected	1798009258805374984		
+6	south-america	submission	handshaken	1798009259784609896		
+6	south-america	submission	sent	1798009259785635201		
+6	south-america	submission	read	1798009292068660779	529	
+6	south-america	submission	read	1798009322079055509	529	
+6	south-america	submission	answered	1798009322079118338	1	
+7	south-america	submission	connected	1798009324289869210		
+7	south-america	submission	handshaken	1798009325629955406		
+7	south-america	submission	sent	1798009325631341999		
+7	south-america	submission	read	1798009358352430964	529	
+7	south-america	submission	read	1798009388399237045	529	
+7	south-america	submission	answered	1798009388399287394	1	
+8	south-america	submission	connected	1798009390458967967		
+8	south-america	submission	handshaken	1798009391447223817		
+8	south-america	submission	sent	1798009391448229242		
+8	south-america	submission	read	1798009423993693601	529	
+8	south-america	submission	read	1798009453988595625	529	
+8	south-america	submission	answered	1798009453988658644	1	
+9	south-america	submission	connected	1798009456208822323		
+9	south-america	submission	handshaken	1798009457748578995		
+9	south-america	submission	sent	1798009457749596990		
+9	south-america	submission	read	1798009491076585967	529	
+9	south-america	submission	read	1798009521063806919	529	
+9	south-america	submission	answered	1798009521063873549	1	
+10	south-america	submission	connected	1798009523396835892		
+10	south-america	submission	handshaken	1798009524505741857		
+10	south-america	submission	sent	1798009524506789721		
+10	south-america	submission	read	1798009556524922608	529	
+10	south-america	submission	read	1798009586533834855	529	
+10	south-america	submission	answered	1798009586533903985	1	
+11	south-america	submission	connected	1798009588754144921		
+11	south-america	submission	handshaken	1798009589840219298		
+11	south-america	submission	sent	1798009589841178653		
+11	south-america	submission	read	1798009621944944981	529	
+11	south-america	submission	read	1798009651937973867	529	
+11	south-america	submission	answered	1798009651938041416	1	
+12	south-america	submission	connected	1798009653545523999		
+12	south-america	submission	handshaken	1798009654618355216		
+12	south-america	submission	sent	1798009654619227931		
+12	south-america	submission	read	1798009686698196078	529	
+12	south-america	submission	read	1798009716705475323	529	
+12	south-america	submission	answered	1798009716705542032	1	
+13	south-america	submission	connected	1798009718328927437		
+13	south-america	submission	handshaken	1798009719432447293		
+13	south-america	submission	sent	1798009719433396477		
+13	south-america	submission	read	1798009751663735260	529	
+13	south-america	submission	read	1798009781519911495	529	
+13	south-america	submission	answered	1798009781519962995	1	
+14	south-america	submission	connected	1798009783334736010		
+14	south-america	submission	handshaken	1798009784302390603		
+14	south-america	submission	sent	1798009784303392988		
+14	south-america	submission	read	1798009816549804789	529	
+14	south-america	submission	read	1798009846480056018	529	
+14	south-america	submission	answered	1798009846480111777	1	
+15	south-america	submission	connected	1798009849233054939		
+15	south-america	submission	handshaken	1798009850451719180		
+15	south-america	submission	sent	1798009850452630225		
+15	south-america	submission	read	1798009883233967641	529	
+15	south-america	submission	read	1798009913150480677	529	
+15	south-america	submission	answered	1798009913150562777	1	
+16	south-america	submission	connected	1798009915352608741		
+16	south-america	submission	handshaken	1798009916333139861		
+16	south-america	submission	sent	1798009916334073486		
+16	south-america	submission	read	1798009948574248988	529	
+16	south-america	submission	read	1798009978505187874	529	
+16	south-america	submission	answered	1798009978505235993	1	
+17	south-america	submission	connected	1798009980430092428		
+17	south-america	submission	handshaken	1798009981700917536		
+17	south-america	submission	sent	1798009981701874911		
+17	south-america	submission	read	1798010014417527648	529	
+17	south-america	submission	read	1798010044415064195	529	
+17	south-america	submission	answered	1798010044415116965	1	
+18	south-america	submission	connected	1798010046738621626		
+18	south-america	submission	handshaken	1798010047681715827		
+18	south-america	submission	sent	1798010047682693102		
+18	south-america	submission	read	1798010079701349803	529	
+18	south-america	submission	read	1798010109701202310	529	
+18	south-america	submission	answered	1798010109701257770	1	
+19	south-america	submission	connected	1798010111550524265		
+19	south-america	submission	handshaken	1798010112701874174		
+19	south-america	submission	sent	1798010112702735489		
+19	south-america	submission	read	1798010144906572859	529	
+19	south-america	submission	read	1798010174910769144	529	
+19	south-america	submission	answered	1798010174910824523	1	
+20	south-america	submission	connected	1798010177728073862		
+20	south-america	submission	handshaken	1798010179335052798		
+20	south-america	submission	sent	1798010179336133442		
+20	south-america	submission	read	1798010211996427141	529	
+20	south-america	submission	read	1798010242005100204	529	
+20	south-america	submission	answered	1798010242005151353	1	
+21	south-america	submission	connected	1798010244068314310		
+21	south-america	submission	handshaken	1798010245114746171		
+21	south-america	submission	sent	1798010245115829165		
+21	south-america	submission	read	1798010277607295239	529	
+21	south-america	submission	read	1798010307615375122	529	
+21	south-america	submission	answered	1798010307615431832	1	
+22	south-america	submission	connected	1798010309856538903		
+22	south-america	submission	handshaken	1798010311349709497		
+22	south-america	submission	sent	1798010311350650212		
+22	south-america	submission	read	1798010343560390770	529	
+22	south-america	submission	read	1798010373583685024	529	
+22	south-america	submission	answered	1798010373583740624	1	
+23	south-america	submission	connected	1798010375978755229		
+23	south-america	submission	handshaken	1798010377305199315		
+23	south-america	submission	sent	1798010377306120101		
+23	south-america	submission	read	1798010409512875272	529	
+23	south-america	submission	read	1798010439515700635	529	
+23	south-america	submission	answered	1798010439515768894	1	
+24	south-america	submission	connected	1798010441553602291		
+24	south-america	submission	handshaken	1798010442579806633		
+24	south-america	submission	sent	1798010442580741148		
+24	south-america	submission	read	1798010475100121864	529	
+24	south-america	submission	read	1798010505101751711	529	
+24	south-america	submission	answered	1798010505101992860	1	
+25	south-america	submission	connected	1798010506856180711		
+25	south-america	submission	handshaken	1798010507981406263		
+25	south-america	submission	sent	1798010507982961896		
+25	south-america	submission	read	1798010540278184466	529	
+25	south-america	submission	read	1798010570275886470	529	
+25	south-america	submission	answered	1798010570275937890	1	
+26	south-america	submission	connected	1798010572054025042		
+26	south-america	submission	handshaken	1798010573322871628		
+26	south-america	submission	sent	1798010573324020812		
+26	south-america	submission	read	1798010605469654748	529	
+26	south-america	submission	read	1798010635470062397	529	
+26	south-america	submission	answered	1798010635470119157	1	
+27	south-america	submission	connected	1798010637913636770		
+27	south-america	submission	handshaken	1798010639424615091		
+27	south-america	submission	sent	1798010639425436927		
+27	south-america	submission	read	1798010672949049009	529	
+27	south-america	submission	read	1798010703216095136	529	
+27	south-america	submission	answered	1798010703216148726	1	
+28	south-america	submission	connected	1798010705117712664		
+28	south-america	submission	handshaken	1798010705954776712		
+28	south-america	submission	sent	1798010705955590738		
+28	south-america	submission	read	1798010737926342413	529	
+28	south-america	submission	read	1798010767937082771	529	
+28	south-america	submission	answered	1798010767937138481	1	
+29	south-america	submission	connected	1798010769667402026		
+29	south-america	submission	handshaken	1798010770982627489		
+29	south-america	submission	sent	1798010770983614694		
+29	south-america	submission	read	1798010803038323046	529	
+29	south-america	submission	read	1798010833032186046	529	
+29	south-america	submission	answered	1798010833032241146	1	

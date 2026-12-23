@@ -1,0 +1,10 @@
+# start	1797994840719268388
+sample	leg	kind	event	at_ns	bytes	note
+0	asia	submission	connected	1797994842779981842		
+0	asia	submission	error	1797994843453490598		message 2: early eof
+1	asia	submission	connected	1797994845956776701		
+1	asia	submission	error	1797994846658466458		message 2: early eof
+2	asia	submission	connected	1797994849799896814		
+2	asia	submission	error	1797994850438039695		message 2: early eof
+3	asia	submission	connected	1797994852872734709		
+3	asia	submission	error	1797994853416743844		message 2: early eof

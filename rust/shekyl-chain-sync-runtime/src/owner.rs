@@ -101,6 +101,7 @@ use shekyl_runtime::{Pool, RuntimeBudget, ThreadName};
 use shekyl_timing_engine::{Clock, OwnerHandle, Tick};
 use shekyl_transport_layer::{declaration, Assessment};
 use shekyl_types::{BlockHash, BlockHeight, ChainCount, Timestamp};
+use shekyl_warning::{Edge, Weighing};
 use shekyl_wire::{BlockBody, TxBody};
 use tokio::sync::{mpsc, watch};
 use tracing::Instrument;
@@ -117,7 +118,7 @@ use crate::serve::{
 };
 use crate::session::Session;
 use crate::transit::{micros, Transit};
-use crate::warning::{Edge, Warnings};
+use crate::warning::Warnings;
 use shekyl_chain_sync::{
     AheadOfClock, BoundArrival, CapUnread, ClaimError, Command, CommandTables, Declaration, Event,
     Job, Outcome, PeerClaim, Proved, Requesting, SpanOn, Sync as Model, SyncState, SyncView,
@@ -2088,23 +2089,26 @@ where
     /// or ends, publish what they say, and arm the wake that weighs them
     /// again. After everything the owner handles, and at that wake.
     fn publish_warnings(&mut self) {
-        self.publish_clock();
+        let clock_again = self.publish_clock();
         self.publish_view();
-        if let Some(at) = self.warnings.next_wake(self.now()) {
+        if let Some(at) = self.warnings.next_wake(self.now(), clock_again) {
             self.arm_wake(at, Wake::Warnings);
         }
     }
 
     /// Weigh the refusals against the clock as it reads now. A clock that
-    /// does not read says nothing, and what stood stands.
-    fn publish_clock(&mut self) {
+    /// does not read says nothing, and what stood stands. The returned
+    /// interval is how soon that weighing must be repeated while the
+    /// warning stands.
+    fn publish_clock(&mut self) -> Option<Duration> {
         // The clock first: a sleep between the two reads then makes the
         // figure larger for one weighing, and never ends the warning.
         let Ok(wall) = self.executor.wall() else {
-            return;
+            return self.warnings.clock.again();
         };
         let reading = self.clock.behind(self.moment(), wall);
-        match (self.warnings.clock.weigh(reading), reading) {
+        let Weighing { edge, again } = self.warnings.clock.weigh(reading);
+        match (edge, reading) {
             (Some(Edge::Begins), Some(behind)) => tracing::warn!(
                 target: "global",
                 "This computer's clock appears to be about {} behind other nodes' clocks. This node cannot accept new blocks until it is corrected. Check this computer's date and time.",
@@ -2114,13 +2118,16 @@ where
                 target: "global",
                 "This computer's clock no longer appears to be behind other nodes' clocks."
             ),
-            (Some(Edge::Begins) | None, _) => {}
+            // The figure moves at every weighing. The line said that the
+            // clock is behind; Status carries the figure as it stands.
+            (Some(Edge::Begins | Edge::Changed) | None, _) => {}
         }
         self.published.clock_tx.send_if_modified(|current| {
             let moved = *current != reading;
             *current = reading;
             moved
         });
+        again
     }
 
     /// Publish the model's view. The stall is logged once when it sets,
@@ -2159,7 +2166,8 @@ where
             Some(Edge::Over) => {
                 tracing::info!(sessions = view.sessions.len(), "sync is no longer stalled");
             }
-            None => {}
+            // The stall says nothing but that it stands.
+            Some(Edge::Changed) | None => {}
         }
         self.published.view_tx.send_if_modified(|current| {
             if *current == view {

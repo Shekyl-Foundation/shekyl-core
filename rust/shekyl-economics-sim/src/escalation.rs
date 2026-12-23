@@ -161,16 +161,15 @@ impl EscalationCurve {
         staker_pool_share_at(ClosedShardCount::new(n), &self.params).to_raw()
     }
 
-    /// The share as a fraction (for reporting / the fiat conversion in A1).
+    /// The share as a fraction (for reporting).
     #[must_use]
     pub fn share_fraction(&self, n: u64) -> f64 {
         self.share(n) as f64 / SHARE_SCALE as f64
     }
 }
 
-/// The full swept family: every (asymptote × knee) candidate. Stage 3 picks the
-/// winner from the members A1 shows clear (under 0%/yr Kryder) without failing
-/// W9/W10.
+/// Sweep every (asymptote × knee) combination. No storage tariff or
+/// required return selects a member of this family.
 #[must_use]
 pub fn family(run: &SimParams) -> Vec<EscalationCurve> {
     let mut curves = Vec::with_capacity(ASYMPTOTE_BAND.len() * KNEE_BAND.len());

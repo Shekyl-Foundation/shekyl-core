@@ -189,6 +189,12 @@ impl Message {
         Self { phase: Phase::Idle }
     }
 
+    /// No message is open: nothing has been taken since the last one
+    /// closed.
+    pub(crate) fn is_idle(&self) -> bool {
+        matches!(self.phase, Phase::Idle)
+    }
+
     /// Bytes buffered and not sealed. A submission may hold its whole
     /// payload; an ordinary message never holds more than one record.
     /// The stream's tests are the reader; production seals from [`prefix`].

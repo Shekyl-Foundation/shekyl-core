@@ -179,7 +179,7 @@ fn recovery(
         let mut eval = service.settle(&w, &rp, &mut ap, false);
         eval.close_market_prices(&mut w);
         price = super::entry_price(&w, &rp, &eval);
-        process_exits(&mut w, &eval, &ap, &pp, 0., 1., false, 1.);
+        process_exits(&mut w, &eval, &ap, &pp, 0., 1.);
         if copies(&w, group, offline)
             .iter()
             .zip(&required)

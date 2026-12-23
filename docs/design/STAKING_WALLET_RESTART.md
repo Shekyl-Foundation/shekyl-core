@@ -7,10 +7,12 @@ SWR-Q5 open). The maintainer gave this question its own design round
 a startup option ([`SINGLE_STAKE_ENTRY.md`](SINGLE_STAKE_ENTRY.md)
 SV-Q1). Built on Linux: `shekyl-wallet-rpc`'s `wallet-file` and
 `wallet-password-file` open one wallet at start, and the per-user unit
-`contrib/packaging/linux/shekyl-wallet-rpc@.service` runs it (§2.1). The
-macOS launchd agent and the Windows per-user task are not built and are
-due at the alpha.14 cut (ruled 2026-12-16, SWR-Q1); the one FOLLOWUPS
-row names what is left.
+`contrib/packaging/linux/shekyl-wallet-rpc@.service` runs it (§2.1). On
+Windows the server's owner-only listener is built (§2.3). The macOS
+launchd agent and the Windows per-user task are not built; they are held
+until the staking service round's STS-Q1 is ruled
+([`STAKING_SERVICE.md`](STAKING_SERVICE.md) STS-Q2; Rick, 2026-12-23),
+and the one FOLLOWUPS row names what is left.
 
 **Ground:** `shekyl-core` `feat/single-stake-entry` at `3c4cdfc28b`.
 Every `file:line` below was read at that commit.
@@ -77,6 +79,33 @@ never was. A launch staked; it did not reopen the stake it had made.
 
   **RULED (Rick, 2026-12-16).** Both are a goal of the alpha.14 cut:
   staking ships on every platform the wallet does.
+
+  **RULED (Rick, 2026-12-23).** The staking service round
+  ([`STAKING_SERVICE.md`](STAKING_SERVICE.md)) may replace the wallet as
+  the staker, so until its STS-Q1 is ruled only what every design needs
+  is built (STS-Q2). On Windows that is the server's owner-only listener
+  on this account's pipe for the network (§2.3): a standalone wallet
+  server needs it whether or not it stakes (STS-F7). The stop without a
+  console, the macOS agent, the Windows task, their install words and
+  the upgrade are held.
+
+  **RULED AND HELD (Rick, 2026-12-23).** Nothing below is built. Each
+  stands if the per-user task goes ahead:
+  - The task has one action. Its start runs every check
+    `--config-verify` runs before it binds, with a test for each
+    refusal. Two actions, a verify and then a start, cannot hold that
+    order: Task Scheduler ran a task's second action 70 ms after its
+    first exited with a failure status, and the task's result was the
+    second's (measured on a Windows Server 2025 host, 2026-12-23).
+  - The installer stops the wallet through the Restart Manager and never
+    restarts it that way: the task's repetition (SWR-Q4) restarts the
+    wallet.
+  - The task is registered with `schtasks.exe /XML`, by its absolute
+    path in `System32`, and read back.
+  - The GUI refuses a wallet the task holds, in new words.
+  - The install words are not `staking service`.
+  - The socket path's length check is shared, and runs inside
+    `--config-verify`.
 - **SWR-Q2 — where an unattended open gets its password.** The candidates
   are a mode-checked `wallet-password-file` (the IG-Q24 shape the CLI
   already has), the operating system's per-user key store, or an open
@@ -117,6 +146,9 @@ never was. A launch staked; it did not reopen the stake it had made.
   bring the full key back briefly when a signature is due, from somewhere
   the host cannot read on its own. Both start with the key layout check
   this question already owes.
+
+  The staking service round, opened 2026-12-23, may replace this
+  downgrade ([`STAKING_SERVICE.md`](STAKING_SERVICE.md), STS-Q1).
 - **SWR-Q4 — what a crash loop does.** The restart policy, and how a
   wallet that fails to open on every restart (a bad password file, a
   locked file, a refused network) is made visible rather than retried
@@ -126,15 +158,29 @@ never was. A launch staked; it did not reopen the stake it had made.
   manager owns the restart policy, as Tor owns Tor. The binary refuses
   to start with a distinct exit code and names the cause; retrying and
   stopping are the platform's job. On Linux, `StartLimitBurst` with
-  `StartLimitIntervalSec` ends in a visible failed state. On Windows, the
-  service control manager's failure actions are set to take no action
-  after the third failure. On macOS, launchd has no "give up after N"
-  (`KeepAlive` restarts forever, throttled), so the signal there is the
-  exit code and its log line.
+  `StartLimitIntervalSec` ends in a visible failed state. On Windows the
+  wallet is a per-user scheduled task, never a service
+  ([`WINDOWS_WALLET_SUPPORT.md`](WINDOWS_WALLET_SUPPORT.md) WP-D7), and
+  Task Scheduler's restart on failure does not restart a task whose
+  program exits with a failure status: tasks that exited 4 and 130 each
+  ran once and were not started again in four minutes (measured on a
+  Windows Server 2025 host, 2026-12-23). On macOS, launchd has no "give
+  up after N" (`KeepAlive` restarts forever, throttled), so the signal
+  there is the exit code and its log line.
+
+  **RULED AND HELD (Rick, 2026-12-23).** Not built; it stands if the
+  per-user task goes ahead (SWR-Q1, 2026-12-23). The task repeats every
+  minute with `IgnoreNew`, so a wallet that exited is started again
+  within a minute and a running one is left alone, and a stop disables
+  the task before it stops the wallet, so the repetition does not start
+  it again. The task's last result and the log file are the signal.
 - **SWR-Q5 — what the user is told.** A staking wallet that is closed
   says nothing, because nothing of it runs. How the user learns that
   their stake is not being served (rule 82): at the next open, from the
   daemon, or from the supervisor.
+
+  The staking service round, opened 2026-12-23, may replace this
+  question ([`STAKING_SERVICE.md`](STAKING_SERVICE.md), STS-Q8).
 
 ## 2.1 As built (Linux)
 
@@ -172,6 +218,42 @@ never was. A launch staked; it did not reopen the stake it had made.
   exit 30 seconds later, at most three times in ten minutes
   (`StartLimitBurst=3`, `StartLimitIntervalSec=600`), and then shows as
   failed (SWR-Q4). The launch-recipe gate holds it (check 10).
+
+## 2.2 As built (macOS)
+
+Not built: the launchd agent is held until STS-Q1 is ruled (SWR-Q1,
+2026-12-23).
+
+## 2.3 As built (Windows): the listener
+
+- **The listener.** `shekyl-wallet-rpc --rpc-pipe` listens on this
+  account's named pipe for the network, in place of `rpc-listen`
+  (`INPUT_GRAMMAR.md` §12.4). It is the daemon's owner's leg's mechanism
+  (`RPC_CHANNEL.md` §7.1), one code path for both
+  (`shekyl_rpc_transport::pipe_rendezvous`):
+  - The pipe's name is drawn at random on each start and created with
+    `first_pipe_instance`, so a pipe made in advance under a guessed name
+    has no effect. Its descriptor grants the logon session, not the
+    account ([`WINDOWS_WALLET_SUPPORT.md`](WINDOWS_WALLET_SUPPORT.md)
+    WP-D6), and refuses remote clients.
+  - A record names the pipe and the logon session. It is an owner-only,
+    no-read-up file in `%LOCALAPPDATA%\Shekyl\rendezvous`, named by
+    RT-O10 for the network, with its own format line and pipe prefix, so
+    it is never read as the daemon's. It is published after the pipe
+    exists and removed when a stop begins, before the pipe closes.
+  - Before it publishes, the start dials an existing record: a server
+    that answers refuses this start, so one server serves each network;
+    a record nothing answers is replaced; a record or pipe that fails the
+    peer check is reported and left.
+  - `rpc-pipe` beside `rpc-listen` or `rpc-socket-file` is refused, and
+    elsewhere than Windows it is refused naming the platform.
+- **The client.** `shekyl-cli --wallet-rpc-pipe` reaches that server. It
+  derives the record's path from the account and the network, reads the
+  record on every call, so a restarted server is reached on its new pipe,
+  refuses another sign-in session's record without dialling, and opens
+  the pipe through the peer check before a byte is written.
+- **Held:** the task, a stop without a console, the install words and
+  the upgrade, until STS-Q1 is ruled (SWR-Q1, 2026-12-23).
 
 ## 3. Out of scope
 

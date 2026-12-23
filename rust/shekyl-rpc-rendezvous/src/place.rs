@@ -19,6 +19,12 @@
 //!   [`crate::rendezvous_name`]'s.
 //! - **The record** (Windows): three lines, `shekyl-rendezvous 1`, `pipe
 //!   \\.\pipe\shekyl-owner-<32 hex>` and `session <logon SID>`.
+//! - **A wallet server's record** (Windows): the same three lines under its
+//!   own format line, pipe namespace and file name ([`RecordKind`]), in the
+//!   same directory: `shekyl-wallet-<name>`, `<name>` being the network's
+//!   name for the default instance (`STAKING_WALLET_RESTART.md` §2.3). A
+//!   record is read only as the kind its reader expects, so neither
+//!   program can take the other's pipe for its own.
 //! - **A service's record** (every platform; IG-Q105): format 2, always
 //!   published. `channel` and `bundle` are present only when the channel
 //!   is on, and `view` only when the view listener is on, in the service's
@@ -36,6 +42,55 @@ pub const RECORD_FORMAT: &str = "shekyl-rendezvous 1";
 /// The owner's pipe's namespace prefix; the rest of the name is drawn at
 /// random on each start.
 pub const PIPE_PREFIX: &str = r"\\.\pipe\shekyl-owner-";
+
+/// A wallet server's record's first line: its format and version.
+pub const WALLET_RECORD_FORMAT: &str = "shekyl-wallet-rendezvous 1";
+
+/// A wallet server's pipe's namespace prefix; the rest of the name is drawn
+/// at random on each start. Apart from `shekyl-win-sec`'s in-process
+/// prefix, whose names go on with the account's SID.
+pub const WALLET_PIPE_PREFIX: &str = r"\\.\pipe\shekyl-wallet-server-";
+
+/// Which server a Windows record names. Each kind has its own format line,
+/// pipe namespace and file name, so a reader that expects one kind reads
+/// nothing of the other's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RecordKind {
+    /// A run-as-me daemon's owner's leg (`RPC_CHANNEL.md` §7.1).
+    Owner,
+    /// A wallet server listening on its account's pipe for a network
+    /// (`STAKING_WALLET_RESTART.md` §2.3).
+    WalletServer,
+}
+
+impl RecordKind {
+    /// The record's first line.
+    #[must_use]
+    pub const fn format(self) -> &'static str {
+        match self {
+            Self::Owner => RECORD_FORMAT,
+            Self::WalletServer => WALLET_RECORD_FORMAT,
+        }
+    }
+
+    /// The namespace the record's pipe must be in.
+    #[must_use]
+    pub const fn pipe_prefix(self) -> &'static str {
+        match self {
+            Self::Owner => PIPE_PREFIX,
+            Self::WalletServer => WALLET_PIPE_PREFIX,
+        }
+    }
+
+    /// The record's file name in the account's rendezvous directory.
+    #[must_use]
+    pub fn file_name(self, name: &RendezvousName) -> String {
+        match self {
+            Self::Owner => format!("shekyl-{name}"),
+            Self::WalletServer => format!("shekyl-wallet-{name}"),
+        }
+    }
+}
 
 /// A service's console pipe's namespace prefix (`RPC_CHANNEL.md` RT-O37);
 /// the rest of the name is drawn at random on each start and written in the
@@ -247,10 +302,22 @@ pub fn service_record_at(
 #[must_use]
 pub fn file_name(name: &RendezvousName) -> String {
     if cfg!(windows) {
-        format!("shekyl-{name}")
+        RecordKind::Owner.file_name(name)
     } else {
         format!("shekyl-{name}.sock")
     }
+}
+
+/// Where the wallet server of `network_id` publishes its record in the
+/// account's rendezvous directory `dir`, and where a client reads it: one
+/// per network, under the default instance's name. The server publishes
+/// there and the client reads there, through this one function.
+#[must_use]
+pub fn wallet_record_path(dir: &Path, network_id: &[u8; crate::NETWORK_ID_LEN]) -> PathBuf {
+    dir.join(RecordKind::WalletServer.file_name(&crate::rendezvous_name(
+        network_id,
+        &crate::Instance::Default,
+    )))
 }
 
 /// A service's record's name in the service's rendezvous directory:
@@ -317,40 +384,48 @@ pub fn account_dir(root: &Path) -> PathBuf {
     }
 }
 
-/// A Windows rendezvous record: the pipe the daemon serves its owner on, and
+/// A Windows rendezvous record: the pipe a server serves its account on, and
 /// the logon session that pipe admits.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Record {
-    /// `\\.\pipe\shekyl-owner-<32 hex>`.
+    /// Which server the record names.
+    pub kind: RecordKind,
+    /// The pipe, in its kind's namespace ([`RecordKind::pipe_prefix`]).
     pub pipe: String,
     /// The logon session's SID, as a string.
     pub session: String,
 }
 
 impl Record {
-    /// The record's bytes, as the daemon publishes them.
+    /// The record's bytes, as its server publishes them.
     #[must_use]
     pub fn bytes(&self) -> Vec<u8> {
         format!(
-            "{RECORD_FORMAT}\npipe {}\nsession {}\n",
-            self.pipe, self.session
+            "{}\npipe {}\nsession {}\n",
+            self.kind.format(),
+            self.pipe,
+            self.session
         )
         .into_bytes()
     }
 
-    /// Read a record. `None` for anything that is not one: another format or
-    /// version, a missing line, or a pipe outside the owner's namespace.
+    /// Read a record of `kind`. `None` for anything that is not one: another
+    /// kind, format or version, a missing line, or a pipe outside the kind's
+    /// namespace.
     #[must_use]
-    pub fn parse(bytes: &[u8]) -> Option<Self> {
+    pub fn parse(kind: RecordKind, bytes: &[u8]) -> Option<Self> {
         let text = std::str::from_utf8(bytes).ok()?;
         let mut lines = text.lines();
-        if lines.next()? != RECORD_FORMAT {
+        if lines.next()? != kind.format() {
             return None;
         }
         let pipe = lines.next()?.strip_prefix("pipe ")?.to_owned();
         let session = lines.next()?.strip_prefix("session ")?.to_owned();
-        pipe.starts_with(PIPE_PREFIX)
-            .then_some(Self { pipe, session })
+        pipe.starts_with(kind.pipe_prefix()).then_some(Self {
+            kind,
+            pipe,
+            session,
+        })
     }
 }
 
@@ -464,16 +539,62 @@ mod tests {
     use super::*;
 
     fn record() -> Record {
+        record_of(RecordKind::Owner)
+    }
+
+    fn record_of(kind: RecordKind) -> Record {
         Record {
-            pipe: format!("{PIPE_PREFIX}{}", "ab".repeat(16)),
+            kind,
+            pipe: format!("{}{}", kind.pipe_prefix(), "ab".repeat(16)),
             session: "S-1-5-5-0-123456".to_owned(),
         }
     }
 
     #[test]
     fn a_record_reads_back_as_written() {
-        let r = record();
-        assert_eq!(Record::parse(&r.bytes()), Some(r));
+        for kind in [RecordKind::Owner, RecordKind::WalletServer] {
+            let r = record_of(kind);
+            assert_eq!(Record::parse(kind, &r.bytes()), Some(r));
+        }
+    }
+
+    /// A record is read only as its own kind: a wallet server's is no
+    /// daemon's and a daemon's no wallet server's, whatever the pipe says.
+    /// Red edit: let `parse` accept either format line, and each kind reads
+    /// the other's record.
+    #[test]
+    fn a_record_of_one_kind_is_none_as_the_other() {
+        let owner = record_of(RecordKind::Owner).bytes();
+        let wallet = record_of(RecordKind::WalletServer).bytes();
+        assert_eq!(Record::parse(RecordKind::WalletServer, &owner), None);
+        assert_eq!(Record::parse(RecordKind::Owner, &wallet), None);
+        // Its own format line with the other's pipe is refused too.
+        let crossed = String::from_utf8(wallet)
+            .unwrap()
+            .replace(WALLET_PIPE_PREFIX, PIPE_PREFIX);
+        assert_eq!(
+            Record::parse(RecordKind::WalletServer, crossed.as_bytes()),
+            None
+        );
+    }
+
+    /// The wallet server's record has its own file beside the daemon's, for
+    /// the same network. Red edit: give it the owner's file name, and the
+    /// two programs publish to one path.
+    #[test]
+    fn the_wallet_record_is_not_the_daemons_file() {
+        let id = [7u8; crate::NETWORK_ID_LEN];
+        let dir = Path::new("rendezvous");
+        let wallet = wallet_record_path(dir, &id);
+        let owner = dir.join(file_name(&crate::rendezvous_name(
+            &id,
+            &crate::Instance::Default,
+        )));
+        assert_ne!(wallet, owner);
+        assert!(wallet
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.starts_with("shekyl-wallet-")));
     }
 
     /// Red edit: drop the prefix check, and the pipe outside the owner's
@@ -488,9 +609,13 @@ mod tests {
             good.lines().take(2).collect::<Vec<_>>().join("\n"),
             String::new(),
         ] {
-            assert_eq!(Record::parse(bad.as_bytes()), None, "{bad:?}");
+            assert_eq!(
+                Record::parse(RecordKind::Owner, bad.as_bytes()),
+                None,
+                "{bad:?}"
+            );
         }
-        assert_eq!(Record::parse(&[0xff, 0xfe]), None);
+        assert_eq!(Record::parse(RecordKind::Owner, &[0xff, 0xfe]), None);
     }
 
     fn channel() -> ServiceChannel {

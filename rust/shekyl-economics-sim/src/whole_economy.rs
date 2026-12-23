@@ -105,7 +105,7 @@ const RATCHET_EXCESS_QUARTERS: u64 = 1;
 const QUARTERS: u64 = 4;
 /// The archival age bands' edges, years before the year read: the last
 /// ten years, ten to forty, and older.
-const AGE_BAND_EDGES: [u64; 2] = [10, 40];
+pub(crate) const AGE_BAND_EDGES: [u64; 2] = [10, 40];
 /// The declared sweep of the extra propagation delay per byte, ms/KB: a
 /// transaction its peers already hold up to a cold relay over a 1 Mbit/s
 /// Tor circuit (§5.37, the inclusion column).
