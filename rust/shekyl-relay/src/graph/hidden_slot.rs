@@ -331,9 +331,11 @@ impl Relay {
     /// through to fluff would publish the origin on a clear link.
     pub(super) fn hidden_slot_plan<R: RelayRng + ?Sized>(&mut self, rng: &mut R) -> RelayPlan {
         let (hidden, rest) = self.partitioned_outbound_ids();
-        match self.map.route_local_origin(&hidden, &rest, rng) {
+        let plan = match self.map.route_local_origin(&hidden, &rest, rng) {
             Some(destination) => RelayPlan::OwnEdge(destination),
             None => RelayPlan::NoOwnEdge,
-        }
+        };
+        self.drop_lanes_without_carrier();
+        plan
     }
 }

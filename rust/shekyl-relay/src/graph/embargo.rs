@@ -113,7 +113,7 @@
 //! **Bounded by the pool:** every pool departure releases the state
 //! (`Relay::release`, `DRS_X_STORE_FLIP.md` §2).
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 use std::sync::OnceLock;
 
 use shekyl_draw_rng::RelayRng;
@@ -121,6 +121,7 @@ use shekyl_relay_privacy::params::{carrier, origin_retry_one_in, DandelionParams
 use shekyl_relay_privacy::schedule::{EmbargoTimer, Millis};
 use shekyl_relay_privacy::stem_map::ConnectionId;
 
+use super::lane::{Admit, LaneQueue, Source};
 use super::{embargo_timer, NodeSync, Relay, RelayCarrier, RelayPlan, TxBlob};
 use crate::stem_watch::TxId;
 
@@ -306,114 +307,6 @@ impl Embargoes {
     }
 }
 
-/// The source a waiting stem is queued under.
-///
-/// It is a key and nothing branches on which it is: each source has one
-/// turn in the round and one bound.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(super) enum Source {
-    /// This node. It never departs.
-    Own,
-    /// A session that is open, by its id.
-    Session(ConnectionId),
-    /// Every session that has closed, together. A peer that reconnects
-    /// has a new session, and what its closed ones left waiting is here:
-    /// reconnecting gains it no turn and no room (§12.12).
-    Departed,
-}
-
-/// The stems waiting for one lane: a queue a source, served in turn.
-///
-/// A source is the session a stem arrived on, this node is one source
-/// like any other, and the sessions that have closed are one source
-/// between them ([`Source`]). When the lane is free it takes the oldest
-/// stem of the source whose turn it is, and that source goes to the back
-/// of the ring. A source that queues many stems therefore delays its own
-/// and nobody else's (§12.12).
-#[derive(Debug, Default)]
-pub(super) struct LaneQueue {
-    /// The sources with a stem waiting, in the order their turns come.
-    turns: VecDeque<Source>,
-    /// Each such source's stems, oldest first. No entry is empty.
-    waiting: HashMap<Source, VecDeque<TxId>>,
-    /// The source each waiting stem is queued under.
-    source_of: HashMap<TxId, Source>,
-}
-
-impl LaneQueue {
-    /// How many stems wait, over every source.
-    fn len(&self) -> usize {
-        self.source_of.len()
-    }
-
-    /// How many of `source`'s stems wait.
-    fn of(&self, source: Source) -> usize {
-        self.waiting.get(&source).map_or(0, VecDeque::len)
-    }
-
-    fn contains(&self, tx: &TxId) -> bool {
-        self.source_of.contains_key(tx)
-    }
-
-    /// The stem the lane takes next: the oldest of the source whose turn
-    /// it is.
-    fn next(&self) -> Option<TxId> {
-        let source = self.turns.front()?;
-        self.waiting.get(source)?.front().copied()
-    }
-
-    /// `tx` joins the end of `source`'s stems. A source with nothing
-    /// waiting joins the back of the ring.
-    fn push(&mut self, source: Source, tx: TxId) {
-        let queue = self.waiting.entry(source).or_default();
-        if queue.is_empty() {
-            self.turns.push_back(source);
-        }
-        queue.push_back(tx);
-        self.source_of.insert(tx, source);
-    }
-
-    /// `tx` leaves the queue. Its source keeps its place in the ring
-    /// while it has another stem waiting.
-    fn remove(&mut self, tx: &TxId) -> Option<Source> {
-        let source = self.source_of.remove(tx)?;
-        let queue = self.waiting.get_mut(&source)?;
-        queue.retain(|waiting| waiting != tx);
-        if queue.is_empty() {
-            self.waiting.remove(&source);
-            self.turns.retain(|turn| *turn != source);
-        }
-        Some(source)
-    }
-
-    /// The lane took `tx`: it leaves the queue, and its source's turn is
-    /// spent.
-    fn took(&mut self, tx: &TxId) {
-        let Some(source) = self.remove(tx) else {
-            return;
-        };
-        if let Some(at) = self.turns.iter().position(|turn| *turn == source) {
-            self.turns.remove(at);
-            self.turns.push_back(source);
-        }
-    }
-
-    /// `session` closed: its stems leave their own source, oldest first,
-    /// and its turn goes with them. The caller queues each again under
-    /// [`Source::Departed`], within that source's bound.
-    fn close(&mut self, session: ConnectionId) -> VecDeque<TxId> {
-        let source = Source::Session(session);
-        let Some(stems) = self.waiting.remove(&source) else {
-            return VecDeque::new();
-        };
-        self.turns.retain(|turn| *turn != source);
-        for tx in &stems {
-            self.source_of.remove(tx);
-        }
-        stems
-    }
-}
-
 /// What a poll's embargo and held-origin work produced.
 #[derive(Debug, Default)]
 pub struct EmbargoWork {
@@ -481,18 +374,7 @@ impl Relay {
             self.stem_watch
                 .stemmed(*tx, successor, earlier, source, connector, deadline);
             self.embargoes.leave_lane(tx);
-            let prior_armed = self.embargoes.unsent.get(tx).map(|unsent| unsent.armed_at);
-            self.embargoes.unsent.remove(tx);
-            let alternate = self.map.alternate_for(source, successor);
-            self.embargoes.held.entry(*tx).or_insert_with(|| Held {
-                blob: TxBlob::clone(blob),
-                source,
-                first_successor: successor,
-                alternate,
-                restemmed: false,
-                armed_at: prior_armed.unwrap_or(now),
-                in_flight: None,
-            });
+            self.hold_stem(*tx, blob, source, successor, now);
         }
     }
 
@@ -590,45 +472,11 @@ impl Relay {
             // here only through `lane_lost`.
             return work;
         }
-        let prior_armed = self
-            .embargoes
-            .unsent
-            .remove(&stem.tx)
-            .map(|unsent| unsent.armed_at);
-        let alternate = self.map.alternate_for(stem.source, stem.peer);
-        let earlier = self
-            .embargoes
-            .held
-            .entry(stem.tx)
-            .or_insert_with(|| Held {
-                blob: TxBlob::clone(&stem.blob),
-                source: stem.source,
-                first_successor: stem.peer,
-                alternate,
-                restemmed: false,
-                armed_at: prior_armed.unwrap_or(now),
-                in_flight: None,
-            })
-            .first_successor;
-        if matches!(self.carrier_to(stem.peer), RelayCarrier::Noise { .. }) {
-            let (a_source, in_all) = (self.source_bound(stem.peer), self.lane_total(stem.peer));
-            // A queue is kept only for a successor that has a lane now.
-            let lanes: Vec<ConnectionId> = self.embargoes.lanes.keys().copied().collect();
-            for peer in lanes {
-                if !matches!(self.carrier_to(peer), RelayCarrier::Noise { .. }) {
-                    self.embargoes.lanes.remove(&peer);
-                }
-            }
-            let source = self.queued_under(stem.source);
-            let queue = self.embargoes.lanes.entry(stem.peer).or_default();
-            if !queue.contains(&stem.tx) {
-                if queue.of(source) >= a_source || queue.len() >= in_all {
-                    self.stem_watch.drop_observation(&stem.tx);
-                    self.fire(stem.tx, now, rng, &mut work);
-                    return work;
-                }
-                queue.push(source, stem.tx);
-            }
+        let earlier = self.hold_stem(stem.tx, &stem.blob, stem.source, stem.peer, now);
+        if matches!(self.carrier_to(stem.peer), RelayCarrier::Noise { .. })
+            && self.admit_or_fire(stem.peer, stem.source, stem.tx, now, rng, &mut work)
+        {
+            return work;
         }
         if !self.stem_watch.watches(&stem.tx) {
             let deadline = match self.embargo_draw(stem.peer, now, rng) {
@@ -674,24 +522,99 @@ impl Relay {
         self.embargoes.lanes.remove(&session);
         let lanes: Vec<ConnectionId> = self.embargoes.lanes.keys().copied().collect();
         for lane in lanes {
-            let bound = self.source_bound(lane);
-            let Some(queue) = self.embargoes.lanes.get_mut(&lane) else {
-                continue;
-            };
-            let mut past = Vec::new();
-            for tx in queue.close(session) {
-                if queue.of(Source::Departed) < bound {
-                    queue.push(Source::Departed, tx);
-                } else {
-                    past.push(tx);
-                }
-            }
-            for tx in past {
-                self.stem_watch.drop_observation(&tx);
-                self.fire(tx, now, rng, &mut work);
+            let moved = self
+                .embargoes
+                .lanes
+                .get_mut(&lane)
+                .map(|queue| queue.close(session))
+                .unwrap_or_default();
+            for tx in moved {
+                // `session` has left the registry, so it queues under the
+                // one source every closed session shares.
+                self.admit_or_fire(lane, Some(session), tx, now, rng, &mut work);
             }
         }
         work
+    }
+
+    /// Hold `tx` as a stem to `successor`, keeping a row that already
+    /// exists. Returns the successor the first stem named.
+    fn hold_stem(
+        &mut self,
+        tx: TxId,
+        blob: &TxBlob,
+        source: Option<ConnectionId>,
+        successor: ConnectionId,
+        now: Millis,
+    ) -> ConnectionId {
+        let prior_armed = self
+            .embargoes
+            .unsent
+            .remove(&tx)
+            .map(|unsent| unsent.armed_at);
+        let alternate = self.map.alternate_for(source, successor);
+        self.embargoes
+            .held
+            .entry(tx)
+            .or_insert_with(|| Held {
+                blob: TxBlob::clone(blob),
+                source,
+                first_successor: successor,
+                alternate,
+                restemmed: false,
+                armed_at: prior_armed.unwrap_or(now),
+                in_flight: None,
+            })
+            .first_successor
+    }
+
+    /// Queue `tx` on `lane` under the source `from` names, or fire it when
+    /// that source's bound or the lane's total is taken.
+    ///
+    /// `true` when it fired: the caller returns the work, because a stem
+    /// that fired is not also put under a timer here.
+    fn admit_or_fire<R: RelayRng + ?Sized>(
+        &mut self,
+        lane: ConnectionId,
+        from: Option<ConnectionId>,
+        tx: TxId,
+        now: Millis,
+        rng: &mut R,
+        work: &mut EmbargoWork,
+    ) -> bool {
+        let source = self.queued_under(from);
+        let per_source = self.source_bound(lane);
+        let total = self.lane_total(lane);
+        let decision = self
+            .embargoes
+            .lanes
+            .entry(lane)
+            .or_default()
+            .admit(source, tx, per_source, total);
+        if decision != Admit::Full {
+            return false;
+        }
+        self.stem_watch.drop_observation(&tx);
+        self.fire(tx, now, rng, work);
+        true
+    }
+
+    /// Drop every lane whose successor is no longer a noise carrier.
+    ///
+    /// A stem map redraw is what changes a carrier. What those lanes held
+    /// waits under the timer it already has: the queue was only the order
+    /// a carrier would have sent it in.
+    pub(super) fn drop_lanes_without_carrier(&mut self) {
+        let gone: Vec<ConnectionId> = self
+            .embargoes
+            .lanes
+            .keys()
+            .copied()
+            .filter(|peer| !matches!(self.carrier_to(*peer), RelayCarrier::Noise { .. }))
+            .collect();
+        for peer in gone {
+            self.embargoes.lanes.remove(&peer);
+        }
     }
 
     /// How many of one source's stems may wait for `successor`'s lane.
