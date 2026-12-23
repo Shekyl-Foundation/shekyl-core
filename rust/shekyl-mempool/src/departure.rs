@@ -7,10 +7,13 @@
 //!
 //! Every departure the owner reports carries its reason, so the one place
 //! that tells the operator can count them. A node's log at `info` holds a
-//! count per reason. Each transaction's hash goes at `debug` only, so an
-//! operator's log at the default level never holds a list of hashes and
-//! when the pool dropped them. A mined transaction is the pool's ordinary
-//! leaving and is not counted.
+//! count per reason. A mined transaction is the pool's ordinary leaving and
+//! is not counted.
+//!
+//! The node logs no transaction hashes, at any level: a log that named them
+//! would be a record of which transactions this node held, those in their
+//! stem phase included, and when each left. A send's fate is read from the
+//! wallet's send journal.
 //!
 //! The pool keeps no record of what it dropped, and the RPC says nothing
 //! more about a transaction it no longer holds. A send whose reference block

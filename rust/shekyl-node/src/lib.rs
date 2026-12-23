@@ -1188,14 +1188,9 @@ fn start_pool_owner(
 
 /// Tell the operator why transactions left the pool, and hand back their
 /// hashes for the relay (shekyl-dev #46; Rick, 2026-12-23). A count per
-/// reason at `info`, and each hash at `debug` only: an operator's log at the
-/// default level never holds a list of hashes and when the pool dropped
-/// them. A mined transaction is the pool's ordinary leaving and is not
-/// counted.
+/// reason at `info`; no hash is logged, at any level (`shekyl_mempool::departure`).
+/// A mined transaction is the pool's ordinary leaving and is not counted.
 fn told_departures(left: &[(TxHash, shekyl_mempool::Departure)]) -> Vec<TxHash> {
-    for (txid, why) in left.iter().filter(|(_, why)| why.is_dropped()) {
-        tracing::debug!(target: "txpool", %txid, %why, "a transaction left the pool");
-    }
     if let Some(counts) = shekyl_mempool::departure::tally(left.iter().map(|(_, why)| *why)) {
         tracing::info!(target: "txpool", "the pool dropped transactions: {counts}");
     }

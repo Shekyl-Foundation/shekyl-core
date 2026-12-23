@@ -72,12 +72,13 @@ carries why it left (`shekyl_mempool::Departure`: mined, expired by
 reference age, an input spent by a block, below the fee floor, another
 row's refusal, evicted for the template or for weight, made room, flushed),
 and the node says what was dropped from that one event: a count per reason
-at `info`, each hash at `debug` only, so an operator's log at the default
-level never holds a list of hashes and when the pool dropped them. A mined
-transaction is not counted. The pool keeps no record of what it dropped,
-and the RPC says nothing more of a transaction it no longer holds: a send
-whose reference is too old is ended by the wallet itself (WR-Q3) (Rick,
-2026-12-23; shekyl-dev #46).
+at `info`. A mined transaction is not counted. The node logs no transaction
+hashes, at any level: a log that named them would be a record of which
+transactions this node held, those in their stem phase included, and when
+each left. A send's fate is read from the wallet's send journal. The pool
+keeps no record of what it dropped, and the RPC says nothing more of a
+transaction it no longer holds: a send whose reference is too old is ended
+by the wallet itself (WR-Q3) (Rick, 2026-12-23; shekyl-dev #46).
 
 **Reads.** The pool's state is internal to the owner. A read is a message on the asker's lane, answered with shared immutable data. There is no published copy (RV-5).
 
