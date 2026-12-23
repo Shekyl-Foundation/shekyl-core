@@ -102,9 +102,10 @@ impl Drop for Taken {
         } = lease;
         drop(charge);
         let now = control.now();
+        // The deadlines run again from here. The task arms the first of
+        // them: it waits on the permit this lease holds, which is released
+        // after this, and it arms the link after every read.
         link.lock().receiver.resume(now);
-        // The deadlines run again: the task arms the first of them.
-        link.rearm.notify_one();
         control.held(command, now.saturating_sub(since));
     }
 }

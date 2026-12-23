@@ -39,8 +39,9 @@ pub(crate) fn tick(at: Duration) -> Tick {
 /// One session's link, shared by its task and its handles.
 pub(crate) struct Link {
     state: Mutex<LinkState>,
-    /// Rung when a deadline may have moved off the task: a request was
-    /// registered, or an owner let a lease go. The task re-arms.
+    /// Rung when a deadline moved off the task: a handle registered a
+    /// request. The task re-arms. A lease that drops rings nothing: the
+    /// permit it frees wakes the task, which arms after every read.
     pub(crate) rearm: Notify,
 }
 

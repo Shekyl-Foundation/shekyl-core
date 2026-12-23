@@ -282,13 +282,13 @@ session_test!(
 // the lease drops and the session's own 1002 is a day out, so the close is
 // the wake the task armed when the clock resumed.
 //
-// Two things make the task arm it, each alone enough: the lease's drop
-// rings `rearm`, and the permit the drop frees lets the task parse again,
-// which arms the link after every read.
+// One thing makes the task arm it: the permit the drop frees lets the
+// task parse again, and it arms the link after every read. While a lease
+// is held the task waits on that permit and nowhere else, so no other
+// wake is needed.
 //
-// Red edit: in `Taken`'s drop, do not ring `rearm`, and in
-// `Task::read_loop` do not arm the link after `link::read`. The session
-// then sleeps through the deadline and stays open.
+// Red edit: in `Task::read_loop`, do not arm the link after `link::read`.
+// The session then sleeps through the deadline and stays open.
 session_test!(
     a_reply_deadline_runs_again_from_where_a_dropped_lease_left_it,
     async {
