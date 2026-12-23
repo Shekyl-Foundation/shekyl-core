@@ -496,13 +496,15 @@ stake from the request to the funding (`stake_engine/open_stake.rs`).
   and a sender waits for a place when it is full. Nothing a handler waits
   on waits on the stake engine.
 - **The longest step** (`OW-R2`) is the funding: its proof, its confirmed
-  saves and its submit. On the floor device the proof alone takes 6.05 s
-  for two inputs (`BENCHMARK_ALIGNMENT.md` BA-I98), and it is made again at
-  most `FUNDING_REBINDS` times if the chain reorganizes under the submit.
-  A serving persona's receipt signatures wait behind it, and a fetch gives
-  up after 30 s without progress. The whole step is timed on the floor
-  device with the keys package (`OWNERSHIP_ROUND.md` OW-R5), before the
-  alpha.14 cut.
+  saves and its submit. On the floor device (a Pi 4) it took 4.3 s for a
+  funding of one input and 81 s for one at the input cap (`MAX_INPUTS`,
+  22), almost all of it the proof (`BENCHMARK_ALIGNMENT.md` BA-G13). The
+  proof is made again at most `FUNDING_REBINDS` times if the chain
+  reorganizes under the submit. A serving persona's receipt signatures wait
+  behind the step, and a fetch gives up after 30 s without progress, so the
+  proof leaves the stake engine's mailbox with the keys package: no owner's
+  handler runs a proof (`OWNERSHIP_ROUND.md` `OW-R5`, package 3; Rick,
+  2026-12-23).
 - **An approval is the session's and is not saved.** It covers the amount
   the owner saw. A stake that has come to need more, because fees rose, is
   not funded: it reads `ready` until its owner agrees to the new
