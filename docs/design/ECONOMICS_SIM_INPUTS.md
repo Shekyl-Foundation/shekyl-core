@@ -2,8 +2,8 @@
 
 **Status: OPEN, 2026-12-22.** Audit of the [bond series](ARCHIVAL_BOND_SIZING.md)
 at `5b49e4420a`, including the zero-carry change over `dev` at `dd8b0c451b`.
-This records the inputs to the published runs. The December 19 decisions
-below govern their replacement. They do not change the historical runs.
+This records the inputs to the published runs. The December 22 rulings below
+govern their replacement. They do not change the historical runs.
 
 ## Reading the census
 
@@ -28,7 +28,7 @@ the network requires separate evidence.
 Read at `b69cba2b47` after #1988. This review supersedes the actions
 on all 27 rows marked unsourced in the December 19 inventory below.
 Three assessment inputs come first, thirteen further groups have
-replacements or explicit comparisons, and eleven need decisions.
+replacements or explicit comparisons, and eleven now have rulings below.
 These are instructions for reading the results. No historical run has
 been reclassified as a measurement of the market.
 
@@ -65,23 +65,28 @@ will enter or how long they will stay.
 
 ### Decisions for Rick
 
-None of these numbers is selected for the assessment here. Where a
-historical instrument needs a fixed value to reproduce an old table,
-keep that table conditional until its input is settled.
+**Ruled 2026-12-22.** These dispositions supersede the eleven open
+questions at `e65802318d`. They specify the work still to implement.
+Measure first, derive where possible and report brackets as conditional.
+No finding can depend on a currency conversion or an assumed return.
+For a cost without an internal source, report how much the holder can
+cover in SKL per GB-year. The [budget](SECURITY_STORAGE_BUDGET.md)
+illustrates that calculation. The audit below identifies where a change
+would affect a criterion or a separate result.
 
-| Question | What the answer moves |
+| Group | Disposition |
 | --- | --- |
-| Which incident histories or named stresses should stand for the three-day outage, 12-epoch bad upgrade, two-epoch interruption, annual risk and recovery horizon? | Operator and provider losses and recovery. A frequency is required for an expected loss. |
-| What bundle inclusion trace or delay range should replace half the challenge window, floored at one block? | S `Profile::project_with` sets in-flight work, retries, short draws, pay and egress even under free entry. |
-| What separate storage and response prices, or price ranges, should replace the 1/81 and 80/81 split? | S `Prices::new` still allocates the cost grid with that ratio. Changing issued reads changes seat margin and the entry boundary. A total cost sweep cannot identify the split. |
-| Which posted-capital series should replace the 5–35% stake path where a yield denominator is needed? | Legacy yield and lock comparisons. This schedule does not populate the market. |
-| Should a tail year require more than half its blocks at the tail subsidy? Keep the 1.25× median ratchet and age bands at 10 and 40 years? | Which years, attack sizes and age groups enter comparisons. Report actual shares and crossing heights separately. |
-| Which evidence or range should set A1's two ramp years and A4's two-year replication delay? | The first year entering clearance and the time a stuffer retains the sole-server share. |
-| Which holder history and tariffs should replace six replicas and 0.01 or 0.24 fiat per GB-year? | Storage burden and the comparison with hosted service. The three-holder goal is separate from a count of observed copies. |
-| Which age, replication and holding-size distributions should replace the A3 classes and the A4 replica tail? | Thresholds for claiming, rounding of credited work, total work and the stuffer's share. Linear credit removes the plateau penalty but leaves per-bond rounding. |
-| What should replace or justify A4’s four holdings per attacker bond and 2% annual carry? | The attacker pays carry for the entire horizon. At age zero and one server, linear work is insensitive to grouping. The rate still changes ROI. |
-| What convergence evidence should replace the displaced start ×8 and the 30,000-block trace with 3,000 sampled? | Whether fee oscillation or settling is a transient of the observation window. |
-| Which service objective and measured uptime, latency, read profile and incentive costs should replace the retrieval assumptions? | Availability, audit share and refusal incentives. The incident and service controls cannot establish achieved service quality. |
+| 1. Incidents | Keep outages, upgrades and interruptions as named stresses. Report loss given the event. Retire the annual risk and expected loss without a frequency. |
+| 2. Bundle inclusion | Sweep one block through the full challenge window until a sufficient testnet bundle trace can replace the bracket. |
+| 3. Storage and response | Sweep the entire split. Report each end separately, from disk only to serving only, without assuming a tariff. |
+| 4. Posted capital | Retire the schedule and comparisons that depend solely on it. Derive locked SKL from market holdings and bond floors. See the fixture dependency below. |
+| 5. Time and weight | Print the actual tail share and crossing height. Derive the ratchet step from feasible block weights and age bands from closure history. Seek a ruling on bands only for a graded reading. |
+| 6. Ramp and replication | Sweep the ramp. Bracket replication at once and never, the latter bounding the attacker's gain. |
+| 7. Holders and storage | Use the goal of three holders and sweep the count. Retire fiat tariffs and comparisons. |
+| 8. Archive attacks | Feed A3 and A4 the closure history and holdings at the free-entry boundary for ages, replication and sizes. |
+| 9. Attacker | Use zero carry as the best case and label 2% annual carry as a sensitivity. Sweep one through `MAX_HOLDINGS_SHARDS` per bond. |
+| 10. Fee trace | Lengthen the trace to convergence and print the residual. |
+| 11. Retrieval | Use SV-D11 in [the fetch design](SHARD_VIEW_FETCH.md) and the floor-device measurements from #1967 when available. Bracket the remaining inputs, including uptime. |
 
 **Input for EUP-4 preparation.** Reprice padding under the candidate
 fee form with its consensus minimum and actual split to stakers.
@@ -92,6 +97,130 @@ share makes that increment zero by construction. Separate it from
 the overall return after fees, bond cost and any other resulting pay.
 The old control's late-tail 1.5864 at 512 holdings (Rebase §5.43)
 cannot price the candidate. No candidate run is part of this census.
+
+## Outside-value audit before removal
+
+**SUPERSEDED goal 6 basis (Rick, 2026-12-22).** At the audit head
+`ed1d6b83d4` after #1989 the [umbrella plan](ECONOMY_UMBRELLA_PLAN.md)
+§4 graded both yield and A1 clearance. The former flat-25 test required
+clearance through year 20 at 10%. In E `stage2::a1_year_clearance_ratio` the denominator per
+closed shard-year at that setting is
+
+- `6 × 0.75 × 0.10 = 0.45 SKL` of assumed foregone yield,
+- plus `6 × 3,000,000 × 10⁻¹¹ / 0.10 = 0.0018 SKL` of storage.
+
+The assumed return supplies 99.6% of the denominator. Removing just the
+currency conversion leaves that dependence intact. The native baseline
+lasts ten years. The longer onset fold reuses this same denominator.
+E `engine::run_scenario` also divides annual staker income by the
+assumed stake at the reporting block on the legacy baseline. The
+`--eup4` command includes the High elasticity reading below, but does
+not itself print that legacy yield. The goal 6 restatement in #1995 changes the
+criterion. The old instruments remain in the audited code.
+
+### Reading the removal list
+
+The first eight rows cover every assessment row. Goals 1 and 4 have
+their own code tests outside §4. For the remaining rows the first
+column names the definition and the line in the
+[register](../../rust/xtask/tests/sim_inputs.tsv) **at the audit head**.
+Each line records an item, sometimes with multiple assignments. A formula
+has the lines of its operands. The last column checks §4 and the
+[zone](ZONE_DECISION_TABLE.md), [volume](VOLUME_SIGNAL_DECISION_TABLE.md),
+[fixed release](FIXED_RELEASE_FEES.md), budget, ABS and umbrella texts.
+“None” means no affected result identified in that set. Historical
+citations and common code are distinguished from a current numerical input.
+
+The following output groups recur in the table.
+
+- **Clearance.** E `--stage2` prints A1 flat and candidate minima, funded
+  replicas, best candidate and D2 or uncleared lists. A1-T adds the
+  emission crossover, decade ratios, first shortfall and recovery by
+  rate. The lever comparison adds each minimum, binding onset and
+  sustainable replicas. E `--esr10` prints flat and best onsets and
+  emission, fee and fee share at the selected year. EI-6
+  (`--high-elasticity`, also in `--eup4`) prints those onsets and the
+  selected fee leg and percentage. At a fixed year the purse and miner
+  income are independent. Include the corresponding JSON fields where
+  emitted, seed-spread summaries and narration pins.
+- **Population.** S `scenarios::run_observed` reports the affected
+  scenario's participation and peak, holdings, churn, coverage and
+  extrema before and after exits, reward distribution and dust, depth
+  and cooldown margins, time series and subclaims. Where enabled this
+  includes servo budget and shortfall, shock trough and recovery,
+  extinction, sole-source windows, slashes, retrieval, durability and
+  audit readings. The table names the channels that can change these
+  results. A fixed parameter printed alongside them is not an outcome.
+- **Coupled population.** S `coupled::population` adds settlement and
+  censoring, admissions, exits, coverage by band, projected pairs,
+  service demand, returns, capital deployed, supply locked and domain
+  stresses. Pair counts passed on to the draw-capacity calculation
+  change its projected loads. Counts supplied independently do not.
+
+| Input and register line | Reader path | Printed results affected | Assessment or citation and scope of removal |
+| --- | --- | --- | --- |
+| §4 goal 2, security | EI-1, E `eup4::write_miner_income` from paid emission and retained fees | Annual miner income, fee share and tail income | **No outside input.** The separate annual security target for goal 6 remains unset. |
+| §4 goal 3, predictability | EI-2, E `eup4::write_predictability` | Release range and cumulative emission against the rails | **No outside input.** Uses the issuance curve and block history. |
+| §4 goal 5, demand response | EI-3, E `step_response` and `window_stuffer` | Release, burn, response duration and cost of holding the window above neutral | **No outside input.** The comparison uses relay floors and endogenous fees. |
+| §4 goal 6, three-way balance | Former yield, A1 and onset paths below. The new joint instrument still needs implementation. | Previously yield, clearance, onset and coverage. Now income, fees, holders by age, demand, settlement after shocks and both attacks. | **Yes in the superseded row.** The new definition assumes no outside price. Neither budget target is set. A4 still charges 2% in code and the coupled population still imposes a reservation return. Exclude these settings from the new base. |
+| §4 capacity | EI-4, E `eup4::write_capacity` | First year carrying baseline demand within one transaction per block | **No outside input.** This first qualifying year cannot establish that every later year carries the offered demand. |
+| §4 usability | E `esr10::year_one_standard_fee` | First-year fees divided by carried Standard sends, compared with the usability limit | **No outside input in the fee.** The same report also prints outside-dependent onset columns. Preserve the fee reading. |
+| §4 tail | E `whole_economy` and `whole_economy_report` | Miner net tail over net fee quantiles, fee variance and tail share | **No outside input.** The majority-of-blocks label is a separate classification under ruling 5. This ratio does not read the carry-priced fee horizon. |
+| §4 stuffing | EI-5, E `window_stuffer::write_stuffing_floors` and `miner_stuffer::envelope_at` | Minimum admission cost per archived byte in relay floors by era | **No outside input.** This is independent of A4's bond return. |
+| E `proxy::STORAGE_FIAT_PER_BYTE_YEAR` 10⁻¹¹ per byte-year (0.01 per GB-year), 372 | `redistribution::marginal_cost_skl_per_epoch → score → a2_report` and `proxy::tj_shard_payload_report`, both in stage 2 | A2 cost, margin, UNDER flags, stranded counts and escalation text. A5 honest storage, margin at zero misses, both crossover probabilities, break-even fetch price, risk-only cutoffs and cross-class ratios. | None. A2 work, pre/post shares, reward and scarce dilution survive. A5 slash probabilities and time to slash also have independent uses. |
+| E `redistribution::a2_report` local price 0.10 per SKL, 389 | A2 pre/post scores use this literal separately from the price band | Same A2 cost and stranding columns as above. | None. Changing only the shared price band misses A2. |
+| E `burden::BASE_STORAGE_FIAT_PER_BYTE_YEAR` 10⁻¹¹, 51 | `burden_cost_fiat_per_year` to `stage2::trajectory_from` and `a1_year_clearance_ratio` to `onset`, `esr10` and `eup4` | Three annual burden series and final stall value, plus clearance. The trajectory prices one copy. A1 prices six. | **Former goal 6.** Preserve annual outputs, bytes and closed shards. |
+| E `burden::KryderRate::annual_decline` 0, 10, 25% per year, 52–53 | `storage_fiat_per_byte_year` to both preceding paths | Decline labels and corresponding annual series. Only Stall enters the final headline and clearance. | **Former goal 6 for Stall.** No use of either other rate in the criterion. |
+| E `burden::SKL_FIAT_PRICE_BAND` 0.01, 0.10, 1 per SKL, 57 | Index 1 only in `stage2` A1 and A5, `onset` best selection, year ratios and crossover, hence ESR-10 and EI-6 | Clearance and A5 bond-only and reward-inclusive risk amounts, crossover and risk-only cutoffs. Neither endpoint has a live report reader. | **Former goal 6.** A5's physical quantities survive. |
+| E `proxy::CLOUD_STORAGE_FIAT_PER_BYTE_YEAR` 2.4 × 10⁻¹⁰, 369 | A5 cloud case via `honest_storage_cost_per_epoch` | Cloud storage per epoch and within-class bandwidth/storage ratios. | None. |
+| E `proxy::FETCH_FIAT_PER_BYTE_BAND` 10⁻¹¹ and 10⁻¹⁰ per byte, 371 | A5 `proxy_refetch_cost_per_epoch`, margin, crossover and cloud comparison | Fetch price, refetch bill, margin, both crossover columns and both classes' ratios. The implied break-even fetch price uses storage alone. | None. |
+| E `burden::OPP_COST_RATE_BAND` 2, 5, 10% annually, 54 | A1 and onset paths via `bond_opp_cost_skl`, A2 via its last rate, `fee_horizon::write_report` and `shards_funded_by_tail` via onset and levers | Clearance, A2 cost and stranding, years funded at each volume and fee share and shards funded by the tail. The last two depend on carry even without currency conversion. | **Former goal 6.** Umbrella §§2–3 also cite the F-G binding burden. Fee and burn amounts themselves survive. |
+| E `stage2::A4_OPP_RATE` 2% annually, 516 | A4 stuffing cost over the holding horizon in both credit arms | Bond cost, ROI by holding size, maximising case and decomposition, response ROI, fee multiplier to close and W9 flags. | Separate from §4’s ESR-7 admission envelope. Goal 6 now also reads this attack. Retain 2% as sensitivity only under ruling 9. The current A4 increment is not total padding profit. |
+| S `scenarios::baseline` and `build_scenarios` token price 1, decay 0 or 2% toward 0.25, 960–961 | `p2_fiat_stable`, `p2_fiat_fall`, `p2_fiat_fall_servo` via `run_observed → participation::process_exits → FlowCost::in_tokens` | Population through the exit yield, especially bonded count, servo spend and peak fee-era deep shortfall. At parity division leaves expenses unchanged. | None of the price comparisons. The same exit code handles non-fiat costs. |
+| S `scenarios::build_scenarios` price shock ×0.25, relaxation 0 or 5% per epoch, 961 | Same path for `swan_price_gap`, its two servo cases, `swan_price_vshape`, both `swan_perfect` cases and the three `swan4` reseed cases | Population including the shock and sole-source readings. | None of the price comparisons. The combined stresses also exercise forced exit, reservation, servo and reseeding. |
+| S `scenarios` storage 0.03 per held shard, extra pseudonym 0.05, flat carry 0.03 per bonded shard or split operating expense 0, 944, 948, 950, 960 | `participation::flow_cost` denominates these expenses in fiat only for the preceding two families. Capital in the split arm stays in tokens. | Population through exit and, independently, holding and identity choices. With one identity the extra charge vanishes. | **Mixed.** The same constants serve token-only populations. Remove no shared expense or identity test by implication. |
+| S `scenarios::build_scenarios` reservation per epoch 0, 1, 2, 3, 5, 10, 20%, uniform 0–5%, co-location 0.5, 1, 1.5, 2, 3%, 960–961 | Actor draw and `process_exits` in endogenous L11 and descendants including bootstrap, fee era, A7, P1/P2, retrieval, transport, durability, gate 4 and shocks. `budget_throttle::transfer_template` reuses `l11_bud_b100`. | Population, L11/L13 pins and budget-throttle transfer, depth shortfall, coverage comparisons and flags. | Umbrella §2 names L11 as the coverage mechanism. No such rate is a measured market return. |
+| S `scenarios::build_scenarios` depreciation response 0.10 × shortfall, reservation shock ×2 or ×3 with 0, 2 or 5% relaxation, 960–961 | `run_observed` adds the trust response after multiplying reservation in `process_exits`. L13 spiral, servo and ceiling, `swan_flight`, `swan_regime`, both perfect shocks and `swan2_cascade_rho`. | Population, fee-era and shock readings. The reservation channel works even without fiat conversion. | None of these price or outside-yield shocks. Preserve independent incident arms. |
+| S `coupled::population` reservation 2% per epoch, 699 | `--coupled` series and selected cells through the same exit rule | Coupled population. Turning off carry leaves this threshold in place. | **ABS §12** explicitly reports this condition, including participation and coverage. These cells cannot establish coverage independent of reservation. |
+| S `coupled/fees/free_entry::run` reservation 0 or 2% per epoch, 726 | `--reservation=baseline` affects the worst margin used to bracket entry. The default is zero. | Boundary, size support, goal cost, projected loads and returns at the selected population. It does not deduct a fee from a fixed persona's cash flow. | ABS §§9 and 13 name the sensitivity. Zone §4 uses zero. |
+| S `scenarios::BASELINE_BOND_CARRY / BASELINE_BOND_RATE` = 0.03 / 2 = 1.5% per epoch, 944–945, 953 | `--capital-carry=baseline` via `CapitalCarry::rate` and split carry to agents, exits, budget throttle, coupled runs, persona fees including thin market, and free-entry lifetime accounting | Population and coupled population, throttle results, net, recovery time, return, entry boundary and loads at that boundary. Carry on a fixed balance moves net without changing transaction weight. | **ABS §§11–13** include historical and paired readings. Zero is the default. Retain the named sensitivity. |
+| S flat expense 0.03, 944 | Registered plateau via `arm_defaults`, agent ranking and exits. `clustering::net_value` charges deep holdings separately. | Registered population and pins, clustering holdings, served fraction, depth, value, haircut, steepness, room, redundancy and flip point. | ABS §12 preserves the historical flat control. It is a fixed expense, distinct from a percentage of posted capital. |
+| E `scenarios::default_stake_schedule` 5, 10, 15, 20, 25, 30, 35% of circulating supply, 448 | Scenarios 1–3 and both asserted gate-7 comparators via `engine::run_scenario`. Baseline also feeds `record::record_baseline_fixture` and the engine's `economics_differential` test. | Annual `stake_ratio_pct`, `staker_annual_yield_pct` and final yield text. The recorded chain carries `total_staked`, weighted low/high words and the live/stub marker. The high word stays zero for a u64 principal. Legacy JSON has no derived lock column. | **Former goal 6 and umbrella §3 E.** The engine validates the live fixture and constructs an activity metric from the principal. Burn does not consume stake. Preserve the differential check. |
+| E `scenarios::scenario_4` through `scenario_9` stake closures, 455–460 | Same engine. Stuffing 20%, concentration 30%, mass exit 25% falling to 5% then recovery toward 20%, bootstrap 3/8/12/18/22%, late tail and high history 40%. | Same ratio and yield columns and final yield text. No baseline fixture path. | **Former goal 6 across scenarios.** Separate hard-coded denominators survive deleting only the default schedule. Traffic histories have independent uses. |
+| E `burden::REPLICAS_PER_SHARD` 6, 56 and independent `scenarios::R_FULL` 6, `R_THIN` 4, 443–444 | First feeds A1 storage and locked capital, fee horizon, funded tail and A4 response. Other two feed gate-7 lock models. | Clearance, funded years and shards, A4 response ROI and gate-7 locked supply, ratio and yield. The derived models also print independent byte and closure counts. | **Former goal 6 and mixed results.** Holder counts are structural inputs, not prices. The three-holder goal does not establish observed replication or change A3/A4 distributions automatically. |
+
+### Reproducing the trace
+
+At the audit head the register has 649 E items, 345 S items and 58
+configuration keys. Inspect the values as well as names, including
+nested assignments, closures and anonymous lists. Start with the A2
+import, then follow arithmetic through consumers to the output fields.
+These searches from the repository root expose the register and the
+paths to repeat that review.
+
+```sh
+cut -f1-3 rust/xtask/tests/sim_inputs.tsv
+rg -ni 'fiat|kryder|tariff|storage|fetch|price|annual|opp|rate|cost|yield|carry|reserv|rho|shock|discount|stake|replica|capital|return|interest' rust/xtask/tests/sim_inputs.tsv
+rg -n 'marginal_cost_skl_per_epoch|STORAGE_FIAT|SKL_FIAT|OPP_COST|a1_.*ratio|binding_onsets|legs_at_flat_onset|A4_OPP|REPLICAS_PER_SHARD|get_stake_ratio|total_staked' rust/shekyl-economics-sim/src rust/shekyl-engine-core/src/engine
+rg -n 'flow_cost|in_tokens|tok_price|price_coupling|reservation|rho_shock|process_exits|BOND_CARRY|CapitalCarry|carry[.]|run_observed|transfer_template' rust/shekyl-staking-sim/src
+rg -ni 'yield|onset|clearance|F-G|A[1245]\b|L1[13]|reservation|carry|stake.ratio|coverage|marginal cost' docs/design/{ZONE_DECISION_TABLE,VOLUME_SIGNAL_DECISION_TABLE,FIXED_RELEASE_FEES,SECURITY_STORAGE_BUDGET,ARCHIVAL_BOND_SIZING,ECONOMY_UMBRELLA_PLAN}.md
+```
+
+The census checks literals. The audit traces units and which readers
+actually run. Ordinary unit-test-only values are outside its scope.
+In particular, `cartel::sybil_breakeven_opportunity_rate` solves for
+a rate. The purse fractions and serving split allocate a conditional
+SKL budget. Actor lock anticipation scales storage by duration, and
+the clustering age penalty scales age. None supplies an outside
+investment yield. The miner and staker stake grids split receipts.
+They do not set the circulating-supply denominator.
+
+**Hold before removal.** #1995 must land before the old goal 6 measures
+can go. The other seven assessment rows have no outside-value dependency
+in their graded quantities. Preserve the independent readings in the
+mixed reports, the engine differential and the historical ABS comparisons.
+The combined price and incident stresses need a decision before cutting
+their fiat leg. No assessment result was generated for this trace.
 
 ## December 19 inventory (historical)
 

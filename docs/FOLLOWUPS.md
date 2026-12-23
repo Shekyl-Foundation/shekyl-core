@@ -19,7 +19,7 @@ There is no V3.1 / V3.2 / V3.x release train.
   - Owner: serving lane with settlement, [serve-credit wargames](design/ARCHIVAL_SERVE_CREDIT_SPEC.md) §17 and request rule §5.1
   - Target: pre-genesis
 
-- **Settle the remaining sim inputs (2026-12-22).** The drift check is built. Obtain rulings or evidence for the eleven open groups before treating their conditional outputs as assessment findings. Record a source, sweep or exclusion for each.
+- **Apply the sim input rulings (2026-12-22).** The eleven groups are ruled. Before removing outside values, resolve the [mixed-output dependencies](design/ECONOMICS_SIM_INPUTS.md#outside-value-audit-before-removal) with Rick. Keep conditional readings separate from assessment findings.
   - Owner: economics sim lane with Rick, [input decisions](design/ECONOMICS_SIM_INPUTS.md#decisions-for-rick)
   - Target: pre-genesis
 
