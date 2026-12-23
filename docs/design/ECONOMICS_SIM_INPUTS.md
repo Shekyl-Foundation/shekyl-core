@@ -57,13 +57,13 @@ will enter or how long they will stay.
 | 80 wallets rotated over three capitals | **Sweep** separate small and large marginal markets, plus small entry at the large boundary (ABS §13). | Quote traffic, net and recovery conditionally for each. No weights for a population average. |
 | Six arrivals and three epochs of patience | **Sweep** population on each side of the last paying entrant (S `Market::bracket`, ABS §13). | The economic boundary replaces arrival and exit timing for the support calculation. It says nothing about churn. |
 | 96 epochs and two 24-epoch stability windows | **Sweep** the same boundary and its neighbours (S `Market::report`). | Preserve non-monotone and supply-censored results. The test concerns marginal affordability, with no stability threshold. |
-| 32 floors at 1/16 cost | **Sweep** all 11 S `coupled::COSTS` and report the inverse cost at the goal (ABS §13). | No point sets the expected population or section load. Preserve the old projections as conditional capacity examples. |
-| Cooldown and oldest-band margins of 10% and 5% | **Ruled** goal of three bonded market holders across ages and no pass line (ABS §9, 2026-12-19). | Report the minimum and counts at zero, one and two. The old margins remain diagnostics. |
+| 32 floors at 1/16 cost | **Sweep** all 11 S `coupled::COSTS` and report the inverse cost at the floor (ABS §13). | No point sets the expected population or section load. Preserve the old projections as conditional capacity examples. |
+| Cooldown and oldest-band margins of 10% and 5% | **Floor** of three bonded market holders at every age (ABS §9, 2026-12-23). | Report the minimum and counts at zero, one and two. The old margins remain diagnostics. |
 | Cap 8 and extra pseudonym cost 0.05 | **Production basis** of linear market credit (`credited_work_milli`, Rebase §5.43). | Free entry prices persona transactions directly. The historical split incentive and plateau have no role in the linear base calculation. |
 | Typical two-year life | **Sweep** one, two and five years (S `free_entry::run`, ABS §13). | Compare fee recovery and net at fixed snapshot prices for each life. No duration is an observed lifetime. |
 | 100 co-holders | **Sweep** no recapture, one of 100 and full recapture (E `miner_stuffer::PoolShare`). | Show the attacker's retained fee across the three cases. The middle point supplies no estimate of concentration. |
 
-### Decisions for Rick
+### Input rulings
 
 **Ruled 2026-12-22.** These dispositions supersede the eleven open
 questions at `e65802318d`. They specify the work still to implement.
@@ -82,7 +82,7 @@ would affect a criterion or a separate result.
 | 4. Posted capital | Retire the schedule and comparisons that depend solely on it. Derive locked SKL from market holdings and bond floors. See the fixture dependency below. |
 | 5. Time and weight | Print the actual tail share and crossing height. Derive the ratchet step from feasible block weights and age bands from closure history. Seek a ruling on bands only for a graded reading. |
 | 6. Ramp and replication | Sweep the ramp. Bracket replication at once and never, the latter bounding the attacker's gain. |
-| 7. Holders and storage | Use the goal of three holders and sweep the count. Retire fiat tariffs and comparisons. |
+| 7. Holders and storage | Sweep free entry to derive holders and compare with the floor of three. Retire fiat tariffs and comparisons. |
 | 8. Archive attacks | Feed A3 and A4 the closure history and holdings at the free-entry boundary for ages, replication and sizes. |
 | 9. Attacker | Use zero carry as the best case and label 2% annual carry as a sensitivity. Sweep one through `MAX_HOLDINGS_SHARDS` per bond. |
 | 10. Fee trace | Lengthen the trace to convergence and print the residual. |
@@ -97,6 +97,12 @@ share makes that increment zero by construction. Separate it from
 the overall return after fees, bond cost and any other resulting pay.
 The old control's late-tail 1.5864 at 512 holdings (Rebase §5.43)
 cannot price the candidate. No candidate run is part of this census.
+
+**2026-12-23 amendment.** The 2026-12-19 three-holder goal without a pass
+line is superseded. Three is the minimum at every age. Exclude Foundation
+archives. Report the annual minimum, signed margin above three and count
+of shards below three. Zero margin is the edge. Any reliance on the
+backstop means the economic model failed to support that shard.
 
 ## Outside-value audit before removal
 
@@ -215,12 +221,12 @@ the clustering age penalty scales age. None supplies an outside
 investment yield. The miner and staker stake grids split receipts.
 They do not set the circulating-supply denominator.
 
-**Hold before removal.** #1995 must land before the old goal 6 measures
-can go. The other seven assessment rows have no outside-value dependency
-in their graded quantities. Preserve the independent readings in the
-mixed reports, the engine differential and the historical ABS comparisons.
-The combined price and incident stresses need a decision before cutting
-their fiat leg. No assessment result was generated for this trace.
+**SUPERSEDED hold, 2026-12-23.** #1995 landed. Rick approved the cuts
+traced above. The audit describes the pre-removal code. See Rebase §5.44
+for the replacement measures. The other seven rows have no outside-value
+dependency in their graded quantities. Assessment-run preparation owns
+annual capacity, annual usability and the joint goal 6 instrument (EUP §4).
+Neither budget target is set. No assessment result was generated here.
 
 ## December 19 inventory (historical)
 
@@ -243,7 +249,7 @@ their fiat leg. No assessment result was generated for this trace.
 | 32 floors, cost 1/16 as typical | S coupled:530,795–817, Rebase `5.41,6.5 | Unsourced | Supersede headline estimates with the cost curve and inverse cost at target. Keep the reproducible comparisons. |
 | Abstract budget 100, age coefficient 0, no cooldown, two-epoch fetch and flat or age-scaled term | S scenarios:2074, coupled:487–496,531–546 | Design candidate, Rebase §6.5 ablations | Attribution controls only. The normal purse is the snapshot total divided by closed shards times sampled slots. |
 | Hot 3 to deep 6, nearest integer with minimum 1, deep threshold 0.5 | S scenarios:2054,2194–2195, model:528–531 | Ruled provisional 2026-12-17, ABS §9, superseded 2026-12-19 | Old coverage, age order and shortfall weights. Preserve as the historical control. No evidence that this gradient is required. |
-| All pruned shards, 3 bonded market holders, 2 and 4 for sensitivity | ABS §9 update of 2026-12-19 | Ruled 2026-12-19, ABS §9 | Three is the goal across ages. Report the distribution without a pass line. Complete trees are additional. Count actual minima and frequencies before comparing with any target. |
+| All pruned shards, 3 bonded market holders, 2 and 4 for sensitivity | ABS §9 update of 2026-12-19 | Superseded 2026-12-23, ABS §9 | Three is now the floor across ages. Count only market holders. Report minimum, margin and reliance from the free-entry sweep. |
 | 5% deep undercoverage on all 36 reads | S budget_throttle:60, coupled:700–730, ABS-D2 | Ruled interim 2026-12-17, superseded 2026-12-19 | Retire qualification. Publish counts including missing and indeterminate observations. |
 | 10% cooldown and 5% oldest-band margins | S coupled:646–648 | Unsourced as bond criteria | Keep as historical diagnostics only. Replace with actual post-exit counts and observed recovery. |
 | Cap 8 and extra pseudonym cost 0.05 | S scenarios:2075–2076, reward:297–383, participation:140–155 | Unsourced | Inert on the production arm. Linear credit bypasses the plateau and one pseudonym makes the extra cost zero. Keep out of calibration. |
@@ -386,7 +392,8 @@ including the purse and the decision tables, and their helpers count.
 The configuration check reads each non-comment key in C, P and R.
 
 The initial review covered 649 economics and 345 staking items plus 58 configuration
-keys. Each tab-separated line gives a class from the key below, a
+keys. The 2026-12-23 removal leaves 621 economics and 355 staking items
+plus the same configuration keys. Each tab-separated line gives a class from the key below, a
 source item or configuration key and its ordered values. An item may
 include several fields. On drift, inspect the recorded and observed
 values, trace the use, update the applicable evidence or decision
@@ -421,19 +428,17 @@ already classified still requires reviewing the changed row.
 | `traffic` | Scenario sweep. E scenarios and the baseline, growth, alternating, bootstrap and stress paths above. This includes historical gate-7 contrasts. |
 | `tiers` | Fee-tier sweep. All Standard, the defaulted mix, reduced High and elastic High. |
 | `seeds` | Matched seeds. Standard traffic uses the first registered stream for reproduction. Sweep all three for spread. |
-| `stake-path` | Legacy stake schedule. See the decision list above. |
 | `boundaries` | Tail, age and ratchet conventions. See the decision list above. |
 | `assessment` | Horizon and reporting years, escalation and scenario grids, shocks, volume arms, adversary shares and quantiles. EUP §4 and the EUP-4, lifecycle and J×G sweeps above. |
 | `pricing` | Fee ladder, floor and pair derivation grids. Includes the historical admission and flat-fee controls and the registered FL-E1 amplitude diagnostic. |
 | `feedback` | Feedback trace limits and displacement. See the decision list above. |
 | `tables` | Paired controls and sweeps in the zone, volume and fixed-release decision tables. Includes the capacity handoff and its row counts. No alternative is selected here. |
 | `calibration` | Historical calibration and constructed attack shapes. Only the cited incident measurements are observations. |
-| `burden` | Historical cost, price, decline and opportunity-cost grids and onset samples. No reference price implied. |
-| `tariffs` | A1 replication and storage prices. See the decision list above. |
+| `burden` | Output shapes, archive samples, horizon and payout levers. The old storage comparison is superseded. |
 | `work` | A3 and A4 accounting, group sizes, observation points and fixed OQ comparisons. Rebase §5.43. |
-| `profiles` | A3 classes and A4 replica profile. See the decision list above. |
+| `profiles` | A3 classes and A4 work profiles. See the decision list above. |
 | `timing` | A1 ramp and A4 response times. See the decision list above. |
-| `attacker` | A4 grouping and opportunity rate. See the decision list above. |
+| `attacker` | A4 grouping and historical 2% carry sensitivity. See the decision list above. |
 | `padding` | Archiver counts, attack sizes and horizons, campaign windows, groupings and miner recapture comparisons. EUP §4 and the A3, A4 and miner sweeps above. |
 | `recapture` | One of 100 holders is the middle recapture sensitivity only. |
 | `draws` | Issue, packing and service controls. Includes the historical maturity scenarios, retry stresses, service-time sweep and measured capacity controls of Rebase §5.41. |
@@ -441,7 +446,7 @@ already classified still requires reviewing the changed row.
 | `egress` | Storage to serving price ratio. See the decision list above. |
 | `purse` | Rebase §6.4 snapshot selection, aggregation, closure history and series dimensions. A simulated input. |
 | `grid` | Historical capital, cost, start, organic fetch and seed grids. ABS §§9–13. |
-| `goal` | Ruled accessibility capital and three-holder goal in ABS §13. |
+| `goal` | Ruled accessibility capital and three-holder floor in ABS §§9 and 13. |
 | `entry` | ABS §13 free-entry design and sensitivities, including the balanced placement approximation, bracket search, claim opportunities and exit funding. |
 | `claims` | Persona shapes, quote and policy controls of ABS §§11–13. The keyed period is provisional. |
 | `selection` | ABS §§6 and 9 bond and selection designs, including timing and masking controls. |

@@ -838,7 +838,7 @@ fn print_clustering_report() {
 /// renders `budget_throttle`'s computed evidence: table and thresholds to
 /// stderr, full per-point JSON to stdout. See `budget_throttle.rs` for the
 /// model, the emis_frac weighting, and the reopen framing.
-fn print_budget_throttle_report(carry: CapitalCarry) {
+fn print_budget_throttle_report(carry: CapitalCarry, historical: bool) {
     use budget_throttle::{
         evaluate_point, points_spec, read_budget, transfer_template, BudgetThrottleReport,
         COVERED_BAR, SEEDS, TRANSFER_BUDGETS,
@@ -847,6 +847,7 @@ fn print_budget_throttle_report(carry: CapitalCarry) {
     let release_min = budget_throttle::release_min_floor();
     let mut template = transfer_template();
     template.capital_carry = carry;
+    apply_reservation(&mut template, historical);
 
     eprintln!(
         "shekyl-staking-sim --budget-throttle — F-B1c-c2 disposition-(b) coverage cross-check, capital carry {carry:?}"
@@ -912,6 +913,7 @@ fn print_budget_throttle_report(carry: CapitalCarry) {
     );
 
     let report = BudgetThrottleReport {
+        reservation_per_epoch: template.reservation_lo,
         points,
         transfer_curve,
         any_material_starvation: any_material,
@@ -941,11 +943,25 @@ fn take_capital_carry(args: &mut Vec<String>) -> Result<CapitalCarry, &'static s
         )
     }) && !args.iter().all(|s| {
         s.starts_with("--axis=")
-            || matches!(s.as_str(), "--budget-throttle" | "--reward-arm=production")
+            || matches!(
+                s.as_str(),
+                "--budget-throttle" | "--reward-arm=production" | "--reservation=baseline"
+            )
     }) {
         return Err("--capital-carry requires a production population or persona fee run");
     }
     Ok(carry)
+}
+
+// Keep the registered scenario definitions intact for the historical pins.
+// Zero includes the additive reservation response to coverage shortfall.
+// The budget servo reads the same shortfall independently.
+fn apply_reservation(config: &mut scenarios::SimConfig, historical: bool) {
+    if !historical {
+        config.reservation_lo = 0.;
+        config.reservation_hi = 0.;
+        config.shortfall_coupling = 0.;
+    }
 }
 
 fn main() {
@@ -954,6 +970,39 @@ fn main() {
         eprintln!("{message}");
         std::process::exit(2);
     });
+    if args.iter().any(|a| a.starts_with("--market-years"))
+        && !matches!(args.as_slice(), [mode,path] if mode == "--market-years" && !path.starts_with("--"))
+    {
+        eprintln!("expected --market-years FILE");
+        std::process::exit(2);
+    }
+    let mut flags = args.iter().filter(|a| a.starts_with("--reservation"));
+    let historical = flags.next().is_some();
+    if historical
+        && (!args.iter().any(|a| a == "--reservation=baseline")
+            || flags.next().is_some()
+            || !(matches!(
+                args.first().map(String::as_str),
+                Some("--coupled" | "--free-entry")
+            ) || args.iter().all(|a| {
+                a.starts_with("--axis=")
+                    || a.starts_with("--reward-arm=")
+                    || a.starts_with("--curve-impl=")
+                    || matches!(a.as_str(), "--budget-throttle" | "--reservation=baseline")
+            })))
+    {
+        eprintln!("use --reservation=baseline once on a population run");
+        std::process::exit(2);
+    }
+    if let [mode, path] = args.as_slice() {
+        if mode == "--market-years" {
+            if let Err(error) = coupled::fees::free_entry::annual::run(path) {
+                eprintln!("{error}");
+                std::process::exit(2);
+            }
+            return;
+        }
+    }
     if args.is_empty() || args.first().is_some_and(|s| s == "--free-entry") {
         if let Err(message) =
             coupled::fees::free_entry::run(args.get(1..).unwrap_or_default(), carry)
@@ -973,7 +1022,7 @@ fn main() {
         }
         return;
     }
-    if args.len() > 1 && args[0] == "--coupled" {
+    if args.len() > 1 && args[0] == "--coupled" && !(args.len() == 2 && historical) {
         match coupled::selected_report(&args[1..], carry) {
             Ok(row) => println!("{row}"),
             Err(error) => {
@@ -983,9 +1032,17 @@ fn main() {
         }
         return;
     }
-    if matches!(args.as_slice(), [mode] if mode == "--coupled" || mode == "--reward-arm=production")
+    if matches!(args.as_slice(), [mode,..] if mode=="--coupled" || mode=="--reward-arm=production")
+        && (args.len() == 1 || (args.len() == 2 && historical))
     {
-        for row in coupled::report(carry) {
+        for row in coupled::report(
+            carry,
+            if historical {
+                coupled::HISTORICAL_RESERVATION
+            } else {
+                0.
+            },
+        ) {
             println!("{row}");
         }
         return;
@@ -1041,7 +1098,7 @@ fn main() {
     }
 
     if std::env::args().any(|a| a == "--budget-throttle") {
-        print_budget_throttle_report(carry);
+        print_budget_throttle_report(carry, historical);
         return;
     }
 
@@ -1129,6 +1186,7 @@ fn main() {
         c.curve_impl = curve_impl;
         c.reward_arm = reward_arm;
         c.capital_carry = carry;
+        apply_reservation(c, historical);
     }
 
     if cfgs.is_empty() {
@@ -1149,6 +1207,11 @@ fn main() {
         );
     }
 
+    if historical {
+        eprintln!(
+            "Historical reservation controls only. Rates are supplied per epoch in the JSON."
+        );
+    }
     let results: Vec<ScenarioResult> = cfgs.iter().map(run_sim).collect();
 
     match serde_json::to_string_pretty(&results) {
@@ -1165,6 +1228,43 @@ mod tests {
     use crate::metrics::gini;
     use crate::model::{bond_age, bond_duration, g_age, r_target, World, AGE_WEIGHT};
     use crate::model::{Actor, Shard};
+
+    #[test]
+    fn departure_bracket_releases_bonded_holders_without_slashing() {
+        let mut cases = 0;
+        for mut c in crate::scenarios::build_scenarios()
+            .into_iter()
+            .filter(|c| c.axis == "swan_departure" && !c.adaptive_share)
+        {
+            super::apply_reservation(&mut c, false);
+            let r = crate::scenarios::run_sim(&c);
+            assert!(r.departure_holders > 0);
+            assert_eq!(
+                r.departures,
+                (r.departure_holders as f64 * c.departure_share.unwrap()).round() as usize
+            );
+            assert_eq!(r.slash_exits, 0);
+            assert_eq!(r.slashed_capital, 0.);
+            cases += 1;
+        }
+        assert_eq!(cases, 3);
+    }
+
+    #[test]
+    fn zero_reservation_keeps_the_servo_and_historical_retains_the_bump() {
+        let mut c = crate::scenarios::build_scenarios()
+            .into_iter()
+            .find(|c| c.adaptive_share && c.shortfall_coupling > 0.)
+            .unwrap();
+        super::apply_reservation(&mut c, true);
+        assert!(c.shortfall_coupling > 0.);
+        super::apply_reservation(&mut c, false);
+        assert_eq!(
+            [c.reservation_lo, c.reservation_hi, c.shortfall_coupling],
+            [0.; 3]
+        );
+        assert!(c.adaptive_share);
+    }
 
     #[test]
     fn capital_carry_is_opt_in_and_cannot_be_silently_ignored() {

@@ -28,7 +28,7 @@ fn market() -> Experiment<'static> {
 }
 
 #[test]
-fn entry_boundary_prices_the_next_persona_and_preserves_the_goal() {
+fn entry_boundary_prices_the_next_persona_and_preserves_the_floor_probe() {
     let exp = market();
     let mut m = Market::new(exp, SMALL);
     let cost = 1. / 16.;
@@ -37,7 +37,7 @@ fn entry_boundary_prices_the_next_persona_and_preserves_the_goal() {
     assert!(m.supports(n, cost));
     assert!(!m.supports(n + 1, cost));
     let goal = m.target();
-    assert_eq!(goal["book"]["min"], GOAL);
+    assert_eq!(goal["book"]["min"], HOLDER_FLOOR);
     let ceiling = goal["cost_ceiling_skl_per_seat_epoch"].as_f64().unwrap();
     let n = goal["book"]["personas"].as_u64().unwrap();
     let point = m.point(n);
@@ -306,4 +306,19 @@ fn sl_d13_matches_the_landed_engine_at_the_alpha13_quote() {
             (20_387, 1_891_996_000),
         ]
     );
+}
+
+#[test]
+fn after_fees_prices_realized_claims_and_every_fixed_transaction_per_held_gb_year() {
+    let exp = market();
+    let mut m = Market::new(exp, SMALL);
+    let book = m.book(1);
+    let empty = m.book(0);
+    let point = m.point(1);
+    let t = point.outcome.as_ref().unwrap();
+    let gb = book.pairs as f64 * shekyl_types::SHARD_LENGTH.to_raw() as f64 / 1e9;
+    let years = exp.life as f64 * table().epoch_blocks as f64 / table().blocks_per_year as f64;
+    let expected = skl(t.paid - t.claim_fees) - skl(t.fixed_fees);
+    assert!((point.after_fees(book, exp.life).unwrap() * gb * years - expected).abs() < 1e-8);
+    assert!(point.after_fees(empty, exp.life).is_none());
 }

@@ -19,8 +19,12 @@ There is no V3.1 / V3.2 / V3.x release train.
   - Owner: serving lane with settlement, [serve-credit wargames](design/ARCHIVAL_SERVE_CREDIT_SPEC.md) §17 and request rule §5.1
   - Target: pre-genesis
 
-- **Apply the sim input rulings (2026-12-22).** The eleven groups are ruled. Before removing outside values, resolve the [mixed-output dependencies](design/ECONOMICS_SIM_INPUTS.md#outside-value-audit-before-removal) with Rick. Keep conditional readings separate from assessment findings.
-  - Owner: economics sim lane with Rick, [input decisions](design/ECONOMICS_SIM_INPUTS.md#decisions-for-rick)
+- **Apply the sim input rulings (2026-12-22).** The eleven groups are ruled. Rick cleared the [outside-value audit](design/ECONOMICS_SIM_INPUTS.md#outside-value-audit-before-removal) on 2026-12-23. Complete the remaining input dispositions and entry-policy comparison before assessment preparation. Keep conditional readings separate from assessment findings.
+  - Owner: economics sim lane with Rick, [input decisions](design/ECONOMICS_SIM_INPUTS.md#input-rulings)
+  - Target: pre-genesis
+
+- **Build the annual goal 6 readings before EUP-4.** Match yearly offered and carried demand and the ordinary Standard send against its limit with income, market coverage, recovery and incentives. Include growth to the last valid year, recording each early stop and leaving later years ungraded. Both budget targets remain unset.
+  - Owner: economics sim lane, assessment-run preparation, [umbrella §4](design/ECONOMY_UMBRELLA_PLAN.md#4-the-assessment-set-written-before-eup-4-runs)
   - Target: pre-genesis
 
 - **Measure unpaid organic service on market personas (2026-12-19).** At each epoch boundary subtract the persona's chain-issued challenge draws from the change in its existing served total. Report the residual and reconcile retries and failed service before pricing it. Exclude seeds.

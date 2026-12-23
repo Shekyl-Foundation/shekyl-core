@@ -5,6 +5,7 @@
 
 //! ABS §13. Balance new portfolios over the pruned archive. Every
 //! candidate pays for itself against the post-entry market.
+pub(crate) mod annual;
 mod lifetime;
 mod market;
 mod position;
@@ -28,7 +29,8 @@ use shekyl_types::MAX_HOLDINGS_SHARDS;
 use std::collections::HashMap;
 
 const SMALL: usize = 10;
-const GOAL: u64 = 3;
+// Comparison only. Neither entry nor a population search reads this threshold.
+const HOLDER_FLOOR: u64 = 3;
 
 #[derive(Clone, Copy)]
 struct Experiment<'a> {
@@ -65,6 +67,29 @@ impl Point {
             total += n * units(result.as_ref().ok()?);
         }
         Some((total + remaining * units(self.outcome.as_ref().ok()?)) as f64 / life as f64)
+    }
+
+    /// Sum realised receipts across the classes before dividing by held
+    /// byte-years. Blocked exits have no complete lifecycle to quote.
+    fn after_fees(&self, book: Book, life: usize) -> Option<f64> {
+        if book.pairs == 0 || life == 0 {
+            return None;
+        }
+        let net = |r: &Result<Trace, RefusalReason>| {
+            let t = r.as_ref().ok()?;
+            t.net_before_cost.last().copied().flatten()?;
+            Some(skl(t.paid - t.claim_fees) - skl(t.fixed_fees))
+        };
+        let mut left = book.personas;
+        let mut total = 0.;
+        for (n, t) in &self.incumbents {
+            left -= n;
+            total += *n as f64 * net(t)?;
+        }
+        total += left as f64 * net(&self.outcome)?;
+        let held_gb = book.pairs as f64 * shekyl_types::SHARD_LENGTH.to_raw() as f64 / 1e9;
+        let years = life as f64 * table().epoch_blocks as f64 / table().blocks_per_year as f64;
+        Some(total / held_gb / years)
     }
 
     fn cost(&self, y: &Snapshot, fraction: f64) -> f64 {
@@ -172,6 +197,14 @@ impl<'a> Market<'a> {
         (lo, cap)
     }
 
+    fn nonmonotone(&self, count: u64, cost: f64) -> bool {
+        let exp = self.experiment;
+        let size = self.basket.size();
+        self.points.iter().any(|(&n, p)| {
+            let accepts = p.margin(exp, size, cost).is_some_and(|m| m > 0.);
+            (n <= count) != accepts
+        })
+    }
     fn report(&mut self, cost: f64, small: &Basket) -> serde_json::Value {
         let exp = self.experiment;
         let size = self.basket.size();
@@ -187,10 +220,7 @@ impl<'a> Market<'a> {
                 "trace":point.outcome.as_ref().ok()
             })
         });
-        let nonmonotone = self.points.iter().any(|(&n, p)| {
-            let accepts = p.margin(exp, size, cost).is_some_and(|m| m > 0.);
-            (n <= count) != accepts
-        });
+        let nonmonotone = self.nonmonotone(count, cost);
         let current = (count > 0).then(|| &self.points[&count]);
         let load = current.map_or_else(DrawLoad::default, |p| p.load);
         let seat = current.map(|p| p.cost(exp.y, cost));
@@ -231,7 +261,8 @@ impl<'a> Market<'a> {
                 "trace":t})
         };
         json!({
-            "marginal_size":size,"book":book,"market_holders_per_shard":book.pairs as f64/exp.shards as f64,
+            "marginal_size":size,"book":book,
+            "after_fees_skl_per_held_gb_year":current.and_then(|p|p.after_fees(book,exp.life)),"market_holders_per_shard":book.pairs as f64/exp.shards as f64,
             "supply_ceiling":count==cap,"nonmonotone_sample":nonmonotone,
             "issued_service":load,"operating_skl_per_seat_epoch":seat,
             "offered_tx_per_epoch":current.and_then(|p|p.traffic(count,exp.life,|t|t.claims+4)),
@@ -243,13 +274,13 @@ impl<'a> Market<'a> {
         })
     }
 
-    fn goal_book(&self) -> Book {
-        self.book((GOAL * self.experiment.shards).div_ceil(self.basket.size() as u64))
+    fn floor_probe(&self) -> Book {
+        self.book((HOLDER_FLOOR * self.experiment.shards).div_ceil(self.basket.size() as u64))
     }
 
     fn claim_fit(&self) -> Result<serde_json::Value, RefusalReason> {
         let exp = self.experiment;
-        let book = self.goal_book();
+        let book = self.floor_probe();
         let classes = self.basket.classes(exp.shards, book);
         let p = self.basket.trace(
             exp.y,
@@ -269,7 +300,7 @@ impl<'a> Market<'a> {
     fn target(&mut self) -> serde_json::Value {
         let exp = self.experiment;
         let size = self.basket.size();
-        let book = self.goal_book();
+        let book = self.floor_probe();
         let count = book.personas;
         let sigma = self.basket.classes(exp.shards, book).sigma;
         let small = Basket::new(exp.y, exp.shards, SMALL);
@@ -287,7 +318,7 @@ impl<'a> Market<'a> {
             p.traffic(count, exp.life, units).map(|n| n / blocks)
         };
         json!({
-            "goal":GOAL, "book":book, "issued_service":p.load,
+            "holder_floor":HOLDER_FLOOR, "book":book, "issued_service":p.load,
             "marginal_size":size,
             "cost_ceiling_skl_per_seat_epoch":ceiling,
             "ten_floor_net_skl_at_ceiling":ceiling.and_then(|cost|probe.as_ref().ok()?.margin(cost,SMALL)),
@@ -306,7 +337,7 @@ fn measure(exp: Experiment<'_>, zone: &str, policy: Policy) {
     let goals = [small.target(), large.target()];
     let fit = large.claim_fit();
     // Compare funding rules even where nobody would rationally enter.
-    let book = small.goal_book();
+    let book = small.floor_probe();
     let sigma = small.basket.classes(exp.shards, book).sigma;
     let exits = [1, SMALL].map(|n| {
         let basket = Basket::new(exp.y, exp.shards, n);
@@ -340,7 +371,7 @@ fn measure(exp: Experiment<'_>, zone: &str, policy: Policy) {
                 "shape":exp.shape,"policy":policy,"terms":exp.terms,"seed":exp.seed,
                 "exact_minimum":exp.exact_minimum,"service_epochs":exp.life,"carry_per_epoch":exp.carry.rate(),
                 "reservation_per_epoch":exp.reservation,"grid_fraction":cost,
-                "exit_at_small_goal":exits,"small":a,"large":b,"gap_holders_per_shard":gap,"at_goal":goals,"large_claim_at_goal":fit
+                "exit_at_small_floor_probe":exits,"small":a,"large":b,"gap_holders_per_shard":gap,"floor_probes":goals,"large_claim_at_floor_probe":fit
             })
         );
     }
@@ -363,7 +394,7 @@ pub(crate) fn run(args: &[String], carry: CapitalCarry) -> Result<(), String> {
             "--years=1" => years = 1,
             "--years=2" => years = 2,
             "--years=5" => years = 5,
-            "--reservation=baseline" => reservation = 0.02,
+            "--reservation=baseline" => reservation = crate::coupled::HISTORICAL_RESERVATION,
             "--covered" | "--all-policies" => {
                 if policies.is_some() {
                     return Err("choose only one claim policy option".into());
@@ -384,11 +415,7 @@ pub(crate) fn run(args: &[String], carry: CapitalCarry) -> Result<(), String> {
         .iter()
         .filter(|s| s.economy == "A-honest" && s.emission_share_arm == "as-built")
     {
-        for y in series
-            .snapshots
-            .iter()
-            .filter(|y| matches!(y.year, 1 | 10 | 30))
-        {
+        for y in series.snapshots.iter() {
             // At close E the store prunes through E-2. The purse records
             // inclusive boundaries. Use the provably pruned lower bound.
             let shards = y.closed_at_least_epochs_ago[2];
