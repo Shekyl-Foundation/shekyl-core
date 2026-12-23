@@ -1758,3 +1758,25 @@ on, and whether a fresh-seed shake-down comes first, go to the maintainer.
 **Captures:** `floor_reg5_diag1_rev5_seed2026122302.txt`,
 `floor_reg5_diag2_rev4_seed2026121401.txt` and
 `floor_reg5_diag2_binary_sha256.txt`, with SHA256SUMS.
+
+### Revision 5 device amendment, before the x86 run (2026-12-23)
+
+**REGISTERED before the x86 device builds, on the maintainer's word
+(2026-12-23):** the physical desktop's session is not available, and the
+maintainer made his Windows laptop ready for this run. The x86 device is
+therefore the maintainer's laptop, revision 2's device: an Intel Core
+i9-11950H, 8 cores and 16 logical processors, no efficiency cores. The
+Windows CPU-set API reports logical processors 4 and 5 on one core (core 4,
+efficiency class 0). Read before this amendment, unelevated: Defender's
+real-time protection on (`AMRunningMode` Normal), the Balanced plan.
+
+The conditions are revision 3's laptop conditions, which are revision 2
+attempt 2's gate (`quiet-run.ps1` byte for byte): logical processor 4 at
+Normal priority, sibling 5 watched by the ten-second monitor and its stop
+rule, the four-sample quiet gate, no browser, Defender left enabled, mains
+power recorded, a limited token, native MSVC with the workspace's static
+CRT. The build is a fresh recursive checkout of this revision's registration
+commit `24a23fc14e58ebf04a8bbe23659a4fccd3e9045f` with rustc 1.97.1. The
+seeds, the line, the size, the checks and the reading do not change: the
+shake-down on `2026122301`, then the one registered attempt on
+`0x4341_335f_4d4c_4635`. The floor leg is unaffected.
