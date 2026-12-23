@@ -189,6 +189,10 @@ impl ReceivedOutput {
 }
 
 /// The horizon-free classifier, one definition for the row and its copy.
+/// `#[inline]`: the balance walk calls it once per output from another
+/// crate, where a plain private function is a real call (about 15
+/// instructions an output, doubling `engine_trait_bench_ledger_balance`).
+#[inline]
 fn standing_of(
     spent: bool,
     unspendable: bool,
