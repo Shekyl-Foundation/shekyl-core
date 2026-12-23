@@ -91,6 +91,7 @@ use shekyl_runtime::{Pool, RuntimeBudget, ThreadName};
 use shekyl_timing_engine::{Clock, OwnerHandle, Tick};
 use shekyl_transport_layer::{declaration, Assessment};
 use shekyl_types::{BlockHash, BlockHeight, ChainCount, Timestamp};
+use shekyl_warning::Edge;
 use shekyl_wire::{BlockBody, TxBody};
 use tokio::sync::{mpsc, watch};
 use tracing::Instrument;
@@ -107,7 +108,7 @@ use crate::serve::{
 };
 use crate::session::Session;
 use crate::transit::{micros, Transit};
-use crate::warning::{Edge, Warnings};
+use crate::warning::Warnings;
 use shekyl_chain_sync::{
     AheadOfClock, BoundArrival, CapUnread, ClaimError, Command, Declaration, Event, Job, Outcome,
     PeerClaim, Proved, Requesting, SpanOn, Sync as Model, SyncState, SyncView,
@@ -1867,7 +1868,9 @@ where
                 target: "global",
                 "This computer's clock no longer appears to be behind other nodes' clocks."
             ),
-            (Some(Edge::Begins) | None, _) => {}
+            // The figure moves at every weighing. The line said that the
+            // clock is behind; Status carries the figure as it stands.
+            (Some(Edge::Begins | Edge::Changed) | None, _) => {}
         }
         self.published.clock_tx.send_if_modified(|current| {
             let moved = *current != reading;
@@ -1912,7 +1915,8 @@ where
             Some(Edge::Over) => {
                 tracing::info!(sessions = view.sessions.len(), "sync is no longer stalled");
             }
-            None => {}
+            // The stall says nothing but that it stands.
+            Some(Edge::Changed) | None => {}
         }
         self.published.view_tx.send_if_modified(|current| {
             if *current == view {

@@ -3,11 +3,13 @@
 // All rights reserved.
 // BSD-3-Clause
 
-//! What every standing warning does, whichever condition it is about.
+//! The owner's one wake for its warnings.
 
 use std::time::{Duration, Instant};
 
-use super::{Edge, Ends, Warning, Warnings};
+use shekyl_warning::{Edge, Ends, Warning};
+
+use super::Warnings;
 
 const EVERY: Duration = Duration::from_secs(60);
 
@@ -17,19 +19,6 @@ fn with(ends: Ends) -> Warnings {
         clock: Warning::new(ends),
         ..Warnings::new()
     }
-}
-
-/// **A warning is told once when it begins and once when it ends**, and
-/// what it says stays current between.
-#[test]
-fn a_warning_is_told_once_at_each_edge() {
-    let mut warning = Warning::new(Ends::WithAnEvent);
-    assert_eq!(warning.weigh(None), None);
-    assert_eq!(warning.weigh(Some(1)), Some(Edge::Begins));
-    assert_eq!(warning.weigh(Some(2)), None);
-    assert_eq!(warning.standing(), Some(&2));
-    assert_eq!(warning.weigh(None), Some(Edge::Over));
-    assert_eq!(warning.standing(), None);
 }
 
 /// **A warning time can end always has a wake ahead of it while it

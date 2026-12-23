@@ -367,12 +367,14 @@ ingest deciding forks.**
        instead of the peers. It ends when the clock is set right, or an
        hour of awake time after the last such refusal.
        **Every standing warning the owner gives is one type
-       (`Warning`; Rick, 2026-12-21)**, which is not made without saying
-       whether time alone can end it. One that time can end is weighed
-       again at least once a minute while it stands, by a wake armed in one
-       place for all of them, so it ends on a node no peer talks to. The
-       clock warning is such a one; the stall is not, being read from what
-       the model holds.
+       (`Warning`, the crate `shekyl-warning`; Rick, 2026-12-21, and
+       2026-12-23 for the node's other warnings;
+       [`STANDING_WARNINGS.md`](STANDING_WARNINGS.md))**, which is not made
+       without saying whether time alone can end it. One that time can end
+       is weighed again at least once a minute while it stands, by a wake
+       armed in one place for all of them (`Warnings`), so it ends on a
+       node no peer talks to. The clock warning is such a one; the stall is
+       not, being read from what the model holds.
        *Refused: keeping such a session, and reading "not synced" from
        it.* The header is refused before its proof, or costs one block's
        work, and can be dated a year ahead. A session kept for it is one
