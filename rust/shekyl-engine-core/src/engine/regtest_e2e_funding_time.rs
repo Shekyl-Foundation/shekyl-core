@@ -25,7 +25,8 @@
 use serde_json::Value;
 
 use super::wallet_server::{
-    amount, fund, open, refresh, tail, wallet_and_daemon, RpcRefusal, WalletServer, PASSWORD,
+    amount, create_wallet, fund, open, refresh, tail, wallet_and_daemon, RpcRefusal, WalletServer,
+    PASSWORD,
 };
 use super::*;
 
@@ -65,37 +66,37 @@ fn stake_in_flight(server: &WalletServer) -> Option<Value> {
         .cloned()
 }
 
-/// A complete-tree stake through the server, funded; returns the server's
-/// line for its funding step.
-///
-/// Run on the device being measured, with `SHEKYLD_BIN` and
-/// `SHEKYL_WALLET_RPC_BIN` naming release builds. The line is printed; no
-/// figure is asserted, because the figure is what the run is for.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "measurement, run by hand on the device being measured: needs SHEKYLD_BIN and \
-            SHEKYL_WALLET_RPC_BIN (release builds); about the scan's lag in blocks"]
-async fn the_funding_step_on_this_host() {
-    let (daemon, wallets, logs) = wallet_and_daemon(WALLET, 0x5f).await;
-    let server = WalletServer::spawn(wallets.path(), &daemon, logs.path(), "funding-time");
-    open(&server, WALLET);
-    let request = |amount: &str| {
-        json!({
-            "amount": amount,
-            "password": PASSWORD,
-            "posture": "support_complete_tree",
-            "acknowledge_non_earning_unbounded": true,
-        })
-    };
-    let mut required = match server.call("stake", request("1")) {
+/// The stake request for `amount`, as an operator who has read the
+/// foundation posture's terms makes it.
+fn request(amount: &str) -> Value {
+    json!({
+        "amount": amount,
+        "password": PASSWORD,
+        "posture": "support_complete_tree",
+        "acknowledge_non_earning_unbounded": true,
+    })
+}
+
+/// What a stake needs today, as the entry names it when asked for one
+/// atomic unit.
+fn required_of(server: &WalletServer) -> u64 {
+    match server.call("stake", request("1")) {
         Err(RpcRefusal {
             code: STAKE_AMOUNT_CANNOT_BOND,
             data: Some(data),
             ..
         }) => amount(&data, "required"),
         other => panic!("one atomic unit cannot bond, and the entry says what can: {other:?}"),
-    };
-    fund(&daemon, &server, required).await;
+    }
+}
 
+/// Stake `required` from the open wallet, follow the fee if it moves, wait
+/// for the funding, and print and return the server's line for the step.
+async fn stake_and_read(
+    daemon: &RegtestDaemon,
+    server: &WalletServer,
+    mut required: u64,
+) -> String {
     let mut mined = 0u64;
     let mut fee_moves = 0u32;
     loop {
@@ -116,7 +117,7 @@ async fn the_funding_step_on_this_host() {
                 fee_moves += 1;
                 assert!(fee_moves <= FEE_MOVES, "the fee moved {fee_moves} times");
                 required = named;
-                fund(&daemon, &server, required).await;
+                fund(daemon, server, required).await;
             }
             Err(RpcRefusal { code, .. }) if FUNDING_NEEDS_BLOCKS.contains(&code) => {
                 assert!(
@@ -124,7 +125,7 @@ async fn the_funding_step_on_this_host() {
                     "the stake still asks for blocks {mined} blocks on"
                 );
                 daemon.generate_blocks(MINE_BATCH).await;
-                refresh(&server);
+                refresh(server);
                 mined += MINE_BATCH;
             }
             Err(other) => panic!("stake refused: {other:?}\n{}", tail(&server.log_text())),
@@ -132,10 +133,13 @@ async fn the_funding_step_on_this_host() {
     }
 
     // The gather waits for the staking scan to reach the final horizon, a
-    // scan lag below the tip; then the stake funds at once.
+    // scan lag below the tip, and the stake names that wait as its reason.
+    // Blocks are mined only while it names one: once it does not, the
+    // funding may be under way, and a chain that moves under its proof would
+    // be timed with it.
     let mut deadline = None;
     loop {
-        let entry = stake_in_flight(&server).unwrap_or_else(|| {
+        let entry = stake_in_flight(server).unwrap_or_else(|| {
             panic!(
                 "the stake ended before it was funded: {}\n{}",
                 server.ok("staking_info", json!({}))["outcomes"],
@@ -147,9 +151,10 @@ async fn the_funding_step_on_this_host() {
             Some("gathering") => {}
             _ => panic!("the stake is neither gathering nor funded: {entry}"),
         }
-        if mined < scan_lag() + BLOCK_MARGIN {
+        if !entry["reason"].is_null() && mined < scan_lag() + BLOCK_MARGIN {
             daemon.generate_blocks(MINE_BATCH).await;
             mined += MINE_BATCH;
+            deadline = None;
         } else {
             let deadline = *deadline.get_or_insert_with(|| Instant::now() + FUNDING_BUDGET);
             assert!(
@@ -158,7 +163,7 @@ async fn the_funding_step_on_this_host() {
                 tail(&server.log_text())
             );
         }
-        refresh(&server);
+        refresh(server);
         tokio::time::sleep(ROUND_PAUSE).await;
     }
 
@@ -167,5 +172,136 @@ async fn the_funding_step_on_this_host() {
         .lines()
         .find(|line| line.contains(STEP_LINE))
         .unwrap_or_else(|| panic!("the server logs its funding step:\n{}", tail(&log)));
-    eprintln!("funding step, {mined} blocks mined after the first fund: {line}");
+    eprintln!("funding step, {mined} blocks mined after the stake's first ask: {line}");
+    line.to_owned()
+}
+
+/// A complete-tree stake through the server, funded from the wallet's own
+/// coinbases: one input.
+///
+/// Run on the device being measured, with `SHEKYLD_BIN` and
+/// `SHEKYL_WALLET_RPC_BIN` naming release builds. The line is printed; no
+/// figure is asserted, because the figure is what the run is for.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "measurement, run by hand on the device being measured: needs SHEKYLD_BIN and \
+            SHEKYL_WALLET_RPC_BIN (release builds); about the scan's lag in blocks"]
+async fn the_funding_step_on_this_host() {
+    let (daemon, wallets, logs) = wallet_and_daemon(WALLET, 0x5f).await;
+    let server = WalletServer::spawn(wallets.path(), &daemon, logs.path(), "funding-time");
+    open(&server, WALLET);
+    let required = required_of(&server);
+    fund(&daemon, &server, required).await;
+    stake_and_read(&daemon, &server, required).await;
+}
+
+/// The same stake, from a wallet that holds the money in
+/// [`MAX_INPUTS`](crate::MAX_INPUTS) equal outputs, each too small for one
+/// fewer to cover it: the funding spends the most inputs a transaction can
+/// carry, and its proof is the longest a funding can have.
+///
+/// A second wallet, the one the daemon mines to, pays them, in sends of
+/// fewer than the output cap so each has room for its change.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "measurement, run by hand on the device being measured: needs SHEKYLD_BIN and \
+            SHEKYL_WALLET_RPC_BIN (release builds); about the scan's lag in blocks"]
+async fn the_funding_step_at_the_most_inputs_on_this_host() {
+    const MINER: &str = "funding-time-miner";
+    let (daemon, wallets, logs) = wallet_and_daemon(MINER, 0x60).await;
+    create_wallet(
+        &daemon,
+        wallets.path(),
+        WALLET,
+        &[0x61; shekyl_crypto_pq::account::SEED_BYTES],
+    )
+    .await;
+    let server = WalletServer::spawn(wallets.path(), &daemon, logs.path(), "funding-most");
+    open(&server, WALLET);
+    let staker = server.ok("get_primary_address", json!({}))["address"]
+        .as_str()
+        .expect("the staker's address")
+        .to_owned();
+    let required = required_of(&server);
+
+    // The funding sends the amount, a padding below the bond floor, and its
+    // fee, which grows with its inputs. Each share is half the stake's whole
+    // requirement, and the stake approves one unit more than one share fewer
+    // than the cap holds: one fewer share does not cover the amount, and all
+    // of them leave a whole share less one unit for the padding and the fee.
+    // That is several times every fee the requirement carries; a shortfall
+    // ends the stake `balance-short`, and the walk says so.
+    let fewer = u64::try_from(crate::MAX_INPUTS - 1).expect("a small cap");
+    let each = required / 2;
+    let stake_amount = each * fewer + 1;
+    let total = each * (fewer + 1);
+    let padding_bound = shekyl_archival_retention::archival_params().bond_floor_atomic;
+    assert!(
+        stake_amount >= required && each > padding_bound,
+        "{each} × {}: amount {stake_amount}, requirement {required}",
+        fewer + 1
+    );
+    eprintln!(
+        "most inputs: stake {stake_amount} (needs {required}), {} shares of {each}",
+        fewer + 1
+    );
+
+    server.ok("close_wallet", json!({}));
+
+    open(&server, MINER);
+    fund(&daemon, &server, total + required / 10).await;
+    let per_send = crate::MAX_OUTPUTS - 1;
+    let shares = [each; crate::MAX_INPUTS];
+    for batch in shares.chunks(per_send) {
+        let recipients: Vec<Value> = batch
+            .iter()
+            .map(|amount| json!({"address": staker, "amount": amount.to_string()}))
+            .collect();
+        send_to(&daemon, &server, &recipients).await;
+        mine_until_pool_drains(&daemon, "a share of the staker's outputs", 1).await;
+        refresh(&server);
+    }
+    server.ok("close_wallet", json!({}));
+
+    open(&server, WALLET);
+    refresh(&server);
+    let balance = amount(&server.ok("get_balance", json!({})), "balance");
+    assert_eq!(
+        balance, total,
+        "the staker holds the shares and nothing else"
+    );
+    let line = stake_and_read(&daemon, &server, stake_amount).await;
+    // The run's subject: a funding at the cap, not one that found fewer.
+    let spent = format!("inputs={} ", crate::MAX_INPUTS);
+    assert!(line.contains(&spent), "the funding spends the cap: {line}");
+}
+
+/// Build and submit one send to `recipients` from the open wallet, mining
+/// when the build asks for blocks.
+async fn send_to(daemon: &RegtestDaemon, server: &WalletServer, recipients: &[Value]) {
+    for _ in 0..20 {
+        match server.call(
+            "build_pending_tx",
+            json!({"recipients": recipients, "priority": "standard"}),
+        ) {
+            Ok(built) => {
+                let submitted = server.ok(
+                    "submit_pending_tx",
+                    json!({
+                        "pending_tx_id": built["pending_tx_id"],
+                        "seen_gen": built["content_gen"],
+                    }),
+                );
+                assert_eq!(submitted["verdict"], "ACCEPTED", "{submitted}");
+                return;
+            }
+            Err(RpcRefusal { code, .. }) if FUNDING_NEEDS_BLOCKS.contains(&code) => {
+                daemon.generate_blocks(2).await;
+                refresh(server);
+            }
+            Err(other) => panic!(
+                "build_pending_tx refused: {other:?}\n{}",
+                tail(&server.log_text())
+            ),
+        }
+    }
+    panic!("the send to the staker was never built");
 }
