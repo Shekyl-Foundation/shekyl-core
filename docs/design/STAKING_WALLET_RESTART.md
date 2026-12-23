@@ -117,6 +117,9 @@ never was. A launch staked; it did not reopen the stake it had made.
   bring the full key back briefly when a signature is due, from somewhere
   the host cannot read on its own. Both start with the key layout check
   this question already owes.
+
+  The staking service round, opened 2026-12-23, may replace this
+  downgrade ([`STAKING_SERVICE.md`](STAKING_SERVICE.md), STS-Q1).
 - **SWR-Q4 — what a crash loop does.** The restart policy, and how a
   wallet that fails to open on every restart (a bad password file, a
   locked file, a refused network) is made visible rather than retried
@@ -135,6 +138,9 @@ never was. A launch staked; it did not reopen the stake it had made.
   says nothing, because nothing of it runs. How the user learns that
   their stake is not being served (rule 82): at the next open, from the
   daemon, or from the supervisor.
+
+  The staking service round, opened 2026-12-23, may replace this
+  question ([`STAKING_SERVICE.md`](STAKING_SERVICE.md), STS-Q8).
 
 ## 2.1 As built (Linux)
 

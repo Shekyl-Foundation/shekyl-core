@@ -30,6 +30,20 @@ pub enum StoreError {
     /// under this store key. Pre-genesis the remedy is to delete the
     /// file and reopen; there is no migration.
     KeyRejected,
+    /// The file at the store's path is not a redb database: it is empty, or
+    /// it does not start with redb's magic number, which redb writes before
+    /// any commit. A wallet stopped while its store was being made by a
+    /// build that made it in steps leaves one. It holds nothing, and it is
+    /// left as it is.
+    NotAStore {
+        /// The file.
+        path: std::path::PathBuf,
+        /// redb's refusal.
+        why: String,
+    },
+    /// The store's file could not be made, or what a stopped create left
+    /// beside it could not be removed.
+    Create(shekyl_os_account::private_file::CommitError),
 }
 
 impl StoreError {
@@ -55,11 +69,23 @@ impl std::fmt::Display for StoreError {
             Self::KeyRejected => {
                 write!(f, "persona body store key does not open this file")
             }
+            Self::NotAStore { path, why } => write!(
+                f,
+                "the persona body store at {} is not a store ({why}); it was left as it is",
+                path.display()
+            ),
+            Self::Create(e) => write!(f, "the persona body store could not be made: {e}"),
         }
     }
 }
 
 impl std::error::Error for StoreError {}
+
+impl From<redb::Error> for StoreError {
+    fn from(err: redb::Error) -> Self {
+        Self::backend(err)
+    }
+}
 
 impl From<redb::DatabaseError> for StoreError {
     fn from(err: redb::DatabaseError) -> Self {
