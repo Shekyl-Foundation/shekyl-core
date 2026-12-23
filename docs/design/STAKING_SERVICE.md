@@ -41,9 +41,11 @@ unattended open wallet. Three things follow.
    (`rust/shekyl-engine-file/src/lock.rs:250`). A graphical wallet cannot
    open the wallet the staking server has open.
 
-## 2. Findings — STS-F1 to STS-F14, read at the ground
+## 2. Findings — STS-F1 to STS-F16
 
-Paths under `engine/` are in `rust/shekyl-engine-core/src/engine/`.
+STS-F1 to STS-F14 were read at the ground. STS-F15 and STS-F16 are
+measurements, dated in their own lines. Paths under `engine/` are in
+`rust/shekyl-engine-core/src/engine/`.
 
 - **STS-F1 — a persona's keys come from the seed per slot, under their own
   labels.** Each key is HKDF-SHA-512 output over the master seed with
@@ -185,6 +187,23 @@ Paths under `engine/` are in `rust/shekyl-engine-core/src/engine/`.
   from the persona scan's state (STS-F4), and needs the pair not to be
   spent again by a claim. Under §3 the claims are the service's and the
   release is the wallet's, so one pair has two spenders (STS-Q13).
+- **STS-F15 — MEASURED 2026-12-23: Task Scheduler restarts a task that
+  fails to launch, not a process that exits with a failure.** On a
+  Windows Server 2025 host, a task set to restart every minute up to
+  three times (`RestartCount` 3, `RestartInterval` `PT1M`), whose process
+  exits 4 or 130, ran once and was not started again in four minutes,
+  whether started on demand or by a one-time trigger. Its last result
+  held the exit status. So a per-user task gets no SWR-Q4 restart from
+  that setting. A restart triggered by an event would need Task
+  Scheduler's history log, which is off by default and was off on that
+  host. Recorded here at Rick's request (2026-12-23): it bears on STS-Q5.
+- **STS-F16 — MEASURED 2026-12-23: a task's actions run in order whatever
+  the first one returns.** On the same host, action 1 exited 2, action 2
+  ran 70 ms later, and the task's result was the last action's. A verify
+  action cannot hold back a start action, so the Linux unit's
+  verify-before-start pair (`STAKING_WALLET_RESTART.md` §2.1) has no
+  two-action form in a Windows task. Recorded at the same request; it
+  bears on STS-Q5.
 
 ## 3. The proposal
 
@@ -395,7 +414,11 @@ Each states the problem and then the candidates. None is ruled.
   account on all three platforms, on the daemon's RT-W14 machinery
   ([`RPC_CHANNEL_RT_W14_PREFLIGHT.md`](RPC_CHANNEL_RT_W14_PREFLIGHT.md)); a
   run-as-me mode that stops at logout; both, as the daemon has, with the
-  daemon's rule that the two never run side by side.
+  daemon's rule that the two never run side by side. On Windows a
+  run-as-me mode run from a scheduled task inherits STS-F15 and STS-F16:
+  no restart after a failed exit, and no verify step ahead of the start.
+  A system service is restarted by the service control manager and not
+  by Task Scheduler (SWR-Q4), so neither measurement applies to it.
 - **STS-Q6 — the handoff.** §4.4 is the problem: persona secrets cross a
   process boundary, and each end must know the other. Candidates: a
   same-user socket or pipe, which a system service under another account
