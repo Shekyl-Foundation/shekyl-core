@@ -4,9 +4,10 @@
 Its nulls crossed on the floor, a harness bug: the harness was fixed (a
 swept buffer before each timed call, the floor pinned to one CPU) and the
 seed redrawn. On the fixed harness the registered attempt PASSES on the
-floor (pair 1.41) and on the laptop (pair 2.42); one of the floor's three
-check launches reads FAIL (pair 10.44, its checks holding) and is with the
-maintainer (below).** Revision 4 (fips204 0.5.1) passed on the
+floor (pair 1.41) and on the laptop (pair 2.42), so CA-3's ML-DSA row stays
+closed on fips204 0.5.2 (the maintainer, 2026-12-23). One of the floor's
+three check launches reads FAIL (pair 10.44, its checks holding); the
+maintainer accepted it as read, for the reasons below.** Revision 4 (fips204 0.5.1) passed on the
 floor device and on the physical Windows desktop (2026-12-14). Revision 3 on the fork passed on a Pi 4 (2026-11-24) and the
 physical Windows desktop (2026-11-25), and closed CA-3; a version change of
 fips204 re-runs this line (`CRYPTO_AUDIT.md`, the standing checks). Revision 2 on published
@@ -1587,7 +1588,7 @@ devices on fips204 0.5.1, so CA-3's ML-DSA row stays closed on that release.
 
 ## Registered before the run: revision 5, fips204 0.5.2 (2026-12-23)
 
-**Status: REGISTERED; on the fixed harness both registered attempts PASS, and one floor check launch reads FAIL (below).** shekyl-core #1980 moved fips204 from
+**Status: PASSED on both devices on the fixed harness; CA-3's ML-DSA row stays closed on fips204 0.5.2. One floor check launch reads FAIL and is accepted as read (the ruling below).** shekyl-core #1980 moved fips204 from
 0.5.1 to 0.5.2 (RUSTSEC-2026-0707). 0.5.2 routes the sign masks of
 `full_reduce32`, `center_mod`, `infinity_norm` and `decompose` through
 `neg_mask`, a shift behind `core::hint::black_box`, and puts `make_hint`'s
@@ -1937,7 +1938,8 @@ differ by t −0.45. The hint counts are distributed alike (chi2_z −0.02), and
 within equal hint counts the pair reads 10.05, so the public hint count is
 not the carrier. The same keys read 9.22 on the composed call and 52.71 on
 key generation. The difference is below the run's stated sensitivity,
-delta10 467 ns. It is not a registered attempt; it goes to the maintainer.
+delta10 467 ns. It is not a registered attempt; it went to the maintainer,
+whose ruling is below.
 
 **Registered attempt 1:** 18:50:56–19:12:08Z, no seed argument,
 `inputs=registered`, exit 0. The two keys matched after 22 candidates, on
@@ -2022,3 +2024,40 @@ shake-down 82.70, 20.32, 98.10). The matched keys' hint counts differ (mean
 `laptop_reg5_shakedown.txt`, `laptop_reg5_rustc_vV.txt` and
 `laptop_reg5_binary_sha256.txt`, with SHA256SUMS. The run's conditions and
 process logs are in the private estate record.
+
+### Revision 5: the ruling (2026-12-23): closed on fips204 0.5.2; the check launch's FAIL accepted as read
+
+**The maintainer, 2026-12-23:** the registered attempts pass on both
+devices; CA-3's ML-DSA row stays closed on fips204 0.5.2. The check launch's
+valid FAIL (seed `2026122362`, pair 10.44) is accepted and recorded as read,
+not re-run. His reasons, as given:
+
+- Each output's ML-DSA key signs about once, so a 156 ns difference between
+  two keys, confined to single-attempt signatures, gives an attacker on the
+  same CPU one noisy sample per key.
+- It is below the run's own delta10 (467 ns), and the raw means don't
+  differ (t −0.45).
+- Large per-pair readings on the floor predate 0.5.2: revision 2's 7.55 on
+  0.5.0, localised as the fixed-pair repetition artifact; 9.79, 4.42 and
+  10.44 on 0.5.2. The same pair's key-generation reading of 52.71 fits work
+  on public key data.
+
+**What this record holds on those readings.** Revision 2's diagnostics
+(above) name the test repeating each key as the likely carrier of its 7.55
+and do not identify it: their layout step read "not reproduced; closes
+nothing". The 9.79 is the first shake-down's pair, a run that was void on
+its null. Revision 3's floor shake-down read 7.86 on the fork.
+
+**For the next version change to watch, not an open item (the maintainer):**
+the floor's pair readings on fips204 0.5.2 run higher than on 0.5.1.
+
+| fips204 | Harness | Floor unit | Pair readings |
+| --- | --- | --- | --- |
+| 0.5.1 | revision 4, unswept and unpinned | revision 4's unit | 1.82, 3.52 (2026-12-14) |
+| 0.5.1 | revision 4, unswept and unpinned | this revision's unit | 1.15 (2026-12-23) |
+| 0.5.2 | unswept and unpinned, the signing null holding | this revision's unit | 1.75, 2.48 |
+| 0.5.2 | swept and pinned | this revision's unit | 4.42, 2.20, 10.44, 1.41 |
+
+The harness and the unit differ between the 0.5.1 rows and the last row, so
+the table does not isolate the fips204 version. The next change of the
+fips204 version reads its floor pair figures against these.
