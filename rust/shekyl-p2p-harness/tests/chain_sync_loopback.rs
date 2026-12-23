@@ -1120,3 +1120,54 @@ async fn a_request_flood_beside_a_relay_is_served_in_turn_under_the_permit() {
     assert_eq!(node.closed(id), None);
     node.stop().await;
 }
+
+/// **The owner rule for a notice the model handles**: a block announce
+/// (2008) is copied into the model's event and its lease dropped at once
+/// (the owner's `message`, the `NewCompactBlock` arm), because nothing
+/// the owner then waits on is local work for that message. The session's
+/// next message is therefore read whatever the model does with the
+/// announce. A peer sends, in one write, an announce of the node's own tip
+/// and a header request; the request is answered and the session stays
+/// open.
+///
+/// Red edit: in that arm, `std::mem::forget(taken)` in place of
+/// `drop(taken)`. The lease is never given back, the header request
+/// stays unread in the stream, and the wait for its answer runs out.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_announce_does_not_hold_its_sessions_next_message() {
+    logs();
+    let (corpus, steps) = spend();
+    let mut node = Node::start(
+        "announce-lease",
+        corpus.rules(),
+        &steps,
+        1,
+        rng(),
+        session_rng(),
+    )
+    .await;
+    let (count, _, tip) = node.chain.tip().expect("a chain");
+    let answers = Arc::new(Mutex::new(Answers::default()));
+    let id = node
+        .connect(Box::new(Asker(Arc::clone(&answers))), None)
+        .await;
+    let mut chunk = announcement(&node.chain.store, count - 1);
+    chunk.extend_from_slice(&request_headers(vec![*tip.as_bytes()]));
+    assert!(node.inject(id, chunk).await);
+    assert!(
+        node.wait(LIMIT, |node| {
+            node.closed(id).is_some() || !answers.lock().expect("answers").headers.is_empty()
+        })
+        .await,
+        "the request behind an announce was never read: the announce kept its lease"
+    );
+    assert_eq!(node.closed(id), None, "the announce closed its session");
+    let headers = answers.lock().expect("answers").headers.clone();
+    assert_eq!(headers.len(), 1, "one request, one answer");
+    assert!(
+        headers[0].blobs.is_empty(),
+        "the tip has no headers after it"
+    );
+    assert_eq!(node.count(), count, "an announce of the tip moves nothing");
+    node.stop().await;
+}

@@ -180,6 +180,9 @@ pub struct FakePool {
     asked: Mutex<Vec<Asked>>,
     /// While closed, an offer blocks: the backpressure test's gate.
     gate: (Mutex<bool>, Condvar),
+    /// While closed, [`PoolDoor::complement`] blocks: a pool slow to say
+    /// what it shows.
+    complement_gate: (Mutex<bool>, Condvar),
     /// While `Some`, offers are answered later, as the real pool answers
     /// from its own thread: each waits here until [`FakePool::answer_deferred`].
     deferred: Mutex<Option<Vec<Deferred>>>,
@@ -222,6 +225,7 @@ impl FakePool {
             shown_ids: Mutex::new(Vec::new()),
             asked: Mutex::new(Vec::new()),
             gate: (Mutex::new(true), Condvar::new()),
+            complement_gate: (Mutex::new(true), Condvar::new()),
             deferred: Mutex::new(None),
             doors_open: std::sync::atomic::AtomicUsize::new(0),
         })
@@ -337,6 +341,17 @@ impl FakePool {
         self.gate.1.notify_all();
     }
 
+    /// Close the complement's gate: [`PoolDoor::complement`] is recorded
+    /// as asked and then blocks until [`Self::open_complement_gate`].
+    pub fn close_complement_gate(&self) {
+        *self.complement_gate.0.lock().expect("complement gate") = false;
+    }
+
+    pub fn open_complement_gate(&self) {
+        *self.complement_gate.0.lock().expect("complement gate") = true;
+        self.complement_gate.1.notify_all();
+    }
+
     fn record(&self, asked: Asked) {
         self.asked.lock().expect("asked").push(asked);
     }
@@ -357,6 +372,12 @@ impl PoolDoor for FakePool {
 
     fn complement(&self, known: &[TxId]) -> Vec<Vec<u8>> {
         self.record(Asked::Complement(known.to_vec()));
+        {
+            let mut open = self.complement_gate.0.lock().expect("complement gate");
+            while !*open {
+                open = self.complement_gate.1.wait(open).expect("complement gate");
+            }
+        }
         self.complement.lock().expect("complement").clone()
     }
 
@@ -487,6 +508,10 @@ pub struct Rig {
     pub node_sync: watch::Sender<NodeSync>,
     pub timing: Handle<ManualClock>,
     pub others: Arc<Others>,
+    /// Every lease dropped so far, as the layer reports it (`Owners::holds`):
+    /// the message's command and how long its `Taken` lived, on the manual
+    /// clock.
+    holds: Arc<Mutex<Vec<(Command, Duration)>>>,
     send_cap: usize,
     /// Outlives the layer, which reads it.
     tip: watch::Sender<AdvertisedTip>,
@@ -546,6 +571,8 @@ impl Rig {
             sync: tip(),
             caps: shekyl_levin::TipCaps::of_empty_sections(),
         });
+        let holds: Arc<Mutex<Vec<(Command, Duration)>>> = Arc::default();
+        let hold_sink = Arc::clone(&holds);
         let layer = SessionLayer::new(Parts {
             sockets: sockets.clone(),
             config: SessionConfig {
@@ -563,7 +590,9 @@ impl Rig {
                 probes: Some(others.clone()),
                 sessions: None,
                 established: None,
-                holds: None,
+                holds: Some(Arc::new(move |command, held| {
+                    hold_sink.lock().expect("holds").push((command, held));
+                })),
             },
             connectors: loopback.clone(),
             timing: timing.clone(),
@@ -581,6 +610,7 @@ impl Rig {
             node_sync,
             timing,
             others,
+            holds,
             send_cap: build.send_cap,
             tip: tip_tx,
             nudge,
@@ -594,6 +624,18 @@ impl Rig {
             engine,
             runtime,
         }
+    }
+
+    /// How long each lease on a message of `command` lived, in the order
+    /// the leases dropped, on the manual clock.
+    pub fn held(&self, command: Command) -> Vec<Duration> {
+        self.holds
+            .lock()
+            .expect("holds")
+            .iter()
+            .filter(|(held, _)| *held == command)
+            .map(|(_, lived)| *lived)
+            .collect()
     }
 
     /// Advance the manual clock by `by` and let the engine fire what is

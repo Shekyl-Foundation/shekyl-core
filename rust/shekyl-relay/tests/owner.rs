@@ -196,6 +196,62 @@ fn a_complement_request_is_answered_from_the_pool() {
     )));
 }
 
+/// **The 2010 holder: the lease spans the pool's answer and ends when the
+/// reply is queued.** The pool is slow to say what it shows; the test's
+/// clock moves a minute meanwhile. The lease on the request lived exactly
+/// that minute, so the wait was counted as this node's: the link's
+/// deadlines did not run across it, and the peer was charged for the
+/// request until its answer was queued.
+///
+/// The request is served on the session's own task, which reads nothing
+/// until the call returns whether or not it holds the lease. So "a second
+/// message waits" cannot tell a held lease from a dropped one here, and
+/// this reads the lease's life instead, as the layer reports it
+/// (`Owners::holds`).
+///
+/// What edit reds this: in `Port::txpool_complement`, drop `taken` before
+/// `self.pool.complement` is called. The lease then lived no time.
+#[test]
+fn a_slow_complement_holds_its_lease_until_the_answer_is_queued() {
+    const SLOW: Duration = Duration::from_secs(60);
+    let rig = Rig::build(Build::default());
+    rig.pool.set_complement(vec![blob(7)]);
+    let mut peer = rig.inbound(1);
+    rig.pool.close_complement_gate();
+    let (request, cells) = txpool_complement(vec![[1; 32]]);
+    peer.inject_blocking(cells);
+    support::wait_until("the pool was asked for the complement", || {
+        rig.pool
+            .asked()
+            .iter()
+            .any(|asked| matches!(asked, Asked::Complement(_)))
+    });
+    rig.advance(SLOW);
+    // Read before the gate opens, judged after: a failure with the gate
+    // closed would leave the session's task in the pool for ever.
+    let back_early = rig.held(Command::GetTxpoolComplement);
+    rig.pool.open_complement_gate();
+    assert_eq!(
+        back_early,
+        Vec::<Duration>::new(),
+        "the lease is not given back while the pool has not answered"
+    );
+    let answer = rig.read_answer(&mut peer, request);
+    assert_eq!(answer.txs, vec![blob(7)]);
+    support::wait_until("the request's lease was given back", || {
+        !rig.held(Command::GetTxpoolComplement).is_empty()
+    });
+    assert_eq!(
+        rig.held(Command::GetTxpoolComplement),
+        vec![SLOW],
+        "the lease lived as long as the pool took"
+    );
+    assert!(
+        rig.layer.board().get(peer.id).is_some(),
+        "the session stays"
+    );
+}
+
 #[test]
 fn a_local_origin_waits_for_sync_then_leaves() {
     let rig = Rig::build(Build {
@@ -229,8 +285,7 @@ fn a_local_origin_waits_for_sync_then_leaves() {
 /// This and a node that is not synchronised are the two holds; a stem
 /// that was planned and not sent is not one (`tests/carrier.rs`).
 ///
-/// What edit reds this: fluff on `NoOwnEdge` in `dispatch` (it is shown),
-/// or stem it to the clearnet session (it is read there).
+/// What edit reds this: fluff on `NoOwnEdge` in `dispatch` (it is shown).
 #[test]
 fn a_local_origin_with_no_session_that_hides_this_node_is_held() {
     let rig = Rig::build(Build {
@@ -253,6 +308,11 @@ fn a_local_origin_with_no_session_that_hides_this_node_is_held() {
     );
 }
 
+/// A pool that is slow to take an offer holds the session's reads: the
+/// offer is made on the session's own task, which reads nothing until it
+/// returns. This is the door's back pressure and not the lease: it holds
+/// whether or not the permit is kept. The lease is pinned by
+/// `a_synchronised_session_waits_for_its_batch_answers`.
 #[test]
 fn a_slow_pool_holds_the_sessions_reads() {
     let rig = Rig::build(Build::default());
@@ -267,7 +327,7 @@ fn a_slow_pool_holds_the_sessions_reads() {
     assert_eq!(
         rig.pool.admits().len(),
         1,
-        "the second batch waits on the first batch's permit"
+        "the second batch waits behind the first batch's offer"
     );
     rig.pool.open_gate();
     support::wait_until("the second blob reached the pool", || {
@@ -584,6 +644,45 @@ fn more_asks_again_only_once_the_pool_has_taken_the_batch() {
     let _second = rig.read_request(&mut peer);
 }
 
+/// **The 2018 holder: a refill answer's lease is dropped at once.** Its
+/// batch is with the pool, unanswered, and the same session's next message
+/// (a 2002) is read and reaches the pool all the same. One refill request
+/// is open at a time, so the batch needs no permit for backpressure, and a
+/// permit held while the pool waits could keep the session from reading
+/// the block the node needs.
+///
+/// What edit reds this: keep the `Taken` of `Cmd::Refill` until the pool
+/// has answered the batch (carry it in `RefillBatch` instead of dropping it
+/// in the task). The 2002 is then not read while the refill waits.
+#[test]
+fn a_refill_batch_at_the_pool_does_not_hold_the_sessions_reads() {
+    let rig = Rig::build(Build {
+        node_sync: NodeSync::Unsynchronised,
+        ..Build::default()
+    });
+    let mut peer = rig.inbound(1);
+    rig.node_sync
+        .send(NodeSync::Synchronised)
+        .expect("the owner listens");
+    let (request, _) = rig.read_request(&mut peer);
+    rig.pool.defer_answers();
+    peer.inject_blocking(refill_answer(request, vec![blob(5)], false));
+    support::wait_until("the refill batch reached the pool", || {
+        rig.pool.refills() == vec![blob(5)]
+    });
+    peer.inject_blocking(new_transactions(vec![blob(6)], true));
+    support::wait_until(
+        "the session's next message reached the pool while the refill batch waited there",
+        || rig.pool.admits() == vec![blob(5), blob(6)],
+    );
+    assert_eq!(
+        rig.held(Command::ResponseTxpoolComplement).len(),
+        1,
+        "the refill answer's lease is back, its batch still unanswered"
+    );
+    rig.pool.answer_deferred();
+}
+
 /// A batch the pool did not take whole is asked for again, though its
 /// answer said nothing more remains: past the session's bound, dropped
 /// unjudged, or a fault, the transaction is still owed.
@@ -735,6 +834,37 @@ fn a_synchronised_session_waits_for_its_batch_answers() {
     rig.pool.answer_deferred();
     support::wait_until("the second batch reached the pool", || {
         rig.pool.admits().len() == 2
+    });
+}
+
+/// **The 2019 holder: a stem notice holds its session's permit like a
+/// fluff batch.** While synchronised, the session's next stem is not read
+/// until the pool has answered the first.
+///
+/// What edit reds this: in `Port::admit`, give a stem's permit back at
+/// once (read `arrival == Arrival::Stem` as behind in the
+/// `hold_unless_behind` call). The fluff test above stays green under it.
+#[test]
+fn a_synchronised_session_waits_for_its_stems_answer() {
+    let rig = Rig::build(Build::default());
+    rig.pool.defer_answers();
+    let peer = rig.inbound(1);
+    peer.inject_blocking(new_transactions(vec![blob(1)], false));
+    peer.inject_blocking(new_transactions(vec![blob(2)], false));
+    // "Not empty", not "one": were the permit given back, both would be
+    // there at once, and the count below is what says so.
+    support::wait_until("the first stem reached the pool", || {
+        !rig.pool.admits().is_empty()
+    });
+    thread::sleep(SETTLE);
+    assert_eq!(
+        rig.pool.admits(),
+        vec![blob(1)],
+        "the second stem waits on the first's permit"
+    );
+    rig.pool.answer_deferred();
+    support::wait_until("the second stem reached the pool", || {
+        rig.pool.admits() == vec![blob(1), blob(2)]
     });
 }
 

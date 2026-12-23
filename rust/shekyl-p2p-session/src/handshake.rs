@@ -64,8 +64,9 @@ pub(crate) const fn handshake_refused(connector: ConnectorId) -> DialEnd {
 /// own close of a stream that opened, on a connection this node accepted.
 /// Nobody is judged by it: the peer is not banned and not scored. On a
 /// connection this node dialed the same bytes are the dialed address's
-/// refusal ([`handshake_refused`], `route::refused_end`): a failed dial of
-/// that address, which bans and scores nobody either.
+/// refusal ([`handshake_refused`], `route::refused_end`), and the dialer
+/// judges it as any refused dial: it counts against the address, and
+/// drops it where the connector authenticates its destination.
 pub(crate) const fn framing_mismatch() -> DialEnd {
     DialEnd::new(
         DialFailure::local(Retry::Again, Reached::StreamOpened),
