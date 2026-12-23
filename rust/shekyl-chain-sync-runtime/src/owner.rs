@@ -67,11 +67,13 @@
 //!   a reply is matched to its request by that id alone. Each command has
 //!   a capacity per session, held by the link's table: the owner asks the
 //!   session whether the command has room before it sends, and the
-//!   table's refusal is its signal to hold back. A header or body request
-//!   with no room is kept and sent when a reply of that command frees a
-//!   place, if the model still awaits it. A 2009 or a 2016 with no room
-//!   is not sent, and the model is told. A reply to a request the model
-//!   does not await is dropped with no fault to the peer.
+//!   table's refusal is its signal. The model does not emit a header or
+//!   body request the table cannot hold, and a request it did emit that
+//!   the table refuses is forgotten here: the link does not have it. A
+//!   2009 or a 2016 with no room is not sent, and the model is told. A
+//!   reply to a header place the model is not judging frees that place. A
+//!   reply to any other request the model does not await is dropped, with
+//!   no fault to the peer.
 
 use std::collections::{BTreeMap, HashMap};
 use std::ops::ControlFlow;
@@ -644,61 +646,25 @@ enum Out {
     Bundles(BundleAsk),
 }
 
-/// A header or body request the model issued while its command had no
-/// room on the session: an earlier request, withdrawn or late, still
-/// holds the place until it is answered. It is sent when a reply of its
-/// command arrives, if the model still awaits it then.
-enum Parked {
-    Headers {
-        id: u64,
-        request: RequestHeaders,
-    },
-    Bodies {
-        id: u64,
-        request: RequestBodies,
-        answer_cap: u64,
-    },
-}
-
-impl Parked {
-    const fn id(&self) -> u64 {
-        match self {
-            Self::Headers { id, .. } | Self::Bodies { id, .. } => *id,
-        }
-    }
-
-    const fn command(&self) -> WireCommand {
-        match self {
-            Self::Headers { .. } => WireCommand::RequestHeaders,
-            Self::Bodies { .. } => WireCommand::RequestBodies,
-        }
-    }
-}
-
-/// One session's requests: those out, by id, and those held back. `I` is
-/// the id a request goes out under, the session's [`RequestId`].
+/// One session's requests out, by the id each went under. A reply is
+/// matched to its request by that id and by nothing else: replies come
+/// in any order (`ARCHIVAL_SERVE_CREDIT_SPEC.md` §7.5, amended
+/// 2026-12-22). `I` is the id a request goes out under.
 struct Asks<I = RequestId> {
     out: HashMap<I, Out>,
-    /// At most the requests the model awaits on one session: an entry the
-    /// model no longer awaits leaves when the next is held back.
-    parked: Vec<Parked>,
 }
 
 impl<I> Default for Asks<I> {
     fn default() -> Self {
         Self {
             out: HashMap::new(),
-            parked: Vec::new(),
         }
     }
 }
 
 impl<I: Eq + std::hash::Hash> Asks<I> {
     /// The request that went out under `id` is answered: what it was.
-    /// `None` for an id nothing is held under. A reply is matched to its
-    /// request by the id it carries and by nothing else: replies come in
-    /// any order (`ARCHIVAL_SERVE_CREDIT_SPEC.md` §7.5, amended
-    /// 2026-12-22).
+    /// `None` for an id nothing is held under.
     fn answered(&mut self, id: &I) -> Option<Out> {
         self.out.remove(id)
     }
@@ -762,8 +728,7 @@ struct Owner<C: Clock + Clone, R> {
     frontier: watch::Sender<Option<Frontier>>,
     state_tx: watch::Sender<SyncState>,
     published: Published,
-    /// What each session has been asked and has not answered, by request
-    /// id, and what is held back for room.
+    /// What each session has been asked and has not answered, by request id.
     asks: HashMap<Session, Asks>,
     /// The rules in force at each height: a body request's answer cap is
     /// read under the rules of the span it asks for.
@@ -1313,35 +1278,35 @@ where
                 }
             }
             SyncInbound::ResponseHeaders(id, payload) => {
-                let awaited = matches!(
-                    self.answered(session, id),
-                    Some(Out::Headers(request)) if self.sync.awaits(session, request)
-                );
-                if awaited {
-                    if let Some(sent) = self.transit.take_headers(session) {
-                        let transit = sent.elapsed();
-                        self.executor
-                            .metrics()
-                            .headers_transited(payload.len(), transit);
-                        tracing::debug!(
-                            %session,
-                            kind = "headers",
-                            bytes = payload.len(),
-                            transit_us = micros(transit),
-                            "a sync response"
-                        );
+                match self.answered(session, id) {
+                    Some(Out::Headers(request)) if self.sync.awaits(session, request) => {
+                        if let Some(sent) = self.transit.take_headers(session) {
+                            let transit = sent.elapsed();
+                            self.executor
+                                .metrics()
+                                .headers_transited(payload.len(), transit);
+                            tracing::debug!(
+                                %session,
+                                kind = "headers",
+                                bytes = payload.len(),
+                                transit_us = micros(transit),
+                                "a sync response"
+                            );
+                        }
+                        self.event(Event::Headers {
+                            session,
+                            bytes: payload,
+                        });
                     }
-                    self.event(Event::Headers {
-                        session,
-                        bytes: payload,
-                    });
-                } else {
-                    // Withdrawn when `H*` moved, replaced, or past its
-                    // deadline: asked for by this node, so no fault of the
-                    // peer's, and wanted no longer.
-                    tracing::debug!(%session, "a header response to a request sync no longer awaits is dropped");
+                    Some(Out::Headers(request)) => {
+                        // The place was held: the answer is not judged, and
+                        // the link has released it. The model builds the
+                        // next request for that place.
+                        tracing::debug!(%session, "a header response to a request sync no longer awaits frees its place");
+                        self.event(Event::HeaderPlaceFreed { session, request });
+                    }
+                    Some(_) | None => {}
                 }
-                self.unpark(session, WireCommand::RequestHeaders);
                 drop(taken);
             }
             SyncInbound::ResponseBodies(id, payload) => {
@@ -1374,7 +1339,6 @@ where
                 } else {
                     tracing::debug!(%session, "a body response to a request sync no longer awaits is dropped");
                 }
-                self.unpark(session, WireCommand::RequestBodies);
                 drop(taken);
             }
             SyncInbound::RequestHeaders(asked, payload) => match RequestHeaders::decode(&payload) {
@@ -1623,71 +1587,57 @@ where
         }
     }
 
-    /// Send the model's header request `id`, or hold it back for room.
-    fn ask_headers(&mut self, session: Session, id: u64, request: RequestHeaders) {
-        match self.ask(session, &Asking::Headers(request.clone()), Out::Headers(id)) {
-            Ok(()) => self.transit.note_headers(session, Instant::now()),
-            Err(Unasked::NoRoom) => self.park(session, Parked::Headers { id, request }),
-            Err(Unasked::Gone) => {}
+    /// Send the model's header request `id`. `true` when it went out.
+    ///
+    /// The model emits one only when its place is free, which is the
+    /// link's place for that request. A table that refuses it disagrees
+    /// with that account: the request was not sent, so the model forgets
+    /// it and the next event plans again.
+    fn ask_headers(&mut self, session: Session, id: u64, request: RequestHeaders) -> bool {
+        match self.ask(session, &Asking::Headers(request), Out::Headers(id)) {
+            Ok(()) => {
+                self.transit.note_headers(session, Instant::now());
+                true
+            }
+            Err(Unasked::NoRoom) => {
+                tracing::error!(%session, id, "a header request found no place on the session");
+                self.sync.drop_unsent_header(session, id);
+                false
+            }
+            Err(Unasked::Gone) => false,
         }
     }
 
     /// Send the model's body request `id`, whose answer may be
-    /// `answer_cap` bytes, or hold it back for room.
-    fn ask_bodies(&mut self, session: Session, id: u64, request: RequestBodies, answer_cap: u64) {
+    /// `answer_cap` bytes. `true` when it went out.
+    ///
+    /// The planner asked the session's table before it emitted this
+    /// request. A refusal means that account and the table disagree: the
+    /// span leaves, and the session is not excluded for a request it was
+    /// not sent.
+    fn ask_bodies(
+        &mut self,
+        session: Session,
+        id: u64,
+        request: RequestBodies,
+        answer_cap: u64,
+    ) -> bool {
         let hashes = request.hashes.len();
         let asking = Asking::Bodies {
-            request: request.clone(),
+            request,
             answer_cap,
         };
         match self.ask(session, &asking, Out::Bodies(id)) {
-            Ok(()) => self.transit.note_bodies(session, Instant::now(), hashes),
-            Err(Unasked::NoRoom) => self.park(
-                session,
-                Parked::Bodies {
-                    id,
-                    request,
-                    answer_cap,
-                },
-            ),
-            Err(Unasked::Gone) => {}
-        }
-    }
-
-    /// Hold `parked` back until its command has room on `session`. What
-    /// the model no longer awaits there leaves first, so a session holds
-    /// back at most the requests the model has out to it.
-    fn park(&mut self, session: Session, parked: Parked) {
-        tracing::debug!(%session, id = parked.id(), "a request is held back: its command has no room on the session");
-        let sync = &self.sync;
-        let asks = self.asks.entry(session).or_default();
-        asks.parked.retain(|held| sync.awaits(session, held.id()));
-        asks.parked.push(parked);
-    }
-
-    /// A reply to `command` arrived from `session`, so the command has a
-    /// place free: send what was held back for it and the model still
-    /// awaits. What still finds no room is held back again.
-    fn unpark(&mut self, session: Session, command: WireCommand) {
-        let Some(asks) = self.asks.get_mut(&session) else {
-            return;
-        };
-        let (due, rest): (Vec<Parked>, Vec<Parked>) = std::mem::take(&mut asks.parked)
-            .into_iter()
-            .partition(|held| held.command() == command);
-        asks.parked = rest;
-        for held in due {
-            if !self.sync.awaits(session, held.id()) {
-                continue;
+            Ok(()) => {
+                self.transit.note_bodies(session, Instant::now(), hashes);
+                true
             }
-            match held {
-                Parked::Headers { id, request } => self.ask_headers(session, id, request),
-                Parked::Bodies {
-                    id,
-                    request,
-                    answer_cap,
-                } => self.ask_bodies(session, id, request, answer_cap),
+            Err(Unasked::NoRoom) => {
+                tracing::error!(%session, id, "a body request found no place on the session");
+                self.sync.drop_unsent_body(session, id);
+                false
             }
+            Err(Unasked::Gone) => false,
         }
     }
 
@@ -2205,11 +2155,12 @@ where
                         locator = request.block_ids.len(),
                         "a header request"
                     );
-                    // The model's deadline runs from here whether the
-                    // request went out or is held back for room: it ends
-                    // the model's wait, and closes nobody.
-                    self.ask_headers(session, id, request);
-                    self.arm(deadline, session, id);
+                    // The deadline starts when the request is sent. It
+                    // ends the model's wait and closes nobody. A request
+                    // the table refused was not sent, and has no deadline.
+                    if self.ask_headers(session, id, request) {
+                        self.arm(deadline, session, id);
+                    }
                 }
                 Command::ArmOpening {
                     session,
@@ -2230,13 +2181,12 @@ where
                 } => {
                     match read_bodies_cap(&self.store, &self.rules, &mut self.memo, on) {
                         Ok(cap) => {
-                            self.ask_bodies(session, id, request, cap);
-                            // A request its session refused to queue is the
-                            // transport's close, and one held back for room
-                            // goes out when a reply frees a place; its
-                            // deadline is armed all the same. A cap that
-                            // did not read arms none: no answer is coming.
-                            self.arm(deadline, session, id);
+                            // The deadline starts when the request is sent.
+                            // A cap that did not read, above, arms none: no
+                            // answer is coming.
+                            if self.ask_bodies(session, id, request, cap) {
+                                self.arm(deadline, session, id);
+                            }
                         }
                         Err(fault) => {
                             let disposition = fault.disposition();

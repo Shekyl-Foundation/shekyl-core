@@ -147,7 +147,11 @@ fn unsent(report: Report) -> Seen {
             &mut out,
         )
         .expect("the claim is a chain");
-        if let Some(request) = sync.header_request.as_ref().map(|request| request.id) {
+        if let Some(request) = sync
+            .header_request
+            .as_ref()
+            .map(crate::peer::HeaderPlace::id)
+        {
             drive(
                 &mut sync,
                 Event::Deadline {

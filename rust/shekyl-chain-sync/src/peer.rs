@@ -204,6 +204,63 @@ impl<K> HeaderRequest<K> {
     }
 }
 
+/// One header request's place on the link.
+///
+/// The extending request and a session's follow-up each have one place.
+/// [`Wanted`](Self::Wanted) is the request whose answer is judged.
+/// [`Held`](Self::Held) is a request the link still has — its locator went
+/// stale, or the model's wait ended — and its answer is not judged. The
+/// place stays until the reply arrives or the link deadline closes the
+/// session. The next request for that place is built then.
+pub(crate) enum HeaderPlace<K> {
+    /// On the link, and its answer is judged.
+    Wanted(HeaderRequest<K>),
+    /// On the link, and its answer is not judged.
+    Held(HeaderRequest<K>),
+}
+
+impl<K> HeaderPlace<K> {
+    /// The request the link holds, wanted or not.
+    pub(crate) fn request(&self) -> &HeaderRequest<K> {
+        match self {
+            Self::Wanted(request) | Self::Held(request) => request,
+        }
+    }
+
+    /// The request whose answer is judged.
+    pub(crate) fn wanted(&self) -> Option<&HeaderRequest<K>> {
+        match self {
+            Self::Wanted(request) => Some(request),
+            Self::Held(_) => None,
+        }
+    }
+
+    /// The session the request was sent to.
+    pub(crate) fn session(&self) -> &K {
+        &self.request().session
+    }
+
+    /// The id the request went out under.
+    pub(crate) fn id(&self) -> u64 {
+        self.request().id
+    }
+
+    /// Whether this is `session`'s request `id`.
+    pub(crate) fn holds(&self, session: &K, id: u64) -> bool
+    where
+        K: PartialEq,
+    {
+        self.session() == session && self.id() == id
+    }
+
+    /// Stop judging the answer. A place that is already held stays.
+    pub(crate) fn withdraw(place: &mut Option<Self>) {
+        if let Some(Self::Wanted(request)) = place.take() {
+            *place = Some(Self::Held(request));
+        }
+    }
+}
+
 /// A body span this peer is serving.
 pub(crate) struct BodySpan {
     pub id: u64,
@@ -908,9 +965,13 @@ pub(crate) struct Peer<K> {
     pub run: Option<Run>,
     /// This peer's own header follow-up: the run's next locator, a
     /// relocate, or the headers asked for an announcement whose parent
-    /// this node does not hold. One is in flight. The coordinator's one
-    /// frontier request is not stored here.
-    pub follow_up: Option<HeaderRequest<K>>,
+    /// this node does not hold. One place is on the link. The
+    /// coordinator's one frontier request is not stored here.
+    pub follow_up: Option<HeaderPlace<K>>,
+    /// The point to ask once [`Self::follow_up`] is released by the link.
+    /// The request is built then, so a replacement does not take a second
+    /// place on the session.
+    pub follow_next: Option<(BlockHeight, BlockHash)>,
     /// The body spans this peer is serving.
     pub spans: Spans,
     /// Announces proving beside the run.
@@ -945,6 +1006,7 @@ impl<K> Peer<K> {
             inventory: Inventory::default(),
             run: None,
             follow_up: None,
+            follow_next: None,
             spans: Spans::default(),
             announced: Vec::new(),
             rate: None,

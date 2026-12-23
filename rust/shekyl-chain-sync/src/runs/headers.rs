@@ -207,6 +207,7 @@ where
             .peers
             .get(&session)
             .and_then(|state| state.follow_up.as_ref())
+            .and_then(crate::peer::HeaderPlace::wanted)
             .filter(|request| request.points.iter().any(|(_, hash)| *hash == parent))
             .map(|request| Matched {
                 points: request.points.clone(),
@@ -218,6 +219,7 @@ where
         }
         self.header_request
             .as_ref()
+            .and_then(crate::peer::HeaderPlace::wanted)
             .filter(|request| {
                 request.session == session && request.points.iter().any(|(_, hash)| *hash == parent)
             })
@@ -238,7 +240,7 @@ where
         if self
             .header_request
             .as_ref()
-            .is_some_and(|request| request.session == session)
+            .is_some_and(|place| place.session() == &session)
         {
             self.header_request = None;
         }

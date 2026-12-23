@@ -24,7 +24,7 @@ use crate::branch::{BranchView, Pending};
 use crate::model::{
     AheadOfClock, CloseCause, Command, HashClass, Job, ProveItem, Proved, Spent, Sync,
 };
-use crate::peer::{HeaderRequest, Run};
+use crate::peer::{HeaderPlace, HeaderRequest, Run};
 
 pub(crate) mod awaiting;
 mod bodies;
@@ -122,13 +122,17 @@ where
         let header = self
             .header_request
             .as_ref()
-            .is_some_and(|req| req.session == session && req.id == request);
+            .is_some_and(|place| place.holds(&session, request));
         let follow = self.peers.get(&session).is_some_and(|state| {
             state
                 .follow_up
                 .as_ref()
-                .is_some_and(|req| req.id == request)
+                .is_some_and(|place| place.id() == request)
         });
+        // The model's wait ends and the place is free for the next
+        // request. The link may still hold the old one until its reply;
+        // the owner sends nothing the table refuses, and the next event
+        // plans again.
         if header {
             self.header_request = None;
         }
@@ -386,11 +390,19 @@ where
         let Some(state) = self.peers.get_mut(&session) else {
             return;
         };
+        if state.follow_up.is_some() {
+            // The link still holds this place. Remember the point and ask
+            // it when the place comes free.
+            HeaderPlace::withdraw(&mut state.follow_up);
+            state.follow_next = Some(point);
+            return;
+        }
         let id = self.next_id;
         self.next_id = self.next_id.saturating_add(1);
         let request = HeaderRequest::new(session, id, vec![point], now, state.transit);
         let deadline = request.deadline;
-        state.follow_up = Some(request);
+        state.follow_up = Some(HeaderPlace::Wanted(request));
+        state.follow_next = None;
         out.push(Command::RequestHeaders {
             session,
             id,
@@ -411,7 +423,7 @@ where
         if self
             .header_request
             .as_ref()
-            .is_some_and(|req| req.session == session)
+            .is_some_and(|place| place.session() == &session)
         {
             self.header_request = None;
         }

@@ -21,7 +21,7 @@ use shekyl_levin::{
 use shekyl_types::Timestamp;
 use shekyl_types::{BlockCount, BlockHash, BlockHeight, ChainCount};
 
-use crate::peer::{Dispute, HeaderRequest, Peer};
+use crate::peer::{Dispute, HeaderPlace, HeaderRequest, Peer};
 
 use crate::claim::{self, PayloadRefused, PeerClaim};
 use crate::locator::{locator, locator_heights};
@@ -148,9 +148,11 @@ pub struct Sync<K, R> {
     pub(crate) tree: HeaderTree,
     /// `H*`: the local tip, or a heavier reachable tip in `T`.
     pub(crate) star: Star,
-    /// The one header request that extends `H*`, if one is out.
-    /// A peer's own follow-up lives on that peer.
-    pub(crate) header_request: Option<HeaderRequest<K>>,
+    /// The one header place that extends `H*`, if the link holds one.
+    /// A peer's own follow-up lives on that peer. A held place is a
+    /// request whose answer is not judged; the next locator is built when
+    /// the link releases it.
+    pub(crate) header_request: Option<HeaderPlace<K>>,
     pub(crate) next_id: u64,
     pub(crate) next_tag: u64,
     /// Seats still free. `None` until the first `Room`. An offer spends
@@ -620,27 +622,100 @@ where
         (self.rules)(height)
     }
 
-    /// Whether this model still awaits the answer to `request`, a header
+    /// Whether this model still judges the answer to `request`, a header
     /// or body request it issued to `session` under that id.
     ///
     /// The owner asks before it hands an answer over. The link layer
     /// matches every answer to its request by id, and the owner keeps the
-    /// model's id beside the link's; an answer to a request this model
-    /// has withdrawn or let pass its deadline is dropped there, with no
-    /// fault to the peer, which did what it was asked.
+    /// model's id beside the link's. An answer to a place this model
+    /// holds but no longer wants is not judged: the owner tells the model
+    /// the place is free, and the next request is built then.
     #[must_use]
     pub fn awaits(&self, session: K, request: u64) -> bool {
         let frontier = self
             .header_request
             .as_ref()
-            .is_some_and(|asked| asked.session == session && asked.id == request);
+            .is_some_and(|place| place.wanted().is_some() && place.holds(&session, request));
         frontier
             || self.peers.get(&session).is_some_and(|peer| {
                 peer.follow_up
                     .as_ref()
-                    .is_some_and(|asked| asked.id == request)
+                    .is_some_and(|place| place.wanted().is_some() && place.id() == request)
                     || peer.spans.get(request).is_some()
             })
+    }
+
+    /// The link released header request `request` on `session`, or the
+    /// owner could not send it. A place the link held comes free and the
+    /// follow-up point remembered for it is asked now. A request that was
+    /// never sent is simply forgotten: the link does not hold it.
+    pub(crate) fn release_header_place(
+        &mut self,
+        session: K,
+        request: u64,
+        now: Instant,
+        out: &mut Vec<Command<K>>,
+    ) {
+        if self
+            .header_request
+            .as_ref()
+            .is_some_and(|place| place.holds(&session, request))
+        {
+            self.header_request = None;
+        }
+        let next = self.peers.get_mut(&session).and_then(|peer| {
+            let held = peer
+                .follow_up
+                .as_ref()
+                .is_some_and(|place| place.id() == request);
+            if !held {
+                return None;
+            }
+            peer.follow_up = None;
+            peer.follow_next.take()
+        });
+        if let Some(point) = next {
+            self.follow_up(session, point, now, out);
+        }
+    }
+
+    /// The point remembered for `session`'s follow-up, when that place
+    /// is free.
+    pub(crate) fn take_follow_next(&mut self, session: K) -> Option<(BlockHeight, BlockHash)> {
+        let peer = self.peers.get_mut(&session)?;
+        if peer.follow_up.is_some() {
+            return None;
+        }
+        peer.follow_next.take()
+    }
+
+    /// A header request the owner did not send. The link does not hold
+    /// it, so the place does not stay.
+    pub fn drop_unsent_header(&mut self, session: K, request: u64) {
+        if self
+            .header_request
+            .as_ref()
+            .is_some_and(|place| place.wanted().is_some() && place.holds(&session, request))
+        {
+            self.header_request = None;
+        }
+        if let Some(peer) = self.peers.get_mut(&session) {
+            if peer
+                .follow_up
+                .as_ref()
+                .is_some_and(|place| place.wanted().is_some() && place.id() == request)
+            {
+                peer.follow_up = None;
+            }
+        }
+    }
+
+    /// A body request the owner did not send. The span leaves without
+    /// excluding the session: the session was not asked.
+    pub fn drop_unsent_body(&mut self, session: K, request: u64) {
+        if let Some(peer) = self.peers.get_mut(&session) {
+            peer.spans.take(request);
+        }
     }
 
     /// Apply one event. `main` is the chain as of `now`, and `tables` the
@@ -703,7 +778,15 @@ where
             Event::AlarmRefused => self.alarm_refused(now, out),
             Event::AlarmRetry => self.alarm_retry(out),
             Event::Fill { frontier } => self.fill_frontier = frontier,
-            Event::Deadline { session, request } => self.on_deadline(session, request),
+            Event::Deadline { session, request } => {
+                self.on_deadline(session, request);
+                if let Some(point) = self.take_follow_next(session) {
+                    self.follow_up(session, point, now, out);
+                }
+            }
+            Event::HeaderPlaceFreed { session, request } => {
+                self.release_header_place(session, request, now, out);
+            }
             Event::Unsent {
                 session,
                 request,
@@ -819,14 +902,11 @@ where
             self.tree
                 .select(main, Star::local(local.hash, local.work), local.height, cap)?;
         if self.star.hash != previous {
-            // The request in flight carries the old locator, so it is
-            // withdrawn: forgotten. Its answer is still owed, and it is
-            // this node's doing, not the peer's. The answer arrives under
-            // the request's id, which this model no longer awaits
-            // ([`Self::awaits`]), and the owner drops it unjudged (defect
-            // 10, 2026-11-03). On the session the request keeps its place
-            // in the link layer's table until that answer or its deadline.
-            self.header_request = None;
+            // The request in flight carries the old locator, so its answer
+            // is not judged. The link still holds the place until that
+            // answer or the link deadline, and the next locator is built
+            // when the place comes free (defect 10, 2026-11-03).
+            HeaderPlace::withdraw(&mut self.header_request);
             for peer in self.peers.values_mut() {
                 // A body span in flight stays until its answer or its
                 // deadline: the answer is still owed, and what it carries
@@ -843,9 +923,12 @@ where
     }
 
     /// At most one header request extends `H*`. It goes to a session
-    /// whose claim beats `H*`, drawn uniformly, and the next is drawn
-    /// only after this one is answered and its headers are proven, late,
-    /// or its session closes.
+    /// whose claim beats `H*`, drawn uniformly. The next is drawn when
+    /// this one's place is free: its answer was judged, its deadline
+    /// passed, the link released a request this model is not judging, or
+    /// its session closed. A move of `H*` withdraws the request in flight
+    /// without freeing its place, and the next locator is built when the
+    /// link releases it.
     fn plan<'id, H: HeaderView<'id>>(
         &mut self,
         main: &H,
@@ -944,12 +1027,13 @@ where
         let deadline = request.deadline;
         let remembered = match slot {
             HeaderSlot::Extending => {
-                self.header_request = Some(request);
+                self.header_request = Some(HeaderPlace::Wanted(request));
                 true
             }
             HeaderSlot::FollowUp => match self.peers.get_mut(&session) {
                 Some(peer) => {
-                    peer.follow_up = Some(request);
+                    peer.follow_up = Some(HeaderPlace::Wanted(request));
+                    peer.follow_next = None;
                     true
                 }
                 None => false,

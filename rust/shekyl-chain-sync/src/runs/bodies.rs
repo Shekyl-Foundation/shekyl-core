@@ -539,7 +539,13 @@ where
         let Some(peer) = self.peers.get(&session) else {
             return true;
         };
-        if peer.follow_up.is_some() {
+        // A place the link still holds, whose answer is not judged, is
+        // not a run still going.
+        if peer
+            .follow_up
+            .as_ref()
+            .is_some_and(|place| place.wanted().is_some())
+        {
             return false;
         }
         if peer.run.is_some() {
@@ -550,7 +556,7 @@ where
         if self
             .header_request
             .as_ref()
-            .is_some_and(|request| request.session == session)
+            .is_some_and(|place| place.wanted().is_some() && place.session() == &session)
         {
             return false;
         }

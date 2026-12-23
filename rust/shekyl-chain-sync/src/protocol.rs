@@ -92,6 +92,15 @@ pub enum Event<K> {
         /// The request id.
         request: u64,
     },
+    /// The link released a header request, or its answer arrived for a
+    /// place this model is not judging. The place is free. The next
+    /// request for it is built from here.
+    HeaderPlaceFreed {
+        /// The session.
+        session: K,
+        /// The request id the link released.
+        request: u64,
+    },
     /// A body request the owner did not send: its answer's cap did not
     /// read (`ARCHIVAL_SETTLEMENT_WRITER.md` §18.5). No deadline was armed
     /// for it, since no answer is coming, and the session, never asked, is

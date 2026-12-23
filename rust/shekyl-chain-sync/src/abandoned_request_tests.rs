@@ -4,11 +4,11 @@
 // BSD-3-Clause
 
 //! A new `H*` withdraws the header request in flight: its locator is
-//! stale. The peer still owes that request its answer, and sends it. The
-//! answer is to a request this node made, so it is not the peer's fault.
-//! It arrives under its request's id, which the model has forgotten, and
-//! the owner drops it; the answer to the request that replaced it is
-//! judged.
+//! stale, and its place stays until the link releases it. The peer still
+//! owes that request its answer. The answer is to a request this node
+//! made, so it is not the peer's fault. It arrives under its request's
+//! id, which the model is not judging, and the owner frees the place; the
+//! answer to the request built then is judged.
 
 #![cfg(test)]
 
@@ -165,22 +165,33 @@ fn a_withdrawn_request_is_awaited_no_longer_and_its_replacement_is_judged() {
     let view = Prefix(&records);
     let tip = view.tip().expect("answers").expect("a tip");
     let out = drive(&mut sync, &view, Event::Tip { tip });
-    let later = requests(&out);
     assert!(closes(&out).is_empty(), "a new tip closes nothing: {out:?}");
-
-    // The withdrawn request is forgotten: its answer comes under its id,
-    // which this model awaits no longer, so the owner drops it unjudged
-    // and nothing of it reaches the model. The replacement is awaited.
-    assert_eq!(
-        later.len(),
-        1,
-        "the withdrawn request is replaced by one: {later:?}"
+    assert!(
+        requests(&out).is_empty(),
+        "the withdrawn request keeps its place: {out:?}"
     );
-    assert_ne!(later[0], first[0], "the replacement is a new request");
     assert!(
         !sync.awaits(1, first[0]),
         "the withdrawn request's answer is nobody's"
     );
+
+    // The link delivers that answer and frees the place. The model builds
+    // the next locator then, and awaits that one.
+    let out = drive(
+        &mut sync,
+        &view,
+        Event::HeaderPlaceFreed {
+            session: 1,
+            request: first[0],
+        },
+    );
+    let later = requests(&out);
+    assert_eq!(
+        later.len(),
+        1,
+        "the place freeing builds one request: {later:?}"
+    );
+    assert_ne!(later[0], first[0], "the replacement is a new request");
     assert!(
         sync.awaits(1, later[0]),
         "the replacement's answer is awaited"
@@ -210,10 +221,11 @@ fn a_withdrawn_request_is_awaited_no_longer_and_its_replacement_is_judged() {
 }
 
 /// A session's follow-up is asked from one point, and then from another
-/// before the first is answered. The second replaces the first: the model
-/// awaits the second's answer and no longer the first's, so the owner
-/// drops the first's answer when it comes, under its own id, and the
-/// session is not judged by a page it was asked for at another point.
+/// before the first is answered. The first's place stays until the link
+/// releases it, and the second point is asked then: the model awaits the
+/// second's answer and no longer the first's, so the owner drops the
+/// first's answer when it comes, under its own id, and the session is not
+/// judged by a page it was asked for at another point.
 ///
 /// Red edit: in `Sync::awaits`, take any id as the session's follow-up
 /// while one is out (an answer told from another by its session alone).
@@ -257,12 +269,34 @@ fn a_follow_up_asked_again_replaces_the_first_and_only_its_answer_is_awaited() {
     sync.follow_up(1, (BlockHeight::from_raw(6), base[6].hash), now, &mut out);
     sync.follow_up(1, (BlockHeight::from_raw(7), base[7].hash), now, &mut out);
     let asked = requests(&out);
-    assert_eq!(asked.len(), 2, "each follow-up is a request: {out:?}");
-    assert_ne!(asked[0], asked[1], "each under its own id");
+    assert_eq!(
+        asked.len(),
+        1,
+        "the first follow-up keeps the place: {out:?}"
+    );
     assert!(closes(&out).is_empty(), "asking again closes nobody");
     assert!(
         !sync.awaits(1, asked[0]),
         "the replaced follow-up's answer is nobody's"
     );
-    assert!(sync.awaits(1, asked[1]), "the second's answer is awaited");
+    let mut out = Vec::new();
+    sync.step(
+        Event::HeaderPlaceFreed {
+            session: 1,
+            request: asked[0],
+        },
+        &view,
+        now,
+        &mut NoDraw,
+        &mut out,
+    )
+    .expect("the view answers");
+    let next = requests(&out);
+    assert_eq!(
+        next.len(),
+        1,
+        "the freed place asks the second point: {out:?}"
+    );
+    assert_ne!(next[0], asked[0], "the second goes under its own id");
+    assert!(sync.awaits(1, next[0]), "the second's answer is awaited");
 }
