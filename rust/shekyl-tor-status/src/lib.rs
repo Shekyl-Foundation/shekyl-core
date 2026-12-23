@@ -408,7 +408,7 @@ impl<'de> Deserialize<'de> for Unusable {
 /// object with one key (§23, Part G).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum TorCause {
-    /// This machine cannot reach the Tor network.
+    /// This node cannot reach the Tor network.
     OutboundBlocked,
     /// No directory Tor knows answered.
     DirectoryUnreachable,
@@ -546,7 +546,7 @@ pub enum OnionCause {
     UploadsRefused,
     /// The directories the uploads reached no longer had the descriptor.
     DescriptorMissing,
-    /// This computer's clock is behind the consensus by at least this many
+    /// This node's clock is behind the consensus by at least this many
     /// seconds.
     ClockBehind(u64),
     /// Another Tor holding this onion's key is publishing it: a directory
