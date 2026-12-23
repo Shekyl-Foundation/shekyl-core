@@ -93,7 +93,7 @@ Restake timing is settled, so the F-D4 audit is closed (Rick, 2026-12-16; `ARCHI
 
 A size match is closed too: many bonds share a shard count, the most it could link is one persona to another and never to the Principal, and a user who wants no match can stake a different amount.
 
-A separate staking service holding only persona keys (Rick, 2026-12-14) is exploratory, has no identifier and is not part of alpha.14.
+A separate staking service holding only persona keys (Rick, 2026-12-14) has its own design round, [`STAKING_SERVICE.md`](STAKING_SERVICE.md) (`STS-F`, `STS-Q`; OPEN, Round 0, 2026-12-23). Whether it is part of alpha.14, and whether the two per-user rows of the build table wait for it, are its questions STS-Q1 and STS-Q2; this plan does not change until they are ruled.
 
 ## Waiting on the chain and the cut gates
 
