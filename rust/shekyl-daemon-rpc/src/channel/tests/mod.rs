@@ -254,6 +254,7 @@ fn app_state(
         hash_budget: Arc::new(HashBudget::new(Instant::now())),
         coinbase_reads: Arc::new(Semaphore::new(1)),
         channel: Some(channel),
+        lanes: crate::lane::Lanes::start().expect("the lanes"),
     })
 }
 

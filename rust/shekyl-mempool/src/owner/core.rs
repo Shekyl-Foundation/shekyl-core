@@ -225,7 +225,7 @@ pub(super) struct Owner {
     pub(super) at_tip: Option<Arc<AtTip>>,
     /// Proof results of refused broadcasts (RV-8, A3).
     pub(super) kept: HashMap<TxHash, shekyl_chain_rules::StatelessPass>,
-    pub(super) carried: HashMap<u64, ProofBatch<Sender<CarriedAnswer>>>,
+    pub(super) carried: HashMap<u64, ProofBatch<futures_channel::oneshot::Sender<CarriedAnswer>>>,
     pub(super) next_round: u64,
     /// Bodies the next reconcile takes.
     pub(super) parked: Vec<Arc<Transaction>>,

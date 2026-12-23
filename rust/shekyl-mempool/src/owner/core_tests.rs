@@ -682,7 +682,7 @@ fn a_node_message_is_read_before_outside_messages_queued_ahead_of_it() {
     let (entered, stalled) = mpsc::channel();
     let (release, released) = mpsc::channel::<()>();
     let released = Mutex::new(released);
-    let queued: Arc<Mutex<Vec<mpsc::Receiver<Vec<TxHash>>>>> = Arc::default();
+    let queued: Arc<Mutex<Vec<crate::owner::Awaited<Vec<TxHash>>>>> = Arc::default();
     let (told_order, order) = mpsc::channel();
     let seen = Arc::clone(&queued);
     let events: EventSink = Arc::new(move |event| match event {
@@ -697,8 +697,9 @@ fn a_node_message_is_read_before_outside_messages_queued_ahead_of_it() {
             let answered = seen
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
-                .iter()
-                .filter(|reply| reply.try_recv().is_ok())
+                .iter_mut()
+                .map(crate::owner::Awaited::answered_now)
+                .filter(|answered| *answered)
                 .count();
             let _gone = told_order.send(answered);
         }

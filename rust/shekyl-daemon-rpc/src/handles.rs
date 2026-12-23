@@ -33,6 +33,7 @@ use crate::read_facts::{
     AltChainFacts, BlocksAt, ChainReadFacts, ClaimSource, CoinbaseRange, CurveTreeFacts, PowAnswer,
     PowSeed, ShardCoverage, SpentAt,
 };
+use crate::store_facts::PoolBody;
 use crate::sync_facts::{SyncViewFacts, SyncViewRead};
 
 /// The chain reads. One object, the four traits the handlers call.
@@ -92,25 +93,53 @@ pub struct PoolEntryFacts {
 
 /// The pool, as the RPC will read it. A live empty pool reports `0`; an
 /// absent handle does not.
+///
+/// Every answer is [`Pending`]: the pool's owner gives it, and a handler
+/// awaits it on an async worker. None of these is waited for on the
+/// RPC's blocking thread, which every method shares, so an owner slow to
+/// answer holds up only the calls that need its answer.
 pub trait PoolFacts: Send + Sync {
-    /// How many entries the node shows.
-    ///
-    /// # Errors
-    ///
-    /// [`FactsFault::NotReady`] when no pool was supplied.
-    fn broadcast_count(&self) -> Result<u64, FactsFault>;
-
     /// The entries `scope` may see: the shown ones, or every one for the
     /// host's administrator (`RPC_CHANNEL.md` RT-O9.3).
     ///
     /// # Errors
     ///
-    /// [`FactsFault::NotReady`] when no pool was supplied.
-    fn entries(&self, scope: PoolScope) -> Result<Vec<PoolEntryFacts>, FactsFault>;
+    /// [`FactsFault::NotReady`] when no pool was supplied, or its owner has
+    /// stopped.
+    fn entries(&self, scope: PoolScope) -> Pending<'_, Vec<PoolEntryFacts>>;
+
+    /// The pool's population. With [`PoolScope::WithUnbroadcast`] both
+    /// counts are of one pool state, read at once; with
+    /// [`PoolScope::Broadcast`] the second is not counted at all.
+    ///
+    /// # Errors
+    ///
+    /// [`FactsFault::NotReady`] when no pool was supplied, or its owner has
+    /// stopped.
+    fn counts(&self, scope: PoolScope) -> Pending<'_, PoolCounts>;
+
+    /// Whether a transaction the pool shows spends each of `key_images`,
+    /// in order. A stem-phase spend answers `false` (S6).
+    ///
+    /// # Errors
+    ///
+    /// A pool that cannot be read faults ([`FactsFault::NotReady`]), never
+    /// answers: a spend the pool may hold is unknowable, and "unspent" is
+    /// what a double spend's first step would be told.
+    fn spends(&self, key_images: Vec<KeyImage>) -> Pending<'_, Vec<bool>>;
+
+    /// The body of each of `ids` the pool holds and `scope` may see, in
+    /// order: any caller sees what the pool shows, the host its stem
+    /// entries too (S6).
+    ///
+    /// # Errors
+    ///
+    /// [`FactsFault::NotReady`] when no pool was supplied, or its owner has
+    /// stopped.
+    fn bodies(&self, ids: Vec<TxHash>, scope: PoolScope) -> Pending<'_, Vec<Option<PoolBody>>>;
 
     /// Remove `ids` from the pool, or every entry when `ids` is empty
-    /// (`txpool_flush`); the removed ids. It waits for the pool's owner's
-    /// answer: the node runs it on a blocking thread.
+    /// (`txpool_flush`); the removed ids, as the pool's owner answers.
     ///
     /// # Errors
     ///
@@ -126,7 +155,7 @@ pub trait PoolFacts: Send + Sync {
     ///
     /// [`FactsFault::NotReady`] when no pool was supplied, or the pool is
     /// retired.
-    fn relay(&self, ids: &[TxHash]) -> Result<Vec<TxHash>, FactsFault>;
+    fn relay(&self, ids: Vec<TxHash>) -> Pending<'_, Vec<TxHash>>;
 }
 
 /// A pool handle.
@@ -193,8 +222,8 @@ pub trait MiningFacts: Send + Sync {
 
     /// Start the built-in miner with `threads` workers, or the host's
     /// parallelism. It searches every posted job. The inner error is the
-    /// node's refusal. Joins nothing, but spawns threads: a caller on a
-    /// runtime calls it from a blocking thread.
+    /// node's refusal. Joins nothing, but spawns threads: the RPC calls it
+    /// on its mining lane ([`crate::lane::Lanes::mining`]).
     ///
     /// # Errors
     ///
@@ -208,7 +237,7 @@ pub trait MiningFacts: Send + Sync {
     /// caller may wait. When it does not, the diagnostic is
     /// `mine.bound_short`: waiting would not reach `height`. This call
     /// does not bound a miner it did not start. Joins nothing, but spawns
-    /// threads: a caller on a runtime calls it from a blocking thread.
+    /// threads: the RPC calls it on its mining lane.
     ///
     /// # Errors
     ///
@@ -216,8 +245,9 @@ pub trait MiningFacts: Send + Sync {
     fn start_until(&self, height: BlockHeight) -> Result<Result<(), Diagnostic>, FactsFault>;
 
     /// Stop the built-in miner; `false` when it was not running. The node
-    /// keeps running. Joins the workers, which can be mid-hash: a caller on
-    /// a runtime calls it from a blocking thread.
+    /// keeps running. Joins the workers, which can be mid-hash: the RPC
+    /// calls it on its mining lane, never on the blocking thread its other
+    /// methods share.
     ///
     /// # Errors
     ///
@@ -228,7 +258,7 @@ pub trait MiningFacts: Send + Sync {
     /// the door, connected or refused. After [`Self::stop`] the miner
     /// delivers nothing more, so the chain read after this wait shows
     /// everything that miner found. Blocks while a delivered block is at
-    /// the door: a caller on a runtime calls it from a blocking thread.
+    /// the door: the RPC calls it on its mining lane.
     ///
     /// # Errors
     ///
@@ -453,10 +483,6 @@ impl InfoFacts for ChainReadAbsent {
         Err(FactsFault::NotReady)
     }
 
-    fn pool_counts(&self, _scope: PoolScope) -> Result<PoolCounts, FactsFault> {
-        Err(FactsFault::NotReady)
-    }
-
     fn store_size(&self) -> Result<u64, FactsFault> {
         Err(FactsFault::NotReady)
     }
@@ -478,7 +504,7 @@ impl ChainReadFacts for ChainReadAbsent {
     fn transactions(
         &self,
         _ids: &[TxHash],
-        _scope: crate::info_facts::PoolScope,
+        _pooled: &[Option<PoolBody>],
     ) -> Result<crate::read_facts::TransactionsAt, FactsFault> {
         Err(FactsFault::NotReady)
     }
@@ -491,7 +517,11 @@ impl ChainReadFacts for ChainReadAbsent {
         Err(FactsFault::NotReady)
     }
 
-    fn key_images_spent(&self, _key_images: &[KeyImage]) -> Result<Vec<SpentAt>, FactsFault> {
+    fn key_images_spent(
+        &self,
+        _key_images: &[KeyImage],
+        _in_pool: &[bool],
+    ) -> Result<Vec<SpentAt>, FactsFault> {
         Err(FactsFault::NotReady)
     }
 
@@ -536,20 +566,28 @@ impl ChainReadFacts for ChainReadAbsent {
 struct PoolAbsent;
 
 impl PoolFacts for PoolAbsent {
-    fn broadcast_count(&self) -> Result<u64, FactsFault> {
-        Err(FactsFault::NotReady)
+    fn entries(&self, _scope: PoolScope) -> Pending<'_, Vec<PoolEntryFacts>> {
+        Box::pin(async { Err(FactsFault::NotReady) })
     }
 
-    fn entries(&self, _scope: PoolScope) -> Result<Vec<PoolEntryFacts>, FactsFault> {
-        Err(FactsFault::NotReady)
+    fn counts(&self, _scope: PoolScope) -> Pending<'_, PoolCounts> {
+        Box::pin(async { Err(FactsFault::NotReady) })
+    }
+
+    fn spends(&self, _key_images: Vec<KeyImage>) -> Pending<'_, Vec<bool>> {
+        Box::pin(async { Err(FactsFault::NotReady) })
+    }
+
+    fn bodies(&self, _ids: Vec<TxHash>, _scope: PoolScope) -> Pending<'_, Vec<Option<PoolBody>>> {
+        Box::pin(async { Err(FactsFault::NotReady) })
     }
 
     fn flush(&self, _ids: Vec<TxHash>) -> Pending<'_, Vec<TxHash>> {
         Box::pin(async { Err(FactsFault::NotReady) })
     }
 
-    fn relay(&self, _ids: &[TxHash]) -> Result<Vec<TxHash>, FactsFault> {
-        Err(FactsFault::NotReady)
+    fn relay(&self, _ids: Vec<TxHash>) -> Pending<'_, Vec<TxHash>> {
+        Box::pin(async { Err(FactsFault::NotReady) })
     }
 }
 
@@ -674,8 +712,8 @@ impl P2pFacts for P2pAbsent {
 mod tests {
     use super::*;
 
-    #[test]
-    fn an_absent_handle_is_not_ready_and_never_a_zero_or_an_empty_list() {
+    #[tokio::test]
+    async fn an_absent_handle_is_not_ready_and_never_a_zero_or_an_empty_list() {
         let handles = Handles::absent();
         assert_eq!(handles.chain.chain_tip(), Err(FactsFault::NotReady));
         assert_eq!(handles.chain.alt_block_hashes(), Err(FactsFault::NotReady));
@@ -684,7 +722,11 @@ mod tests {
             Err(FactsFault::NotReady),
             "a missing store is not a size of 0"
         );
-        assert_eq!(handles.pool.broadcast_count(), Err(FactsFault::NotReady));
+        assert_eq!(
+            handles.pool.entries(PoolScope::Broadcast).await,
+            Err(FactsFault::NotReady),
+            "no pool is not an empty one"
+        );
         assert_eq!(handles.door.room(), Err(FactsFault::NotReady));
         assert_eq!(handles.mining.running(), Err(FactsFault::NotReady));
         assert_eq!(

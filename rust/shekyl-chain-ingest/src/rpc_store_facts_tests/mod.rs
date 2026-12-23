@@ -59,16 +59,101 @@ mod status;
 // The inputs the store does not hold
 // ---------------------------------------------------------------------------
 
-/// The node's non-store state, fixed: what PR 2's sync owner, PR-b's pool
-/// and the p2p layer will supply at the flip.
+/// The node's non-store state, fixed: what PR 2's sync owner and the p2p
+/// layer will supply at the flip.
 struct TestNode {
     sync: SyncFacts,
-    pool: PoolCounts,
-    /// The key images the pool's shown entries spend.
-    pool_spends: Vec<shekyl_types::KeyImage>,
-    /// The bodies the pool shows.
-    pool_bodies: Vec<shekyl_wire::Transaction>,
     now: u64,
+}
+
+/// The pool's answers these tests hand the chain reads: what a handler
+/// awaits from the pool's owner before it reads the chain.
+#[derive(Default)]
+pub(crate) struct TestPool {
+    /// The key images the pool's shown entries spend.
+    spends: Vec<shekyl_types::KeyImage>,
+    /// The bodies the pool shows.
+    bodies: Vec<shekyl_wire::Transaction>,
+}
+
+impl TestPool {
+    /// The pool's population, as `scope` asks for it: three shown entries
+    /// and two in their stem phase.
+    fn counts(scope: PoolScope) -> PoolCounts {
+        PoolCounts {
+            broadcast: 3,
+            unbroadcast: match scope {
+                PoolScope::Broadcast => None,
+                PoolScope::WithUnbroadcast => Some(2),
+            },
+        }
+    }
+
+    /// Whether the pool's shown entries spend each of `images`, in order.
+    fn spends_of(&self, images: &[shekyl_types::KeyImage]) -> Vec<bool> {
+        images
+            .iter()
+            .map(|image| self.spends.contains(image))
+            .collect()
+    }
+
+    /// The body the pool shows for each of `ids`, in order.
+    fn bodies_of(
+        &self,
+        ids: &[shekyl_types::TxHash],
+    ) -> Vec<Option<shekyl_daemon_rpc::store_facts::PoolBody>> {
+        ids.iter()
+            .map(|id| {
+                self.bodies
+                    .iter()
+                    .find(|tx| tx.txid_parts().hash == *id)
+                    .map(|tx| shekyl_daemon_rpc::store_facts::PoolBody {
+                        tx: tx.serialize(),
+                        shown: true,
+                    })
+            })
+            .collect()
+    }
+}
+
+/// `tx_list` through the handler's two reads: `pool`'s answer, then the
+/// chain's.
+pub(crate) fn tx_list_through(
+    facts: &StoreFacts,
+    request: &shekyl_rpc_types::wire::tx::TxListQuery,
+    pool: &TestPool,
+) -> Result<shekyl_rpc_types::wire::tx::TxList, RpcFault> {
+    let ids = shekyl_daemon_rpc::reads::tx_list_ids(request, false)?;
+    shekyl_daemon_rpc::reads::tx_list(facts, request, &ids, &pool.bodies_of(&ids))
+}
+
+/// `chain_spent` through the handler's two reads: `pool`'s answer, then
+/// the chain's.
+pub(crate) fn chain_spent_through(
+    facts: &StoreFacts,
+    request: &shekyl_rpc_types::wire::chain::SpentQuery,
+    host: bool,
+    pool: &TestPool,
+) -> Result<Vec<shekyl_rpc_types::wire::chain::Spent>, RpcFault> {
+    let images = shekyl_daemon_rpc::reads::chain_spent_images(request, host)?;
+    shekyl_daemon_rpc::reads::chain_spent(facts, &images, &pool.spends_of(&images))
+}
+
+/// `daemon_status` for `disclosure`, given the pool's counts as the
+/// handler awaits them.
+pub(crate) fn status_through(
+    facts: &StoreFacts,
+    disclosure: Disclosure,
+    tor: shekyl_daemon_rpc::tor_facts::TorRead,
+) -> Result<shekyl_rpc_types::wire::daemon::DaemonStatus, RpcFault> {
+    daemon_status(
+        facts,
+        facts,
+        disclosure,
+        0,
+        tor,
+        TestPool::counts(shekyl_daemon_rpc::info::pool_scope(disclosure)),
+    )
 }
 
 impl TestNode {
@@ -82,12 +167,6 @@ impl TestNode {
                 following_degraded: false,
                 clock_behind: None,
             },
-            pool: PoolCounts {
-                broadcast: 3,
-                unbroadcast: Some(2),
-            },
-            pool_spends: Vec::new(),
-            pool_bodies: Vec::new(),
             now: 1_800_000_000,
         }
     }
@@ -100,39 +179,6 @@ impl NodeFacts for TestNode {
     /// These reads never render `sync_status`: the view is not ready.
     fn sync_view(&self) -> Result<shekyl_daemon_rpc::sync_facts::SyncViewFacts, FactsFault> {
         Err(FactsFault::NotReady)
-    }
-    fn pool_counts(&self, scope: PoolScope) -> Result<PoolCounts, FactsFault> {
-        Ok(match scope {
-            PoolScope::Broadcast => PoolCounts {
-                broadcast: self.pool.broadcast,
-                unbroadcast: None,
-            },
-            PoolScope::WithUnbroadcast => self.pool,
-        })
-    }
-    fn pool_spends(&self, key_images: &[shekyl_types::KeyImage]) -> Result<Vec<bool>, FactsFault> {
-        Ok(key_images
-            .iter()
-            .map(|image| self.pool_spends.contains(image))
-            .collect())
-    }
-    fn pool_bodies(
-        &self,
-        ids: &[shekyl_types::TxHash],
-        _scope: PoolScope,
-    ) -> Result<Vec<Option<shekyl_daemon_rpc::store_facts::PoolBody>>, FactsFault> {
-        Ok(ids
-            .iter()
-            .map(|id| {
-                self.pool_bodies
-                    .iter()
-                    .find(|tx| tx.txid_parts().hash == *id)
-                    .map(|tx| shekyl_daemon_rpc::store_facts::PoolBody {
-                        tx: tx.serialize(),
-                        shown: true,
-                    })
-            })
-            .collect())
     }
     fn peers(&self) -> Result<PeerFacts, FactsFault> {
         // An online node has its peer lists; `Offline` belongs to a node

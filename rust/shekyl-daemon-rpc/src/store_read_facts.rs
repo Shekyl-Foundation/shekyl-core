@@ -54,12 +54,12 @@ use super::{
     tip_of, StoreFacts,
 };
 use crate::chain_facts::FactsFault;
-use crate::info_facts::PoolScope;
 use crate::read_facts::{
     AltChainFacts, BlockRead, BlocksAt, ChainReadFacts, ClaimSource, ClaimantBond, CoinbaseRange,
     CoinbaseSum, CurveTreeFacts, ListedTx, PowAnswer, PowDecline, PowSeed, ShardCoverage, SpentAt,
     TransactionsAt, UnfinalShard,
 };
+use crate::store_facts::PoolBody;
 
 /// The tree after the block at `after`: the store's state at `after + 1`.
 /// `None` when `after` is above the tip.
@@ -342,10 +342,14 @@ fn pool_slot(body: &crate::store_facts::PoolBody) -> Result<crate::core::TxSlot,
 }
 
 impl ChainReadFacts for StoreFacts {
-    fn transactions(&self, ids: &[TxHash], scope: PoolScope) -> Result<TransactionsAt, FactsFault> {
-        // The pool before the snapshot, as `key_images_spent` reads: a
-        // transaction mined between the two is found in the chain.
-        let pooled = self.node.pool_bodies(ids, scope)?;
+    fn transactions(
+        &self,
+        ids: &[TxHash],
+        pooled: &[Option<PoolBody>],
+    ) -> Result<TransactionsAt, FactsFault> {
+        // The pool was read before this snapshot is begun, as
+        // `key_images_spent` reads: a transaction mined between the two is
+        // found in the chain.
         // One answer per id, or the facts layer broke its contract: a short
         // list would leave the tail of the request unanswered.
         if pooled.len() != ids.len() {
@@ -452,15 +456,22 @@ impl ChainReadFacts for StoreFacts {
         }
     }
 
-    /// The pool's shown entries are read first, then the chain on a
-    /// snapshot begun after: a block that connects between the two reads,
+    /// The pool's shown entries were read first (`in_pool`), then the
+    /// chain on a snapshot begun here, after: a block that connects between the two reads,
     /// and the reconcile that drops its spends from the pool, leave the
     /// image spent in the chain the snapshot sees. Read the other way, the
     /// image is in neither read and answers unspent, which a wallet acts
     /// on. A key image a block spent is spent in the chain whatever the
     /// pool holds.
-    fn key_images_spent(&self, key_images: &[KeyImage]) -> Result<Vec<SpentAt>, FactsFault> {
-        let in_pool = self.node.pool_spends(key_images)?;
+    fn key_images_spent(
+        &self,
+        key_images: &[KeyImage],
+        in_pool: &[bool],
+    ) -> Result<Vec<SpentAt>, FactsFault> {
+        // One answer per image, or the pool's read broke its contract.
+        if in_pool.len() != key_images.len() {
+            return Err(FactsFault::Inconsistent);
+        }
         let snap = self.snapshot()?;
         let in_chain = key_images
             .iter()
@@ -469,7 +480,7 @@ impl ChainReadFacts for StoreFacts {
         drop(snap);
         Ok(in_chain
             .into_iter()
-            .zip(in_pool)
+            .zip(in_pool.iter().copied())
             .map(|spent| match spent {
                 (true, _) => SpentAt::Chain,
                 (false, true) => SpentAt::Pool,
@@ -588,7 +599,9 @@ impl ChainReadFacts for StoreFacts {
         // place. The seed may be the chain's own and still not warm. The
         // hash runs under one permit in `pow`'s class (`Class::CalcPow`):
         // below the chain's forms and chain sync's, above the miner's. The
-        // facts run on a blocking thread, so the wait is one. That permit
+        // wait for it blocks, so the RPC runs `pow` on its pow lane
+        // (`crate::lane::Lanes::pow`), never on the blocking thread every
+        // method shares: a syncing chain can hold every permit. That permit
         // is the hasher's, not the RPC hash budget: `pay` is that spend,
         // made inside the loan and before the hash.
         let lent = self.hasher.lend_warm(

@@ -272,18 +272,21 @@ pub trait ChainReadFacts: Send + Sync {
     /// record.
     fn blocks_by_height(&self, heights: &[BlockHeight]) -> Result<BlocksAt, FactsFault>;
 
-    /// Each of `ids` from the chain, or else from the pool as `scope` may
-    /// see it, or missed (`tx_list`). The pool is read before the
-    /// chain's snapshot is begun, so a transaction mined between the two is
-    /// found in the chain.
+    /// Each of `ids` from the chain, or else from `pooled`, the pool's
+    /// answer for the same ids in order ([`crate::handles::PoolFacts::bodies`]),
+    /// or missed (`tx_list`). The pool is read before this call begins
+    /// the chain's snapshot, so a transaction mined between the two is
+    /// found in the chain: taking the pool's answer as an argument is what
+    /// keeps that order.
     ///
     /// # Errors
     ///
-    /// [`FactsFault::NotReady`] on an empty store; the store's faults.
+    /// [`FactsFault::NotReady`] on an empty store; the store's faults;
+    /// [`FactsFault::Inconsistent`] when `pooled` is not one answer per id.
     fn transactions(
         &self,
         ids: &[TxHash],
-        scope: crate::info_facts::PoolScope,
+        pooled: &[Option<crate::store_facts::PoolBody>],
     ) -> Result<TransactionsAt, FactsFault>;
 
     /// The global output indices of the transaction `txid`'s outputs, in
@@ -296,11 +299,19 @@ pub trait ChainReadFacts: Send + Sync {
     fn output_indices(&self, txid: &TxHash) -> Result<Option<Vec<u64>>, FactsFault>;
 
     /// Where each of `key_images` is spent, in order (`chain_spent`).
+    /// `in_pool` is the pool's answer for the same images, read before
+    /// this call begins the chain's snapshot
+    /// ([`crate::handles::PoolFacts::spends`]).
     ///
     /// # Errors
     ///
-    /// The store's faults; the pool's.
-    fn key_images_spent(&self, key_images: &[KeyImage]) -> Result<Vec<SpentAt>, FactsFault>;
+    /// The store's faults; [`FactsFault::Inconsistent`] when `in_pool` is
+    /// not one answer per image.
+    fn key_images_spent(
+        &self,
+        key_images: &[KeyImage],
+        in_pool: &[bool],
+    ) -> Result<Vec<SpentAt>, FactsFault>;
 
     /// Every alt block's identity, in the alt table's key order.
     ///
@@ -347,7 +358,8 @@ pub trait ChainReadFacts: Send + Sync {
     /// **Inside the loan**, `pay` is called once, then the hash runs under
     /// one permit. So a caller pays only for a seed that was granted, and
     /// before the hash; `pay` returning `false` is [`PowAnswer::Unpaid`]
-    /// and nothing is hashed.
+    /// and nothing is hashed. The wait for the permit blocks: the RPC runs
+    /// it on its pow lane ([`crate::lane::Lanes::pow`]).
     ///
     /// # Errors
     ///

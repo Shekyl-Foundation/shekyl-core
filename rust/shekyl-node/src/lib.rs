@@ -542,7 +542,6 @@ impl Node {
         );
         let door = service.door();
         let surroundings = Arc::new(Surroundings {
-            pool: Arc::clone(&pool_slot),
             data_dir: args.config.data_dir.clone(),
             offline: args.config.offline(),
             sync: sync.clone(),

@@ -33,6 +33,7 @@ use crate::methods::{
     RESTRICTED_SPENT_KEY_IMAGES_COUNT, RESTRICTED_TRANSACTIONS_COUNT,
 };
 use crate::read_facts::{ChainReadFacts, CoinbaseRange, PowAnswer, PowDecline, PowSeed, SpentAt};
+use crate::store_facts::PoolBody;
 use shekyl_chain_rules::{EmissionEpochFacts, EmissionEpochStanding};
 
 fn hash(bytes: [u8; 32]) -> HashHex {
@@ -392,6 +393,8 @@ fn first_output_index(read: &dyn ChainReadFacts, coinbase: TxHash) -> Result<Int
 ///
 /// The header and the block's bytes are one snapshot; the transactions'
 /// bodies are read by id, which a reorg between the two cannot make wrong.
+/// The pool is not asked: every transaction a block lists is the chain's,
+/// and one the chain does not hold is the store contradicting itself.
 ///
 /// # Errors
 ///
@@ -423,7 +426,8 @@ pub fn block_show(
         return Err(missing_block(&what, at.chain_height));
     };
     let ids: Vec<TxHash> = found.tx_hashes.clone();
-    let listed = read.transactions(&ids, PoolScope::Broadcast)?;
+    let unpooled: Vec<Option<PoolBody>> = vec![None; ids.len()];
+    let listed = read.transactions(&ids, &unpooled)?;
     let tx = ids
         .iter()
         .zip(listed.slots.iter())
@@ -573,7 +577,15 @@ pub const fn scope_for(host: bool) -> PoolScope {
     }
 }
 
+/// The one id `tx_show` asks the pool and the chain for.
+#[must_use]
+pub fn tx_show_id(request: &tx::TxQuery) -> TxHash {
+    TxHash::from_bytes(request.id.to_bytes())
+}
+
 /// `tx_show`: one transaction, or the archived state in its place.
+/// `pooled` is the pool's answer for [`tx_show_id`], as the caller may see
+/// the pool ([`scope_for`]), read before the chain.
 ///
 /// # Errors
 ///
@@ -583,10 +595,10 @@ pub const fn scope_for(host: bool) -> PoolScope {
 pub fn tx_show(
     read: &dyn ChainReadFacts,
     request: &tx::TxQuery,
-    host: bool,
+    pooled: &[Option<PoolBody>],
 ) -> Result<shared::OrArchived<tx::TxEntry>, RpcFault> {
-    let id = TxHash::from_bytes(request.id.to_bytes());
-    let gathered = read.transactions(&[id], scope_for(host))?;
+    let id = tx_show_id(request);
+    let gathered = read.transactions(&[id], pooled)?;
     let slot = gathered
         .slots
         .first()
@@ -605,18 +617,12 @@ pub fn tx_show(
     }
 }
 
-/// `tx_list`: transactions by id in request order. Each slot is the entry,
-/// the archived state, or `{"missing": null}` where the chain and the pool
-/// the caller may see hold none.
+/// The ids `tx_list` asks the pool and the chain for, in request order.
 ///
 /// # Errors
 ///
-/// `bound.tx` for a bounded caller over its cap; the facts' fault.
-pub fn tx_list(
-    read: &dyn ChainReadFacts,
-    request: &tx::TxListQuery,
-    host: bool,
-) -> Result<tx::TxList, RpcFault> {
+/// `bound.tx` for a bounded caller over its cap.
+pub fn tx_list_ids(request: &tx::TxListQuery, host: bool) -> Result<Vec<TxHash>, RpcFault> {
     if caller_bounded(host) && request.id.len() > RESTRICTED_TRANSACTIONS_COUNT {
         return Err(bound_exceeded(
             codes::BOUND_TX,
@@ -625,12 +631,29 @@ pub fn tx_list(
             request.id.len() as u64,
         ));
     }
-    let ids: Vec<TxHash> = request
+    Ok(request
         .id
         .iter()
         .map(|id| TxHash::from_bytes(id.to_bytes()))
-        .collect();
-    let gathered = read.transactions(&ids, scope_for(host))?;
+        .collect())
+}
+
+/// `tx_list`: transactions by id in request order. Each slot is the entry,
+/// the archived state, or `{"missing": null}` where the chain and the pool
+/// the caller may see hold none. `ids` are [`tx_list_ids`]; `pooled` is
+/// the pool's answer for them, as the caller may see the pool
+/// ([`scope_for`]), read before the chain.
+///
+/// # Errors
+///
+/// The facts' fault.
+pub fn tx_list(
+    read: &dyn ChainReadFacts,
+    request: &tx::TxListQuery,
+    ids: &[TxHash],
+    pooled: &[Option<PoolBody>],
+) -> Result<tx::TxList, RpcFault> {
+    let gathered = read.transactions(ids, pooled)?;
     Ok(ids
         .iter()
         .zip(gathered.slots.iter())
@@ -646,17 +669,16 @@ pub fn tx_list(
         .collect())
 }
 
-/// `chain_spent`: where each key image is spent, in request order. A spend
-/// the caller may not see in the pool answers `unspent` (RT-O9.3).
+/// The key images `chain_spent` asks the pool and the chain about, in
+/// request order.
 ///
 /// # Errors
 ///
-/// `bound.key-image` for a bounded caller over its cap; the facts' fault.
-pub fn chain_spent(
-    read: &dyn ChainReadFacts,
+/// `bound.key-image` for a bounded caller over its cap.
+pub fn chain_spent_images(
     request: &chain::SpentQuery,
     host: bool,
-) -> Result<Vec<chain::Spent>, RpcFault> {
+) -> Result<Vec<KeyImage>, RpcFault> {
     if caller_bounded(host) && request.key_image.len() > RESTRICTED_SPENT_KEY_IMAGES_COUNT {
         return Err(bound_exceeded(
             codes::BOUND_KEY_IMAGE,
@@ -665,13 +687,28 @@ pub fn chain_spent(
             request.key_image.len() as u64,
         ));
     }
-    let images: Vec<KeyImage> = request
+    Ok(request
         .key_image
         .iter()
         .map(|image| KeyImage::from_bytes(image.to_bytes()))
-        .collect();
+        .collect())
+}
+
+/// `chain_spent`: where each of `images` ([`chain_spent_images`]) is
+/// spent, in request order. `in_pool` is the pool's answer for them, read
+/// before the chain; a spend the caller may not see in the pool answers
+/// `unspent` (RT-O9.3), as the pool shows only what it shows.
+///
+/// # Errors
+///
+/// The facts' fault.
+pub fn chain_spent(
+    read: &dyn ChainReadFacts,
+    images: &[KeyImage],
+    in_pool: &[bool],
+) -> Result<Vec<chain::Spent>, RpcFault> {
     Ok(read
-        .key_images_spent(&images)?
+        .key_images_spent(images, in_pool)?
         .into_iter()
         .map(|spent| match spent {
             SpentAt::Unspent => chain::Spent::Unspent,

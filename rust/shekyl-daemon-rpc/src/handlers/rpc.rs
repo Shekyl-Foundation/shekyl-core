@@ -241,7 +241,11 @@ fn framed<T: serde::Serialize>(reply: T) -> Result<Value, Failure> {
 }
 
 /// Run a chain read on a blocking thread: the store's reads must not block
-/// the HTTP task.
+/// the HTTP task. The runtime has one blocking thread, and every method's
+/// store and lock reads share it (`run::daemon_rpc_budget`), so nothing
+/// run here waits on another owner: a pool answer is awaited before the
+/// read, and the miner's and `pow`'s waits run on their lanes
+/// ([`crate::lane`]).
 async fn on_chain<T, F>(state: &Arc<AppState>, f: F) -> Result<T, RpcFault>
 where
     T: Send + 'static,
@@ -253,7 +257,8 @@ where
         .map_err(|_| RpcFault::Internal(InternalFault::Join))?
 }
 
-/// Run a short lock-holding read off the HTTP task.
+/// Run a short lock-holding read off the HTTP task, on the blocking thread
+/// [`on_chain`] shares: never a wait on another owner.
 async fn blocking<T, E, F>(f: F) -> Result<T, Failure>
 where
     T: Send + 'static,
@@ -343,27 +348,54 @@ async fn dispatch(
         }
         Id::TxShow => {
             let req = request::<wire::TxShow>(params)?;
+            // The pool first, awaited here, then the chain: a transaction
+            // mined between the two is found in the chain.
+            let pooled = state
+                .handles
+                .pool
+                .bodies(
+                    vec![crate::reads::tx_show_id(&req)],
+                    crate::reads::scope_for(host),
+                )
+                .await
+                .map_err(RpcFault::Facts)?;
             framed(
                 on_chain(state, move |c| {
-                    crate::reads::tx_show(c.as_read_facts(), &req, host)
+                    crate::reads::tx_show(c.as_read_facts(), &req, &pooled)
                 })
                 .await?,
             )
         }
         Id::TxList => {
             let req = request::<wire::TxList>(params)?;
+            let ids = crate::reads::tx_list_ids(&req, host)?;
+            let pooled = state
+                .handles
+                .pool
+                .bodies(ids.clone(), crate::reads::scope_for(host))
+                .await
+                .map_err(RpcFault::Facts)?;
             framed(
                 on_chain(state, move |c| {
-                    crate::reads::tx_list(c.as_read_facts(), &req, host)
+                    crate::reads::tx_list(c.as_read_facts(), &req, &ids, &pooled)
                 })
                 .await?,
             )
         }
         Id::ChainSpent => {
             let req = request::<wire::ChainSpent>(params)?;
+            let images = crate::reads::chain_spent_images(&req, host)?;
+            // The pool shows only what any caller may see (S6): a stem
+            // spend answers unspent to every caller.
+            let in_pool = state
+                .handles
+                .pool
+                .spends(images.clone())
+                .await
+                .map_err(RpcFault::Facts)?;
             framed(
                 on_chain(state, move |c| {
-                    crate::reads::chain_spent(c.as_read_facts(), &req, host)
+                    crate::reads::chain_spent(c.as_read_facts(), &images, &in_pool)
                 })
                 .await?,
             )
@@ -442,6 +474,13 @@ async fn dispatch(
             let tor = crate::tor_facts::read(state.tor.as_ref(), disclosure.status())
                 .await
                 .map_err(RpcFault::Facts)?;
+            // The pool's counts, awaited from its owner on this worker.
+            let pool = state
+                .handles
+                .pool
+                .counts(crate::info::pool_scope(disclosure))
+                .await
+                .map_err(RpcFault::Facts)?;
             framed(
                 on_chain(state, move |c| {
                     crate::info::daemon_status(
@@ -450,6 +489,7 @@ async fn dispatch(
                         disclosure,
                         rpc_connections,
                         tor,
+                        pool,
                     )
                 })
                 .await?,
@@ -545,21 +585,21 @@ async fn dispatch(
         }
         Id::TxpoolList => {
             request::<wire::TxpoolList>(params)?;
-            let pool = Arc::clone(&state.handles.pool);
             framed(
-                blocking(move || {
-                    crate::pool_methods::txpool_list(pool.as_ref(), crate::reads::scope_for(host))
-                })
+                crate::pool_methods::txpool_list(
+                    state.handles.pool.as_ref(),
+                    crate::reads::scope_for(host),
+                )
                 .await?,
             )
         }
         Id::TxpoolStats => {
             request::<wire::TxpoolStats>(params)?;
-            let pool = Arc::clone(&state.handles.pool);
             framed(
-                blocking(move || {
-                    crate::pool_methods::txpool_stats(pool.as_ref(), crate::reads::scope_for(host))
-                })
+                crate::pool_methods::txpool_stats(
+                    state.handles.pool.as_ref(),
+                    crate::reads::scope_for(host),
+                )
                 .await?,
             )
         }
@@ -576,15 +616,12 @@ async fn dispatch(
         }
         Id::TxRelay => {
             let req = request::<wire::TxRelay>(params)?;
-            let pool = Arc::clone(&state.handles.pool);
             framed(
-                blocking(move || {
-                    crate::pool_methods::tx_relay(
-                        pool.as_ref(),
-                        &req,
-                        crate::reads::scope_for(host),
-                    )
-                })
+                crate::pool_methods::tx_relay(
+                    state.handles.pool.as_ref(),
+                    &req,
+                    crate::reads::scope_for(host),
+                )
                 .await?,
             )
         }
@@ -613,20 +650,33 @@ async fn dispatch(
         Id::Pow => {
             let req = request::<wire::Pow>(params)?;
             let budget = Arc::clone(&state.hash_budget);
+            let chain = Arc::clone(&state.handles.chain);
+            // On the pow lane: the hash waits for its permit, and that wait
+            // must not hold the blocking thread every method shares.
             framed(
-                on_chain(state, move |c| {
-                    crate::reads::pow(c.as_read_facts(), &req, bounded, budget.as_ref())
-                })
-                .await?,
+                state
+                    .lanes
+                    .pow
+                    .run(move || {
+                        crate::reads::pow(chain.as_read_facts(), &req, bounded, budget.as_ref())
+                    })
+                    .await
+                    .map_err(RpcFault::Facts)??,
             )
         }
         Id::MineStart => {
             let req = request::<wire::MineStart>(params)?;
-            framed(crate::mining_methods::mine_start(&state.handles.mining, req).await?)
+            framed(
+                crate::mining_methods::mine_start(&state.handles.mining, &state.lanes.mining, req)
+                    .await?,
+            )
         }
         Id::MineStop => {
             request::<wire::MineStop>(params)?;
-            framed(crate::mining_methods::mine_stop(&state.handles.mining).await?)
+            framed(
+                crate::mining_methods::mine_stop(&state.handles.mining, &state.lanes.mining)
+                    .await?,
+            )
         }
         Id::MineStatus => {
             request::<wire::MineStatus>(params)?;
@@ -662,6 +712,7 @@ async fn dispatch(
             framed(
                 crate::mining_methods::dev_block_generate(
                     &state.handles.mining,
+                    &state.lanes.mining,
                     state.handles.door.as_ref(),
                     state.handles.chain.as_chain_facts(),
                     armed,

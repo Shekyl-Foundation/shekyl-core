@@ -82,78 +82,12 @@ async fn an_alt_blocks_work_is_its_own_chains_not_the_main_chains_at_its_height(
     y.close().await;
 }
 
-/// `facts_over`, with the pool's shown entries spending `pool_spends`.
-fn facts_with_pool_spends(
-    store: Arc<ChainStore>,
-    path: impl AsRef<Path>,
-    pool_spends: Vec<shekyl_types::KeyImage>,
-) -> StoreFacts {
-    let path: &Path = path.as_ref();
-    let mut node = TestNode::synced();
-    node.pool_spends = pool_spends;
-    StoreFacts::new(
-        store,
-        path.to_path_buf(),
-        Arc::new(move |h| RULES.in_force(h)),
-        Arc::new(node),
-        identity(),
-        crate::test_support::unranked_hasher(),
-    )
-}
-
-/// A node whose pool read first lets a block connect — the race a live
-/// node runs between the pool and the chain — and then reads the pool as
-/// the reconcile left it: the connected spend is no longer there.
-struct ConnectingNode {
-    inner: TestNode,
-    connect: std::sync::Mutex<Option<Box<dyn FnOnce() -> bool + Send>>>,
-    connected: Arc<std::sync::atomic::AtomicBool>,
-}
-
-impl NodeFacts for ConnectingNode {
-    fn sync(&self) -> Result<SyncFacts, FactsFault> {
-        self.inner.sync()
-    }
-    fn sync_view(&self) -> Result<shekyl_daemon_rpc::sync_facts::SyncViewFacts, FactsFault> {
-        self.inner.sync_view()
-    }
-    fn pool_counts(&self, scope: PoolScope) -> Result<PoolCounts, FactsFault> {
-        self.inner.pool_counts(scope)
-    }
-    fn pool_spends(&self, key_images: &[shekyl_types::KeyImage]) -> Result<Vec<bool>, FactsFault> {
-        let connect = self.connect.lock().expect("the hook").take();
-        if let Some(connect) = connect {
-            self.connected
-                .store(connect(), std::sync::atomic::Ordering::Release);
-        }
-        Ok(vec![false; key_images.len()])
-    }
-    fn pool_bodies(
-        &self,
-        ids: &[shekyl_types::TxHash],
-        scope: PoolScope,
-    ) -> Result<Vec<Option<shekyl_daemon_rpc::store_facts::PoolBody>>, FactsFault> {
-        self.inner.pool_bodies(ids, scope)
-    }
-    fn peers(&self) -> Result<PeerFacts, FactsFault> {
-        self.inner.peers()
-    }
-    fn sessions(&self) -> Result<SessionCounts, FactsFault> {
-        self.inner.sessions()
-    }
-    fn free_space(&self) -> Result<u64, FactsFault> {
-        self.inner.free_space()
-    }
-    fn now(&self) -> u64 {
-        self.inner.now()
-    }
-}
-
 /// A spend whose block connects between the pool read and the chain read
 /// is answered spent in the chain, never unspent (the review of #1165,
 /// M6). The block connects through a live service's door from inside the
-/// pool read; the pool then no longer shows the spend. Red edit: read the
-/// chain's snapshot before the pool.
+/// pool's read; the pool then no longer shows the spend. The chain's read
+/// takes the pool's answer, so it cannot begin its snapshot before the
+/// pool is read.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_spend_connected_between_the_reads_is_spent_in_the_chain() {
     use crate::service::{Arrival, ArrivalTag, Follow, Origin, Reply, Service};
@@ -188,36 +122,30 @@ async fn a_spend_connected_between_the_reads_is_spent_in_the_chain() {
     )
     .expect("the service starts");
     let door = service.door();
-    let runtime = tokio::runtime::Handle::current();
     let block = landed.template.block.serialize();
     let bodies = vec![spend.serialize()];
-    let connected = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let node = ConnectingNode {
-        inner: TestNode::synced(),
-        connect: std::sync::Mutex::new(Some(Box::new(move || {
-            let reply = runtime.block_on(async move {
-                door.offer(Arrival {
-                    tag: ArrivalTag(1),
-                    origin: Origin::Local,
-                    block,
-                    bodies,
-                    bundle_references: Vec::new(),
-                    bundle_bodies: Vec::new(),
-                })
-                .expect("room")
-                .reply()
-                .await
-                .reply
-            });
-            matches!(reply, Reply::Connected { .. })
-        }))),
-        connected: Arc::clone(&connected),
-    };
+    // The pool's read: the block connects while it runs, and the pool
+    // then no longer shows the spend, so its answer is "not in the pool".
+    let reply = door
+        .offer(Arrival {
+            tag: ArrivalTag(1),
+            origin: Origin::Local,
+            block,
+            bodies,
+            bundle_references: Vec::new(),
+            bundle_bodies: Vec::new(),
+        })
+        .expect("room")
+        .reply()
+        .await
+        .reply;
+    let connected = matches!(reply, Reply::Connected { .. });
+    let in_pool = [false];
     let facts = StoreFacts::new(
         store,
         copy.path().to_path_buf(),
         Arc::new(move |h| RULES.in_force(h)),
-        Arc::new(node),
+        Arc::new(TestNode::synced()),
         identity(),
         crate::test_support::unranked_hasher(),
     );
@@ -225,16 +153,14 @@ async fn a_spend_connected_between_the_reads_is_spent_in_the_chain() {
         shekyl_daemon_rpc::read_facts::ChainReadFacts::key_images_spent(
             &facts,
             &[shekyl_types::KeyImage::from_bytes(image)],
+            &in_pool,
         )
     })
     .await
     .expect("joined");
     service.stop().await.expect("stops");
     scenario.close().await;
-    assert!(
-        connected.load(std::sync::atomic::Ordering::Acquire),
-        "the block connected between the reads"
-    );
+    assert!(connected, "the block connected between the reads");
     assert_eq!(
         spent.expect("read"),
         vec![shekyl_daemon_rpc::read_facts::SpentAt::Chain]
@@ -280,7 +206,7 @@ pub(super) fn serve_the_block_fetch_editing(facts: Arc<StoreFacts>, edit: ReplyE
             }
             Some(Id::TxList) => {
                 let request = serde_json::from_value(params).expect("params");
-                let listed = shekyl_daemon_rpc::reads::tx_list(&*facts, &request, false)
+                let listed = tx_list_through(&facts, &request, &TestPool::default())
                     .unwrap_or_else(|_| panic!("the bodies"));
                 serde_json::to_value(listed).expect("json")
             }
@@ -317,7 +243,7 @@ async fn the_wallets_block_fetch_reads_a_spend_from_the_store_backed_handlers() 
         })
         .await;
     let store = Arc::new(open_store(&copy));
-    let facts = Arc::new(facts_with_pool_spends(store, &copy, Vec::new()));
+    let facts = Arc::new(facts_over(store, &copy, RULES));
     let node = serve_the_block_fetch(facts);
     let client = shekyl_engine_core::engine::DaemonClient::new(node.transport());
     let fetched = client
@@ -354,17 +280,12 @@ async fn tx_list_answers_the_chain_the_pool_and_a_miss() {
     scenario
         .reopen(|path| {
             let store = Arc::new(open_store(path));
-            let mut node = TestNode::synced();
-            node.pool_bodies = vec![pooled.clone()];
-            let facts = StoreFacts::new(
-                store,
-                path.to_path_buf(),
-                Arc::new(move |h| RULES.in_force(h)),
-                Arc::new(node),
-                identity(),
-                crate::test_support::unranked_hasher(),
-            );
-            let reply = shekyl_daemon_rpc::reads::tx_list(
+            let pool = TestPool {
+                bodies: vec![pooled.clone()],
+                ..TestPool::default()
+            };
+            let facts = facts_over(store, path, RULES);
+            let reply = tx_list_through(
                 &facts,
                 &shekyl_rpc_types::wire::tx::TxListQuery {
                     id: vec![
@@ -374,7 +295,7 @@ async fn tx_list_answers_the_chain_the_pool_and_a_miss() {
                     ],
                     prune: false,
                 },
-                false,
+                &pool,
             )
             .unwrap_or_else(|_| panic!("answered"));
             let [Slot::Item(mined_entry), Slot::Item(pool_entry), missing] = reply.as_slice()
@@ -421,7 +342,7 @@ fn key_image_of(tx: &shekyl_wire::Transaction) -> [u8; 32] {
 /// spend.
 #[tokio::test]
 async fn the_q1_reads_answer_from_the_store_and_the_pool() {
-    use shekyl_daemon_rpc::reads::{block_list, chain_spent};
+    use shekyl_daemon_rpc::reads::block_list;
     use shekyl_rpc_types::kinds::Height;
     use shekyl_rpc_types::wire::block::BlockListQuery;
     use shekyl_rpc_types::wire::chain::{Spent, SpentQuery};
@@ -440,14 +361,14 @@ async fn the_q1_reads_answer_from_the_store_and_the_pool() {
     scenario
         .reopen(|path| {
             let store = Arc::new(open_store(path));
-            let facts = facts_with_pool_spends(
-                Arc::clone(&store),
-                path,
-                vec![
+            let facts = facts_over(Arc::clone(&store), path, RULES);
+            let pool = TestPool {
+                spends: vec![
                     shekyl_types::KeyImage::from_bytes(mined_image),
                     shekyl_types::KeyImage::from_bytes(pooled_image),
                 ],
-            );
+                ..TestPool::default()
+            };
             let past = landed.height.saturating_add(shekyl_types::BlockCount::ONE);
             let query = |heights: Vec<BlockHeight>, prune| BlockListQuery {
                 height: heights
@@ -522,7 +443,7 @@ async fn the_q1_reads_answer_from_the_store_and_the_pool() {
             );
             assert!(block.output_index.0 > genesis.output_index.0);
 
-            let spent = chain_spent(
+            let spent = chain_spent_through(
                 &facts,
                 &SpentQuery {
                     key_image: vec![
@@ -532,6 +453,7 @@ async fn the_q1_reads_answer_from_the_store_and_the_pool() {
                     ],
                 },
                 true,
+                &pool,
             )
             .unwrap_or_else(|_| panic!("spent"));
             assert_eq!(spent, vec![Spent::Chain, Spent::Txpool, Spent::Unspent]);
