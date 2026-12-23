@@ -2673,7 +2673,7 @@ the settings are written. The launch-recipe gate holds the macOS files
 | RT-P8 | Windows: does RT-15's same-user pipe and RT-16's service shape hold on a real box? | Windows lane, on the built daemon: (1) the GUI dials its `shekyld` child through the rendezvous file and the peer check passes; (2) another user's pipe pre-created under a guessed daemon-style name has no effect on startup or dial; (3) a same-user client in a second logon session is refused by the pipe and the client reports it from the rendezvous without dialling; (4) every Windows-side caller of the daemon RPC (GUI backend including its mining control, `shekyld <command>`, the wallet stack) is named with its leg; (5) per-service virtual account: network access, restricted service-SID type, minimal required-privilege list, the bundled Tor as its child; (6) the `%ProgramData%` data home is created with its owner and protected DACL in one `CreateDirectoryW` call, reads back as admitting the service account and Administrators only, and an unelevated process racing the creation cannot place an entry inside; (7) the side-by-side refusal between the two modes; (8) the service's rendezvous record, a value under `HKLM\SOFTWARE\Shekyl\Rendezvous` (Rick, 2026-11-18, replacing the 2026-11-14 directory): the installer creates the key once, with the service account, owned by Administrators or SYSTEM, readable by every account, writable by the service account, Administrators and SYSTEM only; the daemon refuses a missing or exposed key; an unelevated user reads the record and cannot write it; a reader holding the key does not stop a publish or a removal; a client denied the record reports an access failure, not "not running" | RT-15, RT-16; RT-W10; RT-W14 |
 | RT-P9 | How long does the handshake take on a real network leg to the floor device, over Tor and over a LAN? | The real handshake, mac1 and the budget in place, one TCP connection per sample from the development workstation to a daemon role on the floor device: through Tor to a temporary onion service, each connection on its own circuit, and directly over the LAN, 300 each. Each side stamps each message; the daemon's clock starts at `accept`. **Registered and run 2026-10-20** ([`rt_p9_handshake_round_trips_20261020.md`](../benchmarks/rt_p9_handshake_round_trips_20261020.md)), with the derivation fixed before the run: each deadline is twice the onion leg's 99th percentile from `accept`, rounded up to a whole second, the LAN figure beside it. **Attempt 2 met its gates:** message 1 within 4 s (onion p99 1,803.4 ms; LAN 0.7 ms), the whole handshake within 11 s (onion p99 5,231.9 ms; LAN 8.6 ms). Attempt 1 was void: the client looped without pause on the LAN and the handshake budget dropped part of it, as designed | The message-1 deadline and the whole-handshake deadline (derived from this, not chosen) |
 | RT-P10 | Is the tunnel's pool, `SESSIONS_PER_CLIENT` sessions with extras closing after `EXTRA_SESSION_IDLE`, the right size under load? | Tunnels on a build VM against a regtest daemon on the floor device, through a loopback consumer that does not keep HTTP connections alive, at stepped request rates: requests per second served, each consumer's wait from its connect, the sessions the tunnel opens (counted by a forwarder before the daemon), and the daemon's CPU; a two-key arm, a churn series, bursts that must show no reset, and held strangers whose memory and descriptors are the input to `rpc-connections-max`'s share. **Registered 2026-12-11** ([`rt_p10_tunnel_pool_load_20261211.md`](../benchmarks/rt_p10_tunnel_pool_load_20261211.md), BA-T51; pass lines ruled 2026-12-10 and 2026-12-11), with the handshake's daemon cost re-measured at rustc 1.97.1 on the same claim | `SESSIONS_PER_CLIENT`, `EXTRA_SESSION_IDLE` |
-| RT-P11 | How long can a healthy onion leg deliver nothing? (`RT-O38`, §10) | On an onion leg to the floor device, a record sent every `PROGRESS_INTERVAL` for several hours, from several client hosts: the gaps between arrivals, and the node's CPU for sending them; and the whole first silence (the request's last record sent to the first progress record's arrival) for a submission and for the largest ordinary request a client sends. **Not run**; named 2026-12-20 with `RT-O38` (ruled 2026-12-21), and its run registered 2026-12-21 ([`rt_p11_progress_gaps_20261221.md`](../benchmarks/rt_p11_progress_gaps_20261221.md), BA-T53). It is run before `RT-W16` lands, and sets `PROGRESS_MISSED` by the rule fixed in §10 before the run: the longest first silence or later gap, plus one `PROGRESS_INTERVAL` | `PROGRESS_INTERVAL`, `PROGRESS_MISSED` |
+| RT-P11 | How long can a healthy onion leg deliver nothing? (`RT-O38`, §10) | On an onion leg to the floor device, a record sent every `PROGRESS_INTERVAL` for several hours, from several client hosts: the gaps between arrivals, and the node's CPU for sending them; and the whole first silence (the request's last record sent to the first progress record's arrival) for a submission and for the largest ordinary request a client sends. **Run 2026-12-23: void by its own gate, two of the gaps arm's sixteen samples having lost their Tor circuits; the maintainer accepted the run and kept `PROGRESS_MISSED` at 90 s with no third attempt (Rick, 2026-12-23). The answered samples' longest silence was 47.7 s, a first silence; the rule would have given 78 s**. Named 2026-12-20 with `RT-O38` (ruled 2026-12-21), and its run registered 2026-12-21 ([`rt_p11_progress_gaps_20261221.md`](../benchmarks/rt_p11_progress_gaps_20261221.md), BA-T53), with the rule fixed in §10 before the run: the longest first silence or later gap, plus one `PROGRESS_INTERVAL` | `PROGRESS_INTERVAL`, `PROGRESS_MISSED` |
 
 ---
 
@@ -3201,9 +3201,17 @@ of scope stands.
    until it has.
 
 **The interval** (ruled). `PROGRESS_INTERVAL` is 30 seconds and
-`PROGRESS_MISSED` 90 seconds, both Assumptions. RT-P11 is run before the
-slice lands and sets `PROGRESS_MISSED` by the rule at the end of this
-item, which was fixed before the run.
+`PROGRESS_MISSED` 90 seconds, both Assumptions. RT-P11 ran on 2026-12-23,
+before the slice landed, and missed its registered gate: two of the
+sixteen samples of its gaps arm lost their Tor circuits, so by its own
+lines nothing is derived from it. The maintainer accepted the run and kept
+`PROGRESS_MISSED` at 90 seconds without a third attempt (Rick,
+2026-12-23). On the answered samples the longest silence was 47.7
+seconds, the first silence of a submission; the longest later gap was 33.0
+seconds. The rule at the end of this item would have given 78 seconds, so
+90 seconds is the ruling and not the rule's output. A later probe takes
+enough samples in each arm that a few lost circuits cannot void it (Rick,
+2026-12-23).
 
 - 30 seconds is the limit a call has when its caller names none
   (`CALL_WITHIN`). A call that ends inside it never sends a record, so
@@ -3217,7 +3225,7 @@ item, which was fixed before the run.
 - What is not known: how long a live onion leg can deliver nothing. RT-P9
   timed a handshake's round trips, not a quiet stream's gaps. If gaps over
   90 seconds occur on a healthy leg, `PROGRESS_MISSED` cuts live calls.
-  **RT-P11** (registered here, run before the slice lands): on an onion leg to the floor
+  **RT-P11** (registered here, run 2026-12-23): on an onion leg to the floor
   device, the gaps between records sent every `PROGRESS_INTERVAL` for
   several hours, from several client hosts, and the node's CPU for
   sending them; and the whole first silence, from the request's last

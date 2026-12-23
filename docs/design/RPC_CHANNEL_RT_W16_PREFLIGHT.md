@@ -30,7 +30,10 @@ traffic stays out of scope (§4.4): the channel is not a connector under
 
 1. `PROGRESS_INTERVAL` 30 s and `PROGRESS_MISSED` 90 s, as Assumptions.
    `RT-P11` is run before the slice lands and sets `PROGRESS_MISSED`: the
-   longest first silence or later gap, plus one interval.
+   longest first silence or later gap, plus one interval. (Rick,
+   2026-12-23: RT-P11's run missed its own gate and is accepted;
+   `PROGRESS_MISSED` stays 90 s, with no third attempt. `RPC_CHANNEL.md`
+   §10.)
 2. A clean break to `shekyl/rpc-channel-v2`. No mixed-version operation.
 3. The record is the reserved occupancy value in the smallest class.
 4. A record carries nothing: no attempt number.
@@ -153,7 +156,7 @@ version string in the same pull request that first sends a record.
 | 2 | `shekyl-noise`: occupancy 65,535 (`u16::MAX`) in the smallest class, over an all-zero body, opens as a third outcome | New known answers; 65,535 in either larger class is refused, and 65,534 in every class; the P2P framer refuses the value |
 | 3 | `shekyl-rpc-stream`: a progress record yields no bytes and restarts the limit on silence; it does not begin the answer | A progress record inside an answer, or with no question asked, ends the session; a silent node ends the session at `PROGRESS_MISSED` |
 | 4 | The node's sender in the channel wrapper, and the prologue `shekyl/rpc-channel-v2` with the handshake's known answers made again | A call marked `Finishes` whose progress write stalls still completes, and its session is counted until it has; a v1 peer fails at message 1 |
-| 5 | `RT-P11` on an onion leg to the floor device, then `PROGRESS_MISSED` set by the pre-fixed rule | The probe's record under `docs/benchmarks/` |
+| 5 | `RT-P11` on an onion leg to the floor device, then `PROGRESS_MISSED` set by the pre-fixed rule (run 2026-12-23; void by its gate, accepted, 90 s kept) | The probe's record under `docs/benchmarks/` |
 
 Step 5 runs on the branch of step 4, before it merges.
 

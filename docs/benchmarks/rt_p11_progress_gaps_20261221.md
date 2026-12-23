@@ -1,9 +1,11 @@
 # `RT-P11`: how long a healthy onion leg delivers nothing. Registration of 2026-12-21
 
 **State of this record: registered 2026-12-21; the dry run done
-2026-12-23; both registered attempts void (the first's node role never
-started; in the second, two of sixteen gaps samples lost their circuit).
-Nothing is derived. A further attempt waits for the maintainer.** Results are added
+2026-12-23; both registered attempts void by the registered gate (the
+first's node role never started; in the second, two of sixteen gaps
+samples lost their circuits). Nothing is derived. The maintainer accepted
+attempt 2 and kept `PROGRESS_MISSED` at 90 seconds, with no third attempt
+(2026-12-23).** Results are added
 under "Results"; "Registered before the run" is not edited afterwards. An
 amendment made before any registered result is read is dated and says
 what changed.
@@ -245,3 +247,26 @@ The node role sealed 1,892 progress records at 847 clock ticks of process
 CPU, 0.45 ticks a record.
 
 The summary's full output and every host's rows are with the captures.
+
+### The maintainer's ruling, 2026-12-23
+
+The registered gate's verdict stands as above: attempt 2 is void, and the
+rule derives nothing from it. The maintainer accepted the run anyway and
+kept `PROGRESS_MISSED` at 90 seconds, with no third attempt (Rick,
+2026-12-23), waiving the condition of 2026-12-21 that this probe sets
+the figure before the slice lands.
+
+What the answered samples show, read for the ruling and not derived by
+the rule: the longest silence on any answered sample was 47.673 s, a first
+silence (a submission, from Asia); the longest later gap was 33.026 s.
+The rule would have given ceil(47.673 s) + 30 s = 78 s. So 90 seconds is
+the ruling, not the rule's output, and it is 42 s above the longest
+silence an answered sample met. No measurement-ledger row lands: the
+figure is not a measured one.
+
+The third lost sample (the submission from the build VM, closed 120.9 s
+after its one record) has no established cause.
+
+For later probes (Rick, 2026-12-23): each arm takes enough samples that a
+few lost circuits cannot void it. Sixteen samples at a 90 % gate allowed
+one.

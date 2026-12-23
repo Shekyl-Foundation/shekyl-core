@@ -107,8 +107,8 @@ pub const PROGRESS_INTERVAL: Duration = Duration::from_secs(30);
 /// **Assumption** (Rick, 2026-12-21). Basis: three intervals, and the
 /// length of the keepalive's dead-path limit, so a dead node is noticed
 /// through Tor as soon as a dead path is noticed without it. `RT-P11`
-/// sets the figure by a rule fixed before its run: the longest first
-/// silence or later gap it measures, plus one [`PROGRESS_INTERVAL`].
+/// (2026-12-23) missed its own gate and was accepted: its answered
+/// samples' longest silence was 47.7 s, and the maintainer kept 90 s.
 pub const PROGRESS_MISSED: Duration = Duration::from_secs(90);
 
 /// How long after a request's last byte progress record `n` is due.
