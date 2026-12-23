@@ -476,11 +476,7 @@ pub(crate) async fn follow<P>(
         let seed_built = async {
             match (resident.as_mut(), awaited) {
                 (Some(resident), Some(seed)) => {
-                    let built = resident
-                        .wait_for(|_| shared.pow().warm(&seed))
-                        .await
-                        .is_ok();
-                    if !built {
+                    if !seed_built(resident, &seed).await {
                         // The hasher is gone, which only a stop does.
                         std::future::pending::<()>().await;
                     }
@@ -525,6 +521,18 @@ pub(crate) async fn follow<P>(
             tracing::error!("the found-block sink panicked");
         }
     }
+}
+
+/// Wait until `seed`'s cache is built; `false` when the hasher is gone.
+/// The question is asked of the reading the wait is handed
+/// ([`shekyl_hasher::Resident::warm`]): the closure runs under the watch's read lock, so
+/// it must not borrow the watch, or reach the hasher, again.
+async fn seed_built(
+    resident: &mut tokio::sync::watch::Receiver<shekyl_hasher::Resident>,
+    seed: &shekyl_types::BlockHash,
+) -> bool {
+    let seed = crate::pow::seedhash(seed);
+    resident.wait_for(|now| now.warm(&seed)).await.is_ok()
 }
 
 /// Reconcile the pool to the tip, through its owner: the owner judges every
@@ -788,3 +796,7 @@ impl Unposted {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "seed_wait_tests.rs"]
+mod seed_wait_tests;
