@@ -1277,6 +1277,7 @@ components:
         - -29019   # SPEND_KEY_DERIVATION_FAILED
         - -29020   # WALLET_IN_USE
         - -29021   # WALLET_CHANGED
+        - -29022   # BODY_STORE_NOT_A_STORE
         - -29100   # INVALID_RECIPIENT
         - -29101   # INSUFFICIENT_FUNDS
         - -29102   # FEE_ESTIMATION_FAILED
