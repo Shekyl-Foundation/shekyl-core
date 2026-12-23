@@ -25,7 +25,10 @@ fn at(base: &Path) -> AccountPipe {
 /// refusal's words.
 fn bound(at: &AccountPipe) -> Result<(PipeListener, PipeRendezvous), String> {
     match bind_account_pipe(at) {
-        Ok(BoundListener::AccountPipe(listener, rendezvous)) => Ok((listener, rendezvous)),
+        Ok(BoundListener::AccountPipe {
+            rendezvous,
+            listener,
+        }) => Ok((listener, rendezvous)),
         Ok(_) => panic!("an account pipe binds as one"),
         Err(e) => Err(e.to_string()),
     }

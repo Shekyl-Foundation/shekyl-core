@@ -589,12 +589,17 @@ enum BoundListener {
     Pipe(PipeListener),
     /// This account's pipe and its record. The record goes when the
     /// graceful shutdown begins, before the pipe closes, so a client never
-    /// finds a record whose pipe is gone from a clean stop.
+    /// finds a record whose pipe is gone from a clean stop. A start that
+    /// fails after the bind drops the two here, and fields drop in the
+    /// order they are declared: the record is declared first so it goes
+    /// first then too.
     #[cfg(windows)]
-    AccountPipe(
-        PipeListener,
-        shekyl_rpc_transport::pipe_rendezvous::PipeRendezvous,
-    ),
+    AccountPipe {
+        /// The record, removed on drop while it is still ours.
+        rendezvous: shekyl_rpc_transport::pipe_rendezvous::PipeRendezvous,
+        /// The pipe the record names.
+        listener: PipeListener,
+    },
 }
 
 impl BoundListener {
@@ -634,7 +639,7 @@ impl BoundListener {
             #[cfg(unix)]
             Self::Uds(_, cleanup) => Ok(InProcessListen::Uds(cleanup.0.clone())),
             #[cfg(windows)]
-            Self::Pipe(listener) | Self::AccountPipe(listener, _) => {
+            Self::Pipe(listener) | Self::AccountPipe { listener, .. } => {
                 Ok(InProcessListen::NamedPipe(listener.0.name().to_owned()))
             }
         }
@@ -651,7 +656,7 @@ impl BoundListener {
             #[cfg(windows)]
             Self::Pipe(_) => format!("{what} (named pipe)"),
             #[cfg(windows)]
-            Self::AccountPipe(_, rendezvous) => format!(
+            Self::AccountPipe { rendezvous, .. } => format!(
                 "{what} (this account's named pipe; its record is {})",
                 rendezvous.path().display()
             ),
@@ -700,7 +705,10 @@ impl BoundListener {
                     .await
             }
             #[cfg(windows)]
-            Self::AccountPipe(listener, rendezvous) => {
+            Self::AccountPipe {
+                rendezvous,
+                listener,
+            } => {
                 // The record is the graceful future's: it is removed as the
                 // stop begins, before axum drops the listener, and on any
                 // other exit when the future is dropped.
@@ -763,10 +771,10 @@ fn bind_account_pipe(at: &AccountPipe) -> Result<BoundListener, BoxErr> {
     if let Durability::Unconfirmed(why) = &published.durability {
         warn!("the record {record} was written, but its write is not known to be on disk: {why}");
     }
-    Ok(BoundListener::AccountPipe(
-        PipeListener(published.listener),
-        published.rendezvous,
-    ))
+    Ok(BoundListener::AccountPipe {
+        rendezvous: published.rendezvous,
+        listener: PipeListener(published.listener),
+    })
 }
 
 /// The self-hosted pipe as an axum [`Listener`](axum::serve::Listener).
