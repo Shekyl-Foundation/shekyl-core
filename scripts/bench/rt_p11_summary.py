@@ -9,8 +9,11 @@
 
 Each directory is one role's output from `rt_p11_progress_gaps`
 (`rust/shekyl-rpc-stream/examples/`): `client.tsv`, `serve.tsv`, or both.
+A client directory's own name is its arm (`gaps`, `submission`,
+`largest`): two arms can send the same kind of request, and the
+registration's gate counts answered samples arm by arm, over every leg.
 
-For each leg and kind it prints the first silence (the request's last
+For each arm and leg it prints the first silence (the request's last
 record handed to the transport, to the first arrival after it) and every
 later gap between arrivals of progress records, then the node role's CPU
 from the first record it sent to the last (clock ticks, as `getconf
@@ -85,7 +88,7 @@ def line_of(name, values_ns):
     )
 
 
-def read_client(path, groups, errors):
+def read_client(path, groups, errors, arm):
     columns = ["sample", "leg", "kind", "event", "at_ns", "bytes", "note"]
     rows = rows_of(path, columns)
     samples = {}
@@ -93,7 +96,7 @@ def read_client(path, groups, errors):
         samples.setdefault((row["leg"], row["kind"], row["sample"]), []).append(row)
     for (leg, kind, sample), events in samples.items():
         group = groups.setdefault(
-            (leg, kind),
+            (arm, leg, kind),
             {
                 "first": [],
                 "later": [],
@@ -190,8 +193,9 @@ def main(directories):
     errors = []
     for directory in directories:
         found = 0
+        arm = os.path.basename(os.path.normpath(directory))
         for name, reader, into in (
-            ("client.tsv", read_client, groups),
+            ("client.tsv", lambda p, g, e: read_client(p, g, e, arm), groups),
             ("serve.tsv", read_serve, sends),
         ):
             path = os.path.join(directory, name)
@@ -202,15 +206,18 @@ def main(directories):
 
     longest = None
     void = []
-    for (leg, kind), group in sorted(groups.items()):
+    arms = {}
+    for (arm, leg, kind), group in sorted(groups.items()):
         print(
-            f"leg {leg}, {kind}: {group['samples']} samples, {group['answered']} answered"
+            f"arm {arm}, leg {leg}, {kind}: {group['samples']} samples, "
+            f"{group['answered']} answered"
         )
-        if group["answered"] * 100 < group["samples"] * ANSWERED_PERCENT:
-            void.append(f"leg {leg}, {kind}: fewer than {ANSWERED_PERCENT} % answered")
+        total = arms.setdefault(arm, [0, 0])
+        total[0] += group["samples"]
+        total[1] += group["answered"]
         if group["short"]:
             void.append(
-                f"leg {leg}, {kind}: {group['short']} answered samples read fewer "
+                f"arm {arm}, leg {leg}: {group['short']} answered samples read fewer "
                 f"records than the node sealed"
             )
         if group["unanswered"]:
@@ -220,6 +227,11 @@ def main(directories):
         print(f"  progress records made whole by the same read as the one before: {group['merged']}")
         for value in group["first"] + group["later"]:
             longest = value if longest is None else max(longest, value)
+
+    for arm, (samples, answered) in sorted(arms.items()):
+        print(f"arm {arm}: {samples} samples, {answered} answered, over every leg")
+        if answered * 100 < samples * ANSWERED_PERCENT:
+            void.append(f"arm {arm}: fewer than {ANSWERED_PERCENT} % answered")
 
     if sends["records"]:
         print(f"node: {sends['records']} progress records sent")

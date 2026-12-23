@@ -1,6 +1,8 @@
 # `RT-P11`: how long a healthy onion leg delivers nothing. Registration of 2026-12-21
 
-**State of this record: registered 2026-12-21; not run.** Results are added
+**State of this record: registered 2026-12-21; the dry run done
+2026-12-23; the first registered attempt void (its node role never
+started); the second running.** Results are added
 under "Results"; "Registered before the run" is not edited afterwards. An
 amendment made before any registered result is read is dated and says
 what changed.
@@ -158,4 +160,60 @@ and the second is made under the same lines.
 
 ## Results
 
-None yet.
+### The hosts and the build
+
+- The commit: `c722688ae76659b04e012de1525f1e2768c64b63`, the head of
+  pull request #1973 that day, which carries this registration and the
+  harness unchanged.
+- The floor device: a Raspberry Pi 4 Model B Rev 1.4 with 8 GB, set up for
+  this probe (rustc 1.97.1 by rustup, `tor` 0.4.8.10 from the
+  distribution with its default service disabled). It runs Ubuntu 24.04.5
+  (kernel 6.8.0-1068-raspi), not the release of the Pi that carries the
+  other floor figures. Nothing else ran on it. The harness was built there
+  in release from a fresh clone of the commit (7 min 22 s); the binary's
+  SHA-256 is `f281826cda3020160793f38861bb15f474f23a047a9fada448fb92b8171f349d`.
+- The clients: a build VM on the Foundation's uplink, and three hosts in
+  Asia, Oceania and South America. The x86_64 binary was built in release
+  on the build VM from the same commit; SHA-256
+  `e023bc3366398b337b7813b6f19a735296603f58fa4399862fffad72f4c5675e`.
+  Each ran `tor` 0.4.9.18 of its own with a loopback SOCKS port only.
+- The onion service: one `tor` on the floor device with its own data
+  directory and no SOCKS port, the same for the dry run and both
+  attempts.
+
+### The summary, corrected before the run
+
+The summary grouped samples by the kind of request. The gaps arm and the
+largest-request arm both send an ordinary request, so the two were one
+group, and the 90 % gate would have counted them together. It now takes a
+client directory's name as its arm (`gaps`, `submission`, `largest`) and
+applies the gate arm by arm over every leg, as registered. On the dry
+run's rows with one gaps answer removed it reports 3 of 4 answered and
+voids the attempt.
+
+### The dry run, 2026-12-23 02:52Z to 02:59Z
+
+One sample of each arm from each client, held 100 seconds. All twelve
+answered, each with three progress records and the answer; the node role
+sealed 36 records. First silences 30.5 s to 33.1 s; later gaps 29.87 s to
+30.10 s; no read completed two records. The floor device's temperature
+was 72.1 °C at the start and 64.3 °C at the end (it had just built the
+harness), with no throttling flag. The rule on these rows gives 64 s; a
+dry run derives nothing.
+
+### Attempt 1, 2026-12-23 03:00Z: void
+
+The dry run's node role was still running and held the port, so the
+attempt's node role, with its fresh identity, failed to bind and exited.
+The clients reached the old node role, which refused their handshake:
+every gaps sample on every leg ended "message 2: early eof", and the
+clients were stopped within a minute. Nothing is derived from it; its
+files are kept with the captures.
+
+The cause is fixed: the floor device's script now refuses to start a node
+role while one runs or the port is held, and checks that the new one is
+listening before any client starts.
+
+### Attempt 2, from 2026-12-23 03:01:47Z
+
+Running.
