@@ -36,7 +36,7 @@ fn a_header_run_survives_an_announce() {
     main.with_view(|view| {
         let tip = view.tip().expect("main answers").expect("a tip");
         let mut out = Vec::new();
-        sync.handle(
+        sync.step(
             Event::Tip { tip },
             &view,
             Instant::now(),
@@ -44,7 +44,7 @@ fn a_header_run_survives_an_announce() {
             &mut out,
         )
         .expect("main answers");
-        sync.handle(
+        sync.step(
             Event::SessionOpened {
                 session: 1,
                 transit: Duration::from_secs(1),
@@ -55,7 +55,7 @@ fn a_header_run_survives_an_announce() {
             &mut out,
         )
         .expect("main answers");
-        sync.claim(
+        sync.step_claim(
             1,
             PeerClaim {
                 count: ChainCount::from_raw(2),
@@ -76,7 +76,7 @@ fn a_header_run_survives_an_announce() {
         block.header.previous = tip.hash;
         block.header.timestamp = timestamp + 120;
         block.header.nonce = 0;
-        sync.handle(
+        sync.step(
             Event::Headers {
                 session: 1,
                 bytes: headers_of(block.pow_blob()),
@@ -109,7 +109,7 @@ fn a_header_run_survives_an_announce() {
             .expect("preimage")
             .identity();
         out.clear();
-        sync.handle(
+        sync.step(
             Event::Announce {
                 session: 1,
                 body: BlockBody {
@@ -142,7 +142,7 @@ fn a_header_run_survives_an_announce() {
         for (job, item) in [(header_job, header_item), (announce_job, announce_item)] {
             let formed = prove_item(&item).expect("target 1 accepts the header");
             out.clear();
-            sync.handle(
+            sync.step(
                 Event::Proven {
                     job,
                     results: vec![Proved::Formed(Box::new(formed))],
@@ -193,7 +193,7 @@ fn unplaced_announcements(heavier: bool) -> (HeaderAsks, HeaderAsks) {
             AtHeight::AboveTip => panic!("the tip is on main"),
         };
         let mut out = Vec::new();
-        sync.handle(
+        sync.step(
             Event::Tip { tip },
             &view,
             Instant::now(),
@@ -201,7 +201,7 @@ fn unplaced_announcements(heavier: bool) -> (HeaderAsks, HeaderAsks) {
             &mut out,
         )
         .expect("main answers");
-        sync.handle(
+        sync.step(
             Event::SessionOpened {
                 session: 1,
                 transit: Duration::from_secs(1),
@@ -212,7 +212,7 @@ fn unplaced_announcements(heavier: bool) -> (HeaderAsks, HeaderAsks) {
             &mut out,
         )
         .expect("main answers");
-        sync.claim(
+        sync.step_claim(
             1,
             PeerClaim {
                 count: ChainCount::with_tip(tip.height).expect("a tip"),
@@ -240,7 +240,7 @@ fn unplaced_announcements(heavier: bool) -> (HeaderAsks, HeaderAsks) {
             bundle_bodies: Vec::new(),
         };
         let announce = |sync: &mut Sync<u8, _>, out: &mut Vec<Command<u8>>| {
-            sync.handle(
+            sync.step(
                 Event::Announce {
                     session: 1,
                     body: body.clone(),

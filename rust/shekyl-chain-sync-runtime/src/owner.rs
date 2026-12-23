@@ -119,8 +119,8 @@ use crate::session::Session;
 use crate::transit::{micros, Transit};
 use crate::warning::{Edge, Warnings};
 use shekyl_chain_sync::{
-    AheadOfClock, BoundArrival, CapUnread, ClaimError, Command, Declaration, Event, Job, Outcome,
-    PeerClaim, Proved, Requesting, SpanOn, Sync as Model, SyncState, SyncView,
+    AheadOfClock, BoundArrival, CapUnread, ClaimError, Command, CommandTables, Declaration, Event,
+    Job, Outcome, PeerClaim, Proved, Requesting, SpanOn, Sync as Model, SyncState, SyncView,
 };
 
 /// The owner row's name in the thread ledger.
@@ -703,6 +703,19 @@ impl<I: Eq + std::hash::Hash> Asks<I> {
     }
 }
 
+/// The sessions' command tables, as the model's body planner asks them:
+/// each session's own answer for 2013, read when it is asked. A session
+/// this owner does not hold has no room.
+struct Tables<'a>(&'a BTreeMap<Session, Established>);
+
+impl CommandTables<Session> for Tables<'_> {
+    fn has_room_for_bodies(&self, session: Session) -> bool {
+        self.0
+            .get(&session)
+            .is_some_and(|handle| handle.has_room(WireCommand::RequestBodies))
+    }
+}
+
 /// Why a request was not sent.
 enum Unasked {
     /// The command has no room on the session.
@@ -1124,7 +1137,9 @@ where
         let result = match self.store.begin_read() {
             Ok(snap) => {
                 let main = SnapshotView::new(&snap);
-                self.sync.handle(event, &main, now, &mut self.rng, &mut out)
+                let tables = Tables(&self.sessions);
+                self.sync
+                    .handle(event, &main, &tables, now, &mut self.rng, &mut out)
             }
             Err(err) => Err(err),
         };
@@ -1194,8 +1209,9 @@ where
         let result = match self.store.begin_read() {
             Ok(snap) => {
                 let main = SnapshotView::new(&snap);
+                let tables = Tables(&self.sessions);
                 self.sync
-                    .claim(session, claim, &main, now, &mut self.rng, &mut out)
+                    .claim(session, claim, &main, &tables, now, &mut self.rng, &mut out)
             }
             Err(err) => Err(ClaimError::View(err)),
         };
@@ -1328,11 +1344,13 @@ where
                 drop(taken);
             }
             SyncInbound::ResponseBodies(id, payload) => {
-                let awaited = matches!(
-                    self.answered(session, id),
-                    Some(Out::Bodies(request)) if self.sync.awaits(session, request)
-                );
-                if awaited {
+                let awaited = match self.answered(session, id) {
+                    Some(Out::Bodies(request)) if self.sync.awaits(session, request) => {
+                        Some(request)
+                    }
+                    _ => None,
+                };
+                if let Some(request) = awaited {
                     if let Some((sent, blocks)) = self.transit.take_bodies(session) {
                         let transit = sent.elapsed();
                         self.executor
@@ -1349,6 +1367,7 @@ where
                     }
                     self.event(Event::Bodies {
                         session,
+                        request,
                         bytes: payload,
                     });
                 } else {
@@ -1924,10 +1943,15 @@ where
         match self.store.begin_read() {
             Ok(snap) => {
                 let main = SnapshotView::new(&snap);
-                if let Err(err) =
-                    self.sync
-                        .handle(Event::Latch { set }, &main, now, &mut self.rng, &mut out)
-                {
+                let tables = Tables(&self.sessions);
+                if let Err(err) = self.sync.handle(
+                    Event::Latch { set },
+                    &main,
+                    &tables,
+                    now,
+                    &mut self.rng,
+                    &mut out,
+                ) {
                     tracing::error!(%err, "the store could not be read: the event is dropped");
                 }
             }

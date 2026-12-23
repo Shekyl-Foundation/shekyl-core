@@ -47,7 +47,7 @@ pub(crate) fn target_one(_: BlockHeight) -> RuleSet {
     fixed(1, 64)
 }
 
-fn coinbase(raw: Vec<u8>) -> BlockBody {
+pub(crate) fn coinbase(raw: Vec<u8>) -> BlockBody {
     BlockBody {
         block: raw,
         txs: Vec::new(),
@@ -56,7 +56,11 @@ fn coinbase(raw: Vec<u8>) -> BlockBody {
     }
 }
 
-fn bodies(sent: Vec<BlockBody>, deferred: Vec<[u8; 32]>, missed: Vec<[u8; 32]>) -> Vec<u8> {
+pub(crate) fn bodies(
+    sent: Vec<BlockBody>,
+    deferred: Vec<[u8; 32]>,
+    missed: Vec<[u8; 32]>,
+) -> Vec<u8> {
     shekyl_levin::ResponseBodies {
         bodies: sent,
         deferred,
@@ -160,7 +164,7 @@ fn a_spend_chain_skeleton_is_bound_and_wanted_in_full_from_another_session() {
     );
     open_claim(&mut sync, &parent, 2);
     let mut low = Vec::new();
-    sync.claim(
+    sync.step_claim(
         1,
         PeerClaim {
             count: ChainCount::from_raw(1),
@@ -216,11 +220,13 @@ fn a_spend_chain_skeleton_is_bound_and_wanted_in_full_from_another_session() {
             .unwrap_or_default(),
         bundle_bodies: Vec::new(),
     };
+    let request = sync.span_out(1);
     let out = drive(
         &mut sync,
         &parent,
         Event::Bodies {
             session: 1,
+            request,
             bytes: bodies(vec![body], Vec::new(), Vec::new()),
         },
     );
@@ -344,7 +350,7 @@ fn parted(defer: bool) {
         );
         open_claim(&mut sync, &view, 2);
         let mut low = Vec::new();
-        sync.claim(
+        sync.step_claim(
             1,
             PeerClaim {
                 count: ChainCount::from_raw(1),
@@ -386,11 +392,13 @@ fn parted(defer: bool) {
         } else {
             (Vec::new(), vec![*second_hash.as_bytes()])
         };
+        let request = sync.span_out(1);
         let out = drive(
             &mut sync,
             &view,
             Event::Bodies {
                 session: 1,
+                request,
                 bytes: bodies(vec![coinbase(first_raw)], deferred, missed),
             },
         );
@@ -404,8 +412,9 @@ fn parted(defer: bool) {
 }
 
 /// `H*` moves while a body request is out. The span stays in flight until
-/// its answer: no second request goes to the session, the late answer is
-/// judged against the span it answers, and the session stays and is free
+/// its answer: no second request goes to the session, whose table has no
+/// room while the first is out, the late answer is judged against the
+/// span it answers, and the session stays and is free
 /// for a span under the new `H*`.
 ///
 /// The body is asked only once that header run has its headers. A second
@@ -461,7 +470,7 @@ fn a_late_body_after_the_selected_chain_changes_is_not_a_fault() {
         // Session 1 leaves the draw. Ending its header request does not
         // end the body span.
         let mut low = Vec::new();
-        sync.claim(
+        sync.step_claim(
             1,
             PeerClaim {
                 count: ChainCount::from_raw(1),
@@ -523,7 +532,7 @@ fn a_late_body_after_the_selected_chain_changes_is_not_a_fault() {
         let owed = |sync: &Sync<u8, _>| {
             sync.peers
                 .get(&1)
-                .and_then(|peer| peer.span.as_ref())
+                .and_then(|peer| peer.spans.iter().next())
                 .map(|span| span.hashes.clone())
         };
         assert_eq!(
@@ -531,11 +540,13 @@ fn a_late_body_after_the_selected_chain_changes_is_not_a_fault() {
             Some(vec![first_hash]),
             "the span in flight stays across the new H*"
         );
+        let request = sync.span_out(1);
         let out = drive(
             &mut sync,
             &view,
             Event::Bodies {
                 session: 1,
+                request,
                 bytes: bodies(vec![coinbase(first_raw)], Vec::new(), Vec::new()),
             },
         );
@@ -749,11 +760,13 @@ fn a_body_for_a_header_no_longer_in_the_tree_is_not_a_fault() {
             "the header stayed in T after it connected"
         );
         assert!(sync.contains_header(second_hash));
+        let request = sync.span_out(1);
         let out = drive(
             &mut sync,
             &at,
             Event::Bodies {
                 session: 1,
+                request,
                 bytes: bodies(vec![coinbase(serialized(&first))], Vec::new(), Vec::new()),
             },
         );
@@ -795,7 +808,7 @@ fn the_slot_holder_is_hashed_on_each_response() {
             blobs.push(pow);
         }
         let mut out = Vec::new();
-        sync.handle(
+        sync.step(
             Event::Headers {
                 session: 1,
                 bytes: shekyl_levin::ResponseHeaders {
@@ -821,7 +834,7 @@ fn the_slot_holder_is_hashed_on_each_response() {
         block.header.previous = previous;
         block.header.timestamp = timestamp + 120;
         let mut out = Vec::new();
-        sync.handle(
+        sync.step(
             Event::Headers {
                 session: 1,
                 bytes: headers_of(block.pow_blob()),
@@ -863,7 +876,7 @@ where
             results.push(Proved::Formed(Box::new(formed)));
         }
         out.clear();
-        sync.handle(
+        sync.step(
             Event::Proven { job, results },
             main,
             Instant::now(),
@@ -928,11 +941,13 @@ where
     H: HeaderView<'id>,
     H::Fault: std::fmt::Debug,
 {
+    let request = sync.span_out(who);
     drive(
         sync,
         view,
         Event::Bodies {
             session: who,
+            request,
             bytes: bodies(vec![coinbase(raw)], Vec::new(), Vec::new()),
         },
     )

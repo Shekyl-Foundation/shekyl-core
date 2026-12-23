@@ -35,7 +35,7 @@ fn a_fork_below_the_tip_enters_when_it_is_heavier() {
     main.with_view(|view| {
         let tip = view.tip().expect("main answers").expect("a tip");
         let mut out = Vec::new();
-        sync.handle(
+        sync.step(
             Event::Tip { tip },
             &view,
             Instant::now(),
@@ -83,7 +83,7 @@ fn a_fork_below_the_tip_enters_when_it_is_heavier() {
         assert!(sync.header_count() >= 15);
 
         let mut out = Vec::new();
-        sync.handle(
+        sync.step(
             Event::Room { seats: 4 },
             &view,
             Instant::now(),
@@ -137,7 +137,7 @@ fn branch_span(taken: u64, seats: usize) -> (SpanOn, Vec<BlockHash>) {
     main.with_view(|view| {
         let tip = view.tip().expect("main answers").expect("a tip");
         let mut out = Vec::new();
-        sync.handle(
+        sync.step(
             Event::Tip { tip },
             &view,
             Instant::now(),
@@ -186,7 +186,7 @@ fn branch_span(taken: u64, seats: usize) -> (SpanOn, Vec<BlockHash>) {
             sync.accepted.insert(*hash);
         }
         let mut out = Vec::new();
-        sync.handle(
+        sync.step(
             Event::Room { seats },
             &view,
             Instant::now(),
@@ -228,7 +228,7 @@ fn a_span_extending_the_local_chain_stops_at_the_next_epoch_opening() {
             "21 opens an epoch"
         );
         let mut out = Vec::new();
-        sync.handle(
+        sync.step(
             Event::Tip { tip },
             &view,
             Instant::now(),
@@ -255,7 +255,7 @@ fn a_span_extending_the_local_chain_stops_at_the_next_epoch_opening() {
         let opening = opening.expect("the opening was formed");
         assert_eq!(sync.selected().hash, parent, "22 is H*");
         let mut out = Vec::new();
-        sync.handle(
+        sync.step(
             Event::Room { seats: 4 },
             &view,
             Instant::now(),

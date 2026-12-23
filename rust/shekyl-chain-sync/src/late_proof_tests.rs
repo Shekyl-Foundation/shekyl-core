@@ -41,7 +41,7 @@ fn drive<R: Fn(BlockHeight) -> RuleSet>(
     event: Event<u8>,
 ) -> Vec<Command<u8>> {
     let mut out = Vec::new();
-    sync.handle(event, main, Instant::now(), &mut NoDraw, &mut out)
+    sync.step(event, main, Instant::now(), &mut NoDraw, &mut out)
         .expect("the view answers");
     out
 }

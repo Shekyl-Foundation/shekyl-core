@@ -115,7 +115,7 @@ impl World {
         let view = Prefix(&self.records);
         let mut out = Vec::new();
         self.sync
-            .claim(
+            .step_claim(
                 1,
                 PeerClaim {
                     count: ChainCount::from_raw(count),
@@ -135,7 +135,7 @@ impl World {
         let view = Prefix(&self.records);
         let mut out = Vec::new();
         self.sync
-            .handle(event, &view, Instant::now(), &mut NoDraw, &mut out)
+            .step(event, &view, Instant::now(), &mut NoDraw, &mut out)
             .expect("the view answers");
         out
     }

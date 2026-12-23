@@ -3,8 +3,9 @@
 // All rights reserved.
 // BSD-3-Clause
 
-//! Body spans. One peer holds at most one. The coordinator decides how
-//! many are in flight and which headers on `H*` still need a body.
+//! Body spans. The coordinator decides how many are in flight over the
+//! node and which headers on `H*` still need a body. How many one session
+//! holds is its command table's to say: the planner asks it for room.
 
 use std::collections::BTreeSet;
 use std::time::Instant;
@@ -16,7 +17,8 @@ use shekyl_types::{BlockCount, BlockHash, BlockHeight};
 use shekyl_wire::Block;
 
 use crate::model::{
-    BoundArrival, CloseCause, Command, OfferedBody, SpanOn, Sync, BODY_REQUESTS_IN_FLIGHT,
+    BoundArrival, CloseCause, Command, CommandTables, OfferedBody, SpanOn, Sync,
+    BODY_REQUESTS_IN_FLIGHT,
 };
 use crate::peer::{rate, BodySpan, BranchState, Dispute, SpanBranch};
 
@@ -28,6 +30,7 @@ where
     pub(crate) fn on_bodies(
         &mut self,
         session: K,
+        request: u64,
         bytes: &[u8],
         now: Instant,
         out: &mut Vec<Command<K>>,
@@ -42,7 +45,7 @@ where
         let Some(request) = self
             .peers
             .get_mut(&session)
-            .and_then(|peer| peer.span.take())
+            .and_then(|peer| peer.spans.take(request))
         else {
             return;
         };
@@ -116,7 +119,16 @@ where
         self.flush_offers(out);
     }
 
-    pub(crate) fn plan_bodies(&mut self, now: Instant, out: &mut Vec<Command<K>>) {
+    /// Plan one body span, on a session whose command table has room for
+    /// it. `tables` is asked at the choice of the session and nowhere
+    /// else: a session with no room is not a source now, and is one again
+    /// when its table says so.
+    pub(crate) fn plan_bodies(
+        &mut self,
+        tables: &impl CommandTables<K>,
+        now: Instant,
+        out: &mut Vec<Command<K>>,
+    ) {
         if self.unreadable || !self.requests() {
             return;
         }
@@ -230,7 +242,7 @@ where
                 )
             }
         };
-        let Some(session) = self.body_source(end) else {
+        let Some(session) = self.body_source(end, tables) else {
             return;
         };
         let id = self.next_id;
@@ -244,7 +256,7 @@ where
         let span = BodySpan::new(id, hashes, now, transit, branch);
         let deadline = span.deadline;
         if let Some(peer) = self.peers.get_mut(&session) {
-            peer.span = Some(span);
+            peer.spans.push(span);
         }
         out.push(Command::RequestBodies {
             session,
@@ -380,21 +392,27 @@ where
         out.push(Command::Offer { arrivals });
     }
 
-    fn body_source(&self, end: BlockHash) -> Option<K> {
+    fn body_source(&self, end: BlockHash, tables: &impl CommandTables<K>) -> Option<K> {
         // Unavailable is asked of another session first. A deferred block
         // is asked of any session that covers it, including the one that
         // deferred it. A skeleton is asked of another session.
-        self.find_source(end, true)
-            .or_else(|| self.find_source(end, false))
+        self.find_source(end, true, tables)
+            .or_else(|| self.find_source(end, false, tables))
     }
 
-    fn find_source(&self, end: BlockHash, skip_unavailable: bool) -> Option<K> {
+    fn find_source(
+        &self,
+        end: BlockHash,
+        skip_unavailable: bool,
+        tables: &impl CommandTables<K>,
+    ) -> Option<K> {
         let end_height = self.tree.connecting(end)?;
         self.peers.iter().find_map(|(key, state)| {
             if state.bodies.excluded() || state.inventory.skeleton.contains(&end) {
                 return None;
             }
-            if state.span.is_some() {
+            // The session's table is the one bound on its body requests.
+            if !tables.has_room_for_bodies(*key) {
                 return None;
             }
             // A frontier on another fork is not a source, however tall it
@@ -429,11 +447,9 @@ where
     }
 
     fn span_has(&self, hash: BlockHash) -> bool {
-        self.peers.values().any(|peer| {
-            peer.span
-                .as_ref()
-                .is_some_and(|span| span.hashes.contains(&hash))
-        })
+        self.peers
+            .values()
+            .any(|peer| peer.spans.iter().any(|span| span.hashes.contains(&hash)))
     }
 
     /// `true` when `height` is past the fork a captured dispute still

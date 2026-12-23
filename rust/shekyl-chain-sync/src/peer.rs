@@ -204,7 +204,7 @@ impl<K> HeaderRequest<K> {
     }
 }
 
-/// The body span this peer is serving.
+/// A body span this peer is serving.
 pub(crate) struct BodySpan {
     pub id: u64,
     pub hashes: Vec<BlockHash>,
@@ -233,6 +233,46 @@ impl BodySpan {
             deadline: body_deadline(now, transit),
             branch,
         }
+    }
+}
+
+/// The body spans a peer is serving, each under its request id.
+///
+/// Nothing here says how many a session may hold. The session's command
+/// table does (`shekyl_levin::REQUESTS_IN_FLIGHT_BODIES`): the planner
+/// asks it for room before it plans a span on a session
+/// ([`crate::model::CommandTables`]), and this holds what it admitted.
+#[derive(Default)]
+pub(crate) struct Spans(Vec<BodySpan>);
+
+impl Spans {
+    /// A span the table had room for.
+    pub(crate) fn push(&mut self, span: BodySpan) {
+        self.0.push(span);
+    }
+
+    /// The span out under `request`.
+    pub(crate) fn get(&self, request: u64) -> Option<&BodySpan> {
+        self.0.iter().find(|span| span.id == request)
+    }
+
+    /// The span out under `request` leaves: answered, not sent, or past
+    /// its deadline.
+    pub(crate) fn take(&mut self, request: u64) -> Option<BodySpan> {
+        let at = self.0.iter().position(|span| span.id == request)?;
+        Some(self.0.remove(at))
+    }
+
+    pub(crate) fn iter(&self) -> impl Iterator<Item = &BodySpan> {
+        self.0.iter()
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.is_empty()
     }
 }
 
@@ -871,8 +911,8 @@ pub(crate) struct Peer<K> {
     /// this node does not hold. One is in flight. The coordinator's one
     /// frontier request is not stored here.
     pub follow_up: Option<HeaderRequest<K>>,
-    /// The body span this peer is serving.
-    pub span: Option<BodySpan>,
+    /// The body spans this peer is serving.
+    pub spans: Spans,
     /// Announces proving beside the run.
     pub announced: Vec<Announced>,
     /// The rate this peer's last header or body response arrived at, in
@@ -905,7 +945,7 @@ impl<K> Peer<K> {
             inventory: Inventory::default(),
             run: None,
             follow_up: None,
-            span: None,
+            spans: Spans::default(),
             announced: Vec::new(),
             rate: None,
             reply: HeaderReply::Waiting,

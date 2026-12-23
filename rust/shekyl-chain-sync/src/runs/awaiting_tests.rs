@@ -98,7 +98,7 @@ impl World {
         let top = world.records.last().expect("eight").clone();
         world
             .sync
-            .claim(
+            .step_claim(
                 1,
                 PeerClaim {
                     count: ChainCount::from_raw(8),
@@ -119,7 +119,7 @@ impl World {
     fn drive(&mut self, event: Event<u8>, after: Duration) -> Vec<Command<u8>> {
         let mut out = Vec::new();
         self.sync
-            .handle(
+            .step(
                 event,
                 &Prefix(&self.records),
                 self.start + after,
@@ -210,7 +210,7 @@ impl World {
         );
         let top = self.records.last().expect("eight").clone();
         self.sync
-            .claim(
+            .step_claim(
                 session,
                 PeerClaim {
                     count: ChainCount::from_raw(8),

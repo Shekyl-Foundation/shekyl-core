@@ -28,11 +28,25 @@ use crate::locator::{locator, locator_heights};
 use crate::state::{Declaration, SyncState};
 use crate::tree::{HeaderTree, Star};
 
-/// How many body spans may be outstanding at once.
+/// How many body spans may be outstanding at once, over every session:
+/// the node's total. How many one session may hold is its command
+/// table's figure, which the planner asks for ([`CommandTables`]).
 ///
 /// Assumption, replaced by CS-Q11's measurement of how many spans the
 /// floor device can have in flight before the entry's room is the limit.
 pub const BODY_REQUESTS_IN_FLIGHT: usize = 4;
+
+/// The sessions' command tables, as the body planner asks them.
+///
+/// The table is the one bound on the body requests a session holds
+/// (`shekyl_levin::REQUESTS_IN_FLIGHT_BODIES`). The model keeps no count
+/// of its own beside it: a place is taken when a request is sent and is
+/// free again when the answer arrives or the link's deadline passes,
+/// which only the session knows.
+pub trait CommandTables<K> {
+    /// Whether another body request (2013) can go on `session` now.
+    fn has_room_for_bodies(&self, session: K) -> bool;
+}
 
 pub use crate::protocol::{
     AheadOfClock, BoundArrival, CapUnread, CloseCause, Command, Event, HashClass, HeadersFormFault,
@@ -282,18 +296,24 @@ where
     /// A recorded claim does not change [`Self::state`]. A claim that
     /// beats `H*` can start the one header request, whose locator is
     /// read from `main`. A claim naming a tip this node holds can make the
-    /// session a body source, and bodies are planned at once.
+    /// session a body source, and bodies are planned at once, on a session
+    /// whose table in `tables` has room ([`CommandTables`]).
     ///
     /// # Errors
     ///
     /// [`PayloadRefused`] when the block count is 0, or the work is
     /// below that count. The main view's fault, when the locator cannot
     /// be read.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the claim and its session, then what `handle` takes: the chain, the tables, the instant, the draws and the commands out"
+    )]
     pub fn claim<'id, H: HeaderView<'id>>(
         &mut self,
         session: K,
         claim: PeerClaim,
         main: &H,
+        tables: &impl CommandTables<K>,
         now: Instant,
         rng: &mut impl RelayRng,
         out: &mut Vec<Command<K>>,
@@ -311,7 +331,7 @@ where
         }
         self.plan(main, now, rng, out).map_err(ClaimError::View)?;
         // The tip a claim names can make the session a body source (CS-F8).
-        self.plan_bodies(now, out);
+        self.plan_bodies(tables, now, out);
         // A claim that needs no answer can resolve the opening; it never
         // grants a state otherwise.
         self.settle_opening();
@@ -525,7 +545,7 @@ where
             && self.outstanding.is_empty()
             && self.peers.values().all(|peer| {
                 peer.follow_up.is_none()
-                    && peer.span.is_none()
+                    && peer.spans.is_empty()
                     && peer.announced.is_empty()
                     && peer.run.as_ref().is_none_or(|run| run.proof().is_none())
             })
@@ -551,12 +571,9 @@ where
         })
     }
 
-    /// Body spans the peers are serving.
+    /// Body spans the peers are serving, over every session.
     pub(crate) fn spans_in_flight(&self) -> usize {
-        self.peers
-            .values()
-            .filter(|peer| peer.span.is_some())
-            .count()
+        self.peers.values().map(|peer| peer.spans.len()).sum()
     }
 
     /// What the node's ranked list needs of the header runs
@@ -622,11 +639,13 @@ where
                 peer.follow_up
                     .as_ref()
                     .is_some_and(|asked| asked.id == request)
-                    || peer.span.as_ref().is_some_and(|span| span.id == request)
+                    || peer.spans.get(request).is_some()
             })
     }
 
-    /// Apply one event. `main` is the chain as of `now`.
+    /// Apply one event. `main` is the chain as of `now`, and `tables` the
+    /// sessions' command tables as of now: the body planner asks them for
+    /// room ([`CommandTables`]).
     ///
     /// # Errors
     ///
@@ -636,6 +655,7 @@ where
         &mut self,
         event: Event<K>,
         main: &H,
+        tables: &impl CommandTables<K>,
         now: Instant,
         rng: &mut impl RelayRng,
         out: &mut Vec<Command<K>>,
@@ -698,7 +718,11 @@ where
             Event::Headers { session, bytes } => {
                 self.on_headers(main, session, &bytes, now, out)?
             }
-            Event::Bodies { session, bytes } => self.on_bodies(session, &bytes, now, out),
+            Event::Bodies {
+                session,
+                request,
+                bytes,
+            } => self.on_bodies(session, request, &bytes, now, out),
             Event::Proven { job, results } => self.on_proven(main, job, &results, now, out)?,
             Event::Entry { tag, outcome } => self.on_entry(main, tag, outcome, now, out)?,
             Event::Room { seats } => self.on_room(seats, out),
@@ -742,7 +766,7 @@ where
             None => self.start_evidence(rng, now, out),
         }
         self.plan(main, now, rng, out)?;
-        self.plan_bodies(now, out);
+        self.plan_bodies(tables, now, out);
         Ok(())
     }
 

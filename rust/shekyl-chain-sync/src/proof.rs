@@ -161,7 +161,7 @@ where
     R: Fn(BlockHeight) -> RuleSet,
 {
     let mut out = Vec::new();
-    sync.handle(event, main, Instant::now(), &mut NoDraw, &mut out)
+    sync.step(event, main, Instant::now(), &mut NoDraw, &mut out)
         .expect("the view answers");
     resolve(&mut out, sync, main);
     out
@@ -226,7 +226,7 @@ where
             }
         }
         let mut next = Vec::new();
-        sync.handle(
+        sync.step(
             Event::Proven { job, results },
             main,
             Instant::now(),
@@ -324,7 +324,7 @@ where
         },
     );
     let mut out = Vec::new();
-    sync.claim(
+    sync.step_claim(
         session,
         PeerClaim {
             count: ChainCount::from_raw(2),
@@ -359,7 +359,7 @@ fn a_stale_proof_is_planned_again_with_its_attempt() {
         block.header.timestamp = timestamp + 120;
         block.header.nonce = 0;
         let mut out = Vec::new();
-        sync.handle(
+        sync.step(
             Event::Headers {
                 session: 1,
                 bytes: headers_of(block.pow_blob()),
@@ -381,7 +381,7 @@ fn a_stale_proof_is_planned_again_with_its_attempt() {
         let formed = prove_item(&item).expect("target 1 accepts the altered seed");
         let attempt = formed.attempt();
         out.clear();
-        sync.handle(
+        sync.step(
             Event::Proven {
                 job,
                 results: vec![Proved::Formed(Box::new(formed))],
@@ -509,7 +509,7 @@ fn a_reply_is_the_arrival_it_was_tagged_with() {
         // Take session 1 out of the draw, then end its outstanding
         // request. The replacement is session 2's.
         let mut low = Vec::new();
-        sync.claim(
+        sync.step_claim(
             1,
             PeerClaim {
                 count: ChainCount::from_raw(1),
@@ -571,11 +571,13 @@ fn a_reply_is_the_arrival_it_was_tagged_with() {
             bundle_references: Vec::new(),
             bundle_bodies: Vec::new(),
         };
+        let request = sync.span_out(who);
         out = drive(
             &mut sync,
             &view,
             Event::Bodies {
                 session: who,
+                request,
                 bytes: shekyl_levin::ResponseBodies {
                     bodies: vec![body],
                     deferred: Vec::new(),
@@ -624,11 +626,13 @@ fn a_reply_is_the_arrival_it_was_tagged_with() {
         } else {
             first_bytes
         };
+        let request = sync.span_out(who2);
         out = drive(
             &mut sync,
             &view,
             Event::Bodies {
                 session: who2,
+                request,
                 bytes: shekyl_levin::ResponseBodies {
                     bodies: vec![BlockBody {
                         block: raw2,

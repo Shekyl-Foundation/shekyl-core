@@ -125,7 +125,7 @@ fn a_withdrawn_request_is_awaited_no_longer_and_its_replacement_is_judged() {
 
     let drive = |sync: &mut Sync<u8, _>, view: &Prefix<'_>, event: Event<u8>| {
         let mut out = Vec::new();
-        sync.handle(event, view, Instant::now(), &mut NoDraw, &mut out)
+        sync.step(event, view, Instant::now(), &mut NoDraw, &mut out)
             .expect("the view answers");
         out
     };
@@ -143,7 +143,7 @@ fn a_withdrawn_request_is_awaited_no_longer_and_its_replacement_is_judged() {
             transit: Duration::from_secs(1),
         },
     );
-    sync.claim(
+    sync.step_claim(
         1,
         PeerClaim {
             count: ChainCount::from_raw(14),
@@ -249,7 +249,7 @@ fn a_follow_up_asked_again_replaces_the_first_and_only_its_answer_is_awaited() {
             transit: Duration::from_secs(1),
         },
     ] {
-        sync.handle(event, &view, now, &mut NoDraw, &mut out)
+        sync.step(event, &view, now, &mut NoDraw, &mut out)
             .expect("the view answers");
     }
 

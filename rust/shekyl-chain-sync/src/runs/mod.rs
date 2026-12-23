@@ -67,10 +67,7 @@ where
         let Some(peer) = self.peers.get_mut(&session) else {
             return;
         };
-        if peer.span.as_ref().is_none_or(|span| span.id != request) {
-            return;
-        }
-        let Some(span) = peer.span.take() else {
+        let Some(span) = peer.spans.take(request) else {
             return;
         };
         match (cause, span.branch) {
@@ -99,9 +96,7 @@ where
         out: &mut Vec<Command<K>>,
     ) -> Result<(), H::Fault> {
         if let Some(peer) = self.peers.get_mut(&session) {
-            if peer.span.as_ref().is_some_and(|span| span.id == request) {
-                peer.span = None;
-            }
+            peer.spans.take(request);
         }
         self.refuse_stored(main, block, verdict, out)
     }
@@ -158,8 +153,7 @@ where
             }
         }
         if let Some(peer) = self.peers.get_mut(&session) {
-            if peer.span.as_ref().is_some_and(|span| span.id == request) {
-                peer.span = None;
+            if peer.spans.take(request).is_some() {
                 peer.bodies = crate::peer::BodySource::Excluded;
             }
         }

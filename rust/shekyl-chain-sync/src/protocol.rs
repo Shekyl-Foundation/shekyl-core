@@ -67,6 +67,8 @@ pub enum Event<K> {
     Bodies {
         /// The session.
         session: K,
+        /// The id of the [`Command::RequestBodies`] it answers.
+        request: u64,
         /// The payload bytes.
         bytes: Vec<u8>,
     },

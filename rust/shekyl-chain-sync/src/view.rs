@@ -173,7 +173,7 @@ where
                         deadline: request.deadline,
                     });
                 let body_requests = peer
-                    .span
+                    .spans
                     .iter()
                     .filter_map(|span| {
                         let first = self.tree.connecting(*span.hashes.first()?)?;
