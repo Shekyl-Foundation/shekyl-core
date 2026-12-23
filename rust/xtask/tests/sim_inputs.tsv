@@ -1,0 +1,1052 @@
+diagnostics	E/admission.rs::MIN_HOLDING_SAFETY_MULTIPLE	2
+diagnostics	E/admission.rs::composes_with_wire_cap	>=:1
+diagnostics	E/admission.rs::credits_nonzero	>:0
+diagnostics	E/admission.rs::min_viable_holding	==:0 1
+diagnostics	E/admission.rs::oq2_report	writeln!:1
+diagnostics	E/admission.rs::recommend_min_holding	worst:1
+diagnostics	E/admission.rs::split_credit_milli	m:1 total:0u64 >:0
+mechanics	E/baseline.rs::ECONOMIES_SLICE_READS	1_000_000
+mechanics	E/baseline.rs::ESR10_READS	all:0 all:24 i:0 j:0 +=:1 +=:1 all[j]:3 assert!:1
+mechanics	E/baseline.rs::INSTRUMENT_READS	all:0 all:23 i:0 j:0 +=:1 +=:1
+mechanics	E/baseline.rs::KNEE	moves_at:1_000_000 only_if.companion:500_000
+mechanics	E/baseline.rs::ParamSet::ALL	3
+mechanics	E/baseline.rs::STAGE2_PRODUCTION_READS	more:2_000_000 more:8 more:4_000 more:5 all:0 all:27 i:0 +=:1 j:0 +=:1
+mechanics	E/baseline.rs::beside_baseline	0
+mechanics	E/baseline.rs::const_str_eq	i:0 +=:1
+mechanics	E/baseline.rs::number_moves	places:0
+mechanics	E/baseline.rs::numbers	i:0 starts.+:1 starts.==:0 starts.-:1 +=:1 +:1 +=:1 +=:1
+mechanics	E/baseline.rs::stage2_common	macro_rules!:850_000 macro_rules!:1_250_000 macro_rules!:60 macro_rules!:450_000 macro_rules!:850_000 macro_rules!:200_000 macro_rules!:4_200_000_000_000_000_000 macro_rules!:21 macro_rules!:250_000_000 macro_rules!:180 macro_rules!:500_000 macro_rules!:350_000 macro_rules!:120_000 macro_rules!:850_000 macro_rules!:6 macro_rules!:3_000_000 macro_rules!:600_000 macro_rules!:800_000_000 macro_rules!:8_000 macro_rules!:30 macro_rules!:10 macro_rules!:12
+pins	E/baseline.rs::tests::every_declared_reader_moves_its_report	index.-:1 base.vec!:0 base.vec!:1
+mechanics	E/block_space.rs::BlockSpace::admit	==:0 0 tip:1 reference:0 arrival.count:0 victims.>:0 admitted.==:0 over.==:0 over:0 ==:0 taken.==:0 debug_assert_eq!:0
+mechanics	E/block_space.rs::BlockSpace::drop_empty	>:0
+mechanics	E/block_space.rs::BlockSpace::expire	expired_weight:0
+mechanics	E/block_space.rs::BlockSpace::fill_ruled	own_offered_fee:0 own.room:1 penalty_atomic:0 penalty_atomic:0
+mechanics	E/block_space.rs::BlockSpace::group_end	end.+:1 +=:1
+mechanics	E/block_space.rs::BlockSpace::groups	start:0
+mechanics	E/block_space.rs::BlockSpace::offer	0 start:0 ==:0 ==:0 shares.==:1 ==:0 +:1 0
+mechanics	E/block_space.rs::BlockSpace::take_from	==:0 ==:1
+mechanics	E/block_space.rs::BlockSpace::trim	==:0 taken.==:0
+mechanics	E/block_space.rs::SECONDS_PER_RECEIVED_KEY	3_600
+mechanics	E/block_space.rs::penalty_zone_prices	1
+mechanics	E/block_space.rs::pro_rata	==:0 vec!:0 given:0 +=:1
+pins	E/block_space_tests.rs::ADMISSION_CASES_SEED	0xAD_317
+pins	E/block_space_tests.rs::admit_in_order	2_000 120
+pins	E/block_space_tests.rs::assert_admits_as_the_pool_does	connecting:2_000 refused:120 arrival_hour.-:1 arrival_hour.*:120 0u64 0u64 0u64 0 +=:1 +=:1
+pins	E/block_space_tests.rs::assert_trims_as_the_pool_does	units.listed.>:0 units.-=:1 left:0
+pins	E/block_space_tests.rs::at	already_generated:0 sigma_scaled:0 burn_pct_scaled:0 chain_leaves:1
+pins	E/block_space_tests.rs::baseline_tx	fee_atomic:3_000_000_000 weight:14_643
+pins	E/block_space_tests.rs::ends_past_free	at:0u64 bodies:0u64 fees:0u64 0 >:0 +=:1
+pins	E/block_space_tests.rs::every_transaction	0
+pins	E/block_space_tests.rs::hash_of	bytes:0u8 bytes:32 mixed:0x9E37_79B9_7F4A_7C15 mixed:17 8
+pins	E/block_space_tests.rs::rung_cohort	arrived:1_000 reference:993
+pins	E/block_space_tests.rs::standard	1
+mechanics	E/budget.rs::build_epoch_record	ratio.>:0 ratio:1.0 uplift.>:0 uplift.*:100.0 uplift:0.0 emission_share_pct.*:100.0
+mechanics	E/budget.rs::run_budget_scenario	total_burned:0 emission_a_acc:0 emission_b_acc:0 fee_acc:0 vol_sum:0 mult_sum:0 blocks_in_epoch:0 current_epoch:0 0 >:0 mid_height./:2 emission_a_acc:0 emission_b_acc:0 fee_acc:0 vol_sum:0 mult_sum:0 blocks_in_epoch:0 +=:1 >:0 mid_height./:2 mean_uplift:0.0 emission_frac.>:0.0 emission_frac:0.0 emission_frac:0.0 worst_ratio_a_over_b:1.0 max_insulation_uplift_pct:0.0
+diagnostics	E/budget_scenarios.rs::baseline	sim_years:30 initial_emitted_ppm:0 genesis_height_offset:0
+diagnostics	E/budget_scenarios.rs::boom_bust	sim_years:20 get_volume.%:2 get_volume.==:0 get_volume.*:3 get_volume.*:0.3 initial_emitted_ppm:0 genesis_height_offset:0
+diagnostics	E/budget_scenarios.rs::bootstrap	sim_years:10 get_volume:0 get_volume./:10 get_volume:1 get_volume./:5 get_volume:2 get_volume./:2 get_volume:3 get_volume.*:3 get_volume./:2 initial_emitted_ppm:0 genesis_height_offset:0
+diagnostics	E/budget_scenarios.rs::fee_era	sim_years:10 get_volume:0 get_volume:200 get_volume:1 get_volume:250 get_volume:2 get_volume:180 get_volume:3 get_volume:300 get_volume:220 initial_emitted_ppm:950_000 genesis_height_offset:30
+diagnostics	E/budget_scenarios.rs::prolonged_bust	sim_years:20 get_volume.<:5 get_volume.*:0.2 initial_emitted_ppm:0 genesis_height_offset:0
+diagnostics	E/budget_scenarios.rs::sustained_low	sim_years:30 get_volume.*:0.1 initial_emitted_ppm:0 genesis_height_offset:0
+tariffs	E/burden.rs::BASE_STORAGE_FIAT_PER_BYTE_YEAR	1.0e-11
+burden	E/burden.rs::KryderRate::BAND	3
+burden	E/burden.rs::KryderRate::annual_decline	0.0 0.10 0.25
+burden	E/burden.rs::OPP_COST_RATE_BAND	3 0.02 0.05 0.10
+burden	E/burden.rs::OUTPUTS_PER_TX_NORMAL	2
+tariffs	E/burden.rs::REPLICAS_PER_SHARD	6
+burden	E/burden.rs::SKL_FIAT_PRICE_BAND	3 0.01 0.10 1.00
+burden	E/burden.rs::honest_leaves_at_closed_shards	leaves:0 0 per_tx:1
+burden	E/burden.rs::normal_tx_shape	1 2
+burden	E/burden.rs::storage_fiat_per_byte_year	y:0.0 1.0
+calibration	E/calibration.rs::RUCKNIUM_DURATION_DAYS	23
+calibration	E/calibration.rs::RUCKNIUM_SPAM_BYTES_GB	3.08
+calibration	E/calibration.rs::RUCKNIUM_SPAM_FEES_XMR	61.5
+calibration	E/calibration.rs::Shape::tx_fee_atomic	0
+calibration	E/calibration.rs::Shape::txs_for_archival_bytes	1
+calibration	E/calibration.rs::fee_per_archival	1
+calibration	E/calibration.rs::layer_capacity	cap:0 1 0
+calibration	E/calibration.rs::max_archival_bytes_per_block	0 0
+calibration	E/calibration.rs::rucknium_shards_equivalent	*:1.0e9
+calibration	E/calibration.rs::stuffer_campaign	txs:0u64 cost_atomic:0u128 >:0 remaining:1
+calibration	E/calibration.rs::stuffer_cost_per_shard_atomic	1
+calibration	E/calibration.rs::stuffer_txs_before_deepening	1 +:1
+calibration	E/calibration.rs::sustained_stuffer_cost_per_shard_atomic	>=:0 <=:0
+pins	E/calibration.rs::tests::rates	3 genesis:0
+pins	E/calibration.rs::tests::stuffer_calibration_by_depth	ppm:1_000_000 ppm:1 1 leaves:1 leaves:1 leaves.-:1 leaves.+:1 0 1 dearer:1_000_000 by_block.>:0 0 1 fewer:1_000_000u128
+calibration	E/calibration.rs::tree_depth_for_leaves	n:1 0 1
+diagnostics	E/cartel.rs::BISECT_STEPS_MAX	32
+diagnostics	E/cartel.rs::BREAKEVEN_F_SEARCH_HI	0.95
+diagnostics	E/cartel.rs::BREAKEVEN_F_TOL	5e-5
+diagnostics	E/cartel.rs::EpochCache<'a>::key	0.0 1.0 *:1_000_000.0
+diagnostics	E/cartel.rs::EpochCache<'a>::new	entries:128
+diagnostics	E/cartel.rs::REPORT_F_GRID	6 0.0 0.02 0.05 0.10 0.15 0.20
+diagnostics	E/cartel.rs::TJ4_ABSORPTION_HORIZON_EPOCHS	4_000
+diagnostics	E/cartel.rs::breakeven_in_measurable	<:0.0 0.0 >=:0.0 0.0 lo:0.0_f64 0 mid:0.5 >=:0.0
+diagnostics	E/cartel.rs::expected_epochs_to_slash	q:1.0 q:0.0 q:1.0
+diagnostics	E/cartel.rs::fmt_rate_pct	format!:100.0
+diagnostics	E/cartel.rs::measurable_f_hi	0.0 0.0 lo:0.0_f64 0 mid:0.5
+diagnostics	E/cartel.rs::no_slash_attestation_fraction	+:1
+diagnostics	E/cartel.rs::reinstate_breakeven_f	0.0
+diagnostics	E/cartel.rs::reinstate_structural_downtime_epochs	held:0u64 validation_downtime.+:64 validation_downtime.-:1
+diagnostics	E/cartel.rs::reinstate_structural_downtime_epochs::SLASH_EPOCH	100
+diagnostics	E/cartel.rs::sybil_breakeven_opportunity_rate	<=:1 locked.-:1 <=:0.0
+diagnostics	E/cartel.rs::sybil_dilution_gain	==:0 0.0 1.0 1.0
+diagnostics	E/cartel.rs::tj_inequalities_report	hi_bound:0.0 hi_bound:0.0 >:0.0 reading.<:1.0 weeks_per_epoch:52.0 0u64 1 2 4 8 16 32 64
+diagnostics	E/cartel.rs::write_sybil_table	2u64 1u64 5 1 5 5 20 5 100 5 100 50
+mechanics	E/chain_cursor.rs::ChainCursor::price_with_extras	arrivals.>:0 >:0 own.tx:0
+mechanics	E/chain_cursor.rs::ChainCursor::price_with_own	0
+seeds	E/chain_cursor.rs::STANDARD_TRAFFIC	0
+pins	E/chain_cursor.rs::tests::priced_after	step.leaves:0 step.already_generated:0 step.total_burned:0 step.closed_shards:0 0
+mechanics	E/committed_fixture.rs::assert_matches	first.+:1 first.+:1
+diagnostics	E/distribution.rs::PROBE_R	4 6 100 5_000 100_000
+diagnostics	E/distribution.rs::SPLIT_BOND_SHARDS	4
+diagnostics	E/distribution.rs::best_partition_credit_milli	credit_at.total:0u64 credit_at.>:0 1 1 0
+diagnostics	E/distribution.rs::class_pool_shares	f:0.0 f:1.0 count./:1000.0 credited:1.0 <=:0.0 vec!:0.0
+diagnostics	E/distribution.rs::credited_work_milli	total:0u64 >:0
+diagnostics	E/distribution.rs::max_share_divergence	0.0_f64
+diagnostics	E/distribution.rs::oq1_probe_report	naive:1.0 rational:0.0 deleted:0.0 writeln!:0 deleted:0 deleted:0.0 0 5 f./:5.0 mixed:0
+pins	E/distribution.rs::tests::R_SHALLOW	6
+draws	E/draw_capacity.rs::Sections::begin_block	self.charge:0 self.market_issued:0 self.bytes:0
+draws	E/draw_capacity.rs::Sections::new	members.==:0 members.key:0x61 members.key:32 members.key:0x62 members.key:32 members.members:0 roster:0 charge:0 market_issued:0 bytes:0
+draws	E/draw_capacity.rs::Sections::try_add	+=:1 all:0 reference.seed:0 reference.seed:32 reference:0 reference:32 ==:0
+draws	E/draw_capacity.rs::measure	issued_per_pair.>:0
+mechanics	E/economy.rs::PenaltyDestination::ALL	5
+mechanics	E/economy.rs::PenaltyDestination::stakers_part	==:0 0 median:1 0 /:2
+mechanics	E/economy.rs::TemplateRule::ALL	2
+mechanics	E/economy.rs::TemplateRule::offered_fee	sigma.-:1 b.-:1
+mechanics	E/economy.rs::fee_units_scaled	==:0 0
+mechanics	E/engine.rs::PPM	1_000_000
+mechanics	E/engine.rs::run_scenario	total_burned:0 staker_emission_earned_year:0 staker_fee_earned_year:0 year_start_circulating:0 assert!:0 0 ==:0 staker_emission_earned_year:0 staker_fee_earned_year:0 -:1 -:1 supply_emitted_pct.*:100.0 staked_amount.>:0 staked_amount.>:0 staked_amount:0.0 staker_yield.>:0.0 staker_yield.*:100.0 staker_yield:0.0 miner_pct.>:0.0 miner_pct.*:100.0 miner_pct:100.0 net_inflation.>:0.0 net_inflation.*:100.0 effective_burn_rate_pct.*:100.0 stake_ratio_pct.*:100.0 net_inflation_pct.-:1.0 final_supply_emitted_pct.*:100.0
+pins	E/engine.rs::tests::tiny_config	sim_years:1 volume.get_volume:50 stake.get_stake_ratio:250_000 initial_emitted_ppm:0 genesis_height_offset:0
+pins	E/engine.rs::tests::tiny_lock_model	replicas_per_shard:6 n_p:79
+assessment	E/escalation.rs::ASYMPTOTE_BAND	3 500_000 750_000 900_000
+assessment	E/escalation.rs::KNEE_ARCHIVAL_LEN_BYTES	6_750_000_000_000
+assessment	E/escalation.rs::KNEE_BAND	3 500_000 2_250_000 10_000_000
+pricing	E/esr10.rs::BASIS_POINTS	10_000
+pricing	E/esr10.rs::CEILING_BASIS_POINTS	5
+pricing	E/esr10.rs::PAIR_PASSES	8
+pricing	E/esr10.rs::REACH_SCENARIOS	4
+pricing	E/esr10.rs::REGISTERED_MIXES	2
+pricing	E/esr10.rs::SHARD_SAMPLE_YEAR	10
+pricing	E/esr10.rs::SWEPT_MULTIPLIERS	5 1_250 1_500 2_000 3_000
+pricing	E/esr10.rs::ZONE_OVER_W_REF	100
+pricing	E/esr10.rs::arms	2
+pricing	E/esr10.rs::economy_served	0u128 0u128 >:0
+pricing	E/esr10.rs::fold_every_cell	jobs:0
+pricing	E/esr10.rs::genesis_standard_tx	demand:0 leaves:0 total_burned:0
+pricing	E/esr10.rs::m_star_from	config.sim_years:1
+pricing	E/esr10.rs::queue_empties	==:0
+pricing	E/esr10.rs::rederived_pair	depth:0 w_ref:0 w_ref:0 1
+pricing	E/esr10.rs::write_headline	0.0f64
+pricing	E/esr10.rs::write_summary	writeln!:20 writeln!:100.0
+pricing	E/esr10.rs::write_year	writeln!:5 writeln!:1 writeln!:5 writeln!:1 writeln!:5 writeln!:1 writeln!:5 writeln!:1 writeln!:50 writeln!:95 writeln!:8 writeln!:3 writeln!:0 writeln!:100.0
+pricing	E/esr10.rs::year_one_standard_fee	>:0
+assessment	E/eup4.rs::FeeArm::ALL	2
+tiers	E/eup4.rs::HIGH_CELLS	5 25 10
+assessment	E/eup4.rs::Instrument::ALL	7
+assessment	E/eup4.rs::LONG_BLIPS	7 /:2
+assessment	E/eup4.rs::NIGHTLY_SCENARIOS	2
+assessment	E/eup4.rs::REGISTERED_BLIPS	7
+assessment	E/eup4.rs::REVIEW_BLIPS	6 year:19 factor_milli:2_000 blocks.*:3 blocks./:5 year:19 factor_milli:2_000 year:19 factor_milli:2_000 blocks:2 year:19 factor_milli:500 year:19 year:19
+assessment	E/eup4.rs::STUFFING_FACTOR_MILLI	*:1_000
+assessment	E/eup4.rs::SharedRun	2
+assessment	E/eup4.rs::SharedRuns	2
+assessment	E/eup4.rs::SharedRuns::fold	neutral./:2 neutral./:5 neutral.*:4
+assessment	E/eup4.rs::YearReader	2 2
+assessment	E/eup4.rs::YearReader<'_>::seen	+=:1 *crossing.+:1 +:1 self.year.year.+:1
+assessment	E/eup4.rs::YearReader<'p>::crossings	2
+assessment	E/eup4.rs::YearReader<'p>::new	thresholds./:2 thresholds./:5 thresholds.*:4
+assessment	E/eup4.rs::blip_label	format!:1_000.0
+assessment	E/eup4.rs::blipped	start.-:1 blipped./:1_000
+assessment	E/eup4.rs::blips_of	7 17 2_000 18 2_000 19 2_000 20 2_000 21 2_000 19 1_500 19 3_000
+assessment	E/eup4.rs::run_scoped	starts:1
+assessment	E/eup4.rs::sampled_income	share.==:0 share:0.0 share:100.0
+pins	E/eup4.rs::tests::two_years	config.sim_years:2
+assessment	E/eup4.rs::write_high_elasticity	writeln!:22
+assessment	E/eup4.rs::write_median_path	writeln!:2 writeln!:3 writeln!:5 writeln!:2 writeln!:30 writeln!:1_000 writeln!:1_000 writeln!:100.0 long_term_median_y30:30
+assessment	E/eup4.rs::write_miner_income	writeln!:22 0u64 0u128 0u128 tail_share.>:0 tail_share.>:0 writeln!:100.0 writeln!:0
+assessment	E/eup4.rs::write_predictability	writeln!:0 writeln!:0 writeln!:1 writeln!:1 0 0 1 1 sampled:1 sampled.format!:100.0 writeln!:22 half:0 eighty:1
+mechanics	E/exact_f64.rs::de_f64_2	2
+mechanics	E/exact_f64.rs::de_f64_3	3
+mechanics	E/exact_f64.rs::de_f64_4	4
+mechanics	E/exact_f64.rs::de_n	out:0.0
+mechanics	E/exact_f64.rs::de_opt_f64_9	9
+pricing	E/fee_bar.rs::CONVERGED_AMPLITUDE_BP	50
+pricing	E/fee_floor.rs::FeeFloorReport	3
+pricing	E/fee_floor.rs::FloorFeedbackResult	3 3
+pricing	E/fee_floor.rs::GAPS	3 1 2 3
+pricing	E/fee_floor.rs::LOOKBACK_SWEEP	3 3 4 5
+pricing	E/fee_floor.rs::SLEW_BLOCKS	20_000
+pricing	E/fee_floor.rs::SLEW_SCENARIOS	40.0 40.0 50.0 50.0 500.0 500.0 50.0 500.0 500.0 50.0 40.0 500.0 50.0 500.0 500.0 50.0
+pricing	E/fee_floor.rs::STEP_AT	2_000
+pricing	E/fee_floor.rs::SlewResult	3 3 3 3
+feedback	E/fee_floor.rs::floor_feedback_scenario	paid_at:4 0 eps./:1000.0 blocks:30_000 tail:3_000 0u128 tail_transitions:0u64 0 demand:1 +=:1 amplitude_bp.*:10_000 amplitude_bp:1 amplitude_bp.-:10_000
+pricing	E/fee_floor.rs::grace_sweep	3 3 maxes:0u64 maxes:3 means:0u64 means:3 0u64 0u128 0u64 bp.*:10_000 bp:1 bp.-:10_000 +=:1 means[i]:1
+pricing	E/fee_floor.rs::render_summary	worst_rise1:0 worst_rise1:0 worst_grace:3 worst_grace:0 mean_grace:3 mean_grace:0 stationary_mean:3 stationary_mean:0 worst_amp:0 worst_grace:3 worst_grace:0
+pricing	E/fee_floor.rs::report	feedback_ages:5 feedback_ages:0 feedback_ages:1 feedback_ages:4 feedback_ages:12 feedback_ages:30 slew_ages:7 slew_ages:0 slew_ages:1 slew_ages:4 slew_ages:12 slew_ages:30 slew_ages:60 slew_ages:80 3 10 50 0u64 500 1000 2000 3000 50u64 100 400 8 1_250
+pricing	E/fee_floor.rs::slew_scenario	0 0u64 0u64 0 +=:1 mean:1.0 rise:3 fall:3 n.-:1 0 bp.*:10_000 bp:1 bp.-:10_000
+pricing	E/fee_floor.rs::whole_transactions	0.0
+pricing	E/fee_horizon.rs::burn_cap_volume	10_000
+pricing	E/fee_horizon.rs::write_closed_form	bytes_per_tx:2 horizons.format!:100.0 flat_label.format!:100.0 1.0 writeln!:1.0 writeln!:1.0
+pricing	E/fee_ladder.rs::DEMAND_SCALES	3 50 100 400
+feedback	E/fee_ladder.rs::DISPLACED_START_FACTOR	8
+pricing	E/fee_ladder.rs::ECONOMY_RUNG	0
+pricing	E/fee_ladder.rs::ELASTICITY_MILLI	5 0 500 1_000 2_000 3_000
+feedback	E/fee_ladder.rs::FEEDBACK_TAIL_BLOCKS	3_000
+feedback	E/fee_ladder.rs::FEEDBACK_TRACE_BLOCKS	30_000
+pricing	E/fee_ladder.rs::HIGH_RUNG	2
+pricing	E/fee_ladder.rs::MEDIAN_ZONE_FACTORS	4 1 3 10 50
+pricing	E/fee_ladder.rs::STANDARD_RUNG	1
+pricing	E/fee_ladder.rs::SUPPLY_TENTHS	3 1 5 9
+pricing	E/fee_ladder.rs::SUPPLY_TENTH_DENOMINATOR	10
+pricing	E/fee_ladder.rs::SURFACE_VOLUMES	6 0 5 50 100 200 500
+pricing	E/fee_ladder.rs::TRACE_AGES	5 0 1 4 12 30
+pricing	E/fee_ladder.rs::XServedRow	-:1
+pricing	E/fee_ladder.rs::degenerate_pins	ratio_09.*:9 burn_at_cap:500 release_at_double_baseline:2 tail_era_blocks:1 penalty_at_tail_x_half./:2
+pricing	E/fee_ladder.rs::feedback_scenario	eps./:1000.0 0 fee_max:0u64 v_max:0u64 tail_transitions:0u64 0 v_avg:1 +=:1 tail_amplitude_bp.*:10_000 tail_amplitude_bp:1 tail_amplitude_bp.-:10_000
+pricing	E/fee_ladder.rs::lowest_share_height	year_height:1u64 years:0u64 share:0 >:0 next:1 +=:1
+pricing	E/fee_ladder.rs::render_summary	worst_amplitude:0
+pricing	E/fee_ladder.rs::report	0u64 boundaries:1 genesis:0 rung_tables.vec!:0 rung_tables.vec!:0 rung_tables.vec!:0 rung_tables.vec!:50 rung_tables.vec!:1 rung_tables.vec!:200 rung_tables.vec!:1 rung_tables.vec!:12 rung_tables.vec!:5 rung_tables.vec!:12 rung_tables.vec!:12 rung_tables.vec!:200 rung_tables.vec!:3 rung_tables.vec!:12 rung_tables.vec!:30 rung_tables.vec!:500 rung_tables.vec!:10 rung_tables.vec!:30
+pricing	E/fee_ladder.rs::settlement	==:2
+pricing	E/fee_ladder.rs::standard_fee	1
+pricing	E/fee_ladder.rs::standard_units_per_floor_unit	ladder:10 assert_eq!:0
+pricing	E/fee_ladder.rs::x_served_row	ratio.==:0 ratio:0 ratio.*:1000
+pricing	E/fee_model.rs::MILLI	1_000
+pricing	E/fee_model.rs::SECTION_12_13_ADMISSION_RATE	300
+pricing	E/fee_model.rs::SECTION_12_14_FLAT_FEE_ATOMIC	100_000_000
+pricing	E/fee_model.rs::ladder_at	correction.virtual_reward:2
+pins	E/fee_model.rs::tests::point	sigma_scaled:0 burn_pct_scaled:0 chain_leaves:1
+pricing	E/fee_signal.rs::AnchoredReduction	3 3 3
+pricing	E/fee_signal.rs::anchored_reduction	3 h:0.0f64 surprisal:0u64 surprisal:3 reduction:0u64 reduction:3 p./:1000.0 >:0.0 surprisal[i].*:1000.0 reduction[i]:1000.0 ladder_bits_per_tx_milli.*:1000.0 single_rate_reduction_milli:1000
+pricing	E/fee_signal.rs::registered_models	vec!:500 vec!:400 vec!:100 vec!:700 vec!:250 vec!:50 vec!:334 vec!:333 vec!:333 vec!:150 vec!:800 vec!:50
+tables	E/fixed_fees.rs::DIRECT	6 0 25 50 75 90 100
+tables	E/fixed_fees.rs::EVENTS	3 2 10 30
+tables	E/fixed_fees.rs::HOLDERS	3
+tables	E/fixed_fees.rs::History::advance	public:17 public:0 destroyed:0
+tables	E/fixed_fees.rs::History::old_work	sigma:0 start:0 -:1 assert!:1 assert!:0 assert!:0 1
+tables	E/fixed_fees.rs::History::settle	count.+:1 matches!:1 matches!:10 matches!:30 +=:1
+tables	E/fixed_fees.rs::OWNERS	3 1 10 30
+tables	E/fixed_fees.rs::Run::fold	1 +:1
+tables	E/fixed_fees.rs::Run::year	start.-:1 end.-:1
+tables	E/fixed_fees.rs::SNAPSHOTS	7 1 5 10 20 30 60 135
+tables	E/fixed_fees.rs::TrafficCase::demand	4 3 3 /:10
+tables	E/fixed_fees.rs::WIDTH	+:1
+tables	E/fixed_fees.rs::allocate	pool:0 0 1 *slot./:100
+tables	E/fixed_fees.rs::fee_path	==:0 0 0 2 -:1 /:6 -:1 %:6 destroy:2 floor./:2
+tables	E/fixed_fees.rs::flat_rate	target:40_000_000 rate:1 >:1 -:1 -:1
+tables	E/fixed_fees.rs::margin	split:0 plus.+:1
+diagnostics	E/growth_gate.rs::BASELINE_TABLE_YEARS	25
+diagnostics	E/growth_gate.rs::ONE_TRANSACTION_PER_BLOCK	1
+diagnostics	E/growth_gate.rs::admits_one_more	==:0
+diagnostics	E/growth_gate.rs::cell_gate	rho_y1:0.0 theta_y1:0.0
+diagnostics	E/growth_gate.rs::congestion_escape_year	==:0
+diagnostics	E/growth_gate.rs::fee_gate	supply_ratio.==:0 supply_ratio:0.0 median_ratio.==:0 median_ratio:0.0
+diagnostics	E/growth_gate.rs::m_star	milli:0 milli.==:0 milli:0
+diagnostics	E/growth_gate.rs::per_block	==:0 0.0
+diagnostics	E/growth_gate.rs::rho_scaled	release:1
+pins	E/growth_gate.rs::tests::block_at	sigma_scaled:0 burn_pct_scaled:0 supply_raw:0
+diagnostics	E/growth_gate.rs::write_report	writeln!:20
+diagnostics	E/growth_trace.rs::Period::add	+=:1 +=:1 +=:1 +=:1 0 +=:1
+diagnostics	E/growth_trace.rs::Period::new	blocks:0 ltem:0 effective_sum:0 at_ceiling:0 past_effective:0 drained:0 penalty_stops:0 limit_stops:0 past_bodies:0 past_fees:0 penalty:0 surplus:0 fees:0 emitted:0 body_weight_sum:0 body_fee_sum:0 waiting_sum:0 dropped:0
+diagnostics	E/growth_trace.rs::PeriodKey::label	format!:-1
+diagnostics	E/growth_trace.rs::PeriodKey::of	year.+:1 +:1
+diagnostics	E/growth_trace.rs::QUARTERS	4
+diagnostics	E/growth_trace.rs::QUARTER_YEARS	18 23
+diagnostics	E/growth_trace.rs::TRACE_YEARS	40
+diagnostics	E/growth_trace.rs::row	blocks:1 share:100.0 penalty_of_fees.==:0 penalty_of_fees:0.0 penalty_of_fees:100.0 penalty_of_emitted.==:0 penalty_of_emitted:0.0 penalty_of_emitted:100.0
+diagnostics	E/honest_step.rs::CapacityTally::add	+=:1 >:0 0 +=:1 0 +=:1
+diagnostics	E/honest_step.rs::CapacityTally::read	share:100.0 share:1
+diagnostics	E/honest_step.rs::StepProbe<'_>::seen	0 +=:1
+diagnostics	E/honest_step.rs::covers_ninety_five	!=:0 20 19
+diagnostics	E/honest_step.rs::lower_median	rank:1 rank./:2 seen:0 0
+diagnostics	E/honest_step.rs::settle_up	settles:1 settles.sum.-:1 settles.sum.-:1
+assessment	E/jg_grid.rs::EVERY_MINER	100
+assessment	E/jg_grid.rs::INHERITED_ZONE	300_000
+assessment	E/jg_grid.rs::RAILS_AT_ONE	1_000_000
+assessment	E/jg_grid.rs::SPENDS	12 14 20 25 30 35 45 60 75 90 105 120 150
+assessment	E/jg_grid.rs::Scope::axes	spends.vec!:90 traffic.vec!:0 shares.vec!:20 shares.vec!:51 starts.vec!:0
+assessment	E/jg_grid.rs::Signal::CAMPAIGNS	6
+assessment	E/jg_grid.rs::Signal::HONEST	5
+assessment	E/jg_grid.rs::Signal::median_count	/:2
+assessment	E/jg_grid.rs::family_name	0
+assessment	E/jg_grid.rs::honest_row	blocks_a_day:86_400 floor:0 median_count:0u64 median_count:0u128 median_count:0u64 median_count:0u64 median_count.+:1 median_count.share:100.0 median_count.share:1 median_count.mean:1
+assessment	E/jg_grid.rs::reference_spend_weight	0
+assessment	E/jg_grid.rs::run	0 0 -:1 start.-:1 mean:1 row.m_r_last:0.0 row.break_even_burn_pct:100.0 row.burn_last_pct:100.0
+assessment	E/jg_report.rs::same_label	1 0 0
+assessment	E/jg_report.rs::show	==:1
+assessment	E/jg_report.rs::spread	mid:1 mid.-:1 mid./:2 0 -:1
+assessment	E/jg_report.rs::write_campaigns	even:0 writeln!:0 writeln!:4 writeln!:4 writeln!:3 writeln!:4 writeln!:0 writeln!:2 writeln!:3 writeln!:4
+assessment	E/jg_report.rs::write_honest	writeln!:-1 fee:4 fee.format!:2 settles:0 write!:3 write!:1 write!:0 write!:3 write!:1 write!:3 write!:0 write!:0 write!:1 write!:0 write!:1 write!:1 write!:0 write!:0 write!:-1
+assessment	E/jg_report.rs::write_opening	2 writeln!:0 writeln!:1
+mechanics	E/main.rs::main	argv:1
+mechanics	E/main.rs::overrides_from_args	i:1 text.+:1 +=:2 +=:1
+mechanics	E/main.rs::refuse	2
+mechanics	E/median_window.rs::Multiset::insert	0 +=:1 +=:1
+mechanics	E/median_window.rs::Multiset::remove	-=:1 ==:0 -=:1
+mechanics	E/median_window.rs::RollingMedian::median	0
+mechanics	E/median_window.rs::RollingMedian::new	assert!:0 arrival:1 arrival.<<:20
+mechanics	E/median_window.rs::RollingMedian::rebalance	+:1
+pins	E/median_window.rs::tests::holds_against_the_validator	weights:7 weights.+:30_000 weights:1_500_000 checks:0usize checked.%:4_999 checked.==:0 checked.==:0 +=:1
+pins	E/median_window.rs::tests::stream	0 x:6_364_136_223_846_793_005 x:1_442_695_040_888_963_407 >>:33
+padding	E/miner_stuffer.rs::AttackKind::ALL	5
+padding	E/miner_stuffer.rs::AttackKind::column	0 1 2 3 4
+padding	E/miner_stuffer.rs::Block<'a>::consider	==:0 >=:1 1
+padding	E/miner_stuffer.rs::Block<'a>::packing_at	==:0 net_before:0 block_cost:0
+padding	E/miner_stuffer.rs::Block<'a>::relay	rate.richest:1 rate.richest:1 rate.+:1
+recapture	E/miner_stuffer.rs::CO_HOLDERS	100
+padding	E/miner_stuffer.rs::HonestBodies::all	vec!:0
+padding	E/miner_stuffer.rs::HonestBodies::drops	drops.vec!:0u64 class:0 +=:1 drops[class]:0 +=:1
+padding	E/miner_stuffer.rs::HonestBodies::kept	kept.dropped:0 kept.weight:0 kept.fees:0
+padding	E/miner_stuffer.rs::HonestBodies::of	dropped_fees.vec!:0 0
+padding	E/miner_stuffer.rs::PoolShare::NONE	num:0 den:1
+padding	E/miner_stuffer.rs::PoolShare::ONE_OF_MANY	num:1
+padding	E/miner_stuffer.rs::PoolShare::WHOLE	num:1 den:1
+padding	E/miner_stuffer.rs::PoolShare::of	==:0 ==:0 ==:0 0 debug_assert!:1
+padding	E/miner_stuffer.rs::PricedPacking::placement	>:0
+padding	E/miner_stuffer.rs::PricedPacking::shard	txs:1 stuffed:1
+padding	E/miner_stuffer.rs::ROWS	4 5 20 45 50
+padding	E/miner_stuffer.rs::SHARES_PCT	2 10 33
+padding	E/miner_stuffer.rs::StuffingBody::from_shape	fee:0 ==:0 archival:1
+padding	E/miner_stuffer.rs::WeightClass::count	-:1
+padding	E/miner_stuffer.rs::print_envelope	budgets:10 writeln!:12 writeln!:1.0e3 writeln!:1.0e3 cells.format!:100 cells.format!:1 writeln!:12
+pins	E/miner_stuffer.rs::tests::MIXED_LIGHT_WEIGHT	1_000
+pins	E/miner_stuffer.rs::tests::block_at	chain_height:2 already_generated./:3 supply:0 at.chain_leaves:50_000_000 closed_shards:1_000
+pins	E/miner_stuffer.rs::tests::cheapest_over	1
+pins	E/miner_stuffer.rs::tests::every_drop	drops.vec!:0u64 kept.dropped:0 kept.weight:0 kept.fees:0 i:0 +=:1 drops[i]:0 +=:1
+pins	E/miner_stuffer.rs::tests::mixed_kept	0 1 2
+pins	E/miner_stuffer.rs::tests::mixed_listing	vec!:1 vec!:-2 vec!:2 vec!:2 vec!:1
+pins	E/miner_stuffer.rs::tests::prefix_drops	bodies:0 0 0 out.vec!:0 1u64
+diagnostics	E/mn_feasibility.rs::CAP_PAIR_BAND	5 5_000.0 10_000.0 20_000.0 40_000.0 100_000.0
+diagnostics	E/mn_feasibility.rs::FeasibilityTargets::operative_defaults	false_slash_target:1e-3 free_ride_bound:0.80 k_cap:6.0 projected_pairs:40_000.0
+diagnostics	E/mn_feasibility.rs::MissModel::gap	-:0.0
+diagnostics	E/mn_feasibility.rs::MissModel::miss_given_observation	<=:0.0 0.0 0.0 1.0
+diagnostics	E/mn_feasibility.rs::MissModel::missed_epoch_rate	fabricated:0.0 fabricated:1.0 transport.-:0.0 transport:1.0 0.0
+diagnostics	E/mn_feasibility.rs::MissModel::observation_rate	1.0 1.0 0.0 1.0
+diagnostics	E/mn_feasibility.rs::MissModel::read_failure	0.0 1.0
+diagnostics	E/mn_feasibility.rs::PinExposure::floor_margin	>:0.0
+diagnostics	E/mn_feasibility.rs::SENSITIVITY_ATTEMPTS	3 1 2 3
+diagnostics	E/mn_feasibility.rs::SENSITIVITY_F	3 1.0 0.10 0.001
+diagnostics	E/mn_feasibility.rs::W2_RIG_POW_ON_MISS	0.041
+diagnostics	E/mn_feasibility.rs::W2_RIG_WORST_DAY_MISS	0.20
+diagnostics	E/mn_feasibility.rs::W2_RIG_WORST_DAY_UPPER	0.238
+diagnostics	E/mn_feasibility.rs::ambient_fabrication_intensity	f:0.0 f:1.0 1.0 0.0
+diagnostics	E/mn_feasibility.rs::default_sources	p_attempt:0.30 attempts:1 fabrication_intensity:1.0
+diagnostics	E/mn_feasibility.rs::delivered_lambda	<=:0.0 <=:0.0 0.0 0.0
+diagnostics	E/mn_feasibility.rs::evaluate	knee_pairs.>:0.0 knee_pairs:0.0 is_operative.<:0.5
+diagnostics	E/mn_feasibility.rs::false_slash_bound	<=:0.0 ==:0 0.0 windows.+:1.0 windows:0.0 0.0 1.0
+diagnostics	E/mn_feasibility.rs::free_ride_fraction	==:0 0.0 1
+diagnostics	E/mn_feasibility.rs::region_edges	rows.-:1 2 2
+diagnostics	E/mn_feasibility.rs::targeted_fabrication_intensity	f:0.0 f:1.0 <=:0.0 <=:0.0 0.0
+diagnostics	E/mn_feasibility.rs::window_exceedance	==:0 1.0 0.0 q:0.0 q:1.0 tail.<=:0.5 tail.ratio:1.0 tail.term:1.0 tail.sum:0.0 tail:0 tail.+:1 tail.ratio:1.0 tail.sum:0.0 tail:0 tail.+:1 0.0 1.0
+burden	E/onset.rs::BINDING	-:1
+burden	E/onset.rs::BLOCK_SPACE_YEARS	10 1 4 8 10 12 15 20 30 40 60
+burden	E/onset.rs::CurveId::from	asymptote_pct./:100.0
+burden	E/onset.rs::DECADES	6 10 20 30 40 50 60
+burden	E/onset.rs::DECAY_BAND	2 950_000 1_000_000
+burden	E/onset.rs::LATTICE_YEARS	7 1 10 20 30 40 50 60
+burden	E/onset.rs::Legs::fee_pct	==:0 0.0 100.0
+burden	E/onset.rs::ONSET_HORIZON_YEARS	60
+burden	E/onset.rs::TAIL_FLOOR_BAND	3 150_000 500_000 1_000_000
+burden	E/onset.rs::age_quantile	==:0 want:100 seen:0 -:1
+burden	E/onset.rs::best_candidate	mid_price:1
+burden	E/onset.rs::binding_rate_pct	*:100.0
+burden	E/onset.rs::emission_leg_at_decay	mid_height./:2
+burden	E/onset.rs::lever_report	picks.-:1 picks:0 writeln!:0 writeln!:100 writeln!:0 writeln!:1 writeln!:2 writeln!:0 writeln!:1 writeln!:2 funded.format!:1e6 funded.format!:100.0
+burden	E/onset.rs::lever_set	vec!:0 vec!:1 vec!:2 vec!:0 vec!:1
+burden	E/onset.rs::onset_of	<:1.0
+burden	E/onset.rs::onset_report	rate_cols.pct.*:100.0 mid_price:1 ==:0 ==:0 ==:0 format!:10_000.0 format!:50 format!:95 emission_crossover_year.<:1.0 writeln!:20 writeln!:0 horizon_years:0 final_n:0 writeln!:20 writeln!:20 writeln!:20 writeln!:20
+burden	E/onset.rs::rate_pct	*:100.0
+burden	E/onset.rs::year_ratios	mid_price:1
+mechanics	E/parallel.rs::FALLBACK_THREADS	4
+mechanics	E/parallel.rs::map	next:0 threads:1 0 index:1
+profiles	E/population.rs::AGE_MILLI	0
+profiles	E/population.rs::DQ2H_TAIL	100 2 700 6 150 12 50 30
+work	E/population.rs::attacker_work_milli	holdings:1 s:1
+work	E/population.rs::honest_sigma_work_milli	holdings:1 sigma:0u64 bond_micro:0u64 in_bond:0u64 flush.*bond_micro:0 0 0 +=:1 in_bond:0 >:0
+work	E/population.rs::shard_r_market	bucket.%:1000 acc:0u32 1
+diagnostics	E/proxy.rs::A5_REWARD_HORIZON_EPOCHS	131.0
+diagnostics	E/proxy.rs::ABSORPTION_MASS_THRESHOLD	0.99
+tariffs	E/proxy.rs::CLOUD_STORAGE_FIAT_PER_BYTE_YEAR	2.4e-10
+diagnostics	E/proxy.rs::DP_MASS_EPS	1e-300
+diagnostics	E/proxy.rs::FETCH_FIAT_PER_BYTE_BAND	2 1.0e-11 1.0e-10
+diagnostics	E/proxy.rs::STORAGE_FIAT_PER_BYTE_YEAR	1.0e-11
+diagnostics	E/proxy.rs::absorb_table	base.+:1 0 1usize obs.+:1 0 epoch.-:1 &:1 ==:1
+diagnostics	E/proxy.rs::crossover_q	0.0 >=:0.0 0.0 1.0 <:0.0 0.0_f64 1.0_f64 0 60 mid:0.5 <:0.0
+diagnostics	E/proxy.rs::expected_epochs_to_first_slash	sum_t:0.0_f64
+diagnostics	E/proxy.rs::expected_slash_cost_per_epoch	==:0 0.0 expected:0.0_f64
+diagnostics	E/proxy.rs::fold_first_slash_mass	==:0 0.0 q:0.0 q:1.0 mask.-:1 dist.vec!:0.0_f64 0 dist[0]:1.0 next.vec!:0.0_f64 absorbed:0.0_f64 1 *v:0.0 <<:1 |:1 <<:1 1.0
+diagnostics	E/proxy.rs::prior_width	-:1
+diagnostics	E/proxy.rs::q_risk_star	1.0 0.0_f64 1.0_f64 0 60 mid:0.5
+diagnostics	E/proxy.rs::slash_prob_per_epoch	q:0.0 q:1.0 p:0.0_f64 0u32 1u32 obs:0 obs.&:1 obs.==:1 1.0
+diagnostics	E/proxy.rs::tj_shard_payload_report	writeln!:1.0e9 margin0:0.0 margin0:0.0 qc_bond:0.0 writeln!:1.0e9 writeln!:1.0e9 0.001_f64 0.01 0.05 0.10 0.278 t_bond:0.0 qr_bond:0.0 writeln!:4 writeln!:4 writeln!:0 writeln!:1 writeln!:0 writeln!:1 writeln!:0 writeln!:1 writeln!:2
+mechanics	E/record.rs::digest_label	32 s:8 s.+:64 >>:4 &:0x0f
+mechanics	E/record.rs::digest_label::HEX	16
+mechanics	E/record.rs::half_emitted_height	/:2
+mechanics	E/record.rs::record_baseline_fixture	already_generated:0 total_burned:0 0 total_staked.>:0 total_staked.>:0 total_staked:0 release_multiplier_milli./:1000 burn_pct_bp./:100 total_weighted_stake_hi.>>:64 neutral_milestones:5 neutral_milestones:10 staking_state.>:0
+mechanics	E/record.rs::sample_heights	heights.vec!:1u64 0 -:1
+diagnostics	E/redistribution.rs::SCARCE_R_MAX	50
+diagnostics	E/redistribution.rs::SCARCITY_BANDS	100 2 600 6 200 50 100 3_000
+diagnostics	E/redistribution.rs::a2_report	opp.-:1 price:0.10 writeln!:100.0 writeln!:0.0 stranded.<:0.0 writeln!:0.0 writeln!:100.0 writeln!:0.0 writeln!:0
+diagnostics	E/redistribution.rs::population	frac./:1000.0 frac./:1000.0
+diagnostics	E/redistribution.rs::score	sigma:0 pool_share.==:0 pool_share:0.0
+pins	E/redistribution.rs::tests::ARCHIVERS	20_000
+pins	E/redistribution.rs::tests::BUDGET	500_000_000_000
+mechanics	E/rng.rs::GOLDEN_INCREMENT	0x9E37_79B9_7F4A_7C15
+seeds	E/rng.rs::HONEST_SEEDS	3 1 2 3
+mechanics	E/rng.rs::HONEST_TRAFFIC_SEED	0x4F4E_E57C_0A11_7E57
+mechanics	E/rng.rs::INTERVAL_LANE	0
+mechanics	E/rng.rs::LN_TWO_PI	1.837_877_066_409_345_3
+mechanics	E/rng.rs::LOG_GAMMA_SERIES	10 8.333_333_333_333_333e-2 -:2.777_777_777_777_778e-3 7.936_507_936_507_937e-4 -:5.952_380_952_380_952e-4 8.417_508_417_508_418e-4 -:1.917_526_917_526_918e-3 6.410_256_410_256_41e-3 -:2.955_065_359_477_124e-2 1.796_443_723_688_307e-1 -:1.392_432_216_905_90
+mechanics	E/rng.rs::LOG_GAMMA_SERIES_FROM	7
+mechanics	E/rng.rs::POISSON_MEAN_LIMIT	700.0
+mechanics	E/rng.rs::POISSON_TRACE_SEED	0x5EED_F1FE_ED1E_5EED
+mechanics	E/rng.rs::PTRS_MEAN	10.0
+mechanics	E/rng.rs::PoissonTrace::next	>>:12 <<:25 >>:27
+mechanics	E/rng.rs::PoissonTrace::unit	>>:11 1u64 <<:53
+mechanics	E/rng.rs::SEED_SPREAD	0x9E37_79B9
+mechanics	E/rng.rs::STAFFORD_MIX_1	0xBF58_476D_1CE4_E5B9
+mechanics	E/rng.rs::STAFFORD_MIX_2	0x94D0_49BB_1331_11EB
+mechanics	E/rng.rs::SplitMix64::below	assert!:0
+mechanics	E/rng.rs::SplitMix64::bytes32	32 out:0u8 out:32 *byte:256
+mechanics	E/rng.rs::SplitMix64::next	z.>>:30 z.>>:27 >>:31
+mechanics	E/rng.rs::SplitMix64::seeded	1
+mechanics	E/rng.rs::SplitMix64::unit	>>:11 1u64 <<:53
+mechanics	E/rng.rs::XORSHIFT64_STAR_MUL	0x2545_F491_4F6C_DD1D
+mechanics	E/rng.rs::block_interval	u:1.0
+mechanics	E/rng.rs::count	assert!:0.0 assert!:9_007_199_254_740_992.0
+mechanics	E/rng.rs::geometric_median	q.+:1 0 >:0.5 +=:1
+mechanics	E/rng.rs::knuth_poisson	<=:0.0 0 k:0u64 p:1.0 +=:1
+mechanics	E/rng.rs::ln_factorial	<=:1 0.0 x.+:1 x2:1.0 x2:1.0 series:9 9 gl:0.5 gl.-:0.5 0 -:1.0 -=:1.0
+mechanics	E/rng.rs::ptrs_poisson	b:0.931 b:2.53 a.-:0.059 a:0.02483 inv_alpha:1.1239 inv_alpha:1.1328 inv_alpha.-:3.4 v_r:0.9277 v_r:3.6224 v_r.-:2.0 u.-:0.5 us:0.5 k:2.0 k.+:0.43 >=:0.07 <:0.0 <:0.013
+mechanics	E/rng.rs::rung_arrivals	<=:0.0 0
+mechanics	E/rng.rs::rung_lane	1 2 3
+pricing	E/rung_mix.rs::ADMISSION	3
+pricing	E/rung_mix.rs::PerRung	3
+tiers	E/rung_mix.rs::RungMix::ALL_STANDARD	0 0
+tiers	E/rung_mix.rs::RungMix::DEFAULTED	150 800 50
+tiers	E/rung_mix.rs::RungMix::ZERO_HIGH	150 850 0
+pricing	E/rung_mix.rs::RungMix::defaulted_with_high	assert!:0 assert!:2 0 1 2
+pricing	E/rung_mix.rs::RungMix::fmt	percent.==:0
+pricing	E/rung_mix.rs::RungMix::fmt::MILLI_PER_PERCENT	/:100
+pricing	E/rung_mix.rs::RungMix::uses	>:0
+pricing	E/rung_mix.rs::RungSplit::split	shares:0 +=:1 debug_assert_eq!:0
+pricing	E/rung_mix.rs::slot	0 1 2
+pins	E/rung_mix.rs::tests::DRIFT_SPAN	1_000
+pins	E/rung_mix.rs::tests::ONE_TX	1_000
+pins	E/rung_mix.rs::tests::SERIES_BLOCKS	20_000
+pins	E/rung_mix.rs::tests::UNDER_TWO_TXS	2 -:1
+pins	E/rung_mix.rs::tests::demand_series	blocks:0 vec!:50 vec!:7_000 vec!:50 vec!:150 vec!:997 vec!:2 vec!:0 vec!:15 vec!:150 vec!:50 vec!:37 vec!:3 vec!:0 vec!:7_919 vec!:13 vec!:101
+traffic	E/scenarios.rs::GATE7_YEARS	30
+traffic	E/scenarios.rs::NP_LEAN	79
+traffic	E/scenarios.rs::NP_THICK	154
+traffic	E/scenarios.rs::NP_THIN	40
+traffic	E/scenarios.rs::R_FULL	6
+traffic	E/scenarios.rs::R_THIN	4
+traffic	E/scenarios.rs::SCENARIO_9_TAIL_TX_PER_BLOCK	15
+traffic	E/scenarios.rs::STUFFING_ATTACK_BLOCKS	21_600
+traffic	E/scenarios.rs::STUFFING_ATTACK_MULTIPLE	5
+stake-path	E/scenarios.rs::default_stake_schedule	get_stake_ratio:0 get_stake_ratio:50_000 get_stake_ratio:1 get_stake_ratio:100_000 get_stake_ratio:2 get_stake_ratio:4 get_stake_ratio:150_000 get_stake_ratio:5 get_stake_ratio:9 get_stake_ratio:200_000 get_stake_ratio:10 get_stake_ratio:14 get_stake_ratio:250_000 get_stake_ratio:15 get_stake_ratio:19 get_stake_ratio:300_000 get_stake_ratio:350_000
+traffic	E/scenarios.rs::gate7_asserted_comparator	get_volume.growth:1.2f64 get_volume.growth:20 initial_emitted_ppm:0 genesis_height_offset:0
+traffic	E/scenarios.rs::gate7_scenario	get_volume.growth:1.2f64 get_volume.growth:20 stake.get_stake_ratio:0 initial_emitted_ppm:0 genesis_height_offset:0
+traffic	E/scenarios.rs::gate7_scenarios	vec!:0 vec!:0 vec!:0 vec!:100.0 vec!:100 vec!:10_000.0 vec!:10_000 vec!:0 vec!:10_000
+traffic	E/scenarios.rs::scenario_1_baseline	sim_years:10 initial_emitted_ppm:0 genesis_height_offset:0
+traffic	E/scenarios.rs::scenario_2_boom_bust	sim_years:10 volume.get_volume.%:2 volume.get_volume.==:0 volume.get_volume.*:3 volume.get_volume.*:0.3 initial_emitted_ppm:0 genesis_height_offset:0
+traffic	E/scenarios.rs::scenario_3_sustained_growth	sim_years:20 volume.get_volume.growth:1.2f64 initial_emitted_ppm:0 genesis_height_offset:0
+traffic	E/scenarios.rs::scenario_4_stuffing_attack	sim_years:2 stake.get_stake_ratio:200_000 initial_emitted_ppm:0 genesis_height_offset:0
+traffic	E/scenarios.rs::scenario_5_stake_concentration	sim_years:10 stake.get_stake_ratio:300_000 initial_emitted_ppm:0 genesis_height_offset:0
+traffic	E/scenarios.rs::scenario_6_mass_unstaking	sim_years:5 stake.get_stake_ratio.<:3 stake.get_stake_ratio:250_000 stake.get_stake_ratio.==:3 stake.get_stake_ratio.<:25_000 stake.get_stake_ratio.progress./:25_000.0 stake.get_stake_ratio:250_000.0 stake.get_stake_ratio:1.0 stake.get_stake_ratio:0.8 stake.get_stake_ratio.==:3 stake.get_stake_ratio:50_000 stake.get_stake_ratio.recovery.*:150_000.0 stake.get_stake_ratio:50_000 initial_emitted_ppm:0 genesis_height_offset:0
+traffic	E/scenarios.rs::scenario_7_bootstrap	sim_years:5 volume.get_volume:0 volume.get_volume./:10 volume.get_volume:1 volume.get_volume./:5 volume.get_volume:2 volume.get_volume./:2 volume.get_volume:3 volume.get_volume.*:3 volume.get_volume./:2 stake.get_stake_ratio:0 stake.get_stake_ratio:30_000 stake.get_stake_ratio:1 stake.get_stake_ratio:80_000 stake.get_stake_ratio:2 stake.get_stake_ratio:120_000 stake.get_stake_ratio:3 stake.get_stake_ratio:180_000 stake.get_stake_ratio:220_000 initial_emitted_ppm:0 genesis_height_offset:0
+traffic	E/scenarios.rs::scenario_8_late_tail	sim_years:5 volume.get_volume:0 volume.get_volume:200 volume.get_volume:1 volume.get_volume:250 volume.get_volume:2 volume.get_volume:180 volume.get_volume:3 volume.get_volume:300 volume.get_volume:220 stake.get_stake_ratio:400_000 initial_emitted_ppm:950_000 genesis_height_offset:30
+traffic	E/scenarios.rs::scenario_9_high_history_low_activity	sim_years:60 volume.get_volume:0 volume.get_volume:4 volume.get_volume:150 volume.get_volume:5 volume.get_volume:14 volume.get_volume:250 volume.get_volume:15 volume.get_volume:19 volume.get_volume:120 stake.get_stake_ratio:400_000 initial_emitted_ppm:0 genesis_height_offset:0
+draws	E/secret_draw.rs::BAR_DROPOUT_PERMILLE	100
+draws	E/secret_draw.rs::EVIDENCE_DROPOUT_PERMILLE	3 0 100 300
+draws	E/secret_draw.rs::EVIDENCE_PAIRS	2 4_096
+draws	E/secret_draw.rs::RETRY_ATTEMPTS	3
+draws	E/secret_draw.rs::RETRY_CORRELATIONS	6 1.0 0.5 0.25 0.10 0.05 0.0
+draws	E/secret_draw.rs::SEEDS	8
+draws	E/secret_draw.rs::SHORT_BAR_PERMILLE	30.0
+draws	E/secret_draw.rs::clearing_correlation	0.0 1.0 1.0 0.0_f64 1.0_f64 0 60 mid:0.5
+draws	E/secret_draw.rs::clearing_read_failure	0.0_f64 1.0_f64 0 60 mid:0.5
+draws	E/secret_draw.rs::correlated_read_failure	p:0.0 p:1.0 rho:0.0 rho:1.0 independent_rest:1 1.0
+draws	E/secret_draw.rs::missed_two_of_three	x:0.0 x:1.0 3.0 1.0
+draws	E/secret_draw.rs::render_window_figures	w:0.0
+pins	E/secret_draw.rs::tests::D	4_096
+draws	E/secret_draw.rs::window_check	read_failure:0.0 read_failure:1.0 observation_rate:1.0 observation_rate./:1000.0
+draws	E/secret_draw_production.rs::BlockTrace	32
+draws	E/secret_draw_production.rs::Cell	3 4
+draws	E/secret_draw_production.rs::DEFAULT_LATENCY	1 3
+draws	E/secret_draw_production.rs::DEFAULT_REORG_DEPTH	3
+draws	E/secret_draw_production.rs::EVIDENCE_REORG_PERMILLE	3 0 10 100
+draws	E/secret_draw_production.rs::Fate::slot	0 1 2 3
+draws	E/secret_draw_production.rs::HONEST_MARGIN_BLOCKS	30
+draws	E/secret_draw_production.rs::MINIMAL_MARGIN_BLOCKS	3
+draws	E/secret_draw_production.rs::ProductionRun	4 4 4
+draws	E/secret_draw_production.rs::ProductionRun::short_pairs	0 1 2
+draws	E/secret_draw_production.rs::ProductionRun::short_permille	*:1000.0
+draws	E/secret_draw_production.rs::Timing::esr11	margin:0 latency:0 latency:0 reorg_permille:0
+draws	E/secret_draw_production.rs::Visible::issue	-=:1 *seen:1
+draws	E/secret_draw_production.rs::Visible::new	count.vec!:0 issued:0
+draws	E/secret_draw_production.rs::bar_holds	maturity.-:1 2
+draws	E/secret_draw_production.rs::bar_timing	0
+draws	E/secret_draw_production.rs::bar_timing_phrase	format!:1000.0
+draws	E/secret_draw_production.rs::bar_timings	2
+draws	E/secret_draw_production.rs::cell	runs.handles:1 fate_permille:0.0 fate_permille:4 *share.*:1000.0 max_per_block:0 attempts_per_draw.==:0 attempts_per_draw:0.0 max_attempts:0
+draws	E/secret_draw_production.rs::evidence_specs	0 0
+draws	E/secret_draw_production.rs::fate	at:1
+draws	E/secret_draw_production.rs::render_row	w:0 writeln!:10 writeln!:0 writeln!:1 writeln!:1000.0 writeln!:0 writeln!:10.0 writeln!:1 writeln!:10.0 writeln!:2 writeln!:10.0 writeln!:0 writeln!:10.0 writeln!:1 writeln!:10.0 writeln!:2 writeln!:10.0 writeln!:3 writeln!:10.0
+draws	E/secret_draw_production.rs::render_summary	writeln!:1 line.writeln!:10.0 line.writeln!:10 line.writeln!:-1
+draws	E/secret_draw_production.rs::run_epoch_observed	1
+draws	E/secret_draw_production.rs::run_epochs_observed	assert!:1 assert!:0 assert!:1000 assert!:1000 assert!:0 assert!:1 landing.vec!:1 in_flight:0 carry:0 run.drawn:0 run.issued:0 run.issued_hist:0 run.issued_hist:4 run.max_per_block:0 run.blocks_at_cap:0 run.unpaid_reads:0 run.blocks_by_fate:0 run.blocks_by_fate:4 run.drawn_by_fate:0 run.drawn_by_fate:4 run.attempts:0 run.max_attempts:0 run.last_attempt_draws:0 0 >:0 arriving.-:1 -=:1 +=:1 old.-:1 >:0 ==:0 in_flight:0 carry:0 rolls.dropout:1000 rolls.lag.+:1 rolls.latency.+:1 rolls.loss:1000 0 has_support.closed.+:1 block_fate.==:0 +=:1 ==:1 assert_eq!:0 assert_eq!:0 ==:1 +=:1
+draws	E/secret_draw_production.rs::run_packed_epoch	1 0
+pins	E/secret_draw_production.rs::tests::D	512
+pins	E/secret_draw_production.rs::tests::Kept	32
+pins	E/secret_draw_production.rs::tests::rolls	dropout:999
+pins	E/secret_draw_production.rs::tests::the_esr11_timing_set_runs_and_the_table_renders	assert_eq!:6 assert_eq!:1
+mechanics	E/seed_spread.rs::decimals	0
+mechanics	E/seed_spread.rs::merge	longest:0 0 0 alike:0 alike:0 0
+mechanics	E/seed_spread.rs::pieces	0 0 after_digit.>:0 after_digit.-:1 signed.+:1 +=:1 +:1 +:1 +=:1 +=:1 +=:1
+mechanics	E/seed_spread.rs::spread	0 0 places:0 median.-:1 median./:2 0 -:1
+work	E/stage2.rs::A1YearAgg::inclusion_ages	longest:0 0 0
+timing	E/stage2.rs::A1_RAMP_YEARS	2
+padding	E/stage2.rs::A3_ARCHIVER_BAND	3 2_000 20_000 60_000
+attacker	E/stage2.rs::A4_ATTACKER_HOLDINGS	4
+padding	E/stage2.rs::A4_DELTA_SWEEP	5 100 1_000 10_000 50_000 100_000
+padding	E/stage2.rs::A4_HONEST_HOLDINGS_BAND	3 4 64 512
+padding	E/stage2.rs::A4_HORIZON_BAND	3 1 5 10
+attacker	E/stage2.rs::A4_OPP_RATE	0.02
+timing	E/stage2.rs::A4_RESPONSE_LAG_YEARS	2
+work	E/stage2.rs::BYTES_PER_KB	1_000.0
+work	E/stage2.rs::ESCALATION_PREVIEW_N	5 0 0 /:5 0 1 2
+work	E/stage2.rs::FoldProbe	0
+work	E/stage2.rs::ShardRewardOperands::over	max_per_epoch_skl:0.0_f64
+work	E/stage2.rs::a1_candidate_result	mid_price:1 asymptote_pct./:100.0
+work	E/stage2.rs::a1_clearance_report	writeln!:1e12 final_n:0 binding.-:1 writeln!:20 writeln!:0 writeln!:0 writeln!:1 writeln!:2 writeln!:0 writeln!:1 writeln!:2 binding.-:1 uncleared.<:1.0 d2_case.<:1.0 d2_case.>=:1.0 writeln!:0
+work	E/stage2.rs::a1_sustained_years	>:0
+work	E/stage2.rs::a1_year_aggs_probed	total_burned:0 year_emission_atomic:0 year_burn_atomic:0 year_fees_atomic:0 year_total_emission_atomic:0 0 +:1 ==:0 year.+:1 start_height.-:1 year_emission_atomic:0 year_burn_atomic:0 year_fees_atomic:0 year_total_emission_atomic:0
+work	E/stage2.rs::a1_year_clearance_ratio	<=:0.0
+work	E/stage2.rs::a3_stranding_report	years.>:0 0 -:1 picks:0usize picks./:2 picks.-:1 0u64 0.0_f64 0.0_f64 writeln!:100.0 writeln!:100.0 writeln!:100.0 writeln!:100.0 writeln!:100.0 writeln!:100.0 early:0 cliff_archivers:1u64 writeln!:100.0 writeln!:100.0 writeln!:100.0 writeln!:100.0 writeln!:1.0e6 writeln!:16 writeln!:1_000 writeln!:100.0
+work	E/stage2.rs::a4_candidate_result	roi_by_hholdings:0.0_f64 worst_at:0u64 worst_at:0u64 worst_at:0u64 plateau_roi_by_hholdings:0.0_f64 ==:0 asymptote_pct./:100.0 passes:0 passes.<:1.0
+work	E/stage2.rs::a4_decompose	capture_frac.==:0 capture_frac:0.0 proportional_frac.==:0 proportional_frac:0.0 premium.>:0.0 premium:0.0 roi.<=:0.0 r:1 h:1 roi_market_responds.<=:0.0 fee_mult_to_close.>:0.0 fee_mult_to_close:0.0
+work	E/stage2.rs::a4_print_decomposition	writeln!:20 writeln!:100.0 0.0_f64 writeln!:0.0_f64
+work	E/stage2.rs::a4_stuffing_report	writeln!:0 writeln!:2 writeln!:0 writeln!:2 years.>:0 last.-:1 worst_real:0 worst_real:0 worst_large_roi:0.0_f64 writeln!:20 writeln!:0 writeln!:0 writeln!:0.0_f64 writeln!:0
+work	E/stage2.rs::deep_chain_leaves	2
+work	E/stage2.rs::oq2_corpus_samples	n_at:0 last:1 vec!:0 vec!:2
+work	E/stage2.rs::oq4_deletion_recheck	>:0 10_000u64 10u64 writeln!:20 0 2
+work	E/stage2.rs::print_escalation_family	writeln!:100 write!:100.0 write!:100.0 write!:100.0
+work	E/stage2.rs::print_stuffer_cost_curve	shape0:1 shape0:1 writeln!:1 writeln!:1.0e6 n_shards:1
+work	E/stage2.rs::run_stage2	writeln!:1 writeln!:1.0e6 final_burden:0.0 final_outputs:0 final_gb:0.0 final_gb./:1.0e9 oq2_n:0 >:0 20_000 format!:18 forfeit./:2 1
+work	E/stage2.rs::statistical_median	0 0.0 %:2 ==:1 /:2 0.5 /:2 -:1 /:2
+pins	E/stage2.rs::tests::knee_band_by_definition	3 baseline:0 low.==:10
+work	E/stage2.rs::trajectory_from	final_closed_shards:0
+diagnostics	E/step_response.rs::TRACE_AFTER	3
+diagnostics	E/step_response.rs::TRACE_BEFORE	120
+diagnostics	E/step_response.rs::TRACE_STRIDE	120
+diagnostics	E/step_response.rs::settles	old.-:1 new.-:1 ==:0 0 20 19
+diagnostics	E/step_response.rs::step_scenario	config.sim_years:4 config.volume.get_volume.==:1 config.volume.get_volume.*:4
+diagnostics	E/step_response.rs::stepped	boom_bust.sim_years:3 stuffing.sim_years:1 vec!:2 vec!:2
+diagnostics	E/step_response.rs::write_step_response	jobs:0 before.-:1 after.-:1 writeln!:0 writeln!:0 writeln!:100.0 writeln!:1 writeln!:100.0 writeln!:1 t:0 format!:100.0 5 ==:0 burn_before_pct:100.0 burn_after_pct:100.0
+profiles	E/stranding.rs::ARCHIVER_CLASSES	700 16 250 256 50
+work	E/stranding.rs::Scoring::work_milli	per_shard:0
+work	E/stranding.rs::mean_replication	==:0 1 held./:1000 1
+work	E/stranding.rs::measure	claim_cost_atomic:1 sigma_milli:0 count./:1000 minted:0 non_claiming:0u64 zero_work:0u64 ==:0 stranded_fraction.==:0 stranded_fraction:0.0 non_claiming_fraction.==:0 non_claiming_fraction:0.0 zero_work_fraction.==:0 zero_work_fraction:0.0
+diagnostics	E/swing.rs::A6_SLEW_GATE_PTS_PER_EPOCH	1.0
+diagnostics	E/swing.rs::a6_report	writeln!:100.0 writeln!:100.0 worst_epoch_pts:0.0_f64 worst_reorg_pts:0.0_f64 worst_pen_pts:0.0_f64 pts.*:100.0 worst_reorg_pts.*:100.0 worst_pen_pts.*:100.0 writeln!:100.0 writeln!:100.0 writeln!:1 writeln!:1 writeln!:0 writeln!:0
+diagnostics	E/swing.rs::max_archival_bytes_per_block	depth:1
+tables	E/volume_decision.rs::PUBLIC	17
+tables	E/volume_decision.rs::Probe<'_>::broadcast	0
+tables	E/volume_decision.rs::Probe<'_>::seen	>:0 assert!:0
+tables	E/volume_decision.rs::SHARES	3 1 10 30
+tables	E/volume_decision.rs::competing_block_loss	delay./:125_000. rivals:100 rivals./:100.
+tables	E/volume_decision.rs::decision_path	config.sim_years:30 purse:0 matches!:1 matches!:10 matches!:30 generated:0
+tables	E/volume_decision.rs::places_for_j	5 3000 30 370 30 45 735 30 1500 90 3000
+tables	E/volume_decision.rs::release_envelope	edges:0u64 edges:2 volumes:2 1 0 assert!:0 assert!:1
+mechanics	E/volume_window.rs::VolumeFold<W>::median_operand	==:0 0 0 rank.-:1 rank./:2 seen:0
+mechanics	E/volume_window.rs::VolumeFold<W>::operand	0 0 lower_sum:0 0
+mechanics	E/volume_window.rs::VolumeFold<W>::push	cumulative:0 +:1 0 +=:1 -=:1 ==:0 +=:1
+assessment	E/whole_economy.rs::ADVERSARY_YEARS	3 5 20 40
+boundaries	E/whole_economy.rs::AGE_BAND_EDGES	2 10 40
+assessment	E/whole_economy.rs::BYTES_PER_GB	1_000_000_000
+assessment	E/whole_economy.rs::BYTES_PER_KB	1_000.0
+assessment	E/whole_economy.rs::BYTES_PER_TB	1e12
+assessment	E/whole_economy.rs::C1_DESTINATIONS	4
+assessment	E/whole_economy.rs::C3_ASYMPTOTE	1
+assessment	E/whole_economy.rs::C_TOGETHER_KNEE	1
+assessment	E/whole_economy.rs::DECILE_YEARS	3 60 100 135
+assessment	E/whole_economy.rs::EconomyProbe<'_>::seen	+:1 +:1 year.+:1 +=:1 +=:1 years_in.+:1 *:2 +:1
+assessment	E/whole_economy.rs::EconomyProbe<'_>::stopped	self.stop.year.+:1
+assessment	E/whole_economy.rs::EconomyProbe<'p>::new	honest_sum:0
+assessment	E/whole_economy.rs::HEARTBEAT_YEARS	5
+assessment	E/whole_economy.rs::HORIZON_YEARS	135
+assessment	E/whole_economy.rs::MINER_STAKE_PCT	4 0 5 20 33
+assessment	E/whole_economy.rs::MS_PER_SECOND	1_000.0
+assessment	E/whole_economy.rs::PERCENT	100
+assessment	E/whole_economy.rs::PER_MILLE	1_000
+boundaries	E/whole_economy.rs::QUARTERS	4
+boundaries	E/whole_economy.rs::QuarterOver	4 3
+boundaries	E/whole_economy.rs::RATCHET_EXCESS_QUARTERS	1
+assessment	E/whole_economy.rs::SAMPLE_YEARS	8 1 5 10 20 30 60 100 135
+assessment	E/whole_economy.rs::SCENARIOS	4
+assessment	E/whole_economy.rs::SECONDS_PER_DAY	86_400
+assessment	E/whole_economy.rs::SLOW_ADOPTION_DIVISOR	10
+assessment	E/whole_economy.rs::SLOW_ADOPTION_YEARS	5
+assessment	E/whole_economy.rs::SPENDS	2 90 150
+assessment	E/whole_economy.rs::STAKER_STAKE_PERMILLE	3 5 50 200
+assessment	E/whole_economy.rs::Scope::keeps	0
+assessment	E/whole_economy.rs::Summary	2
+boundaries	E/whole_economy.rs::TAIL_ERA_SHARE	0.5
+assessment	E/whole_economy.rs::TAU_SWEEP_MS_PER_KB	2 0.01 10.0
+assessment	E/whole_economy.rs::YearFig	9 3
+assessment	E/whole_economy.rs::adversaries	blocks./:2 blocks.+:1 n_at:1 n_at:1 n:0 quarter_over.bodies:1 quarter_over.ratchet_ratio:1 quarter_over.inducer_net:1 year_index.-:1 0 0 before:1 before:0 advance_bodies:1
+assessment	E/whole_economy.rs::cells	nightly_spend_bytes:0
+assessment	E/whole_economy.rs::quantile	0 1 -:1
+assessment	E/whole_economy.rs::spread	n:1 variance:2 p50:0.5 p95:0.95 p99:0.99
+assessment	E/whole_economy.rs::years_from	bytes_at:1 bytes_at:0 n:1 fee_net_deciles.+:1 fee_net_deciles./:10.0 tau.<=:0.0 tau.<=:0.0 tau:0.0 1 0 0 ten:0 forty:1 tau_net:1.0 staker_income_per_gb_year.>:0.0
+assessment	E/whole_economy_lifecycle.rs::CSV_MEASURES	17
+assessment	E/whole_economy_lifecycle.rs::PER_CENT	100.0
+assessment	E/whole_economy_lifecycle.rs::VIEW_YEARS	11 1 2 5 10 15 20 30 45 60 100 135
+assessment	E/whole_economy_lifecycle.rs::csv_figures	17
+assessment	E/whole_economy_lifecycle.rs::lives	destroyed_before:0.0 share.>:0.0
+assessment	E/whole_economy_lifecycle.rs::series	4 n90:0
+pins	E/whole_economy_lifecycle.rs::tests::fold_of	design_load_bytes_a_day:0.0 bond_per_gb:0.0
+pins	E/whole_economy_lifecycle.rs::tests::slice_like	rows.place.zone.format!:7 rows.seeds.vec!:0 rows.folds.vec!:1 rows.folds.vec!:3 rows.folds.vec!:0.1 rows.folds.vec!:10.0 net:0 0 0 0
+pins	E/whole_economy_lifecycle.rs::tests::year	burn_mean:0.4 miner_income:90.0 miner_income:0.6 miner_fee:0.6 staker_emission:10.0 staker_pool:0.1 staker_income_per_gb_year:1.0
+assessment	E/whole_economy_lifecycle.rs::write_view	writeln!:4 writeln!:3 writeln!:3 writeln!:4 writeln!:4 writeln!:3 writeln!:6 writeln!:6 writeln!:4 writeln!:3 writeln!:4 writeln!:3 writeln!:4 writeln!:4 writeln!:3 writeln!:1 writeln!:6
+purse	E/whole_economy_purse.rs::ClosureHistory::boundaries	0
+purse	E/whole_economy_purse.rs::ClosureHistory::new	pending.-:1
+purse	E/whole_economy_purse.rs::PurseRow	3 3
+purse	E/whole_economy_purse.rs::Table	2
+purse	E/whole_economy_purse.rs::YEARS	9 1 2 5 10 20 30 60 100
+purse	E/whole_economy_purse.rs::band_counts	3 3
+purse	E/whole_economy_purse.rs::measurements	burned:0 previous:0 year_end.-:1
+purse	E/whole_economy_purse.rs::series	params:0 assert_eq!:0
+purse	E/whole_economy_purse.rs::table	n90:0 assert_eq!:2 economy_seed:0
+assessment	E/whole_economy_report.rs::TABLE_COLUMNS	41
+assessment	E/whole_economy_report.rs::at_year	-:1
+assessment	E/whole_economy_report.rs::median_and_range	-:1 /:2 0 -:1
+assessment	E/whole_economy_report.rs::write_row	security.format!:2 write!:2 write!:4 years:1 write!:3 write!:3 write!:0 write!:1 write!:1 write!:5 write!:0 write!:1 ratio.>:0.0 write!:1 write!:1 write!:1 write!:4 write!:4 write!:6 deciles:0 deciles:9 deciles:5 writeln!:5 writeln!:5 inclusion.format!:0 inclusion.format!:1 write!:3 write!:3 crossing:1.0 bloat.format!:0 bloat.format!:3 bloat.format!:0 write!:3 write!:0 write!:1 writeln!:4 writeln!:3 archival.format!:2 write!:3 write!:4 write!:4 write!:6 write!:0 write!:0 write!:1 write!:0 write!:2 write!:0 write!:4 mean:3 show.text:3 writeln!:0 writeln!:1 writeln!:2 writeln!:3 writeln!:0 writeln!:1 writeln!:2
+assessment	E/whole_economy_report.rs::write_table	reward.>:0.0 cells:2 cells:1 cells:2 cells:10 cells:2 cells:30 cells:2 cells:60 cells:2 cells:135 cells:2 cells:10 cells:4 cells:1 cells:3 cells:10 cells:3 cells:30 cells:3 cells:1 cells:3 cells:10 cells:3 cells:30 cells:3 cells:30 cells:0 cells:1 cells:5 cells:1 cells:3 cells:30 cells:3 cells:1 cells:3 cells:30 cells:3 cells:1 cells:3 cells:10 cells:3 cells:30 cells:3 cells:0 cells:135 cells:1 cells:4 cells:3 cells:10 cells:3 cells:30 cells:3 cells:10 cells:4 cells:10 cells:4 cells:60 cells:1 cells:100 cells:1 cells:135 cells:1 cells:0
+assessment	E/whole_economy_tests.rs::every_preflight_cell_ends_at_the_horizon_or_a_named_edge	preflight:0 assert_eq!:15 assert_eq!:2 assert_eq!:8 assert_eq!:-1 assert_eq!:1
+pins	E/whole_economy_tests.rs::synthetic_fold	years:1 years.burn_mean./:10.0 years.miner_income:100.0 years.tail_net:2.0 years.tail_share.>:100 years.tail_share:1.0 years.tail_share:0.0 years.bytes_a_day.>=:3 years.bytes_a_day:2.0e9 years.bytes_a_day:1.0e8 half_year:11.0 design_load_bytes_a_day:4.3e8 bond_per_gb:250.0
+pins	E/whole_economy_tests.rs::synthetic_summary	place.zone_bytes:1_795_896 place.w_ref:3_000 edge.year:8 edge.median_bytes:4_000_000_000_000 rows.vec!:1.0 rows.vec!:2.0 rows.vec!:3.0 rows.vec!:7 rows.vec!:1.0 rows.vec!:7 rows.vec!:2.0 rows.vec!:7 rows.vec!:3.0
+padding	E/window_stuffer.rs::CAMPAIGN_START_YEARS	2 5 30
+padding	E/window_stuffer.rs::Folded::break_even_burn	==:0
+padding	E/window_stuffer.rs::MEASURED_BLOCKS	3
+padding	E/window_stuffer.rs::STUFFER_SHARES_PCT	4 10 20 33 51
+padding	E/window_stuffer.rs::StufferProbe<'_>::own_bodies	listing:0
+padding	E/window_stuffer.rs::StufferProbe<'_>::seen	>:0
+padding	E/window_stuffer.rs::all_miners_rows	cells:0 campaign:100 campaign.-:1 mean:1 m_r_at_rest:0.0
+padding	E/window_stuffer.rs::fold_campaign	probe.own_fees:0 probe.floor_fees:0 probe.own_burned:0 probe.listed:0 probe.burn_and_c:0 probe.burn_and_c:0 archival_bytes:0
+padding	E/window_stuffer.rs::holds	+:1 /:100 /:100
+padding	E/window_stuffer.rs::longest_run_above_one	0u64 0u128 0u64 0u128 +=:1 run:0 sum:0 mean.>:0
+padding	E/window_stuffer.rs::mean_of	0u128 0u128 +:1 1
+padding	E/window_stuffer.rs::reading	gain:0 gross_cost_floors.==:0 gross_cost_floors:0.0 net_cost_floors_per_byte.>:0 net_cost_floors_per_byte.>:0
+padding	E/window_stuffer.rs::stuffer_rows	start.-:1 0 folded:100
+padding	E/window_stuffer.rs::write_stuffing_floors	writeln!:22 ==:20
+tables	E/zone_decision.rs::Record	30
+tables	E/zone_decision.rs::Record<'_>::seen	matches!:0 matches!:9 matches!:29 +:1 quotes:0 10 30 50 row.json!:1
+tables	E/zone_decision.rs::campaign	0u64 0u128 0u128 0u128 0u128 0u64 0u64 0 2 step.chain_height.+:1
+tables	E/zone_decision.rs::decision_cell	zone.%:4 w_ref:1000 w_ref:1500 w_ref./:4 w_ref.%:4 arm./:16 params:0 record.weights:0 record.weights:30 config.sim_years:30 assert_eq!:30 matches!:1 matches!:10 matches!:30 i.-:1
+tables	E/zone_decision.rs::quote	send.two:0
+actors	S/agent.rs::CarryShape::per_shard	0.0 0.0
+actors	S/agent.rs::best_response	capital:0.0 bonded.>:0.0 bond_cost:0.0 cooldown_active.>:0 precharged:0 precharged.>:0 stor_cost:1.0 used_storage:0.0f64 used_bond:0.0f64 0 0 >:0 0 r_eff:1 r_eff.+:1 >:0.0 dodge_bonus.>:0.0 dodge_bonus:0.0 fresh_fetches:0usize <=:0.0 >:0 ==:0 ==:0 -=:1 +=:1 >:0.0 0 0 world.inflight[actor][s]:0 >:0 0 bonds.posted[actor][s]:0.
+actors	S/agent.rs::run_epoch	order:0 serving0.>:0 changes:0usize +=:1
+legacy	S/audit.rs::challenge_needed	>=:1.0 0.0 1.0 0.0
+legacy	S/audit.rs::deterrence_threshold	<=:0.0 1.0 0.0 1.0
+legacy	S/budget_throttle.rs::COVERED_BAR	0.05
+legacy	S/budget_throttle.rs::MATERIAL_DELTA	0.05
+legacy	S/budget_throttle.rs::SEEDS	8 0x5EED_1234 0x5EED_2222 0x5EED_9999 0x5EED_0001 0x5EED_ABCD 0x5EED_BEEF 0x5EED_5555 0x5EED_7A7A
+legacy	S/budget_throttle.rs::TRANSFER_BUDGETS	6 50.0 80.0 86.0 100.0 160.0 200.0
+legacy	S/budget_throttle.rs::evaluate_point	m_eff:1.0 m_eff:1.0
+legacy	S/budget_throttle.rs::points_spec	3 1 135
+legacy	S/budget_throttle.rs::read_budget	bonda:0.0 cdeepu_sum:0.0 cdeepu_max:0.0_f64 oumx:0.0
+legacy	S/clustering.rs::DEEP_SHARD_SIZE	1.0
+legacy	S/clustering.rs::FLOOR_THRESHOLD	0.10
+legacy	S/clustering.rs::REWARD_SCALE	1.0
+legacy	S/clustering.rs::Regime::operators	80 20
+legacy	S/clustering.rs::bond_cost	0.0
+legacy	S/clustering.rs::curve_steepness	vals:0 top./:10 top:1 <=:1e-12 1.0
+legacy	S/clustering.rs::deep_stats	deep:0 n_deep:1 served.>=:1 mean_r:0.0 max_r:0 op_deep.vec!:0usize op_total.vec!:0usize +=:1 +=:1 0.0f64 0usize >:0 +=:1 hold_frac.>:0 hold_frac:0.0 mean_op_deep.active.>:0 mean_op_deep:0.0 room_pool.>:1e-9
+legacy	S/clustering.rs::feasible_block	0.0f64 0.0f64
+legacy	S/clustering.rs::gross_value	1.0 1
+legacy	S/clustering.rs::haircut	acc:0.0 n:0usize >:1e-12 0.0 +=:1 ==:0 0.0
+legacy	S/clustering.rs::net_value	r_eff:1 r_eff.+:1 value:1.0 cost:0.0
+legacy	S/clustering.rs::ranked_candidates	v:0 v.>:0.0
+legacy	S/clustering.rs::replication	r.vec!:0usize +=:1
+legacy	S/clustering.rs::run_clustering_report	base.n_shard:240 base.alpha:0.0 base.phi:0.0 base.rotation_period:8 base.spread_window_mult:0 base.epochs:120 base.seed:0xC1_05_7E_11 alphas:0.0 alphas:0.25 alphas:0.5 alphas:0.75 alphas:1.0 0usize seed.<<:16 seed.<<:8 seed.*:100.0 phis:0.0 phis:0.1 phis:0.2 phis:0.3 phis:0.5 phis:0.75 phis:1.0 pt.alpha:1.0 pt.seed.^:0x9417 pt.seed.*:100.0 >:0.0 find_haircut.==:1.0 find_haircut.==:0.0 find_room.==:1.0 find_room.==:0.0 lean_haircut_a1_crosstier:0 trough_haircut_a1_crosstier:0
+legacy	S/clustering.rs::run_clustering_report::IN_TIER	3
+legacy	S/clustering.rs::run_equilibrium	ages:0 ages.+:0.5 arche.%:2 arche.==:0 0 order:0 rotating.>:0 rotating.>:0 rotating.==:0 drift:1.0 drift.*:0.5 >=:1.0 -=:1.0
+legacy	S/clustering.rs::stor_cost	1.0
+legacy	S/clustering.rs::stratified_set	==:0 l.==:0 0.0f64 0.0f64 0 anchor.==:1 anchor:0 anchor.-:1 anchor.-:1 0
+pins	S/clustering.rs::tests::cfg	n_shard:240 phi:0.0 rotation_period:8 epochs:120
+actors	S/coupled.rs::Bracket	2 2 2
+grid	S/coupled.rs::CAPITAL	3 1 10 32
+grid	S/coupled.rs::COSTS	11 0. 1. /:256. 1. /:128. 1. /:64. 1. /:32. 1. /:16. 1. /:8. 0.25 0.5 1. 2.
+actors	S/coupled.rs::CostPoint	2 2
+actors	S/coupled.rs::Observer	3 3 3 5 5
+actors	S/coupled.rs::Observer<'a>::end_epoch	2 +:1 +:1 epoch_days:365.0
+actors	S/coupled.rs::Observer<'a>::initialize	0 priced.-:1 served:0 slots:0 0 >:0. ==:1. empty:1. 0 self.initial_shared_shards:1 self.initial_shared_shards./:2
+actors	S/coupled.rs::Observer<'a>::new	paid_collateral:0. collateral_by_band:0. collateral_by_band:3 offset:0. copies:0 copies:3 samples:0 samples:3 posted:0 rewards:0. prev_bonded:0 last_bonded:0 admissions:0 voluntary_exits:0 by_depth:0 by_depth:5 depth_samples:0 depth_samples:5
+actors	S/coupled.rs::Observer<'a>::observe	+=:1 +=:1
+actors	S/coupled.rs::Read	3 5
+grid	S/coupled.rs::SEEDS	3 0x5EED_1234 0x1111_1111 0x2222_2222
+purse	S/coupled.rs::Snapshot	3
+purse	S/coupled.rs::Snapshot::band	0 1 2
+purse	S/coupled.rs::Snapshot::epoch_aging	0.
+purse	S/coupled.rs::Snapshot::ordinal	-:1
+purse	S/coupled.rs::Snapshot::ordinal_age	whole_epochs.-:1
+purse	S/coupled.rs::Snapshot::priced_shards	0 0 pass.-:1 latest_close.-:1
+actors	S/coupled.rs::entry_price	>:0. best:1. best:1 best:0.0_f64 assert!:0.
+actors	S/coupled.rs::population	c.entry_per_epoch:6 c.participation_patience:3 c.init_active_frac:1. c.init_active_frac:0. c.reservation_lo:0.02 c.reservation_hi:0.02 c.epochs:96 c.churn_window:24 diagnostic.==:32 diagnostic:1. diagnostic./:16. c.age_weight:0. c.exit_cooldown_epochs:0 c.fetch_latency_per_unit:2. holders.>:0 collateral.per_shard.>:0 gross.>:0. previous:2 settled.<=:0.02 settled:2 initial_deep_under:0 cooldown_under_margin:0.10 age_churn_margin:0.05
+actors	S/coupled.rs::project_by_band	3 3 3 0 0.
+actors	S/coupled.rs::report	assert_eq!:72 next:0 rows:0 0 8 i:1
+actors	S/coupled.rs::report_row	row.verified_priced_shards.-:1 row.empty_start_quote_skl:0 row.incumbent_bond_skl:0
+grid	S/coupled.rs::selected_report	organic:0 organic:1 organic:3 organic:10 !=:0 costs.<:0.
+grid	S/coupled.rs::sweep	costs.paired_coverage_splits:2 costs.paired_coverage_splits:0 costs.paired_coverage_splits:1 costs.paired_bonded_difference:2 costs.paired_bonded_difference:1 costs.paired_bonded_difference:0 costs.paired_deep_under_difference:2 costs.paired_deep_under_difference:1 costs.paired_deep_under_difference:0 costs.differing_settled_starts:2 costs.differing_settled_starts:0 costs.differing_settled_starts:1 costs.differing_settled_starts:0 costs.differing_settled_starts:1 costs.differing_settled_starts:0 costs.differing_settled_starts:1 costs.differing_settled_starts:0 costs.differing_settled_starts:1 costs.deep_under_range_by_start.iter:2 costs.deep_under_range_by_start:1. costs.deep_under_range_by_start:0. break_even:0 break_even:2 break_even.next:0 break_even.seed./:2 break_even.start_full.%:2 break_even.start_full.==:1 comparisons.==:32 comparisons:1. comparisons./:16. comparisons.==:10 comparisons:1. comparisons./:16.
+purse	S/coupled.rs::table	snapshot.-:1 assert_eq!:108
+thin	S/coupled/fees.rs::Totals::balance	median_break_even_epochs./:2
+thin	S/coupled/fees.rs::measure	first:0 never_cover:0 +=:1 +=:1 +=:1 cost:0. elapsed.+:1 cash:0 >=:0. +:1 >:0.
+thin	S/coupled/fees.rs::run	matches!:1 matches!:10 matches!:30
+thin	S/coupled/fees.rs::snapshot	people:5 rates.vec!:0 rates.==:10 rates.vec!:2 rates.vec!:2 2 0 2 10 1 2 5 println!:0
+claims	S/coupled/fees/claims.rs::Account<'a>::ever_covered	+:1
+claims	S/coupled/fees/claims.rs::Account<'a>::simulate	0 0 0 +=:1 +=:1 /:100. -:1
+claims	S/coupled/fees/claims.rs::Arm::accepts	divisor:10 divisor:4 divisor:1
+claims	S/coupled/fees/claims.rs::KEYED	period:12
+claims	S/coupled/fees/claims.rs::POLICIES	6 margin:0 margin:2
+claims	S/coupled/fees/claims.rs::lag	0 +:1
+thin	S/coupled/fees/cohort.rs::sample	shards:0 actors:0 actors.reservation:0. priced.-:1 world.wallet:0 order:0 1. service:0 offline_draws:0 0 >:0
+goal	S/coupled/fees/free_entry.rs::GOAL	3
+entry	S/coupled/fees/free_entry.rs::Market<'a>::bracket	lo:0 hi:1 hi:2 hi.+:1 >:1 mid./:2 >:1 -:1 +:1
+entry	S/coupled/fees/free_entry.rs::Market<'a>::point	results.>:0
+entry	S/coupled/fees/free_entry.rs::Market<'a>::report	next_book.+:1 next.+:1 nonmonotone.accepts.>:0. current.>:0 classes.>:0 minimum:1 minimum.>:0. economics.json!:0 economics.json!:0 economics.json!:0. json!:4
+entry	S/coupled/fees/free_entry.rs::Market<'a>::supports	>:0.
+entry	S/coupled/fees/free_entry.rs::Market<'a>::target	margin:0. ceiling.>:0. json!:4
+entry	S/coupled/fees/free_entry.rs::Point::traffic	total:0
+goal	S/coupled/fees/free_entry.rs::SMALL	10
+entry	S/coupled/fees/free_entry.rs::measure	exits:1 println!:1
+entry	S/coupled/fees/free_entry.rs::run	years:1 reservation:0. years:1 years:2 years:5 reservation:0.02 matches!:1 matches!:10 matches!:30 shards:2 arm.offline_pct:0
+entry	S/coupled/fees/free_entry/lifetime.rs::Trace	2
+entry	S/coupled/fees/free_entry/lifetime.rs::Trace::break_even	cost.+:1 +:1
+entry	S/coupled/fees/free_entry/lifetime.rs::Trace::margin	-:1
+entry	S/coupled/fees/free_entry/lifetime.rs::simulate	send:1 allowance:0 0 0 0 0 0 0 claimed_epochs:0 expired_amount:0 assert!:0 assert!:2 assert!:0 assert!:1 0 +=:1 /:100. max.+:1 1 +=:1 +:1 +:1 capital.+:1 higher_rates.*:3 higher_rates./:2 higher_rates.*:2
+entry	S/coupled/fees/free_entry/market.rs::Basket::classes	assert!:0 crowded.+:1 full:1 rem:1 ordinary.!=:0 groups.!=:0 groups:0 sigma.>:0 sigma:0
+entry	S/coupled/fees/free_entry/market.rs::Basket::crowded_at	+:1
+entry	S/coupled/fees/free_entry/market.rs::Basket::new	assert!:0 ids:0 ids:2 ids.+:1 ids:2
+entry	S/coupled/fees/free_entry/market.rs::Basket::trace	==:0 offline_draws:0 earned:0
+entry	S/coupled/fees/free_entry/market.rs::Book	3
+entry	S/coupled/fees/free_entry/market.rs::Book::new	below_goal.+:1 below_goal:0
+entry	S/coupled/fees/free_entry/market.rs::Classes	3
+entry	S/coupled/fees/free_entry/position.rs::Position::claim	self.coins.+:2 ==:0
+entry	S/coupled/fees/free_entry/position.rs::Position::exit	release_fee:0 available:0 blocked.>:0
+entry	S/coupled/fees/free_entry/position.rs::Position::spends	-:1
+pins	S/coupled/fees/free_entry/tests.rs::market	y:0 y:0 shards:2 seed:0 arm.offline_pct:0 life:1 reservation:0.
+tables	S/coupled/fees/free_entry/zone.rs::books	linked./:2 exp.shards:2 exp.seed:0 exp.arm.offline_pct:0 exp.life:1 exp.reservation:0. 2 3 assert!:1 1
+tables	S/coupled/fees/free_entry/zone.rs::capacity	0 >:1 mid./:2 assert!:0 assert!:1
+tables	S/coupled/fees/free_entry/zone.rs::decision_book	48
+tables	S/coupled/fees/free_entry/zone.rs::quote	0
+tables	S/coupled/fees/free_entry/zone.rs::volume_book	15
+claims	S/coupled/fees/price.rs::Prices::backing_proof_bytes	1
+claims	S/coupled/fees/price.rs::Prices::claim	1 tx:2 tx:0
+claims	S/coupled/fees/price.rs::Prices::drain	2 4
+claims	S/coupled/fees/price.rs::Prices::emission	backing.proof.vec!:0 backing.pseudo_out:0 backing.pseudo_out:32 auth_backing.vec!:0 auth_claim.vec!:0
+claims	S/coupled/fees/price.rs::Prices::post	vin:0 vin:32 vin:0 vin:0 1
+claims	S/coupled/fees/price.rs::Prices::price	fee:0
+claims	S/coupled/fees/price.rs::Prices::release	proof:0 0 0
+claims	S/coupled/fees/price.rs::key	vec!:0
+claims	S/coupled/fees/price/wallet.rs::Prices::fee_spend_limit	body.-:1 1 -=:1 framed:1
+claims	S/coupled/fees/price/wallet.rs::Prices::price_prefix	gross:0u64 0 bytes:0 tx.assert!:1 tx.tx:0
+claims	S/coupled/fees/price/wallet.rs::Shape::input_room	one:1 -:1
+claims	S/coupled/fees/price/wallet.rs::Shape::outputs	+:1
+claims	S/coupled/fees/price/wallet.rs::Shape::reserved_spends	1
+pins	S/coupled/fees/tests.rs::online	offline_pct:0
+pins	S/coupled/fees/tests.rs::reference	0 0
+pins	S/coupled/fees/tests.rs::steady	key:2 size:1 cover:1 holdings.shard_ids.vec!:1 offline_draws.vec!:0.5 operating.vec!:0. earned:0 earned.work.shard_entries.vec!:1 earned.work.shard_entries.vec!:1_000_000
+thin	S/coupled/fees/traffic.rs::Demand::project	spread.vec!:0 spread.vec!:0 copies.+:1 0 +=:1 +=:1 busiest_claim_close.+:1
+thin	S/coupled/fees/traffic.rs::Demand::record	+=:1 +=:1
+draws	S/coupled/serving.rs::Load	3
+draws	S/coupled/serving.rs::Load::new	serial:1 serial:10 serial:60
+egress	S/coupled/serving.rs::Prices::new	storage:81. egress_skl_per_byte:80.
+draws	S/coupled/serving.rs::Profile::CONTROL	short:0.
+lag	S/coupled/serving.rs::Profile::project_with	assert!:0 delay./:2 delay:1 pending.vec!:0u64 pending.vec!:0. short:1. short:0. short:0. 0u64 0u64 0 0 !=:0 q:1. one.-:1 two.>=:2 two.-:1 two./:2. two.-:2 two:0. accept:1. accept:1. fallback:1. fallback.-:1 *slot:1. *slot:1. assert_eq!:0
+draws	S/coupled/serving.rs::Profile::sample	paid:1.
+draws	S/coupled/serving.rs::Report	4
+draws	S/coupled/serving.rs::Service::non_observation	==:0
+draws	S/coupled/serving.rs::Service::quote	1
+draws	S/coupled/serving.rs::Service::report	==:0 capacity:1 capacity:10 capacity:32
+draws	S/coupled/serving.rs::Service::settle_with	seats:0 ==:0 0. unavailable:0 completed:0. unpaid:0 issued:0. charges.vec!:0. +=:1
+draws	S/coupled/serving.rs::market_load	==:0 sizes:0 0u64 0u64
+draws	S/coupled/serving.rs::served	passes:0 >:0
+pins	S/coupled/serving.rs::tests::bonded_market	actor.storage_capacity:1 actor.capital:1. actor.reservation:0. world.vec!:0. 0 world.wallet.vec!:1 world.wallet:5 world.indexed_bonds.epochs:1. world.indexed_bonds:1 rp.budget:1. rp.cap:8. rp.pseudonym_cost:0. rp.age_weight:0.
+incidents	S/coupled_domains.rs::copies	r.vec!:0 +=:1
+incidents	S/coupled_domains.rs::measure	1 4 1 4 3. 12.0 2.0 offline:0 offline.==:1 offline.<:0.01 pairs:0 slashes:0 affected_collateral_skl:0. slashable_collateral_skl:0. +=:1 +=:1 oldest_under_during_event:1. oldest_under_during_event:1. replacement_copies_per_epoch.>:0
+incidents	S/coupled_domains.rs::recovery	0 0 1 48 >=:1. -:1 0. 1. 1.
+incidents	S/coupled_domains.rs::slashable	0 passes:0
+incidents	S/coupled_domains.rs::under	n:0 thin:0 +=:1 assert!:0
+legacy	S/curve.rs::curve_banded	<=:0.0 <=:0.0 0.0 plateau_work.*:2.0 b1./:4.0 b2./:2.0 y:0.0 *:0.5 *:0.5 *:0.25
+legacy	S/failure_confirmation.rs::CHALLENGE_VIN_BYTES	2_048
+legacy	S/failure_confirmation.rs::DEFAULT_MEAN_DOWN_EPOCHS	2.0
+legacy	S/failure_confirmation.rs::DODGE_SERVING_SEED	0x444F_4447_455F
+legacy	S/failure_confirmation.rs::DODGE_SLASH_FLOOR	0.90
+legacy	S/failure_confirmation.rs::DODGE_SWEEP_SEED	0x000D_0D6E_51D6
+legacy	S/failure_confirmation.rs::DownDurationLaw::assumed_residual_start_epochs	p:1.0 inspection_factor:1.0 inspection_factor./:2.0
+legacy	S/failure_confirmation.rs::DownDurationLaw::nominal_false_slash_bound	1.0 0.0 1.0
+legacy	S/failure_confirmation.rs::DownDurationLaw::outage_duration_quantile_epochs	p:1.0 mu./:2.0 1.0
+legacy	S/failure_confirmation.rs::ESCALATION_STREAM_SALT	0x9E37_79B9_7F4A_7C15
+legacy	S/failure_confirmation.rs::HONEST_HOSTING_SEED	0x4854_5F48_4F4E
+legacy	S/failure_confirmation.rs::HONEST_U_SWEEP_SEED	0x555F_5357
+legacy	S/failure_confirmation.rs::L16_DEEP_SHARD_SIZE	1.0
+legacy	S/failure_confirmation.rs::L16_LATENCY_PER_UNIT	6.0
+legacy	S/failure_confirmation.rs::NOT_SERVING_SEED	0x4445_4144_5F50
+legacy	S/failure_confirmation.rs::N_MARKET_ARCHIVERS	2_000
+legacy	S/failure_confirmation.rs::ObservedVerdicts::settle	available:0 available:32 available:0 available:0 available:0 absent:0 absent:32 absent:0 absent:0 absent:0
+legacy	S/failure_confirmation.rs::OutageProcess::from_uptime_and_laws	u:1.0 mean_up:1.0
+legacy	S/failure_confirmation.rs::OutageProcess::simulate_availability	0 remaining:1 ==:0
+legacy	S/failure_confirmation.rs::SHARDS_PER_P	6
+legacy	S/failure_confirmation.rs::SINGLE_OUTAGE_DURATION_QUANTILE	0.99
+legacy	S/failure_confirmation.rs::TRANSIENT_ONCE_SEED	0x5452_414E_5349
+legacy	S/failure_confirmation.rs::TRANSIENT_WINDOW_SALT	0x5452_414E_5349_454E
+legacy	S/failure_confirmation.rs::VOLUME_BINDING_FRACTION	0.05
+legacy	S/failure_confirmation.rs::build_policy_pin	>:1.0
+legacy	S/failure_confirmation.rs::build_round1_scenarios	fat:1.2 gaming_sweep.vec!:1 gaming_sweep.vec!:2 gaming_sweep.vec!:3 gaming_sweep.vec!:5 gaming_sweep.vec!:7 gaming_sweep.vec!:10 base.epochs:500 base.seeds:512 base.recheck_quantile:0.95 base.recheck_window_width_epochs:3 base.baseline_period:1 0.90 0.95 0.99 1_u32 3 6 2 3 2 5 3 7 4 6 5 7 6 8 8 10 10 12 p.baseline_period:5
+legacy	S/failure_confirmation.rs::decide	transient_escalate_wins.*:0.5 fsm_justified.<:0.85 fsm_justified.<:0.15 rationale.>:1.0
+legacy	S/failure_confirmation.rs::dodge_stats	forced_target:1.0 forced_target:0.20 best_forced:0.0_f64
+legacy	S/failure_confirmation.rs::exponential_quantile_ceil_epochs	1.0 1.0
+legacy	S/failure_confirmation.rs::max_single_outage_baselines	1.0
+legacy	S/failure_confirmation.rs::paired_for_truth	0
+legacy	S/failure_confirmation.rs::paired_stats	challenge_volume_ratio.==:0 slash_latency_delta_epochs:0
+legacy	S/failure_confirmation.rs::run_escalate	0 baseline_due.==:0 +:1 +=:1 +=:1
+legacy	S/failure_confirmation.rs::run_full_report	binding:1 binding:3 u_sweep:256 u_sweep:500 baseline_timing:1
+legacy	S/failure_confirmation.rs::run_round1	tail_gap:0.0 tail_gap:0.0 tail_gap:0.0
+legacy	S/failure_confirmation.rs::run_sliding	missed:0 out.challenges.+:1
+legacy	S/failure_confirmation.rs::run_sliding_m_sweep	2 12_usize n.+:2
+legacy	S/failure_confirmation.rs::run_u_sweep	0.50 0.60 0.70 0.80 0.90 0.95 params.recheck_quantile:0.95 params.recheck_window_width_epochs:3 params.baseline_period:1 params.gaming_baseline_sweep.vec!:1
+legacy	S/failure_confirmation.rs::sample_exp_epochs	1.0
+legacy	S/failure_confirmation.rs::sample_lognormal_epochs	mu./:2.0 z.-:2.0 z:2.0 1.0
+legacy	S/failure_confirmation.rs::schedule_recheck_window	width:1 end.-:1
+legacy	S/failure_confirmation.rs::settle_served	32 draws.revealed_at:0 row:32
+legacy	S/failure_confirmation.rs::sliding_window_first_slash_baseline	miss_count:0
+legacy	S/failure_confirmation.rs::standard_normal_quantile	q:1e-9 q:1.0 q.-:1e-9 <:0.5 -:1.0 t:2.0 t:1.0 2.30753 0.27061 1.0 0.99229 0.04481
+legacy	S/failure_confirmation.rs::stats_from	+=:1 +=:1 +=:1
+pins	S/failure_confirmation.rs::tests::consensus_first_slash_baseline	lo.+:1
+legacy	S/failure_confirmation.rs::transient_window	start./:3 start:1
+legacy	S/fingerprint.rs::MAX_SINGLETON_PORTFOLIO_FRACTION	0.10
+legacy	S/fingerprint.rs::MIN_COSMETIC_OVERLAP	0.70
+legacy	S/fingerprint.rs::MIN_DISTINCTIVE_SINGLETON_FRACTION	0.50
+legacy	S/fingerprint.rs::MIN_INDEPENDENT_SIMILARITY	0.90
+legacy	S/fingerprint.rs::MIN_MEAN_COHORT_SIZE	2.0
+legacy	S/fingerprint.rs::MIN_SETTLEMENT_EPOCHS	20
+legacy	S/fingerprint.rs::Ta1Recorder::apply_cosmetic_relink	world.inflight[actor][s]:0 world.locks[actor][s]:1
+legacy	S/fingerprint.rs::Ta1Recorder::apply_lapse_drop	0 world.locks[actor][s]:0 world.inflight[actor][s]:0
+legacy	S/fingerprint.rs::Ta1Recorder::close_settlement	self.post_lapse_start_epoch.+:1 0 0 0 +=:1 size:0 size:1 +=:1
+legacy	S/fingerprint.rs::Ta1Recorder::finalize	seb_days./:86_400.0 baseline_sim:1.0 rotation_no_timeline_advantage.+:1e-9
+legacy	S/fingerprint.rs::Ta1Recorder::new	cumulative_blocks:0 closed_settlements:0 post_lapse_start_epoch:0
+legacy	S/fingerprint.rs::Ta1Recorder::serve_credit_bit	==:0
+legacy	S/fingerprint.rs::Ta1Recorder::tick_epoch	+:1
+legacy	S/fingerprint.rs::aggregate_cohort_stats	sum:0.0 n:0usize singletons:0usize ==:0 +=:1 ==:1 +=:1 ==:0 0.0 0.0
+legacy	S/fingerprint.rs::aggregate_timeline_stats	0.0 0.0 0.0 n_shards:0 density_sum:0.0 density_n:0usize +=:1 mean_density.>:0 mean_density:0.0 dist_sum:0.0 dist_n:0usize 0 0 +:1 +=:1 mean_dist.>:0 mean_dist:0.0 auto_sum:0.0 auto_n:0usize +=:1 half_auto.>:0 half_auto:0.0
+legacy	S/fingerprint.rs::bool_correlation	<:2 a1:0usize b1:0usize both:0usize 0 +=:1 +=:1 +=:1 denom:1.0 denom:1.0 <:1e-12 -:1.0 1.0
+legacy	S/fingerprint.rs::cosmetic_pattern_overlap	<:2 ==:0 same:0usize 0 +=:1
+legacy	S/fingerprint.rs::force_deep_portfolio	0 world.inflight[actor][s]:0 world.locks[actor][s]:1 world.locks[actor][s]:0 world.inflight[actor][s]:0
+legacy	S/fingerprint.rs::half_correlation	<:4 mid./:2
+legacy	S/fingerprint.rs::lapse_relink_similarity	<:4 1.0
+legacy	S/fingerprint.rs::normalized_hamming	==:0 0.0 diff:0usize 0 +=:1
+legacy	S/fingerprint.rs::rotation_lapse_relink	<:4 1.0
+legacy	S/gf7_seal.rs::PERSONAS_PER_WALLET	2
+legacy	S/gf7_seal.rs::POSITIVE_CONTROL_RUNS	8
+legacy	S/gf7_seal.rs::POSTS_PER_PERSONA	4
+legacy	S/gf7_seal.rs::PRODUCTION_RUNS	24
+legacy	S/gf7_seal.rs::WALLETS	10
+legacy	S/gf7_seal.rs::load_artifact	row.panic!:1 assert_eq!:1 assert!:1 assert_eq!:1 assert!:0
+legacy	S/gf7_seal.rs::pool	var.>:1 var:2 var.-:1.0 var:0.0 n_minus_1.-:1
+legacy	S/gf7_seal.rs::run	floor_sum:0.0 floor_n:0usize 0 a:0 b:1 +=:1 neg_hits.+:1 baseline:1.0 baseline.-:1 verdict:2.0
+legacy	S/gf7_seal.rs::run_naming_hits	hits:0 0 probe:0 candidates.-:1 1 1 -:2 0 +=:1
+legacy	S/gf7_timeline.rs::COVERAGE_SEED	0x6F7_7A11_2C2B_0002 ^:0xC0DE
+legacy	S/gf7_timeline.rs::HORIZON_BLOCKS	4_000
+legacy	S/gf7_timeline.rs::SESSION_PERIOD_RANGE	40 400
+legacy	S/gf7_timeline.rs::SynthParams::posture	dispersal_bound:0
+legacy	S/gf7_timeline.rs::coverage_sample	cov.axis_i_bond_post_events:0 cov.axis_ii_per_p_submits:0 cov.axis_iii_lifecycle_events:0 +=:1 +=:1 +=:1
+legacy	S/gf7_timeline.rs::simulate_pair	assert!:1 assert!:2 seam_span:1 assert!:2 assert!:1 period.+:1 first_half./:2 persona:0 persona:0 dispersal.>:0 dispersal.-:1 dispersal:0 persona:0 persona:0 0 2 at.+:200 at.%:1_000 persona:0
+pins	S/l11_l13_pin.rs::BITS	3 11 5 4635677538067320668 4588279309964067648 4604241292512755043 4635514282580828488 4593515495130823741 4635677538067320668 4588279309964067648 4604241292512755043 4635677538067320668 4588279309964067648 4604241292512755043 4635407322089678438 4587596984469051649 4603054119141594453 4634481973103742157 4592934703680519209 4599461962295953701 4632702816688450219 4607089620881801507 4630497929370883413 4626552588447322385 4625361011045913941 4633943652210783027 4595921651990973028 4634429196545608909 4595647660862099866 4590315996666139668 4634343346677712159 4595353887594099087 0 4634429196545608909 4595647660862099866 4590315996666139668 4634429196545608909 4595647660862099866 4590315996666139668 4635523430517571584 4582894689628726517 4605708513467423427 4634418641233982259 4595329477015480505 4600194074550649397 4632475291082275772 4606957283752887883 4630211763144560913 4626022477241183983 4624249184887906850 4633908467838694195 4595633451925725228 4604636905967155823 4634082982324254802 4598864005370638961 4605946136549366684 4634409493297239163 4598561999277980001 4634082982324254802 4598864005370638961 4605946136549366684 4634082982324254802 4598864005370638961 4605946136549366684 4635151648985832926 4590746038978003651 4634164140942539708 4593469029533764589 4631938143001719603 4606559425708530434 4629937325042268023 4626078772236526114 4624314862382472670 4633467490375180834 4597902520173332399 4633756471351270441 4595931221242756689 4594710912139606804 4634265941059116728 4600414962478069491 4633756471351270441 4595931221242756689 4594710912139606804 4633756471351270441 4595931221242756689 4594710912139606804 4635218499292801707 4585854941007012094 4634164140942539708 4595921724591340684 4604521200838389388 4632268876099354624 4606852837174753780 4630146085649995093 4626482219703144721 4625337554797854720 4633333789761243273 4598264366446029135 4635020293996701286 4596583947676938842 4635138513486919762 4594470258251826289 4635020293996701286 4596583947676938842 4635020293996701286 4596583947676938842 4635489418957885713 4579884532649699682 4602187517395115585 4634460862480488858 4592323074050699050 4603157925515984199 4632322825469890833 4606864117862291132 4630122629401935872 4626266422220999885 4624708927349867588 4633777112849562556 4597080788767202305
+pins	S/l11_l13_pin.rs::BITS_NO_CARRY	3 11 5 4638131999864237588 4590921421745458339 4638627395823248343 4576918229304087675 4597991399152322518 4638131999864237588 4590921421745458339 4638131999864237588 4590921421745458339 4638738695720289348 4576820752580366643 4600427019358961664 4637016420706541022 4591988435294773255 4635322879596665242 4602977979202064595 4633089844781427371 4629813006927554150 4624765222345209719 4634818570263391983 4603871986948272233 4638676653944172708 4584972051160788389 4606299360049552605 4638440214963735757 4587920869624494364 4638676653944172708 4584972051160788389 4606299360049552605 4638676653944172708 4584972051160788389 4606299360049552605 4638600890262941423 4587222875836092783 4636859263844544239 4594236439040195503 4635356891156351113 4602701379343001819 4632885775423312145 4607164036760722018 4629742638183376486 4624774604844433408 4634979245562597649 4604233517909463572 4638437400213968650 4585925428558828666 4605946136549366684 4638488065709776568 4582566273072060556 4600029642921252503 4638437400213968650 4585925428558828666 4605946136549366684 4638437400213968650 4585925428558828666 4605946136549366684 4638925759298561638 0 0 4637057469140644659 4590984931401514972 4635380347404410334 4602804503077953377 4633045277910114850 4607177678168830703 4629798933178718618 4624493129867722752 4635131711174982588 4603208585375482389 4638617544199063470 4582238859918974834 4604237757505198238 4638533101706050273 4584236046777348900 4605277049726899121 4638617544199063470 4582238859918974834 4604237757505198238 4638617544199063470 4582238859918974834 4604237757505198238 4638726967596259738 4565544465609643084 0 4636892102591827149 4594663713959546187 4635488246145482752 4602204861161140172 4633068734158174071 4607155370153606774 4629820043801971917 4624830899839775539 4635014429934686481 4604001605507896839 4638773059123696108 4560825366635617102 0 4638361401970256773 4585324948608512600 4606122748299459644 4638773059123696108 4560825366635617102 0 4638773059123696108 4560825366635617102 0 4638799681965243324 4568377770948211355 0 4637161849444508194 4590090878043391488 4606181618882823964 4635433123962543582 4602503388728868773 4633092190406233293 4607149392402750025 4629742638183376486 4624464982370051686 4635222017730010590 4603343123173585045
+pins	S/l11_l13_pin.rs::BITS_PRODUCTION	3 11 5 4635657834818950922 4601712046452638045 4635919606547291832 4600216851376351040 4635657834818950922 4601712046452638045 4635657834818950922 4601712046452638045 4636053541723709986 4598438960064822281 4634887766195166686 4604849233277293034 4633148485401575424 4630760639349146692 4626801224676750131 4624089682401104145 4633303296638766285 4635735240437546353 4602337931323929020 4635930865546360259 4601564697910983566 4635735240437546353 4602337931323929020 4635735240437546353 4602337931323929020 4636229463584154146 4595913121482687468 4634866655571913387 4604699445220051923 4633183669773664256 4630751256849923004 4626960727163552836 4623517349948459145 4633408849755032781 4607179355126801509 4635780276433820058 4602125141336105480 4635760573185450312 4602432445781267233 4635780276433820058 4602125141336105480 4635780276433820058 4602125141336105480 4635952679857055334 4599237593129486947 4634851409010674893 4604887072320425426 4632937379169042432 4630732491851475627 4627002948410059435 4624164742394893653 4633392430381391326 4636065973535181373 4600173824860226030 4635731018312895693 4601958243232267631 4636065973535181373 4600173824860226030 4636065973535181373 4600173824860226030 4635694661128403900 4601329866647131328 4634983936812209493 4604605963777784502 4633071079782979994 4630781749972399991 4626838754673644885 4623667469936038161 4633249347268230076 4635653612694300262 4601375777680461048 4635778869058936504 4600856362523437651 4635653612694300262 4601375777680461048 4635653612694300262 4601375777680461048 4636021875788830037 4598945371914051919 4634872519633928192 4605061146899156859 4633007747913220096 4630788786846817758 4626956035913940992 4623639322438367095 4633436997252703846
+pins	S/l11_l13_pin.rs::NAMES	11
+pins	S/l11_l13_pin.rs::ONE	1.0f64
+pins	S/l11_l13_pin.rs::SEEDS	5 0x5EED_1234 0x1111_1111 0x2222_2222 0xA5A5_A5A5 0x00FF_00FF
+pins	S/l11_l13_pin.rs::_	assert!:0
+pins	S/l11_l13_pin.rs::check_vector	3 11 5 assert_eq!:0 assert_eq!:0.0
+actors	S/main.rs::main	args:1 carry:2 1 2 1 2 >:1 0 1 2 2 artifact.+:1 artifact:2 reward_arm:2 2 curve_impl:2 1
+actors	S/main.rs::print_clustering_report	eprintln!:1.5
+actors	S/main.rs::print_failure_confirmation_report	1
+actors	S/main.rs::print_gf7_seal_report	eprintln!:1.0 eprintln!:-1 1
+actors	S/main.rs::print_summary	old_under:0.0 eprintln!:-1.0 eprintln!:-1.0 eprintln!:-1.0 eprintln!:-1.0 eprintln!:-1.0
+actors	S/main.rs::print_timing_cluster_report	eprintln!:24.0 1
+selection	S/market_bond.rs::IndexedBonds::from_incumbents	payout_atomic.vec!:0 posted:0.
+selection	S/market_bond.rs::MarketBond::parse	<=:0.
+selection	S/market_bond.rs::MarketBond::quote	0. >:0.
+selection	S/market_entry.rs::Timing::blocks	assert!:2 assert!:1 request.+:1 request:0 request.-:1 request:1 +:1
+selection	S/market_entry.rs::Wallet::new	new_posts:0
+selection	S/market_entry.rs::draw	count:0 +=:1 1 reserve.-:1
+selection	S/market_entry.rs::named_list	<=:0.
+selection	S/market_entry.rs::pick	>:0 width:5 rank.-:1
+selection	S/market_entry.rs::post_wallet_bonds	changes:0 +=:1 <=:0. candidates.>:0 +=:1
+pins	S/market_entry.rs::tests::entrant	actor.reservation:0. w.vec!:0. w.wallet:42
+pins	S/market_entry.rs::tests::post	0 10.
+selection	S/market_entry.rs::weighted_index	total:0u64
+legacy	S/metrics.rs::N_BANDS	5
+legacy	S/metrics.rs::churn_rate	==:0 0.0
+legacy	S/metrics.rs::coverage_with_r	min_r:0 mean_r.>:0 mean_r:0.0 under:0usize deep_n:0usize deep_r_sum:0usize deep_under:0usize hot_n:0usize hot_r_sum:0usize 0 +=:1 +=:1 +=:1 +=:1 frac_under_target.>:0 frac_under_target:0.0 deep_mean_r.>:0 deep_mean_r:0.0 deep_frac_under_target.>:0 deep_frac_under_target:0.0 hot_mean_r.>:0 hot_mean_r:0.0 actor_counts:0 max_actor_share.>:0.0 max_actor_share:0.0 max_actor_share:0.0 whale_shard_share.>:0.0 whale_shard_share:0.0 m:1 ==:0 0 band_n:0usize band_r_sum:0usize band_under:0usize band_actor_counts.vec!:0.0 0 band.-:1 +=:1 +=:1 0 +=:1.0 bonded.>:0.0 bands:0 bands.hi.+:1.0 bands.colo.>=:1 bands.mean_r.>:0 bands.mean_r:0.0 bands.frac_under.>:0 bands.frac_under:0.0 bands.whale_share.>:0.0 bands.whale_share:0.0 r_target_deepest:1.0 bond_deepest:1.0 deep_bond_demand:0.0 capital_coverage.>:0.0 colocated_coverage.>:0 colocated_coverage.>:0
+legacy	S/metrics.rs::gini	==:0 0.0 <=:0.0 0.0 weighted:0.0 +:1.0 2.0 +:1.0
+actors	S/model.rs::World::advance_epoch	>=:1.0 shard.age:0.0 bonds.payout_atomic[s]:0 row[s]:0. 0 self.locks[a][s]:0 self.inflight[a][s]:0 0 *l:1 *f:1 *f:0 e.1:1 >:0
+actors	S/model.rs::World::append_shard	0 0. 0 0 0
+actors	S/model.rs::World::deactivate	0. self.below_streak[a]:0 *l:0 *f:0
+actors	S/model.rs::World::fetch_complete	==:0
+actors	S/model.rs::World::freeze_blocks_recoverage	required.>:0. 0 sufficient.+:1e-9
+actors	S/model.rs::World::new	locks.vec!:0u32 inflight.vec!:0u32 below_streak.vec!:0u32
+actors	S/model.rs::World::release_exit	>:0 >:0.0
+actors	S/model.rs::World::replication	r.vec!:0usize +=:1
+actors	S/model.rs::World::seated_counts	r.vec!:0usize +=:1
+actors	S/model.rs::World::tick_releases	e.1:1 >:0
+actors	S/model.rs::bond_age	deep_mid.+:1.0 deep_mid./:2.0 factor:1.0 factor:0.05
+actors	S/model.rs::bond_duration	d:1.0 1
+actors	S/model.rs::fetch_latency	<=:0.0 0 1.0
+actors	S/model.rs::g_age	1.0
+actors	S/model.rs::r_target	1
+pins	S/model.rs::tests::one_actor_world	shards.vec!:1.0 shards.vec!:1.0 actors.vec!:100.0 actors.vec!:0.0
+actors	S/participation.rs::admit_entrants	admitted:0usize 0 world.below_streak[a]:0 +=:1
+actors	S/participation.rs::bonded_active_count	0 >:0.0
+actors	S/participation.rs::committed_bond_capital	<=:0.0 0.0 cap:0.0
+actors	S/participation.rs::flow_cost	shards:0.0 bonded:0.0 +=:1.0 +=:1.0 0.0 fiat:1
+actors	S/participation.rs::process_exits	0 strike.<=:0.0 +=:1 world.below_streak[a]:0
+actors	S/participation.rs::slash_exit	world.actors[a].capital:0.0
+legacy	S/retrieval.rs::r_target_for_availability	<=:0.0 0 <=:0.0 >=:1.0 1 1.0 1.0
+legacy	S/retrieval.rs::serving_availability	q:1.0 avail.vec!:0.0_f64 ==:0 0 avail[s]:1.0 distinct:0usize 0 ==:0 +=:1 *av:1.0
+legacy	S/retrieval.rs::serving_durability	q:1.0 dur.vec!:0.0_f64 ==:0 *d:1.0 distinct:0usize 0 +=:1 *d_out:1.0
+actors	S/reward.rs::age_milli	0.0 1.0
+actors	S/reward.rs::age_weight_milli	0.0
+actors	S/reward.rs::cap_f64_to_milli	<=:0.0 0 <=:0.0 0
+actors	S/reward.rs::evaluate_production	raw_work:0 raw_work:0u64 shard_payout_atomic.vec!:0 paid:0u64 rewards:0 rewards.>:0 rewards.cumulative:0u64 rewards.allocated:0u64 price.>:0 price:0.0 pseudonyms.vec!:1
+actors	S/reward.rs::evaluate_registered	raw:0 capped.vec!:0.0 pseudonyms.vec!:1usize 0 price.>:0.0 price:0.0 dust_atomic:0
+actors	S/reward.rs::purse_atomic	atomic:0.0
+actors	S/reward.rs::raw_work	w:0.0 rs:1 1.0
+actors	S/reward.rs::shard_value	1.0
+actors	S/reward.rs::split_decision	<=:0.0 <=:0.0 1 0.0 m_full:1.0 split_cost:1 1 0.0
+pins	S/reward.rs::tests::production	cap:8.0 pseudonym_cost:0.05
+pins	S/reward.rs::tests::world	actors.storage_capacity:64 actors.capital:100.0 actors.reservation:0.0
+actors	S/reward.rs::work_f64_to_milli	<=:0.0 0 <=:0.0 0
+mechanics	S/rng.rs::GOLDEN_INCREMENT	0x9E37_79B9_7F4A_7C15
+mechanics	S/rng.rs::STAFFORD_MIX_1	0xBF58_476D_1CE4_E5B9
+mechanics	S/rng.rs::STAFFORD_MIX_2	0x94D0_49BB_1331_11EB
+mechanics	S/rng.rs::SplitMix64::below	==:0 0
+mechanics	S/rng.rs::SplitMix64::gaussian	u1:1e-12 -:2.0
+mechanics	S/rng.rs::SplitMix64::next_u64	z.>>:30 z.>>:27 >>:31
+mechanics	S/rng.rs::SplitMix64::poisson	<=:0.0 0 >:30.0 0.0 k:0u64 p:1.0 +=:1 -:1
+mechanics	S/rng.rs::SplitMix64::shuffle	1 j.+:1
+mechanics	S/rng.rs::SplitMix64::unit	>>:11 1u64 <<:53
+actors	S/scenarios.rs::BASELINE_BOND_CARRY	0.03
+actors	S/scenarios.rs::BASELINE_BOND_RATE	2.0
+actors	S/scenarios.rs::BASELINE_CAPITAL_RICH	10 100.0
+actors	S/scenarios.rs::BASELINE_DEEP_THRESHOLD	0.5
+actors	S/scenarios.rs::BASELINE_OPERATING_COST	0.0
+actors	S/scenarios.rs::BASELINE_STORAGE_RICH	22 20.0
+actors	S/scenarios.rs::BASELINE_STORAGE_UNIT_COST	0.03
+sla	S/scenarios.rs::BASELINE_TRANSPORT_U_BASE	0.9
+sla	S/scenarios.rs::BASELINE_TRANSPORT_U_K	0.07
+actors	S/scenarios.rs::CapitalCarry::rate	0.
+actors	S/scenarios.rs::ExtinctionScan::new	ss_open.vec!:0
+actors	S/scenarios.rs::ExtinctionScan::scan	ev.market:0 ev.bands:0 0 >:0 +=:1 band.-:1 +=:1
+actors	S/scenarios.rs::ExtinctionScan::sole_source_open	>:0
+actors	S/scenarios.rs::ExtinctionScan::sole_source_tick	0 open:0usize max_open:0u32 ==:0 +=:1 +=:1 self.ss_open[s]:0
+actors	S/scenarios.rs::MarketSample::capture	all_under:0 deep:0 deep_under:0 serving_deep_under:0 oldest:0 oldest_under:0 serving_oldest_under:0 oldest_deep:0 deep_oldest_serving_under:0 oldest_lo.-:1 +=:1 +=:1 +=:1 fraction:1 largest:0 largest:0 frozen:0 oldest_min:0 oldest_serving_min:0 freeze_harm_co.>:1e-9 freeze_harm_co:0.0
+actors	S/scenarios.rs::SimConfig::arm_defaults	exit_cooldown_epochs:0
+actors	S/scenarios.rs::baseline	n_shard:240 n_actors:80 age_skew:1.0 storage_scale:1.0 frac_storage_rich:0.5 whale_storage:150 whale_capital:600.0 budget:100.0 cap:8.0 pseudonym_cost:0.05 bond_age_scale:0.0 deep_shard_size:1.0 epoch_aging:0.0 bond_dur_base:0.0 bond_dur_age_scale:0.0 lock_anticipation:0.0 fetch_latency_per_unit:0.0 acq_rate:0 reseed_rate:0 release_cooldown_epochs:0 dodge_pref:0.0 init_active_frac:1.0 entry_per_epoch:0 participation_patience:1 reservation_lo:0.0 reservation_hi:0.0 n_shard_genesis:0 shard_growth_per_epoch:0 budget_decay:0.0 budget_floor:0.0 share_gain:0.0 budget_ceiling:0.0 price_coupling:0.0 token_price:1.0 price_decay:0.0 price_floor:1.0 shock_at:0 shock_price_mult:1.0 shock_price_relax:0.0 shock_rho_mult:1.0 shock_rho_relax:0.0 shock_exit_frac:0.0 shock_exit_domains:0 aftershock_at:0 shock_exit_top_deep:0.0 retr_uptime:0.9 retr_avail_target:0.999 retr_n_domains:0 dur_survival:0.999 dur_target:0.999 read_hot:0.6 read_decay:4.0 read_cold:0.01 freeride_benefit:0.1 freeride_penalty:1.0 blocks_per_sim_epoch:2000 ta1_lapse_at_settlement:0 ta1_lapse_span_settlement:0 r_target_hot:3.0 r_target_deep:6.0 epochs:40 churn_window:20 seed:0x5EED_1234
+legacy	S/scenarios.rs::build_scenarios	0.5 2.0 8.0 0.0 2.0 3.0 4.0 5.0 25 80 200 0.2 0.5 0.8 4.0 8.0 16.0 2.5 1.0 0.4 0.7 1.0 1.3 1.6 2.0 1.0 1.3 1.6 2.0 c.age_weight:0.0 0.0 1.0 3.0 c.frac_storage_rich:0.6 c.storage_rich_capital:8.0 cw.frac_storage_rich:0.6 cw.storage_rich_capital:8.0 dyn_base.c.epoch_aging:0.05 dyn_base.c.epochs:80 dyn_base.c.bond_dur_base:4.0 0.0 2.0 4.0 ca.lock_anticipation:0.25 surplus_base.c.age_weight:4.0 surplus_base.c.budget:300.0 surplus_base.c.storage_scale:1.6 0.0 2.0 4.0 ca.lock_anticipation:0.25 0.90 1.00 1.15 1.30 c.age_weight:4.0 c.budget:150.0 lean_base.c.epochs:80 lean_base.c.bond_dur_base:4.0 lean_base.c.age_weight:3.0 lean_base.c.budget:120.0 lean_base.c.storage_scale:1.0 0.05 0.10 0.20 0.0 4.0 0.06 0.08 0.10 0.12 0.14 0.0 2.0 4.0 0.0 2.0 4.0 c.epoch_aging:0.10 c.storage_scale:0.85 lag_base.c.epochs:120 lag_base.c.churn_window:40 lag_base.c.epoch_aging:0.05 0.0 1.0 2.0 3.0 4.0 6.0 0.0 4.0 0.0 1.0 2.0 4.0 8.0 c.fetch_latency_per_unit:2.0 0.0 4.0 c.fetch_latency_per_unit:2.0 c.acq_rate:1 0.10 1.0 0.10 0.85 0.0 4.0 c.fetch_latency_per_unit:2.0 2.0f64 1.0 0.5 1.0f64 0.5 0.25 c.frac_storage_rich:0.6 c.storage_rich_storage:22 c.storage_rich_capital:6.0 c.capital_rich_storage:3 c.capital_rich_capital:100.0 l11_base.c.n_actors:240 l11_base.c.entry_per_epoch:6 l11_base.c.participation_patience:3 l11_base.c.epochs:160 l11_base.c.churn_window:50 0.0_f64 1.0_f64 c.reservation_lo:0.02 c.reservation_hi:0.02 0.0_f64 0.01 0.02 0.03 0.05 0.10 0.20 c.init_active_frac:0.0 50.0_f64 100.0 200.0 c.init_active_frac:0.0 c.reservation_lo:0.02 c.reservation_hi:0.02 c.init_active_frac:0.0 c.reservation_lo:0.0 c.reservation_hi:0.05 l12_base.c.epoch_aging:0.05 l12_base.c.n_shard_genesis:6 l12_base.c.shard_growth_per_epoch:6 l12_base.c.init_active_frac:0.0 l12_base.c.reservation_lo:0.02 l12_base.c.reservation_hi:0.02 l12_base.c.epochs:200 l12_base.c.churn_window:60 3usize 6 12 l13_base.c.epoch_aging:0.05 l13_base.c.init_active_frac:1.0 l13_base.c.reservation_lo:0.02 l13_base.c.reservation_hi:0.02 l13_base.c.budget:200.0 l13_base.c.budget_decay:0.02 l13_base.c.epochs:200 l13_base.c.churn_window:60 100.0_f64 80.0 60.0 40.0 20.0 c.budget_floor:40.0 c.price_coupling:0.10 c.budget_floor:40.0 c.price_coupling:0.10 c.share_gain:8.0 c.budget_ceiling:200.0 c.c.init_active_frac:0.0 c.c.reservation_lo:0.02 c.c.reservation_hi:0.02 c.c.budget_floor:80.0 70.0_f64 110.0 200.0 c.budget_floor:40.0 c.price_coupling:0.10 c.share_gain:8.0 l11_coloc_base.c.frac_storage_rich:0.5 l11_coloc_base.c.storage_rich_storage:22 l11_coloc_base.c.storage_rich_capital:8.0 l11_coloc_base.c.capital_rich_storage:3 l11_coloc_base.c.capital_rich_capital:100.0 l11_coloc_base.c.init_active_frac:0.0 0.005_f64 0.01 0.015 0.02 0.03 100.0_f64 200.0 400.0 c.reservation_lo:0.01 c.reservation_hi:0.01 l13_fiat_base.c.budget_floor:100.0 l13_fiat_base.c.price_coupling:0.0 l13_fiat_base.c.token_price:1.0 c.price_decay:0.02 c.price_floor:0.25 c.price_decay:0.02 c.price_floor:0.25 c.share_gain:8.0 c.budget_ceiling:400.0 l15_base.c.init_active_frac:0.0 l15_base.c.reservation_lo:0.01 l15_base.c.reservation_hi:0.01 l15_base.c.retr_uptime:0.9 l15_base.c.retr_avail_target:0.999 l15_base.c.retr_n_domains:0 1usize 2 3 6 0.95_f64 0.90 0.80 0.50 0.5_f64 1.0 2.0 4.0 0.001_f64 0.01 0.05 0.1 l16_base.c.init_active_frac:0.0 l16_base.c.reservation_lo:0.01 l16_base.c.reservation_hi:0.01 l16_base.c.transport_u_base:0.9 l16_base.c.transport_u_k:0.07 l16_base.c.retr_avail_target:0.999 l16_base.c.retr_n_domains:0 l16_base.c.epochs:120 l16_base.c.churn_window:40 l16_base.c.epoch_aging:0.05 0.0 1.0 2.0 3.0 4.0 6.0 0.0 4.0 c.fetch_latency_per_unit:6.0 c.fetch_latency_per_unit:4.0 c.retr_n_domains:3 l15d_base.c.init_active_frac:0.0 l15d_base.c.reservation_lo:0.01 l15d_base.c.reservation_hi:0.01 l15d_base.c.dur_survival:0.999 l15d_base.c.dur_target:0.999 l15d_base.c.retr_n_domains:0 l15d_base.c.epochs:120 l15d_base.c.churn_window:40 l15d_base.c.epoch_aging:0.05 6_usize 3 2 1 0.99_f64 0.999 0.9999 c.retr_n_domains:2 l16d_base.c.transport_u_base:0.9 l16d_base.c.transport_u_k:0.07 l16d_base.c.retr_n_domains:0 0.0 1.0 2.0 3.0 4.0 6.0 c.fetch_latency_per_unit:4.0 c.retr_n_domains:3 c.retr_avail_target:0.999 c.fetch_latency_per_unit:6.0 c.retr_n_domains:3 gate4_fine_base.c.init_active_frac:0.0 gate4_fine_base.c.reservation_lo:0.02 gate4_fine_base.c.reservation_hi:0.02 gate4_fine_base.c.bond_age_scale:0.0 gate4_fine_coloc_base.c.frac_storage_rich:0.5 gate4_fine_coloc_base.c.storage_rich_storage:22 gate4_fine_coloc_base.c.storage_rich_capital:8.0 gate4_fine_coloc_base.c.capital_rich_storage:3 gate4_fine_coloc_base.c.capital_rich_capital:100.0 gate4_fine_coloc_base.c.reservation_lo:0.015 gate4_fine_coloc_base.c.reservation_hi:0.015 0.5 0.75 1.0 1.25 1.5 1.75 2.0 2.25 2.5 2.75 3.0 3.5 4.0 4.5 5.0 5.5 6.0 6.5 7.0 7.5 ta1_hygiene_base.c.epoch_aging:0.05 ta1_hygiene_base.c.epochs:800 ta1_hygiene_base.c.churn_window:120 ta1_hygiene_base.c.bond_dur_base:2.0 ta1_hygiene_base.c.bond_dur_age_scale:2.0 ta1_hygiene_base.c.fetch_latency_per_unit:2.0 ta1_hygiene_base.c.blocks_per_sim_epoch:2000 ta1_hygiene_base.c.ta1_lapse_actor:0 ta1_hygiene_base.c.ta1_rotation_actor:1 ta1_hygiene_base.c.ta1_lapse_at_settlement:30 ta1_hygiene_base.c.ta1_lapse_span_settlement:15 ta1_hygiene_base.c.entry_per_epoch:8 c.epoch_aging:0.0 c.fetch_latency_per_unit:0.0 c.bond_dur_base:0.0 c.bond_dur_age_scale:0.0 c.settlement_epoch_blocks:20_000 c.ta1_pinned_portfolio.vec!:7 c.ta1_pinned_portfolio.vec!:53 c.ta1_pinned_portfolio.vec!:211 c.ta1_portfolio_actor:0 c.ta1_shared_portfolio.vec!:0 c.ta1_shared_portfolio.vec!:1 c.ta1_shared_portfolio.vec!:2 c.ta1_shared_portfolio.vec!:3 c.ta1_shared_portfolio.vec!:4 c.ta1_shared_portfolio.vec!:5 c.ta1_shared_portfolio.vec!:6 c.ta1_shared_portfolio.vec!:7 c.ta1_shared_portfolio.vec!:8 c.ta1_shared_portfolio.vec!:9 c.ta1_shared_portfolio_actors:0 c.ta1_shared_portfolio_actors:110 1.5_f64 2.0 2.5 3.0 3.5 4.0 100.0_f64 130.0 160.0 200.0 2.0_f64 2.5 3.0 c.budget:130.0 swan_base.c.epoch_aging:0.05 swan_base.c.init_active_frac:1.0 swan_base.c.reservation_lo:0.02 swan_base.c.reservation_hi:0.02 swan_base.c.budget:100.0 swan_base.c.epochs:240 swan_base.c.churn_window:60 swan_base.c.shock_at:120 swan_servo.c.budget_decay:0.0 swan_servo.c.budget_floor:100.0 swan_servo.c.share_gain:8.0 swan_servo.c.budget_ceiling:130.0 c.shock_price_mult:0.25 c.shock_price_mult:0.25 c.shock_price_mult:0.25 c.budget_ceiling:400.0 c.shock_price_mult:0.25 c.shock_price_relax:0.05 c.shock_rho_mult:3.0 c.shock_rho_relax:0.05 c.shock_rho_mult:2.0 0.30_f64 0.50 c.name.format!:100.0 c.shock_price_mult:0.25 c.shock_rho_mult:2.0 c.shock_rho_relax:0.02 c.shock_exit_frac:0.30 c.budget_decay:0.0 c.budget_floor:100.0 c.price_coupling:0.10 c.shock_price_mult:0.25 c.shock_rho_mult:2.0 c.shock_rho_relax:0.02 c.shock_exit_frac:0.30 c.price_coupling:0.10 3usize 2 c.budget_floor:80.0 c.epochs:240 c.shock_at:150 c.shock_exit_frac:0.30 c.shock_exit_frac:0.50 c.aftershock_at:123 c.shock_exit_frac:0.50 c.shock_rho_mult:2.0 c.shock_rho_relax:0.02 0.30_f64 0.50 c.name.format!:100.0 3usize 12 c.shock_price_mult:0.25 c.shock_price_relax:0.05 c.shock_price_mult:0.25 c.budget_ceiling:400.0 c.reseed_rate:3 0.0_f64 2.0 0u32 1 2 4 0.0 4.0 c.epochs:120 c.churn_window:40 c.epoch_aging:0.05 140.0_f64 160.0 180.0 0u32 2 4 c.epochs:120 c.churn_window:40 c.epoch_aging:0.05 c.fetch_latency_per_unit:0.0 c.bond_dur_age_scale:4.0 0x5EED_1234_u64 0x5EED_2222 0x5EED_9999 3.0_f64 4.0 5.0 6.0 7.0 8.0 c.name.format!:0xffff c.epochs:120 c.churn_window:40 c.epoch_aging:0.05 c.fetch_latency_per_unit:0.0 c.release_cooldown_epochs:2 c.bond_dur_age_scale:4.0 0.0_f64 2.0 0.0_f64 1.0 0u32 2 c.epochs:120 c.churn_window:40 c.epoch_aging:0.05 c.bond_dur_base:0.0 c.bond_dur_age_scale:0.0 c.bond_dur_age_scale:4.0
+actors	S/scenarios.rs::build_world	shards:0 shards:0.0 shards:0 scale:1 draw_reservation:0.0 0 0
+actors	S/scenarios.rs::run_observed	assert!:0.0 assert!:1.0 assert!:0.0 assert!:1.0 price:1.0 old_lo.-:1 bonded_active_peak:0usize signal:0.0_f64 rho_shock:1.0_f64 deep_extinct_total:0usize slashed_capital:0.0_f64 slash_exits:0usize reward_dust_atomic_max:0u64 shock_deep_extinct:0usize shock_extinct_bands:0usize sole_source_shard_epochs:0usize sole_source_max_window:0u32 0 >:0 >:0 0 0.0 res_add.base_budget:1.0 res_add.budget_eff:1.0 res_add:0.0 shock_now.>:0 shock_now.>:0 >:0.0 active_idx:0 >:0 x:0.0_f64 0 i.-:1 +=:1 >:0 0 ==:0 +=:1 >:0.0 ranked:0 ranked.deep_held:0 +=:1 >:0.0 >:0 >:0.0 >:0 !=:1.0 >:0.0 rho_shock:1.0 rho_shock.-:1.0 rho_shock:1.0 >:0.0 tok_price:1.0 admitted:0 old_changes:0usize old_held:0usize +=:1 +=:1 price.==:0.0 price.>:0.0 0.0 frozen_total:0 capital_total:0 >:0.0 0.0 deep_n:0usize harm_causal:0usize +=:1 +=:1 dn:1 >:0 dn:0usize under:0usize sum:0.0_f64 0 +=:1 +=:1 >:0 0.0 >:0 1.0 0.0 1.0 dn:0usize under:0usize sum:0.0_f64 0 +=:1 +=:1 >:0 0.0 >:0 1.0 0.0 1.0 >:0.0 tok_price:1.0 exit_count:0 serving_end.>:0 end_counts.>:0 signal:0.75 signal:0.25 total_held:0 old_held_mean.>:0 old_held_mean:0.0 oldest_churn.>:0.0 oldest_churn:0.0 oldest_under_max:0.0_f64 oldest_under_var.>:0 oldest_under_var:2 oldest_under_var:0.0 serving_deep_under.>:0 serving_deep_under:0.0 serving_oldest_under_max:0.0_f64 committed_deep_under.>:0 committed_deep_under:0.0 frozen_capital_frac.>:0 frozen_capital_frac:0.0 freeze_harm_co:0.0_f64 freeze_harm_causal.>:0 freeze_harm_causal:0.0 oldest_min_serving_r_worst:0 oldest_min_committed_r_worst:0 r_target_deepest:1.0 pool:1 active_frac.>:0 active_frac:0.0 bonded_active.>:0 bonded_active:0.0 retr_under_deep.>:0 retr_under_deep:0.0 retr_avail_deep.>:0 retr_avail_deep:1.0 r_target_avail:0.0 transport_u_eff:0.0 dur_under_deep.>:0 dur_under_deep:0.0 dur_avail_deep.>:0 dur_avail_deep:1.0 r_target_dur:0.0 n:1 max_age:0.0_f64 credited_sum:0.0_f64 deep_credited:0.0_f64 deep_share.>:0.0 deep_share:0.0 0.0 0.0 0.0 0.0 boot_deep_under_peak:0.0_f64 boot_oldest_under_peak:0.0_f64 fee_budget_end.>:0 half./:2 fee_deep_under_peak:0.0_f64 >:0 peak:0.0_f64 last_breach.>=:0.10 recovery:0.0 recovery.>=:0.10 recovery.-:1.0 recovery.+:1 trough:0 0.0 0.0 0.0 gini_actor_window.>:0 max_actor_share_window.>:0 max_actor_share_window:0.0_f64 covered.<:0.05 covered.>=:1 whale_band4_share:0.0 spread.<:0.20 spread.<:0.20 spread_windowed.<:0.20 spread_windowed.<:0.20 deep_history.<:0.10 churn_stable.<:0.05 sole_source_clean.==:0 deep_margin.>=:0.0 pre_exit_oldest_under_max:0.0 pre_exit_deep_under:1
+legacy	S/standoff.rs::HOMEOSTASIS_FREE_FRAC_EPOCH	0.10
+legacy	S/standoff.rs::SHARED_TRIGGER_CLUSTER_BLOCKS	3.0
+legacy	S/standoff.rs::TARGET_ANON_SET	10.0
+legacy	S/standoff.rs::THIN_COVER_THRESHOLD	2.0
+legacy	S/standoff.rs::blocks_to_minutes	/:60.0
+legacy	S/standoff.rs::build_configs	trials:200_000u64 seed:0xA5A5_0001u64 rates:0.005_f64 rates:0.02 rates:0.05 rates:0.10 entry_rate:0.002_f64 0u64 5 10 30 60 120 300 600 1200 net_funding_rate_per_block:0.02 +=:1 window_blocks:300 +=:1 +=:2 window_blocks:300 net_funding_rate_per_block:0.05 +=:1
+legacy	S/standoff.rs::recommendation	funding_spend_interval_minutes.>:0.0 funding_spend_interval_minutes./:60.0
+legacy	S/standoff.rs::recommended_window_blocks	<=:0.0 -:1.0
+legacy	S/standoff.rs::run	assert!:0 link_sum:0.0 thin:0u64 0 set:1.0 1.0 +=:1 p05:0.05
+legacy	S/standoff.rs::run_full_report	recommendations:0.005_f64 recommendations:0.02 recommendations:0.05 recommendations:0.10
+legacy	S/timing_cluster.rs::deepest_retention_epochs	boundary_epoch.+:10
+legacy	S/timing_cluster.rs::offline_burst_survives	==:0 oldest:0u64 >:0
+legacy	S/timing_cluster.rs::slow_emitter_survives	oldest:0u64 epochs_since_emit:0u64 >:0 +=:1 epochs_since_emit:0 ==:0 +=:1 +=:1 *:8
+legacy	S/timing_cluster.rs::verify	seb_days./:86_400.0 constants.deepest_retention_days./:86_400.0 constants.archival_reorg_depth_days./:86_400.0 f4_slow_emitter.-:1 f4_slow_emitter:1
+legacy	S/timing_cluster.rs::verify_f4_offline_burst	worst:0u64 0
+legacy	S/transport.rs::effective_uptime	<=:0.0 0.0 <=:0.0 <=:0.0 1.0 1.0 1.0
+legacy	S/wallclock_leg.rs::NEGATIVE_CONTROL_TOL	0.05
+legacy	S/wallclock_leg.rs::POSITIVE_CONTROL_MIN	0.80
+legacy	S/wallclock_leg.rs::RATIO_BOUND	2.0
+legacy	S/wallclock_leg.rs::SEED	0x1E9B_0B57_2026_0711
+legacy	S/wallclock_leg.rs::TICK_MS	60_000
+legacy	S/wallclock_leg.rs::TRIALS	1_000
+legacy	S/wallclock_leg.rs::circular_mean	0.0f64 0.0f64
+legacy	S/wallclock_leg.rs::grade_row	baseline:1.0 baseline.-:1 ratio.-:1 gate_relevant.==:2 group.!=:2 group.!=:10
+legacy	S/wallclock_leg.rs::p_link	hits:0
+legacy	S/wallclock_leg.rs::persona_phases	0 d.>:0 d.-:1 d:0
+legacy	S/wallclock_leg.rs::run_controls	n:10usize baseline:1.0 baseline.-:1 pos.wallet_size:2 pos.posts:4 pos.dispersal_ms:0 neg.wallet_size:2 neg.posts:52
+legacy	S/wallclock_leg.rs::run_with	ceiling./:2 ceiling.==:52 ceiling.==:10 ceiling.==:2
+legacy	S/wallclock_leg.rs::sweep	0 /:4 /:2 2 1usize 4 12 52 n:10 wallet_size:2 20usize 50 1usize 4 12 52 wallet_size:2 n:10 wallet_size:5 posts:52
+pins	S/wallclock_leg.rs::tests::small	200 0x1E9B_7E57
+legacy	S/wallclock_leg.rs::trial	0 probe:0 best:1usize 1 ==:1
+shipped	consensus_constants.archival_attestation_anchor_lag_blocks	4
+shipped	consensus_constants.archival_bond_floor_atomic	750000000
+shipped	consensus_constants.archival_bundle_section_budget_multiple	2
+shipped	consensus_constants.archival_count_cap_multiple	3
+shipped	consensus_constants.archival_draw_catch_up_permille	700
+shipped	consensus_constants.archival_draw_horizon_floor_blocks	200
+shipped	consensus_constants.archival_failure_window_m	11
+shipped	consensus_constants.archival_failure_window_n	13
+shipped	consensus_constants.archival_max_holdings_shards	4096
+shipped	consensus_constants.archival_reorg_depth_blocks	720
+shipped	consensus_constants.archival_reward_age_weight_milli	2000
+shipped	consensus_constants.archival_shard_length_bytes	3000000
+shipped	consensus_constants.archival_tree_bond_atomic	100000000000
+shipped	consensus_constants.block_weight_full_reward_zone_bytes	300000
+shipped	consensus_constants.block_weight_limit_multiple_scaled	2000000
+shipped	consensus_constants.block_weight_long_term_clamp_scaled	1700000
+shipped	consensus_constants.block_weight_long_term_window_blocks	100000
+shipped	consensus_constants.block_weight_max_bytes	4000000
+shipped	consensus_constants.block_weight_short_term_surge_factor	2
+shipped	consensus_constants.block_weight_short_term_window_blocks	100
+shipped	consensus_constants.bond_duration_age_scale	4
+shipped	consensus_constants.bond_duration_base_epochs	4
+shipped	consensus_constants.ct_type_fcmp_plus_plus_pqc	1
+shipped	consensus_constants.daa_ftl_seconds	540
+shipped	consensus_constants.daa_genesis_difficulty	400
+shipped	consensus_constants.daa_mtp_window	11
+shipped	consensus_constants.daa_target_seconds	120
+shipped	consensus_constants.daa_window_n	90
+shipped	consensus_constants.fcmp_reference_block_max_age	100
+shipped	consensus_constants.fcmp_reference_block_min_age	5
+shipped	consensus_constants.max_claim_age_w	26
+shipped	consensus_constants.max_settlement_epochs_per_emission	15
+shipped	consensus_constants.release_cooldown_epochs	2
+shipped	consensus_constants.segment_leaf_count	25992
+shipped	consensus_constants.settlement_epoch_blocks	10000
+shipped	economics_params.coin	1000000000
+shipped	economics_params.display_decimal_point	9
+shipped	economics_params.emission_curve_asymptote	4294967296000000000
+shipped	economics_params.emission_speed_factor_per_block	22
+shipped	economics_params.final_subsidy_per_minute	300000000
+shipped	economics_params.shekyl_burn_base_rate	500000
+shipped	economics_params.shekyl_burn_cap	900000
+shipped	economics_params.shekyl_escalation_asymptote_share	250000
+shipped	economics_params.shekyl_escalation_knee_n	2250000
+shipped	economics_params.shekyl_fixed_point_scale	1000000
+shipped	economics_params.shekyl_release_max	1300000
+shipped	economics_params.shekyl_release_min	800000
+shipped	economics_params.shekyl_staker_emission_decay	900000
+shipped	economics_params.shekyl_staker_emission_share	150000
+shipped	economics_params.shekyl_staker_pool_share	250000
+shipped	economics_params.shekyl_tx_volume_baseline	50
+shipped	economics_params.shekyl_tx_volume_window	720
+shipped	relay_policy.fee_decimal_places	6
+shipped	relay_policy.high_rung_factor	2
+shipped	relay_policy.relay_admission_slack_bp	0
+shipped	relay_policy.relay_floor_lookback	5
+shipped	relay_policy.relay_floor_reference_tx_weight	3000
+shipped	relay_policy.standard_rung_over_economy	4

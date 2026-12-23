@@ -23,5 +23,13 @@ publish = false
 # parses its config file with it), so the xtask adds no package.
 toml = { workspace = true }
 
+[dev-dependencies]
+# The two simulators' input census reads Rust syntax without building
+# either simulator. Reuse the parser features and packages already in the workspace.
+syn = { version = "2.0.117", features = ["full", "visit"] }
+quote = "1.0.45"
+proc-macro2 = "1"
+serde_json.workspace = true
+
 [lints]
 workspace = true
