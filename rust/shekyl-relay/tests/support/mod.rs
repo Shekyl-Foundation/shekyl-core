@@ -19,11 +19,10 @@ use std::time::{Duration, Instant};
 
 use shekyl_draw_rng::{RelayRng, SplitMix64};
 use shekyl_levin::{
-    notify, GetTxpoolComplement, NewTransactions, PeerlistEntry, PortableMap, Received,
-    ResponseTxpoolComplement, NOTIFY_GET_TXPOOL_COMPLEMENT, NOTIFY_NEW_TRANSACTIONS,
-    NOTIFY_RESPONSE_TXPOOL_COMPLEMENT,
+    GetTxpoolComplement, NewTransactions, PeerlistEntry, PortableMap, ResponseTxpoolComplement,
+    StemTransaction,
 };
-use shekyl_p2p_session::harness::{self, Loopback, Wire};
+use shekyl_p2p_session::harness::{self, Heard, Loopback, Wire};
 use shekyl_p2p_session::{
     AdvertisedTip, ClaimCarrier, Command, CoreSyncData, DialAim, DialEnd, DialOutcome, Direction,
     Endpoint, Established, Intervals, Owners, Parts, PeerOwner, PerConnector, ProbeArrival,
@@ -96,32 +95,51 @@ pub fn outbound_clearnet(last: u8) -> Endpoint {
     }
 }
 
-/// A 2002 carrying `blobs` with the given flag.
+/// What a peer relays `blobs` as: one fluff notice (2002) carrying them
+/// all, or one stem notice (2019) for each, since a stem notice carries
+/// one transaction.
 pub fn new_transactions(blobs: Vec<Vec<u8>>, fluff: bool) -> Vec<u8> {
-    let payload = NewTransactions {
-        txs: blobs,
-        padding: Vec::new(),
-        dandelionpp_fluff: fluff,
+    if fluff {
+        let payload = NewTransactions {
+            txs: blobs,
+            padding: Vec::new(),
+        }
+        .store()
+        .expect("a batch stores");
+        return harness::notice(Command::NewTransactions, &payload);
     }
-    .store()
-    .expect("a batch stores");
-    notify(NOTIFY_NEW_TRANSACTIONS, &payload)
+    blobs.into_iter().flat_map(stem_notice).collect()
 }
 
-/// A 2018 carrying `blobs`, saying whether `more` remain.
-pub fn refill_answer(blobs: Vec<Vec<u8>>, more: bool) -> Vec<u8> {
+/// A peer's stem notice (2019) of `blob`.
+pub fn stem_notice(blob: Vec<u8>) -> Vec<u8> {
+    let payload = StemTransaction { tx: blob }.store().expect("a stem stores");
+    harness::notice(Command::StemTransaction, &payload)
+}
+
+/// A 2018 carrying `blobs`, saying whether `more` remain: the reply to
+/// this node's request `request`.
+pub fn refill_answer(request: u32, blobs: Vec<Vec<u8>>, more: bool) -> Vec<u8> {
     let payload = ResponseTxpoolComplement { txs: blobs, more }
         .store()
         .expect("an answer stores");
-    notify(NOTIFY_RESPONSE_TXPOOL_COMPLEMENT, &payload)
+    harness::reply(request, Command::ResponseTxpoolComplement, &payload)
 }
 
-/// A 2010 naming `known`.
-pub fn txpool_complement(known: Vec<[u8; 32]>) -> Vec<u8> {
+/// A peer's 2010 naming `known`, and the id it went under.
+pub fn txpool_complement(known: Vec<[u8; 32]>) -> (u32, Vec<u8>) {
     let payload = GetTxpoolComplement { hashes: known }
         .store()
         .expect("a complement request stores");
-    notify(Command::GetTxpoolComplement.wire_id(), &payload)
+    harness::request(Command::GetTxpoolComplement, &payload)
+}
+
+/// One relayed notice as the far side read it: its transactions, and
+/// whether it came as a fluff notice (2002) or a stem notice (2019).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Batch {
+    pub txs: Vec<Vec<u8>>,
+    pub fluff: bool,
 }
 
 /// The id a blob gets in the fake pool: its first byte repeated.
@@ -527,7 +545,6 @@ impl Rig {
                 network_id: NETWORK,
                 handshake_within: PerConnector::both(Duration::from_secs(24 * 3600)),
                 intervals: Intervals {
-                    invoke_timeout: Duration::from_secs(365 * 24 * 3600),
                     timed_sync_min: Duration::from_secs(365 * 24 * 3600),
                     timed_sync_jitter: Duration::from_secs(1),
                 },
@@ -539,6 +556,7 @@ impl Rig {
                 probes: Some(others.clone()),
                 sessions: None,
                 established: None,
+                holds: None,
             },
             connectors: loopback.clone(),
             timing: timing.clone(),
@@ -592,11 +610,11 @@ impl Rig {
     /// until the relay owner holds the session.
     pub fn establish_inbound(&self, wire: &mut Wire) {
         wire.inject_blocking(harness::handshake_request(NETWORK, [9; 32], tip()));
-        let received = wire.read_blocking();
-        let Received::Response { command, .. } = received else {
-            panic!("expected the handshake response, got {received:?}");
-        };
-        assert_eq!(command, Command::Handshake.wire_id());
+        let heard = wire.read_blocking();
+        assert!(
+            heard.reply && heard.command == Command::Handshake,
+            "expected the handshake reply, got {heard:?}"
+        );
         let id = wire.id;
         wait_until("the inbound row is established", || {
             self.layer
@@ -614,8 +632,8 @@ impl Rig {
             .start_refill
             .swap(false, std::sync::atomic::Ordering::SeqCst)
         {
-            let _request = self.read_request(wire);
-            wire.inject_blocking(refill_answer(Vec::new(), false));
+            let (request, _) = self.read_request(wire);
+            wire.inject_blocking(refill_answer(request, Vec::new(), false));
         }
     }
 
@@ -635,12 +653,17 @@ impl Rig {
             .runtime
             .spawn(async move { layer.dial(endpoint, DialAim::Keep).await });
         let mut wire = self.dialed();
-        let received = wire.read_blocking();
+        let heard = wire.read_blocking();
         assert!(
-            matches!(received, Received::Request { command, .. } if command == Command::Handshake.wire_id()),
-            "the layer wrote its handshake request first, not {received:?}"
+            !heard.reply && heard.command == Command::Handshake,
+            "the layer wrote its handshake request first, not {heard:?}"
         );
-        wire.inject_blocking(harness::handshake_response(NETWORK, Vec::new(), tip()));
+        wire.inject_blocking(harness::handshake_response(
+            heard.id,
+            NETWORK,
+            Vec::new(),
+            tip(),
+        ));
         let outcome = self
             .runtime
             .block_on(dial)
@@ -676,10 +699,17 @@ impl Rig {
     }
 
     /// The next frame `wire` reads within `within`, if any.
-    pub fn read_within(&self, wire: &mut Wire, within: Duration) -> Option<Received> {
+    pub fn read_within(&self, wire: &mut Wire, within: Duration) -> Option<Heard> {
         self.runtime
             .block_on(async { tokio::time::timeout(within, wire.read()).await })
             .ok()
+    }
+
+    /// Whatever `wire` has to read by now, after [`SETTLE`]: the whole
+    /// messages in it. What is still open across windows stays with the
+    /// wire ([`Wire::unfinished`]), and its pushes and dummies are counted.
+    pub fn settled(&self, wire: &mut Wire) -> Vec<Heard> {
+        self.runtime.block_on(wire.read_settled())
     }
 
     /// Whether `wire` reads nothing within [`SETTLE`].
@@ -689,7 +719,7 @@ impl Rig {
 
     /// The next frame `wire` reads, which must come: waited for up to
     /// [`WAIT`].
-    pub fn read_arrival(&self, wire: &mut Wire, what: &str) -> Received {
+    pub fn read_arrival(&self, wire: &mut Wire, what: &str) -> Heard {
         self.read_within(wire, WAIT)
             .unwrap_or_else(|| panic!("{what} within {WAIT:?}"))
     }
@@ -697,7 +727,7 @@ impl Rig {
     /// The first of `wires` to read a frame, and the frame, which must come
     /// on one of them: each is looked at in turn until one reads, up to
     /// [`WAIT`].
-    pub fn first_to_read(&self, wires: &mut [&mut Wire], what: &str) -> (usize, Received) {
+    pub fn first_to_read(&self, wires: &mut [&mut Wire], what: &str) -> (usize, Heard) {
         let start = Instant::now();
         loop {
             for (at, wire) in wires.iter_mut().enumerate() {
@@ -709,44 +739,44 @@ impl Rig {
         }
     }
 
-    /// The next 2018 `wire` reads, waited for up to [`WAIT`].
-    pub fn read_answer(&self, wire: &mut Wire) -> ResponseTxpoolComplement {
-        let received = self.read_arrival(wire, "an answer");
-        let Received::Notification { command, payload } = received else {
-            panic!("expected a notification, got {received:?}");
-        };
-        assert_eq!(command, NOTIFY_RESPONSE_TXPOOL_COMPLEMENT);
-        ResponseTxpoolComplement::load(&payload).expect("an answer")
+    /// The next message `wire` reads, which must be the 2018 replying to
+    /// the far side's request `request`. Waited for up to [`WAIT`].
+    pub fn read_answer(&self, wire: &mut Wire, request: u32) -> ResponseTxpoolComplement {
+        let heard = self.read_arrival(wire, "an answer");
+        assert!(
+            heard.reply && heard.command == Command::ResponseTxpoolComplement,
+            "expected the complement's reply, got {heard:?}"
+        );
+        assert_eq!(heard.id, request, "the reply carries its request's id");
+        ResponseTxpoolComplement::load(&heard.payload).expect("an answer")
     }
 
-    /// The next 2010 `wire` reads, waited for up to [`WAIT`]: this node
-    /// asking.
-    pub fn read_request(&self, wire: &mut Wire) -> GetTxpoolComplement {
-        let received = self.read_arrival(wire, "a request");
-        let Received::Notification { command, payload } = received else {
-            panic!("expected a notification, got {received:?}");
-        };
-        assert_eq!(command, NOTIFY_GET_TXPOOL_COMPLEMENT);
-        GetTxpoolComplement::load(&payload).expect("a request")
+    /// The next message `wire` reads, which must be a 2010: this node
+    /// asking. Returns the id it went under, which its answer carries.
+    /// Waited for up to [`WAIT`].
+    pub fn read_request(&self, wire: &mut Wire) -> (u32, GetTxpoolComplement) {
+        let heard = self.read_arrival(wire, "a request");
+        assert!(
+            !heard.reply && heard.command == Command::GetTxpoolComplement,
+            "expected a complement request, got {heard:?}"
+        );
+        let request = GetTxpoolComplement::load(&heard.payload).expect("a request");
+        (heard.id, request)
     }
 
-    /// The next 2002 `wire` reads, waited for up to [`WAIT`].
-    pub fn read_batch(&self, wire: &mut Wire) -> NewTransactions {
-        batch_of(self.read_arrival(wire, "a batch"))
+    /// The next relayed notice `wire` reads, waited for up to [`WAIT`].
+    pub fn read_batch(&self, wire: &mut Wire) -> Batch {
+        batch_of(&self.read_arrival(wire, "a batch"))
     }
 
-    /// Every 2002 `wires` read once one of them has read one, which must
+    /// Every relayed notice `wires` read once one of them has read one, which must
     /// come: the first is waited for up to [`WAIT`], then each wire is
     /// drained until it is quiet for [`SETTLE`]. One list per wire, in
     /// order.
-    pub fn batches_after_one(
-        &self,
-        wires: &mut [&mut Wire],
-        what: &str,
-    ) -> Vec<Vec<NewTransactions>> {
+    pub fn batches_after_one(&self, wires: &mut [&mut Wire], what: &str) -> Vec<Vec<Batch>> {
         let (at, first) = self.first_to_read(wires, what);
-        let mut out: Vec<Vec<NewTransactions>> = vec![Vec::new(); wires.len()];
-        out[at].push(batch_of(first));
+        let mut out: Vec<Vec<Batch>> = vec![Vec::new(); wires.len()];
+        out[at].push(batch_of(&first));
         for (wire, read) in wires.iter_mut().zip(out.iter_mut()) {
             read.extend(self.batches(wire));
         }
@@ -768,45 +798,53 @@ impl Rig {
         done()
     }
 
-    /// Every 2002 `wire` reads until it is quiet for [`SETTLE`]. A carrier
-    /// dummy is consumed by the reader and never shows here; a carried
-    /// stem shows as the 2002 it reassembles to.
-    pub fn batches(&self, wire: &mut Wire) -> Vec<NewTransactions> {
+    /// Every relayed notice `wire` reads until it is quiet for [`SETTLE`].
+    /// A carrier dummy is consumed by the reader and never shows here; a
+    /// carried stem shows as the stem notice its windows come to.
+    pub fn batches(&self, wire: &mut Wire) -> Vec<Batch> {
         let mut out = Vec::new();
         while let Some(received) = self.read_within(wire, SETTLE) {
-            out.push(batch_of(received));
+            out.push(batch_of(&received));
         }
         out
     }
 
-    /// The 2002 `wire` reads by the time the clock has gone `steps`
+    /// The relayed notice `wire` reads by the time the clock has gone `steps`
     /// minutes on, a minute at a time. Once all `steps` are taken the
     /// batch must come, so that last read waits [`WAIT`]: the bound is
     /// on the manual clock, which never passes `steps` minutes, and a
     /// loaded host that writes the batch late only slows the read. The
     /// reads between steps wait [`SETTLE`], so a batch due early is
     /// taken without stepping further.
-    pub fn read_batch_within(&self, wire: &mut Wire, steps: u32) -> NewTransactions {
+    pub fn read_batch_within(&self, wire: &mut Wire, steps: u32) -> Batch {
         for _ in 0..steps {
             if let Some(received) = self.read_within(wire, SETTLE) {
-                return batch_of(received);
+                return batch_of(&received);
             }
             self.advance(Duration::from_secs(60));
         }
         let received = self
             .read_within(wire, WAIT)
             .unwrap_or_else(|| panic!("no batch within {steps} minutes"));
-        batch_of(received)
+        batch_of(&received)
     }
 }
 
-/// `received` as the 2002 it must be.
-pub fn batch_of(received: Received) -> NewTransactions {
-    let Received::Notification { command, payload } = received else {
-        panic!("expected a notification, got {received:?}");
-    };
-    assert_eq!(command, NOTIFY_NEW_TRANSACTIONS);
-    NewTransactions::load(&payload).expect("a batch")
+/// `heard` as the relayed notice it must be: a fluff notice's batch, or a
+/// stem notice's one transaction. Which it was is the command's to say.
+pub fn batch_of(heard: &Heard) -> Batch {
+    assert!(!heard.reply, "expected a notice, got {heard:?}");
+    match heard.command {
+        Command::NewTransactions => Batch {
+            txs: NewTransactions::load(&heard.payload).expect("a batch").txs,
+            fluff: true,
+        },
+        Command::StemTransaction => Batch {
+            txs: vec![StemTransaction::load(&heard.payload).expect("a stem").tx],
+            fluff: false,
+        },
+        other => panic!("expected a relayed notice, got {other:?}"),
+    }
 }
 
 impl Drop for Rig {

@@ -111,11 +111,11 @@ close_kinds! {
     // the transaction notice. The session reads cells
     // (`LINK_LAYER_LAYOUT.md`), which have no trains, so nothing can
     // close under them.
-    // The pool refill's binding (the pool has no file, Rick 2026-11-28): a
-    // refill answer this node did not ask for, from a session it did not
-    // ask, a second answer to one request, or one after its deadline. The
-    // peer broke the session's form, so the class is `SessionRefused`'s.
-    (24, RefillUnasked, ChannelExists),
+    // 24 is retired and not reused. It was the pool refill's own close
+    // for an answer this node did not ask for. A refill answer is a reply
+    // matched to its request by id (`LINK_LAYER_LAYOUT.md`): the link
+    // layer refuses one no request asked for as it does any other reply,
+    // and the relay closes nobody for an answer.
     // The first bytes a session's peer sent are not a cell of this wire:
     // a node on another framing, as every node before the cell layer is
     // (`LINK_LAYER_LAYOUT.md`). This node's own close, judged against
@@ -125,13 +125,14 @@ close_kinds! {
 
 impl CloseKind {
     /// Whether this node closed the session because the peer broke the
-    /// session's form: [`Self::SessionRefused`], and the refusals of that
-    /// class that carry a kind of their own. A reader that treats
-    /// `SessionRefused` as a class (the dialer's lists) asks this, so a
-    /// refusal given its own kind stays in the class it came from.
+    /// session's form: [`Self::SessionRefused`], and any refusal of that
+    /// class that carries a kind of its own. None does today. A reader
+    /// that treats `SessionRefused` as a class (the dialer's lists) asks
+    /// this, so a refusal given its own kind stays in the class it came
+    /// from.
     #[must_use]
     pub const fn refuses_session(self) -> bool {
-        matches!(self, Self::SessionRefused | Self::RefillUnasked)
+        matches!(self, Self::SessionRefused)
     }
 }
 
@@ -212,7 +213,6 @@ mod tests {
             CloseKind::LocalClose,
             CloseKind::NetworkMismatch,
             CloseKind::InvokeTimeout,
-            CloseKind::RefillUnasked,
             CloseKind::FramingMismatch,
         ];
         let after = [
@@ -223,7 +223,6 @@ mod tests {
             CloseKind::SendQueueFull,
             CloseKind::LocalClose,
             CloseKind::InvokeTimeout,
-            CloseKind::RefillUnasked,
             CloseKind::FramingMismatch,
         ];
         assert_eq!(kinds_in(Phase::BeforeChannel), before);
@@ -239,21 +238,21 @@ mod tests {
             .collect()
     }
 
-    /// The session-refusal class is `SessionRefused` and the unasked
-    /// refill, and nothing else: a kind added to the table is outside the
-    /// class until someone puts it in. A framing mismatch is outside it:
-    /// it is not a delivery an owner declined.
+    /// The session-refusal class is `SessionRefused` and nothing else: a
+    /// kind added to the table is outside the class until someone puts it
+    /// in. A framing mismatch is outside it: it is not a delivery an owner
+    /// declined.
     ///
-    /// Red edit: drop one of the two from `refuses_session`; the dialer
+    /// Red edit: answer `false` for it in `refuses_session`; the dialer
     /// then reads that close as an ordinary drop.
     #[test]
-    fn the_session_refusal_class_is_two_kinds() {
+    fn the_session_refusal_class_is_one_kind() {
         let class: Vec<CloseKind> = CloseKind::ALL
             .iter()
             .copied()
             .filter(|kind| kind.refuses_session())
             .collect();
-        assert_eq!(class, [CloseKind::SessionRefused, CloseKind::RefillUnasked]);
+        assert_eq!(class, [CloseKind::SessionRefused]);
         for kind in class {
             assert!(kind.applies_in(Phase::Gap) && kind.applies_in(Phase::AfterChannel));
             assert!(!kind.applies_in(Phase::BeforeChannel));
@@ -263,13 +262,12 @@ mod tests {
     /// The table's discriminants are a record: a kind keeps its number,
     /// and a retired number is not given out again.
     ///
-    /// Red edit: renumber a row, or give a new kind 20, 21, 22 or 23.
+    /// Red edit: renumber a row, or give a new kind 20, 21, 22, 23 or 24.
     #[test]
     fn a_kind_keeps_its_number_and_a_retired_number_stays_retired() {
         assert_eq!(CloseKind::InvokeTimeout.code(), 19);
-        assert_eq!(CloseKind::RefillUnasked.code(), 24);
         assert_eq!(CloseKind::FramingMismatch.code(), 25);
-        for retired in 20..=23 {
+        for retired in 20..=24 {
             assert_eq!(CloseKind::from_code(retired), None, "{retired}");
         }
         for kind in CloseKind::ALL {

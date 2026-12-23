@@ -3,293 +3,634 @@
 // All rights reserved.
 // BSD-3-Clause
 
+use std::cell::RefCell;
+use std::collections::HashSet;
+use std::rc::Rc;
+
 use super::*;
 use crate::{ConnectorId, Driver, Effect, Relay};
 use shekyl_draw_rng::SplitMix64;
 use shekyl_relay_privacy::params::DandelionParams;
 use shekyl_relay_privacy::schedule::PeerDirection;
 
-const W: usize = 64; // the window, via the dummy's length
-/// Windows one channel may hold. Generous for the tests that do not care, and
-/// pinned by name so the one that DOES care reads as deliberate.
+/// Windows one channel may hold in these tests.
 const BUDGET: usize = 32;
 
 fn id(byte: u8) -> ConnectionId {
-    let mut b = [0u8; 16];
-    b[0] = byte;
-    ConnectionId::from_bytes(b)
+    let mut bytes = [0u8; 16];
+    bytes[0] = byte;
+    ConnectionId::from_bytes(bytes)
 }
 
-fn queues(channels: usize) -> NoiseQueues {
-    NoiseQueues::new(channels, vec![0xDD; W], BUDGET).expect("non-empty dummy")
+/// A message as these tests queue it: a label, and how many windows it
+/// takes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Msg {
+    label: u8,
+    windows: usize,
 }
 
-/// `n` windows, window `i` filled with byte `i`. Continuation and restart
-/// are distinguishable by content, not just by how many takes remain.
-fn striped(n: u8) -> Vec<u8> {
-    (0..n).flat_map(|i| vec![i; W]).collect()
+/// One window a session took.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Took {
+    Dummy,
+    /// A window of message `label`, sent under `id`; `last` on its final
+    /// one.
+    Piece {
+        id: u32,
+        label: u8,
+        last: bool,
+    },
 }
 
-#[test]
-fn a_zero_length_dummy_is_refused_because_it_is_not_cover() {
-    assert!(NoiseQueues::new(2, Vec::new(), BUDGET).is_none());
+/// What the sessions saw, shared with the flights so a dropped one can say
+/// it was abandoned.
+#[derive(Debug, Default)]
+struct Seen {
+    /// Every window a session took, in order.
+    windows: Vec<(ConnectionId, Took)>,
+    /// The ids messages were opened under, in order, with their peer.
+    opened: Vec<(u32, ConnectionId, u8)>,
+    /// The ids of messages dropped unfinished after their first window.
+    abandoned: Vec<u32>,
+    /// Sessions that take no window.
+    refusing: HashSet<ConnectionId>,
+    /// Sessions with a message open: a session holds one.
+    open: HashSet<ConnectionId>,
 }
 
-#[test]
-fn the_window_is_the_dummys_length_and_nothing_else() {
-    let q = queues(2);
-    assert_eq!(q.window(), W);
-    assert_eq!(q.channels(), 2);
+/// A message open on one session.
+#[derive(Debug)]
+struct Flight {
+    id: u32,
+    peer: ConnectionId,
+    label: u8,
+    left: usize,
+    sent: usize,
+    seen: Rc<RefCell<Seen>>,
 }
 
-/// **The invariant: every emission is exactly one window, real or cover.**
-///
-/// Length is the one thing a covert channel holds constant, so a real fragment
-/// that differs in length from a dummy is a leak rather than a degradation.
-#[test]
-fn a_real_fragment_and_a_dummy_are_indistinguishable_by_length() {
-    let mut q = queues(1);
+impl Drop for Flight {
+    fn drop(&mut self) {
+        let mut seen = self.seen.borrow_mut();
+        seen.open.remove(&self.peer);
+        if self.sent > 0 && self.left > 0 {
+            seen.abandoned.push(self.id);
+        }
+    }
+}
 
-    let cover = q.take_for_send(0, id(1)).expect("channel 0");
-    assert_eq!(cover.bytes().len(), W, "a dummy is one window");
-    cover.sent(&mut q);
+/// The sessions, as a record.
+#[derive(Debug, Default)]
+struct Record {
+    next_id: u32,
+    seen: Rc<RefCell<Seen>>,
+}
 
-    assert!(q.enqueue(0, striped(3), CarrierToken(1)));
-    for i in 0..3u8 {
-        let real = q.take_for_send(0, id(1)).expect("channel 0");
-        assert_eq!(
-            real.bytes().len(),
-            W,
-            "a real fragment must be one window — a short send is distinguishable \
-             from cover, which is the leak this channel exists to prevent"
-        );
-        assert_eq!(
-            real.bytes(),
-            &vec![i; W][..],
-            "window {i} must be the corresponding slice, not a restart or skip"
-        );
-        real.sent(&mut q);
+impl Record {
+    fn refuse(&self, peer: ConnectionId) {
+        self.seen.borrow_mut().refusing.insert(peer);
     }
 
-    // Drained: back to cover, same length.
-    let after = q.take_for_send(0, id(1)).expect("channel 0");
-    assert_eq!(after.bytes().len(), W);
-    after.sent(&mut q);
+    fn accept(&self, peer: ConnectionId) {
+        self.seen.borrow_mut().refusing.remove(&peer);
+    }
+
+    /// The windows `peer` took, in order.
+    fn to(&self, peer: ConnectionId) -> Vec<Took> {
+        self.seen
+            .borrow()
+            .windows
+            .iter()
+            .filter(|(to, _)| *to == peer)
+            .map(|(_, window)| *window)
+            .collect()
+    }
+
+    /// The pieces of message `label` that `peer` took, as (id, last).
+    fn pieces(&self, peer: ConnectionId, label: u8) -> Vec<(u32, bool)> {
+        self.to(peer)
+            .into_iter()
+            .filter_map(|window| match window {
+                Took::Piece {
+                    id,
+                    label: of,
+                    last,
+                } if of == label => Some((id, last)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn abandoned(&self) -> Vec<u32> {
+        self.seen.borrow().abandoned.clone()
+    }
 }
 
-/// A message that is not a whole number of windows would end in a short
-/// fragment. Refused at the boundary rather than padded, so the queue stays
-/// format-agnostic and the window keeps one owner.
-#[test]
-fn a_message_that_is_not_a_whole_number_of_windows_is_refused() {
-    let mut q = queues(1);
-    assert!(
-        !q.enqueue(0, vec![1u8; W - 1], CarrierToken(2)),
-        "short of a window"
-    );
-    assert!(
-        !q.enqueue(0, vec![1u8; W + 1], CarrierToken(3)),
-        "one over a window"
-    );
-    assert!(!q.enqueue(0, Vec::new(), CarrierToken(4)), "empty");
-    assert!(
-        !q.enqueue(9, vec![1u8; W], CarrierToken(5)),
-        "no such channel"
-    );
-    assert!(
-        q.take_for_send(9, id(1)).is_none(),
-        "no such channel is the only None"
-    );
+impl CarrierLink for Record {
+    type Message = Msg;
+    type Flight = Flight;
 
-    // And a refusal must not block the message behind it.
-    assert!(q.enqueue(0, vec![9u8; W], CarrierToken(6)));
-    let s = q.take_for_send(0, id(1)).expect("channel 0");
-    assert_eq!(s.bytes(), &[9u8; W][..]);
-    s.sent(&mut q);
+    fn open(&mut self, peer: ConnectionId, message: &Msg) -> Option<Flight> {
+        let mut seen = self.seen.borrow_mut();
+        if seen.refusing.contains(&peer) || !seen.open.insert(peer) {
+            return None;
+        }
+        self.next_id += 1;
+        seen.opened.push((self.next_id, peer, message.label));
+        Some(Flight {
+            id: self.next_id,
+            peer,
+            label: message.label,
+            left: message.windows,
+            sent: 0,
+            seen: Rc::clone(&self.seen),
+        })
+    }
+
+    fn send_next(&mut self, flight: &mut Flight) -> Result<bool, Unsent> {
+        let mut seen = self.seen.borrow_mut();
+        if seen.refusing.contains(&flight.peer) {
+            return Err(Unsent);
+        }
+        flight.left -= 1;
+        flight.sent += 1;
+        let last = flight.left == 0;
+        seen.windows.push((
+            flight.peer,
+            Took::Piece {
+                id: flight.id,
+                label: flight.label,
+                last,
+            },
+        ));
+        Ok(last)
+    }
+
+    fn send_dummy(&mut self, peer: ConnectionId) -> Result<(), Unsent> {
+        let mut seen = self.seen.borrow_mut();
+        if seen.refusing.contains(&peer) {
+            return Err(Unsent);
+        }
+        seen.windows.push((peer, Took::Dummy));
+        Ok(())
+    }
 }
 
-/// **Dropping a token is a failure, and it is correct with no `Drop` code.**
-///
-/// `take_for_send` advances nothing, so an unresolved token leaves the queue
-/// untouched and the next take produces the same fragment. That is what lets
-/// the token cross an await: a `Drop` that had to restore state would need a
-/// handle back into the queue, i.e. a borrow, and the transport is async.
+type Queues = NoiseQueues<Msg, Flight>;
+
+fn queues(channels: usize) -> Queues {
+    NoiseQueues::new(channels, BUDGET).expect("a budget")
+}
+
+fn enqueue(queues: &mut Queues, channel: usize, label: u8, windows: usize) -> bool {
+    queues.enqueue(
+        channel,
+        Msg { label, windows },
+        windows,
+        CarrierToken(u64::from(label)),
+    )
+}
+
+fn sent(label: u8, peer: ConnectionId) -> CarrierOutcome {
+    CarrierOutcome::Sent {
+        token: CarrierToken(u64::from(label)),
+        peer,
+    }
+}
+
+fn discarded(label: u8) -> CarrierOutcome {
+    CarrierOutcome::Discarded(CarrierToken(u64::from(label)))
+}
+
+/// A bound channel sends exactly one window at every tick: a dummy when
+/// nothing is queued, the message's next window when one is.
 #[test]
-fn an_unresolved_send_restarts_rather_than_losing_or_advancing() {
+fn a_bound_channel_sends_one_window_at_every_tick() {
     let mut q = queues(1);
-    assert!(q.enqueue(0, striped(2), CarrierToken(7)));
-
-    let first = q.take_for_send(0, id(1)).expect("channel 0");
-    let bytes = first.bytes().to_vec();
-    drop(first); // forgotten, early return, lost to an error path
-
-    let again = q.take_for_send(0, id(1)).expect("channel 0");
+    let mut link = Record::default();
+    q.due(0, Some(id(1)), &mut link);
+    assert_eq!(link.to(id(1)), vec![Took::Dummy]);
+    assert!(enqueue(&mut q, 0, 7, 2));
+    for _ in 0..3 {
+        q.due(0, Some(id(1)), &mut link);
+    }
     assert_eq!(
-        again.bytes(),
-        &bytes[..],
-        "an unresolved take must reproduce the same fragment, not advance past it"
+        link.to(id(1)),
+        vec![
+            Took::Dummy,
+            Took::Piece {
+                id: 1,
+                label: 7,
+                last: false
+            },
+            Took::Piece {
+                id: 1,
+                label: 7,
+                last: true
+            },
+            Took::Dummy,
+        ]
     );
-    again.sent(&mut q);
 }
 
-/// The token exists to cross an await. A stale `sent` after unbind-and-enqueue
-/// must not walk into the successor message — that is the mutation the epoch
-/// exists to refuse.
+/// A message is reported sent when its last window goes out, and not
+/// before. A dummy resolves nothing.
 #[test]
-fn a_stale_token_cannot_advance_a_later_message() {
+fn a_message_reports_sent_only_when_its_last_window_goes_out() {
     let mut q = queues(1);
-    assert!(q.enqueue(0, striped(2), CarrierToken(8)));
-    let stale = q.take_for_send(0, id(1)).expect("ch0");
+    let mut link = Record::default();
+    assert!(enqueue(&mut q, 0, 7, 3));
+    for _ in 0..2 {
+        q.due(0, Some(id(1)), &mut link);
+        assert!(q.take_resolved().is_empty(), "a message is not sent yet");
+    }
+    q.due(0, Some(id(1)), &mut link);
+    assert_eq!(q.take_resolved(), vec![sent(7, id(1))]);
+    q.due(0, Some(id(1)), &mut link);
+    assert!(q.take_resolved().is_empty(), "a dummy resolves nothing");
+}
 
-    q.unbind(0);
-    assert!(q.enqueue(0, vec![9u8; W * 2], CarrierToken(9)));
-    stale.sent(&mut q); // must be a no-op, not a walk into the 9s
+/// The rebind (C.2). A message of the longest run is one window in when
+/// its channel's slot names another peer. The peer it started on gets
+/// exactly the grace's windows after that, with the rest of the message
+/// within them under the id it started with, and then nothing. The new
+/// peer gets nothing of the message, and its first window comes at the
+/// tick after the grace.
+///
+/// Red edit: bind to the slot at once in `due` (drop the grace). The old
+/// peer then gets no window after the move and the message's remaining
+/// windows never reach it.
+#[test]
+fn a_rebind_takes_effect_after_the_grace_and_the_message_finishes_where_it_started() {
+    let (old, new) = (id(1), id(2));
+    let mut q = queues(1);
+    let mut link = Record::default();
+    assert!(enqueue(&mut q, 0, 7, LONGEST_RUN));
+    q.due(0, Some(old), &mut link);
+    let before = link.to(old).len();
 
-    let first = q.take_for_send(0, id(1)).expect("ch0");
+    for _ in 0..REBIND_GRACE {
+        q.due(0, Some(new), &mut link);
+    }
     assert_eq!(
-        first.bytes(),
-        &[9u8; W][..],
-        "stale sent must leave the successor at its first window"
+        link.to(old).len() - before,
+        REBIND_GRACE,
+        "the old peer gets exactly the grace's windows"
     );
-    first.sent(&mut q);
-    let second = q.take_for_send(0, id(1)).expect("ch0");
-    assert_eq!(second.bytes(), &[9u8; W][..]);
-    second.sent(&mut q);
-}
+    assert!(link.to(new).is_empty(), "nothing to the new peer during it");
+    let pieces = link.pieces(old, 7);
+    assert_eq!(pieces.len(), LONGEST_RUN, "the message is whole there");
+    assert!(pieces.iter().all(|(id, _)| *id == 1), "under one id");
+    assert_eq!(pieces.last(), Some(&(1, true)));
+    assert_eq!(q.take_resolved(), vec![sent(7, old)]);
+    assert!(link.abandoned().is_empty());
 
-/// CV-1 (§20.5): a rebind discards the in-flight remainder and restarts.
-///
-/// This bites against deleting the rebind arm or popping the message on first
-/// take. It does NOT cover transport-level send failure.
-#[test]
-fn cv1_a_rebind_restarts_the_message_rather_than_resuming_it() {
-    let mut q = queues(1);
-    assert!(q.enqueue(0, striped(3), CarrierToken(10)));
-
-    let a = q.take_for_send(0, id(1)).expect("ch0");
-    assert_eq!(a.bytes(), &[0u8; W][..]);
-    a.sent(&mut q);
-    let b = q.take_for_send(0, id(1)).expect("ch0");
-    assert_eq!(b.bytes(), &[1u8; W][..], "same peer continues");
-    b.sent(&mut q); // two of three windows have gone to peer 1
-
-    // The slot churns. The remainder must NOT travel to the successor.
-    let after = q.take_for_send(0, id(2)).expect("ch0");
+    for _ in 0..3 {
+        q.due(0, Some(new), &mut link);
+    }
     assert_eq!(
-        after.bytes(),
-        &[0u8; W][..],
-        "rebind restarts from the head; a 2-filled window would be a resume"
+        link.to(old).len() - before,
+        REBIND_GRACE,
+        "and then nothing"
     );
-    after.sent(&mut q);
-    let second = q.take_for_send(0, id(2)).expect("ch0");
-    assert_eq!(second.bytes(), &[1u8; W][..]);
-    second.sent(&mut q);
-    let third = q.take_for_send(0, id(2)).expect("ch0");
-    assert_eq!(third.bytes(), &[2u8; W][..]);
-    third.sent(&mut q);
-    let drained = q.take_for_send(0, id(2)).expect("ch0");
+    assert_eq!(link.to(new), vec![Took::Dummy; 3]);
+    assert!(
+        link.pieces(new, 7).is_empty(),
+        "the new peer gets none of it"
+    );
+}
+
+/// The grace is the same number of windows when nothing is in flight: how
+/// long the old peer keeps its windows says nothing about whether a
+/// message was open.
+///
+/// Red edit: start the grace only when a flight is open (rebind at once
+/// when idle). The old peer then gets no window after the move.
+#[test]
+fn an_idle_channel_takes_the_same_grace() {
+    let (old, new) = (id(1), id(2));
+    let mut q = queues(1);
+    let mut link = Record::default();
+    q.due(0, Some(old), &mut link);
+    for _ in 0..REBIND_GRACE + 2 {
+        q.due(0, Some(new), &mut link);
+    }
+    assert_eq!(link.to(old), vec![Took::Dummy; 1 + REBIND_GRACE]);
+    assert_eq!(link.to(new), vec![Took::Dummy; 2]);
+}
+
+/// No message starts during a grace: one queued before it, or during it,
+/// waits for the new binding and goes whole to the new peer.
+///
+/// Red edit: let `window` start a message during the grace. The message
+/// then opens on the old peer.
+#[test]
+fn no_message_starts_during_the_grace() {
+    let (old, new) = (id(1), id(2));
+    let mut q = queues(1);
+    let mut link = Record::default();
+    q.due(0, Some(old), &mut link);
+    assert!(enqueue(&mut q, 0, 7, 2));
+    q.due(0, Some(new), &mut link);
+    assert!(enqueue(&mut q, 0, 8, 1));
+    for _ in 1..REBIND_GRACE {
+        q.due(0, Some(new), &mut link);
+    }
     assert_eq!(
-        drained.bytes(),
-        &vec![0xDD; W][..],
-        "after a rebind the message restarts, so three more windows are owed \
-         before the channel returns to cover"
+        link.to(old),
+        vec![Took::Dummy; 1 + REBIND_GRACE],
+        "dummies fill the grace"
     );
-    drained.sent(&mut q);
+    assert!(q.take_resolved().is_empty());
+    for _ in 0..3 {
+        q.due(0, Some(new), &mut link);
+    }
+    assert_eq!(link.pieces(new, 7), vec![(1, false), (1, true)]);
+    assert_eq!(link.pieces(new, 8), vec![(2, true)]);
+    assert_eq!(q.take_resolved(), vec![sent(7, new), sent(8, new)]);
 }
 
-/// **The ordering interaction: failure and rebind both clear the in-flight
-/// run, so drive them in both orders.**
+/// A slot that names no peer takes the same grace: the message in flight
+/// finishes on its session, the peer gets the grace's windows, and what
+/// was queued behind it is discarded, each reported.
 ///
-/// Two paths that clear the same field is where an ordering assumption hides,
-/// and convergence has to be shown rather than assumed. The post-condition is
-/// remaining *work*, not two booleans that can both be wrong the same way.
+/// Red edit: discard and unbind at once in `due` when the slot names no
+/// peer. The message in flight is then abandoned on its session.
 #[test]
-fn failure_and_rebind_converge_in_either_order() {
-    // failure, then rebind
-    let mut a = queues(1);
-    assert!(a.enqueue(0, vec![1u8; W * 2], CarrierToken(11)));
-    let t = a.take_for_send(0, id(1)).expect("ch0");
-    t.sent(&mut a);
-    let t = a.take_for_send(0, id(1)).expect("ch0");
-    t.failed(&mut a); // clears offset AND unbinds
-    let after_a = a.take_for_send(0, id(2)).expect("ch0"); // rebind on top
-    assert_eq!(after_a.bytes(), &[1u8; W][..], "restart from the head");
-    after_a.sent(&mut a);
-
-    // rebind, then failure
-    let mut b = queues(1);
-    assert!(b.enqueue(0, vec![1u8; W * 2], CarrierToken(12)));
-    let t = b.take_for_send(0, id(1)).expect("ch0");
-    t.sent(&mut b);
-    let t = b.take_for_send(0, id(2)).expect("ch0"); // rebind first
-    t.failed(&mut b); // then failure
-    let after_b = b.take_for_send(0, id(2)).expect("ch0");
-    assert_eq!(after_b.bytes(), &[1u8; W][..], "restart from the head");
-    after_b.sent(&mut b);
-
-    // One full restart was in flight, one window of it has gone out, so each
-    // queue still owes the second window of 1s, then cover.
-    let a_left = a.take_for_send(0, id(2)).expect("ch0");
-    let b_left = b.take_for_send(0, id(2)).expect("ch0");
-    assert_eq!(a_left.bytes(), &[1u8; W][..]);
-    assert_eq!(b_left.bytes(), &[1u8; W][..]);
-    a_left.sent(&mut a);
-    b_left.sent(&mut b);
-    let a_cover = a.take_for_send(0, id(2)).expect("ch0");
-    let b_cover = b.take_for_send(0, id(2)).expect("ch0");
-    assert_eq!(a_cover.bytes(), &vec![0xDD; W][..]);
-    assert_eq!(b_cover.bytes(), &vec![0xDD; W][..]);
-}
-
-/// A failed send costs a fragment, not a transaction: the message restarts.
-#[test]
-fn a_failed_send_keeps_the_message_and_unbinds() {
+fn a_slot_with_no_peer_takes_the_same_grace() {
+    let old = id(1);
     let mut q = queues(1);
-    assert!(q.enqueue(0, vec![4u8; W], CarrierToken(13)));
-
-    let t = q.take_for_send(0, id(1)).expect("ch0");
-    t.failed(&mut q);
-
-    // Still owed — the message was not dropped.
-    let retry = q.take_for_send(0, id(1)).expect("ch0");
-    assert_eq!(retry.bytes(), &[4u8; W][..]);
-    retry.sent(&mut q);
-    let cover = q.take_for_send(0, id(1)).expect("ch0");
-    assert_eq!(cover.bytes(), &vec![0xDD; W][..]);
-    cover.sent(&mut q);
+    let mut link = Record::default();
+    assert!(enqueue(&mut q, 0, 7, 3));
+    assert!(enqueue(&mut q, 0, 8, 1));
+    q.due(0, Some(old), &mut link);
+    let before = link.to(old).len();
+    for _ in 0..REBIND_GRACE - 1 {
+        q.due(0, None, &mut link);
+    }
+    assert_eq!(
+        q.take_resolved(),
+        vec![sent(7, old)],
+        "the message in flight finished, and nothing is discarded yet"
+    );
+    q.due(0, None, &mut link);
+    assert_eq!(link.to(old).len() - before, REBIND_GRACE);
+    assert_eq!(q.take_resolved(), vec![discarded(8)]);
+    assert!(link.pieces(old, 8).is_empty(), "it never started");
+    assert!(link.abandoned().is_empty());
+    q.due(0, None, &mut link);
+    assert_eq!(link.to(old).len() - before, REBIND_GRACE, "then nothing");
 }
 
+/// A window the session refused is offered again at the next tick, under
+/// the same id: the message resumes and does not restart.
+///
+/// Red edit: drop the flight in `window` when `send_next` is refused. The
+/// message then opens again under a second id.
 #[test]
-fn unbind_drops_everything_the_channel_held() {
+fn a_refused_window_is_offered_again_under_the_same_id() {
+    let peer = id(1);
     let mut q = queues(1);
-    assert!(q.enqueue(0, vec![6u8; W * 2], CarrierToken(14)));
-    q.unbind(0);
-    let s = q.take_for_send(0, id(1)).expect("ch0");
-    assert_eq!(s.bytes(), &vec![0xDD; W][..], "unbind clears pending");
-    s.sent(&mut q);
+    let mut link = Record::default();
+    assert!(enqueue(&mut q, 0, 7, 3));
+    q.due(0, Some(peer), &mut link);
+    link.refuse(peer);
+    q.due(0, Some(peer), &mut link);
+    q.due(0, Some(peer), &mut link);
+    assert_eq!(link.pieces(peer, 7), vec![(1, false)], "nothing moved");
+    link.accept(peer);
+    q.due(0, Some(peer), &mut link);
+    q.due(0, Some(peer), &mut link);
+    assert_eq!(
+        link.pieces(peer, 7),
+        vec![(1, false), (1, false), (1, true)]
+    );
+    assert_eq!(link.seen.borrow().opened.len(), 1, "opened once");
+    assert_eq!(q.take_resolved(), vec![sent(7, peer)]);
 }
 
-/// Drive the scheduler and collect the covert cadence, including the tick.
+/// A message whose session is gone restarts on the channel's next peer,
+/// from its first window, under a new id. No grace runs for a session that
+/// is not there.
 ///
-/// **The tick is part of the observation, not decoration.** An earlier version
-/// collected `(channel, kind)` only, and the negative control caught it: two
-/// independently seeded runs produced identical channel sequences, because
-/// channel *order* is not where the schedule's randomness lives — timing is.
+/// Red edit: keep the binding in `closed`. The channel then spends a grace
+/// on the closed session before it takes the new peer.
+#[test]
+fn a_message_whose_session_is_gone_restarts_on_the_next_peer_under_a_new_id() {
+    let (gone, next) = (id(1), id(2));
+    let mut q = queues(1);
+    let mut link = Record::default();
+    assert!(enqueue(&mut q, 0, 7, 3));
+    q.due(0, Some(gone), &mut link);
+    q.closed(gone);
+    assert!(q.take_resolved().is_empty(), "it is not discarded");
+    for _ in 0..3 {
+        q.due(0, Some(next), &mut link);
+    }
+    assert_eq!(link.to(gone).len(), 1, "nothing more to the closed session");
+    assert_eq!(
+        link.pieces(next, 7),
+        vec![(2, false), (2, false), (2, true)],
+        "whole, from its first window, under a new id"
+    );
+    assert_eq!(q.take_resolved(), vec![sent(7, next)]);
+}
+
+/// The grace counts scheduled ticks, not sends. A session that refuses
+/// every window of its grace still loses the channel after the grace's
+/// ticks, and the message it left unfinished is abandoned there and
+/// restarts on the new peer under a new id.
 ///
-/// **`queues` is the bait, and it is an input today.** `Driver::poll` does
-/// not take a queue — that is the invariant, and wiring it is step 4, not
-/// this PR. This parameter exists so that the moment `poll` grows a
-/// queue-shaped argument, the compiler forces this function to pass *this*
-/// queue, and the two depths the CV-4 test built already flow in. A `_queues`
-/// that is never mentioned, or a cadence helper that does not take one, is
-/// the decorative fixture this test exists to refuse.
-fn noise_cadence(seed: u64, polls: usize, queues: &mut NoiseQueues) -> Vec<(u64, usize, bool)> {
+/// Red edit: count the grace down only when a window was sent. The channel
+/// then never leaves a session that takes nothing.
+#[test]
+fn the_grace_counts_scheduled_ticks_not_sends() {
+    let (old, new) = (id(1), id(2));
+    let mut q = queues(1);
+    let mut link = Record::default();
+    assert!(enqueue(&mut q, 0, 7, 2));
+    q.due(0, Some(old), &mut link);
+    link.refuse(old);
+    for _ in 0..REBIND_GRACE {
+        q.due(0, Some(new), &mut link);
+    }
+    assert_eq!(link.to(old).len(), 1, "it took nothing during its grace");
+    assert_eq!(link.abandoned(), vec![1], "unfinished when the grace ended");
+    q.due(0, Some(new), &mut link);
+    q.due(0, Some(new), &mut link);
+    assert_eq!(link.pieces(new, 7), vec![(2, false), (2, true)]);
+    assert_eq!(q.take_resolved(), vec![sent(7, new)]);
+}
+
+/// A slot that moves again during a grace starts no second grace: when the
+/// one grace is over the channel takes whatever the slot names then.
+///
+/// Red edit: restart the grace whenever the slot differs from the last one
+/// seen. Under churn the old peer then keeps the channel.
+#[test]
+fn a_slot_that_moves_again_during_the_grace_starts_no_second_grace() {
+    let (old, second, third) = (id(1), id(2), id(3));
+    let mut q = queues(1);
+    let mut link = Record::default();
+    q.due(0, Some(old), &mut link);
+    for tick in 0..REBIND_GRACE {
+        let slot = if tick < 3 { second } else { third };
+        q.due(0, Some(slot), &mut link);
+    }
+    q.due(0, Some(third), &mut link);
+    assert_eq!(link.to(old).len(), 1 + REBIND_GRACE);
+    assert!(link.to(second).is_empty());
+    assert_eq!(link.to(third), vec![Took::Dummy]);
+}
+
+/// A slot that names the old peer again before the grace is over changes
+/// nothing an observer of that peer sees: it gets a window at every tick,
+/// through the grace and after it.
+#[test]
+fn a_slot_that_returns_during_the_grace_leaves_no_gap() {
+    let (old, other) = (id(1), id(2));
+    let mut q = queues(1);
+    let mut link = Record::default();
+    q.due(0, Some(old), &mut link);
+    q.due(0, Some(other), &mut link);
+    for _ in 0..REBIND_GRACE + 2 {
+        q.due(0, Some(old), &mut link);
+    }
+    assert_eq!(link.to(old).len(), 1 + 1 + REBIND_GRACE + 2);
+    assert!(link.to(other).is_empty());
+}
+
+/// A completion names the peer the message went to, which during a grace
+/// is not the peer the slot names.
+#[test]
+fn a_completion_names_the_peer_the_message_went_to() {
+    let (old, new) = (id(1), id(2));
+    let mut q = queues(1);
+    let mut link = Record::default();
+    assert!(enqueue(&mut q, 0, 7, 2));
+    q.due(0, Some(old), &mut link);
+    q.due(0, Some(new), &mut link);
+    assert_eq!(q.take_resolved(), vec![sent(7, old)]);
+}
+
+/// A session that already holds an unfinished stem notice does not take a
+/// second: the channel sends a dummy and offers the message again at its
+/// next tick.
+#[test]
+fn a_session_with_a_message_open_takes_the_next_one_when_it_is_finished() {
+    let peer = id(1);
+    let mut q = queues(2);
+    let mut link = Record::default();
+    assert!(enqueue(&mut q, 0, 7, 2));
+    assert!(enqueue(&mut q, 1, 8, 1));
+    q.due(0, Some(peer), &mut link);
+    q.due(1, Some(peer), &mut link);
+    assert_eq!(
+        link.to(peer),
+        vec![
+            Took::Piece {
+                id: 1,
+                label: 7,
+                last: false
+            },
+            Took::Dummy
+        ]
+    );
+    q.due(0, Some(peer), &mut link);
+    q.due(1, Some(peer), &mut link);
+    assert_eq!(link.pieces(peer, 8), vec![(2, true)]);
+}
+
+/// A channel with no peer whose slot names none discards what it holds,
+/// and reports each message: nothing is coming to carry them.
+///
+/// Red edit: drop the discard in `due`. The tokens are then never
+/// resolved, and their transactions are neither held nor fluffed.
+#[test]
+fn a_channel_with_no_peer_reports_every_message_it_discards() {
+    let mut q = queues(2);
+    let mut link = Record::default();
+    assert!(enqueue(&mut q, 0, 7, 2));
+    assert!(enqueue(&mut q, 0, 8, 1));
+    assert!(enqueue(&mut q, 1, 9, 1));
+    q.due(0, None, &mut link);
+    assert_eq!(q.take_resolved(), vec![discarded(7), discarded(8)]);
+    assert!(q.take_resolved().is_empty(), "delivered once");
+    assert!(link.seen.borrow().windows.is_empty(), "nothing was sent");
+    q.due(1, Some(id(1)), &mut link);
+    assert_eq!(
+        q.take_resolved(),
+        vec![sent(9, id(1))],
+        "channel 1 is its own"
+    );
+}
+
+/// `enqueue` refuses a message of no windows, one over the longest run,
+/// and a channel that does not exist.
+///
+/// The run bound is what the grace and the zone's epoch check are sized
+/// for: a longer message could not finish within its grace.
+///
+/// Red edit: drop the run bound in `enqueue`.
+#[test]
+fn enqueue_refuses_a_message_over_the_longest_run() {
+    let mut q = queues(1);
+    assert!(!enqueue(&mut q, 0, 1, 0), "no windows");
+    assert!(!enqueue(&mut q, 0, 2, LONGEST_RUN + 1), "over the run");
+    assert!(!enqueue(&mut q, 1, 3, 1), "no such channel");
+    assert!(enqueue(&mut q, 0, 4, LONGEST_RUN), "the longest run fits");
+}
+
+/// The channel has a budget, and the drain rate is why: a channel emits
+/// one window a tick whatever is queued, so input faster than the cadence
+/// would grow the queue, and the caller's token map behind it, without
+/// bound. The budget is each channel's own.
+///
+/// Red edit: drop the budget arm from `enqueue`.
+#[test]
+fn a_channel_refuses_more_than_its_window_budget() {
+    const SMALL: usize = 4;
+    let mut q: Queues = NoiseQueues::new(2, SMALL).expect("queues");
+    assert_eq!(q.window_budget(), SMALL);
+    assert!(enqueue(&mut q, 0, 1, 3), "3 of 4 windows fits");
+    assert!(enqueue(&mut q, 0, 2, 1), "the 4th window fits");
+    assert!(!enqueue(&mut q, 0, 3, 1), "the 5th is over the budget");
+    assert!(enqueue(&mut q, 1, 4, 4), "channel 1 has its own budget");
+}
+
+/// A budget of zero is refused at construction: a queue that can accept
+/// nothing is not a carrier.
+#[test]
+fn a_zero_window_budget_is_refused() {
+    assert!(Queues::new(2, 0).is_none());
+}
+
+/// The carrier's longest run is eight windows of 20,480 bytes, and the
+/// grace is that run. The figures are derived (`LONGEST_RUN` from the stem
+/// notice's cap by the link layer's cutting rule, and const-asserted
+/// against the zone's `carrier::MAX_FRAGMENTS`); this pins what they come
+/// to, so a change to the cap or the window is seen here.
+#[test]
+fn the_longest_run_and_the_grace_are_eight_windows() {
+    assert_eq!(WINDOW.bytes(), 20_480);
+    assert_eq!(LONGEST_RUN, 8);
+    assert_eq!(REBIND_GRACE, LONGEST_RUN);
+    assert_eq!(NOISE_EPOCH_WINDOWS, 16);
+}
+
+/// Drive the scheduler into `queues` and collect the carrier's cadence:
+/// when each channel's tick came, and whether its slot named a peer.
+///
+/// The tick is part of the observation: the schedule's randomness lives in
+/// timing, not in channel order.
+fn noise_cadence(seed: u64, polls: usize, queues: &mut Queues) -> Vec<(u64, usize, bool)> {
     let mut rng = SplitMix64::new(seed);
     let zone = Relay::new(
         DandelionParams::inherited(),
         2,
         true,
-        // noise ON, or there are no deadlines and this is vacuous
+        // Noise on, or there are no deadlines and this is vacuous.
         &[ConnectorId::Clearnet],
         0,
         &mut rng,
@@ -298,29 +639,32 @@ fn noise_cadence(seed: u64, polls: usize, queues: &mut NoiseQueues) -> Vec<(u64,
     assert_eq!(
         queues.channels(),
         zone.stem_width(),
-        "the bait queue must be the same width as the schedule under test — \
-         otherwise a later poll(queue) change can pair the schedule with a \
-         differently-shaped queue and the comparison is no longer about depth"
+        "the queue under test is the width of the schedule"
     );
     let mut driver = Driver::new(zone);
-    let peers = vec![id(1), id(2), id(3), id(4)];
-    for peer in &peers {
+    for peer in [id(1), id(2), id(3), id(4)] {
         driver.zone_mut().on_session_established(
-            *peer,
+            peer,
             PeerDirection::Outbound,
             ConnectorId::Clearnet,
             &mut rng,
         );
     }
-
+    let mut link = Record::default();
     let mut out = Vec::new();
     let mut now = 0u64;
     for _ in 0..polls {
         now += 1_000;
         for effect in driver.poll(now, &mut rng) {
             match effect {
-                Effect::NoiseSend { channel, .. } => out.push((now, channel, true)),
-                Effect::NoiseUnbind { channel } => out.push((now, channel, false)),
+                Effect::NoiseSend { channel, peer } => {
+                    queues.due(channel, Some(peer), &mut link);
+                    out.push((now, channel, true));
+                }
+                Effect::NoiseUnbind { channel } => {
+                    queues.due(channel, None, &mut link);
+                    out.push((now, channel, false));
+                }
                 Effect::Fluff { .. } | Effect::Stem { .. } | Effect::Published { .. } => {}
             }
         }
@@ -328,22 +672,12 @@ fn noise_cadence(seed: u64, polls: usize, queues: &mut NoiseQueues) -> Vec<(u64,
     out
 }
 
-/// **CV-4 (§20.2): the covert cadence must not depend on queue depth.**
+/// **CV-4 (§20.2): the carrier's cadence must not depend on queue depth.**
 ///
-/// # READ BEFORE "SIMPLIFYING" THIS
-///
-/// **There is no edit in the current `poll` body that makes this red, and
-/// that is the point.** `Driver::poll` takes no queue — wiring it is step 4.
-/// A reviewer asking rule 8's question — *what edit reds this?* — will find
-/// none in today's poll and may conclude the queues are dead weight.
-///
-/// **They are not, and removing them defeats the test silently.** The
-/// assertion is the *comparison*; the queues are the *bait*. Delete them
-/// from [`noise_cadence`], pass the same queue twice, or collapse the two
-/// runs into one, and this file still compiles, still passes, and no longer
-/// detects anything. It goes red the moment `Driver::poll` gains a queue
-/// parameter and anything branches on depth — the only thing it was ever
-/// meant to catch.
+/// The same schedule is driven into an empty queue and a full one, and the
+/// ticks compare equal. `Driver::poll` takes no queue, which is the
+/// invariant; this goes red the moment anything the schedule reads
+/// branches on what a queue holds.
 #[test]
 fn cv4_the_cadence_does_not_depend_on_queue_depth() {
     const POLLS: usize = 40;
@@ -351,37 +685,29 @@ fn cv4_the_cadence_does_not_depend_on_queue_depth() {
 
     let mut empty = queues(2);
     let mut full = queues(2);
-    for i in 0..64u8 {
-        full.enqueue(0, vec![i; W * 4], CarrierToken(15));
-        full.enqueue(1, vec![i; W * 4], CarrierToken(16));
+    let mut label = 0u8;
+    while enqueue(&mut full, 0, label, 4) && enqueue(&mut full, 1, label, 4) {
+        label += 1;
     }
-    // The depths must genuinely differ, or the bait is an empty gesture.
-    let f = full.take_for_send(0, id(1)).expect("ch0");
-    assert_eq!(
-        f.bytes(),
-        &[0u8; W][..],
-        "the full queue holds real traffic"
-    );
-    f.sent(&mut full);
-    let e = empty.take_for_send(0, id(1)).expect("ch0");
-    assert_eq!(e.bytes(), &vec![0xDD; W][..], "the empty queue emits cover");
-    e.sent(&mut empty);
+    assert!(label > 0, "the full queue holds real traffic");
 
     let with_empty = noise_cadence(SEED, POLLS, &mut empty);
     let with_full = noise_cadence(SEED, POLLS, &mut full);
 
+    assert!(!with_empty.is_empty(), "no ticks: the cadence is vacuous");
     assert!(
-        !with_empty.is_empty(),
-        "no covert effects — cadence is vacuous"
+        !full.take_resolved().is_empty(),
+        "the full queue sent real messages on those ticks"
     );
+    assert!(empty.take_resolved().is_empty());
     assert_eq!(
         with_empty, with_full,
-        "the covert cadence differs between an empty and a full queue: the \
-         schedule has gained a queue-shaped input, which is CV-4's leak (§20.2)"
+        "the cadence differs between an empty and a full queue: the schedule \
+         has gained a queue-shaped input, which is CV-4's leak (§20.2)"
     );
 }
 
-/// Negative control: prove the comparison can fail.
+/// Negative control: the comparison can fail.
 #[test]
 fn cv4_the_comparison_can_distinguish_cadences() {
     let mut qa = queues(2);
@@ -391,269 +717,7 @@ fn cv4_the_comparison_can_distinguish_cadences() {
     assert!(!a.is_empty() && !b.is_empty());
     assert_ne!(
         a, b,
-        "two independently seeded cadences compared equal — the collector is \
-         not observing the schedule, so CV-4's assertion proves nothing"
-    );
-}
-
-/// `enqueue` refuses a message over [`carrier::MAX_FRAGMENTS`] windows.
-///
-/// The cap is CV-1's, and before this it was checked only at `Relay::new` — a
-/// configuration was validated for `MAX_FRAGMENTS` worst-case sends while
-/// `enqueue` accepted any whole multiple of the window. A longer message
-/// entered a zone validated for a shorter one and could never finish: it does
-/// not fit in one epoch, and any roll that hands its slot to a different peer
-/// restarts it from the first fragment (CV-1), silently, because a restart is
-/// not reported.
-///
-/// It is also the bound on a BATCH. `NOTIFY_NEW_TRANSACTIONS` carries a vector,
-/// so a notification is not one transaction by construction; two maximum
-/// transactions are ~196 KB, which is ten windows against a cap of five. The
-/// queue cannot parse what it is handed, so size is the enforcement point.
-///
-/// What edit reds this: deleting the cap check in `enqueue`, or raising
-/// `carrier::MAX_FRAGMENTS` without moving the boundary below.
-#[test]
-fn enqueue_refuses_a_message_over_the_fragment_cap() {
-    use shekyl_relay_privacy::params::carrier;
-
-    const W: usize = 64;
-    let mut q = NoiseQueues::new(1, vec![0u8; W], BUDGET).expect("queues");
-    let cap = carrier::MAX_FRAGMENTS as usize;
-
-    assert!(
-        q.enqueue(0, vec![1u8; W * cap], CarrierToken(17)),
-        "a message of exactly MAX_FRAGMENTS windows must be accepted — the cap \
-         is inclusive, and a message at the cap is what the epoch check sizes \
-         for"
-    );
-    assert!(
-        !q.enqueue(0, vec![1u8; W * (cap + 1)], CarrierToken(18)),
-        "a message one window over MAX_FRAGMENTS must be refused: it would \
-         enter a zone validated for {cap} windows and lose its remainder at the \
-         epoch roll"
-    );
-}
-
-// ---------------------------------------------------------------------------
-// Terminal outcomes. The producer cannot record a relay until it knows the
-// message was accepted by the transport, and cannot wait forever if it never
-// will be.
-// ---------------------------------------------------------------------------
-
-/// A message reports SENT exactly once, and only when its LAST window is
-/// ACCEPTED.
-///
-/// The producer's whole reason for needing this: a caller resolving a
-/// `NoiseSend` knows the transport took a *fragment*, not a message. Recording
-/// a relay on the first fragment would claim a send for a transaction still
-/// half in the queue.
-///
-/// Acceptance, not receipt — [`CarrierOutcome`] carries what `Sent` does and
-/// does not assert, and this test is its primary oracle, so the wording here
-/// is what a reader will take the contract to be.
-#[test]
-fn a_message_reports_sent_only_when_its_last_window_goes_out() {
-    let mut q = queues(1);
-    assert!(q.enqueue(0, striped(3), CarrierToken(7)));
-
-    for window in 0..2 {
-        let send = q.take_for_send(0, id(1)).expect("channel 0");
-        send.sent(&mut q);
-        assert!(
-            q.take_resolved().is_empty(),
-            "window {window} of 3 resolved a message that is still in the queue"
-        );
-    }
-
-    let last = q.take_for_send(0, id(1)).expect("channel 0");
-    last.sent(&mut q);
-    assert_eq!(
-        q.take_resolved(),
-        vec![CarrierOutcome::Sent {
-            token: CarrierToken(7),
-            peer: id(1)
-        }],
-        "the last window completes the message"
-    );
-    assert!(
-        q.take_resolved().is_empty(),
-        "an outcome is delivered once; take_resolved drains"
-    );
-}
-
-/// **The failure counterpart.** `unbind` clears the channel, so a message can
-/// leave without reaching the wire — and a producer waiting only for `Sent`
-/// would wait forever on a record that will never fire.
-///
-/// What edit reds this: dropping the `Discarded` push from `unbind`.
-#[test]
-fn unbind_reports_every_message_it_discards() {
-    let mut q = queues(1);
-    assert!(q.enqueue(0, striped(2), CarrierToken(11)));
-    assert!(q.enqueue(0, striped(2), CarrierToken(12)));
-
-    q.unbind(0);
-
-    assert_eq!(
-        q.take_resolved(),
-        vec![
-            CarrierOutcome::Discarded(CarrierToken(11)),
-            CarrierOutcome::Discarded(CarrierToken(12)),
-        ],
-        "both queued messages left without being sent, and both must say so"
-    );
-}
-
-/// A message HALF sent and then unbound reports discarded, not sent.
-///
-/// This is the case that makes the two arms different rather than redundant:
-/// the transport really did accept some of its fragments, and the message was
-/// still never accepted in full. A producer that treated a partial run as a
-/// relay would give the origin the long backoff for a transaction no peer can
-/// reassemble.
-#[test]
-fn a_partially_sent_message_that_is_unbound_reports_discarded() {
-    let mut q = queues(1);
-    assert!(q.enqueue(0, striped(3), CarrierToken(21)));
-
-    let first = q.take_for_send(0, id(1)).expect("channel 0");
-    first.sent(&mut q);
-    assert!(
-        q.take_resolved().is_empty(),
-        "one of three is not a message"
-    );
-
-    q.unbind(0);
-    assert_eq!(
-        q.take_resolved(),
-        vec![CarrierOutcome::Discarded(CarrierToken(21))],
-        "a run interrupted mid-message is a discard, not a delivery"
-    );
-}
-
-/// A dummy resolves nothing. There is no token to report, and a cover emission
-/// is not an event the pool has any business hearing about.
-#[test]
-fn a_dummy_send_resolves_no_outcome() {
-    let mut q = queues(1);
-    let cover = q.take_for_send(0, id(1)).expect("channel 0");
-    assert_eq!(cover.bytes().len(), W);
-    cover.sent(&mut q);
-    assert!(q.take_resolved().is_empty());
-}
-
-/// A stale token resolves nothing, so it cannot manufacture a completion for a
-/// message it does not belong to — the epoch guard reaching the new outcome
-/// path as well as the old advance path.
-#[test]
-fn a_stale_send_token_cannot_complete_a_later_message() {
-    let mut q = queues(1);
-    assert!(q.enqueue(0, striped(1), CarrierToken(31)));
-
-    let stale = q.take_for_send(0, id(1)).expect("channel 0");
-    q.unbind(0); // bumps the epoch and discards 31
-    assert_eq!(
-        q.take_resolved(),
-        vec![CarrierOutcome::Discarded(CarrierToken(31))]
-    );
-
-    assert!(q.enqueue(0, striped(1), CarrierToken(32)));
-    stale.sent(&mut q);
-    assert!(
-        q.take_resolved().is_empty(),
-        "the stale token completed a message it was never taken for"
-    );
-}
-
-/// **The channel has a budget, and the drain rate is why.**
-///
-/// A channel emits ONE window per due tick whether or not anything is queued,
-/// so input faster than the cadence grows `pending` — and the caller's identity
-/// map behind it — without bound. The per-message `MAX_FRAGMENTS` check bounds
-/// one transaction; nothing bounded how many.
-///
-/// Refusing at the door sends the overflow by the ordinary wire, which is where
-/// it would have gone anyway. Accepting it instead would queue work nothing
-/// clears: a roll does not touch this queue, so the backlog would simply grow.
-/// See `window_budget` for why this arm is the only bound.
-///
-/// What edit reds this: dropping the budget arm from `enqueue`.
-#[test]
-fn a_channel_refuses_more_than_its_window_budget() {
-    const SMALL: usize = 4;
-    let mut q = NoiseQueues::new(1, vec![0xDD; W], SMALL).expect("queues");
-    assert_eq!(q.window_budget(), SMALL);
-
-    assert!(
-        q.enqueue(0, striped(3), CarrierToken(1)),
-        "3 of 4 windows fits"
-    );
-    assert!(
-        q.enqueue(0, striped(1), CarrierToken(2)),
-        "the 4th window fits"
-    );
-    assert!(
-        !q.enqueue(0, striped(1), CarrierToken(3)),
-        "the 5th window is over budget and must be refused, not added to a \
-         backlog nothing drains"
-    );
-
-    // And the budget is per CHANNEL, not global: a sibling channel is
-    // unaffected, because each drains on its own ticks.
-    let mut wide = NoiseQueues::new(2, vec![0xDD; W], SMALL).expect("queues");
-    assert!(wide.enqueue(0, striped(4), CarrierToken(4)));
-    assert!(
-        wide.enqueue(1, striped(4), CarrierToken(5)),
-        "channel 1 has its own budget and its own ticks"
-    );
-}
-
-/// A budget of zero is refused at construction, for the same reason an empty
-/// dummy is: a queue that can accept nothing is not a carrier.
-#[test]
-fn a_zero_window_budget_is_refused() {
-    assert!(NoiseQueues::new(2, vec![0xDD; W], 0).is_none());
-}
-
-/// **The completion names the peer the finished run was ACCEPTED for, not the
-/// one bound when it was enqueued.**
-///
-/// The enqueuer cannot know the successor: a channel binds to whatever its slot
-/// holds at each send. Recording the enqueue-time peer would charge an F-10
-/// observation to a node that never saw the transaction — a wrong entry in the
-/// tallies rather than a missing one.
-///
-/// Unambiguous only because of CV-1: a rebind restarts the run, so a message
-/// that completed was accepted for exactly one peer. This drives a rebind
-/// mid-message to prove the reported peer follows the SEND rather than the
-/// enqueue. Acceptance, not receipt — the queue never learns whether a peer
-/// got anything (`CarrierOutcome`).
-#[test]
-fn a_completion_names_the_peer_the_run_was_accepted_for() {
-    let mut q = queues(1);
-    assert!(q.enqueue(0, striped(2), CarrierToken(99)));
-
-    // One window to the first peer, then rebind: CV-1 discards the partial run
-    // and restarts against the new peer.
-    let first = q.take_for_send(0, id(1)).expect("channel 0");
-    first.sent(&mut q);
-    assert!(
-        q.take_resolved().is_empty(),
-        "one window of two completes nothing"
-    );
-
-    for _ in 0..2 {
-        let send = q.take_for_send(0, id(2)).expect("channel 0");
-        send.sent(&mut q);
-    }
-    assert_eq!(
-        q.take_resolved(),
-        vec![CarrierOutcome::Sent {
-            token: CarrierToken(99),
-            peer: id(2)
-        }],
-        "the completion must name the peer the message was RESTARTED against \
-         and accepted for, not the one it was first bound to"
+        "two independently seeded cadences compared equal: the collector is \
+         not observing the schedule"
     );
 }

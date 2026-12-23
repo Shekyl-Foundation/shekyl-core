@@ -297,9 +297,9 @@ fn a_due_channel_with_an_unbound_slot_clears_at_every_tick() {
 }
 
 /// The two states that must NOT produce an unbind: a **rebound** slot (the
-/// new binding travels with the next send, where CV-1's discard lives —
-/// and clearing the queue on a rebind would drop messages the inherited
-/// repoint delivered to the successor), and a zone without covert channels
+/// new binding travels with the next send, and the queue gives the old peer
+/// its grace before taking it — clearing the queue on a rebind would drop
+/// messages that wait for the new binding), and a zone without covert channels
 /// (structurally: no covert deadlines exist, so there is no tick for an
 /// unbind to ride). Standing negative pair for
 /// [`a_due_channel_with_an_unbound_slot_clears_at_every_tick`].
@@ -941,4 +941,59 @@ fn an_arrival_resolves_the_observation_as_propagated() {
         "a resolved observation is gone from the pending map — a later expire \
          must not charge the peer a silence it already answered"
     );
+}
+
+/// A due channel whose slot holds a peer the carrier does not send to (a
+/// connector with no cover envelope) is told to the queue as a channel
+/// with no peer, at every tick: a channel whose slot moved off a covered
+/// peer owes that peer its grace, which the queue counts in these ticks,
+/// and what waits on the channel has nothing coming to carry it. No send
+/// names that peer.
+///
+/// Red edit: emit nothing for an occupied slot that is not a noise
+/// destination. The channel's ticks then never reach the queue.
+#[test]
+fn a_due_channel_whose_occupant_takes_no_cover_is_told_as_unbound() {
+    let mut rng = SplitMix64::new(31);
+    let mut d = Driver::new(
+        Relay::new(
+            DandelionParams::inherited(),
+            2,
+            true,
+            &[ConnectorId::Clearnet, ConnectorId::Tor],
+            0,
+            &mut rng,
+        )
+        .unwrap(),
+    );
+    d.zone_mut()
+        .on_session_established(id(1), PeerDirection::Outbound, ConnectorId::Tor, &mut rng);
+    d.zone_mut().on_session_established(
+        id(2),
+        PeerDirection::Outbound,
+        ConnectorId::Clearnet,
+        &mut rng,
+    );
+    let quiet = d
+        .zone()
+        .stem_slots()
+        .iter()
+        .position(|slot| *slot == Some(id(1)))
+        .expect("fixture: the Tor session holds a slot");
+
+    let mut told = 0;
+    for _ in 0..16 {
+        let wake = d.next_wake();
+        for e in d.poll(wake, &mut rng) {
+            match e {
+                Effect::NoiseUnbind { channel } if channel == quiet => told += 1,
+                Effect::NoiseSend { channel, peer } => {
+                    assert_ne!(channel, quiet, "no send on the quiet channel");
+                    assert_ne!(peer, id(1), "no send names the Tor peer");
+                }
+                _ => {}
+            }
+        }
+    }
+    assert!(told >= 3, "every tick of the channel reached the queue");
 }

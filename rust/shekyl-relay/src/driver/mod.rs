@@ -79,7 +79,9 @@ pub enum Effect {
         /// this is never nil.
         peer: ConnectionId,
     },
-    /// Noise channel `channel` is due but its stem slot is unbound: clear it.
+    /// Noise channel `channel` is due but its stem slot holds no peer the
+    /// carrier sends to: it is empty, or its occupant's connector has no
+    /// cover envelope. Clear it.
     ///
     /// **The other half of the deleted slot array** (§20.3, amended at the
     /// deletion). The array carried two facts per slot: *who* a bound channel
@@ -109,7 +111,8 @@ pub enum Effect {
     /// for C++ to reconcile. The receiver restores the inherited nil-repoint
     /// semantics — nil the binding, discard buffers — on the channel's strand.
     /// A rebind never emits this: the new binding travels with the next send,
-    /// where the in-flight remainder is discarded (CV-1).
+    /// and the queue gives the peer it was bound to its grace
+    /// ([`crate::REBIND_GRACE`]).
     NoiseUnbind {
         /// Channel index. Positional: channel `i` follows stem slot `i`.
         channel: usize,
@@ -260,11 +263,13 @@ impl Driver {
                 Some(peer) if self.zone.noise_destination(peer) => {
                     effects.push(Effect::NoiseSend { channel, peer });
                 }
-                // A volume-cover peer is not a noise destination. The channel
-                // stays armed for a later open-link occupant. An empty slot
-                // still unbinds.
-                Some(_) => {}
-                None => effects.push(Effect::NoiseUnbind { channel }),
+                // A volume-cover peer is not a noise destination, so the
+                // channel has no peer to send to, as with an empty slot. The
+                // channel stays armed for a later open-link occupant. The
+                // tick reaches the queue either way: a channel whose slot
+                // moved off a covered peer owes that peer its grace, and
+                // what waits for a peer that is not coming is discarded.
+                Some(_) | None => effects.push(Effect::NoiseUnbind { channel }),
             }
         }
 

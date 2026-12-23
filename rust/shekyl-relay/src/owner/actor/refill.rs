@@ -3,9 +3,9 @@
 // All rights reserved.
 // BSD-3-Clause
 
-//! The pool refill's binding: which session this node asked, until when,
-//! and whether its answer is with the pool (the pool has no file, Rick
-//! 2026-11-28; the wire ruled the same day).
+//! The pool refill's binding: which session this node asked, under which
+//! request id, and whether its answer is with the pool (the pool has no
+//! file, Rick 2026-11-28; the wire ruled the same day).
 //!
 //! A node that turns synchronised asks one session, drawn uniformly, for
 //! the transactions it shows that this node lacks (a 2010). **One request
@@ -14,16 +14,18 @@
 //! answer's batch: a source's bound at the pool is one message's worth, and
 //! a streamed answer would outrun the proofs and lose its later batches.
 //!
-//! **An answer is accepted only from the session asked, once, before its
-//! deadline.** One that is unasked, from another session, a second answer to
-//! one request, or late closes the session; it is never treated as a stem.
-//! The deadline is fixed when the request is sent, from local facts only:
-//! the session's connector transit and one answer at the response rate
-//! floor.
+//! **An answer is matched to its request by the request's id.** The link
+//! layer admits a 2018 only as the reply to a 2010 this node sent on that
+//! session, once, so an answer nothing asked for never reaches here. An
+//! answer whose request this round has given up is dropped with no fault
+//! to the peer.
 //!
-//! A session that misses its deadline, closes, or cannot be sent to is
-//! tried no more this round, and another is drawn. A round ends when an
-//! answer says nothing more remains, or no untried session is left.
+//! **No clock here closes anyone.** A session that never answers is closed
+//! by the link layer's reply deadline, and the round then draws another.
+//!
+//! A session that closes or cannot be sent to is tried no more this round,
+//! and another is drawn. A round ends when an answer says nothing more
+//! remains, or no untried session is left.
 //!
 //! This module decides and does nothing else: the task sends, offers and
 //! closes.
@@ -31,21 +33,16 @@
 use std::collections::HashSet;
 
 use shekyl_draw_rng::{bounded_uniform, RelayRng};
-use shekyl_levin::{CAP_RESPONSE_TXPOOL_COMPLEMENT, SYNC_RATE_FLOOR};
-use shekyl_relay_privacy::schedule::Millis;
+use shekyl_p2p_session::RequestId;
 use shekyl_relay_privacy::stem_map::ConnectionId;
-
-/// How long one answer may take beyond the session's transit: the answer's
-/// cap at [`SYNC_RATE_FLOOR`], the rate every response deadline is set at.
-pub(super) const ANSWER_MS: Millis = CAP_RESPONSE_TXPOOL_COMPLEMENT * 1_000 / SYNC_RATE_FLOOR;
 
 /// The request this node has open.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Asked {
+struct Asked<I> {
     session: ConnectionId,
-    deadline: Millis,
-    /// Its answer arrived and is with the pool: no deadline runs, and no
-    /// second answer is accepted.
+    /// The id the session gave the request. Its answer arrives with it.
+    request: I,
+    /// Its answer arrived and is with the pool.
     with_pool: bool,
 }
 
@@ -60,10 +57,11 @@ pub(super) enum Next {
     Done,
 }
 
-/// The refill's state, held by the relay task.
-#[derive(Debug, Default)]
-pub(super) struct Refill {
-    asked: Option<Asked>,
+/// The refill's state, held by the relay task. `I` is the request id: the
+/// session layer's in the task, a plain number in this module's tests.
+#[derive(Debug)]
+pub(super) struct Refill<I = RequestId> {
+    asked: Option<Asked<I>>,
     /// Sessions this round has given up on.
     tried: HashSet<ConnectionId>,
     /// A round found no session to ask: the next session established
@@ -71,14 +69,17 @@ pub(super) struct Refill {
     wanted: bool,
 }
 
-impl Refill {
-    /// The deadline the task must wake for, while an answer is due.
-    pub(super) fn due(&self) -> Option<Millis> {
-        self.asked
-            .filter(|asked| !asked.with_pool)
-            .map(|asked| asked.deadline)
+impl<I> Default for Refill<I> {
+    fn default() -> Self {
+        Self {
+            asked: None,
+            tried: HashSet::new(),
+            wanted: false,
+        }
     }
+}
 
+impl<I: Copy + Eq> Refill<I> {
     /// Whether a round is open: a request asked, or its batch with the
     /// pool.
     pub(super) const fn open(&self) -> bool {
@@ -119,12 +120,11 @@ impl Refill {
         candidates.get(index).copied()
     }
 
-    /// The request to `session` went out at `now`, its transit `transit`:
-    /// the deadline is fixed now.
-    pub(super) fn asked(&mut self, session: ConnectionId, now: Millis, transit: Millis) {
+    /// The request to `session` went out as `request`.
+    pub(super) fn asked(&mut self, session: ConnectionId, request: I) {
         self.asked = Some(Asked {
             session,
-            deadline: now.saturating_add(transit).saturating_add(ANSWER_MS),
+            request,
             with_pool: false,
         });
     }
@@ -135,25 +135,15 @@ impl Refill {
         self.give_up(session);
     }
 
-    /// Whether an answer from `from` arriving at `now` is the one this node
-    /// asked for. If it is, it is with the pool now; if not, the task closes
-    /// the session.
-    pub(super) fn answer(&mut self, from: ConnectionId, now: Millis) -> bool {
+    /// Whether an answer from `from` to `request` is the one this round
+    /// waits for. If it is, it is with the pool now. If not, its request
+    /// is one this node gave up, and the task drops the answer.
+    pub(super) fn answer(&mut self, from: ConnectionId, request: I) -> bool {
         match &mut self.asked {
-            Some(asked) if asked.session == from && !asked.with_pool && now <= asked.deadline => {
+            Some(asked)
+                if asked.session == from && asked.request == request && !asked.with_pool =>
+            {
                 asked.with_pool = true;
-                true
-            }
-            _ => false,
-        }
-    }
-
-    /// The asked session's answer is overdue at `now`. `true` when it was,
-    /// and the session is out of this round.
-    pub(super) fn missed(&mut self, now: Millis) -> bool {
-        match self.asked {
-            Some(asked) if !asked.with_pool && now > asked.deadline => {
-                self.give_up(asked.session);
                 true
             }
             _ => false,
@@ -198,7 +188,7 @@ impl Refill {
 
 #[cfg(test)]
 mod tests {
-    use super::{Next, Refill, ANSWER_MS};
+    use super::{Next, Refill};
     use shekyl_draw_rng::SplitMix64;
     use shekyl_relay_privacy::stem_map::ConnectionId;
 
@@ -208,73 +198,58 @@ mod tests {
         ConnectionId::from_bytes(bytes)
     }
 
-    fn asked_of(session: ConnectionId) -> Refill {
+    fn asked_of(session: ConnectionId, request: u32) -> Refill<u32> {
         let mut refill = Refill::default();
-        refill.asked(session, 1_000, 500);
+        refill.asked(session, request);
         refill
     }
 
-    /// The deadline is the transit and one answer at the rate floor, fixed
-    /// when the request is sent.
-    #[test]
-    fn the_deadline_is_fixed_when_the_request_is_sent() {
-        let refill = asked_of(id(1));
-        assert_eq!(refill.due(), Some(1_000 + 500 + ANSWER_MS));
-    }
-
-    /// The wargame: an answer is the one asked only from the session asked,
-    /// once, by its deadline. Unasked, another session, a second answer and
-    /// a late one are all refused, so the task closes the session.
+    /// An answer is the one this round waits for only from the session
+    /// asked, to the request asked, once. Any other is refused here, and
+    /// the task drops it: nobody is closed for it.
     /// Red edit: drop any one of the three conditions in `answer`.
     #[test]
-    fn only_the_session_asked_may_answer_once_and_in_time() {
-        let mut none = Refill::default();
-        assert!(!none.answer(id(1), 0), "unasked");
+    fn only_the_request_asked_is_answered_and_once() {
+        let mut none: Refill<u32> = Refill::default();
+        assert!(!none.answer(id(1), 7), "nothing asked");
 
-        let mut other = asked_of(id(1));
-        assert!(!other.answer(id(2), 1_000), "another session");
+        let mut other = asked_of(id(1), 7);
+        assert!(!other.answer(id(2), 7), "another session");
 
-        let mut late = asked_of(id(1));
-        let deadline = late.due().expect("due");
-        assert!(!late.answer(id(1), deadline + 1), "late");
+        let mut given_up = asked_of(id(1), 7);
+        assert!(!given_up.answer(id(1), 6), "a request this round gave up");
+        assert!(given_up.open(), "the request asked is still open");
 
-        let mut twice = asked_of(id(1));
-        assert!(twice.answer(id(1), 1_000), "the answer asked for");
-        assert_eq!(twice.due(), None, "with the pool, no deadline runs");
-        assert!(
-            !twice.answer(id(1), 1_000),
-            "a second answer to one request"
-        );
+        let mut twice = asked_of(id(1), 7);
+        assert!(twice.answer(id(1), 7), "the answer asked for");
+        assert!(!twice.answer(id(1), 7), "a second answer to one request");
     }
 
     /// The next request waits for the pool: only a taken batch with `more`
     /// asks again, and it asks the same session.
     #[test]
     fn the_next_request_goes_only_once_the_batch_is_taken() {
-        let mut refill = asked_of(id(1));
-        assert!(refill.answer(id(1), 1_000));
+        let mut refill = asked_of(id(1), 1);
+        assert!(refill.answer(id(1), 1));
         assert_eq!(refill.taken(id(1), true, false), Next::Ask(id(1)));
         assert!(!refill.open());
-        refill.asked(id(1), 2_000, 500);
-        assert!(refill.answer(id(1), 2_000));
+        refill.asked(id(1), 2);
+        assert!(refill.answer(id(1), 2));
         assert_eq!(refill.taken(id(1), false, false), Next::Done);
         assert!(!refill.open());
     }
 
-    /// A session that misses its deadline, closes or severs is out of the
+    /// A session that closes, cannot be sent to or severs is out of the
     /// round, and the draw passes it over; with none left the round waits.
     #[test]
     fn a_session_given_up_on_is_not_drawn_again_this_round() {
-        let mut refill = asked_of(id(1));
-        let deadline = refill.due().expect("due");
-        assert!(!refill.missed(deadline), "not yet");
-        assert!(refill.missed(deadline + 1));
+        let mut refill = asked_of(id(1), 1);
+        assert!(refill.closed(id(1)));
         let mut rng = SplitMix64::new(7);
         for _ in 0..32 {
             assert_eq!(refill.draw(&[id(1), id(2)], &mut rng), Some(id(2)));
         }
-        refill.asked(id(2), 0, 0);
-        assert!(refill.closed(id(2)));
+        refill.unsendable(id(2));
         assert_eq!(refill.draw(&[id(1), id(2)], &mut rng), None);
         assert!(refill.wanted());
         refill.start();
@@ -286,8 +261,8 @@ mod tests {
     /// another.
     #[test]
     fn a_severed_batch_draws_another_session() {
-        let mut refill = asked_of(id(1));
-        assert!(refill.answer(id(1), 1_000));
+        let mut refill = asked_of(id(1), 1);
+        assert!(refill.answer(id(1), 1));
         assert_eq!(refill.taken(id(1), true, true), Next::Draw);
         let mut rng = SplitMix64::new(1);
         assert_eq!(refill.draw(&[id(1), id(3)], &mut rng), Some(id(3)));

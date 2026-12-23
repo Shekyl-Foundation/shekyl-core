@@ -41,13 +41,16 @@ shekyl-draw-rng = { path = "../shekyl-draw-rng", features = ["splitmix"] }
 shekyl-wire = { path = "../shekyl-wire" }
 # TEST-ONLY, same rule. These two are
 # what let `carrier::WINDOW_BYTES` be ENFORCED rather than performed. The
-# window has to hold a real `NOTIFY_NEW_TRANSACTIONS` carrying a real
+# window has to hold a real stem notice carrying a real
 # transaction, so the test asks the two crates that own those facts instead of
-# re-typing either — `predict_size_and_weight` for the transaction and `notify`
-# for the envelope. A build-time derivation would absorb a proof-size change
+# re-typing either — `predict_size_and_weight` for the transaction and the
+# notice's own encoder for the message. A build-time derivation would absorb a proof-size change
 # silently and shift the window; a test reds with the constant named.
 shekyl-tx-weight = { path = "../shekyl-tx-weight" }
 shekyl-levin = { path = "../shekyl-levin" }
+# TEST-ONLY, same rule: the window count of a message is the link layer's
+# cutting rule, asked of the crate that owns it.
+shekyl-link = { path = "../shekyl-link" }
 
 [lints]
 workspace = true

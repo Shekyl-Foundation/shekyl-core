@@ -164,6 +164,24 @@ impl Wire {
         &self.reader.dummies
     }
 
+    /// The commands of the messages the session has opened and not yet
+    /// finished, as read so far: a message sent one window at a time shows
+    /// here between its first window and its last.
+    ///
+    /// # Panics
+    /// The session opened a message of a command outside the set.
+    #[must_use]
+    pub fn unfinished(&self) -> Vec<Command> {
+        self.reader
+            .open
+            .values()
+            .map(|(message, _)| {
+                Command::from_wire(u32::from(message.command.get()))
+                    .expect("the session writes a command of the set")
+            })
+            .collect()
+    }
+
     /// Build both ends. With `drain`, a writer thread drains the session's
     /// queue to the wire, one push per piece; without it the queue fills.
     #[must_use]

@@ -34,6 +34,7 @@ use shekyl_transport_layer::{declaration, Assessment, Declaration, NativeEncrypt
 pub use shekyl_transport_layer::{ConnectorId, CoverClass};
 use shekyl_types::relay::RelayMethod;
 
+use crate::noise_queue::NOISE_EPOCH_WINDOWS;
 use crate::stem_watch::{StemTally, StemTallySnapshot, StemWatch, TxId};
 
 mod cover;
@@ -231,13 +232,11 @@ impl PeerFluff {
 /// caller, so the notice can be smaller than the count and never larger. A
 /// repeat that lies beyond this run goes on a later flush.
 fn take_one_notice(queued: &mut VecDeque<TxBlob>) -> Vec<TxBlob> {
-    // A fluff leaves the flag at its default.
-    const FLUFF: bool = true;
     let mut size = NewTransactionsSize::EMPTY;
     let mut taken = 0;
     for blob in queued.iter() {
         let with = size.with(blob.len());
-        if taken > 0 && with.encoded_len(FLUFF) > CAP_NEW_TRANSACTIONS {
+        if taken > 0 && with.encoded_len() > CAP_NEW_TRANSACTIONS {
             break;
         }
         size = with;
@@ -354,15 +353,16 @@ pub enum RelayNewError {
         /// The stem/channel count that was requested.
         got: usize,
     },
-    /// The epoch cannot carry a full-size message, so the message may never
-    /// arrive: it cannot finish within one epoch, and any roll that hands its
-    /// slot to a different peer restarts it from the first fragment (CV-1).
+    /// The epoch cannot carry a full-size message after a rebind. A roll
+    /// that moves a channel's slot spends the grace on the peer it was
+    /// bound to, and no message starts until it is over, so an epoch
+    /// shorter than the grace and one longest run could start none.
     ///
     /// Budget is [`carrier::noise_windows_in_epoch`] against
-    /// [`carrier::MAX_FRAGMENTS`]. Runtime, not `const`, because the
-    /// epoch crosses as `min_epoch_secs`.
+    /// [`crate::REBIND_GRACE`] plus [`crate::LONGEST_RUN`]. Runtime, not
+    /// `const`, because the epoch crosses as `min_epoch_secs`.
     NoiseCannotCrossOneEpoch {
-        /// Windows a full-size message needs.
+        /// Windows the grace and a full-size message need.
         needs: u32,
         /// Windows the epoch affords.
         affords: u32,
@@ -389,9 +389,9 @@ impl fmt::Display for RelayNewError {
             ),
             Self::NoiseCannotCrossOneEpoch { needs, affords } => write!(
                 f,
-                "noise epoch carries {affords} windows but a full message needs \
-                 {needs}; a roll that rebinds the slot restarts it from the first \
-                 fragment, so it may never finish"
+                "noise epoch carries {affords} windows but a rebind's grace and a \
+                 full message need {needs}; no message could start in an epoch \
+                 that began with a rebind"
             ),
             Self::HiddenSlotWidth { got } => write!(
                 f,
@@ -560,11 +560,11 @@ impl Relay {
     /// [`inherited::NOISE_CHANNELS`].** `stems` is that width. This was a
     /// `debug_assert!`, which compiles out in release.
     ///
-    /// **A noise epoch must carry a full-size message.** Otherwise it cannot
-    /// finish inside one epoch, and a roll that rebinds its slot restarts it
-    /// from the first fragment (CV-1). The budget is
-    /// [`carrier::noise_windows_in_epoch`] against
-    /// [`carrier::MAX_FRAGMENTS`].
+    /// **A noise epoch must carry a rebind's grace and a full-size
+    /// message.** A roll that moves a slot spends the grace on the peer the
+    /// channel was bound to, and no message starts until it is over. The
+    /// budget is [`carrier::noise_windows_in_epoch`] against
+    /// [`NOISE_EPOCH_WINDOWS`].
     ///
     /// **A hidden connector needs a stem width of at least two.** Slot 0 is
     /// then reserved for the sessions that hide this node's address, and the
@@ -593,9 +593,9 @@ impl Relay {
                 return Err(RelayNewError::NoiseChannelCount { got: stems });
             }
             let affords = carrier::noise_windows_in_epoch(params.min_epoch_secs);
-            if affords < carrier::MAX_FRAGMENTS {
+            if affords < NOISE_EPOCH_WINDOWS {
                 return Err(RelayNewError::NoiseCannotCrossOneEpoch {
-                    needs: carrier::MAX_FRAGMENTS,
+                    needs: NOISE_EPOCH_WINDOWS,
                     affords,
                 });
             }
@@ -671,6 +671,13 @@ impl Relay {
                 Assessment::Assessed(CoverClass::OpenLink)
             )
         })
+    }
+
+    /// Whether stems to `peer` go by the carrier: this zone runs noise
+    /// channels and `peer` is a destination of theirs.
+    #[must_use]
+    pub fn covered(&self, peer: ConnectionId) -> bool {
+        self.noise.enabled() && self.noise_destination(peer)
     }
 
     /// Whether this zone runs noise channels.
@@ -1265,21 +1272,13 @@ impl Relay {
     /// degradation, not a routing one.
     fn carrier_for(&self, plan: RelayPlan) -> RelayCarrier {
         match plan {
-            RelayPlan::Stem(destination) if self.noise.enabled() => {
-                match self.map.slot_of(destination) {
-                    Some(slot) if self.noise_destination(destination) => {
-                        RelayCarrier::Noise { channel: slot }
-                    }
-                    Some(_) => RelayCarrier::Ordinary,
-                    None => {
-                        debug_assert!(
-                            false,
-                            "planned a relayed stem to a peer with no slot: the destination came \
-                         from this map in this call, so this is map corruption, not a posture"
-                        );
-                        RelayCarrier::Ordinary
-                    }
-                }
+            RelayPlan::Stem(destination) => {
+                debug_assert!(
+                    !self.noise.enabled() || self.map.slot_of(destination).is_some(),
+                    "planned a relayed stem to a peer with no slot: the destination came \
+                     from this map in this call, so this is map corruption, not a posture"
+                );
+                self.carrier_to(destination)
             }
             // No cover on Tor by ruling. OwnEdge leaves on the ordinary
             // connection. On a cover-bearing link the own-edge is
@@ -1289,8 +1288,25 @@ impl Relay {
             | RelayPlan::NoOwnEdge
             | RelayPlan::AwaitSync
             | RelayPlan::NoRoute
-            | RelayPlan::FluffEpoch
-            | RelayPlan::Stem(_) => RelayCarrier::Ordinary,
+            | RelayPlan::FluffEpoch => RelayCarrier::Ordinary,
+        }
+    }
+
+    /// The wire a stem to `peer` takes, whatever asked for it: a plan, a
+    /// reshape to the alternate, a held origin's first send.
+    ///
+    /// A peer the carrier sends to takes every stem on its slot's channel
+    /// and none whole: its session holds one unfinished stem notice, and
+    /// the channel's queue is that lane. Any other peer takes the stem
+    /// whole on its session.
+    #[must_use]
+    pub fn carrier_to(&self, peer: ConnectionId) -> RelayCarrier {
+        if !self.covered(peer) {
+            return RelayCarrier::Ordinary;
+        }
+        match self.map.slot_of(peer) {
+            Some(slot) => RelayCarrier::Noise { channel: slot },
+            None => RelayCarrier::Ordinary,
         }
     }
 

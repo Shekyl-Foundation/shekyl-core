@@ -18,8 +18,10 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use shekyl_draw_rng::RelayRng;
-use shekyl_levin::{noise_notify, ResponseTxpoolComplement};
-use shekyl_p2p_session::{Direction, Established, SocketId, Taken};
+use shekyl_levin::ResponseTxpoolComplement;
+use shekyl_p2p_session::{
+    Direction, EncodedNotice, Established, Pacing, RequestId, SocketId, Taken,
+};
 use shekyl_relay_privacy::params::carrier;
 use shekyl_relay_privacy::params::{DandelionParams, MIN_PROVISIONED_OUT_PEERS};
 use shekyl_relay_privacy::schedule::{Millis, PeerDirection};
@@ -38,9 +40,9 @@ use super::snapshot::RelaySnapshot;
 use crate::driver::Driver;
 use crate::floor_diag::{AchievedOutConnections, FloorTransition, FloorWatch};
 use crate::graph::{
-    ConnectorId, NodeSync, OriginPublication, OriginVerdict, Relay, RelayNewError, TxBlob,
+    ConnectorId, NodeSync, OriginPublication, OriginVerdict, Relay, RelayNewError, StemWork, TxBlob,
 };
-use crate::noise_queue::NoiseQueues;
+use crate::noise_queue::{NoiseQueues, REBIND_GRACE};
 use crate::stem_watch::TxId;
 
 /// The zone a node runs.
@@ -109,8 +111,6 @@ pub enum RelayStartError {
     Zone(RelayNewError),
     /// The timing engine refused the registration: it is closing.
     Timing(EngineError),
-    /// The carrier's dummy window could not be framed.
-    Carrier(shekyl_levin::Error),
 }
 
 impl std::fmt::Display for RelayStartError {
@@ -119,7 +119,6 @@ impl std::fmt::Display for RelayStartError {
             Self::ZeroEpoch => f.write_str("the relay epoch floor is zero"),
             Self::Zone(err) => write!(f, "the relay zone refused its configuration: {err:?}"),
             Self::Timing(err) => write!(f, "the timing engine refused the relay owner: {err:?}"),
-            Self::Carrier(err) => write!(f, "the carrier's dummy window did not frame: {err:?}"),
         }
     }
 }
@@ -239,8 +238,9 @@ pub(super) enum Cmd {
     Established(Established),
     /// A session is gone.
     Closed(SocketId),
-    /// A 2002 batch, admitted. `parsed` is every id the pool could read;
-    /// `stem` and `fluff` are the admitted ones, split by the batch's flag.
+    /// A fluff notice's batch (2002) or a stem notice's transaction (2019),
+    /// admitted. `parsed` is every id the pool could read; `stem` and
+    /// `fluff` are the admitted ones, by the command they arrived as.
     Arrived {
         source: ConnectionId,
         parsed: Vec<TxId>,
@@ -256,10 +256,11 @@ pub(super) enum Cmd {
     Local { tx: TxId, blob: TxBlob },
     /// Transactions that left the pool.
     Departed(Vec<TxId>),
-    /// A 2018: a refill answer, which this node may or may not have asked
-    /// this session for.
+    /// A 2018: the refill answer to the 2010 this node sent on this
+    /// session as `request`.
     Refill {
         session: Established,
+        request: RequestId,
         reply: ResponseTxpoolComplement,
         taken: Taken,
     },
@@ -294,16 +295,33 @@ pub fn connection_id(id: SocketId) -> ConnectionId {
 struct Pending {
     tx: TxId,
     blob: TxBlob,
-    source: Option<ConnectionId>,
-    /// Originated here: not sent means held, never fluffed (§92.5c).
-    local: bool,
+    /// What its verdict resolves.
+    then: Then,
 }
+
+/// What asked for a stem, and so what hears how it went.
+#[derive(Clone, Debug)]
+enum Then {
+    /// A dispatch: an arrival on its stem, or this node's own transaction.
+    Dispatch {
+        source: Option<ConnectionId>,
+        /// Originated here: not sent means held, never fluffed (§92.5c).
+        local: bool,
+    },
+    /// The zone's own request ([`crate::Effect::Stem`]): committed when it
+    /// is sent, rejected when it is not.
+    Zone(StemWork),
+}
+
+/// The carrier's queues as the task holds them: a stem notice's payload
+/// waiting, and the session's paced send for the one in flight.
+type Carrier = NoiseQueues<EncodedNotice, Pacing>;
 
 /// Start the owner on `parts.runtime`.
 ///
 /// # Errors
-/// [`RelayStartError`]: the zone refused the configuration, the timing
-/// engine is closing, or the carrier's dummy did not frame.
+/// [`RelayStartError`]: the zone refused the configuration, or the timing
+/// engine is closing.
 pub fn start<C: Clock + Clone + Send + Sync + 'static>(
     parts: RelayParts<C>,
 ) -> Result<Started, RelayStartError> {
@@ -340,17 +358,16 @@ pub fn start<C: Clock + Clone + Send + Sync + 'static>(
         &mut *rng,
     )
     .map_err(RelayStartError::Zone)?;
-    // The carrier's buffers exist exactly when the zone carries. The dummy
-    // goes on the wire, so it is a Levin frame (`noise_notify`), never a
-    // zeroed buffer; the budget is what one epoch can deliver on a channel.
+    // The carrier's queues exist exactly when the zone carries. The budget
+    // is what one epoch delivers on a channel after a rebind's grace: the
+    // zone has checked that the epoch affords the grace and a longest run
+    // (`Relay::new`), so it is never zero.
     let noise = if config.noise {
-        let dummy = noise_notify(carrier::WINDOW_BYTES).map_err(RelayStartError::Carrier)?;
-        let budget = carrier::noise_windows_in_epoch(config.min_epoch_secs);
-        NoiseQueues::new(
-            config.stems,
-            dummy,
-            usize::try_from(budget).unwrap_or(usize::MAX),
-        )
+        let epoch = carrier::noise_windows_in_epoch(config.min_epoch_secs);
+        let budget = usize::try_from(epoch)
+            .unwrap_or(usize::MAX)
+            .saturating_sub(REBIND_GRACE);
+        Carrier::new(config.stems, budget)
     } else {
         None
     };
@@ -418,7 +435,7 @@ fn tick_of(ms: Millis) -> Tick {
 
 struct Actor<C: Clock + Clone + Send + Sync + 'static> {
     driver: Driver,
-    noise: Option<NoiseQueues>,
+    noise: Option<Carrier>,
     rng: Box<dyn RelayRng + Send>,
     /// The registry: every established session, by the zone's name for it.
     sessions: HashMap<ConnectionId, Established>,
@@ -495,10 +512,7 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
     }
 
     fn arm(&self) {
-        let next = match self.refill.due() {
-            Some(due) => self.driver.next_wake().min(due),
-            None => self.driver.next_wake(),
-        };
+        let next = self.driver.next_wake();
         if let Err(_engine_closing) = self.owner.clear() {}
         if let Err(_engine_closing) = self.owner.arm(tick_of(next)) {}
     }
@@ -551,6 +565,11 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
             Cmd::Closed(socket) => {
                 let id = connection_id(socket);
                 self.sessions.remove(&id);
+                // A message in flight on it starts again on the channel's
+                // next peer: its session is gone.
+                if let Some(queue) = self.noise.as_mut() {
+                    queue.closed(id);
+                }
                 self.driver.zone_mut().on_connection_close(&id);
                 if self.refill.closed(id) {
                     self.start_refill();
@@ -593,6 +612,7 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
             }
             Cmd::Refill {
                 session,
+                request,
                 reply,
                 taken,
             } => {
@@ -600,7 +620,7 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
                 // permit held for backpressure, and a permit held while the
                 // pool waits could keep the session from reading a block.
                 drop(taken);
-                self.on_refill(&session, reply);
+                self.on_refill(&session, request, reply);
             }
             Cmd::RefillTaken {
                 session,
@@ -639,10 +659,6 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
     fn on_wake(&mut self) {
         self.note_floors();
         let now = self.now();
-        if self.refill.missed(now) {
-            tracing::debug!("the session asked for a pool refill did not answer in time");
-            self.start_refill();
-        }
         let effects = self.driver.poll(now, &mut *self.rng);
         for effect in effects {
             self.apply(effect);
@@ -650,7 +666,7 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
         let outcomes = self
             .noise
             .as_mut()
-            .map(NoiseQueues::take_resolved)
+            .map(Carrier::take_resolved)
             .unwrap_or_default();
         for outcome in outcomes {
             self.apply_verdict(outcome);

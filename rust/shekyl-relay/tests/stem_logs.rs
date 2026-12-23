@@ -60,7 +60,7 @@ fn the_log_never_names_a_stems_transactions_or_its_successor() {
     let sender = rig.inbound(1);
     sender.inject_blocking(new_transactions(vec![blob(1)], false));
     let batch = rig.read_batch(&mut successor);
-    assert!(!batch.dandelionpp_fluff, "fixture: a stem epoch, routed");
+    assert!(!batch.fluff, "fixture: a stem epoch, routed");
 
     successor.writer_fails(DialEnd::new(
         DialFailure::local(Retry::Again, Reached::StreamOpened),
