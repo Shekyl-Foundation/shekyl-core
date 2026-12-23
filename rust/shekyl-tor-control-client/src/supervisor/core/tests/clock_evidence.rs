@@ -60,7 +60,10 @@ fn three_lines_and_three_relays_name_the_clock_and_hold_it() {
     assert_eq!(status.shown, Shown::Degraded);
     assert_eq!(status.respawn_count, 0, "the clock is never a respawn");
     let text = said_of(&status);
-    assert!(text.contains("date or time looks wrong"), "{text}");
+    assert!(
+        text.contains("the date or time on this node's computer looks wrong"),
+        "{text}"
+    );
 }
 
 /// One hostile relay presenting an expired certificate is one relay,
