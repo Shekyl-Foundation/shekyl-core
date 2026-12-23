@@ -30,20 +30,20 @@ use std::sync::Arc;
 
 use shekyl_capped_stream::Session;
 use shekyl_levin::{
-    Command, CoreSyncData, GetTxpoolComplement, NewTransactions, PortableMap,
-    ResponseTxpoolComplement, StemTransaction, TimedSyncRequest, TimedSyncResponse, TipCaps,
+    Command, CoreSyncData, PortableMap, TimedSyncRequest, TimedSyncResponse, TipCaps,
 };
-use shekyl_link::{whole, Charge, Close, Entitlement, Message, MessageId};
+use shekyl_link::{whole, Charge, Message, MessageId};
 use shekyl_timing_engine::{Clock, OwnerClass};
 use shekyl_transport_layer::{ConnectorId, DialEnd, SocketId, StreamEnd};
 use tokio::sync::{oneshot, Notify, OwnedSemaphorePermit, Semaphore};
 
-use crate::handle::{Asked, Control, Established, RequestId, SendRefused};
+use crate::handle::{Asked, Control, Established, SendRefused};
 use crate::handshake;
 use crate::layer::{DialAim, DialOutcome, Shared, SESSION_QUEUE_DEPTH};
-use crate::link::{self, Link, Read, Refused, Unread};
+use crate::link::{self, Link, Read, Refused, Unasked, Unread};
 use crate::nonce::{InFlightNonce, NonceTake};
-use crate::owners::{ClaimCarrier, ProbeArrival, SyncInbound, Taken};
+use crate::owners::{ClaimCarrier, ProbeArrival, Taken};
+use crate::route::{self, Phase, Route, Unrouted};
 use crate::timing::{after, ticks, Deadlines, Due};
 
 /// Which direction the connection was made, and what the outbound side
@@ -59,6 +59,16 @@ pub(crate) enum Role {
         aim: DialAim,
         reply: oneshot::Sender<Result<DialOutcome, DialEnd>>,
     },
+}
+
+impl Role {
+    /// Whose form a close judges while this role's handshake is open.
+    const fn phase(&self) -> Phase {
+        match self {
+            Self::Inbound => Phase::Accepted,
+            Self::Outbound { .. } => Phase::Dialing,
+        }
+    }
 }
 
 enum State {
@@ -326,22 +336,18 @@ impl<'a, C: Clock + Clone + Send + Sync + 'static> Task<'a, C> {
         let now = self.link_now();
         let id = {
             let mut link = self.link.lock();
-            let entitled = link
-                .cap_in_force(command)
-                .expect("the session layer's two commands have fixed caps");
-            let Some(id) = link.mint() else {
-                drop(link);
-                self.close(DialEnd::local_close_after_channel());
-                return Err(SendRefused::Closed);
+            let id = match link.ask(command, now) {
+                Ok(id) => id,
+                Err(Unasked::IdsSpent) => {
+                    drop(link);
+                    self.close(DialEnd::local_close_after_channel());
+                    return Err(SendRefused::Closed);
+                }
+                Err(Unasked::Refused(refused)) => {
+                    tracing::debug!(id = ?self.id, ?command, %refused, "a session request was not registered");
+                    return Err(SendRefused::Closed);
+                }
             };
-            let entitlement = Entitlement {
-                request: command.link(),
-                entitled,
-            };
-            if let Err(refused) = link.receiver.request_sent(id, entitlement, now) {
-                tracing::debug!(id = ?self.id, ?command, %refused, "a session request was not registered");
-                return Err(SendRefused::Closed);
-            }
             let cells = whole(id, false, command.link(), payload)
                 .expect("a payload within a fixed cap is within what a message declares");
             if let Err(refused) = self.shared.send_bytes(self.id, cells) {
@@ -448,44 +454,23 @@ impl<'a, C: Clock + Clone + Send + Sync + 'static> Task<'a, C> {
         }
     }
 
-    /// The end a message the session's form does not admit carries: while
-    /// this node's own dial waits for its handshake reply, the dialed
-    /// peer's refusal (`handshake::handshake_refused`, judged against the
-    /// address); on an inbound handshake or an established session, a form
-    /// failure (`handshake::form_failure`, local).
-    fn form_end(&self) -> DialEnd {
+    /// Whose form a close judges now.
+    const fn phase(&self) -> Phase {
         match self.state {
-            State::Handshaking(Role::Outbound { .. }) => {
-                handshake::handshake_refused(self.connector)
-            }
-            State::Handshaking(Role::Inbound) | State::Established(_) | State::Closing => {
-                handshake::form_failure()
-            }
+            State::Handshaking(ref role) => role.phase(),
+            State::Established(_) | State::Closing => Phase::Accepted,
         }
     }
 
-    /// The end the link layer's refusal carries.
-    ///
-    /// First bytes that are not a cell, on a connection this node
-    /// accepted, are another framing and judge nobody: every node before
-    /// the cell layer opens that way. In answer to this node's own dial
-    /// they are the dialed peer's refusal like any other: a node on the
-    /// old framing sends nothing there, it closes. A reply that did not
-    /// come in time is the late reply's end. Every other close is the
-    /// peer breaking the session's form ([`Self::form_end`]).
+    /// The end a message the session's form does not admit carries
+    /// ([`route::form_end`]).
+    fn form_end(&self) -> DialEnd {
+        route::form_end(self.phase(), self.connector)
+    }
+
+    /// The end the link layer's refusal carries ([`route::refused_end`]).
     fn refused_end(&self, refused: Refused) -> DialEnd {
-        match refused {
-            Refused::NotThisWire => match self.state {
-                State::Handshaking(Role::Outbound { .. }) => {
-                    handshake::handshake_refused(self.connector)
-                }
-                State::Handshaking(Role::Inbound) | State::Established(_) | State::Closing => {
-                    handshake::framing_mismatch()
-                }
-            },
-            Refused::Link(Close::ReplyLate { .. }) => handshake::reply_late(),
-            Refused::Link(_) => self.form_end(),
-        }
+        route::refused_end(self.phase(), self.connector, refused)
     }
 
     /// Record `end` through the layer and leave. The layer closes the
@@ -589,7 +574,6 @@ impl<'a, C: Clock + Clone + Send + Sync + 'static> Task<'a, C> {
     /// link's deadlines stop here and run again when it drops.
     fn lease(&self, command: Command, charge: Charge, permit: OwnedSemaphorePermit) -> Taken {
         let since = self.link_now();
-        self.link.lock().receiver.pause(since);
         let control: Arc<dyn Control> = Arc::clone(self.shared) as Arc<dyn Control>;
         Taken::lease(
             permit,
@@ -632,32 +616,29 @@ impl<'a, C: Clock + Clone + Send + Sync + 'static> Task<'a, C> {
         charge: Charge,
         permit: OwnedSemaphorePermit,
     ) {
-        match (role, command, message.reply) {
-            (Role::Inbound, Command::Handshake, false) => {
+        if !route::opens(role.phase(), command, message.reply) {
+            tracing::debug!(id = ?self.id, ?command, "a message before the handshake; refused");
+            if let Role::Outbound { reply, .. } = role {
+                // The dialed peer answered with something else: its
+                // refusal, judged.
+                self.close_answering(reply, handshake::handshake_refused(self.connector));
+            } else {
+                self.close(handshake::form_failure());
+            }
+            return;
+        }
+        match role {
+            Role::Inbound => {
                 let asked = Asked::new(message.id, Command::Handshake);
                 self.inbound_request(&asked, &message.payload, charge, permit);
             }
-            (
-                Role::Outbound {
-                    nonce,
-                    aim,
-                    reply,
-                    request: _,
-                    advertised: _,
-                },
-                Command::Handshake,
-                true,
-            ) => self.outbound_response(nonce, aim, reply, &message.payload, charge, permit),
-            (role, _, _) => {
-                tracing::debug!(id = ?self.id, ?command, "a message before the handshake; refused");
-                if let Role::Outbound { reply, .. } = role {
-                    // The dialed peer answered with something else: its
-                    // refusal, judged.
-                    self.close_answering(reply, handshake::handshake_refused(self.connector));
-                } else {
-                    self.close(handshake::form_failure());
-                }
-            }
+            Role::Outbound {
+                nonce,
+                aim,
+                reply,
+                request: _,
+                advertised: _,
+            } => self.outbound_response(nonce, aim, reply, &message.payload, charge, permit),
         }
     }
 
@@ -809,13 +790,9 @@ impl<'a, C: Clock + Clone + Send + Sync + 'static> Task<'a, C> {
         Some(session)
     }
 
-    /// `Established`: the dispatch table (brief §7.2), by command and by
-    /// whether the message is a reply. The link layer has already refused
-    /// a command outside the table, a reply-only command a peer started, a
-    /// second handshake, and a reply that names no request this node sent
-    /// or is not that request's answer (`LINK_LAYER_LAYOUT.md` §5,
-    /// transitions 4, 9 and 10). The last arm is what those leave: nothing
-    /// a peer can reach, and a form failure if a defect lets one through.
+    /// `Established`: the dispatch table ([`route::route`]), then the
+    /// owner the message is for. The permit and the charge go with it as
+    /// its lease.
     fn established(
         &mut self,
         session: &Established,
@@ -824,108 +801,41 @@ impl<'a, C: Clock + Clone + Send + Sync + 'static> Task<'a, C> {
         charge: Charge,
         permit: OwnedSemaphorePermit,
     ) {
-        let Message {
-            id, reply, payload, ..
-        } = message;
-        let request = RequestId::of(id);
-        let asked = || Asked::new(id, command);
-        let sync = match (command, reply) {
-            (Command::TimedSync, false) => {
-                return self.timed_sync_request(session, &asked(), &payload, charge, permit);
-            }
-            (Command::TimedSync, true) => {
-                return self.timed_sync_response(session, id, &payload, charge, permit);
-            }
-            (Command::NewTransactions, false) => {
-                return match NewTransactions::load(&payload) {
-                    Ok(batch) => {
-                        let taken = self.lease(command, charge, permit);
-                        self.shared
-                            .owners
-                            .relay
-                            .new_transactions(session, batch, taken);
-                    }
-                    Err(_) => self.close(handshake::form_failure()),
-                };
-            }
-            (Command::StemTransaction, false) => {
-                return match StemTransaction::load(&payload) {
-                    Ok(stem) => {
-                        let taken = self.lease(command, charge, permit);
-                        self.shared
-                            .owners
-                            .relay
-                            .stem_transaction(session, stem, taken);
-                    }
-                    Err(_) => self.close(handshake::form_failure()),
-                };
-            }
-            (Command::GetTxpoolComplement, false) => {
-                return match GetTxpoolComplement::load(&payload) {
-                    Ok(pool) => {
-                        let taken = self.lease(command, charge, permit);
-                        self.shared
-                            .owners
-                            .relay
-                            .txpool_complement(session, pool, asked(), taken);
-                    }
-                    Err(_) => self.close(handshake::form_failure()),
-                };
-            }
-            (Command::ResponseTxpoolComplement, true) => {
-                return match ResponseTxpoolComplement::load(&payload) {
-                    Ok(batch) => {
-                        let taken = self.lease(command, charge, permit);
-                        self.shared
-                            .owners
-                            .relay
-                            .txpool_refill(session, request, batch, taken);
-                    }
-                    Err(_) => self.close(handshake::form_failure()),
-                };
-            }
-            (Command::NewCompactBlock, false) => SyncInbound::NewCompactBlock(payload),
-            (Command::NewCompactBlock, true) => SyncInbound::MissingTxs(request, payload),
-            (Command::RequestCompactMissingTx, false) => {
-                SyncInbound::RequestCompactMissingTx(asked(), payload)
-            }
-            (Command::RequestHeaders, false) => SyncInbound::RequestHeaders(asked(), payload),
-            (Command::ResponseHeaders, true) => SyncInbound::ResponseHeaders(request, payload),
-            (Command::RequestBodies, false) => SyncInbound::RequestBodies(asked(), payload),
-            (Command::ResponseBodies, true) => SyncInbound::ResponseBodies(request, payload),
-            (Command::NewBundle, false) => SyncInbound::NewBundle(payload),
-            (Command::RequestBundleBodies, false) => {
-                SyncInbound::RequestBundleBodies(asked(), payload)
-            }
-            (Command::ResponseBundleBodies, true) => {
-                SyncInbound::ResponseBundleBodies(request, payload)
-            }
-            (
-                Command::Handshake
-                | Command::NewTransactions
-                | Command::StemTransaction
-                | Command::GetTxpoolComplement
-                | Command::RequestCompactMissingTx
-                | Command::RequestHeaders
-                | Command::RequestBodies
-                | Command::NewBundle
-                | Command::RequestBundleBodies,
-                true,
-            )
-            | (
-                Command::Handshake
-                | Command::ResponseTxpoolComplement
-                | Command::ResponseHeaders
-                | Command::ResponseBodies
-                | Command::ResponseBundleBodies,
-                false,
-            ) => {
-                tracing::error!(id = ?self.id, ?command, reply, "the link layer admitted a message the table does not; refused");
+        let reply = message.reply;
+        let route = match route::route(command, message) {
+            Ok(route) => route,
+            Err(unrouted) => {
+                if unrouted == Unrouted::OffTable {
+                    tracing::error!(id = ?self.id, ?command, reply, "the link layer admitted a message the table does not; refused");
+                }
                 return self.close(handshake::form_failure());
             }
         };
-        let taken = self.lease(command, charge, permit);
-        self.shared.owners.sync.message(session, sync, taken);
+        let relay = &self.shared.owners.relay;
+        match route {
+            Route::TimedSyncRequest(asked, payload) => {
+                self.timed_sync_request(session, &asked, &payload, charge, permit);
+            }
+            Route::TimedSyncReply(id, payload) => {
+                self.timed_sync_response(session, id, &payload, charge, permit);
+            }
+            Route::Fluff(batch) => {
+                relay.new_transactions(session, batch, self.lease(command, charge, permit));
+            }
+            Route::Stem(stem) => {
+                relay.stem_transaction(session, stem, self.lease(command, charge, permit));
+            }
+            Route::Complement(pool, asked) => {
+                relay.txpool_complement(session, pool, asked, self.lease(command, charge, permit));
+            }
+            Route::Refill(request, batch) => {
+                relay.txpool_refill(session, request, batch, self.lease(command, charge, permit));
+            }
+            Route::Sync(sync) => {
+                let taken = self.lease(command, charge, permit);
+                self.shared.owners.sync.message(session, sync, taken);
+            }
+        }
     }
 
     /// A peer's 1002: its claim to the sync owner, our tip and disclosure

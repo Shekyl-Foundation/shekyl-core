@@ -20,7 +20,9 @@ use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
 use shekyl_levin::{Command, PayloadCap, TipCaps, TipCommand, LEVIN_SIGNATURE};
-use shekyl_link::{Cap, Charge, Close, Event, Message, MessageId, Received, Receiver};
+use shekyl_link::{
+    Cap, Charge, Close, Entitlement, Event, Message, MessageId, Received, Receiver, RequestRefused,
+};
 use shekyl_timing_engine::Tick;
 use tokio::sync::Notify;
 
@@ -85,6 +87,29 @@ impl LinkState {
         Some(MessageId::new(next))
     }
 
+    /// Register one of the session layer's own requests, 1001 or 1002,
+    /// sent at `now`, and return the id it goes out under. Its reply is
+    /// held to the command's own cap. The caller queues the bytes, and
+    /// withdraws the id when the queue refuses them.
+    ///
+    /// # Errors
+    ///
+    /// [`Unasked`]: nothing was registered.
+    pub(crate) fn ask(&mut self, command: Command, now: Duration) -> Result<MessageId, Unasked> {
+        let entitled = self
+            .cap_in_force(command)
+            .expect("the session layer's two commands have fixed caps");
+        let id = self.mint().ok_or(Unasked::IdsSpent)?;
+        let entitlement = Entitlement {
+            request: command.link(),
+            entitled,
+        };
+        self.receiver
+            .request_sent(id, entitlement, now)
+            .map_err(Unasked::Refused)?;
+        Ok(id)
+    }
+
     /// Admit under `caps` from here on.
     pub(crate) fn set_caps(&mut self, caps: TipCaps) {
         if self.caps != caps {
@@ -123,6 +148,15 @@ impl LinkState {
     }
 }
 
+/// Why a session request was not registered.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Unasked {
+    /// The session has used every id. The caller closes it.
+    IdsSpent,
+    /// The receive side took no entitlement.
+    Refused(RequestRefused),
+}
+
 /// The bytes a session has been given and has not parsed, and where the
 /// next cell starts in them.
 #[derive(Debug, Default)]
@@ -146,7 +180,7 @@ impl Unread {
         }
     }
 
-    fn rest(&self) -> &[u8] {
+    pub(crate) fn rest(&self) -> &[u8] {
         self.bytes.get(self.at..).unwrap_or_default()
     }
 }

@@ -63,8 +63,9 @@ struct Lease {
 }
 
 impl Taken {
-    /// The lease on a message of `command`, delivered under `charge`. The
-    /// caller has paused the session's link at `since`.
+    /// The lease on a message of `command`, delivered under `charge`, held
+    /// from `since`: the session's link is paused here, and runs again
+    /// when the lease drops.
     pub(crate) fn lease(
         permit: OwnedSemaphorePermit,
         charge: Charge,
@@ -73,6 +74,7 @@ impl Taken {
         command: Command,
         since: Duration,
     ) -> Self {
+        link.lock().receiver.pause(since);
         Self {
             lease: Some(Lease {
                 charge,

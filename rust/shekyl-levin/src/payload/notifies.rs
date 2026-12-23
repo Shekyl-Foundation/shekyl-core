@@ -47,8 +47,7 @@ pub const NOTIFY_RESPONSE_TXPOOL_COMPLEMENT: u32 = 2018;
 /// The stem notice: one transaction on its stem (Rick, 2026-12-22). The
 /// next free id after 2018. A stem and a fluff are different messages, so
 /// they are different commands: 2002 is the fluff notice only, and the
-/// relay reads which arrived from the command. Until 2026-12-22 a flag in
-/// the 2002's payload said which (`dandelionpp_fluff`, inherited).
+/// relay reads which arrived from the command.
 pub const NOTIFY_STEM_TRANSACTION: u32 = 2019;
 
 /// Body of `NOTIFY_NEW_COMPACT_BLOCK` (2008), the sole block-announce command.
@@ -214,8 +213,7 @@ pub const CAP_NEW_TRANSACTIONS: u64 = NewTransactionsSize::EMPTY.with(MAX_TX_SIZ
 // The figure, so a change to `MAX_TX_SIZE` or to the notice's members is a
 // change someone reads: 1 000 000 bytes of transaction, 4 of its length
 // varint, and 20 of envelope (9 storage header, 1 member count, 4 padding
-// member, 6 `txs` key, tag and count). The 20 bytes of the inherited
-// `dandelionpp_fluff` member left with it on 2026-12-22.
+// member, 6 `txs` key, tag and count).
 const _: () = assert!(CAP_NEW_TRANSACTIONS == 1_000_024);
 const _: () =
     assert!(CAP_NEW_TRANSACTIONS == MAX_TX_SIZE as u64 + varint_len(MAX_TX_SIZE as u64) + 20);

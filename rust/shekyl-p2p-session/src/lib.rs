@@ -42,6 +42,9 @@ mod layer;
 mod link;
 mod nonce;
 mod owners;
+#[cfg(feature = "harness")]
+pub mod probe;
+mod route;
 mod session;
 mod timing;
 

@@ -54,9 +54,9 @@ fn a_blocks_references_are_at_most_one_sections() {
     );
 }
 
-/// A 2002 is the fluff notice and says nothing else: the inherited
-/// `dandelionpp_fluff` member is gone (2026-12-22), and its two members
-/// are the padding and the transactions.
+/// A 2002 is the fluff notice and says nothing else: it has no
+/// `dandelionpp_fluff` member (Rick, 2026-12-22), and its two members are
+/// the padding and the transactions.
 ///
 /// Red edit: write a `dandelionpp_fluff` member in
 /// `NewTransactions::to_section`.
