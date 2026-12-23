@@ -16,7 +16,7 @@ CEILING (umbrella §4, ratified 2026-11-06): the year-1 Standard fee <= 0.05% of
   fees carried in year 1 over the Standard transactions carried.
 READING: grows = the year carried first passes the constrained ceiling by more than one tx/block;
   empties = the first year whose last block leaves nothing waiting; Econ served = Economy carried /
-  demanded over 60 y; onset = A1-T's first sustained year under 1 at 10% (flat-25, best).
+  demanded over 60 y.
 
 YEAR-1 STANDARD FEE against the ceiling: the baseline's, and the range of x ceiling over every scenario.
   arm         cell                       baseline SKL   x ceil   range x ceil
@@ -38,39 +38,39 @@ YEAR-1 STANDARD FEE against the ceiling: the baseline's, and the range of x ceil
   re-derived  15/85/0 x1.000                   0.3754     0.76   0.51-0.76
 
 SUMMARY, every cell and scenario.
-  arm         cell                       scenario              grows empties Econ served   onset    best y1 Std SKL  x ceil
-  inherited   x1.000 all-Standard        baseline_steady_stat    y19     y19           -     y31     y34     1.1888    2.40
-  inherited   x1.000 all-Standard        stuffing_attack         y19     y19           -     y31     y34     1.1888    2.40
-  inherited   x1.250 all-Standard        baseline_steady_stat     y5      y5           -     y28     y32     1.2509    2.52
-  inherited   x1.250 all-Standard        stuffing_attack           -      y4           -     y27     y31     0.2415    0.49
-  inherited   x1.352 all-Standard (m*)   baseline_steady_stat     y2      y2           -     y27     y31     0.4106    0.83
-  inherited   x1.352 all-Standard (m*)   stuffing_attack           -      y2           -     y27     y31     0.2602    0.52
-  inherited   x1.500 all-Standard        baseline_steady_stat      -      y1           -     y28     y32     0.4388    0.88
-  inherited   x1.500 all-Standard        stuffing_attack           -      y1           -     y28     y32     0.2879    0.58
-  inherited   x2.000 all-Standard        baseline_steady_stat      -      y1           -     y28     y34     0.5850    1.18
-  inherited   x2.000 all-Standard        stuffing_attack           -      y1           -     y28     y34     0.3625    0.73
-  inherited   x3.000 all-Standard        baseline_steady_stat      -      y1           -     y29     y38     0.8759    1.76
-  inherited   x3.000 all-Standard        stuffing_attack           -      y1           -     y29     y38     0.4616    0.93
-  inherited   15/80/5 x1.000             baseline_steady_stat    y19   never       42.9%     y40     y56     1.1888    2.40
-  inherited   15/80/5 x1.000             stuffing_attack         y19   never        4.6%     y41     y58     1.0928    2.20
-  inherited   15/85/0 x1.000             baseline_steady_stat    y19   never       43.4%     y31     y34     1.1888    2.40
-  inherited   15/85/0 x1.000             stuffing_attack         y19   never       43.2%     y31     y34     1.1888    2.40
-  re-derived  x1.000 all-Standard        baseline_steady_stat      -      y1           -     y28     y32     0.3754    0.76
-  re-derived  x1.000 all-Standard        stuffing_attack           -      y1           -     y28     y32     0.2510    0.51
-  re-derived  x1.250 all-Standard        baseline_steady_stat      -      y1           -     y28     y34     0.4692    0.95
-  re-derived  x1.250 all-Standard        stuffing_attack           -      y1           -     y28     y33     0.3095    0.62
-  re-derived  x1.352 all-Standard (m*)   baseline_steady_stat      -      y1           -     y28     y34     0.5075    1.02
-  re-derived  x1.352 all-Standard (m*)   stuffing_attack           -      y1           -     y28     y34     0.3332    0.67
-  re-derived  x1.500 all-Standard        baseline_steady_stat      -      y1           -     y28     y35     0.5630    1.13
-  re-derived  x1.500 all-Standard        stuffing_attack           -      y1           -     y28     y35     0.3670    0.74
-  re-derived  x2.000 all-Standard        baseline_steady_stat      -      y1           -     y29     y38     0.7507    1.51
-  re-derived  x2.000 all-Standard        stuffing_attack           -      y1           -     y29     y38     0.4833    0.97
-  re-derived  x3.000 all-Standard        baseline_steady_stat      -      y1           -     y31     y43     1.1261    2.27
-  re-derived  x3.000 all-Standard        stuffing_attack           -      y1           -     y31     y43     0.7163    1.44
-  re-derived  15/80/5 x1.000             baseline_steady_stat      -      y1      100.0%     y32     y44     0.3754    0.76
-  re-derived  15/80/5 x1.000             stuffing_attack           -      y1       99.9%     y32     y44     0.2510    0.51
-  re-derived  15/85/0 x1.000             baseline_steady_stat      -      y1      100.0%     y27     y31     0.3754    0.76
-  re-derived  15/85/0 x1.000             stuffing_attack           -      y1       99.9%     y27     y31     0.2510    0.51
+  arm         cell                       scenario              grows empties Econ served y1 Std SKL  x ceil
+  inherited   x1.000 all-Standard        baseline_steady_stat    y19     y19           -     1.1888    2.40
+  inherited   x1.000 all-Standard        stuffing_attack         y19     y19           -     1.1888    2.40
+  inherited   x1.250 all-Standard        baseline_steady_stat     y5      y5           -     1.2509    2.52
+  inherited   x1.250 all-Standard        stuffing_attack           -      y4           -     0.2415    0.49
+  inherited   x1.352 all-Standard (m*)   baseline_steady_stat     y2      y2           -     0.4106    0.83
+  inherited   x1.352 all-Standard (m*)   stuffing_attack           -      y2           -     0.2602    0.52
+  inherited   x1.500 all-Standard        baseline_steady_stat      -      y1           -     0.4388    0.88
+  inherited   x1.500 all-Standard        stuffing_attack           -      y1           -     0.2879    0.58
+  inherited   x2.000 all-Standard        baseline_steady_stat      -      y1           -     0.5850    1.18
+  inherited   x2.000 all-Standard        stuffing_attack           -      y1           -     0.3625    0.73
+  inherited   x3.000 all-Standard        baseline_steady_stat      -      y1           -     0.8759    1.76
+  inherited   x3.000 all-Standard        stuffing_attack           -      y1           -     0.4616    0.93
+  inherited   15/80/5 x1.000             baseline_steady_stat    y19   never       42.9%     1.1888    2.40
+  inherited   15/80/5 x1.000             stuffing_attack         y19   never        4.6%     1.0928    2.20
+  inherited   15/85/0 x1.000             baseline_steady_stat    y19   never       43.4%     1.1888    2.40
+  inherited   15/85/0 x1.000             stuffing_attack         y19   never       43.2%     1.1888    2.40
+  re-derived  x1.000 all-Standard        baseline_steady_stat      -      y1           -     0.3754    0.76
+  re-derived  x1.000 all-Standard        stuffing_attack           -      y1           -     0.2510    0.51
+  re-derived  x1.250 all-Standard        baseline_steady_stat      -      y1           -     0.4692    0.95
+  re-derived  x1.250 all-Standard        stuffing_attack           -      y1           -     0.3095    0.62
+  re-derived  x1.352 all-Standard (m*)   baseline_steady_stat      -      y1           -     0.5075    1.02
+  re-derived  x1.352 all-Standard (m*)   stuffing_attack           -      y1           -     0.3332    0.67
+  re-derived  x1.500 all-Standard        baseline_steady_stat      -      y1           -     0.5630    1.13
+  re-derived  x1.500 all-Standard        stuffing_attack           -      y1           -     0.3670    0.74
+  re-derived  x2.000 all-Standard        baseline_steady_stat      -      y1           -     0.7507    1.51
+  re-derived  x2.000 all-Standard        stuffing_attack           -      y1           -     0.4833    0.97
+  re-derived  x3.000 all-Standard        baseline_steady_stat      -      y1           -     1.1261    2.27
+  re-derived  x3.000 all-Standard        stuffing_attack           -      y1           -     0.7163    1.44
+  re-derived  15/80/5 x1.000             baseline_steady_stat      -      y1      100.0%     0.3754    0.76
+  re-derived  15/80/5 x1.000             stuffing_attack           -      y1       99.9%     0.2510    0.51
+  re-derived  15/85/0 x1.000             baseline_steady_stat      -      y1      100.0%     0.3754    0.76
+  re-derived  15/85/0 x1.000             stuffing_attack           -      y1       99.9%     0.2510    0.51
 
 PER CELL, at y1/4/8/10/12/15/20/30/40/60. Per block, Economy/Standard/High: carried; dropped as refused, evicted
 (CEN-M10) and expired (reference out of CEN-I11's window); age at inclusion in blocks, median/p95 per
@@ -79,7 +79,6 @@ at year end (KB) and the paid block reward, miner and staker, per block (SKL).
 
 == inherited | x1.000 all-Standard
   baseline_steady_state: rho(y1) 0.879, theta(y1) 1.188; m*rho >= theta from y19; blocks grow y19, rho there 1.415 (m*rho 1.415)
-    A1 @10%: onset flat-25 y31, best y34; legs at the flat-25 onset (y31): emission 302718.2, fee 132724.9 SKL/yr (30.5% fee)
     y1 Standard fee 1.1888 SKL = 2.40x the ceiling; closed shards y10 229864, y60 2715936
       y1   0.0/ 22.0/  0.0 |   0.0/  1.7/  0.0 |   0.0/  0.0/  0.0 |   0.0/ 26.2/  0.0 |  -/ - 86/93  -/ - |    0.000/  26.200/   0.000 |  0.0% |    315K   799.01
       y4   0.0/ 22.0/  0.0 |   0.0/  1.9/  0.0 |   0.0/  0.0/  0.0 |   0.0/ 26.1/  0.0 |  -/ - 86/93  -/ - |    0.000/  24.030/   0.000 |  0.0% |    324K   687.45
@@ -92,7 +91,6 @@ at year end (KB) and the paid block reward, miner and staker, per block (SKL).
      y40   0.0/ 50.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |  -/ -  0/ 0  -/ - |    0.000/   3.051/   0.000 |  0.0% |    765K   108.51
      y60   0.0/ 50.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |  -/ -  0/ 0  -/ - |    0.000/   0.935/   0.000 |  0.0% |    765K    30.99
   stuffing_attack: rho(y1) 0.879, theta(y1) 1.188; m*rho >= theta from y19; blocks grow y19, rho there 1.415 (m*rho 1.415)
-    A1 @10%: onset flat-25 y31, best y34; legs at the flat-25 onset (y31): emission 302718.2, fee 132724.9 SKL/yr (30.5% fee)
     y1 Standard fee 1.1888 SKL = 2.40x the ceiling; closed shards y10 229864, y60 2715936
       y1   0.0/ 22.0/  0.0 |   0.0/ 18.0/  0.0 |   0.0/  0.1/  0.0 |   0.0/ 26.3/  0.0 |  -/ - 86/93  -/ - |    0.000/  26.201/   0.000 |  0.0% |    315K   799.01
       y4   0.0/ 22.0/  0.0 |   0.0/  1.9/  0.0 |   0.0/  0.0/  0.0 |   0.0/ 26.1/  0.0 |  -/ - 86/93  -/ - |    0.000/  24.030/   0.000 |  0.0% |    324K   687.45
@@ -107,7 +105,6 @@ at year end (KB) and the paid block reward, miner and staker, per block (SKL).
 
 == inherited | x1.250 all-Standard
   baseline_steady_state: rho(y1) 0.880, theta(y1) 1.188; m*rho >= theta from y5; blocks grow y5, rho there 1.027 (m*rho 1.284)
-    A1 @10%: onset flat-25 y28, best y32; legs at the flat-25 onset (y28): emission 421661.5, fee 167023.2 SKL/yr (28.4% fee)
     y1 Standard fee 1.2509 SKL = 2.52x the ceiling; closed shards y10 399217, y60 3151773
       y1   0.0/ 24.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/ 25.9/  0.0 |  -/ - 86/93  -/ - |    0.000/  30.066/   0.000 |  0.0% |    344K   799.01
       y4   0.0/ 24.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/ 26.0/  0.0 |  -/ - 86/93  -/ - |    0.000/  27.623/   0.000 |  0.0% |    353K   687.45
@@ -120,7 +117,6 @@ at year end (KB) and the paid block reward, miner and staker, per block (SKL).
      y40   0.0/ 50.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |  -/ -  0/ 0  -/ - |    0.000/   3.256/   0.000 |  0.0% |    765K    91.28
      y60   0.0/ 50.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |  -/ -  0/ 0  -/ - |    0.000/   0.987/   0.000 |  0.0% |    765K    26.07
   stuffing_attack: rho(y1) 0.892, theta(y1) 1.220; m*rho >= theta from y4; blocks grow -
-    A1 @10%: onset flat-25 y27, best y31; legs at the flat-25 onset (y27): emission 471970.5, fee 167664.6 SKL/yr (26.2% fee)
     y1 Standard fee 0.2415 SKL = 0.49x the ceiling; closed shards y10 533274, y60 3292988
       y1   0.0/ 61.1/  0.0 |   0.0/  1.1/  0.0 |   0.0/  0.6/  0.0 |   0.0/  3.7/  0.0 |  -/ - 51/88  -/ - |    0.000/  14.755/   0.000 |  0.0% |    719K  1003.26
       y4   0.0/ 49.9/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.1/  0.0 |  -/ -  0/70  -/ - |    0.000/  16.827/   0.000 |  0.0% |    734K   822.30
@@ -135,7 +131,6 @@ at year end (KB) and the paid block reward, miner and staker, per block (SKL).
 
 == inherited | x1.352 all-Standard (m*)
   baseline_steady_state: rho(y1) 0.890, theta(y1) 1.220; m*rho >= theta from y2; blocks grow y2, rho there 0.932 (m*rho 1.260)
-    A1 @10%: onset flat-25 y27, best y31; legs at the flat-25 onset (y27): emission 473004.2, fee 181476.6 SKL/yr (27.7% fee)
     y1 Standard fee 0.4106 SKL = 0.83x the ceiling; closed shards y10 520379, y60 3279404
       y1   0.0/ 47.7/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  2.3/  0.0 |  -/ - 72/90  -/ - |    0.000/  19.583/   0.000 |  0.0% |    690K   948.20
       y4   0.0/ 50.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |  -/ -  0/ 0  -/ - |    0.000/  18.082/   0.000 |  0.0% |    734K   825.90
@@ -148,7 +143,6 @@ at year end (KB) and the paid block reward, miner and staker, per block (SKL).
      y40   0.0/ 50.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |  -/ -  0/ 0  -/ - |    0.000/   3.352/   0.000 |  0.0% |    765K    86.56
      y60   0.0/ 50.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |  -/ -  0/ 0  -/ - |    0.000/   1.013/   0.000 |  0.0% |    765K    24.72
   stuffing_attack: rho(y1) 0.892, theta(y1) 1.220; m*rho >= theta from y2; blocks grow -
-    A1 @10%: onset flat-25 y27, best y31; legs at the flat-25 onset (y27): emission 470887.2, fee 180983.4 SKL/yr (27.8% fee)
     y1 Standard fee 0.2602 SKL = 0.52x the ceiling; closed shards y10 535515, y60 3295349
       y1   0.0/ 61.4/  0.0 |   0.0/  1.1/  0.0 |   0.0/  0.6/  0.0 |   0.0/  3.4/  0.0 |  -/ - 51/88  -/ - |    0.000/  15.974/   0.000 |  0.0% |    719K  1003.15
       y4   0.0/ 50.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |  -/ -  0/ 0  -/ - |    0.000/  18.037/   0.000 |  0.0% |    734K   822.20
@@ -163,7 +157,6 @@ at year end (KB) and the paid block reward, miner and staker, per block (SKL).
 
 == inherited | x1.500 all-Standard
   baseline_steady_state: rho(y1) 0.892, theta(y1) 1.220; m*rho >= theta from y1; blocks grow -
-    A1 @10%: onset flat-25 y28, best y32; legs at the flat-25 onset (y28): emission 398215.4, fee 193197.7 SKL/yr (32.7% fee)
     y1 Standard fee 0.4388 SKL = 0.88x the ceiling; closed shards y10 523786, y60 3282993
       y1   0.0/ 49.9/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.1/  0.0 |  -/ -  0/ 0  -/ - |    0.000/  21.916/   0.000 |  0.0% |    734K   991.60
       y4   0.0/ 50.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |  -/ -  0/ 0  -/ - |    0.000/  20.016/   0.000 |  0.0% |    734K   822.54
@@ -176,7 +169,6 @@ at year end (KB) and the paid block reward, miner and staker, per block (SKL).
      y40   0.0/ 50.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |  -/ -  0/ 0  -/ - |    0.000/   3.704/   0.000 |  0.0% |    765K    86.21
      y60   0.0/ 50.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |  -/ -  0/ 0  -/ - |    0.000/   1.119/   0.000 |  0.0% |    765K    24.62
   stuffing_attack: rho(y1) 0.893, theta(y1) 1.220; m*rho >= theta from y1; blocks grow -
-    A1 @10%: onset flat-25 y28, best y32; legs at the flat-25 onset (y28): emission 397636.1, fee 193020.4 SKL/yr (32.7% fee)
     y1 Standard fee 0.2879 SKL = 0.58x the ceiling; closed shards y10 536574, y60 3296464
       y1   0.0/ 62.1/  0.0 |   0.0/  1.1/  0.0 |   0.0/  0.6/  0.0 |   0.0/  2.7/  0.0 |  -/ -  0/78  -/ - |    0.000/  17.888/   0.000 |  0.0% |    734K  1013.93
       y4   0.0/ 50.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |  -/ -  0/ 0  -/ - |    0.000/  20.000/   0.000 |  0.0% |    734K   821.35
@@ -191,7 +183,6 @@ at year end (KB) and the paid block reward, miner and staker, per block (SKL).
 
 == inherited | x2.000 all-Standard
   baseline_steady_state: rho(y1) 0.892, theta(y1) 1.220; m*rho >= theta from y1; blocks grow -
-    A1 @10%: onset flat-25 y28, best y34; legs at the flat-25 onset (y28): emission 398215.1, fee 256884.2 SKL/yr (39.2% fee)
     y1 Standard fee 0.5850 SKL = 1.18x the ceiling; closed shards y10 523787, y60 3282994
       y1   0.0/ 49.9/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.1/  0.0 |  -/ -  0/ 0  -/ - |    0.000/  29.221/   0.000 |  0.0% |    734K   991.61
       y4   0.0/ 50.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |  -/ -  0/ 0  -/ - |    0.000/  26.688/   0.000 |  0.0% |    734K   822.54
@@ -204,7 +195,6 @@ at year end (KB) and the paid block reward, miner and staker, per block (SKL).
      y40   0.0/ 50.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |  -/ -  0/ 0  -/ - |    0.000/   4.930/   0.000 |  0.0% |    765K    86.21
      y60   0.0/ 50.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |  -/ -  0/ 0  -/ - |    0.000/   1.489/   0.000 |  0.0% |    765K    24.62
   stuffing_attack: rho(y1) 0.893, theta(y1) 1.220; m*rho >= theta from y1; blocks grow -
-    A1 @10%: onset flat-25 y28, best y34; legs at the flat-25 onset (y28): emission 397634.8, fee 256648.5 SKL/yr (39.2% fee)
     y1 Standard fee 0.3625 SKL = 0.73x the ceiling; closed shards y10 537293, y60 3297222
       y1   0.0/ 62.8/  0.0 |   0.0/  0.8/  0.0 |   0.0/  0.5/  0.0 |   0.0/  2.3/  0.0 |  -/ -  0/73  -/ - |    0.000/  22.770/   0.000 |  0.0% |    734K  1013.98
       y4   0.0/ 50.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |  -/ -  0/ 0  -/ - |    0.000/  26.666/   0.000 |  0.0% |    734K   821.34
@@ -219,7 +209,6 @@ at year end (KB) and the paid block reward, miner and staker, per block (SKL).
 
 == inherited | x3.000 all-Standard
   baseline_steady_state: rho(y1) 0.892, theta(y1) 1.220; m*rho >= theta from y1; blocks grow -
-    A1 @10%: onset flat-25 y29, best y38; legs at the flat-25 onset (y29): emission 336614.7, fee 368168.4 SKL/yr (52.2% fee)
     y1 Standard fee 0.8759 SKL = 1.76x the ceiling; closed shards y10 523808, y60 3283017
       y1   0.0/ 50.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |  -/ -  0/ 0  -/ - |    0.000/  43.770/   0.000 |  0.0% |    734K   991.88
       y4   0.0/ 50.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |  -/ -  0/ 0  -/ - |    0.000/  40.029/   0.000 |  0.0% |    734K   822.53
@@ -232,7 +221,6 @@ at year end (KB) and the paid block reward, miner and staker, per block (SKL).
      y40   0.0/ 50.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |  -/ -  0/ 0  -/ - |    0.000/   7.371/   0.000 |  0.0% |    765K    86.21
      y60   0.0/ 50.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |  -/ -  0/ 0  -/ - |    0.000/   2.225/   0.000 |  0.0% |    765K    24.62
   stuffing_attack: rho(y1) 0.893, theta(y1) 1.220; m*rho >= theta from y1; blocks grow -
-    A1 @10%: onset flat-25 y29, best y38; legs at the flat-25 onset (y29): emission 336106.4, fee 367808.0 SKL/yr (52.3% fee)
     y1 Standard fee 0.4616 SKL = 0.93x the ceiling; closed shards y10 538978, y60 3298996
       y1   0.0/ 64.4/  0.0 |   0.0/  0.4/  0.0 |   0.0/  0.3/  0.0 |   0.0/  1.3/  0.0 |  -/ -  0/40  -/ - |    0.000/  29.733/   0.000 |  0.0% |    734K  1015.06
       y4   0.0/ 50.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |  -/ -  0/ 0  -/ - |    0.000/  39.995/   0.000 |  0.0% |    734K   821.29
@@ -247,7 +235,6 @@ at year end (KB) and the paid block reward, miner and staker, per block (SKL).
 
 == inherited | 15/80/5 x1.000
   baseline_steady_state: rho(y1) 0.879, theta(y1) 1.188; m*rho >= theta from y19; blocks grow y19, rho there 1.395 (m*rho 1.395)
-    A1 @10%: onset flat-25 y40, best y56; legs at the flat-25 onset (y40): emission 67439.3, fee 620020.8 SKL/yr (90.2% fee)
     y1 Standard fee 1.1888 SKL = 2.40x the ceiling; closed shards y10 229864, y60 2574363
       y1   0.0/ 19.5/  2.5 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |   7.5/ 20.4/  0.0 |  -/ - 86/93  0/ 0 |    0.000/  23.228/ 156.058 | 87.0% |    315K   799.01
       y4   0.0/ 19.5/  2.5 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |   7.5/ 20.5/  0.0 |  -/ - 86/93  0/ 0 |    0.000/  21.294/ 147.222 | 87.4% |    324K   687.45
@@ -260,7 +247,6 @@ at year end (KB) and the paid block reward, miner and staker, per block (SKL).
      y40   4.5/ 40.0/  2.5 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |   3.0/  0.0/  0.0 | 85/93  0/ 0  0/ 0 |    0.075/   2.657/  19.928 | 87.9% |    720K   109.77
      y60   4.5/ 40.0/  2.5 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |   3.0/  0.0/  0.0 | 85/93  0/ 0  0/ 0 |    0.025/   0.872/   6.548 | 88.0% |    720K    33.80
   stuffing_attack: rho(y1) 0.880, theta(y1) 1.188; m*rho >= theta from y19; blocks grow y19, rho there 1.359 (m*rho 1.359)
-    A1 @10%: onset flat-25 y41, best y58; legs at the flat-25 onset (y41): emission 58803.5, fee 606544.3 SKL/yr (91.2% fee)
     y1 Standard fee 1.0928 SKL = 2.20x the ceiling; closed shards y10 240324, y60 2416348
       y1   0.0/ 19.7/  3.3 |   3.1/ 12.3/  0.0 |   0.0/  0.1/  0.0 |   6.9/ 21.1/  0.0 |  -/ - 86/93  0/ 0 |    0.000/  21.505/ 200.500 | 90.3% |    329K   799.01
       y4   0.0/ 20.5/  2.5 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |   7.5/ 19.5/  0.0 |  -/ - 86/93  0/ 0 |    0.000/  20.515/ 141.025 | 87.3% |    338K   687.45
@@ -275,7 +261,6 @@ at year end (KB) and the paid block reward, miner and staker, per block (SKL).
 
 == inherited | 15/85/0 x1.000
   baseline_steady_state: rho(y1) 0.879, theta(y1) 1.188; m*rho >= theta from y19; blocks grow y19, rho there 1.408 (m*rho 1.408)
-    A1 @10%: onset flat-25 y31, best y34; legs at the flat-25 onset (y31): emission 294766.0, fee 119591.4 SKL/yr (28.9% fee)
     y1 Standard fee 1.1888 SKL = 2.40x the ceiling; closed shards y10 229864, y60 2586861
       y1   0.0/ 22.0/  0.0 |   0.7/  0.0/  0.0 |   1.0/  0.0/  0.0 |   5.8/ 20.4/  0.0 |  -/ - 85/93  -/ - |    0.000/  26.200/   0.000 |  0.0% |    315K   799.01
       y4   0.0/ 22.0/  0.0 |   0.7/  0.0/  0.0 |   1.0/  0.0/  0.0 |   5.8/ 20.5/  0.0 |  -/ - 85/93  -/ - |    0.000/  24.030/   0.000 |  0.0% |    324K   687.45
@@ -288,7 +273,6 @@ at year end (KB) and the paid block reward, miner and staker, per block (SKL).
      y40   4.5/ 42.5/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |   3.0/  0.0/  0.0 | 85/93  0/ 0  -/ - |    0.076/   2.867/   0.000 |  0.0% |    720K   109.30
      y60   4.5/ 42.5/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |   3.0/  0.0/  0.0 | 85/93  0/ 0  -/ - |    0.025/   0.946/   0.000 |  0.0% |    720K    33.65
   stuffing_attack: rho(y1) 0.879, theta(y1) 1.188; m*rho >= theta from y19; blocks grow y19, rho there 1.408 (m*rho 1.408)
-    A1 @10%: onset flat-25 y31, best y34; legs at the flat-25 onset (y31): emission 294766.0, fee 119591.4 SKL/yr (28.9% fee)
     y1 Standard fee 1.1888 SKL = 2.40x the ceiling; closed shards y10 229864, y60 2586861
       y1   0.0/ 22.0/  0.0 |   3.7/ 13.3/  0.0 |   0.9/  0.1/  0.0 |   5.3/ 21.1/  0.0 |  -/ - 85/93  -/ - |    0.000/  26.201/   0.000 |  0.0% |    315K   799.01
       y4   0.0/ 22.0/  0.0 |   0.7/  0.0/  0.0 |   1.0/  0.0/  0.0 |   5.8/ 20.5/  0.0 |  -/ - 85/93  -/ - |    0.000/  24.030/   0.000 |  0.0% |    324K   687.45
@@ -303,7 +287,6 @@ at year end (KB) and the paid block reward, miner and staker, per block (SKL).
 
 == re-derived | x1.000 all-Standard
   baseline_steady_state: rho(y1) 0.892, theta(y1) 0.277; m*rho >= theta from y1; blocks grow -
-    A1 @10%: onset flat-25 y28, best y32; legs at the flat-25 onset (y28): emission 398190.0, fee 190166.7 SKL/yr (32.3% fee)
     y1 Standard fee 0.3754 SKL = 0.76x the ceiling; closed shards y10 523841, y60 3283051
       y1   0.0/ 50.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |  -/ -  0/ 0  -/ - |    0.000/  18.768/   0.000 |  0.0% |   1324K   992.58
       y4   0.0/ 50.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |  -/ -  0/ 0  -/ - |    0.000/  18.084/   0.000 |  0.0% |   1324K   822.49
@@ -316,7 +299,6 @@ at year end (KB) and the paid block reward, miner and staker, per block (SKL).
      y40   0.0/ 50.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |  -/ -  0/ 0  -/ - |    0.000/   3.645/   0.000 |  0.0% |   1324K    86.20
      y60   0.0/ 50.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |  -/ -  0/ 0  -/ - |    0.000/   1.102/   0.000 |  0.0% |   1324K    24.62
   stuffing_attack: rho(y1) 0.893, theta(y1) 0.277; m*rho >= theta from y1; blocks grow -
-    A1 @10%: onset flat-25 y28, best y32; legs at the flat-25 onset (y28): emission 397555.7, fee 189973.7 SKL/yr (32.3% fee)
     y1 Standard fee 0.2510 SKL = 0.51x the ceiling; closed shards y10 540212, y60 3300297
       y1   0.0/ 65.6/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.8/  0.0 |  -/ -  0/ 0  -/ - |    0.000/  16.463/   0.000 |  0.0% |   1324K  1017.03
       y4   0.0/ 50.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |  -/ -  0/ 0  -/ - |    0.000/  18.068/   0.000 |  0.0% |   1324K   821.18
@@ -331,7 +313,6 @@ at year end (KB) and the paid block reward, miner and staker, per block (SKL).
 
 == re-derived | x1.250 all-Standard
   baseline_steady_state: rho(y1) 0.892, theta(y1) 0.277; m*rho >= theta from y1; blocks grow -
-    A1 @10%: onset flat-25 y28, best y34; legs at the flat-25 onset (y28): emission 398190.0, fee 237237.5 SKL/yr (37.3% fee)
     y1 Standard fee 0.4692 SKL = 0.95x the ceiling; closed shards y10 523841, y60 3283051
       y1   0.0/ 50.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |  -/ -  0/ 0  -/ - |    0.000/  23.460/   0.000 |  0.0% |   1324K   992.58
       y4   0.0/ 50.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |  -/ -  0/ 0  -/ - |    0.000/  22.604/   0.000 |  0.0% |   1324K   822.49
@@ -344,7 +325,6 @@ at year end (KB) and the paid block reward, miner and staker, per block (SKL).
      y40   0.0/ 50.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |  -/ -  0/ 0  -/ - |    0.000/   4.551/   0.000 |  0.0% |   1324K    86.20
      y60   0.0/ 50.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |  -/ -  0/ 0  -/ - |    0.000/   1.376/   0.000 |  0.0% |   1324K    24.62
   stuffing_attack: rho(y1) 0.893, theta(y1) 0.277; m*rho >= theta from y1; blocks grow -
-    A1 @10%: onset flat-25 y28, best y33; legs at the flat-25 onset (y28): emission 397555.7, fee 236996.3 SKL/yr (37.3% fee)
     y1 Standard fee 0.3095 SKL = 0.62x the ceiling; closed shards y10 540428, y60 3300524
       y1   0.0/ 65.8/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.6/  0.0 |  -/ -  0/ 0  -/ - |    0.000/  20.365/   0.000 |  0.0% |   1324K  1017.03
       y4   0.0/ 50.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |  -/ -  0/ 0  -/ - |    0.000/  22.584/   0.000 |  0.0% |   1324K   821.18
@@ -359,7 +339,6 @@ at year end (KB) and the paid block reward, miner and staker, per block (SKL).
 
 == re-derived | x1.352 all-Standard (m*)
   baseline_steady_state: rho(y1) 0.892, theta(y1) 0.277; m*rho >= theta from y1; blocks grow -
-    A1 @10%: onset flat-25 y28, best y34; legs at the flat-25 onset (y28): emission 398190.0, fee 256378.7 SKL/yr (39.2% fee)
     y1 Standard fee 0.5075 SKL = 1.02x the ceiling; closed shards y10 523841, y60 3283051
       y1   0.0/ 50.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |  -/ -  0/ 0  -/ - |    0.000/  25.373/   0.000 |  0.0% |   1324K   992.58
       y4   0.0/ 50.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |  -/ -  0/ 0  -/ - |    0.000/  24.448/   0.000 |  0.0% |   1324K   822.49
@@ -372,7 +351,6 @@ at year end (KB) and the paid block reward, miner and staker, per block (SKL).
      y40   0.0/ 50.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |  -/ -  0/ 0  -/ - |    0.000/   4.920/   0.000 |  0.0% |   1324K    86.20
      y60   0.0/ 50.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |  -/ -  0/ 0  -/ - |    0.000/   1.487/   0.000 |  0.0% |   1324K    24.62
   stuffing_attack: rho(y1) 0.893, theta(y1) 0.277; m*rho >= theta from y1; blocks grow -
-    A1 @10%: onset flat-25 y28, best y34; legs at the flat-25 onset (y28): emission 397555.7, fee 256117.7 SKL/yr (39.2% fee)
     y1 Standard fee 0.3332 SKL = 0.67x the ceiling; closed shards y10 540497, y60 3300597
       y1   0.0/ 65.9/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.6/  0.0 |  -/ -  0/ 0  -/ - |    0.000/  21.944/   0.000 |  0.0% |   1324K  1017.03
       y4   0.0/ 50.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |  -/ -  0/ 0  -/ - |    0.000/  24.427/   0.000 |  0.0% |   1324K   821.18
@@ -387,7 +365,6 @@ at year end (KB) and the paid block reward, miner and staker, per block (SKL).
 
 == re-derived | x1.500 all-Standard
   baseline_steady_state: rho(y1) 0.892, theta(y1) 0.277; m*rho >= theta from y1; blocks grow -
-    A1 @10%: onset flat-25 y28, best y35; legs at the flat-25 onset (y28): emission 398190.0, fee 284122.1 SKL/yr (41.6% fee)
     y1 Standard fee 0.5630 SKL = 1.13x the ceiling; closed shards y10 523841, y60 3283051
       y1   0.0/ 50.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |  -/ -  0/ 0  -/ - |    0.000/  28.151/   0.000 |  0.0% |   1324K   992.58
       y4   0.0/ 50.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |  -/ -  0/ 0  -/ - |    0.000/  27.125/   0.000 |  0.0% |   1324K   822.49
@@ -400,7 +377,6 @@ at year end (KB) and the paid block reward, miner and staker, per block (SKL).
      y40   0.0/ 50.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |  -/ -  0/ 0  -/ - |    0.000/   5.455/   0.000 |  0.0% |   1324K    86.20
      y60   0.0/ 50.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |  -/ -  0/ 0  -/ - |    0.000/   1.648/   0.000 |  0.0% |   1324K    24.62
   stuffing_attack: rho(y1) 0.893, theta(y1) 0.277; m*rho >= theta from y1; blocks grow -
-    A1 @10%: onset flat-25 y28, best y35; legs at the flat-25 onset (y28): emission 397555.7, fee 283832.7 SKL/yr (41.7% fee)
     y1 Standard fee 0.3670 SKL = 0.74x the ceiling; closed shards y10 540598, y60 3300703
       y1   0.0/ 66.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.5/  0.0 |  -/ -  0/ 0  -/ - |    0.000/  24.205/   0.000 |  0.0% |   1324K  1017.03
       y4   0.0/ 50.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |  -/ -  0/ 0  -/ - |    0.000/  27.101/   0.000 |  0.0% |   1324K   821.18
@@ -415,7 +391,6 @@ at year end (KB) and the paid block reward, miner and staker, per block (SKL).
 
 == re-derived | x2.000 all-Standard
   baseline_steady_state: rho(y1) 0.892, theta(y1) 0.277; m*rho >= theta from y1; blocks grow -
-    A1 @10%: onset flat-25 y29, best y38; legs at the flat-25 onset (y29): emission 336599.4, fee 362574.7 SKL/yr (51.9% fee)
     y1 Standard fee 0.7507 SKL = 1.51x the ceiling; closed shards y10 523841, y60 3283051
       y1   0.0/ 50.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |  -/ -  0/ 0  -/ - |    0.000/  37.535/   0.000 |  0.0% |   1324K   992.58
       y4   0.0/ 50.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |  -/ -  0/ 0  -/ - |    0.000/  36.165/   0.000 |  0.0% |   1324K   822.49
@@ -428,7 +403,6 @@ at year end (KB) and the paid block reward, miner and staker, per block (SKL).
      y40   0.0/ 50.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |  -/ -  0/ 0  -/ - |    0.000/   7.256/   0.000 |  0.0% |   1324K    86.20
      y60   0.0/ 50.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |  -/ -  0/ 0  -/ - |    0.000/   2.192/   0.000 |  0.0% |   1324K    24.62
   stuffing_attack: rho(y1) 0.893, theta(y1) 0.277; m*rho >= theta from y1; blocks grow -
-    A1 @10%: onset flat-25 y29, best y38; legs at the flat-25 onset (y29): emission 336063.3, fee 362189.8 SKL/yr (51.9% fee)
     y1 Standard fee 0.4833 SKL = 0.97x the ceiling; closed shards y10 540781, y60 3300896
       y1   0.0/ 66.1/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.3/  0.0 |  -/ -  0/ 0  -/ - |    0.000/  31.964/   0.000 |  0.0% |   1324K  1017.03
       y4   0.0/ 50.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |  -/ -  0/ 0  -/ - |    0.000/  36.133/   0.000 |  0.0% |   1324K   821.18
@@ -443,7 +417,6 @@ at year end (KB) and the paid block reward, miner and staker, per block (SKL).
 
 == re-derived | x3.000 all-Standard
   baseline_steady_state: rho(y1) 0.892, theta(y1) 0.277; m*rho >= theta from y1; blocks grow -
-    A1 @10%: onset flat-25 y31, best y43; legs at the flat-25 onset (y31): emission 240489.7, fee 495686.9 SKL/yr (67.3% fee)
     y1 Standard fee 1.1261 SKL = 2.27x the ceiling; closed shards y10 523841, y60 3283051
       y1   0.0/ 50.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |  -/ -  0/ 0  -/ - |    0.000/  56.303/   0.000 |  0.0% |   1324K   992.58
       y4   0.0/ 50.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |  -/ -  0/ 0  -/ - |    0.000/  54.243/   0.000 |  0.0% |   1324K   822.49
@@ -456,7 +429,6 @@ at year end (KB) and the paid block reward, miner and staker, per block (SKL).
      y40   0.0/ 50.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |  -/ -  0/ 0  -/ - |    0.000/  10.835/   0.000 |  0.0% |   1324K    86.20
      y60   0.0/ 50.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |  -/ -  0/ 0  -/ - |    0.000/   3.269/   0.000 |  0.0% |   1324K    24.62
   stuffing_attack: rho(y1) 0.893, theta(y1) 0.277; m*rho >= theta from y1; blocks grow -
-    A1 @10%: onset flat-25 y31, best y43; legs at the flat-25 onset (y31): emission 240106.6, fee 495124.5 SKL/yr (67.3% fee)
     y1 Standard fee 0.7163 SKL = 1.44x the ceiling; closed shards y10 540949, y60 3301073
       y1   0.0/ 66.3/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.1/  0.0 |  -/ -  0/ 0  -/ - |    0.000/  47.487/   0.000 |  0.0% |   1324K  1017.03
       y4   0.0/ 50.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |  -/ -  0/ 0  -/ - |    0.000/  54.194/   0.000 |  0.0% |   1324K   821.18
@@ -471,7 +443,6 @@ at year end (KB) and the paid block reward, miner and staker, per block (SKL).
 
 == re-derived | 15/80/5 x1.000
   baseline_steady_state: rho(y1) 0.892, theta(y1) 0.277; m*rho >= theta from y1; blocks grow -
-    A1 @10%: onset flat-25 y32, best y44; legs at the flat-25 onset (y32): emission 203276.0, fee 526093.6 SKL/yr (72.1% fee)
     y1 Standard fee 0.3754 SKL = 0.76x the ceiling; closed shards y10 523841, y60 3283051
       y1   7.5/ 40.0/  2.5 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |  0/ 0  0/ 0  0/ 0 |    0.704/  15.014/  46.922 | 74.9% |   1324K   992.58
       y4   7.5/ 40.0/  2.5 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |  0/ 0  0/ 0  0/ 0 |    0.678/  14.464/  45.204 | 74.9% |   1324K   822.49
@@ -484,7 +455,6 @@ at year end (KB) and the paid block reward, miner and staker, per block (SKL).
      y40   7.5/ 40.0/  2.5 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |  0/ 0  0/ 0  0/ 0 |    0.135/   2.885/   9.020 | 74.9% |   1324K    86.20
      y60   7.5/ 40.0/  2.5 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |  0/ 0  0/ 0  0/ 0 |    0.041/   0.870/   2.723 | 74.9% |   1324K    24.62
   stuffing_attack: rho(y1) 0.893, theta(y1) 0.277; m*rho >= theta from y1; blocks grow -
-    A1 @10%: onset flat-25 y32, best y44; legs at the flat-25 onset (y32): emission 202952.1, fee 525478.0 SKL/yr (72.1% fee)
     y1 Standard fee 0.2510 SKL = 0.51x the ceiling; closed shards y10 540156, y60 3300237
       y1   9.5/ 52.7/  3.3 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |   0.4/  0.5/  0.0 |  0/ 0  0/ 0  0/ 0 |    0.599/  13.225/  49.834 | 78.3% |   1324K  1017.03
       y4   7.5/ 40.0/  2.5 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |  0/ 0  0/ 0  0/ 0 |    0.677/  14.451/  45.164 | 74.9% |   1324K   821.18
@@ -499,7 +469,6 @@ at year end (KB) and the paid block reward, miner and staker, per block (SKL).
 
 == re-derived | 15/85/0 x1.000
   baseline_steady_state: rho(y1) 0.892, theta(y1) 0.277; m*rho >= theta from y1; blocks grow -
-    A1 @10%: onset flat-25 y27, best y31; legs at the flat-25 onset (y27): emission 471054.8, fee 175474.8 SKL/yr (27.1% fee)
     y1 Standard fee 0.3754 SKL = 0.76x the ceiling; closed shards y10 523841, y60 3283051
       y1   7.5/ 42.5/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |  0/ 0  0/ 0  -/ - |    0.704/  15.953/   0.000 |  0.0% |   1324K   992.58
       y4   7.5/ 42.5/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |  0/ 0  0/ 0  -/ - |    0.678/  15.371/   0.000 |  0.0% |   1324K   822.49
@@ -512,7 +481,6 @@ at year end (KB) and the paid block reward, miner and staker, per block (SKL).
      y40   7.5/ 42.5/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |  0/ 0  0/ 0  -/ - |    0.137/   3.100/   0.000 |  0.0% |   1324K    86.20
      y60   7.5/ 42.5/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |  0/ 0  0/ 0  -/ - |    0.041/   0.937/   0.000 |  0.0% |   1324K    24.62
   stuffing_attack: rho(y1) 0.893, theta(y1) 0.277; m*rho >= theta from y1; blocks grow -
-    A1 @10%: onset flat-25 y27, best y31; legs at the flat-25 onset (y27): emission 470304.4, fee 175304.1 SKL/yr (27.2% fee)
     y1 Standard fee 0.2510 SKL = 0.51x the ceiling; closed shards y10 540159, y60 3300240
       y1   9.5/ 56.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |   0.4/  0.5/  0.0 |  0/ 0  0/ 0  -/ - |    0.599/  14.056/   0.000 |  0.0% |   1324K  1017.03
       y4   7.5/ 42.5/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |   0.0/  0.0/  0.0 |  0/ 0  0/ 0  -/ - |    0.678/  15.358/   0.000 |  0.0% |   1324K   821.18

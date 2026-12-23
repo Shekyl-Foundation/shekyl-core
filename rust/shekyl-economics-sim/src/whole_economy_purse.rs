@@ -81,16 +81,7 @@ struct Table {
     series: Vec<Series>,
 }
 
-/// The archive freezes at the last block of the year. Its first payout can
-/// take place only at a settlement close. A year ending on a close uses it.
-fn reward_close(snapshot: u64, schedule: SettlementSchedule) -> u64 {
-    let epoch = schedule
-        .close_due_at_height(snapshot)
-        .unwrap_or_else(|| schedule.epoch_at_height(snapshot));
-    schedule
-        .close_height(epoch)
-        .expect("the simulation horizon fits in a block height")
-}
+use crate::market_year::reward_close;
 
 /// At payout height H, age is at least k epochs if the shard closed by
 /// H − k × epoch_blocks. Count only shards in the frozen year-end archive.

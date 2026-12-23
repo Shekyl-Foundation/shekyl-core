@@ -16,11 +16,16 @@ use shekyl_archival_retention::{
 
 #[derive(Clone, Copy, Debug, Serialize)]
 pub(super) struct Book {
+    /// Even placement maximizes the minimum for a fixed number of pairs.
+    /// Actual entry policies can concentrate those pairs on fewer shards.
+    pub coverage_basis: &'static str,
     pub personas: u64,
     pub pairs: u64,
     pub min: u64,
     pub extra: u64,
-    pub below_goal: [u64; 3],
+    pub below_floor: [u64; HOLDER_FLOOR as usize],
+    pub margin_holders: i64,
+    pub backstop_reliance_shards: u64,
 }
 
 impl Book {
@@ -28,7 +33,7 @@ impl Book {
         let pairs = personas * size as u64;
         let min = pairs / shards;
         let extra = pairs % shards;
-        let below_goal = std::array::from_fn(|r| {
+        let below_floor = std::array::from_fn(|r| {
             if min == r as u64 {
                 shards - extra
             } else if min + 1 == r as u64 {
@@ -38,11 +43,14 @@ impl Book {
             }
         });
         Self {
+            coverage_basis: "balanced_placement_upper_bound_on_minimum_and_margin",
             personas,
             pairs,
             min,
             extra,
-            below_goal,
+            margin_holders: i64::try_from(min).expect("bounded by supply") - HOLDER_FLOOR as i64,
+            backstop_reliance_shards: below_floor.iter().sum(),
+            below_floor,
         }
     }
 }
@@ -194,6 +202,23 @@ pub(super) enum RefusalReason {
 mod tests {
     use super::*;
     #[test]
+    fn minimum_margin_and_backstop_count_move_only_at_the_floor_boundary() {
+        for (seats, min, margin, below) in [
+            (0, 0, -3, 10),
+            (29, 2, -1, 1),
+            (30, 3, 0, 0),
+            (31, 3, 0, 0),
+            (40, 4, 1, 0),
+        ] {
+            let b = Book::new(10, 1, seats);
+            assert_eq!(
+                (b.min, b.margin_holders, b.backstop_reliance_shards),
+                (min, margin, below)
+            );
+        }
+    }
+
+    #[test]
     fn a_partial_round_preserves_the_worst_covered_counts() {
         for (n, counts) in [
             (0, [13, 0, 0]),
@@ -202,7 +227,7 @@ mod tests {
             (4, [0, 0, 0]),
         ] {
             let b = Book::new(13, 10, n);
-            assert_eq!(b.below_goal, counts);
+            assert_eq!(b.below_floor, counts);
             assert_eq!(b.pairs, b.min * 13 + b.extra);
         }
     }

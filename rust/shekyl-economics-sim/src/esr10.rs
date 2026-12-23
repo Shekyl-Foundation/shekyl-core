@@ -14,8 +14,8 @@
 //! owners' ruling on `w_ref` and the zone replaces it (EUP-5 G).
 //!
 //! The run is computed, then printed. Each `(arm, cell, scenario)` folds to
-//! the onset horizon on its own core, and every reading the narration takes
-//! of it (the growth gate, A1's onsets, the year-1 Standard fee) is taken
+//! the report horizon on its own core, and every reading the narration takes
+//! of it (the growth gate, the year-1 Standard fee) is taken
 //! there, once ([`ScenarioRun`]). The narration's four sections print from
 //! those runs in a fixed order, so it is the same whatever the thread
 //! count.
@@ -33,10 +33,7 @@ use crate::engine::ScenarioConfig;
 use crate::engine::{emitted_at_start, SimParams};
 use crate::fee_model::{FeeModel, OrdinaryTx, StandardMultiplier, MILLI};
 use crate::growth_gate::{cell_gate, m_star, year_label, CellGate};
-use crate::onset::{
-    age_quantile, at_horizon, binding_onsets, fmt_onset, legs_at_flat_onset, BindingOnsets, Onset,
-    BLOCK_SPACE_YEARS, ONSET_HORIZON_YEARS,
-};
+use crate::horizon::{age_quantile, at_horizon, BLOCK_SPACE_YEARS, REPORT_YEARS};
 use crate::rung_mix::{FeePriority, RungMix};
 use crate::scenarios::{all_scenarios, BASELINE_STEADY_STATE};
 use crate::stage2::{a1_year_aggs, kilobytes, trunc, A1YearAgg};
@@ -316,7 +313,6 @@ struct ScenarioRun {
     scenario: String,
     aggs: Vec<A1YearAgg>,
     gate: CellGate,
-    onsets: BindingOnsets,
     /// [`year_one_standard_fee`] of `aggs`.
     year_one_fee: Option<u64>,
 }
@@ -327,7 +323,6 @@ impl ScenarioRun {
         let aggs = a1_year_aggs(params, &config);
         Self {
             gate: cell_gate(params, &aggs, cell.multiplier()),
-            onsets: binding_onsets(&aggs, params),
             year_one_fee: year_one_standard_fee(&aggs),
             scenario: config.name,
             aggs,
@@ -388,11 +383,6 @@ pub struct SummaryRow {
     /// Economy carried over Economy demanded over the horizon; `None` when
     /// the cell sends Economy nothing.
     economy_served: Option<f64>,
-    /// A1's onset under the shipped flat-25 budget, and whether a later
-    /// year clears again.
-    onset_flat: Onset,
-    /// A1's onset under the best band candidate.
-    onset_best: Onset,
     /// The Standard fees carried in year 1 over the Standard transactions
     /// carried, atomic units.
     year_one_standard_fee_atomic: Option<u64>,
@@ -409,8 +399,6 @@ impl SummaryRow {
             growth_year: run.gate.growth,
             queue_empties_year: queue_empties(&run.aggs),
             economy_served: economy_served(&run.aggs),
-            onset_flat: run.onsets.flat,
-            onset_best: run.onsets.best,
             year_one_standard_fee_atomic: run.year_one_fee,
             ratio_to_ceiling: run.year_one_fee.map(|fee| ratio(fee, ceiling)),
         }
@@ -546,7 +534,7 @@ fn write_header(
         out,
         "ESR-10 — the fee multiplier and the rung mix, on both w_ref arms\n\
          (ECONOMICS_SIM_PRODUCTION_REBASE.md §5.29; ESR10_PREDICTIONS.md). Every cell is production but for\n\
-         its named alternatives; {SCOPE} folds to {ONSET_HORIZON_YEARS} y.",
+         its named alternatives; {SCOPE} folds to {REPORT_YEARS} y.",
         SCOPE = if every {
             "every scenario".to_string()
         } else {
@@ -606,7 +594,7 @@ fn write_header(
         out,
         "READING: grows = the year carried first passes the constrained ceiling by more than one tx/block;\n\
          \x20 empties = the first year whose last block leaves nothing waiting; Econ served = Economy carried /\n\
-         \x20 demanded over {ONSET_HORIZON_YEARS} y; onset = A1-T's first sustained year under 1 at 10% (flat-25, best).",
+         \x20 demanded over {REPORT_YEARS} y.",
     )
 }
 
@@ -654,22 +642,13 @@ fn write_summary(out: &mut impl fmt::Write, rows: &[SummaryRow]) -> fmt::Result 
     writeln!(out, "\nSUMMARY, every cell and scenario.")?;
     writeln!(
         out,
-        "  {:<11} {:<26} {:<20} {:>6} {:>7} {:>11} {:>7} {:>7} {:>10} {:>7}",
-        "arm",
-        "cell",
-        "scenario",
-        "grows",
-        "empties",
-        "Econ served",
-        "onset",
-        "best",
-        "y1 Std SKL",
-        "x ceil"
+        "  {:<11} {:<26} {:<20} {:>6} {:>7} {:>11} {:>10} {:>7}",
+        "arm", "cell", "scenario", "grows", "empties", "Econ served", "y1 Std SKL", "x ceil"
     )?;
     for row in rows {
         writeln!(
             out,
-            "  {:<11} {:<26} {:<20} {:>6} {:>7} {:>11} {:>7} {:>7} {:>10} {:>7}",
+            "  {:<11} {:<26} {:<20} {:>6} {:>7} {:>11} {:>10} {:>7}",
             row.arm,
             row.cell,
             trunc(&row.scenario, 20),
@@ -677,8 +656,6 @@ fn write_summary(out: &mut impl fmt::Write, rows: &[SummaryRow]) -> fmt::Result 
             option_year(row.queue_empties_year),
             row.economy_served
                 .map_or("-".to_string(), |f| format!("{:.1}%", 100.0 * f)),
-            fmt_onset(row.onset_flat),
-            fmt_onset(row.onset_best),
             row.year_one_standard_fee_atomic
                 .map_or("-".to_string(), |f| format!("{:.4}", skl(u128::from(f)))),
             row.ratio_to_ceiling
@@ -711,7 +688,7 @@ fn write_cells(
             cell.cell.label()
         )?;
         for run in &cell.scenarios {
-            write_scenario(out, &cell.params, cell.cell, run, ceiling)?;
+            write_scenario(out, cell.cell, run, ceiling)?;
             for year in run
                 .aggs
                 .iter()
@@ -724,11 +701,10 @@ fn write_cells(
     Ok(())
 }
 
-/// One scenario's head lines in a cell: the gate, A1's legs at onset, and
+/// One scenario's head lines in a cell: the gate and
 /// the year-1 Standard fee against the ceiling.
 fn write_scenario(
     out: &mut impl fmt::Write,
-    params: &SimParams,
     cell: Cell,
     run: &ScenarioRun,
     ceiling: u64,
@@ -748,23 +724,6 @@ fn write_scenario(
             multiplier * rho
         )),
     )?;
-    if let Some(legs) = legs_at_flat_onset(&run.aggs, run.onsets.flat, params) {
-        writeln!(
-            out,
-            "    A1 @10%: onset flat-25 {}, best {}; legs {} (y{}): emission {:.1}, fee {:.1} SKL/yr ({:.1}% fee)",
-            fmt_onset(run.onsets.flat),
-            fmt_onset(run.onsets.best),
-            if legs.at_onset {
-                "at the flat-25 onset"
-            } else {
-                "no flat-25 onset; at the horizon"
-            },
-            legs.year,
-            skl(legs.emission_atomic),
-            skl(legs.fee_atomic),
-            legs.fee_pct(),
-        )?;
-    }
     let shards = |year: u64| {
         run.aggs
             .iter()
@@ -782,9 +741,9 @@ fn write_scenario(
         });
     writeln!(
         out,
-        "    y1 Standard fee {fee}; closed shards y{SHARD_SAMPLE_YEAR} {}, y{ONSET_HORIZON_YEARS} {}",
+        "    y1 Standard fee {fee}; closed shards y{SHARD_SAMPLE_YEAR} {}, y{REPORT_YEARS} {}",
         shards(SHARD_SAMPLE_YEAR),
-        shards(ONSET_HORIZON_YEARS),
+        shards(REPORT_YEARS),
     )
 }
 
@@ -968,33 +927,6 @@ mod tests {
         assert!(
             header.contains("m* none: no multiplier reaches theta(y1)"),
             "{header}"
-        );
-    }
-
-    /// The summary carries A1's onsets whole: a recovering onset keeps its
-    /// flag in the JSON as it keeps its `*` in the narration.
-    #[test]
-    fn a_summary_row_keeps_the_onsets_recovery() {
-        let onset = Onset {
-            year: Some(26),
-            recovers: true,
-        };
-        let row = SummaryRow {
-            arm: "inherited",
-            cell: Cell::Swept(StandardMultiplier::UNIT).label(),
-            scenario: crate::scenarios::BOOM_BUST_CYCLE.to_string(),
-            growth_year: Some(15),
-            queue_empties_year: Some(2),
-            economy_served: None,
-            onset_flat: onset,
-            onset_best: onset,
-            year_one_standard_fee_atomic: None,
-            ratio_to_ceiling: None,
-        };
-        let json = serde_json::to_value(&row).expect("serializes");
-        assert_eq!(
-            json["onset_flat"],
-            serde_json::json!({"year": 26, "recovers": true})
         );
     }
 

@@ -26,11 +26,12 @@ mod fee_signal;
 mod growth_gate;
 mod growth_trace;
 mod honest_step;
+mod horizon;
 mod jg_grid;
+mod market_year;
 mod median_window;
 mod miner_stuffer;
 mod mn_feasibility;
-mod onset;
 mod parallel;
 mod population;
 mod proxy;
@@ -70,8 +71,7 @@ use std::io::Write;
 /// while still seeing progress on the terminal.
 ///
 /// `--gate7` runs the gate-7 locked-supply re-pricing set
-/// (`STAKER_ARCHIVAL_SIM.md` §Iteration-5 scope) instead of the legacy
-/// eight; the default invocation stays byte-identical.
+/// (`STAKER_ARCHIVAL_SIM.md` §Iteration-5 scope) for the staking simulator to price.
 ///
 /// `--fb1c-c2` runs the archival-funding demand-insulation set
 /// (`REWARD_EMISSION_E3_GATING_ROUND.md` §9.9 disposition-(b) rule-21 reopen;
@@ -594,8 +594,8 @@ fn main() {
 
         if let Some(last) = result.years.last() {
             eprintln!(
-                "  -> Last year: burn={:.2}%, staker_yield={:.4}%, release={:.3}x",
-                last.effective_burn_rate_pct, last.staker_annual_yield_pct, last.release_multiplier,
+                "  -> Last year: burn={:.2}%, staker income={:.4} SKL, release={:.3}x",
+                last.effective_burn_rate_pct, last.staker_income_skl, last.release_multiplier,
             );
         }
 

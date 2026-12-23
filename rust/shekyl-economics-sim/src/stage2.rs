@@ -6,11 +6,8 @@
 //! Stage-2 archival burden/escalation arms
 //! (`ARCHIVAL_WORK_PRECISION_AND_ESCALATION.md` §12).
 //!
-//! **Checkpoint 1 — the burden trajectory** (the A1 burden-growth side). This
-//! module grows to hold the six §12.2 arms (A1 clearance … A6 swing); it starts
-//! with the physical burden over time, since every arm weighs something against
-//! it. The funding side is `budget.rs` (already landed); the clearance
-//! comparison (A1) and the wargame arms (A4/A5) land in later checkpoints.
+//! Preserve the archive trajectory and budget legs in native units. The staking
+//! simulator derives coverage and earnings after fees at the entry boundary.
 //!
 //! Output convention matches the rest of the binary: machine JSON to stdout,
 //! the human-readable table to stderr.
@@ -24,9 +21,7 @@ use shekyl_economics::{params::SCALE, CirculatingSupply, ClosedShardCount, TxVol
 
 use crate::block_space::ListedBodies;
 use crate::burden::{
-    bond_opp_cost_skl, burden_cost_fiat_per_year, normal_tx_archival_bytes, ordinary_tx_fee,
-    HonestFold, KryderRate, BASE_STORAGE_FIAT_PER_BYTE_YEAR, OPP_COST_RATE_BAND,
-    OUTPUTS_PER_TX_NORMAL, REPLICAS_PER_SHARD, SHARD_BYTES, SKL_FIAT_PRICE_BAND,
+    normal_tx_archival_bytes, ordinary_tx_fee, HonestFold, OUTPUTS_PER_TX_NORMAL, SHARD_BYTES,
 };
 use crate::calibration::{
     required_price, rucknium_shards_equivalent, stuffer_campaign, stuffer_cost_per_shard_atomic,
@@ -36,9 +31,7 @@ use crate::calibration::{
 };
 use crate::chain_cursor::{ChainCursor, ChainStep, OwnFee, PricedBlock};
 use crate::engine::{emitted_at_start, ScenarioConfig, SimParams};
-use crate::escalation::{
-    family, flat_25, floor_share, steepest, EscalationCurve, KNEE_ARCHIVAL_LEN_BYTES, KNEE_BAND,
-};
+use crate::escalation::{family, flat_25, floor_share, steepest, EscalationCurve, KNEE_BAND};
 use crate::fee_model::OrdinaryTx;
 use crate::population::{attacker_work_milli, honest_sigma_work_milli, Credit, DQ2H_TAIL};
 use crate::rung_mix::{PerRung, RungTraffic};
@@ -49,9 +42,7 @@ use shekyl_archival_retention::{reward_share_floor, MAX_HOLDINGS_SHARDS};
 /// Atomic units per SKL ([`crate::burden::COIN`]).
 const COIN: f64 = crate::burden::COIN as f64;
 
-/// Ramp years excluded from the A1 clearance verdict: the first two years, where
-/// the corpus is tiny and any share trivially "clears". Clearance is judged on
-/// the sustained trajectory.
+/// Initial ramp excluded from the historical stuffing comparison.
 const A1_RAMP_YEARS: u64 = 2;
 
 /// Closed-shard sample points for the escalation-candidate preview, spanning
@@ -70,9 +61,7 @@ fn deep_chain_leaves() -> u64 {
     crate::burden::honest_leaves_at_closed_shards(KNEE_BAND[2])
 }
 
-/// One sampled year of a scenario's burden trajectory. Storage cost is reported
-/// across the full DQ-2B Kryder band at the base price; the `SKL/fiat`
-/// conversion is an arm concern (the burden is fiat-denominated here).
+/// Physical archive at year end.
 #[derive(Debug, Clone, Serialize)]
 pub struct BurdenYearRow {
     pub year: u64,
@@ -84,13 +73,6 @@ pub struct BurdenYearRow {
     pub cumulative_archival_bytes: u64,
     /// Closed shards — the D2 operand `n` (`shard_of` of the bytes above).
     pub closed_shards: u64,
-    /// Whole-corpus annual burden cost (fiat), 0%/yr Kryder — the **binding**
-    /// clearance case.
-    pub burden_fiat_stall: f64,
-    /// … 10%/yr Kryder.
-    pub burden_fiat_slowdown: f64,
-    /// … 25%/yr Kryder.
-    pub burden_fiat_historical: f64,
 }
 
 /// A scenario's burden trajectory over its simulated years.
@@ -104,18 +86,12 @@ pub struct BurdenTrajectory {
     pub years: Vec<BurdenYearRow>,
 }
 
-/// Simulate a scenario's honest burden: the outputs and archival bytes the
-/// A1 fold ([`a1_year_aggs`]) carries, with `closed_shards` and the
-/// Kryder-band burden cost at each year boundary.
+/// Annual outputs, bytes and shard closures.
 ///
 /// The bytes are those of the transactions the chain took, which the fill
 /// rule decides from the fee (ESR-6). This folds the one scenario it is
 /// asked for. The stage-2 report folds each scenario once and reads the
 /// trajectory from that series.
-///
-/// The Kryder decline runs over **elapsed years** (the base scenarios start at
-/// genesis, `genesis_height_offset == 0`); scenario 9's pre-existing history is
-/// handled where it lands.
 #[cfg(test)]
 #[must_use]
 pub fn burden_trajectory(params: &SimParams, config: &ScenarioConfig) -> BurdenTrajectory {
@@ -138,30 +114,11 @@ fn trajectory_from(
         .iter()
         .map(|agg| {
             let (year, shards) = (agg.year, agg.n);
-            let year_f = year as f64;
             BurdenYearRow {
                 year,
                 cumulative_outputs: agg.cumulative_outputs,
                 cumulative_archival_bytes: agg.cumulative_archival_bytes,
                 closed_shards: shards,
-                burden_fiat_stall: burden_cost_fiat_per_year(
-                    shards,
-                    year_f,
-                    BASE_STORAGE_FIAT_PER_BYTE_YEAR,
-                    KryderRate::Stall,
-                ),
-                burden_fiat_slowdown: burden_cost_fiat_per_year(
-                    shards,
-                    year_f,
-                    BASE_STORAGE_FIAT_PER_BYTE_YEAR,
-                    KryderRate::Slowdown,
-                ),
-                burden_fiat_historical: burden_cost_fiat_per_year(
-                    shards,
-                    year_f,
-                    BASE_STORAGE_FIAT_PER_BYTE_YEAR,
-                    KryderRate::Historical,
-                ),
             }
         })
         .collect();
@@ -181,9 +138,7 @@ fn trajectory_from(
 /// candidate. The candidate is applied downstream only to the fee leg
 /// (`year_share_atomic(whole_burn_atomic, share_milli(n))`); the second-order ledger feedback from
 /// redistributing the burn (`actually_destroyed` shifts `circulating`, nudging
-/// future `burn_pct`/emission) is deliberately not modeled here — it is small
-/// against the first-order clearance question, and a full-feedback refinement
-/// can follow if a verdict sits on the margin.
+/// future burn and emission) is outside this first-order comparison.
 #[derive(Debug, Clone, Serialize)]
 pub struct A1YearAgg {
     /// The first closed-shard count at or above `MAX_HOLDINGS_SHARDS` in the
@@ -205,8 +160,7 @@ pub struct A1YearAgg {
     /// folds into `n`.
     pub cumulative_archival_bytes: u64,
     /// Staker emission leg accrued over the year, **atomic units** (integer —
-    /// the DQ-2G algorithm zone; SKL/f64 conversion is deferred to the reported
-    /// clearance ratio). Sum of the production `split_block_emission` staker leg.
+    /// the DQ-2G algorithm zone). Sum the production `split_block_emission` staker leg.
     ///
     /// The four annual sums are `u128`, not the chain's `u64`. One block's
     /// coinbase fits in `u64`: the fill refuses a reward-plus-fees that does
@@ -224,11 +178,11 @@ pub struct A1YearAgg {
     /// All fees paid over the year (pre-burn), **atomic units**: the ceiling of
     /// every share-of-fees lever, miner income included. `whole_burn` is the
     /// `burn_pct` fraction of this; the `√V` damper in `calc_burn_pct` is the
-    /// gap between the two (`onset.rs`).
+    /// gap between the two (`horizon.rs`).
     pub whole_fees_atomic: u128,
     /// All block emission over the year (miner + staker, pre-split), **atomic
     /// units** — the operand a non-decaying staker floor would be a share of
-    /// (`onset.rs`). `emission_leg` is the shipped decaying split of this.
+    /// (`horizon.rs`). `emission_leg` is the shipped decaying split of this.
     pub total_emission_atomic: u128,
     /// What admission costs per byte at the year's last block — the rate a
     /// stuffer or a claim pays if it lands then. The year's last block is its
@@ -338,7 +292,7 @@ pub struct LastBlock {
 }
 
 /// The admission rate the honest chain serves when it has closed a given
-/// number of shards, read off the baseline scenario run to the onset
+/// number of shards, read off the baseline scenario run to the report
 /// horizon.
 ///
 /// Several arms sample the chain by its shard count alone (the escalation
@@ -374,7 +328,7 @@ impl AdmissionAtShards {
 
 /// One scenario folded once, far enough for every stage-2 arm.
 ///
-/// `aggs` runs at least to the onset horizon ([`crate::onset::at_horizon`]).
+/// `aggs` runs at least to the report horizon ([`crate::horizon::at_horizon`]).
 /// [`Self::native`] is the scenario's own length. The schedule is a function
 /// of the block index and extending the horizon only evaluates it further, so
 /// the prefix is the run the scenario was written as.
@@ -383,6 +337,7 @@ pub(crate) struct FoldedScenario {
     pub(crate) description: String,
     /// Years the scenario itself runs. `aggs` may be longer.
     native_years: u64,
+    markets: Vec<crate::market_year::MarketYear>,
     pub(crate) aggs: Vec<A1YearAgg>,
 }
 
@@ -394,7 +349,7 @@ impl FoldedScenario {
     }
 }
 
-/// Fold every stage-2 scenario once, out to at least the onset horizon.
+/// Fold every stage-2 scenario once, out to at least the report horizon.
 pub(crate) fn fold_all(params: &SimParams) -> Vec<FoldedScenario> {
     all_scenarios(params)
         .into_iter()
@@ -402,12 +357,15 @@ pub(crate) fn fold_all(params: &SimParams) -> Vec<FoldedScenario> {
             let native_years = config.sim_years;
             let name = config.name.clone();
             let description = config.description.clone();
-            let extended = crate::onset::at_horizon(config);
+            let extended = crate::horizon::at_horizon(config);
+            let mut history = crate::market_year::History::new(params);
+            let aggs = a1_year_aggs_probed(params, &extended, &mut history);
             FoldedScenario {
                 name,
                 description,
                 native_years,
-                aggs: a1_year_aggs(params, &extended),
+                aggs,
+                markets: history.years,
             }
         })
         .collect()
@@ -451,10 +409,11 @@ pub(crate) struct BlockSeen<'b, 'a> {
     pub(crate) block: u64,
     pub(crate) priced: &'b PricedBlock<'a>,
     /// Archive fold including the bytes carried by this block.
-    #[cfg(test)]
     pub(crate) closed_shards: u64,
     /// Coins generated through this block.
     pub(crate) already_generated: u128,
+    /// Coins destroyed through this block, on the same boundary as generation.
+    pub(crate) burned: u128,
 }
 
 /// What an instrument asks of a fold, block by block. Both default to
@@ -599,23 +558,20 @@ pub(crate) fn a1_year_aggs_probed(
         // is separate, on the priced block, and the supply cursor counts both.
         // Production defers the penalty, so the cursor advances by the reward.
         already_generated += u128::from(priced.minted());
+        let burned = total_burned + u128::from(priced.paid.burned().to_raw());
         probe.seen(&BlockSeen {
             block,
             priced: &priced,
             #[cfg(test)]
-            continuation: (
-                &chain,
-                fold,
-                total_burned + u128::from(priced.paid.burned().to_raw()),
-            ),
-            #[cfg(test)]
+            continuation: (&chain, fold, burned),
+            burned,
             closed_shards: fold.closed_shard_count(),
             already_generated,
         });
         // The ledger advances by what production destroys at this block's
         // closed-shard count. At the shipped parameters that is the flat
         // split at every count (`the_shipped_split_is_flat_at_every_count`).
-        total_burned += u128::from(priced.paid.burned().to_raw());
+        total_burned = burned;
 
         if (block + 1) % params.blocks_per_year() == 0 {
             let year = (block + 1) / params.blocks_per_year();
@@ -650,42 +606,6 @@ pub(crate) fn a1_year_aggs_probed(
     aggs
 }
 
-/// The **minimum** clearance ratio `budget_skl / burden_skl` across the
-/// sustained years (past the ramp) for a candidate, at a given opportunity-cost
-/// rate. `≥ 1` ⇒ the candidate keeps the staker whole every sustained year.
-///
-/// **Algorithm zone is integer** (DQ-2G): `budget_atomic = emission_leg +
-/// year_share_atomic(whole_burn, share_milli(n))` — the escalation share is
-/// the floor production's `mul_scale` takes (`compute_burn_split`), never an
-/// f64 `× share_fraction`. Burden (F-G) is the integer locked-bond opportunity cost
-/// (principal atomic; the exogenous rate is the single float boundary) plus the
-/// minor fiat storage term. f64 appears **only** in the returned ratio (report)
-/// and at the two named exogenous boundaries (rate, `SKL/fiat` price). The
-/// dominant term is price-independent (SKL vs SKL).
-#[must_use]
-pub fn a1_min_clearance_ratio(
-    aggs: &[A1YearAgg],
-    candidate: &EscalationCurve,
-    opp_cost_rate: f64,
-    fiat_per_skl: f64,
-    kryder: KryderRate,
-    run: &SimParams,
-) -> f64 {
-    a1_sustained_years(aggs)
-        .map(|a| {
-            a1_year_clearance_ratio(
-                a,
-                a1_shipped_budget_atomic(a, candidate),
-                opp_cost_rate,
-                fiat_per_skl,
-                kryder,
-                run,
-            )
-        })
-        .fold(f64::INFINITY, f64::min)
-}
-
-/// The years A1 judges: past the ramp, with a non-empty corpus.
 pub fn a1_sustained_years(aggs: &[A1YearAgg]) -> impl Iterator<Item = &A1YearAgg> {
     aggs.iter().filter(|a| a.year > A1_RAMP_YEARS && a.n > 0)
 }
@@ -705,272 +625,11 @@ pub fn per_epoch_atomic(per_year: u128, run: &SimParams) -> u64 {
 /// staker emission leg plus the candidate's share of the fee **burn** — the
 /// escalation share taken with production's floor ([`year_share_atomic`]),
 /// never an f64 `× share_fraction`. The one home for the shipped budget: A1,
-/// A2, A3 and `onset.rs`'s shipped lever all call it; `onset.rs` builds the
+/// A2, A3 and `horizon.rs`'s shipped lever all call it; `horizon.rs` builds the
 /// alternative budgets (share of fees, a tail floor) beside it.
 #[must_use]
 pub fn a1_shipped_budget_atomic(a: &A1YearAgg, candidate: &EscalationCurve) -> u128 {
     a.emission_leg_atomic + year_share_atomic(a.whole_burn_atomic, candidate.share(a.n))
-}
-
-/// One year's clearance ratio `budget_skl / burden_skl` for an already-formed
-/// budget. Burden (F-G) is the integer locked-bond opportunity cost (principal
-/// atomic; the exogenous rate is the single float boundary) plus the minor fiat
-/// storage term; f64 appears only in the returned ratio and at the two named
-/// exogenous boundaries (rate, `SKL/fiat` price). The one home for the ratio:
-/// the A1 min and the per-year onset table both fold over it.
-#[must_use]
-pub fn a1_year_clearance_ratio(
-    a: &A1YearAgg,
-    budget_atomic: u128,
-    opp_cost_rate: f64,
-    fiat_per_skl: f64,
-    kryder: KryderRate,
-    run: &SimParams,
-) -> f64 {
-    let budget_skl = budget_atomic as f64 / COIN; // report/comparison boundary
-    let opp_cost_skl = bond_opp_cost_skl(a.n, opp_cost_rate, run);
-    let storage_fiat = burden_cost_fiat_per_year(
-        a.n * REPLICAS_PER_SHARD,
-        a.year as f64,
-        BASE_STORAGE_FIAT_PER_BYTE_YEAR,
-        kryder,
-    );
-    let burden_skl = opp_cost_skl + storage_fiat / fiat_per_skl;
-    if burden_skl <= 0.0 {
-        f64::INFINITY
-    } else {
-        budget_skl / burden_skl
-    }
-}
-
-/// A1 clearance for one candidate (or the flat baseline): the min clearance
-/// ratio at each opportunity-cost-rate-band member, at the binding 0%/yr Kryder
-/// and mid price for the minor storage term (F-G; the dominant term is
-/// price-independent).
-#[derive(Debug, Clone, Serialize)]
-pub struct A1CandidateResult {
-    /// `None` for the flat-25 status-quo baseline.
-    pub asymptote_pct: Option<f64>,
-    pub knee_shards: Option<u64>,
-    /// Min `budget/burden` ratio across sustained years, per opportunity-cost
-    /// rate (`≥ 1` clears). Parallel to [`OPP_COST_RATE_BAND`]; the last member
-    /// (10%) is the binding case.
-    pub min_ratio_by_rate: Vec<f64>,
-    /// The replica count the budget would sustain at each rate — the
-    /// un-binarised form of the ratio. Both burden terms are linear in
-    /// [`REPLICAS_PER_SHARD`] (`locked_bond_atomic` and the storage term), so
-    /// `ratio(R) = ratio(R_0) · R_0 / R` exactly and this is
-    /// `REPLICAS_PER_SHARD · min_ratio`. `R = 6` is a leaf-era replication
-    /// constant carried as an input; the ceremony reads "clears at R = 2"
-    /// here rather than a binary fail at that constant.
-    pub replicas_sustained_by_rate: Vec<f64>,
-}
-
-/// A1 clearance for one scenario.
-#[derive(Debug, Clone, Serialize)]
-pub struct A1ScenarioResult {
-    pub scenario: String,
-    pub final_n: u64,
-    pub flat25: A1CandidateResult,
-    pub candidates: Vec<A1CandidateResult>,
-}
-
-fn a1_candidate_result(
-    aggs: &[A1YearAgg],
-    curve: &EscalationCurve,
-    is_flat: bool,
-    run: &SimParams,
-) -> A1CandidateResult {
-    // Mid price ($0.10) for the minor storage term; the binding bond-opp-cost
-    // term is price-independent, so this choice barely moves the verdict (F-G).
-    let mid_price = SKL_FIAT_PRICE_BAND[1];
-    let min_ratio_by_rate: Vec<f64> = OPP_COST_RATE_BAND
-        .iter()
-        .map(|&rate| a1_min_clearance_ratio(aggs, curve, rate, mid_price, KryderRate::Stall, run))
-        .collect();
-    let replicas_sustained_by_rate = min_ratio_by_rate
-        .iter()
-        .map(|r| r * REPLICAS_PER_SHARD as f64)
-        .collect();
-    A1CandidateResult {
-        asymptote_pct: if is_flat {
-            None
-        } else {
-            Some(curve.asymptote as f64 / (SCALE as f64 / 100.0))
-        },
-        knee_shards: if is_flat {
-            None
-        } else {
-            Some(curve.knee_shards)
-        },
-        min_ratio_by_rate,
-        replicas_sustained_by_rate,
-    }
-}
-
-/// A1 — burden clearance (§12.2, reshaped by F-G). For each scenario, the min
-/// `budget/burden` ratio of the flat-25 baseline and every candidate, across the
-/// opportunity-cost-rate band. `budget = emission_leg + fee_burn·share(n)`;
-/// `burden = locked-bond opportunity cost (binding) + minor storage`. Prints a
-/// stderr table, returns the data. Each scenario's own years, not the
-/// horizon the onset table reads.
-fn a1_clearance_report(
-    out: &mut impl fmt::Write,
-    folded: &[FoldedScenario],
-    run: &SimParams,
-) -> Result<Vec<A1ScenarioResult>, fmt::Error> {
-    writeln!(out,
-        "\nA1 — burden clearance (§12.2, F-G): min budget / (bond-opp-cost + storage) ratio.\n\
-         budget = emission_leg + fee_burn x share(n) [SKL]; binding burden = bond_floor {BOND} x R{R} x n x rate.\n\
-         >=1.0 keeps the staker whole every sustained year. Columns = opp-cost rate {RATES:?} ({B}% binding).\n\
-         Storage is a minor add-on (F-G: ~100x smaller); the binding term is PRICE-INDEPENDENT (SKL vs SKL).\n\
-         Knee band {BAND:?} closed shards; the shipped middle is {KNEE_TB:.2} TB of archival at W = {W} B/shard.",
-        BOND = run.archival().bond_floor_atomic as f64 / COIN,
-        R = REPLICAS_PER_SHARD,
-        RATES = OPP_COST_RATE_BAND,
-        BAND = KNEE_BAND,
-        KNEE_TB = KNEE_ARCHIVAL_LEN_BYTES as f64 / 1e12,
-        W = shekyl_types::SHARD_LENGTH.to_raw(),
-        B = crate::onset::binding_rate_pct(),
-    )?;
-    writeln!(
-        out,
-        "{:<20} {:>12}   {:>24}   {:>24}   {:>17}",
-        "scenario",
-        "best-cand",
-        "flat-25 ratio @rate",
-        "best-cand ratio @rate",
-        format!("R sustained @{}%", crate::onset::binding_rate_pct())
-    )?;
-    writeln!(
-        out,
-        "{:<20} {:>12}   {:>24}   {:>24}   {:>8} {:>8}",
-        "", "", "", "", "flat", "best"
-    )?;
-
-    let mut results = Vec::new();
-    for scenario in folded {
-        let aggs = scenario.native();
-        let final_n = aggs.last().map_or(0, |a| a.n);
-        let flat25 = a1_candidate_result(aggs, &flat_25(run), true, run);
-        let candidates: Vec<A1CandidateResult> = family(run)
-            .iter()
-            .map(|c| a1_candidate_result(aggs, c, false, run))
-            .collect();
-
-        // Headline: the flat baseline and the strongest candidate (max min-ratio
-        // at the BINDING 10% rate); the JSON carries all nine.
-        let binding = OPP_COST_RATE_BAND.len() - 1; // 10% index
-        let best = candidates
-            .iter()
-            .max_by(|a, b| {
-                a.min_ratio_by_rate[binding]
-                    .partial_cmp(&b.min_ratio_by_rate[binding])
-                    .unwrap_or(std::cmp::Ordering::Equal)
-            })
-            .cloned()
-            .unwrap_or_else(|| flat25.clone());
-        writeln!(
-            out,
-            "{:<20} {:>12}   {:>7.2} {:>7.2} {:>7.2}   {:>7.2} {:>7.2} {:>7.2}   {:>8.2} {:>8.2}",
-            trunc(&scenario.name, 20),
-            best.asymptote_pct
-                .map(|a| format!("{a:.0}%/{}", best.knee_shards.unwrap_or(0)))
-                .unwrap_or_default(),
-            flat25.min_ratio_by_rate[0],
-            flat25.min_ratio_by_rate[1],
-            flat25.min_ratio_by_rate[2],
-            best.min_ratio_by_rate[0],
-            best.min_ratio_by_rate[1],
-            best.min_ratio_by_rate[2],
-            flat25.replicas_sustained_by_rate[binding],
-            best.replicas_sustained_by_rate[binding],
-        )?;
-
-        results.push(A1ScenarioResult {
-            scenario: scenario.name.clone(),
-            final_n,
-            flat25,
-            candidates,
-        });
-    }
-    writeln!(
-        out,
-        "  -> rate cols each = {:?} ({B}% binding, last). The D2 case is where the\n\
-         best candidate clears (>=1.0) at {B}% while flat-25 does NOT — escalation\n\
-         earning its keep. A4/A5 then drop any winner that fails W9/W10.\n\
-         'R sustained' = R{R} x ratio: the replica count the budget would carry at\n\
-         10% (both burden terms are linear in R), so a fail reads as a number.\n\
-         The 10%/yr binding rate is EXOGENOUS: SKL bonded for decades in a settled\n\
-         chain at ~{tx} tx/block is where that assumption is strongest and least\n\
-         grounded; the band is kept, the choice of binding member is the owner's.",
-        OPP_COST_RATE_BAND,
-        R = REPLICAS_PER_SHARD,
-        tx = crate::scenarios::SCENARIO_9_TAIL_TX_PER_BLOCK,
-        B = crate::onset::binding_rate_pct(),
-    )?;
-    // Verdict, computed: which scenarios no candidate clears at the binding
-    // rate, and which are the D2 case proper (best clears, flat does not).
-    let binding = OPP_COST_RATE_BAND.len() - 1;
-    let uncleared: Vec<&str> = results
-        .iter()
-        .filter(|r| {
-            r.candidates
-                .iter()
-                .all(|c| c.min_ratio_by_rate[binding] < 1.0)
-        })
-        .map(|r| r.scenario.as_str())
-        .collect();
-    let d2_case: Vec<&str> = results
-        .iter()
-        .filter(|r| {
-            r.flat25.min_ratio_by_rate[binding] < 1.0
-                && r.candidates
-                    .iter()
-                    .any(|c| c.min_ratio_by_rate[binding] >= 1.0)
-        })
-        .map(|r| r.scenario.as_str())
-        .collect();
-    writeln!(
-        out,
-        "  -> VERDICT @{B}%: D2 case (best clears, flat does not): {d2}; cleared by NO\n\
-         candidate in the band: {un}. Byte-keyed, n counts ~{KB:.0} KB of archival per\n\
-         transaction, not one 128-B leaf per output, so the §6.2 coupled bond per unit\n\
-         of traffic is ~40x the leaf-era figure — a scenario the leaf-era sweep cleared\n\
-         can fail here on the bond term alone, with no change to the escalation.",
-        d2 = if d2_case.is_empty() {
-            "none".to_string()
-        } else {
-            d2_case.join(", ")
-        },
-        un = if uncleared.is_empty() {
-            "none".to_string()
-        } else {
-            uncleared.join(", ")
-        },
-        B = crate::onset::binding_rate_pct(),
-        KB = kilobytes(crate::burden::normal_tx_archival_bytes(
-            folded
-                .iter()
-                .find(|s| s.name == crate::scenarios::BASELINE_STEADY_STATE)
-                .and_then(|s| s.aggs.first())
-                .map_or(0, |a| a.cumulative_outputs)
-        )),
-    )?;
-    if d2_case.is_empty() {
-        writeln!(
-            out,
-            "  -> NO DISCRIMINATING SCENARIO AT THIS HORIZON: across the whole set, every\n\
-             scenario either clears flat or clears for no candidate — within its own\n\
-             sim_years the escalation does no work the flat share does not. That is a\n\
-             statement about the horizon, not the lever: A1-T below runs the same\n\
-             scenarios to {H} y, where the staker emission leg has decayed under the bond\n\
-             burden and the region (flat fails, best clears) opens at the low rates\n\
-             (ARCHIVAL_WORK_PRECISION_AND_ESCALATION.md §12.13–§12.14).",
-            H = crate::onset::ONSET_HORIZON_YEARS,
-        )?;
-    }
-    Ok(results)
 }
 
 /// Bytes in a printed kilobyte: every report prints weights in decimal KB.
@@ -990,9 +649,7 @@ pub(crate) fn trunc(s: &str, n: usize) -> String {
 }
 
 /// Preview the §6.1 escalation candidate family (DQ-2D): the staker-share `%`
-/// each `(asymptote, knee)` candidate produces across a span of closed-shard
-/// counts. Shows the shapes A1 will measure for clearance; the flat 25% status
-/// quo is the first column's `n = 0` value (all candidates floor there).
+/// each candidate produces against the flat control.
 fn print_escalation_family(out: &mut impl fmt::Write, run: &SimParams) -> fmt::Result {
     writeln!(
         out,
@@ -1005,8 +662,6 @@ fn print_escalation_family(out: &mut impl fmt::Write, run: &SimParams) -> fmt::R
         write!(out, "  n={n:>9}")?;
     }
     writeln!(out)?;
-    // Status-quo baseline: the flat 25% share every candidate is measured
-    // against in A1 (does escalation clear where the flat share does not?).
     write!(out, "{:>8} {:>9}", "FLAT", "-")?;
     for n in ESCALATION_PREVIEW_N {
         write!(out, "  {:>11.1}", flat_25(run).share_fraction(n) * 100.0)?;
@@ -1024,14 +679,6 @@ fn print_escalation_family(out: &mut impl fmt::Write, run: &SimParams) -> fmt::R
         }
         writeln!(out)?;
     }
-    writeln!(
-        out,
-        "  -> Stage 2 sweeps all {} candidates; A1 keeps those that clear the\n\
-         burden under 0%/yr Kryder, A4/A5 drop those that fail W9/W10; Stage 3\n\
-         freezes the survivor's number.",
-        family(run).len()
-    )?;
-
     Ok(())
 }
 
@@ -1110,9 +757,9 @@ fn print_stuffer_cost_curve(
     writeln!(
         out,
         "  -> Depth moves the archival/weight ratio by only a few percent (the FCMP proof grows\n\
-         with depth, and it is archival good the stuffer is buying). {CLAUSE} The A4 ROI gate\n\
+         with depth, and it is archival good the stuffer is buying). {CLAUSE} The A4 ROI table\n\
          below weighs the one-shot (binding, attacker-favouring) cost against the escalation\n\
-         Delta-pool a stuffing staker captures: a survivor of A1 must ALSO price the stuffer out.",
+         Delta-pool a stuffing staker captures.",
         CLAUSE = params.fee.stuffer_rate_clause(),
     )?;
 
@@ -1137,37 +784,12 @@ const A4_HONEST_HOLDINGS_BAND: [u64; 3] = [4, 64, 512];
 /// Keep the same small attacker grouping in both arms.
 const A4_ATTACKER_HOLDINGS: u64 = 4;
 
-/// Opportunity-cost rate on the attacker's locked bond capital — the **minimum**
-/// band member (2%), the cheapest hold and so the highest ROI (attacker-favouring;
-/// F-G). Storage (~100× smaller, F-G) is omitted from cost — also attacker-
-/// favouring. The single float boundary in the cost.
-const A4_OPP_RATE: f64 = 0.02;
-
-/// One attacker configuration's ROI (§12.2 A4, DQ-2C) — the **manipulation
-/// premium**, served-work channel. The base archiver return (does serving `Δn`
-/// shards pay at the *un-manipulated* share) is A1's question, not W9's; W9 asks
-/// only whether **gaming the escalation share** adds profit. So revenue is the
-/// attacker's served-work slice of the **Δpool the share increase creates** — not
-/// the whole captured pool (which would conflate "archiving is profitable" with
-/// "stuffing pays"). A flat share has no lever, so flat-25 reads exactly 0.
-///
-/// - **revenue** = `capture · Δpool · horizon`, where `Δpool = mul_scale(whole_burn,
-///   share(n+Δn)) − mul_scale(whole_burn, share(n))` (share gates only the fee
-///   leg; emission is share-independent, so it drops out of the *delta*), and
-///   `capture = reward_share_floor(Δpool, their_work, Σwork)` — the attacker's
-///   served-work slice via the production distribution. They serve the `Δn` fresh
-///   shards at `r = 1` (sole first-mover), with four holdings per bond.
-/// - **cost** = one-time stuffing weight-fees **+ the §6.2 coupled burden**: to
-///   capture, the attacker must bond `ARCHIVAL_BOND_FLOOR` per fresh shard (r=1,
-///   sole replica) and hold it every year. That coupling is the defense.
-///
-/// Attacker-favouring: min opp-rate, storage omitted, small (uncapped) attacker
-/// grouping, age-0 (no incumbency). Integer through Δpool + the reward chain; f64
-/// only at the reported ratio and the opp-rate boundary (DQ-2G).
-/// Lag, **years**, before honest replicas respond to the stuffer's fresh r=1
-/// shards (the replication-response sensitivity). NOT gating — a freeze decision
-/// cannot rely on market-response speed — but reported so Stage 3 sees how much
-/// of the r=1 multiplier is "market never responds" vs "fails robustly".
+/// Annual carry for the historical sensitivity only.
+const A4_CARRY_SENSITIVITY: f64 = 0.02;
+/// Years before additional holders respond to a fresh shard. The base
+/// reports the sole holder's share of the incremental fee pool. The
+/// staking simulator applies balanced occupancy after this lag to each
+/// candidate's worst year, holding that year's purse fixed.
 const A4_RESPONSE_LAG_YEARS: u64 = 2;
 
 /// Decomposed A4 attack economics — the components the fee-floor must be sized
@@ -1189,12 +811,11 @@ pub struct A4Decomp {
     pub revenue_skl: f64,
     /// Cost split: one-time stuffing weight-fees …
     pub fee_skl: f64,
-    /// … and the §6.2 coupled bond opportunity cost over the horizon.
-    pub bond_skl: f64,
+    /// … and the §6.2 optional carry sensitivity over the horizon.
+    pub carry_skl: f64,
     pub roi: f64,
-    /// ROI once honest replicas respond (r: 1→R after [`A4_RESPONSE_LAG_YEARS`]);
-    /// a first-order sensitivity, not the gate.
-    pub roi_market_responds: f64,
+    pub response_year: u64,
+    pub response_lag_years: u64,
     /// Per-output fee **multiplier** that would drive this config's ROI to 1
     /// (≈ ROI while cost is fee-dominated) — the size of the fee-floor lever *this
     /// regime* demands. Wide variation across regimes ⇒ no single floor closes all.
@@ -1226,6 +847,7 @@ fn a4_decompose(
     candidate: &EscalationCurve,
     delta: u64,
     horizon_years: u64,
+    carry: f64,
     run: &SimParams,
 ) -> A4Decomp {
     let n = year.n;
@@ -1264,7 +886,7 @@ fn a4_decompose(
     let revenue_atomic = reward_share_floor(dpool_atomic, attacker_milli, sigma_total);
     let revenue_skl = (u128::from(revenue_atomic) * u128::from(horizon_years)) as f64 / COIN;
 
-    // Cost: one-time stuffing weight-fees + the coupled bond opportunity cost.
+    // Cost: one-time stuffing weight-fees + the optional carry sensitivity.
     // The stuffer is priced against the tree the honest chain has at `n`,
     // each transaction at the depth the tree has when it is built — the
     // campaign's own outputs can carry it across a layer boundary, and the
@@ -1277,32 +899,20 @@ fn a4_decompose(
     ))
     .cost_atomic as f64
         / COIN;
-    let bond_skl = (u128::from(run.archival().bond_floor_atomic) * u128::from(delta)) as f64 / COIN
-        * A4_OPP_RATE
+    let carry_skl = (u128::from(run.archival().bond_floor_atomic) * u128::from(delta)) as f64
+        / COIN
+        * carry
         * horizon_years as f64;
-    let cost_skl = fee_skl + bond_skl;
+    let cost_skl = fee_skl + carry_skl;
     let roi = if cost_skl <= 0.0 {
         f64::INFINITY
     } else {
         revenue_skl / cost_skl
     };
 
-    // Replication response (first-order): for the first LAG years the attacker is
-    // sole server (full capture); after, honest replicas raise r to R, so the
-    // attacker becomes 1-of-R and their slice of each shard's (r-independent) work
-    // falls by ~R. Fraction of the r=1 revenue that survives over the horizon:
-    let r = REPLICAS_PER_SHARD.max(1) as f64;
-    let h = horizon_years.max(1) as f64;
-    let lag = A4_RESPONSE_LAG_YEARS.min(horizon_years) as f64;
-    let survive = (lag + (h - lag) / r) / h;
-    let roi_market_responds = if cost_skl <= 0.0 {
-        f64::INFINITY
-    } else {
-        revenue_skl * survive / cost_skl
-    };
-    // Fee multiplier to drive ROI→1: raise the fee leg until fee' + bond = revenue.
+    // Fee multiplier to drive ROI→1: raise the fee leg until fee' + carry = revenue.
     let fee_mult_to_close = if fee_skl > 0.0 {
-        ((revenue_skl - bond_skl).max(0.0)) / fee_skl
+        ((revenue_skl - carry_skl).max(0.0)) / fee_skl
     } else {
         f64::INFINITY
     };
@@ -1314,9 +924,10 @@ fn a4_decompose(
         premium,
         revenue_skl,
         fee_skl,
-        bond_skl,
+        carry_skl,
         roi,
-        roi_market_responds,
+        response_year: year.year,
+        response_lag_years: A4_RESPONSE_LAG_YEARS.min(horizon_years),
         fee_mult_to_close,
     }
 }
@@ -1338,12 +949,14 @@ pub struct A4CandidateResult {
     /// replication-response analysis reads). `None` only if no sustained year had
     /// a positive-Δpool config (e.g. flat-25, where every Δpool is 0).
     pub worst_decomp: Option<A4Decomp>,
-    pub passes: bool,
 }
 
-/// A4 verdict for one scenario.
+/// A4 measurements for one scenario.
 #[derive(Debug, Clone, Serialize)]
 pub struct A4ScenarioResult {
+    /// One priced history per distinct worst year across the candidate grid.
+    pub response_markets: Vec<crate::market_year::MarketYear>,
+    pub annual_carry_sensitivity: Option<f64>,
     pub scenario: String,
     pub flat25: A4CandidateResult,
     pub candidates: Vec<A4CandidateResult>,
@@ -1371,6 +984,7 @@ fn a4_candidate_result(
     years: &[A4Year<'_>],
     curve: &EscalationCurve,
     is_flat: bool,
+    carry: f64,
     run: &SimParams,
 ) -> A4CandidateResult {
     let mut roi_by_hholdings = [0.0_f64; A4_HONEST_HOLDINGS_BAND.len()];
@@ -1380,7 +994,7 @@ fn a4_candidate_result(
     for row in years {
         for &delta in &A4_DELTA_SWEEP {
             for &h in &A4_HORIZON_BAND {
-                let evaluate = |work| a4_decompose(row.year, work, curve, delta, h, run);
+                let evaluate = |work| a4_decompose(row.year, work, curve, delta, h, carry, run);
                 for (k, &work) in row.linear.iter().enumerate() {
                     plateau_roi_by_hholdings[k] =
                         plateau_roi_by_hholdings[k].max(evaluate(row.plateau[k]).roi);
@@ -1411,14 +1025,11 @@ fn a4_candidate_result(
         plateau_roi_by_hholdings,
         worst_at,
         worst_decomp,
-        passes: roi_by_hholdings[0] < 1.0,
     }
 }
 
-/// A4 (W9) attacker-ROI gate across the scenario set (§12.2). Served-work capture
-/// with the §6.2 bond coupling; the gate is **ROI < 1 everywhere** — the
-/// executable form of "stuffing it funds it".
 fn a4_stuffing_report(
+    sensitivity: Option<f64>,
     out: &mut impl fmt::Write,
     folded: &[FoldedScenario],
     run: &SimParams,
@@ -1428,16 +1039,18 @@ fn a4_stuffing_report(
         "\nA4 — W9 output-stuffing ROI (§12.2, DQ-2C): SERVED-WORK capture (the D2 pool\n\
          is distributed by served work per bond, NOT by stake). Attacker serves the Δn\n\
          stuffed shards at r=1 and captures reward_share_floor(pool(n+Δn), their work,\n\
-         Σwork) each year; cost = stuffing fees + the §6.2 coupled bond ({BOND} SKL/shard\n\
-         held forever). Best over [years x Δn{DELTAS:?} x horizon{H:?}yr], shown at BOTH\n\
+         Σwork) each year. Fees are paid once, collateral ({BOND} SKL/shard\n\
+         locked for the horizon). Best over [years x Δn{DELTAS:?} x horizon{H:?}yr], shown at BOTH\n\
          honest-holdings ends under linear credit, hHold={H0} (W9) and hHold={H2}.\n\
          Plateau replays the retired curve at hHold={H2} for comparison.\n\
-         Flat-25 has no share lever ⇒ 0. Attacker-favouring: min opp-rate {RATE}, storage\n\
-         omitted, age-0. PASS iff realistic-end (hHold={H0}) ROI < 1 everywhere.",
+         Flat-25 has no share lever. Annual carry {RATE}, age zero, no storage charge.",
         BOND = run.archival().bond_floor_atomic as f64 / COIN,
         DELTAS = A4_DELTA_SWEEP,
         H = A4_HORIZON_BAND,
-        RATE = A4_OPP_RATE,
+        RATE = sensitivity.map_or_else(
+            || "0 (base)".into(),
+            |rate| format!("{:.0}% (sensitivity)", 100. * rate)
+        ),
         H0 = A4_HONEST_HOLDINGS_BAND[0],
         H2 = A4_HONEST_HOLDINGS_BAND[2],
     )?;
@@ -1456,15 +1069,19 @@ fn a4_stuffing_report(
     let mut decomp_rows: Vec<(String, A4Decomp)> = Vec::new();
     for scenario in folded {
         let aggs = scenario.native();
-        let years: Vec<_> = aggs
-            .iter()
-            .filter(|a| a.year > A1_RAMP_YEARS && a.n > 0)
+        let years: Vec<_> = a1_sustained_years(aggs)
             .map(|a| A4Year::new(a, run))
             .collect();
-        let flat25 = a4_candidate_result(&years, &flat_25(run), true, run);
+        let flat25 = a4_candidate_result(
+            &years,
+            &flat_25(run),
+            true,
+            sensitivity.unwrap_or_default(),
+            run,
+        );
         let candidates: Vec<A4CandidateResult> = family(run)
             .iter()
-            .map(|c| a4_candidate_result(&years, c, false, run))
+            .map(|c| a4_candidate_result(&years, c, false, sensitivity.unwrap_or_default(), run))
             .collect();
         let last = A4_HONEST_HOLDINGS_BAND.len() - 1;
         // Worst candidate at the realistic (index-0) end — the gate binds here.
@@ -1497,31 +1114,29 @@ fn a4_stuffing_report(
             wd,
             whz,
         )?;
+        let response_markets = scenario
+            .markets
+            .iter()
+            .filter(|market| {
+                candidates.iter().any(|c| {
+                    c.worst_decomp
+                        .as_ref()
+                        .is_some_and(|d| d.response_year == market.year)
+                })
+            })
+            .cloned()
+            .collect();
         if let Some(d) = worst_real.worst_decomp {
             decomp_rows.push((scenario.name.clone(), d));
         }
         results.push(A4ScenarioResult {
+            response_markets,
+            annual_carry_sensitivity: sensitivity,
             scenario: scenario.name.clone(),
             flat25,
             candidates,
         });
     }
-    let any_fail = results
-        .iter()
-        .any(|r| !r.flat25.passes || r.candidates.iter().any(|c| !c.passes));
-    writeln!(
-        out,
-        "  -> W9 gate (realistic hHold={H0} end): {}. Flat-25 = 0 (no share lever): the\n\
-         premium is purely the escalation's. A steeper share (higher asymptote /\n\
-         tighter knee) lets the marginal stuffed shard's Δpool slice out-earn its\n\
-         coupled bond — so the gate, not just A1, bounds escalation aggressiveness.",
-        if any_fail {
-            "FAIL — rule-21 per-output fee-floor reopen (§11.3), NOT a D2 redesign (§8)"
-        } else {
-            "PASS"
-        },
-        H0 = A4_HONEST_HOLDINGS_BAND[0],
-    )?;
     a4_print_decomposition(out, &decomp_rows)?;
     Ok(results)
 }
@@ -1539,12 +1154,9 @@ fn a4_print_decomposition(out: &mut impl fmt::Write, rows: &[(String, A4Decomp)]
         out,
         "\nA4 decomposition — realistic-end (hHold=4) worst config per scenario. Size the\n\
          remedy against the DOMINANT term, not the ratio (§12.2, per the D-2 retraction):\n\
-         revenue = Δpool-flow x capture; cost = fees + coupled bond. 'prem' = capture /\n\
+         revenue = Δpool-flow x capture; cost = fees + carry. 'prem' = capture /\n\
          proportional (first-mover premium); 'fee×→1' = the per-output fee multiplier that\n\
-         would drive ROI to 1 in THIS regime; 'ROI(resp)' = ROI once honest replicas answer\n\
-         (r:1→{R} after {LAG}y lag; first-order, NOT gating).",
-        R = REPLICAS_PER_SHARD,
-        LAG = A4_RESPONSE_LAG_YEARS,
+         would drive ROI to 1. Response depends on the free-entry book.",
     )?;
     writeln!(
         out,
@@ -1555,9 +1167,9 @@ fn a4_print_decomposition(out: &mut impl fmt::Write, rows: &[(String, A4Decomp)]
         "prem",
         "revenue",
         "fees",
-        "bond",
+        "carry",
         "fee×→1",
-        "ROI(resp)"
+        "lag (yr)"
     )?;
     for (name, d) in rows {
         writeln!(
@@ -1569,9 +1181,9 @@ fn a4_print_decomposition(out: &mut impl fmt::Write, rows: &[(String, A4Decomp)]
             d.premium,
             d.revenue_skl,
             d.fee_skl,
-            d.bond_skl,
+            d.carry_skl,
             d.fee_mult_to_close,
-            d.roi_market_responds,
+            d.response_lag_years,
         )?;
     }
     let (mult_lo, mult_hi) = rows
@@ -1622,7 +1234,7 @@ fn a3_stranding_report(
     // Showing early/mid/late is what makes the crossing legible. The header's
     // cost range is this sweep's own endpoints: a knee-band depth the baseline
     // never reaches would advertise a "late" fee the table does not contain.
-    // The scenario's own years: the horizon past them is the onset table's.
+    // The scenario's own years: the horizon past them is the traffic table's.
     let aggs = baseline.native();
     let years: Vec<&A1YearAgg> = aggs.iter().filter(|a| a.n > 0).collect();
     if years.is_empty() {
@@ -1762,7 +1374,7 @@ fn a3_stranding_report(
          honest name is a MINIMUM VIABLE HOLDING THRESHOLD, not a bug: eliminating it\n\
          would mean changing a frozen constant. The archiver's levers are holdings size\n\
          and replication depth. It is the third force in D3's holdings-size triangle.\n\
-         Joint with A1: stranded budget is not burden-clearing.",
+         Stranded amounts never mint.",
         G = g,
         MAXR = max_mean_r,
         MAXS = max_pre_stranded * 100.0,
@@ -1808,7 +1420,7 @@ fn oq4_deletion_recheck(
     for credit in [Credit::Linear, Credit::Plateau] {
         for holdings in [A4_HONEST_HOLDINGS_BAND[0], A4_HONEST_HOLDINGS_BAND[2]] {
             let work = A4Work::new(a.n, holdings, credit, run);
-            let d = a4_decompose(a, work, &curve, delta, horizon, run);
+            let d = a4_decompose(a, work, &curve, delta, horizon, 0., run);
             writeln!(
                 out,
                 "{credit:<10?} {holdings:>8} {:>16} {:>12.4} {:>14.1}",
@@ -1939,27 +1551,19 @@ pub fn run_stage2(
          outputs = carried txs x {OUTPUTS_PER_TX_NORMAL} (1in/2out normal traffic, drives tree depth); \
          archival bytes = Σ carried txs x archival_len(1in/2out @ depth) ({AB0}..{AB1} B/tx shallow..deep);\n\
          carried = what the producer's fill rule admits at the effective median (ESR-6), not the schedule's demand;\n\
-         n = shard_of(cumulative archival bytes), W = {SHARD:.1} MB/shard (SHT-Q2)\n\
-         burden = n x W x storage($/B/yr, Kryder); \
-         base = {BASE:.0e} $/B/yr; funding + clearance (A1) land next\n",
+         n = shard_of(cumulative archival bytes), W = {SHARD:.1} MB/shard (SHT-Q2)\n",
         AB0 = normal_tx_archival_bytes(1),
         AB1 = normal_tx_archival_bytes(deep_chain_leaves()),
         SHARD = SHARD_BYTES / 1.0e6,
-        BASE = BASE_STORAGE_FIAT_PER_BYTE_YEAR,
     )?;
-    writeln!(out, "Kryder band swept (DQ-2B):")?;
-    for k in KryderRate::BAND {
-        writeln!(out, "  - {}", k.label())?;
-    }
-    writeln!(out)?;
     writeln!(
         out,
-        "{:<22} {:>6} {:>14} {:>14} {:>10} {:>16}",
-        "scenario", "years", "final_outputs", "final_GB", "final_n", "final_burden$/yr@0%"
+        "{:<22} {:>6} {:>14} {:>14} {:>10}",
+        "scenario", "years", "final_outputs", "final_GB", "final_n"
     )?;
 
-    // One fold per scenario, out to the onset horizon. Arms that judge the
-    // scenario as written read `native()`; the onset table, the envelope
+    // One fold per scenario, out to the report horizon. Arms that judge the
+    // scenario as written read `native()`; the traffic table, the envelope
     // and the admission map read the whole series.
     let folded = fold_all(params);
     let baseline = folded.first().expect("the stage-2 set has a baseline");
@@ -1972,7 +1576,6 @@ pub fn run_stage2(
             scenario.native_years,
             scenario.native(),
         );
-        let final_burden = traj.years.last().map_or(0.0, |y| y.burden_fiat_stall);
         let final_outputs = traj.years.last().map_or(0, |y| y.cumulative_outputs);
         let final_gb = traj
             .years
@@ -1980,34 +1583,23 @@ pub fn run_stage2(
             .map_or(0.0, |y| y.cumulative_archival_bytes as f64 / 1.0e9);
         writeln!(
             out,
-            "{:<22} {:>6} {:>14} {:>14.2} {:>10} {:>16.2}",
-            traj.scenario,
-            traj.sim_years,
-            final_outputs,
-            final_gb,
-            traj.final_closed_shards,
-            final_burden,
+            "{:<22} {:>6} {:>14} {:>14.2} {:>10}",
+            traj.scenario, traj.sim_years, final_outputs, final_gb, traj.final_closed_shards,
         )?;
         trajectories.push(traj);
     }
 
     writeln!(
         out,
-        "\nReading: `final_n` is the D2 operand at horizon; `final_burden` is the\n\
-         whole-corpus annual storage cost under the BINDING 0%/yr Kryder case.\n\
-         Absolute $ is conditional on the base-price + SKL/fiat bands (N-1); the\n\
-         robust signal is the burden *trajectory* vs the funding decay (A1, next)."
+        "\nKnee reference archive: {} B",
+        crate::escalation::KNEE_ARCHIVAL_LEN_BYTES
     )?;
-
     print_escalation_family(out, params)?;
     let admission = AdmissionAtShards::from_aggs(&baseline.aggs);
     print_stuffer_cost_curve(out, params, &admission)?;
     crate::miner_stuffer::print_envelope(out, params, &folded)?;
-    let a1 = a1_clearance_report(out, &folded, params)?;
-    // A1-T / A1-L (§12.14): A1's min hides when the failure arrives; the onset
-    // table and the lever table fold the same per-year ratio.
-    let a1_onset = crate::onset::onset_report(out, params, &folded)?;
-    let a1_levers = crate::onset::lever_report(out, params, &folded)?;
+    crate::horizon::traffic_report(out, params, &folded)?;
+    let a1_levers = crate::horizon::lever_report(out, params, &folded)?;
     a3_stranding_report(out, params, baseline)?;
     crate::distribution::oq1_probe_report(out, params)?;
     // OQ-2's corpus samples are the baseline trajectory's early / mid / late
@@ -2016,8 +1608,7 @@ pub fn run_stage2(
     let oq2_n = oq2_corpus_samples(&trajectories[0]);
     crate::admission::oq2_report(out, &A3_ARCHIVER_BAND, &oq2_n, params)?;
     oq4_deletion_recheck(out, baseline, params)?;
-    // A2 (W6) — now unblocked by the D3 closure. Budget from the A1-conditional
-    // envelope: the strongest surviving candidate's pool at the scenario's n.
+    // Price the same steepest curve as in the previous comparison.
     {
         if let Some(a) = baseline.native().iter().rfind(|a| a.n > 0) {
             let best = steepest(params);
@@ -2043,7 +1634,13 @@ pub fn run_stage2(
         );
         crate::swing::a6_report(out, &ESCALATION_PREVIEW_N, forfeit, &admission, params)?;
     }
-    let a4 = a4_stuffing_report(out, &folded, params)?;
+    let mut a4 = a4_stuffing_report(None, out, &folded, params)?;
+    a4.extend(a4_stuffing_report(
+        Some(A4_CARRY_SENSITIVITY),
+        out,
+        &folded,
+        params,
+    )?);
 
     // A5 / TJ-4 / TJ-7 share one per-shard post-D1/D2 reward operand family
     // (see [`shard_reward_operands`]). A5 takes the MAX (stronger forfeit ⇒
@@ -2053,12 +1650,7 @@ pub fn run_stage2(
     // A5, at the test≡job payload. The absorption DP prices the stream
     // forgone FROM the slash epoch, so it takes the per-epoch rate rather
     // than a horizon lump.
-    crate::proxy::tj_shard_payload_report(
-        out,
-        rewards.max_per_epoch_skl,
-        SKL_FIAT_PRICE_BAND[1],
-        params,
-    )?;
+    let a5 = crate::proxy::tj_shard_payload_report(out, rewards.max_per_epoch_skl, params)?;
     crate::cartel::tj_inequalities_report(
         out,
         rewards.median_per_epoch_skl,
@@ -2078,14 +1670,13 @@ pub fn run_stage2(
 
     let report = Stage2Report {
         burden_trajectories: trajectories,
-        a1_clearance: a1,
-        a1_onset,
         a1_levers,
         a4_stuffing: a4,
+        a5_slash_exposure: a5,
     };
     writeln!(
         out,
-        "\nStage-2 (burden trajectory + escalation family + A1 clearance + A4 W9 ROI) complete."
+        "\nStage-2 (burden trajectory + escalation family + A4 W9 ROI) complete."
     )?;
 
     Ok(report)
@@ -2095,10 +1686,9 @@ pub fn run_stage2(
 #[derive(Debug, Clone, Serialize)]
 pub struct Stage2Report {
     pub burden_trajectories: Vec<BurdenTrajectory>,
-    pub a1_clearance: Vec<A1ScenarioResult>,
-    pub a1_onset: Vec<crate::onset::OnsetScenarioResult>,
-    pub a1_levers: Vec<crate::onset::LeverResult>,
+    pub a1_levers: Vec<crate::horizon::LeverResult>,
     pub a4_stuffing: Vec<A4ScenarioResult>,
+    pub a5_slash_exposure: Vec<crate::proxy::SlashExposure>,
 }
 
 #[cfg(test)]
@@ -2325,46 +1915,15 @@ mod tests {
 
     #[test]
     fn a1_escalation_never_below_flat() {
-        // share(n) >= FLOOR (25%) always, so any candidate's fee leg — and thus
-        // its clearance ratio — is >= the flat-25 baseline's, at any price.
+        // share(n) >= FLOOR (25%) keeps the fee leg at or above flat-25.
         let params = SimParams::default();
         for cfg in all_scenarios(&params) {
             let aggs = a1_year_aggs(&params, &cfg);
-            // Binding 10% opp-cost rate, mid price.
-            let flat_ratio = a1_min_clearance_ratio(
-                &aggs,
-                &flat_25(&SimParams::default()),
-                0.10,
-                0.10,
-                KryderRate::Stall,
-                &SimParams::default(),
-            );
-            for c in family(&SimParams::default()) {
-                let r = a1_min_clearance_ratio(
-                    &aggs,
-                    &c,
-                    0.10,
-                    0.10,
-                    KryderRate::Stall,
-                    &SimParams::default(),
-                );
-                assert!(
-                    r >= flat_ratio - 1e-6,
-                    "escalation ratio {r} < flat {flat_ratio} in {}",
-                    cfg.name
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn stall_burden_is_the_binding_worst_case() {
-        let params = SimParams::default();
-        // At every sampled year, the 0%/yr band is >= the declining bands.
-        for config in all_scenarios(&params) {
-            for row in burden_trajectory(&params, &config).years {
-                assert!(row.burden_fiat_stall >= row.burden_fiat_slowdown);
-                assert!(row.burden_fiat_slowdown >= row.burden_fiat_historical);
+            for a in a1_sustained_years(&aggs) {
+                let flat = a1_shipped_budget_atomic(a, &flat_25(&params));
+                for c in family(&params) {
+                    assert!(a1_shipped_budget_atomic(a, &c) >= flat);
+                }
             }
         }
     }
@@ -2440,9 +1999,6 @@ mod tests {
             cumulative_outputs: 0,
             cumulative_archival_bytes: 0,
             closed_shards,
-            burden_fiat_stall: 0.0,
-            burden_fiat_slowdown: 0.0,
-            burden_fiat_historical: 0.0,
         };
         let traj = |years: Vec<BurdenYearRow>| BurdenTrajectory {
             scenario: String::new(),
@@ -2479,7 +2035,7 @@ mod tests {
         );
         let roi = |credit, holdings, curve| {
             let work = A4Work::new(a.n, holdings, credit, &params);
-            a4_decompose(a, work, curve, 10_000, 10, &params).roi
+            a4_decompose(a, work, curve, 10_000, 10, 0., &params).roi
         };
         let roi_steep = roi(Credit::Linear, 64, &steep);
         let roi_shallow = roi(Credit::Linear, 64, &shallow);
@@ -2500,8 +2056,8 @@ mod tests {
         let mut later = a.clone();
         later.year += 1;
         let years = [A4Year::new(&no_burn, &params), A4Year::new(&later, &params)];
-        let both = a4_candidate_result(&years, &steep, false, &params);
-        let second = a4_candidate_result(&years[1..], &steep, false, &params);
+        let both = a4_candidate_result(&years, &steep, false, 0., &params);
+        let second = a4_candidate_result(&years[1..], &steep, false, 0., &params);
         assert!(second.roi_by_hholdings[0] > 0.0);
         assert_eq!(both.roi_by_hholdings, second.roi_by_hholdings);
         assert_eq!(

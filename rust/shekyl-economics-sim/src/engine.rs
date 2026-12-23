@@ -1,7 +1,7 @@
 use serde::Serialize;
 use shekyl_economics::{
     calc_release_multiplier,
-    params::{calc_stake_ratio, EconomicParams, SCALE},
+    params::{EconomicParams, SCALE},
     CirculatingSupply, ClosedShardCount,
 };
 use shekyl_units::AtomicUnits;
@@ -13,29 +13,21 @@ use crate::fee_model::FeeModel;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct YearSnapshot {
+    /// Legacy zero-based index. The market quotes completed years starting at one.
     pub year: u64,
     pub supply_emitted_pct: f64,
     pub block_reward_total: f64,
     pub block_reward_miner: f64,
     pub effective_burn_rate_pct: f64,
-    pub staker_annual_yield_pct: f64,
+    pub staker_income_skl: f64,
     pub miner_income_pct_of_no_share: f64,
     pub total_burned: f64,
     pub circulating_supply: f64,
-    pub stake_ratio_pct: f64,
     pub release_multiplier: f64,
     pub net_inflation_pct: f64,
-    /// Derived archival-locked supply in coins (gate-7 scenarios only;
-    /// absent — and skipped in JSON — on legacy asserted-stake scenarios).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub locked_supply_coins: Option<f64>,
-    /// The closed shards that lock read, and the archival bytes they
-    /// partition, at the parent state of the year's last block (gate-7
-    /// scenarios only). The run prints the operand its lock figure rests on.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub lock_closed_shards: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub lock_archival_bytes: Option<u64>,
+    pub closed_shards: u64,
+    pub archival_bytes: u64,
+    pub market: Option<crate::market_year::MarketYear>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -51,70 +43,16 @@ pub struct VolumeSchedule {
     pub get_volume: Box<dyn Fn(u64, u64) -> u64>,
 }
 
-pub struct StakeSchedule {
-    pub get_stake_ratio: Box<dyn Fn(u64, u64, u64) -> u64>,
-}
-
-/// Gate-7 derived archival-lock model (`STAKER_ARCHIVAL_SIM.md` §Iteration-5
-/// scope). When present on a scenario, the asserted `StakeSchedule` is
-/// ignored and locked supply is **derived** from the gate-4 bond floor:
-///
-/// ```text
-/// locked(n) = bond_floor × replicas_per_shard × n  [+ admission_min × n_p]
-/// ```
-///
-/// where `n` is the closed shards of the fold's archival bytes at parent
-/// state: the byte partition production keeps (`shard_of`, `SHARD_LENGTH`
-/// bytes a shard), read from the same [`HonestFold`] stage 2 folds. The
-/// bytes start at the fold's first block, so a scenario with a lock model
-/// starts at genesis (`genesis_height_offset` 0, asserted).
-///
-/// The derived `stake_ratio` and the burn input both denominate against the
-/// circulating supply the burn reads in consensus: `coins_generated −
-/// total_burned` at parent state ([`net_supply`], FL-R16c). Until ESR-5 this
-/// read gross `already_generated`, after a C++ burn site that no longer
-/// reads it.
-pub struct ArchivalLockModel {
-    /// Per-shard-replica bonded collateral (gate-4 §8.1
-    /// `ARCHIVAL_BOND_FLOOR_ATOMIC`; pinned 750_000_000).
-    pub bond_floor_atomic: u64,
-    /// Seated replicas per deep shard (`R_target`; L15 lean ≈ 6).
-    pub replicas_per_shard: u64,
-    /// Bonded archiver population `N_P` (enters the admission arm only;
-    /// L11 attractor envelope: lean ≈ 79, thick ≈ 154, fee-era-thin band
-    /// 17–62).
-    pub n_p: u64,
-    /// Arm B hard admission lock per `P` (`ADMISSION_MIN_ATOMIC`
-    /// candidate); `0` = arm A (bonds-only).
-    pub admission_min_atomic: u64,
-}
-
-impl ArchivalLockModel {
-    /// Total consensus-locked supply once `closed` shards have closed,
-    /// atomic units.
-    #[must_use]
-    pub fn locked_atomic(&self, closed: ClosedShardCount) -> u128 {
-        u128::from(self.bond_floor_atomic)
-            * u128::from(self.replicas_per_shard)
-            * u128::from(closed.get())
-            + u128::from(self.admission_min_atomic) * u128::from(self.n_p)
-    }
-}
-
 pub struct ScenarioConfig {
     pub name: String,
     pub description: String,
     pub sim_years: u64,
     pub volume: VolumeSchedule,
-    pub stake: StakeSchedule,
     /// Of the asymptote already emitted when the fold starts, in parts
     /// per million. The scenario's one input boundary into the ledger:
     /// [`emitted_at_start`] crosses it in integers.
     pub initial_emitted_ppm: u32,
     pub genesis_height_offset: u64,
-    /// Gate-7 derived-lock model. `None` (all legacy scenarios) leaves the
-    /// asserted `StakeSchedule` path byte-identical.
-    pub archival_lock: Option<ArchivalLockModel>,
 }
 
 /// One sim run's parameters: the production [`Baseline`], the named
@@ -355,10 +293,7 @@ pub fn run_scenario(params: &SimParams, config: &ScenarioConfig) -> ScenarioResu
     // and bytes accrue after it is charged. The gate-7 lock reads the bytes'
     // closed shards. Burn-split `n` stays zero in this engine.
     let mut fold = HonestFold::default();
-    assert!(
-        config.archival_lock.is_none() || config.genesis_height_offset == 0,
-        "a lock model reads the fold's bytes, which start at genesis"
-    );
+    let mut history = crate::market_year::History::new(params);
 
     let mut chain = ChainCursor::default();
     for block in 0..total_blocks {
@@ -383,27 +318,6 @@ pub fn run_scenario(params: &SimParams, config: &ScenarioConfig) -> ScenarioResu
             params,
             economic,
         );
-        // The circulating supply the burn reads (CEN-F17): net of what the
-        // fold has destroyed, at parent state. One operand for both paths.
-        let supply = priced.supply;
-        let circulating = supply.to_raw();
-        let (stake_ratio, lock_read) = match &config.archival_lock {
-            Some(model) => {
-                let closed = fold.closed_shard_count();
-                let locked = model
-                    .locked_atomic(ClosedShardCount::new(closed))
-                    .min(u128::from(circulating)) as u64;
-                (
-                    calc_stake_ratio(locked, circulating),
-                    Some((locked, closed, fold.archival_bytes())),
-                )
-            }
-            None => (
-                (config.stake.get_stake_ratio)(block, params.blocks_per_year(), circulating),
-                None,
-            ),
-        };
-        let staked_atomic = lock_read.map(|(locked, _, _)| locked);
 
         let multiplier = calc_release_multiplier(
             priced.volume,
@@ -417,17 +331,20 @@ pub fn run_scenario(params: &SimParams, config: &ScenarioConfig) -> ScenarioResu
         let paid_reward = priced.paid_reward();
         let miner_emission = priced.paid.split.miner_emission;
         let staker_emission = priced.paid.split.staker_emission;
-
-        // Canonical escalated split. This engine has no leaf/corpus trajectory, so
-        // n = 0; under the shipped genesis-neutral asymptote that is bit-identical
-        // to the flat floor at every n, and after the ceremony this is the honest
-        // "no burden yet" baseline (stage2 threads real n via burden::closed_shards).
         let fee_split = priced.paid.fee_burn;
 
         already_generated += u128::from(priced.minted());
         total_burned += fee_split.actually_destroyed as u128;
 
-        staker_emission_earned_year += staker_emission as u128;
+        staker_emission_earned_year +=
+            u128::from(staker_emission) + u128::from(priced.penalty_minted);
+        history.observe(
+            block,
+            &priced,
+            fold.closed_shard_count(),
+            already_generated,
+            total_burned,
+        );
         staker_fee_earned_year += fee_split.staker_pool_amount as u128;
 
         if block_in_year == params.blocks_per_year() - 1 || block == total_blocks - 1 {
@@ -437,20 +354,7 @@ pub fn run_scenario(params: &SimParams, config: &ScenarioConfig) -> ScenarioResu
 
             let avg_block_reward = paid_reward as f64 / COIN;
 
-            let staked_amount = match staked_atomic {
-                Some(locked) => locked as f64 / COIN,
-                None if stake_ratio > 0 && circulating > 0 => {
-                    (circulating as u128 * stake_ratio as u128 / SCALE as u128) as f64 / COIN
-                }
-                None => 0.0,
-            };
-
             let total_staker_income = staker_emission_earned_year + staker_fee_earned_year;
-            let staker_yield = if staked_amount > 0.0 {
-                total_staker_income as f64 / COIN / staked_amount * 100.0
-            } else {
-                0.0
-            };
 
             let miner_no_share = paid_reward as f64;
             let miner_pct = if miner_no_share > 0.0 {
@@ -472,20 +376,19 @@ pub fn run_scenario(params: &SimParams, config: &ScenarioConfig) -> ScenarioResu
                 block_reward_total: avg_block_reward,
                 block_reward_miner: miner_emission as f64 / COIN,
                 effective_burn_rate_pct: burn_pct as f64 / SCALE as f64 * 100.0,
-                staker_annual_yield_pct: staker_yield,
+                staker_income_skl: total_staker_income as f64 / COIN,
                 miner_income_pct_of_no_share: miner_pct,
                 total_burned: total_burned as f64 / COIN,
                 circulating_supply: circ_now,
-                stake_ratio_pct: stake_ratio as f64 / SCALE as f64 * 100.0,
                 release_multiplier: multiplier as f64 / SCALE as f64,
                 net_inflation_pct: if net_inflation.is_finite() {
                     net_inflation
                 } else {
                     -1.0
                 },
-                locked_supply_coins: staked_atomic.map(|locked| locked as f64 / COIN),
-                lock_closed_shards: lock_read.map(|(_, closed, _)| closed),
-                lock_archival_bytes: lock_read.map(|(_, _, bytes)| bytes),
+                closed_shards: fold.closed_shard_count(),
+                archival_bytes: fold.archival_bytes(),
+                market: history.years.last().cloned(),
             });
         }
     }
@@ -502,10 +405,7 @@ pub fn run_scenario(params: &SimParams, config: &ScenarioConfig) -> ScenarioResu
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        net_supply, run_scenario, ArchivalLockModel, ScenarioConfig, SimParams, StakeSchedule,
-        VolumeSchedule,
-    };
+    use super::{net_supply, run_scenario, ScenarioConfig, SimParams, VolumeSchedule, COIN};
     use crate::baseline::Override;
 
     /// The supply the folds' burn reads is generated minus burned, read at
@@ -520,41 +420,7 @@ mod tests {
         assert_eq!(net_supply(past_rail, 7).to_raw(), u64::MAX - 7);
     }
     use serde_json::Value;
-    use shekyl_economics::ClosedShardCount;
-
-    const FLOOR: u64 = shekyl_archival_retention::ARCHIVAL_BOND_FLOOR_ATOMIC;
-
-    fn tiny_lock_model(admission_min_atomic: u64) -> ArchivalLockModel {
-        ArchivalLockModel {
-            bond_floor_atomic: FLOOR,
-            replicas_per_shard: 6,
-            n_p: 79,
-            admission_min_atomic,
-        }
-    }
-
-    #[test]
-    fn locked_atomic_is_exact_integer_math() {
-        let shards = ClosedShardCount::new;
-        let arm_a = tiny_lock_model(0);
-        assert_eq!(arm_a.locked_atomic(ClosedShardCount::ZERO), 0);
-        // one shard closed: floor x replicas
-        assert_eq!(arm_a.locked_atomic(shards(1)), u128::from(FLOOR) * 6);
-        assert_eq!(arm_a.locked_atomic(shards(10)), u128::from(FLOOR) * 6 * 10);
-
-        let arm_b = tiny_lock_model(FLOOR);
-        // admission term is flat MIN x N_P on top of the bond term
-        assert_eq!(
-            arm_b.locked_atomic(ClosedShardCount::ZERO),
-            u128::from(FLOOR) * 79
-        );
-        assert_eq!(
-            arm_b.locked_atomic(shards(1)),
-            u128::from(FLOOR) * 6 + u128::from(FLOOR) * 79
-        );
-    }
-
-    fn tiny_config(archival_lock: Option<ArchivalLockModel>) -> ScenarioConfig {
+    fn tiny_config() -> ScenarioConfig {
         ScenarioConfig {
             name: "tiny".into(),
             description: "test".into(),
@@ -562,17 +428,13 @@ mod tests {
             volume: VolumeSchedule {
                 get_volume: Box::new(|_b, _bpy| 50),
             },
-            stake: StakeSchedule {
-                get_stake_ratio: Box::new(|_b, _bpy, _c| 250_000),
-            },
             initial_emitted_ppm: 0,
             genesis_height_offset: 0,
-            archival_lock,
         }
     }
 
     #[test]
-    fn gate7_path_reports_derived_lock_and_legacy_path_omits_it() {
+    fn byte_fold_and_purse_agree_without_a_stake_schedule() {
         // A one-hour block makes a short year: 365 × 24 = 8 760 blocks.
         let params =
             SimParams::with_overrides(vec![
@@ -581,30 +443,20 @@ mod tests {
             .expect("in band");
         assert_eq!(params.blocks_per_year(), 8_760);
 
-        let legacy = run_scenario(&params, &tiny_config(None));
-        let last = legacy.years.last().expect("snapshot");
-        assert_eq!(last.locked_supply_coins, None);
-        // asserted schedule passes through untouched
-        assert!((last.stake_ratio_pct - 25.0).abs() < 1e-9);
-
-        assert_eq!(last.lock_closed_shards, None);
-        assert_eq!(last.lock_archival_bytes, None);
-
-        let gate7 = run_scenario(&params, &tiny_config(Some(tiny_lock_model(0))));
-        let last = gate7.years.last().expect("snapshot");
-        let locked = last.locked_supply_coins.expect("derived lock reported");
-        let closed = last.lock_closed_shards.expect("closed shards reported");
-        let bytes = last.lock_archival_bytes.expect("archival bytes reported");
-        // The lock's operand is the byte partition of what the fold wrote,
-        // and the year wrote at least one shard.
-        assert_eq!(closed, crate::burden::closed_shards(bytes));
-        assert!(closed > 0, "a year of 50-tx demand closes a shard");
-        // closed shards x 6 replicas x the bond floor
-        let expected = closed as f64 * 6.0 * FLOOR as f64 / crate::burden::COIN as f64;
-        assert!((locked - expected).abs() < 1e-6);
-        // the derived ratio against multi-million-coin circulating is far
-        // below the asserted 25 % (about 0.05 % on this short year's bytes)
-        assert!(last.stake_ratio_pct < 1.0);
+        let result = run_scenario(&params, &tiny_config());
+        let last = result.years.last().unwrap();
+        assert_eq!(
+            last.closed_shards,
+            crate::burden::closed_shards(last.archival_bytes)
+        );
+        let market = last.market.as_ref().unwrap();
+        assert_eq!(market.year, last.year + 1);
+        assert_eq!(
+            market.circulating_atomic as f64 / COIN,
+            last.circulating_supply
+        );
+        assert_eq!(market.closed_at_least_epochs_ago[0], last.closed_shards);
+        assert_eq!(market.purse_atomic as f64 / COIN, last.staker_income_skl);
     }
 
     fn cfg_u64(cfg: &Value, key: &str) -> u64 {
