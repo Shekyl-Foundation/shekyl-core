@@ -74,11 +74,10 @@ pub const SEND_QUEUE_BYTES: usize = 64 * 1024;
 /// How long a backpressure host stops reading. A harness pause, not a deadline.
 pub const READ_PAUSE: Duration = Duration::from_millis(400);
 
-/// Let the handshake response leave before the cap refusal closes the queue.
+/// How long a send-over host in another process than its peer lets the
+/// handshake response leave before the cap refusal closes the queue. In one
+/// process the host waits for the peer's word instead ([`crate::run_seam`]).
 pub const SEND_OVER_SETTLE: Duration = Duration::from_millis(50);
-
-/// Stay up long enough for seed 32's refusal to be the cap, not a closed socket.
-pub const PEER_SEND_OVER_DRAIN: Duration = Duration::from_millis(200);
 
 const CLOSE_AFTER: usize = 10;
 /// Larger than this host's TCP window (`tcp_rmem` max is 6 MiB), so a write
