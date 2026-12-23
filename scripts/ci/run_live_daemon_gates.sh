@@ -600,6 +600,15 @@ ARMED_TOR=(
 #     size's measurement, run by hand on the floor device in a release
 #     build; not a pass/fail proposition, and its times mean nothing on a
 #     CI runner.
+#   funding_time::the_funding_step_on_this_host,
+#   funding_time::the_funding_step_at_the_most_inputs_on_this_host — the
+#     stake engine's longest step, the funding, timed by the wallet
+#     server's own log line at one input and at 22 (OWNERSHIP_ROUND.md
+#     OW-R2; BENCHMARK_ALIGNMENT.md BA-G13). A registered floor
+#     measurement, run by hand on the floor device in a release build; its
+#     times mean something there and nowhere else. The line itself is
+#     checked in every PR by open_stake_tests'
+#     the_funding_step_logs_its_time_and_inputs.
 DECIDED_DARK=(
   # The `spend-depth3` corpus's generator, the one its manifest names: it
   # mines about 750 blocks to a three-layer tree and spends over it, and
@@ -615,6 +624,8 @@ DECIDED_DARK=(
   engine::regtest_e2e::rt_p5::rt_p5_dry_run
   engine::regtest_e2e::rt_p5::rt_p5_registered_run
   engine::regtest_e2e::sync_floor::sync_floor_chunk_costs
+  engine::regtest_e2e::funding_time::the_funding_step_on_this_host
+  engine::regtest_e2e::funding_time::the_funding_step_at_the_most_inputs_on_this_host
 )
 
 # The acceptance lane's walks: over live Tor, hours long, run by hand (the

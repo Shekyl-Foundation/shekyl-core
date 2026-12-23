@@ -217,10 +217,14 @@ own tests. The wallet's packages follow Stage 4's ruled list.
    - The merge becomes a message. It derives handles through `KeyActor`'s `try_claim_output`. This is the prepared-scan-batches package the FOLLOWUPS row names, and it closes `OW-F6`.
    - Saves leave the std guard (`OW-F9`), and the owner saves as `OW-R6` rules.
 2. **The persistence owner.** The wallet file's state and the state-wrap key move into one owner, and every save is a message to it.
-3. **Keys stay in `KeyActor`, on its own thread.**
+3. **Keys stay in `KeyActor`, on its own thread; proofs run on a prover; no owner waits on a proof** (Rick, 2026-12-23).
    - The scanner's key-image and view-key steps become `KeyActor` operations, and `ViewMaterial` loses its secrets (`OW-F7`).
    - The refresh producer becomes a worker that owns no secret.
-   - `KeyActor`'s signing and proving move off the shared runtime (`OW-R3`, `OW-F11`).
+   - `KeyActor`'s signing moves off the shared runtime (`OW-R3`, `OW-F11`). Of a spend's proof it makes only the secret step: the SAL proof per input, against the signable hash. No long-term secret leaves it.
+   - A prover owner, on its own thread, makes the membership proof from the SAL pairs, the rerandomizations and the paths, one proof at a time, with a bounded inbox (`OW-R4`). It holds no long-term key. The rerandomization blinds are privacy secrets: zeroized, inside the crypto crates, never logged. `prove_with_sal` is the one membership path, no longer only the multisig flow's, and `prove` with the spend key in its input stops being the production path.
+   - Every send takes that path. An owner that needs a proof asks for it and keeps answering, and the proof comes back as a message. A rebind is a new SAL proof and a new membership proof, the same way.
+   - Why: the stake funding at the input cap took 81 s on the floor device, almost all of it the proof (`BENCHMARK_ALIGNMENT.md` BA-G13), on the stake engine's mailbox, while a requester's shard fetch gives up after 30 s. On `KeyActor`'s thread the same proof would stop scanning and every send instead. A cap on the funding's inputs only shortens the stall.
+   - Tests: a persona answers a receipt within its deadline while another stake's funding at the input cap proves (red edit: prove in the stake engine's handler); the floor device's time for that proof.
    - Scan cost and signing time are measured on the floor device before and after.
 4. **The curve tree on its own thread.** `CurveTreeActor`'s redb work leaves the shared runtime (`OW-R3`). Spend readiness becomes a question to it, not a published copy (`OW-R2`).
 5. **The pending-tx owner and the submit driver.** `PendingTxState` and the driver move into one actor, and its resend and tick are messages (`OW-F8`, the driver's second holder).
