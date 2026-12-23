@@ -485,18 +485,19 @@ where
                     note_if_final(&engine, &state, slot, id, *at).await;
                     continue;
                 }
-                state
-                    .lock()
-                    .expect("release leg state lock")
-                    .sightings
-                    .remove(&slot);
+                // Any other outcome keeps the zero reading: a fault such as an
+                // unreachable node says nothing of the slash, and a zero the
+                // wallet's chain still holds stays true, since nothing raises
+                // a zero bond again (a reinstatement moves no money and needs
+                // holdings at the floor; re-entry is a new persona,
+                // `verify_reinstate_bond_post`). Only a replaced block voids
+                // it (`judge_slash`), or the exit being sent.
                 let err = match result {
                     Ok(receipt) => {
-                        state
-                            .lock()
-                            .expect("release leg state lock")
-                            .warned
-                            .remove(&slot);
+                        let mut s = state.lock().expect("release leg state lock");
+                        s.warned.remove(&slot);
+                        s.sightings.remove(&slot);
+                        drop(s);
                         match receipt.submit {
                             SubmitSuccess::Queued { .. } => tracing::info!(
                                 p_slot = slot.index(),

@@ -968,3 +968,25 @@ async fn a_slash_a_reorg_reverts_is_never_saved_and_one_kept_is() {
         }
     );
 }
+
+/// A fault between two zero readings keeps the first: an unreachable node says
+/// nothing of the slash, so the wait runs from the earliest reading still in
+/// the wallet's chain. On this rig the fire reaches the seam and faults, as an
+/// unreachable node does. Red edit: drop the reading on every outcome but a
+/// zero, and each fault restarts the wait, which over a flaky link may never
+/// end.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_fault_between_readings_keeps_the_first() {
+    let slot = PSlot::from_raw(3);
+    let (_tmp, arc, mut leg, state) = bonded_staker(3, 43).await;
+    arc.read().await.persist_stop(slot).expect("save the stop");
+    state
+        .lock()
+        .expect("state")
+        .sightings
+        .insert(slot, anchor(100, 1));
+    leg.fire(tip()).await;
+    let s = state.lock().expect("state");
+    assert!(s.warned.contains_key(&slot), "the fire reached the seam");
+    assert_eq!(s.sightings.get(&slot), Some(&anchor(100, 1)));
+}

@@ -665,13 +665,19 @@ exit drain spends exactly two.
 service and then makes the exit drain. Slashes are public, so an exit
 without a release reveals nothing new.
 
-What proves the slash (ruled 2026-12-23): the node's bond record at a
-bonded total of zero, read at a block the wallet names by height and
-hash, once that block is as deep as the wallet's `max_reorg_depth` in
-the wallet's own chain. That is the depth at which the wallet treats a
-transfer as final, and it is the third way to build the drain's witness.
-A reorg that replaces the block voids the reading, and the persona
-releases as usual if its bond comes back. The finding is saved
+Ruled 2026-12-23: a slash as deep as the wallet's `max_reorg_depth`, the
+depth at which it treats a transfer as final, is the third way to build
+the drain's witness.
+
+Built (`feat/fully-slashed-exit-drain`): the evidence is the node's bond
+record at a bonded total of zero, which the node keeps and serves after
+the slash, read at a block the reply names by height and hash. The
+wallet keeps the earliest such reading its own chain still holds, and
+the slash is final once that block is `max_reorg_depth` deep there. A
+reorg that replaces the block voids the reading, and the persona
+releases as usual if its bond comes back. Nothing else voids it: no post
+raises a zero bond again (a reinstatement moves no money and needs
+holdings at the floor; re-entry is a new persona). The finding is saved
 (`SlashedExit`, pending-post v25), so a restart does not wait again,
 and it is dropped when the persona retires after its drain. The drain
 spends the persona's change and last reward and pays the principal,
