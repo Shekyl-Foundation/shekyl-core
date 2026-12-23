@@ -564,57 +564,57 @@ baseline is captured at the merge SHA of the introducing PR
 `docs/PERFORMANCE_BASELINE.md` along with the host manifest. See
 `STAGE_0_HARNESS.md` §3 for the freeze-vs-rolling reconciliation.
 
-**What it measures.** A single call to `Engine::synced_height()`
-on an `Engine<SoloSigner>` constructed via `Engine::create` (per
-Path A of `STAGE_0_HARNESS.md` §4.2). This is the
-"today-equivalent" call path for what becomes the trait-method
-call `<Engine<…> as LedgerEngine>::synced_height(&engine)` after
-the Stage 1 LedgerEngine PR; no surface change is needed for
-that migration since `synced_height` is a direct field-read of
-the ledger header (see `engine/merge.rs:86`).
+**What it measures.** The ledger has one owner, reached by
+message (`OW-R5` package 1, `docs/design/OWNERSHIP_ROUND.md`), so
+the two binaries measure two things.
+
+- criterion: one call to `Engine::synced_height()` whole, on an
+  `Engine<SoloSigner>` constructed via `Engine::create` (Path A of
+  `STAGE_0_HARNESS.md` §4.2): the ask to the ledger owner, the
+  owner's step on its own thread, and the answer.
+- iai-callgrind: the owner's step alone, `ledger.height()` over a
+  `WalletLedger`. A message that crosses threads has no
+  deterministic instruction count, so the gate counts the step;
+  the key-dispatch pair (§8) follows the same rule.
 
 **Operation list — every step exercised in the measured region.**
 
-- Single `Engine::synced_height()` call, which dispatches to
-  `self.ledger.ledger.height()` per `engine/merge.rs:86`. That
-  resolves to two field accesses + one method call, where the
-  inner method is itself a `u64` field read on the underlying
-  `WalletLedger`. The full measured region is on the order of
-  single-to-double-digit instructions; see
+- criterion: the caller sends `SyncedHeight` to the owner's
+  bounded inbox and waits for the answer; the owner reads
+  `self.ledger.ledger.height()`, a `u64` field of the tip, and
+  answers.
+- iai-callgrind: the field read alone. The measured region is
+  on the order of single-digit instructions; see
   `STAGE_0_HARNESS.md` §4.4 for the sanity-check expectation.
 
-**Fixture shape.** A real `Engine<SoloSigner>` constructed via
-`Engine::create`, using `EngineCreateParams::for_test_full`'s
-body **intentionally duplicated** in
-`benches/common/engine_fixture.rs` rather than widening
-`#[cfg(test)]` visibility (per Path A's visibility-expansion
-principle, `STAGE_0_HARNESS.md` §4.2). The fixture:
+**Fixture shape.**
 
-- Allocates a `tempfile::TempDir` for filesystem state,
-  returned from the fixture as a guard so it lives through the
-  bench iteration.
-- Spins up a current-thread `tokio::runtime` locally,
+- criterion: a real `Engine<SoloSigner>` constructed via
+  `Engine::create`, using `EngineCreateParams::for_test_full`'s
+  body **intentionally duplicated** in
+  `benches/common/engine_fixture.rs` (`build_engine_fixture`)
+  rather than widening `#[cfg(test)]` visibility (Path A's
+  visibility-expansion principle, `STAGE_0_HARNESS.md` §4.2).
+  The fixture allocates a `tempfile::TempDir` for filesystem
+  state (returned as a guard so it lives through the bench),
   constructs a `DaemonClient` against an unreachable URL
-  (`http://127.0.0.1:1`) so no network egress occurs, and
-  drops the runtime before returning.
-- Generates a `SoloSigner` from a deterministic test seed
-  (Argon2id KDF + ML-DSA-65 / Ed25519 keygen). KDF and keygen
-  cost is **setup**, excluded from the measured region.
-- Calls `Engine::create` with the assembled params.
-- Returns `(Engine<SoloSigner>, TempDir)`. The `TempDir` guard
-  is `black_box`-ed at the bench site to prevent dead-store
-  elimination of the temp directory ahead of the measured call.
+  (`http://127.0.0.1:1`) so no network egress occurs, generates
+  a `SoloSigner` from a deterministic test seed (KDF and keygen
+  are setup, outside the measured region), and calls
+  `Engine::create`, which starts the ledger owner. A
+  current-thread runtime drives the caller's side of the ask.
+- iai-callgrind: `build_synced_ledger_fixture`, a `Box<WalletLedger>`
+  synced to a tip at height 1,000,000 with no transfers. It needs
+  no `bench-internals` feature.
 
-**Measurement boundary.** The criterion inner closure wraps
-`engine.synced_height()` in `black_box(...)`. The iai-callgrind
-sibling annotates the `#[library_benchmark]` with
-`#[bench::fresh_engine(setup = build_engine_fixture)]`; setup
-is **explicitly excluded** from the measured region per
-iai-callgrind's `setup =` semantics and per
-`STAGE_0_HARNESS.md` §4.2's measurement-region discipline. The
-TempDir guard is `black_box(_tmp)`-ed at the function tail so
-the compiler cannot release the temp directory ahead of the
-measured call.
+**Measurement boundary.** The criterion inner closure blocks on
+`engine.synced_height().await` and wraps the answer in
+`black_box(...)`. The iai-callgrind sibling annotates the
+`#[library_benchmark]` with `#[bench::owner_step(setup =
+build_synced_ledger_fixture, teardown = drop_synced_ledger_fixture)]`;
+setup and teardown are **explicitly excluded** from the measured
+region per the `setup =` / `teardown =` semantics and
+`STAGE_0_HARNESS.md` §4.2's measurement-region discipline.
 
 **Counters.**
 
@@ -625,45 +625,49 @@ measured call.
   Stage 0 frozen baseline pins `instructions`; the others are
   retained for human triage of a tripped gate.
 
-**Known gaps.** None for this bench. The workload is
-state-size-insensitive (always two field reads), so a fresh
-`Engine` from `Engine::create` is a representative fixture. The
-sanity-check expectation (single-to-double-digit instructions
-post-fixture) is documented in `STAGE_0_HARNESS.md` §4.4 and
-verified at PR-2 via the iai-callgrind determinism check.
+**Known gaps.** The gate does not count the round trip to the
+ledger owner; criterion times it and does not gate. The step is
+state-size-insensitive (one field read), so a ledger with no
+transfers is a representative fixture.
 
 **Apples-to-oranges against C++.** N/A. The V3 engine trait
 spec (`V3_ENGINE_TRAIT_BOUNDARIES.md` §3.3.1) is a Rust-only
 post-extraction measurement gate; there is no C++ wallet2
 counterpart in the cross-stack manifest discipline.
 
-## 7. `engine_trait_bench_ledger_balance` *(deferred to Stage 1 LedgerEngine PR)*
+## 7. `engine_trait_bench_ledger_balance`
 
-**Crate.** `shekyl-engine-core` (planned).
-**Binaries.** `benches/engine_trait_bench_ledger_balance.rs`,
-`benches/engine_trait_bench_ledger_balance_iai.rs` (planned).
+**Crate.** `shekyl-engine-core`.
+**Binaries.** `benches/engine_trait_bench_ledger_balance.rs`
+(criterion), `benches/engine_trait_bench_ledger_balance_iai.rs`
+(iai-callgrind). Both need the `bench-internals` feature. Shared
+fixture in `benches/common/engine_fixture.rs`.
 **Class.** `engine_trait_bench_*` (bidirectional ±10% / ±25%).
 
-**Disposition.** **Deferred** to the **Stage 1 LedgerEngine PR**
-(per `STAGE_0_HARNESS.md` §4.6's per-bench deferred assignment).
-The workload exists today as
-`engine.ledger().balance(synced_height)` through
-`LedgerBlockExt::balance` in `shekyl-scanner/src/ledger_ext.rs`,
-but a representative measurement requires a state-populated
-fixture (thousands of `transfers`), which requires the
-`MockDaemon` infrastructure introduced by Stage 1 PR 1
-(DaemonEngine, per `V3_ENGINE_TRAIT_BOUNDARIES.md` §6.1). The
-LedgerEngine PR introduces both the `LedgerEngine::balance`
-trait method and this bench, freezing the baseline at that PR's
-merge SHA against a state-populated fixture. The relevant
-state-population shape (depth and width of `transfers`) is
-documented in the introducing PR's manifest section update.
+**Threshold disposition.** Per-bench frozen baseline, captured at
+Stage 1 PR 2's merge SHA; the numbers live in
+`docs/PERFORMANCE_BASELINE.md`.
 
-**Section status.** Placeholder. The introducing PR replaces
-this section's body with the populated content (operation list,
-fixture shape, measurement boundary, counters, known gaps)
-following the §6 template above; the heading drops the
-*(deferred to …)* parenthetical at that point.
+**What it measures.** The ledger owner's balance step,
+`__bench_internals::ledger_balance_for_bench`, over a ledger of
+`BENCH_BALANCE_TRANSFER_COUNT` (1024) transfers, without the round
+trip to the owner: the walk `BalanceSummary::compute` makes over
+the transfers.
+
+**Fixture shape.** `build_ledger_fixture_with_balance(1024)`, a
+`Box<WalletLedger>` holding 1024 synthetic `TransferDetails`
+(`sample_transfer`), built outside the measured region.
+
+**Measurement boundary.** criterion wraps the step in
+`black_box(...)` inside `b.iter`; the iai-callgrind sibling takes
+the fixture from `setup =` and drops it in `teardown =`, both
+outside the measured region.
+
+**Counters.** As §6.
+
+**Known gaps.** The gate does not count the round trip to the
+ledger owner or the curve-tree serve check the owner adds to a
+balance answer.
 
 ## 8. `engine_trait_bench_key_account_public_address` *(deferred to Stage 1 KeyEngine PR)*
 

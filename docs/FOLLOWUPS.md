@@ -915,7 +915,8 @@ Default. Lands before genesis if it should exist at launch.
   The chain-switch / fee / key-image arm on the live daemon is `e2e_fcmp_spend_reorg_restores_pool_and_fee` (`rust/shekyl-engine-core/src/engine/regtest_e2e.rs`), armed in `scripts/ci/run_live_daemon_gates.sh`. It covers one tx-conserving pop: key image 1 → 2 → 1, and `get_coinbase_tx_sum`'s fee leg moves by the spend's fee and back. Integer overflow and an alt-chain split remain. Falsify the discharged arm by that test missing from the gate list.
   - Target: pre-genesis
 
-- **Coordinated `TestLedgerBuilder` test-infrastructure substrate [`LocalLedger::from_test_blocks(blocks: Vec<Block>) -> Self`](../rust/shekyl-engine-core/src/engine/local_ledger.rs)**
+- **Coordinated `TestLedgerBuilder` test-infrastructure substrate [`LedgerHandle::for_test` and `with_state`](../rust/shekyl-engine-core/src/engine/ledger_owner.rs)**
+  - Owner: wallet lane, the ledger owner's test hooks ([`OWNERSHIP_ROUND.md`](design/OWNERSHIP_ROUND.md) `OW-R5` package 1)
   - Target: pre-genesis
 
 - **`WALLET_REWRITE_PLAN.md` systemic broken relative-link sweep.**
@@ -1145,9 +1146,6 @@ Default. Lands before genesis if it should exist at launch.
 - **`run_refresh_task` holds the engine read-guard across [`docs/V3_ENGINE_TRAIT_BOUNDARIES.md`](V3_ENGINE_TRAIT_BOUNDARIES.md)**
   - Target: pre-genesis
 
-- **`LedgerReadGuard` field type leaks crate-private [rust-lang/rust#117108](https://github.com/rust-lang/rust/issues/117108)**
-  - Target: pre-genesis
-
 - **Stage 4 lifecycle async cutover requires `CHANGELOG.md` [`V3_ENGINE_TRAIT_BOUNDARIES.md`](V3_ENGINE_TRAIT_BOUNDARIES.md)**
   - Target: pre-genesis
 
@@ -1350,7 +1348,7 @@ Default. Lands before genesis if it should exist at launch.
   - Target: pre-genesis
 
 - **The claim reroute through the key owner has no production caller.** The merge path's handle population (`populate_engine_handle_fields`, `rust/shekyl-engine-core/src/engine/merge.rs`) was to move onto `KeyEngine::try_claim_output` at "M3c+", which never landed; only tests and the gated key-dispatch bench (BA-I8) reach it, and `KeyEngine` and its reply type `OutputClaimResult` carry `#[expect(dead_code)]` naming this row. The ownership round's prepared-scan-batches package wires it in, or deletes `try_claim_output`, its actor message and BA-I8 if that round routes claims another way.
-  - Owner: the ownership round (its prepared-scan-batches package, `OW-R5` package 1) — [`OWNERSHIP_ROUND.md`](design/OWNERSHIP_ROUND.md) (`OW-F6`); ruled in [`BENCHMARK_ALIGNMENT.md`](design/BENCHMARK_ALIGNMENT.md) (BA-D8, BA-Q6)
+  - Owner: the ownership round (its prepared-scan-batches package, `OW-R5` package 1) — [`OWNERSHIP_ROUND.md`](design/OWNERSHIP_ROUND.md) (`OW-F6`); ruled in [`BENCHMARK_ALIGNMENT.md`](design/BENCHMARK_ALIGNMENT.md) (BA-D8, BA-Q6). Package 1 built the ledger owner with the handles still derived before the merge message, outside the owner; this step waits on Rick's choice between `try_claim_output` per output and one `KeyActor` message per scan batch.
   - Target: pre-genesis
 
 ## Post-genesis

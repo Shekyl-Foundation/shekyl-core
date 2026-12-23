@@ -126,12 +126,18 @@ discipline.
 
 **Workload class:** Trivial pure-read.
 
-The bench measures `Engine::synced_height()` — a deref-chain field
-read of a `u64` through the `LedgerState` chain — over a freshly
-constructed `Engine<SoloSigner>` fixture. The call body is a
-short field-access chain with no state-dependent compute; the
-optimizer can hoist the call across criterion's iteration loop
-(per §4.2 hoisting rule).
+The ledger has one owner (`OW-R5` package 1 in
+[`design/OWNERSHIP_ROUND.md`](design/OWNERSHIP_ROUND.md)), so the
+read is a message, and the two halves measure two things. The
+criterion half measures `Engine::synced_height()` whole: the ask to
+the ledger owner, the owner's step and the answer, over a freshly
+constructed `Engine<SoloSigner>` fixture. The iai half measures the
+owner's step alone, the field read of a `u64` over a `WalletLedger`
+(`build_synced_ledger_fixture`); a message that crosses threads has
+no deterministic instruction count, the rule the key-dispatch pair
+already follows. The step has no state-dependent compute; the
+optimizer can hoist it across the iteration loop (per §4.2 hoisting
+rule).
 
 **iai-callgrind gate metric.**
 
@@ -282,17 +288,12 @@ applies to the running `Δ vs frozen (iai)` column.
 
 Per §4.6's per-bench deferred assignment, this bench is introduced
 alongside the `LedgerEngine::balance` trait method's first measurable
-surface on a state-populated fixture. The bench fixture builds the
-engine through the production `Engine::create` lifecycle — the same
-path `engine_trait_bench_ledger_synced_height`'s fixture uses
-(`benches/common/engine_fixture.rs::build_engine_fixture`) — and then
-injects 1024 `TransferDetails` entries into the engine's
-`WalletLedger` directly via the `bench-internals`-gated
-`LocalLedger::populate_for_bench` helper. The measured region
-exercises `LedgerEngine::balance` (trait dispatch on
-`engine.ledger.balance()`, post-commit-5 production call shape)
-against the pre-populated state without running a full
-producer/scanner ceremony. The per-iteration body walks the transfer
+surface on a state-populated fixture. The fixture is a standalone
+`WalletLedger` holding 1024 synthetic `TransferDetails`
+(`benches/common/engine_fixture.rs::build_ledger_fixture_with_balance`).
+The measured region is the ledger owner's balance step
+(`ledger_balance_for_bench`), without the round trip to the owner and
+without a producer/scanner ceremony. The per-iteration body walks the transfer
 slice via `BalanceSummary::compute` and is non-hoistable, so
 criterion's `median_ns` approximates per-call cost rather than
 amortized cost (in contrast to `synced_height`'s trivial-pure-read

@@ -726,8 +726,8 @@ pub enum WalletRpcError {
     /// because the user action differs from every other internal failure —
     /// close and reopen the wallet, then retry (rule 82; the same ruling
     /// that gives the stake path's pending-reopen state `-29504`).
-    /// Currently emitted by `sign_message`; any future method that needs
-    /// the live key actor maps its stopped-actor failure here too.
+    /// Every method that asks the key actor or the wallet's ledger owner
+    /// maps a stopped owner here.
     #[error("wallet session ended — close and reopen the wallet, then retry")]
     WalletSessionEnded,
     /// `-29007`: the wallet file was made for another network. Network names

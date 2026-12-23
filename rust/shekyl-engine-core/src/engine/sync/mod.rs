@@ -176,7 +176,9 @@ impl TipPass {
     /// # Errors
     ///
     /// [`TipRefusal::Behind`] when a reset landed after the gate looked and
-    /// the rescan has not reached the gate's tip.
+    /// the rescan has not reached the gate's tip;
+    /// [`TipRefusal::LedgerStopped`] when the wallet closed before its ledger
+    /// owner answered.
     // `private_bounds`: the engine traits are `pub(crate)` behind the `pub`
     // `Engine`, as on every engine impl in this module.
     #[allow(private_bounds)]

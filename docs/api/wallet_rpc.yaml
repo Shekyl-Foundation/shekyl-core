@@ -1439,14 +1439,15 @@ components:
                                           refusal is unreachable; the
                                           number is retired, not freed
           -29006 WALLET_SESSION_ENDED     the open wallet's session ended
-                                          (key actor stopped, key material
-                                          wiped): terminal for the session —
-                                          close and reopen the wallet, then
-                                          retry. Emitted by sign_message;
-                                          any future key-actor method maps
-                                          its stopped-actor failure here —
-                                          so does a build whose signer holds
-                                          no spend-key material
+                                          (its key actor or its ledger owner
+                                          stopped, key material wiped):
+                                          terminal for the session — close
+                                          and reopen the wallet, then retry.
+                                          Every method that asks the key
+                                          actor or the ledger owner maps a
+                                          stopped owner here, and so does a
+                                          build whose signer holds no
+                                          spend-key material
           -29007 WALLET_NETWORK_MISMATCH  open: the wallet file belongs to a
                                           different network than this server
                                           runs (data: {"wallet", "expected"},

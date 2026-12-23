@@ -734,28 +734,17 @@ pub(crate) fn collect_detection_residue(
 /// fallback path before legacy fields are dropped) are left
 /// untouched.
 ///
-/// # Synchronous body, async-ready surface
+/// # Where the handle comes from
 ///
-/// At M3b the post-pass derives the [`shekyl_crypto_pq::handle::OutputHandle`]
-/// directly via the public cryptographic primitive
-/// [`derive_output_handle`] — a stateless pure function that requires
-/// only `(view_secret, tx_hash, output_index)`. No
-/// [`super::traits::key::KeyEngine`] instance is needed; no `.await` chain
-/// is introduced. The orchestrator-side handle population property
-/// M3b ships (every output the scanner ingests has a deterministic
-/// handle on its `TransferDetails`) is delivered by the cryptographic
-/// primitive directly.
-///
-/// The reroute wires `LocalKeys` onto `Engine` and routes this helper
-/// through [`super::traits::key::KeyEngine::try_claim_output`]; it is
-/// carried by docs/FOLLOWUPS.md, "The claim reroute through the key owner
-/// has no production caller", which wires it in or deletes it. At that
-/// point the helper signature becomes `async fn` and
-/// [`Engine::apply_scan_result`] takes the corresponding `.await`.
-/// The two-step trajectory is intentional: M3b's architectural
-/// property (the orchestrator persists handles) does not require the
-/// audit's "engine sole authority on handles" framing to activate,
-/// which lands at M3d. See `STAGE_1_PR_3_MIGRATION_PLAN.md` §3.4.
+/// The handle is derived before the merge message, on the caller's side
+/// ([`collect_detection_residue`]), from the view secret, the transaction
+/// hash and the output's index. This post-pass only copies it onto the
+/// matching row, inside the ledger owner's merge step: the owner never
+/// holds the view secret, and no reader sees a row without its handle.
+/// Whether the derivation moves onto the key owner
+/// ([`super::traits::key::KeyEngine::try_claim_output`]) is carried by
+/// docs/FOLLOWUPS.md, "The claim reroute through the key owner has no
+/// production caller".
 ///
 /// # Permanent sync/async split
 ///
@@ -763,9 +752,8 @@ pub(crate) fn collect_detection_residue(
 /// engine post-pass is layered atop the existing sync
 /// [`apply_scan_result_to_state`] body rather than absorbed into it.
 /// Both halves have legitimate consumers: the sync substrate serves
-/// the bookkeeping pipeline (in-crate tests,
-/// [`LedgerHandle::apply_scan_result`](super::ledger_owner::LedgerHandle)
-/// where engine integration is not in scope); the engine post-pass
+/// the bookkeeping pipeline (in-crate tests where engine integration is
+/// not in scope); the engine post-pass
 /// layers handle population on top. The split is **load-bearing and
 /// intentional**, not a transitional shape pending convergence — a
 /// future maintainer reading "why two helpers?" finds the
