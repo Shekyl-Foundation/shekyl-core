@@ -1024,8 +1024,9 @@ pub struct Core {
     /// sibling's accepted round does not clear one. Retiring the
     /// descriptor, or the publication, does.
     refusals: clock::Refusals,
-    /// Whether Tor's standing skew report owns a bootstrap block.
-    skew_hold: clock::SkewHold,
+    /// Whether the named clock, by Tor's report or the certificates, owns a
+    /// bootstrap block.
+    clock_hold: clock::ClockHold,
     /// The republish backoff (§4.5).
     republish: clock::RepublishHold,
     /// A clock jump during this bootstrap, and `traffic/read`'s movement.
@@ -1080,7 +1081,7 @@ impl Core {
             check_from: 0,
             probe_confirms: false,
             refusals: clock::Refusals::new(),
-            skew_hold: clock::SkewHold::Holding,
+            clock_hold: clock::ClockHold::Holding,
             republish: clock::RepublishHold::new(duration_ns(policy.republish_after)),
             jump: clock_jump::JumpWatch::new(now),
             clock_evidence: clock_evidence::ClockEvidence::default(),
@@ -1423,7 +1424,7 @@ impl Core {
         self.progress = ProgressWindow::start(now, self.policy.alive_every);
         self.jump = clock_jump::JumpWatch::new(now);
         self.clock_evidence = clock_evidence::ClockEvidence::default();
-        self.skew_hold = clock::SkewHold::Holding;
+        self.clock_hold = clock::ClockHold::Holding;
         self.set_cause(Cause::None);
         self.arm_sample(now);
         self.arm_alive(now);
