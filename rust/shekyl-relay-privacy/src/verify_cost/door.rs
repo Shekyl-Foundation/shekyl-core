@@ -10,9 +10,9 @@
 //! range proof. [`DoorOperands::millis`] is that sum.
 //!
 //! Every operand here comes from one floor session on one binary
-//! (`CEN_I4_INPUT_CAP_DERIVATION.md` `ICD-R5`): shekyl-core `90bc1e5c32`
-//! (fips204 0.5.1), captured in
-//! `docs/benchmarks/relay_admission_verify_pi4_rust_20261214T032049Z.txt`.
+//! (`CEN_I4_INPUT_CAP_DERIVATION.md` `ICD-R5`): shekyl-core `24a23fc14e`
+//! (fips204 0.5.2), captured in
+//! `docs/benchmarks/relay_admission_verify_pi4_rust_20261223T071341Z.txt`.
 //! Each figure is criterion's point estimate there, in milliseconds.
 //! `tests/spec_decision_matrix.rs` reads that capture and checks every
 //! operand against it, so an operand that drifts from its measurement is a
@@ -20,23 +20,23 @@
 
 /// One hybrid Ed25519 + ML-DSA-65 verification on the floor device, at the
 /// 1-input 2-output shape: `pqc_per_input` in the capture.
-pub(super) const PI4_HYBRID_SIG_1IN_MS: f64 = 0.99527;
+pub(super) const PI4_HYBRID_SIG_1IN_MS: f64 = 1.0371;
 
 /// The same term at the 22-input 2-output shape, the consensus maximum.
-pub(super) const PI4_HYBRID_SIG_22IN_MS: f64 = 0.99461;
+pub(super) const PI4_HYBRID_SIG_22IN_MS: f64 = 1.0359;
 
 /// The signature term every cell pays per input: the larger of the two
 /// readings. The term verifies one signature, so it does not move with the
-/// input count; the two readings differ by 0.07 %.
+/// input count; the two readings differ by 0.12 %.
 pub(super) const PI4_HYBRID_SIG_MS: f64 = larger(PI4_HYBRID_SIG_1IN_MS, PI4_HYBRID_SIG_22IN_MS);
 
 /// The range proof as a batch of one (`verify_batch` at `TxSlot::Lone`, what
 /// the pool door runs) over 2 outputs, at the 1-input shape: `bp_lone` in the
 /// capture, on the constant-time commitment opening.
-pub(super) const PI4_RANGE_PROOF_LONE_1IN_2OUT_MS: f64 = 18.964;
+pub(super) const PI4_RANGE_PROOF_LONE_1IN_2OUT_MS: f64 = 18.94;
 
 /// The same term at the 22-input 2-output shape.
-pub(super) const PI4_RANGE_PROOF_LONE_22IN_2OUT_MS: f64 = 18.944;
+pub(super) const PI4_RANGE_PROOF_LONE_22IN_2OUT_MS: f64 = 18.916;
 
 /// The range-proof term every cell pays: the larger of the two readings. The
 /// range proof reads only the output commitments, so it does not move with
@@ -60,32 +60,32 @@ const fn larger(a: f64, b: f64) -> f64 {
 /// production arrangement for unrelated spends. The shared-layout control
 /// in the same capture reads within 0.5 % of each cell.
 pub(super) const PI4_MASKS_AND_PROOF_D2_MS: [f64; 22] = [
-    121.12, 147.98, 200.07, 223.13, 330.78, 351.82, 373.59, 394.8, 458.07, 609.98, 631.4, 652.02,
-    673.64, 695.53, 716.53, 737.1, 847.13, 866.42, 1_159.0, 1_181.5, 1_199.8, 1_223.2,
+    121.02, 147.31, 200.35, 223.38, 330.45, 351.52, 373.86, 394.46, 458.63, 611.09, 631.72, 652.47,
+    672.52, 695.7, 717.23, 738.01, 847.07, 867.54, 1_160.6, 1_178.9, 1_199.7, 1_224.6,
 ];
 
 /// The same term at depth 3, a synthesized tree (§81.2), `n_in = 1..=22`.
 pub(super) const PI4_MASKS_AND_PROOF_D3_MS: [f64; 22] = [
-    124.78, 182.86, 208.6, 298.08, 345.48, 369.29, 526.95, 549.44, 615.22, 637.82, 661.95, 687.09,
-    980.24, 1_004.3, 1_028.5, 1_050.8, 1_163.0, 1_186.9, 1_211.7, 1_234.1, 1_259.8, 1_283.3,
+    124.73, 182.5, 209.05, 298.64, 344.85, 369.72, 527.9, 550.2, 615.61, 638.73, 663.2, 686.73,
+    980.66, 1_006.2, 1_029.8, 1_052.3, 1_165.1, 1_186.8, 1_213.0, 1_236.6, 1_262.5, 1_287.2,
 ];
 
 /// The same term at depth 4, a synthesized tree, `n_in = 1..=22`.
 pub(super) const PI4_MASKS_AND_PROOF_D4_MS: [f64; 22] = [
-    129.12, 191.41, 241.74, 332.66, 399.83, 426.32, 587.59, 612.87, 725.43, 752.13, 779.86, 807.15,
-    1_109.5, 1_136.7, 1_164.0, 1_192.1, 1_402.1, 1_431.4, 1_460.3, 1_487.7, 1_518.2, 1_547.5,
+    129.2, 191.42, 242.09, 332.72, 399.85, 427.39, 588.56, 613.24, 727.68, 754.66, 781.36, 807.92,
+    1_110.0, 1_137.8, 1_166.0, 1_193.1, 1_404.5, 1_431.1, 1_462.9, 1_492.5, 1_521.2, 1_549.8,
 ];
 
 /// The same term at depth 5, a synthesized tree, `n_in = 1..=21`.
 pub(super) const PI4_MASKS_AND_PROOF_D5_MS: [f64; 21] = [
-    131.71, 196.44, 313.49, 343.02, 548.66, 577.39, 605.61, 634.54, 752.1, 1_056.4, 1_086.7,
-    1_115.9, 1_146.0, 1_177.2, 1_208.2, 1_237.0, 1_454.5, 1_487.7, 1_521.3, 2_122.9, 2_153.7,
+    131.88, 196.64, 313.48, 342.3, 549.48, 578.26, 607.74, 635.8, 754.18, 1_060.2, 1_088.2,
+    1_118.8, 1_149.0, 1_179.0, 1_210.5, 1_240.3, 1_456.1, 1_491.2, 1_522.7, 2_122.8, 2_157.7,
 ];
 
 /// The same term at depth 6, a synthesized tree, `n_in = 1..=21`.
 pub(super) const PI4_MASKS_AND_PROOF_D6_MS: [f64; 21] = [
-    136.57, 225.18, 363.02, 393.34, 561.83, 680.26, 711.88, 742.68, 776.16, 1_087.8, 1_305.2,
-    1_341.2, 1_377.6, 1_410.6, 1_447.1, 1_479.2, 1_518.4, 1_558.2, 1_594.7, 2_216.1, 2_257.1,
+    136.93, 225.22, 363.37, 393.67, 562.29, 681.5, 714.07, 744.62, 778.82, 1_090.7, 1_309.0,
+    1_344.0, 1_378.3, 1_413.8, 1_448.0, 1_483.5, 1_519.9, 1_559.6, 1_597.6, 2_222.0, 2_259.6,
 ];
 
 /// The same term at depth 7, a synthesized tree, `n_in = 1..=20`.
@@ -93,11 +93,11 @@ pub(super) const PI4_MASKS_AND_PROOF_D6_MS: [f64; 21] = [
 /// Depth 7 is where the Selene side of the proof crosses a padding step: one
 /// input needs 267 rows and pads to 512 where depth 6 fits 256, and eight
 /// inputs pad to 4 096 rows where depth 6 fits 2 048 (`Fcmp::ipa_rows`).
-/// So the column is not a smooth continuation of depth 6: 170.16 ms against
-/// 136.57 at one input, 1 044.4 against 742.68 at eight.
+/// So the column is not a smooth continuation of depth 6: 170.47 ms against
+/// 136.93 at one input, 1 046.7 against 744.62 at eight.
 pub(super) const PI4_MASKS_AND_PROOF_D7_MS: [f64; 20] = [
-    170.16, 295.33, 369.52, 540.1, 576.09, 696.54, 731.71, 1_044.4, 1_080.5, 1_116.6, 1_336.9,
-    1_376.1, 1_416.9, 1_453.4, 1_496.5, 2_114.9, 2_156.7, 2_201.6, 2_241.8, 2_284.7,
+    170.47, 295.66, 370.81, 541.13, 575.73, 697.69, 732.69, 1_046.7, 1_082.5, 1_117.3, 1_340.8,
+    1_378.2, 1_417.4, 1_457.4, 1_498.2, 2_118.2, 2_159.4, 2_206.0, 2_249.3, 2_294.4,
 ];
 
 /// The floor-device operands of one cell.

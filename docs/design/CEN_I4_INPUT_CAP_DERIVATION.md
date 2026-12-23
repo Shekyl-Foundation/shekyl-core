@@ -406,10 +406,10 @@ slower, `ICD-F12`). Depth 7 admits at most 20 inputs, so its last row is the
 
 | inputs | depth 2, table (floor) | depth 2, §2.6 (diagnostic, not floor) | depth 3, §2.6 (diagnostic, not floor) | depth 7, table (floor, synthesized tree) |
 | ---: | ---: | ---: | ---: | ---: |
-| 1 | 141.08 ms | 176.4 ms | 180.4 ms | 190.12 ms |
-| 8 | 421.73 ms | 524.9 ms | 720.7 ms | 1 071.33 ms |
-| 20 | 1 220.37 ms | — | — | 2 323.57 ms |
-| 22 | 1 264.06 ms | 1 576.2 ms | 1 650.5 ms | no legal shape |
+| 1 | 141.00 ms | 176.4 ms | 180.4 ms | 190.45 ms |
+| 8 | 421.70 ms | 524.9 ms | 720.7 ms | 1 073.94 ms |
+| 20 | 1 218.58 ms | — | — | 2 334.08 ms |
+| 22 | 1 266.36 ms | 1 576.2 ms | 1 650.5 ms | no legal shape |
 
 ### 4.2 How the relay meets it today
 
@@ -770,7 +770,7 @@ the cutover sweeps them.
 ## 8. The measurements the cutover owes
 
 - **The embargo table, every cell, on the floor device in one session
-  (`ICD-R5`). MEASURED 2026-11-27, re-measured 2026-12-07 and 2026-12-14; §8.1.** `n_in = 1..=N(d)` at every depth
+  (`ICD-R5`). MEASURED 2026-11-27, re-measured 2026-12-07, 2026-12-14 and 2026-12-23; §8.1.** `n_in = 1..=N(d)` at every depth
   tier the table covers, since a cell no legal transaction fills is not
   measured: 22 cells at each of depths 2, 3 and 4, 21 at depths 5 and 6, 20 at
   depth 7, so 128 cells, the existing ones remeasured beside the new ones. The
@@ -801,43 +801,46 @@ the cutover sweeps them.
   cited at the parser. At a depth where `N(d) < N`, a transaction of `N(d) + 1`
   inputs is within the cap and over the weight limit, and CEN-H3 names it.
 
-### 8.1 The floor session — measured 2026-12-14
+### 8.1 The floor session — measured 2026-12-23
 
-Shekyl-core `90bc1e5c32` (#1838, which moves fips204 to the crates.io
-release 0.5.1, at rustc 1.97.1), one build, on the floor device in
-`ICD-R5`'s configuration, with the node stopped and no login during the
-bench. The capture is
-[`relay_admission_verify_pi4_rust_20261214T032049Z.txt`](../benchmarks/relay_admission_verify_pi4_rust_20261214T032049Z.txt).
-The same claim ran CA-3's revision-4 timing first, at governor
+Shekyl-core `24a23fc14e` (on fips204 0.5.2, which #1980 moved the pin to, at
+rustc 1.97.1), one build, on a fleet Pi 4 with no node and no login during
+the bench. Every fleet Pi 4 is a floor device (Rick, 2026-12-23); this one
+is `ICD-R5`'s board, clock and memory (Rev 1.4, 1.8 GHz, 8 GB) at governor
+`ondemand`, on Ubuntu 24.04.5 with kernel 6.8 and an SD card where the
+earlier sessions' unit ran 26.04.1 with kernel 7.0 and a USB SSD. The
+capture is
+[`relay_admission_verify_pi4_rust_20261223T071341Z.txt`](../benchmarks/relay_admission_verify_pi4_rust_20261223T071341Z.txt).
+The same claim ran a CA-3 revision-5 shake-down first, at governor
 `performance`; the governor was back at `ondemand` before the bench, which
 waited for the load to settle.
 It holds all 172 cells of `relay_admission_verify` (the 128 table cells, plus
 the depth-1 and shared-layout controls) and the door's two other terms at 1
-and 22 inputs. The core stayed between 52.6 and 57.0 °C. Every cell's 95 %
-interval is within 0.45 % of its estimate.
+and 22 inputs. The core stayed between 58.9 and 68.2 °C. Every cell's 95 %
+interval is within 0.26 % of its estimate.
 
 - **The other two terms do not move with the input count.** One hybrid
-  signature verification reads 0.99527 ms at 1 input and 0.99461 ms at 22;
-  the lone range proof at 2 outputs reads 18.964 and 18.944 ms. Each cell
+  signature verification reads 1.0371 ms at 1 input and 1.0359 ms at 22;
+  the lone range proof at 2 outputs reads 18.940 and 18.916 ms. Each cell
   takes the larger reading, `n_in` times for the signature.
 - **The depth-2 column is the spread layout,** the production arrangement for
   unrelated spends. The shared-layout control reads within 0.5 % of it at
   every count.
-- **Against the session of 2026-12-07** (`8dbc70aef2`,
-  [`relay_admission_verify_pi4_rust_20261207T004822Z.txt`](../benchmarks/relay_admission_verify_pi4_rust_20261207T004822Z.txt)):
-  the masks-and-proof cells read 1.2 % lower to 0.4 % higher (median 0.3 %
-  lower), the signature 0.4 % higher at 1 input and the same at 22, the range
-  proof 0.0 to 0.2 % lower. Between the two heads fips204 moved from the
-  Shekyl fork of 0.5.0 to 0.5.1, which changes the ML-DSA-65 verify the
-  signature term times and nothing the masks-and-proof term runs; that
-  term's movement is the spread between two sessions.
+- **Against the session of 2026-12-14** (`90bc1e5c32`, fips204 0.5.1,
+  [`relay_admission_verify_pi4_rust_20261214T032049Z.txt`](../benchmarks/relay_admission_verify_pi4_rust_20261214T032049Z.txt)):
+  the signature reads 4.2 % higher at both counts. fips204 0.5.2 puts the
+  sign masks of the ML-DSA-65 verify behind `core::hint::black_box`, and
+  that verify is what the signature term times. The masks-and-proof cells
+  read 0.45 % lower to 0.42 % higher (median 0.14 % higher) and the range
+  proof 0.1 % lower: fips204 is in neither term, so that movement is the
+  spread between two sessions on two units.
 - **`ICD-F21` — depth 7 is a padding step, not a continuation of depth 6.**
   At depth 7 the Selene side of the proof needs 267 rows for one input and
   pads to 512, where depth 6 fits 256; eight inputs pad to 4 096 rows where
   depth 6 fits 2 048 (`Fcmp::ipa_rows`). So the masks-and-proof term reads
-  170.16 ms at one input against depth 6's 136.57, and 1 044.4 against
-  742.68 at eight. The same steps run along the input axis wherever a row
-  count crosses a power of two (depth 2: 866.42 ms at 18 inputs, 1 159.0 at
+  170.47 ms at one input against depth 6's 136.93, and 1 046.7 against
+  744.62 at eight. The same steps run along the input axis wherever a row
+  count crosses a power of two (depth 2: 867.54 ms at 18 inputs, 1 160.6 at
   19).
 - **What the cells set downstream.** The adopted modal hop is 192 ms and the
   Tor hop 1 767 ms; the clearnet embargo draw's mean is 193 s and the Tor
@@ -848,24 +851,24 @@ interval is within 0.45 % of its estimate.
   wait over the longest transit 1 232 s, and the wallet's failed-send wait
   2 407 s.
 - **The tail's embargo more than doubles.** At the decided spec the table
-  prices the 22-input genesis shape's embargo at 415, 420 and 428 s for 25,
+  prices the 22-input genesis shape's embargo at 417, 421 and 433 s for 25,
   50 and 100 ms of transit, against 246, 249 and 263 s for the 8-input
   shape; the modal embargo is 190, 193 and 200 s. The spread a single modal
-  embargo leaves uncovered across the legal shapes is about 225 s, against
+  embargo leaves uncovered across the legal shapes is about 230 s, against
   the ~56 s `DAEMON_RELAY_PRIVACY.md` §80.2 read at a cap of 8 (56, 56 and
   63 s on these cells; `tests/spec_decision_matrix.rs`). Shipped timers
   still use the modal shape, so on a slow stem a large spend's timer fires
   early more often than the designed 1 in 10, and an early stem node
   broadcasts it, shortening its stem: the cost falls on large
   consolidations. The table assumes every hop is the floor device; real
-  stems are mostly faster, so the practical gap is smaller than 225 s.
+  stems are mostly faster, so the practical gap is smaller than 230 s.
   Whether timers follow the shape is a named question of the relay lane's
   round (`ICD-R4`).
 - **The x86 diagnostic arm** (`F_X86_MS`, §84.2) was taken with the
   2026-11-27 session at `4354a1cf1d`, over the same 22 counts, on an x86-64
   laptop with the laptop unused during the run (22.133 ms at one input,
-  214.06 ms at 22). It was not re-taken at `8dbc70aef2` or `90bc1e5c32`; it
-  derives nothing.
+  214.06 ms at 22). It was not re-taken at `8dbc70aef2`, `90bc1e5c32` or
+  `24a23fc14e`; it derives nothing.
 
 ### 8.2 The block-verification sweep — measured 2026-11-28
 
@@ -1047,6 +1050,12 @@ other unit's numbers are diagnostics whatever their cause.
   session on one binary is the only way every cell answers the same question.
   So all 128 are measured together, and the old cells are kept as the prior
   they are compared against, as §81.3 asks of a re-measurement.
+- **Every fleet Pi 4 is a floor device (Rick, 2026-12-23).** A floor
+  measurement runs on an open one; a difference between two units is ruled
+  on when one shows. One session on one binary still holds: a table never
+  mixes units. §8.1's 2026-12-23 session ran on a second unit of the table's
+  board, clock and memory, on Ubuntu 24.04.5 with kernel 6.8, and its
+  masks-and-proof cells read within 0.45 % of the first unit's.
 
 ## 10. Handed to EUP-5 G — findings
 
