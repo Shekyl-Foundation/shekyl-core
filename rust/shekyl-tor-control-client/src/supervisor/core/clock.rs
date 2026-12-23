@@ -28,7 +28,7 @@
 //! the unbiased interrupt time (#1352). The clear does not let a block take
 //! the line.
 //!
-//! What does is Tor's `CLOCK_JUMPED` after the report ([`SkewHold`]). A
+//! What does is Tor's `CLOCK_JUMPED` after the report ([`ClockHold`]). A
 //! repeat of that figure inside one handshake stretch
 //! ([`super::Policy::clock_evidence_within`]) is a handshake that was
 //! already open: it leaves the line where it is. A repeat after the stretch
@@ -107,52 +107,71 @@ impl Refusals {
     }
 }
 
-/// Whether Tor's skew report owns a bootstrap block.
+/// Whether the named clock owns a bootstrap block (Rick, 2026-11-10 for
+/// Tor's report; 2026-12-23 for the certificates).
 ///
-/// [`Self::Holding`] owns one, while the cause is that report.
-/// [`Self::Yielded`] is the figure a `CLOCK_JUMPED` superseded, at the
-/// supervisor time of the jump. A later report of that figure inside one
+/// The clock is named by Tor's skew report or by the certificates' count
+/// (`clock_evidence`). Either way a wrong clock stops every handshake, so a
+/// blocked link or an unreachable directory during the bootstrap is the
+/// clock's, and is not named on its own. [`Self::Holding`] owns one while the
+/// cause is either of those. The hold ends when Tor reaches Running (which
+/// clears every cause), when Tor is respawned (a new bootstrap starts
+/// `Holding` with no cause), or when Tor reports `CLOCK_JUMPED`
+/// ([`Self::Yielded`]): setting the clock right is a jump, and a link still
+/// blocked after it is its own fault.
+///
+/// [`Self::Yielded`] is the cause a `CLOCK_JUMPED` superseded, at the
+/// supervisor time of the jump: the report's figure, or `None` for the
+/// certificates, which carry none. A later report of that figure inside one
 /// handshake stretch is the handshake that was already open. A later report
-/// past the stretch, or of another figure, owns blocks again.
+/// past the stretch, or of another figure, owns blocks again, and so does
+/// the certificates' full count arriving again after the jump.
 ///
 /// The consensus check is not a writer. Its clear is an aging consensus or
 /// a sleep on every OS, and [`Core::clock_is_behind`] already owns a block
 /// while the check trips.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) enum SkewHold {
-    /// The standing report owns a block.
+pub(super) enum ClockHold {
+    /// The named clock owns a block.
     #[default]
     Holding,
-    /// `CLOCK_JUMPED` at `at` yielded `skew`.
+    /// `CLOCK_JUMPED` at `at` yielded the clock named before it.
     Yielded {
-        /// The figure the jump superseded.
-        skew: ReportedSkew,
+        /// The report's figure the jump superseded; `None` when the
+        /// certificates had named the clock.
+        skew: Option<ReportedSkew>,
         /// Supervisor time of the jump.
         at: u64,
     },
 }
 
-impl SkewHold {
-    /// The standing skew report owns a block.
+impl ClockHold {
+    /// The named clock owns a block.
     pub(super) fn owns(self, cause: &Cause) -> bool {
         match (self, cause) {
-            (Self::Yielded { skew: yielded, .. }, Cause::ClockSkew { skew })
-                if yielded == *skew =>
-            {
-                false
-            }
-            (_, Cause::ClockSkew { .. }) => true,
+            (
+                Self::Yielded {
+                    skew: Some(yielded),
+                    ..
+                },
+                Cause::ClockSkew { skew },
+            ) if yielded == *skew => false,
+            (_, Cause::ClockSkew { .. }) | (Self::Holding, Cause::CertificatesOutOfDate) => true,
             _ => false,
         }
     }
 
-    /// Tor reported `CLOCK_JUMPED`. The standing figure, when the cause is
-    /// that report, no longer owns a block. A jump with no standing report
-    /// leaves the hold: the next report is a new fact.
+    /// Tor reported `CLOCK_JUMPED`. The clock standing as the cause, by the
+    /// report or by the certificates, no longer owns a block. A jump with no
+    /// clock named leaves the hold: the next naming is a new fact.
     pub(super) fn note_jump(self, cause: &Cause, now: u64) -> Self {
         match cause {
             Cause::ClockSkew { skew } => Self::Yielded {
-                skew: *skew,
+                skew: Some(*skew),
+                at: now,
+            },
+            Cause::CertificatesOutOfDate => Self::Yielded {
+                skew: None,
                 at: now,
             },
             _ => self,
@@ -162,10 +181,11 @@ impl SkewHold {
     /// `skew` is the yielded figure, still inside `within` of the jump.
     fn is_tail(self, skew: ReportedSkew, now: u64, within: u64) -> bool {
         match self {
-            Self::Yielded { skew: yielded, at } => {
-                skew == yielded && now.saturating_sub(at) <= within
-            }
-            Self::Holding => false,
+            Self::Yielded {
+                skew: Some(yielded),
+                at,
+            } => skew == yielded && now.saturating_sub(at) <= within,
+            Self::Yielded { skew: None, .. } | Self::Holding => false,
         }
     }
 }
@@ -296,13 +316,13 @@ impl Core {
         // A repeat of the figure the jump yielded, inside one handshake
         // stretch: the handshake that was already open. It does not replace
         // a block named since the jump, and it does not speak.
-        if self.skew_hold.is_tail(skew, now, within) {
+        if self.clock_hold.is_tail(skew, now, within) {
             if self.clock_named_already() {
                 self.note_key();
             }
             return Vec::new();
         }
-        self.skew_hold = SkewHold::Holding;
+        self.clock_hold = ClockHold::Holding;
         let named = self.clock_named_already();
         self.set_cause(Cause::ClockSkew { skew });
         if named {
@@ -312,10 +332,14 @@ impl Core {
         self.say(now, Cadence::Due)
     }
 
-    /// Tor reported `CLOCK_JUMPED`. The standing skew report yields a block
-    /// from here ([`SkewHold::note_jump`]).
+    /// Tor reported `CLOCK_JUMPED`. The clock standing as the cause yields a
+    /// block from here ([`ClockHold::note_jump`]), and the certificates'
+    /// evidence from before the jump is dropped: lines Tor logged on the old
+    /// clock say nothing of the new one, and kept, they would hold the next
+    /// block off for the rest of their window.
     pub(super) fn note_clock_jumped(&mut self, now: u64) {
-        self.skew_hold = self.skew_hold.note_jump(&self.cause, now);
+        self.clock_hold = self.clock_hold.note_jump(&self.cause, now);
+        self.clock_evidence = super::clock_evidence::ClockEvidence::default();
     }
 
     /// The clock is named: by Tor's report, the certificates, or the

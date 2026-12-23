@@ -177,7 +177,7 @@ fn the_clock_is_named_while_running_and_clears() {
     assert_eq!(named.cause, Cause::None, "outbound is untouched");
     assert!(
         said_of(&named).contains(
-            "This computer's clock is at least 1 d 0 h behind the Tor network's. Others may not be able to reach this node. Check this computer's date and time."
+            "This node's clock is at least 1 d 0 h behind the Tor network's. Others may not be able to reach this node. Check the date and time on the computer it runs on."
         ),
         "{}",
         said_of(&named)
@@ -433,7 +433,7 @@ fn the_clock_runs_sequence_gives_the_clock_line_and_no_republish() {
     // 17 h 44 min behind.
     let text = said(&core);
     assert!(
-        text.contains("This computer's clock is at least 17 h 44 min behind the Tor network's."),
+        text.contains("This node's clock is at least 17 h 44 min behind the Tor network's."),
         "{text}"
     );
 }
@@ -492,7 +492,7 @@ fn a_new_tor_keeps_a_named_clock() {
             ..
         }
     ));
-    assert!(said(&core).contains("This computer's clock is at least"));
+    assert!(said(&core).contains("This node's clock is at least"));
 }
 
 /// **A clock jump asks no probe while the clock is named**: the run of

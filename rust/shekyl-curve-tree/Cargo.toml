@@ -22,6 +22,16 @@ license.workspace = true
 # consumption surface.
 [dependencies]
 redb = { workspace = true }
+# A new store is built in memory and put in place in one step, so its path is
+# absent or holds a whole store: redb's own create leaves a file no open reads
+# when it is stopped part-way (`DAEMON_REDB_STORE.md` DRS-D3d admits this
+# edge for each store).
+shekyl-store-image = { path = "../shekyl-store-image" }
+# The one-step create (`private_file::create_whole`) and the removal of what a
+# cut-off one left beside the path. The wallet's own files are made the same
+# way (`shekyl-engine-file`); its dependencies are libc, zeroize and, on
+# Windows, the security-descriptor crate.
+shekyl-os-account = { path = "../shekyl-os-account" }
 # Canonical curve-tree composition primitives: `construct_leaf`,
 # `build_layers` (Round-1 root oracle), `build_upper_layers` (CT-1 hot
 # path), `selene_hash_init` (empty-tree root). Shared with the daemon

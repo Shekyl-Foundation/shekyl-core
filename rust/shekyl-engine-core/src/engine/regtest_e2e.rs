@@ -9038,8 +9038,14 @@ mod rt_p5;
 #[path = "regtest_e2e_send_durable.rs"]
 mod send_durable;
 
+#[path = "regtest_e2e_store_rebuild.rs"]
+mod store_rebuild;
+
 #[path = "regtest_e2e_wallet_server.rs"]
 mod wallet_server;
+
+#[path = "regtest_e2e_funding_time.rs"]
+mod funding_time;
 
 #[path = "regtest_e2e_channel_identity.rs"]
 mod channel_identity;
