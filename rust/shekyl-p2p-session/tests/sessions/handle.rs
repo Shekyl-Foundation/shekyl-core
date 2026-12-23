@@ -11,7 +11,8 @@ use crate::common::{
 };
 use crate::session_test;
 use shekyl_levin::{
-    NewTransactions, PortableMap, RequestBodies, RequestHeaders, REQUESTS_IN_FLIGHT_HEADERS,
+    NewTransactions, PortableMap, RequestBodies, RequestHeaders, ResponseBodies,
+    REQUESTS_IN_FLIGHT_BODIES, REQUESTS_IN_FLIGHT_HEADERS,
 };
 use shekyl_p2p_session::{
     CloseCause, CloseKind, Command, Notice, Reply, Request, SendRefused, SyncInbound,
@@ -186,6 +187,60 @@ session_test!(
         drop(taken);
         assert!(session.has_room(Command::RequestHeaders));
         session.request(&headers(9)).expect("room again");
+    }
+);
+
+// A second body request on one session holds back until the first is
+// answered (Rick, 2026-12-22: a session has room for one 2013). The
+// second is refused by name with nothing sent and nobody closed, and goes
+// out once the first's answer has arrived.
+//
+// Red edit: give 2013 room for two (`REQUESTS_IN_FLIGHT_BODIES`, and the
+// sum it is asserted into). The second request is sent beside the first.
+session_test!(
+    a_second_body_request_holds_back_until_the_first_is_answered,
+    async {
+        let bodies = |n: u8| Request::Bodies {
+            request: RequestBodies {
+                hashes: vec![[n; 32]],
+            },
+            answer_cap: 4_096,
+        };
+        let mut rig = Rig::new(Settings::default());
+        let (session, mut wire) = rig.dial_kept(outbound_clearnet(26)).await;
+        let first = session.request(&bodies(1)).expect("room for one");
+        assert_eq!(wire.read().await.command, Command::RequestBodies);
+        assert!(!session.has_room(Command::RequestBodies));
+        let refused = session.request(&bodies(2)).expect_err("the first is out");
+        assert!(
+            matches!(
+                refused,
+                SendRefused::Full {
+                    command: Command::RequestBodies,
+                    in_flight: REQUESTS_IN_FLIGHT_BODIES
+                }
+            ),
+            "{refused:?}"
+        );
+        assert!(wire.is_quiet().await, "the second request was not sent");
+        assert_eq!(rig.layer.len(), 1, "nobody is closed");
+
+        let answer = ResponseBodies {
+            bodies: Vec::new(),
+            deferred: Vec::new(),
+            missed_ids: vec![[1; 32]],
+        }
+        .store()
+        .expect("stores");
+        wire.inject(reply(first.get(), Command::ResponseBodies, &answer))
+            .await;
+        let Event::Sync(_, Command::ResponseBodies, taken, _) = rig.event().await else {
+            panic!("the reply");
+        };
+        drop(taken);
+        assert!(session.has_room(Command::RequestBodies));
+        session.request(&bodies(2)).expect("room again");
+        assert_eq!(wire.read().await.command, Command::RequestBodies);
     }
 );
 
