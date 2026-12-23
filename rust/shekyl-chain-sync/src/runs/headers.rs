@@ -13,7 +13,7 @@
 use std::time::Instant;
 
 use shekyl_chain_rules::{
-    target_claim, AtHeight, Fault, FormAttempt, HeaderView, OpenHeader, RuleSet,
+    target_claim, AtHeight, Fault, FormAttempt, HeaderView, OpenHeader, RuleSet, Tip,
 };
 use shekyl_levin::ResponseHeaders;
 use shekyl_types::{BlockCount, BlockHash, BlockHeight, Timestamp};
@@ -593,10 +593,9 @@ where
             anchor.height,
             Pending::new(earlier, accepted),
         );
-        let connecting = view
-            .tip()?
-            .map(|tip| tip.height + BlockCount::ONE)
-            .unwrap_or(BlockHeight::ZERO);
+        // Zero is the value for a view with no tip: the block that
+        // connects onto an empty chain is the block at height zero.
+        let connecting = Tip::connecting_height(view.tip()?.as_ref());
         let seed = Self::seed_of(&view, connecting)?;
         let target = match target_claim(&view, connecting, &(self.rules)(connecting)) {
             Ok(target) => target,

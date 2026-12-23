@@ -2311,15 +2311,14 @@ where
                 } => {
                     // How many blocks this node's chain holds, as the
                     // request states it. A store that does not read sends
-                    // no request: the count is not guessed.
+                    // no request: the count is not guessed. A store that
+                    // reads no tip is an empty chain, which holds zero
+                    // blocks: there zero is the count and not a stand-in.
                     let count = self
                         .store
                         .begin_read()
                         .and_then(|snap| snap.tip())
-                        .map(|tip| {
-                            tip.recorded
-                                .map_or(0, |tip| tip.height.to_raw().saturating_add(1))
-                        });
+                        .map(|tip| relay::chain_count(tip.recorded.as_ref()).to_raw());
                     let sent = match count {
                         Ok(current) => {
                             let request = RequestCompactMissingTx {

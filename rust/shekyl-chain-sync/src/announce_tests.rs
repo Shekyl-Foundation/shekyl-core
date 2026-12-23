@@ -293,3 +293,174 @@ fn an_unplaced_announcement_from_a_heavier_claim_asks_once() {
         "a second announcement asked again: {second:?}"
     );
 }
+
+/// The unsolicited proofs asked for when a child of the local tip is
+/// announced. `height_known` is whether the model holds the tip's height
+/// beside its hash.
+fn proofs_for_a_child_of_the_local_tip(height_known: bool) -> Vec<Command<u8>> {
+    let rules = fixed(1, 64);
+    let main = chain_of(8);
+    let mut block = candidate_on(&main, Vec::new()).block;
+    let mut sync = Sync::new(Trust::UNPINNED, move |_| rules);
+    let mut out = Vec::new();
+    main.with_view(|view| {
+        let tip = view.tip().expect("main answers").expect("a tip");
+        sync.step(
+            Event::Tip { tip },
+            &view,
+            Instant::now(),
+            &mut NoDraw,
+            &mut out,
+        )
+        .expect("main answers");
+        sync.step(
+            Event::SessionOpened {
+                session: 1,
+                transit: Duration::from_secs(1),
+            },
+            &view,
+            Instant::now(),
+            &mut NoDraw,
+            &mut out,
+        )
+        .expect("main answers");
+        let local = sync.local.expect("the tip was observed");
+        assert_eq!(local.hash, tip.hash, "the local tip is main's tip");
+        assert_eq!(local.height, Some(tip.height));
+        if !height_known {
+            sync.local = Some(crate::model::Local {
+                height: None,
+                ..local
+            });
+        }
+        let timestamp = match view.header_at(tip.height).expect("main answers") {
+            AtHeight::Recorded(record) => record.header.timestamp,
+            AtHeight::AboveTip => panic!("the tip is on main"),
+        };
+        block.header.previous = tip.hash;
+        block.header.timestamp = timestamp + 120;
+        block.header.nonce = 0;
+        out.clear();
+        sync.step(
+            Event::Announce {
+                session: 1,
+                body: BlockBody {
+                    block: serialized(&block),
+                    txs: Vec::new(),
+                    bundle_references: Vec::new(),
+                    bundle_bodies: Vec::new(),
+                },
+            },
+            &view,
+            Instant::now(),
+            &mut NoDraw,
+            &mut out,
+        )
+        .expect("main answers");
+    });
+    out.into_iter()
+        .filter(|command| {
+            matches!(
+                command,
+                Command::Prove {
+                    class: HashClass::Unsolicited,
+                    ..
+                }
+            )
+        })
+        .collect()
+}
+
+/// A parent whose height the model does not hold is not a parent at height
+/// zero (rule 43). The announced block names the local tip, block 7 of 8,
+/// as its parent. With the tip's height held it is judged and its proof is
+/// asked for. With the height not held it is dropped: no proof is asked
+/// for, and so no header is judged as block 1 above a parent placed at
+/// genesis.
+///
+/// The model's own observation pairs a missing height with the null hash
+/// only (an empty chain), so the test writes the pairing by hand: the type
+/// allows a hash with no height, and the announce path must not give that
+/// one a height.
+///
+/// Red edit: in `Sync::on_announce` (`runs/entry.rs`), replace the
+/// `None => return Ok(())` arm of the `parent_height` match with
+/// `None => self.view_for(main, parent, BlockHeight::ZERO, Pending::NONE)`.
+/// The second assertion fails: the announce asks for a proof.
+#[test]
+fn an_announce_above_a_parent_of_unknown_height_is_not_judged_at_zero() {
+    let judged = proofs_for_a_child_of_the_local_tip(true);
+    assert_eq!(
+        judged.len(),
+        1,
+        "a child of the local tip was not sent to proof: {judged:?}"
+    );
+    let unknown = proofs_for_a_child_of_the_local_tip(false);
+    assert!(
+        unknown.is_empty(),
+        "a parent of unknown height was judged at a height it does not hold: {unknown:?}"
+    );
+}
+
+/// A block that names no parent, announced to a node whose chain is empty,
+/// is judged on the empty chain: it connects at height zero, which is that
+/// block's height and not a stand-in for an unknown one, and its proof is
+/// asked for.
+///
+/// Red edit: drop the announcement in the arm for a parent that is
+/// `BlockHash::NULL` (`return Ok(())` in place of the empty-chain view).
+/// No proof is then asked for the first block.
+#[test]
+fn a_first_block_announced_to_an_empty_chain_is_judged() {
+    let rules = fixed(1, 64);
+    let main = chain_of(0);
+    let mut block = candidate_on(&main, Vec::new()).block;
+    let mut sync = Sync::new(Trust::UNPINNED, move |_| rules);
+    let mut out = Vec::new();
+    main.with_view(|view| {
+        assert!(view.tip().expect("main answers").is_none());
+        sync.step(
+            Event::SessionOpened {
+                session: 1,
+                transit: Duration::from_secs(1),
+            },
+            &view,
+            Instant::now(),
+            &mut NoDraw,
+            &mut out,
+        )
+        .expect("main answers");
+        let local = sync.local.expect("the empty chain was observed");
+        assert_eq!(local.hash, shekyl_types::BlockHash::NULL);
+        assert_eq!(local.height, None);
+        block.header.previous = shekyl_types::BlockHash::NULL;
+        block.header.nonce = 0;
+        out.clear();
+        sync.step(
+            Event::Announce {
+                session: 1,
+                body: BlockBody {
+                    block: serialized(&block),
+                    txs: Vec::new(),
+                    bundle_references: Vec::new(),
+                    bundle_bodies: Vec::new(),
+                },
+            },
+            &view,
+            Instant::now(),
+            &mut NoDraw,
+            &mut out,
+        )
+        .expect("main answers");
+    });
+    assert!(
+        out.iter().any(|command| matches!(
+            command,
+            Command::Prove {
+                class: HashClass::Unsolicited,
+                ..
+            }
+        )),
+        "the first block was not sent to proof: {out:?}"
+    );
+}

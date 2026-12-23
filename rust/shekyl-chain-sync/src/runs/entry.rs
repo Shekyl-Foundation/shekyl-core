@@ -10,14 +10,14 @@
 use std::time::Instant;
 
 use shekyl_chain_rules::{
-    target_claim, AtHeight, Fault, FormAttempt, FormedHeader, HeaderView, OpenHeader, RuleSet,
+    target_claim, AtHeight, Fault, FormAttempt, FormedHeader, HeaderView, OpenHeader, RuleSet, Tip,
 };
 use shekyl_levin::MAX_BLOCK_TXS;
-use shekyl_types::{BlockCount, BlockHash, BlockHeight, Timestamp};
+use shekyl_types::{BlockHash, BlockHeight, Timestamp};
 use shekyl_wire::{Block, BlockBody, PowBlob, TxBody};
 
 use super::{retry_of, Judged, WallClock};
-use crate::branch::Pending;
+use crate::branch::{BranchView, Pending};
 use crate::model::{
     AheadOfClock, BoundArrival, CloseCause, Command, HashClass, Job, OfferedBody, Outcome,
     ProveItem, Proved, Sync,
@@ -191,17 +191,31 @@ where
         if !self.tree.contains(parent) && self.local.is_none_or(|local| local.hash != parent) {
             return self.seek_announced_ancestors(main, session, now, out);
         }
-        let parent_height = self
-            .tree
-            .placement(parent)
-            .map(|placed| placed.height)
-            .or_else(|| self.local.and_then(|local| local.height))
-            .unwrap_or(BlockHeight::ZERO);
-        let view = self.view_for(main, parent, parent_height, Pending::NONE);
-        let connecting = view
-            .tip()?
-            .map(|tip| tip.height + BlockCount::ONE)
-            .unwrap_or(BlockHeight::ZERO);
+        // The parent's height is its place in `T`, or the local tip's own
+        // height when the parent is that tip. Neither is a height to
+        // assume: a parent whose height is not known is not judged at
+        // height zero (rule 43).
+        let parent_height = match self.tree.placement(parent) {
+            Some(placed) => Some(placed.height),
+            None => self
+                .local
+                .filter(|local| local.hash == parent)
+                .and_then(|local| local.height),
+        };
+        let view = match parent_height {
+            Some(height) => self.view_for(main, parent, height, Pending::NONE),
+            // The local chain is empty and the block names no parent: it
+            // is judged on the empty chain, where no block has a height.
+            None if parent == BlockHash::NULL => BranchView::empty_main(main),
+            // A parent with no known height: this announcement cannot be
+            // judged, and it is dropped. Nothing is judged at a height this
+            // node does not hold.
+            None => return Ok(()),
+        };
+        // Zero is the value here and not a stand-in: the view has no tip
+        // only when the chain is empty, and the block that connects onto an
+        // empty chain is the block at height zero.
+        let connecting = Tip::connecting_height(view.tip()?.as_ref());
         let seed = Self::seed_of(&view, connecting)?;
         let rule = (self.rules)(connecting);
         let target = match target_claim(&view, connecting, &rule) {
