@@ -17,6 +17,7 @@
 //! say, and which it says through its own cause.
 
 use shekyl_tor_control_client::supervisor::{OnionPath, PathReading};
+use shekyl_warning::{Edge, Warning, WithAnEvent};
 
 use super::facts::TorQuiet;
 
@@ -70,8 +71,10 @@ pub(super) struct Dials {
     /// The impaired readings learned since `running_at`, when the latest
     /// reading is one.
     impaired: Option<ImpairedRun>,
-    /// The line at the last evaluation, when it stands.
-    line: Option<TorQuiet>,
+    /// The line, as the last evaluation weighed it. It ends with an event:
+    /// a working reading, a census with no peer, or a restart. Each is
+    /// something the node layer handles and evaluates after.
+    line: Warning<TorQuiet, WithAnEvent>,
 }
 
 impl Dials {
@@ -80,7 +83,7 @@ impl Dials {
             last: DialTally::default(),
             running_at: now,
             impaired: None,
-            line: None,
+            line: Warning::new(),
         }
     }
 
@@ -129,12 +132,16 @@ impl Dials {
                 },
                 latest: run.latest,
             });
-        self.line = None;
+        // A restart is said by its own line: the start's posture, or the
+        // wake's. The quiet line ends with it unsaid.
+        let _said_by_the_restart: Option<Edge> = self.line.weigh(None);
     }
 
     /// The first impaired reading's instant, while the line stands.
     fn line_since(&self) -> Option<u64> {
-        self.line.map(|TorQuiet::Unreached { since }| since)
+        self.line
+            .standing()
+            .map(|TorQuiet::Unreached { since }| *since)
     }
 
     /// Re-read the line.
@@ -147,8 +154,9 @@ impl Dials {
     /// launch). The line carries that first reading's instant, so another
     /// failed check neither takes it down nor starts its time again.
     ///
-    /// Returns `true` when the line has just begun.
-    pub(super) fn evaluate(&mut self) -> bool {
+    /// Returns the edge, when the line has just begun or ended.
+    #[must_use = "the quiet line is said when it begins and when it ends"]
+    pub(super) fn evaluate(&mut self) -> Option<Edge> {
         let line = self.impaired.and_then(|run| match self.last.census {
             TorCensus::Held { since, .. } => {
                 let from = run.first.max(since);
@@ -159,13 +167,11 @@ impl Dials {
             }
             TorCensus::Pending | TorCensus::Empty => None,
         });
-        let began = line.is_some() && self.line.is_none();
-        self.line = line;
-        began
+        self.line.weigh(line)
     }
 
     /// The line, while it stands.
     pub(super) fn line(&self) -> Option<TorQuiet> {
-        self.line
+        self.line.standing().copied()
     }
 }
