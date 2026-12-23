@@ -371,7 +371,7 @@ earliest of the session's live deadlines:
 | --- | --- | --- |
 | handshake | inbound, at adoption; `handshake_within` | close, `LevinHandshakeTimeout` (as built 2026-11-05, F5; ~~`SessionRefused`~~ is the bucket-shape refusal, not the deadline) |
 | invoke | **Amended 2026-12-22:** the session layer keeps no invoke deadline. Every request, of any command, has the link layer's reply deadline, sized by what the reply may carry (`WIRE_SIZE_SYSTEM.md` `WSZ-5`); it pauses while an owner holds a delivered message | close, `InvokeTimeout` |
-| timed sync | at establishment and after each of this session's own 1002 responses; the draw below | send a 1002 request with our `CORE_SYNC_DATA`, arm the invoke deadline |
+| timed sync | at establishment and after each of this session's own 1002 responses; the draw below | send a 1002 request with our `CORE_SYNC_DATA`; the link layer's reply deadline runs for it (the row above) |
 
 One invoke is outstanding per session at a time: the session layer never
 sends a 1002 while one is pending, and a response (S flag) with no

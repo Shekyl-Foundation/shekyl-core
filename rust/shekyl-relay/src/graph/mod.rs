@@ -281,9 +281,10 @@ pub enum NodeSync {
 ///   falling through to fluff would publish it early.
 /// - [`RelayPlan::OwnEdge`] is the first hop of a local origin whose address
 ///   a peer must not learn: the hidden stem slot's peer, or the live
-///   alternate of the origin's pin (§95.3, §98). One ordinary send. A failed
-///   write is terminal: no stem-map refresh, no second plan, no fluff.
-///   Success records `relay_method::local`.
+///   alternate of the origin's pin (§95.3, §98). One send to that one
+///   peer, with no stem-map refresh and no second plan at the door. A
+///   stem that was not sent waits under its embargo as any other does
+///   ([`Relay::wait_stem`]). Success records `relay_method::local`.
 /// - [`RelayPlan::NoOwnEdge`] is that plan with no address-hiding session
 ///   slotted, or with the origin's pin exhausted for the epoch. Send nothing
 ///   and record nothing. Refreshing the stem map cannot manufacture a

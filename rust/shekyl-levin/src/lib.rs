@@ -22,10 +22,13 @@
 //!
 //! **Wiring status.** Since the p2p remnant cutover
 //! (`P2P_3_REMNANT_CUTOVER_BRIEF.md`) this crate is the only Levin
-//! implementation in the tree: `shekyl-p2p-session` reads every socket
-//! through [`BucketReader`] and writes every message through [`notify`] /
-//! [`invoke`] / [`response`], and the ingress policy (PWD-B3 / PWD-B3a /
-//! PWD-B4, [`ingress_payload_cap`]) runs in the session's reader. The epee
+//! implementation in the tree. Since the session moved onto cells
+//! (2026-12-22, `WIRE_SIZE_SYSTEM.md` `WSZ-8` step 3) the session reads
+//! and writes through `shekyl-link` and takes from this crate the
+//! payload codecs and the command table (`LINK_COMMANDS`). The bucket
+//! framing ([`BucketReader`], [`notify`] / [`invoke`] / [`response`],
+//! [`ingress_payload_cap`]) is read only by the seam conformance harness
+//! and its goldens until they move too. The epee
 //! Levin stack (`levin_base`, `levin_protocol_handler_async`) and the
 //! `shekyl_levin_*` FFI shims over this crate were deleted with the C++
 //! host. *Records-was (2026-08-13 to 2026-11-05):* the emit side was live

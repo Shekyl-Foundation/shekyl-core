@@ -40,7 +40,7 @@ fn a_fluff_batch_is_admitted_shown_and_fluffed_to_the_other_peers() {
     assert_eq!(rig.pool.shown(), vec![id_of(&blob(1)), id_of(&blob(2))]);
     // The fluff release sits on the zone's grid: advance until it fires.
     let batch = rig.read_batch_within(&mut other, 10);
-    assert!(batch.fluff, "a fluff release is flagged fluff");
+    assert!(batch.fluff, "a fluff release arrives as a fluff notice");
     assert_eq!(batch.txs, vec![blob(1), blob(2)]);
     assert!(
         rig.quiet(&mut sender),
@@ -56,7 +56,7 @@ fn a_stem_batch_goes_to_an_outbound_successor_as_a_stem() {
     sender.inject_blocking(new_transactions(vec![blob(3)], false));
     support::wait_until("the blob was admitted", || rig.pool.admits().len() == 1);
     let batch = rig.read_batch_within(&mut successor, 1);
-    assert!(!batch.fluff, "a stem is flagged stem");
+    assert!(!batch.fluff, "a stem arrives as a stem notice");
     assert_eq!(batch.txs, vec![blob(3)]);
     assert!(
         rig.pool.shown().is_empty(),
@@ -67,8 +67,7 @@ fn a_stem_batch_goes_to_an_outbound_successor_as_a_stem() {
 }
 
 /// A node with no outbound session has no stem successor, so a stem it
-/// receives takes the retry-then-fluff fallback and goes to its other
-/// peers as a fluff. This is the designed path, taken for every stem such
+/// receives has no route and goes to its other peers as a fluff. This is the designed path, taken for every stem such
 /// a node holds; its log line is a debug line (the alpha.11 fleet: an
 /// ERROR per stem on an inbound-only node).
 #[test]
@@ -221,6 +220,37 @@ fn a_local_origin_waits_for_sync_then_leaves() {
     let batch = rig.read_batch_within(&mut successor, 1);
     assert_eq!(batch.txs, vec![blob(4)]);
     assert!(!batch.fluff, "an origin stems");
+}
+
+/// **This node's own transaction is held when no session hides its
+/// address** (`RelayPlan::NoOwnEdge`): a hidden connector is configured
+/// and the only session is a clearnet one. Nothing is sent to it, nothing
+/// is shown, and no embargo runs, because nothing was handed to anyone.
+/// This and a node that is not synchronised are the two holds; a stem
+/// that was planned and not sent is not one (`tests/carrier.rs`).
+///
+/// What edit reds this: fluff on `NoOwnEdge` in `dispatch` (it is shown),
+/// or stem it to the clearnet session (it is read there).
+#[test]
+fn a_local_origin_with_no_session_that_hides_this_node_is_held() {
+    let rig = Rig::build(Build {
+        hidden: true,
+        ..Build::default()
+    });
+    let mut clearnet = rig.outbound(1);
+    let tx = id_of(&blob(4));
+    assert!(rig.relay.relay_local(tx, blob(4)), "the owner took it");
+    thread::sleep(SETTLE);
+    assert!(
+        rig.quiet(&mut clearnet),
+        "nothing leaves on a session that shows this node's address"
+    );
+    assert!(rig.pool.shown().is_empty(), "a held origin is not shown");
+    assert_eq!(
+        rig.relay.snapshot().stem_in_flight,
+        0,
+        "nothing was handed to anyone, so no embargo runs"
+    );
 }
 
 #[test]

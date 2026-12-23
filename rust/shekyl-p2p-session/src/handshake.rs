@@ -61,8 +61,11 @@ pub(crate) const fn handshake_refused(connector: ConnectorId) -> DialEnd {
 
 /// The first bytes the peer sent are not a cell of this wire: a node on
 /// another framing, as every node before the cell layer is. This node's
-/// own close of a stream that opened. Nobody is judged by it: the peer is
-/// not banned and not scored, on an accepted connection or a dialed one.
+/// own close of a stream that opened, on a connection this node accepted.
+/// Nobody is judged by it: the peer is not banned and not scored. On a
+/// connection this node dialed the same bytes are the dialed address's
+/// refusal ([`handshake_refused`], `route::refused_end`): a failed dial of
+/// that address, which bans and scores nobody either.
 pub(crate) const fn framing_mismatch() -> DialEnd {
     DialEnd::new(
         DialFailure::local(Retry::Again, Reached::StreamOpened),

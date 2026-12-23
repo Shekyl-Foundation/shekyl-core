@@ -468,6 +468,10 @@ fn a_refused_window_is_offered_again_under_the_same_id() {
 /// A session that takes no window does not lose what waits for it: the
 /// lane opens nothing there, and the stem is still waiting, where its
 /// embargo can act on it.
+///
+/// Red edit: have a lane that was given nothing by `open` stop asking for
+/// that peer (latch the refusal in `window`). The message is then never
+/// sent when the session takes windows again.
 #[test]
 fn a_session_that_refuses_the_open_leaves_the_message_waiting() {
     let peer = id(1);

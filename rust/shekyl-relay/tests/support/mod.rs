@@ -447,6 +447,10 @@ pub struct Build {
     pub node_sync: NodeSync,
     /// Build the relay with no connector: a node with no network.
     pub offline: bool,
+    /// Configure a connector that hides this node's address beside the
+    /// clearnet one. The rig opens no session on it, so the node has a
+    /// hidden connector and no session that hides its address.
+    pub hidden: bool,
     /// Each channel's send-queue cap. A message larger than this closes
     /// the session it is sent on.
     pub send_cap: usize,
@@ -465,6 +469,7 @@ impl Default for Build {
             noise: false,
             node_sync: NodeSync::Synchronised,
             offline: false,
+            hidden: false,
             send_cap: SEND_CAP,
             draws: Draws::Seeded,
             answer_start_refill: true,
@@ -518,6 +523,8 @@ impl Rig {
             config: RelayConfig::inherited(
                 if build.offline {
                     Vec::new()
+                } else if build.hidden {
+                    vec![ConnectorId::Clearnet, ConnectorId::Tor]
                 } else {
                     vec![ConnectorId::Clearnet]
                 },

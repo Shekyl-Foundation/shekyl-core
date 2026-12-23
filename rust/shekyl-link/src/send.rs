@@ -284,7 +284,7 @@ fn push_dummy(out: &mut Vec<u8>, len: usize) {
 /// One window of a [`Paced`] message.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Piece {
-    /// The window: exactly [`Window::len`] bytes of whole cells.
+    /// The window: exactly [`Window::bytes`] bytes of whole cells.
     pub bytes: Vec<u8>,
     /// Whether the window holds the message's last cell.
     pub last: bool,

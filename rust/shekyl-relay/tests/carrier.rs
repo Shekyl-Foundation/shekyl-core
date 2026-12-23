@@ -159,9 +159,9 @@ fn a_real_transaction_rides_the_carrier_and_is_recorded_when_its_window_goes_out
 /// fluff notice whole while the stem is still unfinished, the session
 /// stays, and the stem notice then finishes whole.
 ///
-/// What edit reds this: send a stem as a 2002 in `stem` (route a stem as
-/// a fluff notice). The session then refuses the fluff while the stem is
-/// open, and the far side reads no fluff before the stem finishes.
+/// What edit reds this: encode a stem as a 2002 in `stem_notice` (route a
+/// stem as a fluff notice). The far side then reads a fluff notice where
+/// the stem notice should be.
 #[test]
 fn a_stem_notice_stays_open_while_a_fluff_notice_goes_whole() {
     let rig = carrier_rig_from(Build {

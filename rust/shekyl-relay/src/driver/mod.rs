@@ -268,7 +268,8 @@ impl Driver {
                 // channel stays armed for a later open-link occupant. The
                 // tick reaches the queue either way: a channel whose slot
                 // moved off a covered peer owes that peer its grace, and
-                // what waits for a peer that is not coming is discarded.
+                // a notice in flight to a peer that is not coming is reported
+                // not sent when that grace ends.
                 Some(_) | None => effects.push(Effect::NoiseUnbind { channel }),
             }
         }

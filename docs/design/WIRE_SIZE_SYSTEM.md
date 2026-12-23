@@ -1,6 +1,6 @@
 # Wire size system: rulings
 
-**Status: OPEN — rulings `WSZ-0`–`WSZ-8` recorded (Rick, 2026-11-20 and 2026-11-21); `WSZ-1` is provisional; every measured figure is unset. Last ruling recorded: 2026-12-22 (the share is every startable command's cap and no longer a check; K is every startable command, 9; the deadlines are read at an N-th of the link's rate, N = K + R; open messages take byte-fair turns; the lease).** The cell codec (slice 1, as of 2026-12-07, #1654) and the receive side (slice 2, as of 2026-12-21) are built in `rust/shekyl-link`. The session reads and sends through them (slice 3, as of 2026-12-23). Every measured figure is provisional. This is the running record of the round, opened 2026-11-20, that puts one link layer below messages for every connector. The cell layout and the receive-state table that implement these rulings are in [`LINK_LAYER_LAYOUT.md`](LINK_LAYER_LAYOUT.md), draft 3.
+**Status: OPEN — rulings `WSZ-0`–`WSZ-8` recorded (Rick, 2026-11-20 and 2026-11-21); `WSZ-1` is provisional; every measured figure is unset. Last ruling recorded: 2026-12-22 (the share is every startable command's cap and no longer a check; K is every startable command, 10 since the stem notice is command 2019; the request table is each command's own capacity, R = 11; the deadlines are read at an N-th of the link's rate, N = K + R; open messages take byte-fair turns; the lease).** The cell codec (slice 1, as of 2026-12-07, #1654) and the receive side (slice 2, as of 2026-12-21) are built in `rust/shekyl-link`. The session reads and sends through them (slice 3, as of 2026-12-23). Every measured figure is provisional. This is the running record of the round, opened 2026-11-20, that puts one link layer below messages for every connector. The cell layout and the receive-state table that implement these rulings are in [`LINK_LAYER_LAYOUT.md`](LINK_LAYER_LAYOUT.md), draft 3.
 
 **Identifier family:** `WSZ-`, registered at birth (rule 194) in [`IMPLEMENTATION_INDEX.md`](IMPLEMENTATION_INDEX.md) §2. `WSZ-0`–`WSZ-8` are the rulings below. `CBS-` identifiers are [`COVER_BY_SHAPE.md`](COVER_BY_SHAPE.md)'s.
 
@@ -69,7 +69,7 @@ One deadline per message, fixed at admission.
 
 - It is computed from the declared length at a floor rate, plus an allowance. Bytes arriving do not extend it.
 - A second fixed deadline, also set at admission, requires something to follow the opening cell. It is a deadline, not a measure of pace.
-- Neither clock runs while this node is the one not reading (the session's existing rule for its invoke deadline, `rust/shekyl-p2p-session/src/session.rs:306-315` at `ca7085028a`).
+- Neither clock runs while this node is the one not reading (the rule the session's invoke deadline had at `ca7085028a`, `rust/shekyl-p2p-session/src/session.rs:306-315`; the session pauses the receiver's clocks for a lease, `owners.rs`).
 - A reply uses its request's deadline. What happens to the session stays with the owner. **Amended 2026-12-06 (the §6 walk, items 6 and 7):** the session closes.
 - An expired peer-started message closes the session.
 

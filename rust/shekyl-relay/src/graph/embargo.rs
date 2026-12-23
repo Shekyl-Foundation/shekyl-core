@@ -356,9 +356,8 @@ impl Relay {
 
     /// The write of `stem` landed. Records it and arms its embargo.
     ///
-    /// [`Self::record_stem`] is the same record for a batch. Dispatch and a
-    /// carrier verdict send more than one transaction and call that. A zone
-    /// effect is one [`StemWork`], and this is its record.
+    /// [`Self::record_stem`] is the same record for a batch. Every sender
+    /// sends one [`StemWork`] at a time, and this is its record.
     pub fn commit_stem<R: RelayRng + ?Sized>(&mut self, stem: &StemWork, now: Millis, rng: &mut R) {
         self.record_stem(
             &[(stem.tx, TxBlob::clone(&stem.blob))],

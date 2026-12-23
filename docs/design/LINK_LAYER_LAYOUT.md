@@ -81,10 +81,10 @@ Checks run in the order listed. "Close" means close the session and release ever
 
 **Clocks** (neither runs while an owner holds the session's permit)
 
-The session does not read while an owner holds a delivered message. **RULED 2026-12-21 (Rick):** this is an invariant with a test, because the share rests on it (§6, item 3): the share is room for the messages a peer may have open, not for messages owners still hold. A delivered message carries the session's one permit, and the reader takes the permit before it parses. `nothing_is_parsed_while_an_owner_holds_a_message` (`rust/shekyl-p2p-session/tests/sessions/dispatch.rs`) holds it on today's reader.
+The session does not read while an owner holds a delivered message. **RULED 2026-12-21 (Rick):** this is an invariant with a test, because the share rests on it (§6, item 3): the share is room for the messages a peer may have open, not for messages owners still hold. A delivered message carries the session's one permit, and the reader takes the permit before it parses. `nothing_is_parsed_while_an_owner_holds_a_message` (`rust/shekyl-p2p-session/tests/sessions/dispatch.rs`) holds it.
 
 **The lease. RULED 2026-12-22 (Rick), built with the session on cells (`WSZ-8` step 3):**
-- The owner's `Taken` owns the delivered message's `Charge`. Holding the message's bytes is holding the session's one permit, and dropping either drops both. `SESSION_QUEUE_DEPTH` stays 1. The session pauses the receiver's clocks when it hands a lease out and resumes them when the lease drops, and the test above moves onto the lease.
+- The owner's `Taken` owns the delivered message's `Charge`. Holding the message's bytes is holding the session's one permit, and dropping either drops both. `SESSION_QUEUE_DEPTH` stays 1. The session pauses the receiver's clocks when it hands a lease out and resumes them when the lease drops; the test above is on the lease.
 - **The owner rule.** An owner keeps a lease only while it waits on local work: the pool judging a transaction batch, the store serving a request, a bundle judged against the tip. Otherwise it moves the bytes under its own bound and drops the lease, as the relay does with a batch while the node is behind. Each owner has a test of its rule.
 - **The hold time** is reported per command in the session's metrics. It is the measurement a slot per command would be reconsidered on.
 
@@ -135,7 +135,7 @@ Levin's caps are bare `u64` values compared with `min`, with `u64::MAX` standing
 
 ## 8. What is not here
 
-- The session on cells: request ids through the session and chain sync (`WSZ-8` step 3, slice 3), and Levin's deletion after it.
+- Levin's deletion (the bucket reader and the seam harness on it), after the session on cells.
 - The send scheduler and its speed-up curve.
 - The measured figures: F, the piece size, and the link's floor rate and allowance the deadlines are read at. The share and N are not among them (§5, "Clocks"; §6, item 3).
 - The memory multiple of decoding, one per command (§6, item 4).

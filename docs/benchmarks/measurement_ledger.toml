@@ -2526,8 +2526,8 @@ path_set = "tor-wake"
 
 # The link layer's deadlines (`LINK_LAYER_LAYOUT.md` §5, "Clocks"): how fast
 # a message a peer started must arrive. The link and the Tor network set
-# these times, not this tree's code. No session sends a cell yet, so nothing
-# can read them before the session moves onto cells (`WSZ-8` step 3).
+# these times, not this tree's code. The session is on cells (`WSZ-8` step 3),
+# so a fleet run can read them.
 
 [[path_set]]
 id = "link-deadlines"

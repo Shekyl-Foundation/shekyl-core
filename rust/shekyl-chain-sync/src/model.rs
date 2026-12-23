@@ -831,7 +831,7 @@ where
                 // A body span in flight stays until its answer or its
                 // deadline: the answer is still owed, and what it carries
                 // is still wanted. The session is planned under the new
-                // `H*` once it is free.
+                // `H*` when its table has room.
                 peer.bodies = crate::peer::BodySource::Open;
                 // A new `H*` is a new locator: an answer that yielded
                 // nothing from the old one says nothing about this one,
