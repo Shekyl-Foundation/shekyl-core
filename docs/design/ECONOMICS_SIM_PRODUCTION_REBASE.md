@@ -6270,6 +6270,38 @@ milli respectively. Larger groups discard fewer fractions of a milli.
 The two ROIs round to 0.0076 here. On the flat control they print as
 0.0347 and 0.0346.
 
+### 5.44 Outside values and the market-holder floor (2026-12-23)
+
+**Predictions before regeneration.** At `ed1d6b83d4`, the audit in
+[the census](ECONOMICS_SIM_INPUTS.md#outside-value-audit-before-removal)
+identifies both removed measures and independent measures in the same
+reports. Compare the latter before and after the change.
+
+- The differential's 11 records will change principal and weighted stake.
+  I expect no change to the volume windows, emission, split, burn, supply
+  or neutral milestones. The fixture still exercises a nonzero principal.
+- I expect unchanged final output, archive size and closed-shard counts for
+  all nine traffic histories in each of four stage-2 fixtures. I expect
+  the 12 A2 classes per fixture to retain their work, shares and rewards.
+  The A5 slash probabilities and waiting times should also hold.
+- With all other inputs fixed, removing the attacker's carry can only
+  raise or preserve the return on positive spending. The 2% annual
+  sensitivity should reproduce the old sole-server return. A response
+  conditional on free entry can move separately.
+- Removing onset should leave all 208 ESR-10 summary rows' fees and
+  traffic measures unchanged across the full and two nightly fixtures.
+  The ten EI-6 fixed-year miner series per fixture should hold as well.
+- I expect the registered L11 and L13 pins to hold. The coupled 2%
+  reservation sensitivity should reproduce the old exit condition.
+  Lowering it to zero can only weaken the exit condition for a fixed
+  portfolio and revenue. Competition makes later holdings ambiguous.
+- For balanced entry, one missing seat from three complete copies leaves
+  one shard below the floor and a minimum of two. Exactly three copies
+  gives zero margin and no reliance. One extra seat gives no minimum
+  margin on a multi-shard archive until every shard gains another copy.
+  Without entrants every eligible shard is below the floor and earnings
+  per held GB-year are undefined.
+
 ## 6. The staking sim — the plan for staking, checked against what is built (a separate PR)
 
 **The check half landed 2026-11-08** (EUP-3, branch
