@@ -434,6 +434,12 @@ impl Dial for Loopback {
     }
 }
 
+/// The id of a session's first message. A session's ids count up from 1,
+/// and on a session this node dialed the first message is its handshake
+/// request, so a far side that answers before it reads the request
+/// answers this id.
+pub const FIRST_ID: u32 = 1;
+
 /// The far side's message ids: one counter for every wire a test opens,
 /// which keeps each session's ids distinct and counting up, as a node's
 /// are.
