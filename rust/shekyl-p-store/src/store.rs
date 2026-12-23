@@ -14,6 +14,7 @@ use redb::backends::InMemoryBackend;
 use redb::{Database, ReadableDatabase, ReadableTable, TableDefinition};
 use shekyl_chacha::{seal, KEY_SIZE, NONCE_SIZE};
 use shekyl_crypto_hash::cshake256_32;
+use shekyl_os_account::private_file::{self, Access, CreateError};
 use shekyl_types::ShardId;
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
@@ -83,6 +84,48 @@ pub fn derive_store_key(file_kek: &[u8; KEY_SIZE]) -> StoreKey {
     StoreKey(cshake256_32(STORE_AEAD_CUSTOMIZATION, file_kek))
 }
 
+/// Create the tables and the verifier: a new store's fill
+/// (`shekyl_store_image`). Called only for a store with no table: a reopen
+/// must not rewrite the cell under the same nonce.
+fn make_tables(db: &Database, key: &StoreKey) -> Result<(), StoreError> {
+    let txn = db.begin_write()?;
+    let _ = txn.open_table(SHARDS)?;
+    let _ = txn.open_table(CHUNKS)?;
+    {
+        let mut meta = txn.open_table(META)?;
+        meta.insert(SCHEMA_CELL, SCHEMA_VERSION)?;
+    }
+    {
+        let mut check = txn.open_table(KEY_CHECK)?;
+        let sealed = seal(
+            key.as_bytes(),
+            &KEY_CHECK_NONCE,
+            KEY_CHECK_AAD,
+            KEY_CHECK_PLAINTEXT,
+        );
+        check.insert(KEY_CHECK_CELL, sealed.as_slice())?;
+    }
+    txn.commit()?;
+    Ok(())
+}
+
+/// Open the store's file, which is there. A file that is not a redb
+/// database is [`StoreError::NotAStore`]; redb refuses it before it writes
+/// anything.
+fn open_file(path: &Path) -> Result<Database, StoreError> {
+    match Database::open(path) {
+        Err(redb::DatabaseError::Storage(redb::StorageError::Io(why)))
+            if why.kind() == std::io::ErrorKind::InvalidData =>
+        {
+            Err(StoreError::NotAStore {
+                path: path.to_path_buf(),
+                why: why.to_string(),
+            })
+        }
+        opened => Ok(opened?),
+    }
+}
+
 /// The store: fill, refill, erase, and the serving reads.
 ///
 /// Not `Clone` and not shared: one owner holds it, and the file is closed
@@ -97,9 +140,18 @@ pub struct BodyStore {
 }
 
 impl BodyStore {
-    /// Open or create the store at `path` under `key`.
+    /// Open the store at `path` under `key`, making it first when nothing
+    /// is there.
     ///
-    /// An existing file is checked before any write: the schema byte,
+    /// A new store is built in memory and put in place in one step, mode
+    /// `0600` on Unix like the wallet's own files, so the path is absent or
+    /// holds a whole store whatever stops the process. The file there is
+    /// opened, never created: one that is not a redb database is
+    /// [`StoreError::NotAStore`] and left as it is. One redb made that holds
+    /// no table yet (a build before this one stopped before its first
+    /// commit) holds nothing, and its tables are made as a new store's are.
+    ///
+    /// An existing store is checked before any write: the schema byte,
     /// then a cell sealed under `key`. A missing cell or a failed open
     /// is [`StoreError::KeyRejected`]. Pre-genesis, delete the file and
     /// reopen; there is no migration.
@@ -108,18 +160,41 @@ impl BodyStore {
     ///
     /// [`StoreError::Schema`] if an existing file's version cell is not
     /// [`SCHEMA_VERSION`]; [`StoreError::KeyRejected`] if that file was
-    /// not sealed under `key`; [`StoreError::Backend`] on I/O.
+    /// not sealed under `key`; [`StoreError::NotAStore`] for a file redb
+    /// does not read as a database; [`StoreError::Create`] when the new
+    /// file cannot be put in place; [`StoreError::Backend`] on I/O.
     pub fn open(path: impl AsRef<Path>, key: StoreKey) -> Result<Self, StoreError> {
-        let existed = path.as_ref().exists();
-        let db = Database::create(path)?;
-        let store = Self { db, key };
-        if existed {
+        let path = path.as_ref();
+        if !private_file::created_file(path).map_err(StoreError::Create)? {
+            let bytes = shekyl_store_image::new_store_bytes(&redb::Builder::new(), |db| {
+                make_tables(db, &key)
+            })?;
+            match private_file::create_whole(path, &bytes, Access::Private) {
+                // `Unconfirmed` is Windows alone: the store is in place, and
+                // its survival of a power loss now is not confirmed.
+                // `Exists`: another opener made it first; open what is there.
+                Ok(_) | Err(CreateError::Exists(_)) => {}
+                Err(CreateError::Commit(e)) => return Err(StoreError::Create(e)),
+            }
+        }
+        let store = Self {
+            db: open_file(path)?,
+            key,
+        };
+        if store.holds_a_table()? {
             store.check_schema()?;
             store.check_key()?;
         } else {
-            store.init_tables()?;
+            make_tables(&store.db, &store.key)?;
         }
         Ok(store)
+    }
+
+    /// Whether the store holds any table. A database redb made whose first
+    /// commit never landed holds none.
+    fn holds_a_table(&self) -> Result<bool, StoreError> {
+        let txn = self.db.begin_read()?;
+        Ok(txn.list_tables()?.next().is_some() || txn.list_multimap_tables()?.next().is_some())
     }
 
     /// In-memory store for tests and fixtures.
@@ -130,7 +205,7 @@ impl BodyStore {
     pub fn open_ephemeral(key: StoreKey) -> Result<Self, StoreError> {
         let db = Database::builder().create_with_backend(InMemoryBackend::new())?;
         let store = Self { db, key };
-        store.init_tables()?;
+        make_tables(&store.db, &store.key)?;
         Ok(store)
     }
 
@@ -315,30 +390,6 @@ impl BodyStore {
             _ => Err(StoreError::KeyRejected),
         }
     }
-
-    /// Create the tables and the verifier. Called only for a new file:
-    /// a reopen must not rewrite the cell under the same nonce.
-    fn init_tables(&self) -> Result<(), StoreError> {
-        let txn = self.db.begin_write()?;
-        let _ = txn.open_table(SHARDS)?;
-        let _ = txn.open_table(CHUNKS)?;
-        {
-            let mut meta = txn.open_table(META)?;
-            meta.insert(SCHEMA_CELL, SCHEMA_VERSION)?;
-        }
-        {
-            let mut check = txn.open_table(KEY_CHECK)?;
-            let sealed = seal(
-                self.key.as_bytes(),
-                &KEY_CHECK_NONCE,
-                KEY_CHECK_AAD,
-                KEY_CHECK_PLAINTEXT,
-            );
-            check.insert(KEY_CHECK_CELL, sealed.as_slice())?;
-        }
-        txn.commit()?;
-        Ok(())
-    }
 }
 
 #[cfg(feature = "test-tamper")]
@@ -477,6 +528,129 @@ mod key_check_tests {
         }
         let opened = BodyStore::open(&path, StoreKey::from_bytes([0x5a; 32]));
         assert!(matches!(opened, Err(StoreError::KeyRejected)));
+    }
+}
+
+#[cfg(test)]
+mod creation_tests {
+    use super::*;
+
+    const FILE: &str = "p.store";
+
+    fn key() -> StoreKey {
+        StoreKey::from_bytes([0x5a; KEY_SIZE])
+    }
+
+    /// The store at `path` is whole and sealed under [`key`]: it reopens
+    /// under that key and refuses another.
+    fn assert_sealed_under_the_key(path: &Path, what: &str) {
+        drop(BodyStore::open(path, key()).unwrap_or_else(|e| panic!("{what}, again: {e}")));
+        assert!(
+            matches!(
+                BodyStore::open(path, StoreKey::from_bytes([0xa5; KEY_SIZE])),
+                Err(StoreError::KeyRejected)
+            ),
+            "{what}: another key opened it"
+        );
+    }
+
+    /// A file that is not a store, empty, zero-filled or anything else, is
+    /// refused as not a store and left byte-identical. Red edit: drop the
+    /// `InvalidData` arm of `open_file`, and it is a backend fault.
+    #[test]
+    fn a_file_that_is_not_a_store_is_refused_and_left_as_it_is() {
+        for bytes in [Vec::new(), b"never a store".to_vec(), vec![0; 73_728]] {
+            let dir = tempfile::tempdir().expect("dir");
+            let path = dir.path().join(FILE);
+            std::fs::write(&path, &bytes).expect("the file");
+            let refused = BodyStore::open(&path, key())
+                .err()
+                .unwrap_or_else(|| panic!("{} bytes that are no store opened", bytes.len()));
+            assert!(
+                matches!(&refused, StoreError::NotAStore { path: named, .. } if *named == path),
+                "{refused:?}"
+            );
+            assert!(refused.to_string().contains(FILE), "{refused}");
+            assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        }
+    }
+
+    /// A database redb made whose first commit never landed holds no table,
+    /// and it opens as a new store, sealed under the key it is opened with.
+    /// Red edit: check the schema whatever the store holds, and it is
+    /// refused as schema 0.
+    #[test]
+    fn a_database_with_no_table_opens_as_a_new_store() {
+        let dir = tempfile::tempdir().expect("dir");
+        let path = dir.path().join(FILE);
+        drop(Database::create(&path).expect("an empty database"));
+        drop(BodyStore::open(&path, key()).expect("opens"));
+        assert_sealed_under_the_key(&path, "an empty database");
+    }
+
+    /// What a first open stopped at each step of its create leaves, and the
+    /// next open: it opens a store sealed under its key and leaves nothing
+    /// beside it. Red edit: test only that the path exists instead of
+    /// `created_file`, and the second name stays.
+    #[test]
+    fn an_open_after_a_stop_at_any_step_of_the_create_opens_a_whole_store() {
+        use shekyl_os_account::private_file::Create;
+        let whole = shekyl_store_image::new_store_bytes(&redb::Builder::new(), |db| {
+            make_tables(db, &key())
+        })
+        .expect("a new store's bytes");
+        let half = &whole[..whole.len() / 2];
+        let staged = |dir: &Path| private_file::staged_file::<Create>(&dir.join(FILE));
+        type Leave<'a> = Box<dyn Fn(&Path) + 'a>;
+        let mut left: Vec<(&str, Leave<'_>)> = vec![
+            ("nothing", Box::new(|_| {})),
+            (
+                "an empty staged file",
+                Box::new(|dir| private_file::write_private(&staged(dir), &[]).unwrap()),
+            ),
+            (
+                "a part-written staged file",
+                Box::new(|dir| private_file::write_private(&staged(dir), half).unwrap()),
+            ),
+            (
+                "a whole staged file",
+                Box::new(|dir| private_file::write_private(&staged(dir), &whole).unwrap()),
+            ),
+            (
+                "the store",
+                Box::new(|dir| private_file::write_private(&dir.join(FILE), &whole).unwrap()),
+            ),
+        ];
+        if cfg!(unix) {
+            left.push((
+                "the store under both names",
+                Box::new(|dir| {
+                    private_file::write_private(&dir.join(FILE), &whole).unwrap();
+                    std::fs::hard_link(dir.join(FILE), staged(dir)).unwrap();
+                }),
+            ));
+        }
+        for (what, leave) in left {
+            let dir = tempfile::tempdir().expect("dir");
+            leave(dir.path());
+            let path = dir.path().join(FILE);
+            drop(BodyStore::open(&path, key()).unwrap_or_else(|e| panic!("{what}: {e}")));
+            assert!(!staged(dir.path()).exists(), "{what}: a staged file stayed");
+            assert_sealed_under_the_key(&path, what);
+        }
+    }
+
+    /// A new store is the account's alone, mode `0600`, as the wallet's own
+    /// files are. Red edit: create it with `Access::Default`.
+    #[cfg(unix)]
+    #[test]
+    fn a_new_store_is_the_accounts_alone() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().expect("dir");
+        let path = dir.path().join(FILE);
+        drop(BodyStore::open(&path, key()).expect("made"));
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
     }
 }
 
