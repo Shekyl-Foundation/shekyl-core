@@ -92,10 +92,9 @@ fn one_relay_or_two_lines_leave_the_blocked_wording() {
     assert!(said_of(&status).contains("Check the date and time on the computer it runs on, then"));
 }
 
-/// The evidence must stand inside one window: lines from one stretch do not
-/// pair with relays from another, and evidence that ages out lets the
-/// blocked link speak again. Holding evidence for the whole bootstrap fails
-/// this.
+/// The evidence must stand inside one window to name the clock: lines from
+/// one stretch do not pair with relays from another. Counting lines and
+/// relays across the bootstrap fails this.
 #[test]
 fn evidence_pairs_only_inside_the_window() {
     let window = policy().clock_evidence_within;
@@ -108,7 +107,16 @@ fn evidence_pairs_only_inside_the_window() {
         closed(&mut core, n, late);
     }
     assert_eq!(core.status().cause, Cause::None, "the lines aged out");
+}
 
+/// Once named, the clock stands for the rest of the bootstrap: Tor's
+/// certificate lines slowing past the window do not make it a blocked link
+/// (F-3, the clock guest of 2026-12-21: the clock named at 02:30:33Z, then
+/// `outbound-blocked` from 02:31:40Z; Rick, 2026-12-23). Letting the
+/// evidence age out of the name fails this.
+#[test]
+fn a_named_clock_stands_past_the_window() {
+    let window = policy().clock_evidence_within;
     let mut core = bootstrapping();
     for _ in 0..3 {
         core.on(Input::CertificateOutOfDate, secs(1));
@@ -117,8 +125,103 @@ fn evidence_pairs_only_inside_the_window() {
         closed(&mut core, n, secs(2));
     }
     assert_eq!(core.status().cause, Cause::CertificatesOutOfDate);
-    core.on(Input::ExternalBlocked, late);
-    assert_eq!(core.status().cause, Cause::ExternalBlocked, "aged out");
+    let late = secs(2) + duration_ns(window);
+    let blocked = core.on(Input::ExternalBlocked, late);
+    let unreachable = core.on(Input::DirectoryUnreachable, late + secs(600));
+    assert_eq!(
+        core.status().cause,
+        Cause::CertificatesOutOfDate,
+        "past the window"
+    );
+    assert!(
+        !blocked.actions().contains(&Action::Announce)
+            && !unreachable.actions().contains(&Action::Announce),
+        "nothing said for one fault: {}",
+        said(&core)
+    );
+}
+
+/// Setting the clock right is a jump, and a link still blocked after it is
+/// its own fault: Tor's `CLOCK_JUMPED` ends the certificates' hold, and the
+/// lines logged on the old clock are dropped, so the next block is named
+/// at once, inside what was their window. Keeping the hold past a jump, or
+/// letting the old lines hold the block off, fails this.
+#[test]
+fn a_jump_ends_the_named_clock() {
+    let mut core = bootstrapping();
+    for _ in 0..3 {
+        core.on(Input::CertificateOutOfDate, secs(1));
+    }
+    for n in 1..=3 {
+        closed(&mut core, n, secs(2));
+    }
+    assert_eq!(core.status().cause, Cause::CertificatesOutOfDate);
+    core.on(Input::ClockJumped, secs(5));
+    core.on(Input::ExternalBlocked, secs(6));
+    assert_eq!(
+        core.status().cause,
+        Cause::ExternalBlocked,
+        "after the jump"
+    );
+}
+
+/// The certificates' full count again after a jump means the clock is still
+/// wrong (a jump that did not set it right): the clock owns the bootstrap
+/// again, and a block past the new window does not take it. Not said a
+/// second time. Leaving the hold yielded once the clock is named fails this.
+#[test]
+fn the_count_again_after_a_jump_holds_again() {
+    let window = policy().clock_evidence_within;
+    let mut core = bootstrapping();
+    for _ in 0..3 {
+        core.on(Input::CertificateOutOfDate, secs(1));
+    }
+    for n in 1..=3 {
+        closed(&mut core, n, secs(2));
+    }
+    core.on(Input::ClockJumped, secs(5));
+    let mut heard = Vec::new();
+    for _ in 0..3 {
+        if core
+            .on(Input::CertificateOutOfDate, secs(10))
+            .actions()
+            .contains(&Action::Announce)
+        {
+            heard.push(said(&core));
+        }
+    }
+    for n in 4..=6 {
+        if closed_step(&mut core, n, secs(11))
+            .actions()
+            .contains(&Action::Announce)
+        {
+            heard.push(said(&core));
+        }
+    }
+    assert!(heard.is_empty(), "said again: {heard:#?}");
+    core.on(Input::ExternalBlocked, secs(11) + duration_ns(window));
+    assert_eq!(core.status().cause, Cause::CertificatesOutOfDate);
+}
+
+/// A jump yields Tor's own skew report too. The certificates' full count
+/// after the jump means the clock is still wrong, so the report's cause
+/// holds again past the window. Fails if the count again re-holds only a
+/// clock the certificates named.
+#[test]
+fn the_count_again_after_a_jump_holds_a_reported_skew() {
+    let window = policy().clock_evidence_within;
+    let skew = ReportedSkew::Measured(259_200);
+    let mut core = bootstrapping();
+    core.on(Input::ClockSkew { skew }, secs(1));
+    core.on(Input::ClockJumped, secs(5));
+    for _ in 0..3 {
+        core.on(Input::CertificateOutOfDate, secs(10));
+    }
+    for n in 1..=3 {
+        closed(&mut core, n, secs(11));
+    }
+    core.on(Input::ExternalBlocked, secs(11) + duration_ns(window));
+    assert_eq!(core.status().cause, Cause::ClockSkew { skew });
 }
 
 /// Tor's own `CLOCK_SKEW` carries the offset; the certificates' evidence
