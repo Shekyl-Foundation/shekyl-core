@@ -386,6 +386,55 @@ async fn a_stake_is_saved_at_once_and_funded_when_its_shards_are_held() {
     stake.shutdown().await;
 }
 
+/// The funding step says how long it took, part by part, and how many inputs
+/// it spent: the stake engine's longest step (`OW-R2`) is read off a staker's
+/// own log, on whatever device it runs.
+///
+/// Red edit: drop the `tracing::info!` from [`StakeEngine::fund`].
+#[tokio::test(start_paused = true)]
+async fn the_funding_step_logs_its_time_and_inputs() {
+    #[derive(Clone, Default)]
+    struct Log(Arc<Mutex<Vec<u8>>>);
+    impl std::io::Write for Log {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().expect("log").extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let log = Log::default();
+    let writer = log.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::INFO)
+        .with_ansi(false)
+        .with_writer(move || writer.clone())
+        .finish();
+    // This test's runtime has one thread, so the stake engine's handler runs
+    // on the thread the subscriber is set on.
+    let _subscriber = tracing::subscriber::set_default(subscriber);
+    tracing::callsite::rebuild_interest_cache();
+
+    let wallet = Wallet::new();
+    let stake = spawn_over(&[0, 1], &[], None);
+    request(&stake, &wallet).await.expect("saved");
+    until_closed(&stake).await;
+    assert_eq!(wallet.steps(), FUNDED);
+    stake.shutdown().await;
+
+    let said = String::from_utf8(log.0.lock().expect("log").clone()).expect("text");
+    let line = said
+        .lines()
+        .find(|line| line.contains("the stake's funding step is done"))
+        .unwrap_or_else(|| panic!("the funding step is logged: {said}"));
+    for field in ["build_ms=", "saves_ms=", "submit_ms=", "total_ms="] {
+        assert!(line.contains(field), "{field} in {line}");
+    }
+    // The fake build's bytes are one coinbase: one input.
+    assert!(line.contains("inputs=1"), "{line}");
+}
+
 /// A node whose chain has no block past the reorg depth: a sweep finishes
 /// with nothing to scan.
 struct NothingFinal;

@@ -37,6 +37,7 @@
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
+use std::time::Instant;
 
 use kameo::actor::{ActorRef, WeakActorRef};
 use kameo::message::{Context, Message};
@@ -338,6 +339,7 @@ impl StakeEngine {
         stake: UnfundedStake,
         terms: FundingTerms,
     ) -> GatherNext {
+        let started = Instant::now();
         let persona = stake.persona;
         if terms.needed > stake.amount {
             // The owner approved less than it needs now: nothing is sent
@@ -374,6 +376,7 @@ impl StakeEngine {
 
         let _foreground = services.foreground();
         let destination = self.payment_destination_of(stake.p_slot);
+        let building = Instant::now();
         let funding = match services.build_funding(destination, stake.amount).await {
             Ok(funding) => funding,
             Err(StakeError::FundingBuild(SendError::InsufficientFunds { .. })) => {
@@ -383,9 +386,12 @@ impl StakeEngine {
             }
             Err(e) => return self.wait_on_error("building the funding", &e),
         };
+        let built = building.elapsed();
+        let saving = Instant::now();
         let recorded = self
             .record_funding(services, stake, &funding, terms.claimed, funded_through)
             .await;
+        let saved = saving.elapsed();
         match recorded {
             Ok(true) => {}
             Ok(false) => {
@@ -398,7 +404,17 @@ impl StakeEngine {
             }
         }
         let funding_tx = canonical_tx_id(&funding.tx_bytes);
-        match services.send_funding(persona, &funding, funding_tx).await {
+        let submitting = Instant::now();
+        let sent = services.send_funding(persona, &funding, funding_tx).await;
+        tracing::info!(
+            inputs = funding_inputs(&funding.tx_bytes),
+            build_ms = built.as_millis(),
+            saves_ms = saved.as_millis(),
+            submit_ms = submitting.elapsed().as_millis(),
+            total_ms = started.elapsed().as_millis(),
+            "staking: the stake's funding step is done"
+        );
+        match sent {
             FundingSent::Sent => {}
             // Nothing reached the persona: no drain is owed and the slot
             // retires (SV-Q2). The outcome says so.
@@ -467,6 +483,12 @@ impl StakeEngine {
             Err(e) => self.wait_on_error("ending the stake", &e),
         }
     }
+}
+
+/// How many inputs a built funding spends: the proof's cost grows with it, so
+/// the funding step's time is read against it.
+fn funding_inputs(tx_bytes: &[u8]) -> usize {
+    shekyl_wire::Transaction::from_bytes(tx_bytes).map_or(0, |tx| tx.prefix.inputs.len())
 }
 
 /// What a stake waits for after `error`.

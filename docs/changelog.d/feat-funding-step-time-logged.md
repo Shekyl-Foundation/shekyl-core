@@ -1,0 +1,1 @@
+- **A staking wallet logs how long each stake's funding took.** At the `info` log level, the wallet writes one line per funding: the time spent building it, saving it and sending it, the total, and how many inputs it spent. While a funding is being built and sent, the staking engine does nothing else, so this line shows how long its other work may wait.
