@@ -165,6 +165,11 @@ pub(crate) struct TickEvidence<'a> {
     pub(crate) funding: &'a BTreeMap<GlobalOutputIndex, FundingPlace>,
     /// Personas the sealed scan has durably retired.
     pub(crate) retired: &'a BTreeSet<PCanonicalId>,
+    /// The slots whose live funding holds a coin of their persona's own. A
+    /// slashed exit's slot is drained once it is in none of them; a coin
+    /// anyone else sent holds no slot (`MARKET_STAKE_ENTRY.md` SL-D13,
+    /// condition 3).
+    pub(crate) own_coin_slots: &'a BTreeSet<PSlot>,
 }
 
 /// The sweep-facing seam for the end-of-sweep dispatch tick: the driving
@@ -566,6 +571,7 @@ impl<S: PendingSealStore, T: SealedBroadcast, G: BondPlanSigner> DispatchTick
         report_plan_endings(&self.signer, &plan.plans).await;
         let tick_outcome = TickOutcome {
             retire: plan.plans.drained.clone(),
+            retire_slashed: plan.plans.drained_slashed.clone(),
         };
 
         // -- Phase 3: sign a due stake (outside the pending lock) -------------

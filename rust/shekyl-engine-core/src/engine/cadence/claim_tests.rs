@@ -816,3 +816,39 @@ fn not_taken() -> crate::engine::transaction_submitter::BroadcastSubmitError {
     }
     .into()
 }
+
+/// A stopped persona found slashed to zero claims while its two coins are
+/// still owed back and no drain is in flight, so every claim owed it is sent
+/// before the drain spends those coins (`MARKET_STAKE_ENTRY.md` SL-D13, build
+/// condition 1). Once the drain is sealed, or its coins are gone, it claims no
+/// more, though the scan still holds its bond post. A bonded persona with no
+/// finding claims as it did. Red edit: drop the finding from
+/// `stopped_claimant`, and a drained slashed persona is a claimant for good.
+#[test]
+fn a_persona_found_slashed_claims_until_its_drain_is_sent() {
+    let id = PCanonicalId::from_bytes([1; 32]);
+    let slot = PSlot::from_raw(5);
+    let live: BTreeSet<PCanonicalId> = [id].into();
+    let mut found = shekyl_engine_state::PendingPostBlock::empty();
+    assert!(found.note_slashed_exit(shekyl_engine_state::SlashedExit {
+        p_slot: slot,
+        persona: id,
+        noted_at: shekyl_types::BlockHeight::from_raw(4_000),
+    }));
+
+    let with_coins = pooled(&[id], &[], &[5]);
+    assert!(stopped_claimant(
+        &live,
+        &with_coins,
+        Some(&found),
+        slot,
+        &id
+    ));
+
+    let drained = pooled(&[id], &[], &[]);
+    assert!(!stopped_claimant(&live, &drained, Some(&found), slot, &id));
+    assert!(
+        stopped_claimant(&live, &drained, None, slot, &id),
+        "with no finding, a bonded persona still claims"
+    );
+}

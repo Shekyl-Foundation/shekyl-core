@@ -501,6 +501,7 @@ async fn tick(driver: &mut TestDriver, tip: u64) {
                 scanned_through: None,
                 funding: &BTreeMap::new(),
                 retired: &BTreeSet::new(),
+                own_coin_slots: &std::collections::BTreeSet::new(),
             },
             &CancellationToken::new(),
         )
@@ -532,6 +533,7 @@ async fn tick_with(
                 scanned_through: Some(shekyl_types::BlockHeight::from_raw(scanned_through)),
                 funding: &BTreeMap::new(),
                 retired: &BTreeSet::new(),
+                own_coin_slots: &std::collections::BTreeSet::new(),
             },
             &CancellationToken::new(),
         )
@@ -587,6 +589,7 @@ async fn failed_seal_sends_nothing() {
                 scanned_through: None,
                 funding: &BTreeMap::new(),
                 retired: &BTreeSet::new(),
+                own_coin_slots: &std::collections::BTreeSet::new(),
             },
             &CancellationToken::new(),
         )
@@ -815,6 +818,7 @@ async fn confirmation_retires_bytes_and_reservation_in_one_seal() {
                 scanned_through: None,
                 funding: &BTreeMap::new(),
                 retired: &BTreeSet::new(),
+                own_coin_slots: &std::collections::BTreeSet::new(),
             },
             &CancellationToken::new(),
         )
@@ -927,6 +931,7 @@ async fn a_bond_post_confirmation_never_retires_a_reservation_observed_record() 
                 scanned_through: None,
                 funding: &BTreeMap::new(),
                 retired: &BTreeSet::new(),
+                own_coin_slots: &std::collections::BTreeSet::new(),
             },
             &CancellationToken::new(),
         )
@@ -976,6 +981,7 @@ async fn a_settled_reservation_retires_the_claim_the_drain_and_the_release() {
                 scanned_through: None,
                 funding: &BTreeMap::new(),
                 retired: &BTreeSet::new(),
+                own_coin_slots: &std::collections::BTreeSet::new(),
             },
             &CancellationToken::new(),
         )
@@ -1096,6 +1102,7 @@ async fn a_stalled_claim_drain_and_release_on_one_persona_all_alarm() {
                 scanned_through: None,
                 funding: &BTreeMap::new(),
                 retired: &BTreeSet::new(),
+                own_coin_slots: &std::collections::BTreeSet::new(),
             },
             &CancellationToken::new(),
         )
@@ -1228,6 +1235,7 @@ async fn settling_a_claim_leaves_still_stuck_drain_and_release_alarms_marked() {
                 scanned_through: None,
                 funding: &BTreeMap::new(),
                 retired: &BTreeSet::new(),
+                own_coin_slots: &std::collections::BTreeSet::new(),
             },
             &CancellationToken::new(),
         )
@@ -1255,6 +1263,7 @@ async fn settling_a_claim_leaves_still_stuck_drain_and_release_alarms_marked() {
                 scanned_through: None,
                 funding: &BTreeMap::new(),
                 retired: &BTreeSet::new(),
+                own_coin_slots: &std::collections::BTreeSet::new(),
             },
             &CancellationToken::new(),
         )
@@ -1305,6 +1314,7 @@ async fn settling_a_claim_leaves_still_stuck_drain_and_release_alarms_marked() {
                 scanned_through: None,
                 funding: &BTreeMap::new(),
                 retired: &BTreeSet::new(),
+                own_coin_slots: &std::collections::BTreeSet::new(),
             },
             &CancellationToken::new(),
         )

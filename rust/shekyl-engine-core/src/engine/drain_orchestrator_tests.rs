@@ -145,6 +145,48 @@ fn an_exit_drain_never_spends_part_of_the_pair() {
     ));
 }
 
+/// A fully slashed persona's witness exists only once its finding is saved
+/// (the slash final at the wallet's reorg depth), and its drain spends
+/// exactly its two coins: the change and the last reward, beside a
+/// stranger's coins worth more (`MARKET_STAKE_ENTRY.md` SL-D13, "The exit
+/// drain spends exactly two inputs"). The drain pays the principal whatever
+/// its witness: the destination is the wallet's own primary address
+/// (`drain_dispatch`). Red edit: mint the witness from the scan's bond posts
+/// rather than the saved finding, and a persona whose slash a reorg can still
+/// revert is drained.
+#[test]
+fn a_fully_slashed_personas_drain_spends_its_change_and_last_reward() {
+    use shekyl_engine_state::SlashedExit;
+    use shekyl_types::PSlot;
+
+    let id = PCanonicalId::from_bytes([1; 32]);
+    let claims = || NoClaimOwed::for_test(PSlot::from_raw(0));
+    let mut block = PendingPostBlock::empty();
+    assert!(
+        NoExitOwed::for_slashed(&block, id, claims()).is_none(),
+        "no finding, no witness"
+    );
+    assert!(block.note_slashed_exit(SlashedExit {
+        p_slot: PSlot::from_raw(0),
+        persona: id,
+        noted_at: BlockHeight::from_raw(95),
+    }));
+    let slashed = NoExitOwed::for_slashed(&block, id, claims()).expect("the finding");
+    assert!(slashed.names(PSlot::from_raw(0), &id));
+    assert!(
+        NoExitOwed::for_slashed(&block, PCanonicalId::from_bytes([2; 32]), claims()).is_none(),
+        "another persona's finding is not this one's"
+    );
+
+    let records = [
+        sent_by_a_stranger(3, 9_000),
+        mature(10, 40),
+        funding_record(0, 11, 90, 60, MintLineageOutput::EmissionReward),
+        sent_by_a_stranger(20, 9_000),
+    ];
+    assert_eq!(swept(&records, &slashed, &[]).expect("a pair"), [10, 11]);
+}
+
 /// An ended plan returns the funding its own transaction paid. That coin has
 /// the same lineage as a stranger's: only its index tells them apart. Until it
 /// is spendable there is nothing to send back.

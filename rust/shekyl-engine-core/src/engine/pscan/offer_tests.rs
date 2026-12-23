@@ -234,6 +234,7 @@ async fn a_refusal_that_could_not_be_saved_is_written_without_sending_again() {
                 scanned_through: None,
                 funding: &BTreeMap::new(),
                 retired: &BTreeSet::new(),
+                own_coin_slots: &std::collections::BTreeSet::new(),
             },
             &CancellationToken::new(),
         )
@@ -377,6 +378,7 @@ async fn an_answer_goes_with_its_settled_record() {
                     scanned_through: None,
                     funding: &BTreeMap::new(),
                     retired: &BTreeSet::new(),
+                    own_coin_slots: &std::collections::BTreeSet::new(),
                 },
                 &CancellationToken::new(),
             )

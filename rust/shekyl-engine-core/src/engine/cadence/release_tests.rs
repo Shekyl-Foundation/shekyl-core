@@ -609,3 +609,384 @@ async fn an_observed_exit_returns_the_funds() {
     assert_eq!(s.quiet, None, "the funded pool's sweep is owed");
     assert!(s.warned.is_empty(), "a node that cannot price it is a wait");
 }
+
+// ---- A fully slashed persona (SL-D13, "exits with no release") ----
+
+fn hash(b: u8) -> shekyl_types::BlockHash {
+    shekyl_types::BlockHash::from_bytes([b; 32])
+}
+
+fn anchor(height: u64, b: u8) -> ChainAnchor {
+    ChainAnchor {
+        height: BlockHeight::from_raw(height),
+        hash: hash(b),
+    }
+}
+
+/// A wallet synced to `tip` whose reorg window holds `blocks`.
+fn ledger(tip: u64, blocks: &[(u64, u8)]) -> LedgerSnapshot {
+    LedgerSnapshot {
+        synced_height: Some(BlockHeight::from_raw(tip)),
+        reorg_blocks: shekyl_engine_state::ReorgBlocks {
+            blocks: blocks
+                .iter()
+                .map(|&(h, b)| (BlockHeight::from_raw(h), hash(b)))
+                .collect(),
+        },
+    }
+}
+
+/// The window of a wallet at `tip`, every block hashed `b`.
+fn window(from: u64, tip: u64, b: u8) -> Vec<(u64, u8)> {
+    (from..=tip).map(|h| (h, b)).collect()
+}
+
+const DEPTH: BlockCount = shekyl_engine_state::MIN_REORG_DEPTH;
+
+/// A zero record is not a fault: its wait lifts as blocks arrive, so the leg
+/// looks again on the next advance (Rick, 2026-12-23: `NothingToRelease` is
+/// no longer retried as a fault). Red edit: drop the arm from `next_look`,
+/// and the fully slashed persona is logged as refused on every advance.
+#[test]
+fn a_fully_slashed_record_waits_and_is_not_a_fault() {
+    assert_eq!(
+        next_look(&ReleaseRequestError::FullySlashed { at: anchor(100, 1) }),
+        NextLook::NextAdvance
+    );
+}
+
+/// The slash is final once the block its zero was read at has the wallet's
+/// reorg depth on top of it, and not one block sooner. Red edit: compare with
+/// `>` instead of `>=`, and the drain waits one block past the depth.
+#[test]
+fn the_slash_is_final_at_the_reorg_depth() {
+    let seen = anchor(100, 1);
+    let depth = DEPTH.to_raw();
+    let at = |tip| slash_depth(seen, &ledger(tip, &window(90, tip, 1)), DEPTH);
+    assert_eq!(at(100), SlashDepth::Waiting, "read at the tip");
+    assert_eq!(at(100 + depth - 1), SlashDepth::Waiting, "one block short");
+    assert_eq!(at(100 + depth), SlashDepth::Final, "at the depth");
+    assert_eq!(
+        slash_depth(seen, &ledger(99, &window(90, 99, 1)), DEPTH),
+        SlashDepth::Waiting,
+        "the wallet has not reached the block"
+    );
+    assert_eq!(
+        slash_depth(
+            seen,
+            &LedgerSnapshot {
+                synced_height: None,
+                reorg_blocks: shekyl_engine_state::ReorgBlocks::default(),
+            },
+            DEPTH
+        ),
+        SlashDepth::Waiting,
+        "a wallet that scanned nothing"
+    );
+}
+
+/// A session that raised its reorg depth waits that depth: the depth is the
+/// one the wallet treats transfers as final at, never the default. Red edit:
+/// read `WalletSafetyConstants::DEFAULTS` in place of the session's depth,
+/// and a raised wallet drains at the default's depth.
+#[test]
+fn a_raised_reorg_depth_is_waited_for() {
+    let seen = anchor(100, 1);
+    let raised = BlockCount::from_raw(DEPTH.to_raw() + 20);
+    let tip = 100 + DEPTH.to_raw();
+    assert_eq!(
+        slash_depth(seen, &ledger(tip, &window(90, tip, 1)), raised),
+        SlashDepth::Waiting
+    );
+    let tip = 100 + raised.to_raw();
+    assert_eq!(
+        slash_depth(seen, &ledger(tip, &window(90, tip, 1)), raised),
+        SlashDepth::Final
+    );
+}
+
+/// A block below the reorg window is older than any reorg the wallet follows,
+/// so it is final once deep enough; a block the window should hold and does
+/// not is a wait, never a finding. Red edit: treat a missing hash as final,
+/// and a wallet whose window has a hole drains on a reading it cannot check.
+#[test]
+fn a_reading_the_window_cannot_check_is_final_only_below_it() {
+    let seen = anchor(100, 1);
+    assert_eq!(
+        slash_depth(seen, &ledger(500, &window(300, 500, 1)), DEPTH),
+        SlashDepth::Final,
+        "below the window"
+    );
+    let mut holed = window(90, 200, 1);
+    holed.retain(|&(h, _)| h != 100);
+    assert_eq!(
+        slash_depth(seen, &ledger(200, &holed), DEPTH),
+        SlashDepth::Waiting,
+        "a hole in the window"
+    );
+}
+
+/// A reorg shallower than the depth replaces the block the zero was read at:
+/// the reading is void, no finding is saved at the old depth, and the
+/// persona's next reading starts the wait again. Had the reorg brought the
+/// bond back, the next exit attempt would release it as usual, since the leg
+/// reads the record again on every advance. Red edit: keep the first reading
+/// when the hashes differ, and a slash a reorg reverted is final at its old
+/// depth.
+#[test]
+fn a_reorg_shallower_than_the_depth_voids_the_reading() {
+    let slot = PSlot::from_raw(3);
+    let mut sightings = BTreeMap::new();
+    let first = anchor(100, 1);
+    assert_eq!(
+        judge_slash(
+            &mut sightings,
+            slot,
+            first,
+            &ledger(104, &window(90, 104, 1)),
+            DEPTH
+        ),
+        SlashDepth::Waiting
+    );
+    // Blocks 98 on were replaced (hash 2), so the zero at block 100 of the
+    // old branch is not in the chain; the new branch's record reads zero at
+    // its tip, 105.
+    let mut replaced = window(90, 97, 1);
+    replaced.extend(window(98, 100 + DEPTH.to_raw(), 2));
+    let tip = 100 + DEPTH.to_raw();
+    assert_eq!(
+        judge_slash(
+            &mut sightings,
+            slot,
+            anchor(105, 2),
+            &ledger(tip, &replaced),
+            DEPTH
+        ),
+        SlashDepth::Waiting,
+        "the old reading would have been final here"
+    );
+    assert_eq!(sightings.get(&slot), Some(&anchor(105, 2)));
+}
+
+/// The earliest reading the chain still holds is kept, so the wait runs from
+/// the first block the zero was seen at, not from each later reading. Red
+/// edit: overwrite the reading with each fire's, and the wait never ends while
+/// the leg keeps reading at the tip.
+#[test]
+fn the_earliest_reading_is_kept() {
+    let slot = PSlot::from_raw(3);
+    let mut sightings = BTreeMap::new();
+    let tip = 100 + DEPTH.to_raw();
+    let chain = ledger(tip, &window(90, tip, 1));
+    assert_eq!(
+        judge_slash(&mut sightings, slot, anchor(100, 1), &chain, DEPTH),
+        SlashDepth::Final
+    );
+    let mut sightings = BTreeMap::from([(slot, anchor(100, 1))]);
+    assert_eq!(
+        judge_slash(&mut sightings, slot, anchor(tip, 1), &chain, DEPTH),
+        SlashDepth::Final,
+        "a later reading does not restart the wait"
+    );
+}
+
+/// A stopped persona found slashed to zero has left as a released one has:
+/// with its two coins and no drain sealed its drain is owed, with a drain
+/// sealed it is draining, and once its coins are gone it is owed nothing. Its
+/// release is never owed again, though the scan still holds its bond post.
+/// Red edit: drop the finding from `has_exited`, and the drained persona's
+/// release is tried on every advance.
+#[test]
+fn a_persona_found_slashed_is_drained_not_released() {
+    let stopped: BTreeMap<_, _> = [(PSlot::from_raw(5), persona(1))].into_iter().collect();
+    let mut block = PendingPostBlock::empty();
+    assert!(block.note_slashed_exit(shekyl_engine_state::SlashedExit {
+        p_slot: PSlot::from_raw(5),
+        persona: persona(1),
+        noted_at: BlockHeight::from_raw(4_000),
+    }));
+
+    let with_coins = pooled(&[persona(1)], &[], &[5]);
+    assert_eq!(
+        release_candidates(&stopped, &with_coins, Some(&block)),
+        Candidates {
+            drain: vec![(PSlot::from_raw(5), persona(1))],
+            ..Candidates::default()
+        }
+    );
+    assert!(drain_owed(
+        &with_coins,
+        Some(&block),
+        PSlot::from_raw(5),
+        &persona(1)
+    ));
+    assert!(stopped_drain_owed(&stopped, &with_coins, Some(&block)));
+    assert_eq!(
+        release_candidates(&BTreeMap::new(), &with_coins, Some(&block)),
+        Candidates::default(),
+        "a persona that still serves is never drained"
+    );
+    assert!(!stopped_drain_owed(
+        &BTreeMap::new(),
+        &with_coins,
+        Some(&block)
+    ));
+
+    let mut draining = block.clone();
+    sealed_drain(persona(1), &mut draining);
+    assert_eq!(
+        release_candidates(&stopped, &with_coins, Some(&draining)),
+        Candidates {
+            draining: 1,
+            ..Candidates::default()
+        }
+    );
+
+    let drained = pooled(&[persona(1)], &[], &[]);
+    assert_eq!(
+        release_candidates(&stopped, &drained, Some(&block)),
+        Candidates::default()
+    );
+    assert!(!stopped_drain_owed(&stopped, &drained, Some(&block)));
+
+    assert_eq!(
+        release_candidates(&stopped, &with_coins, None),
+        Candidates {
+            owed: vec![PSlot::from_raw(5)],
+            ..Candidates::default()
+        },
+        "with no finding, the bond's release is owed"
+    );
+}
+
+/// Set the wallet's scanned chain to `blocks`, its tip the last of them.
+fn scanned_chain(engine: &Engine<SoloSigner>, blocks: &[(u64, u8)]) {
+    let &(tip, b) = blocks.last().expect("a chain");
+    let mut g = engine.ledger.write();
+    g.ledger.ledger.tip = Some(shekyl_engine_state::BlockchainTip::new(
+        BlockHeight::from_raw(tip),
+        hash(b),
+    ));
+    g.ledger.ledger.reorg_blocks = shekyl_engine_state::ReorgBlocks {
+        blocks: blocks
+            .iter()
+            .map(|&(h, b)| (BlockHeight::from_raw(h), hash(b)))
+            .collect(),
+    };
+}
+
+/// Whether the wallet saved the finding that `id` was slashed to zero.
+async fn found_slashed(arc: &Arc<RwLock<Engine<SoloSigner>>>, id: PCanonicalId) -> bool {
+    arc.read()
+        .await
+        .pending_store()
+        .read(|block| block.has_slashed_exit_for(&id))
+        .await
+        .expect("read the pending block")
+}
+
+/// The leg's own save, through a reorg (Rick, 2026-12-23): a zero read short
+/// of the depth saves nothing; a reorg shallower than the depth replaces the
+/// block it was read at, so at the old depth nothing is saved, no drain is
+/// owed and the persona's release is still owed, as for any stopped persona;
+/// a zero the chain keeps is saved once it is as deep as the depth, and the
+/// persona is drained from then on, its release never owed again. Red edit:
+/// in `note_if_final`, save on `SlashDepth::Replaced` too, and the reverted
+/// slash is saved at its old depth.
+#[tokio::test]
+async fn a_slash_a_reorg_reverts_is_never_saved_and_one_kept_is() {
+    let slot = PSlot::from_raw(3);
+    let (_tmp, arc, _leg, state) = sealed_staker(3, 61, |id| pooled(&[id], &[], &[3])).await;
+    let id = arc
+        .read()
+        .await
+        .stake_handle()
+        .expect("staker")
+        .persona_canonical_id(slot)
+        .await
+        .expect("persona id");
+    let stopped: BTreeMap<_, _> = [(slot, id)].into_iter().collect();
+    let scan = pooled(&[id], &[], &[3]);
+    let owed = |block: &PendingPostBlock| release_candidates(&stopped, &scan, Some(block));
+    let depth = DEPTH.to_raw();
+
+    scanned_chain(&*arc.read().await, &window(90, 104, 1));
+    note_if_final(&arc, &state, slot, id, anchor(100, 1)).await;
+    assert!(!found_slashed(&arc, id).await, "short of the depth");
+    assert_eq!(
+        state.lock().expect("state").sightings.get(&slot),
+        Some(&anchor(100, 1))
+    );
+
+    // Blocks 98 on are replaced; the old reading would be final at this tip.
+    let mut replaced = window(90, 97, 1);
+    replaced.extend(window(98, 100 + depth, 2));
+    scanned_chain(&*arc.read().await, &replaced);
+    note_if_final(&arc, &state, slot, id, anchor(100, 1)).await;
+    assert!(
+        !found_slashed(&arc, id).await,
+        "a reverted slash is not saved"
+    );
+    assert_eq!(state.lock().expect("state").sightings.get(&slot), None);
+    let block = arc
+        .read()
+        .await
+        .pending_store()
+        .read(PendingPostBlock::clone)
+        .await
+        .expect("read");
+    assert_eq!(
+        owed(&block),
+        Candidates {
+            owed: vec![slot],
+            ..Candidates::default()
+        },
+        "no drain; the release is owed as usual"
+    );
+
+    // A zero the chain keeps, read at block 100 of an unbroken chain.
+    scanned_chain(&*arc.read().await, &window(90, 100 + depth, 1));
+    note_if_final(&arc, &state, slot, id, anchor(100, 1)).await;
+    assert!(found_slashed(&arc, id).await, "final at the depth");
+    assert_eq!(state.lock().expect("state").sightings.get(&slot), None);
+    let block = arc
+        .read()
+        .await
+        .pending_store()
+        .read(PendingPostBlock::clone)
+        .await
+        .expect("read");
+    assert_eq!(
+        block.slashed_exits()[0].noted_at,
+        BlockHeight::from_raw(100 + depth)
+    );
+    assert_eq!(
+        owed(&block),
+        Candidates {
+            drain: vec![(slot, id)],
+            ..Candidates::default()
+        }
+    );
+}
+
+/// A fault between two zero readings keeps the first: an unreachable node says
+/// nothing of the slash, so the wait runs from the earliest reading still in
+/// the wallet's chain. On this rig the fire reaches the seam and faults, as an
+/// unreachable node does. Red edit: drop the reading on every outcome but a
+/// zero, and each fault restarts the wait, which over a flaky link may never
+/// end.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_fault_between_readings_keeps_the_first() {
+    let slot = PSlot::from_raw(3);
+    let (_tmp, arc, mut leg, state) = bonded_staker(3, 43).await;
+    arc.read().await.persist_stop(slot).expect("save the stop");
+    state
+        .lock()
+        .expect("state")
+        .sightings
+        .insert(slot, anchor(100, 1));
+    leg.fire(tip()).await;
+    let s = state.lock().expect("state");
+    assert!(s.warned.contains_key(&slot), "the fire reached the seam");
+    assert_eq!(s.sightings.get(&slot), Some(&anchor(100, 1)));
+}

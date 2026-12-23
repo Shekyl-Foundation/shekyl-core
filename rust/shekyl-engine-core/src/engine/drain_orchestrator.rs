@@ -8,7 +8,8 @@
 //! SL-D13).
 //!
 //! A persona is paid out once. When its exit has confirmed and no claim is
-//! owed it, or its planned stake ended without a bond, one drain sends
+//! owed it, when its whole bond was slashed and the slash is final, or when
+//! its planned stake ended without a bond, one drain sends
 //! everything it is owed back to the wallet's principal, less the fee. There
 //! is no drain of a persona that serves, and so no amount to choose, no coin
 //! to select and no reserve to hold back.
@@ -66,7 +67,7 @@ pub(crate) enum DrainError {
     SweepDustPool,
 }
 
-/// Witness that a persona **owes no exit**, so its drain may empty it. Two
+/// Witness that a persona **owes no exit**, so its drain may empty it. Three
 /// facts make that true, each with its own constructor:
 ///
 /// - its terminal `Release` is public on-chain: the confirmed exit sits in
@@ -75,6 +76,12 @@ pub(crate) enum DrainError {
 ///   it, since a claim after the exit spends the coins the drain would
 ///   ([`Self::for_released`]; `MARKET_STAKE_ENTRY.md` SL-D13, build
 ///   condition 1);
+/// - its whole bond was slashed, and the slash is as deep as the wallet
+///   needs before it treats a transfer as final (`max_reorg_depth`): the
+///   finding is saved in the pending block
+///   ([`PendingPostBlock::slashed_exits`]), the persona has no release to
+///   send, and no claim is owed it ([`Self::for_slashed`]; SL-D13, "A fully
+///   slashed persona exits with no release");
 /// - its planned stake ended without a bond (`ARCHIVAL_BOND_POST_DELAY.md`
 ///   BD-Q3 as ruled 2026-11-26): it never bonded, so no `Release` can ever be
 ///   owed, and its funding is drained to the principal
@@ -104,7 +111,7 @@ pub(crate) struct NoExitOwed {
 /// The coins a persona that owes no exit owes back to the principal.
 #[derive(Clone)]
 enum OwedCoins {
-    /// An exited persona's own coins
+    /// An exited or fully slashed persona's own coins
     /// ([`MintLineageOutput::is_personas_own`](shekyl_engine_state::pscan_state::MintLineageOutput::is_personas_own)),
     /// once no claim is owed it.
     PersonasOwn { claims: NoClaimOwed },
@@ -126,6 +133,25 @@ impl NoExitOwed {
         pscan
             .pending_releases()
             .contains_key(&p_canonical_id)
+            .then_some(Self {
+                p_canonical_id,
+                owed: OwedCoins::PersonasOwn { claims },
+            })
+    }
+
+    /// Mint the witness iff `p_canonical_id`'s whole bond was found slashed,
+    /// final at the wallet's reorg depth ([`PendingPostBlock::slashed_exits`]).
+    /// `None` otherwise. Its coins are the persona's own, as an exited
+    /// persona's are: the change and the last reward, its pair, so the drain
+    /// spends exactly two inputs (SL-D13, "The exit drain spends exactly two
+    /// inputs"). `claims` is the evidence that no claim is owed it.
+    pub(crate) fn for_slashed(
+        pending: &PendingPostBlock,
+        p_canonical_id: PCanonicalId,
+        claims: NoClaimOwed,
+    ) -> Option<Self> {
+        pending
+            .has_slashed_exit_for(&p_canonical_id)
             .then_some(Self {
                 p_canonical_id,
                 owed: OwedCoins::PersonasOwn { claims },
