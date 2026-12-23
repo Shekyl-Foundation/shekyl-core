@@ -19,8 +19,8 @@ There is no V3.1 / V3.2 / V3.x release train.
   - Owner: serving lane with settlement, [serve-credit wargames](design/ARCHIVAL_SERVE_CREDIT_SPEC.md) §17 and request rule §5.1
   - Target: pre-genesis
 
-- **Check the economics sim input census for drift (2026-12-19).** Build a CI check that rejects unrecorded changes and unclassified numerical inputs in both simulations and prove it fails on a changed assignment, an inline multiplier and a new default.
-  - Owner: economics sim lane, [input census](design/ECONOMICS_SIM_INPUTS.md#scope-and-a-falsifiable-check)
+- **Settle the remaining sim inputs (2026-12-22).** The drift check is built. Obtain rulings or evidence for the eleven open groups before treating their conditional outputs as assessment findings. Record a source, sweep or exclusion for each.
+  - Owner: economics sim lane with Rick, [input decisions](design/ECONOMICS_SIM_INPUTS.md#decisions-for-rick)
   - Target: pre-genesis
 
 - **Measure unpaid organic service on market personas (2026-12-19).** At each epoch boundary subtract the persona's chain-issued challenge draws from the change in its existing served total. Report the residual and reconcile retries and failed service before pricing it. Exclude seeds.
