@@ -557,6 +557,10 @@ impl SessionHandle {
 
     /// Answer the request `asked` with `reply`, whole.
     ///
+    /// The request is spent either way. When the answer is refused the
+    /// session is closed here: the peer would otherwise wait out its own
+    /// deadline for a reply nothing can send any more.
+    ///
     /// # Errors
     /// [`SendRefused::NotTheAnswer`] when `reply` is not the command that
     /// answers the request; otherwise the queue's refusals.
@@ -566,14 +570,19 @@ impl SessionHandle {
     )]
     pub fn reply(&self, asked: Asked, reply: &EncodedReply) -> Result<(), SendRefused> {
         let Asked { id, request } = asked;
-        if LINK_COMMANDS.answer_to(request.link()) != Some(reply.command.link()) {
-            return Err(SendRefused::NotTheAnswer {
+        let sent = if LINK_COMMANDS.answer_to(request.link()) == Some(reply.command.link()) {
+            cut(id, true, reply.command, &reply.payload)
+                .and_then(|cells| self.control.send(self.id, cells))
+        } else {
+            Err(SendRefused::NotTheAnswer {
                 request,
                 offered: reply.command,
-            });
+            })
+        };
+        if sent.is_err() {
+            self.close(CloseCause::new(CloseKind::LocalClose));
         }
-        let cells = cut(id, true, reply.command, &reply.payload)?;
-        self.control.send(self.id, cells)
+        sent
     }
 
     /// Open `notice` as a message sent one window at a time, by the

@@ -223,35 +223,71 @@ session_test!(
     }
 );
 
+/// An owner's 2013 whose answer may be `answer_cap` bytes, sent and read
+/// off the wire: how long the link gives its reply.
+async fn owners_request(
+    session: &shekyl_p2p_session::Established,
+    wire: &mut crate::common::Wire,
+    answer_cap: u64,
+) -> Duration {
+    session
+        .request(&shekyl_p2p_session::Request::Bodies {
+            request: shekyl_levin::RequestBodies {
+                hashes: vec![[1; 32]],
+            },
+            answer_cap,
+        })
+        .expect("queued");
+    assert_eq!(wire.read().await.command, Command::RequestBodies);
+    let turns = shekyl_levin::TipCaps::of_empty_sections().on_link().turns();
+    shekyl_link::total_deadline(shekyl_link::Cap::of_bytes(answer_cap).largest(), turns)
+}
+
 // The same deadline closes for a request an owner sent: the owner has no
-// clock of its own on the reply.
+// clock of its own on the reply. Nothing else wakes the session between
+// the request and its deadline: its own 1002 is drawn an hour out. So the
+// deadline is armed because the handle told the task of it, or not at all.
 //
+// Red edit: in `SessionHandle::request`, do not ring `rearm`.
+session_test!(
+    an_owners_request_unanswered_closes_at_its_reply_deadline,
+    async {
+        let mut rig = Rig::manual(Settings {
+            intervals: Intervals {
+                timed_sync_min: Duration::from_secs(3_600),
+                timed_sync_jitter: Duration::ZERO,
+            },
+            ..Settings::default()
+        });
+        let (mut wire, _gap) = rig.accept(inbound_clearnet(36));
+        let session = rig.establish_inbound(&mut wire).await;
+        let deadline = owners_request(&session, &mut wire, 100_000).await;
+        rig.step(crate::common::second_before(deadline));
+        assert!(rig.no_event().await, "not late yet");
+        rig.step(Duration::from_secs(2));
+        let (_, end) = rig.closed(wire.id).await;
+        assert_eq!(kind(end), CloseKind::InvokeTimeout);
+    }
+);
+
 // The session's own 1002 is drawn, and goes out, while the owner's request
 // waits: its wake is the one the engine held, and the reply's deadline,
 // unmoved, has to be armed again after it.
 //
-// Red edits: in `SessionHandle::request`, do not ring `rearm`; in
-// `Deadlines::due`, do not arm what is left.
+// Red edit: in `Deadlines::due`, do not arm what is left.
 session_test!(
-    an_owners_request_unanswered_closes_at_its_reply_deadline,
+    a_reply_deadline_still_fires_after_another_deadline_did,
     async {
         let mut rig = Rig::manual(Settings::default());
-        let (mut wire, _gap) = rig.accept(inbound_clearnet(36));
+        let (mut wire, _gap) = rig.accept(inbound_clearnet(37));
         let session = rig.establish_inbound(&mut wire).await;
-        let answer_cap = 100_000u64;
-        session
-            .request(&shekyl_p2p_session::Request::Bodies {
-                request: shekyl_levin::RequestBodies {
-                    hashes: vec![[1; 32]],
-                },
-                answer_cap,
-            })
-            .expect("queued");
-        assert_eq!(wire.read().await.command, Command::RequestBodies);
-        let turns = shekyl_levin::TipCaps::of_empty_sections().on_link().turns();
-        let deadline =
-            shekyl_link::total_deadline(shekyl_link::Cap::of_bytes(answer_cap).largest(), turns);
+        let deadline = owners_request(&session, &mut wire, 100_000).await;
         rig.step(crate::common::second_before(deadline));
+        assert_eq!(
+            wire.read().await.command,
+            Command::TimedSync,
+            "the session's own 1002 was due on the way"
+        );
         assert!(rig.no_event().await, "not late yet");
         rig.step(Duration::from_secs(2));
         let (_, end) = rig.closed(wire.id).await;

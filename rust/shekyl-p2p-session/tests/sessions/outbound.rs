@@ -239,6 +239,20 @@ session_test!(
     }
 );
 
+// What the next test's rule rests on: a node on the framing before the
+// cell layer refuses this node's opening cells at their first bytes, so it
+// closes on a dial and answers nothing. Its reader is still in the tree
+// (`shekyl_levin::BucketReader`), and is asked here.
+#[test]
+fn the_framing_before_cells_refuses_a_dials_opening_cells() {
+    let cells = handshake_request(NETWORK, [7; 32]);
+    let mut reader = shekyl_levin::BucketReader::new();
+    assert!(
+        reader.feed(&cells).is_err() || reader.next_message().is_err(),
+        "the old reader took a cell for a frame"
+    );
+}
+
 // The same over bytes that are not a cell: during this node's own
 // handshake they are the dialed peer's refusal too. A node on the framing
 // before the cell layer never sends them here: it reads this node's cells,
