@@ -206,24 +206,38 @@ pub(crate) fn off_the_worker<T>(read: impl std::future::Future<Output = T>) -> T
     tokio::task::block_in_place(|| runtime.block_on(read))
 }
 
+/// Map a staking read's refusal. A stopped ledger owner is the wallet
+/// closing under the read: its session ended (`-29006`), the code every
+/// method that asks the owner answers. Every other refusal is unreadable
+/// staking state (`-32603`), logged here.
 fn map_staking_read(
     result: Result<StakingReadView, shekyl_engine_core::StakingReadError>,
 ) -> Result<StakingReadView, WalletRpcError> {
-    result.map_err(|e| {
-        tracing::warn!(error = %e, "staking read view failed");
-        WalletRpcError::InternalError("staking state failed to load".into())
+    use shekyl_engine_core::StakingReadError;
+    result.map_err(|e| match e {
+        StakingReadError::LedgerStopped(_) => WalletRpcError::WalletSessionEnded,
+        e => {
+            tracing::warn!(error = %e, "staking read view failed");
+            WalletRpcError::InternalError("staking state failed to load".into())
+        }
     })
 }
 
-/// Map a loud [`shekyl_engine_core::BalanceViewError`] to `-32603`.
-///
-/// The client message is the error's own text, so
-/// [`shekyl_engine_core::BalanceViewError::BondedLegs`] and
+/// Map a [`shekyl_engine_core::BalanceViewError`]. A stopped ledger owner
+/// is the wallet closing under the read: its session ended (`-29006`).
+/// The loud arms are `-32603`, and the client message is the error's own
+/// text, so [`shekyl_engine_core::BalanceViewError::BondedLegs`] and
 /// [`shekyl_engine_core::BalanceViewError::SealedTotals`] stay distinct.
 /// An unreadable seal never reaches here: the engine degrades it to absent
 /// staking fields, and the engine is the one that logs the loud arm.
 pub(crate) fn map_balance_view(e: shekyl_engine_core::BalanceViewError) -> WalletRpcError {
-    WalletRpcError::InternalError(e.to_string())
+    use shekyl_engine_core::BalanceViewError;
+    match e {
+        BalanceViewError::LedgerStopped(_) => WalletRpcError::WalletSessionEnded,
+        e @ (BalanceViewError::BondedLegs | BalanceViewError::SealedTotals) => {
+            WalletRpcError::InternalError(e.to_string())
+        }
+    }
 }
 
 /// Acquire the engine read guard and compute the authoritative view.
@@ -440,6 +454,26 @@ mod tests {
         let planned = entry(InFlightState::Planned { wait: None });
         assert_eq!(planned["state"], "pending");
         assert_eq!(planned["funds_return_at"], Value::Null);
+    }
+
+    /// A read that meets a closing wallet answers that its session ended,
+    /// as every method that asks the ledger owner does, not an internal
+    /// error. Red edit: drop either `LedgerStopped` arm.
+    #[test]
+    fn a_stopped_ledger_owner_ends_the_session_on_both_reads() {
+        use shekyl_engine_core::{BalanceViewError, LedgerStopped, StakingReadError};
+        assert!(matches!(
+            map_balance_view(BalanceViewError::LedgerStopped(LedgerStopped)),
+            WalletRpcError::WalletSessionEnded
+        ));
+        assert!(matches!(
+            map_staking_read(Err(StakingReadError::LedgerStopped(LedgerStopped))),
+            Err(WalletRpcError::WalletSessionEnded)
+        ));
+        assert!(matches!(
+            map_staking_read(Err(StakingReadError::Overflow)),
+            Err(WalletRpcError::InternalError(_))
+        ));
     }
 
     #[test]
