@@ -23,7 +23,14 @@ use crate::{
 pub const UNKNOWN_SENTENCE: &str =
     "The node reports a Tor condition this version does not know. Update this program.";
 
-const CHECK: &str = "Check this computer's date and time.";
+/// What a node's clock sentences ask for. The node may run on another
+/// computer than the one its words are read on, so they name the node, not
+/// "this computer" (Rick, 2026-12-23).
+const NODE_CHECK: &str = "Check the date and time on the computer it runs on.";
+
+/// What a staking wallet's clock sentence asks for: the wallet's words are
+/// read on its own computer.
+const WALLET_CHECK: &str = "Check this computer's date and time.";
 
 /// Said while the node's own transactions leave on a session that hides
 /// its address and the link carries its traffic.
@@ -234,7 +241,7 @@ fn named_cause(tor: &ManagedTor, data_dir: Option<&str>, unknown: &mut bool) -> 
         // nothing more specific than the handshake, and the date takes the
         // operator ten seconds to check.
         TorCause::OutboundBlocked | TorCause::DirectoryUnreachable => {
-            "This machine cannot reach the Tor network. Check this computer's date and time, then the firewall or the network.".to_owned()
+            "This node cannot reach the Tor network. Check the date and time on the computer it runs on, then its firewall or network.".to_owned()
         }
         TorCause::DescriptorLimit(open) => {
             format!("Tor reached the open-file limit ({open} open). Raise the limit.")
@@ -245,7 +252,7 @@ fn named_cause(tor: &ManagedTor, data_dir: Option<&str>, unknown: &mut bool) -> 
                 .to_owned()
         }
         TorCause::Stranded => {
-            "Tor stopped making progress after this computer's clock changed, and is being started again."
+            "Tor stopped making progress after this node's clock changed, and is being started again."
                 .to_owned()
         }
         TorCause::Unknown { .. } => {
@@ -329,7 +336,7 @@ fn clock_sentence(tor: &ManagedTor, unknown: &mut bool) -> Option<String> {
         }
         _ if behind.is_some() => behind.map(lower_bound),
         Some(TorCause::ClockSkew(None)) => Some(format!(
-            "Tor reports that this computer's date or time looks wrong, so it cannot connect. {CHECK}"
+            "Tor reports that the date or time on this node's computer looks wrong, so it cannot connect. {NODE_CHECK}"
         )),
         _ => None,
     }
@@ -364,14 +371,14 @@ fn reported(skew: &Skew, consensus_behind: bool) -> String {
     } else {
         ""
     };
-    format!("This computer's clock is {bound}{span} {direction} the Tor network's.{reach} {CHECK}")
+    format!("This node's clock is {bound}{span} {direction} the Tor network's.{reach} {NODE_CHECK}")
 }
 
 /// The consensus check's lower bound. It only sees a clock behind.
 fn lower_bound(behind: u64) -> String {
     let span = spoken_span(behind);
     format!(
-        "This computer's clock is at least {span} behind the Tor network's. Others may not be able to reach this node. {CHECK}"
+        "This node's clock is at least {span} behind the Tor network's. Others may not be able to reach this node. {NODE_CHECK}"
     )
 }
 
@@ -442,7 +449,7 @@ pub fn persona_onion_sentence(cause: &OnionCause, age: u64, serving_full: bool) 
             "the Tor network is not accepting this wallet's staking address right now, so the checks of your stake may not reach it. {AT_RISK}"
         ),
         OnionCause::ClockBehind(behind) => format!(
-            "this computer's clock is at least {} behind the Tor network's, so the checks of your stake may not reach this wallet. {CHECK} {AT_RISK}",
+            "this computer's clock is at least {} behind the Tor network's, so the checks of your stake may not reach this wallet. {WALLET_CHECK} {AT_RISK}",
             spoken_span(*behind)
         ),
         OnionCause::PublishedElsewhere => format!(
