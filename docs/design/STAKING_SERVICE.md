@@ -1,11 +1,12 @@
 # Staking service: persona keys in their own service
 
-**Status:** OPEN, Round 0 (posed 2026-12-23). A public design round.
-Nothing here is ruled except the two lines in §3 marked "Rick". The round
+**Status:** OPEN, Round 0 (posed 2026-12-23; STS-Q2 ruled 2026-12-23). A
+public design round. Nothing here is ruled except the two lines in §3
+marked "Rick" and STS-Q2. The round
 exists to be wargamed: §4 is the wargame and §5 the questions put for
 ruling. No code is built from this document until its questions are ruled.
 
-**Ground:** every code anchor below was verified at `dev` `9fd96c6813`.
+**Ground:** every code anchor below was verified at `dev` `b6f5b9706a`.
 Where the round's brief and the code disagree, the code wins, and §6 lists
 each place.
 
@@ -16,7 +17,8 @@ from every registered family (`check_index_prefix_uniqueness.py`).
 
 **What this round may replace:** SWR-Q3's downgrade and SWR-Q5 in
 [`STAKING_WALLET_RESTART.md`](STAKING_WALLET_RESTART.md), and the macOS and
-Windows per-user work SWR-Q1 rules. Whether and when is STS-Q1 and STS-Q2.
+Windows per-user work SWR-Q1 rules. Whether and when is STS-Q1; STS-Q2
+is ruled and holds that work until then.
 
 ## 1. The problem
 
@@ -41,10 +43,10 @@ unattended open wallet. Three things follow.
    (`rust/shekyl-engine-file/src/lock.rs:250`). A graphical wallet cannot
    open the wallet the staking server has open.
 
-## 2. Findings — STS-F1 to STS-F16
+## 2. Findings — STS-F1 to STS-F17
 
-STS-F1 to STS-F14 were read at the ground. STS-F15 and STS-F16 are
-measurements, dated in their own lines. Paths under `engine/` are in
+STS-F1 to STS-F14 and STS-F17 were read at the ground. STS-F15 and
+STS-F16 are measurements, dated in their own lines. Paths under `engine/` are in
 `rust/shekyl-engine-core/src/engine/`.
 
 - **STS-F1 — a persona's keys come from the seed per slot, under their own
@@ -175,7 +177,7 @@ measurements, dated in their own lines. Paths under `engine/` are in
   process.** The persona's bodies are one redb file beside the wallet
   (`rust/shekyl-engine-file/src/paths.rs:110`), owned by one actor and
   locked while it lives (`engine/stake_engine/body_store_actor.rs:8`). The
-  gather is a task of the stake engine (`engine/stake_engine/open_stake.rs:499`),
+  gather is a task of the stake engine (`engine/stake_engine/open_stake.rs:536`),
   and the serving host starts from the same process
   (`start_serving_if_staker`, `engine/stake_engine/serving/start.rs:128`).
 
@@ -204,6 +206,28 @@ measurements, dated in their own lines. Paths under `engine/` are in
   verify-before-start pair (`STAKING_WALLET_RESTART.md` §2.1) has no
   two-action form in a Windows task. Recorded at the same request; it
   bears on STS-Q5.
+- **STS-F17 — an output's keys can be built ahead of its transaction; its
+  amount cannot.** Every output of a transaction is built from one
+  transaction key `r`, and its position is drawn from `r` alone over the
+  output count (R-34; `place`,
+  `rust/shekyl-crypto-pq/src/output_order.rs:183`). The output key is
+  `O = (ho+b)·G + y·T`, where `ho` and `y` come from the encapsulation of
+  `r` to the recipient at that position
+  (`rust/shekyl-crypto-pq/src/derivation.rs:190`); the amount is not an
+  input to it. The commitment and the encrypted amount are
+  (`construct_output`, `rust/shekyl-crypto-pq/src/output.rs:282`). So a
+  holder of `r` and of the recipient's public keys can fix, long before
+  the transaction exists, both output keys, their positions, the
+  ciphertexts and `R`. It cannot fix the commitments: a release pays the
+  bond plus the pair less a fee, and neither the pair nor the fee rate is
+  known when the bond is posted. R-34 does not stand in the way, since
+  the position follows from the key and nobody chooses it. Two things are
+  missing. A wallet's transaction key is random
+  (`rust/shekyl-crypto-pq/src/tx_key.rs:100`); the only key derived from a
+  seed is the multisig intent's (`:126`), so a key fixed at the bond post
+  needs a new constructor or has to be kept from the post to the release.
+  And a bond record that names output keys is a change to the bond post's
+  wire.
 
 ## 3. The proposal
 
@@ -321,7 +345,7 @@ persona to a Principal, or to a person's habits.
 | Funding | An attended send, or SL-D19's delayed one | The same. Not moved. |
 | Bond post | At its due and its delay draw, if the wallet is open | The same, with the service always open. Not moved. |
 | Claims | On the epoch schedule while the wallet is open. On macOS and Windows they stop at logout, so today they can follow a person. | On the epoch schedule. Moved only toward the schedule. |
-| Release | Automatic when the cooldown admits it (SV-Q5) | **Moved.** Posted at the first attended open after the cooldown. A release is a persona-attributed public event, so its lateness shows when the persona's owner next opened a wallet. |
+| Release | Automatic when the cooldown admits it (SV-Q5) | **Moved.** Posted at the first attended open after the cooldown. A release is a persona-attributed public event, so its lateness shows when the persona's owner next opened a wallet. A release signed by the wallet follows attendance, which is the pattern the second ruling of §3 excludes for claims. |
 | Exit drain | Automatic, no gap (SL-D13) | **Moved.** It needs the release confirmed and an attended wallet. If the wallet closes between the two, the drain waits for the next open, and the returned bond sits on persona keys meanwhile (STS-F10). The drain is transfer-shaped, so its time is not attributed to the persona. |
 | Drain of a stake that ended with no bond | Automatic | **Moved,** or not possible in the service at all (STS-Q4). |
 
@@ -375,9 +399,9 @@ service and fails across them.
 | A persona funded and not yet posted | The watch sights posts only (STS-F12). Not found by it. | The same gap, and now the plan that would post it was in the lost state. |
 | Claim progress | Read from the chain. | The same. |
 
-## 5. Questions for ruling — STS-Q1 to STS-Q13, all OPEN
+## 5. Questions for ruling — STS-Q1 to STS-Q13; STS-Q2 RULED, the rest OPEN
 
-Each states the problem and then the candidates. None is ruled.
+Each states the problem and then the candidates. Only STS-Q2 is ruled.
 
 - **STS-Q1 — timing.** The SWR-Q3 downgrade is due before mainnet genesis,
   and the service replaces it. Building the service after genesis means
@@ -390,6 +414,10 @@ Each states the problem and then the candidates. None is ruled.
   the wallet as staker. Candidates: hold that work until STS-Q1 is ruled;
   build it for alpha.14 as ruled (SWR-Q1, 2026-12-16) and delete it with
   the downgrade.
+
+  **RULED (Rick, 2026-12-23): hold.** The hidden-window stop, the task
+  and agent recipes and the installer's handling of them are not built
+  until STS-Q1 is ruled. The Windows owner-only listener goes ahead.
 - **STS-Q3 — a claim that is not a spend.** The service needs the payment
   keys only because the bond post and each claim spend persona coins
   (STS-F2). Consensus already recomputes the reward (STS-F6). Could a
@@ -417,8 +445,11 @@ Each states the problem and then the candidates. None is ruled.
   daemon's rule that the two never run side by side. On Windows a
   run-as-me mode run from a scheduled task inherits STS-F15 and STS-F16:
   no restart after a failed exit, and no verify step ahead of the start.
-  A system service is restarted by the service control manager and not
-  by Task Scheduler (SWR-Q4), so neither measurement applies to it.
+  A system service does not: the daemon's service install already sets
+  the failure-actions flag, so a non-zero exit is restarted
+  (`rust/shekyl-service-install/src/lib.rs:71`,
+  `rust/shekyl-service-install/src/windows.rs:289`), and a staking service
+  installed through that library gets the same.
 - **STS-Q6 — the handoff.** §4.4 is the problem: persona secrets cross a
   process boundary, and each end must know the other. Candidates: a
   same-user socket or pipe, which a system service under another account
@@ -469,6 +500,30 @@ Each states the problem and then the candidates. None is ruled.
   the Principal directly is not a candidate: it would remove the window
   and the drain together, and it is the edge the release was built not to
   draw (`engine/stake_engine/release.rs:339`).
+
+  A further candidate, **exit keys**: the service posts the release by
+  itself when the cooldown admits it, paying exit keys. Exit keys are a
+  second key set derived from the seed per slot under a new label, and
+  the service holds only their public half. The wallet sends the drain
+  from them at any attended open. The release no longer follows
+  attendance (§4.5), and the returned bond never rests on keys the
+  service can spend. What it needs: `bond_spend_sk` in the service from
+  the `unstake` until the release confirms, which amends the first ruling
+  of §3 for that span, and a wallet scan for the exit keys. What it
+  leaves open: SL-D13's first build condition lets a claim for the last
+  served epochs follow the release and spend the release's two outputs,
+  and those would now be on keys the service cannot spend. A taken host
+  that holds `bond_spend_sk` in that span can also post a release that
+  pays keys of its own, which the next candidate closes.
+
+  Its stronger form, as a candidate of its own, **registered exit
+  outputs**: the bond post registers the release's outputs, and consensus
+  refuses a release that pays anything else. Then `bond_spend_sk` in the
+  service can only send the bond where the wallet fixed it at the post.
+  STS-F17 is what can be registered: the two output keys, not the whole
+  outputs, because the amounts are not known at the post. It changes the
+  bond post's wire and the release's rule, and it needs a transaction key
+  fixed at the post.
 - **STS-Q13 — one pair, two spenders.** STS-F14: the service's claims and
   the wallet's release spend the same two coins, and the scan that tracks
   them is on the service's side. The wallet has to learn the pair, its
@@ -479,7 +534,13 @@ Each states the problem and then the candidates. None is ruled.
   own scan of the persona's coins with keys it rederives, and trusts
   nothing the service reports; the wallet takes the remaining claims too
   once `unstake` is given, so the service's spend key is finished at the
-  stop, which makes the last claims follow attendance.
+  stop, which makes the last claims follow attendance. A further
+  candidate is STS-Q12's exit keys: the service posts the release too, so
+  the pair has one spender from the first claim to the release, and the
+  wallet never needs the pair. It needs what STS-Q12 states,
+  `bond_spend_sk` in the service from the `unstake` until the release
+  confirms, and it leaves open the same thing: a claim after the release
+  would have to spend outputs that are on exit keys.
 
 ## 6. Where the brief and the code disagree
 
