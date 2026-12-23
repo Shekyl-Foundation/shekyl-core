@@ -876,35 +876,3 @@ pub fn carrier_rig_from(build: Build) -> Rig {
     });
     rig
 }
-
-/// Past the first epoch's end (600 s plus up to 30 s of jitter, from a
-/// clock at 1 ms): the roll that rebuilds the stem slots from the
-/// sessions that are left.
-pub const PAST_THE_FIRST_EPOCH: Duration = Duration::from_secs(640);
-
-/// Close every outbound session, then roll the epoch with none left. A
-/// close alone does not unbind a channel: the slot keeps the dead peer
-/// until the map is rebuilt, and only a due tick on an empty slot clears
-/// the channel's queue, reporting each message it held as discarded.
-pub fn discard_the_carrier(rig: &Rig, outbound: Vec<Wire>) {
-    let doors = rig.pool.doors_open();
-    let closing = outbound.len();
-    for mut wire in outbound {
-        let id = wire.id;
-        wire.peer_closes();
-        rig.wait_closed(id);
-        drop(wire);
-    }
-    // The owner hears the closes after the board does: the port drops each
-    // session's door and then posts the close, so the doors going is the
-    // close on its way. The settle covers the post that follows the drop.
-    wait_until("the closed sessions' doors were dropped", || {
-        rig.pool.doors_open() + closing <= doors
-    });
-    thread::sleep(SETTLE);
-    rig.advance(PAST_THE_FIRST_EPOCH);
-    thread::sleep(SETTLE);
-    // Each channel is due within 6.7 s of the roll, one per wake.
-    rig.drive(STEP, 15, || false);
-    thread::sleep(SETTLE);
-}

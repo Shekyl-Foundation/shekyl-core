@@ -117,11 +117,11 @@ pub enum Effect {
         /// Channel index. Positional: channel `i` follows stem slot `i`.
         channel: usize,
     },
-    /// Stem this transaction on the ordinary wire: an embargo's reshape to
-    /// the alternate (§12.2), or a held origin's first send (RX-2).
+    /// Stem this transaction: an embargo's reshape to the alternate
+    /// (§12.2), or a held origin's first send (RX-2).
     ///
     /// The zone has armed nothing. The caller [`Relay::commit_stem`]s when
-    /// the write lands and [`Relay::reject_stem`]s when it does not. The
+    /// the stem was sent and [`Relay::wait_stem`]s when it was not. The
     /// bytes are the transaction's own; no relay or retry state rides them
     /// (§12.2 item 5).
     Stem {

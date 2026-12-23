@@ -3,16 +3,16 @@
 // All rights reserved.
 // BSD-3-Clause
 
-//! Per-channel carrier queues: the **executor** half of the noise path,
-//! kept apart from the scheduler.
+//! The carrier's lanes: the **executor** half of the noise path, kept
+//! apart from the scheduler.
 //!
 //! # CV-4: why this is its own module and not a field of [`crate::Relay`]
 //!
 //! **The noise schedule must carry no information about whether real
-//! traffic is pending** (§20.2). A cadence that reacts to queue depth is a
+//! traffic is pending** (§20.2). A cadence that reacts to what waits is a
 //! timing channel, and constant-rate cover exists to defeat exactly that.
 //! The scheduler decides *when* and *who*; this decides *what*. The
-//! scheduler does not see this queue, and
+//! scheduler sees neither a lane nor the stems waiting for one, and
 //! `cv4_the_cadence_does_not_depend_on_queue_depth` is the gate on that.
 //!
 //! # Every emission is one window
@@ -22,12 +22,44 @@
 //! dummy. The link layer cuts both to the same length
 //! (`shekyl_link::Window`), so length says nothing about which it was.
 //!
-//! # One stem lane a session
+//! # One lane a stem successor, two lanes a node
 //!
 //! A stem notice is sent one window at a time on the session of the
 //! channel's peer, and a session holds one unfinished stem notice. A
-//! channel's queue is that session's stem lane: every stem to a covered
-//! session waits in it, and nothing sends one there whole.
+//! channel is that session's stem lane, and a lane holds exactly that: the
+//! one notice in flight. Channel `i` follows stem slot `i`, and the zone's
+//! stem width is two, so a node has two lanes, each on its own successor's
+//! session, each with one unfinished stem notice at most. **Nothing
+//! carrying a transaction leaves a covered session outside a window**: a
+//! stem to a covered session with no lane is not sent, and neither is one
+//! whose lane is busy.
+//!
+//! **The lanes are independent.** A lane that is busy, stalled or in its
+//! grace takes nothing from the other and gives it nothing: each has its
+//! own flight, its own binding and its own grace count, and each takes
+//! only the stems that wait for its own peer.
+//!
+//! # A lane says "sent" or "not sent", and nothing else
+//!
+//! What becomes of a transaction is the zone's to decide, never the lane's
+//! (Rick, 2026-12-23). A lane takes its next message from the zone when it
+//! is free ([`CarrierLink::open`]): the oldest stem waiting for its peer.
+//! It reports each message once, [`CarrierOutcome::Sent`] or
+//! [`CarrierOutcome::Discarded`]. Every stem a lane has not sent waits in
+//! the zone under its embargo (`Relay::wait_stem`), this node's own and
+//! relayed ones alike, and the zone's one path acts when that fires: the
+//! other stem once, then fluff. The lane keeps no backlog of its own and
+//! there is no retry grid.
+//!
+//! Two attacks set that rule. A successor that stops reading stalls its
+//! lane at no cost; a peer that pays fees can keep a lane busy with valid
+//! stems. If relayed stems were then fluffed and this node's own held,
+//! what later came down that lane unfluffed would be this node's own, and
+//! an own transaction retried on a grid could be starved for as long as
+//! the peer paid. RX-2's hold therefore does not cover a busy lane: it is
+//! for an origin with no safe route and for a node not yet synchronised,
+//! and a transaction behind a busy lane waits its turn and its timer like
+//! every other.
 //!
 //! # A rebind takes effect after a fixed grace
 //!
@@ -35,30 +67,30 @@
 //! sending to the peer it is bound to for [`REBIND_GRACE`] more scheduled
 //! windows, whether or not a message is in flight. The message in flight
 //! finishes there and dummies fill the rest. No message starts during the
-//! grace: queued messages wait for the new binding. The grace is the
-//! carrier's longest run, so a message that was open when the slot moved
-//! has the windows it needs.
+//! grace. The grace is the carrier's longest run, so a message that was
+//! open when the slot moved has the windows it needs.
 //!
 //! **The grace is counted in scheduled windows, not in sends.** A window
 //! the session refused still counts, so how long the old peer keeps its
-//! windows does not depend on what was queued or on how its sends went.
-//! At the end of the grace the channel takes whatever the slot names then.
-//! A slot that changed again during the grace does not start another.
+//! windows does not depend on what waited or on how its sends went. At the
+//! end of the grace the channel takes whatever the slot names then. A slot
+//! that changed again during the grace does not start another. **The
+//! grace is a channel's own.** After an epoch roll both channels may be in
+//! grace at once, and each counts its own windows.
 //!
 //! **A message finishes on the session it started on.** A send the session
 //! refused leaves the message where it was, and the same window is offered
-//! at the next tick, under the same id. A message restarts, under a new
-//! id, only when its session is gone: closed ([`NoiseQueues::closed`]), or
-//! still unfinished when its grace ran out. A binding whose session is
-//! gone has nothing to finish, so the channel takes the slot's peer at
-//! once.
+//! at the next tick, under the same id. A message leaves its lane unsent
+//! only when its session is gone: closed ([`NoiseQueues::closed`]), or
+//! still unfinished when its grace ran out. It is then
+//! [`CarrierOutcome::Discarded`], and waits in the zone like any stem that
+//! was not sent. A binding whose session is gone has nothing to finish, so
+//! the channel takes the slot's peer at once.
 //!
 //! CV-1, "a rebind restarts the run and never resumes it", is retired
 //! (Rick, 2026-12-22): its restart sent the head of a message to two
 //! peers, and on cells a session admits one unfinished message a command,
 //! so a run abandoned mid-message closes its session.
-
-use std::collections::VecDeque;
 
 use shekyl_levin::CAP_STEM_TRANSACTION;
 use shekyl_link::{Cap, Window};
@@ -92,16 +124,16 @@ pub const NOISE_EPOCH_WINDOWS: u32 = 2 * carrier::MAX_FRAGMENTS;
 
 const _: () = assert!(NOISE_EPOCH_WINDOWS as usize == REBIND_GRACE + LONGEST_RUN);
 
-/// A caller-minted handle for one enqueued message.
+/// A caller-minted handle for one message a lane took.
 ///
-/// Opaque on purpose: the queue stores and returns it, and only the
-/// caller knows what it means. It is not a transaction hash, so the queue
+/// Opaque on purpose: the lane stores and returns it, and only the
+/// caller knows what it means. It is not a transaction hash, so the lane
 /// has nothing to read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct CarrierToken(pub u64);
 
-/// What became of an enqueued message. Reported once, terminally: every
-/// enqueued message ends as one of these.
+/// What became of a message a lane took. Reported once, terminally: every
+/// message a lane takes ends as one of these.
 ///
 /// # What [`Self::Sent`] means, and what it does not
 ///
@@ -112,11 +144,11 @@ pub struct CarrierToken(pub u64);
 ///
 /// # The failure arm is the load-bearing one
 ///
-/// A message can leave the queue without being sent: its channel lost its
-/// slot. A caller waiting only for [`Self::Sent`] would wait for ever on a
+/// A message can leave its lane without being sent: its session went
+/// away. A caller waiting only for [`Self::Sent`] would wait for ever on a
 /// record that never fires. The consumer treats [`Self::Discarded`] as
-/// **not relayed**: an origin recorded for a message that was discarded
-/// would wait out an embargo for a transaction that was never sent.
+/// **not sent**, which is all it says: the stem waits in the zone like
+/// any other that was not sent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CarrierOutcome {
     /// Every window was accepted by the send queue of `peer`'s session.
@@ -129,7 +161,7 @@ pub enum CarrierOutcome {
         token: CarrierToken,
         peer: ConnectionId,
     },
-    /// The message left the queue without being sent. No peer: a
+    /// The message left its lane without being sent. No peer: a
     /// discarded message has no successor to charge.
     Discarded(CarrierToken),
 }
@@ -164,20 +196,21 @@ impl CarrierOutcome {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Unsent;
 
-/// The sessions, as the queue reaches them: one window at a time.
+/// The sessions and the waiting stems, as a lane reaches them: one window
+/// at a time, and one message when the lane is free.
 ///
-/// The owner's implementation is the session layer's paced send. The
-/// queue's own tests implement it over a record.
+/// The owner's implementation is the session layer's paced send over the
+/// zone's waiting stems. The lanes' own tests implement it over a record.
 pub trait CarrierLink {
-    /// A message as it is queued.
-    type Message;
     /// A message open on one session, and how far it has got. Dropping
     /// one that is unfinished abandons the message on that session.
     type Flight;
 
-    /// Open `message` on `peer`'s session, under a new id. `None` when
-    /// the session does not take it now; nothing was sent.
-    fn open(&mut self, peer: ConnectionId, message: &Self::Message) -> Option<Self::Flight>;
+    /// Open the oldest message waiting for `peer` on `peer`'s session,
+    /// under a new id, and name it. `None` when nothing waits for `peer`
+    /// or the session does not take it now; nothing was sent, and what
+    /// waited still waits.
+    fn open(&mut self, peer: ConnectionId) -> Option<(Self::Flight, CarrierToken)>;
 
     /// Send the flight's next window. `Ok(true)` when that was its last.
     ///
@@ -192,24 +225,12 @@ pub trait CarrierLink {
     fn send_dummy(&mut self, peer: ConnectionId) -> Result<(), Unsent>;
 }
 
-/// A queued message, how many windows it takes, and the handle its
-/// enqueuer will recognise it by.
+/// One channel: a lane.
 #[derive(Debug)]
-struct PendingMessage<M> {
-    message: M,
-    windows: usize,
-    token: CarrierToken,
-}
-
-/// One channel's work.
-#[derive(Debug)]
-struct ChannelQueue<M, F> {
-    /// Messages waiting for this channel's ticks. The front one is the
-    /// message in flight while `flight` is set, and leaves when its last
-    /// window is sent.
-    pending: VecDeque<PendingMessage<M>>,
-    /// The front message, open on `bound`'s session.
-    flight: Option<F>,
+struct Lane<F> {
+    /// The message in flight on `bound`'s session, and its enqueuer's
+    /// handle for it. The lane holds no other message.
+    flight: Option<(F, CarrierToken)>,
     /// The peer this channel's windows go to. During a grace it is not
     /// the peer the slot names.
     bound: Option<ConnectionId>,
@@ -218,10 +239,9 @@ struct ChannelQueue<M, F> {
     grace: Option<usize>,
 }
 
-impl<M, F> Default for ChannelQueue<M, F> {
+impl<F> Default for Lane<F> {
     fn default() -> Self {
         Self {
-            pending: VecDeque::new(),
             flight: None,
             bound: None,
             grace: None,
@@ -229,9 +249,9 @@ impl<M, F> Default for ChannelQueue<M, F> {
     }
 }
 
-impl<M, F> ChannelQueue<M, F> {
-    /// One window to `peer`: the flight's next, the front message's first
-    /// when `may_start`, or a dummy.
+impl<F> Lane<F> {
+    /// One window to `peer`: the flight's next, the first of the oldest
+    /// message waiting for `peer` when `may_start`, or a dummy.
     fn window<L>(
         &mut self,
         peer: ConnectionId,
@@ -239,14 +259,12 @@ impl<M, F> ChannelQueue<M, F> {
         link: &mut L,
         resolved: &mut Vec<CarrierOutcome>,
     ) where
-        L: CarrierLink<Message = M, Flight = F>,
+        L: CarrierLink<Flight = F>,
     {
         if self.flight.is_none() && may_start {
-            if let Some(front) = self.pending.front() {
-                self.flight = link.open(peer, &front.message);
-            }
+            self.flight = link.open(peer);
         }
-        let Some(flight) = self.flight.as_mut() else {
+        let Some((flight, token)) = self.flight.as_mut() else {
             // A dummy the session refused is a window not sent. The tick
             // is spent either way.
             let _unsent = link.send_dummy(peer);
@@ -254,87 +272,48 @@ impl<M, F> ChannelQueue<M, F> {
         };
         // A refused window changes nothing here: the same one is next.
         if link.send_next(flight) == Ok(true) {
+            resolved.push(CarrierOutcome::Sent {
+                token: *token,
+                peer,
+            });
             self.flight = None;
-            if let Some(done) = self.pending.pop_front() {
-                resolved.push(CarrierOutcome::Sent {
-                    token: done.token,
-                    peer,
-                });
-            }
         }
     }
 
-    /// The channel has no peer. An unfinished flight is abandoned, and
-    /// its message stays at the front to start again.
-    fn release(&mut self) {
-        self.flight = None;
+    /// The channel has no peer. An unfinished flight is abandoned with
+    /// its session and reported not sent.
+    fn release(&mut self, resolved: &mut Vec<CarrierOutcome>) {
+        if let Some((_abandoned, token)) = self.flight.take() {
+            resolved.push(CarrierOutcome::Discarded(token));
+        }
         self.bound = None;
         self.grace = None;
     }
-
-    fn discard(&mut self, resolved: &mut Vec<CarrierOutcome>) {
-        resolved.extend(
-            self.pending
-                .drain(..)
-                .map(|message| CarrierOutcome::Discarded(message.token)),
-        );
-    }
 }
 
-/// Per-channel carrier queues, indexed by channel, which **is** the stem
-/// slot (§20.3).
+/// The carrier's lanes, indexed by channel, which **is** the stem slot
+/// (§20.3).
 ///
-/// Holds no schedule and no clock. It cannot advance time, and nothing
-/// here is reachable from [`crate::Driver::poll`].
+/// Holds no schedule, no clock and no backlog. It cannot advance time, and
+/// nothing here is reachable from [`crate::Driver::poll`].
 #[derive(Debug)]
-pub struct NoiseQueues<M, F> {
-    channels: Vec<ChannelQueue<M, F>>,
-    /// Windows one channel may hold pending, in total.
-    ///
-    /// **The drain rate is fixed and the input rate is not.** A channel
-    /// emits one window a tick whether or not anything is queued, so a
-    /// node stemming faster than the cadence would grow `pending`, and the
-    /// caller's token map with it, without bound. A message the budget
-    /// refuses is not carried, and its caller takes the failed stem's
-    /// path.
-    ///
-    /// This is the only bound on growth. An epoch roll does not empty a
-    /// queue: messages wait for the new binding. The one drain is a slot
-    /// that names no peer the carrier sends to, which reports
-    /// [`CarrierOutcome::Discarded`] for everything it clears.
-    ///
-    /// The owner sets it to what one epoch delivers on a channel at the
-    /// slowest cadence, less a grace. It is a backlog bound and not a
-    /// delivery promise: a message accepted behind a full budget waits up
-    /// to about an epoch.
-    window_budget: usize,
+pub struct NoiseQueues<F> {
+    channels: Vec<Lane<F>>,
     /// Terminal outcomes awaiting [`NoiseQueues::take_resolved`].
     resolved: Vec<CarrierOutcome>,
 }
 
-impl<M, F> NoiseQueues<M, F> {
-    /// `window_budget` is how many windows one channel may hold pending.
-    /// `None` when it is zero: a queue that can accept nothing is not a
-    /// carrier.
+impl<F> NoiseQueues<F> {
+    /// `channels` lanes, none bound.
     #[must_use]
-    pub fn new(channels: usize, window_budget: usize) -> Option<Self> {
-        if window_budget == 0 {
-            return None;
-        }
-        Some(Self {
-            channels: (0..channels).map(|_| ChannelQueue::default()).collect(),
+    pub fn new(channels: usize) -> Self {
+        Self {
+            channels: (0..channels).map(|_| Lane::default()).collect(),
             resolved: Vec::new(),
-            window_budget,
-        })
+        }
     }
 
-    /// Windows one channel may hold pending, in total.
-    #[must_use]
-    pub fn window_budget(&self) -> usize {
-        self.window_budget
-    }
-
-    /// Channel count: the stem width, not a queue depth.
+    /// Channel count: the stem width.
     #[must_use]
     pub fn channels(&self) -> usize {
         self.channels.len()
@@ -350,52 +329,17 @@ impl<M, F> NoiseQueues<M, F> {
             .position(|channel| channel.bound == Some(peer))
     }
 
-    /// Offer a message of `windows` windows to `channel`.
-    ///
-    /// Refused when the channel is out of range, when `windows` is zero or
-    /// over [`LONGEST_RUN`], or when the channel's budget is spent. The
-    /// run bound is what the grace and the zone's epoch check were sized
-    /// for, so it is enforced where work is accepted.
-    ///
-    /// `token` is the caller's handle for this message: opaque to the
-    /// queue, returned in the [`CarrierOutcome`] that resolves it.
-    pub fn enqueue(
-        &mut self,
-        channel: usize,
-        message: M,
-        windows: usize,
-        token: CarrierToken,
-    ) -> bool {
-        if windows == 0 || windows > LONGEST_RUN {
-            return false;
-        }
-        let Some(queue) = self.channels.get_mut(channel) else {
-            return false;
-        };
-        let held: usize = queue.pending.iter().map(|message| message.windows).sum();
-        if held.saturating_add(windows) > self.window_budget {
-            return false;
-        }
-        queue.pending.push_back(PendingMessage {
-            message,
-            windows,
-            token,
-        });
-        true
-    }
-
     /// `channel`'s scheduled tick. `slot` is the peer its stem slot names
     /// now, or `None` when it names none the carrier sends to.
     ///
     /// A bound channel sends exactly one window, real or dummy. A channel
     /// whose binding differs from its slot starts its grace, or takes the
     /// slot at once when it had no peer. A channel with no peer and none
-    /// named sends nothing, and what it holds is discarded: nothing is
-    /// coming to carry it. Nothing here reads a clock or reports back to
+    /// named sends nothing. Nothing here reads a clock or reports back to
     /// the schedule.
     pub fn due<L>(&mut self, channel: usize, slot: Option<ConnectionId>, link: &mut L)
     where
-        L: CarrierLink<Message = M, Flight = F>,
+        L: CarrierLink<Flight = F>,
     {
         let Some(queue) = self.channels.get_mut(channel) else {
             return;
@@ -411,28 +355,21 @@ impl<M, F> NoiseQueues<M, F> {
             let starts = queue.grace.is_none();
             queue.window(peer, starts, link, &mut self.resolved);
             match queue.grace {
-                None => return,
-                Some(left) if left > 1 => {
-                    queue.grace = Some(left - 1);
-                    return;
-                }
+                None => {}
+                Some(left) if left > 1 => queue.grace = Some(left - 1),
                 // That was the grace's last window: the peer gets no more.
-                Some(_) => queue.release(),
+                Some(_) => queue.release(&mut self.resolved),
             }
-        }
-        if slot.is_none() {
-            queue.discard(&mut self.resolved);
         }
     }
 
     /// `peer`'s session is gone. A channel bound to it has no peer: a
-    /// message in flight there starts again, under a new id, on the peer
-    /// the channel takes next, and no grace runs for a session that is
-    /// not there.
+    /// message in flight there is reported not sent, and no grace runs for
+    /// a session that is not there.
     pub fn closed(&mut self, peer: ConnectionId) {
         for queue in &mut self.channels {
             if queue.bound == Some(peer) {
-                queue.release();
+                queue.release(&mut self.resolved);
             }
         }
     }

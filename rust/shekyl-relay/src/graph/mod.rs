@@ -890,7 +890,8 @@ impl Relay {
     /// **keeping** slots whose peer is still connected.
     ///
     /// The mid-epoch refresh: the inherited `connection_map::update`. An
-    /// outbound handshake calls it. So does a stem-send failure. When every
+    /// outbound handshake calls it. So does a session's close, in the
+    /// owner, so no plan names a session that is gone. When every
     /// slot is live and the map is at full width, the merge returns unchanged
     /// and draws nothing: a bound slot is taken out of the candidate pool
     /// rather than re-drawn, so the call cannot re-point an existing stem.
@@ -901,8 +902,9 @@ impl Relay {
     ///
     /// **Not what an epoch boundary does.** See [`Relay::rebuild_stems`]; the two
     /// are separate methods because collapsing them freezes the stem graph, and
-    /// nothing about the merged result looks wrong when it happens. A close
-    /// does not call this. The dead slot stays until the next merge.
+    /// nothing about the merged result looks wrong when it happens.
+    /// [`Relay::on_connection_close`] does not call this itself: the owner
+    /// calls it after the close.
     pub fn update_stems<R: RelayRng + ?Sized>(&mut self, rng: &mut R) {
         let (class, rest) = self.partitioned_outbound_ids();
         self.map.merge_outbound(class, rest, rng);
@@ -1297,8 +1299,10 @@ impl Relay {
     ///
     /// A peer the carrier sends to takes every stem on its slot's channel
     /// and none whole: its session holds one unfinished stem notice, and
-    /// the channel's queue is that lane. Any other peer takes the stem
-    /// whole on its session.
+    /// the channel is that lane. A covered peer with no slot has no lane
+    /// and is sent no stem ([`RelayCarrier::Ordinary`] names no wire for
+    /// it: the owner asks [`Self::covered`] first). Any other peer takes
+    /// the stem whole on its session.
     #[must_use]
     pub fn carrier_to(&self, peer: ConnectionId) -> RelayCarrier {
         if !self.covered(peer) {

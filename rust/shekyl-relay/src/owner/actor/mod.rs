@@ -19,10 +19,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use shekyl_draw_rng::RelayRng;
 use shekyl_levin::ResponseTxpoolComplement;
-use shekyl_p2p_session::{
-    Direction, EncodedNotice, Established, Pacing, RequestId, SocketId, Taken,
-};
-use shekyl_relay_privacy::params::carrier;
+use shekyl_p2p_session::{Direction, Established, Pacing, RequestId, SocketId, Taken};
 use shekyl_relay_privacy::params::{DandelionParams, MIN_PROVISIONED_OUT_PEERS};
 use shekyl_relay_privacy::schedule::{Millis, PeerDirection};
 use shekyl_relay_privacy::stem_map::ConnectionId;
@@ -42,7 +39,7 @@ use crate::floor_diag::{AchievedOutConnections, FloorTransition, FloorWatch};
 use crate::graph::{
     ConnectorId, NodeSync, OriginPublication, OriginVerdict, Relay, RelayNewError, StemWork, TxBlob,
 };
-use crate::noise_queue::{NoiseQueues, REBIND_GRACE};
+use crate::noise_queue::NoiseQueues;
 use crate::stem_watch::TxId;
 
 /// The zone a node runs.
@@ -290,32 +287,9 @@ pub fn connection_id(id: SocketId) -> ConnectionId {
     ConnectionId::from_bytes(bytes)
 }
 
-/// A transaction the carrier holds, by its token, until the carrier says
-/// whether its last window went out.
-struct Pending {
-    tx: TxId,
-    blob: TxBlob,
-    /// What its verdict resolves.
-    then: Then,
-}
-
-/// What asked for a stem, and so what hears how it went.
-#[derive(Clone, Debug)]
-enum Then {
-    /// A dispatch: an arrival on its stem, or this node's own transaction.
-    Dispatch {
-        source: Option<ConnectionId>,
-        /// Originated here: not sent means held, never fluffed (§92.5c).
-        local: bool,
-    },
-    /// The zone's own request ([`crate::Effect::Stem`]): committed when it
-    /// is sent, rejected when it is not.
-    Zone(StemWork),
-}
-
-/// The carrier's queues as the task holds them: a stem notice's payload
-/// waiting, and the session's paced send for the one in flight.
-type Carrier = NoiseQueues<EncodedNotice, Pacing>;
+/// The carrier's lanes as the task holds them: each with the session's
+/// paced send for the stem notice it has in flight.
+type Carrier = NoiseQueues<Pacing>;
 
 /// Start the owner on `parts.runtime`.
 ///
@@ -358,19 +332,8 @@ pub fn start<C: Clock + Clone + Send + Sync + 'static>(
         &mut *rng,
     )
     .map_err(RelayStartError::Zone)?;
-    // The carrier's queues exist exactly when the zone carries. The budget
-    // is what one epoch delivers on a channel after a rebind's grace: the
-    // zone has checked that the epoch affords the grace and a longest run
-    // (`Relay::new`), so it is never zero.
-    let noise = if config.noise {
-        let epoch = carrier::noise_windows_in_epoch(config.min_epoch_secs);
-        let budget = usize::try_from(epoch)
-            .unwrap_or(usize::MAX)
-            .saturating_sub(REBIND_GRACE);
-        Carrier::new(config.stems, budget)
-    } else {
-        None
-    };
+    // The carrier's lanes exist exactly when the zone carries.
+    let noise = config.noise.then(|| Carrier::new(config.stems));
     let floors = config
         .connectors
         .iter()
@@ -404,7 +367,7 @@ pub fn start<C: Clock + Clone + Send + Sync + 'static>(
         noise,
         rng,
         sessions: HashMap::new(),
-        carrier_pending: HashMap::new(),
+        flights: HashMap::new(),
         next_token: 0,
         floors,
         pool,
@@ -439,7 +402,9 @@ struct Actor<C: Clock + Clone + Send + Sync + 'static> {
     rng: Box<dyn RelayRng + Send>,
     /// The registry: every established session, by the zone's name for it.
     sessions: HashMap<ConnectionId, Established>,
-    carrier_pending: HashMap<u64, Pending>,
+    /// The stems the carrier's lanes hold, by the token each lane will
+    /// report its message with.
+    flights: HashMap<u64, StemWork>,
     next_token: u64,
     floors: Vec<(ConnectorId, FloorWatch)>,
     pool: Arc<dyn PoolDoor>,
@@ -565,12 +530,17 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
             Cmd::Closed(socket) => {
                 let id = connection_id(socket);
                 self.sessions.remove(&id);
-                // A message in flight on it starts again on the channel's
-                // next peer: its session is gone.
+                // A message in flight on it is reported not sent: its
+                // session is gone.
                 if let Some(queue) = self.noise.as_mut() {
                     queue.closed(id);
                 }
                 self.driver.zone_mut().on_connection_close(&id);
+                // The stem map hears of the close here, so no plan names a
+                // session that is gone: a stem planned to one would not be
+                // sent, and would wait out an embargo for nothing. A source
+                // pinned to the closed peer walks to its frozen alternate.
+                self.driver.zone_mut().update_stems(&mut *self.rng);
                 if self.refill.closed(id) {
                     self.start_refill();
                 }
@@ -607,8 +577,7 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
                 }
                 // Taken by a block meanwhile: a carrier verdict for it has
                 // nothing to relay or observe.
-                self.carrier_pending
-                    .retain(|_, pending| !txs.contains(&pending.tx));
+                self.flights.retain(|_, flight| !txs.contains(&flight.tx));
             }
             Cmd::Refill {
                 session,

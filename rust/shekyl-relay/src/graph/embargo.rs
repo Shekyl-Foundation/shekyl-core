@@ -28,15 +28,40 @@
 //! retry interval where a relayed stem draws one. The own/relayed
 //! distinction exists only before the first send. **The edit that would
 //! bring a difference back is any branch on `source` in
-//! [`Relay::record_stem`], [`Relay::reject_stem`] or
+//! [`Relay::record_stem`], [`Relay::wait_stem`] or
 //! [`Relay::fire_embargoes`]**;
 //! `a_dropped_stem_gets_one_reaction_own_or_relayed` fails on it.
 //!
 //! **A stem is recorded when its write lands.** The zone asks for a reshape
-//! or a held origin's first send ([`StemWork`]) and arms nothing. The caller
-//! writes, then [`Relay::commit_stem`] records it. A write that did not land
-//! is [`Relay::reject_stem`]: a first send stays on the unsent grid, and a
-//! reshape is armed once more so its next fire ends the stem phase.
+//! or a held origin's first send ([`StemWork`]) and the caller writes it;
+//! [`Relay::commit_stem`] records a stem that was sent.
+//!
+//! **A stem that was not sent waits, under the same timer**
+//! ([`Relay::wait_stem`]; Rick, 2026-12-23). One function takes every
+//! cause: the successor's lane is busy, a covered successor has no lane,
+//! the session refused the send, the carrier dropped the message. The stem
+//! is held as a sent one is, and an embargo is drawn for it the way a sent
+//! stem's is drawn. When that fires the one path below runs. A successor's
+//! lane is the carrier channel bound to it: it holds one notice at a time,
+//! and the stems behind it wait here, in arrival order, the oldest taken
+//! first when the lane is free ([`Relay::oldest_waiting`]). There is no
+//! retry grid for a busy lane, so nothing behind it is starved. A queue at
+//! its bound ([`Relay::lane_bound`]) takes nothing more: the newcomer runs
+//! the fire path at once. No successor is chosen at the door: the alternate
+//! is reached through the timer and the bound only.
+//!
+//! **Nothing here reads whose transaction waits**, for the reason above.
+//! Two attacks set the rule. A successor that stops reading costs nothing
+//! and stalls its lane: were relayed stems then fluffed and this node's own
+//! held, whatever came down that lane later, unfluffed, would be this
+//! node's. A peer that pays fees can fill a lane with valid stems: the same
+//! difference would show, and an own transaction retried on a grid would
+//! be starved for as long as the peer paid. Fluffing both at once shows no
+//! difference, but lets a stalled successor make this node broadcast its
+//! own transactions on demand. Waiting gives the first attack Dandelion's
+//! ordinary answer to a silent successor, and the second a turn in the
+//! queue and then the other stem. Holding a relayed stem is safe for the
+//! network: the node upstream runs its own embargo on it.
 //!
 //! **On fire, reshape** (§12.2, adopted unconditionally at §14.7): the first
 //! fire re-stems to the source's alternate, taken from its frozen pin
@@ -46,32 +71,36 @@
 //! marks the transaction shown: the W3/W3b last resort (§14.6). Fluff on
 //! expiry, which the C++ pool did, is not ported (§14).
 //!
-//! **An origin that never sent** (`AwaitSync`, `NoOwnEdge`, a write that
-//! failed) is held unsent, not shown and not fluffed (RX-2), and re-planned
-//! on the record's short grid ([`NEVER_SENT_RETRY_MS`]), at once when this
-//! node turns synchronised, and at once when a session is established.
-//! Those are holds, not reactions: a held transaction is not seen at all.
+//! **An origin with nowhere safe to go** (`AwaitSync`, `NoOwnEdge`) is held
+//! unsent, not shown and not fluffed (RX-2), and re-planned on the record's
+//! short grid ([`NEVER_SENT_RETRY_MS`]), at once when this node turns
+//! synchronised, and at once when a session is established. Those are
+//! holds, not reactions: a held transaction is not seen at all. The hold
+//! covers those two plans and nothing else. A stem that was planned and
+//! not sent, a busy lane included, is not held here: it waits under its
+//! timer like any other.
 //!
 //! **Bounded by the pool:** every pool departure releases the state
 //! (`Relay::release`, `DRS_X_STORE_FLIP.md` §2).
 
-use std::collections::HashMap;
-use std::ops::ControlFlow;
+use std::collections::{HashMap, VecDeque};
 use std::sync::OnceLock;
 
 use shekyl_draw_rng::RelayRng;
-use shekyl_relay_privacy::params::{origin_retry_one_in, DandelionParams};
+use shekyl_relay_privacy::params::{carrier, origin_retry_one_in, DandelionParams};
 use shekyl_relay_privacy::schedule::{EmbargoTimer, Millis};
 use shekyl_relay_privacy::stem_map::ConnectionId;
 
-use super::{embargo_timer, NodeSync, Relay, RelayPlan, TxBlob};
+use super::{embargo_timer, NodeSync, Relay, RelayCarrier, RelayPlan, TxBlob};
 use crate::stem_watch::TxId;
 
-/// How long an originated transaction that was never sent waits before the
-/// zone plans it again: the inherited `MIN_RELAY_TIME`, 300 s, which the
-/// record keeps for an unsent entry because "no stem was ever launched"
-/// (`DAEMON_RELAY_PRIVACY.md` §92.5c, the carrier-discard paragraph). A
-/// sync turn and a new session re-plan sooner; this is the backstop.
+/// How long an originated transaction that is held unsent (`AwaitSync`,
+/// `NoOwnEdge`) waits before the zone plans it again: the inherited
+/// `MIN_RELAY_TIME`, 300 s, which the record keeps for an unsent entry
+/// because "no stem was ever launched" (`DAEMON_RELAY_PRIVACY.md` §92.5c).
+/// A sync turn and a new session re-plan sooner; this is the backstop. It
+/// is not a retry for a stem that was planned and not sent: that waits
+/// under its embargo (§12.12).
 pub const NEVER_SENT_RETRY_MS: Millis = 300_000;
 
 /// The embargo timer over the longest declared transit: the one the
@@ -137,6 +166,16 @@ pub fn embargo_quiet_wait_secs() -> u32 {
     longest_transit_timer().judge_failed_after_secs(origin_retry_one_in())
 }
 
+/// The stems that may wait for a lane whose successor's embargo outlasts
+/// `wait_secs` as seldom as a relay asks ([`Relay::lane_bound`]): the
+/// windows the carrier can send in that span at its shortest interval,
+/// one message a window. At least one, so a lane always has a queue.
+#[must_use]
+pub fn lane_bound_for_wait_secs(wait_secs: u32) -> usize {
+    let windows = (u64::from(wait_secs) * 1_000).div_ceil(u64::from(carrier::NOISE_MIN_DELAY_MS));
+    usize::try_from(windows).unwrap_or(usize::MAX).max(1)
+}
+
 /// Whether this node's own transaction is still unpublished, judged on
 /// the daemon's clock against [`origin_publication_budget_ms`].
 ///
@@ -175,7 +214,8 @@ fn held_arm(held: &Held) -> Option<Millis> {
     held.source.is_none().then_some(held.armed_at)
 }
 
-/// A stem this node sent and has not seen circulate.
+/// A stem this node holds and has not seen circulate: sent, or waiting to
+/// be.
 #[derive(Debug)]
 pub(super) struct Held {
     /// The bytes, to re-stem or fluff on fire. A shared handle.
@@ -213,6 +253,21 @@ pub(super) struct Unsent {
 pub(super) struct Embargoes {
     pub(super) held: HashMap<TxId, Held>,
     pub(super) unsent: HashMap<TxId, Unsent>,
+    /// The stems waiting for each successor's lane, oldest first. A queue
+    /// exists only for a successor that has a lane, so there are at most
+    /// as many as the zone has stem slots, each at most
+    /// [`Relay::lane_bound`] long. The entries are ids: the bytes are the
+    /// held rows', which the pool bounds.
+    pub(super) lanes: HashMap<ConnectionId, VecDeque<TxId>>,
+}
+
+impl Embargoes {
+    /// Take `tx` out of whichever lane's queue holds it.
+    fn leave_lane(&mut self, tx: &TxId) {
+        for queue in self.lanes.values_mut() {
+            queue.retain(|waiting| waiting != tx);
+        }
+    }
 }
 
 /// What a poll's embargo and held-origin work produced.
@@ -227,9 +282,8 @@ pub struct EmbargoWork {
 
 /// One stem the zone asks for.
 ///
-/// The zone has armed nothing for it. The caller writes it, then
-/// [`Relay::commit_stem`] records the stem. A write that did not land is
-/// [`Relay::reject_stem`].
+/// The caller writes it, then [`Relay::commit_stem`] records the stem. A
+/// stem that was not sent is [`Relay::wait_stem`]'s.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StemWork {
     /// The successor.
@@ -282,6 +336,7 @@ impl Relay {
             let earlier = self.embargoes.held.get(tx).map(|held| held.first_successor);
             self.stem_watch
                 .stemmed(*tx, successor, earlier, source, connector, deadline);
+            self.embargoes.leave_lane(tx);
             let prior_armed = self.embargoes.unsent.get(tx).map(|unsent| unsent.armed_at);
             self.embargoes.unsent.remove(tx);
             let alternate = self.map.alternate_for(source, successor);
@@ -311,65 +366,155 @@ impl Relay {
         );
     }
 
-    /// The write of `stem` did not land.
+    /// `stem` was not sent: it waits for its successor, under an embargo.
     ///
-    /// Three cases, read from the zone's own rows and never from whose
-    /// transaction it is:
+    /// **Every stem that was not sent comes here, whatever the cause and
+    /// whoever asked**: a covered successor whose lane is busy or who has
+    /// no lane, a session that refused the send, a message the carrier
+    /// dropped; a dispatch, a reshape, a held origin's first send. Nothing
+    /// here reads whose transaction it is.
     ///
-    /// - **Unsent:** [`ControlFlow::Continue`]. A first send stays on the
-    ///   grid [`Self::due_unsent`] already moved it to.
-    /// - **Held:** [`ControlFlow::Continue`]. A reshape was already marked
-    ///   re-stemmed by [`Self::fire_embargoes`], and one embargo from `now`
-    ///   is armed so the next fire ends the stem phase. If that embargo
-    ///   cannot be drawn nothing would wake the row: it is released and
-    ///   the answer is [`ControlFlow::Break`].
-    /// - **Neither:** [`ControlFlow::Break`]. The zone has no row for the
-    ///   transaction, so it adopts none. Holding it as unsent would make
-    ///   it this node's own, with no source, whoever sent it.
+    /// The stem is held as a sent one is, with the alternate its source's
+    /// pin names. Its embargo is drawn from the successor's connector as
+    /// [`Self::record_stem`] draws one, and from the longest declared
+    /// transit when that connector cannot be read: the moment the wait
+    /// ends is always a draw. A stem already under an observation keeps
+    /// it, so going back to waiting draws nothing new. When the embargo
+    /// fires, [`Self::fire_embargoes`] acts on it as on any other.
     ///
-    /// On `Break` the caller broadcasts `stem`. The [`ControlFlow`] is
-    /// already `must_use`: a `Break` the caller drops is a transaction
-    /// released and never broadcast.
-    pub fn reject_stem<R: RelayRng + ?Sized>(
+    /// A successor with a lane ([`Self::carrier_to`]) has a queue, and the
+    /// stem joins its end. A queue at [`Self::lane_bound`] takes no more:
+    /// the newcomer runs the fire path here, at once, and the returned
+    /// work is its re-stem or its publication. A successor with no lane
+    /// has no queue, and the stem waits under its timer alone.
+    #[must_use = "a full lane's newcomer is re-stemmed or published by the returned work"]
+    pub fn wait_stem<R: RelayRng + ?Sized>(
         &mut self,
         stem: &StemWork,
         now: Millis,
         rng: &mut R,
-    ) -> ControlFlow<()> {
-        if self.embargoes.unsent.contains_key(&stem.tx) {
-            return ControlFlow::Continue(());
-        }
-        let Some(earlier) = self
+    ) -> EmbargoWork {
+        let mut work = EmbargoWork::default();
+        let prior_armed = self
+            .embargoes
+            .unsent
+            .remove(&stem.tx)
+            .map(|unsent| unsent.armed_at);
+        let alternate = self.map.alternate_for(stem.source, stem.peer);
+        let earlier = self
             .embargoes
             .held
-            .get(&stem.tx)
-            .map(|held| held.first_successor)
-        else {
-            return ControlFlow::Break(());
-        };
-        let Some((connector, deadline)) = self.embargo_draw(stem.peer, now, rng) else {
-            self.release(&stem.tx);
-            return ControlFlow::Break(());
-        };
-        self.stem_watch.stemmed(
-            stem.tx,
-            stem.peer,
-            Some(earlier),
-            stem.source,
-            connector,
-            deadline,
-        );
-        ControlFlow::Continue(())
+            .entry(stem.tx)
+            .or_insert_with(|| Held {
+                blob: TxBlob::clone(&stem.blob),
+                source: stem.source,
+                first_successor: stem.peer,
+                alternate,
+                restemmed: false,
+                armed_at: prior_armed.unwrap_or(now),
+            })
+            .first_successor;
+        if matches!(self.carrier_to(stem.peer), RelayCarrier::Noise { .. }) {
+            let bound = self.lane_bound(stem.peer);
+            // A queue is kept only for a successor that has a lane now.
+            let lanes: Vec<ConnectionId> = self.embargoes.lanes.keys().copied().collect();
+            for peer in lanes {
+                if !matches!(self.carrier_to(peer), RelayCarrier::Noise { .. }) {
+                    self.embargoes.lanes.remove(&peer);
+                }
+            }
+            let queue = self.embargoes.lanes.entry(stem.peer).or_default();
+            if !queue.contains(&stem.tx) {
+                if queue.len() >= bound {
+                    self.stem_watch.drop_observation(&stem.tx);
+                    self.fire(stem.tx, now, rng, &mut work);
+                    return work;
+                }
+                queue.push_back(stem.tx);
+            }
+        }
+        if !self.stem_watch.watches(&stem.tx) {
+            let deadline = match self.embargo_draw(stem.peer, now, rng) {
+                Some((_, deadline)) => deadline,
+                None => longest_transit_timer().deadline(now, rng),
+            };
+            self.stem_watch
+                .waiting(stem.tx, stem.peer, Some(earlier), stem.source, deadline);
+        }
+        work
+    }
+
+    /// How many stems may wait for `successor`'s lane.
+    ///
+    /// A lane starts at most one message a window, and its windows come no
+    /// faster than the carrier's shortest interval
+    /// ([`carrier::NOISE_MIN_DELAY_MS`]). A waiting stem's embargo outlasts
+    /// the timer's survival quantile at the confidence a relay asks
+    /// whether a stem completed (`origin_retry_one_in`) that seldom. So a
+    /// stem deeper in the queue than the windows of that span is not
+    /// reached before its embargo fires, even when every message ahead of
+    /// it is one window long and every window comes at the shortest
+    /// interval: holding it would only delay the step its embargo takes.
+    /// The timer is the successor's connector's, or the longest declared
+    /// transit's when that cannot be read.
+    #[must_use]
+    pub fn lane_bound(&self, successor: ConnectionId) -> usize {
+        let secs = self
+            .contexts
+            .get(&successor)
+            .and_then(|peer| embargo_timer(&peer.declaration))
+            .map_or_else(
+                || longest_transit_timer().judge_failed_after_secs(origin_retry_one_in()),
+                |timer| timer.judge_failed_after_secs(origin_retry_one_in()),
+            );
+        lane_bound_for_wait_secs(secs)
+    }
+
+    /// The oldest stem waiting for `peer`'s lane, if any: what the lane
+    /// takes next when it is free. The stem stays in the queue until
+    /// [`Self::lane_took`].
+    #[must_use]
+    pub fn oldest_waiting(&self, peer: ConnectionId) -> Option<StemWork> {
+        let tx = self.embargoes.lanes.get(&peer)?.front()?;
+        let held = self.embargoes.held.get(tx)?;
+        Some(StemWork {
+            peer,
+            tx: *tx,
+            blob: TxBlob::clone(&held.blob),
+            source: held.source,
+        })
+    }
+
+    /// `peer`'s lane holds `tx` now: it leaves the queue. It is still
+    /// held, and still under its embargo, until the lane's last window is
+    /// sent and [`Self::commit_stem`] records it.
+    pub fn lane_took(&mut self, peer: ConnectionId, tx: &TxId) {
+        if let Some(queue) = self.embargoes.lanes.get_mut(&peer) {
+            queue.retain(|waiting| waiting != tx);
+        }
+    }
+
+    /// `tx` cannot go on a lane at all: it leaves its queue and waits
+    /// under its embargo alone.
+    pub fn leave_lane(&mut self, tx: &TxId) {
+        self.embargoes.leave_lane(tx);
+    }
+
+    /// How many stems wait for `peer`'s lane. A witness reads it.
+    #[must_use]
+    pub fn waiting_for(&self, peer: ConnectionId) -> usize {
+        self.embargoes.lanes.get(&peer).map_or(0, VecDeque::len)
     }
 
     /// Act on every embargo that fired by `now`: re-stem once to the
     /// alternate, else fluff and publish (§12.2, §14.7). One path for this
-    /// node's own transactions and relayed ones.
+    /// node's own transactions and relayed ones, and for a stem that was
+    /// sent and one that still waited.
     ///
     /// A reshape is asked for, not armed. The caller records it when the
-    /// write lands ([`Relay::commit_stem`]). A missed write is
-    /// [`Relay::reject_stem`], which arms the next fire when it can and
-    /// ends the phase when it cannot.
+    /// write lands ([`Relay::commit_stem`]). A reshape that was not sent
+    /// is [`Relay::wait_stem`]'s like any stem: it waits under one more
+    /// embargo, whose fire ends the stem phase.
     pub fn fire_embargoes<R: RelayRng + ?Sized>(
         &mut self,
         now: Millis,
@@ -377,52 +522,66 @@ impl Relay {
     ) -> EmbargoWork {
         let mut work = EmbargoWork::default();
         for tx in self.stem_watch.expire(now) {
-            let Some(held) = self.embargoes.held.get(&tx) else {
-                // An observation with no held state: telemetry only, or a
-                // transaction the pool already dropped.
-                continue;
-            };
-            let alternate = (!held.restemmed)
-                .then_some(held.alternate)
-                .flatten()
-                .filter(|alternate| self.contexts.contains_key(alternate));
-            let restem = alternate.filter(|alternate| {
-                // No assessed transit: not a stem path. The phase ends below.
-                self.contexts
-                    .get(alternate)
-                    .is_some_and(|peer| embargo_timer(&peer.declaration).is_some())
-            });
-            match restem {
-                Some(alternate) => {
-                    let held = self
-                        .embargoes
-                        .held
-                        .get_mut(&tx)
-                        .expect("held checked present above");
-                    held.restemmed = true;
-                    work.stems.push(StemWork {
-                        peer: alternate,
-                        tx,
-                        blob: TxBlob::clone(&held.blob),
-                        source: held.source,
-                    });
-                }
-                None => {
-                    let held = self
-                        .embargoes
-                        .held
-                        .remove(&tx)
-                        .expect("held checked present above");
-                    self.queue_fluff(&[held.blob], held.source, now, rng);
-                    work.published.push(tx);
-                }
-            }
+            self.fire(tx, now, rng, &mut work);
         }
         work
     }
 
-    /// Hold this node's own `txs`, which were not sent: not shown, not
-    /// fluffed (RX-2), planned again by [`Self::due_unsent`].
+    /// One embargo's fire: the single path every held stem takes when its
+    /// wait is over.
+    fn fire<R: RelayRng + ?Sized>(
+        &mut self,
+        tx: TxId,
+        now: Millis,
+        rng: &mut R,
+        work: &mut EmbargoWork,
+    ) {
+        let Some(held) = self.embargoes.held.get(&tx) else {
+            // An observation with no held state: telemetry only, or a
+            // transaction the pool already dropped.
+            return;
+        };
+        let alternate = (!held.restemmed)
+            .then_some(held.alternate)
+            .flatten()
+            .filter(|alternate| self.contexts.contains_key(alternate));
+        let restem = alternate.filter(|alternate| {
+            // No assessed transit: not a stem path. The phase ends below.
+            self.contexts
+                .get(alternate)
+                .is_some_and(|peer| embargo_timer(&peer.declaration).is_some())
+        });
+        self.embargoes.leave_lane(&tx);
+        match restem {
+            Some(alternate) => {
+                let held = self
+                    .embargoes
+                    .held
+                    .get_mut(&tx)
+                    .expect("held checked present above");
+                held.restemmed = true;
+                work.stems.push(StemWork {
+                    peer: alternate,
+                    tx,
+                    blob: TxBlob::clone(&held.blob),
+                    source: held.source,
+                });
+            }
+            None => {
+                let held = self
+                    .embargoes
+                    .held
+                    .remove(&tx)
+                    .expect("held checked present above");
+                self.queue_fluff(&[held.blob], held.source, now, rng);
+                work.published.push(tx);
+            }
+        }
+    }
+
+    /// Hold this node's own `txs`, which have nowhere safe to go
+    /// (`AwaitSync`, `NoOwnEdge`): not shown, not fluffed (RX-2), planned
+    /// again by [`Self::due_unsent`].
     pub fn hold_origin(&mut self, txs: &[(TxId, TxBlob)], now: Millis) {
         for (tx, blob) in txs {
             if self.embargoes.held.contains_key(tx) {
@@ -457,10 +616,10 @@ impl Relay {
     /// Plan every held origin that is due.
     ///
     /// A route is handed to the caller. The row stays unsent until the
-    /// write is recorded ([`Relay::record_stem`]), and it is not planned
-    /// again until the grid, so a second poll does not send it twice and a
-    /// write that failed waits. A hold waits another grid; no route after
-    /// the refresh fluffs, as a fresh origin's plan does.
+    /// caller reports the stem sent ([`Relay::commit_stem`]) or not sent
+    /// ([`Relay::wait_stem`]); either takes it off the grid. A hold waits
+    /// another grid; no route after the refresh fluffs, as a fresh
+    /// origin's plan does.
     pub fn due_unsent<R: RelayRng + ?Sized>(&mut self, now: Millis, rng: &mut R) -> EmbargoWork {
         let mut work = EmbargoWork::default();
         let mut due: Vec<TxId> = self
@@ -475,9 +634,9 @@ impl Relay {
             let plan = self.plan_relay_with_refresh(None, true, self.node_sync, rng);
             match plan {
                 RelayPlan::Stem(peer) | RelayPlan::OwnEdge(peer) => {
-                    // The unsent row stays until `record_stem` copies its
-                    // `armed_at`. Removing it here would start the budget
-                    // over, and would lose the transaction on a failed write.
+                    // The unsent row stays until the stem is recorded, sent
+                    // or waiting, which copies its `armed_at`. Removing it
+                    // here would start the budget over.
                     let unsent = self
                         .embargoes
                         .unsent
@@ -561,6 +720,8 @@ impl Relay {
     pub fn release(&mut self, tx: &TxId) {
         self.embargoes.held.remove(tx);
         self.embargoes.unsent.remove(tx);
+        self.embargoes.leave_lane(tx);
+        self.stem_watch.drop_waiting(tx);
     }
 
     /// Transactions the zone holds relay state for, held and unsent.
@@ -596,6 +757,7 @@ impl Relay {
         let mut circulating = propagated;
         for tx in &circulating {
             self.embargoes.held.remove(tx);
+            self.embargoes.leave_lane(tx);
         }
         if from.is_some() {
             for tx in txs {
