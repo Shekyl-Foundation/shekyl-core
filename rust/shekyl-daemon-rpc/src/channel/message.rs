@@ -28,8 +28,9 @@
 //!
 //! And it is the node's progress sender (`RPC_CHANNEL.md` `RT-O38`): from
 //! the request's last byte until the first byte of the answer it sends one
-//! progress record every [`PROGRESS_INTERVAL`], for as long as the running
-//! call's own limit allows and no longer. It sits below HTTP, so no method
+//! progress record every
+//! [`PROGRESS_INTERVAL`](shekyl_rpc_stream::PROGRESS_INTERVAL), for as long
+//! as the running call's own limit allows and no longer. It sits below HTTP, so no method
 //! sends a record or knows of one. A record whose write fails ends the
 //! stream: a call that ends with its caller is dropped as at a hang-up, and
 //! a call that finishes runs on, its session counted, until its answer's
