@@ -733,6 +733,7 @@ async fn nothing_staking_leaves_on_a_fat_volume() {
                     scanned_through: None,
                     funding: &std::collections::BTreeMap::new(),
                     retired: &std::collections::BTreeSet::new(),
+                    own_coin_slots: &std::collections::BTreeSet::new(),
                 },
                 &CancellationToken::new(),
             )

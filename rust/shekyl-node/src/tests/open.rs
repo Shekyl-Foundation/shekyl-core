@@ -28,7 +28,17 @@ fn an_empty_store_holds_the_pinned_genesis_and_the_chain_handle_answers_it() {
         "a live door is not the absent handle"
     );
     assert!(!node.handles().mining.running().expect("mining"));
-    assert_eq!(node.handles().pool.broadcast_count().expect("pool"), 0);
+    assert!(
+        super::a_runtime()
+            .block_on(
+                node.handles()
+                    .pool
+                    .entries(shekyl_daemon_rpc::info_facts::PoolScope::Broadcast)
+            )
+            .expect("pool")
+            .is_empty(),
+        "a live empty pool lists nothing"
+    );
     node.stop();
 }
 /// Every network's node opens an empty store by connecting that network's

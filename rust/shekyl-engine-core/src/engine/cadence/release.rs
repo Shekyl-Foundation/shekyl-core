@@ -24,6 +24,19 @@
 //! nothing is owed ([`NoClaimOwed`]), not only for a claim already sent: a
 //! claim the node refused is owed again. After the exit the order holds once
 //! more, for a wallet whose claim could not be sent before it.
+//!
+//! **A fully slashed persona** (`MARKET_STAKE_ENTRY.md` SL-D13, "A fully
+//! slashed persona exits with no release") has no release: its record's
+//! bonded total is zero, and consensus refuses a release of nothing. The
+//! node's record is read at a named block, so the leg keeps the earliest such
+//! block still in the wallet's chain, and waits until it is the wallet's
+//! reorg depth deep (`max_reorg_depth`, as the session set it). Then the
+//! slash is final: the leg saves the finding in the pending block
+//! ([`SlashedExit`]), and from there the persona is one that has exited. Its
+//! claims come first as for any exit, and its drain spends its two coins
+//! under a [`NoExitOwed::for_slashed`] witness. A reorg that replaces the
+//! block before that depth drops the sighting, and a bond it brings back is
+//! released as usual.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
@@ -33,18 +46,20 @@ use std::time::Duration;
 
 use shekyl_engine_file::WalletFile;
 use shekyl_engine_state::pscan_state::PScanState;
-use shekyl_engine_state::PendingPostBlock;
+use shekyl_engine_state::{PendingPostBlock, SlashedExit};
 use shekyl_operator_alarm::WatchedRows;
-use shekyl_types::PCanonicalId;
+use shekyl_types::{BlockCount, PCanonicalId};
 
 use super::super::backing_set::PersonaPairError;
 use super::super::bond_assembly::{BondAssemblyError, SpentRecordsDurablyPruned};
+use super::super::daemon::synced_chain_facts::ChainAnchor;
 use super::super::drain_dispatch::DrainRequestError;
 use super::super::drain_orchestrator::NoExitOwed;
 use super::super::error::AmbiguousErrorKind;
 use super::super::fee_snapshot::map_daemon_engine_fee_error;
 use super::super::p_lane_fee::p_lane_estimates;
 use super::super::pending_post_gate::NoClaimOwed;
+use super::super::refresh::LedgerSnapshot;
 use super::super::release_dispatch::ReleaseRequestError;
 use super::super::signer::EngineSignerKind;
 use super::super::stake_engine::{PSlot, ReleaseNotReady, StakeEngineError};
@@ -92,7 +107,9 @@ fn next_look(err: &ReleaseRequestError) -> NextLook {
         | ReleaseRequestError::ReleasePending
         | ReleaseRequestError::BondPostPending
         | ReleaseRequestError::InputRaced
-        | ReleaseRequestError::ForegroundHold => NextLook::NextAdvance,
+        | ReleaseRequestError::ForegroundHold
+        // The slash's depth grows with every block.
+        | ReleaseRequestError::FullySlashed { .. } => NextLook::NextAdvance,
         ReleaseRequestError::Submit(sent) if not_taken(sent) => NextLook::NextAdvance,
         _ => NextLook::Fault,
     }
@@ -129,6 +146,84 @@ fn not_taken(sent: &BroadcastSubmitError) -> bool {
     )
 }
 
+/// Where a fully slashed persona's slash stands in the wallet's own chain.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SlashDepth {
+    /// The block the zero record was read at is in the wallet's chain with
+    /// `max_reorg_depth` blocks or more on top of it: no reorg the wallet
+    /// tolerates can bring the bond back.
+    Final,
+    /// Not that deep yet, or the wallet has not reached the block.
+    Waiting,
+    /// The wallet's chain holds another block at that height: a reorg
+    /// replaced the block the zero was read at, so the reading is void.
+    Replaced,
+}
+
+/// How deep `seen`, the block a zero bond record was read at, sits in the
+/// wallet's chain, against `depth`, the session's `max_reorg_depth`.
+///
+/// The wallet's chain is its ledger: the tip it has ingested and the hashes
+/// of its reorg window. A block below that window is older than any reorg the
+/// wallet follows, so it counts as final once it is `depth` deep; a block the
+/// window should hold and does not is a wait, never a finding.
+fn slash_depth(seen: ChainAnchor, ledger: &LedgerSnapshot, depth: BlockCount) -> SlashDepth {
+    let Some(tip) = ledger.synced_height else {
+        return SlashDepth::Waiting;
+    };
+    let deep = tip
+        .to_raw()
+        .checked_sub(seen.height.to_raw())
+        .is_some_and(|above| above >= depth.to_raw());
+    match ledger.block_hash_at(seen.height) {
+        Some(hash) if hash != seen.hash => SlashDepth::Replaced,
+        Some(_) if deep => SlashDepth::Final,
+        Some(_) => SlashDepth::Waiting,
+        None => {
+            let below_window = ledger
+                .reorg_blocks
+                .blocks
+                .first()
+                .is_some_and(|(lowest, _)| seen.height < *lowest);
+            if deep && below_window {
+                SlashDepth::Final
+            } else {
+                SlashDepth::Waiting
+            }
+        }
+    }
+}
+
+/// Keep the earliest zero reading of `slot`'s record that the wallet's chain
+/// still holds, given `at`, this fire's reading, and say where it stands. A
+/// replaced reading gives way to this fire's, and a reading the wallet's chain
+/// does not hold either, read by a node on another branch, is not kept. The
+/// reading stays until the finding is saved.
+fn judge_slash(
+    sightings: &mut BTreeMap<PSlot, ChainAnchor>,
+    slot: PSlot,
+    at: ChainAnchor,
+    ledger: &LedgerSnapshot,
+    depth: BlockCount,
+) -> SlashDepth {
+    let seen = *sightings.entry(slot).or_insert(at);
+    let mut verdict = slash_depth(seen, ledger, depth);
+    if verdict == SlashDepth::Replaced && seen != at {
+        sightings.insert(slot, at);
+        verdict = slash_depth(at, ledger, depth);
+    }
+    if verdict == SlashDepth::Replaced {
+        sightings.remove(&slot);
+    }
+    verdict
+}
+
+/// Whether `id` has left: its `Release` is confirmed in the sealed scan, or
+/// its whole bond was found slashed at the wallet's reorg depth.
+fn has_exited(pscan: &PScanState, pending: Option<&PendingPostBlock>, id: &PCanonicalId) -> bool {
+    pscan.pending_releases().contains_key(id) || pending.is_some_and(|p| p.has_slashed_exit_for(id))
+}
+
 /// The stopped personas, sorted by what the leg owes each.
 #[derive(Debug, Default, PartialEq, Eq)]
 struct Candidates {
@@ -160,7 +255,7 @@ fn release_candidates(
         .unwrap_or_default();
     let mut out = Candidates::default();
     for (&slot, id) in stopped {
-        if live.contains(id) {
+        if live.contains(id) && !has_exited(pscan, pending, id) {
             if sealing.contains(id) {
                 out.sealed += 1;
             } else {
@@ -168,7 +263,7 @@ fn release_candidates(
             }
             continue;
         }
-        if !exited_with_coins(pscan, slot, id) {
+        if !exited_with_coins(pscan, pending, slot, id) {
             continue;
         }
         if drain_owed(pscan, pending, slot, id) {
@@ -180,9 +275,15 @@ fn release_candidates(
     out
 }
 
-/// Whether the persona at `slot` has exited and still holds coins of its own.
-fn exited_with_coins(pscan: &PScanState, slot: PSlot, id: &PCanonicalId) -> bool {
-    pscan.pending_releases().contains_key(id) && pscan.own_coins(slot).next().is_some()
+/// Whether the persona at `slot` has exited, by its release or a final full
+/// slash, and still holds coins of its own.
+fn exited_with_coins(
+    pscan: &PScanState,
+    pending: Option<&PendingPostBlock>,
+    slot: PSlot,
+    id: &PCanonicalId,
+) -> bool {
+    has_exited(pscan, pending, id) && pscan.own_coins(slot).next().is_some()
 }
 
 /// Whether the persona at `slot` has exited, still holds coins of its own, and
@@ -194,7 +295,8 @@ pub(super) fn drain_owed(
     slot: PSlot,
     id: &PCanonicalId,
 ) -> bool {
-    exited_with_coins(pscan, slot, id) && !pending.is_some_and(|p| p.has_live_drain_for(id))
+    exited_with_coins(pscan, pending, slot, id)
+        && !pending.is_some_and(|p| p.has_live_drain_for(id))
 }
 
 /// Whether a stopped persona's funds are still owed back to the principal:
@@ -225,6 +327,11 @@ pub(super) struct ReleaseLegState {
     /// The last fault logged for each slot, so a refusal that repeats on every
     /// advance is logged at warn once and at debug after.
     warned: BTreeMap<PSlot, String>,
+    /// For each stopped persona whose record read zero, the earliest block
+    /// it was read at that the wallet's chain still holds: the slash is at
+    /// least that deep. Session-scoped: a reopened wallet reads it again and
+    /// waits the depth from there.
+    sightings: BTreeMap<PSlot, ChainAnchor>,
 }
 
 /// Posts the exit of every persona the user stopped, once consensus admits
@@ -247,10 +354,15 @@ pub(super) struct ReleaseLegState {
 ///    (module docs).
 /// 6. **Dispatch** through [`Engine::submit_release`] for each, lowest slot
 ///    first.
-/// 7. **Return the funds:** a stopped persona whose exit is observed, whose
-///    pool still holds coins of its own and which has no drain sealed has
-///    them sent to the principal through [`Engine::submit_drain`] under a
-///    [`NoExitOwed::for_released`] witness. The
+/// 7. **A fully slashed persona** is refused its exit with the block its zero
+///    record was read at. Once that block is the wallet's reorg depth deep in
+///    its chain, the finding is saved ([`SlashedExit`]); a reorg that
+///    replaces it first voids the reading (module docs).
+/// 8. **Return the funds:** a stopped persona whose exit is observed or whose
+///    full slash is saved, whose pool still holds coins of its own and which
+///    has no drain sealed has them sent to the principal through
+///    [`Engine::submit_drain`] under a [`NoExitOwed::for_released`] or
+///    [`NoExitOwed::for_slashed`] witness. The
 ///    seam's seal refuses a second live drain and raced inputs, so a user
 ///    `collect_unstaked` and this sweep cannot both spend the pool.
 pub(super) struct StoppedReleaseLeg<S, D, L, E, R, P>
@@ -368,13 +480,27 @@ where
                 let result =
                     Engine::submit_release(Arc::clone(&engine), &release_rpc, claims, &witness)
                         .await;
+                if let Err(ReleaseRequestError::FullySlashed { at }) = &result {
+                    only_close_waits = false;
+                    let Some(&id) = read.ids.get(&slot) else {
+                        continue;
+                    };
+                    note_if_final(&engine, &state, slot, id, *at).await;
+                    continue;
+                }
+                // Any other outcome keeps the zero reading: a fault such as an
+                // unreachable node says nothing of the slash, and a zero the
+                // wallet's chain still holds stays true, since nothing raises
+                // a zero bond again (a reinstatement moves no money and needs
+                // holdings at the floor; re-entry is a new persona,
+                // `verify_reinstate_bond_post`). Only a replaced block voids
+                // it (`judge_slash`), or the exit being sent.
                 let err = match result {
                     Ok(receipt) => {
-                        state
-                            .lock()
-                            .expect("release leg state lock")
-                            .warned
-                            .remove(&slot);
+                        let mut s = state.lock().expect("release leg state lock");
+                        s.warned.remove(&slot);
+                        s.sightings.remove(&slot);
+                        drop(s);
                         match receipt.submit {
                             SubmitSuccess::Queued { .. } => tracing::info!(
                                 p_slot = slot.index(),
@@ -421,7 +547,14 @@ where
                 match estimates {
                     Ok(estimates) => {
                         for (slot, id, claims) in drains {
-                            let Some(exited) = NoExitOwed::for_released(&pscan, id, claims) else {
+                            let slashed = pending
+                                .as_ref()
+                                .is_some_and(|p| p.has_slashed_exit_for(&id));
+                            let owed = match pending.as_ref() {
+                                Some(p) if slashed => NoExitOwed::for_slashed(p, id, claims),
+                                _ => NoExitOwed::for_released(&pscan, id, claims),
+                            };
+                            let Some(exited) = owed else {
                                 continue;
                             };
                             let result = Engine::submit_drain(
@@ -475,6 +608,78 @@ where
             state.lock().expect("release leg state lock").quiet =
                 only_close_waits.then_some((settled, stopped));
         })
+    }
+}
+
+/// Judge a fully slashed persona's zero reading against the wallet's chain,
+/// and save the finding once the slash is final. A save that fails is logged,
+/// and the reading is judged again on the next advance.
+async fn note_if_final<S, D, L, E, R, P>(
+    engine: &tokio::sync::RwLock<Engine<S, D, L, E, R, P, WalletFile>>,
+    state: &std::sync::Mutex<ReleaseLegState>,
+    slot: PSlot,
+    persona: PCanonicalId,
+    at: ChainAnchor,
+) where
+    S: EngineSignerKind + Send + Sync + 'static,
+    D: DaemonEngine,
+    L: LedgerEngine,
+    E: EconomicsEngine,
+    R: RefreshEngine,
+    P: PendingTxEngine,
+    Engine<S, D, L, E, R, P, WalletFile>: Send + Sync + 'static,
+{
+    let (ledger, depth, store) = {
+        let g = engine.read().await;
+        (
+            g.ledger.clone(),
+            g.file().effective_max_reorg_depth(),
+            g.pending_store(),
+        )
+    };
+    // A closing wallet keeps the reading; the next session judges it again.
+    let Ok(ledger) = ledger.snapshot().await else {
+        return;
+    };
+    let verdict = judge_slash(
+        &mut state.lock().expect("release leg state lock").sightings,
+        slot,
+        at,
+        &ledger,
+        depth,
+    );
+    match verdict {
+        SlashDepth::Waiting => tracing::debug!(
+            p_slot = slot.index(),
+            "stopped-release leg: the persona's bond was slashed to zero; its exit waits for the slash's depth"
+        ),
+        SlashDepth::Replaced => tracing::debug!(
+            p_slot = slot.index(),
+            "stopped-release leg: a reorg replaced the block the slash was read at; read again"
+        ),
+        SlashDepth::Final => {
+            let noted_at = ledger.synced_height.unwrap_or(at.height);
+            let exit = SlashedExit {
+                p_slot: slot,
+                persona,
+                noted_at,
+            };
+            match store.mutate(|block| (block.note_slashed_exit(exit), ())).await {
+                Ok(()) => {
+                    state
+                        .lock()
+                        .expect("release leg state lock")
+                        .sightings
+                        .remove(&slot);
+                    tracing::info!(
+                        p_slot = slot.index(),
+                        "staking: the stopped persona's whole bond was slashed; its two coins go back to this wallet with no release"
+                    );
+                }
+                // The reading is kept, and judged again on the next advance.
+                Err(e) => tracing::warn!(p_slot = slot.index(), error = %e, "stopped-release leg: the slashed persona's exit could not be saved"),
+            }
+        }
     }
 }
 

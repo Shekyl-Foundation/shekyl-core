@@ -29,9 +29,12 @@
 //! ([`ReadLatch`]). A stopped owner drops what is left
 //! in its inboxes, so stopping needs no path of its own.
 
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::Arc;
+use std::task::{Context, Poll};
 
 use crossbeam_channel::SendError;
 use shekyl_types::{BlockHash, TxHash};
@@ -62,16 +65,151 @@ pub(super) struct Offer {
     pub(super) reply: OwedReply,
 }
 
+/// The owner's answer to one ask, to be awaited. It is a future and
+/// offers no blocking wait of its own: a caller that awaits it holds no
+/// thread while the owner works, so an owner slow to answer holds up only
+/// the asks that need its answer. Handing it to a blocking executor
+/// (`block_on`) would hold that thread again; the RPC and the node await
+/// it. The operator's door answers
+/// with it, as does the chain's ask about carried bodies, which an
+/// operator's pop makes on the RPC's runtime. It resolves to `None` when
+/// the owner stopped before it answered.
+#[must_use = "an answer not awaited is dropped unread"]
+pub struct Awaited<T> {
+    wait: futures_channel::oneshot::Receiver<T>,
+    /// A value taken by `answered_now` (a test seam). A later wait returns it.
+    /// Observing the answer does not consume it.
+    held: Option<T>,
+    /// The sender dropped, or a wait already delivered the value.
+    finished: bool,
+}
+
+impl<T> Awaited<T> {
+    fn pair() -> (futures_channel::oneshot::Sender<T>, Self) {
+        let (reply, wait) = futures_channel::oneshot::channel();
+        (
+            reply,
+            Self {
+                wait,
+                held: None,
+                finished: false,
+            },
+        )
+    }
+}
+
+// `held` is moved out; it is not pinned in place. The oneshot receiver is
+// itself `Unpin`, so the answer can be moved after this value is pinned.
+impl<T> Unpin for Awaited<T> {}
+
+impl<T> Future for Awaited<T> {
+    type Output = Option<T>;
+
+    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<T>> {
+        if let Some(value) = self.held.take() {
+            self.finished = true;
+            return Poll::Ready(Some(value));
+        }
+        if self.finished {
+            return Poll::Ready(None);
+        }
+        match Pin::new(&mut self.wait).poll(cx) {
+            Poll::Ready(Ok(value)) => {
+                self.finished = true;
+                Poll::Ready(Some(value))
+            }
+            Poll::Ready(Err(_canceled)) => {
+                self.finished = true;
+                Poll::Ready(None)
+            }
+            Poll::Pending => Poll::Pending,
+        }
+    }
+}
+
+/// An [`Awaited`] not answered within a test's bound, or whose owner
+/// stopped first. Test builds only (`owner-test-seams`).
+#[cfg(any(test, feature = "owner-test-seams"))]
+#[derive(Debug, PartialEq, Eq)]
+pub struct Unanswered;
+
+#[cfg(any(test, feature = "owner-test-seams"))]
+impl<T> Awaited<T> {
+    /// Wait for the answer on this thread, at most `within`: a test that
+    /// runs no runtime. Test builds only (`owner-test-seams`).
+    ///
+    /// # Errors
+    ///
+    /// [`Unanswered`] past `within`, or when the owner stopped first.
+    pub fn recv_timeout(mut self, within: std::time::Duration) -> Result<T, Unanswered> {
+        struct Unpark(std::thread::Thread);
+        impl std::task::Wake for Unpark {
+            fn wake(self: Arc<Self>) {
+                self.0.unpark();
+            }
+        }
+        let waker = std::task::Waker::from(Arc::new(Unpark(std::thread::current())));
+        let mut cx = Context::from_waker(&waker);
+        let deadline = std::time::Instant::now() + within;
+        loop {
+            if let Poll::Ready(answer) = Pin::new(&mut self).poll(&mut cx) {
+                return answer.ok_or(Unanswered);
+            }
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            if left.is_zero() {
+                return Err(Unanswered);
+            }
+            std::thread::park_timeout(left);
+        }
+    }
+
+    /// Whether the answer has come, without waiting for it. A `true` result
+    /// keeps the value: a later [`Self::recv_timeout`] or await still
+    /// returns it. Red edit: `try_recv` the oneshot and drop what it took.
+    pub fn answered_now(&mut self) -> bool {
+        if self.held.is_some() {
+            return true;
+        }
+        if self.finished {
+            return false;
+        }
+        match self.wait.try_recv() {
+            Ok(Some(value)) => {
+                self.held = Some(value);
+                true
+            }
+            Ok(None) => false,
+            Err(_canceled) => {
+                self.finished = true;
+                false
+            }
+        }
+    }
+}
+
+/// Where a read's answer goes: a thread's receiver, or an [`Awaited`].
+pub(super) enum ReadReply {
+    Thread(Sender<PoolRead>),
+    Awaited(futures_channel::oneshot::Sender<PoolRead>),
+}
+
 /// A read of the pool, and where its answer goes.
 pub(super) struct ReadAsk {
     pub(super) scope: ReadScope,
-    pub(super) reply: Sender<PoolRead>,
+    pub(super) reply: ReadReply,
 }
 
 impl ReadAsk {
     /// Send `read` back. An asker that has gone is not waited for.
     pub(super) fn answered(self, read: PoolRead) {
-        let _gone = self.reply.send(read);
+        match self.reply {
+            ReadReply::Thread(reply) => {
+                let _gone = reply.send(read);
+            }
+            ReadReply::Awaited(reply) => {
+                let _gone = reply.send(read);
+            }
+        }
     }
 }
 
@@ -109,7 +247,7 @@ pub(super) enum NodeMsg {
     },
     Carried {
         bodies: Vec<Transaction>,
-        reply: Sender<CarriedAnswer>,
+        reply: futures_channel::oneshot::Sender<CarriedAnswer>,
     },
     #[cfg(feature = "owner-test-seams")]
     Plant {
@@ -141,7 +279,7 @@ pub(super) enum OutsideMsg {
     },
     Flush {
         ids: Option<Vec<TxHash>>,
-        reply: Sender<Vec<TxHash>>,
+        reply: futures_channel::oneshot::Sender<Vec<TxHash>>,
     },
 }
 
@@ -192,13 +330,29 @@ fn ask_read<M>(
     msg: impl FnOnce(ReadAsk) -> M,
 ) -> Option<Receiver<PoolRead>> {
     let (reply, wait) = mpsc::channel();
-    inbox.send(msg(ReadAsk { scope, reply })).ok()?;
+    inbox
+        .send(msg(ReadAsk {
+            scope,
+            reply: ReadReply::Thread(reply),
+        }))
+        .ok()?;
     Some(wait)
 }
 
-/// A read through the outside inbox, without a latch: the operator's.
-fn outside_read(inbox: &OutsideInbox, scope: ReadScope) -> Option<Receiver<PoolRead>> {
-    ask_read(inbox, scope, |ask| OutsideMsg::Read { latch: None, ask })
+/// A read through the outside inbox, without a latch: the operator's,
+/// answered to be awaited.
+fn outside_read(inbox: &OutsideInbox, scope: ReadScope) -> Option<Awaited<PoolRead>> {
+    let (reply, wait) = Awaited::pair();
+    inbox
+        .send(OutsideMsg::Read {
+            latch: None,
+            ask: ReadAsk {
+                scope,
+                reply: ReadReply::Awaited(reply),
+            },
+        })
+        .ok()?;
+    Some(wait)
 }
 
 /// A share of an outside source's bound, taken for a blob before it is
@@ -314,6 +468,9 @@ impl Drop for OutsideDoor {
 }
 
 /// The operator's door: one source, shared by every operator connection.
+/// Its answers are [`Awaited`]: the operator's calls run on the RPC's
+/// runtime, and none of them may hold a thread its other calls share
+/// while the owner works.
 #[derive(Clone)]
 pub struct OperatorDoor {
     bound: Arc<SourceBound>,
@@ -336,21 +493,18 @@ impl OperatorDoor {
 
     /// What the pool shows: what any caller may read. `None` if the owner
     /// has stopped.
-    #[must_use]
-    pub fn read_shown(&self) -> Option<Receiver<PoolRead>> {
+    pub fn read_shown(&self) -> Option<Awaited<PoolRead>> {
         outside_read(&self.inbox, ReadScope::Shown)
     }
 
     /// Everything the pool holds. `None` if the owner has stopped.
-    #[must_use]
-    pub fn read_held(&self) -> Option<Receiver<PoolRead>> {
+    pub fn read_held(&self) -> Option<Awaited<PoolRead>> {
         outside_read(&self.inbox, ReadScope::Held)
     }
 
     /// Remove `ids`, or everything for `None`. The answer is what left.
-    #[must_use]
-    pub fn flush(&self, ids: Option<Vec<TxHash>>) -> Option<Receiver<Vec<TxHash>>> {
-        let (reply, wait) = mpsc::channel();
+    pub fn flush(&self, ids: Option<Vec<TxHash>>) -> Option<Awaited<Vec<TxHash>>> {
+        let (reply, wait) = Awaited::pair();
         self.inbox.send(OutsideMsg::Flush { ids, reply }).ok()?;
         Some(wait)
     }
@@ -417,10 +571,11 @@ impl NodeDoor {
         Some(wait)
     }
 
-    /// Bodies a block returned or listed, on the chain's lane.
-    #[must_use]
-    pub fn carried(&self, bodies: Vec<Transaction>) -> Option<Receiver<CarriedAnswer>> {
-        let (reply, wait) = mpsc::channel();
+    /// Bodies a block returned or listed, on the chain's lane. The answer
+    /// waits for their proofs, and an operator's pop asks it on the RPC's
+    /// runtime: it is [`Awaited`].
+    pub fn carried(&self, bodies: Vec<Transaction>) -> Option<Awaited<CarriedAnswer>> {
+        let (reply, wait) = Awaited::pair();
         self.inbox.send(NodeMsg::Carried { bodies, reply }).ok()?;
         Some(wait)
     }
@@ -494,5 +649,24 @@ impl DoorMaker {
         NodeDoor {
             inbox: self.node.clone(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::Awaited;
+
+    /// Looking at an answer keeps it for the wait that follows.
+    /// Red edit: `try_recv` and drop the value.
+    #[test]
+    fn an_answer_observed_early_is_still_there_to_wait_for() {
+        let (reply, mut wait) = Awaited::pair();
+        assert!(!wait.answered_now(), "nothing has been sent");
+        reply.send(7).expect("the waiter is held");
+        assert!(wait.answered_now(), "the answer has come");
+        assert!(wait.answered_now(), "looking again keeps the value");
+        assert_eq!(wait.recv_timeout(Duration::from_secs(1)), Ok(7));
     }
 }

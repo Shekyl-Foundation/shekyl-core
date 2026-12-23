@@ -21,6 +21,8 @@
 //!   and verifies nothing. `shekyl-processor-budget` is the permit each
 //!   proof worker holds while it checks (OWNERSHIP_ROUND.md OW-R7): a
 //!   counter with no dependencies, which verifies nothing.
+//!   `futures-channel` carries the one answer an asker awaits
+//!   (`owner::Awaited`): it moves a value and verifies nothing.
 //! - **Through the validator's side doors.** The validator exports things
 //!   that verify besides the door's three calls — the H19 batch over a
 //!   candidate (`ListedProofs`), the bundle verifier — so this crate's
@@ -56,6 +58,9 @@ fn the_crate_depends_on_no_verifier() {
     let expected: BTreeSet<&str> = [
         // The owner's two inboxes (F-C): a channel, no verifier.
         "crossbeam-channel",
+        // The one answer an asker awaits (`owner::Awaited`): a channel,
+        // no verifier.
+        "futures-channel",
         "shekyl-chain-rules",
         "shekyl-chain-store",
         "shekyl-difficulty",

@@ -36,7 +36,7 @@ use shekyl_daemon_rpc::store_facts::{NodeFacts, StoreFacts, SyncFacts};
 use shekyl_daemon_rpc::sync_facts::{
     BodySpanFacts, RequestTiming, SyncSessionFacts, SyncViewFacts, SyncViewRead,
 };
-use shekyl_mempool::owner::{OperatorDoor, PoolRead, PoolRow};
+use shekyl_mempool::owner::{Awaited, OperatorDoor, PoolRead, PoolRow};
 use shekyl_p2p::{session_of, BanSpan, BanTarget, Bans, ConnectorCounts, Network};
 use shekyl_rpc_types::kinds::Count;
 use shekyl_rpc_types::wire::p2p::{SyncMode, SyncState as WireSyncState};
@@ -51,35 +51,51 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 /// empties it.
 pub(crate) type PoolSlot = Arc<Mutex<Option<OperatorDoor>>>;
 
-/// One read at the pool's owner, waited for. The owner's thread runs no
-/// proof, so the wait is one turn of its loop. No door, or an owner that
-/// has stopped, is [`FactsFault::NotReady`]: the node is not up.
+/// One read at the pool's owner, awaited: the caller holds no thread while
+/// the owner answers. The read is sent now, before the first poll. No
+/// door, or an owner that has stopped, is [`FactsFault::NotReady`]: the
+/// node is not up.
 fn read_pool(
     slot: &Mutex<Option<OperatorDoor>>,
-    ask: impl FnOnce(&OperatorDoor) -> Option<std::sync::mpsc::Receiver<PoolRead>>,
-) -> Result<PoolRead, FactsFault> {
-    let door = lock(slot).clone().ok_or(FactsFault::NotReady)?;
-    ask(&door)
-        .ok_or(FactsFault::NotReady)?
-        .recv()
-        .map_err(|_| FactsFault::NotReady)
+    ask: impl FnOnce(&OperatorDoor) -> Option<Awaited<PoolRead>>,
+) -> impl std::future::Future<Output = Result<PoolRead, FactsFault>> + Send + 'static {
+    let answer = lock(slot).clone().and_then(|door| ask(&door));
+    async move {
+        answer
+            .ok_or(FactsFault::NotReady)?
+            .await
+            .ok_or(FactsFault::NotReady)
+    }
 }
 
 /// What the pool shows, or for the host everything it holds (S6).
 fn read_scope(
     slot: &Mutex<Option<OperatorDoor>>,
     scope: PoolScope,
-) -> Result<PoolRead, FactsFault> {
-    read_pool(slot, |door| match scope {
+) -> impl std::future::Future<Output = Result<PoolRead, FactsFault>> + Send + 'static {
+    read_pool(slot, move |door| match scope {
         PoolScope::Broadcast => door.read_shown(),
         PoolScope::WithUnbroadcast => door.read_held(),
     })
 }
 
+/// The pool's population read from `rows`, as `scope` was asked.
+fn counts_of(rows: &[PoolRow], scope: PoolScope) -> PoolCounts {
+    let count = |n: usize| u64::try_from(n).unwrap_or(u64::MAX);
+    let broadcast = count(rows.iter().filter(|row| row.shown).count());
+    let unbroadcast = match scope {
+        PoolScope::Broadcast => None,
+        PoolScope::WithUnbroadcast => Some(count(rows.len()).saturating_sub(broadcast)),
+    };
+    PoolCounts {
+        broadcast,
+        unbroadcast,
+    }
+}
+
 /// What the chain store does not hold. It does not own the facts slot, so
 /// dropping the facts drops this and not the other way round.
 pub(crate) struct Surroundings {
-    pub(crate) pool: PoolSlot,
     pub(crate) data_dir: PathBuf,
     pub(crate) offline: bool,
     /// Chain sync's state: the watch the follower reads.
@@ -194,49 +210,6 @@ impl NodeFacts for Surroundings {
                     rate: row.rate,
                 })
                 .collect(),
-        })
-    }
-
-    /// Only entries the pool shows: a stem-phase spend is not this node's
-    /// to disclose (S6), so it answers unspent here.
-    fn pool_spends(&self, key_images: &[shekyl_types::KeyImage]) -> Result<Vec<bool>, FactsFault> {
-        let rows = read_pool(&self.pool, OperatorDoor::read_shown)?;
-        let shown: std::collections::BTreeSet<[u8; 32]> = rows
-            .iter()
-            .flat_map(|row| row.key_images.iter())
-            .map(|image| *image.as_bytes())
-            .collect();
-        Ok(key_images
-            .iter()
-            .map(|image| shown.contains(image.as_bytes()))
-            .collect())
-    }
-
-    /// One read, in request order: what the pool shows for any caller, its
-    /// stem entries too for the host (S6).
-    fn pool_bodies(
-        &self,
-        ids: &[TxHash],
-        scope: PoolScope,
-    ) -> Result<Vec<Option<shekyl_daemon_rpc::store_facts::PoolBody>>, FactsFault> {
-        let rows = read_scope(&self.pool, scope)?;
-        let held: std::collections::BTreeMap<TxHash, shekyl_daemon_rpc::store_facts::PoolBody> =
-            rows.iter().map(|row| (row.id, body_of(row))).collect();
-        Ok(ids.iter().map(|id| held.get(id).cloned()).collect())
-    }
-
-    fn pool_counts(&self, scope: PoolScope) -> Result<PoolCounts, FactsFault> {
-        // One read: both counts are of the same pool.
-        let rows = read_scope(&self.pool, scope)?;
-        let count = |n: usize| u64::try_from(n).unwrap_or(u64::MAX);
-        let broadcast = count(rows.iter().filter(|row| row.shown).count());
-        let unbroadcast = match scope {
-            PoolScope::Broadcast => None,
-            PoolScope::WithUnbroadcast => Some(count(rows.len()).saturating_sub(broadcast)),
-        };
-        Ok(PoolCounts {
-            broadcast,
-            unbroadcast,
         })
     }
 
@@ -417,10 +390,6 @@ impl InfoFacts for ChainBridge {
         self.with(InfoFacts::chain)
     }
 
-    fn pool_counts(&self, scope: PoolScope) -> Result<PoolCounts, FactsFault> {
-        self.with(|facts| facts.pool_counts(scope))
-    }
-
     fn store_size(&self) -> Result<u64, FactsFault> {
         self.with(InfoFacts::store_size)
     }
@@ -447,10 +416,9 @@ impl SyncViewRead for ChainBridge {
 impl ChainReadFacts for ChainBridge {
     fn transactions(
         &self,
-        ids: &[TxHash],
-        scope: PoolScope,
+        source: shekyl_daemon_rpc::read_facts::BodySource<'_>,
     ) -> Result<shekyl_daemon_rpc::read_facts::TransactionsAt, FactsFault> {
-        self.with(|facts| facts.transactions(ids, scope))
+        self.with(|facts| facts.transactions(source))
     }
 
     fn blocks_by_height(&self, heights: &[BlockHeight]) -> Result<BlocksAt, FactsFault> {
@@ -463,9 +431,9 @@ impl ChainReadFacts for ChainBridge {
 
     fn key_images_spent(
         &self,
-        key_images: &[shekyl_types::KeyImage],
+        spends: &shekyl_daemon_rpc::read_facts::ShownSpends,
     ) -> Result<Vec<SpentAt>, FactsFault> {
-        self.with(|facts| facts.key_images_spent(key_images))
+        self.with(|facts| facts.key_images_spent(spends))
     }
 
     fn alt_block_hashes(&self) -> Result<Vec<BlockHash>, FactsFault> {
@@ -540,54 +508,89 @@ fn entry_facts(row: &PoolRow) -> PoolEntryFacts {
 }
 
 impl PoolFacts for PoolBridge {
-    fn broadcast_count(&self) -> Result<u64, FactsFault> {
-        let rows = read_pool(&self.pool, OperatorDoor::read_shown)?;
-        u64::try_from(rows.len()).map_err(|_| FactsFault::Internal)
+    fn entries(&self, scope: PoolScope) -> Pending<'_, Vec<PoolEntryFacts>> {
+        let rows = read_scope(&self.pool, scope);
+        Box::pin(async move { Ok(rows.await?.iter().map(entry_facts).collect()) })
     }
 
-    fn entries(&self, scope: PoolScope) -> Result<Vec<PoolEntryFacts>, FactsFault> {
-        Ok(read_scope(&self.pool, scope)?
-            .iter()
-            .map(entry_facts)
-            .collect())
+    fn counts(&self, scope: PoolScope) -> Pending<'_, PoolCounts> {
+        // One read: both counts are of the same pool.
+        let rows = read_scope(&self.pool, scope);
+        Box::pin(async move { Ok(counts_of(&rows.await?, scope)) })
     }
 
-    /// On a blocking thread: the answer is waited for. No ids is every
-    /// entry. The owner tells the relay what left.
-    fn flush(&self, ids: Vec<TxHash>) -> Pending<'_, Vec<TxHash>> {
-        let door = lock(&self.pool).clone();
+    /// Only entries the pool shows: a stem-phase spend is not this node's
+    /// to disclose (S6), so it answers unspent here.
+    fn spends(
+        &self,
+        key_images: Vec<shekyl_types::KeyImage>,
+    ) -> Pending<'_, shekyl_daemon_rpc::read_facts::ShownSpends> {
+        let rows = read_pool(&self.pool, OperatorDoor::read_shown);
         Box::pin(async move {
-            let door = door.ok_or(FactsFault::NotReady)?;
-            tokio::task::spawn_blocking(move || {
-                let ids = (!ids.is_empty()).then_some(ids);
-                door.flush(ids)
-                    .ok_or(FactsFault::NotReady)?
-                    .recv()
-                    .map_err(|_| FactsFault::NotReady)
-            })
-            .await
-            .map_err(|_| FactsFault::Internal)?
+            let rows = rows.await?;
+            let shown: std::collections::BTreeSet<[u8; 32]> = rows
+                .iter()
+                .flat_map(|row| row.key_images.iter())
+                .map(|image| *image.as_bytes())
+                .collect();
+            let in_pool = key_images
+                .iter()
+                .map(|image| shown.contains(image.as_bytes()))
+                .collect();
+            shekyl_daemon_rpc::read_facts::ShownSpends::of(key_images, in_pool)
+        })
+    }
+
+    /// One read, in request order: what the pool shows for any caller, its
+    /// stem entries too for the host (S6).
+    fn bodies(
+        &self,
+        ids: Vec<TxHash>,
+        scope: PoolScope,
+    ) -> Pending<'_, shekyl_daemon_rpc::read_facts::PoolBodies> {
+        let rows = read_scope(&self.pool, scope);
+        Box::pin(async move {
+            let rows = rows.await?;
+            let held: std::collections::BTreeMap<TxHash, shekyl_daemon_rpc::store_facts::PoolBody> =
+                rows.iter().map(|row| (row.id, body_of(row))).collect();
+            let bodies = ids.iter().map(|id| held.get(id).cloned()).collect();
+            shekyl_daemon_rpc::read_facts::PoolBodies::of(ids, bodies)
+        })
+    }
+
+    /// No ids is every entry. The owner tells the relay what left.
+    fn flush(&self, ids: Vec<TxHash>) -> Pending<'_, Vec<TxHash>> {
+        let ids = (!ids.is_empty()).then_some(ids);
+        let answer = lock(&self.pool).clone().and_then(|door| door.flush(ids));
+        Box::pin(async move {
+            answer
+                .ok_or(FactsFault::NotReady)?
+                .await
+                .ok_or(FactsFault::NotReady)
         })
     }
 
     /// Each id the pool holds is offered through the stem entry, as a
     /// fresh local submission is; the ids offered.
-    fn relay(&self, ids: &[TxHash]) -> Result<Vec<TxHash>, FactsFault> {
-        let rows = read_pool(&self.pool, OperatorDoor::read_held)?;
-        let mut held: std::collections::BTreeMap<TxHash, Vec<u8>> = {
-            let asked: std::collections::BTreeSet<TxHash> = ids.iter().copied().collect();
-            rows.iter()
-                .filter(|row| asked.contains(&row.id))
-                .map(|row| (row.id, row.tx.serialize()))
-                .collect()
-        };
-        // In the order asked, each id once.
-        let held: Vec<(TxHash, Vec<u8>)> =
-            ids.iter().filter_map(|id| held.remove_entry(id)).collect();
-        for (id, blob) in &held {
-            (self.stem)(id, blob);
-        }
-        Ok(held.into_iter().map(|(id, _)| id).collect())
+    fn relay(&self, ids: Vec<TxHash>) -> Pending<'_, Vec<TxHash>> {
+        let rows = read_pool(&self.pool, OperatorDoor::read_held);
+        Box::pin(async move {
+            let rows = rows.await?;
+            let mut held: std::collections::BTreeMap<TxHash, Vec<u8>> = {
+                let asked: std::collections::BTreeSet<TxHash> = ids.iter().copied().collect();
+                rows.iter()
+                    .filter(|row| asked.contains(&row.id))
+                    .map(|row| (row.id, row.tx.serialize()))
+                    .collect()
+            };
+            // In the order asked, each id once.
+            let held: Vec<(TxHash, Vec<u8>)> =
+                ids.iter().filter_map(|id| held.remove_entry(id)).collect();
+            for (id, blob) in &held {
+                (self.stem)(id, blob);
+            }
+            Ok(held.into_iter().map(|(id, _)| id).collect())
+        })
     }
 }
 
@@ -853,7 +856,6 @@ mod tests {
             }],
         };
         let surroundings = Surroundings {
-            pool: Arc::new(Mutex::new(None)),
             data_dir: dir.path().to_path_buf(),
             offline: false,
             sync,
@@ -884,7 +886,6 @@ mod tests {
         let (sender, sync) = tokio::sync::watch::channel(SyncState::Synced);
         let (_latch_tx, latch) = tokio::sync::watch::channel(None);
         let surroundings = Surroundings {
-            pool: Arc::new(Mutex::new(None)),
             data_dir: dir.path().to_path_buf(),
             offline: false,
             sync,
@@ -912,7 +913,6 @@ mod tests {
         let (_latch_tx, latch) = tokio::sync::watch::channel(None);
         let (clock_tx, clock) = tokio::sync::watch::channel(None);
         let surroundings = Surroundings {
-            pool: Arc::new(Mutex::new(None)),
             data_dir: dir.path().to_path_buf(),
             offline: false,
             sync,
@@ -944,7 +944,6 @@ mod tests {
         };
         let (latch_tx, latch) = tokio::sync::watch::channel(None);
         let surroundings = Surroundings {
-            pool: Arc::new(Mutex::new(None)),
             data_dir: dir.path().to_path_buf(),
             offline: false,
             sync,
@@ -972,7 +971,6 @@ mod tests {
         let (sender, sync) = tokio::sync::watch::channel(SyncState::NoView);
         let (_latch_tx, latch) = tokio::sync::watch::channel(None);
         let surroundings = Surroundings {
-            pool: Arc::new(Mutex::new(None)),
             data_dir: dir.path().to_path_buf(),
             offline: false,
             sync,

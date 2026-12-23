@@ -164,6 +164,7 @@ async fn tick_funded(
                 scanned_through: Some(shekyl_types::BlockHeight::from_raw(tip - 1)),
                 funding,
                 retired,
+                own_coin_slots: &std::collections::BTreeSet::new(),
             },
             &CancellationToken::new(),
         )
@@ -616,6 +617,7 @@ async fn absence_before_the_scan_covers_the_funding_is_not_a_spend() {
                 scanned_through: Some(shekyl_types::BlockHeight::from_raw(400)),
                 funding: &funding,
                 retired: &retired,
+                own_coin_slots: &std::collections::BTreeSet::new(),
             },
             &CancellationToken::new(),
         )
@@ -797,4 +799,74 @@ async fn a_plan_due_while_another_serves_signs_after_the_gap_from_its_stop() {
         1,
         "signed and sent at the gap's end"
     );
+}
+
+/// A stopped persona found slashed to zero is handed to the scan task to
+/// retire once the scan has covered the block the finding was saved at and
+/// its slot holds none of its own coins; the record goes once the retired set
+/// shows it (`MARKET_STAKE_ENTRY.md` SL-D13, "A fully slashed persona exits
+/// with no release"). Red edit: drop the `noted_at` comparison from
+/// `drained_slashed_exits`, and a scan that has not reached the persona's
+/// coins retires it before its drain.
+#[tokio::test]
+async fn a_slashed_exit_is_retired_once_its_coins_are_drained() {
+    let (mut driver, store, _broadcast, _signer) = driver_with_plans(vec![], vec![]);
+    let slot = PSlot::from_raw(0xA1);
+    {
+        let mut guard = store.block.lock().expect("mem store");
+        let block = guard.as_mut().expect("a seeded block");
+        assert!(block.note_slashed_exit(shekyl_engine_state::SlashedExit {
+            p_slot: slot,
+            persona: persona(0xA1),
+            noted_at: shekyl_types::BlockHeight::from_raw(1_500),
+        }));
+    }
+    let none = BTreeSet::new();
+    let holding: BTreeSet<PSlot> = [slot].into();
+    let out = tick_scanned(&mut driver, 1_499, &none, &BTreeSet::new()).await;
+    assert!(
+        out.retire_slashed.is_empty(),
+        "the scan is short of the finding"
+    );
+    let out = tick_scanned(&mut driver, 1_500, &holding, &BTreeSet::new()).await;
+    assert!(
+        out.retire_slashed.is_empty(),
+        "its two coins are still there"
+    );
+    let out = tick_scanned(&mut driver, 1_500, &none, &BTreeSet::new()).await;
+    assert_eq!(out.retire_slashed.len(), 1);
+    assert_eq!(out.retire_slashed[0].persona(), persona(0xA1));
+    assert_eq!(
+        block_of(&store).slashed_exits().len(),
+        1,
+        "kept until retired"
+    );
+
+    let _ = tick_scanned(&mut driver, 1_500, &none, &[persona(0xA1)].into()).await;
+    assert!(block_of(&store).slashed_exits().is_empty());
+}
+
+/// A tick with nothing funded, the scan covered through `scanned`, `coins`
+/// the slots holding their persona's own coins, and `retired` retired.
+async fn tick_scanned(
+    driver: &mut TestDriver,
+    scanned: u64,
+    coins: &BTreeSet<PSlot>,
+    retired: &BTreeSet<PCanonicalId>,
+) -> TickOutcome {
+    driver
+        .on_tick(
+            ChainCount::from_raw(2_000),
+            TickEvidence {
+                confirmed_posts: &BTreeSet::new(),
+                live_funding: &BTreeSet::new(),
+                scanned_through: Some(shekyl_types::BlockHeight::from_raw(scanned)),
+                funding: &BTreeMap::new(),
+                retired,
+                own_coin_slots: coins,
+            },
+            &CancellationToken::new(),
+        )
+        .await
+        .expect("tick")
 }

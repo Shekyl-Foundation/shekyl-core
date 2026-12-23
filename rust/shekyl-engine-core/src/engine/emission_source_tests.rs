@@ -701,3 +701,24 @@ async fn a_target_refusal_does_not_ask_for_the_record() {
         "a retryable witness still asks for the record"
     );
 }
+
+/// A record slashed to zero is still a record. The node keeps it after the
+/// slash (`apply_slash` empties the holdings and lowers the total in place)
+/// and serves it, so the reply decodes to a bond with a zero total and no
+/// shards, never to "no bond": that is what lets the exit leg read the slash
+/// as the persona's exit (`release_dispatch`'s
+/// `a_record_slashed_to_zero_is_the_personas_exit` reads it from here). Red
+/// edit: refuse an empty shard list in the decode, and a fully slashed persona
+/// reads as having no bond record at all.
+#[test]
+fn a_record_slashed_to_zero_decodes_as_a_bond() {
+    let mut source = fixture_source();
+    let bond = source.bond.as_mut().expect("the fixture has a bond");
+    bond.holdings.shard_ids = ShardSet::empty();
+    bond.bonded_total_atomic = 0;
+    let decoded = decode(&source_json(&source)).expect("a zero record is a reply");
+    let bond = decoded.bond.expect("a zero record is still a bond");
+    assert_eq!(bond.bonded_total_atomic, 0);
+    assert!(bond.holdings.shard_ids.is_empty());
+    assert_eq!(bond.holdings.kind, HoldingsKind::ShardSetCompact);
+}
