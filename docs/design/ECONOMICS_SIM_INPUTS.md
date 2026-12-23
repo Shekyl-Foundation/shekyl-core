@@ -240,9 +240,12 @@ table. The [rebase appendices](ECONOMICS_SIM_PRODUCTION_REBASE.md) track
 the wider production comparison. A production match does not validate a
 traffic forecast or a reference cost.
 
-**Built 2026-12-22.** The Rust CI job runs
-`cargo test --locked -p xtask --test sim_inputs` from `rust/` even when
-a crate-specific test selection would omit xtask. The
+**Built 2026-12-22.** The Rust job runs the census once through
+scoped nextest. The [scope map](../../scripts/ci/change_scope.py)
+selects xtask for Rust sources under either simulator's `src/`, this
+document, the inventory and the check itself. Changes to C, P or R
+already select the entire workspace. For a focused local check run
+`cargo test --locked -p xtask --test sim_inputs` from `rust/`. The
 [reader](../../rust/xtask/tests/sim_inputs.rs) walks both sim source
 directories recursively, including subsequently added Rust files.
 It parses Rust items with `syn`, keeps integer and float literals

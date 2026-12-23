@@ -63,7 +63,8 @@ dependency, not by topic:
   on them, through nextest's `rdeps()`, so a changed fixture or helper runs
   its consumers' tests too: a change to `shekyl-economics` runs the
   economics sim's tests, which pin the shipped constants, and a change to
-  the sim alone runs the sim. A file's readers count beside its owner: a
+  either simulator's sources also runs the xtask input census, which walks
+  both source trees at runtime. A file's readers count beside its owner: a
   crate whose test reads a workflow file or a script (the same literal scan,
   over `.github/` and `scripts/` paths too), or that compiles another
   crate's file through `#[path = "…"]`, which cargo has no edge for, is in
@@ -173,6 +174,10 @@ FUZZ_CRATE = re.compile(r"^rust/[^/]+/fuzz/")
 FUZZ_MANIFEST = re.compile(r"^rust/[^/]+/fuzz/Cargo\.(?:toml|lock)$")
 FUZZ_WORKFLOWS = (".github/workflows/fuzz-harness.yml", ".github/workflows/fuzz-nightly.yml")
 FUZZ_MANIFEST_GLOB = re.compile(r"rust/\*/fuzz/Cargo\.(?:toml|lock)")
+# The input census walks these trees recursively. Only the three files
+# used in its mutation tests have include_str! edges visible to the scanner.
+SIM_CENSUS = "rust/xtask/tests/sim_inputs.rs"
+SIM_SOURCES = ("rust/shekyl-economics-sim/src/", "rust/shekyl-staking-sim/src/")
 # The economics sim and the job that runs its narration pins.
 SIM = "shekyl-economics-sim"
 SIM_NARRATIONS_JOB = "rust-audit-test:economics-sim-narrations"
@@ -1064,8 +1069,10 @@ def rust_scope(files, inputs, trees, workspace, owners, workflows, jobs=frozense
                 reasons.append(f"{f}: under {d}, a directory {name} runs")
             else:
                 reasons.append(f"{f}: under {d}, owned by {', '.join(sorted(owners[d])) or 'no job'}")
-        readers = sorted(inputs.readers(f))
-        for r in readers:
+        readers = inputs.readers(f)
+        if f.startswith(SIM_SOURCES) and f.endswith(".rs"):
+            readers.add(SIM_CENSUS)
+        for r in sorted(readers):
             if not place_reader(f, r):
                 return everything(f"{f}: read by {r}, which is in no workspace member and has no row in {JOB_OWNERS}")
         if claimed:
@@ -1410,6 +1417,16 @@ def fuzz_selftest():
 # (path, expected rust_job, expected rust_tests) for a change of that file alone
 RUST_SELFTEST = [
     ("rust/shekyl-units/src/lib.rs", "run", {"shekyl-units"}),
+    # Include future nested modules beyond the three literal mutation fixtures.
+    ("rust/shekyl-economics-sim/src/new/input.rs", "run", {SIM, "xtask"}),
+    ("rust/shekyl-staking-sim/src/new/input.rs", "run", {"shekyl-staking-sim", "xtask"}),
+    ("rust/shekyl-economics-sim/tests/fixtures/stage2_narration.txt", "run", {SIM}),
+    ("docs/design/ECONOMICS_SIM_INPUTS.md", "run", {"xtask"}),
+    ("rust/xtask/tests/sim_inputs.tsv", "run", {"xtask"}),
+    (SIM_CENSUS, "run", {"xtask"}),
+    ("config/economics_params.json", "run", "all"),
+    ("config/consensus_constants.json", "run", "all"),
+    ("config/relay_policy.json", "run", "all"),
     ("rust/shekyl-wire/fuzz/Cargo.toml", "run", "none"),                   # a fuzz crate: no crate's test; the crypto closure step reads it
     ("rust/shekyl-levin/fuzz/Cargo.lock", "run", "none"),                  # likewise its lockfile
     ("rust/shekyl-fcmp/fuzz/fuzz_targets/x.rs", "skip", "none"),           # a harness: fuzz-harness.yml builds it, no crate tests it
@@ -1572,6 +1589,13 @@ def rust_selftest(inputs, trees):
         print(f"WRONG: {SIM} is not a workspace member; the narration scope has no subject")
         bad += 1
     tree = set(git("ls-files").splitlines())
+    if SIM_CENSUS not in tree:
+        print(f"WRONG: census reader {SIM_CENSUS} is missing")
+        bad += 1
+    for d in SIM_SOURCES:
+        if not any(t.startswith(d) and t.endswith(".rs") for t in tree):
+            print(f"WRONG: census input {d} holds no tracked Rust source")
+            bad += 1
     for path in SIM_NARRATION_INPUTS:
         if path not in tree:
             print(f"WRONG: narration input {path} is not in the tree")

@@ -351,11 +351,6 @@ jobs:
         # (refined in the same commit) makes "leave the file you
         # touched fmt-clean" the going-forward expectation.
         run: cargo fmt --all -- --check
-      - name: Check the economics and staking input census
-        # A scoped nextest run for either simulator need not select xtask.
-        # Run the census and its mutation tests on every Rust job.
-        working-directory: rust
-        run: cargo test --locked -p xtask --test sim_inputs
       - name: cargo clippy -D warnings (workspace, all targets)
         working-directory: rust
         # Fails CI on any clippy finding (warning or error). The
@@ -538,6 +533,12 @@ jobs:
         # the decision, and a package name that no longer exists fails the
         # expression instead.
         if: ${{ needs.changes.outputs.rust_tests != 'none' }}
+        # changes includes xtask for either simulator's sources and the
+        # census files. Config changes already run all tests. On a 4-CPU
+        # Linux VM, isolated xtask nextest took 13.30 s cold (empty target)
+        # and 4.59 s cached (median of three), +2.94 s and +2.77 s over dev.
+        # Here the build is shared. On Actions (4 CPUs, #1989) the five
+        # census tests ran concurrently, longest 0.79 s. No extra invocation.
         # The commands are scripts/ci/rust_scoped_tests.sh's, shared with the
         # FreeBSD nightly (freebsd-nightly.yml).
         env:
