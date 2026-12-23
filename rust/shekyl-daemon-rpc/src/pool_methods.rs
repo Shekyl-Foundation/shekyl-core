@@ -192,7 +192,6 @@ mod tests {
     use crate::chain_facts::FactsFault;
     use crate::info_facts::PoolCounts;
     use crate::mining_facts::Pending;
-    use crate::store_facts::PoolBody;
 
     /// A pool of one shown entry and one stem entry spending the same key
     /// image, filtered as the node's pool filters.
@@ -234,7 +233,10 @@ mod tests {
             Box::pin(async { Err(FactsFault::NotReady) })
         }
 
-        fn spends(&self, _key_images: Vec<KeyImage>) -> Pending<'_, Vec<bool>> {
+        fn spends(
+            &self,
+            _key_images: Vec<KeyImage>,
+        ) -> Pending<'_, crate::read_facts::ShownSpends> {
             Box::pin(async { Err(FactsFault::NotReady) })
         }
 
@@ -242,7 +244,7 @@ mod tests {
             &self,
             _ids: Vec<TxHash>,
             _scope: PoolScope,
-        ) -> Pending<'_, Vec<Option<PoolBody>>> {
+        ) -> Pending<'_, crate::read_facts::PoolBodies> {
             Box::pin(async { Err(FactsFault::NotReady) })
         }
 

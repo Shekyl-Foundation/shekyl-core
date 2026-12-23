@@ -66,27 +66,64 @@ pub(super) struct Offer {
 }
 
 /// The owner's answer to one ask, to be awaited. It is a future and
-/// nothing else: whoever waits for it holds no thread while the owner
-/// works, so an owner slow to answer holds up only the asks that need its
-/// answer, never a thread other asks share. The operator's door answers
+/// offers no blocking wait of its own: a caller that awaits it holds no
+/// thread while the owner works, so an owner slow to answer holds up only
+/// the asks that need its answer. Handing it to a blocking executor
+/// (`block_on`) would hold that thread again; the RPC and the node await
+/// it. The operator's door answers
 /// with it, as does the chain's ask about carried bodies, which an
 /// operator's pop makes on the RPC's runtime. It resolves to `None` when
 /// the owner stopped before it answered.
 #[must_use = "an answer not awaited is dropped unread"]
-pub struct Awaited<T>(futures_channel::oneshot::Receiver<T>);
+pub struct Awaited<T> {
+    wait: futures_channel::oneshot::Receiver<T>,
+    /// A value taken by [`Self::answered_now`]. A later wait returns it.
+    /// Observing the answer does not consume it.
+    held: Option<T>,
+    /// The sender dropped, or a wait already delivered the value.
+    finished: bool,
+}
 
 impl<T> Awaited<T> {
     fn pair() -> (futures_channel::oneshot::Sender<T>, Self) {
         let (reply, wait) = futures_channel::oneshot::channel();
-        (reply, Self(wait))
+        (
+            reply,
+            Self {
+                wait,
+                held: None,
+                finished: false,
+            },
+        )
     }
 }
+
+// `held` is moved out; it is not pinned in place. The oneshot receiver is
+// itself `Unpin`, so the answer can be moved after this value is pinned.
+impl<T> Unpin for Awaited<T> {}
 
 impl<T> Future for Awaited<T> {
     type Output = Option<T>;
 
     fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<T>> {
-        Pin::new(&mut self.0).poll(cx).map(Result::ok)
+        if let Some(value) = self.held.take() {
+            self.finished = true;
+            return Poll::Ready(Some(value));
+        }
+        if self.finished {
+            return Poll::Ready(None);
+        }
+        match Pin::new(&mut self.wait).poll(cx) {
+            Poll::Ready(Ok(value)) => {
+                self.finished = true;
+                Poll::Ready(Some(value))
+            }
+            Poll::Ready(Err(_canceled)) => {
+                self.finished = true;
+                Poll::Ready(None)
+            }
+            Poll::Pending => Poll::Pending,
+        }
     }
 }
 
@@ -126,9 +163,27 @@ impl<T> Awaited<T> {
         }
     }
 
-    /// Whether the answer has come, without waiting for it.
+    /// Whether the answer has come, without waiting for it. A `true` result
+    /// keeps the value: a later [`Self::recv_timeout`] or await still
+    /// returns it. Red edit: `try_recv` the oneshot and drop what it took.
     pub fn answered_now(&mut self) -> bool {
-        matches!(self.0.try_recv(), Ok(Some(_)))
+        if self.held.is_some() {
+            return true;
+        }
+        if self.finished {
+            return false;
+        }
+        match self.wait.try_recv() {
+            Ok(Some(value)) => {
+                self.held = Some(value);
+                true
+            }
+            Ok(None) => false,
+            Err(_canceled) => {
+                self.finished = true;
+                false
+            }
+        }
     }
 }
 
@@ -594,5 +649,24 @@ impl DoorMaker {
         NodeDoor {
             inbox: self.node.clone(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::Awaited;
+
+    /// Looking at an answer keeps it for the wait that follows.
+    /// Red edit: `try_recv` and drop the value.
+    #[test]
+    fn an_answer_observed_early_is_still_there_to_wait_for() {
+        let (reply, mut wait) = Awaited::pair();
+        assert!(!wait.answered_now(), "nothing has been sent");
+        reply.send(7).expect("the waiter is held");
+        assert!(wait.answered_now(), "the answer has come");
+        assert!(wait.answered_now(), "looking again keeps the value");
+        assert_eq!(wait.recv_timeout(Duration::from_secs(1)), Ok(7));
     }
 }

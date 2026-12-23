@@ -45,7 +45,7 @@ use shekyl_chain_store::store::{
 use shekyl_pow_randomx::Seedhash;
 use shekyl_types::archival::Holdings;
 use shekyl_types::{
-    BlockHash, BlockHeight, KeyImage, PCanonicalId, PowHash, SettlementEpoch, ShardId, TxHash,
+    BlockHash, BlockHeight, PCanonicalId, PowHash, SettlementEpoch, ShardId, TxHash,
 };
 use shekyl_wire::{carries_archival_good, Transaction};
 
@@ -55,12 +55,10 @@ use super::{
 };
 use crate::chain_facts::FactsFault;
 use crate::read_facts::{
-    AltChainFacts, BlockRead, BlocksAt, ChainReadFacts, ClaimSource, ClaimantBond, CoinbaseRange,
-    CoinbaseSum, CurveTreeFacts, ListedTx, PowAnswer, PowDecline, PowSeed, ShardCoverage, SpentAt,
-    TransactionsAt, UnfinalShard,
+    AltChainFacts, BlockRead, BlocksAt, BodySource, ChainReadFacts, ClaimSource, ClaimantBond,
+    CoinbaseRange, CoinbaseSum, CurveTreeFacts, ListedTx, PowAnswer, PowDecline, PowSeed,
+    ShardCoverage, ShownSpends, SpentAt, TransactionsAt, UnfinalShard,
 };
-use crate::store_facts::PoolBody;
-
 /// The tree after the block at `after`: the store's state at `after + 1`.
 /// `None` when `after` is above the tip.
 fn tree_after(
@@ -342,28 +340,25 @@ fn pool_slot(body: &crate::store_facts::PoolBody) -> Result<crate::core::TxSlot,
 }
 
 impl ChainReadFacts for StoreFacts {
-    fn transactions(
-        &self,
-        ids: &[TxHash],
-        pooled: &[Option<PoolBody>],
-    ) -> Result<TransactionsAt, FactsFault> {
-        // The pool was read before this snapshot is begun, as
-        // `key_images_spent` reads: a transaction mined between the two is
-        // found in the chain.
-        // One answer per id, or the facts layer broke its contract: a short
-        // list would leave the tail of the request unanswered.
-        if pooled.len() != ids.len() {
-            return Err(FactsFault::Inconsistent);
-        }
+    fn transactions(&self, source: BodySource<'_>) -> Result<TransactionsAt, FactsFault> {
+        // The pool was read before this snapshot is begun, when `source`
+        // carries its answer: a transaction mined between the two is found
+        // in the chain. [`BodySource::Chain`] has no pool answer.
+        let ids = source.ids().to_vec();
         let snap = self.snapshot()?;
         let (tip, _) = tip_of(&snap)?;
         let mut slots = Vec::with_capacity(ids.len());
         for (at, id) in ids.iter().enumerate() {
             let slot = match chain_slot(&snap, id)? {
                 Some(slot) => slot,
-                None => match pooled.get(at).ok_or(FactsFault::Inconsistent)? {
-                    Some(body) => pool_slot(body)?,
-                    None => crate::core::TxSlot::Missed,
+                None => match source {
+                    BodySource::Pooled(pooled) => {
+                        match pooled.body_at(at).ok_or(FactsFault::Inconsistent)? {
+                            Some(body) => pool_slot(body)?,
+                            None => crate::core::TxSlot::Missed,
+                        }
+                    }
+                    BodySource::Chain(_) => crate::core::TxSlot::Missed,
                 },
             };
             slots.push(slot);
@@ -463,24 +458,17 @@ impl ChainReadFacts for StoreFacts {
     /// image is in neither read and answers unspent, which a wallet acts
     /// on. A key image a block spent is spent in the chain whatever the
     /// pool holds.
-    fn key_images_spent(
-        &self,
-        key_images: &[KeyImage],
-        in_pool: &[bool],
-    ) -> Result<Vec<SpentAt>, FactsFault> {
-        // One answer per image, or the pool's read broke its contract.
-        if in_pool.len() != key_images.len() {
-            return Err(FactsFault::Inconsistent);
-        }
+    fn key_images_spent(&self, spends: &ShownSpends) -> Result<Vec<SpentAt>, FactsFault> {
         let snap = self.snapshot()?;
-        let in_chain = key_images
+        let in_chain = spends
+            .images()
             .iter()
             .map(|image| snap.has_key_image(image).map_err(store_fault))
             .collect::<Result<Vec<bool>, _>>()?;
         drop(snap);
         Ok(in_chain
             .into_iter()
-            .zip(in_pool.iter().copied())
+            .zip(spends.in_pool().iter().copied())
             .map(|spent| match spent {
                 (true, _) => SpentAt::Chain,
                 (false, true) => SpentAt::Pool,

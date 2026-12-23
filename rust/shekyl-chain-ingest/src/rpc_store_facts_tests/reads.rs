@@ -82,12 +82,12 @@ async fn an_alt_blocks_work_is_its_own_chains_not_the_main_chains_at_its_height(
     y.close().await;
 }
 
-/// A spend whose block connects between the pool read and the chain read
-/// is answered spent in the chain, never unspent (the review of #1165,
-/// M6). The block connects through a live service's door from inside the
-/// pool's read; the pool then no longer shows the spend. The chain's read
-/// takes the pool's answer, so it cannot begin its snapshot before the
-/// pool is read.
+/// A spend whose block connects while the pool's answer is produced, and
+/// which that answer does not show, is spent in the chain (the review of
+/// #1165, M6). The offer runs inside the production of [`ShownSpends`].
+/// The chain snapshot is [`ChainReadFacts::key_images_spent`], which takes
+/// that value, so it begins after the offer. Red edit: open the snapshot
+/// before the offer and pass a pool answer of "not shown".
 #[tokio::test(flavor = "multi_thread")]
 async fn a_spend_connected_between_the_reads_is_spent_in_the_chain() {
     use crate::service::{Arrival, ArrivalTag, Follow, Origin, Reply, Service};
@@ -124,23 +124,6 @@ async fn a_spend_connected_between_the_reads_is_spent_in_the_chain() {
     let door = service.door();
     let block = landed.template.block.serialize();
     let bodies = vec![spend.serialize()];
-    // The pool's read: the block connects while it runs, and the pool
-    // then no longer shows the spend, so its answer is "not in the pool".
-    let reply = door
-        .offer(Arrival {
-            tag: ArrivalTag(1),
-            origin: Origin::Local,
-            block,
-            bodies,
-            bundle_references: Vec::new(),
-            bundle_bodies: Vec::new(),
-        })
-        .expect("room")
-        .reply()
-        .await
-        .reply;
-    let connected = matches!(reply, Reply::Connected { .. });
-    let in_pool = [false];
     let facts = StoreFacts::new(
         store,
         copy.path().to_path_buf(),
@@ -149,21 +132,40 @@ async fn a_spend_connected_between_the_reads_is_spent_in_the_chain() {
         identity(),
         crate::test_support::unranked_hasher(),
     );
-    let spent = tokio::task::spawn_blocking(move || {
-        shekyl_daemon_rpc::read_facts::ChainReadFacts::key_images_spent(
-            &facts,
-            &[shekyl_types::KeyImage::from_bytes(image)],
-            &in_pool,
+    // The pool's answer. The block connects while it is produced, and the
+    // pool then does not show the spend.
+    let (connected, spends) = {
+        let reply = door
+            .offer(Arrival {
+                tag: ArrivalTag(1),
+                origin: Origin::Local,
+                block,
+                bodies,
+                bundle_references: Vec::new(),
+                bundle_bodies: Vec::new(),
+            })
+            .expect("room")
+            .reply()
+            .await
+            .reply;
+        let connected = matches!(reply, Reply::Connected { .. });
+        let spends = shekyl_daemon_rpc::read_facts::ShownSpends::of(
+            vec![shekyl_types::KeyImage::from_bytes(image)],
+            vec![false],
         )
-    })
-    .await
-    .expect("joined");
+        .expect("one image");
+        (connected, spends)
+    };
+    let spent =
+        tokio::task::spawn_blocking(move || shekyl_daemon_rpc::reads::chain_spent(&facts, &spends))
+            .await
+            .expect("joined");
     service.stop().await.expect("stops");
     scenario.close().await;
-    assert!(connected, "the block connected between the reads");
+    assert!(connected, "the block connected before the chain snapshot");
     assert_eq!(
         spent.expect("read"),
-        vec![shekyl_daemon_rpc::read_facts::SpentAt::Chain]
+        vec![shekyl_rpc_types::wire::chain::Spent::Chain]
     );
 }
 

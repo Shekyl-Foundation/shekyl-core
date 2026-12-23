@@ -416,10 +416,9 @@ impl SyncViewRead for ChainBridge {
 impl ChainReadFacts for ChainBridge {
     fn transactions(
         &self,
-        ids: &[TxHash],
-        pooled: &[Option<shekyl_daemon_rpc::store_facts::PoolBody>],
+        source: shekyl_daemon_rpc::read_facts::BodySource<'_>,
     ) -> Result<shekyl_daemon_rpc::read_facts::TransactionsAt, FactsFault> {
-        self.with(|facts| facts.transactions(ids, pooled))
+        self.with(|facts| facts.transactions(source))
     }
 
     fn blocks_by_height(&self, heights: &[BlockHeight]) -> Result<BlocksAt, FactsFault> {
@@ -432,10 +431,9 @@ impl ChainReadFacts for ChainBridge {
 
     fn key_images_spent(
         &self,
-        key_images: &[shekyl_types::KeyImage],
-        in_pool: &[bool],
+        spends: &shekyl_daemon_rpc::read_facts::ShownSpends,
     ) -> Result<Vec<SpentAt>, FactsFault> {
-        self.with(|facts| facts.key_images_spent(key_images, in_pool))
+        self.with(|facts| facts.key_images_spent(spends))
     }
 
     fn alt_block_hashes(&self) -> Result<Vec<BlockHash>, FactsFault> {
@@ -523,7 +521,10 @@ impl PoolFacts for PoolBridge {
 
     /// Only entries the pool shows: a stem-phase spend is not this node's
     /// to disclose (S6), so it answers unspent here.
-    fn spends(&self, key_images: Vec<shekyl_types::KeyImage>) -> Pending<'_, Vec<bool>> {
+    fn spends(
+        &self,
+        key_images: Vec<shekyl_types::KeyImage>,
+    ) -> Pending<'_, shekyl_daemon_rpc::read_facts::ShownSpends> {
         let rows = read_pool(&self.pool, OperatorDoor::read_shown);
         Box::pin(async move {
             let rows = rows.await?;
@@ -532,10 +533,11 @@ impl PoolFacts for PoolBridge {
                 .flat_map(|row| row.key_images.iter())
                 .map(|image| *image.as_bytes())
                 .collect();
-            Ok(key_images
+            let in_pool = key_images
                 .iter()
                 .map(|image| shown.contains(image.as_bytes()))
-                .collect())
+                .collect();
+            shekyl_daemon_rpc::read_facts::ShownSpends::of(key_images, in_pool)
         })
     }
 
@@ -545,13 +547,14 @@ impl PoolFacts for PoolBridge {
         &self,
         ids: Vec<TxHash>,
         scope: PoolScope,
-    ) -> Pending<'_, Vec<Option<shekyl_daemon_rpc::store_facts::PoolBody>>> {
+    ) -> Pending<'_, shekyl_daemon_rpc::read_facts::PoolBodies> {
         let rows = read_scope(&self.pool, scope);
         Box::pin(async move {
             let rows = rows.await?;
             let held: std::collections::BTreeMap<TxHash, shekyl_daemon_rpc::store_facts::PoolBody> =
                 rows.iter().map(|row| (row.id, body_of(row))).collect();
-            Ok(ids.iter().map(|id| held.get(id).cloned()).collect())
+            let bodies = ids.iter().map(|id| held.get(id).cloned()).collect();
+            shekyl_daemon_rpc::read_facts::PoolBodies::of(ids, bodies)
         })
     }
 

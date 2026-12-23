@@ -35,11 +35,11 @@ use crate::info_facts::{
 };
 use crate::mining_facts::{MiningState, Pending, PostedTemplate};
 use crate::read_facts::{
-    AltChainFacts, BlocksAt, ChainReadFacts, ClaimSource, CoinbaseRange, CurveTreeFacts, PowAnswer,
-    PowSeed, ShardCoverage, SpentAt, TransactionsAt,
+    AltChainFacts, BlocksAt, BodySource, ChainReadFacts, ClaimSource, CoinbaseRange,
+    CurveTreeFacts, PoolBodies, PowAnswer, PowSeed, ShardCoverage, ShownSpends, SpentAt,
+    TransactionsAt,
 };
 use crate::server::AppState;
-use crate::store_facts::PoolBody;
 use crate::sync_facts::{SyncViewFacts, SyncViewRead};
 
 /// How long `chain_height` has to answer while another call waits. Its
@@ -141,17 +141,19 @@ impl PoolFacts for HeldPool {
         })
     }
 
-    fn spends(&self, key_images: Vec<KeyImage>) -> Pending<'_, Vec<bool>> {
+    fn spends(&self, key_images: Vec<KeyImage>) -> Pending<'_, ShownSpends> {
         Box::pin(async move {
             self.hold().await;
-            Ok(vec![false; key_images.len()])
+            let in_pool = vec![false; key_images.len()];
+            ShownSpends::of(key_images, in_pool)
         })
     }
 
-    fn bodies(&self, ids: Vec<TxHash>, _scope: PoolScope) -> Pending<'_, Vec<Option<PoolBody>>> {
+    fn bodies(&self, ids: Vec<TxHash>, _scope: PoolScope) -> Pending<'_, PoolBodies> {
         Box::pin(async move {
             self.hold().await;
-            Ok(vec![None; ids.len()])
+            let bodies = vec![None; ids.len()];
+            PoolBodies::of(ids, bodies)
         })
     }
 
@@ -279,10 +281,24 @@ fn a_miner_slow_to_stop_holds_up_only_the_miners_calls() {
 }
 
 /// A chain whose `pow` waits for its permit until the test lets it go; its
-/// every other read is not ready.
+/// every other read is not ready. `hashes` counts the calls that reached
+/// the permit's wait, `hashed` those that got past it.
 struct HeldPow {
     hashes: AtomicUsize,
+    hashed: AtomicUsize,
     go: Mutex<mpsc::Receiver<()>>,
+}
+
+impl HeldPow {
+    fn new() -> (Arc<Self>, mpsc::Sender<()>) {
+        let (release, go) = mpsc::channel();
+        let chain = Arc::new(Self {
+            hashes: AtomicUsize::new(0),
+            hashed: AtomicUsize::new(0),
+            go: Mutex::new(go),
+        });
+        (chain, release)
+    }
 }
 
 impl ChainFacts for HeldPow {
@@ -344,11 +360,7 @@ impl InfoFacts for HeldPow {
 }
 
 impl ChainReadFacts for HeldPow {
-    fn transactions(
-        &self,
-        _ids: &[TxHash],
-        _pooled: &[Option<PoolBody>],
-    ) -> Result<TransactionsAt, FactsFault> {
+    fn transactions(&self, _source: BodySource<'_>) -> Result<TransactionsAt, FactsFault> {
         Err(FactsFault::NotReady)
     }
 
@@ -360,11 +372,7 @@ impl ChainReadFacts for HeldPow {
         Err(FactsFault::NotReady)
     }
 
-    fn key_images_spent(
-        &self,
-        _key_images: &[KeyImage],
-        _in_pool: &[bool],
-    ) -> Result<Vec<SpentAt>, FactsFault> {
+    fn key_images_spent(&self, _spends: &ShownSpends) -> Result<Vec<SpentAt>, FactsFault> {
         Err(FactsFault::NotReady)
     }
 
@@ -396,6 +404,7 @@ impl ChainReadFacts for HeldPow {
     ) -> Result<PowAnswer, FactsFault> {
         self.hashes.fetch_add(1, Ordering::SeqCst);
         let _released = self.go.lock().expect("not poisoned").recv_timeout(HELD);
+        self.hashed.fetch_add(1, Ordering::SeqCst);
         Err(FactsFault::NotReady)
     }
 
@@ -414,11 +423,7 @@ impl ChainReadFacts for HeldPow {
 #[test]
 fn a_hash_waiting_for_its_permit_holds_up_only_pow() {
     the_rpc_runtime().block_on(async {
-        let (release, go) = mpsc::channel();
-        let chain = Arc::new(HeldPow {
-            hashes: AtomicUsize::new(0),
-            go: Mutex::new(go),
-        });
+        let (chain, release) = HeldPow::new();
         let state = state_with_handles(|handles| handles.chain = Arc::clone(&chain) as _);
         let hashing = tokio::spawn({
             let state = Arc::clone(&state);
@@ -435,5 +440,99 @@ fn a_hash_waiting_for_its_permit_holds_up_only_pow() {
         chain_height_answers(&state).await;
         release.send(()).expect("the hash waits");
         hashing.await.expect("pow's task");
+    });
+}
+
+/// One `pow` call, sent on a task of its own.
+fn pow_call(state: &Arc<AppState>) -> tokio::task::JoinHandle<Value> {
+    let state = Arc::clone(state);
+    tokio::spawn(async move {
+        send(
+            &state,
+            HOST,
+            &call("pow", json!({ "height": 1, "hashing": "AA==" })),
+        )
+        .await
+    })
+}
+
+/// Wait until `pow`'s lane holds `want` calls.
+async fn lane_holds(state: &Arc<AppState>, want: u64) {
+    tokio::time::timeout(ANSWERED, async {
+        while state.lanes.pow.held() < want {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("pow's lane holds {}, not {want}", state.lanes.pow.held()));
+}
+
+/// **A `pow` call whose caller has gone computes no hash.** One call holds
+/// the lane, waiting for its permit; three more wait behind it and their
+/// callers go. When the permit is let go, the held call hashes, the three
+/// are skipped, and a call sent after them hashes. Red edit: remove the
+/// lane's check that the caller is still there, and the three hash.
+#[test]
+fn a_pow_call_whose_caller_has_gone_computes_no_hash() {
+    the_rpc_runtime().block_on(async {
+        let (chain, release) = HeldPow::new();
+        let state = state_with_handles(|handles| handles.chain = Arc::clone(&chain) as _);
+        let held = pow_call(&state);
+        reached(&chain.hashes, 1).await;
+        let gone: Vec<_> = (0..3).map(|_| pow_call(&state)).collect();
+        lane_holds(&state, 4).await;
+        for call in gone {
+            call.abort();
+            assert!(call.await.is_err(), "the caller went before its answer");
+        }
+        for _ in 0..5 {
+            release.send(()).expect("the hash waits");
+        }
+        held.await.expect("the held call's task");
+        pow_call(&state).await.expect("the later call's task");
+        assert_eq!(
+            chain.hashed.load(Ordering::SeqCst),
+            2,
+            "only the waited-for calls hash"
+        );
+        assert_eq!(chain.hashes.load(Ordering::SeqCst), 2);
+    });
+}
+
+/// **A full `pow` lane refuses the next call at once.** The lane holds its
+/// depth (one call hashing, the rest waiting); the next call is answered
+/// `daemon.busy`, class `NotReady`, with the depth, while they still wait.
+/// Red edit: give `pow`'s lane `Depth::Unbounded`, and the call waits.
+#[test]
+fn a_full_pow_lane_refuses_the_next_call_at_once() {
+    the_rpc_runtime().block_on(async {
+        let (chain, release) = HeldPow::new();
+        let state = state_with_handles(|handles| handles.chain = Arc::clone(&chain) as _);
+        let depth = crate::lane::POW_LANE_DEPTH.get();
+        let waiting: Vec<_> = (0..depth).map(|_| pow_call(&state)).collect();
+        reached(&chain.hashes, 1).await;
+        lane_holds(&state, depth).await;
+        let refused = tokio::time::timeout(ANSWERED, pow_call(&state))
+            .await
+            .expect("a call past the depth is answered at once")
+            .expect("its task");
+        assert_eq!(refused["error"]["data"]["code"], "daemon.busy", "{refused}");
+        assert_eq!(refused["error"]["code"], -32_004, "{refused}");
+        assert_eq!(
+            refused["error"]["data"]["parameter"]["depth"],
+            depth.to_string(),
+            "{refused}"
+        );
+        assert_eq!(
+            chain.hashes.load(Ordering::SeqCst),
+            1,
+            "the lane still waits"
+        );
+        for _ in 0..depth {
+            release.send(()).expect("the hash waits");
+        }
+        for call in waiting {
+            call.await.expect("a waiting call's task");
+        }
     });
 }

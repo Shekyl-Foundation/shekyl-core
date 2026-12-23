@@ -11,8 +11,8 @@ use crate::chain_facts::decode_target_count;
 use crate::core::ArchivalGood;
 use crate::methods::tests::{facts, patterned_hash, tagged_bytes, tagged_hash, FakeFacts};
 use crate::read_facts::{
-    AltChainFacts, BlockRead, BlocksAt, ClaimSource, CurveTreeFacts, ListedTx, ShardCoverage,
-    TransactionsAt,
+    AltChainFacts, BlockRead, BlocksAt, BodySource, ClaimSource, CurveTreeFacts, ListedTx,
+    PoolBodies, ShardCoverage, ShownSpends, TransactionsAt,
 };
 use serde_json::json;
 use shekyl_types::{ArchivalLength, CurveTreeRoot, ShardId};
@@ -43,13 +43,8 @@ impl ChainReadFacts for FakeRead {
             failed: None,
         })
     }
-    fn transactions(
-        &self,
-        ids: &[TxHash],
-        pooled: &[Option<crate::store_facts::PoolBody>],
-    ) -> Result<TransactionsAt, FactsFault> {
-        assert_eq!(ids.len(), self.slots.len(), "one slot per id");
-        assert_eq!(pooled.len(), ids.len(), "one pool answer per id");
+    fn transactions(&self, source: BodySource<'_>) -> Result<TransactionsAt, FactsFault> {
+        assert_eq!(source.ids().len(), self.slots.len(), "one slot per id");
         Ok(TransactionsAt {
             slots: self.slots.clone(),
             chain_height: self.chain_height,
@@ -58,13 +53,8 @@ impl ChainReadFacts for FakeRead {
     fn output_indices(&self, _txid: &TxHash) -> Result<Option<Vec<u64>>, FactsFault> {
         Ok(self.output_indices.clone())
     }
-    fn key_images_spent(
-        &self,
-        key_images: &[KeyImage],
-        in_pool: &[bool],
-    ) -> Result<Vec<SpentAt>, FactsFault> {
-        assert_eq!(key_images.len(), self.spent.len());
-        assert_eq!(in_pool.len(), key_images.len(), "one pool answer per image");
+    fn key_images_spent(&self, spends: &ShownSpends) -> Result<Vec<SpentAt>, FactsFault> {
+        assert_eq!(spends.images().len(), self.spent.len());
         Ok(self.spent.clone())
     }
     fn alt_block_hashes(&self) -> Result<Vec<BlockHash>, FactsFault> {
@@ -561,7 +551,9 @@ fn list(read: &FakeRead, prune: bool, host: bool) -> tx::TxList {
         .collect();
     let query = tx::TxListQuery { id: ids, prune };
     let ids = tx_list_ids(&query, host).expect("within the cap");
-    tx_list(read, &query, &ids, &vec![None; ids.len()]).expect("a list")
+    let missed = vec![None; ids.len()];
+    let pooled = PoolBodies::of(ids, missed).expect("one body per id");
+    tx_list(read, &query, &pooled).expect("a list")
 }
 
 fn item(slot: &shared::Slot<tx::TxEntry>) -> &tx::TxEntry {
@@ -729,14 +721,12 @@ fn the_pool_scope_follows_the_caller_and_the_cap_binds_the_unbounded_not() {
 #[test]
 fn tx_show_refuses_a_miss_by_its_code() {
     let show = |slot: TxSlot, prune: bool| {
-        tx_show(
-            &listing(vec![slot]),
-            &tx::TxQuery {
-                id: hash([1; 32]),
-                prune,
-            },
-            &[None],
-        )
+        let query = tx::TxQuery {
+            id: hash([1; 32]),
+            prune,
+        };
+        let pooled = PoolBodies::of(vec![tx_show_id(&query)], vec![None]).expect("one id");
+        tx_show(&listing(vec![slot]), &query, &pooled)
     };
     let missing = refusal(show(TxSlot::Missed, true).unwrap_err());
     assert_eq!(missing.class, ErrorClass::RefusedByMethod);
@@ -935,8 +925,11 @@ fn chain_spent_names_each_place_and_binds_a_bounded_caller() {
     assert_eq!(
         chain_spent(
             &read,
-            &chain_spent_images(&three, false).expect("within the cap"),
-            &[false; 3]
+            &ShownSpends::of(
+                chain_spent_images(&three, false).expect("within the cap"),
+                vec![false; 3],
+            )
+            .expect("one answer per image"),
         )
         .expect("an answer"),
         vec![

@@ -41,6 +41,10 @@ pub mod codes {
     pub const DAEMON_UNREADY: &str = "daemon.unready";
     /// A defect in the node; the parameter `stage` says where.
     pub const DAEMON_INTERNAL: &str = "daemon.internal";
+    /// The calls of this kind the node holds are already at their depth;
+    /// the parameter `depth` says how many (`crate::lane::Depth`). Asking
+    /// again later may succeed.
+    pub const DAEMON_BUSY: &str = "daemon.busy";
     /// No transaction with that id on the chain or in the pool the caller
     /// may see.
     pub const TX_MISSING: &str = "tx.missing";
@@ -166,6 +170,30 @@ impl From<FactsFault> for RpcFault {
 impl From<FactsFault> for RpcError {
     fn from(fault: FactsFault) -> Self {
         RpcFault::Facts(fault).into_error()
+    }
+}
+
+impl From<crate::lane::LaneFault> for RpcFault {
+    fn from(fault: crate::lane::LaneFault) -> Self {
+        use crate::lane::LaneFault;
+        match fault {
+            LaneFault::Ended => Self::Facts(FactsFault::NotReady),
+            LaneFault::Panicked => Self::Facts(FactsFault::Internal),
+            LaneFault::Full { depth } => Self::Refused(RpcError::new(
+                ErrorClass::NotReady,
+                Diagnostic::new(
+                    codes::DAEMON_BUSY,
+                    format!("this node already holds {depth} calls of this kind; ask again later"),
+                )
+                .param("depth", depth.to_string()),
+            )),
+        }
+    }
+}
+
+impl From<crate::lane::LaneFault> for RpcError {
+    fn from(fault: crate::lane::LaneFault) -> Self {
+        RpcFault::from(fault).into_error()
     }
 }
 

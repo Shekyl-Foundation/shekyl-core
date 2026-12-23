@@ -30,10 +30,9 @@ use crate::info_facts::{
 };
 use crate::mining_facts::{LocalOutcome, MiningState, Pending, PopOutcome, PostedTemplate};
 use crate::read_facts::{
-    AltChainFacts, BlocksAt, ChainReadFacts, ClaimSource, CoinbaseRange, CurveTreeFacts, PowAnswer,
-    PowSeed, ShardCoverage, SpentAt,
+    AltChainFacts, BlocksAt, BodySource, ChainReadFacts, ClaimSource, CoinbaseRange,
+    CurveTreeFacts, PoolBodies, PowAnswer, PowSeed, ShardCoverage, ShownSpends, SpentAt,
 };
-use crate::store_facts::PoolBody;
 use crate::sync_facts::{SyncViewFacts, SyncViewRead};
 
 /// The chain reads. One object, the four traits the handlers call.
@@ -126,7 +125,7 @@ pub trait PoolFacts: Send + Sync {
     /// A pool that cannot be read faults ([`FactsFault::NotReady`]), never
     /// answers: a spend the pool may hold is unknowable, and "unspent" is
     /// what a double spend's first step would be told.
-    fn spends(&self, key_images: Vec<KeyImage>) -> Pending<'_, Vec<bool>>;
+    fn spends(&self, key_images: Vec<KeyImage>) -> Pending<'_, ShownSpends>;
 
     /// The body of each of `ids` the pool holds and `scope` may see, in
     /// order: any caller sees what the pool shows, the host its stem
@@ -136,7 +135,7 @@ pub trait PoolFacts: Send + Sync {
     ///
     /// [`FactsFault::NotReady`] when no pool was supplied, or its owner has
     /// stopped.
-    fn bodies(&self, ids: Vec<TxHash>, scope: PoolScope) -> Pending<'_, Vec<Option<PoolBody>>>;
+    fn bodies(&self, ids: Vec<TxHash>, scope: PoolScope) -> Pending<'_, PoolBodies>;
 
     /// Remove `ids` from the pool, or every entry when `ids` is empty
     /// (`txpool_flush`); the removed ids, as the pool's owner answers.
@@ -503,8 +502,7 @@ impl InfoFacts for ChainReadAbsent {
 impl ChainReadFacts for ChainReadAbsent {
     fn transactions(
         &self,
-        _ids: &[TxHash],
-        _pooled: &[Option<PoolBody>],
+        _source: BodySource<'_>,
     ) -> Result<crate::read_facts::TransactionsAt, FactsFault> {
         Err(FactsFault::NotReady)
     }
@@ -517,11 +515,7 @@ impl ChainReadFacts for ChainReadAbsent {
         Err(FactsFault::NotReady)
     }
 
-    fn key_images_spent(
-        &self,
-        _key_images: &[KeyImage],
-        _in_pool: &[bool],
-    ) -> Result<Vec<SpentAt>, FactsFault> {
+    fn key_images_spent(&self, _spends: &ShownSpends) -> Result<Vec<SpentAt>, FactsFault> {
         Err(FactsFault::NotReady)
     }
 
@@ -574,11 +568,11 @@ impl PoolFacts for PoolAbsent {
         Box::pin(async { Err(FactsFault::NotReady) })
     }
 
-    fn spends(&self, _key_images: Vec<KeyImage>) -> Pending<'_, Vec<bool>> {
+    fn spends(&self, _key_images: Vec<KeyImage>) -> Pending<'_, ShownSpends> {
         Box::pin(async { Err(FactsFault::NotReady) })
     }
 
-    fn bodies(&self, _ids: Vec<TxHash>, _scope: PoolScope) -> Pending<'_, Vec<Option<PoolBody>>> {
+    fn bodies(&self, _ids: Vec<TxHash>, _scope: PoolScope) -> Pending<'_, PoolBodies> {
         Box::pin(async { Err(FactsFault::NotReady) })
     }
 

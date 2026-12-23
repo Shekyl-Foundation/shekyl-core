@@ -30,6 +30,7 @@ use shekyl_rpc_types::wire::{self, Id};
 use crate::authority::{note_admitted, refusal, Authority};
 use crate::handles::ChainReadHandle;
 use crate::methods::{InternalFault, RpcFault};
+use crate::mining_facts::Pending;
 use crate::options::OptionsFault;
 use crate::server::AppState;
 use crate::types::JsonRpcResponse;
@@ -257,6 +258,23 @@ where
         .map_err(|_| RpcFault::Internal(InternalFault::Join))?
 }
 
+/// Await the pool's answer on this worker, then run the chain read on the
+/// blocking thread. The chain closure cannot start until `pending` has
+/// resolved, so the snapshot it opens is after the pool's answer.
+async fn after_pool<T, R, F>(
+    state: &Arc<AppState>,
+    pending: Pending<'_, T>,
+    read: F,
+) -> Result<R, RpcFault>
+where
+    T: Send + 'static,
+    R: Send + 'static,
+    F: FnOnce(&ChainReadHandle, T) -> Result<R, RpcFault> + Send + 'static,
+{
+    let answer = pending.await.map_err(RpcFault::Facts)?;
+    on_chain(state, move |chain| read(chain, answer)).await
+}
+
 /// Run a short lock-holding read off the HTTP task, on the blocking thread
 /// [`on_chain`] shares: never a wait on another owner.
 async fn blocking<T, E, F>(f: F) -> Result<T, Failure>
@@ -348,20 +366,13 @@ async fn dispatch(
         }
         Id::TxShow => {
             let req = request::<wire::TxShow>(params)?;
-            // The pool first, awaited here, then the chain: a transaction
-            // mined between the two is found in the chain.
-            let pooled = state
-                .handles
-                .pool
-                .bodies(
-                    vec![crate::reads::tx_show_id(&req)],
-                    crate::reads::scope_for(host),
-                )
-                .await
-                .map_err(RpcFault::Facts)?;
+            let pooled = state.handles.pool.bodies(
+                vec![crate::reads::tx_show_id(&req)],
+                crate::reads::scope_for(host),
+            );
             framed(
-                on_chain(state, move |c| {
-                    crate::reads::tx_show(c.as_read_facts(), &req, &pooled)
+                after_pool(state, pooled, move |chain, pooled| {
+                    crate::reads::tx_show(chain.as_read_facts(), &req, &pooled)
                 })
                 .await?,
             )
@@ -372,12 +383,10 @@ async fn dispatch(
             let pooled = state
                 .handles
                 .pool
-                .bodies(ids.clone(), crate::reads::scope_for(host))
-                .await
-                .map_err(RpcFault::Facts)?;
+                .bodies(ids, crate::reads::scope_for(host));
             framed(
-                on_chain(state, move |c| {
-                    crate::reads::tx_list(c.as_read_facts(), &req, &ids, &pooled)
+                after_pool(state, pooled, move |chain, pooled| {
+                    crate::reads::tx_list(chain.as_read_facts(), &req, &pooled)
                 })
                 .await?,
             )
@@ -387,15 +396,10 @@ async fn dispatch(
             let images = crate::reads::chain_spent_images(&req, host)?;
             // The pool shows only what any caller may see (S6): a stem
             // spend answers unspent to every caller.
-            let in_pool = state
-                .handles
-                .pool
-                .spends(images.clone())
-                .await
-                .map_err(RpcFault::Facts)?;
+            let spends = state.handles.pool.spends(images);
             framed(
-                on_chain(state, move |c| {
-                    crate::reads::chain_spent(c.as_read_facts(), &images, &in_pool)
+                after_pool(state, spends, |chain, spends| {
+                    crate::reads::chain_spent(chain.as_read_facts(), &spends)
                 })
                 .await?,
             )
@@ -474,18 +478,15 @@ async fn dispatch(
             let tor = crate::tor_facts::read(state.tor.as_ref(), disclosure.status())
                 .await
                 .map_err(RpcFault::Facts)?;
-            // The pool's counts, awaited from its owner on this worker.
             let pool = state
                 .handles
                 .pool
-                .counts(crate::info::pool_scope(disclosure))
-                .await
-                .map_err(RpcFault::Facts)?;
+                .counts(crate::info::pool_scope(disclosure));
             framed(
-                on_chain(state, move |c| {
+                after_pool(state, pool, move |chain, pool| {
                     crate::info::daemon_status(
-                        c.as_info_facts(),
-                        c.as_chain_facts(),
+                        chain.as_info_facts(),
+                        chain.as_chain_facts(),
                         disclosure,
                         rpc_connections,
                         tor,
@@ -661,7 +662,7 @@ async fn dispatch(
                         crate::reads::pow(chain.as_read_facts(), &req, bounded, budget.as_ref())
                     })
                     .await
-                    .map_err(RpcFault::Facts)??,
+                    .map_err(RpcFault::from)??,
             )
         }
         Id::MineStart => {

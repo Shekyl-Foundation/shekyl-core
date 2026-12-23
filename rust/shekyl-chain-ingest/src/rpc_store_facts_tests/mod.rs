@@ -90,19 +90,25 @@ impl TestPool {
     }
 
     /// Whether the pool's shown entries spend each of `images`, in order.
-    fn spends_of(&self, images: &[shekyl_types::KeyImage]) -> Vec<bool> {
-        images
+    fn spends_of(
+        &self,
+        images: Vec<shekyl_types::KeyImage>,
+    ) -> shekyl_daemon_rpc::read_facts::ShownSpends {
+        let in_pool = images
             .iter()
             .map(|image| self.spends.contains(image))
-            .collect()
+            .collect();
+        shekyl_daemon_rpc::read_facts::ShownSpends::of(images, in_pool)
+            .expect("one answer per image")
     }
 
     /// The body the pool shows for each of `ids`, in order.
     fn bodies_of(
         &self,
-        ids: &[shekyl_types::TxHash],
-    ) -> Vec<Option<shekyl_daemon_rpc::store_facts::PoolBody>> {
-        ids.iter()
+        ids: Vec<shekyl_types::TxHash>,
+    ) -> shekyl_daemon_rpc::read_facts::PoolBodies {
+        let bodies = ids
+            .iter()
             .map(|id| {
                 self.bodies
                     .iter()
@@ -112,7 +118,8 @@ impl TestPool {
                         shown: true,
                     })
             })
-            .collect()
+            .collect();
+        shekyl_daemon_rpc::read_facts::PoolBodies::of(ids, bodies).expect("one body per id")
     }
 }
 
@@ -124,7 +131,7 @@ pub(crate) fn tx_list_through(
     pool: &TestPool,
 ) -> Result<shekyl_rpc_types::wire::tx::TxList, RpcFault> {
     let ids = shekyl_daemon_rpc::reads::tx_list_ids(request, false)?;
-    shekyl_daemon_rpc::reads::tx_list(facts, request, &ids, &pool.bodies_of(&ids))
+    shekyl_daemon_rpc::reads::tx_list(facts, request, &pool.bodies_of(ids))
 }
 
 /// `chain_spent` through the handler's two reads: `pool`'s answer, then
@@ -136,7 +143,7 @@ pub(crate) fn chain_spent_through(
     pool: &TestPool,
 ) -> Result<Vec<shekyl_rpc_types::wire::chain::Spent>, RpcFault> {
     let images = shekyl_daemon_rpc::reads::chain_spent_images(request, host)?;
-    shekyl_daemon_rpc::reads::chain_spent(facts, &images, &pool.spends_of(&images))
+    shekyl_daemon_rpc::reads::chain_spent(facts, &pool.spends_of(images))
 }
 
 /// `daemon_status` for `disclosure`, given the pool's counts as the

@@ -12,7 +12,7 @@ use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
 
 use serde_json::{json, Value};
-use shekyl_types::{BlockHash, BlockHeight, KeyImage, PCanonicalId, TxHash};
+use shekyl_types::{BlockHash, BlockHeight, PCanonicalId, TxHash};
 use tokio::io::AsyncReadExt;
 
 use super::{ask, connections_come_to, serve_app, SOON};
@@ -96,8 +96,7 @@ impl InfoFacts for HeldScan {
 impl ChainReadFacts for HeldScan {
     fn transactions(
         &self,
-        _ids: &[TxHash],
-        _pooled: &[Option<crate::store_facts::PoolBody>],
+        _source: crate::read_facts::BodySource<'_>,
     ) -> Result<TransactionsAt, FactsFault> {
         Err(FactsFault::NotReady)
     }
@@ -112,8 +111,7 @@ impl ChainReadFacts for HeldScan {
 
     fn key_images_spent(
         &self,
-        _key_images: &[KeyImage],
-        _in_pool: &[bool],
+        _spends: &crate::read_facts::ShownSpends,
     ) -> Result<Vec<SpentAt>, FactsFault> {
         Err(FactsFault::NotReady)
     }
