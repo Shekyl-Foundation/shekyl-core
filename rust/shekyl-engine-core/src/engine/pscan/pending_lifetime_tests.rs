@@ -56,8 +56,11 @@ impl crate::engine::pscan::dispatch::BondPlanSigner for NoSigner {
     async fn funding_fates(
         &self,
         _txs: std::collections::BTreeSet<shekyl_types::TxHash>,
-    ) -> std::collections::BTreeMap<shekyl_types::TxHash, shekyl_engine_state::FundingFate> {
-        std::collections::BTreeMap::new()
+    ) -> Result<
+        std::collections::BTreeMap<shekyl_types::TxHash, shekyl_engine_state::FundingFate>,
+        crate::engine::ledger_owner::LedgerStopped,
+    > {
+        Ok(std::collections::BTreeMap::new())
     }
 
     async fn resend_funding(&self, _tx: shekyl_types::TxHash) {}

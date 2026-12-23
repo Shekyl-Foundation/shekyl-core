@@ -1384,12 +1384,12 @@ mod check_workflows {
                 .expect("a seed derives a valid spend key"),
         );
         let sender = LocalKeys::from_test_seed(SENDER_SEED);
-        let ledger = LocalLedger::from_test_blocks(Vec::new());
+        let ledger = LedgerHandle::empty_for_test();
         if let Some(retained) = retained {
-            ledger
-                .write()
-                .ledger
-                .record_retained_tx_key(fx.txid, retained);
+            let txid = fx.txid;
+            ledger.with_state(move |state| {
+                state.ledger.record_retained_tx_key(txid, retained);
+            });
         }
         let ctx = ProofsCtx {
             key: &key,

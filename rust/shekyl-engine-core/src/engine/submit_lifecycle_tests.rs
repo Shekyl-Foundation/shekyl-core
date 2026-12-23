@@ -22,7 +22,6 @@
 
 use super::super::held_sends::UnheldSend;
 use super::*;
-use crate::engine::dispatch_durability::NoSaveCommit;
 use std::collections::VecDeque;
 use std::future::Future;
 use std::sync::{Arc, Mutex};
@@ -166,31 +165,39 @@ impl StubHost {
 }
 
 impl WatchdogHost for StubHost {
-    fn held_submits(&self) -> Vec<HeldSubmit> {
-        self.state.lock().unwrap().held.clone()
+    fn held_submits(&self) -> HostAnswer<'_, Vec<HeldSubmit>> {
+        let held = self.state.lock().unwrap().held.clone();
+        Box::pin(async move { Ok(held) })
     }
 
-    fn synced_height(&self) -> Option<BlockHeight> {
-        Some(BlockHeight::from_raw(self.state.lock().unwrap().synced))
+    fn synced_height(&self) -> HostAnswer<'_, Option<BlockHeight>> {
+        let synced = BlockHeight::from_raw(self.state.lock().unwrap().synced);
+        Box::pin(async move { Ok(Some(synced)) })
     }
 
-    fn block_hash_at(&self, height: BlockHeight) -> Option<shekyl_types::BlockHash> {
-        self.state
+    fn block_hash_at(
+        &self,
+        height: BlockHeight,
+    ) -> HostAnswer<'_, Option<shekyl_types::BlockHash>> {
+        let hash = self
+            .state
             .lock()
             .unwrap()
             .block_hashes
             .get(&height.to_raw())
-            .copied()
+            .copied();
+        Box::pin(async move { Ok(hash) })
     }
 
-    fn held_bytes_for(&self, tx_hash: &TxHash) -> Option<Vec<u8>> {
-        self.state.lock().unwrap().held_bytes.get(tx_hash).cloned()
+    fn held_bytes_for(&self, tx_hash: &TxHash) -> HostAnswer<'_, Option<Vec<u8>>> {
+        let bytes = self.state.lock().unwrap().held_bytes.get(tx_hash).cloned();
+        Box::pin(async move { Ok(bytes) })
     }
 
-    fn unheld_send(&self, _tx_hash: &TxHash) -> UnheldSend {
+    fn unheld_send(&self, _tx_hash: &TxHash) -> HostAnswer<'_, UnheldSend> {
         // The stub holds no journal. A probe test never asks; a resend
         // test that needs a standing sets it on the production host.
-        UnheldSend::Unknown
+        Box::pin(async move { Ok(UnheldSend::Unknown) })
     }
 
     fn stop_resubmits(&self, tx_hash: TxHash) -> bool {
@@ -201,10 +208,13 @@ impl WatchdogHost for StubHost {
         self.state.lock().unwrap().stopped.contains(tx_hash)
     }
 
-    fn prune_settled_send_bytes(&self) {
-        let mut s = self.state.lock().unwrap();
-        let settled = s.settled.clone();
-        s.held_bytes.retain(|k, _| !settled.contains(k));
+    fn prune_settled_send_bytes(&self) -> HostAnswer<'_, ()> {
+        {
+            let mut s = self.state.lock().unwrap();
+            let settled = s.settled.clone();
+            s.held_bytes.retain(|k, _| !settled.contains(k));
+        }
+        Box::pin(async move { Ok(()) })
     }
 
     fn dispatched_this_session(&self, tx_hash: &TxHash) -> bool {
@@ -231,9 +241,10 @@ impl WatchdogHost for StubHost {
         self.state.lock().unwrap().alarms.remove(tx_hash);
     }
 
-    fn held_send_facts(&self) -> Vec<HeldSendFact> {
+    fn held_send_facts(&self) -> HostAnswer<'_, Vec<HeldSendFact>> {
         let s = self.state.lock().unwrap();
-        s.held
+        let facts = s
+            .held
             .iter()
             .map(|held| HeldSendFact {
                 tx_hash: held.tx_hash,
@@ -243,7 +254,8 @@ impl WatchdogHost for StubHost {
                 resubmits_stopped: s.stopped.contains(&held.tx_hash),
                 latched: s.alarms.get(&held.tx_hash).copied(),
             })
-            .collect()
+            .collect();
+        Box::pin(async move { Ok(facts) })
     }
 
     fn adopt_into_session(&self, tx_hash: TxHash) {
@@ -260,8 +272,7 @@ impl WatchdogHost for StubHost {
     fn release_awaiting_confirmation(
         &self,
         tx_hashes: &HashSet<TxHash>,
-        _commit: &dyn LedgerCommit,
-    ) -> ReleasePersistence {
+    ) -> HostAnswer<'_, ReleasePersistence> {
         let mut s = self.state.lock().unwrap();
         let before = s.held.len();
         s.held.retain(|h| !tx_hashes.contains(&h.tx_hash));
@@ -269,11 +280,12 @@ impl WatchdogHost for StubHost {
         for tx in tx_hashes {
             s.released.insert(*tx);
         }
-        if removed == 0 {
+        let persistence = if removed == 0 {
             ReleasePersistence::Unchanged
         } else {
             ReleasePersistence::Confirmed
-        }
+        };
+        Box::pin(async move { Ok(persistence) })
     }
 
     fn emit(&self, event: PendingTxDiagnostic) {
@@ -481,7 +493,7 @@ async fn probe_precedes_the_held_overdue_alarm() {
     }));
     let mut d = driver();
 
-    d.tick(&host, &daemon, &NoSaveCommit).await;
+    d.tick(&host, &daemon).await;
 
     assert_eq!(daemon.submit_calls(), 1, "the probe rung ran before alarm");
     let events = host.events();
@@ -517,8 +529,8 @@ async fn held_overdue_alarms_once_and_does_not_probe_again() {
     }));
     let mut d = driver();
 
-    d.tick(&host, &daemon, &NoSaveCommit).await;
-    d.tick(&host, &daemon, &NoSaveCommit).await;
+    d.tick(&host, &daemon).await;
+    d.tick(&host, &daemon).await;
 
     assert_eq!(
         daemon.submit_calls(),
@@ -554,7 +566,7 @@ async fn peerless_daemon_alarms_without_probing() {
     });
     let mut d = driver();
 
-    d.tick(&host, &daemon, &NoSaveCommit).await;
+    d.tick(&host, &daemon).await;
 
     assert_eq!(
         daemon.submit_calls(),
@@ -587,7 +599,7 @@ async fn syncing_daemon_still_probes() {
     }));
     let mut d = driver();
 
-    d.tick(&host, &daemon, &NoSaveCommit).await;
+    d.tick(&host, &daemon).await;
 
     assert_eq!(
         daemon.submit_calls(),
@@ -612,7 +624,7 @@ async fn health_failure_makes_no_decision() {
     daemon.fail_health();
     let mut d = driver();
 
-    d.tick(&host, &daemon, &NoSaveCommit).await;
+    d.tick(&host, &daemon).await;
 
     assert_eq!(daemon.submit_calls(), 0);
     assert!(host.events().is_empty());
@@ -634,13 +646,13 @@ async fn held_bytes_pruned_on_confirmation() {
     let daemon = StubDaemon::new();
     let mut d = driver();
 
-    d.tick(&host, &daemon, &NoSaveCommit).await;
+    d.tick(&host, &daemon).await;
     assert!(host.has_bytes(&tx), "bytes retained while held");
 
     // Refresh confirms the tx: the F14 lock clears, the tx leaves the
     // projection, and the next tick prunes its bytes.
     host.confirm(&tx);
-    d.tick(&host, &daemon, &NoSaveCommit).await;
+    d.tick(&host, &daemon).await;
     assert!(!host.has_bytes(&tx), "bytes pruned once the tx confirms");
     assert!(!host.is_held(&tx));
 }
@@ -666,7 +678,7 @@ async fn published_lookback_runs_from_the_first_observation() {
     }));
     let mut d = driver();
 
-    d.tick(&host, &daemon, &NoSaveCommit).await;
+    d.tick(&host, &daemon).await;
     assert_eq!(daemon.submit_calls(), 1);
     assert!(
         alarm_reasons(&host.events()).is_empty(),
@@ -678,12 +690,12 @@ async fn published_lookback_runs_from_the_first_observation() {
         hash: tx,
         relay: Publication::Public,
     }));
-    d.tick(&host, &daemon, &NoSaveCommit).await;
+    d.tick(&host, &daemon).await;
     assert_eq!(daemon.submit_calls(), 2);
     assert!(alarm_reasons(&host.events()).is_empty());
 
     host.set_synced(observed + lookback());
-    d.tick(&host, &daemon, &NoSaveCommit).await;
+    d.tick(&host, &daemon).await;
     assert_eq!(
         daemon.submit_calls(),
         2,
@@ -711,7 +723,7 @@ async fn published_unmined_waits_while_unsynced() {
         relay: Publication::Public,
     }));
     let mut d = driver();
-    d.tick(&host, &daemon, &NoSaveCommit).await;
+    d.tick(&host, &daemon).await;
     assert!(alarm_reasons(&host.events()).is_empty());
 
     host.set_synced(observed + lookback());
@@ -720,7 +732,7 @@ async fn published_unmined_waits_while_unsynced() {
         height: 5_000,
         synchronized: false,
     });
-    d.tick(&host, &daemon, &NoSaveCommit).await;
+    d.tick(&host, &daemon).await;
     assert_eq!(
         daemon.submit_calls(),
         1,
@@ -733,7 +745,7 @@ async fn published_unmined_waits_while_unsynced() {
         height: 10_000,
         synchronized: true,
     });
-    d.tick(&host, &daemon, &NoSaveCommit).await;
+    d.tick(&host, &daemon).await;
     assert_eq!(daemon.submit_calls(), 1);
     assert_eq!(
         alarm_reasons(&host.events()),
@@ -756,11 +768,11 @@ async fn in_chain_waits_until_the_proof_life_ceiling() {
     }));
     let mut d = driver();
 
-    d.tick(&host, &daemon, &NoSaveCommit).await;
+    d.tick(&host, &daemon).await;
     assert_eq!(daemon.submit_calls(), 1);
     assert!(alarm_reasons(&host.events()).is_empty());
 
-    d.tick(&host, &daemon, &NoSaveCommit).await;
+    d.tick(&host, &daemon).await;
     assert_eq!(
         daemon.submit_calls(),
         1,
@@ -768,7 +780,7 @@ async fn in_chain_waits_until_the_proof_life_ceiling() {
     );
 
     host.set_synced(observed + CEILING - 1);
-    d.tick(&host, &daemon, &NoSaveCommit).await;
+    d.tick(&host, &daemon).await;
     assert_eq!(daemon.submit_calls(), 1);
 
     host.set_synced(observed + CEILING);
@@ -776,7 +788,7 @@ async fn in_chain_waits_until_the_proof_life_ceiling() {
         hash: tx,
         height: observed + CEILING,
     }));
-    d.tick(&host, &daemon, &NoSaveCommit).await;
+    d.tick(&host, &daemon).await;
     assert_eq!(daemon.submit_calls(), 2, "the ceiling asks again");
     assert!(alarm_reasons(&host.events()).is_empty());
 }
@@ -809,7 +821,7 @@ async fn r2_breaker_trips_after_threshold_never_releases() {
 
     // Four ticks: fruitless at 1, 2, 3 (trip), 4 (latched, no re-emit).
     for _ in 0..4 {
-        d.tick(&host, &daemon, &NoSaveCommit).await;
+        d.tick(&host, &daemon).await;
     }
 
     assert_eq!(
@@ -849,7 +861,7 @@ async fn divergent_hash_never_counts_or_releases() {
     let mut d = driver();
 
     for _ in 0..5 {
-        d.tick(&host, &daemon, &NoSaveCommit).await;
+        d.tick(&host, &daemon).await;
     }
 
     assert!(
@@ -886,7 +898,7 @@ async fn above_synced_never_fruitless_until_scanned() {
     // claimed (6000) > synced (5000): the guard skips the count every
     // tick. Well past the threshold — no trip, because nothing counts.
     for _ in 0..5 {
-        d.tick(&host, &daemon, &NoSaveCommit).await;
+        d.tick(&host, &daemon).await;
     }
     assert!(
         breaker_trips(&host.events()).is_empty(),
@@ -897,7 +909,7 @@ async fn above_synced_never_fruitless_until_scanned() {
     // is now at an already-scanned height and counts. Three ticks trip.
     host.set_synced(6_000);
     for _ in 0..FRUITLESS_RESCAN_BREAKER_THRESHOLD {
-        d.tick(&host, &daemon, &NoSaveCommit).await;
+        d.tick(&host, &daemon).await;
     }
     assert_eq!(
         breaker_trips(&host.events()),
@@ -926,7 +938,7 @@ async fn missing_ledger_hash_defers_without_counting() {
     let mut d = driver();
 
     for _ in 0..5 {
-        d.tick(&host, &daemon, &NoSaveCommit).await;
+        d.tick(&host, &daemon).await;
     }
 
     assert!(breaker_trips(&host.events()).is_empty());
@@ -953,13 +965,13 @@ async fn confirmation_reaps_the_rescan_target() {
     let mut d = driver();
 
     // Two fruitless ticks (streak = 2, below threshold).
-    d.tick(&host, &daemon, &NoSaveCommit).await;
-    d.tick(&host, &daemon, &NoSaveCommit).await;
+    d.tick(&host, &daemon).await;
+    d.tick(&host, &daemon).await;
     assert!(breaker_trips(&host.events()).is_empty());
 
     // Refresh confirms the tx: the target is reaped on projection-exit.
     host.confirm(&tx);
-    d.tick(&host, &daemon, &NoSaveCommit).await;
+    d.tick(&host, &daemon).await;
     assert!(!host.is_held(&tx));
     assert!(
         breaker_trips(&host.events()).is_empty(),

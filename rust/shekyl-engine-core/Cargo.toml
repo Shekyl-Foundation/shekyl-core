@@ -538,9 +538,10 @@ name = "refresh_snapshot"
 harness = false
 required-features = ["bench-internals"]
 
-# `engine_trait_bench_*` benches: the Stage 0 frozen-baseline pair for
-# the future `LedgerEngine::synced_height` trait method's today-
-# equivalent call path. See `docs/design/STAGE_0_HARNESS.md` §4.2.
+# `engine_trait_bench_*` benches: the synced-height pair. The criterion
+# half measures the round trip to the ledger owner; the iai half counts
+# the owner's step alone (a message across threads has no deterministic
+# instruction count). See `docs/design/STAGE_0_HARNESS.md` §4.2.
 # Both benches share `benches/common/engine_fixture.rs`, which is a
 # helper module (not a bench target — cargo does not auto-discover
 # subdirectories of `benches/`).
@@ -552,11 +553,11 @@ harness = false
 name = "engine_trait_bench_ledger_synced_height_iai"
 harness = false
 
-# Stage 1 PR 2 commit 8: state-populated `LedgerEngine::balance`
-# pair. Workload class is "state-dependent compute" (1024-transfer
-# fixture + per-call walk through `BalanceSummary::compute`); the
-# bench-internals feature unlocks `LocalLedger::populate_for_bench`
-# for state injection without expanding production visibility.
+# The ledger owner's balance step, over a 1024-transfer ledger.
+# Workload class is "state-dependent compute" (a per-call walk through
+# `BalanceSummary::compute`); the bench-internals feature exposes the
+# step (`__bench_internals::ledger_balance_for_bench`) without
+# expanding production visibility.
 [[bench]]
 name = "engine_trait_bench_ledger_balance"
 harness = false
@@ -679,7 +680,8 @@ bench-internals = []
 # wrappers (`FaultInjecting<R: RefreshEngine>` per C6α,
 # `FaultInjecting<P: PendingTxEngine>` per C7,
 # `Engine::replace_refresh` test-only setter per C6α,
-# `LocalLedger::from_test_blocks` constructor per C6β) so they
+# the ledger owner's test owners and state hooks, `LedgerHandle::for_test`
+# and `with_state`) so they
 # build under the test substrate without bleeding into production.
 # These surfaces are `#[cfg(any(test, feature = "test-helpers"))]`-
 # gated AT THE DEFINITION SITE; the feature flag is the external
@@ -689,7 +691,7 @@ bench-internals = []
 # re-export otherwise-`pub(crate)` surfaces under a `__…internals` /
 # `__test_helpers` module (gated on the feature) so external harnesses
 # can name them. The four failure-injection surfaces (`FaultInjecting*`,
-# `replace_refresh`, `from_test_blocks`) remain `pub(crate)` — no
+# `replace_refresh`, the ledger owner's test hooks) remain `pub(crate)` — no
 # downstream test needs them yet — while the `__test_helpers` module
 # (lib.rs) now re-exports one staker-construction helper for its first
 # consumer.

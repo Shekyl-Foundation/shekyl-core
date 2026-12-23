@@ -26,7 +26,6 @@ use shekyl_engine_state::{SendRecord, SendState, TransferDetails};
 use shekyl_types::{BlockHeight, TxHash};
 
 use super::diagnostics::WatchdogAlarmReason;
-use super::dispatch_durability::EngineLedgerCommit;
 use super::error::{AmbiguousErrorKind, RetryableRejectCause, TerminalErrorKind};
 use super::pending::SubmitOutcome;
 use super::submit::SubmitReceipt;
@@ -170,6 +169,11 @@ pub enum ResendError {
         /// What the transport saw.
         kind: AmbiguousErrorKind,
     },
+    /// The wallet closed before the resend's verdict was recorded. When
+    /// the bytes had already gone, the next open holds the send as one
+    /// whose verdict was lost.
+    #[error(transparent)]
+    LedgerStopped(#[from] super::ledger_owner::LedgerStopped),
 }
 
 /// Borrow of an [`Engine`] for its held sends: the ones that need the
@@ -221,10 +225,16 @@ impl<
     /// The held sends that need the user's decision, oldest dispatch
     /// first: every held send dispatched before this session, and every
     /// one the watchdog has alarmed on in it.
-    pub fn list(&self) -> Vec<HeldSend> {
+    ///
+    /// # Errors
+    ///
+    /// [`LedgerStopped`](super::ledger_owner::LedgerStopped): the wallet
+    /// has closed.
+    pub async fn list(&self) -> Result<Vec<HeldSend>, super::ledger_owner::LedgerStopped> {
         let host: &dyn WatchdogHost = &*self.engine.pending;
         let mut sends: Vec<HeldSend> = host
             .held_send_facts()
+            .await?
             .into_iter()
             .filter_map(|fact| {
                 let alarm = match held_send_attention(
@@ -247,7 +257,7 @@ impl<
             })
             .collect();
         sends.sort_by_key(|send| (send.sent_height, send.tx_hash.to_bytes()));
-        sends
+        Ok(sends)
     }
 
     /// Resend the held send `tx_hash`'s saved bytes, by the user's
@@ -295,13 +305,15 @@ impl<
     ) -> Result<SubmitReceipt, ResendError> {
         let Some(held) = host
             .held_submits()
+            .await?
             .into_iter()
             .find(|held| held.tx_hash == tx_hash)
         else {
-            return Err(ResendError::NotHeld(host.unheld_send(&tx_hash)));
+            return Err(ResendError::NotHeld(host.unheld_send(&tx_hash).await?));
         };
         let bytes = host
             .held_bytes_for(&tx_hash)
+            .await?
             .ok_or(ResendError::BytesMissing)?;
         host.adopt_into_session(tx_hash);
 
@@ -316,13 +328,12 @@ impl<
                     kind: AmbiguousErrorKind::DaemonUnavailable,
                 }
             })?;
-        let commit = EngineLedgerCommit::new(self.persistence(), self.state_wrap_key());
-        let recorded = self.submit_driver.lock().await.apply_reported_verdict(
-            host,
-            &commit,
-            held,
-            outcome.clone(),
-        );
+        let recorded = self
+            .submit_driver
+            .lock()
+            .await
+            .apply_reported_verdict(host, held, outcome.clone())
+            .await?;
         resend_answer(tx_hash, outcome, &recorded)
     }
 }

@@ -105,9 +105,9 @@ use super::stake_facade::StakeFacade;
 use super::stake_stage::StageMismatch;
 use super::staking_read::live_bonded_personas;
 
-use super::traits::{DaemonEngine, EconomicsEngine, LedgerEngine, PendingTxEngine, RefreshEngine};
+use super::traits::{DaemonEngine, EconomicsEngine, PendingTxEngine, RefreshEngine};
 use super::transaction_submitter::{BroadcastSubmitError, SubmitSuccess};
-use super::{Engine, LocalLedger, StakingReadError};
+use super::{Engine, LedgerHandle, StakingReadError};
 
 /// How long `unstake` waits for a stopped persona's host to come down: the
 /// serving task's shutdown, which stops its tor and waits for the task, takes
@@ -196,6 +196,10 @@ pub enum UnstakeError {
         /// The stage's own rendering.
         detail: String,
     },
+    /// The wallet is closing: its ledger answers no more questions, so
+    /// nothing was saved or sent.
+    #[error("{0}; nothing was saved")]
+    LedgerStopped(#[from] super::ledger_owner::LedgerStopped),
 }
 
 /// One collection of a released persona.
@@ -347,6 +351,10 @@ pub enum CollectUnstakedError {
         /// The stage's own (scalar-free) rendering.
         detail: String,
     },
+    /// The wallet is closing: its ledger answers no more questions, so
+    /// nothing was saved or sent.
+    #[error("{0}; nothing was saved")]
+    LedgerStopped(#[from] super::ledger_owner::LedgerStopped),
 }
 
 /// The sealed evidence both resolutions read: the P-scan state (live bonds,
@@ -597,14 +605,14 @@ fn address_personas(
 }
 
 #[allow(private_bounds, clippy::type_complexity)]
-impl<S, D, E, R, P> StakeFacade<'_, S, D, LocalLedger, E, R, P, WalletFile>
+impl<S, D, E, R, P> StakeFacade<'_, S, D, LedgerHandle, E, R, P, WalletFile>
 where
     S: EngineSignerKind + Send + Sync + 'static,
     D: DaemonEngine,
     E: EconomicsEngine,
     R: RefreshEngine,
     P: PendingTxEngine,
-    Engine<S, D, LocalLedger, E, R, P, WalletFile>: Send + Sync,
+    Engine<S, D, LedgerHandle, E, R, P, WalletFile>: Send + Sync,
 {
     /// Stop the first live-bonded persona (`SINGLE_STAKE_ENTRY.md` SV-Q5) —
     /// **the irreversible step**: the stop is saved, the persona's onion
@@ -618,7 +626,7 @@ where
     /// not already stopped (engine-resolved; a multi-bonded wallet stops one
     /// persona per invocation).
     pub async fn unstake(
-        engine: Arc<RwLock<Engine<S, D, LocalLedger, E, R, P, WalletFile>>>,
+        engine: Arc<RwLock<Engine<S, D, LedgerHandle, E, R, P, WalletFile>>>,
     ) -> Result<UnstakeOutcome, UnstakeError> {
         // A wallet with no stake engine owns no exit. Answer the seam's
         // `NotStaker` (-29513) here: a non-staker's empty snapshot resolves
@@ -640,12 +648,13 @@ where
         // the cadence driver's legs yield rather than racing it to the
         // staking records.
         let _foreground = ForegroundSession::enter(UserPendingPost::Unstake, &gate);
-        let evidence = read_exit_evidence(&engine)
-            .await
-            .map_err(|e| UnstakeError::Engine {
+        let evidence = read_exit_evidence(&engine).await.map_err(|e| match e {
+            StakingReadError::LedgerStopped(stopped) => UnstakeError::LedgerStopped(stopped),
+            e => UnstakeError::Engine {
                 context: "exit evidence",
                 detail: e.to_string(),
-            })?;
+            },
+        })?;
         let slot =
             match resolve_unstake_target(&evidence).map_err(|detail| UnstakeError::Engine {
                 context: "exit resolution",
@@ -685,7 +694,7 @@ where
 
     /// Where the stake that is not funded yet stands.
     async fn unfunded_stage(
-        engine: &Arc<RwLock<Engine<S, D, LocalLedger, E, R, P, WalletFile>>>,
+        engine: &Arc<RwLock<Engine<S, D, LedgerHandle, E, R, P, WalletFile>>>,
     ) -> StageMismatch {
         let stake = engine.read().await.stake_handle();
         StageMismatch::unfunded(stake.and_then(|stake| stake.stake_progress()))
@@ -698,7 +707,7 @@ where
     /// is confirmed the step is taken, so a failure after it is reported in
     /// the answer, never as a refusal: a refusal would read as "not stopped".
     async fn stop_serving_persona(
-        engine: &Arc<RwLock<Engine<S, D, LocalLedger, E, R, P, WalletFile>>>,
+        engine: &Arc<RwLock<Engine<S, D, LedgerHandle, E, R, P, WalletFile>>>,
         slot: PSlot,
     ) -> Result<bool, UnstakeError> {
         let (stake, services, lane) = {
@@ -732,18 +741,17 @@ where
     /// the host is taken down). The lane is the evidence, not which persona
     /// the actor calls serving. `None` when the lane is down.
     async fn unfinished_stop(
-        engine: &Arc<RwLock<Engine<S, D, LocalLedger, E, R, P, WalletFile>>>,
+        engine: &Arc<RwLock<Engine<S, D, LedgerHandle, E, R, P, WalletFile>>>,
     ) -> Option<PSlot> {
-        let (lane, stopped) = {
+        let (lane, ledger) = {
             let guard = engine.read().await;
-            (
-                guard.open_slots.serving.clone(),
-                guard.ledger.stopped_slots(),
-            )
+            (guard.open_slots.serving.clone(), guard.ledger.clone())
         };
         if lane.is_down() {
             return None;
         }
+        // A closing wallet's host comes down with it.
+        let stopped = ledger.stopped_slots().await.ok()?;
         for raw in stopped {
             let slot = PSlot::from_raw(raw);
             // False while this slot holds the lane, or the lane is poisoned.
@@ -766,19 +774,20 @@ where
     /// amount exists to get wrong. The reply's completion fact is
     /// [`SweepPass::another_pool_remains`].
     pub async fn collect_unstaked(
-        engine: Arc<RwLock<Engine<S, D, LocalLedger, E, R, P, WalletFile>>>,
+        engine: Arc<RwLock<Engine<S, D, LedgerHandle, E, R, P, WalletFile>>>,
     ) -> Result<CollectOutcome, CollectUnstakedError> {
         // Non-staker first, exactly as `unstake` and the drain façade do: an
         // empty snapshot otherwise resolves to `NoExitToCollect` (-29523) and
         // the seam's shared `NotStaker` (-29513) never lands. Same lifted
         // `has_stake_engine` predicate `submit_drain`'s NotStaker rests on.
-        let (gate, synced) = {
+        let (gate, ledger) = {
             let g = engine.read().await;
             if !g.has_stake_engine() {
                 return Err(CollectUnstakedError::NotStaker);
             }
-            (g.pending_gate.clone(), g.ledger.synced_height())
+            (g.pending_gate.clone(), g.ledger.clone())
         };
+        let synced = ledger.synced_height().await?;
         // The close the claims-first evidence must stand at. A wallet that has
         // scanned no block has no exit to collect, which the resolution says.
         let settled = synced.map_or(0, |tip| {
@@ -793,13 +802,15 @@ where
         // stopped-release leg, which is background work and must not read as
         // foreground.
         let _foreground = ForegroundSession::enter(UserPendingPost::CollectUnstaked, &gate);
-        let evidence =
-            read_exit_evidence(&engine)
-                .await
-                .map_err(|e| CollectUnstakedError::Engine {
-                    context: "exit evidence",
-                    detail: e.to_string(),
-                })?;
+        let evidence = read_exit_evidence(&engine).await.map_err(|e| match e {
+            StakingReadError::LedgerStopped(stopped) => {
+                CollectUnstakedError::LedgerStopped(stopped)
+            }
+            e => CollectUnstakedError::Engine {
+                context: "exit evidence",
+                detail: e.to_string(),
+            },
+        })?;
         // The fee snapshot is the P-lane rate's source — persona-independent, so it
         // is fetched once and reused across the loop. It is memoised (fetched
         // on first need) so a `PassInFlight` answer still lands before any
@@ -926,10 +937,10 @@ where
 
 /// Read the sealed evidence both resolutions consume: the two sibling seals
 /// (the [`StakeFacade::staking_read_view`] shape) plus the persisted slot↔id
-/// cache, under one brief ledger read guard each.
+/// cache and the stopped slots, from one question to the ledger.
 #[allow(clippy::type_complexity)] // the Engine generic set, the facade impls' own allow
 async fn read_exit_evidence<S, D, E, R, P>(
-    engine: &Arc<RwLock<Engine<S, D, LocalLedger, E, R, P, WalletFile>>>,
+    engine: &Arc<RwLock<Engine<S, D, LedgerHandle, E, R, P, WalletFile>>>,
 ) -> Result<ExitEvidence, StakingReadError>
 where
     S: EngineSignerKind + Send + Sync + 'static,
@@ -939,21 +950,16 @@ where
     P: PendingTxEngine,
 {
     let g = engine.read().await;
+    let facts = g.ledger.staking_facts().await?;
     // The typed-domain edge: the persisted cache's raw u32 keys become
     // `PSlot` here, once, so no downstream logic juggles raw and typed slots.
-    let id_by_slot = {
-        let guard = g.ledger.read();
-        guard
-            .ledger
-            .staking
-            .persona_id_cache
-            .iter()
-            .map(|(&slot, &id)| (PSlot::from_raw(slot), id))
-            .collect()
-    };
-    let stopped = g
-        .ledger
-        .stopped_slots()
+    let id_by_slot = facts
+        .persona_ids
+        .iter()
+        .map(|(&slot, &id)| (PSlot::from_raw(slot), id))
+        .collect();
+    let stopped = facts
+        .stopped_slots
         .into_iter()
         .map(PSlot::from_raw)
         .collect();
@@ -974,6 +980,7 @@ fn flatten_collect_error(e: DrainRequestError) -> CollectUnstakedError {
     }
     match e {
         DrainRequestError::NotStaker => CollectUnstakedError::NotStaker,
+        DrainRequestError::LedgerStopped(stopped) => CollectUnstakedError::LedgerStopped(stopped),
         DrainRequestError::DrainPending => CollectUnstakedError::PassInFlight,
         DrainRequestError::InputRaced => CollectUnstakedError::InputRaced,
         DrainRequestError::Drain(orch) => match orch {

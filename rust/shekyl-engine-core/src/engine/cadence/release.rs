@@ -299,7 +299,10 @@ where
                 let Some(stake) = g.stake_handle() else {
                     return;
                 };
-                let stopped = g.ledger.stopped_slots();
+                // A closing wallet releases nothing more.
+                let Ok(stopped) = g.ledger.stopped_slots().await else {
+                    return;
+                };
                 if stopped.is_empty() {
                     return;
                 }

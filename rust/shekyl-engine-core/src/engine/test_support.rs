@@ -107,9 +107,9 @@ pub(crate) const DEFAULT_TEST_SEED: [u8; 32] = [0u8; 32];
 // `ROLE_DAEMON` (for [`TestDaemon`]) is the only role tag, and Stage 1
 // kept it that way: the no-Mock substrate discipline (PR 3 §2.1.2)
 // settled that the other engines compose from their production
-// implementors (`LocalLedger`, `LocalKeys`, …) plus `FaultInjecting*`
+// implementors (`LedgerHandle`, `LocalKeys`, …) plus `FaultInjecting*`
 // wrappers rather than seeded `Mock*` components, so no further role tags
-// were needed. Production `LocalLedger` is deterministic by construction
+// were needed. Production `LedgerHandle` is deterministic by construction
 // (no per-role seed); and as of the FOLLOWUPS P1 async-post-pass fix the
 // `LedgerEngine` trait is read-only, so there is no ledger-side
 // failure-injection wrapper at all — merge-race injection is driven
@@ -1340,6 +1340,7 @@ pub(crate) async fn staker_engine(slot: u32, seed_multiplier: u8) -> (TempDir, E
     let engine = Engine::<SoloSigner>::create(params, dummy_daemon()).expect("create");
     engine
         .persist_bond_record(PSlot::from_raw(slot))
+        .await
         .expect("persist bond record → staking_enabled");
     engine.close(&creds).await.expect("close created wallet");
     let opened = Engine::<SoloSigner>::open_full(

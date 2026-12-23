@@ -44,9 +44,9 @@ use crate::engine::refresh::{RefreshSlot, RefreshSummary};
 use crate::engine::scan_floor::ScanStartFloorProvider;
 use crate::engine::signer::EngineSignerKind;
 use crate::engine::traits::{
-    DaemonEngine, EconomicsEngine, LedgerEngine, PendingTxEngine, PersistenceEngine, RefreshEngine,
+    DaemonEngine, EconomicsEngine, PendingTxEngine, PersistenceEngine, RefreshEngine,
 };
-use crate::engine::{Engine, LocalLedger};
+use crate::engine::{Engine, LedgerHandle, LedgerStopped};
 
 pub use self::bound::wait_bound;
 
@@ -101,6 +101,9 @@ pub enum TipRefusal {
     /// The leg stopped before the pass the call waited on ended: the wallet
     /// is closing, or its host is stopping.
     Stopped,
+    /// The wallet's ledger owner stopped before it answered: the session
+    /// ended, and the wallet must be opened again.
+    LedgerStopped,
     /// Nothing follows the chain for this engine: it was shared without the
     /// cadence driver ([`Engine::into_shared`] is the one wrap that starts
     /// it). An embedder's defect, not a state a client can remedy.
@@ -177,9 +180,9 @@ impl TipPass {
     // `private_bounds`: the engine traits are `pub(crate)` behind the `pub`
     // `Engine`, as on every engine impl in this module.
     #[allow(private_bounds)]
-    pub fn check<S, D, E, R, P, F>(
+    pub async fn check<S, D, E, R, P, F>(
         &self,
-        engine: &Engine<S, D, LocalLedger, E, R, P, F>,
+        engine: &Engine<S, D, LedgerHandle, E, R, P, F>,
     ) -> Result<(), TipRefusal>
     where
         S: EngineSignerKind,
@@ -192,10 +195,12 @@ impl TipPass {
         if engine.scanner.port().resets() == self.resets {
             return Ok(());
         }
-        let wallet_height = wallet_position(
-            engine.ledger.synced_height(),
-            engine.refresh.scan_start_floor(),
-        );
+        let synced = engine
+            .ledger
+            .synced_height()
+            .await
+            .map_err(|LedgerStopped| TipRefusal::LedgerStopped)?;
+        let wallet_height = wallet_position(synced, engine.refresh.scan_start_floor());
         if wallet_height >= self.tip {
             return Ok(());
         }
@@ -643,7 +648,7 @@ async fn node_tip<D: DaemonEngine>(daemon: &D) -> Result<ChainCount, TipRefusal>
 // `private_bounds`: the engine traits are deliberately `pub(crate)` behind the
 // `pub` `Engine`; every engine impl that restates them carries the same allow.
 #[allow(private_bounds)]
-impl<S, D, E, R, P, F> Engine<S, D, LocalLedger, E, R, P, F>
+impl<S, D, E, R, P, F> Engine<S, D, LedgerHandle, E, R, P, F>
 where
     S: EngineSignerKind,
     D: DaemonEngine,
@@ -692,7 +697,7 @@ where
 
 // `private_bounds`: as above.
 #[allow(private_bounds)]
-impl<S, D, E, R, P, F> Engine<S, D, LocalLedger, E, R, P, F>
+impl<S, D, E, R, P, F> Engine<S, D, LedgerHandle, E, R, P, F>
 where
     S: EngineSignerKind,
     D: DaemonEngine,
@@ -702,17 +707,23 @@ where
     F: PersistenceEngine,
 {
     /// The wallet's place on the chain as the gate counts it
-    /// ([`wallet_position`]), for `ledger`: the blocks it has scanned, or
-    /// the wallet's birthday floor while that is higher. Every height this
-    /// wallet reports (the RPC's `wallet_height` and `synced_height`, and
-    /// the gate's refusal) is this one number.
+    /// ([`wallet_position`]): the blocks it has scanned, or the wallet's
+    /// birthday floor while that is higher. Every height this wallet reports
+    /// (the RPC's `wallet_height` and `synced_height`, and the gate's
+    /// refusal) is this one number. A reply that also reads the balance
+    /// takes [`super::balance_view::BalanceSnapshot::position`] instead, so
+    /// both come from one question to the ledger.
     ///
-    /// The caller passes the ledger it holds, so a reply that also reads
-    /// the balance takes both from one ledger guard: a chunk's merge
-    /// commits under the engine's read guard, so holding that guard alone
-    /// does not keep the two reads together.
-    pub fn wallet_position(&self, ledger: &shekyl_engine_state::LedgerBlock) -> ChainCount {
-        wallet_position(ledger.height(), self.refresh.scan_start_floor())
+    /// # Errors
+    ///
+    /// [`LedgerStopped`] when the wallet is closing.
+    pub async fn wallet_position(&self) -> Result<ChainCount, LedgerStopped> {
+        Ok(self.wallet_position_at(self.ledger.synced_height().await?))
+    }
+
+    /// [`Self::wallet_position`] for a ledger whose synced height is `synced`.
+    pub(crate) fn wallet_position_at(&self, synced: Option<BlockHeight>) -> ChainCount {
+        wallet_position(synced, self.refresh.scan_start_floor())
     }
 
     /// Where the wallet stands against the node's tip, without waiting on
@@ -728,13 +739,15 @@ where
             (engine.daemon.clone(), engine.scanner.port().clone())
         };
         let node_height = node_tip(&daemon).await?;
-        let wallet_height = {
+        let (ledger, floor) = {
             let engine = self_arc.read().await;
-            wallet_position(
-                engine.ledger.synced_height(),
-                engine.refresh.scan_start_floor(),
-            )
+            (engine.ledger.clone(), engine.refresh.scan_start_floor())
         };
+        let synced = ledger
+            .synced_height()
+            .await
+            .map_err(|LedgerStopped| TipRefusal::LedgerStopped)?;
+        let wallet_height = wallet_position(synced, floor);
         Ok(TipPosition {
             wallet_height,
             node_height,

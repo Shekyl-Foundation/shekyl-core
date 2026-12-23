@@ -8,7 +8,7 @@
 use shekyl_crypto_pq::wallet_envelope::KdfParams;
 
 use crate::engine::error::OpenError;
-use crate::engine::local_ledger::LocalLedger;
+use crate::engine::ledger_owner::LedgerHandle;
 use crate::engine::traits::DaemonEngine;
 use crate::engine::{Engine, EngineSignerKind};
 
@@ -17,12 +17,10 @@ use super::Credentials;
 
 // `D: DaemonEngine` private-bound: see the rationale on the
 // `pub struct Engine` definition in `engine/mod.rs`. The
-// `L = LocalLedger` specialization is intentional: [`Engine::close`]
-// acquires a [`LocalLedger`] read guard to hand `&WalletLedger` to
-// [`WalletFile::save_state`]; the trait surface does not yet expose
-// a borrowed-state read accessor (Stage 4 design space — see the
-// Phase 0c amendment block in
-// `docs/V3_ENGINE_TRAIT_BOUNDARIES.md` §2.2).
+// `L = LedgerHandle` specialization is intentional: the close saves
+// through the ledger owner ([`LedgerHandle::save`]) and stops it
+// ([`LedgerHandle::shutdown`]), which are the owner's own messages, not
+// the read questions the `LedgerEngine` trait carries.
 #[allow(private_bounds)]
 impl<
         S: EngineSignerKind,
@@ -30,7 +28,7 @@ impl<
         E: crate::engine::traits::EconomicsEngine,
         P: crate::engine::traits::PendingTxEngine,
         F: crate::engine::traits::PersistenceEngine,
-    > Engine<S, D, LocalLedger, E, crate::engine::LocalRefresh, P, F>
+    > Engine<S, D, LedgerHandle, E, crate::engine::LocalRefresh, P, F>
 {
     /// Rotate the wallet password, optionally also rotating the KDF
     /// parameters of the on-disk envelope wrap.
@@ -64,27 +62,16 @@ impl<
     /// - [`OpenError::OutstandingPendingTx`] when one or more
     ///   reservations are still in flight.
     /// - [`OpenError::Persistence`] for a state-save failure.
-    pub fn persist_for_close(&self) -> Result<(), OpenError> {
+    pub async fn persist_for_close(&self) -> Result<(), OpenError> {
         let outstanding = self.pending.outstanding_reservations();
         if outstanding.count() > 0 {
             return Err(OpenError::OutstandingPendingTx { outstanding });
         }
 
         // Persist final state via steady-state sealing keys
-        // (F5(b)); see `docs/WALLET_FILE_FORMAT_V1.md` §4.3.
-        //
-        // Acquire a `LocalLedger` read guard for the duration of the
-        // save call so the underlying `WalletLedger` is borrowed
-        // immutably. Callers that reach here from `close` have already
-        // taken sole ownership; the read guard is structural, not for
-        // contention with other Engine writers on this instance.
-        let ledger_guard = self.ledger.read();
-        drive_persistence(
-            self.persistence
-                .save_state(self.state_wrap_key(), &ledger_guard.ledger),
-        )
-        .map_err(|e| OpenError::Persistence(e.into()))
-        .map(|_| ())
+        // (F5(b)); see `docs/WALLET_FILE_FORMAT_V1.md` §4.3. The ledger
+        // owner saves and answers once the bytes are on disk.
+        self.save_ledger().await
     }
 
     /// Persist final state because the process is stopping (a stop
@@ -102,7 +89,7 @@ impl<
     /// # Errors
     ///
     /// [`OpenError::Persistence`] for a state-save failure.
-    pub fn persist_for_shutdown(&self) -> Result<(), OpenError> {
+    pub async fn persist_for_shutdown(&self) -> Result<(), OpenError> {
         let outstanding = self.outstanding_pending_txs();
         if outstanding > 0 {
             tracing::warn!(
@@ -111,13 +98,18 @@ impl<
                  process; a send in flight is saved and is held at the next open"
             );
         }
-        let ledger_guard = self.ledger.read();
-        drive_persistence(
-            self.persistence
-                .save_state(self.state_wrap_key(), &ledger_guard.ledger),
-        )
-        .map_err(|e| OpenError::Persistence(e.into()))
-        .map(|_| ())
+        self.save_ledger().await
+    }
+
+    /// The ledger owner's whole save, for the two persists above.
+    async fn save_ledger(&self) -> Result<(), OpenError> {
+        self.ledger
+            .save()
+            .await
+            .map_err(crate::engine::PersistenceError::from)
+            .and_then(|saved| saved)
+            .map_err(OpenError::Persistence)
+            .map(|_| ())
     }
 
     /// Close the wallet: persist, then [`Self::release`]. Errors if
@@ -161,7 +153,7 @@ impl<
     /// uses the session [`StateWrapKey`](crate::engine::sealing_keys::StateWrapKey)); the
     /// parameter remains for API stability with pre-F5(b) callers.
     pub async fn close(self, _credentials: &Credentials<'_>) -> Result<(), OpenError> {
-        let persisted = self.persist_for_close();
+        let persisted = self.persist_for_close().await;
         self.release().await;
         persisted
     }
@@ -185,6 +177,9 @@ impl<
         if let Some(stake) = &self.stake {
             stake.shutdown().await;
         }
+        // After the stake actor, which asks the ledger; the owner lets the
+        // wallet file go as it stops.
+        self.ledger.shutdown().await;
         self.curve_tree.shutdown().await;
         // Explicit drop so the chain documented on `close` runs at a named
         // program point. The wallet file is shared with the owners stopped

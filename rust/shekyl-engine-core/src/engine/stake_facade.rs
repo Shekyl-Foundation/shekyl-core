@@ -33,11 +33,11 @@ use super::stake_engine::serving::{ServingHandle, ServingStartError};
 use super::stake_engine::{ConfirmStake, OpenStakeError, StakeEngineHandle};
 use super::stake_services::{EngineStakeServices, StakeServices as _};
 use super::stake_stage::StageMismatch;
-use super::staking_read::{StakingLedgerSnapshot, StakingReadError, StakingReadView};
+use super::staking_read::{StakingReadError, StakingReadView};
 use super::traits::{
     DaemonEngine, EconomicsEngine, LedgerEngine, PendingTxEngine, PersistenceEngine, RefreshEngine,
 };
-use super::{Engine, EngineSignerKind, LocalLedger, LocalRefresh};
+use super::{Engine, EngineSignerKind, LedgerHandle, LedgerStopped, LocalRefresh};
 
 /// Borrow of an [`Engine`] for the staking product surface.
 ///
@@ -47,7 +47,7 @@ use super::{Engine, EngineSignerKind, LocalLedger, LocalRefresh};
 /// [`super::stake_engine::StakeEngineHandle`] is resident.
 ///
 /// `Copy`/`Clone` are manual: `#[derive]` would demand those bounds on
-/// every Engine type parameter, and production `LocalLedger` /
+/// every Engine type parameter, and production `LedgerHandle` /
 /// `WalletFile` are neither. The only field is a shared reference, so the
 /// view copies regardless.
 #[allow(private_bounds)] // same Engine-trait privacy posture as `Engine` itself
@@ -94,7 +94,7 @@ where
 }
 
 #[allow(private_bounds)]
-impl<'a, S, D, E, R, P> StakeFacade<'a, S, D, LocalLedger, E, R, P, WalletFile>
+impl<'a, S, D, E, R, P> StakeFacade<'a, S, D, LedgerHandle, E, R, P, WalletFile>
 where
     S: EngineSignerKind,
     D: DaemonEngine,
@@ -104,21 +104,21 @@ where
 {
     /// Authoritative staking read (WI-RPC-1). Valid for non-stakers
     /// (honest zeros).
-    pub fn staking_read_view(&self) -> Result<StakingReadView, StakingReadError> {
-        self.engine.staking_read_view()
-    }
-
-    /// [`Self::staking_read_view`] with a caller-supplied ledger snapshot.
-    pub fn staking_read_view_with_snapshot(
-        &self,
-        snapshot: StakingLedgerSnapshot,
-    ) -> Result<StakingReadView, StakingReadError> {
-        self.engine.staking_read_view_with_snapshot(snapshot)
+    ///
+    /// # Errors
+    ///
+    /// See [`Engine::staking_read_view`].
+    pub async fn staking_read_view(&self) -> Result<StakingReadView, StakingReadError> {
+        self.engine.staking_read_view().await
     }
 
     /// Whether bond-watch adopted a recovered staked slot this session.
-    pub fn staking_recovery_pending_reopen(&self) -> bool {
-        self.engine.staking_recovery_pending_reopen()
+    ///
+    /// # Errors
+    ///
+    /// [`LedgerStopped`] when the wallet is closing.
+    pub async fn staking_recovery_pending_reopen(&self) -> Result<bool, LedgerStopped> {
+        self.engine.staking_recovery_pending_reopen().await
     }
 }
 
@@ -143,13 +143,13 @@ where
 }
 
 #[allow(private_bounds, clippy::type_complexity)]
-impl<S, D, E, P> StakeFacade<'_, S, D, LocalLedger, E, LocalRefresh, P, WalletFile>
+impl<S, D, E, P> StakeFacade<'_, S, D, LedgerHandle, E, LocalRefresh, P, WalletFile>
 where
     S: EngineSignerKind + Send + Sync + 'static,
     D: DaemonEngine,
     E: EconomicsEngine,
     P: PendingTxEngine,
-    Engine<S, D, LocalLedger, E, LocalRefresh, P, WalletFile>: Send + Sync,
+    Engine<S, D, LedgerHandle, E, LocalRefresh, P, WalletFile>: Send + Sync,
 {
     /// What a market stake would commit the user to
     /// (`MARKET_STAKE_ENTRY.md` SL-D10). Reads only.
@@ -159,7 +159,7 @@ where
     /// [`StakeError`]: the choice cannot be bonded, or the node or the
     /// wallet's tree could not be read.
     pub async fn stake_quote(
-        engine: Arc<RwLock<Engine<S, D, LocalLedger, E, LocalRefresh, P, WalletFile>>>,
+        engine: Arc<RwLock<Engine<S, D, LedgerHandle, E, LocalRefresh, P, WalletFile>>>,
         choice: ShardChoice,
     ) -> Result<StakeQuote, StakeError> {
         Engine::stake_quote_entry(engine, choice).await
@@ -171,7 +171,7 @@ where
     /// funded only once its owner agrees in this session
     /// ([`Self::confirm_stake`]).
     pub async fn start_pscan_if_staker(
-        engine: Arc<RwLock<Engine<S, D, LocalLedger, E, LocalRefresh, P, WalletFile>>>,
+        engine: Arc<RwLock<Engine<S, D, LedgerHandle, E, LocalRefresh, P, WalletFile>>>,
     ) -> Result<Option<PScanHandle>, PScanStartError> {
         let started = Engine::start_pscan_if_staker(engine.clone()).await?;
         if started.is_some() {
@@ -184,9 +184,9 @@ where
     /// and nothing more: the stake is still saved, `staking_info` still shows
     /// it, and confirming it starts its gather.
     async fn resume_stake(
-        engine: &Arc<RwLock<Engine<S, D, LocalLedger, E, LocalRefresh, P, WalletFile>>>,
+        engine: &Arc<RwLock<Engine<S, D, LedgerHandle, E, LocalRefresh, P, WalletFile>>>,
     ) {
-        let Ok((stake, services)) = engine.read().await.stake_parts() else {
+        let Ok((stake, services)) = engine.read().await.stake_parts().await else {
             return;
         };
         if let Err(error) = stake.resume_stake(services).await {
@@ -198,7 +198,7 @@ where
     /// Once this returns no funding is half made; starting the scan again
     /// ([`Self::start_pscan_if_staker`]) takes the stake up where it was.
     pub async fn pause_stake(
-        engine: &Arc<RwLock<Engine<S, D, LocalLedger, E, LocalRefresh, P, WalletFile>>>,
+        engine: &Arc<RwLock<Engine<S, D, LedgerHandle, E, LocalRefresh, P, WalletFile>>>,
     ) {
         let stake = { engine.read().await.stake_handle() };
         if let Some(stake) = stake {
@@ -215,7 +215,7 @@ where
     /// [`OpenStakeError`]: no stake waits to be funded, or `amount` no longer
     /// covers what it needs.
     pub async fn confirm_stake(
-        engine: Arc<RwLock<Engine<S, D, LocalLedger, E, LocalRefresh, P, WalletFile>>>,
+        engine: Arc<RwLock<Engine<S, D, LedgerHandle, E, LocalRefresh, P, WalletFile>>>,
         amount: AtomicUnits,
     ) -> Result<(), OpenStakeError> {
         let (stake, services) = Self::open_stake_parts(&engine).await?;
@@ -232,7 +232,12 @@ where
             amount,
             terms.needed,
             terms.funding_fee,
-            services.ledger.balance().balance(),
+            services
+                .ledger
+                .balance()
+                .await
+                .map_err(StakeError::from)?
+                .balance(),
         )?;
         stake
             .confirm_stake(ConfirmStake {
@@ -251,7 +256,7 @@ where
     ///
     /// [`OpenStakeError`]: no stake waits to be funded.
     pub async fn cancel_stake(
-        engine: Arc<RwLock<Engine<S, D, LocalLedger, E, LocalRefresh, P, WalletFile>>>,
+        engine: Arc<RwLock<Engine<S, D, LedgerHandle, E, LocalRefresh, P, WalletFile>>>,
     ) -> Result<(), OpenStakeError> {
         let (stake, services) = Self::open_stake_parts(&engine).await?;
         stake.cancel_stake(services).await
@@ -265,7 +270,7 @@ where
     /// [`OpenStakeError`]: no stake waits to be funded, or the node could
     /// not be read.
     pub async fn open_stake_quote(
-        engine: Arc<RwLock<Engine<S, D, LocalLedger, E, LocalRefresh, P, WalletFile>>>,
+        engine: Arc<RwLock<Engine<S, D, LedgerHandle, E, LocalRefresh, P, WalletFile>>>,
     ) -> Result<StakeQuote, OpenStakeError> {
         let (_stake, services) = Self::open_stake_parts(&engine).await?;
         let saved = services.saved_stake().await?.unfunded()?;
@@ -275,9 +280,9 @@ where
     /// The stake engine and what it works on. A wallet that has none has no
     /// stake open: one that had would have been opened with it.
     async fn open_stake_parts(
-        engine: &Arc<RwLock<Engine<S, D, LocalLedger, E, LocalRefresh, P, WalletFile>>>,
+        engine: &Arc<RwLock<Engine<S, D, LedgerHandle, E, LocalRefresh, P, WalletFile>>>,
     ) -> Result<(StakeEngineHandle, Arc<EngineStakeServices<D, P>>), OpenStakeError> {
-        match engine.read().await.stake_parts() {
+        match engine.read().await.stake_parts().await {
             Ok(parts) => Ok(parts),
             Err(StakeError::NoStakeEngine) => Err(StageMismatch::IDLE.into()),
             Err(e) => Err(e.into()),
@@ -288,7 +293,7 @@ where
     /// shards (`MARKET_STAKE_ENTRY.md` SL-D11). It is funded, and its bond
     /// planned, once every shard it owes is held.
     pub async fn stake(
-        engine: Arc<RwLock<Engine<S, D, LocalLedger, E, LocalRefresh, P, WalletFile>>>,
+        engine: Arc<RwLock<Engine<S, D, LedgerHandle, E, LocalRefresh, P, WalletFile>>>,
         slot: u32,
         request: StakeRequest,
     ) -> Result<StakeOutcome, StakeError> {
@@ -320,46 +325,48 @@ where
     }
 }
 
-// `L = LocalLedger` / `F = WalletFile`: the one-glance balance composes the
+// `L = LedgerHandle` / `F = WalletFile`: the one-glance balance composes the
 // ledger summary with the sealed staking read, so it lives behind the same
 // façade as that read (the 2026-09-02 freeze: new behaviour lands on the
 // façade, never as a new inherent `Engine::` method).
 #[allow(private_bounds, clippy::type_complexity)]
-impl<S, D, E, R, P> StakeFacade<'_, S, D, LocalLedger, E, R, P, WalletFile>
+impl<S, D, E, R, P> StakeFacade<'_, S, D, LedgerHandle, E, R, P, WalletFile>
 where
     S: EngineSignerKind,
     D: DaemonEngine,
     E: EconomicsEngine,
-    R: RefreshEngine,
+    R: RefreshEngine + super::scan_floor::ScanStartFloorProvider,
     P: PendingTxEngine,
 {
     /// The one-glance balance (the contract's `get_balance`) with the
-    /// caller's own read taken under the same ledger guard — see
-    /// [`super::balance_view`] for the choreography and the degrade / loud
-    /// split. Small synchronous file I/O on the staking leg; async callers
-    /// on a multi-threaded runtime run it through `block_in_place`, as they
-    /// do the other sealed-file reads.
+    /// wallet's heights, from one question to the ledger owner — see
+    /// [`super::balance_view`] for the degrade / loud split. Small
+    /// synchronous file I/O on the staking leg after the question.
     ///
     /// # Errors
     ///
     /// [`super::balance_view::BalanceViewError::BondedLegs`] when the two
-    /// bonded legs sum past the money type, and
+    /// bonded legs sum past the money type,
     /// [`super::balance_view::BalanceViewError::SealedTotals`] when the
-    /// sealed staking totals themselves overflow. An unreadable staking
-    /// seal is not an error: it degrades to `staking: None`.
-    pub fn balance_snapshot_with<T>(
+    /// sealed staking totals themselves overflow, and
+    /// [`super::balance_view::BalanceViewError::LedgerStopped`] when the
+    /// wallet is closing. An unreadable staking seal is not an error: it
+    /// degrades to `staking: None`.
+    pub async fn balance_snapshot(
         &self,
-        under_guard: impl FnOnce(&shekyl_engine_state::WalletLedger) -> T,
-    ) -> Result<super::balance_view::BalanceSnapshot<T>, super::balance_view::BalanceViewError>
-    {
-        super::balance_view::balance_snapshot_with(self.engine, under_guard)
+    ) -> Result<super::balance_view::BalanceSnapshot, super::balance_view::BalanceViewError> {
+        super::balance_view::balance_snapshot(self.engine).await
     }
 
-    /// [`Self::balance_snapshot_with`] with nothing else read under the guard.
-    pub fn balance_view(
+    /// [`Self::balance_snapshot`]'s balance alone.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::balance_snapshot`].
+    pub async fn balance_view(
         &self,
     ) -> Result<super::balance_view::BalanceView, super::balance_view::BalanceViewError> {
-        self.balance_snapshot_with(|_| ()).map(|s| s.view)
+        self.balance_snapshot().await.map(|s| s.view)
     }
 }
 
@@ -384,9 +391,11 @@ mod tests {
         let via_facade = engine
             .stake()
             .staking_read_view()
+            .await
             .expect("a non-staker read is honest zeros, not NotStaking");
         let via_engine = engine
             .staking_read_view()
+            .await
             .expect("inherent read remains the same answer");
         assert_eq!(via_facade, via_engine);
         assert!(!via_facade.staking_enabled);
@@ -405,20 +414,23 @@ mod tests {
         let view = engine
             .stake()
             .staking_read_view()
+            .await
             .expect("a staker read is the same door");
         assert!(view.staking_enabled);
     }
 
     /// `#[derive(Clone, Copy)]` would not actually Copy a production Engine
-    /// (LocalLedger / WalletFile are not Copy). The manual impls must.
+    /// (LedgerHandle / WalletFile are not Copy). The manual impls must.
     #[tokio::test(flavor = "multi_thread")]
     async fn stake_facade_is_copy_on_a_production_engine() {
         let (_tmp, engine) = non_staker_engine(SEED);
         let a = engine.stake();
         let b = a;
         a.staking_read_view()
+            .await
             .expect("copy must not consume the view");
         b.staking_read_view()
+            .await
             .expect("copy must not consume the view");
     }
 
@@ -432,6 +444,7 @@ mod tests {
         let view = engine
             .stake()
             .balance_view()
+            .await
             .expect("a non-staker glance is honest zeros");
         assert_eq!(view.legs, shekyl_scanner::BalanceSummary::default());
         assert_eq!(view.legs.balance(), AtomicUnits::ZERO);
@@ -442,11 +455,12 @@ mod tests {
                 claimable_rewards: AtomicUnits::ZERO,
             })
         );
-        let snap = engine
+        let snap = engine.stake().balance_snapshot().await.expect("snapshot");
+        let read = engine
             .stake()
-            .balance_snapshot_with(|_| ())
-            .expect("snapshot");
-        let read = engine.stake().staking_read_view().expect("staking read");
+            .staking_read_view()
+            .await
+            .expect("staking read");
         assert_eq!(
             snap.staking.as_ref().map(|v| v.recovery_pending_reopen),
             Some(read.recovery_pending_reopen)

@@ -82,10 +82,17 @@ pub(crate) trait BondPlanSigner: Send + Sync + 'static {
     /// (`SINGLE_STAKE_ENTRY.md` SV-Q2). A send with no journal row is judged
     /// only when no first stake is in its foreground: a foreground stake
     /// seals its plan before its send's row exists.
+    ///
+    /// # Errors
+    ///
+    /// [`LedgerStopped`](crate::engine::ledger_owner::LedgerStopped): the
+    /// wallet is closing, so the tick judges nothing.
     fn funding_fates(
         &self,
         txs: BTreeSet<TxHash>,
-    ) -> impl std::future::Future<Output = BTreeMap<TxHash, FundingFate>> + Send;
+    ) -> impl std::future::Future<
+        Output = Result<BTreeMap<TxHash, FundingFate>, crate::engine::ledger_owner::LedgerStopped>,
+    > + Send;
 
     /// Offer the saved bytes of the funding send `tx` to the daemon again
     /// (SV-Q2's W2 window: saved, then the wallet stopped before the
@@ -113,7 +120,7 @@ pub(crate) async fn funding_fates_resending<S: PendingSealStore, G: BondPlanSign
     if awaiting.is_empty() {
         return Ok(BTreeMap::new());
     }
-    let fates = signer.funding_fates(awaiting).await;
+    let fates = signer.funding_fates(awaiting).await?;
     for (tx, fate) in &fates {
         if *fate == FundingFate::Pending && resent_this_session.insert(*tx) {
             signer.resend_funding(*tx).await;

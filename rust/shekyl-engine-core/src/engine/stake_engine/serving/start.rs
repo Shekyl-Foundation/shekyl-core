@@ -45,6 +45,9 @@ pub enum ServingStartError {
     /// one Tor data directory.
     #[error("a serving host is already running for this wallet")]
     AlreadyRunning,
+    /// The wallet's ledger owner has stopped: the wallet is closing.
+    #[error("the wallet is closing")]
+    LedgerStopped,
 }
 
 // Same Engine-trait privacy posture as `start_pscan_with`: the engine traits are
@@ -137,14 +140,17 @@ where
             let g = self_arc.read().await;
             let stake = match g.stake_handle() {
                 Some(stake) => stake,
-                None if g.ledger.staking_enabled() => {
+                None if g
+                    .ledger
+                    .staking_enabled()
+                    .await
+                    .map_err(|_| ServingStartError::LedgerStopped)? =>
+                {
                     return Err(ServingStartError::RecoveredPendingReopen)
                 }
                 None => return Ok(None),
             };
-            let ledger = std::sync::Arc::clone(&g.ledger);
-            let synced_height: super::task::SyncedHeight =
-                std::sync::Arc::new(move || ledger.synced_height());
+            let synced_height = super::task::ledger_synced_height(g.ledger.clone());
             (
                 stake,
                 g.curve_tree.clone(),
@@ -171,13 +177,12 @@ where
         // the stake engine; it is ended here, or the next due stake would
         // wait on it for good. The serving leg runs this on every chain
         // advance, so a refusal now is retried.
-        if self_arc
-            .read()
-            .await
-            .ledger
+        let ledger = self_arc.read().await.ledger.clone();
+        let stopped = ledger
             .stopped_slots()
-            .contains(&active.p_slot.index())
-        {
+            .await
+            .map_err(|_| ServingStartError::LedgerStopped)?;
+        if stopped.contains(&active.p_slot.index()) {
             if let Err(error) = stake.end_serving(active.p_slot).await {
                 tracing::warn!(
                     %error,

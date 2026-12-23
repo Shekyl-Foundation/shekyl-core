@@ -6,30 +6,33 @@
 //! Transfer / pending-tx state types.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
 use std::time::Instant;
 
 use shekyl_curve_tree::ReferenceBlock;
-use shekyl_engine_state::{LedgerBlock, WalletLedger};
 use shekyl_units::AtomicUnits;
 
 use super::super::error::{SendError, TerminalErrorKind};
-use super::super::local_ledger::LocalLedger;
 use super::super::pending::{
     InFlightSubmit, ReservationId, SnapshotId, TxDestination, TxHash, TxRecipient, TxRequest,
 };
-use super::super::traits::LedgerEngine;
 
-/// Per-output identifier used as the `output_locks` map key.
-///
-/// **Stage 1 placeholder.** Stage 1 identifies outputs by their
-/// `usize` transfer-index within `LedgerBlock::transfers()`. The
-/// body extraction confirmed this alias matches the existing
-/// `Reservation::selected_transfer_indices` semantics; if subsequent
-/// work needs a richer identifier (e.g., a `(height, tx_index,
-/// output_index)` triple), the alias is upgraded to a newtype with
-/// a single grep-able rename.
-pub(crate) type OutputId = usize;
+/// Per-output identifier used as the `output_locks` map key: the output's
+/// global index. A place in the ledger's transfer vector moves under a
+/// reorg; the global index names the output across every question the
+/// build asks the ledger owner ([`super::super::ledger_spend`]).
+pub(crate) type OutputId = shekyl_types::GlobalOutputIndex;
+
+/// One input a reservation spends: its identity, which the membership path
+/// was assembled for, and its amount, which the transaction was signed
+/// over. Kept with the reservation so a re-anchor and a dispatch name the
+/// same outputs the build selected, without reading them by place.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct HeldInput {
+    /// Global index, output key and commitment (X3).
+    pub input: shekyl_curve_tree::AssembleInput,
+    /// The amount the build counted.
+    pub amount: AtomicUnits,
+}
 
 /// Semantic, canonically-ordered fingerprint of a built tx's *authorized
 /// content* — the `(fee, who-gets-how-much, change)` the consumer reviewed.
@@ -185,6 +188,9 @@ pub(crate) struct ConsumerHeldEntry {
     /// submitted build leaves no orphan in the store). The dispatch
     /// record holds its stored form ([`shekyl_crypto_pq::TxKey::store`]).
     pub tx_key: shekyl_crypto_pq::TxKey,
+    /// The inputs the bytes spend, in transaction-input order. The
+    /// reservation's `output_locks` hold the same global indexes.
+    pub inputs: Vec<HeldInput>,
 }
 
 #[cfg(test)]
@@ -213,82 +219,8 @@ impl ConsumerHeldEntry {
             content_gen: 0,
             fingerprint: ContentFingerprint::from_parts(AtomicUnits::ZERO, &[], AtomicUnits::ZERO),
             tx_key: shekyl_crypto_pq::TxKey::random().expect("the OS draws a key"),
+            inputs: Vec::new(),
         }
-    }
-}
-
-/// Stage 1 ledger access for spendable-output enumeration.
-///
-/// `LedgerEngine` does not yet expose matured-output enumeration;
-/// Stage 1's sole production implementor is [`LocalLedger`]. `LocalPendingTx`
-/// reaches `LedgerBlock::spendable_outputs` through this trait rather
-/// than widening the public `LedgerEngine` surface.
-pub(super) trait Stage1LedgerSpendableAccess: LedgerEngine {
-    fn with_ledger_block<R>(&self, f: impl FnOnce(&LedgerBlock) -> R) -> R;
-
-    /// Whole-`WalletLedger` **read** access, for reads that span blocks
-    /// (PR-SJ-1b): spendable-output enumeration and the held-submit
-    /// projection consume journal-derived F14 locks beside the
-    /// scan-derived ledger block, and the two must come from one guard
-    /// so a merge cannot slide between them.
-    fn with_wallet_ledger<R>(&self, f: impl FnOnce(&WalletLedger) -> R) -> R;
-
-    /// Whole-`WalletLedger` mutable access, for writes that span blocks
-    /// (WI-RPC-3 retention: `tx_meta.tx_keys` + `sync_state.
-    /// pending_tx_hashes` + journal F14 baseline edges in one guard,
-    /// so the I-2 invariant holds atomically under the write lock).
-    ///
-    /// Replaced the former ledger-block-only mutable accessor
-    /// (`with_ledger_block_mut`): every mutating call site (the two
-    /// finalize paths, the watchdog release) now writes across blocks,
-    /// so the narrower method lost its last caller.
-    fn with_wallet_ledger_mut<R>(&self, f: impl FnOnce(&mut WalletLedger) -> R) -> R;
-
-    /// When a dispatched send ends in this session: the consensus age
-    /// limit and the session's reorg depth
-    /// ([`LedgerState::send_end`](crate::engine::local_ledger::LedgerState::send_end)).
-    fn send_end_rule(&self) -> shekyl_engine_state::SendEndRule;
-}
-
-impl Stage1LedgerSpendableAccess for LocalLedger {
-    fn with_ledger_block<R>(&self, f: impl FnOnce(&LedgerBlock) -> R) -> R {
-        let guard = self.read();
-        f(&guard.ledger.ledger)
-    }
-
-    fn with_wallet_ledger<R>(&self, f: impl FnOnce(&WalletLedger) -> R) -> R {
-        let guard = self.read();
-        f(&guard.ledger)
-    }
-
-    fn with_wallet_ledger_mut<R>(&self, f: impl FnOnce(&mut WalletLedger) -> R) -> R {
-        let mut guard = self.write();
-        f(&mut guard.ledger)
-    }
-
-    fn send_end_rule(&self) -> shekyl_engine_state::SendEndRule {
-        self.read().send_end
-    }
-}
-
-impl<L> Stage1LedgerSpendableAccess for Arc<L>
-where
-    L: Stage1LedgerSpendableAccess,
-{
-    fn with_ledger_block<R>(&self, f: impl FnOnce(&LedgerBlock) -> R) -> R {
-        self.as_ref().with_ledger_block(f)
-    }
-
-    fn with_wallet_ledger<R>(&self, f: impl FnOnce(&WalletLedger) -> R) -> R {
-        self.as_ref().with_wallet_ledger(f)
-    }
-
-    fn with_wallet_ledger_mut<R>(&self, f: impl FnOnce(&mut WalletLedger) -> R) -> R {
-        self.as_ref().with_wallet_ledger_mut(f)
-    }
-
-    fn send_end_rule(&self) -> shekyl_engine_state::SendEndRule {
-        self.as_ref().send_end_rule()
     }
 }
 
@@ -378,6 +310,14 @@ pub(crate) struct PendingTxState {
     /// observability-only (decision 3), so control flow does not ride the
     /// sink.
     pub rescan_queue: Vec<RescanRequest>,
+    /// A rescan's wipe is under way ([`super::super::traits::WipeMark`]): a
+    /// build that finds it set waits until it clears, then reads the
+    /// ledger again.
+    pub wiping: bool,
+    /// How many wipes have started this session. A build reads it before
+    /// it asks the ledger owner for its outputs and checks it when it
+    /// reserves them: a wipe in between made the answer stale.
+    pub wipe_epoch: u64,
 }
 
 impl PendingTxState {

@@ -121,6 +121,9 @@ pub(crate) enum DispatchError {
     /// `source()` chain.
     #[error("sealing the pending-post block failed: {0}")]
     Store(#[source] Box<dyn std::error::Error + Send + Sync>),
+    /// The wallet's ledger owner has stopped: the wallet is closing.
+    #[error("{0}")]
+    LedgerStopped(#[from] crate::engine::ledger_owner::LedgerStopped),
 }
 
 // ---------------------------------------------------------------------------

@@ -465,7 +465,7 @@ async fn a_stopped_persona_claims_until_its_drain_is_sent() {
     let (_tmp, engine) = crate::engine::test_support::staker_engine(3, 61).await;
     let slot = PSlot::from_raw(3);
     let id = seal_scan(&engine, slot, |id| bonded(&[id], &[])).await;
-    engine.persist_stop(slot).expect("save the stop");
+    engine.persist_stop(slot).await.expect("save the stop");
     let arc = Arc::new(RwLock::new(engine));
     let tip = 10 * shekyl_archival_retention::effective_settlement_epoch_blocks();
 
@@ -735,7 +735,11 @@ async fn a_stop_after_a_claim_reopens_the_evaluation() {
         "no stop: evaluated once this close"
     );
 
-    arc.read().await.persist_stop(slot).expect("save the stop");
+    arc.read()
+        .await
+        .persist_stop(slot)
+        .await
+        .expect("save the stop");
     leg.fire(tip).await;
     assert!(
         gate.no_claim_owed(slot, settled).is_some(),

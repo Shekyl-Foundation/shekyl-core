@@ -30,16 +30,15 @@
 //!
 //! # Crash ordering
 //!
-//! Edge, I-2 migration, and the durable save all run under **one** ledger
-//! write guard and persist as a single atomic envelope replace
-//! ([`Engine::save_or_rollback`] → `save_state`). Holding the write across the
-//! save is deliberate and differs from the payment-request pattern
-//! (mutate → drop write → read-save): abandon is concurrent with refresh
-//! merge and the confirmed-absent watchdog, either of which can
-//! legitimately advance the same row (`Abandoned → Confirmed`, baseline
-//! clear). Releasing the guard before save would let those edges
-//! interleave, so a failed-save rollback could clobber a confirm or
-//! leave a `Dispatched` row without its locks. Under exclusive write:
+//! Edge, I-2 migration, and the durable save are **one** step of the
+//! ledger owner and persist as a single atomic envelope replace
+//! ([`save_or_rollback`](super::save_or_rollback) → `save_state`). Abandon
+//! is concurrent with refresh merge and the confirmed-absent watchdog,
+//! either of which can legitimately advance the same row
+//! (`Abandoned → Confirmed`, baseline clear). Were the save a separate
+//! step, those edges could come between, and a failed-save rollback could
+//! clobber a confirm or leave a `Dispatched` row without its locks. The
+//! owner answers one message at a time, so within the step:
 //! a crash never splits the edge from the migration, a failed save rolls
 //! the journal back to the pre-image of every row the write changed
 //! (the abandoned send, and any other send whose end date that write
@@ -48,9 +47,11 @@
 use shekyl_engine_state::{AbandonEdge, SendState};
 use shekyl_types::TxHash;
 
+use crate::engine::dispatch_durability::LedgerCommit;
 use crate::engine::error::PersistenceError;
+use crate::engine::local_ledger::LedgerState;
 use crate::engine::traits::{DaemonEngine, PendingTxEngine, PersistenceEngine, RefreshEngine};
-use crate::engine::{Engine, EngineSignerKind, LocalLedger};
+use crate::engine::{Engine, EngineSignerKind, LedgerHandle};
 
 /// Success outcome of [`Engine::abandon_tx_persisted`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -84,10 +85,8 @@ pub enum AbandonTxError {
     Persistence(#[from] PersistenceError),
 }
 
-// Generic over `F: PersistenceEngine` so the durable save drives the
-// normal crash-atomic ledger path — the same widening
-// `payment_requests.rs` / `stake_persist.rs` use. `WalletFile` satisfies
-// the bound, so every existing caller is unaffected.
+// `L = LedgerHandle`: the abandon is one step in the ledger owner
+// ([`LedgerHandle::abandon_tx`]), change, save and undo together.
 #[allow(private_bounds)]
 impl<
         S: EngineSignerKind,
@@ -96,12 +95,12 @@ impl<
         R: RefreshEngine,
         P: PendingTxEngine,
         F: PersistenceEngine,
-    > Engine<S, D, LocalLedger, E, R, P, F>
+    > Engine<S, D, LedgerHandle, E, R, P, F>
 {
     /// Abandon a dispatched send **and durably commit it** (P3-4).
     ///
     /// Applies the journal edge, the I-2 reference migration, and the
-    /// crash-atomic save under one ledger write guard so concurrent
+    /// crash-atomic save as one step in the ledger owner, so a concurrent
     /// refresh/watchdog cannot interleave. Idempotent: abandoning an
     /// already-`Abandoned` row returns
     /// [`AbandonTxOutcome::AlreadyAbandoned`] without touching disk.
@@ -114,33 +113,43 @@ impl<
     /// - [`AbandonTxError::Persistence`] — the durable save failed; the
     ///   in-memory edge and migration were rolled back (fail closed),
     ///   so a retry starts from the pre-abandon state.
-    pub fn abandon_tx_persisted(&self, txid: TxHash) -> Result<AbandonTxOutcome, AbandonTxError> {
-        let key = txid.to_bytes();
+    pub async fn abandon_tx_persisted(
+        &self,
+        txid: TxHash,
+    ) -> Result<AbandonTxOutcome, AbandonTxError> {
+        self.ledger
+            .abandon_tx(txid)
+            .await
+            .map_err(|stopped| AbandonTxError::Persistence(stopped.into()))?
+    }
+}
 
-        // One write guard for edge + migration + save (+ optional
-        // rollback). `save_state` takes `&WalletLedger` — no second
-        // lock — so concurrent merge/watchdog block until we finish.
-        let mut guard = self.ledger.write();
-        let send_end = guard.send_end;
-        let abandon = guard.ledger.abandon_send(&key, send_end);
-        match abandon.edge {
-            AbandonEdge::AlreadyAbandoned => {
-                // Committed by a prior successful abandon_tx_persisted
-                // (failure paths roll back), so disk already matches.
-                Ok(AbandonTxOutcome::AlreadyAbandoned)
-            }
-            AbandonEdge::NotFound => Err(AbandonTxError::NotFound),
-            AbandonEdge::Forbidden { state } => Err(AbandonTxError::StateForbids { state }),
-            AbandonEdge::Applied { .. } => {
-                // Fail closed under the same exclusive guard: put back
-                // every row this write changed.
-                let durability = self.save_or_rollback(&mut guard, |state| {
-                    state.ledger.undo_abandon(abandon);
-                })?;
-                // Abandon does not broadcast. An applied write stands.
-                super::super::dispatch_durability::accept_applied(&durability);
-                Ok(AbandonTxOutcome::Abandoned)
-            }
+/// The abandon's change, save and undo, run by the ledger owner
+/// ([`LedgerHandle::abandon_tx`]).
+pub(crate) fn abandon_tx_in(
+    state: &mut LedgerState,
+    commit: &(impl LedgerCommit + ?Sized),
+    txid: TxHash,
+) -> Result<AbandonTxOutcome, AbandonTxError> {
+    let send_end = state.send_end;
+    let abandon = state.ledger.abandon_send(&txid.to_bytes(), send_end);
+    match abandon.edge {
+        AbandonEdge::AlreadyAbandoned => {
+            // Committed by a prior successful abandon (failure paths roll
+            // back), so disk already matches.
+            Ok(AbandonTxOutcome::AlreadyAbandoned)
+        }
+        AbandonEdge::NotFound => Err(AbandonTxError::NotFound),
+        AbandonEdge::Forbidden { state } => Err(AbandonTxError::StateForbids { state }),
+        AbandonEdge::Applied { .. } => {
+            // Fail closed in the same step: put back every row this write
+            // changed.
+            let durability = super::save_or_rollback(state, commit, |state| {
+                state.ledger.undo_abandon(abandon);
+            })?;
+            // Abandon does not broadcast. An applied write stands.
+            crate::engine::dispatch_durability::accept_applied(&durability);
+            Ok(AbandonTxOutcome::Abandoned)
         }
     }
 }
@@ -161,7 +170,6 @@ mod tests {
     use tokio::sync::RwLock;
 
     use crate::engine::lifecycle::EngineCreateParams;
-    use crate::engine::traits::LedgerEngine;
     use crate::engine::{Credentials, DaemonClient, Engine, SoloSigner};
 
     use super::{AbandonTxError, AbandonTxOutcome};
@@ -252,17 +260,19 @@ mod tests {
         let txid = [0x61; 32];
         {
             let engine = arc.write().await;
-            let mut guard = engine.ledger.write();
-            seed_dispatched(&mut guard.ledger, txid, SendState::PresumedDead);
+            engine.ledger.with_state(move |guard| {
+                seed_dispatched(&mut guard.ledger, txid, SendState::PresumedDead);
+            });
         }
 
         let engine = arc.read().await;
         let outcome = engine
             .abandon_tx_persisted(shekyl_types::TxHash::from_bytes(txid))
+            .await
             .expect("abandon applies from PresumedDead");
         assert_eq!(outcome, AbandonTxOutcome::Abandoned);
         {
-            let guard = engine.ledger.read();
+            let guard = engine.ledger.state_copy();
             let wallet = &guard.ledger;
             assert_eq!(wallet.send_journal.rows[&txid].state, SendState::Abandoned);
             assert!(
@@ -280,11 +290,13 @@ mod tests {
 
         let again = engine
             .abandon_tx_persisted(shekyl_types::TxHash::from_bytes(txid))
+            .await
             .expect("re-abandon is idempotent");
         assert_eq!(again, AbandonTxOutcome::AlreadyAbandoned);
 
         let missing = engine
             .abandon_tx_persisted(shekyl_types::TxHash::from_bytes([0xEE; 32]))
+            .await
             .expect_err("unknown txid refuses");
         assert!(matches!(missing, AbandonTxError::NotFound));
     }
@@ -297,27 +309,29 @@ mod tests {
         let confirmed = [0x62; 32];
         {
             let engine = arc.write().await;
-            let mut guard = engine.ledger.write();
-            guard.ledger.send_journal.rows.insert(
-                confirmed,
-                SendRecord {
-                    dispatched_at_height: shekyl_types::BlockHeight::from_raw(20),
-                    reference_height: shekyl_types::BlockHeight::from_raw(20),
-                    fee: 5,
-                    recipients: Vec::new(),
-                    change_amount: 0,
-                    inputs: Vec::new(),
-                    lock_baseline: None,
-                    state: SendState::Confirmed {
-                        height: shekyl_types::BlockHeight::from_raw(25),
+            engine.ledger.with_state(move |guard| {
+                guard.ledger.send_journal.rows.insert(
+                    confirmed,
+                    SendRecord {
+                        dispatched_at_height: shekyl_types::BlockHeight::from_raw(20),
+                        reference_height: shekyl_types::BlockHeight::from_raw(20),
+                        fee: 5,
+                        recipients: Vec::new(),
+                        change_amount: 0,
+                        inputs: Vec::new(),
+                        lock_baseline: None,
+                        state: SendState::Confirmed {
+                            height: shekyl_types::BlockHeight::from_raw(25),
+                        },
+                        tx_bytes: None,
                     },
-                    tx_bytes: None,
-                },
-            );
+                );
+            });
         }
         let engine = arc.read().await;
         let err = engine
             .abandon_tx_persisted(shekyl_types::TxHash::from_bytes(confirmed))
+            .await
             .expect_err("confirmed refuses");
         assert!(matches!(
             err,
@@ -339,8 +353,9 @@ mod tests {
         let txid = [0x63; 32];
         {
             let engine = arc.write().await;
-            let mut guard = engine.ledger.write();
-            seed_dispatched(&mut guard.ledger, txid, SendState::PresumedDead);
+            engine.ledger.with_state(move |guard| {
+                seed_dispatched(&mut guard.ledger, txid, SendState::PresumedDead);
+            });
         }
 
         // User abandons the presumed-dead send.
@@ -348,6 +363,7 @@ mod tests {
             let engine = arc.read().await;
             engine
                 .abandon_tx_persisted(shekyl_types::TxHash::from_bytes(txid))
+                .await
                 .expect("abandon applies");
         }
 
@@ -356,44 +372,45 @@ mod tests {
         // exactly the window the FOLLOWUP names.
         {
             let engine = arc.write().await;
-            let mut guard = engine.ledger.write();
-            let send_end = guard.send_end;
-            let wallet = &mut guard.ledger;
-            let mut spent = mk_row(0x10, 7);
-            spent.spent = true;
-            spent.spent_height = Some(shekyl_types::BlockHeight::from_raw(30));
-            spent.key_image = Some(shekyl_crypto_pq::key_image::KeyImage::from_canonical_bytes(
-                [0x33; 32],
-            ));
-            spent.spending_tx_hash = Some(shekyl_types::TxHash::from_bytes(txid));
-            wallet.ledger.transfers.push(spent);
-            wallet.ledger.tip = Some(shekyl_engine_state::BlockchainTip::new(
-                shekyl_types::BlockHeight::from_raw(40),
-                shekyl_types::BlockHash::from_bytes([0x7E; 32]),
-            ));
+            engine.ledger.with_state(move |guard| {
+                let send_end = guard.send_end;
+                let wallet = &mut guard.ledger;
+                let mut spent = mk_row(0x10, 7);
+                spent.spent = true;
+                spent.spent_height = Some(shekyl_types::BlockHeight::from_raw(30));
+                spent.key_image = Some(
+                    shekyl_crypto_pq::key_image::KeyImage::from_canonical_bytes([0x33; 32]),
+                );
+                spent.spending_tx_hash = Some(shekyl_types::TxHash::from_bytes(txid));
+                wallet.ledger.transfers.push(spent);
+                wallet.ledger.tip = Some(shekyl_engine_state::BlockchainTip::new(
+                    shekyl_types::BlockHeight::from_raw(40),
+                    shekyl_types::BlockHash::from_bytes([0x7E; 32]),
+                ));
 
-            wallet.reconcile_after_scan_merge(None, send_end);
+                wallet.reconcile_after_scan_merge(None, send_end);
 
-            assert_eq!(
-                wallet.send_journal.rows[&txid].state,
-                SendState::Confirmed {
-                    height: shekyl_types::BlockHeight::from_raw(30)
-                },
-                "late confirmation un-abandons loudly"
-            );
-            assert!(
-                wallet.tx_meta.tx_keys.contains_key(&txid),
-                "the retained key survived abandon -> confirm (the C2 hazard the \
+                assert_eq!(
+                    wallet.send_journal.rows[&txid].state,
+                    SendState::Confirmed {
+                        height: shekyl_types::BlockHeight::from_raw(30)
+                    },
+                    "late confirmation un-abandons loudly"
+                );
+                assert!(
+                    wallet.tx_meta.tx_keys.contains_key(&txid),
+                    "the retained key survived abandon -> confirm (the C2 hazard the \
                  FOLLOWUP names: proof material for a tx that later confirms)"
-            );
-            wallet
-                .check_invariants()
-                .expect("invariants hold after the flip");
+                );
+                wallet
+                    .check_invariants()
+                    .expect("invariants hold after the flip");
+            });
         }
         // The wallet still reports the height it was seeded at.
         let engine = arc.read().await;
         assert_eq!(
-            engine.ledger.synced_height(),
+            engine.ledger.synced_height().await.expect("the owner runs"),
             Some(shekyl_types::BlockHeight::from_raw(40))
         );
     }
@@ -409,63 +426,66 @@ mod tests {
         let txid = [0x64; 32];
         {
             let engine = arc.write().await;
-            let mut guard = engine.ledger.write();
-            seed_dispatched(&mut guard.ledger, txid, SendState::Dispatched);
-            // An accepting verdict stamped the baseline (locks armed).
-            if let Some(r) = guard.ledger.send_journal.rows.get_mut(&txid) {
-                r.lock_baseline = Some(25);
-            }
+            engine.ledger.with_state(move |guard| {
+                seed_dispatched(&mut guard.ledger, txid, SendState::Dispatched);
+                // An accepting verdict stamped the baseline (locks armed).
+                if let Some(r) = guard.ledger.send_journal.rows.get_mut(&txid) {
+                    r.lock_baseline = Some(25);
+                }
+            });
         }
         {
             let engine = arc.read().await;
             engine
                 .abandon_tx_persisted(shekyl_types::TxHash::from_bytes(txid))
+                .await
                 .expect("abandon applies from Dispatched");
         }
 
         let engine = arc.write().await;
-        let mut guard = engine.ledger.write();
-        let state = &mut *guard;
-        let send_end = state.send_end;
-        // The wipe, then replay re-creates the funding row.
-        crate::engine::rescan::reset_scan_derived_state(&mut state.ledger, &mut state.indexes);
-        let wallet = &mut state.ledger;
-        wallet.ledger.transfers.push(mk_row(0x11, 7));
-        wallet.ledger.tip = Some(shekyl_engine_state::BlockchainTip::new(
-            shekyl_types::BlockHeight::from_raw(40),
-            shekyl_types::BlockHash::from_bytes([0x7E; 32]),
-        ));
+        engine.ledger.with_state(move |guard| {
+            let state = &mut *guard;
+            let send_end = state.send_end;
+            // The wipe, then replay re-creates the funding row.
+            crate::engine::rescan::reset_scan_derived_state(&mut state.ledger, &mut state.indexes);
+            let wallet = &mut state.ledger;
+            wallet.ledger.transfers.push(mk_row(0x11, 7));
+            wallet.ledger.tip = Some(shekyl_engine_state::BlockchainTip::new(
+                shekyl_types::BlockHeight::from_raw(40),
+                shekyl_types::BlockHash::from_bytes([0x7E; 32]),
+            ));
 
-        wallet.reconcile_after_scan_merge(None, send_end);
+            wallet.reconcile_after_scan_merge(None, send_end);
 
-        // PR-SJ-1b: the lock is journal-derived, so it survives the wipe
-        // by construction — the journal outlives the ledger reset and the
-        // derivation reads it directly.
-        let locks = wallet.spend_locks();
-        let lock = locks
-            .get(shekyl_types::GlobalOutputIndex::from_raw(7))
-            .expect("the abandoned row's carried input stays locked across the wipe");
-        assert_eq!(lock.tx_hash.to_bytes(), txid);
-        assert_eq!(
-            lock.accepted_at_height,
-            shekyl_types::BlockHeight::from_raw(25)
-        );
-        assert!(
-            !wallet.ledger.transfers[0].is_spendable(
-                shekyl_engine_state::SpendHorizon::at_tip(shekyl_types::BlockHeight::from_raw(
-                    u64::MAX
-                )),
-                &locks
-            ),
-            "the replayed funding row is excluded from selection"
-        );
-        assert_eq!(
-            wallet.send_journal.rows[&txid].state,
-            SendState::Abandoned,
-            "the user's abandon survives the wipe"
-        );
-        wallet
-            .check_invariants()
-            .expect("invariants hold after the wipe and replay");
+            // PR-SJ-1b: the lock is journal-derived, so it survives the wipe
+            // by construction — the journal outlives the ledger reset and the
+            // derivation reads it directly.
+            let locks = wallet.spend_locks();
+            let lock = locks
+                .get(shekyl_types::GlobalOutputIndex::from_raw(7))
+                .expect("the abandoned row's carried input stays locked across the wipe");
+            assert_eq!(lock.tx_hash.to_bytes(), txid);
+            assert_eq!(
+                lock.accepted_at_height,
+                shekyl_types::BlockHeight::from_raw(25)
+            );
+            assert!(
+                !wallet.ledger.transfers[0].is_spendable(
+                    shekyl_engine_state::SpendHorizon::at_tip(shekyl_types::BlockHeight::from_raw(
+                        u64::MAX
+                    )),
+                    &locks
+                ),
+                "the replayed funding row is excluded from selection"
+            );
+            assert_eq!(
+                wallet.send_journal.rows[&txid].state,
+                SendState::Abandoned,
+                "the user's abandon survives the wipe"
+            );
+            wallet
+                .check_invariants()
+                .expect("invariants hold after the wipe and replay");
+        });
     }
 }

@@ -304,9 +304,13 @@ impl BondPlanSigner for std::sync::Arc<ScriptedSigner> {
     async fn funding_fates(
         &self,
         txs: BTreeSet<TxHash>,
-    ) -> BTreeMap<TxHash, shekyl_engine_state::FundingFate> {
+    ) -> Result<
+        BTreeMap<TxHash, shekyl_engine_state::FundingFate>,
+        crate::engine::ledger_owner::LedgerStopped,
+    > {
         let fates = self.fates.lock().expect("fates");
-        txs.into_iter()
+        Ok(txs
+            .into_iter()
             .map(|tx| {
                 let fate = fates
                     .get(&tx)
@@ -314,7 +318,7 @@ impl BondPlanSigner for std::sync::Arc<ScriptedSigner> {
                     .unwrap_or(shekyl_engine_state::FundingFate::Pending);
                 (tx, fate)
             })
-            .collect()
+            .collect())
     }
 
     async fn resend_funding(&self, tx: TxHash) {

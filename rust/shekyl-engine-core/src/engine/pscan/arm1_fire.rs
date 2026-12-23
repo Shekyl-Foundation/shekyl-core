@@ -356,6 +356,7 @@ pub async fn run_arm3_fire(scratch_dir: &std::path::Path) -> Result<Arm3FireRepo
     .into_wallet();
     opened
         .persist_bond_record(PSlot::from_raw(SLOT))
+        .await
         .map_err(|e| format!("persist: {e}"))?;
     opened
         .close(&creds)
@@ -375,8 +376,11 @@ pub async fn run_arm3_fire(scratch_dir: &std::path::Path) -> Result<Arm3FireRepo
     .map_err(|e| format!("control reopen: {e}"))?
     .into_wallet();
     let unscanned_slot_survived = {
-        let ledger = control.ledger();
-        ledger.staking.staking_enabled && ledger.staking.bonded_slots.contains(&SLOT)
+        let facts = control
+            .staking_facts()
+            .await
+            .map_err(|e| format!("control facts: {e}"))?;
+        facts.staking_enabled && facts.bonded_slots.contains(&SLOT)
     } && control.has_stake_engine();
     control
         .close(&creds)
@@ -454,11 +458,11 @@ pub async fn run_arm3_fire(scratch_dir: &std::path::Path) -> Result<Arm3FireRepo
     .map_err(|e| format!("post-evidence reopen: {e}"))?
     .into_wallet();
     let (phantom_dropped, reverted) = {
-        let ledger = after.ledger();
-        (
-            !ledger.staking.bonded_slots.contains(&SLOT),
-            !ledger.staking.staking_enabled,
-        )
+        let facts = after
+            .staking_facts()
+            .await
+            .map_err(|e| format!("post-evidence facts: {e}"))?;
+        (!facts.bonded_slots.contains(&SLOT), !facts.staking_enabled)
     };
     let reverted_to_non_staker = reverted && !after.has_stake_engine();
     after

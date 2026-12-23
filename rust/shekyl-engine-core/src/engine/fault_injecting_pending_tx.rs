@@ -18,7 +18,6 @@ use std::collections::VecDeque;
 use std::num::NonZeroUsize;
 use std::sync::Mutex;
 
-use super::dispatch_durability::LedgerCommit;
 use super::error::{PendingTxError, SendError, SubmitError};
 use super::pending::{OutstandingReservations, PendingTx, ReservationId, TxHash, TxRequest};
 use super::traits::pending_tx::PendingTxEngine;
@@ -138,11 +137,10 @@ impl<P: PendingTxEngine> PendingTxEngine for FaultInjecting<P> {
         }
     }
 
-    fn submit<C: LedgerCommit>(
+    fn submit(
         &self,
         id: ReservationId,
         seen_gen: u64,
-        commit: &C,
     ) -> impl std::future::Future<Output = Result<super::pending::SubmitReceipt, SubmitError>> + Send
     {
         let injected = self
@@ -154,16 +152,15 @@ impl<P: PendingTxEngine> PendingTxEngine for FaultInjecting<P> {
             if let Some(err) = injected {
                 return Err(err);
             }
-            self.inner.submit(id, seen_gen, commit).await
+            self.inner.submit(id, seen_gen).await
         }
     }
 
-    fn submit_bound<C: LedgerCommit>(
+    fn submit_bound(
         &self,
         id: ReservationId,
         seen_gen: u64,
         bound: TxHash,
-        commit: &C,
     ) -> impl std::future::Future<Output = Result<super::pending::SubmitReceipt, SubmitError>> + Send
     {
         let injected = self
@@ -175,7 +172,7 @@ impl<P: PendingTxEngine> PendingTxEngine for FaultInjecting<P> {
             if let Some(err) = injected {
                 return Err(err);
             }
-            self.inner.submit_bound(id, seen_gen, bound, commit).await
+            self.inner.submit_bound(id, seen_gen, bound).await
         }
     }
 
@@ -199,8 +196,8 @@ impl<P: PendingTxEngine> PendingTxEngine for FaultInjecting<P> {
         self.inner.outstanding_reservations()
     }
 
-    fn when_idle<T>(&self, act: impl FnOnce() -> T) -> Result<T, NonZeroUsize> {
-        self.inner.when_idle(act)
+    fn wipe_mark(&self) -> Result<super::traits::WipeMark<'_>, NonZeroUsize> {
+        self.inner.wipe_mark()
     }
 
     fn watchdog_host(&self) -> Option<&dyn crate::engine::submit_lifecycle::WatchdogHost> {
@@ -215,9 +212,8 @@ mod tests {
 
     use super::*;
     use crate::engine::diagnostics::DiscardReason;
-    use crate::engine::dispatch_durability::NoSaveCommit;
     use crate::engine::pending::{FeePriority, SubmitOutcome};
-    use crate::engine::traits::PendingTxEngine;
+    use crate::engine::traits::{PendingTxEngine, WipeMark};
 
     struct DelegationStub {
         outstanding: AtomicUsize,
@@ -253,11 +249,10 @@ mod tests {
             }
         }
 
-        fn submit<C: LedgerCommit>(
+        fn submit(
             &self,
             _id: ReservationId,
             _seen_gen: u64,
-            _commit: &C,
         ) -> impl std::future::Future<
             Output = Result<super::super::pending::SubmitReceipt, SubmitError>,
         > + Send {
@@ -271,16 +266,15 @@ mod tests {
             }
         }
 
-        fn submit_bound<C: LedgerCommit>(
+        fn submit_bound(
             &self,
             id: ReservationId,
             seen_gen: u64,
             _bound: TxHash,
-            commit: &C,
         ) -> impl std::future::Future<
             Output = Result<super::super::pending::SubmitReceipt, SubmitError>,
         > + Send {
-            self.submit(id, seen_gen, commit)
+            self.submit(id, seen_gen)
         }
 
         fn discard(
@@ -299,10 +293,10 @@ mod tests {
             }
         }
 
-        fn when_idle<T>(&self, act: impl FnOnce() -> T) -> Result<T, NonZeroUsize> {
+        fn wipe_mark(&self) -> Result<WipeMark<'_>, NonZeroUsize> {
             match NonZeroUsize::new(self.outstanding()) {
                 Some(reservations) => Err(reservations),
-                None => Ok(act()),
+                None => Ok(WipeMark::new(|| {})),
             }
         }
     }
@@ -326,7 +320,7 @@ mod tests {
         let pending = wrapper.build(standard_request()).await.expect("build ok");
         assert_eq!(wrapper.outstanding(), 1);
         let outcome = wrapper
-            .submit(pending.id, pending.content_gen, &NoSaveCommit)
+            .submit(pending.id, pending.content_gen)
             .await
             .expect("submit ok");
         assert_eq!(
@@ -392,13 +386,11 @@ mod tests {
             reservation_id: pending.id,
         });
         assert!(matches!(
-            wrapper
-                .submit(pending.id, pending.content_gen, &NoSaveCommit)
-                .await,
+            wrapper.submit(pending.id, pending.content_gen).await,
             Err(SubmitError::ReservationNotFound { .. })
         ));
         assert!(wrapper
-            .submit(pending.id, pending.content_gen, &NoSaveCommit)
+            .submit(pending.id, pending.content_gen)
             .await
             .is_ok());
 

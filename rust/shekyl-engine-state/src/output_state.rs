@@ -36,7 +36,7 @@
 use shekyl_types::{BlockCount, BlockHeight};
 
 use crate::send_journal_block::InFlightSpendLocks;
-use crate::transfer::TransferDetails;
+use crate::transfer::{ReceivedOutput, TransferDetails};
 
 /// The reference rule a wallet at one synced tip spends against: the tip,
 /// and the reference block it anchors to. Built once per read and handed to
@@ -147,15 +147,12 @@ impl TransferDetails {
     #[inline]
     #[must_use]
     pub fn standing(&self, locks: &InFlightSpendLocks) -> OutputStanding {
-        if self.spent {
-            OutputStanding::Spent
-        } else if self.unspendable.is_some() {
-            OutputStanding::Unspendable
-        } else if locks.contains(self.global_output_index) {
-            OutputStanding::InFlight
-        } else {
-            OutputStanding::OnChain
-        }
+        standing_of(
+            self.spent,
+            self.unspendable.is_some(),
+            self.global_output_index,
+            locks,
+        )
     }
 
     /// This output's state at `horizon`, given the journal's in-flight
@@ -173,6 +170,39 @@ impl TransferDetails {
             }
             OutputStanding::OnChain => OutputState::Incoming,
         }
+    }
+}
+
+impl ReceivedOutput {
+    /// This output's standing given the journal's in-flight locks: the same
+    /// classifier as [`TransferDetails::standing`], over the copied facts.
+    #[inline]
+    #[must_use]
+    pub fn standing(&self, locks: &InFlightSpendLocks) -> OutputStanding {
+        standing_of(
+            self.spent,
+            self.unspendable.is_some(),
+            self.global_output_index,
+            locks,
+        )
+    }
+}
+
+/// The horizon-free classifier, one definition for the row and its copy.
+fn standing_of(
+    spent: bool,
+    unspendable: bool,
+    gindex: shekyl_types::GlobalOutputIndex,
+    locks: &InFlightSpendLocks,
+) -> OutputStanding {
+    if spent {
+        OutputStanding::Spent
+    } else if unspendable {
+        OutputStanding::Unspendable
+    } else if locks.contains(gindex) {
+        OutputStanding::InFlight
+    } else {
+        OutputStanding::OnChain
     }
 }
 

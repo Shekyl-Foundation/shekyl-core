@@ -325,6 +325,7 @@ async fn a_stopped_personas_returning_funds_refuse_a_new_stake() {
     arc.read()
         .await
         .persist_stop(PSlot::from_raw(3))
+        .await
         .expect("save the stop");
     let err = Engine::stake_entry(arc.clone(), 0, stake.clone())
         .await
@@ -338,6 +339,7 @@ async fn a_stopped_personas_returning_funds_refuse_a_new_stake() {
     arc.read()
         .await
         .persist_stop(PSlot::from_raw(3))
+        .await
         .expect("save the stop");
     let err = Engine::stake_entry(arc.clone(), 0, stake.clone())
         .await
@@ -463,6 +465,7 @@ async fn only_a_saved_stop_starts_the_exit() {
     arc.read()
         .await
         .persist_stop(PSlot::from_raw(3))
+        .await
         .expect("save the stop");
     leg.fire(tip()).await;
     assert!(
@@ -487,7 +490,11 @@ async fn the_exit_and_the_drain_wait_for_the_claims() {
 
     // Still bonded: the exit waits across a close nothing was evaluated at.
     let (_tmp, arc, mut leg, state) = bonded_staker(3, 73).await;
-    arc.read().await.persist_stop(slot).expect("save the stop");
+    arc.read()
+        .await
+        .persist_stop(slot)
+        .await
+        .expect("save the stop");
     leg.fire(next_close).await;
     {
         let s = state.lock().expect("state");
@@ -505,7 +512,11 @@ async fn the_exit_and_the_drain_wait_for_the_claims() {
 
     // Exited with its coins in the pool: the drain waits the same way.
     let (_tmp, arc, mut leg, state) = sealed_staker(3, 79, |id| pooled(&[], &[id], &[3])).await;
-    arc.read().await.persist_stop(slot).expect("save the stop");
+    arc.read()
+        .await
+        .persist_stop(slot)
+        .await
+        .expect("save the stop");
     leg.fire(next_close).await;
     let s = state.lock().expect("state");
     assert_eq!(s.quiet, None, "the drain is owed and waits for the claims");
@@ -521,6 +532,7 @@ async fn the_exit_yields_while_user_work_is_in_flight() {
     arc.read()
         .await
         .persist_stop(PSlot::from_raw(3))
+        .await
         .expect("save the stop");
     let gate = arc.read().await.pending_gate.clone();
 
@@ -548,6 +560,7 @@ async fn a_cooldown_quiets_the_leg_until_the_close_or_a_new_stop() {
     arc.read()
         .await
         .persist_stop(PSlot::from_raw(3))
+        .await
         .expect("save the stop");
     let settled = shekyl_archival_retention::settlement_epoch_at_height(tip());
 
@@ -591,6 +604,7 @@ async fn an_observed_exit_returns_the_funds() {
     arc.read()
         .await
         .persist_stop(PSlot::from_raw(3))
+        .await
         .expect("save the stop");
     leg.fire(tip()).await;
     assert_eq!(
@@ -603,6 +617,7 @@ async fn an_observed_exit_returns_the_funds() {
     arc.read()
         .await
         .persist_stop(PSlot::from_raw(3))
+        .await
         .expect("save the stop");
     leg.fire(tip()).await;
     let s = state.lock().expect("state");

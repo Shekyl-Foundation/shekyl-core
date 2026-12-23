@@ -189,6 +189,10 @@ pub(crate) enum EmissionClaimRequestError {
     /// error's to name.
     #[error("claim broadcast: {0}")]
     Submit(#[from] BroadcastSubmitError),
+    /// The wallet is closing: its ledger answers no more questions, so
+    /// nothing was sealed or sent.
+    #[error(transparent)]
+    LedgerStopped(#[from] super::ledger_owner::LedgerStopped),
 }
 
 /// How the cadence claim tick should treat one dispatch-seam refusal.
@@ -298,7 +302,7 @@ where
     ) -> Result<EmissionClaimReceipt, EmissionClaimRequestError> {
         // Brief read: clone the actor handles + the ledger snapshot the
         // pipeline needs (same discipline as the stake's due sign).
-        let (daemon, stake, curve_tree, pending_gate, store, snapshot) = {
+        let (daemon, stake, curve_tree, pending_gate, store, ledger) = {
             let g = self_arc.read().await;
             let stake = g
                 .stake_handle()
@@ -309,9 +313,10 @@ where
                 g.curve_tree.clone(),
                 g.pending_gate.clone(),
                 g.pending_store(),
-                g.ledger.snapshot(),
+                g.ledger.clone(),
             )
         };
+        let snapshot = ledger.snapshot().await?;
         let block_hash_at = move |h: BlockHeight| snapshot.block_hash_at(h);
 
         // Three independent reads, joined: the claimant identity (a pure

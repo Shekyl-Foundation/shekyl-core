@@ -20,25 +20,25 @@ pub use engine::balance_view::{BalanceSnapshot, BalanceView, BalanceViewError, S
 pub use engine::creation_floor;
 pub use engine::local_ledger_ops::{AbandonTxError, AbandonTxOutcome, SetTxNoteError};
 pub use engine::payment_requests::{
-    CreatePaymentRequestError, NewPaymentRequest, PaymentRequestFilter,
+    request_uri, CreatePaymentRequestError, NewPaymentRequest, PaymentRequestFilter,
 };
 pub use engine::{
     AcknowledgeOutcomeError, Capability, CapabilityInput, CollectOutcome, CollectUnstakedError,
     Credentials, CurveTreeIngestFault, DaemonClient, DaemonExpectation, DaemonOp, DiagnosticSink,
     Engine, EngineCreateParams, EngineSignerKind, FeePriority, FeeTierQuote, GatherWait,
     GroupDestination, InFlightRecord, InFlightState, InputCount, InvalidShardChoice, IoError,
-    KeyError, LocalRefresh, MalformedKind, Network, NoopDiagnosticSink, NothingToBond, OpenError,
-    OpenStakeError, OpenedEngine, OutputCount, OutstandingReservations, PScanHandle,
-    PScanStartError, PendingTx, PendingTxError, PersistenceError, ProtocolErrorKind,
+    KeyError, LedgerStopped, LocalRefresh, MalformedKind, Network, NoopDiagnosticSink,
+    NothingToBond, OpenError, OpenStakeError, OpenedEngine, OutputCount, OutstandingReservations,
+    PScanHandle, PScanStartError, PendingTx, PendingTxError, PersistenceError, ProtocolErrorKind,
     RefreshDiagnostic, RefreshError, RefreshHandle, RefreshOptions, RefreshPhase, RefreshProgress,
     RefreshReorgEvent, RefreshSummary, ReportedOutcome, ReservationId, ScannableBlock, SendError,
     ShardAlarm, ShardAlarmCause, ShardAlarmReport, ShardCheck, ShardChoice, ShardNotReady,
     ShardProgress, ShardRefill, SignerFault, SoloSigner, StageMismatch, StageNow, StageVerb,
-    StakeError, StakeOutcome, StakeQuote, StakeRequest, StakedBalance, StakedOutput,
-    StakingLedgerSnapshot, StakingReadError, StakingReadView, StateWrapKey, SubmitOutcome,
-    SubmitReceipt, SuppressedClass, SweepPass, TracingDiagnosticSink, TxDestination, TxHash,
-    TxRecipient, TxRecipientSummary, TxRequest, TxShapeEstimate, UnstakeError, UnstakeOutcome,
-    ViewMaterial, DAEMON_METHODS,
+    StakeError, StakeOutcome, StakeQuote, StakeRequest, StakedBalance, StakedOutput, StakingFacts,
+    StakingReadError, StakingReadView, StateWrapKey, SubmitOutcome, SubmitReceipt, SuppressedClass,
+    SweepPass, TracingDiagnosticSink, TransferRecords, TxDestination, TxHash, TxRecipient,
+    TxRecipientSummary, TxRequest, TxShapeEstimate, UnstakeError, UnstakeOutcome, ViewMaterial,
+    DAEMON_METHODS,
 };
 /// The MS-5 multisig signer marker — only present under `--features multisig`.
 #[cfg(feature = "multisig")]
@@ -129,13 +129,12 @@ pub use shekyl_operator_alarm::{
 #[cfg(feature = "bench-internals")]
 #[doc(hidden)]
 pub mod __bench_internals {
+    pub use crate::engine::ledger_owner::LedgerHandle;
     pub use crate::engine::local_keys::LocalKeys;
-    pub use crate::engine::local_ledger::LocalLedger;
     pub use crate::engine::refresh::LedgerSnapshot;
     pub use crate::engine::{
-        engine_account_public_address_for_bench, engine_balance_for_bench,
-        engine_economics_base_emission_at_for_bench,
-        engine_economics_parameters_snapshot_for_bench, engine_local_ledger_for_bench,
+        engine_account_public_address_for_bench, engine_economics_base_emission_at_for_bench,
+        engine_economics_parameters_snapshot_for_bench, ledger_balance_for_bench,
     };
     // §5.3 B9 dispatch-overhead + merge-path bench support.
     pub use crate::engine::key_dispatch_bench::{
@@ -225,9 +224,13 @@ pub mod __test_helpers {
     /// are flattened to a `String` so no `pub(crate)` error type leaks.
     ///
     /// Test-only (feature-gated); never compiled into a default production build.
-    pub fn make_staker_for_test(engine: &Engine<SoloSigner>, slot: u32) -> Result<(), String> {
+    pub async fn make_staker_for_test(
+        engine: &Engine<SoloSigner>,
+        slot: u32,
+    ) -> Result<(), String> {
         engine
             .persist_bond_record(PSlot::from_raw(slot))
+            .await
             .map(|_ticket| ())
             .map_err(|e| e.to_string())
     }
