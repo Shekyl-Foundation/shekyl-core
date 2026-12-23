@@ -1,8 +1,8 @@
 # `CA-3`, ML-DSA-65: the transaction authorisation's signing time, registered 2026-11-22
 
-**State of this record: revision 4 (fips204 0.5.1) REGISTERED 2026-12-14;
-it PASSED on the floor device and on the physical Windows desktop
-(2026-12-14).** Revision 3 on the fork passed on a Pi 4 (2026-11-24) and the
+**State of this record: revision 5 (fips204 0.5.2) REGISTERED 2026-12-23;
+its runs are below when made.** Revision 4 (fips204 0.5.1) passed on the
+floor device and on the physical Windows desktop (2026-12-14). Revision 3 on the fork passed on a Pi 4 (2026-11-24) and the
 physical Windows desktop (2026-11-25), and closed CA-3; a version change of
 fips204 re-runs this line (`CRYPTO_AUDIT.md`, the standing checks). Revision 2 on published
 fips204 0.5.0 passed on the laptop and was inconclusive (7.55) on the
@@ -1579,3 +1579,63 @@ estate record.
 
 With the floor's pass above, the registered signing line passes on both
 devices on fips204 0.5.1, so CA-3's ML-DSA row stays closed on that release.
+
+## Registered before the run: revision 5, fips204 0.5.2 (2026-12-23)
+
+**Status: REGISTERED; not yet run.** shekyl-core #1980 moved fips204 from
+0.5.1 to 0.5.2 (RUSTSEC-2026-0707). 0.5.2 routes the sign masks of
+`full_reduce32`, `center_mod`, `infinity_norm` and `decompose` through
+`neg_mask`, a shift behind `core::hint::black_box`, and puts `make_hint`'s
+comparison behind `black_box`; it adds casts in `bit_pack`. The signing code
+changed, so the standing check re-runs this line on the new pin
+(`CRYPTO_AUDIT.md`, the standing checks).
+
+**The line, size and reading are revision 4's, unchanged:** signing alone from
+one working slot, the secret-key decode inside the timed call; 50,000 samples
+per comparison, calibration 500, the same 100 crops; the pair matched on
+ExpandS bytes and ExpandA rejections, both replicas agreeing with the library;
+the composed call and key generation as information. Every check, the
+retained-signature verification, the null, the planted 0.5 % control, the
+sensitivity calculation and the ordered verdict lines stand: any check failure,
+a control at or below 10, or a null at or above 4.5 voids the run; otherwise a
+signing pair below 4.5 passes, 4.5 through 10 is inconclusive, and above 10
+fails.
+
+**Fresh inputs, fixed before either device runs.**
+`ML_DSA_REGISTERED_SEED = 0x4341_335f_4d4c_4635`, drawn by no earlier run;
+`ca3_pq_sign_timing ml-dsa-registered` with no argument prints
+`inputs=registered`. Each device first makes one shake-down at the same size
+with the explicit seed `2026122301`, outside the registered inputs. A void
+shake-down stops the attempt until its cause is identified and fixed; it does
+not spend the registered attempt.
+
+**Build.** Each device builds a fresh recursive checkout of the commit that
+registers this revision, which carries this text and the harness's revision-5
+header (`fips204 0.5.2`, `revision 5 registered 2026-12-23`); each result
+names that SHA. Release profile, the workspace toolchain (rustc 1.97.1),
+locked dependencies, no additional RUSTFLAGS. Record the clean source SHA, the
+toolchain, the binary's SHA-256, the start and end conditions, the times and
+the exit code.
+
+**Devices.**
+- **A floor device:** a fleet Raspberry Pi 4 Model B Rev 1.4, 8 GB, 1.8 GHz.
+  Every fleet Pi 4 is a floor device (the maintainer, 2026-12-23), so this
+  run need not use revision 4's unit; the result names the board and memory.
+  Native aarch64, built at two jobs, under a quiet claim with nothing else
+  running. The governor is set to `performance` for the shake-down and the
+  attempt, recorded with frequency, temperature and throttling, and restored
+  afterwards.
+- **The physical Windows desktop** (Core i9-13900K) under revision 4's
+  conditions: logical processor 4 at Normal priority with sibling 5 watched by
+  the ten-second monitor and its stop rule, the four-sample quiet gate, the
+  Balanced plan on mains power, Defender active, no browser, a limited token,
+  native MSVC with the workspace's static CRT.
+
+**Attempts and reading.** One registered attempt per device; a void may be
+repeated once, after its cause is recorded and fixed. A completed fail or
+inconclusive is recorded and localised, not repeated as an attempt, and not
+re-run on another Pi: it goes to the maintainer. A pass on both devices keeps
+CA-3's ML-DSA row closed on fips204 0.5.2; anything else reopens it and goes to
+the maintainer. Full outputs and SHA256SUMS go beside the earlier captures as
+`floor_reg5_*` and `windows_desktop_reg5_*`; operational conditions go in the
+private estate record.

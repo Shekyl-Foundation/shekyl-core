@@ -116,12 +116,11 @@ const SLH_DSA_CLASS_SIZE: f64 = 1_000.0;
 const KEEP_EVERY: usize = 64;
 /// The input seed of SLH-DSA's registered runs (registered 2026-11-22).
 const SLH_DSA_REGISTERED_SEED: u64 = 0x4341_335f_4d4c_534c;
-/// The fresh input seed of ML-DSA's registered runs on fips204 0.5.1
-/// (revision 4, registered 2026-12-14 when the pin moved from the retired
-/// fork to the crates.io release). No run before this registration drew from
-/// it; the matched pair is drawn first. Revision 3's seed was
-/// `0x4341_335f_4d4c_4633`.
-const ML_DSA_REGISTERED_SEED: u64 = 0x4341_335f_4d4c_4634;
+/// The fresh input seed of ML-DSA's registered runs on fips204 0.5.2
+/// (revision 5, registered 2026-12-23 when the pin moved to 0.5.2). No run
+/// before this registration drew from it; the matched pair is drawn first.
+/// Revision 4's seed was `0x4341_335f_4d4c_4634`.
+const ML_DSA_REGISTERED_SEED: u64 = 0x4341_335f_4d4c_4635;
 /// ML-DSA's registered size: 50,000 samples per comparison on each device,
 /// sized from its threat model (ruled 2026-11-22; the registration's
 /// Assumption gives the basis).
@@ -1363,8 +1362,8 @@ fn ml_dsa_localisation(mode: Mode, sizing: Sizing, inputs: &mut Inputs, seed: u6
     std::process::exit(i32::from(!checks));
 }
 
-/// ML-DSA-65's registered run on fips204 0.5.1 (revision 4, 2026-12-14:
-/// revision 3's line and size on the crates.io release;
+/// ML-DSA-65's registered run on fips204 0.5.2 (revision 5, 2026-12-23:
+/// revision 3's line and size on the 0.5.2 release;
 /// `docs/benchmarks/ca3_ml_dsa_tx_auth_timing_20261122.md`).
 ///
 /// - **The line:** signing alone from one working slot, the key decoded
@@ -1381,7 +1380,7 @@ fn ml_dsa_localisation(mode: Mode, sizing: Sizing, inputs: &mut Inputs, seed: u6
 /// in every comparison, information included.
 fn ml_dsa_registered(sizing: Sizing, inputs: &mut Inputs, seed: u64) -> ! {
     println!(
-        "CA-3 ML-DSA-65 transaction authorisation (fips204 0.5.1), revision 4 registered 2026-12-14: \
+        "CA-3 ML-DSA-65 transaction authorisation (fips204 0.5.2), revision 5 registered 2026-12-23: \
          signing alone from one working slot, the key decoded inside the timed call"
     );
     println!(
