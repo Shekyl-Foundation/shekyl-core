@@ -152,6 +152,32 @@ Tor crate, held by `scripts/ci/check_dialer_no_tor.sh`. A short outage the
 judge misses is not a defect: the dialer keeps peer slots filled, and an
 outage matters only when it stops the node finding peers.
 
+**The known cost, measured on alpha.13 (Rick, 2026-12-23).** The ruling
+stands: one reading taken after the failure decides. A reading after the
+failure says the path works now, not that it worked during the attempt, so
+the outage's last seconds are judged on the recovered path. The block
+cases of the Managed Tor supervisor's acceptance run (2026-12-21: the
+floor device, the Windows service and the macOS service, outages of 10 and
+35 minutes, every outbound connection of the node's account refused or
+dropped; shekyl-dev #66) measured what that costs:
+- **Clearnet:** a peer whose last dial failed inside the 15 s wait before
+  the first working reading is demoted. One failed earlier, or reached
+  again inside its wait, is not.
+- **Tor, an outage Tor reports:** the onions whose dial was in flight at
+  the recovery and then failed are demoted. The impaired readings excuse
+  every failure before them.
+- **Tor, an outage Tor does not report:** every onion that failed since the
+  last check is demoted, or every one that failed, when no check fell
+  inside the outage. Checks are 15 minutes apart, so in an outage longer
+  than about 15 minutes most onions have a failure waiting for a reading.
+- **In every run** the demoted peers were confirmed back within about 2½
+  to 3½ minutes of the recovery, and no address was lost. Up to 8 of 12
+  white peers were demoted at once.
+
+This is accepted as the cost of judging on one reading. It is reopened
+only if outages repeat faster than demoted peers are confirmed back, so
+that demotions build up.
+
 **Each connector's source** (`rust/shekyl-p2p/src/path.rs`):
 - **Tor: the Tor Manager** ([`TOR_SUPERVISOR.md`](TOR_SUPERVISOR.md) §4.5a).
   Working, from a check in which the probe came back and the directory

@@ -374,7 +374,7 @@ fn tors_figure_and_the_lower_bound_are_one_sentence() {
     ));
     assert!(
         text.contains(
-            "This computer's clock is 3 d 0 h behind the Tor network's. Others may not be able to reach this node. Check this computer's date and time."
+            "This node's clock is 3 d 0 h behind the Tor network's. Others may not be able to reach this node. Check the date and time on the computer it runs on."
         ),
         "{text}"
     );
@@ -400,7 +400,7 @@ fn ahead_and_at_least_are_said_as_tor_gave_them() {
     ));
     assert!(
         ahead.contains(
-            "This computer's clock is 2 d 5 h ahead of the Tor network's. Check this computer's date and time."
+            "This node's clock is 2 d 5 h ahead of the Tor network's. Check the date and time on the computer it runs on."
         ),
         "{ahead}"
     );
@@ -411,7 +411,7 @@ fn ahead_and_at_least_are_said_as_tor_gave_them() {
         None,
     ));
     assert!(
-        bound.contains("This computer's clock is at least 2 h 0 min behind the Tor network's."),
+        bound.contains("This node's clock is at least 2 h 0 min behind the Tor network's."),
         "{bound}"
     );
 }
@@ -427,7 +427,7 @@ fn the_lower_bound_stands_in_for_a_figure_tor_did_not_give() {
         let text = said_of(&clock_status(cause.clone(), Some(3 * 86_400 - 3_600)));
         assert!(
             text.contains(
-                "This computer's clock is at least 2 d 23 h behind the Tor network's. Others may not be able to reach this node. Check this computer's date and time."
+                "This node's clock is at least 2 d 23 h behind the Tor network's. Others may not be able to reach this node. Check the date and time on the computer it runs on."
             ),
             "{cause:?}: {text}"
         );
@@ -439,7 +439,7 @@ fn the_lower_bound_stands_in_for_a_figure_tor_did_not_give() {
     }
     let line = said_of(&clock_status(Cause::CertificatesOutOfDate, None));
     assert!(
-        line.contains("Tor reports that this computer's date or time looks wrong"),
+        line.contains("Tor reports that the date or time on this node's computer looks wrong"),
         "{line}"
     );
 }
@@ -650,7 +650,7 @@ fn a_sleep_does_not_retire_tors_report() {
 /// consensus check names the clock, then Tor reports the skew. The clock is
 /// said once, and no line says "cannot reach the Tor network" beside it.
 /// Fails if the check names the clock beside the standing block (two "Check
-/// this computer's date and time" sentences), or if the skew report, finding
+/// the date and time on the computer it runs on" sentences), or if the skew report, finding
 /// another cause standing, says the clock a second time.
 #[test]
 fn a_blocked_link_named_first_gives_way_to_the_clock() {

@@ -2,18 +2,18 @@
 # See tor/trace_tests/mod.rs for how it is recorded. One line per
 # world: its folds and the SHA-256 of its whole trace. Then how often the
 # worlds reached each state where one input reads both halves.
-run managed-clearnet-a folds 2439 sha256 152ff8c10be44a99d44bd7b7b6b5174eb239cb025129900187e1743a7a2638be
-run managed-clearnet-b folds 2318 sha256 bbd87e6a65b1f586360d44a126f1d6e66bec2b87b9889370b218f8af554ab953
-run managed-clearnet-c folds 2143 sha256 6380255f9f556f4203c5f0172a9dfa8144fd716db2231abacf1afa641b5ba070
-run managed-tor-only-a folds 1918 sha256 54258a8c9afc0fcc91be7e82f0d2cc6eb4fa2c3fbb25fc48e962bcaeea16217e
-run managed-tor-only-b folds 2248 sha256 7383e36c8f954e32c509abfc5b0a50ecde781d6436567649a97a35052f2557be
-run managed-tor-only-c folds 2239 sha256 ae587aa00e3076f54472ec7b393399c892726be9b1e6bea7a443f5351c3e3d54
-run managed-clearnet-d folds 1887 sha256 27a9f888f9109f0cb72f3891e8a826d6519989f50861736dcc99d8bc99fe8d51
-run managed-clearnet-e folds 2296 sha256 4eb7cac02834ea54fdc2896301e8e431cbd0893c7cd19a2dff0b12258f5f9849
-run managed-tor-only-d folds 2207 sha256 9de4633ed689fbb1bf57f5aaa17536da838ed1c453c94f6a22c6429dad5e247e
-run managed-tor-only-e folds 1888 sha256 eb6571861c0bf7aecdad00482daabb1e285397b6947d0b4cc7807f665ed60e07
-run managed-persistent-a folds 2088 sha256 8e6ed3b8e36d77f51955a48fb64a650974a754986073b8be7c17ddbe6d15149f
-run managed-persistent-b folds 2194 sha256 00fcd3890a2fdec40fd1f70f911906d5e4abae8a3ff584e407ffa673ed9c1b08
+run managed-clearnet-a folds 2439 sha256 4df4ad7400148e992d534cd855495029b8ed76246ef92d9b33df5984214f7fb8
+run managed-clearnet-b folds 2318 sha256 6d01b7e056817c92c14b6148bf7e1b82a291edd7bbb0a9d256c06529b5965577
+run managed-clearnet-c folds 2143 sha256 4d78d333fb59eaf24d827d09f1adea5c36e9e9ddff4b8319d2ba4cf24f36a43b
+run managed-tor-only-a folds 1918 sha256 eb9dc66c0388dcdb044bc67443a8cd5182cd283e11ba04d4dfa673f09abf1caa
+run managed-tor-only-b folds 2248 sha256 49dcbd36e937bd03d2776e938d7b2e96f3cebf11eb0fb848913dd52ade38a67a
+run managed-tor-only-c folds 2239 sha256 101e022c99db36bc842d4f86ba852421cbc3e4adb530b691e5b62043c20c7470
+run managed-clearnet-d folds 1887 sha256 47e7dbd75f51dc4a91805b7c3e3114dfd577b45c45cf16c879d8288acf059991
+run managed-clearnet-e folds 2296 sha256 e3a1ef2a2f33bc6014210c44f99b14114412927820b026b453abb8921e61196e
+run managed-tor-only-d folds 2207 sha256 1870e934003cab33c4311e6ffc71eafae433e08e45a7b726e1980283b8d464ff
+run managed-tor-only-e folds 1888 sha256 a35ed28cb4502a415d945b2c604a105812ce26be4991b761a3490c52b145c887
+run managed-persistent-a folds 2088 sha256 18297d243a77648674d0171fd03e02e48e47940cf7e701dafec06ad644ef56de
+run managed-persistent-b folds 2194 sha256 254fd10132df0f338f1e9d9d6d5157e4b9312cf8c4c35c0691273de7e88d08d4
 run off-a folds 89 sha256 85a39b8c8794d833096876d82b6976d6ad4919998fccff5090cbd9c4387910dd
 run off-b folds 83 sha256 3439b42d08cc63c885dfc52bd51090f6193c96bf229de8b9a853c65609d77025
 run operator-a folds 88 sha256 9330c31c3a11cd1b69b624fe2a48182ba25e1f8ead7d0ae3d61d298e4d259088
