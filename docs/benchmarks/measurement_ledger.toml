@@ -2552,12 +2552,84 @@ disposition = "floor"
 
 [[constant]]
 name = "link_request_table_capacity"
-defined_in = "rust/shekyl-link/src/receive.rs"
-needle = "pub const REQUEST_TABLE_CAPACITY: usize = 1 + 1 + 2 + 1 + 4 + 4;"
+defined_in = "rust/shekyl-levin/src/link_commands.rs"
+needle = "const _: () = assert!(REQUEST_TABLE_CAPACITY == 11);"
 measured_by = ["BA-T52"]
 status = "unmeasured"
 compiler_built = false
-compiler_independent_reason = "How many requests this node's owners keep awaiting replies on one session: a count of their own bounds, not a time codegen sets."
-carrier = "BA-T52. PROVISIONAL (2026-12-22): R, counted from what this node's owners may have outstanding to one session at dev 6aceb8af8d (1002: 1, 2010: 1, 2011: 2, 2013: 1, 2016: 4), and 4 for 2009, which nothing bounds today. It counts in N, so the run opens N = K + R messages. The session on cells sends the owners' requests through the table (WSZ-8 step 3), and the count is redone from their wired bounds. Owner: the link layer."
+compiler_independent_reason = "The sum of the six per-command figures below, counted from the command table: not a time codegen sets."
+carrier = "BA-T52. PROVISIONAL (Rick, 2026-12-22): R is the sum of each request command's room on one session (1002: 1, 2010: 1, 2011: 2, 2013: 1, 2016: 4, 2009: 2), asserted as that sum and as 11. The request table holds each command to its own figure and is the one bound: no owner counts what it has asked. With K = 10, N = 21. It counts in N, so a larger figure lengthens every deadline on the link, and BA-T52 runs with N = K + R messages open. Owner: the link layer."
+path_set = "link-deadlines"
+disposition = "floor"
+
+[[constant]]
+name = "link_requests_in_flight_timed_sync"
+defined_in = "rust/shekyl-levin/src/link_commands.rs"
+needle = "pub const REQUESTS_IN_FLIGHT_TIMED_SYNC: usize = 1;"
+measured_by = ["BA-T52"]
+status = "unmeasured"
+compiler_built = false
+compiler_independent_reason = "How many requests of one command this node keeps awaiting replies on one session: a count from its own plans, not a time codegen sets."
+carrier = "BA-T52. PROVISIONAL (Rick, 2026-12-22): the session's one timed sync (1002) at a time. It counts in N, so a larger figure lengthens every deadline on the link, and BA-T52 runs with N = K + R messages open. Owner: the link layer."
+path_set = "link-deadlines"
+disposition = "floor"
+
+[[constant]]
+name = "link_requests_in_flight_txpool_complement"
+defined_in = "rust/shekyl-levin/src/link_commands.rs"
+needle = "pub const REQUESTS_IN_FLIGHT_TXPOOL_COMPLEMENT: usize = 1;"
+measured_by = ["BA-T52"]
+status = "unmeasured"
+compiler_built = false
+compiler_independent_reason = "How many requests of one command this node keeps awaiting replies on one session: a count from its own plans, not a time codegen sets."
+carrier = "BA-T52. PROVISIONAL (Rick, 2026-12-22): one pool refill round (2010) for the node. It counts in N, so a larger figure lengthens every deadline on the link, and BA-T52 runs with N = K + R messages open. Owner: the link layer."
+path_set = "link-deadlines"
+disposition = "floor"
+
+[[constant]]
+name = "link_requests_in_flight_headers"
+defined_in = "rust/shekyl-levin/src/link_commands.rs"
+needle = "pub const REQUESTS_IN_FLIGHT_HEADERS: usize = 2;"
+measured_by = ["BA-T52"]
+status = "unmeasured"
+compiler_built = false
+compiler_independent_reason = "How many requests of one command this node keeps awaiting replies on one session: a count from its own plans, not a time codegen sets."
+carrier = "BA-T52. PROVISIONAL (Rick, 2026-12-22): the extending header request (2011) and the session's follow-up. A request chain sync no longer wants keeps its place until it is answered or its deadline passes, and the planner asks the table first. It counts in N, so a larger figure lengthens every deadline on the link, and BA-T52 runs with N = K + R messages open. Owner: the link layer."
+path_set = "link-deadlines"
+disposition = "floor"
+
+[[constant]]
+name = "link_requests_in_flight_bodies"
+defined_in = "rust/shekyl-levin/src/link_commands.rs"
+needle = "pub const REQUESTS_IN_FLIGHT_BODIES: usize = 1;"
+measured_by = ["BA-T52"]
+status = "unmeasured"
+compiler_built = false
+compiler_independent_reason = "How many requests of one command this node keeps awaiting replies on one session: a count from its own plans, not a time codegen sets."
+carrier = "BA-T52. PROVISIONAL (Rick, 2026-12-22): one body span (2013) a session. Reopened by a measurement on the floor device of a node syncing from one peer that sits idle between spans. It counts in N, so a larger figure lengthens every deadline on the link, and BA-T52 runs with N = K + R messages open. Owner: the link layer."
+path_set = "link-deadlines"
+disposition = "floor"
+
+[[constant]]
+name = "link_requests_in_flight_bundle_bodies"
+defined_in = "rust/shekyl-levin/src/link_commands.rs"
+needle = "pub const REQUESTS_IN_FLIGHT_BUNDLE_BODIES: usize = 4;"
+measured_by = ["BA-T52"]
+status = "unmeasured"
+compiler_built = false
+compiler_independent_reason = "How many requests of one command this node keeps awaiting replies on one session: a count from its own plans, not a time codegen sets."
+carrier = "BA-T52. PROVISIONAL (Rick, 2026-12-22): one bundle body request (2016) for each block that may wait on a session (AWAITING_PER_SESSION). It counts in N, so a larger figure lengthens every deadline on the link, and BA-T52 runs with N = K + R messages open. Owner: the link layer."
+path_set = "link-deadlines"
+disposition = "floor"
+
+[[constant]]
+name = "link_requests_in_flight_compact_missing_tx"
+defined_in = "rust/shekyl-levin/src/link_commands.rs"
+needle = "pub const REQUESTS_IN_FLIGHT_COMPACT_MISSING_TX: usize = 2;"
+measured_by = ["BA-T52"]
+status = "unmeasured"
+compiler_built = false
+compiler_independent_reason = "How many requests of one command this node keeps awaiting replies on one session: a count from its own plans, not a time codegen sets."
+carrier = "BA-T52. PROVISIONAL (Rick, 2026-12-22): one round for an honest announce (2009) and a one-block reorg announced beside the new tip. Past that the announced block is dropped and a body request fetches it. It counts in N, so a larger figure lengthens every deadline on the link, and BA-T52 runs with N = K + R messages open. Owner: the link layer."
 path_set = "link-deadlines"
 disposition = "floor"
