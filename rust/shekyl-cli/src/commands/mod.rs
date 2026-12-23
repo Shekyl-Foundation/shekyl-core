@@ -31,7 +31,7 @@ pub use staking::StakeTarget;
 mod transfers;
 #[cfg(test)]
 pub(crate) use transfers::listed_tx_id;
-pub(crate) use transfers::{format_height, unspendable_reason_text};
+pub(crate) use transfers::{ended_send_text, format_height, unspendable_reason_text};
 
 use crate::daemon::DaemonClient;
 use crate::outcome::{

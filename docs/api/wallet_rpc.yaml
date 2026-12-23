@@ -3781,11 +3781,17 @@ components:
             still in flight). CONFIRMED = on-chain. SPENT = receive
             output consumed. FAILED = OUTGOING only: the daemon refused
             dispatch (`TerminalRejected`); never mined. DROPPED =
-            OUTGOING only: the confirmed-absent watchdog concluded the
-            network no longer holds the send and released its input
-            locks (`PresumedDead`), so the funds are spendable again and
-            the send can be re-made — a late confirmation still flips
-            such a row to CONFIRMED. ABANDONED = OUTGOING only: the user
+            OUTGOING only: the wallet ended the send without it reaching
+            the chain (`PresumedDead`): a daemon refused its bytes for
+            good when they were offered again, another send spent one of
+            its inputs, or its end date (its reference height plus the
+            maximum reference age) became final on the wallet's own chain.
+            Its input locks are released; an input another send spent
+            stays spent. The recipient was not paid by it, and a payment
+            still meant must be sent again. A node keeps no record of a
+            send it dropped, so this row is where the user learns it. A
+            late confirmation still flips such a row to CONFIRMED.
+            ABANDONED = OUTGOING only: the user
             gave up on the send (`abandon_tx`); unlike DROPPED the
             release claim is intent, not evidence, so the input locks
             may still be held until the watchdog resolves — and a late

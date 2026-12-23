@@ -320,6 +320,41 @@ fn print_transfer_row(t: &Value) {
             unspendable_reason_text(reason)
         );
     }
+    // A send that ended without reaching the chain says so beside its row:
+    // the state word alone does not tell the user that the payment is over
+    // and was not made (rule 82).
+    if direction == "OUTGOING" {
+        if let Some(text) = ended_send_text(state) {
+            crate::out_line!("{:<10} {text}", "");
+        }
+    }
+}
+
+/// What an outgoing send's state means for its user when the word alone
+/// does not say it: a send that is over without reaching the chain. The
+/// wallet's row is the only place a user learns it; a node keeps no record
+/// of a send it dropped (shekyl-dev #46; Rick, 2026-12-23).
+///
+/// A `DROPPED` send ended one of three ways (the network refused its bytes
+/// when they were offered again, another send spent one of its coins, or
+/// its end date passed). In each, nothing the wallet held for it is held
+/// any more, which is not the same as every coin it named being back: one
+/// may have gone in the other send. So the text says the wallet holds
+/// nothing for it, and leaves the balance to say what can be spent.
+pub(crate) fn ended_send_text(state: &str) -> Option<&'static str> {
+    match state {
+        "DROPPED" => Some(
+            "this send never reached the chain and now never will. The recipient was not \
+             paid by it, and the wallet holds nothing for it any more. Send it again if you \
+             still mean to pay",
+        ),
+        "FAILED" => Some(
+            "the network refused this send, so it never reached the chain. The recipient was \
+             not paid by it, and the wallet holds nothing for it. Send it again if you still \
+             mean to pay",
+        ),
+        _ => None,
+    }
 }
 
 /// Plain-language rendering of `unspendable_reason` (`PL-D3` §6.2). The
@@ -752,5 +787,28 @@ mod tests {
             unspendable_reason_text("NOT_A_REASON"),
             "unspendable (NOT_A_REASON)"
         );
+    }
+
+    /// A send that ended without reaching the chain says so in the user's
+    /// terms: it is over, the recipient was not paid, and sending it again
+    /// is the user's to do. Every other state's word says enough on its own.
+    /// Red edit: return `None` for `DROPPED`, the bare word the stressnet's
+    /// four lost sends showed (shekyl-dev #46).
+    #[test]
+    fn a_send_that_ended_unmined_says_it_is_over_and_unpaid() {
+        use super::ended_send_text;
+        for state in ["DROPPED", "FAILED"] {
+            let text = ended_send_text(state).unwrap_or_else(|| panic!("{state} says nothing"));
+            for part in [
+                "never reached the chain",
+                "recipient was not paid",
+                "Send it again",
+            ] {
+                assert!(text.contains(part), "{state}: {part}: {text}");
+            }
+        }
+        for state in ["PENDING", "CONFIRMED", "SPENT", "UNSPENDABLE", "ABANDONED"] {
+            assert_eq!(ended_send_text(state), None, "{state}");
+        }
     }
 }
