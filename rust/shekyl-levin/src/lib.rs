@@ -212,4 +212,4 @@ pub use payload::{
     CAP_REQUEST_BUNDLE_BODIES, MAX_BUNDLE_BODY_REQUEST_COUNT, NOTIFY_NEW_BUNDLE,
     NOTIFY_REQUEST_BUNDLE_BODIES, NOTIFY_RESPONSE_BUNDLE_BODIES,
 };
-pub use reader::{AnswerHold, BucketReader, ReceiveCaps, Received, RECEIVE_BUFFER_BEFORE_SESSION};
+pub use reader::{BucketReader, ReceiveCaps, Received, RECEIVE_BUFFER_BEFORE_SESSION};
