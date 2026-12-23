@@ -9,9 +9,10 @@ SV-Q1). Built on Linux: `shekyl-wallet-rpc`'s `wallet-file` and
 `wallet-password-file` open one wallet at start, and the per-user unit
 `contrib/packaging/linux/shekyl-wallet-rpc@.service` runs it (§2.1). On
 Windows the server's owner-only listener is built (§2.3). The macOS
-launchd agent and the Windows per-user task are not built; they wait on
-the staking service's design round (Rick, 2026-12-23), and the one
-FOLLOWUPS row names what is left.
+launchd agent and the Windows per-user task are not built; they are held
+until the staking service round's STS-Q1 is ruled
+([`STAKING_SERVICE.md`](STAKING_SERVICE.md) STS-Q2; Rick, 2026-12-23),
+and the one FOLLOWUPS row names what is left.
 
 **Ground:** `shekyl-core` `feat/single-stake-entry` at `3c4cdfc28b`.
 Every `file:line` below was read at that commit.
@@ -79,13 +80,14 @@ never was. A launch staked; it did not reopen the stake it had made.
   **RULED (Rick, 2026-12-16).** Both are a goal of the alpha.14 cut:
   staking ships on every platform the wallet does.
 
-  **RULED (Rick, 2026-12-23).** The staking service's design round may
-  replace the wallet as the staker, so until it rules where staking runs,
-  only what every design needs is built. On Windows that is the server's
-  owner-only listener on this account's pipe for the network (§2.3): a
-  standalone wallet server needs it whether or not it stakes. The stop
-  without a console, the macOS agent, the Windows task, their install
-  words and the upgrade are held.
+  **RULED (Rick, 2026-12-23).** The staking service round
+  ([`STAKING_SERVICE.md`](STAKING_SERVICE.md)) may replace the wallet as
+  the staker, so until its STS-Q1 is ruled only what every design needs
+  is built (STS-Q2). On Windows that is the server's owner-only listener
+  on this account's pipe for the network (§2.3): a standalone wallet
+  server needs it whether or not it stakes (STS-F7). The stop without a
+  console, the macOS agent, the Windows task, their install words and
+  the upgrade are held.
 
   **RULED AND HELD (Rick, 2026-12-23).** Nothing below is built. Each
   stands if the per-user task goes ahead:
@@ -219,8 +221,8 @@ never was. A launch staked; it did not reopen the stake it had made.
 
 ## 2.2 As built (macOS)
 
-Not built: the launchd agent is held until the staking service's design
-round rules where staking runs (SWR-Q1, 2026-12-23).
+Not built: the launchd agent is held until STS-Q1 is ruled (SWR-Q1,
+2026-12-23).
 
 ## 2.3 As built (Windows): the listener
 
@@ -251,8 +253,7 @@ round rules where staking runs (SWR-Q1, 2026-12-23).
   refuses another sign-in session's record without dialling, and opens
   the pipe through the peer check before a byte is written.
 - **Held:** the task, a stop without a console, the install words and
-  the upgrade, until the staking service's design round rules where
-  staking runs (SWR-Q1, 2026-12-23).
+  the upgrade, until STS-Q1 is ruled (SWR-Q1, 2026-12-23).
 
 ## 3. Out of scope
 
