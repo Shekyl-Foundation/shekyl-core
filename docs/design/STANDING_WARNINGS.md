@@ -21,18 +21,26 @@ added cannot have either fault.
 
 ## 2. The type
 
-- **`Ends`.** A `Warning<T>` is not made without saying how it can stop
-  being true: `WithAnEvent` (only by something its owner handles, and the
-  owner weighs it after each), or `WithTime(every)` (also by time passing,
-  or the wall clock being set, with nothing handled). One that time can
-  end answers `again()` while it stands: how soon its owner must weigh it
-  again though nothing happens.
-- **`weigh(Option<T>) -> Option<Edge>`.** The owner gives what the
-  condition reads now, `None` when nothing is wrong (rule 43). The edge
-  says what the operator is to be told: `Begins`, `Changed` (it still
-  stands and says something else) or `Over`. The result is `must_use`.
-  Each owner matches every edge, so an owner that says nothing at an
-  edge says so in code.
+How a warning ends is the type parameter, not a value an owner can set
+and then ignore.
+
+- **`Warning<T, WithAnEvent>`.** It stops being true only when its owner
+  weighs it after something the owner handles. `weigh` returns
+  `Option<Edge>`. `again()` is always `None`: nothing about it asks for
+  a wake. A loop that weighs on every pass is this ending. The pass is
+  the event.
+- **`Warning<T, WithTime>`.** It can also stop because time passed, or
+  the wall clock was set, while the owner handled nothing. `every` is a
+  non-zero interval. `weigh` returns a `Weighing`: the `Edge`, and
+  `again`, how soon it must be weighed though nothing happens. `again()`
+  answers the same interval while it stands, which is
+  what a wake reads when this pass did not weigh. *Records-was:* `Ends`
+  was a tag on one `Warning<T>`, and `WithTime` stored an interval a
+  caller could fail to read. The side-by-side watch was tagged that way.
+- **`Edge`.** `Begins`, `Changed` (it still stands and says something
+  else), or `Over`. The owner gives `None` when nothing is wrong (rule
+  43). Each result is `must_use`. An owner that says nothing at an edge
+  says so in the match.
 - **`standing()`** is what the warning says while it stands, for a status
   part or another line that names it.
 - **No clock, no I/O, no dependencies.** Each owner weighs on its own
@@ -40,18 +48,20 @@ added cannot have either fault.
   its process clock in nanoseconds, the side-by-side watch in its polling
   loop. A shared wake would tie three clocks together for nothing.
 
-An owner with several warnings keeps them in one struct whose wake reads
-every field by a destructuring (`shekyl-chain-sync-runtime`'s `Warnings`).
-A warning left out of the wake then does not compile.
+An owner with several warnings keeps them in one struct whose wake names
+every field (`shekyl-chain-sync-runtime`'s `Warnings`). A warning left
+out does not compile. The interval a weighing just returned is what the
+wake arms; a warning this pass did not weigh contributes `again()`. One
+moved onto `WithTime` joins the wake by that read.
 
 ## 3. Who uses it
 
-| Owner | Warning | Ends | Edges said |
+| Owner | Warning | Ending | Edges said |
 |---|---|---|---|
-| chain sync | the clock appears to be behind (`Warning<Duration>`) | with time, weighed every 60 s | begins at `warn`, over at `info`. The figure moves at every weighing, so a change is not a line; Status carries it |
-| chain sync | sync is stalled (`Warning<()>`) | with an event | begins at `warn`, over at `info` |
-| the daemon's Tor node layer | the quiet line (`Warning<TorQuiet>`) | with an event: a reading, a census, a restart | begins and over as the progress line, while no cause is named. A restart ends it with the start's or the wake's own line |
-| the side-by-side watch | a service beside this node cannot be confirmed (`Warning<&'static str>`, its code) | with time: the watch's own check every `PRESENCE_WATCH_EVERY` | begins and a changed code at `warn`, over at `info` |
+| chain sync | the clock appears to be behind (`Warning<Duration, WithTime>`) | with time, weighed every 60 s | begins at `warn`, over at `info`. The figure moves at every weighing, so a change is not a line; Status carries it |
+| chain sync | sync is stalled (`Warning<(), WithAnEvent>`) | with an event | begins at `warn`, over at `info` |
+| the daemon's Tor node layer | the quiet line (`Warning<TorQuiet, WithAnEvent>`) | with an event: a reading, a census, a restart | begins and over as the progress line, while no cause is named. A restart ends it with the start's or the wake's own line |
+| the side-by-side watch | a service beside this node cannot be confirmed (`Warning<&'static str, WithAnEvent>`, its code) | with an event: the watch's own check | begins and a changed code at `warn`. "Gone" at `info` only when the check finds no service. A known state, a shutdown, or a fault stops the watch and does not say the service has gone |
 
 The managed Tor's clock warning is the fifth. It is one cause in the
 supervisor's single cause slot, which carries its own precedence, cadence
@@ -71,10 +81,12 @@ and one-shot event lines are not standing warnings and do not use it.
 
 ## 5. Tests
 
-`shekyl-warning`'s own tests pin the edges and `again()`. The owners' tests
-pin each warning's ending: `warning_tests` (the wake),
-`the_line_is_said_once_when_it_ends` (the quiet line), and
-`the_unconfirmed_warning_is_said_when_it_begins_changes_and_ends`
-(side-by-side). The loopback test
+`shekyl-warning`'s own tests pin the edges, `again()` on a weighing, and
+the refusal of a zero interval. The owners' tests pin each warning's
+ending: `warning_tests` (the wake), `the_line_is_said_once_when_it_ends`
+(the quiet line), and
+`the_unconfirmed_warning_is_said_when_it_begins_changes_and_ends` together
+with `a_stop_does_not_say_the_service_is_gone` (side-by-side). The loopback
+test
 `peers_a_day_ahead_name_the_clock_and_are_closed_as_before` pins the clock
 warning ending on a node no peer talks to.

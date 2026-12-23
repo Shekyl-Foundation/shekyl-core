@@ -17,7 +17,7 @@
 //! say, and which it says through its own cause.
 
 use shekyl_tor_control_client::supervisor::{OnionPath, PathReading};
-use shekyl_warning::{Edge, Ends, Warning};
+use shekyl_warning::{Edge, Warning, WithAnEvent};
 
 use super::facts::TorQuiet;
 
@@ -74,7 +74,7 @@ pub(super) struct Dials {
     /// The line, as the last evaluation weighed it. It ends with an event:
     /// a working reading, a census with no peer, or a restart. Each is
     /// something the node layer handles and evaluates after.
-    line: Warning<TorQuiet>,
+    line: Warning<TorQuiet, WithAnEvent>,
 }
 
 impl Dials {
@@ -83,7 +83,7 @@ impl Dials {
             last: DialTally::default(),
             running_at: now,
             impaired: None,
-            line: Warning::new(Ends::WithAnEvent),
+            line: Warning::new(),
         }
     }
 
