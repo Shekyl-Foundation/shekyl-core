@@ -655,6 +655,12 @@ async fn the_load_holds_a_spend_until_it_is_below_every_reorg() {
             let td = state.ledger.ledger.transfer_mut(0).expect("the merged row");
             td.spent = true;
             td.spent_height = Some(spent_at);
+            // A spent row names the key image that spent it; the copy
+            // below goes through the ledger's codec, which refuses one
+            // without.
+            td.key_image = Some(shekyl_crypto_pq::key_image::KeyImage::from_canonical_bytes(
+                [0x33; 32],
+            ));
         });
         let state = engine.ledger.state_copy();
         let seals = super::PersonaSeals {

@@ -197,11 +197,16 @@ async fn a_stopped_owner_lets_its_store_go_and_answers_ledger_stopped() {
 #[tokio::test]
 async fn a_change_whose_save_fails_is_undone_in_the_same_step() {
     let counts = Counts::default();
-    let owner = LedgerHandle::spawn(
-        LedgerState::empty_for_test(),
-        CountingStore::boxed(&counts, true),
-    );
     let txid = TxHash::from_bytes([0x42; 32]);
+    // A note is taken only for a transaction the wallet knows; a send in
+    // flight is one.
+    let mut state = LedgerState::empty_for_test();
+    state
+        .ledger
+        .sync_state
+        .pending_tx_hashes
+        .push(txid.to_bytes());
+    let owner = LedgerHandle::spawn(state, CountingStore::boxed(&counts, true));
     let refused = owner
         .set_tx_note(txid, "rent".to_owned())
         .await

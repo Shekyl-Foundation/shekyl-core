@@ -518,10 +518,10 @@ async fn persist_bond_record_save_failure_restores_the_record() {
     let engine = Engine::<SoloSigner>::create(params, dummy_daemon()).expect("create FULL wallet");
 
     let blocked = crate::engine::test_support::BlockedStateSave::block(&base_path);
-    let result = engine.persist_bond_record(PSlot::from_raw(7));
+    let result = engine.persist_bond_record(PSlot::from_raw(7)).await;
     drop(blocked);
 
-    assert!(result.await.is_err(), "a failed save mints no ticket");
+    assert!(result.is_err(), "a failed save mints no ticket");
     let g = engine.ledger.state_copy();
     assert!(
         !g.ledger.staking.staking_enabled,
@@ -623,9 +623,9 @@ async fn a_stop_is_on_disk_or_refused() {
         .expect("persist bond record");
 
     let blocked = crate::engine::test_support::BlockedStateSave::block(&base_path);
-    let refused = engine.persist_stop(PSlot::from_raw(7));
+    let refused = engine.persist_stop(PSlot::from_raw(7)).await;
     drop(blocked);
-    assert!(refused.await.is_err(), "a failed save is refused");
+    assert!(refused.is_err(), "a failed save is refused");
     assert!(
         engine
             .ledger
@@ -642,9 +642,9 @@ async fn a_stop_is_on_disk_or_refused() {
         .await
         .expect("the stop saves");
     let blocked = crate::engine::test_support::BlockedStateSave::block(&base_path);
-    let retry = engine.persist_stop(PSlot::from_raw(7));
+    let retry = engine.persist_stop(PSlot::from_raw(7)).await;
     drop(blocked);
-    assert!(retry.await.is_err(), "a retry saves again");
+    assert!(retry.is_err(), "a retry saves again");
     assert!(
         engine
             .ledger
