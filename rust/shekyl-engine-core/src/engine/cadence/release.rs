@@ -196,8 +196,9 @@ fn slash_depth(seen: ChainAnchor, ledger: &LedgerSnapshot, depth: BlockCount) ->
 
 /// Keep the earliest zero reading of `slot`'s record that the wallet's chain
 /// still holds, given `at`, this fire's reading, and say where it stands. A
-/// replaced reading gives way to this fire's. The reading stays until the
-/// finding is saved.
+/// replaced reading gives way to this fire's, and a reading the wallet's chain
+/// does not hold either, read by a node on another branch, is not kept. The
+/// reading stays until the finding is saved.
 fn judge_slash(
     sightings: &mut BTreeMap<PSlot, ChainAnchor>,
     slot: PSlot,
@@ -207,9 +208,12 @@ fn judge_slash(
 ) -> SlashDepth {
     let seen = *sightings.entry(slot).or_insert(at);
     let mut verdict = slash_depth(seen, ledger, depth);
-    if verdict == SlashDepth::Replaced {
+    if verdict == SlashDepth::Replaced && seen != at {
         sightings.insert(slot, at);
         verdict = slash_depth(at, ledger, depth);
+    }
+    if verdict == SlashDepth::Replaced {
+        sightings.remove(&slot);
     }
     verdict
 }
@@ -607,7 +611,7 @@ where
 /// and save the finding once the slash is final. A save that fails is logged,
 /// and the reading is judged again on the next advance.
 async fn note_if_final<S, D, L, E, R, P>(
-    engine: &Arc<tokio::sync::RwLock<Engine<S, D, L, E, R, P, WalletFile>>>,
+    engine: &tokio::sync::RwLock<Engine<S, D, L, E, R, P, WalletFile>>,
     state: &std::sync::Mutex<ReleaseLegState>,
     slot: PSlot,
     persona: PCanonicalId,

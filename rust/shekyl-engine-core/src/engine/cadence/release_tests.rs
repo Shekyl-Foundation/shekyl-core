@@ -821,6 +821,16 @@ fn a_persona_found_slashed_is_drained_not_released() {
         &persona(1)
     ));
     assert!(stopped_drain_owed(&stopped, &with_coins, Some(&block)));
+    assert_eq!(
+        release_candidates(&BTreeMap::new(), &with_coins, Some(&block)),
+        Candidates::default(),
+        "a persona that still serves is never drained"
+    );
+    assert!(!stopped_drain_owed(
+        &BTreeMap::new(),
+        &with_coins,
+        Some(&block)
+    ));
 
     let mut draining = block.clone();
     sealed_drain(persona(1), &mut draining);
@@ -846,5 +856,115 @@ fn a_persona_found_slashed_is_drained_not_released() {
             ..Candidates::default()
         },
         "with no finding, the bond's release is owed"
+    );
+}
+
+/// Set the wallet's scanned chain to `blocks`, its tip the last of them.
+fn scanned_chain(engine: &Engine<SoloSigner>, blocks: &[(u64, u8)]) {
+    let &(tip, b) = blocks.last().expect("a chain");
+    let mut g = engine.ledger.write();
+    g.ledger.ledger.tip = Some(shekyl_engine_state::BlockchainTip::new(
+        BlockHeight::from_raw(tip),
+        hash(b),
+    ));
+    g.ledger.ledger.reorg_blocks = shekyl_engine_state::ReorgBlocks {
+        blocks: blocks
+            .iter()
+            .map(|&(h, b)| (BlockHeight::from_raw(h), hash(b)))
+            .collect(),
+    };
+}
+
+/// Whether the wallet saved the finding that `id` was slashed to zero.
+async fn found_slashed(arc: &Arc<RwLock<Engine<SoloSigner>>>, id: PCanonicalId) -> bool {
+    arc.read()
+        .await
+        .pending_store()
+        .read(|block| block.has_slashed_exit_for(&id))
+        .await
+        .expect("read the pending block")
+}
+
+/// The leg's own save, through a reorg (Rick, 2026-12-23): a zero read short
+/// of the depth saves nothing; a reorg shallower than the depth replaces the
+/// block it was read at, so at the old depth nothing is saved, no drain is
+/// owed and the persona's release is still owed, as for any stopped persona;
+/// a zero the chain keeps is saved once it is as deep as the depth, and the
+/// persona is drained from then on, its release never owed again. Red edit:
+/// in `note_if_final`, save on `SlashDepth::Replaced` too, and the reverted
+/// slash is saved at its old depth.
+#[tokio::test]
+async fn a_slash_a_reorg_reverts_is_never_saved_and_one_kept_is() {
+    let slot = PSlot::from_raw(3);
+    let (_tmp, arc, _leg, state) = sealed_staker(3, 61, |id| pooled(&[id], &[], &[3])).await;
+    let id = arc
+        .read()
+        .await
+        .stake_handle()
+        .expect("staker")
+        .persona_canonical_id(slot)
+        .await
+        .expect("persona id");
+    let stopped: BTreeMap<_, _> = [(slot, id)].into_iter().collect();
+    let scan = pooled(&[id], &[], &[3]);
+    let owed = |block: &PendingPostBlock| release_candidates(&stopped, &scan, Some(block));
+    let depth = DEPTH.to_raw();
+
+    scanned_chain(&*arc.read().await, &window(90, 104, 1));
+    note_if_final(&arc, &state, slot, id, anchor(100, 1)).await;
+    assert!(!found_slashed(&arc, id).await, "short of the depth");
+    assert_eq!(
+        state.lock().expect("state").sightings.get(&slot),
+        Some(&anchor(100, 1))
+    );
+
+    // Blocks 98 on are replaced; the old reading would be final at this tip.
+    let mut replaced = window(90, 97, 1);
+    replaced.extend(window(98, 100 + depth, 2));
+    scanned_chain(&*arc.read().await, &replaced);
+    note_if_final(&arc, &state, slot, id, anchor(100, 1)).await;
+    assert!(
+        !found_slashed(&arc, id).await,
+        "a reverted slash is not saved"
+    );
+    assert_eq!(state.lock().expect("state").sightings.get(&slot), None);
+    let block = arc
+        .read()
+        .await
+        .pending_store()
+        .read(PendingPostBlock::clone)
+        .await
+        .expect("read");
+    assert_eq!(
+        owed(&block),
+        Candidates {
+            owed: vec![slot],
+            ..Candidates::default()
+        },
+        "no drain; the release is owed as usual"
+    );
+
+    // A zero the chain keeps, read at block 100 of an unbroken chain.
+    scanned_chain(&*arc.read().await, &window(90, 100 + depth, 1));
+    note_if_final(&arc, &state, slot, id, anchor(100, 1)).await;
+    assert!(found_slashed(&arc, id).await, "final at the depth");
+    assert_eq!(state.lock().expect("state").sightings.get(&slot), None);
+    let block = arc
+        .read()
+        .await
+        .pending_store()
+        .read(PendingPostBlock::clone)
+        .await
+        .expect("read");
+    assert_eq!(
+        block.slashed_exits()[0].noted_at,
+        BlockHeight::from_raw(100 + depth)
+    );
+    assert_eq!(
+        owed(&block),
+        Candidates {
+            drain: vec![(slot, id)],
+            ..Candidates::default()
+        }
     );
 }
