@@ -35,7 +35,7 @@ The ruled design is `MARKET_STAKE_ENTRY.md` (SL-D9…SL-D19, merged in #1832), o
 
 ## Ruled and waiting to be built
 
-The table has 20 staking items and the wallet's six ownership packages. Three concern claim and release consensus rules. ABS-D1 adds a separate consensus bond and changes the testnet genesis allocations. The market bond ruling may add further work. The ABS-D1 reader inventory was checked at `96bb663e8a`. The Chain L replay dependency was verified at `46547457a0`.
+The table has 20 staking items and the wallet's six ownership packages. Four are consensus rules for the claim, the release and the bond post. ABS-D1 adds a separate consensus bond and changes the testnet genesis allocations. The market bond ruling may add further work. The ABS-D1 reader inventory was checked at `96bb663e8a`. The Chain L replay dependency was verified at `46547457a0`.
 
 | Work | Ruled in | Owner | Blocked by |
 | --- | --- | --- | --- |
@@ -45,7 +45,7 @@ The table has 20 staking items and the wallet's six ownership packages. Three co
 | Make wallet `stake` market-only and give complete-tree posting its own explicit command. Check each command’s own collateral and fees before funding. Recover remaining principal after slashes, restart and reorg as specified in ABS-D1. | ABS-D1, SL-D10 | Wallet and CLI lane | Market entry and the separate tree constant |
 | Gather then fund: an unfunded plan, background gather, funding when every shard is held. `StakeEngine` owns the plan and the gather from the start: `stake`, `cancel` and `unstake` are messages to it, the gather is a task whose result comes back as a message, and nothing in it holds the engine lock. It states its inbox's bound, what a full inbox does and its longest step | SL-D11, `OW-R2`, `OW-R4`; ruled 2026-12-19 | Wallet lane | The request side. The handoff (`shard_show`, #1903) and the wallet sync leg (#1875) are built |
 | `cancel` before funding is signed and recorded, `unstake` after | SL-D11 | Wallet lane | Gather then fund |
-| Who sends a delayed funding; confirmation at the next attended open | SL-D19 | Wallet lane | SWR-Q5 |
+| Who sends a delayed funding; confirmation at the next attended open | SL-D19 | Wallet lane | The staking service: the wallet works out the funding from the service's shard list (`STAKING_SERVICE.md` STS-Q9) |
 | **Consensus:** claim fee from the mint (step 5, CEN-H22) | SL-D13 | `EMISSION_CLAIM_BUILDER.md` and the census rows | Nothing |
 | **Consensus:** release of exactly two spends (the persona's last reward and change) and two outputs, fee from the returned bond (CEN-H21) | SL-D13, amended 2026-12-18 | `ARCHIVAL_BOND_CONSTRUCTION.md` and the census rows | Nothing |
 | **Consensus:** only the fixed post, claim and release shapes accepted; Q11 re-run for every claim (recorded in `MARKET_STAKE_ENTRY.md` SL-D13, 2026-12-18) | SL-D13 | Census rows J24, H21, H22 | Nothing |
@@ -55,8 +55,6 @@ The table has 20 staking items and the wallet's six ownership packages. Three co
 | A wallet-RPC contract bump for the wallet rows above. The handoff took 0.44.0, #1908 0.47.0, #1932 0.47.1, #1944 0.48.0, the request side 0.49.0, gather-then-fund 0.50.0, the drain deletion 0.51.0 and the fully slashed exit 0.55.1 | SL-D16 | Wallet lane | The wallet rows above |
 | Wallet server follows its own network's schedule (finding §3.15) | SL-D15 | Wallet lane | Nothing |
 | Show and release terminal bond rejections and held posts (rule 82) | Ruled 2026-10-14, PR #1075 | `WI-RPC`, `operator_alarm` | Nothing |
-| Staking service on macOS: the launchd agent. **HELD (Rick, 2026-12-23, STS-Q2):** not built until STS-Q1 is ruled | SWR-Q1, ruled 2026-12-16 (every platform is a cut goal); held by `STAKING_SERVICE.md` STS-Q2 | RPC lane, `STAKING_WALLET_RESTART.md` | STS-Q1 |
-| Staking service on Windows: the per-user scheduled task. **HELD (Rick, 2026-12-23, STS-Q2):** the hidden-window stop, the task recipe and the installer's handling of them are not built until STS-Q1 is ruled. The Windows owner-only listener goes ahead | SWR-Q1, ruled 2026-12-16 (every platform is a cut goal); held by `STAKING_SERVICE.md` STS-Q2 | RPC lane, `STAKING_WALLET_RESTART.md` | STS-Q1 for the held part; nothing for the listener |
 | GUI wallet: the picker, the disclosure, the drain control removed | SL-D10, SL-D13 | GUI sync lane | The contract bump |
 | **Owners, package 1:** the ledger owner. Merges are messages, and saves follow `OW-R6` | `OW-R5` | Wallet lane | Gather then fund |
 | **Owners, package 3:** keys stay in `KeyActor`, on its own thread. Its secret steps stay there, proofs run on a prover with no long-term key, and no owner waits on a proof (Rick, 2026-12-23: the funding at the input cap took 81 s on the floor). Scan and signing are timed on the floor device before and after | `OW-R5`, `OW-R3`, `OW-R4` | Wallet lane | Package 1 |
@@ -64,6 +62,8 @@ The table has 20 staking items and the wallet's six ownership packages. Three co
 | **Owners, package 4:** the curve tree on its own thread | `OW-R5`, `OW-R2`, `OW-R3` | Wallet lane | Package 2 |
 | **Owners, package 5:** the pending-tx owner with the submit driver | `OW-R5` | Wallet lane | Package 4 |
 | **Owners, package 6:** the engine lock goes. `shekyl-wallet-rpc` holds actor handles, the GUI converts in a paired pull request, and the CI gate lands | `OW-R5` | Wallet lane; GUI sync lane for the paired pull request | Package 5 |
+| **The staking service:** staking runs in its own service under its own account, and the wallet no longer stays open to stake. It supersedes the two per-user rows this table had (the macOS agent and the Windows task; held under STS-Q2, then superseded). Its build order is proposed, not ruled (`STAKING_SERVICE.md` §8) | `STAKING_SERVICE.md` STS-Q1, ruled 2026-12-23: in alpha.14, after the owners packages | Staking service lane | Package 6; STS-Q3, STS-Q11, STS-Q14 and STS-Q15 |
+| **Consensus:** the bond post registers a hash of the release's two output keys, and a release that pays any others is refused. Chain L is forged again | `STAKING_SERVICE.md` STS-Q12, ruled 2026-12-23; the design is proposed (§7) | Not assigned | Its design (`STAKING_SERVICE.md` §7) being ruled; its own PR |
 | Record edits: `MARKET_STAKE_ENTRY.md` §7’s document sweep, with the build. The fee tier, the wipe, the restake closure and their FOLLOWUPS rows were recorded on 2026-12-16 | SL-D13 | The market stake record | The build |
 
 Two alpha.13 bugs blocked staking. Both are fixed on `dev`:
@@ -80,12 +80,12 @@ Every persona transaction pays the standard tier's rate on its own weight (`P_LA
 
 ## Open design rounds
 
-Four questions are still unruled, and staking is not complete until each one is. Only bond sizing can change consensus.
+Four rounds still have unruled questions, and staking is not complete until each is ruled. Bond sizing, the staking service's registered exit outputs and its STS-Q3 can change consensus.
 
 | Question | Where it stands | Why staking needs it | Owner |
 | --- | --- | --- | --- |
 | **SV-Q7: the gap after the old persona's onion drops** | Proposed, not ruled | Every restake passes through it | `SINGLE_STAKE_ENTRY.md` |
-| **SWR-Q5: what a user is told when a staking wallet is closed** | Open; SWR-Q1…SWR-Q4 ruled | SL-D19 depends on which open can send a funding | `STAKING_WALLET_RESTART.md` |
+| **The staking service: STS-Q3, STS-Q11, STS-Q14, STS-Q15 and the design of the registered exit outputs** | Open; eleven of its questions ruled 2026-12-23. SWR-Q5 is answered by its STS-Q8 | The service is how staking is implemented (STS-Q1). These decide whether a claim stays a spend, the binary's name, the last claim, the exit of a fully slashed persona and the consensus change | `STAKING_SERVICE.md` |
 | **Bond sizing (`ABS-`)** | Open, Round 0; reopened 2026-12-16 | The market bond a user is quoted and the exclusive bound for funding cover | `ARCHIVAL_BOND_SIZING.md` |
 | **Exit readiness view** | Needs a wire ruling | Nothing on the wire tells a stopped persona when CEN-J16 will admit its release | `SINGLE_STAKE_ENTRY.md` (FOLLOWUPS) |
 
@@ -93,7 +93,7 @@ Restake timing is settled, so the F-D4 audit is closed (Rick, 2026-12-16; `ARCHI
 
 A size match is closed too: many bonds share a shard count, the most it could link is one persona to another and never to the Principal, and a user who wants no match can stake a different amount.
 
-A separate staking service holding only persona keys (Rick, 2026-12-14) has its own design round, [`STAKING_SERVICE.md`](STAKING_SERVICE.md) (`STS-F`, `STS-Q`; OPEN, Round 0, 2026-12-23). Whether it is part of alpha.14 is its question STS-Q1, which is open. STS-Q2 is ruled (Rick, 2026-12-23): the two per-user rows of the build table are held until STS-Q1 is ruled.
+Staking runs in a separate service holding only persona keys (Rick, 2026-12-14; ruled 2026-12-23). Its round is [`STAKING_SERVICE.md`](STAKING_SERVICE.md) (`STS-F`, `STS-Q`; OPEN, Round 1). STS-Q1 is ruled: the service is built in alpha.14, after the owners' packages, and replaces the wallet as staker and SWR-Q3's downgrade. Its rows are in the build table and its open questions in the table above.
 
 ## Waiting on the chain and the cut gates
 
@@ -127,7 +127,7 @@ flowchart TB
     direction LR
     svq7["SV-Q7<br/>gap after A's onion drops"]
     exitview["Exit readiness<br/>wire ruling for CEN-J16"]
-    swr["SWR-Q5<br/>what a closed wallet says"]
+    sts["Staking service round<br/>STS-Q3, Q11, Q14, Q15, exit outputs"]
   end
   subgraph wallet["Wallet"]
     direction LR
@@ -145,10 +145,13 @@ flowchart TB
     abs["Bond sizing runs<br/>computed challenge cost and swept demand"]
     age["Chain two epochs old<br/>about 28 days, then walk"]
   end
-  swr --> delayed
   owners["Owners, packages 1, 3, 2, 4, 5, 6<br/>the engine lock goes"]
+  service["Staking service<br/>replaces the wallet as staker"]
   gather --> owners
-  owners --> cut
+  owners --> service
+  sts --> service
+  service --> delayed
+  service --> cut
   cut[["Alpha.14 cut<br/>gates: owners, local Chain L walk, pre-cut testnet walk, embargo derivation"]]
   design --> cut
   wallet --> cut
@@ -158,7 +161,7 @@ flowchart TB
   age --> cut
 ```
 
-Arrows mark real dependencies: the local walk starts from the Chain L the consensus PR re-forges; SWR-Q5 decides who sends a delayed funding; and the post-cut market check tests the bond series’ serving assumptions. The other boxes have no dependency on each other and can run side by side.
+Arrows mark real dependencies: the local walk starts from the Chain L the consensus PR re-forges; the staking service follows the owners' packages and waits for its open questions, and the delayed funding takes its shard list from the service; and the post-cut market check tests the bond series’ serving assumptions. The other boxes have no dependency on each other and can run side by side.
 
 What runs after the cut, on the alpha.14 testnet from its new genesis: paid claims of the fixed shape, the release, the exit drain and the market-persona serving check.
 

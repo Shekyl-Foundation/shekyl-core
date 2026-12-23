@@ -164,6 +164,12 @@ of the wallet's personas.
 4. the Release, posted automatically when J16 admits it;
 5. the drain, automatic.
 
+Amended by the staking service round (Rick, 2026-12-23;
+[`STAKING_SERVICE.md`](STAKING_SERVICE.md) STS-Q12): the service posts
+the Release to exit keys the bond post registered, and the drain is the
+wallet's, from those keys, at an attended open. Whether the last claim
+goes before the Release is its STS-Q14, open. Not built.
+
 The persisted stop comes before the shutdown. `unstake` still withdraws an
 unsigned plan (BD §3.6) and still answers `-29515` for a signed post.
 `-29517 UNSTAKE_NOT_READY` goes: the wallet waits instead of refusing.
