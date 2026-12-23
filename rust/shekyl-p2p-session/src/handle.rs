@@ -185,16 +185,16 @@ impl Request {
         }
     }
 
-    /// The command that answers it.
+    /// The command that answers it, as the command table names it.
     #[must_use]
-    pub const fn answer(&self) -> Command {
-        match self {
-            Self::CompactMissingTx(_) => Command::NewCompactBlock,
-            Self::TxpoolComplement(_) => Command::ResponseTxpoolComplement,
-            Self::Headers(_) => Command::ResponseHeaders,
-            Self::Bodies { .. } => Command::ResponseBodies,
-            Self::BundleBodies { .. } => Command::ResponseBundleBodies,
-        }
+    pub fn answer(&self) -> Command {
+        let Some(answer) = LINK_COMMANDS.answer_to(self.command().link()) else {
+            panic!("every request this set names is a request of the command table");
+        };
+        let Some(command) = Command::from_wire(u32::from(answer.get())) else {
+            panic!("the command table names only this set's commands");
+        };
+        command
     }
 
     /// The size the request itself fixes for its answer, when it does.
