@@ -67,9 +67,11 @@ use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::time::{sleep, Sleep};
 use zeroize::{Zeroize, Zeroizing};
 
+mod exchange;
 mod frame;
 mod message;
 
+use exchange::Exchange;
 use frame::{Admit, Frame, Refused, CLOSE_CLASS};
 use message::{EndPlan, Message, MessageKind, SealPlan, WritePlan};
 
@@ -108,6 +110,33 @@ pub const PROGRESS_INTERVAL: Duration = Duration::from_secs(30);
 /// sets the figure by a rule fixed before its run: the longest first
 /// silence or later gap it measures, plus one [`PROGRESS_INTERVAL`].
 pub const PROGRESS_MISSED: Duration = Duration::from_secs(90);
+
+/// How long after a request's last byte progress record `n` is due.
+///
+/// `n` is 1 for the first record. `None` when `n` intervals overflow a
+/// [`Duration`]. The node and the `RT-P11` probe both send on this delay
+/// (`RPC_CHANNEL.md` `RT-O38`): a second copy of the product is how the
+/// measurement drifts off the sender.
+#[must_use]
+pub fn progress_delay(n: u32) -> Option<Duration> {
+    // There is no zero-th record. The first is due one interval after the
+    // request's last byte.
+    if n == 0 {
+        None
+    } else {
+        PROGRESS_INTERVAL.checked_mul(n)
+    }
+}
+
+/// [`progress_delay`] when that instant is still inside the call's limit.
+///
+/// A record is sent only inside the limit. The instant at the limit is
+/// outside it, so a call whose limit is one [`PROGRESS_INTERVAL`] sends none.
+#[must_use]
+pub fn progress_at(n: u32, within: Duration) -> Option<Duration> {
+    let after = progress_delay(n)?;
+    (after < within).then_some(after)
+}
 
 /// How much the adapter asks of the transport at once when reading.
 const READ_CHUNK: usize = 16 * 1024;
@@ -314,21 +343,15 @@ pub struct RecordStream<T> {
     /// its peer sends progress records ([`Self::expect_progress`]). `None`
     /// reads none: a progress record is then refused wherever it comes.
     progress: Option<Duration>,
-    /// This side has sent a record and the answer's first record has not
-    /// come. A progress record may come only here.
-    owed: bool,
-    /// The reader's waker at its last pending read, woken when `owed`
-    /// turns so the reader arms the limit that now applies.
+    /// Where this side stands with the peer ([`Exchange`]). A progress
+    /// record is sealed only while they have asked, and the limit on
+    /// silence runs only while an answer is owed.
+    exchange: Exchange,
+    /// The reader's waker at its last pending read, woken when the
+    /// exchange turns so the reader arms the limit that now applies.
     read_waker: Option<std::task::Waker>,
-    /// The peer has sent a data record and this side has sealed none
-    /// since. A progress record may be sealed only here
-    /// ([`Self::begin_progress`]).
-    asked: bool,
     /// Set when the limit on silence ends the session ([`SilenceMark`]).
     silent: Arc<AtomicBool>,
-    /// The record in `out` is one of this side's message: when it has left,
-    /// an answer is owed.
-    out_asks: bool,
     write_wait: Option<Pin<Box<Sleep>>>,
     write_wait_for: Duration,
     #[cfg(test)]
@@ -408,11 +431,9 @@ impl<T: AsyncRead + AsyncWrite + Unpin> RecordStream<T> {
             read_wait: None,
             read_wait_for: RECORD_IDLE,
             progress: None,
-            owed: false,
+            exchange: Exchange::Quiet,
             read_waker: None,
-            asked: false,
             silent: Arc::new(AtomicBool::new(false)),
-            out_asks: false,
             write_wait: None,
             write_wait_for: WRITE_STALL,
             #[cfg(test)]
@@ -512,7 +533,11 @@ impl<T: AsyncRead + AsyncWrite + Unpin> RecordStream<T> {
         if let Some(error) = self.poisoned_error() {
             return Err(error);
         }
-        if !self.asked || self.write_closed || !self.message.is_idle() || !self.out.is_empty() {
+        if !self.exchange.peer_has_asked()
+            || self.write_closed
+            || !self.message.is_idle()
+            || !self.out.is_empty()
+        {
             return Ok(false);
         }
         let wire = self.send.seal_progress().map_err(seal_error)?;
@@ -687,8 +712,8 @@ impl<T: AsyncRead + AsyncWrite + Unpin> RecordStream<T> {
         }
         self.out.clear();
         self.out_pos = 0;
-        if std::mem::take(&mut self.out_asks) {
-            self.set_owed(true);
+        if self.exchange.is_sending() {
+            self.note_record_left();
         }
         Poll::Ready(Ok(()))
     }
@@ -710,10 +735,9 @@ impl<T: AsyncRead + AsyncWrite + Unpin> RecordStream<T> {
         self.note_sent(plan.class, wire.len());
         self.install_out(wire);
         // An answer is owed once this record has left, not before: see
-        // `poll_drain`.
-        self.out_asks = true;
-        // The answer has begun. No progress record follows it.
-        self.asked = false;
+        // `poll_drain`. The seal ends the question, so no progress record
+        // follows it.
+        self.exchange = self.exchange.seal();
         Ok(())
     }
 
@@ -731,22 +755,32 @@ impl<T: AsyncRead + AsyncWrite + Unpin> RecordStream<T> {
         self.frame.sent();
     }
 
-    /// An answer is owed, or its first record has come. The wait a pending
-    /// read armed is dropped and the reader woken to arm the one that
-    /// applies now.
-    ///
-    /// Every record this side sends starts the wait again, not only the
-    /// first: the node sends no progress record until it has the whole
-    /// request, so a request of many records is silent for as long as it
-    /// takes to leave, and that silence is this side's own. For the same
-    /// reason the wait starts when a record has left for the transport
-    /// ([`Self::poll_drain`]), not when it is sealed: a record that is slow
-    /// to leave is not the node's silence either.
-    fn set_owed(&mut self, owed: bool) {
-        if !owed && !self.owed {
-            return;
+    /// The peer's data was admitted. The wait for our answer ends when one
+    /// was running. A record of ours still leaving stays in flight.
+    fn note_peer_data(&mut self) {
+        let was_owed = self.exchange.owes_an_answer();
+        self.exchange = self.exchange.admit();
+        if was_owed {
+            self.rearm_read_wait();
         }
-        self.owed = owed;
+    }
+
+    /// The sealed record left. An answer is owed from here, or owed again
+    /// when an earlier record of this send had already left: every record
+    /// this side sends starts the wait again, not only the first. The node
+    /// sends no progress record until it has the whole request, so a
+    /// request of many records is silent for as long as it takes to leave,
+    /// and that silence is this side's own. The wait starts when the record
+    /// has left for the transport ([`Self::poll_drain`]), not when it is
+    /// sealed: a record that is slow to leave is not the node's silence.
+    fn note_record_left(&mut self) {
+        self.exchange = self.exchange.record_left();
+        self.rearm_read_wait();
+    }
+
+    /// The wait a pending read armed is dropped and the reader woken, so
+    /// it arms the limit that applies now.
+    fn rearm_read_wait(&mut self) {
         if self.progress.is_some() {
             self.read_wait = None;
             if let Some(reader) = self.read_waker.take() {
@@ -902,10 +936,9 @@ impl<T: AsyncRead + AsyncWrite + Unpin> RecordStream<T> {
         match self.frame.admit(class, empty, largest) {
             Ok(Admit::Close) => Ok(true),
             Ok(Admit::Data) => {
-                // The answer has begun: nothing is owed until this side
-                // sends again.
-                self.set_owed(false);
-                self.asked = true;
+                // Their data ends the wait, when one was running, and
+                // opens the window a progress record may leave from.
+                self.note_peer_data();
                 if payload_len > 0 && opens {
                     self.origin = self.queued;
                 }
@@ -1007,7 +1040,7 @@ impl<T: AsyncRead + AsyncWrite + Unpin> RecordStream<T> {
             }
             Record::Progress { .. } => {
                 // Out of place unless an answer is owed and has not begun.
-                if !self.owed {
+                if !self.exchange.owes_an_answer() {
                     return Err(shape_refused());
                 }
                 // The peer is alive: the wait for its answer starts again.
@@ -1101,19 +1134,26 @@ impl<T: AsyncRead + AsyncWrite + Unpin> RecordStream<T> {
         if self.wire_len > 0 || self.next_len.is_some() {
             self.read_stall
         } else {
-            match self.progress {
-                // Silence while an answer is owed. Never longer than the
-                // idle the session has anyway.
-                Some(missed) if self.owed => missed.min(self.idle),
-                _ => self.idle,
-            }
+            self.silence_limit().unwrap_or(self.idle)
         }
     }
 
-    /// The wait now armed is the limit on silence: an answer is owed, the
-    /// peer sends progress records, and no record has started.
+    /// The limit on silence, when that limit is the wait now armed.
+    ///
+    /// `None` when the armed wait is a record's stall, the idle, or a
+    /// session with nothing owed. An idle shorter than the silence limit
+    /// is the idle: ending there is not a silent node.
+    fn silence_limit(&self) -> Option<Duration> {
+        if self.wire_len > 0 || self.next_len.is_some() || !self.exchange.owes_an_answer() {
+            return None;
+        }
+        let missed = self.progress?;
+        (missed <= self.idle).then_some(missed)
+    }
+
+    /// The wait now armed is [`Self::silence_limit`].
     fn waits_in_silence(&self) -> bool {
-        self.progress.is_some() && self.owed && self.wire_len == 0 && self.next_len.is_none()
+        self.silence_limit().is_some()
     }
 }
 

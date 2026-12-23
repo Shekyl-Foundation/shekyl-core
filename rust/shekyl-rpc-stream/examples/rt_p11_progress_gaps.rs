@@ -19,7 +19,8 @@
 //!    fixed run of largest-class records.
 //! 2. The node role reads the whole request and stamps its last byte. That
 //!    instant is the origin of the node's schedule, as it is in the node:
-//!    the `n`th progress record is due `n` [`PROGRESS_INTERVAL`]s after it.
+//!    the `n`th progress record is due `n`
+//!    [`PROGRESS_INTERVAL`](shekyl_rpc_stream::PROGRESS_INTERVAL)s after it.
 //! 3. At each due instant short of the hold, the node role seals one
 //!    progress record with [`RecordStream::begin_progress`] and flushes it:
 //!    the production sealing path. At the first due instant at or past the
@@ -74,7 +75,7 @@ use shekyl_rpc_channel::handshake::{
     MESSAGE2_LEN, MESSAGE3_LEN, MESSAGE4_LEN, PAYLOAD_LEN,
 };
 use shekyl_rpc_channel::{NetworkId, MLKEM768_EK_LEN, X25519_PUBLIC_LEN};
-use shekyl_rpc_stream::{class_table, RecordStream, PROGRESS_INTERVAL, SUBMISSION_CAP};
+use shekyl_rpc_stream::{class_table, progress_at, progress_delay, RecordStream, SUBMISSION_CAP};
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _, ReadBuf};
 use tokio::net::{TcpListener, TcpStream};
 
@@ -432,11 +433,10 @@ async fn serve_one(
     let hold = Duration::from_secs(u64::from(head.hold_secs));
     let mut sealed = 0u32;
     for n in 1u32.. {
-        let due_in = PROGRESS_INTERVAL
-            .checked_mul(n)
-            .ok_or("the schedule overflowed")?;
+        let due_in = progress_delay(n).ok_or("the schedule overflowed")?;
         tokio::time::sleep_until(tokio::time::Instant::from_std(read_at + due_in)).await;
-        if due_in >= hold {
+        // The same instant the node would not seal: outside the call's limit.
+        if progress_at(n, hold).is_none() {
             let mut answer = [0u8; ANSWER_LEN];
             let (tag, count) = answer.split_at_mut(ANSWER_TAG.len());
             tag.copy_from_slice(&ANSWER_TAG);

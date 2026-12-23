@@ -40,7 +40,7 @@ use std::io;
 use std::pin::Pin;
 use std::task::{ready, Context, Poll, Waker};
 
-use shekyl_rpc_stream::{InboundShape, PeerEnd, RecordStream, MAX_PAYLOAD, PROGRESS_INTERVAL};
+use shekyl_rpc_stream::{progress_at, InboundShape, PeerEnd, RecordStream, MAX_PAYLOAD};
 use shekyl_rpc_types::method::OnHangUp;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::time::{sleep_until, Instant, Sleep};
@@ -178,11 +178,12 @@ struct Progress {
 
 impl Progress {
     /// The request is whole: the first interval starts now.
+    ///
+    /// `since` is that instant for the whole call. Arming the sleep needs a
+    /// runtime, and a poll that has none leaves `since` set, so the next
+    /// poll inside one still measures from here.
     fn start(&mut self) {
-        // No runtime, no timer: a caller polling by hand sends none.
-        self.since = tokio::runtime::Handle::try_current()
-            .is_ok()
-            .then(Instant::now);
+        self.since = Some(Instant::now());
         self.due = 0;
         self.tick = None;
     }
@@ -271,8 +272,14 @@ impl<T: AsyncRead + AsyncWrite + Unpin> OneMessage<T> {
             let (Some(since), Some(within)) = (self.progress.since, within) else {
                 return;
             };
-            let after = PROGRESS_INTERVAL.saturating_mul(self.progress.due.saturating_add(1));
-            if after >= within {
+            // Record `due + 1`. Past the call's limit, or an interval count
+            // a `Duration` cannot hold, nothing further is sent.
+            let Some(after) = progress_at(self.progress.due.saturating_add(1), within) else {
+                return;
+            };
+            // A caller polling by hand has no timer. The call's start stays
+            // `since`, so a later poll inside a runtime still sends.
+            if tokio::runtime::Handle::try_current().is_err() {
                 return;
             }
             let tick = self

@@ -983,6 +983,28 @@ async fn a_record_after_the_close_is_refused() {
 /// How long the client under test waits in silence for an owed answer.
 const MISSED: Duration = Duration::from_secs(90);
 
+/// The `n`th record is due `n` intervals after the request, and the instant
+/// at the call's limit is not inside it. The node and the `RT-P11` probe
+/// both call these. Red edit: compare with `<=` in [`progress_at`], and a
+/// call of one interval is due a record.
+#[test]
+fn a_progress_record_is_due_only_inside_the_call() {
+    use std::time::Duration;
+
+    assert_eq!(progress_delay(0), None);
+    assert_eq!(progress_delay(1), Some(PROGRESS_INTERVAL));
+    assert_eq!(progress_at(1, PROGRESS_INTERVAL), None);
+    assert_eq!(
+        progress_at(1, PROGRESS_INTERVAL + Duration::from_secs(1)),
+        Some(PROGRESS_INTERVAL)
+    );
+    assert_eq!(
+        progress_at(3, PROGRESS_INTERVAL * 4),
+        Some(PROGRESS_INTERVAL * 3)
+    );
+    assert_eq!(progress_at(4, PROGRESS_INTERVAL * 4), None);
+}
+
 /// The node's sealer, for tests that put the node's records on the wire by
 /// hand, and a client's stream of the same session, which reads progress
 /// records when `expects` is set.
@@ -1127,10 +1149,26 @@ async fn an_idle_end_with_nothing_asked_is_not_a_silent_node() {
     assert!(!client.silence_mark().fell_silent());
 }
 
+/// An idle shorter than the silence limit, while an answer is owed, is the
+/// idle. The mark stays clear: the node was not silent for the silence
+/// limit. Red edit: report silence whenever an answer is owed and no record
+/// has started, and this end is marked silent.
+#[tokio::test(start_paused = true)]
+async fn a_shorter_idle_while_an_answer_is_owed_is_not_silence() {
+    let (_node, mut client, _feed) = node_sealer_and_client(true);
+    client.set_idle(MISSED / 2);
+    ask(&mut client).await;
+    let ended = waited(&mut client, MISSED)
+        .await
+        .expect("the idle ends the session");
+    assert_eq!(ended.unwrap_err().kind(), io::ErrorKind::TimedOut);
+    assert!(!client.silence_mark().fell_silent());
+}
+
 /// The node's side seals a progress record only between a question and the
 /// first byte of its answer, which is where the client reads one. Red
-/// edit: drop `asked` from `progress_step`, and the record sealed after the
-/// answer ends the client's session.
+/// edit: seal a progress record from a phase other than `Asked`, and the
+/// record sealed after the answer ends the client's session.
 #[tokio::test(start_paused = true)]
 async fn a_node_seals_progress_only_between_a_question_and_its_answer() {
     let (mut client, mut node) = pair(1 << 20);
@@ -1264,8 +1302,9 @@ fn a_run_of_progress_records_yields() {
 /// the transport, not when it is sealed: a path that is slow to take the
 /// record is not the node's silence. The path here takes 64 bytes every
 /// three seconds, inside the write stall, so one middle-class record needs
-/// many times the limit to leave. Red edit: set `owed` in `seal`, and the
-/// session ends at the limit with the record still leaving.
+/// many times the limit to leave. Red edit: mark the wait in
+/// `Exchange::seal`, and the session ends at the limit with the record
+/// still leaving.
 #[tokio::test(start_paused = true)]
 async fn the_wait_starts_when_the_question_has_left() {
     const SLACK: Duration = Duration::from_secs(5);
