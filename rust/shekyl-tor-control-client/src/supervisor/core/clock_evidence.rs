@@ -102,11 +102,13 @@ impl Core {
     ///
     /// The certificate window comes first: while it stands, the clock is
     /// named from it, or left as it is when a report or the consensus check
-    /// already named the clock. A skew report or the consensus check then
-    /// holds the problem off for the rest of the bootstrap. Past the window,
-    /// with neither of those, the problem is named again. Running, the
-    /// outbound link carried traffic with the clock a day behind (the VM run
-    /// of 2026-11-01), so a problem then is its own.
+    /// already named the clock. Once named, by the report or by the
+    /// certificates, the clock holds the problem off for the rest of the
+    /// bootstrap, until Tor reports a clock jump ([`super::clock::ClockHold`];
+    /// Rick, 2026-12-23: the certificates' evidence does not stop being true
+    /// when Tor's lines slow down). The consensus check holds it while it
+    /// trips. Running, the outbound link carried traffic with the clock a day
+    /// behind (the VM run of 2026-11-01), so a problem then is its own.
     fn network_problem(&mut self, now: u64, cause: Cause) -> Vec<Action> {
         if self.clock_stands(now) {
             return self.clock_named(now);
@@ -117,16 +119,17 @@ impl Core {
         self.external(now, cause)
     }
 
-    /// A skew report or the consensus check names the clock during bootstrap.
-    /// A wrong clock stops every handshake, so the other problems are its.
-    /// The check owns them while it still trips. Tor's report owns them
-    /// until Tor reports a jump after it ([`super::clock::SkewHold`]): past
-    /// that, a block is its own. A repeat of the yielded figure inside one
-    /// handshake stretch leaves it so. A repeat after the stretch, or a
-    /// different figure, owns a block again.
+    /// The clock is named during bootstrap: by a skew report, the
+    /// certificates, or the consensus check. A wrong clock stops every
+    /// handshake, so the other problems are its. The check owns them while it
+    /// still trips. Tor's report and the certificates own them until Tor
+    /// reports a jump after them ([`super::clock::ClockHold`]): past that, a
+    /// block is its own. A repeat of the yielded figure inside one handshake
+    /// stretch leaves it so. A repeat after the stretch, a different figure,
+    /// or the certificates' full count again, owns a block again.
     fn clock_blocks(&self) -> bool {
         matches!(self.phase, Phase::Bootstrapping { .. })
-            && (self.clock_is_behind() || self.skew_hold.owns(&self.cause))
+            && (self.clock_is_behind() || self.clock_hold.owns(&self.cause))
     }
 
     fn clock_stands(&self, now: u64) -> bool {
@@ -140,10 +143,21 @@ impl Core {
     /// and is not said again: Tor's report carries the offset, and the
     /// consensus check already spoke the lower bound. Completing the count
     /// after either must not announce the same line.
+    ///
+    /// The count completed is the certificates' own hold: a jump had yielded
+    /// the clock they named, and the count again after it means the clock
+    /// is still wrong, so they own a block again, without saying it twice.
     fn clock_named(&mut self, now: u64) -> Vec<Action> {
-        if !self.clock_stands(now) || self.clock_named_already() {
+        if !self.clock_stands(now) {
             return Vec::new();
         }
+        if self.clock_named_already() {
+            if self.cause == Cause::CertificatesOutOfDate {
+                self.clock_hold = super::clock::ClockHold::Holding;
+            }
+            return Vec::new();
+        }
+        self.clock_hold = super::clock::ClockHold::Holding;
         self.external(now, Cause::CertificatesOutOfDate)
     }
 }
