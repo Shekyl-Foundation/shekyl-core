@@ -330,7 +330,12 @@ impl<'a> Market<'a> {
     }
 }
 
-fn measure(exp: Experiment<'_>, zone: &str, policy: Policy) {
+fn measure(
+    exp: Experiment<'_>,
+    zone: &str,
+    policy: Policy,
+    emit: &mut impl FnMut(serde_json::Value),
+) {
     let mut small = Market::new(exp, SMALL);
     let mut large = Market::new(exp, MAX_HOLDINGS_SHARDS);
     let probe = Basket::new(exp.y, exp.shards, SMALL);
@@ -359,25 +364,26 @@ fn measure(exp: Experiment<'_>, zone: &str, policy: Policy) {
         let b = large.report(cost, &probe);
         let gap = b["market_holders_per_shard"].as_f64().unwrap()
             - a["market_holders_per_shard"].as_f64().unwrap();
-        println!(
-            "{}",
-            json!({
-                "population":"balanced_free_entry","traffic":"baseline_steady_state",
-                "economy":"A-honest","share":"as-built","zone":zone,"year":exp.y.year,
-                "digest":DIGEST.split_whitespace().next().unwrap(),"purse_skl_per_epoch":exp.y.purse(),
-                "eligible_pruned":exp.shards,"pruned_upper":exp.y.closed_at_least_epochs_ago[1],
-                "closed":exp.y.closed_shards,"tx_weight_limit":shekyl_wire::transaction::TX_WEIGHT_LIMIT,
-                "standard_rate_atomic":exp.y.standard_rate_atomic,"spend_layers":exp.y.spend_layers,
-                "shape":exp.shape,"policy":policy,"terms":exp.terms,"seed":exp.seed,
-                "exact_minimum":exp.exact_minimum,"service_epochs":exp.life,"carry_per_epoch":exp.carry.rate(),
-                "reservation_per_epoch":exp.reservation,"grid_fraction":cost,
-                "exit_at_small_floor_probe":exits,"small":a,"large":b,"gap_holders_per_shard":gap,"floor_probes":goals,"large_claim_at_floor_probe":fit
-            })
-        );
+        emit(json!({
+            "population":"balanced_free_entry","traffic":"baseline_steady_state",
+            "economy":"A-honest","share":"as-built","zone":zone,"year":exp.y.year,
+            "digest":DIGEST.split_whitespace().next().unwrap(),"purse_skl_per_epoch":exp.y.purse(),
+            "eligible_pruned":exp.shards,"pruned_upper":exp.y.closed_at_least_epochs_ago[1],
+            "closed":exp.y.closed_shards,"tx_weight_limit":shekyl_wire::transaction::TX_WEIGHT_LIMIT,
+            "standard_rate_atomic":exp.y.standard_rate_atomic,"spend_layers":exp.y.spend_layers,
+            "shape":exp.shape,"policy":policy,"terms":exp.terms,"seed":exp.seed,
+            "exact_minimum":exp.exact_minimum,"service_epochs":exp.life,"carry_per_epoch":exp.carry.rate(),
+            "reservation_per_epoch":exp.reservation,"grid_fraction":cost,
+            "exit_at_small_floor_probe":exits,"small":a,"large":b,"gap_holders_per_shard":gap,"floor_probes":goals,"large_claim_at_floor_probe":fit
+        }));
     }
 }
 
-pub(crate) fn run(args: &[String], carry: CapitalCarry) -> Result<(), String> {
+pub(crate) fn run(
+    args: &[String],
+    carry: CapitalCarry,
+    mut emit: impl FnMut(serde_json::Value),
+) -> Result<(), String> {
     let mut shape = Shape::default();
     let mut terms = Terms::default();
     let mut years = 1;
@@ -444,6 +450,7 @@ pub(crate) fn run(args: &[String], carry: CapitalCarry) -> Result<(), String> {
                         },
                         &series.zone,
                         policy,
+                        &mut emit,
                     );
                 }
             }

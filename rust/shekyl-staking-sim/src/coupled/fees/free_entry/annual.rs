@@ -108,13 +108,13 @@ impl Input {
     }
 }
 
-// The attacker supplies one copy even when no honest holder enters. Average
-// the reciprocal of occupancy over the two classes in the balanced book.
+// The book counts only honest entrants. After the lag, add the attacker's
+// own copy to both occupancy classes before averaging the attacker's share.
 fn response(book: Book, shards: u64, d: &Decomposition, horizon: u64) -> f64 {
     let lag = d.response_lag_years as f64;
     let horizon = horizon as f64;
-    let retained = ((shards - book.extra) as f64 / book.min.max(1) as f64
-        + book.extra as f64 / (book.min + 1) as f64)
+    let retained = ((shards - book.extra) as f64 / (book.min + 1) as f64
+        + book.extra as f64 / (book.min + 2) as f64)
         / shards as f64;
     d.roi * (lag + (horizon - lag) * retained) / horizon
 }
@@ -142,6 +142,7 @@ fn measure_year(
     input: &Input,
     attack: Option<&Attack>,
     digest: &str,
+    emit: &mut impl FnMut(serde_json::Value),
 ) -> Result<(), String> {
     input.validate()?;
     let y = &input.y;
@@ -158,9 +159,8 @@ fn measure_year(
         .collect();
     for size in [SMALL, MAX_HOLDINGS_SHARDS] {
         if shards < size as u64 {
-            println!(
-                "{}",
-                json!({"scenario":name,"year":y.year,"size":size,"digest":digest,"unavailable":"fewer eligible shards than portfolio"})
+            emit(
+                json!({"scenario":name,"year":y.year,"size":size,"digest":digest,"unavailable":"fewer eligible shards than portfolio"}),
             );
             continue;
         }
@@ -195,26 +195,23 @@ fn measure_year(
                     "worst_at":c.worst_at, "response_lag_years":d.response_lag_years,
                     "sole_holder_roi":d.roi, "response_roi":response(book,shards,d,c.worst_at.2)
                 })).collect();
-                println!(
-                    "{}",
-                    json!({"scenario":name,"year":y.year,"digest":digest,
-                        "annual_purse_atomic":input.purse_atomic,"epoch_purse_skl":y.purse(),
-                        "seed":seed,"size":size,"cost_fraction":cost,"eligible_pruned":shards,
-                        "book":book,"market_holders_per_shard":book.pairs as f64/shards as f64,
-                        "supply_ceiling":n==cap,"nonmonotone_sample":nonmonotone,
-                        "after_fees_skl_per_held_gb_year":fees,"circulating_atomic":y.circulating_atomic,
-                        "gate7":attack.is_none().then(||locks(book,input.bond_floor_atomic,name=="gate7_growth")),
-                        "responses_at_base_purse":responses,
-                        "attacker_carry_sensitivity":attack.and_then(|a|a.annual_carry_sensitivity)
-                    })
-                );
+                emit(json!({"scenario":name,"year":y.year,"digest":digest,
+                    "annual_purse_atomic":input.purse_atomic,"epoch_purse_skl":y.purse(),
+                    "seed":seed,"size":size,"cost_fraction":cost,"eligible_pruned":shards,
+                    "book":book,"market_holders_per_shard":book.pairs as f64/shards as f64,
+                    "supply_ceiling":n==cap,"nonmonotone_sample":nonmonotone,
+                    "after_fees_skl_per_held_gb_year":fees,"circulating_atomic":y.circulating_atomic,
+                    "gate7":attack.is_none().then(||locks(book,input.bond_floor_atomic,name=="gate7_growth")),
+                    "responses_at_base_purse":responses,
+                    "attacker_carry_sensitivity":attack.and_then(|a|a.annual_carry_sensitivity)
+                }));
             }
         }
     }
     Ok(())
 }
 
-pub(crate) fn run(path: &str) -> Result<(), String> {
+pub(crate) fn run(path: &str, mut emit: impl FnMut(serde_json::Value)) -> Result<(), String> {
     // This is a local simulator export. Bound the read even if the path
     // is a stream or the file grows while being read.
     const MAX_EXPORT_BYTES: u64 = 64 * 1024 * 1024;
@@ -241,7 +238,7 @@ pub(crate) fn run(path: &str) -> Result<(), String> {
                 if row.year != i as u64 || input.y.year != i as u64 + 1 {
                     return Err("inconsistent market year".into());
                 }
-                measure_year(&s.name, &input, None, &digest)?;
+                measure_year(&s.name, &input, None, &digest, &mut emit)?;
             }
         }
     } else {
@@ -251,12 +248,9 @@ pub(crate) fn run(path: &str) -> Result<(), String> {
         }
         for a in stage.a4_stuffing {
             if a.response_markets.is_empty() {
-                println!(
-                    "{}",
-                    json!({"scenario":a.scenario,"digest":digest,
+                emit(json!({"scenario":a.scenario,"digest":digest,
                     "attacker_carry_sensitivity":a.annual_carry_sensitivity,
-                    "unavailable":"no priced response market or positive increment"})
-                );
+                    "unavailable":"no priced response market or positive increment"}));
                 continue;
             }
             for c in &a.candidates {
@@ -273,7 +267,7 @@ pub(crate) fn run(path: &str) -> Result<(), String> {
                 }
             }
             for input in &a.response_markets {
-                measure_year(&a.scenario, input, Some(&a), &digest)?;
+                measure_year(&a.scenario, input, Some(&a), &digest, &mut emit)?;
             }
         }
     }
@@ -331,7 +325,12 @@ mod tests {
             response_lag_years: 1,
             roi: 1.,
         };
-        assert_eq!(response(Book::new(4, 3, 2), 4, &d, 2), 0.875);
+        // Two shards with one honest holder and two with two. One year
+        // alone, then a mean share of (1/2 + 1/3)/2.
+        let partial = Book::new(4, 3, 2);
+        assert!((response(partial, 4, &d, 2) - 17. / 24.).abs() < f64::EPSILON);
+        assert_eq!(response(partial, 4, &d, 1), 1.);
+        assert_eq!(response(Book::new(4, 4, 1), 4, &d, 2), 0.75);
         assert_eq!(response(Book::new(4, 3, 0), 4, &d, 2), 1.);
     }
 }

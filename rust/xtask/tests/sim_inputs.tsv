@@ -679,7 +679,7 @@ purse	S/coupled.rs::table	snapshot.-:1 assert_eq!:108
 thin	S/coupled/fees.rs::Totals::balance	median_break_even_epochs./:2
 thin	S/coupled/fees.rs::measure	first:0 never_cover:0 +=:1 +=:1 +=:1 cost:0. elapsed.+:1 cash:0 >=:0. +:1 >:0.
 thin	S/coupled/fees.rs::run	matches!:1 matches!:10 matches!:30
-thin	S/coupled/fees.rs::snapshot	people:5 rates.vec!:0 rates.==:10 rates.vec!:2 rates.vec!:2 2 0 2 10 1 2 5 println!:0
+thin	S/coupled/fees.rs::snapshot	people:5 rates.vec!:0 rates.==:10 rates.vec!:2 rates.vec!:2 2 0 2 10 1 2 5 serde_json::json!:0
 claims	S/coupled/fees/claims.rs::Account<'a>::ever_covered	+:1
 claims	S/coupled/fees/claims.rs::Account<'a>::simulate	0 0 0 +=:1 +=:1 /:100. -:1
 claims	S/coupled/fees/claims.rs::Arm::accepts	divisor:10 divisor:4 divisor:1
@@ -697,12 +697,12 @@ entry	S/coupled/fees/free_entry.rs::Market<'a>::target	margin:0. ceiling.>:0. js
 entry	S/coupled/fees/free_entry.rs::Point::after_fees	==:0 ==:0 total:0. held_gb./:1e9
 entry	S/coupled/fees/free_entry.rs::Point::traffic	total:0
 goal	S/coupled/fees/free_entry.rs::SMALL	10
-entry	S/coupled/fees/free_entry.rs::measure	exits:1 println!:1
+entry	S/coupled/fees/free_entry.rs::measure	exits:1 json!:1
 entry	S/coupled/fees/free_entry.rs::run	years:1 reservation:0. years:1 years:2 years:5 shards:2 arm.offline_pct:0
 purse	S/coupled/fees/free_entry/annual.rs::Input::validate	end:1 fee_weight:1 fee_weight.+:4 fee_weight.*:2 +:1 2 0 1 2 ==:0 <:0. *:8.
 pricing	S/coupled/fees/free_entry/annual.rs::locks	multiples:10_000 multiples:1 multiples:100 multiples:10_000
 entry	S/coupled/fees/free_entry/annual.rs::measure_year	shards:2 exp.arm.offline_pct:0 exp.life:1 exp.reservation:0. responses.json!:2
-work	S/coupled/fees/free_entry/annual.rs::response	retained:1 retained.+:1
+work	S/coupled/fees/free_entry/annual.rs::response	retained.+:1 retained.+:2
 mechanics	S/coupled/fees/free_entry/annual.rs::run	+:1 +:1 ==:0
 mechanics	S/coupled/fees/free_entry/annual.rs::run::MAX_EXPORT_BYTES	64 *:1024 *:1024
 entry	S/coupled/fees/free_entry/lifetime.rs::Trace	2

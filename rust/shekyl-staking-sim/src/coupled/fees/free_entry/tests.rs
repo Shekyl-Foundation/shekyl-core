@@ -38,6 +38,10 @@ fn entry_boundary_prices_the_next_persona_and_preserves_the_floor_probe() {
     assert!(!m.supports(n + 1, cost));
     let goal = m.target();
     assert_eq!(goal["book"]["min"], HOLDER_FLOOR);
+    assert_eq!(
+        goal["book"]["coverage_basis"],
+        "balanced_placement_upper_bound_on_minimum_and_margin"
+    );
     let ceiling = goal["cost_ceiling_skl_per_seat_epoch"].as_f64().unwrap();
     let n = goal["book"]["personas"].as_u64().unwrap();
     let point = m.point(n);

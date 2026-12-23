@@ -16,6 +16,9 @@ use shekyl_archival_retention::{
 
 #[derive(Clone, Copy, Debug, Serialize)]
 pub(super) struct Book {
+    /// Even placement maximizes the minimum for a fixed number of pairs.
+    /// Actual entry policies can concentrate those pairs on fewer shards.
+    pub coverage_basis: &'static str,
     pub personas: u64,
     pub pairs: u64,
     pub min: u64,
@@ -40,6 +43,7 @@ impl Book {
             }
         });
         Self {
+            coverage_basis: "balanced_placement_upper_bound_on_minimum_and_margin",
             personas,
             pairs,
             min,

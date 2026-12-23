@@ -964,6 +964,10 @@ fn apply_reservation(config: &mut scenarios::SimConfig, historical: bool) {
     }
 }
 
+fn print_row(row: serde_json::Value) {
+    println!("{row}");
+}
+
 fn main() {
     let mut args: Vec<_> = std::env::args().skip(1).collect();
     let carry = take_capital_carry(&mut args).unwrap_or_else(|message| {
@@ -996,7 +1000,7 @@ fn main() {
     }
     if let [mode, path] = args.as_slice() {
         if mode == "--market-years" {
-            if let Err(error) = coupled::fees::free_entry::annual::run(path) {
+            if let Err(error) = coupled::fees::free_entry::annual::run(path, print_row) {
                 eprintln!("{error}");
                 std::process::exit(2);
             }
@@ -1005,7 +1009,7 @@ fn main() {
     }
     if args.is_empty() || args.first().is_some_and(|s| s == "--free-entry") {
         if let Err(message) =
-            coupled::fees::free_entry::run(args.get(1..).unwrap_or_default(), carry)
+            coupled::fees::free_entry::run(args.get(1..).unwrap_or_default(), carry, print_row)
         {
             eprintln!("{message}");
             std::process::exit(2);
@@ -1016,7 +1020,7 @@ fn main() {
         .first()
         .is_some_and(|s| matches!(s.as_str(), "--persona-fees" | "--thin-market"))
     {
-        if let Err(message) = coupled::fees::run(&args[1..], carry) {
+        if let Err(message) = coupled::fees::run(&args[1..], carry, print_row) {
             eprintln!("{message}");
             std::process::exit(2);
         }

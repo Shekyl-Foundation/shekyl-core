@@ -268,7 +268,13 @@ fn epochs(years: u64) -> usize {
     (years * table().blocks_per_year / table().epoch_blocks) as usize
 }
 
-fn snapshot(series: &Series, y: &Snapshot, zero: bool, carry: CapitalCarry) {
+fn snapshot(
+    series: &Series,
+    y: &Snapshot,
+    zero: bool,
+    carry: CapitalCarry,
+    emit: &mut impl FnMut(serde_json::Value),
+) {
     let people = cohort::sample(y, epochs(5), carry);
     let base = y.standard_rate_atomic;
     let rates = if zero {
@@ -304,23 +310,20 @@ fn snapshot(series: &Series, y: &Snapshot, zero: bool, carry: CapitalCarry) {
                             .map(|group| measure(group, arm, life, &mut demand, carry))
                             .collect();
                         let traffic = demand.project(y, series.zone_bytes, people.len());
-                        println!(
-                            "{}",
-                            serde_json::json!({
-                                "design":"SL-D13", "economy":series.economy, "zone":series.zone,
-                                "zone_bytes":series.zone_bytes, "year":y.year, "emission":series.emission_share_arm,
-                                "digest":DIGEST.split_whitespace().next().unwrap(), "purse_skl_per_epoch":y.purse(),
-                                "spend_layers":y.spend_layers, "standard_rate_atomic":base, "tested_rate_atomic":rate,
-                                "entry":"wallet", "timing":"staggered", "bond_floor_atomic":archival_params().bond_floor_atomic,
-                                "carry_per_epoch":carry.rate(), "epoch_blocks":table().epoch_blocks,
-                                "cooldown_epochs":archival_params().release_cooldown_epochs,
-                                "organic":0, "seeds":SEEDS, "arm":arm, "years":years,"service_epochs":life,
-                                "claim_lag":claims::lag(), "max_batch":shekyl_archival_retention::MAX_SETTLEMENT_EPOCHS_PER_EMISSION,
-                                "claimed_epoch_bound":shekyl_archival_retention::MAX_CLAIMED_EPOCH_ENTRIES + (window-w) as u64,
-                                "retained_epochs":crate::timing_cluster::deepest_retention_epochs() + (window-w) as u64,
-                                "sizes":sizes,"traffic":traffic,
-                            })
-                        );
+                        emit(serde_json::json!({
+                            "design":"SL-D13", "economy":series.economy, "zone":series.zone,
+                            "zone_bytes":series.zone_bytes, "year":y.year, "emission":series.emission_share_arm,
+                            "digest":DIGEST.split_whitespace().next().unwrap(), "purse_skl_per_epoch":y.purse(),
+                            "spend_layers":y.spend_layers, "standard_rate_atomic":base, "tested_rate_atomic":rate,
+                            "entry":"wallet", "timing":"staggered", "bond_floor_atomic":archival_params().bond_floor_atomic,
+                            "carry_per_epoch":carry.rate(), "epoch_blocks":table().epoch_blocks,
+                            "cooldown_epochs":archival_params().release_cooldown_epochs,
+                            "organic":0, "seeds":SEEDS, "arm":arm, "years":years,"service_epochs":life,
+                            "claim_lag":claims::lag(), "max_batch":shekyl_archival_retention::MAX_SETTLEMENT_EPOCHS_PER_EMISSION,
+                            "claimed_epoch_bound":shekyl_archival_retention::MAX_CLAIMED_EPOCH_ENTRIES + (window-w) as u64,
+                            "retained_epochs":crate::timing_cluster::deepest_retention_epochs() + (window-w) as u64,
+                            "sizes":sizes,"traffic":traffic,
+                        }));
                     }
                 }
             }
@@ -328,7 +331,11 @@ fn snapshot(series: &Series, y: &Snapshot, zero: bool, carry: CapitalCarry) {
     }
 }
 
-pub(crate) fn run(args: &[String], carry: CapitalCarry) -> Result<(), String> {
+pub(crate) fn run(
+    args: &[String],
+    carry: CapitalCarry,
+    mut emit: impl FnMut(serde_json::Value),
+) -> Result<(), String> {
     let zero = match args {
         [] => false,
         [s] if s == "--zero" => true,
@@ -344,7 +351,7 @@ pub(crate) fn run(args: &[String], carry: CapitalCarry) -> Result<(), String> {
             .iter()
             .filter(|y| matches!(y.year, 1 | 10 | 30))
         {
-            snapshot(series, y, zero, carry);
+            snapshot(series, y, zero, carry, &mut emit);
         }
     }
     Ok(())

@@ -6347,7 +6347,9 @@ cargo run --release -p shekyl-staking-sim -- --free-entry
   integer. Overlays do not change who enters.
 - For A4, apply balanced occupancy from the base purse at each
   candidate's worst year after the response lag. Weight each replication
-  class by its share of shards. The attacker always supplies one copy.
+  class by its share of shards. Add the attacker's own copy to the
+  honest entrants on each shard. With one honest entrant the attacker
+  retains half the return after the lag.
   This is a conditional dilution calculation. Repricing the entire
   trajectory under each escalation curve remains outside this comparison.
 - The two sizes, three seeds and eleven operating costs use the same
@@ -6356,10 +6358,12 @@ cargo run --release -p shekyl-staking-sim -- --free-entry
   Report realised receipts less claim and fixed transaction fees, divided
   by held decimal GB and actual service years. Operating costs affect
   entry. An empty market has no earnings per held GB-year.
-- `book.min` is the minimum over all eligible ages in the balanced
-  placement. `margin_holders` subtracts three. Zero leaves no buffer.
+- At a fixed pair count, balanced placement gives an **upper bound**
+  on the minimum across eligible ages (`book.min`) and its margin
+  (`margin_holders`, the minimum less three). Actual placement can leave
+  gaps even at a positive balanced margin. Zero leaves no buffer.
   `backstop_reliance_shards` sums the bins for zero, one and two market
-  holders. Foundation archives never enter the count. The separate
+  holders under that placement only. Foundation archives never enter the count. The separate
   inverse cost probes at three cannot set entry. Actual selection and
   clustering still need the entry-policy comparison.
 - Coupled and standalone populations use zero reservation in the base.
@@ -6397,7 +6401,9 @@ there on the first full comparison. Exact decimal output preserved all
 Stage 2 on production fees and standard traffic priced 138 scenario,
 carry and escalation combinations with positive increments. The response
 comparison returned all 9,108 corresponding observations. Each retained
-its source year, and none exceeded the sole-holder return. The all-miss
+its source year, and none exceeded the sole-holder return. That inequality alone missed
+the attacker's own copy in the first calculation. The corrected test
+pins the exact share with zero, one and mixed honest occupancy. The all-miss
 A5 control first slashed at epoch 11. Its zero-miss counterpart had no
 slash and no time estimate.
 
