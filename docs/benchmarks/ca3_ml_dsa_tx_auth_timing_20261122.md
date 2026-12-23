@@ -1780,3 +1780,16 @@ commit `24a23fc14e58ebf04a8bbe23659a4fccd3e9045f` with rustc 1.97.1. The
 seeds, the line, the size, the checks and the reading do not change: the
 shake-down on `2026122301`, then the one registered attempt on
 `0x4341_335f_4d4c_4635`. The floor leg is unaffected.
+
+### Revision 5 floor amendment, before the floor's second shake-down (2026-12-23)
+
+**REGISTERED before the floor runs again.** The maintainer (2026-12-23):
+every fleet Pi 4 is a floor device, and the registered attempt runs on an
+open one. It runs on the same device as the void, which is open, from the
+same build (SHA-256 `db3ce00b…`, the registration commit `24a23fc14e`). The
+second shake-down takes the fresh seed `2026122303`, drawn by no earlier
+run; then, only if it is valid, the one registered attempt
+(`ml-dsa-registered`, no seed argument). Conditions are the first
+shake-down's, with the localisation's two additions: a cool-down below
+55 °C under `ondemand` before each run, and `vcgencmd get_throttled` in the
+minute log. The line, size, checks and reading do not change.
