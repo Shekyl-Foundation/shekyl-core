@@ -17,6 +17,7 @@ use shekyl_engine_state::pscan_state::PScanState;
 use shekyl_operator_alarm::{AlarmCondition, OperatorAlarm};
 use shekyl_types::PCanonicalId;
 
+use super::super::super::backing_set::PersonaPairError;
 use super::super::release::tests::{bonded, pooled};
 use super::super::Engine;
 use super::*;
@@ -79,6 +80,41 @@ fn claim_classify_maps_the_refusal_taxonomy() {
         E::NotStaker.tick_outcome(),
         ClaimTickOutcome::Fault
     ));
+    // A persona whose bond the scan has not reached waits; one with no coin
+    // and no bond on its way is refused.
+    // Red edit: drop `BondUnscanned` from the yields.
+    assert!(matches!(
+        E::Claim(O::BondUnscanned).tick_outcome(),
+        ClaimTickOutcome::Yield
+    ));
+    assert!(matches!(
+        E::Claim(O::Pair(PersonaPairError::NoCoins {
+            tip: shekyl_types::BlockHeight::from_raw(9),
+        }))
+        .tick_outcome(),
+        ClaimTickOutcome::Fault
+    ));
+}
+
+/// A refusal that names the height it was read at is warned once, not at
+/// every advance: the leg retries on each one, and the height moves.
+/// Red edit: key `warned` by the rendering itself.
+#[test]
+fn a_refusal_that_names_its_height_warns_once() {
+    let state = std::sync::Mutex::new(ClaimLegState::default());
+    let slot = Some(PSlot::from_raw(0));
+    let at = |tip| PersonaPairError::NoCoins {
+        tip: shekyl_types::BlockHeight::from_raw(tip),
+    };
+    assert!(log_claim_fault(&state, slot, &at(4_850)), "the first warns");
+    assert!(
+        !log_claim_fault(&state, slot, &at(4_851)),
+        "the next block's does not"
+    );
+    assert!(
+        log_claim_fault(&state, slot, &PersonaPairError::InFlight),
+        "a different refusal warns"
+    );
 }
 
 /// §4 evaluate-and-forfeit: a claimant's completed evaluation forfeits a

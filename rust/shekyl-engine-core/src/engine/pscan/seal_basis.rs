@@ -18,6 +18,7 @@ use std::sync::Arc;
 
 use shekyl_engine_file::WalletFile;
 use shekyl_engine_state::pscan_state::PScanState;
+use shekyl_engine_state::StakeStage;
 use shekyl_types::{GlobalOutputIndex, PCanonicalId};
 use tokio::sync::RwLock;
 
@@ -42,6 +43,9 @@ pub(crate) struct SealBasis {
     /// Personas whose planned stake ended without a bond (read with the
     /// reservation set, in the same locked read).
     ended_plans: BTreeSet<PCanonicalId>,
+    /// Personas whose bond is on its way: the book holds their plan or
+    /// their post (read with the reservation set, in the same locked read).
+    bonds_on_their_way: BTreeSet<PCanonicalId>,
 }
 
 impl SealBasis {
@@ -58,6 +62,14 @@ impl SealBasis {
     /// The pscan seal this basis was taken with.
     pub(crate) fn pscan(&self) -> Option<&PScanState> {
         self.pscan.as_ref()
+    }
+
+    /// Whether the book held `persona`'s bond on its way (its plan or its
+    /// post) when this basis was read. Read before the pscan seal, so a bond
+    /// the scan has since settled leaves it here only once its coins are in
+    /// the seal read after.
+    pub(crate) fn bond_on_its_way(&self, persona: &PCanonicalId) -> bool {
+        self.bonds_on_their_way.contains(persona)
     }
 
     /// Whether `persona` owes no exit, so its drain may empty it: its terminal `Release` is confirmed in the pscan
@@ -140,12 +152,22 @@ where
     // 1. Pending block, to completion. Generation and reservation set come from
     //    ONE locked read: the counter is only meaningful paired with the set it
     //    describes.
-    let (generation, reserved, ended_plans) = store
+    let (generation, reserved, ended_plans, bonds_on_their_way) = store
         .read(|block| {
             (
                 block.generation(),
                 block.reserved_gindexes(),
                 block.ended_plans().iter().map(|e| e.persona).collect(),
+                block
+                    .stake_stages()
+                    .filter(|stage| {
+                        matches!(
+                            stage,
+                            StakeStage::Plan(_) | StakeStage::Unsent(_) | StakeStage::Sent(_)
+                        )
+                    })
+                    .map(StakeStage::persona)
+                    .collect(),
             )
         })
         .await
@@ -161,5 +183,6 @@ where
         reserved,
         pscan,
         ended_plans,
+        bonds_on_their_way,
     })
 }

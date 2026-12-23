@@ -133,6 +133,16 @@ pub(crate) enum ClaimOrchestrationError {
     /// arms).
     #[error(transparent)]
     Pair(#[from] PersonaPairError),
+    /// The persona has no coin of its own yet because its bond is still on
+    /// its way: the pending book holds its plan or its post, and the
+    /// wallet's staking scan has not reached the block that pays it. The
+    /// scan runs a reorg depth behind the tip, so a bond that has landed is
+    /// unseen for that long. Blocks lift it, and nothing is lost meanwhile:
+    /// the claim window is far longer than that depth.
+    #[error(
+        "the persona's bond is not yet in this wallet's staking scan; the claim waits          until the scan reaches it"
+    )]
+    BondUnscanned,
     /// The designation-event seal refused to mint (a stale anchor or a
     /// path-count mismatch — see [`ClaimFundingError`]'s arms).
     #[error(transparent)]
@@ -185,6 +195,11 @@ pub(crate) struct ClaimAssemblyContext<'a> {
     pub reserved: &'a BTreeSet<GlobalOutputIndex>,
     /// The claimant persona's canonical id — the fetch's single query field.
     pub p_canonical_id: PCanonicalId,
+    /// Whether the pending book holds this persona's bond on its way (its
+    /// plan or its post), read with [`Self::reserved`]. A persona with no
+    /// coin of its own is then waiting for the scan
+    /// ([`ClaimOrchestrationError::BondUnscanned`]), not refused.
+    pub bond_on_its_way: bool,
 }
 
 /// The gather tip and the claim's curve-tree reference height, or a refusal
@@ -329,11 +344,16 @@ async fn anchor_claim<R: WalletChainReader>(
     // 3, refused early. A persona without its two coins is refused here,
     // before any tree or ledger read; each build designates its own (the
     // designation moves into the build's seal).
-    BackingSet::of_persona(ctx.funding_records, p_slot, gather_tip).designate_pair(
-        ctx.pruning_landed,
-        ctx.reserved,
-        reference_height,
-    )?;
+    // A persona whose bond the book still holds has no coin until the scan
+    // reaches that bond, so the empty set is a wait, not a refusal.
+    BackingSet::of_persona(ctx.funding_records, p_slot, gather_tip)
+        .designate_pair(ctx.pruning_landed, ctx.reserved, reference_height)
+        .map_err(|e| match e {
+            PersonaPairError::NoCoins { .. } if ctx.bond_on_its_way => {
+                ClaimOrchestrationError::BondUnscanned
+            }
+            e => ClaimOrchestrationError::Pair(e),
+        })?;
 
     // 5 (the snapshot). One reference, every membership path against it;
     // its depth prices the claim.
