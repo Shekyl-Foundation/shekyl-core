@@ -35,19 +35,30 @@ const fn cap(bytes: u32) -> Cap {
     Cap::new(Declared::new(bytes))
 }
 
-const fn request(command: Command, bytes: u32, answer: Command) -> CommandRow<()> {
+const fn request(
+    command: Command,
+    bytes: u32,
+    answer: Command,
+    in_flight: usize,
+) -> CommandRow<()> {
     CommandRow {
         command,
         kind: Kind::Request {
             cap: CapRule::Fixed(cap(bytes)),
             answer,
+            in_flight,
         },
     }
 }
 
+/// How many [`ASK`]s may await replies on one session.
+const ASKS: usize = 3;
+/// How many [`FETCH`]es may.
+const FETCHES: usize = 2;
+
 const TABLE: CommandTable<()> = CommandTable::new(
     &[
-        request(HELLO, HELLO_CAP, HELLO),
+        request(HELLO, HELLO_CAP, HELLO, 1),
         CommandRow {
             command: BULK,
             kind: Kind::Notice(CapRule::Fixed(cap(BULK_CAP))),
@@ -56,8 +67,8 @@ const TABLE: CommandTable<()> = CommandTable::new(
             command: TIP,
             kind: Kind::Notice(CapRule::FollowsTip(())),
         },
-        request(ASK, ASK_CAP, ANSWER),
-        request(FETCH, 100, TIP),
+        request(ASK, ASK_CAP, ANSWER, ASKS),
+        request(FETCH, 100, TIP, FETCHES),
         CommandRow {
             command: ANSWER,
             kind: Kind::Reply,
@@ -155,18 +166,20 @@ impl Peer {
         self.raw(&cell_bytes(flags, id, &vec![0x5A; payload]))
     }
 
-    fn asked(&mut self, id: u32, reply: Command, entitled: u32, secs: u64) {
-        self.receiver
-            .request_sent(
-                MessageId::new(id),
-                Entitlement {
-                    reply,
-                    entitled: cap(entitled),
-                    within: Duration::from_secs(secs),
-                },
-                self.now,
-            )
-            .expect("a new id");
+    /// This node sent `request` under `id`, entitling `entitled` bytes.
+    fn asked(&mut self, id: u32, request: Command, entitled: u32) {
+        self.ask(id, request, entitled).expect("a new id, and room");
+    }
+
+    fn ask(&mut self, id: u32, request: Command, entitled: u32) -> Result<(), RequestRefused> {
+        self.receiver.request_sent(
+            MessageId::new(id),
+            Entitlement {
+                request,
+                entitled: cap(entitled),
+            },
+            self.now,
+        )
     }
 
     fn started(&self) -> u64 {
@@ -272,7 +285,7 @@ fn transition_2_a_dummy_is_dropped() {
 #[test]
 fn transition_3_an_open_id_is_not_opened_again() {
     let mut peer = Peer::established();
-    peer.asked(1, ANSWER, 5_000, 100);
+    peer.asked(1, ASK, 5_000);
     admitted(&peer.open(NONE, 1, BULK, 5_000, FLOOR));
     admitted(&peer.open(REPLY, 1, ANSWER, 5_000, FLOOR));
     let event = peer.open(NONE, 1, BULK, 5_000, FLOOR);
@@ -320,12 +333,12 @@ fn before_the_handshake_only_its_command_is_admitted() {
     closed(&mut peer, event, 5);
 
     let mut peer = Peer::before_handshake();
-    peer.asked(9, ANSWER, 100, 10);
+    peer.asked(9, ASK, 100);
     let event = peer.open(REPLY | LAST, 9, ANSWER, 1, 1);
     closed(&mut peer, event, 4);
 
     let mut peer = Peer::before_handshake();
-    peer.asked(9, HELLO, HELLO_CAP, 10);
+    peer.asked(9, HELLO, HELLO_CAP);
     drop(delivered(peer.open(REPLY | LAST, 9, HELLO, 900, 900)));
     drop(delivered(peer.open(LAST, 1, HELLO, 900, 900)));
     peer.receiver.establish();
@@ -463,7 +476,7 @@ fn transition_8_admission_charges_the_declared_length() {
 #[test]
 fn transition_9_a_reply_opens_under_its_request() {
     let mut peer = Peer::established();
-    peer.asked(7, ANSWER, 400_000, 100);
+    peer.asked(7, ASK, 400_000);
     assert_eq!(peer.requested(), 400_000, "charged when it is sent");
     admitted(&peer.open(REPLY, 7, ANSWER, 1_000, FLOOR));
     assert_eq!(peer.requested(), 1_000, "lowered at its first cell");
@@ -477,7 +490,7 @@ fn transition_9_a_reply_opens_under_its_request() {
     closed(&mut peer, event, 10);
 
     let mut peer = Peer::established();
-    peer.asked(7, ANSWER, 1_000, 100);
+    peer.asked(7, ASK, 1_000);
     let event = peer.open(REPLY | LAST, 7, TIP, 1, 1);
     let cause = closed(&mut peer, event, 9);
     assert_eq!(
@@ -489,7 +502,7 @@ fn transition_9_a_reply_opens_under_its_request() {
     );
 
     let mut peer = Peer::established();
-    peer.asked(7, ANSWER, 1_000, 100);
+    peer.asked(7, ASK, 1_000);
     let event = peer.open(REPLY | LAST, 7, ANSWER, 1_001, 1_001);
     let cause = closed(&mut peer, event, 9);
     assert_eq!(
@@ -510,7 +523,7 @@ fn transition_9_a_reply_opens_under_its_request() {
 fn a_notice_that_answers_is_judged_as_the_flag_says() {
     let mut peer = Peer::established();
     admitted(&peer.open(NONE, 1, TIP, TIP_CAP, FLOOR));
-    peer.asked(1, TIP, TIP_CAP + 1, 100);
+    peer.asked(1, FETCH, TIP_CAP + 1);
     admitted(&peer.open(REPLY, 1, TIP, TIP_CAP + 1, FLOOR));
     assert_eq!(peer.started(), u64::from(TIP_CAP));
     assert_eq!(peer.requested(), u64::from(TIP_CAP) + 1);
@@ -522,7 +535,7 @@ fn a_notice_that_answers_is_judged_as_the_flag_says() {
 #[test]
 fn transition_10_an_unrequested_reply_closes() {
     let mut peer = Peer::established();
-    peer.asked(7, ANSWER, 1_000, 100);
+    peer.asked(7, ASK, 1_000);
     let event = peer.open(REPLY | LAST, 8, ANSWER, 1, 1);
     let cause = closed(&mut peer, event, 10);
     assert_eq!(
@@ -707,11 +720,11 @@ fn a_drip_at_the_floor_rate_is_in_time_and_a_byte_late_is_not() {
 #[test]
 fn transition_14_a_reply_is_late_opened_or_not() {
     let tick = Duration::from_nanos(1);
-    let by = Duration::from_secs(400);
+    let by = whole_by(100_000);
     let id = MessageId::new(7);
     for opened in [false, true] {
         let mut peer = Peer::established();
-        peer.asked(7, ANSWER, 100_000, by.as_secs());
+        peer.asked(7, ASK, 100_000);
         if opened {
             admitted(&peer.open(REPLY, 7, ANSWER, 100_000, FLOOR));
         }
@@ -734,7 +747,8 @@ fn a_paused_clock_passes_no_deadline() {
     let tick = Duration::from_nanos(1);
     let mut peer = Peer::established();
     let first = whole_by(600);
-    peer.asked(7, ANSWER, 1_000, first.as_secs() + 50);
+    // The request's deadline is the later: it entitles more bytes.
+    peer.asked(7, ASK, 1_000);
     admitted(&peer.open(NONE, 1, BULK, 600, FLOOR));
     peer.wait(Duration::from_secs(20));
     peer.receiver.pause(peer.now);
@@ -786,8 +800,8 @@ fn transition_16_the_end_releases_everything() {
     let mut peer = Peer::established();
     let (_, held) = delivered(peer.open(LAST, 1, ASK, 700, 700));
     admitted(&peer.open(NONE, 2, BULK, 5_000, FLOOR));
-    peer.asked(7, ANSWER, 1_000, 100);
-    peer.asked(8, ANSWER, 3_000, 100);
+    peer.asked(7, ASK, 1_000);
+    peer.asked(8, ASK, 3_000);
     admitted(&peer.open(REPLY, 7, ANSWER, 900, FLOOR));
     assert_eq!((peer.started(), peer.requested()), (5_700, 3_900));
     peer.more(NONE, 99, FLOOR).expect_err("closes");
@@ -832,13 +846,13 @@ fn a_cell_closes_under_the_first_check_it_fails() {
 
     // 9's command before its size.
     let mut peer = Peer::established();
-    peer.asked(7, ANSWER, 10, 100);
+    peer.asked(7, ASK, 10);
     let event = peer.open(REPLY | LAST, 7, TIP, 11, 12);
     let cause = closed(&mut peer, event, 9);
     assert!(matches!(cause, Close::WrongReply { .. }));
     // 9 before 12.
     let mut peer = Peer::established();
-    peer.asked(7, ANSWER, 10, 100);
+    peer.asked(7, ASK, 10);
     let event = peer.open(REPLY | LAST, 7, ANSWER, 11, 12);
     let cause = closed(&mut peer, event, 9);
     assert!(matches!(cause, Close::OverEntitled { .. }));
@@ -877,17 +891,7 @@ fn a_smaller_share_closes_nothing() {
 fn a_request_id_is_in_use_until_its_reply_is_delivered() {
     let mut peer = Peer::established();
     let id = MessageId::new(7);
-    let again = |peer: &mut Peer| {
-        peer.receiver.request_sent(
-            id,
-            Entitlement {
-                reply: ANSWER,
-                entitled: cap(1_000),
-                within: Duration::from_secs(9),
-            },
-            peer.now,
-        )
-    };
+    let again = |peer: &mut Peer| peer.ask(7, ASK, 1_000);
     assert_eq!(again(&mut peer), Ok(()));
     assert_eq!(again(&mut peer), Err(RequestRefused::IdInUse { id }));
     admitted(&peer.open(REPLY, 7, ANSWER, 600, FLOOR));
@@ -897,38 +901,134 @@ fn a_request_id_is_in_use_until_its_reply_is_delivered() {
     assert_eq!(again(&mut peer), Ok(()));
 }
 
-/// The request table holds at most R: past that a request is refused and
-/// charges nothing, a reply that has opened still counts, and a delivered
-/// one makes room.
+/// Each request command has its own room in the table (Rick, 2026-12-22).
+/// Past it a request is refused, naming its command, and charges nothing;
+/// a reply that has opened still holds its place, and a delivered one
+/// gives it back. A command at its capacity takes nothing from another:
+/// that one's requests still go.
 ///
-/// Red edit: drop the capacity check from `Receiver::request_sent`, or count
-/// only the requests whose replies have not opened.
+/// Red edit: drop the capacity check from `Receiver::request_sent`; count
+/// only the requests whose replies have not opened; or count every command
+/// against one pooled figure.
 #[test]
-fn the_request_table_holds_r_and_refuses_past_it() {
+fn a_command_at_its_capacity_is_refused_and_another_still_asks() {
     let mut peer = Peer::established();
-    let ask = |peer: &mut Peer, id: u32| {
-        peer.receiver.request_sent(
-            MessageId::new(id),
-            Entitlement {
-                reply: ANSWER,
-                entitled: cap(1_000),
-                within: Duration::from_secs(9),
-            },
-            peer.now,
-        )
+    let asks = u32::try_from(ASKS).expect("fits");
+    let full = RequestRefused::Full {
+        command: ASK,
+        in_flight: ASKS,
     };
-    let r = u32::try_from(REQUEST_TABLE_CAPACITY).expect("fits");
-    for id in 1..=r {
-        assert_eq!(ask(&mut peer, id), Ok(()));
+    assert!(peer.receiver.has_room(ASK));
+    for id in 1..=asks {
+        assert_eq!(peer.ask(id, ASK, 1_000), Ok(()));
     }
-    let full = peer.requested();
-    assert_eq!(full, u64::from(r) * 1_000);
-    assert_eq!(ask(&mut peer, r + 1), Err(RequestRefused::Full));
-    assert_eq!(peer.requested(), full, "a refused request charges nothing");
+    let charged = peer.requested();
+    assert_eq!(charged, u64::from(asks) * 1_000);
+    assert!(!peer.receiver.has_room(ASK));
+    assert_eq!(peer.ask(asks + 1, ASK, 1_000), Err(full));
+    assert_eq!(
+        peer.requested(),
+        charged,
+        "a refused request charges nothing"
+    );
+
+    // The other request command is untouched by it, up to its own room.
+    assert!(peer.receiver.has_room(FETCH));
+    for id in 100..100 + u32::try_from(FETCHES).expect("fits") {
+        assert_eq!(peer.ask(id, FETCH, 10), Ok(()));
+    }
+    assert_eq!(
+        peer.ask(200, FETCH, 10),
+        Err(RequestRefused::Full {
+            command: FETCH,
+            in_flight: FETCHES
+        })
+    );
+
     admitted(&peer.open(REPLY, 1, ANSWER, 600, FLOOR));
-    assert_eq!(ask(&mut peer, r + 1), Err(RequestRefused::Full));
+    assert_eq!(peer.ask(asks + 1, ASK, 1_000), Err(full));
     drop(delivered(peer.more(REPLY | LAST, 1, 600 - FLOOR)));
-    assert_eq!(ask(&mut peer, r + 1), Ok(()));
+    assert!(peer.receiver.has_room(ASK));
+    assert_eq!(peer.ask(asks + 1, ASK, 1_000), Ok(()));
+}
+
+/// R is the sum of every request command's room, the handshake's left out,
+/// and N is K and R.
+///
+/// Red edit: count the handshake's one request in `CommandTable::r`, or
+/// leave R out of `CapsInForce::turns`.
+#[test]
+fn r_is_the_sum_of_each_request_commands_room() {
+    const R: usize = TABLE.r();
+    assert_eq!(R, ASKS + FETCHES);
+    assert_eq!(caps().r(), R);
+    assert_eq!(caps().turns(), caps().k() + R);
+    assert_eq!(TABLE.in_flight(ASK), Some(ASKS));
+    assert_eq!(TABLE.in_flight(HELLO), Some(1));
+    assert_eq!(TABLE.in_flight(BULK), None);
+}
+
+/// A command that asks for nothing is not sent as a request.
+#[test]
+fn a_notice_or_a_reply_is_not_a_request() {
+    let mut peer = Peer::established();
+    for command in [BULK, ANSWER, UNKNOWN] {
+        assert_eq!(
+            peer.ask(1, command, 10),
+            Err(RequestRefused::NotARequest { command })
+        );
+        assert!(!peer.receiver.has_room(command));
+    }
+    assert_eq!(peer.requested(), 0);
+}
+
+/// A request whose bytes the queue refused is withdrawn: its place and its
+/// charge come back, and a reply under its id is then unrequested. A reply
+/// that has opened is no longer withdrawn.
+///
+/// Red edit: leave the entry in the table in `Receiver::withdraw`.
+#[test]
+fn a_withdrawn_request_gives_back_its_place_and_its_charge() {
+    let mut peer = Peer::established();
+    let id = MessageId::new(7);
+    peer.asked(7, FETCH, 5_000);
+    peer.asked(8, FETCH, 5_000);
+    assert!(!peer.receiver.has_room(FETCH));
+    assert!(peer.receiver.withdraw(id));
+    assert_eq!(peer.requested(), 5_000);
+    assert!(peer.receiver.has_room(FETCH));
+    assert!(!peer.receiver.withdraw(id), "withdrawn once");
+    assert_eq!(
+        peer.receiver.next_deadline(),
+        Some(START + whole_by(5_000) + Duration::from_nanos(1))
+    );
+
+    admitted(&peer.open(REPLY, 8, TIP, 5_000, FLOOR));
+    assert!(
+        !peer.receiver.withdraw(MessageId::new(8)),
+        "its reply opened"
+    );
+    let event = peer.open(REPLY | LAST, 7, TIP, 1, 1);
+    let cause = closed(&mut peer, event, 10);
+    assert_eq!(cause, Close::Unrequested { id });
+}
+
+/// A reply's deadline is the link layer's, from what its request entitles:
+/// that many bytes at an N-th of the link's rate, and the allowance. No
+/// caller gives it.
+///
+/// Red edit: read the reply's deadline at the whole link's rate.
+#[test]
+fn a_replys_deadline_is_its_entitled_size_at_an_nth_of_the_rate() {
+    let mut peer = Peer::established();
+    peer.asked(7, ASK, 81_920);
+    let n = u64::try_from(turns()).expect("fits");
+    let by = Duration::from_secs(81_920 * n / LINK_FLOOR_RATE) + DEADLINE_ALLOWANCE;
+    assert_eq!(by, whole_by(81_920));
+    assert_eq!(
+        peer.receiver.next_deadline(),
+        Some(START + by + Duration::from_nanos(1))
+    );
 }
 
 /// A stream cut anywhere is read the same: `Incomplete` takes nothing, and

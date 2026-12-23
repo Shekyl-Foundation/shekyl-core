@@ -54,6 +54,7 @@ pub mod cell;
 pub mod clock;
 pub mod message;
 pub mod receive;
+pub mod send;
 pub mod table;
 
 pub use budget::{Cap, Charge, Share};
@@ -68,6 +69,6 @@ pub use clock::{
 pub use message::{Command, Declared, MessageHeader, MESSAGE_HEADER_LEN};
 pub use receive::{
     Charged, Close, Entitlement, Event, Message, Received, Receiver, RequestRefused,
-    REQUEST_TABLE_CAPACITY,
 };
+pub use send::{whole, CutError, Paced, Piece, Window, MIN_DUMMY_LEN, MIN_WINDOW_LEN};
 pub use table::{CapRule, CapsInForce, CommandRow, CommandTable, Kind};

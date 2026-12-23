@@ -249,40 +249,19 @@ impl Close {
     }
 }
 
-/// What a request this node sent entitles its reply to (`WSZ-2`).
+/// What a request this node sends entitles its reply to (`WSZ-2`).
+///
+/// The reply's command is the table's, and its deadline the link layer's:
+/// the entitled size at an N-th of the link's rate, and the allowance
+/// ([`total_deadline`]). An owner gives neither, so no owner has a clock
+/// that closes on a reply (`WSZ-5`, amended 2026-12-06).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Entitlement {
-    /// The command of the reply.
-    pub reply: Command,
+    /// The command of the request.
+    pub request: Command,
     /// The longest reply the request can have.
     pub entitled: Cap,
-    /// How long the reply has, from now to its last cell.
-    pub within: Duration,
 }
-
-/// The most requests this node may have awaiting their replies on one
-/// session at once, a reply that has opened included: R.
-///
-/// **PROVISIONAL**, a local figure counted from what this node's owners may
-/// have outstanding to one session today, until the session sends their
-/// requests through the table (`WSZ-8` step 3). It is not a protocol
-/// figure: a peer cannot see it. It counts in N, the messages a link may
-/// carry at once ([`crate::CapsInForce::turns`]).
-///
-/// Counted at dev `6aceb8af8d`, after the handshake (before it, the one
-/// handshake request is all there is):
-///
-/// - 1002, the timed sync: 1 (the session's one invoke).
-/// - 2010, the pool refill: 1 (one round for the node).
-/// - 2011, headers: 2 (the node's extending request and the session's
-///   follow-up). A request chain sync withdraws when its chain moves stays
-///   in the table until its reply or deadline, within this count.
-/// - 2013, bodies: 1 (a session holds one span).
-/// - 2016, bundle bodies: 4 (`AWAITING_PER_SESSION`).
-/// - 2009, missing transactions: 4. Nothing bounds these today; four is
-///   `AWAITING_PER_SESSION`'s assumption, a tip and a brief reorg.
-pub const REQUEST_TABLE_CAPACITY: usize = 1 + 1 + 2 + 1 + 4 + 4;
-const _: () = assert!(REQUEST_TABLE_CAPACITY == 13);
 
 /// Why [`Receiver::request_sent`] took no request. Nothing is charged.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
@@ -293,15 +272,31 @@ pub enum RequestRefused {
         /// The id.
         id: MessageId,
     },
-    /// The session already has [`REQUEST_TABLE_CAPACITY`] requests awaiting
-    /// replies. The owner holds this one back until one is answered.
-    #[error("the session already has {REQUEST_TABLE_CAPACITY} requests awaiting replies")]
-    Full,
+    /// The session already has as many requests of this command awaiting
+    /// replies as the table gives it room for. The owner holds this one
+    /// back until one is answered; another command's requests still go.
+    #[error(
+        "the session already has {in_flight} requests of command {} awaiting replies",
+        command.get()
+    )]
+    Full {
+        /// The request's command.
+        command: Command,
+        /// The command's room, which is taken.
+        in_flight: usize,
+    },
+    /// The command asks for nothing: it is not a request of the table.
+    #[error("command {} is not a request", command.get())]
+    NotARequest {
+        /// The command.
+        command: Command,
+    },
 }
 
 /// One request awaiting its reply, charged since it was sent.
 #[derive(Debug)]
 struct Awaited {
+    request: Command,
     reply: Command,
     entitled: Cap,
     deadline: RunningTime,
@@ -332,6 +327,7 @@ impl RequestTable {
             });
         }
         let Awaited {
+            request,
             deadline,
             mut charge,
             ..
@@ -339,6 +335,7 @@ impl RequestTable {
         charge.lower(header.declared);
         Ok(Open {
             header,
+            asked: Some(request),
             payload: Vec::new(),
             charge,
             deadline,
@@ -351,6 +348,10 @@ impl RequestTable {
 #[derive(Debug)]
 struct Open {
     header: MessageHeader,
+    /// The request a reply answers: it keeps its command's place in the
+    /// request table until it is delivered. `None` for a message the peer
+    /// started.
+    asked: Option<Command>,
     payload: Vec<u8>,
     charge: Charge,
     /// When its last cell must have arrived.
@@ -487,11 +488,12 @@ impl Receiver {
     ///
     /// # Errors
     ///
-    /// [`RequestRefused::IdInUse`] when `id` still awaits a reply or its
-    /// reply is unfinished, and [`RequestRefused::Full`] when the session
-    /// already has [`REQUEST_TABLE_CAPACITY`] requests awaiting replies.
-    /// Either way nothing is charged. A closed session takes the request
-    /// and forgets it: its reply will not come.
+    /// [`RequestRefused::NotARequest`] for a command that asks for
+    /// nothing, [`RequestRefused::IdInUse`] when `id` still awaits a reply
+    /// or its reply is unfinished, and [`RequestRefused::Full`] when the
+    /// session already has as many requests of the command awaiting replies
+    /// as the table gives it room for. Every one charges nothing. A closed
+    /// session takes the request and forgets it: its reply will not come.
     pub fn request_sent(
         &mut self,
         id: MessageId,
@@ -501,27 +503,54 @@ impl Receiver {
         let Ok(session) = &mut self.session else {
             return Ok(());
         };
+        let Entitlement { request, entitled } = entitlement;
+        let Some(asks) = session.caps.asks(request) else {
+            return Err(RequestRefused::NotARequest { command: request });
+        };
         if session.requests.0.contains_key(&id) || session.replies.contains_key(&id) {
             return Err(RequestRefused::IdInUse { id });
         }
-        if session.requests.0.len() + session.replies.len() >= REQUEST_TABLE_CAPACITY {
-            return Err(RequestRefused::Full);
+        if session.awaiting(request) >= asks.in_flight {
+            return Err(RequestRefused::Full {
+                command: request,
+                in_flight: asks.in_flight,
+            });
         }
-        let Entitlement {
-            reply,
-            entitled,
-            within,
-        } = entitlement;
+        let within = total_deadline(entitled.largest(), session.caps.turns());
         session.requests.0.insert(
             id,
             Awaited {
-                reply,
+                request,
+                reply: asks.answer,
                 entitled,
                 deadline: session.clock.at(now).after(within),
                 charge: self.requested.charge(entitled.largest()),
             },
         );
         Ok(())
+    }
+
+    /// Request `id` was not sent after all: the queue refused its bytes.
+    /// Its place and its charge are released. `false` when `id` awaits no
+    /// reply, which a reply that has opened no longer does.
+    pub fn withdraw(&mut self, id: MessageId) -> bool {
+        match &mut self.session {
+            Ok(session) => session.requests.0.remove(&id).is_some(),
+            Err(_) => false,
+        }
+    }
+
+    /// Whether this node may send another request of `request` now: its
+    /// command has room in the table. `false` for a command that asks for
+    /// nothing, and on a closed session.
+    #[must_use]
+    pub fn has_room(&self, request: Command) -> bool {
+        self.session.as_ref().is_ok_and(|session| {
+            session
+                .caps
+                .asks(request)
+                .is_some_and(|asks| session.awaiting(request) < asks.in_flight)
+        })
     }
 
     /// Read one cell from the head of `input`, which arrived at `now`.
@@ -607,6 +636,14 @@ impl Receiver {
 }
 
 impl Session {
+    /// How many requests of `request` await their replies, a reply that
+    /// has opened included.
+    fn awaiting(&self, request: Command) -> usize {
+        let unopened = self.requests.0.values().filter(|a| a.request == request);
+        let opened = self.replies.values().filter(|o| o.asked == Some(request));
+        unopened.count() + opened.count()
+    }
+
     /// §5's transitions 1 to 12, in order.
     fn cell(
         &mut self,
@@ -716,6 +753,7 @@ impl Session {
         let turns = self.caps.turns();
         Ok(Open {
             header,
+            asked: None,
             payload: Vec::new(),
             charge: account.charge(declared),
             deadline: admitted.after(total_deadline(declared, turns)),
