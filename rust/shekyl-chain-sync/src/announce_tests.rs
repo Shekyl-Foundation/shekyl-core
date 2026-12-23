@@ -11,11 +11,12 @@ use shekyl_chain_rules::harness::fixture::{candidate_on, chain_of};
 use shekyl_chain_rules::{AtHeight, HeaderView, Trust};
 use shekyl_difficulty::CumulativeDifficulty;
 use shekyl_draw_rng::RelayRng;
+use shekyl_levin::PortableMap;
 use shekyl_types::ChainCount;
 use shekyl_wire::{BlockBody, PowBlob};
 
 use crate::model::{Event, HashClass, Proved, Sync};
-use crate::proof::{fixed, headers_of, prove_item, serialized};
+use crate::proof::{drive, fixed, headers_of, prove_item, serialized};
 use crate::{Command, PeerClaim};
 
 struct NoDraw;
@@ -292,6 +293,176 @@ fn an_unplaced_announcement_from_a_heavier_claim_asks_once() {
         second.is_empty(),
         "a second announcement asked again: {second:?}"
     );
+}
+
+/// A node that missed one block catches up through header sync when the
+/// announce for the block after it is dropped. The supplier holds two
+/// blocks above this node's tip, and its claim still names that tip at its
+/// work, so nothing else asks it for headers. It announces the second. The
+/// parent of that block is not in `T` and is not the local tip, so the
+/// announce is not judged: no proof is asked for and the block does not
+/// enter `T`. One header request from this node's locator goes out. The
+/// reply carries both headers. Both are proved and enter `T`, `H*` is the
+/// announced block, and the bodies of both are asked of the supplier.
+///
+/// Red edit: in `Sync::on_announce` (`runs/entry.rs`), return `Ok(())` in
+/// place of `self.seek_announced_ancestors(...)`. No header request follows
+/// the dropped announce and the node stays at its tip.
+#[test]
+fn a_node_that_missed_a_block_catches_up_after_its_announce_is_dropped() {
+    let rules = fixed(1, 64);
+    let main = chain_of(8);
+    let mut block = candidate_on(&main, Vec::new()).block;
+    let mut sync = Sync::new(Trust::UNPINNED, move |_| rules);
+    main.with_view(|view| {
+        let tip = view.tip().expect("main answers").expect("a tip");
+        let (tip_work, timestamp) = match view.header_at(tip.height).expect("main answers") {
+            AtHeight::Recorded(record) => (record.cumulative_difficulty, record.header.timestamp),
+            AtHeight::AboveTip => panic!("the tip is on main"),
+        };
+        let mut out = Vec::new();
+        sync.step(
+            Event::Tip { tip },
+            &view,
+            Instant::now(),
+            &mut NoDraw,
+            &mut out,
+        )
+        .expect("main answers");
+        sync.step(
+            Event::SessionOpened {
+                session: 1,
+                transit: Duration::from_secs(1),
+            },
+            &view,
+            Instant::now(),
+            &mut NoDraw,
+            &mut out,
+        )
+        .expect("main answers");
+        sync.step_claim(
+            1,
+            PeerClaim {
+                count: ChainCount::with_tip(tip.height).expect("a tip"),
+                work: tip_work,
+                top: tip.hash,
+            },
+            &view,
+            Instant::now(),
+            &mut NoDraw,
+            &mut out,
+        )
+        .expect("the claim is a chain");
+        let before = header_requests(&out);
+        assert!(
+            before.is_empty(),
+            "a claim naming this tip asked for headers: {before:?}"
+        );
+        assert_eq!(sync.selected().hash, tip.hash, "H* is the local tip");
+
+        // The supplier's two blocks: a child of the local tip, and its child.
+        block.header.previous = tip.hash;
+        block.header.timestamp = timestamp + 120;
+        block.header.nonce = 0;
+        let first_pow = block.pow_blob();
+        let first = PowBlob::read(&first_pow).expect("preimage").identity();
+        block.header.previous = first;
+        block.header.timestamp = timestamp + 240;
+        let second_raw = serialized(&block);
+        let second_pow = block.pow_blob();
+        let second = PowBlob::read(&second_pow).expect("preimage").identity();
+
+        out.clear();
+        sync.step(
+            Event::Announce {
+                session: 1,
+                body: BlockBody {
+                    block: second_raw,
+                    txs: Vec::new(),
+                    bundle_references: Vec::new(),
+                    bundle_bodies: Vec::new(),
+                },
+            },
+            &view,
+            Instant::now(),
+            &mut NoDraw,
+            &mut out,
+        )
+        .expect("main answers");
+        assert!(
+            !out.iter()
+                .any(|command| matches!(command, Command::Prove { .. })),
+            "an announce above an unknown parent was sent to proof: {out:?}"
+        );
+        assert!(
+            !sync.contains_header(second),
+            "an announce above an unknown parent entered T"
+        );
+        let asked = header_requests(&out);
+        assert_eq!(
+            asked.len(),
+            1,
+            "no header request follows the dropped announce: {out:?}"
+        );
+        assert_eq!(
+            asked[0].first(),
+            Some(tip.hash.as_bytes()),
+            "the request does not start at this node's tip: {asked:?}"
+        );
+
+        // The supplier answers with its two headers and its work through
+        // them. `drive` proves each header it is asked to prove.
+        let supplier_work = tip_work.to_raw() + 2;
+        let out = drive(
+            &mut sync,
+            &view,
+            Event::Headers {
+                session: 1,
+                bytes: shekyl_levin::ResponseHeaders {
+                    blobs: vec![first_pow, second_pow],
+                    tip_work: supplier_work,
+                    more: false,
+                }
+                .store()
+                .expect("the headers encode"),
+            },
+        );
+        assert!(
+            !out.iter()
+                .any(|command| matches!(command, Command::Close { .. })),
+            "the header reply closed the session: {out:?}"
+        );
+        assert!(
+            sync.contains_header(first),
+            "the announced block's parent did not enter T: {out:?}"
+        );
+        assert!(
+            sync.contains_header(second),
+            "the announced block did not enter T: {out:?}"
+        );
+        let star = sync.selected();
+        assert_eq!(star.hash, second, "H* is not the announced block");
+        assert_eq!(
+            star.work.to_raw(),
+            supplier_work,
+            "H* does not carry the work of both blocks"
+        );
+        let out = drive(&mut sync, &view, Event::Room { seats: 2 });
+        let bodies: Vec<_> = out
+            .iter()
+            .filter_map(|command| match command {
+                Command::RequestBodies {
+                    session, request, ..
+                } => Some((*session, request.hashes.clone())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            bodies,
+            vec![(1, vec![*first.as_bytes(), *second.as_bytes()])],
+            "the bodies of both blocks were not asked of the supplier: {out:?}"
+        );
+    });
 }
 
 /// The unsolicited proofs asked for when a child of the local tip is
