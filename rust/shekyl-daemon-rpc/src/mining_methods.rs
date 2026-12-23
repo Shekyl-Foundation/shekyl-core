@@ -28,6 +28,7 @@ use shekyl_units::{wire::AtomicUnitsString, AtomicUnits};
 
 use crate::chain_facts::{ChainFacts, FactsFault};
 use crate::handles::{DoorFacts, MiningFacts, MiningHandle};
+use crate::lane::Lane;
 use crate::mining_facts::{LocalOutcome, PopOutcome};
 
 /// The mining methods' diagnostic codes, each stated once.
@@ -125,16 +126,19 @@ pub fn block_template(mining: &dyn MiningFacts) -> Result<block::BlockTemplate, 
     })
 }
 
-/// Run `f` over the mining handle on a blocking thread: the miner's start
-/// spawns threads and its stop joins them, which may be mid-hash.
-async fn on_a_blocking_thread<T: Send + 'static>(
+/// Run `f` over the mining handle on the mining lane ([`crate::lane`]):
+/// the miner's start spawns threads and its stop joins them, which may be
+/// mid-hash. The caller awaits it and holds no thread the RPC's other
+/// methods share.
+async fn on_the_mining_lane<T: Send + 'static>(
     mining: &MiningHandle,
+    lane: &Lane,
     f: impl FnOnce(&dyn MiningFacts) -> Result<T, FactsFault> + Send + 'static,
 ) -> Result<T, RpcError> {
     let mining = std::sync::Arc::clone(mining);
-    tokio::task::spawn_blocking(move || f(&*mining))
+    lane.run(move || f(&*mining))
         .await
-        .map_err(|_| RpcError::from(FactsFault::Internal))?
+        .map_err(RpcError::from)?
         .map_err(RpcError::from)
 }
 
@@ -148,7 +152,11 @@ async fn on_a_blocking_thread<T: Send + 'static>(
 /// refusal: no address, already running, more threads than the host's
 /// parallelism, a one-permit host, a thread that did not start, a stopped
 /// node.
-pub async fn mine_start(mining: &MiningHandle, request: node::MineStart) -> Result<Done, RpcError> {
+pub async fn mine_start(
+    mining: &MiningHandle,
+    lane: &Lane,
+    request: node::MineStart,
+) -> Result<Done, RpcError> {
     let threads = match request.threads {
         node::Threads::Auto(_) => None,
         node::Threads::Count(count) => Some(
@@ -166,7 +174,7 @@ pub async fn mine_start(mining: &MiningHandle, request: node::MineStart) -> Resu
                 })?,
         ),
     };
-    on_a_blocking_thread(mining, move |mining| mining.start(threads))
+    on_the_mining_lane(mining, lane, move |mining| mining.start(threads))
         .await?
         .map_err(|refused| RpcError::new(ErrorClass::RefusedByMethod, refused))?;
     Ok(Done)
@@ -177,8 +185,8 @@ pub async fn mine_start(mining: &MiningHandle, request: node::MineStart) -> Resu
 /// # Errors
 ///
 /// `RefusedByMethod` when the miner was not running.
-pub async fn mine_stop(mining: &MiningHandle) -> Result<Done, RpcError> {
-    if !on_a_blocking_thread(mining, |mining| mining.stop()).await? {
+pub async fn mine_stop(mining: &MiningHandle, lane: &Lane) -> Result<Done, RpcError> {
+    if !on_the_mining_lane(mining, lane, |mining| mining.stop()).await? {
         return Err(RpcError::new(
             ErrorClass::RefusedByMethod,
             Diagnostic::new(codes::STOPPED, "the miner is not running"),
@@ -320,18 +328,23 @@ pub async fn block_submit(
 /// Stops, on drop, a miner `dev_block_generate` started: a call that is
 /// dropped mid-wait leaves no miner running. A caller that hangs up does
 /// not drop it ([`crate::hangup`]); a session whose key is revoked does. It
-/// is built inside the blocking start, so a call dropped while that start
-/// is still joining drops this when the start finishes, and the miner the
-/// start goes on to spawn is stopped. The stop can wait out one earlier hash on the join
-/// gate, so on a runtime it runs on a blocking thread, and the wait is
-/// detached: the gate, not this caller, joins.
-struct StartedMiner(Option<MiningHandle>);
+/// is built inside the start on the mining lane, so a call dropped while
+/// that start is still joining drops this when the start finishes, and the
+/// miner the start goes on to spawn is stopped. The stop can wait out one
+/// earlier hash on the join gate, so it runs on the mining lane, and the
+/// wait is detached: the lane, not this caller, waits.
+struct StartedMiner {
+    mining: Option<MiningHandle>,
+    lane: Lane,
+}
 
 impl StartedMiner {
-    /// Stop the miner now, on a blocking thread, and disarm the guard.
+    /// Stop the miner now, on the mining lane, and disarm the guard.
     async fn stop(mut self) -> Result<(), RpcError> {
-        match self.0.take() {
-            Some(mining) => on_a_blocking_thread(&mining, |mining| mining.stop().map(drop)).await,
+        match self.mining.take() {
+            Some(mining) => {
+                on_the_mining_lane(&mining, &self.lane, |mining| mining.stop().map(drop)).await
+            }
             None => Ok(()),
         }
     }
@@ -339,18 +352,14 @@ impl StartedMiner {
 
 impl Drop for StartedMiner {
     fn drop(&mut self) {
-        let Some(mining) = self.0.take() else {
+        let Some(mining) = self.mining.take() else {
             return;
         };
-        let stop = move || {
+        self.lane.detach(move || {
             if let Err(fault) = mining.stop() {
                 tracing::error!("dev_block_generate: the miner it started did not stop: {fault:?}");
             }
-        };
-        match tokio::runtime::Handle::try_current() {
-            Ok(runtime) => drop(runtime.spawn_blocking(stop)),
-            Err(_) => stop(),
-        }
+        });
     }
 }
 
@@ -392,6 +401,7 @@ impl Drop for StartedMiner {
 /// does not mine past its count.
 pub async fn dev_block_generate(
     mining: &MiningHandle,
+    lane: &Lane,
     door: &dyn DoorFacts,
     chain: &dyn ChainFacts,
     _armed: Armed,
@@ -420,19 +430,26 @@ pub async fn dev_block_generate(
                 .param("chain_height", start.to_raw().to_string()),
         ));
     };
-    // The guard is the blocking task's value. Dropping this call while
-    // `start_until` is still joining detaches that task; when it then
-    // spawns a miner, dropping the value stops it. A guard built after
-    // this await would never exist.
+    // The guard is the lane job's value. Dropping this call while
+    // `start_until` is still joining leaves that job running; when it then
+    // spawns a miner, the value nobody receives is dropped and stops it. A
+    // guard built after this await would never exist.
     let started = {
         let guard_mining = std::sync::Arc::clone(mining);
-        match on_a_blocking_thread(mining, move |facts| {
+        let guard_lane = lane.clone();
+        match on_the_mining_lane(mining, lane, move |facts| {
             // `mine.running` covers the target, so wait and leave that
             // miner running. Any other refusal, `mine.bound_short`
             // included, is returned: waiting would not move the tip.
             Ok(match facts.start_until(target)? {
-                Ok(()) => Ok(StartedMiner(Some(guard_mining))),
-                Err(running) if running.code == codes::RUNNING => Ok(StartedMiner(None)),
+                Ok(()) => Ok(StartedMiner {
+                    mining: Some(guard_mining),
+                    lane: guard_lane,
+                }),
+                Err(running) if running.code == codes::RUNNING => Ok(StartedMiner {
+                    mining: None,
+                    lane: guard_lane,
+                }),
                 Err(refused) => Err(refused),
             })
         })
@@ -464,7 +481,7 @@ pub async fn dev_block_generate(
     // that won the race below reports a failure for a block that connects a
     // moment later, and a caller that retries mines one more (CI on #1376:
     // the dialing regtest gate's node stood at 22 blocks for 21).
-    on_a_blocking_thread(mining, |mining| mining.found_answered()).await?;
+    on_the_mining_lane(mining, lane, |mining| mining.found_answered()).await?;
     let end = chain.chain_tip()?.chain_height;
     // The race above has two winners when the pass that connects the target
     // block also withdraws the job, and either can be polled first. The
@@ -525,6 +542,11 @@ pub async fn dev_chain_pop(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Lanes of the test's own, as the server starts them.
+    fn test_lanes() -> crate::lane::Lanes {
+        crate::lane::Lanes::start().expect("the lanes")
+    }
     use crate::handles::Handles;
     use crate::hangup::CallWatch;
     use shekyl_rpc_types::method::{admit_armed, Row};
@@ -554,12 +576,15 @@ mod tests {
             Err(ErrorClass::NotReady)
         );
         assert_eq!(
-            mine_stop(&handles.mining).await.map_err(class),
+            mine_stop(&handles.mining, &test_lanes().mining)
+                .await
+                .map_err(class),
             Err(ErrorClass::NotReady)
         );
         assert_eq!(
             mine_start(
                 &handles.mining,
+                &test_lanes().mining,
                 node::MineStart {
                     threads: node::Threads::Count(Count(1)),
                 }
@@ -726,10 +751,17 @@ mod tests {
     #[tokio::test]
     async fn generateblocks_waits_out_a_reason_that_clears_itself() {
         let mining: MiningHandle = std::sync::Arc::new(Starting::new());
-        let generated =
-            dev_block_generate(&mining, &Reached, &Genesis, armed(), count(1), &quiet())
-                .await
-                .expect("waited out, not refused");
+        let generated = dev_block_generate(
+            &mining,
+            &test_lanes().mining,
+            &Reached,
+            &Genesis,
+            armed(),
+            count(1),
+            &quiet(),
+        )
+        .await
+        .expect("waited out, not refused");
         // The double's chain holds genesis alone, so the tip is 0.
         assert_eq!(generated.height, Height(0));
     }
@@ -885,6 +917,7 @@ mod tests {
         let mining: MiningHandle = std::sync::Arc::new(WithdrawnAtOnce);
         let generated = dev_block_generate(
             &mining,
+            &test_lanes().mining,
             &Unwoken,
             &Grows::to(2),
             armed(),
@@ -897,6 +930,7 @@ mod tests {
         assert_eq!(generated.hash.len(), 1);
         let refused = dev_block_generate(
             &mining,
+            &test_lanes().mining,
             &Unwoken,
             &Grows::to(1),
             armed(),
@@ -920,7 +954,15 @@ mod tests {
         watch.stop();
         let refused = tokio::time::timeout(
             std::time::Duration::from_secs(5),
-            dev_block_generate(&mining, &Unwoken, &Genesis, armed(), count(3), &watch),
+            dev_block_generate(
+                &mining,
+                &test_lanes().mining,
+                &Unwoken,
+                &Genesis,
+                armed(),
+                count(3),
+                &watch,
+            ),
         )
         .await
         .expect("the stop ends the wait")
@@ -1019,9 +1061,17 @@ mod tests {
             connected: CHAIN_ONCE_CONNECTED,
             stopped: std::sync::atomic::AtomicBool::new(false),
         });
-        let generated = dev_block_generate(&mining, &Unwoken, &chain, armed(), count(1), &quiet())
-            .await
-            .expect("the delivered block connected before the verdict");
+        let generated = dev_block_generate(
+            &mining,
+            &test_lanes().mining,
+            &Unwoken,
+            &chain,
+            armed(),
+            count(1),
+            &quiet(),
+        )
+        .await
+        .expect("the delivered block connected before the verdict");
         assert_eq!(generated.height, Height(1), "the new tip, an ordinal");
         assert_eq!(generated.hash.len(), 1);
     }
@@ -1036,9 +1086,17 @@ mod tests {
     async fn generateblocks_starts_its_miner_until_the_target() {
         let starting = std::sync::Arc::new(Starting::new());
         let mining: MiningHandle = starting.clone();
-        dev_block_generate(&mining, &Reached, &Genesis, armed(), count(3), &quiet())
-            .await
-            .expect("generated");
+        dev_block_generate(
+            &mining,
+            &test_lanes().mining,
+            &Reached,
+            &Genesis,
+            armed(),
+            count(3),
+            &quiet(),
+        )
+        .await
+        .expect("generated");
         assert_eq!(
             *starting.until.lock().expect("until"),
             vec![shekyl_types::BlockHeight::from_raw(3)],
@@ -1118,17 +1176,24 @@ mod tests {
     #[tokio::test]
     async fn generateblocks_refuses_a_miner_bound_short_of_the_target() {
         let mining: MiningHandle = std::sync::Arc::new(ShortOfTarget);
-        let refused =
-            dev_block_generate(&mining, &Unreached, &Genesis, armed(), count(1), &quiet())
-                .await
-                .expect_err("a miner that cannot reach the target is refused");
+        let refused = dev_block_generate(
+            &mining,
+            &test_lanes().mining,
+            &Unreached,
+            &Genesis,
+            armed(),
+            count(1),
+            &quiet(),
+        )
+        .await
+        .expect_err("a miner that cannot reach the target is refused");
         assert_eq!(refused.class, ErrorClass::RefusedByMethod);
         assert_eq!(refused.diagnostic.code, codes::BOUND_SHORT);
     }
 
     /// `start_until` blocks until released. Dropping `dev_block_generate` while
-    /// it is there detaches the blocking task; the guard has to be that
-    /// task's value, or the miner it goes on to start is never stopped.
+    /// it is there leaves the lane's job running; the guard has to be that
+    /// job's value, or the miner it goes on to start is never stopped.
     struct HoldStart {
         entered: std::sync::Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>,
         release: std::sync::Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>,
@@ -1185,7 +1250,7 @@ mod tests {
 
     /// Dropping `dev_block_generate` while its start is still blocked stops the
     /// miner that start goes on to spawn. Red edit: build `StartedMiner`
-    /// after `on_a_blocking_thread` returns.
+    /// after `on_the_mining_lane` returns.
     #[tokio::test]
     async fn dropping_generateblocks_while_start_is_blocked_stops_the_miner() {
         let entered =
@@ -1198,10 +1263,22 @@ mod tests {
             release: std::sync::Arc::clone(&release),
             stops: std::sync::Arc::clone(&stops),
         });
+        // The server's lanes outlive the call, as the server's do.
+        let lanes = test_lanes();
         let call = tokio::spawn({
             let mining = std::sync::Arc::clone(&mining);
+            let lane = lanes.mining.clone();
             async move {
-                dev_block_generate(&mining, &Reached, &Genesis, armed(), count(1), &quiet()).await
+                dev_block_generate(
+                    &mining,
+                    &lane,
+                    &Reached,
+                    &Genesis,
+                    armed(),
+                    count(1),
+                    &quiet(),
+                )
+                .await
             }
         });
         let entered_wait = std::sync::Arc::clone(&entered);
@@ -1314,6 +1391,7 @@ mod tests {
         let handles = Handles::absent();
         let refused = mine_start(
             &handles.mining,
+            &test_lanes().mining,
             node::MineStart {
                 threads: node::Threads::Count(Count(0)),
             },
@@ -1329,10 +1407,17 @@ mod tests {
     #[tokio::test]
     async fn a_zero_count_is_refused_before_anything_is_read() {
         let mining: MiningHandle = std::sync::Arc::new(Starting::new());
-        let refused =
-            dev_block_generate(&mining, &Unreached, &Genesis, armed(), count(0), &quiet())
-                .await
-                .expect_err("a zero count");
+        let refused = dev_block_generate(
+            &mining,
+            &test_lanes().mining,
+            &Unreached,
+            &Genesis,
+            armed(),
+            count(0),
+            &quiet(),
+        )
+        .await
+        .expect_err("a zero count");
         assert_eq!(refused.class, ErrorClass::BadParams);
         assert_eq!(refused.diagnostic.code, codes::COUNT_ZERO);
     }

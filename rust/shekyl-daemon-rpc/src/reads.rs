@@ -32,7 +32,10 @@ use crate::methods::{
     bound_exceeded, codes, RpcFault, RESTRICTED_BLOCK_COUNT, RESTRICTED_BLOCK_HEADER_RANGE,
     RESTRICTED_SPENT_KEY_IMAGES_COUNT, RESTRICTED_TRANSACTIONS_COUNT,
 };
-use crate::read_facts::{ChainReadFacts, CoinbaseRange, PowAnswer, PowDecline, PowSeed, SpentAt};
+use crate::read_facts::{
+    BodySource, ChainReadFacts, CoinbaseRange, PoolBodies, PowAnswer, PowDecline, PowSeed,
+    ShownSpends, SpentAt,
+};
 use shekyl_chain_rules::{EmissionEpochFacts, EmissionEpochStanding};
 
 fn hash(bytes: [u8; 32]) -> HashHex {
@@ -392,6 +395,8 @@ fn first_output_index(read: &dyn ChainReadFacts, coinbase: TxHash) -> Result<Int
 ///
 /// The header and the block's bytes are one snapshot; the transactions'
 /// bodies are read by id, which a reorg between the two cannot make wrong.
+/// The pool is not asked: every transaction a block lists is the chain's,
+/// and one the chain does not hold is the store contradicting itself.
 ///
 /// # Errors
 ///
@@ -423,7 +428,7 @@ pub fn block_show(
         return Err(missing_block(&what, at.chain_height));
     };
     let ids: Vec<TxHash> = found.tx_hashes.clone();
-    let listed = read.transactions(&ids, PoolScope::Broadcast)?;
+    let listed = read.transactions(BodySource::Chain(&ids))?;
     let tx = ids
         .iter()
         .zip(listed.slots.iter())
@@ -573,7 +578,16 @@ pub const fn scope_for(host: bool) -> PoolScope {
     }
 }
 
+/// The one id `tx_show` asks the pool and the chain for.
+#[must_use]
+pub fn tx_show_id(request: &tx::TxQuery) -> TxHash {
+    TxHash::from_bytes(request.id.to_bytes())
+}
+
 /// `tx_show`: one transaction, or the archived state in its place.
+/// `pooled` is the pool's answer for [`tx_show_id`], as the caller may see
+/// the pool ([`scope_for`]). The chain snapshot begins when this runs, so
+/// the caller awaits `pooled` first.
 ///
 /// # Errors
 ///
@@ -583,10 +597,13 @@ pub const fn scope_for(host: bool) -> PoolScope {
 pub fn tx_show(
     read: &dyn ChainReadFacts,
     request: &tx::TxQuery,
-    host: bool,
+    pooled: &PoolBodies,
 ) -> Result<shared::OrArchived<tx::TxEntry>, RpcFault> {
-    let id = TxHash::from_bytes(request.id.to_bytes());
-    let gathered = read.transactions(&[id], scope_for(host))?;
+    let id = tx_show_id(request);
+    if pooled.ids() != [id] {
+        return Err(RpcFault::Facts(FactsFault::Inconsistent));
+    }
+    let gathered = read.transactions(BodySource::Pooled(pooled))?;
     let slot = gathered
         .slots
         .first()
@@ -605,18 +622,12 @@ pub fn tx_show(
     }
 }
 
-/// `tx_list`: transactions by id in request order. Each slot is the entry,
-/// the archived state, or `{"missing": null}` where the chain and the pool
-/// the caller may see hold none.
+/// The ids `tx_list` asks the pool and the chain for, in request order.
 ///
 /// # Errors
 ///
-/// `bound.tx` for a bounded caller over its cap; the facts' fault.
-pub fn tx_list(
-    read: &dyn ChainReadFacts,
-    request: &tx::TxListQuery,
-    host: bool,
-) -> Result<tx::TxList, RpcFault> {
+/// `bound.tx` for a bounded caller over its cap.
+pub fn tx_list_ids(request: &tx::TxListQuery, host: bool) -> Result<Vec<TxHash>, RpcFault> {
     if caller_bounded(host) && request.id.len() > RESTRICTED_TRANSACTIONS_COUNT {
         return Err(bound_exceeded(
             codes::BOUND_TX,
@@ -625,13 +636,30 @@ pub fn tx_list(
             request.id.len() as u64,
         ));
     }
-    let ids: Vec<TxHash> = request
+    Ok(request
         .id
         .iter()
         .map(|id| TxHash::from_bytes(id.to_bytes()))
-        .collect();
-    let gathered = read.transactions(&ids, scope_for(host))?;
-    Ok(ids
+        .collect())
+}
+
+/// `tx_list`: transactions by id in request order. Each slot is the entry,
+/// the archived state, or `{"missing": null}` where the chain and the pool
+/// the caller may see hold none. `pooled` is the pool's answer for
+/// [`tx_list_ids`], as the caller may see the pool ([`scope_for`]). The
+/// chain snapshot begins when this runs, so the caller awaits `pooled` first.
+///
+/// # Errors
+///
+/// The facts' fault.
+pub fn tx_list(
+    read: &dyn ChainReadFacts,
+    request: &tx::TxListQuery,
+    pooled: &PoolBodies,
+) -> Result<tx::TxList, RpcFault> {
+    let gathered = read.transactions(BodySource::Pooled(pooled))?;
+    Ok(pooled
+        .ids()
         .iter()
         .zip(gathered.slots.iter())
         .map(
@@ -646,17 +674,16 @@ pub fn tx_list(
         .collect())
 }
 
-/// `chain_spent`: where each key image is spent, in request order. A spend
-/// the caller may not see in the pool answers `unspent` (RT-O9.3).
+/// The key images `chain_spent` asks the pool and the chain about, in
+/// request order.
 ///
 /// # Errors
 ///
-/// `bound.key-image` for a bounded caller over its cap; the facts' fault.
-pub fn chain_spent(
-    read: &dyn ChainReadFacts,
+/// `bound.key-image` for a bounded caller over its cap.
+pub fn chain_spent_images(
     request: &chain::SpentQuery,
     host: bool,
-) -> Result<Vec<chain::Spent>, RpcFault> {
+) -> Result<Vec<KeyImage>, RpcFault> {
     if caller_bounded(host) && request.key_image.len() > RESTRICTED_SPENT_KEY_IMAGES_COUNT {
         return Err(bound_exceeded(
             codes::BOUND_KEY_IMAGE,
@@ -665,13 +692,28 @@ pub fn chain_spent(
             request.key_image.len() as u64,
         ));
     }
-    let images: Vec<KeyImage> = request
+    Ok(request
         .key_image
         .iter()
         .map(|image| KeyImage::from_bytes(image.to_bytes()))
-        .collect();
+        .collect())
+}
+
+/// `chain_spent`: where each image in `spends` ([`chain_spent_images`],
+/// then [`crate::handles::PoolFacts::spends`]) is spent, in request order.
+/// The chain snapshot begins when this runs, so the caller awaits `spends`
+/// first. A spend the pool does not show answers `unspent` unless the chain
+/// holds it (RT-O9.3).
+///
+/// # Errors
+///
+/// The facts' fault.
+pub fn chain_spent(
+    read: &dyn ChainReadFacts,
+    spends: &ShownSpends,
+) -> Result<Vec<chain::Spent>, RpcFault> {
     Ok(read
-        .key_images_spent(&images)?
+        .key_images_spent(spends)?
         .into_iter()
         .map(|spent| match spent {
             SpentAt::Unspent => chain::Spent::Unspent,

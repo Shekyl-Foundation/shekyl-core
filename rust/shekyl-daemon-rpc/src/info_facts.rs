@@ -158,10 +158,6 @@ pub struct PoolCounts {
 pub trait InfoFacts: Send + Sync {
     /// The chain at its tip. One chain state: see the module docs.
     fn chain(&self) -> Result<InfoChainFacts, FactsFault>;
-    /// The pool's population. With [`PoolScope::WithUnbroadcast`] both
-    /// counts are of one pool state, read at once; with
-    /// [`PoolScope::Broadcast`] the second is not counted at all.
-    fn pool_counts(&self, scope: PoolScope) -> Result<PoolCounts, FactsFault>;
     /// The chain store's size on disk, in bytes.
     ///
     /// # Errors

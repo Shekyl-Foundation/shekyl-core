@@ -24,14 +24,8 @@ async fn daemon_status_reads_the_chain_from_the_store_and_the_rest_from_the_node
     s.reopen(|path| {
         let store = Arc::new(open_store(path));
         let facts = facts_over(Arc::clone(&store), path, RULES);
-        let info = daemon_status(
-            &facts,
-            &facts,
-            Disclosure::FULL,
-            0,
-            tor_read(Disclosure::FULL),
-        )
-        .unwrap_or_else(|_| panic!("daemon_status"));
+        let info = status_through(&facts, Disclosure::FULL, tor_read(Disclosure::FULL))
+            .unwrap_or_else(|_| panic!("daemon_status"));
         assert_eq!(info.height.0, last.height.to_raw(), "the tip's height");
         assert_eq!(info.hash, hex(last.hash));
         assert!(info.synchronized);
@@ -76,14 +70,8 @@ async fn daemon_status_reads_the_chain_from_the_store_and_the_rest_from_the_node
             Some(0),
             "a full disclosure shows Status"
         );
-        let restricted = daemon_status(
-            &facts,
-            &facts,
-            Disclosure::VIEW,
-            0,
-            tor_read(Disclosure::VIEW),
-        )
-        .unwrap_or_else(|_| panic!("daemon_status"));
+        let restricted = status_through(&facts, Disclosure::VIEW, tor_read(Disclosure::VIEW))
+            .unwrap_or_else(|_| panic!("daemon_status"));
         assert!(restricted.alt_count.is_withheld(), "Status is withheld");
         assert!(restricted.connector.is_withheld(), "Peers is withheld");
         drop(facts);
@@ -124,27 +112,15 @@ async fn daemon_status_reports_the_hashers_live_caches_to_status_alone() {
     s.reopen(|path| {
         let store = Arc::new(open_store(path));
         let facts = facts_with_hasher(Arc::clone(&store), path, RULES, own.hasher.clone());
-        let full = daemon_status(
-            &facts,
-            &facts,
-            Disclosure::FULL,
-            0,
-            tor_read(Disclosure::FULL),
-        )
-        .unwrap_or_else(|_| panic!("daemon_status"));
+        let full = status_through(&facts, Disclosure::FULL, tor_read(Disclosure::FULL))
+            .unwrap_or_else(|_| panic!("daemon_status"));
         assert_eq!(
             full.randomx_cache_places.shown().map(|count| count.0),
             Some(2),
             "a status call while the hasher holds two caches reports 2"
         );
-        let restricted = daemon_status(
-            &facts,
-            &facts,
-            Disclosure::VIEW,
-            0,
-            tor_read(Disclosure::VIEW),
-        )
-        .unwrap_or_else(|_| panic!("daemon_status"));
+        let restricted = status_through(&facts, Disclosure::VIEW, tor_read(Disclosure::VIEW))
+            .unwrap_or_else(|_| panic!("daemon_status"));
         assert!(
             restricted.randomx_cache_places.is_withheld(),
             "a caller without `status` gets no part"

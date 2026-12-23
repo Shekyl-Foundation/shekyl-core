@@ -137,7 +137,7 @@ impl InstalledPool {
 /// free and the carried transactions' proofs run, then the offers waiting.
 pub(crate) struct Busy {
     _permits: Vec<shekyl_processor_budget::testing::HeldElsewhere>,
-    _carried: std::sync::mpsc::Receiver<shekyl_mempool::owner::CarriedAnswer>,
+    _carried: shekyl_mempool::owner::Awaited<shekyl_mempool::owner::CarriedAnswer>,
 }
 
 impl Drop for InstalledPool {
