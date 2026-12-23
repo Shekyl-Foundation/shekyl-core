@@ -4667,7 +4667,7 @@ these are numbered in discovery order, which is not document order):
 
 | ID | Invariant | Defined | Acceptance |
 | --- | --- | --- | --- |
-| **CV-1** | repointing a channel discards the in-flight remainder | §20.5 | item 2 |
+| **CV-1** | repointing a channel discards the in-flight remainder. **RETIRED 2026-12-22 (§42.6)** | §20.5 | item 2 |
 | **CV-2** | an empty slot emits no covert send at that index and shifts no other | §20.3 | item 3 |
 | **CV-3** | an armed covert deadline survives wakes it did not cause | §20.2a | item 9 |
 | **CV-4** | the covert schedule is payload-blind — *when* never depends on *what* | §20.2 | item 10 |
@@ -5300,6 +5300,9 @@ own witness *in this round*, written before the code moves:
 > **CV-1.** Repointing a covert channel discards any in-flight message remainder.
 > A real message interrupted by a repoint is restarted from its first fragment or
 > dropped — never resumed.
+>
+> *(RETIRED 2026-12-22, §42.6: a rebind waits a fixed grace and a message
+> finishes on the session it started on.)*
 
 **Witnessed 2026-07-29**, after part B and deliberately not before:
 `noise_repoint_discards_in_flight_remainder`
@@ -9069,6 +9072,43 @@ fall-through**.
 4. **CV-4 is unaffected** — the schedule still cannot consult the queue, and
    restricting *which* class enters the queue is not the schedule reacting to
    its contents.
+
+### 42.6 Retired with the session on cells (Rick, 2026-12-22)
+
+Link layer slice 3 puts every session on the link layer's cells
+([`WIRE_SIZE_SYSTEM.md`](WIRE_SIZE_SYSTEM.md), `WSZ-8` step 3). Two things
+this document set are retired by it.
+
+1. **CV-1, "a repoint restarts the message and never resumes it", is
+   retired.** Its restart sent the head of a message to two peers. On cells
+   a session admits one unfinished message a command, so a run abandoned
+   mid-message would also close its session. What stands in its place:
+   - A rebind takes effect a fixed grace after the epoch roll, in flight
+     or not. The grace is the carrier's longest run, the windows a stem
+     notice within its cap takes (8 at `carrier::WINDOW_BYTES`).
+   - During the grace the old peer keeps getting a window at every tick:
+     the message in flight finishes there, and dummies fill the rest. So a
+     rebind looks the same on the wire whether or not a message was in
+     flight.
+   - No new message starts on a channel during its grace. Queued messages
+     wait for the new binding. An unbind takes the same grace.
+   - A window the session refuses is sent again at the next tick under the
+     same id. A message restarts, under a new id, only when its session is
+     gone.
+   - The cost is one grace of waiting at a rebind, about 40 s at the
+     provisioned cadence. An epoch must afford a grace and a full run.
+   - Rejected: an abort flag on the wire.
+
+   The code and its tests are `rust/shekyl-relay/src/noise_queue/`. CV-2,
+   CV-3 and CV-4 stand.
+2. **The fragment train's class rule is retired** (`PWD-B12`'s divergences
+   10 and 11 in `rust/shekyl-levin/src/lib.rs`: one bucket of the noise
+   class claims at most a transaction notice and its header, and a train
+   carries a transaction notice). A stem is its own command, 2019, sent by
+   the carrier one window at a time as that message's cells, and its cap is
+   `CAP_STEM_TRANSACTION`. No session reads a fragment train. The Levin
+   reader that held the two rules is deleted with the fragment code
+   (`WSZ-8` step 3, the deletions).
 
 ## 43. Three corrections the configuration-B deletion forces on the F-7 unit
 

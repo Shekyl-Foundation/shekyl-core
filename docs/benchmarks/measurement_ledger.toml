@@ -2540,7 +2540,7 @@ measured_by = ["BA-T52"]
 status = "unmeasured"
 compiler_built = false
 compiler_independent_reason = "The bytes a second the slowest honest Tor link carries: set by the link and the Tor network, not by codegen."
-carrier = "BA-T52. PROVISIONAL (2026-12-22): starts at chain sync's 8 KiB/s and is no longer held equal to it. It is the link's rate, not one message's: open messages take byte-fair turns (WSZ-7), so each of the N = K + R a link carries gets an N-th, and the run reads the link with N open over the managed Tor. Owner: the link layer."
+carrier = "BA-T52. PROVISIONAL (2026-12-22): starts at chain sync's 8 KiB/s and is no longer held equal to it. It is the link's rate, not one message's: open messages take byte-fair turns (WSZ-7), so each of the N = K + R a link carries gets an N-th, and the run reads the link with N open over the managed Tor. This node's own sender is held to the same figure: with a backlog it must never send below this rate, or this node misses other nodes' deadlines. That is a const assertion against the speed-up curve's figures once they exist (CBS-E5, the send scheduler, WSZ-8 step 3); until then this row carries it. Owner: the link layer."
 path_set = "link-deadlines"
 disposition = "floor"
 

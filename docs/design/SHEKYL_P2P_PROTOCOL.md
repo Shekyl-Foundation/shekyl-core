@@ -4035,7 +4035,7 @@ checkable against the release plan rather than against a benchmark.
 **RULED: `NOTIFY_NEW_BLOCK` (2001) is deleted; command 2008 is the sole block
 path.** The surviving identifiers are `NOTIFY_NEW_COMPACT_BLOCK` (2008) and
 `NOTIFY_REQUEST_COMPACT_MISSING_TX` (2009). `FLUFFY` collides with Dandelion++
-stem/fluff (`dandelionpp_fluff` on 2002) and names a Monero rollout this chain
+stem/fluff (2002 is the fluff notice and 2019 the stem notice) and names a Monero rollout this chain
 has no history of. Compact, not "just block": 2008 is header-first (relay
 clears `b.txs`); full blocks still travel on `NOTIFY_RESPONSE_GET_OBJECTS`
 (2004) during sync. Command ids are unchanged.
@@ -4150,6 +4150,7 @@ is not a table of constants.**
 | `NOTIFY_NEW_BUNDLE` (2015) | — (new: `SO-D12` 4b, 2026-11-09) | The packet. A bundle relayed between queues (`ARCHIVAL_SERVE_CREDIT_SPEC.md` §7.5, `SCS-P25`): `reference` (`BundleRef::encode`, `76 + ⌈count / 8⌉` bytes with its support bitmap) and `body` (`3,193 + 1,397 ×` set bits). The body's length grows with the count cap `⌊9·D / SEB⌋ + 1` (§7.4), and `D` is chain state with no compile-time bound, so the ingress bound is the packet and the receiver refuses any body whose length its own reference does not fix (`BundleRef::accept_body`) |
 | `NOTIFY_REQUEST_BUNDLE_BODIES` (2016) | — (new) | `hash_list_request_len("hashes", 500)` = 16,020 bytes: `hashes`, prunable hashes as one POD blob. One request names at most one block's references, a section holds at most `W₂` of them (CEN-J31), and `W₂ ≤ W2_MAX_DEFENSIBLE_BLOCKS` (500) on every rule set `ArchivalParams::validate` admits; `MAX_BUNDLE_BODY_REQUEST_COUNT` is pinned to it by test |
 | `NOTIFY_RESPONSE_BUNDLE_BODIES` (2017) | — (new) | The packet. `bodies`, an object array of `{hash, body}` in the order asked; a hash not held, or deferred by the byte budget, is absent. The first held body is sent whatever its size and the rest under `BODIES_RESPONSE_BYTES`, counting each body's own bytes (2014 counts its bodies as encoded). The asker accepts a body only for a hash it asked, once, at the length its reference fixes, and on hash equality; any other answer closes the session. **The asker (the switch's C3):** a node asks 2016 for a block whose section names bodies it was not sent — 2008 carries references only, and a 2014 server sends the bodies it holds — after answering what its own body store holds. The block waits, unoffered and unjudged (`shekyl-chain-sync` `runs/awaiting.rs`), bounded in count, `AWAITING_PER_SESSION` = 4 per session and `AWAITING_TOTAL` = 16 in all (a new wait past either drops the oldest), and in age, `AWAITING_AGE` = 30 s (an expired wait is dropped, not refused); all three are `Assumption`s, written down and not measured. Each waiting entry pins one block body, so the set holds at most sixteen. A session that announced the block and answers with nothing is closed (`SCS-P27`: a relayer serves the bodies of the blocks it relays); one asked because it served the block in a 2014 is not. An expired wait closes nobody: a 2017 that does not come closes its session by the link layer's reply deadline alone (`ARCHIVAL_SERVE_CREDIT_SPEC.md` §7.5, amended 2026-12-22). A 2017 is matched to its 2016 by request id |
+| `NOTIFY_STEM_TRANSACTION` (2019) | — (new, 2026-12-22) | **Derived** — `CAP_STEM_TRANSACTION` = `stem_transaction_len(TX_WEIGHT_LIMIT)`: one transaction at the weight limit in the notice's own encoding (`rust/shekyl-levin/src/payload/notifies.rs`). A pool admits no transaction over that weight and a transaction's weight is never under its size, so nothing a node may stem is refused for size. `tx`, one opaque blob. Every Dandelion++ stem travels as this command and 2002 is the fluff notice only: an arrival's kind is its command, and 2002's inherited `dandelionpp_fluff` member is deleted (Rick, 2026-12-22; `WIRE_SIZE_SYSTEM.md` `WSZ-6`). The relay's carrier sends it one window at a time, and its longest run is the windows this cap takes |
 
 > **The block-carrying commands cannot take a static cap, and this is the
 > finding, not a gap in the round.** A block's maximum weight is
@@ -4455,6 +4456,10 @@ an owner if no row names it (rule 22).
   command admits. Each refusal has its own error and its own close
   cause (`InnerMessageOversize`, `FragmentTrainOverrun`,
   `InnerMessageNotDispatch`; `P2P_TRANSPORT_LAYER.md` D12).
+  **Retired 2026-12-22:** a session reads the link layer's cells and no
+  fragment train, so these three causes and the class rule below close
+  nothing (`P2P_TRANSPORT_LAYER.md` D12, amended 2026-12-22;
+  `DAEMON_RELAY_PRIVACY.md` §42.6).
 - **The noise / fragment class: IMPLEMENTED 2026-11-21 (Rick's ruling of
   2026-11-20).** A bucket with neither the request nor the response flag is a
   dummy or a piece of a transaction notice, and nothing else. One such bucket

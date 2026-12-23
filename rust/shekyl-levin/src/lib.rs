@@ -137,7 +137,8 @@
 //!    appended every fragment, padding included, up to the packet limit. Unreachable for a conforming
 //!    sender: [`fragmented_notify`] cuts the inner message into equal
 //!    bodies and pads only the last, so every earlier fragment ends short
-//!    of the inner message's end. One bucket is bounded by entry 10.
+//!    of the inner message's end. One bucket is bounded by
+//!    [`CAP_NOISE_CLASS`].
 //! 9. **inner dispatch class** (PWD-B12, 2026-11-20) — a reassembled inner
 //!    message must be a request or a response. An inner header that sets
 //!    neither `Q` nor `S` is refused when it is read
@@ -146,20 +147,12 @@
 //!    notification of whatever command its header named. Unreachable
 //!    for a conforming sender: the inner message of a train is a
 //!    [`notify`] bucket, which sets `Q`.
-//! 10. **class cap** (PWD-B12, 2026-11-21) — one bucket of the noise /
-//!     fragment class (a dummy, or one fragment) claims at most
-//!     [`CAP_NOISE_CLASS`]: a transaction notice of one largest transaction
-//!     and its inner header ([`Error::OversizePacket`]). The inherited
-//!     reader bounded such a bucket by the packet limit alone, so one
-//!     header could make a session wait on 100 MB. Unreachable for a
-//!     conforming sender: a dummy and a fragment are both the sender's
-//!     noise size, far below a notice.
-//! 11. **train carries a transaction notice** (PWD-B12, 2026-11-21) — a
-//!     reassembled inner message must be the transaction notice
-//!     ([`Error::InnerNotTransactionNotice`]), judged when the inner header
-//!     is read. The inherited reader reassembled any command. Unreachable
-//!     for a conforming sender: only transaction notices are cut into
-//!     trains.
+//! 10. *Retired 2026-12-22* (the class cap). No session reads this
+//!     crate's fragment train: a session reads the link layer's cells, and
+//!     a stem is its own command (2019) under its own cap
+//!     (`DAEMON_RELAY_PRIVACY.md` §42.6). The number is not reused.
+//! 11. *Retired 2026-12-22* (a train carries a transaction notice), with
+//!     entry 10 and for the same reason. The number is not reused.
 
 mod error;
 mod fragment;

@@ -2000,6 +2000,21 @@ code's table is the source; it also carries
 `NetworkMismatch` (18) and `InvokeTimeout` (19), which
 `P2P_3_REMNANT_CUTOVER_BRIEF.md` F5 records.
 
+**Amended 2026-12-22 (the session on cells, `WIRE_SIZE_SYSTEM.md` `WSZ-8`
+step 3).** Kinds 20 to 23 are retired: a session reads the link layer's
+cells, which have no fragment trains, so nothing closes under them. Kind 24
+(`RefillUnasked`, the pool refill's close for an answer nobody asked for) is
+retired: a refill answer is a reply matched to its request by id, and the
+link layer refuses a reply to no open request as it does any other, with
+`SessionRefused`. A retired number is not given out again. `InvokeTimeout`
+(19) is a request whose reply did not arrive within the link layer's
+deadline for it, whatever the command. `FramingMismatch` (25) is added, in
+the third row: the first bytes a peer sent on an accepted connection are not
+a cell of this wire, as a node on the earlier framing's are. It is this
+node's own close, judged against nobody: the peer is not banned and not
+scored for it. `SessionRefused` is again the one kind in the
+session-refusal class.
+
 This table is a requirement of the transport layer. It is not implemented
 on the pipe. A failure an operator can act on is one of these values
 (rule 82), not a generic drop. On the overlays that is

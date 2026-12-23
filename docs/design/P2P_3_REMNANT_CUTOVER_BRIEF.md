@@ -370,12 +370,14 @@ earliest of the session's live deadlines:
 | Deadline | Armed | Fires |
 | --- | --- | --- |
 | handshake | inbound, at adoption; `handshake_within` | close, `LevinHandshakeTimeout` (as built 2026-11-05, F5; ~~`SessionRefused`~~ is the bucket-shape refusal, not the deadline) |
-| invoke | at each request sent (1001 outbound, 1002); `INVOKE_TIMEOUT` = 120 s, the Levin handler's `LEVIN_DEFAULT_TIMEOUT_PRECONDITION` kept | close, `InvokeTimeout` |
+| invoke | **Amended 2026-12-22:** the session layer keeps no invoke deadline. Every request, of any command, has the link layer's reply deadline, sized by what the reply may carry (`WIRE_SIZE_SYSTEM.md` `WSZ-5`); it pauses while an owner holds a delivered message | close, `InvokeTimeout` |
 | timed sync | at establishment and after each of this session's own 1002 responses; the draw below | send a 1002 request with our `CORE_SYNC_DATA`, arm the invoke deadline |
 
 One invoke is outstanding per session at a time: the session layer never
 sends a 1002 while one is pending, and a response (S flag) with no
-pending invoke is a form failure.
+pending invoke is a form failure. **Amended 2026-12-22:** on cells the
+request table gives 1002 one place a session, and a reply to no open
+request is the link layer's form failure.
 
 **The timed-sync draw (PWD-B2).** Per session, independently:
 `min + U(0, jitter)`, re-drawn only when this session's own 1002 fires,
