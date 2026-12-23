@@ -61,6 +61,7 @@ fn state_with(shard_view: ShardViewHandle) -> Arc<AppState> {
         hash_budget: Arc::new(HashBudget::new(Instant::now())),
         coinbase_reads: Arc::new(Semaphore::new(1)),
         channel: None,
+        lanes: crate::lane::Lanes::start().expect("the lanes"),
     })
 }
 
@@ -653,3 +654,6 @@ async fn an_unparseable_hash_is_a_params_refusal() {
 
 #[path = "submit_queue_tests.rs"]
 mod submit_queue_tests;
+
+#[path = "shared_thread_tests.rs"]
+mod shared_thread_tests;

@@ -96,6 +96,7 @@ pub mod info;
 pub mod info_facts;
 #[cfg(test)]
 mod installed_pool_tests;
+pub mod lane;
 mod listener_http;
 pub mod methods;
 pub mod middleware;

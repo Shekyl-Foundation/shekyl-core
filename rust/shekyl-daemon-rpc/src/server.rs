@@ -73,6 +73,10 @@ pub struct AppState {
     /// sessions (`crate::channel`). `None` serves the enrollment methods as
     /// not ready.
     pub channel: Option<Arc<crate::channel::Channel>>,
+    /// The lanes the calls that wait on another owner run on, never the
+    /// runtime's one blocking thread ([`crate::lane`]). One set per
+    /// server, shared by every listener.
+    pub lanes: crate::lane::Lanes,
 }
 
 pub struct ServerConfig {
@@ -267,6 +271,7 @@ pub async fn serve_listeners(
     let conn_tracker = ConnTracker::new(config.conn_limits);
     let hash_budget = Arc::new(HashBudget::new(Instant::now()));
     let coinbase_reads = Arc::new(Semaphore::new(1));
+    let lanes = crate::lane::Lanes::start()?;
     let state_for = || {
         Arc::new(AppState {
             conn_tracker: conn_tracker.clone(),
@@ -277,6 +282,7 @@ pub async fn serve_listeners(
             hash_budget: Arc::clone(&hash_budget),
             coinbase_reads: Arc::clone(&coinbase_reads),
             channel: config.channel.clone(),
+            lanes: lanes.clone(),
         })
     };
     // Surface the CORS posture at startup. Default-deny is intentional (a

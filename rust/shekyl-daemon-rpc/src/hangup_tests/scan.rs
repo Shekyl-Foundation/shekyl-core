@@ -12,7 +12,7 @@ use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
 
 use serde_json::{json, Value};
-use shekyl_types::{BlockHash, BlockHeight, KeyImage, PCanonicalId, TxHash};
+use shekyl_types::{BlockHash, BlockHeight, PCanonicalId, TxHash};
 use tokio::io::AsyncReadExt;
 
 use super::{ask, connections_come_to, serve_app, SOON};
@@ -21,9 +21,7 @@ use crate::chain_facts::{
     BlockAt, BlockHashAt, BlockHeaderAt, BlockLookup, ChainFacts, ChainTip, DaemonIdentity,
     FactsFault, FeeEstimate,
 };
-use crate::info_facts::{
-    InfoChainFacts, InfoFacts, InfoStatusFacts, PeerFacts, PoolCounts, PoolScope, SessionCounts,
-};
+use crate::info_facts::{InfoChainFacts, InfoFacts, InfoStatusFacts, PeerFacts, SessionCounts};
 use crate::read_facts::{
     AltChainFacts, BlocksAt, ChainReadFacts, ClaimSource, CoinbaseRange, CoinbaseSum,
     CurveTreeFacts, PowAnswer, PowSeed, ShardCoverage, SpentAt, TransactionsAt,
@@ -78,10 +76,6 @@ impl InfoFacts for HeldScan {
         Err(FactsFault::NotReady)
     }
 
-    fn pool_counts(&self, _scope: PoolScope) -> Result<PoolCounts, FactsFault> {
-        Err(FactsFault::NotReady)
-    }
-
     fn store_size(&self) -> Result<u64, FactsFault> {
         Err(FactsFault::NotReady)
     }
@@ -102,8 +96,7 @@ impl InfoFacts for HeldScan {
 impl ChainReadFacts for HeldScan {
     fn transactions(
         &self,
-        _ids: &[TxHash],
-        _scope: PoolScope,
+        _source: crate::read_facts::BodySource<'_>,
     ) -> Result<TransactionsAt, FactsFault> {
         Err(FactsFault::NotReady)
     }
@@ -116,7 +109,10 @@ impl ChainReadFacts for HeldScan {
         Err(FactsFault::NotReady)
     }
 
-    fn key_images_spent(&self, _key_images: &[KeyImage]) -> Result<Vec<SpentAt>, FactsFault> {
+    fn key_images_spent(
+        &self,
+        _spends: &crate::read_facts::ShownSpends,
+    ) -> Result<Vec<SpentAt>, FactsFault> {
         Err(FactsFault::NotReady)
     }
 

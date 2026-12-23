@@ -12,7 +12,7 @@
 //! ([`OnCopy::proofs_run`]); an answer comes after its proofs, so a count
 //! read after the answer includes them.
 
-use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::sync::mpsc::{self, TryRecvError};
 use std::sync::{Arc, Mutex};
 
 use shekyl_chain_rules::CenRow;
@@ -408,7 +408,7 @@ struct ReadAndPause {
     answer: mpsc::Sender<Answer>,
     operator: OperatorDoor,
     node: NodeDoor,
-    read: Arc<Mutex<Option<Receiver<PoolRead>>>>,
+    read: Arc<Mutex<Option<shekyl_mempool::owner::Awaited<PoolRead>>>>,
 }
 
 impl OfferReply for ReadAndPause {

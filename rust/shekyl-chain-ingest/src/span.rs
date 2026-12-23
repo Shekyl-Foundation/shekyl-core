@@ -1071,7 +1071,7 @@ where
     let Some(wait) = node.carried(bodies) else {
         return;
     };
-    let Some(answer) = super::ask(wait).await else {
+    let Some(answer) = wait.await else {
         return;
     };
     match carried_outcome(answer) {

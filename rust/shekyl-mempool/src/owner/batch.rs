@@ -76,7 +76,11 @@ struct Placed {
 impl Owner {
     /// Bodies a block returned or listed. Their proofs go to the workers on
     /// the chain's lane, and the pool offers them when all are back.
-    pub(super) fn start_carried(&mut self, bodies: Vec<Transaction>, reply: Sender<CarriedAnswer>) {
+    pub(super) fn start_carried(
+        &mut self,
+        bodies: Vec<Transaction>,
+        reply: futures_channel::oneshot::Sender<CarriedAnswer>,
+    ) {
         if bodies.is_empty() {
             let _gone = reply.send(CarriedAnswer {
                 offers: Offers {
@@ -128,7 +132,10 @@ impl Owner {
     /// The round's proofs are back. A body the chain could not be read for
     /// is parked and named. The rest are offered, and a tip that moved
     /// under one parks that one too.
-    fn finish_carried(&mut self, batch: ProofBatch<Sender<CarriedAnswer>>) {
+    fn finish_carried(
+        &mut self,
+        batch: ProofBatch<futures_channel::oneshot::Sender<CarriedAnswer>>,
+    ) {
         let ProofBatch { bodies, finish, .. } = batch;
         let mut prepared = Vec::new();
         let mut parked = Vec::new();

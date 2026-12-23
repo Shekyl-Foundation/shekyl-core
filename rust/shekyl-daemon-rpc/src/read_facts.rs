@@ -25,6 +25,7 @@ use shekyl_types::{
 use shekyl_units::AtomicUnits;
 
 use crate::chain_facts::FactsFault;
+use crate::store_facts::PoolBody;
 
 /// One alternative chain: a tip no alt block extends, and every alt block
 /// below it, down to the first block that names a parent the alt table does
@@ -248,6 +249,97 @@ pub struct TransactionsAt {
     pub chain_height: u64,
 }
 
+/// The bodies [`crate::handles::PoolFacts::bodies`] answered with, one per
+/// id, in the order asked. The chain snapshot that takes this begins after
+/// the pool has answered: the value does not exist until that answer does.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PoolBodies {
+    ids: Vec<TxHash>,
+    bodies: Vec<Option<PoolBody>>,
+}
+
+impl PoolBodies {
+    /// `bodies[i]` is the pool's answer for `ids[i]`.
+    ///
+    /// # Errors
+    ///
+    /// [`FactsFault::Inconsistent`] when the two lists differ in length.
+    pub fn of(ids: Vec<TxHash>, bodies: Vec<Option<PoolBody>>) -> Result<Self, FactsFault> {
+        if ids.len() != bodies.len() {
+            return Err(FactsFault::Inconsistent);
+        }
+        Ok(Self { ids, bodies })
+    }
+
+    /// The ids, in the order asked.
+    #[must_use]
+    pub fn ids(&self) -> &[TxHash] {
+        &self.ids
+    }
+
+    /// The body at `at`, when `at` is in range.
+    #[must_use]
+    pub fn body_at(&self, at: usize) -> Option<&Option<PoolBody>> {
+        self.bodies.get(at)
+    }
+}
+
+/// Where the chain read looks for each transaction.
+pub enum BodySource<'a> {
+    /// The pool answered first. A transaction the chain does not hold is
+    /// this answer.
+    Pooled(&'a PoolBodies),
+    /// A block lists these transactions. The pool is not a source: one the
+    /// chain does not hold is the store contradicting the block.
+    Chain(&'a [TxHash]),
+}
+
+impl BodySource<'_> {
+    /// The ids this read asks the chain for, in order.
+    #[must_use]
+    pub fn ids(&self) -> &[TxHash] {
+        match self {
+            Self::Pooled(bodies) => bodies.ids(),
+            Self::Chain(ids) => ids,
+        }
+    }
+}
+
+/// Whether the pool shows a spend of each asked key image, in order.
+/// [`crate::handles::PoolFacts::spends`] is what builds one. The chain
+/// snapshot that takes this begins after the pool has answered.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ShownSpends {
+    images: Vec<KeyImage>,
+    in_pool: Vec<bool>,
+}
+
+impl ShownSpends {
+    /// `in_pool[i]` is whether the pool shows a spend of `images[i]`.
+    ///
+    /// # Errors
+    ///
+    /// [`FactsFault::Inconsistent`] when the two lists differ in length.
+    pub fn of(images: Vec<KeyImage>, in_pool: Vec<bool>) -> Result<Self, FactsFault> {
+        if images.len() != in_pool.len() {
+            return Err(FactsFault::Inconsistent);
+        }
+        Ok(Self { images, in_pool })
+    }
+
+    /// The images, in the order asked.
+    #[must_use]
+    pub fn images(&self) -> &[KeyImage] {
+        &self.images
+    }
+
+    /// The pool's answer, in the same order as [`Self::images`].
+    #[must_use]
+    pub fn in_pool(&self) -> &[bool] {
+        &self.in_pool
+    }
+}
+
 /// Where a key image is spent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SpentAt {
@@ -272,19 +364,16 @@ pub trait ChainReadFacts: Send + Sync {
     /// record.
     fn blocks_by_height(&self, heights: &[BlockHeight]) -> Result<BlocksAt, FactsFault>;
 
-    /// Each of `ids` from the chain, or else from the pool as `scope` may
-    /// see it, or missed (`tx_list`). The pool is read before the
-    /// chain's snapshot is begun, so a transaction mined between the two is
+    /// Each id in `source` from the chain, or else from the pool when
+    /// `source` is [`BodySource::Pooled`], or missed. A pooled source is
+    /// the pool's answer ([`PoolBodies`]), so this call's snapshot begins
+    /// after that answer exists. A transaction mined between the two is
     /// found in the chain.
     ///
     /// # Errors
     ///
     /// [`FactsFault::NotReady`] on an empty store; the store's faults.
-    fn transactions(
-        &self,
-        ids: &[TxHash],
-        scope: crate::info_facts::PoolScope,
-    ) -> Result<TransactionsAt, FactsFault>;
+    fn transactions(&self, source: BodySource<'_>) -> Result<TransactionsAt, FactsFault>;
 
     /// The global output indices of the transaction `txid`'s outputs, in
     /// `vout` order; `None` when the chain does not hold it
@@ -295,12 +384,15 @@ pub trait ChainReadFacts: Send + Sync {
     /// The store's faults.
     fn output_indices(&self, txid: &TxHash) -> Result<Option<Vec<u64>>, FactsFault>;
 
-    /// Where each of `key_images` is spent, in order (`chain_spent`).
+    /// Where each image in `spends` is spent, in order (`chain_spent`).
+    /// `spends` is the pool's answer ([`ShownSpends`]), so this call's
+    /// snapshot begins after that answer exists. Read the other way, a
+    /// block that connects between the two leaves the image in neither.
     ///
     /// # Errors
     ///
-    /// The store's faults; the pool's.
-    fn key_images_spent(&self, key_images: &[KeyImage]) -> Result<Vec<SpentAt>, FactsFault>;
+    /// The store's faults.
+    fn key_images_spent(&self, spends: &ShownSpends) -> Result<Vec<SpentAt>, FactsFault>;
 
     /// Every alt block's identity, in the alt table's key order.
     ///
@@ -347,7 +439,8 @@ pub trait ChainReadFacts: Send + Sync {
     /// **Inside the loan**, `pay` is called once, then the hash runs under
     /// one permit. So a caller pays only for a seed that was granted, and
     /// before the hash; `pay` returning `false` is [`PowAnswer::Unpaid`]
-    /// and nothing is hashed.
+    /// and nothing is hashed. The wait for the permit blocks: the RPC runs
+    /// it on its pow lane ([`crate::lane::Lanes::pow`]).
     ///
     /// # Errors
     ///

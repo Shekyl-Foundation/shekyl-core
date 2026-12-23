@@ -47,7 +47,7 @@ use shekyl_units::wire::AtomicUnitsString;
 use shekyl_rpc_types::method::{Grant, GrantSet, Preset};
 
 use crate::chain_facts::{ChainFacts, FactsFault};
-use crate::info_facts::{InfoFacts, PeerFacts, PoolScope};
+use crate::info_facts::{InfoFacts, PeerFacts, PoolCounts, PoolScope};
 use crate::methods::{RpcFault, StoreFault};
 use crate::tor_facts::TorRead;
 use shekyl_tor_status::TorStatus;
@@ -136,13 +136,26 @@ fn shown<T>(on: bool, value: T) -> Withheld<T> {
     }
 }
 
+/// The pool counts `daemon_status` is given for `disclosure`: the host is
+/// told how many entries the node holds and has not made public, and no
+/// one else is, so for anyone else that count is not made.
+#[must_use]
+pub const fn pool_scope(disclosure: Disclosure) -> PoolScope {
+    if disclosure.host {
+        PoolScope::WithUnbroadcast
+    } else {
+        PoolScope::Broadcast
+    }
+}
+
 /// `daemon_status`: the node's state, each part to a caller its grant
 /// admits (`RPC_CHANNEL.md` §6.1). A part the caller is not shown is absent
 /// and none of its reads is made (RK-D24), so a failure in one cannot
 /// refuse a caller who was never going to be told it.
 ///
 /// `rpc_connections` is this server's live connection count, which the
-/// transport owns.
+/// transport owns. `pool` is the pool's counts for [`pool_scope`], which
+/// the caller awaits from the pool's owner before the chain is read.
 ///
 /// # Errors
 ///
@@ -156,6 +169,7 @@ pub fn daemon_status(
     disclosure: Disclosure,
     rpc_connections: u64,
     tor: TorRead,
+    pool: PoolCounts,
 ) -> Result<DaemonStatus, RpcFault> {
     let chain = facts.chain()?;
     let halt = chain_facts.chain_tip()?.halt;
@@ -167,13 +181,9 @@ pub fn daemon_status(
     } else {
         Some(facts.sessions()?)
     };
-    // The pool. Every caller is told how many entries the node has made
-    // public; how many it holds and has not is host-only.
-    let pool = facts.pool_counts(if disclosure.host {
-        PoolScope::WithUnbroadcast
-    } else {
-        PoolScope::Broadcast
-    })?;
+    // The pool, as its owner answered for [`pool_scope`]. Every caller is
+    // told how many entries the node has made public; how many it holds and
+    // has not is host-only.
     let txpool_count = Count(pool.broadcast);
     let txpool_private_count = match (disclosure.host, pool.unbroadcast) {
         (true, Some(count)) => Withheld::Shown(Count(count)),

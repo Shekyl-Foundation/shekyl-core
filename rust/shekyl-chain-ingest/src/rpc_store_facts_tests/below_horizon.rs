@@ -30,7 +30,7 @@
 use std::sync::Arc;
 
 use shekyl_chain_store::store::{ArchivalGood, AtIndex};
-use shekyl_daemon_rpc::reads::{block_list, tx_list};
+use shekyl_daemon_rpc::reads::block_list;
 use shekyl_engine_core::__test_helpers::{fetch_proof_tx_for_test, verify_exhaustive_for_test};
 use shekyl_rpc_types::kinds::{Asked, Height, Integer, Size};
 use shekyl_rpc_types::wire::block::{BlockListQuery, BlockTx};
@@ -71,7 +71,7 @@ fn wallet_at(node: &FakeOwner) -> shekyl_engine_core::engine::DaemonClient {
 /// `tx_list` for `ids` in the form `prune` names, straight through the
 /// handler.
 fn transactions(facts: &super::StoreFacts, ids: &[TxHash], prune: bool) -> TxList {
-    tx_list(
+    super::tx_list_through(
         facts,
         &TxListQuery {
             id: ids
@@ -80,7 +80,7 @@ fn transactions(facts: &super::StoreFacts, ids: &[TxHash], prune: bool) -> TxLis
                 .collect(),
             prune,
         },
-        false,
+        &super::TestPool::default(),
     )
     .unwrap_or_else(|_| panic!("answered"))
 }
