@@ -9,6 +9,7 @@
 
 use kameo::message::Context;
 
+use super::super::refresh::LedgerSnapshot;
 use super::*;
 
 /// Test hooks: an owner that saves nothing, and a test's way to arrange or

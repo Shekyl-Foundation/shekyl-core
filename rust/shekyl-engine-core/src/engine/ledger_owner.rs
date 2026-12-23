@@ -61,7 +61,6 @@ use super::dispatch_durability::LedgerCommit;
 use super::error::PersistenceError;
 use super::local_ledger::LedgerState;
 use super::pscan::start::SealedFiles;
-use super::refresh::LedgerSnapshot;
 
 /// OS thread name and ledger label of the ledger owner's runtime.
 const LEDGER_THREAD_NAME: &str = "sk-ledger";

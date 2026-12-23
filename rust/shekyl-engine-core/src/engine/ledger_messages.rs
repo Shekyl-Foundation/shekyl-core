@@ -529,7 +529,7 @@ impl LedgerHandle {
     }
 
     /// Durably record the live bond of persona `slot`
-    /// ([`super::stake_persist::record_bond_in`]).
+    /// ([`super::super::stake_persist::record_bond_in`]).
     pub(crate) async fn record_bond(
         &self,
         slot: PSlot,
@@ -538,7 +538,7 @@ impl LedgerHandle {
     }
 
     /// Durably record that persona `slot` is stopped
-    /// ([`super::stake_persist::record_stop_in`]).
+    /// ([`super::super::stake_persist::record_stop_in`]).
     pub(crate) async fn record_stop(
         &self,
         slot: PSlot,
@@ -566,7 +566,7 @@ impl LedgerHandle {
     /// Merge a scan result, then seal the ledger whatever the merge found
     /// (`OW-R6`). `residue` carries each new output's handle, derived before
     /// the question so the owner holds no secret
-    /// ([`super::merge::merge_scan_result`]).
+    /// ([`super::super::merge::merge_scan_result`]).
     pub(crate) async fn merge(
         &self,
         result: ScanResult,
@@ -576,7 +576,7 @@ impl LedgerHandle {
     }
 
     /// Anchor an empty ledger at the block below the wallet's birthday
-    /// ([`super::scan_floor::anchor_ledger_block`]). Rides the next save.
+    /// ([`super::super::scan_floor::anchor_ledger_block`]). Rides the next save.
     pub(crate) async fn anchor_birthday(
         &self,
         anchor: AnchorBlock,
@@ -608,7 +608,7 @@ impl LedgerHandle {
     }
 
     /// Set (or clear) the user's note for `txid`, durably
-    /// ([`super::local_ledger_ops::set_tx_note::set_tx_note_in`]).
+    /// ([`super::super::local_ledger_ops::set_tx_note::set_tx_note_in`]).
     pub(crate) async fn set_tx_note(
         &self,
         txid: TxHash,
@@ -623,7 +623,7 @@ impl LedgerHandle {
     }
 
     /// Abandon a dispatched send, durably
-    /// ([`super::local_ledger_ops::abandon_tx::abandon_tx_in`]).
+    /// ([`super::super::local_ledger_ops::abandon_tx::abandon_tx_in`]).
     pub(crate) async fn abandon_tx(
         &self,
         txid: TxHash,
@@ -632,7 +632,7 @@ impl LedgerHandle {
     }
 
     /// Record a payment request and save it, in one step
-    /// ([`super::payment_requests::create_payment_request_in`]).
+    /// ([`super::super::payment_requests::create_payment_request_in`]).
     pub(crate) async fn create_payment_request(
         &self,
         req: NewPaymentRequest,
@@ -646,7 +646,7 @@ impl LedgerHandle {
     }
 
     /// The ledger's rows below `below`, for an ownership offer made at
-    /// `held_at` ([`super::ownership::ledger_rows`]).
+    /// `held_at` ([`super::super::ownership::ledger_rows`]).
     pub(crate) async fn ownership_rows(
         &self,
         below: BlockHeight,
