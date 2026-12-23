@@ -1562,6 +1562,10 @@ def rust_selftest(inputs, trees):
     if len(units) < 50:
         print(f"WRONG: rdeps(shekyl-units) is {len(units)} members; the graph is missing edges")
         bad += 1
+    # The economics binary prices its years through the staking library.
+    if SIM not in workspace.rdeps({"shekyl-staking-sim"}):
+        print("WRONG: a staking change would skip the economics simulator")
+        bad += 1
     # A dev-dependency is an edge: a fixture's change runs its consumers' tests.
     if "shekyl-mempool" not in workspace.rdeps({"shekyl-store-codec"}):
         print("WRONG: shekyl-mempool (store-codec is its dev-dependency) is not in rdeps(shekyl-store-codec)")

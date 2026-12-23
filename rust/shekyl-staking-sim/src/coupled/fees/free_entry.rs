@@ -379,7 +379,7 @@ fn measure(
     }
 }
 
-pub(crate) fn run(
+pub fn run(
     args: &[String],
     carry: CapitalCarry,
     mut emit: impl FnMut(serde_json::Value),
