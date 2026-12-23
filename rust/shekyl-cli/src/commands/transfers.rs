@@ -339,19 +339,21 @@ fn print_transfer_row(t: &Value) {
 /// when they were offered again, another send spent one of its coins, or
 /// its end date passed). In each, nothing the wallet held for it is held
 /// any more, which is not the same as every coin it named being back: one
-/// may have gone in the other send. So the text says the wallet holds
-/// nothing for it, and leaves the balance to say what can be spent.
+/// may have gone in the other send. So the text says none of the user's
+/// balance is held for it, and leaves the balance to say what can be spent
+/// (a coin the other send took is already gone from it). "Holds" alone
+/// could be read as the coins, a reservation or a record.
 pub(crate) fn ended_send_text(state: &str) -> Option<&'static str> {
     match state {
         "DROPPED" => Some(
             "this send never reached the chain and now never will. The recipient was not \
-             paid by it, and the wallet holds nothing for it any more. Send it again if you \
-             still mean to pay",
+             paid by it, and none of your balance is held for it any more. Send it again if \
+             you still mean to pay",
         ),
         "FAILED" => Some(
             "the network refused this send, so it never reached the chain. The recipient was \
-             not paid by it, and the wallet holds nothing for it. Send it again if you still \
-             mean to pay",
+             not paid by it, and none of your balance is held for it. Send it again if you \
+             still mean to pay",
         ),
         _ => None,
     }
@@ -802,6 +804,7 @@ mod tests {
             for part in [
                 "never reached the chain",
                 "recipient was not paid",
+                "none of your balance is held for it",
                 "Send it again",
             ] {
                 assert!(text.contains(part), "{state}: {part}: {text}");
