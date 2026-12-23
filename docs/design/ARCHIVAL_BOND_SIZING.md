@@ -142,9 +142,16 @@ numbers with exactly zero, one and two by year and zone. Keep the worst
 observation visible. Complete trees sit above this target. Depth
 remains useful for diagnosis only.
 
-**Goal confirmed by Rick, 2026-12-19.** Aim for **three bonded market
-holders per pruned shard** at every age. Use two and four for sensitivity
-on the reference cell. The goal introduces no pass line.
+**Floor ruled by Rick, 2026-12-23.** Three bonded market holders per
+pruned shard at every age is the minimum viable replication. Foundation
+archives are a backstop and never count. Any shard below three means the
+economy fails to support the archive on its own. Print the lowest count,
+its signed margin above three and the number below three each year.
+Exactly three leaves zero margin. Count what the purse supports under
+each free-entry cost arm. The inverse cost probe at three is a separate
+comparison. Keep two and four as reference sensitivities.
+
+**SUPERSEDED (2026-12-19).** Three was a goal without a pass line.
 The old 3-to-6 curve and older-half cutoff
 belong to the historical control. Under free entry use positive net after
 fees and costs, zero reservation and zero capital carry. Preserve 2%
@@ -767,6 +774,11 @@ outputs in §11 command order follows.
 
 ## 13. Free entry and the next comparison, 2026-12-19
 
+**Reading the historical tables after 2026-12-23.** Three is now the
+floor in §9. The former JSON keys `at_goal` and `large_claim_at_goal`
+are now `floor_probes` and `large_claim_at_floor_probe`. The measurements
+below retain their original populations and sensitivities.
+
 **Plan before the run.** The [census](ECONOMICS_SIM_INPUTS.md) marks
 the #1920 tables conditional in this PR. Re-run the fee, traffic and
 capacity readings after free entry is validated. The old run remains
@@ -1149,7 +1161,7 @@ transaction weight. Only the transactions compete inside the
 case. Both capacity predictions held.
 
 The earlier 1/16 Covered reading at `cdc1d4ffae` had 684,840
-pairs, six short of three per shard. At the goal, 68,485 whole
+pairs, six short of three per shard. At the floor, 68,485 whole
 personas put 684,850 pairs on 228,282 pruned shards. Four shards
 get a fourth holder. The mean section size is 349,456 bytes per
 block at this population. The table shows mean transaction demand
@@ -1187,11 +1199,11 @@ The cost ceiling is exclusive. A nonpositive margin at zero running
 cost gives no positive ceiling, so there is no price-taking result
 at that ceiling. Report the market's requested lifecycle traffic
 if a hypothetical cohort can complete every exit.
-This distinguishes an unaffordable goal from a missing transaction
-shape. The section load counts all goal pairs in either case.
+This distinguishes an unaffordable floor from a missing transaction
+shape. The section load counts all floor pairs in either case.
 The fields `at_goal` and `large_claim_at_goal` repeat across operating
 prices. The latter measures the first fully credited prefixes in
-the large goal market. It compares the wallet reserve with a
+the large floor market. It compares the wallet reserve with a
 depth-sized proof while holding the other reservations fixed. It
 does not give the hypothetical extra capacity to the simulated
 wallet. Exit cash and fee cover are separate checks.
@@ -1239,10 +1251,10 @@ settle before the next. It is an optimistic throughput bound.
 
 Each cell reads **one / two / five years** (26 / 52 / 131 epochs) at
 the indicated snapshot. The two ceilings are SKL per seat per epoch
-at the three-holder goal, first for ten-shard entrants and then for
+at the three-holder floor, first for ten-shard entrants and then for
 4,096-shard entrants. The two net columns are **total SKL over that
 life** for a ten-floor persona taking the large market's prices.
-The first uses the large goal population and its cost ceiling. The
+The first uses the large floor population and its cost ceiling. The
 second uses the large entry boundary at a stated grid fraction of
 1/16. A change in the operating price can move that boundary.
 
@@ -1308,7 +1320,7 @@ market holders count. SL-D13 is the default transaction shape across claim polic
 | N = 90 | 10 | 0.006288 / 0.003144 / 0.001248 | 0.006088† / 0.003044† / 0.001208† | −0.4204† / −0.4204† / −0.4204† | −0.26† / 0.1885† / 4.514† |
 | N = 90 | 30 | — / — / — | 0.00006889 / 0.00003444 / 0.00001367 | −0.1098 / −0.1098 / −0.1098 | −0.1271 / −0.1266 / −0.1236 |
 
-**Prediction check.** At the three-holder goal on SL-D13 the
+**Prediction check.** At the three-holder floor on SL-D13 the
 large ceiling fell with one submission per slot in all 54 paired
 comparisons (six snapshots, three seeds and three lives). The
 ten-floor balance at that ceiling was positive in all 54, then
@@ -1343,7 +1355,7 @@ Across the full grid 93 large and 27 small readings hit the cap.
 There were 102 sampled small reversals, including four at 1/16.
 Those four small boundaries remain unresolved (year 30, N = 90
 scheduled with separate backing for one year at seed 0x11111111 and inherited
-Covered on SL-D13 for five years at all seeds). The direct goal
+Covered on SL-D13 for five years at all seeds). The direct floor
 prices do not use those boundaries.
 
 Use `--free-entry --shape=SHAPE --years=LIFE` with each of
@@ -1365,7 +1377,7 @@ The thin-market control still matches §12.
 
 The backing proof reserves **65,536 bytes**. At four, five and six
 layers the proofs in these snapshots need **5,248, 5,632 and 6,272**
-bytes respectively. Every goal sample fits one fully credited
+bytes respectively. Every floor sample fits one fully credited
 epoch with the maximal reserve. Changing just that reservation to
 the actual proof allows three, from 4,096 to **12,288 shard-epochs**.
 Neither reaches the 15-epoch structural limit. The predicted range
@@ -1404,7 +1416,7 @@ counts and loads are frozen separately in each row.
 
 The earlier holder averages at 1/16 are **SUPERSEDED as headline measures**.
 They follow the cost grid. The original table is reproducible at
-`cdc1d4ffae`. The goal ceilings for this control are in the load
+`cdc1d4ffae`. The floor ceilings for this control are in the load
 table below.
 
 The mint-fee prediction held for year 10. The ten-floor persona
@@ -1419,7 +1431,7 @@ claim fees per paid shard-epoch were 0.27360 and 0.001278 SKL,
 portfolio rounding changes which seats are more crowded. It is
 a price-taking measurement at that population, not a wallet minimum.
 
-**One-year Covered control, goal and load with #1908.** The predicted decline from year 10
+**One-year Covered control, floor and load with #1908.** The predicted decline from year 10
 to 30 held for both sizes at 1/16. The inherited small mean in
 year 10 leaves **six** shards at two holders. In year 30 it leaves
 160,386 at zero and 893,410 at one. At N = 90 in year 30, 1,620,759
@@ -1463,8 +1475,7 @@ claim. A first break-even does not imply a sustainable business.
 | N = 90 | 30 | 433,500 / 827,392 | 10 / 3,497 | 0.093 / 0.104 | 24,383 / 156 | 222 / 325 and 422 / 615 |
 
 Across the two shapes, projected short issuance at nonempty reference
-points was about 0.448% of pairs. The three-holder goal is a design
-goal. Balanced support, nominal closing counts and section demand
+points was about 0.448% of pairs. Three holders is now the floor. Balanced support, nominal closing counts and section demand
 are insufficient to infer service reliability.
 
 **One-year Covered exit checks.** Compare the same hypothetical person at the

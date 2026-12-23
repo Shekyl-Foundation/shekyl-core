@@ -125,7 +125,8 @@ pub fn check_goldens(dir: &Path) -> Result<(), Error> {
         let plan = script(seed)?;
         let golden_peer = Transcript::read(&dir.join(format!("seed-{seed}-peer.txt")))?;
         let golden_host = Transcript::read(&dir.join(format!("seed-{seed}-host.txt")))?;
-        let seam = crate::run_seam(seed)?;
+        let seam =
+            crate::run_seam(seed).map_err(|err| Error::new(format!("seed {seed}: {err}")))?;
         let peer = crate::compare::parity_transcript(&seam.peer, &plan);
         let host = crate::compare::parity_transcript(&seam.host, &plan);
         if peer != golden_peer || host != golden_host {

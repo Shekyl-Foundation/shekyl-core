@@ -43,6 +43,7 @@ const SEEDS: [u64; 3] = [0x5EED_1234, 0x1111_1111, 0x2222_2222];
 
 #[derive(Clone, Copy, Default, PartialEq)]
 struct Market {
+    reservation_per_epoch: f64,
     carry: CapitalCarry,
     serving: serving::Mode,
     organic: u8,
@@ -516,8 +517,8 @@ fn population(
     c.entry_per_epoch = 6;
     c.participation_patience = 3;
     c.init_active_frac = if full { 1. } else { 0. };
-    c.reservation_lo = 0.02;
-    c.reservation_hi = 0.02;
+    c.reservation_lo = market.reservation_per_epoch;
+    c.reservation_hi = market.reservation_per_epoch;
     c.epoch_aging = y.epoch_aging(market.entry);
     c.budget = y.per_shard() * c.n_shard as f64;
     c.bond_rate = BOND_FLOOR;
@@ -796,6 +797,7 @@ fn sweep(y: &Snapshot, k: usize, fractions: &[f64], market: Market) -> CapitalRe
         comparisons: if market
             == (Market {
                 carry: market.carry,
+                reservation_per_epoch: market.reservation_per_epoch,
                 serving: market.serving,
                 ..Market::default()
             })
@@ -829,6 +831,7 @@ fn sweep(y: &Snapshot, k: usize, fractions: &[f64], market: Market) -> CapitalRe
 
 #[derive(Serialize)]
 struct Report<'a> {
+    reservation_per_epoch: f64,
     carry_per_epoch: f64,
     serving: serving::Mode,
     organic_fetches_per_pair_epoch: u8,
@@ -858,6 +861,7 @@ struct Report<'a> {
 fn report_row(s: &Series, y: &Snapshot, k: usize, fractions: &[f64], market: Market) -> String {
     let capital = sweep(y, k, fractions, market);
     let row = Report {
+        reservation_per_epoch: market.reservation_per_epoch,
         carry_per_epoch: market.carry.rate(),
         serving: market.serving,
         organic_fetches_per_pair_epoch: market.organic,
@@ -890,7 +894,7 @@ fn report_row(s: &Series, y: &Snapshot, k: usize, fractions: &[f64], market: Mar
 }
 
 pub(crate) const CELL_USAGE: &str =
-    "--coupled ECONOMY ZONE EMISSION-SHARE YEAR BOND-FLOORS [COST-FRACTION] [--bond=flat|indexed:K|floor-plus-index:K] [--entry=value-ranked|named-list|wallet|wallet-squared|served-plus-new|shortfall-first|top-band] [--timing=sequential|concurrent|staggered] [--full-start=policy|random] [--serving=issued|counted] [--organic=0|1|3|10] [--capital-carry=off|baseline]";
+    "--coupled ECONOMY ZONE EMISSION-SHARE YEAR BOND-FLOORS [COST-FRACTION] [--bond=flat|indexed:K|floor-plus-index:K] [--entry=value-ranked|named-list|wallet|wallet-squared|served-plus-new|shortfall-first|top-band] [--timing=sequential|concurrent|staggered] [--full-start=policy|random] [--serving=issued|counted] [--organic=0|1|3|10] [--capital-carry=off|baseline] [--reservation=baseline]";
 
 pub(crate) fn selected_report(args: &[String], carry: CapitalCarry) -> Result<String, String> {
     let [economy, zone, share, year, floors, extra @ ..] = args else {
@@ -922,8 +926,11 @@ pub(crate) fn selected_report(args: &[String], carry: CapitalCarry) -> Result<St
     let mut full_start = None;
     let mut serving = None;
     let mut organic = None;
+    let mut reservation = None;
     for arg in options {
-        if arg.starts_with("--bond=") && bond.is_none() {
+        if arg == "--reservation=baseline" && reservation.is_none() {
+            reservation = Some(HISTORICAL_RESERVATION);
+        } else if arg.starts_with("--bond=") && bond.is_none() {
             let purse = crate::reward::purse_atomic(y.per_shard() * baseline().n_shard as f64);
             bond = Some(MarketBond::parse(arg, purse)?);
         } else if arg.starts_with("--timing=") && timing.is_none() {
@@ -979,6 +986,7 @@ pub(crate) fn selected_report(args: &[String], carry: CapitalCarry) -> Result<St
     }
     let market = Market {
         carry,
+        reservation_per_epoch: reservation.unwrap_or_default(),
         serving,
         organic,
         bond: bond.unwrap_or_default(),
@@ -1008,9 +1016,14 @@ pub(crate) fn selected_report(args: &[String], carry: CapitalCarry) -> Result<St
     Ok(report_row(s, y, floors.get() as usize, costs, market))
 }
 
-pub(crate) fn report(carry: CapitalCarry) -> impl Iterator<Item = String> {
+pub(crate) const HISTORICAL_RESERVATION: f64 = 0.02;
+pub(crate) fn report(
+    carry: CapitalCarry,
+    reservation_per_epoch: f64,
+) -> impl Iterator<Item = String> {
     let market = Market {
         carry,
+        reservation_per_epoch,
         ..Market::default()
     };
     let t = table();
@@ -1087,6 +1100,23 @@ mod tests {
                 .sum::<Option<f64>>(),
             None
         );
+    }
+
+    #[test]
+    fn historical_reservation_is_independent_of_carry() {
+        let mut args = ["A-honest", "inherited", "as-built", "1", "2", "0"]
+            .map(String::from)
+            .to_vec();
+        let read = |args: &[String]| -> serde_json::Value {
+            serde_json::from_str(&selected_report(args, CapitalCarry::Off).unwrap()).unwrap()
+        };
+        assert_eq!(read(&args)["reservation_per_epoch"], 0.);
+        args.push("--reservation=baseline".into());
+        let control = read(&args);
+        assert_eq!(control["reservation_per_epoch"], 0.02);
+        assert_eq!(control["carry_per_epoch"], 0.);
+        args.push("--reservation=baseline".into());
+        assert!(selected_report(&args, CapitalCarry::Off).is_err());
     }
 
     #[test]

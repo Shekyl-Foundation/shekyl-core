@@ -222,7 +222,6 @@ impl FeeModel {
     }
 
     /// Snapshot the same Standard rate that priced the ordinary transaction.
-    #[cfg(test)]
     pub(crate) fn standard_rate(self, at: &FeePoint<'_>) -> u64 {
         let Self::Production { multiplier, .. } = self else {
             panic!("the purse requires the production fee ladder")

@@ -129,7 +129,7 @@ def _self_check():
 
 # --- The three derivations (RPC_CHANNEL.md RT-O14) ---------------------------
 
-CHANNEL_DST = b"shekyl/rpc-channel-v1"
+CHANNEL_DST = b"shekyl/rpc-channel-v2"
 FINGERPRINT_DST = b"shekyl/rpc-static-fingerprint-v1"
 RENDEZVOUS_DST = b"shekyl/rpc-rendezvous-name-v1"
 

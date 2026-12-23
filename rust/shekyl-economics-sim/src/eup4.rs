@@ -12,7 +12,7 @@
 //!
 //! Rows 2, 3 and Capacity read one set of runs: both `w_ref` arms × the
 //! production fee at ×1 all-Standard and the flat control × every scenario,
-//! to the onset horizon ([`SharedRuns`]). Each run is ESR-10's fold
+//! to the report horizon ([`SharedRuns`]). Each run is ESR-10's fold
 //! ([`a1_year_aggs_probed`]) with a [`YearReader`] asked at every block; the
 //! reader takes what it prints and changes nothing, so a run's aggregates
 //! are the ones every other mode folds. Row 5 and Stuffing are in
@@ -33,10 +33,7 @@ use crate::engine::{emitted_at_start, ScenarioConfig, SimParams, VolumeSchedule}
 use crate::esr10::{arms, economy_served, every_scenario, scenario_named, Arm};
 use crate::fee_model::{FeeModel, StandardMultiplier};
 use crate::growth_gate::{cell_gate, year_label};
-use crate::onset::{
-    at_horizon, binding_onsets, fmt_onset, legs_at_flat_onset, BLOCK_SPACE_YEARS,
-    ONSET_HORIZON_YEARS,
-};
+use crate::horizon::{at_horizon, BLOCK_SPACE_YEARS, REPORT_YEARS};
 use crate::rung_mix::RungMix;
 use crate::scenarios::BASELINE_STEADY_STATE;
 use crate::stage2::{a1_year_aggs_probed, A1YearAgg, BlockSeen, FoldProbe, NoProbe};
@@ -213,7 +210,7 @@ pub(crate) struct SharedRuns {
 }
 
 impl SharedRuns {
-    /// Fold `arms` × `fees` × `scenarios`, each to the onset horizon.
+    /// Fold `arms` × `fees` × `scenarios`, each to the report horizon.
     pub(crate) fn fold(
         base: &SimParams,
         arms: &[Arm],
@@ -272,7 +269,7 @@ impl SharedRuns {
     }
 }
 
-/// `config` folded to `years`: [`ONSET_HORIZON_YEARS`] for a report, fewer
+/// `config` folded to `years`: [`REPORT_YEARS`] for a report, fewer
 /// for the reach probe.
 fn to_years(mut config: ScenarioConfig, years: u64) -> ScenarioConfig {
     config = at_horizon(config);
@@ -539,10 +536,7 @@ pub(crate) fn write_capacity(
             out,
             "  {arm:<11} {:<14} carries {demand} from {}",
             fee.name(),
-            year.map_or_else(
-                || format!("never by y{ONSET_HORIZON_YEARS}"),
-                |y| format!("y{y}")
-            ),
+            year.map_or_else(|| format!("never by y{REPORT_YEARS}"), |y| format!("y{y}")),
         )?;
         rows.push(CapacityRow {
             arm,
@@ -571,12 +565,6 @@ pub struct HighRow {
     arm: &'static str,
     mix: String,
     scenario: String,
-    onset_flat: crate::onset::Onset,
-    onset_best: crate::onset::Onset,
-    /// A1's fee leg at the flat-25 onset (or the horizon), SKL a year, and
-    /// its share of the budget.
-    fee_leg_skl_per_year: Option<f64>,
-    fee_leg_pct: Option<f64>,
     /// Miner income per block by year, SKL.
     owed_per_block_skl: Vec<f64>,
 }
@@ -595,8 +583,7 @@ pub(crate) fn write_high_elasticity(
         "\nEI-6 — HIGH ELASTICITY. The 15/80/5 mix with High's share at 5, 2.5, 1 and 0 %, the\n\
          share it gives up moved to Standard, and an elastic arm (a declared behaviour): High keeps\n\
          5 % x min(1, P0/P), P its fee and P0 its fee at the fold's first block, unit elasticity.\n\
-         Per cell: A1's onset (flat-25, best), its fee leg at the flat-25 onset, and miner income\n\
-         per block at the sampled years (SKL)."
+         Per cell: miner income per block at the sampled years (SKL)."
     )?;
     let jobs: Vec<(&Arm, RungMix, &str)> = arms
         .iter()
@@ -616,26 +603,16 @@ pub(crate) fn write_high_elasticity(
         );
         let config = to_years(scenario_named(&params, scenario), years);
         let mut reader = YearReader::new(&params, &config);
-        let aggs = a1_year_aggs_probed(&params, &config, &mut reader);
-        let onsets = binding_onsets(&aggs, &params);
-        let legs = legs_at_flat_onset(&aggs, onsets.flat, &params);
-        (onsets, legs, reader.years, params.blocks_per_year())
+        a1_year_aggs_probed(&params, &config, &mut reader);
+        (reader.years, params.blocks_per_year())
     });
     let mut rows = Vec::new();
     let mut last_cell = None;
-    for (&(arm, mix, scenario), (onsets, legs, years, bpy)) in jobs.iter().zip(folded) {
+    for (&(arm, mix, scenario), (years, bpy)) in jobs.iter().zip(folded) {
         if last_cell != Some((arm.which.name(), mix)) {
             writeln!(out, "== {} | {mix} x1.000", arm.which.name())?;
             last_cell = Some((arm.which.name(), mix));
         }
-        let legs_text = legs.as_ref().map_or("-".to_string(), |l| {
-            format!(
-                "fee leg {:.1} SKL/yr ({:.1}%) at y{}",
-                skl(l.fee_atomic),
-                l.fee_pct(),
-                l.year
-            )
-        });
         let income: Vec<String> = BLOCK_SPACE_YEARS
             .iter()
             .filter_map(|&year| {
@@ -647,20 +624,14 @@ pub(crate) fn write_high_elasticity(
             .collect();
         writeln!(
             out,
-            "  {:<22} onset flat-25 {}, best {}; {legs_text}\n      owed {}",
+            "  {}\n      owed {}",
             crate::stage2::trunc(scenario, 22),
-            fmt_onset(onsets.flat),
-            fmt_onset(onsets.best),
             income.join(" ")
         )?;
         rows.push(HighRow {
             arm: arm.which.name(),
             mix: mix.to_string(),
             scenario: scenario.to_string(),
-            onset_flat: onsets.flat,
-            onset_best: onsets.best,
-            fee_leg_skl_per_year: legs.as_ref().map(|l| skl(l.fee_atomic)),
-            fee_leg_pct: legs.as_ref().map(crate::onset::Legs::fee_pct),
             owed_per_block_skl: years
                 .iter()
                 .map(|y| per_block(y.miner_owed_atomic, bpy))
@@ -831,7 +802,7 @@ pub(crate) fn write_median_path(
          longest blip that cannot move a median over {BLOCK_WEIGHT_LONG_TERM_WINDOW} blocks; then, on review, doublings of\n\
          {}, {} and {} blocks, a halving, and the stuffing attack's x5 for {STUFFING_BLOCKS} blocks and for\n\
          {}, each then stopped. Per run: the year blocks grow, the long-term median at y30 and\n\
-         y{ONSET_HORIZON_YEARS} (KB), and Economy carried over Economy demanded over the run.",
+         y{REPORT_YEARS} (KB), and Economy carried over Economy demanded over the run.",
         BLOCK_WEIGHT_LONG_TERM_WINDOW / 2,
         BLOCK_WEIGHT_LONG_TERM_WINDOW * 3 / 5,
         BLOCK_WEIGHT_LONG_TERM_WINDOW,
@@ -853,18 +824,18 @@ pub(crate) fn write_median_path(
         let served = economy_served(&aggs);
         writeln!(
             out,
-            "  blip {:<24} blocks grow {:<6} median y30 {:>5} y{ONSET_HORIZON_YEARS} {:>5}; Economy served {}",
+            "  blip {:<24} blocks grow {:<6} median y30 {:>5} y{REPORT_YEARS} {:>5}; Economy served {}",
             blip_label(blip),
             year_label(gate.growth),
             median(30).map_or("-".to_string(), |m| format!("{}K", m / 1_000)),
-            median(ONSET_HORIZON_YEARS).map_or("-".to_string(), |m| format!("{}K", m / 1_000)),
+            median(REPORT_YEARS).map_or("-".to_string(), |m| format!("{}K", m / 1_000)),
             served.map_or("-".to_string(), |s| format!("{:.1}%", 100.0 * s)),
         )?;
         rows.push(MedianPathRow {
             blip: blip_label(blip),
             growth_year: gate.growth,
             long_term_median_y30: median(30),
-            long_term_median_y60: median(ONSET_HORIZON_YEARS),
+            long_term_median_y60: median(REPORT_YEARS),
             economy_served: served,
         });
     }
@@ -961,9 +932,9 @@ impl Scope {
     /// The years a report folds to.
     const fn years(self) -> u64 {
         match self {
-            Self::Full => ONSET_HORIZON_YEARS,
+            Self::Full => REPORT_YEARS,
             #[cfg(test)]
-            Self::Nightly => ONSET_HORIZON_YEARS,
+            Self::Nightly => REPORT_YEARS,
         }
     }
 }

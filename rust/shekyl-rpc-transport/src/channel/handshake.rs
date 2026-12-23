@@ -17,7 +17,7 @@ use shekyl_rpc_channel::handshake::{
 use shekyl_rpc_channel::retry::{AttemptEnd, HandshakeFailure, HandshakeRetry, Next};
 use shekyl_rpc_channel::{NetworkId, BUSY_LEN};
 use shekyl_rpc_grants::GrantSet;
-use shekyl_rpc_stream::RecordStream;
+use shekyl_rpc_stream::{RecordStream, PROGRESS_MISSED};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 use super::leg::{Leg, LegStream};
@@ -112,8 +112,12 @@ where
         .map_err(|_| Attempt::NotTheDaemon)?;
     let ceiling = GrantSet::from_payload(&ceiling).map_err(|_| Attempt::NotTheDaemon)?;
     let (send, recv) = established.into_directions();
+    let mut stream = RecordStream::new(io, send, recv, MESSAGE1_DEADLINE);
+    // Every node of this channel version sends progress records while a
+    // call runs (`RPC_CHANNEL.md` `RT-O38`), so every session reads them.
+    stream.expect_progress(PROGRESS_MISSED);
     Ok(Opened {
-        stream: RecordStream::new(io, send, recv, MESSAGE1_DEADLINE),
+        stream,
         ceiling,
         granted: request.intersection(ceiling),
     })

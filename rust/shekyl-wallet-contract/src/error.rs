@@ -434,6 +434,8 @@ wallet_rpc_error_codes! {
     /// node says it is still synchronizing, so the wallet cannot name the
     /// chain's tip and does not act on the height it reports.
     DaemonSyncing = -29229 => "DAEMON_SYNCING",
+    /// The node sent nothing while the call waited for its answer, and the wallet ended the connection. The node may have stopped, or the connection to it may have failed. Check its status before repeating a submission.
+    ChannelSilent = -29230 => "CHANNEL_SILENT",
     /// `check_*`: proof string failed decode / framing / size caps.
     ProofMalformed = -29300 => "PROOF_MALFORMED",
     /// `get_tx_proof` OUTBOUND: no retained per-tx secret for the txid.
@@ -2404,6 +2406,7 @@ const fn channel_rpc_code(fault: shekyl_rpc_client::WalletChannelFault) -> Walle
         Fault::PoolFull => WalletRpcErrorCode::ChannelPoolFull,
         Fault::SessionCap => WalletRpcErrorCode::ChannelSessionCap,
         Fault::Closed => WalletRpcErrorCode::ChannelClosed,
+        Fault::Silent => WalletRpcErrorCode::ChannelSilent,
         Fault::Budget => WalletRpcErrorCode::ChannelBudget,
         Fault::Revoked { .. } => WalletRpcErrorCode::ChannelRevoked,
         Fault::RuntimeGone => WalletRpcErrorCode::ChannelRuntimeGone,
@@ -5161,6 +5164,11 @@ mod tests {
             (
                 DaemonFault::Channel(Channel::Closed),
                 C::ChannelClosed,
+                None,
+            ),
+            (
+                DaemonFault::Channel(Channel::Silent),
+                C::ChannelSilent,
                 None,
             ),
             (

@@ -1,0 +1,182 @@
+# start	1798010833034717453
+sample	leg	kind	event	at_ns	bytes	note
+0	south-america	ordinary	connected	1798010835130121702		
+0	south-america	ordinary	handshaken	1798010836527228374		
+0	south-america	ordinary	sent	1798010836528501717		
+0	south-america	ordinary	read	1798010868991012649	529	
+0	south-america	ordinary	read	1798010899025447959	529	
+0	south-america	ordinary	answered	1798010899025495369	1	
+1	south-america	ordinary	connected	1798010901397740138		
+1	south-america	ordinary	handshaken	1798010902307580761		
+1	south-america	ordinary	sent	1798010902308520805		
+1	south-america	ordinary	read	1798010934764766947	529	
+1	south-america	ordinary	read	1798010964780821612	529	
+1	south-america	ordinary	answered	1798010964780876582	1	
+2	south-america	ordinary	connected	1798010966393366314		
+2	south-america	ordinary	handshaken	1798010967754345364		
+2	south-america	ordinary	sent	1798010967755174430		
+2	south-america	ordinary	read	1798011000433357250	529	
+2	south-america	ordinary	read	1798011030397994553	529	
+2	south-america	ordinary	answered	1798011030398047162	1	
+3	south-america	ordinary	connected	1798011032251301090		
+3	south-america	ordinary	handshaken	1798011033379677856		
+3	south-america	ordinary	sent	1798011033380404612		
+3	south-america	ordinary	read	1798011066115705971	529	
+3	south-america	ordinary	read	1798011096121182225	529	
+3	south-america	ordinary	answered	1798011096121239346	1	
+4	south-america	ordinary	connected	1798011098263743608		
+4	south-america	ordinary	handshaken	1798011099249479307		
+4	south-america	ordinary	sent	1798011099250387232		
+4	south-america	ordinary	read	1798011131651176450	529	
+4	south-america	ordinary	read	1798011161680063119	529	
+4	south-america	ordinary	answered	1798011161680118768	1	
+5	south-america	ordinary	connected	1798011163873099303		
+5	south-america	ordinary	handshaken	1798011165289867078		
+5	south-america	ordinary	sent	1798011165290606714		
+5	south-america	ordinary	read	1798011197886847377	529	
+5	south-america	ordinary	read	1798011227903696479	529	
+5	south-america	ordinary	answered	1798011227903746128	1	
+6	south-america	ordinary	connected	1798011230095148307		
+6	south-america	ordinary	handshaken	1798011231368177433		
+6	south-america	ordinary	sent	1798011231369112108		
+6	south-america	ordinary	read	1798011264106688913	529	
+6	south-america	ordinary	read	1798011294109147402	529	
+6	south-america	ordinary	answered	1798011294109199791	1	
+7	south-america	ordinary	connected	1798011295769908536		
+7	south-america	ordinary	handshaken	1798011296676010696		
+7	south-america	ordinary	sent	1798011296676721343		
+7	south-america	ordinary	read	1798011328973003654	529	
+7	south-america	ordinary	read	1798011358951414166	529	
+7	south-america	ordinary	answered	1798011358951471175	1	
+8	south-america	ordinary	connected	1798011360916754421		
+8	south-america	ordinary	handshaken	1798011361794694366		
+8	south-america	ordinary	sent	1798011361795473801		
+8	south-america	ordinary	read	1798011394027062806	529	
+8	south-america	ordinary	read	1798011424033299518	529	
+8	south-america	ordinary	answered	1798011424033356469	1	
+9	south-america	ordinary	connected	1798011426397363605		
+9	south-america	ordinary	handshaken	1798011427413576015		
+9	south-america	ordinary	sent	1798011427414328631		
+9	south-america	ordinary	read	1798011459851781683	529	
+9	south-america	ordinary	read	1798011489851319910	529	
+9	south-america	ordinary	answered	1798011489851406979	1	
+10	south-america	ordinary	connected	1798011491572065052		
+10	south-america	ordinary	handshaken	1798011492670137674		
+10	south-america	ordinary	sent	1798011492670925320		
+10	south-america	ordinary	read	1798011525032552690	529	
+10	south-america	ordinary	read	1798011555016006939	529	
+10	south-america	ordinary	answered	1798011555016063239	1	
+11	south-america	ordinary	connected	1798011556783370762		
+11	south-america	ordinary	handshaken	1798011557945845263		
+11	south-america	ordinary	sent	1798011557946603718		
+11	south-america	ordinary	read	1798011590619966510	529	
+11	south-america	ordinary	read	1798011620622798632	529	
+11	south-america	ordinary	answered	1798011620622849542	1	
+12	south-america	ordinary	connected	1798011622365485767		
+12	south-america	ordinary	handshaken	1798011623724224801		
+12	south-america	ordinary	sent	1798011623724897327		
+12	south-america	ordinary	read	1798011656154243686	529	
+12	south-america	ordinary	read	1798011686167297182	529	
+12	south-america	ordinary	answered	1798011686167350532	1	
+13	south-america	ordinary	connected	1798011688063996740		
+13	south-america	ordinary	handshaken	1798011689180015707		
+13	south-america	ordinary	sent	1798011689180748544		
+13	south-america	ordinary	read	1798011721491174237	529	
+13	south-america	ordinary	read	1798011751489644721	529	
+13	south-america	ordinary	answered	1798011751489710830	1	
+14	south-america	ordinary	connected	1798011753391383773		
+14	south-america	ordinary	handshaken	1798011754728570057		
+14	south-america	ordinary	sent	1798011754729308434		
+14	south-america	ordinary	read	1798011787128451155	529	
+14	south-america	ordinary	read	1798011817131502579	529	
+14	south-america	ordinary	answered	1798011817131560719	1	
+15	south-america	ordinary	connected	1798011819244667732		
+15	south-america	ordinary	handshaken	1798011820609622284		
+15	south-america	ordinary	sent	1798011820610342459		
+15	south-america	ordinary	read	1798011853151306648	529	
+15	south-america	ordinary	read	1798011883120544791	529	
+15	south-america	ordinary	answered	1798011883120786120	1	
+16	south-america	ordinary	connected	1798011885273743290		
+16	south-america	ordinary	handshaken	1798011886215792226		
+16	south-america	ordinary	sent	1798011886216524482		
+16	south-america	ordinary	read	1798011918814102816	529	
+16	south-america	ordinary	read	1798011948825676364	529	
+16	south-america	ordinary	answered	1798011948825729553	1	
+17	south-america	ordinary	connected	1798011950743027560		
+17	south-america	ordinary	handshaken	1798011951647777188		
+17	south-america	ordinary	sent	1798011951648470405		
+17	south-america	ordinary	read	1798011983983306525	529	
+17	south-america	ordinary	read	1798012013972509612	529	
+17	south-america	ordinary	answered	1798012013972565612	1	
+18	south-america	ordinary	connected	1798012019401391031		
+18	south-america	ordinary	handshaken	1798012020696522888		
+18	south-america	ordinary	sent	1798012020697475183		
+18	south-america	ordinary	read	1798012053938511373	529	
+18	south-america	ordinary	read	1798012083920136798	529	
+18	south-america	ordinary	answered	1798012083920192968	1	
+19	south-america	ordinary	connected	1798012086443628218		
+19	south-america	ordinary	handshaken	1798012087439895143		
+19	south-america	ordinary	sent	1798012087440886297		
+19	south-america	ordinary	read	1798012119992049379	529	
+19	south-america	ordinary	read	1798012149990964539	529	
+19	south-america	ordinary	answered	1798012149991032708	1	
+20	south-america	ordinary	connected	1798012151809586311		
+20	south-america	ordinary	handshaken	1798012152742043222		
+20	south-america	ordinary	sent	1798012152742735269		
+20	south-america	ordinary	read	1798012184993059220	529	
+20	south-america	ordinary	read	1798012215008724586	529	
+20	south-america	ordinary	answered	1798012215008782426	1	
+21	south-america	ordinary	connected	1798012217078158613		
+21	south-america	ordinary	handshaken	1798012218008910068		
+21	south-america	ordinary	sent	1798012218009580885		
+21	south-america	ordinary	read	1798012250292293250	529	
+21	south-america	ordinary	read	1798012280294698905	529	
+21	south-america	ordinary	answered	1798012280294747004	1	
+22	south-america	ordinary	connected	1798012282307476430		
+22	south-america	ordinary	handshaken	1798012283540650539		
+22	south-america	ordinary	sent	1798012283541544354		
+22	south-america	ordinary	read	1798012316158428816	529	
+22	south-america	ordinary	read	1798012346065229241	529	
+22	south-america	ordinary	answered	1798012346065288602	1	
+23	south-america	ordinary	connected	1798012348242121570		
+23	south-america	ordinary	handshaken	1798012349533967788		
+23	south-america	ordinary	sent	1798012349534735895		
+23	south-america	ordinary	read	1798012382195696653	529	
+23	south-america	ordinary	read	1798012412170623876	529	
+23	south-america	ordinary	answered	1798012412170692106	1	
+24	south-america	ordinary	connected	1798012413869409753		
+24	south-america	ordinary	handshaken	1798012414851484914		
+24	south-america	ordinary	sent	1798012414852283599		
+24	south-america	ordinary	read	1798012449724215633	529	
+24	south-america	ordinary	read	1798012479723589232	529	
+24	south-america	ordinary	answered	1798012479723651703	1	
+25	south-america	ordinary	connected	1798012482046478909		
+25	south-america	ordinary	handshaken	1798012483326092988		
+25	south-america	ordinary	sent	1798012483326940364		
+25	south-america	ordinary	read	1798012516695643128	529	
+25	south-america	ordinary	read	1798012546710229544	529	
+25	south-america	ordinary	answered	1798012546710295053	1	
+26	south-america	ordinary	connected	1798012549116057206		
+26	south-america	ordinary	handshaken	1798012550135565622		
+26	south-america	ordinary	sent	1798012550136561577		
+26	south-america	ordinary	read	1798012582966621386	529	
+26	south-america	ordinary	read	1798012612952791696	529	
+26	south-america	ordinary	answered	1798012612952846985	1	
+27	south-america	ordinary	connected	1798012614458287067		
+27	south-america	ordinary	handshaken	1798012615374899085		
+27	south-america	ordinary	sent	1798012615375667481		
+27	south-america	ordinary	read	1798012647487641925	529	
+27	south-america	ordinary	read	1798012677484793352	529	
+27	south-america	ordinary	answered	1798012677484856961	1	
+28	south-america	ordinary	connected	1798012679749859862		
+28	south-america	ordinary	handshaken	1798012681095967479		
+28	south-america	ordinary	sent	1798012681096775134		
+28	south-america	ordinary	read	1798012714458266638	529	
+28	south-america	ordinary	read	1798012744410313203	529	
+28	south-america	ordinary	answered	1798012744410376762	1	
+29	south-america	ordinary	connected	1798012746263884985		
+29	south-america	ordinary	handshaken	1798012747589818674		
+29	south-america	ordinary	sent	1798012747590626820		
+29	south-america	ordinary	read	1798012779895606155	529	
+29	south-america	ordinary	read	1798012809909483143	529	
+29	south-america	ordinary	answered	1798012809909547862	1	

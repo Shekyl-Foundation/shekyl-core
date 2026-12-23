@@ -217,6 +217,24 @@ pub struct Resident {
     pub quiet: bool,
 }
 
+impl Resident {
+    /// Whether `seed`'s cache is built in this reading, so a warm loan on it
+    /// could be granted: it is [`Residency::Warm`] or [`Residency::Leased`].
+    ///
+    /// It reads this value and nothing else. A `wait_for` on
+    /// [`Hasher::resident`]'s watch runs its closure under the watch's read
+    /// lock; a closure that borrowed the watch again would take a second
+    /// read lock, and a publish queued between the two would wait for the
+    /// first while the second waited for it. Asked of the reading the
+    /// closure is handed, the question borrows nothing.
+    #[must_use]
+    pub fn warm(&self, seed: &Seedhash) -> bool {
+        self.caches.iter().any(|(held, state)| {
+            held == seed && matches!(state, Residency::Warm | Residency::Leased)
+        })
+    }
+}
+
 /// A hasher that has been asked for nothing: it holds nothing, and it is
 /// quiet.
 impl Default for Resident {
@@ -1006,3 +1024,7 @@ fn build_loop(shared: &Shared) {
 #[cfg(test)]
 #[path = "shell_tests.rs"]
 mod shell_tests;
+
+#[cfg(test)]
+#[path = "resident_tests.rs"]
+mod resident_tests;

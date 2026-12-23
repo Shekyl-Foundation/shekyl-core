@@ -1166,7 +1166,7 @@ fn start_pool_owner(
         let departures = Arc::clone(departures);
         let shown = Arc::clone(shown);
         move |event| match event {
-            PoolEvent::Departed(ids) => departures.departed(&ids),
+            PoolEvent::Departed(left) => departures.departed(&left),
             PoolEvent::ShownChanged => shown.notify_one(),
             PoolEvent::Admitted { .. } => {}
         }

@@ -56,6 +56,8 @@ shekyl-os-account = { path = "../shekyl-os-account" }
 # shared with the managed Tor's launcher.
 shekyl-spawn = { path = "../shekyl-spawn" }
 shekyl-timing-engine = { path = "../shekyl-timing-engine" }
+# The quiet line is a standing warning: begins, ends, and how it can end.
+shekyl-warning = { path = "../shekyl-warning" }
 # `time`: the side-by-side watch's sleep (RT-W14 D5), on the supervision
 # runtime, which enables its time driver.
 tokio = { version = "1", default-features = false, features = ["macros", "sync", "rt", "time"] }

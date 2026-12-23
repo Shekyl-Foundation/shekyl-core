@@ -400,7 +400,7 @@ Guards that compare a configured network with a recorded one (the marker, the mi
 
 | Domain | Where | What it hashes | Class | Why |
 |---|---|---|---|---|
-| shekyl/rpc-channel-v1 | `rust/shekyl-rpc-channel/src/lib.rs` | RPC handshake prologue | A | label followed by the network id |
+| shekyl/rpc-channel-v2 | `rust/shekyl-rpc-channel/src/lib.rs` | RPC handshake prologue | A | label followed by the network id |
 | shekyl/rpc-busy-v1 | `rust/shekyl-rpc-channel/src/lib.rs` | busy reply MAC | B | keyed by the daemon bundle and answers one message 1 |
 | shekyl/rpc-mac1-v1 | `rust/shekyl-rpc-channel/src/lib.rs` | mac1 key over the daemon bundle | B | DoS cookie; the handshake behind it binds the id |
 | shekyl/noise-record-header-v1 | `rust/shekyl-noise/src/classed.rs` | header-protection key from the record key | A | the record key comes from a handshake whose prologue is the id |

@@ -51,7 +51,7 @@ use shekyl_chain_rules::{Fault, ViewRead};
 use shekyl_chain_store::store::StoreError;
 use shekyl_chain_sync::SyncState;
 use shekyl_mempool::owner::{NodeDoor, NotReconciled};
-use shekyl_mempool::{PoolFault, Removed};
+use shekyl_mempool::PoolFault;
 use shekyl_miner::{FoundClose, FoundInbox, Generation, Job, JobBoard};
 use shekyl_wire::Transaction;
 use tokio::sync::watch;
@@ -476,11 +476,7 @@ pub(crate) async fn follow<P>(
         let seed_built = async {
             match (resident.as_mut(), awaited) {
                 (Some(resident), Some(seed)) => {
-                    let built = resident
-                        .wait_for(|_| shared.pow().warm(&seed))
-                        .await
-                        .is_ok();
-                    if !built {
+                    if !seed_built(resident, &seed).await {
                         // The hasher is gone, which only a stop does.
                         std::future::pending::<()>().await;
                     }
@@ -527,6 +523,18 @@ pub(crate) async fn follow<P>(
     }
 }
 
+/// Wait until `seed`'s cache is built; `false` when the hasher is gone.
+/// The question is asked of the reading the wait is handed
+/// ([`shekyl_hasher::Resident::warm`]): the closure runs under the watch's read lock, so
+/// it must not borrow the watch, or reach the hasher, again.
+async fn seed_built(
+    resident: &mut tokio::sync::watch::Receiver<shekyl_hasher::Resident>,
+    seed: &shekyl_types::BlockHash,
+) -> bool {
+    let seed = crate::pow::seedhash(seed);
+    resident.wait_for(|now| now.warm(&seed)).await.is_ok()
+}
+
 /// Reconcile the pool to the tip, through its owner: the owner judges every
 /// entry and every body it parked off its own thread. A reconcile that
 /// could not read the chain stops the service; one that left an entry
@@ -547,20 +555,6 @@ where
                 removed = reconciled.removed.len(),
                 "the pool reconciled to the tip"
             );
-            // A count, never the hashes: a dropped entry may still be in
-            // its stem phase, which the log never records. Mined entries
-            // are the pool's ordinary leaving and stay at debug.
-            let refused = reconciled
-                .removed
-                .iter()
-                .filter(|(_, removed)| matches!(removed, Removed::Refused(_)))
-                .count();
-            if refused > 0 {
-                tracing::info!(
-                    refused,
-                    "the pool dropped transactions refused on reconcile"
-                );
-            }
         }
         None | Some(Err(NotReconciled::Unjudged | NotReconciled::TipMoved)) => {}
         Some(Err(NotReconciled::ChainUnread)) => shared.fail(ServiceFault::PoolChainUnread),
@@ -674,14 +668,6 @@ where
         block_reward = produced.block_reward.to_raw(),
         "posted the template"
     );
-    // A count, never the hashes: an evicted entry may still be in its stem
-    // phase, which the log never records (`RPC_CHANNEL.md` §6.4).
-    if !produced.evicted.is_empty() {
-        tracing::info!(
-            evicted = produced.evicted.len(),
-            "CEN-M10 evicted pool entries"
-        );
-    }
     // The sink reads the body list by generation, and a reader of what was
     // posted reads the job, from this one insert. It happens before
     // `publish` returns, so a block the miner finds on this job cannot
@@ -788,3 +774,7 @@ impl Unposted {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "seed_wait_tests.rs"]
+mod seed_wait_tests;
