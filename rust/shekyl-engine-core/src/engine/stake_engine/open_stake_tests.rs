@@ -56,6 +56,8 @@ struct Wallet {
     balance_short: AtomicBool,
     plan_save_fails: AtomicBool,
     not_sent: AtomicBool,
+    /// When set, the build waits for this before it returns.
+    build_held: Mutex<Option<tokio::sync::oneshot::Receiver<()>>>,
     stopped: Mutex<Option<(u32, PScanState)>>,
     gate: Arc<PendingPostGate>,
 }
@@ -70,6 +72,7 @@ impl Wallet {
             balance_short: AtomicBool::new(false),
             plan_save_fails: AtomicBool::new(false),
             not_sent: AtomicBool::new(false),
+            build_held: Mutex::default(),
             stopped: Mutex::default(),
             gate: PendingPostGate::new(),
         })
@@ -210,6 +213,10 @@ impl StakeServices for Wallet {
     ) -> Boxed<'_, Result<PendingTx, StakeError>> {
         Box::pin(async move {
             self.step("build");
+            let held = self.build_held.lock().expect("build held").take();
+            if let Some(held) = held {
+                held.await.expect("the test lets the build go");
+            }
             assert!(
                 self.gate.foreground_in_flight(),
                 "a funding is user work from its build on"
@@ -383,6 +390,37 @@ async fn a_stake_is_saved_at_once_and_funded_when_its_shards_are_held() {
     assert_eq!(plan.planned_at, ChainCount::from_raw(TIP + 1));
     assert_eq!(plan.funded_through, BlockHeight::from_raw(TIP));
     assert!(!wallet.gate.foreground_in_flight());
+    stake.shutdown().await;
+}
+
+/// Once a pass holds every shard the stake waits on nothing, so the last
+/// pass's wait is not shown while the funding is built: a reader that acts
+/// while the stake waits (a walk that mines blocks) would act under the
+/// funding's proof.
+///
+/// Red edit: drop the `note_held` update from the gather.
+#[tokio::test(start_paused = true)]
+async fn a_held_pass_shows_no_wait_while_the_funding_is_built() {
+    let wallet = Wallet::with_passes([Pass::Fails(DueBlock::Wait(PlanWait::ShardUnavailable))]);
+    let (release, held) = tokio::sync::oneshot::channel();
+    *wallet.build_held.lock().expect("build held") = Some(held);
+    let stake = spawn_over(&[0, 1], &[], None);
+    request(&stake, &wallet).await.expect("saved");
+    until(&stake, "the failed pass shows", |p| {
+        p.is_some_and(|p| matches!(p.phase, OpenStakePhase::Gathering { wait: Some(_) }))
+    })
+    .await;
+    while !wallet.steps().contains(&"build") {
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    assert_eq!(
+        stake.stake_progress().map(|p| p.phase),
+        Some(OpenStakePhase::Gathering { wait: None })
+    );
+
+    release.send(()).expect("the build waits");
+    until_closed(&stake).await;
+    assert_eq!(wallet.steps(), [&["gather"], &FUNDED[..]].concat());
     stake.shutdown().await;
 }
 

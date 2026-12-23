@@ -167,13 +167,23 @@ async fn stake_and_read(
         tokio::time::sleep(ROUND_PAUSE).await;
     }
 
-    let log = server.log_text();
-    let line = log
-        .lines()
-        .find(|line| line.contains(STEP_LINE))
-        .unwrap_or_else(|| panic!("the server logs its funding step:\n{}", tail(&log)));
+    // The plan is saved before the submit, and the line is written once the
+    // submit returns: a stake can show `pending` before its line is there.
+    let deadline = Instant::now() + FUNDING_BUDGET;
+    let line = loop {
+        let log = server.log_text();
+        if let Some(line) = log.lines().find(|line| line.contains(STEP_LINE)) {
+            break line.to_owned();
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the server logs its funding step:\n{}",
+            tail(&log)
+        );
+        tokio::time::sleep(ROUND_PAUSE).await;
+    };
     eprintln!("funding step, {mined} blocks mined after the stake's first ask: {line}");
-    line.to_owned()
+    line
 }
 
 /// A complete-tree stake through the server, funded from the wallet's own

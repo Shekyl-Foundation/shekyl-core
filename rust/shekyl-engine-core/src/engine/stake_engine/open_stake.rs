@@ -88,8 +88,9 @@ pub enum GatherWait {
 pub(crate) enum OpenStakePhase {
     /// A pass has not held every shard, or it is still walking them.
     Gathering {
-        /// Why the last pass did not finish. `None` while one is in progress
-        /// or before the first.
+        /// Why the last pass did not finish, kept while the next one runs.
+        /// `None` before the first pass ends, and once a pass has held every
+        /// shard: from there the stake waits on nothing while it is funded.
         wait: Option<GatherWait>,
     },
     /// Every shard is held. Funded with `amount` once the owner has agreed
@@ -134,6 +135,15 @@ impl StakeProgress {
 
     fn note_wait(&mut self, wait: GatherWait) {
         self.phase = OpenStakePhase::Gathering { wait: Some(wait) };
+    }
+
+    /// A pass has held every shard, so the last pass's wait no longer holds.
+    /// A stake that is [`OpenStakePhase::Ready`] stays ready: the owner's
+    /// agreement is still what it waits for.
+    fn note_held(&mut self) {
+        if matches!(self.phase, OpenStakePhase::Gathering { wait: Some(_) }) {
+            self.phase = OpenStakePhase::Gathering { wait: None };
+        }
     }
 
     /// The owner has agreed, so a stake that was [`OpenStakePhase::Ready`]
@@ -559,7 +569,10 @@ async fn gather(
                 None
             }
             Ok(()) => match services.terms(&posture).await {
-                Ok(terms) => Some(GatherResult::Held(terms)),
+                Ok(terms) => {
+                    update(&|p| p.note_held());
+                    Some(GatherResult::Held(terms))
+                }
                 Err(error) => {
                     tracing::warn!(%error, "staking: an open stake could not be priced");
                     blocked(wait_for(&error));
