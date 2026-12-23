@@ -105,7 +105,9 @@ pub(crate) struct ClaimLegState {
     pub(crate) forfeited_total: u64,
     /// The last fault logged for each claimant (`None`: a fault before any
     /// claimant was reached), so a refusal that repeats on every advance is
-    /// warned once and logged at debug after.
+    /// warned once and logged at debug after. Kept as [`refusal_key`]: a
+    /// refusal that names the height it was read at is the same refusal at
+    /// the next height.
     pub(crate) warned: BTreeMap<Option<PSlot>, String>,
 }
 
@@ -362,6 +364,27 @@ pub(crate) fn claim_fault(
     }
 }
 
+/// A refusal's wording with each run of digits read as one: the heights,
+/// counts and amounts a refusal names move with the chain, and the leg
+/// retries on every advance, so the same refusal must not read as new at
+/// each block.
+fn refusal_key(rendering: &str) -> String {
+    let mut key = String::with_capacity(rendering.len());
+    let mut in_digits = false;
+    for c in rendering.chars() {
+        if c.is_ascii_digit() {
+            if !in_digits {
+                key.push('#');
+            }
+            in_digits = true;
+        } else {
+            key.push(c);
+            in_digits = false;
+        }
+    }
+    key
+}
+
 /// Log a claim refusal: at warn the first time its wording appears for this
 /// claimant, at debug while it repeats. Returns whether it warned.
 pub(crate) fn log_claim_fault(
@@ -370,12 +393,13 @@ pub(crate) fn log_claim_fault(
     detail: &dyn std::fmt::Display,
 ) -> bool {
     let rendering = detail.to_string();
+    let key = refusal_key(&rendering);
     let repeat = state
         .lock()
         .expect("claim leg state lock")
         .warned
-        .insert(p_slot, rendering.clone())
-        .is_some_and(|last| last == rendering);
+        .insert(p_slot, key.clone())
+        .is_some_and(|last| last == key);
     let p_slot = p_slot.map(PSlot::index);
     if repeat {
         tracing::debug!(?p_slot, error = %rendering, "epoch-claim leg: the claim was refused again");
