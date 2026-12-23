@@ -1879,3 +1879,15 @@ A crossing is a null (`null=sign-fixed-a-vs-fixed-a-again`) at or above 4.5.
   once on this device. If C crosses too, the repeat waits for a change of
   conditions (another OS image), fixed in an amendment first.
 - Counts this small are read as counts, with the record stating them.
+
+### Revision 5: the harness fixed (2026-12-23)
+
+The maintainer (2026-12-23): a run whose own null or control fails is a
+harness bug, not a void; the crossing-rate runs were stopped. **Fix, then a
+fresh seed:** `compare_op` sweeps one 64 KiB buffer, a line at a time,
+untimed after the prepare and before the timer on every entry of both
+classes; the floor harness refuses to run unless pinned to one CPU
+(`taskset -c 3`; it prints `allowed_cpus`); the registered seed is
+`0x4341_335f_4d4c_4636`. The fix is checked on fresh seeds (every null below
+4.5, every control above 10) before the floor attempt runs; the x86 run
+uses the same harness.
