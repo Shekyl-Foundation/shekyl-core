@@ -424,7 +424,7 @@ use shekyl_verify_cost::connect::{
     ConnectTxFixture,
 };
 use shekyl_wire::transaction::weight::{max_inputs_at, NonCoinbaseOutputs};
-use shekyl_wire::transaction::MAX_OUTPUTS;
+use shekyl_wire::transaction::{COINBASE_RESERVE, MAX_OUTPUTS};
 
 use shekyl_verify_cost::relay::{admission_verify, masks_check, membership_verify, ChunkLayout};
 use shekyl_verify_cost::sweep::{sweep_candidates, SWEEP_OUTPUTS};
@@ -671,10 +671,23 @@ fn bench_sweep_fill(c: &mut Criterion) {
     };
     let mut group = c.benchmark_group("block_connect_sweep_fill");
     group.sample_size(10);
+    let zone_budgets = std::env::var("SHEKYL_ZONE_BUDGETS").ok().map(|spec| {
+        spec.split(',')
+            .map(|word| {
+                word.trim()
+                    .parse::<usize>()
+                    .expect("a zone budget in weight bytes")
+            })
+            .collect::<Vec<_>>()
+    });
     for pair in spec.split(',') {
         let (depth, n_in) = pair.trim().split_once(':').expect("depth:inputs");
         let depth: u8 = depth.parse().expect("a depth");
         let n_in: usize = n_in.parse().expect("an input count");
+        if let Some(budgets) = &zone_budgets {
+            zone_fills(&mut group, budgets, depth, n_in);
+            continue;
+        }
         let fx = build_connect_tx(
             &mut OsRng,
             n_in,
@@ -706,6 +719,94 @@ fn bench_sweep_fill(c: &mut Criterion) {
         }
     }
     group.finish();
+}
+
+/// Stream independent fixtures, using ordinary one-input sends for the space
+/// left after whole transactions of the November sweep's selected shape.
+/// The ordinary-only control uses the economic sim's ordinary send. The
+/// budget includes the coinbase reserve. The ID reports the listed weight
+/// actually judged, so an unfilled tail never becomes measured work.
+fn zone_fills(
+    group: &mut criterion::BenchmarkGroup<'_, criterion::measurement::WallTime>,
+    budgets: &[usize],
+    depth: u8,
+    n_in: usize,
+) {
+    use shekyl_bulletproofs::{verify_batch, BatchEntry};
+
+    let layers = SpendLayers::new(depth).expect("a legal spend depth");
+    assert!((1..=max_inputs_at(SWEEP_OUTPUTS, layers)).contains(&n_in));
+    let build = |inputs| {
+        build_connect_tx(
+            &mut OsRng,
+            inputs,
+            SWEEP_OUTPUTS.get(),
+            depth,
+            ChunkLayout::Spread,
+        )
+    };
+    let mut primary = vec![build(n_in)];
+    let mut tail = vec![build(1)];
+    let mut rss = std::env::var_os("SHEKYL_ZONE_RSS_LOG").map(|path| {
+        std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+            .expect("open the floor session's RSS log")
+    });
+    for &budget in budgets {
+        let available = budget
+            .checked_sub(COINBASE_RESERVE)
+            .expect("coinbase reserve fits");
+        let count = available / primary[0].weight;
+        assert!(count > 0, "budget below one primary transaction");
+        let remainder = available % primary[0].weight;
+        let tails = remainder / tail[0].weight;
+        primary.resize_with(primary.len().max(count), || build(n_in));
+        tail.resize_with(tail.len().max(tails), || build(1));
+        let listed: Vec<_> = primary[..count].iter().chain(&tail[..tails]).collect();
+        let weight: usize = listed.iter().map(|tx| tx.weight).sum();
+        assert!(weight <= available && available - weight < tail[0].weight);
+        let verify = || {
+            let mut proofs = Vec::with_capacity(listed.len());
+            for tx in &listed {
+                slot_verify(tx);
+                proofs.push(BatchEntry {
+                    proof: &tx.bp.proof,
+                    commitments: &tx.bp.commitments,
+                });
+            }
+            assert!(verify_batch(&proofs), "block range proofs verify together");
+        };
+        if let Some(log) = rss.as_mut() {
+            use std::io::Write;
+            // As in PB-D1, exclude the prover and fixture construction. This
+            // is the verifier process's RSS, including any retained pages.
+            let high_water_kib = || {
+                std::fs::read_to_string("/proc/self/status")
+                    .expect("process status")
+                    .lines()
+                    .find_map(|line| line.strip_prefix("VmHWM:"))
+                    .and_then(|value| value.trim().strip_suffix(" kB"))
+                    .expect("VmHWM in KiB")
+                    .parse::<u64>()
+                    .expect("numeric VmHWM")
+            };
+            std::fs::write("/proc/self/clear_refs", "5").expect("reset resident high-water mark");
+            let start = high_water_kib();
+            verify();
+            writeln!(log, "{depth} {n_in} {budget} {start} {}", high_water_kib())
+                .expect("record the verified fill's peak");
+        }
+        group.throughput(weight_bytes(weight));
+        group.bench_function(
+            BenchmarkId::new(
+                format!("zone_d{depth}_in{n_in}"),
+                format!("b{budget}_w{weight}_n{count}_tail{tails}"),
+            ),
+            |b| b.iter(&verify),
+        );
+    }
 }
 
 criterion_group!(

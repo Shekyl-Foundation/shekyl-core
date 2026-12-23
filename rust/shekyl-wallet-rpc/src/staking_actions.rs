@@ -20,12 +20,14 @@ use serde::Deserialize;
 use serde_json::Value;
 use shekyl_engine_core::{CollectOutcome, StakeFacade, SweepPass, UnstakeOutcome};
 
+use shekyl_wallet_contract::wire_names;
+
 use crate::error::WalletRpcError;
 use crate::params::{parse_optional_object, parse_required_object};
 use crate::tenant::{require_open_engine, AtTip, TenantState};
 use crate::types::{
     AcknowledgeStakingOutcomeParams, AcknowledgeStakingOutcomeResult, CollectUnstakedResult,
-    StakingRecordKind, SweepPassView, UnstakeResult,
+    StakingRecordKind, SweepPassView, UnstakeResult, UnstakeStopped,
 };
 use shekyl_engine_state::pending_post_block::RecordKind;
 
@@ -82,7 +84,8 @@ fn collect_result(outcome: CollectOutcome) -> CollectUnstakedResult {
 /// steering with `p_slot` / `amount` / `fee` gets `-32602`.
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct ExitParams {}
+pub(crate) struct ExitParams {}
+wire_names!(["stake"] struct ExitParams {});
 
 /// `unstake` — stop the first live-bonded persona not already stopped
 /// (`SINGLE_STAKE_ENTRY.md` SV-Q5). **The irreversible step**: a stopped
@@ -95,7 +98,9 @@ pub(crate) async fn unstake(params: &Value, at_tip: AtTip<'_>) -> Result<Value, 
     let shared = at_tip.reached().await?.checked().await?;
     let outcome = StakeFacade::unstake(shared).await?;
     let result = match outcome {
-        UnstakeOutcome::Stopped { onion_down } => UnstakeResult::Stopped { onion_down },
+        UnstakeOutcome::Stopped { onion_down } => {
+            UnstakeResult::Stopped(UnstakeStopped { onion_down })
+        }
         UnstakeOutcome::Withdrawn => UnstakeResult::Withdrawn,
     };
     serde_json::to_value(result)

@@ -30,6 +30,66 @@ not projected). The input-count cells are `shekyl-wire`'s
 
 **Preconditions.** None beyond the device: the fixtures are in the tree.
 
+**Zone decision run, registered 2026-12-21.** From a fresh checkout of the
+fetched `origin/dev` on the claimed floor device, stop the node and run
+`scripts/bench/gap7_pi4_gate.sh zone LAYERS HEIGHT HASH`. Read the spend
+layers at that alpha.13 reference block before stopping the node. On
+December 21 the live chain had 74,517 leaves at tip 4,347 (hash
+`4ffa1a88913b6b8d979416ac7704a1353e506d711916059b44c5623d7e7257c6`).
+The wallet reference was 4,341 (hash
+`39da52e57265da0b74899672f89a33abe59b09041502d456ce195fe141f2b9b6`).
+The pinned fee fixture records 65,027 leaves at height 3,503, whose hash
+was rechecked on this chain. Both leaf counts lie strictly above 25,992
+and at or below 467,856. The intervening reference therefore has **four
+proof layers** by `layer_count_for_leaves`. The daemon's `curve_show.layers`
+is the stored depth above the leaf layer, three on this interval.
+`TreeDepth::fcmp_layers` includes the leaf layer. Supply `4` to GAP-7.
+The driver runs the fixture pins and the GAP-7 fills in a 4 GiB scope.
+It writes one dated JSON capture after checking the full matrix and RandomX.
+
+The budgets in weight bytes are 300,000, 600,000, 721,242 (rounded year-one
+honest mean, N=90 and fee reference 3,000), 1,323,500, 1,911,096, 2,647,000,
+3,184,236, 3,822,192, 4,000,000 and 6,368,472. The two N=150 points
+(3,184,236 and its double) price the sim's conditional raised maximum.
+Each point uses independent transactions at depths 2, 7, 14 and the observed
+depth. The typical control uses the simulator's ordinary one-input,
+two-output send (`burden.rs`). The November 28 batched sweep supplies the
+primary worst shape per depth. Ordinary sends pack the remaining space after
+reserving the coinbase. Report actual listed weight, primary count and tail. A separate verification of each fill records process RSS before
+and at its peak, with the high-water mark reset after fixture construction.
+
+**Predictions before capture, campaign device designated 2026-12-21.**
+The campaign floor is a Pi 4 Model B Rev 1.2 with 4 GB, SD storage and a
+reported maximum CPU frequency of 1.5 GHz. The November comparator ran on
+a different board at up to 1.8 GHz. Record the clock through the run.
+At 300,000 B I expect the worst fill plus one RandomX to exceed the depth-2
+projection by more than 10%, and to fall within 10% at depths 7 and 14,
+where the final ordinary sends occupy more of the block. At 600,000,
+721,242, 1,323,500, 1,911,096, 2,647,000, 3,184,236, 3,822,192,
+4,000,000 and 6,368,472 B I expect the worst total to exceed the projection
+by more than 10% at all three depths. At each budget I expect the ordinary
+control more than 10% slower than the depth-2 worst projection and more than
+10% faster at depths 7 and 14. The November 28 one-input timings motivate
+the latter difference. These are predictions, with no clock-ratio correction.
+Only those three depths have a November 29 projection. Compare total time
+to the nominal-budget projection and compare verifier cost per byte using
+actual listed weight. Report the largest **measured** fit and next measured
+miss at 40 s, leaving the upper bound open if every point fits.
+
+GAP-7 exercises the block's verification components and range-proof batch.
+Its stand-in messages prevent replay into the store. For durable writes use
+the existing `pb_d1` bench with `corpus <absolute path to extend-only regtest corpus>`
+inside `systemd-run --user --scope -p MemoryMax=4G --`, with `TMPDIR` set
+to an existing directory on the measured storage. Each timed PB-D1 process
+checks its own cgroup limit and the mount used by the temporary store before
+replay. The fixture file can live elsewhere. Its row includes measured payload, weight,
+process `write_bytes`, commit seconds and region peak RSS for the last
+accepted block. PB-D1's Chain M `whole` and `section` passes give the
+section-inclusive control, with body bytes and receipt counts in the latter.
+Pair block totals only for matching fixtures. The section is already inside
+the `whole` validation time. A synthetic budget above a chain's limit
+requires a matching admissible fixture before a durable-write row is available.
+
 | Constant | What the session reads |
 | --- | --- |
 | `block_weight_short_term_surge_factor` | the worst cold-block verify at the deepest legal tree, both brackets (S is held by ruling until the surge-bound follow-up re-signs it) |
@@ -267,18 +327,53 @@ percentile, built on the device.
 
 ## 14. The floor link (`BA-T49`)
 
-**Instrument.** Not built. The method is CS-Q11's body-response timings
-over the managed Tor and clearnet (`P2P_3_CHAIN_SYNC_BRIEF.md`, the
-constants table), taken to the link's sustained and burst rate each way at
-the sizes of a full block and of a body response.
+**Floor link of record, ruled 2026-12-21.** The floor device on ordinary
+residential broadband, Tor-only, unshaped. The line is advertised at 1 Gbit/s
+down and 200 Mbit/s up, best effort. Measure achieved access rates in both
+directions. Sample onion circuits to at least three peers at spread hours
+over at least three unshaped days. Run an additional control day with the Pi
+limited to 300 Mbit/s down and 20 Mbit/s up. Report that distribution
+separately, as well as any second residential line. The ledger is awaiting
+the transfer capture.
 
-**Preconditions.** The floor link of record, which Rick names (as the floor
-device was named, ICD-F12). The economics sim lane derives the value from
-this session (the maximum block weight's ruling of 2026-12-07, §3).
+The [December 21 commissioning pilot](ba_t49_residential_pilot_20261221T193044Z.json)
+completed six of eight cold and compact transport exchanges over two onion
+peers. Two EU connection attempts timed out after 75 s. For a common clock
+in both directions, divide cold payload bytes by `elapsed_to_ack_s`, measured
+on the Pi. The raw `Bps` field uses the receiver's interval. The compact
+probe reproduces the production serializer's frame sizes and round trip on
+a private byte stream. Its timing excludes node processing.
+
+At each zone-run size, measure full cold transfer and compact propagation with
+1% and 10% missing transaction bytes. Record actual missing transaction counts
+and bytes, section-reference and missing-body bytes, direction, elapsed time,
+peer role, time bucket, and the outcome of each attempt. Count failed and
+censored attempts alongside completed ones. Measure elapsed time from the
+first bad-circuit attempt to the request on the replacement peer. Report
+median, p10, p1 and minimum achieved B/s by size, with the observation counts.
+Compare p1 to full-zone bytes per 120 s and 1.5 times that rate, before and
+after section bytes. Report p10-rate propagation time per hop alongside
+end-to-end observed hop times (including request round trips).
+
+Run `scripts/bench/ba_t49_report.py` with the attempts JSONL for one line.
+It reports the unshaped and control observations by size, direction and
+missing fraction, with peer, day and window coverage. Lower-tail rates use
+the empirical inverse CDF over completed transfers. Read them alongside
+the failure count. The 0.8 and 2.5 MB section cases charge the scenario's
+additional bytes when they must cross that link.
+
+The compact announcement (2008) carries section references. Bundle relay
+(2015) can put bodies at an eligible peer ahead of the block. A receiver
+missing bodies requests them by hash (2016/2017). Account for references
+on every announcement and charge missing bodies where observed.
+The comparison values have different owners: the zone table §5 uses
+125,000 B/s, the shard-serving reader uses 5,000 B/s (`SHARD_VIEW_FETCH.md`,
+SV-D11), and the December 7 maximum ruling uses about 33 KB/s for a full
+4 MB block per 120 s. The economy lane derives the ceiling after capture.
 
 | Constant | What the session reads |
 | --- | --- |
-| `block_weight_max_bytes` | bytes per second each way over Tor and clearnet on the floor link, the burst, sustained, catch-up and storage bounds' input |
+| `block_weight_max_bytes` | residential onion transfer distribution, per-hop propagation and peer-switch times |
 
 ## 15. The managed Tor after a wake (`BA-T50`)
 
@@ -305,13 +400,16 @@ worst. Nothing is owed here until the row reopens.
 
 **Instrument.** Not built. It reads, on sessions that carry cells, the time
 from a message's first cell to its second and to its last, by declared
-length, over the managed Tor and over clearnet, with K messages and a
-syncing node's replies open at once (`LINK_LAYER_LAYOUT.md` §5, "Clocks").
+length, over the managed Tor and over clearnet, with N messages open at
+once: the K a peer may start and the R replies this node may await
+(`LINK_LAYER_LAYOUT.md` §5, "Clocks"). The total and second-cell deadlines
+are derived from the rate, the allowance and N, so the session checks them
+and does not set them.
 
 **Preconditions.** The session sends cells (`WSZ-8` step 3).
 
 | Constant | What the session reads |
 | --- | --- |
-| `link_message_floor_rate` | bytes per second one message gets with every command open, the slowest honest Tor peer |
+| `link_floor_rate` | bytes per second the link carries with N messages open, the slowest honest Tor peer |
 | `link_deadline_allowance_s` | the stalls and round trips a message's length does not count |
-| `link_second_cell_deadline_s` | seconds from a message's first cell to its second, with every command open |
+| `link_request_table_capacity` | R as the session runs it: the most requests its owners keep awaiting replies on one session |

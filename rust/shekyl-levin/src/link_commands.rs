@@ -12,10 +12,10 @@
 //! ([`Command::payload_cap`]); the table repeats neither. No session reads
 //! by it yet: that is the wiring slice (`WSZ-8` step 3).
 
-use shekyl_link::{Cap, CapRule, CommandRow, CommandTable, Kind, MESSAGE_FLOOR_RATE};
+use shekyl_link::{Cap, CapRule, CommandRow, CommandTable, Kind};
 
 use crate::ingress::{Command, PayloadCap, TipCommand};
-use crate::payload::{TipCaps, SYNC_RATE_FLOOR};
+use crate::payload::TipCaps;
 
 impl Command {
     /// This command as the link layer names it.
@@ -90,16 +90,12 @@ pub const LINK_COMMANDS: CommandTable<TipCommand> = {
     CommandTable::new(TABLE, Command::Handshake.link())
 };
 
-/// K (`WSZ-6`, amended 2026-12-07): 2002, 2008, 2010 and 2015, the commands
-/// a peer may start whose message can take more than one cell. A change of
-/// caps that moves it is a change of the protocol, so it stops the build
-/// here.
+/// K (`WSZ-6`, amended 2026-12-22): every command a peer may start once the
+/// handshake is done, whatever its cap. They are 1002, 2002, 2008, 2009,
+/// 2010, 2011, 2013, 2015 and 2016. A command added to the set or taken
+/// from it is a change of the protocol, so it stops the build here.
 pub const MAX_UNFINISHED_MESSAGES: usize = LINK_COMMANDS.k();
-const _: () = assert!(MAX_UNFINISHED_MESSAGES == 4);
-
-// One provisional rate until the platform tests set the link's own
-// (`BA-T52`): the link crate cannot name this one, so it is held here.
-const _: () = assert!(MESSAGE_FLOOR_RATE == SYNC_RATE_FLOOR);
+const _: () = assert!(MAX_UNFINISHED_MESSAGES == 9);
 
 impl TipCaps {
     /// The caps a session's receive side admits under at these tip caps,

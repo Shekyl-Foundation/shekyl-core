@@ -22,6 +22,7 @@
 pub mod canonical_hex;
 pub mod error;
 mod message_sig_errors;
+pub mod names;
 mod proof_errors;
 pub mod rejected;
 pub mod shard_view;

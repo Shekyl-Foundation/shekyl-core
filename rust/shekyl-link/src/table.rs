@@ -20,9 +20,7 @@ use crate::message::Command;
 pub enum CapRule<T> {
     /// A constant, derived from the protocol.
     Fixed(Cap),
-    /// Set at run time from the advertised tip. Such a command counts as
-    /// multi-cell whatever its cap is now (`WSZ-6`, amended 2026-12-07), so
-    /// K does not move with chain state.
+    /// Set at run time from the advertised tip.
     FollowsTip(T),
 }
 
@@ -62,15 +60,6 @@ impl<T: Copy> CommandRow<T> {
             Kind::Reply => None,
         }
     }
-
-    /// Whether a message of this command may take more than one cell.
-    const fn multi_cell(&self) -> bool {
-        match self.starts() {
-            Some(CapRule::Fixed(cap)) => !cap.one_cell(),
-            Some(CapRule::FollowsTip(_)) => true,
-            None => false,
-        }
-    }
 }
 
 impl Cap {
@@ -86,6 +75,8 @@ impl Cap {
 pub struct CommandTable<T: 'static> {
     rows: &'static [CommandRow<T>],
     handshake: Command,
+    /// The handshake's cap, which the constructor proves fixed.
+    handshake_cap: Cap,
 }
 
 impl<T: Copy> CommandTable<T> {
@@ -100,7 +91,11 @@ impl<T: Copy> CommandTable<T> {
     /// fixed one-cell cap.
     #[must_use]
     pub const fn new(rows: &'static [CommandRow<T>], handshake: Command) -> Self {
-        let table = Self { rows, handshake };
+        let mut table = Self {
+            rows,
+            handshake,
+            handshake_cap: Cap::of_bytes(0),
+        };
         let mut i = 0;
         while i < rows.len() {
             let row = &rows[i];
@@ -122,10 +117,18 @@ impl<T: Copy> CommandTable<T> {
         let Some(at) = table.position(handshake) else {
             panic!("the handshake is not in the table")
         };
+        let Kind::Request {
+            cap: CapRule::Fixed(cap),
+            ..
+        } = rows[at].kind
+        else {
+            panic!("the handshake is a request with a fixed one-cell cap")
+        };
         assert!(
-            matches!(rows[at].kind, Kind::Request { cap: CapRule::Fixed(cap), .. } if cap.one_cell()),
+            cap.one_cell(),
             "the handshake is a request with a fixed one-cell cap"
         );
+        table.handshake_cap = cap;
         table
     }
 
@@ -168,15 +171,17 @@ impl<T: Copy> CommandTable<T> {
         }
     }
 
-    /// K: how many messages a peer may have unfinished at once, one for
-    /// each command it may start whose message can take more than one cell
-    /// (`WSZ-6`, amended 2026-12-07).
+    /// K: how many messages a peer may have unfinished at once once the
+    /// handshake is done, one for each command it may then start (`WSZ-6`,
+    /// amended 2026-12-22). A message that fits one cell counts: a sender
+    /// may cut it smaller (`WSZ-1`), and it is then open like any other.
     #[must_use]
     pub const fn k(&self) -> usize {
         let mut k = 0;
         let mut i = 0;
         while i < self.rows.len() {
-            if self.rows[i].multi_cell() {
+            let row = &self.rows[i];
+            if row.starts().is_some() && row.command.get() != self.handshake.get() {
                 k += 1;
             }
             i += 1;
@@ -193,22 +198,21 @@ impl<T: Copy> CommandTable<T> {
             .iter()
             .map(|row| Admissible {
                 command: row.command,
-                multi_cell: row.multi_cell(),
                 cap: row.starts().map(|rule| match rule {
                     CapRule::Fixed(cap) => cap,
                     CapRule::FollowsTip(which) => tip(which),
                 }),
             })
             .collect();
-        let caps_where = |multi_cell: bool| {
-            commands
-                .iter()
-                .filter(move |row| row.multi_cell == multi_cell)
-                .filter_map(|row| row.cap)
-        };
+        let after = commands
+            .iter()
+            .filter(|row| row.command != self.handshake)
+            .filter_map(|row| row.cap);
         CapsInForce {
-            share: Share::of(caps_where(true), caps_where(false)),
+            share: Share::of(after),
+            before_handshake: Share::of(core::iter::once(self.handshake_cap)),
             handshake: self.handshake,
+            k: self.k(),
             commands,
         }
     }
@@ -218,7 +222,6 @@ impl<T: Copy> CommandTable<T> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Admissible {
     command: Command,
-    multi_cell: bool,
     /// `None` for a command no peer may start.
     cap: Option<Cap>,
 }
@@ -230,7 +233,9 @@ struct Admissible {
 pub struct CapsInForce {
     commands: Vec<Admissible>,
     handshake: Command,
+    k: usize,
     share: Share,
+    before_handshake: Share,
 }
 
 /// What a peer may do with a command.
@@ -245,10 +250,32 @@ pub(crate) enum Start {
 }
 
 impl CapsInForce {
-    /// The session's share under these caps.
+    /// The session's share under these caps once the handshake is done.
     #[must_use]
     pub const fn share(&self) -> Share {
         self.share
+    }
+
+    /// The session's share before the handshake completes: the
+    /// handshake's own cap, the one command admitted then.
+    #[must_use]
+    pub const fn before_handshake(&self) -> Share {
+        self.before_handshake
+    }
+
+    /// K, from the table these caps came from.
+    #[must_use]
+    pub const fn k(&self) -> usize {
+        self.k
+    }
+
+    /// N: the most messages a link may carry at once in one direction, K
+    /// the peer starts and [`crate::REQUEST_TABLE_CAPACITY`] replies. Their
+    /// turns share the link, so each message's deadlines are read at an
+    /// N-th of its rate (`WSZ-5`, amended 2026-12-22).
+    #[must_use]
+    pub const fn turns(&self) -> usize {
+        self.k + crate::REQUEST_TABLE_CAPACITY
     }
 
     /// The one command admitted before the handshake completes.

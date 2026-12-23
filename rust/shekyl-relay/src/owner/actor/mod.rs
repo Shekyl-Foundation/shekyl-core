@@ -563,6 +563,7 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
                 fluff,
                 taken,
             } => {
+                let now = self.now();
                 // Seen circulating: the stem watch resolves what it was
                 // waiting on, and the pool shows those (Q9).
                 let propagated = self.driver.zone_mut().record_arrival(&parsed, Some(source));
@@ -570,14 +571,17 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
                     self.pool.shown(tx);
                 }
                 if !stem.is_empty() {
-                    self.dispatch(&stem, Some(source), false);
+                    self.dispatch(&stem, Some(source), false, now);
                 }
                 if !fluff.is_empty() {
-                    self.fluff_and_record(&fluff, Some(source));
+                    self.fluff_and_record(&fluff, Some(source), now);
                 }
                 drop(taken);
             }
-            Cmd::Local { tx, blob } => self.dispatch(&[(tx, blob)], None, true),
+            Cmd::Local { tx, blob } => {
+                let now = self.now();
+                self.dispatch(&[(tx, blob)], None, true, now);
+            }
             Cmd::Departed(txs) => {
                 for tx in &txs {
                     self.driver.zone_mut().release(tx);

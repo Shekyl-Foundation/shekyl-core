@@ -26,6 +26,7 @@ use shekyl_engine_core::{
 use shekyl_engine_file::paths::keys_path_from;
 use shekyl_engine_file::SafetyOverrides;
 use shekyl_wallet_contract::stake_request::{StakeChoiceParams, StakePosture};
+use shekyl_wallet_contract::wire_names;
 use shekyl_wallet_contract::StakingRecordState;
 use tokio::sync::RwLock;
 use zeroize::Zeroizing;
@@ -35,16 +36,19 @@ use crate::params::{parse_required_object, require_empty_object};
 use crate::tenant::{
     require_open_engine, AtTip, DaemonTarget, OpenTasks, SharedEngine, TenantState,
 };
-use crate::types::{capability_mode_str, WalletHandle};
+use crate::types::{
+    capability_mode_str, CreateWalletResult, OpenWalletResult, StakeResult, WalletHandle,
+};
 
 /// Params for `create_wallet`.
 #[derive(Debug, Deserialize)]
-struct CreateWalletParams {
+pub(crate) struct CreateWalletParams {
     name: String,
     password: String,
     #[serde(default = "default_language")]
     language: String,
 }
+wire_names!(["wallet"] struct CreateWalletParams { name, password, language });
 
 fn default_language() -> String {
     "en".to_owned()
@@ -52,7 +56,7 @@ fn default_language() -> String {
 
 /// Params for `restore_wallet`.
 #[derive(Debug, Deserialize)]
-struct RestoreWalletParams {
+pub(crate) struct RestoreWalletParams {
     name: String,
     password: String,
     mnemonic: String,
@@ -63,20 +67,25 @@ struct RestoreWalletParams {
     #[serde(default = "default_language")]
     language: String,
 }
+wire_names!(["wallet"] struct RestoreWalletParams {
+    name, password, mnemonic, restore_height, language,
+});
 
 /// Params for `open_wallet`.
 #[derive(Debug, Deserialize)]
-struct OpenWalletParams {
+pub(crate) struct OpenWalletParams {
     name: String,
     password: String,
 }
+wire_names!(["wallet"] struct OpenWalletParams { name, password });
 
 /// Params for `change_password`.
 #[derive(Debug, Deserialize)]
-struct ChangePasswordParams {
+pub(crate) struct ChangePasswordParams {
     old_password: String,
     new_password: String,
 }
+wire_names!(["wallet"] struct ChangePasswordParams { old_password, new_password });
 
 pub(crate) async fn create_wallet(
     tenants: &tokio::sync::Mutex<TenantState>,
@@ -143,13 +152,14 @@ pub(crate) async fn create_wallet(
     };
     tenants.lock().await.tenant.set_open(p.name, shared, tasks);
 
-    let mut result = json!({ "wallet": handle, "restore_height": restore_height });
-    // Move the String out (leave empty behind for Zeroizing to wipe): no
-    // intermediate twin of the seed-backup material in memory. zeroize 1.x
-    // has no into_inner; mem::take is the house pattern.
     let SeedBackup(mut words) = backup;
-    result["mnemonic"] = Value::String(std::mem::take(&mut *words));
-    Ok(result)
+    create_wallet_reply(
+        &CreateWalletResult {
+            wallet: handle,
+            restore_height,
+        },
+        &mut words,
+    )
 }
 
 /// Slow half of create: seed gen + Argon2 `Engine::create`.
@@ -276,7 +286,7 @@ pub(crate) async fn restore_wallet(
     tenants.lock().await.tenant.set_open(p.name, shared, tasks);
 
     // No seed backup in the result: the caller supplied the mnemonic.
-    Ok(json!({ "wallet": handle }))
+    encode(&OpenWalletResult { wallet: handle })
 }
 
 /// Slow half of restore: mnemonic derivation + Argon2
@@ -328,7 +338,7 @@ pub(crate) async fn open_wallet(
     // Zeroizing before daemon connect / Argon2.
     let password = Zeroizing::new(p.password.into_bytes());
     let handle = open_named(tenants, p.name, &password).await?;
-    Ok(json!({ "wallet": handle }))
+    encode(&OpenWalletResult { wallet: handle })
 }
 
 /// Open the wallet `name` in the wallet directory as this server's tenant:
@@ -748,15 +758,35 @@ async fn wrap_and_start_tasks(
     ))
 }
 
-/// Params for `stake`, the one staking entry (`SINGLE_STAKE_ENTRY.md`
-/// SV-Q1; `ARCHIVAL_STAKE_ACTIVATION_PLAN.md` SA-R1-d for the password).
-/// The cover is the protocol's and never a parameter.
+/// A reply as the value the server sends.
+fn encode<T: serde::Serialize>(reply: &T) -> Result<Value, WalletRpcError> {
+    serde_json::to_value(reply)
+        .map_err(|e| WalletRpcError::InternalError(format!("encode the reply: {e}")))
+}
+
+/// `create_wallet`'s reply: the struct, then the seed moved into the one
+/// key of [`CreateWalletResult::ASSEMBLED_KEYS`]. Encoding happens first,
+/// so a failure there leaves the words in `seed` to be wiped on drop.
+pub(crate) fn create_wallet_reply(
+    reply: &CreateWalletResult,
+    seed: &mut Zeroizing<String>,
+) -> Result<Value, WalletRpcError> {
+    let mut value = encode(reply)?;
+    let object = value
+        .as_object_mut()
+        .expect("a struct encodes as an object");
+    let [key] = CreateWalletResult::ASSEMBLED_KEYS;
+    object.insert(key.to_owned(), Value::String(std::mem::take(&mut **seed)));
+    Ok(value)
+}
+
+/// The caller's own fields on `stake`, beside the flattened choice.
+///
+/// A plain struct: a request that flattens its parts is read as a map and
+/// serde has no field list for it, so each part carries its own names
+/// (`names.rs`). The wire is still one object.
 #[derive(serde::Deserialize)]
-struct StakeParams {
-    /// What to commit to: `amount`, `shard` or `archival_size`, read as
-    /// `stake_quote` reads them (`MARKET_STAKE_ENTRY.md` SL-D10).
-    #[serde(flatten)]
-    choice: StakeChoiceParams,
+pub(crate) struct StakeCall {
     /// Wallet password — load-bearing, not UX: a mid-session wallet holds no
     /// seed (dropped at open), and only a credentialed reopen re-materializes
     /// it for the bootstrap persona derivation. Crosses a local transport
@@ -782,6 +812,24 @@ struct StakeParams {
     #[serde(default)]
     acknowledge_non_earning_unbounded: bool,
 }
+wire_names!(["stake"] struct StakeCall {
+    password, posture, acknowledge_non_earning_unbounded,
+});
+
+/// Params for `stake`, the one staking entry (`SINGLE_STAKE_ENTRY.md`
+/// SV-Q1; `ARCHIVAL_STAKE_ACTIVATION_PLAN.md` SA-R1-d for the password).
+/// The cover is the protocol's and never a parameter.
+#[derive(serde::Deserialize)]
+pub(crate) struct StakeParams {
+    /// What to commit to: `amount`, `shard` or `archival_size`, read as
+    /// `stake_quote` reads them (`MARKET_STAKE_ENTRY.md` SL-D10).
+    #[serde(flatten)]
+    choice: StakeChoiceParams,
+    /// Password, posture and acknowledgment, flattened beside the choice.
+    #[serde(flatten)]
+    call: StakeCall,
+}
+wire_names!(struct StakeParams flat { choice, call });
 
 /// `stake` — stake at the next persona (`SINGLE_STAKE_ENTRY.md` SV-Q1), on
 /// the shards the caller named or the ones drawn for the storage or amount
@@ -808,12 +856,12 @@ pub(crate) async fn stake(
     params: &Value,
     at_tip: AtTip<'_>,
 ) -> Result<Value, WalletRpcError> {
-    let p: StakeParams = parse_required_object(params, "stake")?;
+    let StakeParams { choice, call } = parse_required_object(params, "stake")?;
     // Same password hand-off as create/open/change_password: consume the
     // serde String into Zeroizing before ANY other work, so every path —
     // including the continue path that never uses it and every early error
     // return — wipes it on drop (rule 35).
-    let password = Zeroizing::new(p.password.into_bytes());
+    let password = Zeroizing::new(call.password.into_bytes());
 
     // D-4's gate, and it runs FIRST — before the capability read, before
     // the idempotency reads, and long before the credentialed reopen that
@@ -822,10 +870,10 @@ pub(crate) async fn stake(
     // terms, and the answer is the terms. Putting it after the intent
     // dance would close a working wallet to tell someone what they were
     // about to agree to.
-    let request = match (p.posture, p.acknowledge_non_earning_unbounded) {
-        (StakePosture::Market, _) => StakeRequest::Market(p.choice.into_market()?),
+    let request = match (call.posture, call.acknowledge_non_earning_unbounded) {
+        (StakePosture::Market, _) => StakeRequest::Market(choice.into_market()?),
         (StakePosture::SupportCompleteTree, true) => StakeRequest::SupportCompleteTree {
-            amount: p.choice.into_complete_tree_amount()?,
+            amount: choice.into_complete_tree_amount()?,
         },
         (StakePosture::SupportCompleteTree, false) => {
             return Err(WalletRpcError::StakeFoundationUnacknowledged)
@@ -900,13 +948,11 @@ pub(crate) async fn stake(
         .await
         .map_err(WalletRpcError::from)?;
 
-    Ok(json!({
-        "slot": outcome.p_slot,
-        // The shards the bond will hold (SL-D9); empty for a complete tree.
-        "shard": outcome.shard_ids,
-        // The saved stake's state, the word `staking_info` reads for it.
-        "state": StakingRecordState::Gathering.as_str(),
-    }))
+    encode(&StakeResult {
+        slot: outcome.p_slot,
+        shard: outcome.shard_ids,
+        state: StakingRecordState::Gathering.as_str().to_owned(),
+    })
 }
 
 /// The SA-R1-a credentialed reopen: close the open tenant (the full
@@ -1169,6 +1215,30 @@ async fn restart_tasks(shared: &SharedEngine, tor_file: &TorFile) -> OpenTasks {
     }
 }
 
+/// Publish the keys [`create_wallet_reply`] adds, held to a value that
+/// function produced. The stand-in is not a seed.
+#[cfg(test)]
+pub(crate) fn hold_create_wallet_names(names: &mut shekyl_wallet_contract::names::Names) {
+    let mut seed = Zeroizing::new(String::from("stand-in"));
+    let value = create_wallet_reply(&stand_in_create_wallet(), &mut seed)
+        .expect("a stand-in reply encodes");
+    names.assembled::<CreateWalletResult>("wallet", &CreateWalletResult::ASSEMBLED_KEYS, &value);
+}
+
+/// A reply with empty fields, for the name table and the move test.
+#[cfg(test)]
+fn stand_in_create_wallet() -> CreateWalletResult {
+    CreateWalletResult {
+        wallet: WalletHandle {
+            name: String::new(),
+            capability: String::new(),
+            network: String::new(),
+            restore_height_hint: None,
+        },
+        restore_height: 0,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
@@ -1187,6 +1257,21 @@ mod tests {
     use shekyl_engine_core::__test_helpers::make_staker_for_test;
     use shekyl_engine_core::Network;
     use tokio::sync::Mutex;
+
+    /// The seed moves into the reply. Afterwards the wrapper holds an empty
+    /// string, which drop wipes.
+    #[test]
+    fn create_wallet_reply_moves_the_seed() {
+        use super::{create_wallet_reply, stand_in_create_wallet};
+        use crate::types::CreateWalletResult;
+        use zeroize::Zeroizing;
+
+        let mut seed = Zeroizing::new(String::from("stand-in words"));
+        let value = create_wallet_reply(&stand_in_create_wallet(), &mut seed)
+            .expect("a stand-in reply encodes");
+        assert_eq!(value[CreateWalletResult::SEED_KEY], "stand-in words");
+        assert!(seed.is_empty());
+    }
 
     /// The fastest valid Argon2 profile (`m_log2` lower bound 8, `t`/`p` = 1) —
     /// the wallet-envelope validator documents this loose lower bound precisely

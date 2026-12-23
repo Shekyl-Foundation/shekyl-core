@@ -35,12 +35,11 @@
 //! pinned, so the model reaches the cliff only when the network actually would.
 
 use shekyl_archival_retention::{
-    curve_milli, g_age_milli, reward_share_floor, scarcity_micro, work_milli_from_micro,
-    MAX_HOLDINGS_SHARDS,
+    g_age_milli, reward_share_floor, scarcity_micro, work_milli_from_micro, MAX_HOLDINGS_SHARDS,
 };
 
 use crate::engine::SimParams;
-use crate::population::{reward_curve, AGE_MILLI};
+use crate::population::{Credit, AGE_MILLI};
 
 /// DQ-2H archiver size classes: `(share of archivers per-mille, shards held)` —
 /// binary + heavy-tailed (many small, few at the `MAX_HOLDINGS_SHARDS` cap). The
@@ -52,7 +51,7 @@ pub const ARCHIVER_CLASSES: &[(u32, u64)] = &[
     (50, MAX_HOLDINGS_SHARDS as u64), // 5% at the per-bond cap
 ];
 
-/// Which work scoring to score the population under.
+/// Rounding precedes credit. Hold credit fixed when comparing the D1 rules.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Scoring {
     /// **Pre-D1** counterfactual: per-shard `floor(g_milli / r_market)` — zero for
@@ -117,17 +116,17 @@ pub fn mean_replication(archivers: u64, n_shards: u64) -> u64 {
         .max(1)
 }
 
-/// One class's stranding contribution.
-#[derive(Debug, Clone, Copy)]
-pub struct ClassOutcome {
-    pub archivers: u64,
-    pub reward_atomic_each: u64,
-    pub claims: bool,
+/// A class of market bonds with identical credited work.
+struct ClassWork {
+    archivers: u64,
+    credited_milli: u64,
 }
 
 /// A3 result for one `(scenario-year, scoring)` point.
 #[derive(Debug, Clone, Copy)]
 pub struct StrandingOutcome {
+    /// Denominator for the epoch's reward shares.
+    pub sigma_milli: u64,
     /// Fraction of `budget(E)` that never mints (unclaimed + floor remainder).
     pub stranded_fraction: f64,
     /// Fraction of archivers whose reward is below the claim cost.
@@ -152,8 +151,16 @@ pub fn rational_claim_cadence_epochs(run: &SimParams) -> u64 {
     run.archival().max_claim_age_w
 }
 
+/// The co-holder cliff: pre-D1's per-shard floor `g / r_market` is zero past
+/// `r_market > g`, with `g` production's age-weighted gain at age 0. One
+/// owner for the figure the reports quote.
+#[must_use]
+pub fn cliff_g_milli(run: &SimParams) -> u64 {
+    g_age_milli(AGE_MILLI, run.archival().reward_age_weight_milli)
+}
+
 /// Measure stranding for one epoch's `budget_atomic` over the DQ-2H population,
-/// under `scoring`. A class claims iff its accrued reward over
+/// under the chosen rounding and credit rules. A class claims iff its accrued reward over
 /// `claim_cadence_epochs` covers `claim_cost_atomic` (one claim transaction at
 /// the fee floor) — the rational non-claim rule that turns small shares into
 /// *supply never created*.
@@ -164,14 +171,6 @@ pub fn rational_claim_cadence_epochs(run: &SimParams) -> u64 {
 /// earlier revision of this arm priced cadence `1` implicitly and therefore
 /// *overstated* the floor — and with it the claim-cost force in the D3 triangle
 /// (§12.8) — by that factor.
-/// The co-holder cliff: pre-D1's per-shard floor `g / r_market` is zero past
-/// `r_market > g`, with `g` production's age-weighted gain at age 0. One
-/// owner for the figure the reports quote.
-#[must_use]
-pub fn cliff_g_milli(run: &SimParams) -> u64 {
-    g_age_milli(AGE_MILLI, run.archival().reward_age_weight_milli)
-}
-
 #[must_use]
 pub fn measure(
     budget_atomic: u64,
@@ -179,35 +178,26 @@ pub fn measure(
     archivers: u64,
     claim_cost_atomic: u64,
     claim_cadence_epochs: u64,
-    scoring: Scoring,
+    (scoring, credit): (Scoring, Credit),
     run: &SimParams,
 ) -> StrandingOutcome {
     // Amortise one claim tx across the batching window.
     let claim_cost_atomic = claim_cost_atomic / claim_cadence_epochs.max(1);
     let mean_r = mean_replication(archivers, n_shards);
-    let curve = reward_curve();
-
-    // Per class: population count, capped work, and the Σwork contribution.
-    let mut classes: Vec<ClassOutcome> = Vec::new();
+    let mut classes = Vec::with_capacity(ARCHIVER_CLASSES.len());
     let mut sigma_milli: u128 = 0;
-    let mut capped_by_class: Vec<u64> = Vec::new();
     for &(per_mille, shards) in ARCHIVER_CLASSES {
         // Truncated deliberately, unlike `mean_replication`'s aggregate above:
         // this is a *count of discrete archivers*, not a quantity, so a fractional
         // class member is meaningless and flooring is the honest reading.
         let count = archivers * u64::from(per_mille) / 1000;
-        let work = scoring.work_milli(shards, mean_r, run);
-        let capped = if work > 0 {
-            curve_milli(work, &curve)
-        } else {
-            0
-        };
-        sigma_milli += u128::from(capped) * u128::from(count);
-        capped_by_class.push(capped);
-        classes.push(ClassOutcome {
+        // Use the same holdings as mean_replication on a small corpus.
+        let work = scoring.work_milli(shards.min(n_shards), mean_r, run);
+        let credited_milli = credit.market_milli(work);
+        sigma_milli += u128::from(credited_milli) * u128::from(count);
+        classes.push(ClassWork {
             archivers: count,
-            reward_atomic_each: 0,
-            claims: false,
+            credited_milli,
         });
     }
     let sigma = u64::try_from(sigma_milli).unwrap_or(u64::MAX);
@@ -218,17 +208,14 @@ pub fn measure(
     let mut non_claiming = 0u64;
     let mut zero_work = 0u64;
     let total_archivers: u64 = classes.iter().map(|c| c.archivers).sum();
-    for (i, c) in classes.iter_mut().enumerate() {
-        let capped = capped_by_class[i];
-        if capped == 0 {
+    for c in classes {
+        if c.credited_milli == 0 {
             zero_work += c.archivers;
             non_claiming += c.archivers; // nothing claimable at all
             continue;
         }
-        let reward = reward_share_floor(budget_atomic, capped, sigma);
-        c.reward_atomic_each = reward;
-        c.claims = reward >= claim_cost_atomic;
-        if c.claims {
+        let reward = reward_share_floor(budget_atomic, c.credited_milli, sigma);
+        if reward >= claim_cost_atomic {
             minted += u128::from(reward) * u128::from(c.archivers);
         } else {
             non_claiming += c.archivers;
@@ -237,6 +224,7 @@ pub fn measure(
 
     let stranded = u128::from(budget_atomic).saturating_sub(minted);
     StrandingOutcome {
+        sigma_milli: sigma,
         stranded_fraction: if budget_atomic == 0 {
             0.0
         } else {
@@ -301,7 +289,7 @@ mod tests {
             archivers,
             claim_cost,
             1,
-            Scoring::PreD1,
+            (Scoring::PreD1, Credit::Linear),
             &SimParams::default(),
         );
         let post = measure(
@@ -310,7 +298,7 @@ mod tests {
             archivers,
             claim_cost,
             1,
-            Scoring::PostD1,
+            (Scoring::PostD1, Credit::Linear),
             &SimParams::default(),
         );
         assert!(
@@ -335,6 +323,47 @@ mod tests {
     }
 
     #[test]
+    fn linear_credit_moves_both_the_denominator_and_the_claim_decision() {
+        // At r=1 each holding earns 1,000 milli. A budget equal to
+        // total work pays the 16-shard class 16,000, one short of cost.
+        let run = SimParams::default();
+        let budget = (700 * 16 + 250 * 256 + 50 * MAX_HOLDINGS_SHARDS as u64) * 1_000;
+        let score = |credit| {
+            measure(
+                budget,
+                1_000_000,
+                1_000,
+                16_001,
+                1,
+                (Scoring::PostD1, credit),
+                &run,
+            )
+        };
+        let linear = score(Credit::Linear);
+        assert_eq!(linear.sigma_milli, budget);
+        assert_eq!(linear.non_claiming_fraction, 0.7);
+        assert_eq!(linear.stranded_fraction, 11_200_000.0 / budget as f64);
+        let plateau = score(Credit::Plateau);
+        assert!(plateau.sigma_milli < linear.sigma_milli);
+        assert_eq!(plateau.non_claiming_fraction, 0.0);
+    }
+
+    #[test]
+    fn a_bond_cannot_earn_work_on_shards_that_do_not_exist() {
+        let out = measure(
+            1_000,
+            1,
+            1_000,
+            0,
+            1,
+            (Scoring::PostD1, Credit::Linear),
+            &SimParams::default(),
+        );
+        assert_eq!(out.mean_r, 1_000);
+        assert_eq!(out.sigma_milli, 1_000);
+    }
+
+    #[test]
     fn stranded_fraction_is_bounded() {
         let out = measure(
             1_000_000_000_000,
@@ -342,7 +371,7 @@ mod tests {
             5_000,
             10_000_000,
             1,
-            Scoring::PostD1,
+            (Scoring::PostD1, Credit::Linear),
             &SimParams::default(),
         );
         assert!((0.0..=1.0).contains(&out.stranded_fraction));
@@ -364,7 +393,7 @@ mod tests {
             archivers,
             claim_cost,
             1,
-            Scoring::PostD1,
+            (Scoring::PostD1, Credit::Linear),
             &SimParams::default(),
         );
         let batched = measure(
@@ -373,7 +402,7 @@ mod tests {
             archivers,
             claim_cost,
             rational_claim_cadence_epochs(&SimParams::default()),
-            Scoring::PostD1,
+            (Scoring::PostD1, Credit::Linear),
             &SimParams::default(),
         );
         assert!(

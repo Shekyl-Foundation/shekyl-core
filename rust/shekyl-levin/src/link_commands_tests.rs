@@ -9,8 +9,8 @@
 use std::time::Duration;
 
 use shekyl_link::{
-    CellHeader, Charge, Close, Declared, Event, Flags, MessageHeader, MessageId, Received,
-    Receiver, MAX_ONE_CELL_PAYLOAD, NON_FINAL_BODY_FLOOR,
+    second_cell_deadline, CellHeader, Charge, Close, Declared, Event, Flags, MessageHeader,
+    MessageId, Received, Receiver, DEADLINE_ALLOWANCE, MAX_ONE_CELL_PAYLOAD, NON_FINAL_BODY_FLOOR,
 };
 
 use super::*;
@@ -34,6 +34,19 @@ fn start(receiver: &mut Receiver, id: u32, command: Command, bytes: u64) -> Resu
     } else {
         (Flags::OPEN, NON_FINAL_BODY_FLOOR)
     };
+    send(receiver, id, command, bytes, flags, payload)
+}
+
+/// Start a message of `command`, `bytes` long, with a first cell of `flags`
+/// carrying `payload` bytes.
+fn send(
+    receiver: &mut Receiver,
+    id: u32,
+    command: Command,
+    bytes: u64,
+    flags: Flags,
+    payload: usize,
+) -> Result<Event, Close> {
     let message = MessageHeader {
         command: command.link(),
         declared: declared(bytes),
@@ -69,17 +82,6 @@ fn startable(caps: TipCaps) -> Vec<(Command, u64)> {
     all
 }
 
-/// Whether a command is one of the four that may take two cells.
-fn multi_cell(command: Command) -> bool {
-    matches!(
-        command,
-        Command::NewTransactions
-            | Command::NewCompactBlock
-            | Command::GetTxpoolComplement
-            | Command::NewBundle
-    )
-}
-
 /// The pairings of the layout's command table.
 ///
 /// Red edit: answer 2009 with 2018.
@@ -111,13 +113,14 @@ fn each_request_has_its_answer() {
     }
 }
 
-/// Every multi-cell command a peer may start is open at its cap at once,
-/// beside the largest one-cell message, held. That is the share to the
-/// byte, and one byte more closes the session.
+/// Every command a peer may start after the handshake is open at its cap
+/// at once, each one-cell command cut smaller, and the last whole and held.
+/// That is K messages and the share to the byte, and the session admitted
+/// every one: nothing is judged against the share.
 ///
-/// Red edit: leave 2010 out of the share, or drop the one-cell term.
+/// Red edit: leave 2010 out of the share, or count the handshake in it.
 #[test]
-fn a_session_holds_every_command_at_its_cap_and_no_more() {
+fn a_session_holds_every_command_at_its_cap() {
     // A tip whose bundles take several cells, as a chain with stake has.
     let caps = TipCaps {
         new_bundle: 2_000_000,
@@ -125,32 +128,37 @@ fn a_session_holds_every_command_at_its_cap_and_no_more() {
     };
     let mut receiver = Receiver::new(caps.on_link(), NOW);
     receiver.establish();
-    let mut held: Vec<Charge> = Vec::new();
-    let mut id = 0;
-    let mut total = 0;
-    for (command, cap) in startable(caps) {
-        if !multi_cell(command) {
-            continue;
-        }
-        id += 1;
-        total += cap;
-        let event = start(&mut receiver, id, command, cap).expect("within the share");
-        assert!(matches!(event, Event::Admitted), "{command:?} takes cells");
-    }
-    assert_eq!(id, 4);
-    let (largest, cap) = startable(caps)
+    let after: Vec<(Command, u64)> = startable(caps)
         .into_iter()
-        .find(|(command, _)| !multi_cell(*command))
-        .expect("there are one-cell commands");
-    let Ok(Event::Delivered(_, charge)) = start(&mut receiver, 9, largest, cap) else {
-        panic!("the largest one-cell message fits");
+        .filter(|(command, _)| *command != Command::Handshake)
+        .collect();
+    assert_eq!(after.len(), MAX_UNFINISHED_MESSAGES);
+    let (last, rest) = after.split_last().expect("K is not zero");
+    let mut id = 0;
+    for &(command, cap) in rest {
+        id += 1;
+        let event = send(
+            &mut receiver,
+            id,
+            command,
+            cap,
+            Flags::OPEN,
+            NON_FINAL_BODY_FLOOR,
+        )
+        .expect("at its cap");
+        assert!(matches!(event, Event::Admitted), "{command:?} stays open");
+    }
+    let Ok(Event::Delivered(_, held)) = start(&mut receiver, id + 1, last.0, last.1) else {
+        panic!("the smallest message fits one cell");
     };
-    held.push(charge);
-    total += cap;
+    let total: u64 = after.iter().map(|(_, cap)| cap).sum();
     assert_eq!(caps.on_link().share().bytes(), total);
     assert_eq!(receiver.charged().started, total);
-    let over = start(&mut receiver, 10, Command::RequestHeaders, 1).expect_err("one byte over");
-    assert_eq!(over.transition(), 7);
+    assert_eq!(
+        caps.on_link().before_handshake().bytes(),
+        CAP_BEFORE_SESSION
+    );
+    drop::<Charge>(held);
 }
 
 /// Two nodes at two advertised tips have shares that differ by exactly what
@@ -166,10 +174,28 @@ fn the_share_moves_with_the_advertised_tip_and_nothing_else() {
         new_bundle: low.new_bundle + 70_000,
     };
     let share = |caps: TipCaps| caps.on_link().share().bytes();
+    // The figure `LINK_LAYER_LAYOUT.md` §6 item 3 gives.
+    assert_eq!(share(low), 6_085_604);
     assert_eq!(share(high) - share(low), 71_000);
     assert_eq!(low.on_link(), TipCaps::of_empty_sections().on_link());
     // A tip that falls leaves what was advertised in force.
     assert_eq!(share(low.covering(high)), share(high));
+}
+
+/// N on a Shekyl link is the 9 commands a peer may start and the 13 replies
+/// this node may await, and a message's second cell is due 22 of the largest
+/// cells after its first at `LINK_FLOOR_RATE`, and the allowance: 1,441,770
+/// bytes at 8 KiB/s is 175.997314453125 s, rounded up to the nanosecond.
+///
+/// Red edit: leave the request table out of N.
+#[test]
+fn a_link_carries_twenty_two_messages_and_their_second_cells_are_due_by_it() {
+    let turns = TipCaps::of_empty_sections().on_link().turns();
+    assert_eq!(turns, 22);
+    assert_eq!(
+        second_cell_deadline(turns),
+        Duration::new(175, 997_314_454) + DEADLINE_ALLOWANCE
+    );
 }
 
 /// The caps the receiver admits under are the ones the Levin ingress reads
@@ -183,7 +209,9 @@ fn each_command_is_admitted_to_its_cap() {
     for (command, cap) in startable(caps) {
         let fresh = || {
             let mut receiver = Receiver::new(caps.on_link(), NOW);
-            receiver.establish();
+            if command != Command::Handshake {
+                receiver.establish();
+            }
             receiver
         };
         start(&mut fresh(), 1, command, cap).expect("at its cap");
@@ -211,4 +239,14 @@ fn the_handshake_comes_first() {
     let mut receiver = Receiver::new(caps.on_link(), NOW);
     let over = start(&mut receiver, 1, Command::Handshake, CAP_BEFORE_SESSION + 1);
     assert_eq!(over.expect_err("over its cap").transition(), 5);
+    // Once it is done, the handshake is not started again.
+    let mut receiver = Receiver::new(caps.on_link(), NOW);
+    receiver.establish();
+    let again = start(&mut receiver, 1, Command::Handshake, 1).expect_err("again");
+    assert_eq!(
+        again,
+        Close::HandshakeAgain {
+            command: Command::Handshake.link()
+        }
+    );
 }

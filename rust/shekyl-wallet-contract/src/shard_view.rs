@@ -37,6 +37,8 @@ use shekyl_rpc_types::kinds::Integer;
 use shekyl_rpc_types::shard_refusal::ShardRefusal;
 use shekyl_rpc_types::wire::archival::{ShardId, ShardView};
 
+use crate::wire_names;
+
 use crate::error::{from_daemon_fault, WalletRpcError};
 
 /// The method's name in the contract — the one spelling the wallet server
@@ -50,6 +52,7 @@ pub struct GetShardViewParams {
     /// The shard to view (`SHT-Q2`: the `W`-byte archival partition's id).
     pub shard_id: u64,
 }
+wire_names!(["shard"] struct GetShardViewParams { shard_id });
 
 /// `get_shard_view`'s result: `shard_fetch`'s aggregate, in the wallet
 /// contract's names. Every field is a deterministic function
@@ -81,6 +84,10 @@ pub struct ShardViewResult {
     /// very height changes the hash and leaves the height where it was.
     pub close_height: u64,
 }
+wire_names!(["shard"] struct ShardViewResult {
+    shard_id, shard_hash, archival_len, block_count, tx_count, output_count, coinbase_output_count,
+    time_range_seconds, close_height,
+});
 
 impl From<ShardView> for ShardViewResult {
     fn from(r: ShardView) -> Self {

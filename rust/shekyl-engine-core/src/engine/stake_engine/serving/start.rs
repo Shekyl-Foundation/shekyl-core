@@ -286,10 +286,10 @@ where
                 // parameter, not a wallet setting.
                 block_target,
             ),
-            // The wallet's own directory — the volume the curve-tree
-            // store grows on. Tor's data dir is deliberately not used:
-            // it can be a different mount, and the disk that matters
-            // is the one the corpus lands on.
+            // The wallet file: the curve-tree store grows beside it, so
+            // its volume is the one the corpus lands on, and the probe
+            // reads the volume of any path it is given. Tor's data dir is
+            // deliberately not used: it can be a different mount.
             super::task::ServingSite {
                 store_fs_path: base_path.clone(),
                 // `caught_up` compares the bond record's height with how far
