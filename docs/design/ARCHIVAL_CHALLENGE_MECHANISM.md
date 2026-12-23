@@ -562,13 +562,14 @@ two derivations**. Add one when this lands.
   them — and do not exempt them from the slash side either (examined and
   closed 2026-08-07): a Foundation node down long enough to cross the
   window is not serving, and a backstop that is not serving is not a
-  backstop; clearing its holdings is an accurate statement of reality. What
-  the operator who fixes the box gets back is **an ordinary market position,
-  not the backstop posture**: the slash demotes the record, `Reinstate` is
-  reinstatement rather than re-entry (P2B-9), and it is *unrepresentable* on a
-  `CompleteTree` record anyway (`ReinstateOnCompleteTree`). Returning to
-  `CompleteTree` posture takes a fresh `CompleteTree` bond under a new persona —
-  which is what `shekyl-wallet-rpc`'s slash copy already tells the operator.
+  backstop; clearing its holdings is an accurate statement of reality. The
+  operator who fixes the box gets **no position back**: the slash demotes the
+  record to an empty compact one and burns the whole tree bond
+  ([`ARCHIVAL_BOND_SIZING.md`](ARCHIVAL_BOND_SIZING.md) ABS-D1), and
+  `Reinstate` cannot restore it, since it restates holdings and an empty
+  record has none (`ShardSetCompactEmpty`). Serving again, as a
+  `CompleteTree` or in the market, takes a fresh bond under a new persona —
+  which is what `shekyl-wallet-rpc`'s posture warning tells the operator.
 
 ## 7. Open forks — resolve on this record, never implicitly in code
 
