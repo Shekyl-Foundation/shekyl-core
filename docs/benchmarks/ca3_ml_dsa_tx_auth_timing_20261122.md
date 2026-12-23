@@ -2,8 +2,9 @@
 
 **State of this record: revision 5 (fips204 0.5.2) REGISTERED 2026-12-23;
 the floor's shake-down was VOID (2026-12-23), so its registered attempt was not
-made; the void did not reproduce in either localisation run (below), and the
-registered attempt waits for the maintainer.** Revision 4 (fips204 0.5.1) passed on the
+made; the void did not reproduce in either localisation run; the second
+shake-down was valid, and registered attempt 1 was VOID (null 12.17) on the
+same device (below).** Revision 4 (fips204 0.5.1) passed on the
 floor device and on the physical Windows desktop (2026-12-14). Revision 3 on the fork passed on a Pi 4 (2026-11-24) and the
 physical Windows desktop (2026-11-25), and closed CA-3; a version change of
 fips204 re-runs this line (`CRYPTO_AUDIT.md`, the standing checks). Revision 2 on published
@@ -1793,3 +1794,55 @@ run; then, only if it is valid, the one registered attempt
 shake-down's, with the localisation's two additions: a cool-down below
 55 °C under `ondemand` before each run, and `vcgencmd get_throttled` in the
 minute log. The line, size, checks and reading do not change.
+
+### Revision 5: the floor's second shake-down and registered attempt 1 (2026-12-23): attempt 1 VOID
+
+**Status: registered attempt 1 VOID; not read.** The same device and build
+as the first shake-down (binary SHA-256 `db3ce00b…`, checked before the
+runs), under the amendment above, one quiet session from 15:09:28Z with
+nothing else running. Each run started below 55 °C (0 s and 210 s of
+waiting) and reached 66.7 °C at 1.8 GHz; the minute log's `get_throttled`
+read `0x80000` in all 48 samples, never a live bit. Every check held in both
+runs; each comparison returned all 50,500 calls and verified all 790
+retained results.
+
+**The second shake-down,** seed `2026122303`, 15:11:29–15:32:40Z, exit 0,
+`inputs=NOT-REGISTERED`, the keys matched after 44 candidates. Valid, so the
+attempt was made.
+
+```text
+pass-line=sign-fixed-a-vs-fixed-b max_abs_t=2.48 median_ns=2241190
+null=sign-fixed-a-vs-fixed-a-again max_abs_t=2.84 median_ns=2511874
+control=sign-planted-leak planted_ns=12559 max_abs_t=270.08 delta10_ns=465
+result=PASS sign_pair=2.48 sign_null=2.84 sign_control=270.08 delta10_ns=465 information_composed_pair=5.36 information_keygen_pair=24.70
+```
+
+**Registered attempt 1,** no seed argument, `inputs=registered`,
+15:37:11–15:58:23Z, exit 1. The keys matched after 45 candidates, on 2,541
+ExpandS bytes and seven ExpandA rejections.
+
+```text
+pass-line=sign-fixed-a-vs-fixed-b max_abs_t=2.96 median_ns=2527190
+null=sign-fixed-a-vs-fixed-a-again max_abs_t=12.17 median_ns=2525522
+control=sign-planted-leak planted_ns=12628 max_abs_t=288.26 delta10_ns=438
+result=VOID (a null comparison is over the line, so the harness is biased) sign_pair=2.96 sign_null=12.17 sign_control=288.26 delta10_ns=438 information_composed_pair=2.33 information_keygen_pair=14.07
+```
+
+Read in the registered order: every check held; the control exceeds 10; the
+null is at or above 4.5, so the attempt is **VOID** and its signing pair is
+not read. Under the registration a void may be repeated once, after its
+cause is recorded and fixed.
+
+**What the five runs on this device show.** The null crossed in two of the
+five 0.5.2 and 0.5.1 runs on it (5.60 and 12.17), both times at crop 1, the
+fastest tenth of single-attempt signatures, by 79 and 154 ns, and both times
+on the 0.5.2 build; the other two 0.5.2 runs and the one 0.5.1 run read
+clean. The null is key A against a second copy of key A, so the bias is
+between two copies of the same work, not between keys. Every earlier floor
+pass of this line (revisions 3 and 4) ran on Ubuntu 26.04.1 with a 7.0
+kernel; this device runs Ubuntu 24.04.5 with kernel 6.8.0-1068-raspi. The
+floor harness, unlike the Windows one, is not pinned to a core. No cause is
+yet identified.
+
+**Captures:** `floor_reg5_shakedown2.txt` and
+`floor_reg5_registered_attempt1.txt`, with SHA256SUMS.
