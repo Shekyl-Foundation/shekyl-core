@@ -9041,6 +9041,9 @@ mod send_durable;
 #[path = "regtest_e2e_wallet_server.rs"]
 mod wallet_server;
 
+#[path = "regtest_e2e_funding_time.rs"]
+mod funding_time;
+
 #[path = "regtest_e2e_channel_identity.rs"]
 mod channel_identity;
 
