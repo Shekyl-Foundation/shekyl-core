@@ -51,7 +51,7 @@ use shekyl_chain_rules::{Fault, ViewRead};
 use shekyl_chain_store::store::StoreError;
 use shekyl_chain_sync::SyncState;
 use shekyl_mempool::owner::{NodeDoor, NotReconciled};
-use shekyl_mempool::{PoolFault, Removed};
+use shekyl_mempool::PoolFault;
 use shekyl_miner::{FoundClose, FoundInbox, Generation, Job, JobBoard};
 use shekyl_wire::Transaction;
 use tokio::sync::watch;
@@ -555,20 +555,6 @@ where
                 removed = reconciled.removed.len(),
                 "the pool reconciled to the tip"
             );
-            // A count, never the hashes: a dropped entry may still be in
-            // its stem phase, which the log never records. Mined entries
-            // are the pool's ordinary leaving and stay at debug.
-            let refused = reconciled
-                .removed
-                .iter()
-                .filter(|(_, removed)| matches!(removed, Removed::Refused(_)))
-                .count();
-            if refused > 0 {
-                tracing::info!(
-                    refused,
-                    "the pool dropped transactions refused on reconcile"
-                );
-            }
         }
         None | Some(Err(NotReconciled::Unjudged | NotReconciled::TipMoved)) => {}
         Some(Err(NotReconciled::ChainUnread)) => shared.fail(ServiceFault::PoolChainUnread),
@@ -682,14 +668,6 @@ where
         block_reward = produced.block_reward.to_raw(),
         "posted the template"
     );
-    // A count, never the hashes: an evicted entry may still be in its stem
-    // phase, which the log never records (`RPC_CHANNEL.md` §6.4).
-    if !produced.evicted.is_empty() {
-        tracing::info!(
-            evicted = produced.evicted.len(),
-            "CEN-M10 evicted pool entries"
-        );
-    }
     // The sink reads the body list by generation, and a reader of what was
     // posted reads the job, from this one insert. It happens before
     // `publish` returns, so a block the miner finds on this job cannot

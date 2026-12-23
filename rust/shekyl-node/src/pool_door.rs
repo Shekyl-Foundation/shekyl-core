@@ -23,9 +23,12 @@
 //! The 2010 answer and this node's own 2010 read what the pool shows.
 //!
 //! Departures (an eviction, a reconcile, a flush) reach the relay owner
-//! through [`Departures`], told by the owner's events: the relay owner
-//! starts after the pool's owner, so the hook is a slot the node fills once
-//! the network is up. A departure before that has nothing to forget.
+//! through [`Departures`], told by the owner's events. The count the
+//! operator sees is made here: one `info` line per batch, and no line at
+//! any level names a transaction (`RPC_CHANNEL.md` §6.4, RT-O27). The relay
+//! owner starts after the pool's owner, so the hook is a slot the node
+//! fills once the network is up. A departure before that is still counted
+//! and has nothing to forget.
 
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -33,7 +36,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use shekyl_mempool::owner::{
     Answer, Carriage, DoorMaker, Facts, NodeDoor, OfferReply, Outside, OutsideDoor, PoolRead,
 };
-use shekyl_mempool::{Admission, Judged};
+use shekyl_mempool::{Admission, Departure, Judged};
 use shekyl_relay::owner::{Admit, Answered, Arrival, PoolDoor, RelayHandle, SessionPool};
 use shekyl_relay::TxId;
 use shekyl_transport_layer::SocketId;
@@ -56,16 +59,31 @@ impl Departures {
         *lock(&self.relay) = Some(relay);
     }
 
-    /// Tell the relay owner `ids` left the pool.
-    pub(crate) fn departed(&self, ids: &[TxHash]) {
-        if ids.is_empty() {
+    /// Count the drops for the operator, then tell the relay owner each id
+    /// left, mined ones included.
+    ///
+    /// The count is one `info` line. No line at any level names a hash
+    /// (`RPC_CHANNEL.md` §6.4, RT-O27): that line would be a record of which
+    /// transactions this node held, those in their stem phase included, and
+    /// when each left. A departure before the relay is up is still counted.
+    pub(crate) fn departed(&self, left: &[(TxHash, Departure)]) {
+        if left.is_empty() {
             return;
+        }
+        // The pool tests in this binary also reach the line below, and
+        // tracing keeps the first answer it got for a callsite. The capture
+        // subscriber is in place before the line, so a test that opened a
+        // buffer sees the count whichever test logs first.
+        #[cfg(test)]
+        log_tests::install();
+        if let Some(counts) = shekyl_mempool::departure::tally(left.iter().map(|(_, why)| *why)) {
+            tracing::info!(target: "txpool", "the pool dropped transactions: {counts}");
         }
         let relay = lock(&self.relay).clone();
         if let Some(relay) = relay {
             relay.departed(
-                ids.iter()
-                    .map(|id| TxId::from_bytes(id.to_bytes()))
+                left.iter()
+                    .map(|(id, _)| TxId::from_bytes(id.to_bytes()))
                     .collect(),
             );
         }
@@ -199,3 +217,7 @@ fn parse(blob: &[u8]) -> Option<Transaction> {
 #[cfg(test)]
 #[path = "pool_door_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "pool_door_log_tests.rs"]
+mod log_tests;
