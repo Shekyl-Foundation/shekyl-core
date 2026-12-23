@@ -12,7 +12,9 @@
 
 use shekyl_tor_status::Origination;
 
-use super::super::super::posture::{Carriage, Cause, ReportedSkew, Shown, Space, Status};
+use super::super::super::posture::{
+    Carriage, Cause, Inbound, InboundCause, ReportedSkew, Shown, Space, Status,
+};
 use super::held_status;
 use super::{said_of_as, NodeSide};
 
@@ -164,4 +166,45 @@ fn a_dead_tor_carries_nothing_while_the_verdict_lags() {
     let text = said_of_as(&status, NodeSide::hiding());
     assert!(!text.contains("carry"), "{text}");
     assert!(text.contains("holding its own transactions"), "{text}");
+}
+
+/// A node's sentences name the node, never "this computer" or "this
+/// machine": the node may run on another computer than the one its words
+/// are read on, as the GUI's remote node does (Rick, 2026-12-23). Every
+/// cause in every projection, and the onion behind on the clock, is
+/// rendered. Fails if a node sentence takes the staking wallet's clock
+/// sentence back, or a new one says "this computer".
+#[test]
+fn a_node_sentence_names_the_node_not_this_computer() {
+    let behind = Inbound::Unreachable {
+        cause: InboundCause::ClockBehind {
+            behind: std::time::Duration::from_secs(86_400),
+        },
+        since: 0,
+    };
+    let mut rendered = 0;
+    for cause in every_cause() {
+        for shown in EVERY_SHOWN {
+            for (inbound, clock_behind) in [
+                (held_status().inbound, None),
+                (behind, Some(std::time::Duration::from_secs(86_400))),
+            ] {
+                let status = Status {
+                    cause: cause.clone(),
+                    shown,
+                    inbound,
+                    clock_behind,
+                    ..held_status()
+                };
+                let text = said_of_as(&status, NodeSide::hiding());
+                rendered += 1;
+                let lower = text.to_lowercase();
+                assert!(
+                    !lower.contains("this computer") && !lower.contains("this machine"),
+                    "{cause:?} / {shown:?} / {clock_behind:?}: {text}"
+                );
+            }
+        }
+    }
+    assert_eq!(rendered, 16 * 5 * 2);
 }
