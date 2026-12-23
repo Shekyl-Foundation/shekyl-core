@@ -1,10 +1,12 @@
 # `CA-3`, ML-DSA-65: the transaction authorisation's signing time, registered 2026-11-22
 
-**State of this record: revision 5 (fips204 0.5.2) REGISTERED 2026-12-23;
-the floor's shake-down was VOID (2026-12-23), so its registered attempt was not
-made; the void did not reproduce in either localisation run; the second
-shake-down was valid, and registered attempt 1 was VOID (null 12.17) on the
-same device (below).** Revision 4 (fips204 0.5.1) passed on the
+**State of this record: revision 5 (fips204 0.5.2) REGISTERED 2026-12-23.
+Its nulls crossed on the floor, a harness bug: the harness was fixed (a
+swept buffer before each timed call, the floor pinned to one CPU) and the
+seed redrawn. On the fixed harness the registered attempt PASSES on the
+floor (pair 1.41) and on the laptop (pair 2.42); one of the floor's three
+check launches reads FAIL (pair 10.44, its checks holding) and is with the
+maintainer (below).** Revision 4 (fips204 0.5.1) passed on the
 floor device and on the physical Windows desktop (2026-12-14). Revision 3 on the fork passed on a Pi 4 (2026-11-24) and the
 physical Windows desktop (2026-11-25), and closed CA-3; a version change of
 fips204 re-runs this line (`CRYPTO_AUDIT.md`, the standing checks). Revision 2 on published
@@ -1585,7 +1587,7 @@ devices on fips204 0.5.1, so CA-3's ML-DSA row stays closed on that release.
 
 ## Registered before the run: revision 5, fips204 0.5.2 (2026-12-23)
 
-**Status: REGISTERED; the floor's shake-down VOID, its attempt not made (below).** shekyl-core #1980 moved fips204 from
+**Status: REGISTERED; on the fixed harness both registered attempts PASS, and one floor check launch reads FAIL (below).** shekyl-core #1980 moved fips204 from
 0.5.1 to 0.5.2 (RUSTSEC-2026-0707). 0.5.2 routes the sign masks of
 `full_reduce32`, `center_mod`, `infinity_norm` and `decompose` through
 `neg_mask`, a shift behind `core::hint::black_box`, and puts `make_hint`'s
@@ -1892,6 +1894,79 @@ classes; the floor harness refuses to run unless pinned to one CPU
 4.5, every control above 10) before the floor attempt runs; the x86 run
 uses the same harness.
 
+### Revision 5: the floor's check launches and registered attempt 1 on the fixed harness (2026-12-23): attempt PASS; one check launch FAIL
+
+**Status: registered attempt 1 PASS; check launch `2026122362` reads FAIL.**
+A fleet Raspberry Pi 4 Model B Rev 1.4, 8 GB, 1.8 GHz, Ubuntu 24.04.5,
+kernel 6.8.0-1068-raspi, under a quiet claim with nothing else running. It
+built a fresh recursive checkout of
+`6dbe00b50043e6c1fe98dae9c3bd7dc5c998e07d`, clean: rustc 1.97.1
+(`aarch64-unknown-linux-gnu`, LLVM 22.1.6), release with locked
+dependencies, two jobs, 11 min 22 s. Binary SHA-256:
+`57a075a743cfcd8896769105c92ce5f8175ab16e27cdab7c970fee74110af0cd`. Every
+launch ran on `taskset -c 3` (the harness read back `allowed_cpus=3`), with
+the governor at `performance` after a cool-down below 55 °C, and the
+governor restored to `ondemand` afterwards. The minute log read at most
+67.7 °C and no live throttling bit (the sticky soft-limit bit `0x80000`
+predates these runs).
+
+**Three check launches on fresh seeds, not attempts,** which test the fix:
+every null below 4.5 and every control above 10. Each launch is read in
+full, by the registered reading, as read:
+
+```text
+check 2026122360  17:32:21–17:53:33Z exit 0
+result=PASS sign_pair=4.42 sign_null=2.58 sign_control=255.98 delta10_ns=490 information_composed_pair=3.37 information_keygen_pair=19.76
+check 2026122361  17:58:24–18:19:35Z exit 0
+result=PASS sign_pair=2.20 sign_null=3.88 sign_control=265.54 delta10_ns=472 information_composed_pair=3.21 information_keygen_pair=13.13
+check 2026122362  18:24:46–18:46:04Z exit 1
+result=FAIL sign_pair=10.44 sign_null=1.89 sign_control=269.89 delta10_ns=467 information_composed_pair=9.22 information_keygen_pair=52.71
+```
+
+The fix's check holds in all three: the nulls read signing 2.58, 3.88,
+1.89; composed 1.84, 1.72, 2.01; key generation 2.21, 2.65, 1.70; the
+controls read signing 255.98, 265.54, 269.89; composed 158.87, 144.62,
+170.45; key generation 291.25, 274.32, 380.44. The registered attempt
+therefore ran.
+
+**Check launch `2026122362` reads FAIL, and its own checks hold.** Its
+matched pair (23 candidates, 2,498 ExpandS bytes, five ExpandA rejections)
+differs on the signing line by 156 ns at crop 1, the fastest signatures
+(cutoff 1,132,494 ns, n = 3,383 and 3,528), where t is 10.44; the raw means
+differ by t −0.45. The hint counts are distributed alike (chi2_z −0.02), and
+within equal hint counts the pair reads 10.05, so the public hint count is
+not the carrier. The same keys read 9.22 on the composed call and 52.71 on
+key generation. The difference is below the run's stated sensitivity,
+delta10 467 ns. It is not a registered attempt; it goes to the maintainer.
+
+**Registered attempt 1:** 18:50:56–19:12:08Z, no seed argument,
+`inputs=registered`, exit 0. The two keys matched after 22 candidates, on
+2,526 ExpandS bytes and eight ExpandA rejections, the laptop's pair; both
+replicas agreed with the library.
+
+```text
+pass-line=sign-fixed-a-vs-fixed-b max_abs_t=1.41 median_ns=2506455
+null=sign-fixed-a-vs-fixed-a-again max_abs_t=2.23
+control=sign-planted-leak planted_ns=12534 max_abs_t=257.12 delta10_ns=487
+result=PASS sign_pair=1.41 sign_null=2.23 sign_control=257.12 delta10_ns=487 information_composed_pair=2.74 information_keygen_pair=10.46
+```
+
+Read in the registered order: every check held in every comparison; the
+control exceeds 10; the null is below 4.5; the signing pair is below 4.5.
+**PASS.** Each comparison returned all 50,500 calls and verified all 790
+retained results, with no malformed hint sections. The stated sensitivity is
+delta10 487 ns, about 0.019 % of the signing median. Information, outside
+the registered line: the composed pair reads 2.74 and the key-generation
+pair 10.46; composed null 1.59 and control 148.65, key-generation null 2.05
+and control 247.32. Within equal hint counts the pair reads 1.82.
+
+**Captures:** `floor_reg5b_registered_attempt1.txt`,
+`floor_reg5b_check_2026122360.txt`, `floor_reg5b_check_2026122361.txt`,
+`floor_reg5b_check_2026122362.txt`, `floor_reg5b_rustc_vV.txt` and
+`floor_reg5b_binary_sha256.txt`, with SHA256SUMS. The conditions at both
+ends of every launch, the minute log and the build log are in the private
+estate record.
+
 ### Revision 5: the laptop's shake-down and registered attempt 1 on the fixed harness (2026-12-23): PASS
 
 **Status: PASS on the registered signing line.** An agent session on the
@@ -1907,11 +1982,13 @@ read back) at Normal priority. Conditions at both ends of both runs: the
 Balanced plan on mains power, Defender's real-time protection on, no browser,
 not elevated.
 
-**The shake-down, not an attempt:** seed `2026122360`, drawn by no earlier
-run, 18:13:49–18:18:20Z, exit 0, `inputs=NOT-REGISTERED`. Valid, and it
-passed: pair 1.64, null 1.45, control 82.70, delta10 314 ns. The ten-second
-monitor took 26 samples of logical 5, at most 0.78 %. Its full output is
-`laptop_reg5_shakedown.txt`.
+**The shake-down, not an attempt:** seed `2026122360`, the floor's first
+check launch's seed (run there at 17:32Z), 18:13:49–18:18:20Z, exit 0,
+`inputs=NOT-REGISTERED`. Valid, and it passed: pair 1.64, null 1.45,
+control 82.70, delta10 314 ns. It drew the same matched pair as the floor
+(41 candidates, 2,499 ExpandS bytes, eight ExpandA rejections), whose pair
+read 4.42 there. The ten-second monitor took 26 samples of logical 5, at
+most 0.78 %. Its full output is `laptop_reg5_shakedown.txt`.
 
 **Registered attempt 1:** 18:22:21–18:26:42Z, no seed argument,
 `inputs=registered`, exit 0. The two keys matched after 22 candidates, on
