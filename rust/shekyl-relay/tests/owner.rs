@@ -626,8 +626,8 @@ fn a_second_answer_to_one_request_closes_the_session() {
 /// A peer that never answers is the link layer's to close.
 ///
 /// Red edit: give the round a deadline of its own that gives the session
-/// up (ten minutes, say, armed in `ask_refill`). The answer is then
-/// dropped and nothing reaches the pool.
+/// up before `LATE` (two minutes, say, set in `ask_refill`). The answer is
+/// then dropped and nothing reaches the pool.
 #[test]
 fn a_refill_answer_that_comes_late_is_taken_and_nobody_is_closed() {
     let rig = Rig::build(Build {

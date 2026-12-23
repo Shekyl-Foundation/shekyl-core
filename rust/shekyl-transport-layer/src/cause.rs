@@ -265,8 +265,32 @@ mod tests {
     /// Red edit: renumber a row, or give a new kind 20, 21, 22, 23 or 24.
     #[test]
     fn a_kind_keeps_its_number_and_a_retired_number_stays_retired() {
-        assert_eq!(CloseKind::InvokeTimeout.code(), 19);
-        assert_eq!(CloseKind::FramingMismatch.code(), 25);
+        let numbers = [
+            (1, CloseKind::PrefixMismatch),
+            (2, CloseKind::TransportHandshakeFailed),
+            (3, CloseKind::TransportTimeout),
+            (4, CloseKind::AdmissionRefused),
+            (5, CloseKind::DialFailed),
+            (6, CloseKind::ProxyRefused),
+            (7, CloseKind::LevinHandshakeTimeout),
+            (8, CloseKind::LevinHandshakeRejected),
+            (9, CloseKind::PeerClosed),
+            (10, CloseKind::RecordRejected),
+            (11, CloseKind::SessionRefused),
+            (12, CloseKind::IoError),
+            (13, CloseKind::SendQueueFull),
+            (14, CloseKind::LocalClose),
+            (15, CloseKind::InboundNotAccepted),
+            (16, CloseKind::ProxyUnavailable),
+            (17, CloseKind::AcceptRateExceeded),
+            (18, CloseKind::NetworkMismatch),
+            (19, CloseKind::InvokeTimeout),
+            (25, CloseKind::FramingMismatch),
+        ];
+        assert_eq!(CloseKind::ALL.len(), numbers.len());
+        for (code, kind) in numbers {
+            assert_eq!(kind.code(), code, "{kind:?}");
+        }
         for retired in 20..=24 {
             assert_eq!(CloseKind::from_code(retired), None, "{retired}");
         }

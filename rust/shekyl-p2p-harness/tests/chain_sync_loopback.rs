@@ -1048,6 +1048,10 @@ async fn a_locator_hash_held_only_as_an_alternative_is_skipped() {
 /// once per request, the relay reaches its owner in its turn, and the
 /// session stays open. A last request for our tip (answered with no
 /// headers) marks the end of the flood's serving.
+///
+/// Red edit: in the sync owner's `serve`, let the lease go when serving
+/// starts. The next request is read while one is being served, and the
+/// session closes.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_request_flood_beside_a_relay_is_served_in_turn_under_the_permit() {
     logs();
@@ -1076,9 +1080,16 @@ async fn a_request_flood_beside_a_relay_is_served_in_turn_under_the_permit() {
     }
     assert!(node.inject(id, chunk).await);
     assert!(
-        node.wait(LIMIT, |node| node.record().transactions.contains(&id))
-            .await,
+        node.wait(LIMIT, |node| {
+            node.closed(id).is_some() || node.record().transactions.contains(&id)
+        })
+        .await,
         "the relay did not reach its owner"
+    );
+    assert_eq!(
+        node.closed(id),
+        None,
+        "a request was read while the one before it was being served"
     );
     assert!(
         node.inject(id, request_headers(vec![*tip.as_bytes()]))

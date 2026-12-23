@@ -208,3 +208,61 @@ fn a_withdrawn_request_is_awaited_no_longer_and_its_replacement_is_judged() {
         "the run is being proven: {out:?}"
     );
 }
+
+/// A session's follow-up is asked from one point, and then from another
+/// before the first is answered. The second replaces the first: the model
+/// awaits the second's answer and no longer the first's, so the owner
+/// drops the first's answer when it comes, under its own id, and the
+/// session is not judged by a page it was asked for at another point.
+///
+/// Red edit: in `Sync::awaits`, take any id as the session's follow-up
+/// while one is out (an answer told from another by its session alone).
+/// The first request's answer is then judged against the second's
+/// locator, which closed an honest session at
+/// `HeadersForm(ParentUnrequested)`.
+#[test]
+fn a_follow_up_asked_again_replaces_the_first_and_only_its_answer_is_awaited() {
+    let rules = fixed(1, 64);
+    let fixture = chain_of(8);
+    let mut sync = Sync::new(Trust::UNPINNED, move |_| rules);
+    sync.set_wall(shekyl_types::Timestamp::from_raw(u64::MAX / 4));
+    let base: Vec<HeaderRecord> = fixture.with_view(|view| {
+        (0..8)
+            .map(
+                |height| match view.header_at(BlockHeight::from_raw(height)) {
+                    Ok(AtHeight::Recorded(record)) => record,
+                    _ => panic!("main has height {height}"),
+                },
+            )
+            .collect()
+    });
+    let view = Prefix(&base);
+    let now = Instant::now();
+    let mut out = Vec::new();
+    for event in [
+        Event::Tip {
+            tip: view.tip().expect("answers").expect("a tip"),
+        },
+        Event::Room { seats: 4 },
+        Event::SessionOpened {
+            session: 1,
+            transit: Duration::from_secs(1),
+        },
+    ] {
+        sync.handle(event, &view, now, &mut NoDraw, &mut out)
+            .expect("the view answers");
+    }
+
+    out.clear();
+    sync.follow_up(1, (BlockHeight::from_raw(6), base[6].hash), now, &mut out);
+    sync.follow_up(1, (BlockHeight::from_raw(7), base[7].hash), now, &mut out);
+    let asked = requests(&out);
+    assert_eq!(asked.len(), 2, "each follow-up is a request: {out:?}");
+    assert_ne!(asked[0], asked[1], "each under its own id");
+    assert!(closes(&out).is_empty(), "asking again closes nobody");
+    assert!(
+        !sync.awaits(1, asked[0]),
+        "the replaced follow-up's answer is nobody's"
+    );
+    assert!(sync.awaits(1, asked[1]), "the second's answer is awaited");
+}

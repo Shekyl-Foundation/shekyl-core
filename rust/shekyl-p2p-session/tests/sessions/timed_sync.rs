@@ -201,8 +201,11 @@ session_test!(
 // layer's deadline for that reply, with nothing else arriving: only the
 // timer. Just short of the deadline the session is open.
 //
-// Red edit: in `Task::ask`, do not arm the link's deadline after the
-// request is registered; nothing then wakes the session.
+// The task arms the link's deadline after a request is registered in three
+// places, each of which covers this path: at the end of `Task::ask`, at
+// the end of `Task::on_wake`, and after every `link::read`.
+//
+// Red edit: take all three out; nothing then wakes the session.
 session_test!(
     a_timed_sync_unanswered_closes_at_its_reply_deadline,
     async {
@@ -274,6 +277,10 @@ session_test!(
 // waits: its wake is the one the engine held, and the reply's deadline,
 // unmoved, has to be armed again after it.
 //
+// The notice is read before the clock moves, so the reply's deadline is in
+// the task's table by then, whichever of the task and the test ran first:
+// the task arms the link after every read.
+//
 // Red edit: in `Deadlines::due`, do not arm what is left.
 session_test!(
     a_reply_deadline_still_fires_after_another_deadline_did,
@@ -282,6 +289,11 @@ session_test!(
         let (mut wire, _gap) = rig.accept(inbound_clearnet(37));
         let session = rig.establish_inbound(&mut wire).await;
         let deadline = owners_request(&session, &mut wire, 100_000).await;
+        wire.inject(new_transactions(1)).await;
+        let Event::Relay(_, 1, taken) = rig.event().await else {
+            panic!("2002 to the relay owner");
+        };
+        drop(taken);
         rig.step(crate::common::second_before(deadline));
         assert_eq!(
             wire.read().await.command,

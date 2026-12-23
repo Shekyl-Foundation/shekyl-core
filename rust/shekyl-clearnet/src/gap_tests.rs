@@ -438,8 +438,7 @@ fn sealed_reply(frame: Vec<u8>, hold: Duration) -> impl FnOnce(StdStream) + Send
 
 /// A Noise record whose plaintext is the handshake response ends the gap.
 /// The gap watches the seam's plaintext, after the channel is up.
-/// Red edit: feed `HandshakeMessage` the ciphertext, or arm the gap before
-/// the channel opens.
+/// Red edit: feed `HandshakeMessage` the ciphertext.
 #[test]
 fn a_sealed_handshake_response_ends_the_gap() {
     let frame = handshake_reply(40);
