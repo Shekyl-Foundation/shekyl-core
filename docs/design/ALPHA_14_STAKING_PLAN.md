@@ -55,8 +55,8 @@ The table has 20 staking items and the wallet's six ownership packages. Three co
 | A wallet-RPC contract bump for the wallet rows above. The handoff took 0.44.0, #1908 0.47.0, #1932 0.47.1, #1944 0.48.0, the request side 0.49.0, gather-then-fund 0.50.0 and the drain deletion 0.51.0 | SL-D16 | Wallet lane | The wallet rows above |
 | Wallet server follows its own network's schedule (finding §3.15) | SL-D15 | Wallet lane | Nothing |
 | Show and release terminal bond rejections and held posts (rule 82) | Ruled 2026-10-14, PR #1075 | `WI-RPC`, `operator_alarm` | Nothing |
-| Staking service on macOS: the launchd agent | SWR-Q1, ruled 2026-12-16 (every platform is a cut goal) | RPC lane, `STAKING_WALLET_RESTART.md` | Nothing |
-| Staking service on Windows: the per-user scheduled task | SWR-Q1, ruled 2026-12-16 (every platform is a cut goal) | RPC lane, `STAKING_WALLET_RESTART.md` | Nothing |
+| Staking service on macOS: the launchd agent. **HELD (Rick, 2026-12-23, STS-Q2):** not built until STS-Q1 is ruled | SWR-Q1, ruled 2026-12-16 (every platform is a cut goal); held by `STAKING_SERVICE.md` STS-Q2 | RPC lane, `STAKING_WALLET_RESTART.md` | STS-Q1 |
+| Staking service on Windows: the per-user scheduled task. **HELD (Rick, 2026-12-23, STS-Q2):** the hidden-window stop, the task recipe and the installer's handling of them are not built until STS-Q1 is ruled. The Windows owner-only listener goes ahead | SWR-Q1, ruled 2026-12-16 (every platform is a cut goal); held by `STAKING_SERVICE.md` STS-Q2 | RPC lane, `STAKING_WALLET_RESTART.md` | STS-Q1 for the held part; nothing for the listener |
 | GUI wallet: the picker, the disclosure, the drain control removed | SL-D10, SL-D13 | GUI sync lane | The contract bump |
 | **Owners, package 1:** the ledger owner. Merges are messages, and saves follow `OW-R6` | `OW-R5` | Wallet lane | Gather then fund |
 | **Owners, package 3:** keys stay in `KeyActor`, on its own thread. Its secret steps stay there, proofs run on a prover with no long-term key, and no owner waits on a proof (Rick, 2026-12-23: the funding at the input cap took 81 s on the floor). Scan and signing are timed on the floor device before and after | `OW-R5`, `OW-R3`, `OW-R4` | Wallet lane | Package 1 |
@@ -93,7 +93,7 @@ Restake timing is settled, so the F-D4 audit is closed (Rick, 2026-12-16; `ARCHI
 
 A size match is closed too: many bonds share a shard count, the most it could link is one persona to another and never to the Principal, and a user who wants no match can stake a different amount.
 
-A separate staking service holding only persona keys (Rick, 2026-12-14) is exploratory, has no identifier and is not part of alpha.14.
+A separate staking service holding only persona keys (Rick, 2026-12-14) has its own design round, [`STAKING_SERVICE.md`](STAKING_SERVICE.md) (`STS-F`, `STS-Q`; OPEN, Round 0, 2026-12-23). Whether it is part of alpha.14 is its question STS-Q1, which is open. STS-Q2 is ruled (Rick, 2026-12-23): the two per-user rows of the build table are held until STS-Q1 is ruled.
 
 ## Waiting on the chain and the cut gates
 
