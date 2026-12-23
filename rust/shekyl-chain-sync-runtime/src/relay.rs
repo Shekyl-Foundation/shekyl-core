@@ -15,7 +15,7 @@
 use shekyl_chain_rules::{AtHeight, RuleSet, SectionOf};
 use shekyl_chain_store::store::{ChainStore, StoreError};
 use shekyl_levin::{BlockCompleteEntry, NewCompactBlock};
-use shekyl_p2p_session::{Encoded, Established};
+use shekyl_p2p_session::{EncodedNotice, Established};
 use shekyl_types::{BlockHash, BlockHeight, ChainCount};
 
 use crate::session::Session;
@@ -109,7 +109,7 @@ impl Relayed {
 pub(crate) fn fan_out<'a>(
     sessions: impl IntoIterator<Item = (&'a Session, &'a Established)>,
     from: Option<Session>,
-    encoded: &Encoded,
+    encoded: &EncodedNotice,
     relayed: Relayed,
     rules: &RuleSet,
     claimed: impl Fn(Session) -> Option<ChainCount>,
