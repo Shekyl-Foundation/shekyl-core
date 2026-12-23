@@ -3118,15 +3118,6 @@ the same mechanism: nothing a node does marks a transaction as its own.
    stay where they are.
 7. No successor is chosen at the door. The second stem is reached only
    through the timer, or item 6. A local backlog never picks a successor.
-7a. A notice in flight is committed to its session. From the first window
-   a lane sends of a stem's notice to the last, the transaction's timer
-   is set aside: no fire re-stems or fluffs it, and a second offer of it
-   queues nothing. Its embargo is drawn when its last window is accepted,
-   from that successor's connector, as a sent stem's is. If the session
-   is gone before the last window the stem was never delivered, and it
-   goes back to waiting under a timer (item 2). The lane's longest run
-   bounds the time in flight, or the session's loss ends it. The same for
-   this node's own transaction and a relayed one.
 8. No code on this path reads whose transaction it is.
 9. A stem that waits is charged to nobody. Its successor was handed
    nothing, so its embargo firing writes no tally (§12.11): a peer that
@@ -3134,6 +3125,15 @@ the same mechanism: nothing a node does marks a transaction as its own.
 10. RX-2's unsent hold keeps the two cases it was made for: no safe route
     at all (`NoOwnEdge`) and a node not yet synchronised (`AwaitSync`).
     A busy lane is not one of them, and neither is a send that failed.
+11. A notice in flight is committed to its session. From the first
+    window a lane sends of a stem's notice to the last, the transaction's
+    timer is set aside: no fire re-stems or fluffs it, and a second offer
+    of it queues nothing. Its embargo is drawn when its last window is
+    accepted, from that successor's connector, as a sent stem's is. If
+    the session is gone before the last window the stem was never
+    delivered, and it goes back to waiting under a timer (item 2). The
+    lane's longest run bounds the time in flight, or the session's loss
+    ends it. The same for this node's own transaction and a relayed one.
 
 Holding a relayed stem is safe for the network: the node upstream runs its
 own embargo on it.
@@ -3146,7 +3146,7 @@ difference an attacker can switch on.
 | --- | --- | --- | --- |
 | A stem successor stops reading. Windows to it are refused and its lane stalls. | none | Were relayed stems then fluffed and the node's own held, whatever later came down that lane without having been fluffed would be the node's own: the reverse identification ruled out on 2026-11-18. | Everything for that lane waits, then moves to the other stem at its timer. That is Dandelion's ordinary answer to a silent successor, and nothing distinguishes the node's own. |
 | An inbound peer sends valid stems that map to one lane until it is busy for good. | fees | The same fingerprint. And an own transaction retried on a grid, getting in only if the lane had room at that instant, is starved for as long as the peer pays. | The node's transaction waits its turn behind the peer's paid ones, then takes the other stem. To force a fluff the peer must keep both lanes busy past the timer, and the fluff then looks like any relay's failed stem. |
-| One inbound session keeps the first places of a lane's queue filled with its own valid stems. A lane sends one message a window and a waiting stem's embargo is a few windows long, so only those places are ever served. | fees | Served in arrival order, every other transaction for that lane, this node's own included, would reach its timer unsent, take the other stem or fluff, and what was left unfluffed on that lane would be the attacker's own. | The queue takes turns by source (item 5). A session that floods delays its own stems and nobody else's: each other source waits one window for each source ahead of it in the round. To hold a transaction back a round, the attacker needs that many sessions that map to the lane, each with a stem waiting, not that many stems. |
+| One inbound session keeps the first places of a lane's queue filled with its own valid stems. A lane sends one message a window and a waiting stem's embargo is a few windows long, so only those places are ever served. | fees | Served in arrival order, every other transaction for that lane, this node's own included, would reach its timer unsent, take the other stem or fluff, and what was left unfluffed on that lane would be the attacker's own. | The queue takes turns by source (item 5). A session that floods delays its own stems and nobody else's: each other source waits one window for each source ahead of it in the round. To hold a transaction back by some number of windows a round, the attacker needs that many sources that map to the lane, each with a stem waiting, not that many stems. A source is a session it holds, or one it held whose stems still wait (below). |
 
 Fluffing both at once shows no difference either, but a stalled successor
 then makes the node broadcast its own transactions on demand, at no cost.
@@ -3176,12 +3176,20 @@ sources, each at its own bound. Both bounds are functions of the embargo
 timer and the carrier's cadence and move with them; neither is a
 provisional figure and neither has a ledger row of its own.
 
-**How many sessions can map to one lane.** A source's stems go to the
+**How many sources can map to one lane.** A source's stems go to the
 stem its pin names, and a new source's pin takes the less used of the
 two stems, so about half of a node's sources map to each lane. Inbound
 sessions are bounded by the process's descriptor limit less what the
-node has reserved (`shekyl-p2p` `descriptors.rs`), and a host is accepted
-at most once every 6 s after a burst of 3 (`CLEARNET_HOST_RATE`).
+node holds and has reserved (`InboundCeiling::resolve`,
+`shekyl-peer-policy`): 948 at a limit of 1 024 with 64 held and 12
+reserved, so about 474 a lane, more than the 145 a round can serve, and
+no bound at all where the process has no descriptor limit. Sessions at
+once are therefore not what an attacker runs short of; hosts and time
+are. A host is accepted at most once every 6 s after a burst of 3
+(`CLEARNET_HOST_RATE`). A session that closes leaves its waiting stems
+in the queue under its own source, with its place in the round, so one
+host that reconnects gains a source each time: about 83 in the 481 s
+span, half of them on each lane.
 
 **The memory the two queues can hold.** A queue holds each waiting
 transaction's id twice, 32 bytes each, once in its source's order and
@@ -3198,7 +3206,7 @@ keeps no backlog of its own.
 **What a stem in flight costs.** A stem of the longest run takes eight
 windows, up to 53 s at the slowest cadence, and the embargo's floor is
 36 s, so a timer drawn while the stem waited can come round while its
-windows are still going out. Item 7a sets that timer aside: the notice
+windows are still going out. Item 11 sets that timer aside: the notice
 finishes on its session and its embargo runs from its last window, so the
 watch for a successor that swallows the stem begins when the successor
 holds all of it. A one-window stem that finds its lane free is sent
@@ -3485,7 +3493,7 @@ the two-slot occupancy instrument (§12.5) measures.
    reshapes when that fires. The last-resort fluff is still W3's: both stems
    unavailable past the timer. An alternate that cannot carry a stem counts
    as unavailable at that fire (§12.12 item 4), and a notice a lane is still
-   sending is not reshaped at all until its last window has gone (item 7a).
+   sending is not reshaped at all until its last window has gone (item 11).
 
 ### 14.8 Honest boundary — where this reversal could still be wrong
 
@@ -9260,7 +9268,7 @@ holding one unfinished stem notice at most.
    free it takes the next stem waiting for its peer from the zone, which
    serves sources in turn (`CarrierLink::open`, §12.12 item 5). It reports
    each message once: sent, or not sent. From its first window to its
-   last the notice is committed to that session (§12.12 item 7a).
+   last the notice is committed to that session (§12.12 item 11).
 3. **What becomes of a stem that was not sent is the zone's decision**,
    one function for every cause, this node's own and relayed alike:
    §12.12. The lane decides nothing.

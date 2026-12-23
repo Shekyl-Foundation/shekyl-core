@@ -727,9 +727,13 @@ const FIXED_WORD: u64 = (1 << 62) + 50;
 fn a_long_stem_whose_timer_comes_round_mid_send_reaches_one_successor_only() {
     const LONG: usize = 8;
     /// Stems ahead of the long one: enough that the lane takes the long
-    /// one about three windows before its timer, and sends its last window
-    /// about four after.
-    const FILLERS: u8 = 9;
+    /// one about four windows before its timer, and sends its last window
+    /// about three after. A slow host only makes a read later, so the
+    /// wider margin is the later one.
+    const FILLERS: u8 = 8;
+    /// One look at a wire between clock steps. A notice written late is
+    /// read at a later step.
+    const GLANCE: Duration = Duration::from_millis(10);
     let rig = carrier_rig_from(Build {
         draws: Draws::Fixed(FIXED_WORD),
         ..Build::default()
@@ -769,8 +773,11 @@ fn a_long_stem_whose_timer_comes_round_mid_send_reaches_one_successor_only() {
             rig.advance(STEP);
             now.set(now.get() + STEP);
             thread::sleep(Duration::from_millis(25));
-            for batch in read_all(&rig, &mut [&mut first, &mut second]) {
-                read.borrow_mut().push((now.get(), batch));
+            for wire in [&mut first, &mut second] {
+                while let Some(heard) = rig.read_within(wire, GLANCE) {
+                    read.borrow_mut()
+                        .push((now.get(), support::batch_of(&heard)));
+                }
             }
         }
         until(&read.borrow())

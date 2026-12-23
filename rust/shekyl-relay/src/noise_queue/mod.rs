@@ -43,7 +43,8 @@
 //!
 //! What becomes of a transaction is the zone's to decide, never the lane's
 //! (Rick, 2026-12-23). A lane takes its next message from the zone when it
-//! is free ([`CarrierLink::open`]): the oldest stem waiting for its peer.
+//! is free ([`CarrierLink::open`]): the next stem waiting for its peer,
+//! which the zone picks by serving sources in turn.
 //! It reports each message once, [`CarrierOutcome::Sent`] or
 //! [`CarrierOutcome::Discarded`]. Every stem a lane has not sent waits in
 //! the zone under its embargo (`Relay::wait_stem`), this node's own and

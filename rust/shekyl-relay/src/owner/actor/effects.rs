@@ -35,8 +35,9 @@ fn stem_notice(blob: &TxBlob) -> Option<EncodedNotice> {
 }
 
 /// The sessions and the zone's waiting stems as the carrier's lanes reach
-/// them: the oldest stem waiting for a lane's peer, sent one window at a
-/// time by the session's paced send, and the session's dummy.
+/// them: the next stem waiting for a lane's peer, in the zone's order,
+/// sent one window at a time by the session's paced send, and the
+/// session's dummy.
 struct Wire<'a> {
     sessions: &'a HashMap<ConnectionId, Established>,
     zone: &'a mut Relay,
@@ -148,8 +149,8 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
 
     /// One scheduled tick of a carrier channel: the lane sends a window to
     /// the peer the channel is bound to, which during a grace is not the
-    /// peer its slot names. A free lane takes the oldest stem waiting for
-    /// its peer.
+    /// peer its slot names. A free lane takes the next stem waiting for
+    /// its peer, in the zone's order.
     fn carrier_due(&mut self, channel: usize, slot: Option<ConnectionId>) {
         let Some(lanes) = self.noise.as_mut() else {
             debug_assert!(false, "a carrier tick on a zone with no carrier");
