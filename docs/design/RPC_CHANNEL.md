@@ -2385,6 +2385,13 @@ client never reaches the wrong network's node.
   [`pipe.rs:12-23`](../../rust/shekyl-win-sec/src/pipe.rs)) runs before
   the client holds a handle, as it does for the wallet. The recorded session
   id lets the client report the other-session case without dialling (§4.5).
+  The wallet server on this account's pipe (`shekyl-wallet-rpc --rpc-pipe`,
+  `STAKING_WALLET_RESTART.md` §2.3) publishes a record of its own the same
+  way, through the same code (`shekyl_rpc_transport::pipe_rendezvous`): the
+  file `shekyl-wallet-<name>` for the network's default-instance name, the
+  format line `shekyl-wallet-rendezvous 1` and pipes under
+  `\\.\pipe\shekyl-wallet-server-`, so neither program reads the other's
+  record as its own.
   Three refinements from the Windows lane's measurements (RT-P8):
   - **The rendezvous file carries a no-read-up mandatory label, set at
     creation.** Windows' default integrity policy forbids writing up, not
