@@ -1240,9 +1240,9 @@ mod tests {
                 [Code::ValueConflict],
                 "the pipe's server keeps its own wallets"
             );
-            let (options, _) = run(&["--wallet-rpc-pipe", "--network", "regtest"]);
+            let (options, _) = run(&["--wallet-rpc-pipe", "--network", "testnet"]);
             let home = platform().home.expect("the test's home");
-            let record = shekyl_wallet_rpc::server::AccountPipe::in_home(&home, Network::Regtest);
+            let record = shekyl_wallet_rpc::server::AccountPipe::in_home(&home, Network::Testnet);
             assert_eq!(
                 options.wallet_rpc,
                 Some(format!(

@@ -901,14 +901,14 @@ mod tests {
         );
         #[cfg(windows)]
         {
-            let loaded = served(&["--rpc-pipe", "--network", "regtest"]);
+            let loaded = served(&["--rpc-pipe", "--network", "testnet"]);
             let ListenAddr::AccountPipe(at) = &loaded.server.listen else {
                 panic!("{:?}", loaded.server.listen);
             };
             let home = platform().home.expect("the test's home");
             assert_eq!(
                 at.record(),
-                crate::server::AccountPipe::in_home(&home, Network::Regtest).record()
+                crate::server::AccountPipe::in_home(&home, Network::Testnet).record()
             );
             assert!(
                 loaded.effective.contains("rpc-pipe"),
