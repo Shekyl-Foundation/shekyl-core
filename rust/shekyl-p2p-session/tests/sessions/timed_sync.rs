@@ -273,6 +273,69 @@ session_test!(
     }
 );
 
+// An owner's request waits for its reply while another owner holds a
+// delivered message. Held past the reply's deadline, the session stays:
+// the link's clock is stopped. From the moment the lease drops the
+// deadline runs again, for the time it had left and no less: a second
+// short of that the session is open, and then it closes as the late
+// reply's, `CloseKind::InvokeTimeout`. Nothing arrives from the peer after
+// the lease drops and the session's own 1002 is a day out, so the close is
+// the wake the task armed when the clock resumed.
+//
+// Two things make the task arm it, each alone enough: the lease's drop
+// rings `rearm`, and the permit the drop frees lets the task parse again,
+// which arms the link after every read.
+//
+// Red edit: in `Taken`'s drop, do not ring `rearm`, and in
+// `Task::read_loop` do not arm the link after `link::read`. The session
+// then sleeps through the deadline and stays open.
+session_test!(
+    a_reply_deadline_runs_again_from_where_a_dropped_lease_left_it,
+    async {
+        let mut rig = Rig::manual(Settings {
+            intervals: Intervals {
+                timed_sync_min: Duration::from_secs(86_400),
+                timed_sync_jitter: Duration::ZERO,
+            },
+            ..Settings::default()
+        });
+        let (mut wire, _gap) = rig.accept(inbound_clearnet(38));
+        let session = rig.establish_inbound(&mut wire).await;
+        let deadline = owners_request(&session, &mut wire, 100_000).await;
+
+        // Five seconds of the deadline run before the lease is taken.
+        let ran = Duration::from_secs(5);
+        rig.step(ran);
+        wire.inject(new_transactions(1)).await;
+        let Event::Relay(_, 1, taken) = rig.event().await else {
+            panic!("2002 to the relay owner");
+        };
+
+        // Held: the reply's deadline, and as long again, pass on the wall.
+        rig.step(deadline);
+        assert!(rig.no_event().await, "closed while the lease was held");
+        rig.step(deadline);
+        assert!(rig.no_event().await, "closed while the lease was held");
+        assert_eq!(rig.layer.len(), 1);
+
+        // Dropped: what the deadline had left runs from here.
+        drop(taken);
+        let left = deadline.checked_sub(ran).expect("longer than five seconds");
+        rig.step(crate::common::second_before(left));
+        assert!(
+            rig.no_event().await,
+            "closed before the deadline had run its whole time"
+        );
+        assert_eq!(rig.layer.len(), 1);
+        rig.step(Duration::from_secs(2));
+        let (facts, end) = tokio::time::timeout(Duration::from_secs(2), rig.closed(wire.id))
+            .await
+            .expect("no wake was armed for the reply's deadline when the lease dropped");
+        assert!(facts.established);
+        assert_eq!(kind(end), CloseKind::InvokeTimeout);
+    }
+);
+
 // The session's own 1002 is drawn, and goes out, while the owner's request
 // waits: its wake is the one the engine held, and the reply's deadline,
 // unmoved, has to be armed again after it.

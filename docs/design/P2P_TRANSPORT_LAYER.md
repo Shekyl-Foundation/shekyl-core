@@ -2013,8 +2013,14 @@ deadline for it, whatever the command. `FramingMismatch` (25) is added, in
 the third row: the first bytes a peer sent on an accepted connection are not
 a cell of this wire, as a node on the earlier framing's are. It is this
 node's own close, judged against nobody: the peer is not banned and not
-scored for it. `SessionRefused` is again the one kind in the
-session-refusal class.
+scored for it. The same bytes in answer to this node's own dial are not
+this kind: the address is not a node on this wire, which is what a refused
+dial is, and the dialer's failure judge handles it as any other (counted
+against the address, and the address dropped where the connector
+authenticates its destination). Both sides are meant and neither is an
+exception to the other (Rick, 2026-12-23); `route::refused_end`
+(`rust/shekyl-p2p-session/src/route.rs`) chooses between them.
+`SessionRefused` is again the one kind in the session-refusal class.
 
 This table is a requirement of the transport layer. It is not implemented
 on the pipe. A failure an operator can act on is one of these values

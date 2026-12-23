@@ -250,3 +250,154 @@ pub(crate) fn read(
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::net::{IpAddr, Ipv4Addr};
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+
+    use shekyl_levin::{Command, RequestBundleBodies, TipCaps};
+    use shekyl_link::MessageId;
+    use shekyl_transport_layer::{CloseCause, CloseKind, Direction, SocketId};
+
+    use super::{Link, Unasked};
+    use crate::endpoint::Endpoint;
+    use crate::handle::{Control, Request, RequestId, SendRefused, SessionHandle};
+
+    /// The layer as a handle reaches it: what was queued, and what the
+    /// session was asked to close with.
+    #[derive(Default)]
+    struct Recorded {
+        sent: Mutex<Vec<Vec<u8>>>,
+        closes: Mutex<Vec<CloseCause>>,
+    }
+
+    impl Recorded {
+        fn sent(&self) -> usize {
+            self.sent.lock().expect("sent").len()
+        }
+
+        fn closes(&self) -> Vec<CloseKind> {
+            let closes = self.closes.lock().expect("closes");
+            closes.iter().map(|cause| cause.kind()).collect()
+        }
+    }
+
+    impl Control for Recorded {
+        fn send(&self, _id: SocketId, bytes: Vec<u8>) -> Result<(), SendRefused> {
+            self.sent.lock().expect("sent").push(bytes);
+            Ok(())
+        }
+
+        fn close(&self, _id: SocketId, cause: CloseCause) {
+            self.closes.lock().expect("closes").push(cause);
+        }
+
+        fn now(&self) -> Duration {
+            Duration::from_secs(1)
+        }
+
+        fn held(&self, _command: Command, _held: Duration) {}
+    }
+
+    fn session() -> (SessionHandle, Arc<Link>, Arc<Recorded>) {
+        let link = Arc::new(Link::new(
+            TipCaps::of_empty_sections(),
+            Duration::from_secs(1),
+        ));
+        let recorded = Arc::new(Recorded::default());
+        let handle = SessionHandle::new(
+            SocketId::from_ffi(1).expect("one is an id"),
+            Endpoint::Clearnet {
+                ip: IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1)),
+                port: 18_080,
+                direction: Direction::Outbound,
+            },
+            Arc::clone(&recorded) as Arc<dyn Control>,
+            Arc::clone(&link),
+        );
+        (handle, link, recorded)
+    }
+
+    /// A 2016, of which a session may have four awaiting replies.
+    fn bundle_bodies() -> Request {
+        Request::BundleBodies {
+            request: RequestBundleBodies {
+                hashes: vec![[1; 32]],
+            },
+            answer_cap: 100_000,
+        }
+    }
+
+    /// A session that has given out every message id refuses the next
+    /// request as [`SendRefused::Closed`] and asks the layer to close it
+    /// as this node's own close, [`CloseKind::LocalClose`]. Nothing is
+    /// queued for the refused request, the counter stays at its end, and
+    /// the request that still waits under id 1 keeps its place: the id is
+    /// not given out a second time. The request before the end goes out
+    /// under the last id, `u32::MAX`.
+    ///
+    /// The counter is put one short of its end here; a session reaches it
+    /// only by sending four thousand million messages.
+    ///
+    /// Red edit: in `LinkState::mint`, `wrapping_add(1)` for
+    /// `checked_add(1)?`. The request past the end is then sent, under the
+    /// dummy's id 0, and the one after it is given id 1 again.
+    #[test]
+    fn a_session_out_of_message_ids_refuses_the_request_and_closes() {
+        let (handle, link, recorded) = session();
+        let first = handle.request(&bundle_bodies()).expect("the first id");
+        assert_eq!(first, RequestId::of(MessageId::new(1)), "ids start at 1");
+
+        link.lock().last_id = u32::MAX - 1;
+        let last = handle.request(&bundle_bodies()).expect("the last id");
+        assert_eq!(last, RequestId::of(MessageId::new(u32::MAX)));
+        assert_eq!(recorded.sent(), 2);
+        assert!(recorded.closes().is_empty(), "the last id closes nothing");
+
+        // No id is left. Twice: the refusal does not move the counter.
+        for _ in 0..2 {
+            let refused = handle.request(&bundle_bodies());
+            assert!(
+                matches!(refused, Err(SendRefused::Closed)),
+                "a request past the last id was not refused as closed: {refused:?}"
+            );
+            assert_eq!(
+                recorded.sent(),
+                2,
+                "a request was queued with no id left to give it"
+            );
+            assert_eq!(link.lock().last_id, u32::MAX, "the counter left its end");
+        }
+        assert_eq!(
+            recorded.closes(),
+            [CloseKind::LocalClose, CloseKind::LocalClose],
+            "each refusal asks for the session's close, as this node's own"
+        );
+
+        // Ids 1 and `u32::MAX` are the two requests in the table, and the
+        // refused ones registered nothing under any id.
+        let mut link = link.lock();
+        assert!(link.receiver.withdraw(MessageId::new(1)));
+        assert!(link.receiver.withdraw(MessageId::new(u32::MAX)));
+        assert!(!link.receiver.withdraw(MessageId::DUMMY));
+        assert_eq!(link.receiver.charged().requested, 0);
+    }
+
+    /// The session's own requests, 1001 and 1002, meet the same end:
+    /// [`Unasked::IdsSpent`], on which the task closes the session
+    /// (`Task::ask`), and nothing is registered.
+    ///
+    /// Red edit: as above; the 1002 is then registered under id 0.
+    #[test]
+    fn a_session_out_of_message_ids_does_not_ask_its_own_request() {
+        let (_handle, link, _recorded) = session();
+        let mut link = link.lock();
+        link.last_id = u32::MAX;
+        let asked = link.ask(Command::TimedSync, Duration::from_secs(1));
+        assert_eq!(asked, Err(Unasked::IdsSpent));
+        assert_eq!(link.last_id, u32::MAX);
+        assert_eq!(link.receiver.charged().requested, 0);
+    }
+}

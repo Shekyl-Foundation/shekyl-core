@@ -52,6 +52,10 @@ pub(crate) const fn form_failure() -> DialEnd {
 /// (`DIALER_OUTAGE_EVIDENCE.md` §2.2): the far end answered about this
 /// destination, final, and proof of misbehaviour where the connector
 /// authenticates the destination (the gray lifecycle, test 6c).
+///
+/// First bytes that are not a cell at all are this refusal too, on a dial:
+/// the address is not a node on this wire. `route::refused_end` states
+/// that side and the accepted connection's ([`framing_mismatch`]).
 pub(crate) const fn handshake_refused(connector: ConnectorId) -> DialEnd {
     DialEnd::new(
         DialFailure::refused_by_peer(connector, Reached::StreamOpened),
@@ -59,14 +63,14 @@ pub(crate) const fn handshake_refused(connector: ConnectorId) -> DialEnd {
     )
 }
 
-/// The first bytes the peer sent are not a cell of this wire: a node on
-/// another framing, as every node before the cell layer is. This node's
-/// own close of a stream that opened, on a connection this node accepted.
-/// Nobody is judged by it: the peer is not banned and not scored. On a
-/// connection this node dialed the same bytes are the dialed address's
-/// refusal ([`handshake_refused`], `route::refused_end`), and the dialer
-/// judges it as any refused dial: it counts against the address, and
-/// drops it where the connector authenticates its destination.
+/// The first bytes the peer sent are not a cell of this wire, on a
+/// connection this node accepted: a node on another framing, as every
+/// node before the cell layer is. This node's own close of a stream that
+/// opened. Nobody is judged by it: the peer is not banned and not scored.
+///
+/// The same bytes in answer to this node's own dial are not this end but
+/// [`handshake_refused`]. `route::refused_end` chooses between the two,
+/// and its doc states both sides.
 pub(crate) const fn framing_mismatch() -> DialEnd {
     DialEnd::new(
         DialFailure::local(Retry::Again, Reached::StreamOpened),

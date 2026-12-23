@@ -46,13 +46,23 @@ pub(crate) const fn form_end(phase: Phase, connector: ConnectorId) -> DialEnd {
 
 /// The end the link layer's refusal carries.
 ///
-/// First bytes that are not a cell, on a connection this node accepted,
-/// are another framing and judge nobody: every node before the cell layer
-/// opens that way. In answer to this node's own dial they are the dialed
-/// peer's refusal like any other: a node on the old framing sends nothing
-/// there, it closes. A reply that did not come in time is the late
-/// reply's end. Every other close is the peer breaking the session's form
-/// ([`form_end`]).
+/// First bytes that are not a cell ([`Refused::NotThisWire`]) end the
+/// session two ways, by who opened the connection. Both are meant, and
+/// neither is an exception to the other (Rick, 2026-12-23):
+///
+/// - **On a connection this node accepted**, they are a framing failure
+///   with no ban and no score (`handshake::framing_mismatch`): this
+///   node's own close, and nobody is judged. Every node before the cell
+///   layer opens that way.
+/// - **On a connection this node dialed**, they mean the address is not a
+///   node on this wire. That is what a refused dial is
+///   (`handshake::handshake_refused`), and the dialer's one failure judge
+///   handles it as any other: counted against the address, and the
+///   address dropped where the connector authenticates its destination.
+///
+/// A reply that did not come in time is the late reply's end
+/// (`handshake::reply_late`). Every other close is the peer breaking the
+/// session's form ([`form_end`]).
 pub(crate) const fn refused_end(phase: Phase, connector: ConnectorId, refused: Refused) -> DialEnd {
     match refused {
         Refused::NotThisWire => match phase {
