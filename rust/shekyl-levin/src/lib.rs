@@ -181,15 +181,21 @@ pub use ingress::{
     CAP_BEFORE_SESSION, CAP_NOISE_CLASS, FLAGS_DEFINED, HANDSHAKE_FIXED_MAX_BYTES,
     PEERLIST_ENTRY_MAX_ENCODED_BYTES,
 };
-pub use link_commands::{LINK_COMMANDS, MAX_UNFINISHED_MESSAGES};
+pub use link_commands::{
+    LINK_COMMANDS, MAX_UNFINISHED_MESSAGES, REQUESTS_IN_FLIGHT_BODIES,
+    REQUESTS_IN_FLIGHT_BUNDLE_BODIES, REQUESTS_IN_FLIGHT_COMPACT_MISSING_TX,
+    REQUESTS_IN_FLIGHT_HEADERS, REQUESTS_IN_FLIGHT_TIMED_SYNC,
+    REQUESTS_IN_FLIGHT_TXPOOL_COMPLEMENT, REQUEST_TABLE_CAPACITY,
+};
 pub use message::{invoke, notify, response};
 pub use payload::Error as PayloadError;
 pub use payload::{encoded_body_len, plan_bodies, BodiesFormFault, BodyPlan, BodyPlanner};
 pub use payload::{
-    hash_list_request_len, missing_tx_request_len, ResponseTxpoolComplement,
-    ResponseTxpoolComplementSize, CAP_GET_TXPOOL_COMPLEMENT, CAP_REQUEST_COMPACT_MISSING_TX,
-    CAP_RESPONSE_TXPOOL_COMPLEMENT, LOCATOR_DENSE, LOCATOR_FIRST_STEP, MAX_BLOCK_TXS,
-    MAX_BODIES_REQUESTED, MAX_LOCATOR_IDS, MAX_POOL_TXS, NOTIFY_RESPONSE_TXPOOL_COMPLEMENT,
+    hash_list_request_len, missing_tx_request_len, stem_transaction_len, ResponseTxpoolComplement,
+    ResponseTxpoolComplementSize, StemTransaction, CAP_GET_TXPOOL_COMPLEMENT,
+    CAP_REQUEST_COMPACT_MISSING_TX, CAP_RESPONSE_TXPOOL_COMPLEMENT, CAP_STEM_TRANSACTION,
+    LOCATOR_DENSE, LOCATOR_FIRST_STEP, MAX_BLOCK_TXS, MAX_BODIES_REQUESTED, MAX_LOCATOR_IDS,
+    MAX_POOL_TXS, NOTIFY_RESPONSE_TXPOOL_COMPLEMENT, NOTIFY_STEM_TRANSACTION,
 };
 pub use payload::{
     new_bundle_cap, new_compact_block_cap, response_bodies_cap, ResponseBundleBodiesSize, TipCaps,

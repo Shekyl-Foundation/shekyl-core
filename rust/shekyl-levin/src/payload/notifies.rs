@@ -10,7 +10,7 @@
 //! the router hands them to chain sync's owner.
 
 use shekyl_portable_storage::{varint_len, Section, Value, HEADER};
-use shekyl_wire::transaction::MAX_TX_SIZE;
+use shekyl_wire::transaction::{MAX_TX_SIZE, TX_WEIGHT_LIMIT};
 
 use super::block::BlockCompleteEntry;
 use super::error::Error;
@@ -44,6 +44,12 @@ pub const NOTIFY_RESPONSE_BODIES: u32 = 2014;
 /// until the link layer's request ids (`WSZ-2`) pair every request with its
 /// answer.
 pub const NOTIFY_RESPONSE_TXPOOL_COMPLEMENT: u32 = 2018;
+/// The stem notice: one transaction on its stem (Rick, 2026-12-22). The
+/// next free id after 2018. A stem and a fluff are different messages, so
+/// they are different commands: 2002 is the fluff notice only, and the
+/// relay reads which arrived from the command. Until 2026-12-22 a flag in
+/// the 2002's payload said which (`dandelionpp_fluff`, inherited).
+pub const NOTIFY_STEM_TRANSACTION: u32 = 2019;
 
 /// Body of `NOTIFY_NEW_COMPACT_BLOCK` (2008), the sole block-announce command.
 /// Header plus optional tx bodies; omitted txs are fetched via 2009.
@@ -78,11 +84,6 @@ impl PortableMap for NewCompactBlock {
 const KEY_TXS: &str = "txs";
 /// The key of [`NewTransactions::padding`].
 const KEY_PADDING: &str = "_";
-/// The key of [`NewTransactions::dandelionpp_fluff`].
-const KEY_FLUFF: &str = "dandelionpp_fluff";
-/// What `dandelionpp_fluff` reads as when the key is absent, so the value
-/// a notice does not write.
-const FLUFF_DEFAULT: bool = true;
 
 /// The length byte a section key opens with.
 const KEY_LENGTH_BYTES: u64 = 1;
@@ -101,9 +102,6 @@ const BOOL_BYTES: u64 = 1;
 /// The padding member of a notice that carries no padding: its key, its
 /// type tag and the varint of a zero length. Always written.
 const EMPTY_PADDING_FIELD_BYTES: u64 = key_bytes(KEY_PADDING) + TYPE_TAG_BYTES + varint_len(0);
-/// The flag member, written only when the flag is not [`FLUFF_DEFAULT`]:
-/// its key, its type tag and the boolean.
-const FLUFF_FIELD_BYTES: u64 = key_bytes(KEY_FLUFF) + TYPE_TAG_BYTES + BOOL_BYTES;
 /// The `txs` member without its count and entries: its key and its type
 /// tag. Written only when there is an entry.
 const TXS_FIELD_BYTES: u64 = key_bytes(KEY_TXS) + TYPE_TAG_BYTES;
@@ -187,76 +185,59 @@ impl NewTransactionsSize {
         }
     }
 
-    /// The payload bytes [`PortableMap::store`] writes for this notice with
-    /// `dandelionpp_fluff` as given and empty padding.
+    /// The payload bytes [`PortableMap::store`] writes for this notice
+    /// with empty padding.
     ///
     /// Line by line: the storage header; the varint of the member count;
     /// the padding member; the `txs` member when there is an entry (its
-    /// key and tag, the varint of the entry count, the entries); the flag
-    /// member when the notice is a stem.
+    /// key and tag, the varint of the entry count, the entries).
     #[must_use]
-    pub const fn encoded_len(self, dandelionpp_fluff: bool) -> u64 {
+    pub const fn encoded_len(self) -> u64 {
         let (tx_members, tx_fields) = self.blobs.txs_member();
-        let writes_flag = dandelionpp_fluff != FLUFF_DEFAULT;
-        let flag_members = if writes_flag { 1 } else { 0 };
         // The padding member is always there.
-        let members = 1 + tx_members + flag_members;
-        let mut fields = EMPTY_PADDING_FIELD_BYTES.saturating_add(tx_fields);
-        if writes_flag {
-            fields = fields.saturating_add(FLUFF_FIELD_BYTES);
-        }
-        section_len(members, fields)
+        section_len(
+            1 + tx_members,
+            EMPTY_PADDING_FIELD_BYTES.saturating_add(tx_fields),
+        )
     }
 }
 
 /// Encoded cap of [`NewTransactions`] (PWD-B12's release bound): a notice
-/// that carries one transaction of [`MAX_TX_SIZE`] bytes, as a stem, which
-/// is the larger of the two forms because a stem writes its flag.
+/// that carries one transaction of [`MAX_TX_SIZE`] bytes.
 ///
 /// Derived, not chosen. The receiver refuses a 2002 above it
 /// ([`crate::Command::payload_cap`]) and the relay's flush releases whole
 /// transactions up to it, so the two ends read one figure. A notice of one
 /// transaction always fits: nothing a node may relay is refused for size.
-pub const CAP_NEW_TRANSACTIONS: u64 = NewTransactionsSize::EMPTY
-    .with(MAX_TX_SIZE)
-    .encoded_len(!FLUFF_DEFAULT);
+pub const CAP_NEW_TRANSACTIONS: u64 = NewTransactionsSize::EMPTY.with(MAX_TX_SIZE).encoded_len();
 
 // The figure, so a change to `MAX_TX_SIZE` or to the notice's members is a
 // change someone reads: 1 000 000 bytes of transaction, 4 of its length
-// varint, and 40 of envelope (9 storage header, 1 member count, 4 padding
-// member, 6 `txs` key, tag and count, 20 flag member).
-const _: () = assert!(CAP_NEW_TRANSACTIONS == 1_000_044);
+// varint, and 20 of envelope (9 storage header, 1 member count, 4 padding
+// member, 6 `txs` key, tag and count). The 20 bytes of the inherited
+// `dandelionpp_fluff` member left with it on 2026-12-22.
+const _: () = assert!(CAP_NEW_TRANSACTIONS == 1_000_024);
 const _: () =
-    assert!(CAP_NEW_TRANSACTIONS == MAX_TX_SIZE as u64 + varint_len(MAX_TX_SIZE as u64) + 40);
+    assert!(CAP_NEW_TRANSACTIONS == MAX_TX_SIZE as u64 + varint_len(MAX_TX_SIZE as u64) + 20);
 // Tight to the transaction: one more byte of it does not fit.
 const _: () = assert!(
     NewTransactionsSize::EMPTY
         .with(MAX_TX_SIZE + 1)
-        .encoded_len(!FLUFF_DEFAULT)
+        .encoded_len()
         > CAP_NEW_TRANSACTIONS
 );
-// A fluff of that one transaction is the smaller form.
-const _: () = assert!(
-    NewTransactionsSize::EMPTY
-        .with(MAX_TX_SIZE)
-        .encoded_len(FLUFF_DEFAULT)
-        + FLUFF_FIELD_BYTES
-        == CAP_NEW_TRANSACTIONS
-);
 
-/// `NOTIFY_NEW_TRANSACTIONS` body.
+/// `NOTIFY_NEW_TRANSACTIONS` body: the fluff notice. A stem is its own
+/// command ([`StemTransaction`]).
 ///
-/// `_` padding is **always stored** (even empty). `dandelionpp_fluff` is
-/// `KV_SERIALIZE_OPT` default **true** (omit when fluff). Empty `txs` omit
-/// the key.
+/// `_` padding is **always stored** (even empty). Empty `txs` omit the
+/// key.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewTransactions {
     /// Opaque tx blobs.
     pub txs: Vec<Vec<u8>>,
     /// Cover-traffic padding.
     pub padding: Vec<u8>,
-    /// Fluff (true, default) vs stem (false).
-    pub dandelionpp_fluff: bool,
 }
 
 impl PortableMap for NewTransactions {
@@ -264,12 +245,6 @@ impl PortableMap for NewTransactions {
         let mut section = Section::new();
         get::insert_bytes_array(&mut section, KEY_TXS, &self.txs);
         section.insert(KEY_PADDING, Value::Bytes(self.padding.clone()));
-        get::insert_opt_bool(
-            &mut section,
-            KEY_FLUFF,
-            self.dandelionpp_fluff,
-            FLUFF_DEFAULT,
-        );
         Ok(section)
     }
 
@@ -277,7 +252,68 @@ impl PortableMap for NewTransactions {
         Ok(Self {
             txs: get::bytes_array(section, KEY_TXS)?,
             padding: get::bytes(section, KEY_PADDING)?.to_vec(),
-            dandelionpp_fluff: get::opt_bool(section, KEY_FLUFF, FLUFF_DEFAULT)?,
+        })
+    }
+}
+
+/// The key of [`StemTransaction::tx`].
+const KEY_TX: &str = "tx";
+
+/// The payload bytes [`PortableMap::store`] writes for a
+/// [`StemTransaction`] of a `tx_len`-byte transaction, counted without
+/// building it: the storage header; the varint of the member count; and
+/// the one member (its key and tag, the varint of the blob's length, the
+/// blob). `tests/notify_kats.rs` holds the count to the encoder.
+#[must_use]
+pub const fn stem_transaction_len(tx_len: usize) -> u64 {
+    let tx_len = tx_len as u64;
+    section_len(
+        1,
+        (key_bytes(KEY_TX) + TYPE_TAG_BYTES + varint_len(tx_len)).saturating_add(tx_len),
+    )
+}
+
+/// Encoded cap of [`StemTransaction`] (2019): a notice that carries the
+/// largest transaction a node may relay.
+///
+/// Derived the way [`CAP_NEW_TRANSACTIONS`] is, from the notice's own
+/// encoding of one transaction, so nothing a node may stem is refused for
+/// size. The transaction is taken at [`TX_WEIGHT_LIMIT`], not at
+/// [`MAX_TX_SIZE`]: a pool admits no transaction whose weight is over that
+/// limit, a transaction's weight is never under its serialized size
+/// (`shekyl_wire::transaction::TX_WEIGHT_LIMIT`), and a node stems only
+/// what its pool admitted. `MAX_TX_SIZE` is the parse cap, several times
+/// that.
+///
+/// The tighter figure matters here as it does not for a fluff: the relay's
+/// carrier sends a stem notice one window at a time, so this cap sets the
+/// carrier's longest run and with it how long a rebind waits
+/// (`shekyl-relay`'s `noise_queue`).
+pub const CAP_STEM_TRANSACTION: u64 = stem_transaction_len(TX_WEIGHT_LIMIT);
+
+// Tight to the transaction: one more byte of it does not fit.
+const _: () = assert!(stem_transaction_len(TX_WEIGHT_LIMIT + 1) > CAP_STEM_TRANSACTION);
+// Within what a fluff notice may carry of one transaction.
+const _: () = assert!(CAP_STEM_TRANSACTION < CAP_NEW_TRANSACTIONS);
+
+/// `NOTIFY_STEM_TRANSACTION` body: the stem notice, one transaction on its
+/// stem. One, because two in a notice would share a successor.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StemTransaction {
+    /// The transaction, an opaque blob. Always stored.
+    pub tx: Vec<u8>,
+}
+
+impl PortableMap for StemTransaction {
+    fn to_section(&self) -> Result<Section, Error> {
+        let mut section = Section::new();
+        section.insert(KEY_TX, Value::Bytes(self.tx.clone()));
+        Ok(section)
+    }
+
+    fn from_section(section: &Section) -> Result<Self, Error> {
+        Ok(Self {
+            tx: get::bytes(section, KEY_TX)?.to_vec(),
         })
     }
 }
@@ -448,10 +484,10 @@ impl ResponseTxpoolComplementSize {
 /// Derived from the answer's own encoding, as [`CAP_NEW_TRANSACTIONS`] is
 /// from the notice's: nothing a node may relay is refused for size, so an
 /// answer of one largest transaction always fits, and the answering node
-/// fills its batch by exact encoded size against this figure. It is within
-/// one 2002's worth, so one answer is within what one source may hold at
-/// the asker's pool, and the asker's next request waits only for its pool,
-/// never for room.
+/// fills its batch by exact encoded size against this figure. Its
+/// transactions are within one 2002's bytes, so one answer is within what
+/// one source may hold at the asker's pool, and the asker's next request
+/// waits only for its pool, never for room.
 pub const CAP_RESPONSE_TXPOOL_COMPLEMENT: u64 = ResponseTxpoolComplementSize::EMPTY
     .with(MAX_TX_SIZE)
     .encoded_len();
@@ -467,8 +503,16 @@ const _: () = assert!(
         .encoded_len()
         > CAP_RESPONSE_TXPOOL_COMPLEMENT
 );
-// Within one 2002's worth.
-const _: () = assert!(CAP_RESPONSE_TXPOOL_COMPLEMENT <= CAP_NEW_TRANSACTIONS);
+// One answer's transactions are within one 2002's bytes, which is what one
+// source may hold at the asker's pool: the envelope aside, since the
+// answer's is three bytes the longer.
+const _: () = assert!(
+    ResponseTxpoolComplementSize::EMPTY
+        .with(MAX_TX_SIZE)
+        .blobs
+        .entries
+        <= CAP_NEW_TRANSACTIONS
+);
 
 /// `NOTIFY_RESPONSE_TXPOOL_COMPLEMENT` body: one batch of the transactions
 /// the asker lacks, from those the answering node shows, and whether more

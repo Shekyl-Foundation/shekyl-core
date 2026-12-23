@@ -245,7 +245,6 @@ fn new_transactions(txs: Vec<Vec<u8>>) -> Vec<u8> {
     let batch = NewTransactions {
         txs,
         padding: Vec::new(),
-        dandelionpp_fluff: false,
     };
     notify(
         NOTIFY_NEW_TRANSACTIONS,

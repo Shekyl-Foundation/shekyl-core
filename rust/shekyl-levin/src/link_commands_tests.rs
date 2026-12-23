@@ -17,6 +17,7 @@ use super::*;
 use crate::{
     CAP_BEFORE_SESSION, CAP_GET_TXPOOL_COMPLEMENT, CAP_NEW_TRANSACTIONS, CAP_REQUEST_BODIES,
     CAP_REQUEST_BUNDLE_BODIES, CAP_REQUEST_COMPACT_MISSING_TX, CAP_REQUEST_HEADERS,
+    CAP_STEM_TRANSACTION,
 };
 
 const NOW: Duration = Duration::from_secs(5);
@@ -67,6 +68,7 @@ fn startable(caps: TipCaps) -> Vec<(Command, u64)> {
         (Command::Handshake, CAP_BEFORE_SESSION),
         (Command::TimedSync, CAP_BEFORE_SESSION),
         (Command::NewTransactions, CAP_NEW_TRANSACTIONS),
+        (Command::StemTransaction, CAP_STEM_TRANSACTION),
         (Command::NewCompactBlock, caps.compact_block),
         (Command::NewBundle, caps.new_bundle),
         (Command::GetTxpoolComplement, CAP_GET_TXPOOL_COMPLEMENT),
@@ -102,6 +104,7 @@ fn each_request_has_its_answer() {
         (2016, Some(2017)),
         (2017, None),
         (2018, None),
+        (2019, None),
     ];
     assert_eq!(answers.len(), Command::ALL.len());
     for (command, answer) in answers {
@@ -175,26 +178,29 @@ fn the_share_moves_with_the_advertised_tip_and_nothing_else() {
     };
     let share = |caps: TipCaps| caps.on_link().share().bytes();
     // The figure `LINK_LAYER_LAYOUT.md` §6 item 3 gives.
-    assert_eq!(share(low), 6_085_604);
+    assert_eq!(share(low), 6_234_216);
     assert_eq!(share(high) - share(low), 71_000);
     assert_eq!(low.on_link(), TipCaps::of_empty_sections().on_link());
     // A tip that falls leaves what was advertised in force.
     assert_eq!(share(low.covering(high)), share(high));
 }
 
-/// N on a Shekyl link is the 9 commands a peer may start and the 13 replies
-/// this node may await, and a message's second cell is due 22 of the largest
-/// cells after its first at `LINK_FLOOR_RATE`, and the allowance: 1,441,770
-/// bytes at 8 KiB/s is 175.997314453125 s, rounded up to the nanosecond.
+/// N on a Shekyl link is the 10 commands a peer may start and the 11 replies
+/// this node may await, and a message's second cell is due 21 of the largest
+/// cells after its first at `LINK_FLOOR_RATE`, and the allowance: 1,376,235
+/// bytes at 8 KiB/s is 167.9974365234375 s, rounded up to the nanosecond.
 ///
 /// Red edit: leave the request table out of N.
 #[test]
-fn a_link_carries_twenty_two_messages_and_their_second_cells_are_due_by_it() {
-    let turns = TipCaps::of_empty_sections().on_link().turns();
-    assert_eq!(turns, 22);
+fn a_link_carries_twenty_one_messages_and_their_second_cells_are_due_by_it() {
+    let caps = TipCaps::of_empty_sections().on_link();
+    assert_eq!(caps.k(), 10);
+    assert_eq!(caps.r(), 11);
+    let turns = caps.turns();
+    assert_eq!(turns, 21);
     assert_eq!(
         second_cell_deadline(turns),
-        Duration::new(175, 997_314_454) + DEADLINE_ALLOWANCE
+        Duration::new(167, 997_436_524) + DEADLINE_ALLOWANCE
     );
 }
 
