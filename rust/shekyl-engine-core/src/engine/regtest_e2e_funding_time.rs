@@ -1,0 +1,153 @@
+// Copyright (c) 2026, The Shekyl Foundation
+//
+// All rights reserved.
+// BSD-3-Clause
+
+//! The stake engine's longest step, timed on the host that runs this test
+//! (`OWNERSHIP_ROUND.md` `OW-R2`; `MARKET_STAKE_ENTRY.md`, "The longest
+//! step").
+//!
+//! One wallet server and its daemon, both the release builds an operator
+//! runs. The wallet stakes through the server's contract, and the server's
+//! own log says how long the funding took: the proof's build, the two saves
+//! that must reach the disk, and the submit. Nothing is timed from here, so
+//! the figure is the server's, on the device it ran on.
+//!
+//! A complete-tree stake owes no shard until one is final, so this walk
+//! closes none: the funding is the same step either way, and the chain it
+//! needs is the scan's lag and the coinbase maturity, not a shard's fill.
+//!
+//! A `#[path]` child of the regtest harness. The production debug-macro
+//! lint treats a file as test code only when the file itself carries this
+//! attribute.
+#![cfg(test)]
+
+use serde_json::Value;
+
+use super::wallet_server::{
+    amount, fund, open, refresh, tail, wallet_and_daemon, RpcRefusal, WalletServer, PASSWORD,
+};
+use super::*;
+
+/// The walk's wallet, by name.
+const WALLET: &str = "funding-time";
+/// `STAKE_AMOUNT_CANNOT_BOND` on the wire: the reply's data names what can.
+const STAKE_AMOUNT_CANNOT_BOND: i64 = -29546;
+/// `WALLET_NOT_SYNCED`, `SPEND_UNAVAILABLE_REBUILDING` and
+/// `OUTPUT_NOT_YET_SPENDABLE`: the funding's build asks for blocks.
+const FUNDING_NEEDS_BLOCKS: [i64; 3] = [-29110, -29111, -29112];
+/// Blocks mined in one round while the stake waits on the chain.
+const MINE_BATCH: u64 = 16;
+/// Blocks past the scan's lag that the funding may still ask for.
+const BLOCK_MARGIN: u64 = 64;
+/// The pause between two reads of the stake.
+const ROUND_PAUSE: Duration = Duration::from_millis(1_500);
+/// How long the stake may take to fund once the chain is deep enough.
+const FUNDING_BUDGET: Duration = Duration::from_secs(10 * 60);
+/// The server's line for the step (`stake_engine/open_stake.rs` `fund`).
+const STEP_LINE: &str = "the stake's funding step is done";
+
+/// The blocks the persona scan trails the tip by.
+fn scan_lag() -> u64 {
+    shekyl_archival_retention::effective_archival_reorg_depth_blocks()
+}
+
+/// The one stake in flight, if any.
+fn stake_in_flight(server: &WalletServer) -> Option<Value> {
+    server.ok("staking_info", json!({}))["in_flight"]
+        .as_array()
+        .expect("in_flight is a list")
+        .iter()
+        .find(|entry| entry["kind"] == "stake")
+        .cloned()
+}
+
+/// A complete-tree stake through the server, funded; returns the server's
+/// line for its funding step.
+///
+/// Run on the device being measured, with `SHEKYLD_BIN` and
+/// `SHEKYL_WALLET_RPC_BIN` naming release builds. The line is printed; no
+/// figure is asserted, because the figure is what the run is for.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "measurement, run by hand on the device being measured: needs SHEKYLD_BIN and \
+            SHEKYL_WALLET_RPC_BIN (release builds); about the scan's lag in blocks"]
+async fn the_funding_step_on_this_host() {
+    let (daemon, wallets, logs) = wallet_and_daemon(WALLET, 0x5f).await;
+    let server = WalletServer::spawn(wallets.path(), &daemon, logs.path(), "funding-time");
+    open(&server, WALLET);
+    let request = |amount: &str| {
+        json!({
+            "amount": amount,
+            "password": PASSWORD,
+            "posture": "support_complete_tree",
+            "acknowledge_non_earning_unbounded": true,
+        })
+    };
+    let required = match server.call("stake", request("1")) {
+        Err(RpcRefusal {
+            code: STAKE_AMOUNT_CANNOT_BOND,
+            data: Some(data),
+            ..
+        }) => amount(&data, "required"),
+        other => panic!("one atomic unit cannot bond, and the entry says what can: {other:?}"),
+    };
+    fund(&daemon, &server, required).await;
+
+    let mut mined = 0u64;
+    loop {
+        match server.call("stake", request(&required.to_string())) {
+            Ok(staked) => {
+                assert_eq!(staked["state"], "gathering", "{staked}");
+                break;
+            }
+            Err(RpcRefusal { code, .. }) if FUNDING_NEEDS_BLOCKS.contains(&code) => {
+                assert!(
+                    mined < scan_lag() + BLOCK_MARGIN,
+                    "the stake still asks for blocks {mined} blocks on"
+                );
+                daemon.generate_blocks(MINE_BATCH).await;
+                refresh(&server);
+                mined += MINE_BATCH;
+            }
+            Err(other) => panic!("stake refused: {other:?}\n{}", tail(&server.log_text())),
+        }
+    }
+
+    // The gather waits for the staking scan to reach the final horizon, a
+    // scan lag below the tip; then the stake funds at once.
+    let mut deadline = None;
+    loop {
+        let entry = stake_in_flight(&server).unwrap_or_else(|| {
+            panic!(
+                "the stake ended before it was funded: {}\n{}",
+                server.ok("staking_info", json!({}))["outcomes"],
+                tail(&server.log_text())
+            )
+        });
+        match entry["state"].as_str() {
+            Some("pending") => break,
+            Some("gathering") => {}
+            _ => panic!("the stake is neither gathering nor funded: {entry}"),
+        }
+        if mined < scan_lag() + BLOCK_MARGIN {
+            daemon.generate_blocks(MINE_BATCH).await;
+            mined += MINE_BATCH;
+        } else {
+            let deadline = *deadline.get_or_insert_with(|| Instant::now() + FUNDING_BUDGET);
+            assert!(
+                Instant::now() < deadline,
+                "the stake did not fund {mined} blocks on: {entry}\n{}",
+                tail(&server.log_text())
+            );
+        }
+        refresh(&server);
+        tokio::time::sleep(ROUND_PAUSE).await;
+    }
+
+    let log = server.log_text();
+    let line = log
+        .lines()
+        .find(|line| line.contains(STEP_LINE))
+        .unwrap_or_else(|| panic!("the server logs its funding step:\n{}", tail(&log)));
+    eprintln!("funding step, {mined} blocks mined after the first fund: {line}");
+}
