@@ -1,7 +1,8 @@
 # `CA-3`, ML-DSA-65: the transaction authorisation's signing time, registered 2026-11-22
 
 **State of this record: revision 5 (fips204 0.5.2) REGISTERED 2026-12-23;
-its runs are below when made.** Revision 4 (fips204 0.5.1) passed on the
+the floor's shake-down was VOID (2026-12-23), so its registered attempt was not
+made; the void's localisation is below.** Revision 4 (fips204 0.5.1) passed on the
 floor device and on the physical Windows desktop (2026-12-14). Revision 3 on the fork passed on a Pi 4 (2026-11-24) and the
 physical Windows desktop (2026-11-25), and closed CA-3; a version change of
 fips204 re-runs this line (`CRYPTO_AUDIT.md`, the standing checks). Revision 2 on published
@@ -1582,7 +1583,7 @@ devices on fips204 0.5.1, so CA-3's ML-DSA row stays closed on that release.
 
 ## Registered before the run: revision 5, fips204 0.5.2 (2026-12-23)
 
-**Status: REGISTERED; not yet run.** shekyl-core #1980 moved fips204 from
+**Status: REGISTERED; the floor's shake-down VOID, its attempt not made (below).** shekyl-core #1980 moved fips204 from
 0.5.1 to 0.5.2 (RUSTSEC-2026-0707). 0.5.2 routes the sign masks of
 `full_reduce32`, `center_mod`, `infinity_norm` and `decompose` through
 `neg_mask`, a shift behind `core::hint::black_box`, and puts `make_hint`'s
@@ -1639,3 +1640,70 @@ CA-3's ML-DSA row closed on fips204 0.5.2; anything else reopens it and goes to
 the maintainer. Full outputs and SHA256SUMS go beside the earlier captures as
 `floor_reg5_*` and `windows_desktop_reg5_*`; operational conditions go in the
 private estate record.
+
+### Revision 5: the floor's shake-down (2026-12-23): VOID; no attempt made
+
+**Status: VOID; the registered seed is unspent.** A fresh recursive checkout
+of `24a23fc14e58ebf04a8bbe23659a4fccd3e9045f` (#1997, the registration
+commit), clean, built natively on a fleet Raspberry Pi 4 Model B Rev 1.4,
+8 GB, Ubuntu 24.04.5 (kernel 6.8.0-1068-raspi), at two jobs, rustc 1.97.1,
+release with locked dependencies and no extra RUSTFLAGS,
+06:16:31–06:27:51Z. Binary SHA-256:
+`db3ce00b46c94d7ce0aaece5a0934c96826b45f18806fd179b00878a03bea585`. The
+device has no testnet node; nothing else ran. The governor was set to
+`performance` and restored to `ondemand` afterwards.
+
+**The shake-down:** explicit seed `2026122301`, 06:48:28–07:09:41Z, exit 1,
+`inputs=NOT-REGISTERED`. The keys matched after 38 candidates, on 2,538
+ExpandS bytes and seven ExpandA rejections; both replicas agreed with the
+library; every comparison returned all 50,500 calls and verified all 790
+retained results, with no malformed hint sections.
+
+```text
+pass-line=sign-fixed-a-vs-fixed-b max_abs_t=9.79 median_ns=2071229
+null=sign-fixed-a-vs-fixed-a-again max_abs_t=5.60 median_ns=2518208
+control=sign-planted-leak planted_ns=12591 max_abs_t=252.16 delta10_ns=499
+result=VOID (a null comparison is over the line, so the harness is biased) sign_pair=9.79 sign_null=5.60 sign_control=252.16 delta10_ns=499 information_composed_pair=8.15 information_keygen_pair=26.28
+```
+
+Read in the registered order: every check held; the control exceeds 10; the
+null is at or above 4.5, so the run is **VOID** and the signing pair is not
+read. As registered, the attempt was not made.
+
+The null compares key A with itself, the same code on both sides, so a null
+over the line is the harness's or the device's bias, not fips204's. Both the
+pair and the null peak at crop 1, the fastest tenth of single-attempt
+signatures, in the same direction: class 0 slower by 135 ns in the pair and
+79 ns in the null. The composed call's null, in the same session, reads
+2.18. The conditions differ from revision 4's floor run in two ways: the SoC
+ran at 58–66 °C over the shake-down, against 49.7–55.5 °C, starting eight
+minutes after the build; and `vcgencmd get_throttled` read `0x80000` at both
+ends, the firmware's sticky "soft temperature limit has occurred since boot"
+bit, already set at the start, with no live bit, and the one-minute log read
+1.8 GHz throughout. Neither is shown to be the cause.
+
+**Captures:** `floor_reg5_shakedown.txt`, `floor_reg5_rustc_vV.txt` and
+`floor_reg5_binary_sha256.txt`, with SHA256SUMS.
+
+### Revision 5: localising the floor's void, method fixed before the runs
+
+Two diagnostic runs separate the build from the device. Neither is an
+attempt; neither draws the registered seed; neither closes anything. Both
+run on the same device, in one quiet session, under the shake-down's
+conditions (governor `performance`, 60 s settle, the same size), with
+`vcgencmd get_throttled`, the clock and the SoC temperature logged every
+minute so a live throttle bit is seen.
+
+1. **The same binary, a fresh seed:** the build above (SHA-256 `db3ce00b…`),
+   `ml-dsa-registered 2026122302`, a seed no run has drawn.
+2. **Revision 4's harness on this device:** a fresh checkout of
+   `90bc1e5c3274bd38fffada25d111ddc82a30dd8f` (fips204 0.5.1), built the same
+   way, `ml-dsa-registered 2026121401`, revision 4's shake-down inputs, whose
+   null read 1.97 and pair 1.82 on the earlier unit.
+
+**Reading.** If run 1's null is below 4.5 and run 2's is too, the void is not
+reproduced. If run 1 crosses and run 2 does not, the cause is in the 0.5.2
+build. If both cross, it is the device or its conditions. The reading, and
+which device the registered attempt then runs on, go to the maintainer
+before the registered seed is drawn. A second shake-down on 0.5.2 takes a
+fresh seed fixed in an amendment first.
