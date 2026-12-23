@@ -595,3 +595,42 @@ fn a_stall_names_the_branch_whose_cap_does_not_read() {
         "the body cap of the branch leaving the chain at 17 does not read"
     );
 }
+
+/// A reply is matched to the request that went out under its id, in
+/// whatever order replies come (Rick, 2026-12-22: a 2017 is matched to its
+/// 2016 by request id). Two 2016s are out on one session, and the second
+/// is answered first: it is the second block's ask that the reply is
+/// judged against, the first's stays out, and an id answered once holds
+/// nothing.
+///
+/// Red edit: have `Asks::answered` take the oldest request out, whatever
+/// id the reply carries. The first assert reads the first block.
+#[test]
+fn a_reply_is_matched_to_its_request_by_id_in_any_order() {
+    use super::{Asks, BundleAsk, Out};
+
+    let ask = |block: u8| {
+        Out::Bundles(BundleAsk {
+            block: BlockHash::from_bytes([block; 32]),
+            references: Vec::new(),
+        })
+    };
+    let block_of = |out: Option<Out>| match out {
+        Some(Out::Bundles(ask)) => Some(ask.block),
+        Some(_) => panic!("a 2016 was kept"),
+        None => None,
+    };
+    let mut asks = Asks::<u32>::default();
+    asks.out.insert(5, ask(1));
+    asks.out.insert(9, ask(2));
+    assert_eq!(
+        block_of(asks.answered(&9)),
+        Some(BlockHash::from_bytes([2; 32]))
+    );
+    assert_eq!(block_of(asks.answered(&9)), None, "an id is answered once");
+    assert_eq!(
+        block_of(asks.answered(&5)),
+        Some(BlockHash::from_bytes([1; 32]))
+    );
+    assert!(asks.out.is_empty());
+}

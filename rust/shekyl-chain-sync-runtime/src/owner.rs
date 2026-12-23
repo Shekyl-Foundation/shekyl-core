@@ -674,13 +674,33 @@ impl Parked {
     }
 }
 
-/// One session's requests: those out, by id, and those held back.
-#[derive(Default)]
-struct Asks {
-    out: HashMap<RequestId, Out>,
+/// One session's requests: those out, by id, and those held back. `I` is
+/// the id a request goes out under, the session's [`RequestId`].
+struct Asks<I = RequestId> {
+    out: HashMap<I, Out>,
     /// At most the requests the model awaits on one session: an entry the
     /// model no longer awaits leaves when the next is held back.
     parked: Vec<Parked>,
+}
+
+impl<I> Default for Asks<I> {
+    fn default() -> Self {
+        Self {
+            out: HashMap::new(),
+            parked: Vec::new(),
+        }
+    }
+}
+
+impl<I: Eq + std::hash::Hash> Asks<I> {
+    /// The request that went out under `id` is answered: what it was.
+    /// `None` for an id nothing is held under. A reply is matched to its
+    /// request by the id it carries and by nothing else: replies come in
+    /// any order (`ARCHIVAL_SERVE_CREDIT_SPEC.md` §7.5, amended
+    /// 2026-12-22).
+    fn answered(&mut self, id: &I) -> Option<Out> {
+        self.out.remove(id)
+    }
 }
 
 /// Why a request was not sent.
@@ -1558,7 +1578,7 @@ where
     /// The request `id` on `session` is answered: what it was. `None` for
     /// an id this owner holds nothing under.
     fn answered(&mut self, session: Session, id: RequestId) -> Option<Out> {
-        self.asks.get_mut(&session)?.out.remove(&id)
+        self.asks.get_mut(&session)?.answered(&id)
     }
 
     /// Send `asking` to `session` and keep `out` under its id.
