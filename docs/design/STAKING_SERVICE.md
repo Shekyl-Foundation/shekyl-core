@@ -321,7 +321,7 @@ to any loopback port and read any file it has permission for.
 
 | Design | What it reaches |
 | --- | --- |
-| Built | On Linux the server listens only on a socket in a 0700 directory (`STAKING_WALLET_RESTART.md` §2.1). On Windows it can listen only on this account's pipe (`rpc-pipe`, STS-F7). |
+| Built | On Linux the server listens only on a socket in a 0700 directory (`STAKING_WALLET_RESTART.md` §2.1). On Windows it can listen on this account's pipe alone (`rpc-pipe`, STS-F7), and no Windows recipe exists yet to require that; a server started on `rpc-listen` still has a loopback port open to every account. |
 | Downgrade | The same listener. What it guards is smaller once the spend key is out of memory. |
 | Service | The service still has a listener: the handoff, the stop and the status reads arrive on it. An unauthenticated stop is a forced slash, and an unauthenticated handoff plants a persona. The keystore is a file under the service's account. STS-Q6 and STS-Q7 own both. |
 
