@@ -63,7 +63,7 @@ impl CarrierLink for Wire<'_> {
     type Flight = Pacing;
 
     fn open(&mut self, peer: ConnectionId) -> Option<(Pacing, CarrierToken)> {
-        let stem = self.zone.oldest_waiting(peer)?;
+        let stem = self.zone.next_waiting(peer)?;
         // A notice the lane cannot carry at all leaves the queue, so it
         // does not stand in front of the others. It waits under its
         // embargo alone.
@@ -193,7 +193,8 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
                 .commit_stem(&stem, now, &mut *self.rng);
         } else {
             tracing::debug!("the carrier dropped a stem with its session");
-            self.not_sent(&stem, now);
+            let work = self.driver.zone_mut().lane_lost(&stem, now, &mut *self.rng);
+            self.waits(work, now);
         }
     }
 
@@ -201,10 +202,12 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
     /// **Every stem leaves through here**, whatever asked for it: a
     /// dispatch, a reshape, a held origin's first send.
     ///
-    /// A lane that still carries the transaction for another successor has
-    /// nothing left to report: the zone has moved it on.
+    /// A transaction whose notice a lane is sending is committed to that
+    /// session until its last window, and the zone holds that: its fire
+    /// asks for no stem of it, and a second offer of it, which is not
+    /// written to a covered successor, is not queued again
+    /// ([`Relay::wait_stem`]).
     fn send_stem(&mut self, stem: &StemWork, now: Millis) {
-        self.flights.retain(|_, flight| flight.tx != stem.tx);
         if self.write_stem(stem) {
             tracing::debug!(
                 txs = measured_ids(&[(stem.tx, TxBlob::clone(&stem.blob))]).as_deref(),
@@ -223,8 +226,14 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
     /// ([`Relay::wait_stem`]). What the zone hands back is the step a full
     /// lane's newcomer takes at once.
     fn not_sent(&mut self, stem: &StemWork, now: Millis) {
-        let EmbargoWork { stems, published } =
-            self.driver.zone_mut().wait_stem(stem, now, &mut *self.rng);
+        let work = self.driver.zone_mut().wait_stem(stem, now, &mut *self.rng);
+        self.waits(work, now);
+    }
+
+    /// Act on what the zone handed back for a stem that waits: nothing,
+    /// or the step a full queue's newcomer takes at once.
+    fn waits(&mut self, work: EmbargoWork, now: Millis) {
+        let EmbargoWork { stems, published } = work;
         if stems.is_empty() && published.is_empty() {
             tracing::debug!("a stem was not sent; it waits under its embargo");
         } else {

@@ -46,15 +46,37 @@
 //! is held as a sent one is, and an embargo is drawn for it the way a sent
 //! stem's is drawn. When that fires the one path below runs. A successor's
 //! lane is the carrier channel bound to it: it holds one notice at a time,
-//! and the stems behind it wait here, in arrival order, the oldest taken
-//! first when the lane is free ([`Relay::oldest_waiting`]). There is no
-//! retry grid for a busy lane, so nothing behind it is starved. A queue at
-//! its bound ([`Relay::lane_bound`]) takes nothing more: the newcomer runs
-//! the fire path at once. No successor is chosen at the door: the alternate
-//! is reached through the timer and the bound only.
+//! and the stems behind it wait here. There is no retry grid for a busy
+//! lane. No successor is chosen at the door: the alternate is reached
+//! through the timer and the bounds only.
+//!
+//! **The queue takes turns by source** (Rick, 2026-12-23). A source is the
+//! session a stem arrived on, and this node is one source like any other.
+//! When the lane is free it takes the oldest stem of the source whose turn
+//! it is ([`Relay::next_waiting`]); within a source, first in, first out.
+//! A lane sends one message a window and a waiting stem's embargo is a few
+//! windows long, so only the first places of a queue are ever served:
+//! served in arrival order, a peer that kept those places filled with its
+//! own valid stems would push every other transaction to its timer and
+//! then to a fluff, and what was left unfluffed on that lane would be its
+//! own. Taking turns, a source that floods delays its own stems only. A
+//! source at its bound ([`Relay::source_bound`]), or a queue at its total
+//! ([`Relay::lane_total`]), takes nothing more: the newcomer runs the fire
+//! path at once.
+//!
+//! **A notice in flight is committed to its session** (Rick, 2026-12-23).
+//! From the first window a lane sends of a stem's notice to the last
+//! ([`Relay::lane_took`]), no fire re-stems or fluffs it and nothing
+//! queues it again: one transaction does not go down two stem paths. Its
+//! embargo is drawn when its last window is accepted
+//! ([`Relay::commit_stem`]), which is when the stem has been handed over
+//! and the watch for a successor that swallows it begins. A session lost
+//! before the last window never took the stem, and it goes back to
+//! waiting ([`Relay::lane_lost`]). The lane's longest run bounds the time
+//! in flight.
 //!
 //! **Nothing here reads whose transaction waits**, for the reason above.
-//! Two attacks set the rule. A successor that stops reading costs nothing
+//! Three attacks set the rules. A successor that stops reading costs nothing
 //! and stalls its lane: were relayed stems then fluffed and this node's own
 //! held, whatever came down that lane later, unfluffed, would be this
 //! node's. A peer that pays fees can fill a lane with valid stems: the same
@@ -63,8 +85,10 @@
 //! difference, but lets a stalled successor make this node broadcast its
 //! own transactions on demand. Waiting gives the first attack Dandelion's
 //! ordinary answer to a silent successor, and the second a turn in the
-//! queue and then the other stem. Holding a relayed stem is safe for the
-//! network: the node upstream runs its own embargo on it.
+//! queue and then the other stem. A third attack, a queue whose first
+//! places one peer keeps filled, is the one the turns answer. Holding a
+//! relayed stem is safe for the network: the node upstream runs its own
+//! embargo on it.
 //!
 //! **On fire, reshape** (§12.2, adopted unconditionally at §14.7): the first
 //! fire re-stems to the source's alternate, taken from its frozen pin
@@ -169,8 +193,9 @@ pub fn embargo_quiet_wait_secs() -> u32 {
     longest_transit_timer().judge_failed_after_secs(origin_retry_one_in())
 }
 
-/// The stems that may wait for a lane whose successor's embargo outlasts
-/// `wait_secs` as seldom as a relay asks ([`Relay::lane_bound`]): the
+/// The stems one source may have waiting for a lane whose successor's
+/// embargo outlasts `wait_secs` as seldom as a relay asks
+/// ([`Relay::source_bound`]): the
 /// windows the carrier can send in that span at its shortest interval,
 /// one message a window. At least one, so a lane always has a queue.
 #[must_use]
@@ -238,6 +263,10 @@ pub(super) struct Held {
     /// When this node first held the transaction. A re-stem does not move
     /// it: the publication budget is one span, not one per fire.
     pub(super) armed_at: Millis,
+    /// The successor whose lane is sending its notice now. From the
+    /// notice's first window to its last the transaction is committed to
+    /// that session: no fire acts on it and it is not queued again.
+    pub(super) in_flight: Option<ConnectionId>,
 }
 
 /// An originated transaction that was never sent.
@@ -256,19 +285,96 @@ pub(super) struct Unsent {
 pub(super) struct Embargoes {
     pub(super) held: HashMap<TxId, Held>,
     pub(super) unsent: HashMap<TxId, Unsent>,
-    /// The stems waiting for each successor's lane, oldest first. A queue
-    /// exists only for a successor that has a lane, so there are at most
-    /// as many as the zone has stem slots, each at most
-    /// [`Relay::lane_bound`] long. The entries are ids: the bytes are the
-    /// held rows', which the pool bounds.
-    pub(super) lanes: HashMap<ConnectionId, VecDeque<TxId>>,
+    /// The stems waiting for each successor's lane. A queue exists only
+    /// for a successor that has a lane, so there are at most as many as
+    /// the zone has stem slots, each within [`Relay::source_bound`] a
+    /// source and [`Relay::lane_total`] in all. The entries are ids: the
+    /// bytes are the held rows', which the pool bounds.
+    pub(super) lanes: HashMap<ConnectionId, LaneQueue>,
 }
 
 impl Embargoes {
     /// Take `tx` out of whichever lane's queue holds it.
     fn leave_lane(&mut self, tx: &TxId) {
         for queue in self.lanes.values_mut() {
-            queue.retain(|waiting| waiting != tx);
+            queue.remove(tx);
+        }
+    }
+}
+
+/// The stems waiting for one lane: a queue a source, served in turn.
+///
+/// A source is the session a stem arrived on, and this node is one source
+/// like any other (`None`). When the lane is free it takes the oldest stem
+/// of the source whose turn it is, and that source goes to the back of
+/// the ring. A source that queues many stems therefore delays its own and
+/// nobody else's (§12.12). The source is a key here and nothing branches
+/// on it.
+#[derive(Debug, Default)]
+pub(super) struct LaneQueue {
+    /// The sources with a stem waiting, in the order their turns come.
+    turns: VecDeque<Option<ConnectionId>>,
+    /// Each such source's stems, oldest first. No entry is empty.
+    waiting: HashMap<Option<ConnectionId>, VecDeque<TxId>>,
+    /// The source each waiting stem is queued under.
+    source_of: HashMap<TxId, Option<ConnectionId>>,
+}
+
+impl LaneQueue {
+    /// How many stems wait, over every source.
+    fn len(&self) -> usize {
+        self.source_of.len()
+    }
+
+    /// How many of `source`'s stems wait.
+    fn of(&self, source: Option<ConnectionId>) -> usize {
+        self.waiting.get(&source).map_or(0, VecDeque::len)
+    }
+
+    fn contains(&self, tx: &TxId) -> bool {
+        self.source_of.contains_key(tx)
+    }
+
+    /// The stem the lane takes next: the oldest of the source whose turn
+    /// it is.
+    fn next(&self) -> Option<TxId> {
+        let source = self.turns.front()?;
+        self.waiting.get(source)?.front().copied()
+    }
+
+    /// `tx` joins the end of `source`'s stems. A source with nothing
+    /// waiting joins the back of the ring.
+    fn push(&mut self, source: Option<ConnectionId>, tx: TxId) {
+        let queue = self.waiting.entry(source).or_default();
+        if queue.is_empty() {
+            self.turns.push_back(source);
+        }
+        queue.push_back(tx);
+        self.source_of.insert(tx, source);
+    }
+
+    /// `tx` leaves the queue. Its source keeps its place in the ring
+    /// while it has another stem waiting.
+    fn remove(&mut self, tx: &TxId) -> Option<Option<ConnectionId>> {
+        let source = self.source_of.remove(tx)?;
+        let queue = self.waiting.get_mut(&source)?;
+        queue.retain(|waiting| waiting != tx);
+        if queue.is_empty() {
+            self.waiting.remove(&source);
+            self.turns.retain(|turn| *turn != source);
+        }
+        Some(source)
+    }
+
+    /// The lane took `tx`: it leaves the queue, and its source's turn is
+    /// spent.
+    fn took(&mut self, tx: &TxId) {
+        let Some(source) = self.remove(tx) else {
+            return;
+        };
+        if let Some(at) = self.turns.iter().position(|turn| *turn == source) {
+            self.turns.remove(at);
+            self.turns.push_back(source);
         }
     }
 }
@@ -350,6 +456,7 @@ impl Relay {
                 alternate,
                 restemmed: false,
                 armed_at: prior_armed.unwrap_or(now),
+                in_flight: None,
             });
         }
     }
@@ -358,7 +465,19 @@ impl Relay {
     ///
     /// [`Self::record_stem`] is the same record for a batch. Every sender
     /// sends one [`StemWork`] at a time, and this is its record.
+    ///
+    /// For a notice a lane carried this is the moment its last window was
+    /// accepted: the notice is no longer in flight, and its embargo is
+    /// drawn now, when the stem has been handed over. A successor whose
+    /// connector cannot be read by then still gets a draw, from the
+    /// longest declared transit, so a held stem is never left without a
+    /// timer.
     pub fn commit_stem<R: RelayRng + ?Sized>(&mut self, stem: &StemWork, now: Millis, rng: &mut R) {
+        let carried = self
+            .embargoes
+            .held
+            .get_mut(&stem.tx)
+            .and_then(|held| held.in_flight.take().map(|_| held.first_successor));
         self.record_stem(
             &[(stem.tx, TxBlob::clone(&stem.blob))],
             stem.peer,
@@ -366,6 +485,39 @@ impl Relay {
             now,
             rng,
         );
+        if let Some(earlier) = carried {
+            if !self.stem_watch.watches(&stem.tx) {
+                let deadline = longest_transit_timer().deadline(now, rng);
+                self.stem_watch
+                    .waiting(stem.tx, stem.peer, Some(earlier), stem.source, deadline);
+            }
+        }
+    }
+
+    /// The lane that carried `stem` dropped it with its session before
+    /// its last window: it was never delivered, and it goes back to
+    /// waiting ([`Self::wait_stem`]) under the timer it had, or under a
+    /// new one when that came round while the notice was going out.
+    #[must_use = "a full queue's newcomer is re-stemmed or published by the returned work"]
+    pub fn lane_lost<R: RelayRng + ?Sized>(
+        &mut self,
+        stem: &StemWork,
+        now: Millis,
+        rng: &mut R,
+    ) -> EmbargoWork {
+        if let Some(held) = self.embargoes.held.get_mut(&stem.tx) {
+            held.in_flight = None;
+        }
+        self.wait_stem(stem, now, rng)
+    }
+
+    /// Whether a lane is sending `tx`'s notice now.
+    #[must_use]
+    pub fn in_flight(&self, tx: &TxId) -> bool {
+        self.embargoes
+            .held
+            .get(tx)
+            .is_some_and(|held| held.in_flight.is_some())
     }
 
     /// `stem` was not sent: it waits for its successor, under an embargo.
@@ -385,9 +537,10 @@ impl Relay {
     /// fires, [`Self::fire_embargoes`] acts on it as on any other.
     ///
     /// A successor with a lane ([`Self::carrier_to`]) has a queue, and the
-    /// stem joins its end. A queue at [`Self::lane_bound`] takes no more:
-    /// the newcomer runs the fire path here, at once, and the returned
-    /// work is its re-stem or its publication. A successor with no lane
+    /// stem joins the end of its source's stems there. A source at
+    /// [`Self::source_bound`], or a queue at [`Self::lane_total`], takes
+    /// no more: the newcomer runs the fire path here, at once, and the
+    /// returned work is its re-stem or its publication. A successor with no lane
     /// has no queue, and the stem waits under its timer alone.
     #[must_use = "a full lane's newcomer is re-stemmed or published by the returned work"]
     pub fn wait_stem<R: RelayRng + ?Sized>(
@@ -397,6 +550,11 @@ impl Relay {
         rng: &mut R,
     ) -> EmbargoWork {
         let mut work = EmbargoWork::default();
+        if self.in_flight(&stem.tx) {
+            // Committed to the session its notice is on. It comes back
+            // here only through `lane_lost`.
+            return work;
+        }
         let prior_armed = self
             .embargoes
             .unsent
@@ -414,10 +572,11 @@ impl Relay {
                 alternate,
                 restemmed: false,
                 armed_at: prior_armed.unwrap_or(now),
+                in_flight: None,
             })
             .first_successor;
         if matches!(self.carrier_to(stem.peer), RelayCarrier::Noise { .. }) {
-            let bound = self.lane_bound(stem.peer);
+            let (a_source, in_all) = (self.source_bound(stem.peer), self.lane_total(stem.peer));
             // A queue is kept only for a successor that has a lane now.
             let lanes: Vec<ConnectionId> = self.embargoes.lanes.keys().copied().collect();
             for peer in lanes {
@@ -427,12 +586,12 @@ impl Relay {
             }
             let queue = self.embargoes.lanes.entry(stem.peer).or_default();
             if !queue.contains(&stem.tx) {
-                if queue.len() >= bound {
+                if queue.of(stem.source) >= a_source || queue.len() >= in_all {
                     self.stem_watch.drop_observation(&stem.tx);
                     self.fire(stem.tx, now, rng, &mut work);
                     return work;
                 }
-                queue.push_back(stem.tx);
+                queue.push(stem.source, stem.tx);
             }
         }
         if !self.stem_watch.watches(&stem.tx) {
@@ -446,21 +605,22 @@ impl Relay {
         work
     }
 
-    /// How many stems may wait for `successor`'s lane.
+    /// How many of one source's stems may wait for `successor`'s lane.
     ///
     /// A lane starts at most one message a window, and its windows come no
     /// faster than the carrier's shortest interval
     /// ([`carrier::NOISE_MIN_DELAY_MS`]). A waiting stem's embargo outlasts
     /// the timer's survival quantile at the confidence a relay asks
     /// whether a stem completed (`origin_retry_one_in`) that seldom. So a
-    /// stem deeper in the queue than the windows of that span is not
-    /// reached before its embargo fires, even when every message ahead of
-    /// it is one window long and every window comes at the shortest
-    /// interval: holding it would only delay the step its embargo takes.
+    /// source's stem deeper than the windows of that span is not reached
+    /// before its embargo fires, even when the source has the lane to
+    /// itself, every message ahead of it is one window long and every
+    /// window comes at the shortest interval: holding it would only delay
+    /// the step its embargo takes.
     /// The timer is the successor's connector's, or the longest declared
     /// transit's when that cannot be read.
     #[must_use]
-    pub fn lane_bound(&self, successor: ConnectionId) -> usize {
+    pub fn source_bound(&self, successor: ConnectionId) -> usize {
         let secs = self
             .contexts
             .get(&successor)
@@ -472,27 +632,52 @@ impl Relay {
         lane_bound_for_wait_secs(secs)
     }
 
-    /// The oldest stem waiting for `peer`'s lane, if any: what the lane
-    /// takes next when it is free. The stem stays in the queue until
-    /// [`Self::lane_took`].
+    /// How many stems may wait for `successor`'s lane in all.
+    ///
+    /// Service never reaches it: a lane sends [`Self::source_bound`]
+    /// messages in the span that bound is drawn from, whoever they
+    /// belong to. It bounds what the queue holds when sources are many:
+    /// sessions, or one peer that takes a new source by reconnecting.
+    /// The lane takes one stem a source a round, so a round of more
+    /// sources than [`Self::source_bound`] outlasts that span and a
+    /// source beyond it is not reached at all. The total is that many
+    /// sources, each at its own bound.
     #[must_use]
-    pub fn oldest_waiting(&self, peer: ConnectionId) -> Option<StemWork> {
-        let tx = self.embargoes.lanes.get(&peer)?.front()?;
-        let held = self.embargoes.held.get(tx)?;
+    pub fn lane_total(&self, successor: ConnectionId) -> usize {
+        let a_source = self.source_bound(successor);
+        a_source.saturating_mul(a_source)
+    }
+
+    /// The stem `peer`'s lane takes next when it is free, if any: the
+    /// oldest of the source whose turn it is. The stem stays in the queue,
+    /// and the turn is not spent, until [`Self::lane_took`].
+    #[must_use]
+    pub fn next_waiting(&self, peer: ConnectionId) -> Option<StemWork> {
+        let tx = self.embargoes.lanes.get(&peer)?.next()?;
+        let held = self.embargoes.held.get(&tx)?;
         Some(StemWork {
             peer,
-            tx: *tx,
+            tx,
             blob: TxBlob::clone(&held.blob),
             source: held.source,
         })
     }
 
-    /// `peer`'s lane holds `tx` now: it leaves the queue. It is still
-    /// held, and still under its embargo, until the lane's last window is
-    /// sent and [`Self::commit_stem`] records it.
+    /// `peer`'s lane holds `tx` now: its notice has started. It leaves
+    /// the queue, its source's turn is spent, and from here to its last
+    /// window it is committed to that session. Its timer is set aside: a
+    /// fire that comes in that time does nothing, and it is not queued
+    /// again. Its observation stays until then, so a copy seen arriving
+    /// from elsewhere still disarms it. The wait ends at
+    /// [`Self::commit_stem`], which draws its embargo, or at
+    /// [`Self::lane_lost`]. The lane's longest run bounds the time
+    /// between.
     pub fn lane_took(&mut self, peer: ConnectionId, tx: &TxId) {
         if let Some(queue) = self.embargoes.lanes.get_mut(&peer) {
-            queue.retain(|waiting| waiting != tx);
+            queue.took(tx);
+        }
+        if let Some(held) = self.embargoes.held.get_mut(tx) {
+            held.in_flight = Some(peer);
         }
     }
 
@@ -505,7 +690,7 @@ impl Relay {
     /// How many stems wait for `peer`'s lane. A witness reads it.
     #[must_use]
     pub fn waiting_for(&self, peer: ConnectionId) -> usize {
-        self.embargoes.lanes.get(&peer).map_or(0, VecDeque::len)
+        self.embargoes.lanes.get(&peer).map_or(0, LaneQueue::len)
     }
 
     /// Act on every embargo that fired by `now`: re-stem once to the
@@ -529,6 +714,18 @@ impl Relay {
         work
     }
 
+    /// Whether a stem can be sent to `peer` now: its session is live, its
+    /// connector has an assessed transit, and, where the carrier covers
+    /// it, it has a lane. A covered peer with no lane is sent no stem
+    /// ([`Self::carrier_to`]), so a re-stem to it would only wait out a
+    /// second embargo.
+    fn carries_stems(&self, peer: ConnectionId) -> bool {
+        self.contexts
+            .get(&peer)
+            .is_some_and(|context| embargo_timer(&context.declaration).is_some())
+            && !(self.covered(peer) && self.map.slot_of(peer).is_none())
+    }
+
     /// One embargo's fire: the single path every held stem takes when its
     /// wait is over.
     fn fire<R: RelayRng + ?Sized>(
@@ -543,16 +740,17 @@ impl Relay {
             // transaction the pool already dropped.
             return;
         };
-        let alternate = (!held.restemmed)
+        if held.in_flight.is_some() {
+            // Committed to the session its notice is on: its embargo is
+            // drawn at its last window.
+            return;
+        }
+        // An alternate that cannot carry a stem is not a stem path. The
+        // phase ends below.
+        let restem = (!held.restemmed)
             .then_some(held.alternate)
             .flatten()
-            .filter(|alternate| self.contexts.contains_key(alternate));
-        let restem = alternate.filter(|alternate| {
-            // No assessed transit: not a stem path. The phase ends below.
-            self.contexts
-                .get(alternate)
-                .is_some_and(|peer| embargo_timer(&peer.declaration).is_some())
-        });
+            .filter(|alternate| self.carries_stems(*alternate));
         self.embargoes.leave_lane(&tx);
         match restem {
             Some(alternate) => {

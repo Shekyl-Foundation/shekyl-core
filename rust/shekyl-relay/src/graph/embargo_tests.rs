@@ -1105,6 +1105,9 @@ enum Step {
     LaneTook(Vec<u8>),
     /// Sent to this successor, with a fresh embargo this far off.
     Sent { to: Part, embargo_in: Millis },
+    /// Its timer came round while a lane was sending its notice, at this
+    /// time, and nothing was done.
+    InFlight { fired_at: Millis },
     /// Asked to be stemmed to this successor, this long after it began.
     ReStem { to: Part, after: Millis },
     /// Fluffed and published, this long after it began.
@@ -1215,11 +1218,11 @@ impl Unsent {
         }
     }
 
-    /// `peer`'s lane is free and takes what waits for it, oldest first,
-    /// until nothing does. Returns the tags in the order taken.
+    /// `peer`'s lane is free and takes what waits for it, a source a
+    /// turn, until nothing does. Returns the tags in the order taken.
     fn lane_drains(&mut self, peer: ConnectionId) -> Vec<TxId> {
         let mut took = Vec::new();
-        while let Some(stem) = self.z.oldest_waiting(peer) {
+        while let Some(stem) = self.z.next_waiting(peer) {
             self.z.lane_took(peer, &stem.tx);
             took.push(stem.tx);
         }
@@ -1230,8 +1233,33 @@ impl Unsent {
     fn fire(&mut self) -> Millis {
         let deadline = self.z.stem_observation_deadline().expect("armed");
         let work = self.z.fire_embargoes(deadline, &mut self.draw);
-        self.act(&work, deadline, None);
+        if self.z.in_flight(&self.subject.0) {
+            assert!(work.stems.is_empty() && work.published.is_empty());
+            self.trace.push(Step::InFlight { fired_at: deadline });
+        } else {
+            self.act(&work, deadline, None);
+        }
         deadline
+    }
+
+    /// The lane sending the subject to `peer` lost its session at `now`,
+    /// before the notice's last window.
+    fn lane_lost(&mut self, peer: ConnectionId, now: Millis) {
+        let stem = stem_of(&self.subject, peer, self.source);
+        let work = self.z.lane_lost(&stem, now, &mut self.draw);
+        self.act(&work, now, Some(peer));
+    }
+
+    /// Ten stems of another source, a session that floods, were not sent
+    /// to `peer`.
+    fn a_flood_waits(&mut self, peer: ConnectionId, now: Millis) {
+        for tag in 1..=10 {
+            let stem = stem_of(&tx(tag), peer, Some(id(8)));
+            let work = self
+                .z
+                .wait_stem(&stem, now, &mut SplitMix64::new(u64::from(tag)));
+            assert!(work.stems.is_empty() && work.published.is_empty());
+        }
     }
 }
 
@@ -1239,9 +1267,9 @@ fn tags(taken: &[TxId]) -> Vec<u8> {
     taken.iter().map(|tx| tx.as_bytes()[0]).collect()
 }
 
-/// A lane that is busy: the subject waits behind what arrived before it,
-/// is taken in arrival order when the lane is free, ahead of what arrived
-/// after it, and is sent.
+/// A lane that is busy with one source's stems: the subject waits behind
+/// what its source sent before it, is taken in that order when the lane
+/// is free, ahead of what its source sent after it, and is sent.
 fn on_a_busy_lane(own: bool) -> Vec<Step> {
     let mut run = Unsent::new(own);
     let lane = run.planned;
@@ -1271,15 +1299,30 @@ fn on_a_covered_peer_with_no_lane(own: bool) -> Vec<Step> {
 }
 
 /// A successor that stalls with the subject in its lane: the lane took it
-/// and never finishes. It waits, then re-stems to the other stem at its
-/// timer.
+/// and does not finish. While its notice is in flight its timer does
+/// nothing. The session is lost, the subject goes back to waiting, and
+/// the timer it waits under then moves it to the other stem.
 fn on_a_stalled_successor(own: bool) -> Vec<Step> {
     let mut run = Unsent::new(own);
     let lane = run.planned;
     run.not_sent(lane, 0);
     let took = run.lane_drains(lane);
     run.trace.push(Step::LaneTook(tags(&took)));
+    let fired = run.fire();
+    run.lane_lost(lane, fired + 1_000);
     run.fire();
+    run.trace
+}
+
+/// Another source keeps ten stems waiting: the subject, arriving after
+/// all ten, is taken second, in its source's turn.
+fn behind_a_source_that_floods(own: bool) -> Vec<Step> {
+    let mut run = Unsent::new(own);
+    let lane = run.planned;
+    run.a_flood_waits(lane, 0);
+    run.not_sent(lane, 10);
+    let took = run.lane_drains(lane);
+    run.trace.push(Step::LaneTook(tags(&took)));
     run.trace
 }
 
@@ -1293,12 +1336,12 @@ fn with_both_lanes_unavailable(own: bool) -> Vec<Step> {
     run.trace
 }
 
-/// The waiting queue is full: the subject takes the timer's path at once,
-/// to the other stem.
+/// The subject's source has as many stems waiting as a source may: the
+/// subject takes the timer's path at once, to the other stem.
 fn with_the_waiting_queue_full(own: bool) -> Vec<Step> {
     let mut run = Unsent::new(own);
     let lane = run.planned;
-    let bound = run.z.lane_bound(lane);
+    let bound = run.z.source_bound(lane);
     for filler in 0..bound {
         let mut bytes = [0xF0u8; 32];
         bytes[1..9].copy_from_slice(&(filler as u64).to_le_bytes());
@@ -1313,7 +1356,7 @@ fn with_the_waiting_queue_full(own: bool) -> Vec<Step> {
             .wait_stem(&stem, 0, &mut SplitMix64::new(filler as u64));
         assert!(work.stems.is_empty() && work.published.is_empty());
     }
-    assert_eq!(run.z.waiting_for(lane), bound, "the queue is at its bound");
+    assert_eq!(run.z.waiting_for(lane), bound, "its source is at its bound");
     run.not_sent(lane, 5);
     assert_eq!(run.z.waiting_for(lane), bound, "and takes no more");
     run.trace
@@ -1326,15 +1369,25 @@ fn with_the_waiting_queue_full(own: bool) -> Vec<Step> {
 /// embargo drawn differently for the two shows as a different trace: the
 /// timer is drawn the same way for own and relayed.
 ///
+/// The rows of the 2026-12-23 review rulings are here too: a notice in
+/// flight is not re-stemmed at its timer (the stalled successor), and
+/// this node's own stem takes its turn behind a source that floods
+/// exactly as a relayed source's does.
+///
 /// Red edit: branch on whose transaction it is anywhere on the path. In
 /// `wait_stem`, hold a stem with no source as unsent, or give it a fixed
-/// interval; in `fire`, fluff a relayed stem at the first fire; in
-/// `lane_bound`, give this node's own a deeper queue. Each changes one
-/// trace and not the other.
+/// interval; in `fire`, fluff a relayed stem at the first fire; where
+/// `wait_stem` reads the bounds, give this node's own a deeper queue; in
+/// `LaneQueue::push`, put this node's own at the front of the ring. Each
+/// changes one trace and not the other. For the turns: serve by arrival
+/// order across sources (`LaneQueue::next` takes the stem that arrived
+/// first), and the subject is taken eleventh. For the flight: drop the
+/// in-flight check in `fire` (arm at handover), and the stalled
+/// successor's first timer re-stems it.
 #[test]
 fn own_and_relayed_take_the_same_steps_when_a_stem_is_not_sent() {
     type Row = (&'static str, fn(bool) -> Vec<Step>, fn(&[Step]));
-    let table: [Row; 5] = [
+    let table: [Row; 6] = [
         ("a busy lane", on_a_busy_lane, |trace| {
             let [Step::Waits {
                 to: Part::Planned,
@@ -1346,7 +1399,11 @@ fn own_and_relayed_take_the_same_steps_when_a_stem_is_not_sent() {
             else {
                 panic!("a busy lane: {trace:?}");
             };
-            assert_eq!(took, &vec![1, 2, 0xA0, 3], "in arrival order");
+            assert_eq!(
+                took,
+                &vec![1, 2, 0xA0, 3],
+                "its source's stems, in arrival order"
+            );
         }),
         (
             "a covered peer with no lane",
@@ -1368,7 +1425,11 @@ fn own_and_relayed_take_the_same_steps_when_a_stem_is_not_sent() {
                 to: Part::Planned,
                 depth: 1,
                 embargo_in,
-            }, Step::LaneTook(took), Step::ReStem {
+            }, Step::LaneTook(took), Step::InFlight { fired_at }, Step::Waits {
+                to: Part::Planned,
+                depth: 1,
+                embargo_in: again,
+            }, Step::ReStem {
                 to: Part::Other,
                 after,
             }, Step::Waits {
@@ -1380,8 +1441,32 @@ fn own_and_relayed_take_the_same_steps_when_a_stem_is_not_sent() {
                 panic!("a stalled successor: {trace:?}");
             };
             assert_eq!(took, &vec![0xA0]);
-            assert_eq!(after, embargo_in, "at the timer");
+            assert_eq!(fired_at, embargo_in, "its first timer came in flight");
+            assert_eq!(
+                *after,
+                fired_at + 1_000 + again,
+                "it moves at the timer it went back to waiting under"
+            );
         }),
+        (
+            "behind a source that floods",
+            behind_a_source_that_floods,
+            |trace| {
+                let [Step::Waits {
+                    to: Part::Planned,
+                    depth: 11,
+                    ..
+                }, Step::LaneTook(took)] = trace
+                else {
+                    panic!("behind a source that floods: {trace:?}");
+                };
+                assert_eq!(
+                    took,
+                    &vec![1, 0xA0, 2, 3, 4, 5, 6, 7, 8, 9, 10],
+                    "second, in its source's turn, and not eleventh"
+                );
+            },
+        ),
         (
             "both lanes unavailable",
             with_both_lanes_unavailable,
@@ -1403,7 +1488,7 @@ fn own_and_relayed_take_the_same_steps_when_a_stem_is_not_sent() {
             },
         ),
         (
-            "the waiting queue full",
+            "its source at its bound",
             with_the_waiting_queue_full,
             |trace| {
                 let [Step::ReStem {
@@ -1415,7 +1500,7 @@ fn own_and_relayed_take_the_same_steps_when_a_stem_is_not_sent() {
                     ..
                 }] = trace
                 else {
-                    panic!("the waiting queue full: {trace:?}");
+                    panic!("its source at its bound: {trace:?}");
                 };
             },
         ),
@@ -1428,11 +1513,178 @@ fn own_and_relayed_take_the_same_steps_when_a_stem_is_not_sent() {
     }
 }
 
-/// **D.4: first in, first out.** A transaction that arrived while the lane
-/// was busy is taken before one that arrives after the lane has room, and
-/// the newcomer joins the end even though the lane is free at that
-/// instant: nothing is sent at the door of a lane.
+/// A transaction numbered `n`, apart from every tagged one.
+fn numbered(n: usize) -> (TxId, TxBlob) {
+    let mut bytes = [0xE0u8; 32];
+    bytes[1..9].copy_from_slice(&(n as u64).to_le_bytes());
+    (TxId::from_bytes(bytes), TxBlob::from(&bytes[..]))
+}
+
+/// **An alternate that cannot carry a stem is not a stem path** (Rick,
+/// 2026-12-23). A stem's alternate is recorded when it is first held. If
+/// that peer has since lost its stem slot, a covered node can send it no
+/// stem: it has no lane. The fire then ends the stem phase at once, as it
+/// does for an alternate with no assessed transit, and the transaction
+/// fluffs at that fire. The same for this node's own and a relayed one.
 ///
+/// Red edit: drop the lane check in `carries_stems`. The fire re-stems to
+/// the peer with no lane, and the transaction waits out a second embargo.
+#[test]
+fn a_fire_whose_alternate_has_no_lane_fluffs_at_that_fire() {
+    for own in [true, false] {
+        let mut run = Unsent::new(own);
+        run.not_sent(run.planned, 0);
+        let alternate = run.z.alternate_of(&run.subject.0).expect("pinned");
+        assert_eq!(alternate, run.other, "the other stem is the alternate");
+        // Slots are drawn again until the alternate holds none. It is
+        // still connected and still covered.
+        let unslotted = (0..256u64).any(|seed| {
+            run.z.rebuild_stems(&mut SplitMix64::new(seed));
+            !run.z.stem_slots().contains(&Some(alternate))
+        });
+        assert!(
+            unslotted,
+            "no draw of 256 left the alternate without a slot"
+        );
+        assert!(run.z.covered(alternate), "covered, with no lane");
+        assert_eq!(run.z.alternate_of(&run.subject.0), Some(alternate));
+        let fired = run.fire();
+        assert_eq!(
+            run.trace.last(),
+            Some(&Step::Published { after: fired }),
+            "own {own}: {:?}",
+            run.trace
+        );
+    }
+}
+
+/// **A notice in flight is committed to its session** (Rick, 2026-12-23).
+/// From the moment a lane takes a stem to the moment its last window is
+/// accepted: its timer coming round does nothing, a second offer of it
+/// queues nothing, and its embargo is drawn when the last window goes,
+/// not before. One transaction does not go down two stem paths.
+///
+/// Red edit: arm at handover. Drop the in-flight check in `fire`, and the
+/// timer that comes round mid-send re-stems the transaction to the other
+/// stem. Second red edit: drop the in-flight check in `wait_stem`, and
+/// the second offer queues it again behind its own notice.
+#[test]
+fn a_notice_in_flight_is_not_restemmed_and_its_embargo_is_drawn_at_its_last_window() {
+    let mut rng = SplitMix64::new(0xF3);
+    let mut z = lane_zone(&[1, 2], &mut rng);
+    z.set_node_sync(NodeSync::Synchronised, 0);
+    let lane = z.stem_slots()[0].expect("a slot");
+    let subject = tx(1);
+    let stem = stem_of(&subject, lane, Some(id(9)));
+    let work = z.wait_stem(&stem, 0, &mut rng);
+    assert!(work.stems.is_empty() && work.published.is_empty());
+    let first = z
+        .stem_observation_deadline()
+        .expect("it waits under a timer");
+    // The lane takes it: the notice's first window.
+    assert_eq!(z.next_waiting(lane).map(|next| next.tx), Some(subject.0));
+    z.lane_took(lane, &subject.0);
+    assert!(z.in_flight(&subject.0));
+    // Its timer comes round while the notice is still going out.
+    let work = z.fire_embargoes(first, &mut rng);
+    assert!(
+        work.stems.is_empty() && work.published.is_empty(),
+        "a notice in flight was re-stemmed or fluffed: {work:?}"
+    );
+    assert_eq!(z.stem_observation_deadline(), None, "and no timer runs");
+    // The pool offers it again: it is not queued behind its own notice.
+    let work = z.wait_stem(&stem, first + 1, &mut rng);
+    assert!(work.stems.is_empty() && work.published.is_empty());
+    assert_eq!(z.waiting_for(lane), 0, "committed, not queued again");
+    assert_eq!(z.stem_observation_deadline(), None);
+    // The last window is accepted: now the embargo is drawn.
+    let sent = first + 20_000;
+    z.commit_stem(&stem, sent, &mut rng);
+    assert!(!z.in_flight(&subject.0));
+    let embargo = z.stem_observation_deadline().expect("drawn at the send");
+    assert!(
+        embargo > sent,
+        "drawn from the last window: {embargo} <= {sent}"
+    );
+}
+
+/// **A source past its bound takes the fire path, and other sources still
+/// wait** (Rick, 2026-12-23). One source has as many stems waiting for a
+/// lane as a source may. Its next takes the timer's path at once. A stem
+/// of another source, arriving after it, waits its turn. The lane's
+/// total is the bound of one source, that many times: what it holds when
+/// sources are many.
+///
+/// Red edit: one bound for the whole queue (compare the queue's length
+/// with `source_bound` in `wait_stem`). The other source's stem then
+/// takes the fire path too.
+#[test]
+fn a_source_past_its_bound_takes_the_fire_path_and_other_sources_still_wait() {
+    let mut rng = SplitMix64::new(0xF4);
+    let mut z = lane_zone(&[1, 2], &mut rng);
+    z.set_node_sync(NodeSync::Synchronised, 0);
+    let lane = z.stem_slots()[0].expect("a slot");
+    let bound = z.source_bound(lane);
+    assert_eq!(z.lane_total(lane), bound * bound);
+    let flooding = Some(id(8));
+    for n in 0..bound {
+        let work = z.wait_stem(&stem_of(&numbered(n), lane, flooding), 0, &mut rng);
+        assert!(work.stems.is_empty() && work.published.is_empty());
+    }
+    assert_eq!(z.waiting_for(lane), bound);
+    let work = z.wait_stem(&stem_of(&numbered(bound), lane, flooding), 5, &mut rng);
+    assert_eq!(
+        work.stems.len() + work.published.len(),
+        1,
+        "the source's next takes the fire path at once"
+    );
+    assert_eq!(z.waiting_for(lane), bound);
+    for other in [Some(id(9)), None] {
+        let waits = numbered(bound + 1 + usize::from(other.is_none()));
+        let work = z.wait_stem(&stem_of(&waits, lane, other), 6, &mut rng);
+        assert!(
+            work.stems.is_empty() && work.published.is_empty(),
+            "another source's stem waits: {other:?}"
+        );
+    }
+    assert_eq!(z.waiting_for(lane), bound + 2);
+    // And each is taken in its turn: the flooding source's oldest, then
+    // the two others, before the flooding source's second.
+    let mut took = Vec::new();
+    for _ in 0..4 {
+        let next = z.next_waiting(lane).expect("four wait");
+        z.lane_took(lane, &next.tx);
+        took.push(next.source);
+    }
+    assert_eq!(took, vec![flooding, Some(id(9)), None, flooding]);
+}
+
+/// **The lane's total holds when sources are many.** As many sources as
+/// a round can serve, each at its bound, fill the queue. A stem of one
+/// more source takes the fire path at once.
+///
+/// Red edit: drop the total from `wait_stem`. The queue takes the stem.
+#[test]
+fn a_queue_at_its_total_takes_no_new_source() {
+    let mut rng = SplitMix64::new(0xF5);
+    let mut z = lane_zone(&[1, 2], &mut rng);
+    z.set_node_sync(NodeSync::Synchronised, 0);
+    let lane = z.stem_slots()[0].expect("a slot");
+    let bound = z.source_bound(lane);
+    assert!(bound < 200, "the sources below are told apart by one byte");
+    let source = |n: usize| Some(id(u8::try_from(50 + n).expect("fits")));
+    for n in 0..bound * bound {
+        let stem = stem_of(&numbered(n), lane, source(n % bound));
+        let work = z.wait_stem(&stem, 0, &mut rng);
+        assert!(work.stems.is_empty() && work.published.is_empty());
+    }
+    assert_eq!(z.waiting_for(lane), z.lane_total(lane));
+    let one_more = stem_of(&numbered(bound * bound), lane, source(bound));
+    let work = z.wait_stem(&one_more, 5, &mut rng);
+    assert_eq!(work.stems.len() + work.published.len(), 1);
+    assert_eq!(z.waiting_for(lane), z.lane_total(lane));
+}
+
 /// A stem that already waits for its lane is not queued a second time: a
 /// verdict and a failed write can both report the same stem, and a second
 /// entry would use up the bound and be offered to the lane twice.
@@ -1452,12 +1704,18 @@ fn a_stem_that_already_waits_takes_one_place_in_its_queue() {
     assert_eq!(z.waiting_for(lane), 1, "one place, however often it waits");
 }
 
+/// **Within one source, first in, first out.** A transaction that
+/// arrived while the lane was busy is taken before one of its source's
+/// that arrives after the lane has room, and the newcomer joins the end
+/// even though the lane is free at that instant: nothing is sent at the
+/// door of a lane.
+///
 /// Red edit: retry on a grid. Give a waiting stem a `due` time in
-/// `wait_stem` and have `oldest_waiting` skip one that is not due: the
+/// `wait_stem` and have `LaneQueue::next` skip one that is not due: the
 /// newcomer, due at once, is then taken first. Or push the newcomer to the
-/// front.
+/// front of its source's stems.
 #[test]
-fn a_stem_that_waited_is_taken_before_one_that_arrives_when_the_lane_has_room() {
+fn a_sources_stem_that_waited_is_taken_before_its_stem_that_arrives_when_the_lane_has_room() {
     let mut rng = SplitMix64::new(0xF1);
     let mut z = lane_zone(&[1, 2], &mut rng);
     z.set_node_sync(NodeSync::Synchronised, 0);
@@ -1468,23 +1726,20 @@ fn a_stem_that_waited_is_taken_before_one_that_arrives_when_the_lane_has_room() 
         assert!(work.stems.is_empty());
     }
     // The lane takes the first and is busy with it.
-    assert_eq!(
-        z.oldest_waiting(lane).map(|stem| stem.tx),
-        Some(in_flight.0)
-    );
+    assert_eq!(z.next_waiting(lane).map(|stem| stem.tx), Some(in_flight.0));
     z.lane_took(lane, &in_flight.0);
     assert_eq!(z.waiting_for(lane), 1);
     // Its last window goes out: the lane has room. A newcomer arrives now.
     z.commit_stem(&stem_of(&in_flight, lane, Some(id(9))), 100, &mut rng);
-    let work = z.wait_stem(&stem_of(&newcomer, lane, None), 100, &mut rng);
+    let work = z.wait_stem(&stem_of(&newcomer, lane, Some(id(9))), 100, &mut rng);
     assert!(work.stems.is_empty());
     assert_eq!(
-        z.oldest_waiting(lane).map(|stem| stem.tx),
+        z.next_waiting(lane).map(|stem| stem.tx),
         Some(waited.0),
         "the one that waited goes first"
     );
     z.lane_took(lane, &waited.0);
-    assert_eq!(z.oldest_waiting(lane).map(|stem| stem.tx), Some(newcomer.0));
+    assert_eq!(z.next_waiting(lane).map(|stem| stem.tx), Some(newcomer.0));
 }
 
 /// The waiting queue's bound is derived, and is each lane's own. It is the
@@ -1519,7 +1774,7 @@ fn the_waiting_queue_bound_is_derived_and_is_each_lanes_own() {
         z.stem_slots()[0].expect("slot 0"),
         z.stem_slots()[1].expect("slot 1"),
     );
-    assert_eq!(z.lane_bound(first), expected);
+    assert_eq!(z.source_bound(first), expected);
     let filler = |n: usize| {
         let mut bytes = [0x77u8; 32];
         bytes[1..9].copy_from_slice(&(n as u64).to_le_bytes());

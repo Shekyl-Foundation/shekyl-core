@@ -3102,14 +3102,31 @@ the same mechanism: nothing a node does marks a transaction as its own.
 4. When that embargo fires, §12.2's single path runs: re-stem once to the
    alternate, which is the node's second stem; otherwise fluff. A re-stem
    that is not sent waits the same way under one more embargo, whose fire
-   ends the stem phase.
-5. A successor's lane has one waiting queue, first in first out. When the
-   lane is free the oldest goes first. There is no retry grid, so nothing
-   is starved behind later arrivals.
-6. The queue is bounded. A newcomer to a full queue takes the path of
-   item 4 at once, own or relayed alike.
+   ends the stem phase. An alternate that cannot carry a stem is not a
+   stem path, and the transaction fluffs at that fire: a connector with
+   no assessed transit, or a covered session with no lane, which would
+   only hold the transaction through a second embargo and fluff it then.
+5. A successor's lane has one waiting queue, and the queue takes turns by
+   source. A source is the session a stem arrived on, and this node is
+   one source like any other. When the lane is free it takes the oldest
+   waiting stem of the source whose turn it is, and that source goes to
+   the back. Within one source, first in, first out. There is no retry
+   grid.
+6. The queue is bounded twice: what one source may have waiting, and what
+   the lane holds in all. A newcomer past either bound takes the path of
+   item 4 at once, own or relayed alike, and the stems of other sources
+   stay where they are.
 7. No successor is chosen at the door. The second stem is reached only
    through the timer, or item 6. A local backlog never picks a successor.
+7a. A notice in flight is committed to its session. From the first window
+   a lane sends of a stem's notice to the last, the transaction's timer
+   is set aside: no fire re-stems or fluffs it, and a second offer of it
+   queues nothing. Its embargo is drawn when its last window is accepted,
+   from that successor's connector, as a sent stem's is. If the session
+   is gone before the last window the stem was never delivered, and it
+   goes back to waiting under a timer (item 2). The lane's longest run
+   bounds the time in flight, or the session's loss ends it. The same for
+   this node's own transaction and a relayed one.
 8. No code on this path reads whose transaction it is.
 9. A stem that waits is charged to nobody. Its successor was handed
    nothing, so its embargo firing writes no tally (§12.11): a peer that
@@ -3121,50 +3138,71 @@ the same mechanism: nothing a node does marks a transaction as its own.
 Holding a relayed stem is safe for the network: the node upstream runs its
 own embargo on it.
 
-**The two attacks that set the rule** (wargamed 2026-12-23). Any rule that
-treats own and relayed differently when a stem cannot be sent is a
+**The three attacks that set the rule** (wargamed 2026-12-23). Any rule
+that treats own and relayed differently when a stem cannot be sent is a
 difference an attacker can switch on.
 
 | Attack | Cost | What a difference would give | What it gets under the rule |
 | --- | --- | --- | --- |
 | A stem successor stops reading. Windows to it are refused and its lane stalls. | none | Were relayed stems then fluffed and the node's own held, whatever later came down that lane without having been fluffed would be the node's own: the reverse identification ruled out on 2026-11-18. | Everything for that lane waits, then moves to the other stem at its timer. That is Dandelion's ordinary answer to a silent successor, and nothing distinguishes the node's own. |
 | An inbound peer sends valid stems that map to one lane until it is busy for good. | fees | The same fingerprint. And an own transaction retried on a grid, getting in only if the lane had room at that instant, is starved for as long as the peer pays. | The node's transaction waits its turn behind the peer's paid ones, then takes the other stem. To force a fluff the peer must keep both lanes busy past the timer, and the fluff then looks like any relay's failed stem. |
+| One inbound session keeps the first places of a lane's queue filled with its own valid stems. A lane sends one message a window and a waiting stem's embargo is a few windows long, so only those places are ever served. | fees | Served in arrival order, every other transaction for that lane, this node's own included, would reach its timer unsent, take the other stem or fluff, and what was left unfluffed on that lane would be the attacker's own. | The queue takes turns by source (item 5). A session that floods delays its own stems and nobody else's: each other source waits one window for each source ahead of it in the round. To hold a transaction back a round, the attacker needs that many sessions that map to the lane, each with a stem waiting, not that many stems. |
 
 Fluffing both at once shows no difference either, but a stalled successor
 then makes the node broadcast its own transactions on demand, at no cost.
 That is why the stems wait.
 
-**The queue's bound is derived.** A lane starts at most one message a
+**The queue's bounds are derived.** A lane starts at most one message a
 window, and its windows come no faster than the carrier's shortest interval
 (`carrier::NOISE_MIN_DELAY_MS`, 3 333 ms). A waiting stem's embargo outlasts
 the timer's 1-in-10 survival quantile one time in ten (the confidence a
-relay asks whether a stem completed, `origin_retry_one_in`). So a stem
-deeper in the queue than the windows of that span is not reached before its
-embargo fires, even when every message ahead of it is one window long and
-every window comes at the shortest interval: holding it would only delay
-the step its embargo takes. On the clearnet timer (floor 36.25 s, mean
-230 s, 1-in-10 quantile 481 s) that is `ceil(481 000 / 3 333) = 145` stems a
-lane (`Relay::lane_bound`). It is a function of the embargo timer and the
-carrier's cadence and moves with them; it is not a provisional figure and
-has no ledger row of its own.
+relay asks whether a stem completed, `origin_retry_one_in`). So one
+source's stem deeper than the windows of that span is not reached before
+its embargo fires, even when the source has the lane to itself, every
+message ahead of it is one window long and every window comes at the
+shortest interval: holding it would only delay the step its embargo takes.
+On the clearnet timer (floor 36.25 s, mean 230 s, 1-in-10 quantile 481 s)
+that is `ceil(481 000 / 3 333) = 145` stems a source
+(`Relay::source_bound`).
 
-**The memory the two queues can hold.** A queue holds transaction ids, 32
-bytes each: 145 a lane, 290 a node, under 10 KiB. The bytes they name are
-the zone's held rows, one shared handle a transaction, which exist for
-every stem the node relays whether or not it waits, and which the pool
-bounds (every pool departure releases the row). At the stem notice's cap
-(`CAP_STEM_TRANSACTION`, 148 632 bytes) a full queue names at most 21.6 MB
-of them, 43.1 MB for both lanes. A lane also holds one encoded notice, the
-one in flight: at most the cap again, twice a node. The carrier keeps no
-backlog of its own.
+The lane's total is that bound squared, 21 025 stems
+(`Relay::lane_total`). Service never reaches it: a lane sends 145
+messages in that span, whoever they belong to. The total bounds what the
+queue holds when sources are many, whether they are sessions or one peer
+that takes a new source each time it reconnects. The lane takes one stem
+a source a round, so a round of more than 145 sources outlasts the span
+and a source beyond that is not reached at all; the total is that many
+sources, each at its own bound. Both bounds are functions of the embargo
+timer and the carrier's cadence and move with them; neither is a
+provisional figure and neither has a ledger row of its own.
 
-**What a stem that waits costs.** A stem of the longest run takes eight
+**How many sessions can map to one lane.** A source's stems go to the
+stem its pin names, and a new source's pin takes the less used of the
+two stems, so about half of a node's sources map to each lane. Inbound
+sessions are bounded by the process's descriptor limit less what the
+node has reserved (`shekyl-p2p` `descriptors.rs`), and a host is accepted
+at most once every 6 s after a burst of 3 (`CLEARNET_HOST_RATE`).
+
+**The memory the two queues can hold.** A queue holds each waiting
+transaction's id twice, 32 bytes each, once in its source's order and
+once as the key that finds its source: at the total that is 1.35 MB of
+ids a lane, 2.7 MB a node, before the maps' own overhead. The bytes they
+name are the zone's held rows, one shared handle a transaction, which
+exist for every stem the node relays whether or not it waits, and which
+the pool bounds (every pool departure releases the row): the queues add
+no transaction bytes to what the pool already admitted. A lane also
+holds one encoded notice, the one in flight: at most the stem notice's
+cap (`CAP_STEM_TRANSACTION`, 148 632 bytes), twice a node. The carrier
+keeps no backlog of its own.
+
+**What a stem in flight costs.** A stem of the longest run takes eight
 windows, up to 53 s at the slowest cadence, and the embargo's floor is
-36 s, so the wait's own embargo can fire while the last windows are still
-going out. The transaction is then re-stemmed to the second stem as well,
-and the first message finishes on its session (§42.6). Both successors
-then hold it, as after any re-stem. A one-window stem that finds its lane
-free is sent within one interval, well inside the floor.
+36 s, so a timer drawn while the stem waited can come round while its
+windows are still going out. Item 7a sets that timer aside: the notice
+finishes on its session and its embargo runs from its last window, so the
+watch for a successor that swallows the stem begins when the successor
+holds all of it. A one-window stem that finds its lane free is sent
+within one interval, well inside the floor.
 
 ---
 
@@ -3445,7 +3483,9 @@ the two-slot occupancy instrument (§12.5) measures.
    the same spend of privacy for speed one step earlier, and one a successor
    could trigger at no cost by not reading. It waits under an embargo and
    reshapes when that fires. The last-resort fluff is still W3's: both stems
-   unavailable past the timer.
+   unavailable past the timer. An alternate that cannot carry a stem counts
+   as unavailable at that fire (§12.12 item 4), and a notice a lane is still
+   sending is not reshaped at all until its last window has gone (item 7a).
 
 ### 14.8 Honest boundary — where this reversal could still be wrong
 
@@ -9217,8 +9257,10 @@ holding one unfinished stem notice at most.
    window.** A stem to a covered peer is never sent whole. With no lane
    (the peer holds no stem slot), or with its lane busy, it is not sent.
 2. **A lane holds the one notice in flight and no backlog.** When it is
-   free it takes the oldest stem waiting for its peer, from the zone
-   (`CarrierLink::open`). It reports each message once: sent, or not sent.
+   free it takes the next stem waiting for its peer from the zone, which
+   serves sources in turn (`CarrierLink::open`, §12.12 item 5). It reports
+   each message once: sent, or not sent. From its first window to its
+   last the notice is committed to that session (§12.12 item 7a).
 3. **What becomes of a stem that was not sent is the zone's decision**,
    one function for every cause, this node's own and relayed alike:
    §12.12. The lane decides nothing.
