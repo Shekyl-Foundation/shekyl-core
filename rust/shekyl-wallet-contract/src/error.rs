@@ -219,9 +219,10 @@ wallet_rpc_error_codes! {
     /// The wallet's curve-tree membership data is unavailable for this
     /// session; close and reopen the wallet.
     CurveTreeUnavailable = -29015 => "CURVE_TREE_UNAVAILABLE",
-    /// Open: the wallet's curve-tree store (`.curvetree`) is damaged or from
-    /// a version this build cannot read. It is rebuilt from the chain once
-    /// deleted; `data.cause` says which.
+    /// Open: the wallet's curve-tree store (`.curvetree`) is damaged, from
+    /// a version this build cannot read, from another chain, or not a store
+    /// at all. It is rebuilt from the chain once deleted; `data.cause` says
+    /// which.
     CurveTreeStoreUnusable = -29016 => "CURVE_TREE_STORE_UNUSABLE",
     /// Open: this computer's random-number source failed the wallet's
     /// check, so the wallet did not open. Only a `conformance` build runs
@@ -241,6 +242,10 @@ wallet_rpc_error_codes! {
     /// Stake: the open wallet changed while the request was in flight, so
     /// it did nothing; open the wallet meant, then stake again.
     WalletChanged = -29021 => "WALLET_CHANGED",
+    /// Open: the file of the shard bodies a staking wallet serves
+    /// (`.pstore`) is not a store. Such a file holds nothing; it is made
+    /// again once deleted.
+    BodyStoreNotAStore = -29022 => "BODY_STORE_NOT_A_STORE",
     /// Build: address parse / network check failed.
     InvalidRecipient = -29100 => "INVALID_RECIPIENT",
     /// Build: spendable balance too low.
@@ -849,6 +854,16 @@ pub enum WalletRpcError {
          the wallet you meant, then send it again"
     )]
     WalletChanged,
+    /// `-29022`: the file of the shard bodies a staking wallet serves is not
+    /// a store: empty, or without redb's magic number, which redb writes
+    /// before any commit. A build that made the file in steps, stopped while
+    /// it was making it, leaves one. It holds nothing.
+    #[error(
+        "the file of the shards this wallet serves (the .pstore file beside it) is not a \
+         store — a wallet stopped while it was making that file can leave one, and it holds \
+         nothing. Delete that file and open the wallet again"
+    )]
+    BodyStoreNotAStore,
     /// `-29201`: the daemon did not answer.
     #[error(
         "the daemon did not answer — check that it is running and its address is right, then retry"
@@ -1679,6 +1694,7 @@ impl WalletRpcError {
             Self::SpendKeyDerivationFailed => WalletRpcErrorCode::SpendKeyDerivationFailed,
             Self::WalletInUse => WalletRpcErrorCode::WalletInUse,
             Self::WalletChanged => WalletRpcErrorCode::WalletChanged,
+            Self::BodyStoreNotAStore => WalletRpcErrorCode::BodyStoreNotAStore,
             Self::DaemonUnreachable => WalletRpcErrorCode::DaemonUnreachable,
             Self::WalletBehind { .. } => WalletRpcErrorCode::WalletBehind,
             Self::DaemonSyncing => WalletRpcErrorCode::DaemonSyncing,
@@ -2618,6 +2634,10 @@ fn from_io_error(io: &IoError) -> WalletRpcError {
         IoError::WalletFile(e) => from_wallet_file_error(e),
         IoError::CurveTreeStore { fault, detail } => from_store_open_fault(*fault, detail),
         IoError::PStore { detail } => internal_detail("p-store", detail),
+        IoError::BodyStoreNotAStore { detail } => {
+            tracing::warn!(detail = %detail, "the persona body store is not a store");
+            WalletRpcError::BodyStoreNotAStore
+        }
         IoError::Daemon { fault, detail } => from_daemon_fault(*fault, detail),
         // Only this wallet's own view material reaches here as a scanner
         // failure (a daemon's malformed block is a `Daemon` protocol fault):
@@ -2995,6 +3015,11 @@ pub enum CurveTreeStoreCause {
     /// The store was built on another chain: its genesis is not the
     /// daemon's.
     OtherChain,
+    /// The file is not a store at all: empty, or without redb's magic
+    /// number, which redb writes last when it makes a file. A wallet stopped
+    /// while it was being created by a build that made the store in steps
+    /// leaves one.
+    NotAStore,
 }
 
 impl CurveTreeStoreCause {
@@ -3004,6 +3029,7 @@ impl CurveTreeStoreCause {
             Self::Corrupt => "corrupt",
             Self::Unsupported => "unsupported",
             Self::OtherChain => "other_chain",
+            Self::NotAStore => "not_a_store",
         }
     }
 }
@@ -3015,6 +3041,9 @@ fn curve_tree_store_message(cause: CurveTreeStoreCause) -> String {
         CurveTreeStoreCause::Corrupt => "is damaged",
         CurveTreeStoreCause::Unsupported => "was written by a version this build cannot read",
         CurveTreeStoreCause::OtherChain => "was built on another chain than the daemon's",
+        CurveTreeStoreCause::NotAStore => {
+            "is not a store (a wallet stopped while it was being created can leave one)"
+        }
     };
     format!(
         "the wallet's membership data (the .curvetree file beside it) {what} — delete that \
@@ -3032,6 +3061,9 @@ fn from_store_open_fault(fault: StoreOpenFault, detail: &str) -> WalletRpcError 
         },
         StoreOpenFault::Unsupported => WalletRpcError::CurveTreeStoreUnusable {
             cause: CurveTreeStoreCause::Unsupported,
+        },
+        StoreOpenFault::NotAStore => WalletRpcError::CurveTreeStoreUnusable {
+            cause: CurveTreeStoreCause::NotAStore,
         },
         StoreOpenFault::Io => WalletRpcError::WalletFileIoFailed,
         StoreOpenFault::Internal => WalletRpcError::InternalError("curve-tree store open".into()),
@@ -4565,6 +4597,11 @@ mod tests {
                 unusable("unsupported"),
             ),
             (
+                StoreOpenFault::NotAStore,
+                WalletRpcErrorCode::CurveTreeStoreUnusable,
+                unusable("not_a_store"),
+            ),
+            (
                 StoreOpenFault::Io,
                 WalletRpcErrorCode::WalletFileIoFailed,
                 None,
@@ -4588,6 +4625,25 @@ mod tests {
             // never to restore the wallet from its seed.
             assert!(!message.contains("seed"), "{message}");
         }
+    }
+
+    /// A body store that is not a store answers its own code, whose message
+    /// names the file and the remedy; the path stays off the wire. Red edit:
+    /// map it to `internal_detail` like the other body-store faults.
+    #[test]
+    fn a_body_store_that_is_not_a_store_names_its_remedy() {
+        let err: WalletRpcError = OpenError::Io(IoError::BodyStoreNotAStore {
+            detail: LOCAL_PATH.into(),
+        })
+        .into();
+        assert_eq!(err.code().as_i32(), -29022);
+        assert_eq!(err.data(), None);
+        let message = err.message();
+        for part in [".pstore", "holds nothing", "Delete that file"] {
+            assert!(message.contains(part), "{part}: {message}");
+        }
+        assert!(!message.contains("/home"), "{message}");
+        assert!(!message.contains("seed"), "{message}");
     }
 
     /// Each build refusal a user or operator can act on has its own code;

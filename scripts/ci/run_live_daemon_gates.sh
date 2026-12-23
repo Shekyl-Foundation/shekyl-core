@@ -600,6 +600,15 @@ ARMED_TOR=(
 #     size's measurement, run by hand on the floor device in a release
 #     build; not a pass/fail proposition, and its times mean nothing on a
 #     CI runner.
+#   store_rebuild::a_curve_tree_file_that_is_not_a_store_is_refused_and_rebuilt_once_deleted
+#     — the remedy -29016 names, walked through a wallet server: a
+#     .curvetree that is not a store is refused with the cause
+#     not_a_store, and once deleted the store is rebuilt from the chain
+#     and an output received before the deletion is spent and mined
+#     (shekyl-dev #59). Run by hand when the store's create, its open or
+#     the rebuild changes; every PR runs the refusal and the remake at the
+#     engine (lifecycle_tests) and the store (redb_backend), and this lane
+#     takes no new minutes for the walk (no CI additions, 2026-11-22).
 #   funding_time::the_funding_step_on_this_host,
 #   funding_time::the_funding_step_at_the_most_inputs_on_this_host — the
 #     stake engine's longest step, the funding, timed by the wallet
@@ -624,6 +633,7 @@ DECIDED_DARK=(
   engine::regtest_e2e::rt_p5::rt_p5_dry_run
   engine::regtest_e2e::rt_p5::rt_p5_registered_run
   engine::regtest_e2e::sync_floor::sync_floor_chunk_costs
+  engine::regtest_e2e::store_rebuild::a_curve_tree_file_that_is_not_a_store_is_refused_and_rebuilt_once_deleted
   engine::regtest_e2e::funding_time::the_funding_step_on_this_host
   engine::regtest_e2e::funding_time::the_funding_step_at_the_most_inputs_on_this_host
 )

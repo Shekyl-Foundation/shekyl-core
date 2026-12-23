@@ -949,7 +949,16 @@ info:
   # -29535 SHARD_UNAVAILABLE, with every holder counted as refusing. -29543
   # STAKE_DAEMON_SYNCING stays retired. No code is new. api_version stays 1.
   #
-  # 0.54.0 (follows 0.53.0):
+  # 0.54.0 (follows 0.53.0): open answers a .curvetree file that is not a
+  # store at all (empty, or without redb's magic number) -29016
+  # CURVE_TREE_STORE_UNUSABLE with the new data.cause "not_a_store", and a
+  # .pstore file in that state the new -29022 BODY_STORE_NOT_A_STORE. Both
+  # were -29013 WALLET_FILE_IO_FAILED or -32603, which blamed the disk. A
+  # wallet stopped while it was being created could leave such a
+  # .curvetree; a wallet now makes both stores whole, in one step, so it no
+  # longer can. Delete the file and open again. api_version stays 1.
+  #
+  # 0.55.0 (follows 0.54.0):
   # any daemon operation can answer -29230 CHANNEL_SILENT. The node sends a
   # progress record every 30 seconds while a call runs (RPC_CHANNEL.md
   # RT-O38), and a wallet that hears nothing at all for 90 seconds while it
@@ -959,7 +968,7 @@ info:
   # exhaustively must add the arm. The channel's version changes with it:
   # a wallet and the node it reaches update together, and one that has not
   # answers -29217 CHANNEL_NOT_RECOGNISED. api_version stays 1.
-  version: 0.54.0
+  version: 0.55.0
   description: >
     JSON-RPC 2.0 interface served by `shekyl-wallet-rpc` (Phase 4 of the
     wallet rewrite; replaces the C++ `wallet_rpc_server`). One wallet-bearing
@@ -1279,6 +1288,7 @@ components:
         - -29019   # SPEND_KEY_DERIVATION_FAILED
         - -29020   # WALLET_IN_USE
         - -29021   # WALLET_CHANGED
+        - -29022   # BODY_STORE_NOT_A_STORE
         - -29100   # INVALID_RECIPIENT
         - -29101   # INSUFFICIENT_FUNDS
         - -29102   # FEE_ESTIMATION_FAILED
@@ -1515,11 +1525,15 @@ components:
                                           wallet's curve-tree store (the
                                           .curvetree file beside it) is
                                           damaged, was written by a version
-                                          this build cannot read, or was
-                                          built on another chain than the
-                                          daemon's (data: {"cause":
-                                          "corrupt" | "unsupported" |
-                                          "other_chain"}).
+                                          this build cannot read, was built
+                                          on another chain than the
+                                          daemon's, or is not a store at all
+                                          (empty, or without redb's magic
+                                          number: a wallet stopped while it
+                                          was being created can leave one)
+                                          (data: {"cause": "corrupt" |
+                                          "unsupported" | "other_chain" |
+                                          "not_a_store"}).
                                           It holds no keys and no balance:
                                           delete it and open again — the wallet
                                           rebuilds it from the chain, and
@@ -1567,6 +1581,15 @@ components:
                                           while the request was in flight, so
                                           it did nothing. Open the wallet
                                           meant, then stake again
+          -29022 BODY_STORE_NOT_A_STORE   open: the file of the shard bodies
+                                          a staking wallet serves (the
+                                          .pstore file beside it) is not a
+                                          store: empty, or without redb's
+                                          magic number. A wallet stopped
+                                          while it was making that file can
+                                          leave one, and it holds nothing.
+                                          Delete it and open again; the
+                                          wallet makes a new one
 
           -29100 INVALID_RECIPIENT        build/proofs: the address is not
                                           one this wallet can pay, including
