@@ -420,10 +420,7 @@ mod tests {
         // A folder's trailing separator is not printed: a quoted word that
         // ends in a backslash reads differently in each Windows shell.
         let (folder, printed) = if cfg!(windows) {
-            (
-                r"C:\my wallets\",
-                r#"--wallet-dir "C:\my wallets" tx alarm"#,
-            )
+            (r"C:\my wallets\", r"--wallet-dir 'C:\my wallets' tx alarm")
         } else {
             ("/my wallets/", "--wallet-dir '/my wallets' tx alarm")
         };

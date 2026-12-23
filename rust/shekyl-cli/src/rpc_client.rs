@@ -1150,10 +1150,12 @@ mod tests {
                 .err()
                 .expect("uds:// must be rejected on Windows");
             assert!(err.contains("Windows"), "{err}");
-            assert!(
-                err.contains("Leave it"),
-                "the rejection must say what works: {err}"
-            );
+            for works in ["wallet-rpc-pipe", "leave it unset", "wallet-rpc-endpoint"] {
+                assert!(
+                    err.contains(works),
+                    "the rejection must say what works ({works}): {err}"
+                );
+            }
         }
         // A well-formed SOCKS proxy builds the agent (reachability is not
         // checked at connect time — the open-state probe is best-effort).

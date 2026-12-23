@@ -124,8 +124,18 @@ async fn an_impostor_is_refused() {
         "{WALLET_PIPE_PREFIX}{:032x}",
         u128::from(std::process::id())
     );
-    let _impostor = OwnerOnlyPipeListener::bind_low_label_for_testing(pipe.clone())
+    let mut impostor = OwnerOnlyPipeListener::bind_low_label_for_testing(pipe.clone())
         .expect("the low-label pipe binds");
+    // The impostor serves, as one would: each client that opens its pipe
+    // is accepted and held, and a fresh instance waits for the next. With
+    // one instance and no accept, the start's dial would take it and the
+    // client's dial below would find the pipe busy, not the impostor.
+    let serving = tokio::spawn(async move {
+        let mut held = Vec::new();
+        while let Ok(connected) = impostor.accept().await {
+            held.push(connected);
+        }
+    });
     let session = shekyl_win_sec::current_logon_sid().unwrap();
     let bytes = Record {
         kind: RecordKind::WalletServer,
@@ -149,6 +159,7 @@ async fn an_impostor_is_refused() {
     .await
     .unwrap();
     assert!(matches!(dialled, Err(DialFault::Refused(_))), "{dialled:?}");
+    serving.abort();
 }
 
 /// A served wallet server is reached through its record and answers, and
