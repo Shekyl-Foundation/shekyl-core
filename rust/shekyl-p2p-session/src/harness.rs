@@ -5,20 +5,28 @@
 
 //! An in-memory peer for tests (feature `harness`): a [`Dial`] whose
 //! channels are two capped-stream ends with the test on the far side, and
-//! the frames a far side writes. The session layer's own tests and the
+//! the cells a far side writes.
+//!
+//! The far side reads leniently: it puts the session's cells back together
+//! by id and judges nothing, so a test sees exactly what the session
+//! wrote. What it writes, the test chooses: [`notice`], [`request`] and
+//! [`reply`] cut a message whole, as a node does, under an id of the far
+//! side's own counter. The session layer's own tests and the
 //! owners' tests drive it; nothing in production reaches it.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use shekyl_capped_stream::{ByteQueue, InboundEnd, QueueHold, Session, StreamEnds};
 use shekyl_levin::{
-    invoke, notify, response, BasicNodeData, BucketReader, CoreSyncData, GetTxpoolComplement,
-    HandshakeRequest, HandshakeResponse, NewTransactions, PeerlistEntry, PortableMap, ReceiveCaps,
-    Received, RequestHeaders, TimedSyncRequest, TimedSyncResponse, TipCaps,
+    BasicNodeData, CoreSyncData, GetTxpoolComplement, HandshakeRequest, HandshakeResponse,
+    NewTransactions, PeerlistEntry, PortableMap, RequestHeaders, TimedSyncRequest,
+    TimedSyncResponse,
 };
+use shekyl_link::{decode, whole, CellBody, Decoded, Flags, MessageHeader, MessageId};
 use shekyl_peer_policy::InboundCeiling;
 use shekyl_timing_engine::Tick;
 use shekyl_transport_layer::{
@@ -46,6 +54,86 @@ pub async fn within<F: std::future::Future>(what: &str, fut: F) -> F::Output {
         .unwrap_or_else(|_| panic!("{what}: nothing within {WAIT:?}"))
 }
 
+/// One whole message the session wrote, as the far side read it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Heard {
+    /// Its command.
+    pub command: Command,
+    /// Its id: the session's own for a notice or a request, and the far
+    /// side's request's for a reply.
+    pub id: u32,
+    /// Whether it answers a request the far side sent.
+    pub reply: bool,
+    /// Its payload.
+    pub payload: Vec<u8>,
+}
+
+/// The session's cells, put back together by id. Nothing is judged: no
+/// cap, no table, no deadline.
+#[derive(Default)]
+struct Reassembly {
+    bytes: Vec<u8>,
+    open: BTreeMap<(u32, bool), (MessageHeader, Vec<u8>)>,
+    /// Dummy cells read, by the whole cell's length.
+    dummies: Vec<usize>,
+}
+
+impl Reassembly {
+    fn feed(&mut self, bytes: &[u8]) {
+        self.bytes.extend_from_slice(bytes);
+    }
+
+    /// The next whole message in what was fed, if one is there.
+    fn next(&mut self) -> Option<Heard> {
+        loop {
+            let (consumed, done) = match decode(&self.bytes) {
+                Ok(Decoded::Incomplete) => return None,
+                Err(refusal) => panic!("the session wrote a cell a reader refuses: {refusal}"),
+                Ok(Decoded::Cell { cell, consumed }) => {
+                    let header = cell.header();
+                    let key = (header.id().get(), header.flags().contains(Flags::REPLY));
+                    let last = header.flags().contains(Flags::LAST);
+                    match cell.body() {
+                        CellBody::Dummy => {
+                            self.dummies.push(consumed);
+                        }
+                        CellBody::Opening { message, payload } => {
+                            let replaced = self.open.insert(key, (message, payload.to_vec()));
+                            assert!(replaced.is_none(), "the session opened {key:?} twice");
+                        }
+                        CellBody::Continuing { payload } => {
+                            self.open
+                                .get_mut(&key)
+                                .unwrap_or_else(|| panic!("the session continued {key:?} unopened"))
+                                .1
+                                .extend_from_slice(payload);
+                        }
+                    }
+                    (consumed, last.then_some(key))
+                }
+            };
+            self.bytes.drain(..consumed);
+            if let Some(key) = done {
+                let (message, payload) =
+                    self.open.remove(&key).expect("a last cell has its message");
+                assert_eq!(
+                    usize::try_from(message.declared.get()).expect("fits"),
+                    payload.len(),
+                    "the session's message is not its declared length"
+                );
+                let command = Command::from_wire(u32::from(message.command.get()))
+                    .expect("the session writes a command of the set");
+                return Some(Heard {
+                    command,
+                    id: key.0,
+                    reply: key.1,
+                    payload,
+                });
+            }
+        }
+    }
+}
+
 /// The far side of one channel: inject bytes toward the session, read
 /// what the session wrote.
 pub struct Wire {
@@ -55,22 +143,29 @@ pub struct Wire {
     out: mpsc::UnboundedReceiver<Vec<u8>>,
     hold: Option<QueueHold>,
     writer: Option<JoinHandle<()>>,
-    reader: BucketReader,
-    /// The far side's caps on what the session writes: those of a peer
-    /// whose epochs hold no drawable pair, as the in-memory chains are.
-    caps: ReceiveCaps,
+    reader: Reassembly,
+    /// Each piece the session queued, by its length, in order: one push of
+    /// the session is one entry.
+    pushes: Vec<usize>,
 }
 
 impl Wire {
-    /// The far side's caps, for a test that has the far side await an
-    /// answer or move its tip the way a production peer does.
+    /// The length of each piece the session has queued and the far side
+    /// has read so far, in order. One message sent whole is one piece, and
+    /// so is one window of the relay's carrier.
     #[must_use]
-    pub const fn caps(&self) -> &ReceiveCaps {
-        &self.caps
+    pub fn pushes(&self) -> &[usize] {
+        &self.pushes
+    }
+
+    /// The whole length of each dummy cell read so far, in order.
+    #[must_use]
+    pub fn dummies(&self) -> &[usize] {
+        &self.reader.dummies
     }
 
     /// Build both ends. With `drain`, a writer thread drains the session's
-    /// queue to the wire, one push per bucket; without it the queue fills.
+    /// queue to the wire, one push per piece; without it the queue fills.
     #[must_use]
     pub fn open(id: SocketId, send_cap: usize, drain: bool) -> (Self, Session) {
         let ends = StreamEnds::open(send_cap);
@@ -84,9 +179,6 @@ impl Wire {
                 }
             })
         });
-        let caps = ReceiveCaps::new(TipCaps::of_empty_sections());
-        let mut reader = BucketReader::new();
-        reader.complete_handshake(caps.clone());
         (
             Self {
                 id,
@@ -94,8 +186,8 @@ impl Wire {
                 out,
                 hold: Some(ends.hold),
                 writer,
-                reader,
-                caps,
+                reader: Reassembly::default(),
+                pushes: Vec::new(),
             },
             ends.session,
         )
@@ -141,43 +233,52 @@ impl Wire {
         }
     }
 
-    /// The next bucket the session wrote.
+    /// The next whole message the session wrote.
     ///
     /// # Panics
-    /// The session wrote a malformed bucket, closed its queue first, or
-    /// wrote nothing within [`WAIT`].
-    pub async fn read(&mut self) -> Received {
+    /// The session wrote a cell a reader refuses, closed its queue first,
+    /// or wrote nothing within [`WAIT`].
+    pub async fn read(&mut self) -> Heard {
         loop {
-            match self.reader.next_message() {
-                Ok(Some(received)) => return received,
-                Ok(None) => {}
-                Err(error) => panic!("the session wrote a malformed bucket: {error:?}"),
+            if let Some(heard) = self.reader.next() {
+                return heard;
             }
-            let bytes = within("a bucket from the session", self.out.recv())
+            let bytes = within("a message from the session", self.out.recv())
                 .await
-                .expect("the session's queue closed before the bucket");
-            self.reader.feed(&bytes).expect("the session's bytes frame");
+                .expect("the session's queue closed before the message");
+            self.pushes.push(bytes.len());
+            self.reader.feed(&bytes);
         }
     }
 
-    /// [`Self::read`] from a thread that is not a task, waiting up to
-    /// [`WAIT`].
+    /// [`Self::read`] from a thread that is not a task.
     ///
     /// # Panics
     /// As [`Self::read`].
-    pub fn read_blocking(&mut self) -> Received {
+    pub fn read_blocking(&mut self) -> Heard {
         loop {
-            match self.reader.next_message() {
-                Ok(Some(received)) => return received,
-                Ok(None) => {}
-                Err(error) => panic!("the session wrote a malformed bucket: {error:?}"),
+            if let Some(heard) = self.reader.next() {
+                return heard;
             }
             let bytes = self
                 .out
                 .blocking_recv()
-                .expect("the session's queue closed before the bucket");
-            self.reader.feed(&bytes).expect("the session's bytes frame");
+                .expect("the session's queue closed before the message");
+            self.pushes.push(bytes.len());
+            self.reader.feed(&bytes);
         }
+    }
+
+    /// Read whatever the session has queued by now, after [`SETTLE`], and
+    /// return the whole messages in it. For a test that counts windows, or
+    /// that expects dummies and no message.
+    pub async fn read_settled(&mut self) -> Vec<Heard> {
+        tokio::time::sleep(SETTLE).await;
+        while let Ok(bytes) = self.out.try_recv() {
+            self.pushes.push(bytes.len());
+            self.reader.feed(&bytes);
+        }
+        std::iter::from_fn(|| self.reader.next()).collect()
     }
 
     /// `true` once the session's queue closed with nothing more to read.
@@ -315,6 +416,60 @@ impl Dial for Loopback {
     }
 }
 
+/// The far side's message ids: one counter for every wire a test opens,
+/// which keeps each session's ids distinct and counting up, as a node's
+/// are.
+static NEXT_ID: AtomicU32 = AtomicU32::new(1);
+
+/// The whole messages in `bytes`, as a far side reading them from its
+/// first byte hears them.
+///
+/// # Panics
+///
+/// When `bytes` hold a cell a reader refuses.
+#[must_use]
+pub fn hear(bytes: &[u8]) -> Vec<Heard> {
+    let mut reader = Reassembly::default();
+    reader.feed(bytes);
+    std::iter::from_fn(|| reader.next()).collect()
+}
+
+/// The next id of the far side's counter.
+#[must_use]
+pub fn next_id() -> u32 {
+    NEXT_ID.fetch_add(1, Ordering::Relaxed)
+}
+
+/// A notice of `command` from the far side, whole.
+///
+/// # Panics
+/// The payload is longer than a message declares.
+#[must_use]
+pub fn notice(command: Command, payload: &[u8]) -> Vec<u8> {
+    request(command, payload).1
+}
+
+/// A message of `command` the far side starts, whole, and the id it went
+/// under: the session's reply to a request carries that id.
+///
+/// # Panics
+/// The payload is longer than a message declares.
+#[must_use]
+pub fn request(command: Command, payload: &[u8]) -> (u32, Vec<u8>) {
+    let id = next_id();
+    let cells = whole(MessageId::new(id), false, command.link(), payload).expect("a message");
+    (id, cells)
+}
+
+/// The far side's reply of `command` to the session's request `id`, whole.
+///
+/// # Panics
+/// The payload is longer than a message declares.
+#[must_use]
+pub fn reply(id: u32, command: Command, payload: &[u8]) -> Vec<u8> {
+    whole(MessageId::new(id), true, command.link(), payload).expect("a message")
+}
+
 /// A peer's 1001 request.
 ///
 /// # Panics
@@ -328,15 +483,16 @@ pub fn handshake_request(network_id: [u8; 16], nonce: [u8; 32], tip: CoreSyncDat
     }
     .store()
     .expect("request stores");
-    invoke(Command::Handshake.wire_id(), &payload)
+    notice(Command::Handshake, &payload)
 }
 
-/// A peer's 1001 response.
+/// A peer's 1001 reply to the session's request `id`.
 ///
 /// # Panics
 /// The payload does not store.
 #[must_use]
 pub fn handshake_response(
+    id: u32,
     network_id: [u8; 16],
     list: Vec<PeerlistEntry>,
     tip: CoreSyncData,
@@ -348,34 +504,34 @@ pub fn handshake_response(
     }
     .store()
     .expect("response stores");
-    response(Command::Handshake.wire_id(), &payload)
+    reply(id, Command::Handshake, &payload)
 }
 
-/// A peer's 1002 request.
+/// A peer's 1002 request, and the id it went under.
 ///
 /// # Panics
 /// The payload does not store.
 #[must_use]
-pub fn timed_sync_request(tip: CoreSyncData) -> Vec<u8> {
+pub fn timed_sync_request(tip: CoreSyncData) -> (u32, Vec<u8>) {
     let payload = TimedSyncRequest { payload_data: tip }
         .store()
         .expect("request stores");
-    invoke(Command::TimedSync.wire_id(), &payload)
+    request(Command::TimedSync, &payload)
 }
 
-/// A peer's 1002 response.
+/// A peer's 1002 reply to the session's request `id`.
 ///
 /// # Panics
 /// The payload does not store.
 #[must_use]
-pub fn timed_sync_response(list: Vec<PeerlistEntry>, tip: CoreSyncData) -> Vec<u8> {
+pub fn timed_sync_response(id: u32, list: Vec<PeerlistEntry>, tip: CoreSyncData) -> Vec<u8> {
     let payload = TimedSyncResponse {
         payload_data: tip,
         local_peerlist_new: list,
     }
     .store()
     .expect("response stores");
-    response(Command::TimedSync.wire_id(), &payload)
+    reply(id, Command::TimedSync, &payload)
 }
 
 /// A peer's 2002 with `count` eight-byte transactions.
@@ -387,39 +543,38 @@ pub fn new_transactions(count: u8) -> Vec<u8> {
     let payload = NewTransactions {
         txs: (0..count).map(|i| vec![i; 8]).collect(),
         padding: Vec::new(),
-        dandelionpp_fluff: true,
     }
     .store()
     .expect("batch stores");
-    notify(Command::NewTransactions.wire_id(), &payload)
+    notice(Command::NewTransactions, &payload)
 }
 
-/// A peer's 2010 naming `count` hashes.
+/// A peer's 2010 naming `count` hashes, and the id it went under.
 ///
 /// # Panics
 /// The payload does not store.
 #[must_use]
-pub fn txpool_complement(count: u8) -> Vec<u8> {
+pub fn txpool_complement(count: u8) -> (u32, Vec<u8>) {
     let payload = GetTxpoolComplement {
         hashes: (0..count).map(|i| [i; 32]).collect(),
     }
     .store()
     .expect("request stores");
-    notify(Command::GetTxpoolComplement.wire_id(), &payload)
+    request(Command::GetTxpoolComplement, &payload)
 }
 
-/// A peer's 2011 naming one block.
+/// A peer's 2011 naming one block, and the id it went under.
 ///
 /// # Panics
 /// The payload does not store.
 #[must_use]
-pub fn request_headers() -> Vec<u8> {
+pub fn request_headers() -> (u32, Vec<u8>) {
     let payload = RequestHeaders {
         block_ids: vec![[3; 32]],
     }
     .store()
     .expect("request stores");
-    notify(Command::RequestHeaders.wire_id(), &payload)
+    request(Command::RequestHeaders, &payload)
 }
 
 /// Reserve a socket for `endpoint` on `sockets`, as the connector that

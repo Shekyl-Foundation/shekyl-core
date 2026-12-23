@@ -39,6 +39,7 @@ mod handshake;
 #[cfg(feature = "harness")]
 pub mod harness;
 mod layer;
+mod link;
 mod nonce;
 mod owners;
 mod session;
@@ -47,17 +48,22 @@ mod timing;
 pub use board::{Board, Row};
 pub use dial::{Channel, ConnectFuture, Dial};
 pub use endpoint::Endpoint;
-pub use handle::{Encoded, Established, Message, SendRefused, SessionHandle};
+pub use handle::{
+    Asked, EncodedNotice, EncodedReply, Established, Notice, Pacing, Reply, Request, RequestId,
+    SendRefused, SessionHandle,
+};
 pub use layer::{
     AdvertisedTip, DialAim, DialOutcome, Dialed, Parts, PerConnector, ProbeHandshake,
     SessionConfig, SessionLayer, SESSION_QUEUE_DEPTH,
 };
 pub use nonce::{HandshakeNonce, HandshakeNonceSet, InFlightNonce, NonceTake};
 pub use owners::{
-    ClaimCarrier, EstablishedSink, Owners, PeerOwner, ProbeArrival, ProbeSink, RelayOwner,
-    SessionFacts, SessionsSink, SyncInbound, SyncOwner, Taken,
+    ClaimCarrier, EstablishedSink, HoldSink, Owners, PeerOwner, ProbeArrival, ProbeSink,
+    RelayOwner, SessionFacts, SessionsSink, SyncInbound, SyncOwner, Taken,
 };
-pub use timing::{Intervals, OwnerClass, INVOKE_TIMEOUT, TIMED_SYNC_JITTER, TIMED_SYNC_MIN};
+pub use timing::{Intervals, OwnerClass, TIMED_SYNC_JITTER, TIMED_SYNC_MIN};
+
+pub use shekyl_link::Window;
 
 pub use shekyl_levin::{Command, CoreSyncData};
 pub use shekyl_transport_layer::{

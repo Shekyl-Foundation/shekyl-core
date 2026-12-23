@@ -579,8 +579,8 @@ impl<C: Clock + Clone + Send + Sync + 'static> Dialer<C> {
     /// The session `id` closed, with the cause that won.
     ///
     /// A kept session leaves the kept count. A session refusal
-    /// (`CloseKind::refuses_session`: `SessionRefused` and the framing
-    /// refusals that carry a kind of their own) is the lists'
+    /// (`CloseKind::refuses_session`: `SessionRefused` and the refusals of
+    /// its class that carry a kind of their own) is the lists'
     /// `PayloadRefused`: the payload owner declined a delivery. The address stays as `SessionAccepted` left it, which is
     /// white. That close is not a dial. The stream was counted when the
     /// session was accepted, and folding the refusal as one would clear

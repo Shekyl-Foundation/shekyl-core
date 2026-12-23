@@ -4401,6 +4401,7 @@ dependencies = [
  "shekyl-capped-stream",
  "shekyl-draw-rng",
  "shekyl-levin",
+ "shekyl-link",
  "shekyl-net-address",
  "shekyl-onion-v3",
  "shekyl-p2p-session",

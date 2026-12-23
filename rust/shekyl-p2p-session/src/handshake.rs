@@ -3,10 +3,10 @@
 // All rights reserved.
 // BSD-3-Clause
 
-//! The Levin handshake's checks and forms (brief §7.4).
+//! The handshake's checks and forms (brief §7.4).
 //!
-//! The same checks run on both directions, in the same order: the bucket
-//! decodes as `COMMAND_HANDSHAKE`; `node_data.network_id` is ours (a
+//! The same checks run on both directions, in the same order: the payload
+//! decodes as `COMMAND_HANDSHAKE`'s; `node_data.network_id` is ours (a
 //! mismatch is dropped, never banned); the sync payload is read as a
 //! claim and not judged. Every failure is a [`DialEnd`] the row keeps.
 //!
@@ -16,8 +16,8 @@
 //! discloses in the response's list.
 
 use shekyl_levin::{
-    invoke, response, BasicNodeData, Command, CoreSyncData, Error as LevinError, HandshakeRequest,
-    HandshakeResponse, PeerlistEntry, PortableMap, TimedSyncRequest, TimedSyncResponse,
+    BasicNodeData, CoreSyncData, HandshakeRequest, HandshakeResponse, PeerlistEntry, PortableMap,
+    TimedSyncRequest, TimedSyncResponse,
 };
 use shekyl_transport_layer::{
     CloseCause, CloseKind, ConnectorId, DialEnd, DialFailure, Reached, Retry,
@@ -36,8 +36,8 @@ pub(crate) const fn network_mismatch(connector: ConnectorId) -> DialEnd {
 }
 
 /// The peer did not follow the session's form on an established session
-/// or an inbound handshake: a bucket the state does not accept, a payload
-/// that did not decode, a response with no request (PWD-B1). This node's
+/// or an inbound handshake: a cell or a message the link layer refuses
+/// (`shekyl_link::Close`), or a payload that did not decode. This node's
 /// own close of a stream that opened; no dial is judged by it.
 pub(crate) const fn form_failure() -> DialEnd {
     DialEnd::new(
@@ -47,8 +47,8 @@ pub(crate) const fn form_failure() -> DialEnd {
 }
 
 /// The peer this node dialed did not answer its handshake with a
-/// well-formed 1001 response: a bucket that broke framing, that is not the
-/// response, or whose payload did not decode. The Levin layer's refusal
+/// well-formed 1001 reply: a message the link layer refuses, one that is
+/// not the reply, or one whose payload did not decode. The Levin layer's refusal
 /// (`DIALER_OUTAGE_EVIDENCE.md` §2.2): the far end answered about this
 /// destination, final, and proof of misbehaviour where the connector
 /// authenticates the destination (the gray lifecycle, test 6c).
@@ -59,36 +59,20 @@ pub(crate) const fn handshake_refused(connector: ConnectorId) -> DialEnd {
     )
 }
 
-/// The D12 kind a Levin framing error closes with, when it has one of
-/// its own: the four fragment-train refusals (PWD-B12). `None` for every
-/// other framing error, which closes as the session's form end
-/// ([`form_failure`], or [`handshake_refused`] on this node's own dial).
-///
-/// Every variant is named, with no catch-all: a framing error added to
-/// `shekyl-levin` does not build here until it has an arm, so a new
-/// refusal cannot fall into `SessionRefused` unseen.
-pub(crate) const fn framing_kind(error: &LevinError) -> Option<CloseKind> {
-    match error {
-        LevinError::InnerOversize { .. } => Some(CloseKind::InnerMessageOversize),
-        LevinError::FragmentOverrun { .. } => Some(CloseKind::FragmentTrainOverrun),
-        LevinError::InnerNotDispatch { .. } => Some(CloseKind::InnerMessageNotDispatch),
-        LevinError::InnerNotTransactionNotice { .. } => {
-            Some(CloseKind::InnerMessageNotTransactionNotice)
-        }
-        LevinError::BadSignature
-        | LevinError::OversizePacket { .. }
-        | LevinError::BufferLimit { .. }
-        | LevinError::FragmentTooSmall
-        | LevinError::InnerLengthTruncated { .. }
-        | LevinError::Poisoned
-        | LevinError::NoiseTooSmall { .. }
-        | LevinError::UnknownFlags { .. }
-        | LevinError::UnknownCommand { .. } => None,
-    }
+/// The first bytes the peer sent are not a cell of this wire: a node on
+/// another framing, as every node before the cell layer is. This node's
+/// own close of a stream that opened. Nobody is judged by it: the peer is
+/// not banned and not scored, on an accepted connection or a dialed one.
+pub(crate) const fn framing_mismatch() -> DialEnd {
+    DialEnd::new(
+        DialFailure::local(Retry::Again, Reached::StreamOpened),
+        CloseCause::new(CloseKind::FramingMismatch),
+    )
 }
 
-/// A request this node sent got no response within the invoke deadline.
-pub(crate) const fn invoke_timeout() -> DialEnd {
+/// A request this node sent got no reply within the link layer's deadline
+/// for it (`shekyl_link::Close::ReplyLate`).
+pub(crate) const fn reply_late() -> DialEnd {
     DialEnd::new(
         DialFailure::uncertain(Retry::AgainInsideWindow, Reached::StreamOpened),
         CloseCause::new(CloseKind::InvokeTimeout),
@@ -150,55 +134,51 @@ pub(crate) fn check_response(
 }
 
 /// This node's 1001 request: its network, its tip, the minted nonce.
-pub(crate) fn request_bucket(
+pub(crate) fn request_payload(
     network_id: [u8; 16],
     tip: CoreSyncData,
     nonce: HandshakeNonce,
 ) -> Option<Vec<u8>> {
-    let payload = HandshakeRequest {
+    HandshakeRequest {
         node_data: BasicNodeData { network_id },
         payload_data: tip,
         nonce,
     }
     .store()
-    .ok()?;
-    Some(invoke(Command::Handshake.wire_id(), &payload))
+    .ok()
 }
 
 /// This node's 1001 response: its network, its tip, the disclosure.
-pub(crate) fn response_bucket(
+pub(crate) fn response_payload(
     network_id: [u8; 16],
     tip: CoreSyncData,
     disclosure: Vec<PeerlistEntry>,
 ) -> Option<Vec<u8>> {
-    let payload = HandshakeResponse {
+    HandshakeResponse {
         node_data: BasicNodeData { network_id },
         payload_data: tip,
         local_peerlist_new: disclosure,
     }
     .store()
-    .ok()?;
-    Some(response(Command::Handshake.wire_id(), &payload))
+    .ok()
 }
 
 /// This node's 1002 request: its tip.
-pub(crate) fn timed_sync_request_bucket(tip: CoreSyncData) -> Option<Vec<u8>> {
-    let payload = TimedSyncRequest { payload_data: tip }.store().ok()?;
-    Some(invoke(Command::TimedSync.wire_id(), &payload))
+pub(crate) fn timed_sync_request_payload(tip: CoreSyncData) -> Option<Vec<u8>> {
+    TimedSyncRequest { payload_data: tip }.store().ok()
 }
 
 /// This node's 1002 response: its tip and the disclosure.
-pub(crate) fn timed_sync_response_bucket(
+pub(crate) fn timed_sync_response_payload(
     tip: CoreSyncData,
     disclosure: Vec<PeerlistEntry>,
 ) -> Option<Vec<u8>> {
-    let payload = TimedSyncResponse {
+    TimedSyncResponse {
         payload_data: tip,
         local_peerlist_new: disclosure,
     }
     .store()
-    .ok()?;
-    Some(response(Command::TimedSync.wire_id(), &payload))
+    .ok()
 }
 
 #[cfg(test)]
@@ -219,8 +199,7 @@ mod tests {
 
     #[test]
     fn a_request_of_another_network_is_dropped_never_banned() {
-        let bucket = request_bucket([8; 16], tip(), [1; 32]).expect("encodes");
-        let payload = &bucket[shekyl_levin::HEADER_SIZE..];
+        let payload = &request_payload([8; 16], tip(), [1; 32]).expect("encodes");
         for connector in [ConnectorId::Clearnet, ConnectorId::Tor] {
             let end = check_request(payload, OURS, connector).expect_err("mismatch");
             assert_eq!(end.cause().kind(), CloseKind::NetworkMismatch);
@@ -234,8 +213,7 @@ mod tests {
 
     #[test]
     fn a_request_of_our_network_hands_on_its_claim_and_nonce() {
-        let bucket = request_bucket(OURS, tip(), [9; 32]).expect("encodes");
-        let payload = &bucket[shekyl_levin::HEADER_SIZE..];
+        let payload = &request_payload(OURS, tip(), [9; 32]).expect("encodes");
         let (checked, nonce) = check_request(payload, OURS, ConnectorId::Clearnet).expect("ours");
         assert_eq!(checked.sync, tip());
         assert_eq!(checked.node_data.network_id, OURS);
@@ -260,60 +238,22 @@ mod tests {
         }
     }
 
-    /// Each fragment-train refusal has its own kind, and every other
-    /// framing error has none: it closes as the session's form end.
+    /// A framing mismatch judges nobody, and a late reply is uncertain.
     ///
-    /// Red edit: map one of the three to `None` (fold it back into
-    /// `SessionRefused`), or map two of them to one kind.
+    /// Red edit: build `framing_mismatch` on `refused_by_peer`.
     #[test]
-    fn each_fragment_train_refusal_has_a_kind_of_its_own() {
-        assert_eq!(
-            framing_kind(&LevinError::InnerOversize {
-                claimed: 2,
-                limit: 1
-            }),
-            Some(CloseKind::InnerMessageOversize)
-        );
-        assert_eq!(
-            framing_kind(&LevinError::FragmentOverrun { inner: 1, held: 1 }),
-            Some(CloseKind::FragmentTrainOverrun)
-        );
-        assert_eq!(
-            framing_kind(&LevinError::InnerNotDispatch { flags: 0 }),
-            Some(CloseKind::InnerMessageNotDispatch)
-        );
-        assert_eq!(
-            framing_kind(&LevinError::InnerNotTransactionNotice { command: 1001 }),
-            Some(CloseKind::InnerMessageNotTransactionNotice)
-        );
-        for other in [
-            LevinError::BadSignature,
-            LevinError::OversizePacket {
-                claimed: 2,
-                limit: 1,
-            },
-            LevinError::BufferLimit { limit: 1 },
-            LevinError::FragmentTooSmall,
-            LevinError::InnerLengthTruncated {
-                claimed: 2,
-                available: 1,
-            },
-            LevinError::Poisoned,
-            LevinError::NoiseTooSmall {
-                requested: 1,
-                minimum: 2,
-            },
-            LevinError::UnknownFlags { flags: 0x20 },
-            LevinError::UnknownCommand { command: 9 },
-        ] {
-            assert_eq!(framing_kind(&other), None, "{other:?}");
-        }
+    fn a_framing_mismatch_judges_nobody() {
+        let end = framing_mismatch();
+        assert_eq!(end.cause().kind(), CloseKind::FramingMismatch);
+        assert_eq!(end.failure().evidence(), Evidence::Local);
+        assert!(!end.failure().proves_misbehaviour());
+        assert!(!end.cause().kind().refuses_session());
+        assert_eq!(reply_late().cause().kind(), CloseKind::InvokeTimeout);
     }
 
     #[test]
     fn a_response_hands_on_its_list() {
-        let bucket = response_bucket(OURS, tip(), vec![]).expect("encodes");
-        let payload = &bucket[shekyl_levin::HEADER_SIZE..];
+        let payload = &response_payload(OURS, tip(), vec![]).expect("encodes");
         let (checked, list) = check_response(payload, OURS, ConnectorId::Tor).expect("ours");
         assert_eq!(checked.sync, tip());
         assert!(list.is_empty());
