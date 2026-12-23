@@ -1842,7 +1842,40 @@ between two copies of the same work, not between keys. Every earlier floor
 pass of this line (revisions 3 and 4) ran on Ubuntu 26.04.1 with a 7.0
 kernel; this device runs Ubuntu 24.04.5 with kernel 6.8.0-1068-raspi. The
 floor harness, unlike the Windows one, is not pinned to a core. No cause is
-yet identified.
+yet identified. The two crossings point opposite ways: class 0 slower by
+79 ns (t +5.60) in the first shake-down, faster by 154 ns (t −12.17) in the
+attempt, on the same binary and crop. That fits something set per process
+launch better than a fixed property of the build.
 
 **Captures:** `floor_reg5_shakedown2.txt` and
 `floor_reg5_registered_attempt1.txt`, with SHA256SUMS.
+
+### Revision 5: the floor's crossing rate per launch, method fixed before the runs
+
+The registration repeats a void once, after its cause is recorded and fixed.
+The crossing comes and goes between launches, so one clean run per arm
+clears nothing; it is read as a rate per launch. None of these runs is an
+attempt, and none draws the registered seed.
+
+**Runs.** The same device, one quiet session, three arms interleaved in
+four rounds (A, B, C in each round, twelve launches), each
+`ml-dsa-registered` on its own explicit seed, `2026122340` to `2026122351`
+in launch order, each after a cool-down below 55 °C under `ondemand`, the
+governor `performance` and a 60 s settle, with `get_throttled` in the minute
+log:
+- **A:** the revision-5 binary (fips204 0.5.2, SHA-256 `db3ce00b…`), unpinned,
+  as every floor run so far;
+- **B:** revision 4's harness (fips204 0.5.1, SHA-256 `2b5bb8d0…`), unpinned;
+- **C:** the revision-5 binary pinned to core 3 (`taskset -c 3`).
+
+A crossing is a null (`null=sign-fixed-a-vs-fixed-a-again`) at or above 4.5.
+
+**Reading.**
+- If A crosses and B and C do not, it goes to the maintainer as a possible
+  0.5.2 finding before anything else runs.
+- If B crosses at a rate like A's, the cause is the device or its image, not
+  0.5.2. Then if C reads clean in all four launches, pinning is the fix: an
+  amendment pins the floor harness, and the registered attempt is repeated
+  once on this device. If C crosses too, the repeat waits for a change of
+  conditions (another OS image), fixed in an amendment first.
+- Counts this small are read as counts, with the record stating them.
