@@ -64,6 +64,13 @@ pub enum ChannelFault {
     SessionCap,
     /// The connection closed under a call.
     Closed,
+    /// This client ended the session under a call: the node sent no record
+    /// of any kind, neither a progress record nor a byte of the answer, for
+    /// `PROGRESS_MISSED` (`RPC_CHANNEL.md` `RT-O38`). The node has stopped
+    /// or the path to it has. The request is not sent again, and the pool
+    /// does not dial to decide whether the key was revoked: the node closed
+    /// nothing.
+    Silent,
     /// The runtime this client's pool was made in no longer runs its
     /// connections: it has shut down. Every call on the pool ends this way,
     /// and connecting again does not help. The program is restarted.
@@ -104,6 +111,7 @@ impl ChannelFault {
             Self::PoolFull => Wallet::PoolFull,
             Self::SessionCap => Wallet::SessionCap,
             Self::Closed => Wallet::Closed,
+            Self::Silent => Wallet::Silent,
             Self::RuntimeGone => Wallet::RuntimeGone,
             Self::Local(_) => Wallet::Local,
         }
@@ -125,6 +133,7 @@ impl ChannelFault {
             | Self::PoolFull
             | Self::SessionCap
             | Self::Closed
+            | Self::Silent
             | Self::RuntimeGone => None,
         }
     }

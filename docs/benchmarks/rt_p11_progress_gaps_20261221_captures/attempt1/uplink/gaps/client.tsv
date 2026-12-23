@@ -1,0 +1,10 @@
+# start	1797994822518238192
+sample	leg	kind	event	at_ns	bytes	note
+0	uplink	ordinary	connected	1797994823726390106		
+0	uplink	ordinary	error	1797994824255973912		message 2: early eof
+1	uplink	ordinary	connected	1797994825872130836		
+1	uplink	ordinary	error	1797994826244128129		message 2: early eof
+2	uplink	ordinary	connected	1797994827641808912		
+2	uplink	ordinary	error	1797994828005813383		message 2: early eof
+3	uplink	ordinary	connected	1797994829386927990		
+3	uplink	ordinary	error	1797994829782668317		message 2: early eof

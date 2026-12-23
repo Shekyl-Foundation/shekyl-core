@@ -1,0 +1,181 @@
+# start	1798008830095794979
+sample	leg	kind	event	at_ns	bytes	note
+0	uplink	submission	connected	1798008833213476940		
+0	uplink	submission	handshaken	1798008833886903872		
+0	uplink	submission	sent	1798008833891076369		
+0	uplink	submission	read	1798008865605998965	529	
+0	uplink	submission	read	1798008895612860558	529	
+0	uplink	submission	answered	1798008895613020043	1	
+1	uplink	submission	connected	1798008897563352575		
+1	uplink	submission	handshaken	1798008898632654109		
+1	uplink	submission	sent	1798008898635400684		
+1	uplink	submission	read	1798008931169959259	529	
+1	uplink	submission	read	1798008961023635166	529	
+1	uplink	submission	answered	1798008961023747476	1	
+2	uplink	submission	connected	1798008962433456294		
+2	uplink	submission	handshaken	1798008963378790072		
+2	uplink	submission	sent	1798008963381938741		
+2	uplink	submission	read	1798008995083494041	529	
+2	uplink	submission	read	1798009025057904841	529	
+2	uplink	submission	answered	1798009025058015602	1	
+3	uplink	submission	connected	1798009026649792390		
+3	uplink	submission	handshaken	1798009027556652214		
+3	uplink	submission	sent	1798009027559200456		
+3	uplink	submission	read	1798009059152937830	529	
+3	uplink	submission	read	1798009089151176950	529	
+3	uplink	submission	answered	1798009089151313567	1	
+4	uplink	submission	connected	1798009090889936919		
+4	uplink	submission	handshaken	1798009091673555093		
+4	uplink	submission	sent	1798009091675457139		
+4	uplink	submission	read	1798009123332837871	529	
+4	uplink	submission	read	1798009153334141015	529	
+4	uplink	submission	answered	1798009153334326409	1	
+5	uplink	submission	connected	1798009154552511626		
+5	uplink	submission	handshaken	1798009155289841932		
+5	uplink	submission	sent	1798009155292609423		
+5	uplink	submission	read	1798009186804398403	529	
+5	uplink	submission	read	1798009217088736046	1058	
+5	uplink	submission	answered	1798009217088865134	1	
+6	uplink	submission	connected	1798009219041918443		
+6	uplink	submission	handshaken	1798009220250290780		
+6	uplink	submission	sent	1798009220253738668		
+6	uplink	submission	read	1798009252481580513	529	
+6	uplink	submission	read	1798009282477560190	529	
+6	uplink	submission	answered	1798009282477965584	1	
+7	uplink	submission	connected	1798009283867589014		
+7	uplink	submission	handshaken	1798009284942818598		
+7	uplink	submission	sent	1798009284945830869		
+7	uplink	submission	read	1798009316375376857	529	
+7	uplink	submission	read	1798009346384182501	529	
+7	uplink	submission	answered	1798009346384661372	1	
+8	uplink	submission	connected	1798009347947425688		
+8	uplink	submission	handshaken	1798009348831036442		
+8	uplink	submission	sent	1798009348833867177		
+8	uplink	submission	read	1798009380439130072	529	
+8	uplink	submission	read	1798009410425105266	529	
+8	uplink	submission	answered	1798009410425502450	1	
+9	uplink	submission	connected	1798009412333009555		
+9	uplink	submission	handshaken	1798009413135840169		
+9	uplink	submission	sent	1798009413139854676		
+9	uplink	submission	read	1798009444726413233	529	
+9	uplink	submission	read	1798009474713128523	529	
+9	uplink	submission	answered	1798009474716283823	1	
+10	uplink	submission	connected	1798009476346968271		
+10	uplink	submission	handshaken	1798009477063883833		
+10	uplink	submission	sent	1798009477066950827		
+10	uplink	submission	read	1798009508618870841	529	
+10	uplink	submission	read	1798009538619346620	529	
+10	uplink	submission	answered	1798009538619742320	1	
+11	uplink	submission	connected	1798009540084302090		
+11	uplink	submission	handshaken	1798009540833171311		
+11	uplink	submission	sent	1798009540836015047		
+11	uplink	submission	read	1798009572420058572	529	
+11	uplink	submission	read	1798009602418377789	529	
+11	uplink	submission	answered	1798009602418779180	1	
+12	uplink	submission	connected	1798009604012806429		
+12	uplink	submission	handshaken	1798009605012166875		
+12	uplink	submission	sent	1798009605015098942		
+12	uplink	submission	read	1798009636900782363	529	
+12	uplink	submission	read	1798009666889766112	529	
+12	uplink	submission	answered	1798009666890212733	1	
+13	uplink	submission	connected	1798009668888230855		
+13	uplink	submission	handshaken	1798009669738289027		
+13	uplink	submission	sent	1798009669741032333		
+13	uplink	submission	read	1798009701526824588	529	
+13	uplink	submission	read	1798009731533866392	529	
+13	uplink	submission	answered	1798009731534298183	1	
+14	uplink	submission	connected	1798009733131971102		
+14	uplink	submission	handshaken	1798009734005710652		
+14	uplink	submission	sent	1798009734008390838		
+14	uplink	submission	read	1798009765734178789	529	
+14	uplink	submission	read	1798009795732149077	529	
+14	uplink	submission	answered	1798009795732540691	1	
+15	uplink	submission	connected	1798009797373969534		
+15	uplink	submission	handshaken	1798009798103202643		
+15	uplink	submission	sent	1798009798106504668		
+15	uplink	submission	read	1798009829700029834	529	
+15	uplink	submission	read	1798009859687239935	529	
+15	uplink	submission	answered	1798009859687691561	1	
+16	uplink	submission	connected	1798009861576584154		
+16	uplink	submission	handshaken	1798009862399585244		
+16	uplink	submission	sent	1798009862402250482		
+16	uplink	submission	read	1798009894300291418	529	
+16	uplink	submission	read	1798009924333184057	529	
+16	uplink	submission	answered	1798009924333355958	1	
+17	uplink	submission	connected	1798009925772616185		
+17	uplink	submission	handshaken	1798009926768978000		
+17	uplink	submission	sent	1798009926773228705		
+17	uplink	submission	read	1798009958453778782	529	
+17	uplink	submission	read	1798009988461427721	529	
+17	uplink	submission	answered	1798009988461526483	1	
+18	uplink	submission	connected	1798009989999048532		
+18	uplink	submission	handshaken	1798009990857673911		
+18	uplink	submission	sent	1798009990859845533		
+18	uplink	submission	read	1798010022590351608	529	
+18	uplink	submission	read	1798010052558875209	529	
+18	uplink	submission	answered	1798010052559009888	1	
+19	uplink	submission	connected	1798010054805884532		
+19	uplink	submission	handshaken	1798010055582400352		
+19	uplink	submission	sent	1798010055585269836		
+19	uplink	submission	read	1798010087165558382	529	
+19	uplink	submission	read	1798010117151923754	529	
+19	uplink	submission	answered	1798010117152049431	1	
+20	uplink	submission	connected	1798010118796120296		
+20	uplink	submission	handshaken	1798010119903675119		
+20	uplink	submission	sent	1798010119905552670		
+20	uplink	submission	read	1798010152347413287	529	
+20	uplink	submission	read	1798010182369943194	529	
+20	uplink	submission	answered	1798010182370028361	1	
+21	uplink	submission	connected	1798010183878560195		
+21	uplink	submission	handshaken	1798010184641618032		
+21	uplink	submission	sent	1798010184644203536		
+21	uplink	submission	read	1798010216267811920	529	
+21	uplink	submission	read	1798010246263777528	529	
+21	uplink	submission	answered	1798010246264043580	1	
+22	uplink	submission	connected	1798010248238857543		
+22	uplink	submission	handshaken	1798010249856184848		
+22	uplink	submission	sent	1798010249858701289		
+22	uplink	submission	read	1798010282017017704	529	
+22	uplink	submission	error	1798010402900110545		the answer: the record is short of its length
+23	uplink	submission	connected	1798010404298346756		
+23	uplink	submission	handshaken	1798010405218732380		
+23	uplink	submission	sent	1798010405226490255		
+23	uplink	submission	read	1798010437094225131	529	
+23	uplink	submission	read	1798010467097740482	529	
+23	uplink	submission	answered	1798010467871627517	1	
+24	uplink	submission	connected	1798010473152620116		
+24	uplink	submission	handshaken	1798010474374572635		
+24	uplink	submission	sent	1798010474376591162		
+24	uplink	submission	read	1798010505720788037	529	
+24	uplink	submission	read	1798010535710358646	529	
+24	uplink	submission	answered	1798010535710805899	1	
+25	uplink	submission	connected	1798010537205633748		
+25	uplink	submission	handshaken	1798010538193601476		
+25	uplink	submission	sent	1798010538196449214		
+25	uplink	submission	read	1798010569869264300	529	
+25	uplink	submission	read	1798010599879420033	529	
+25	uplink	submission	answered	1798010599879646438	1	
+26	uplink	submission	connected	1798010643347314809		
+26	uplink	submission	handshaken	1798010644121633793		
+26	uplink	submission	sent	1798010644124011957		
+26	uplink	submission	read	1798010675578969518	529	
+26	uplink	submission	read	1798010705609962477	529	
+26	uplink	submission	answered	1798010705610284891	1	
+27	uplink	submission	connected	1798010707152195694		
+27	uplink	submission	handshaken	1798010708000608164		
+27	uplink	submission	sent	1798010708003319983		
+27	uplink	submission	read	1798010739774815148	529	
+27	uplink	submission	read	1798010769822559589	529	
+27	uplink	submission	answered	1798010769823007250	1	
+28	uplink	submission	connected	1798010771274113911		
+28	uplink	submission	handshaken	1798010771917633435		
+28	uplink	submission	sent	1798010771920315559		
+28	uplink	submission	read	1798010803437190900	529	
+28	uplink	submission	read	1798010833434307295	529	
+28	uplink	submission	answered	1798010833434733202	1	
+29	uplink	submission	connected	1798010834728507269		
+29	uplink	submission	handshaken	1798010835507648970		
+29	uplink	submission	sent	1798010835510365436		
+29	uplink	submission	read	1798010867262112889	529	
+29	uplink	submission	read	1798010897258865231	529	
+29	uplink	submission	answered	1798010897259412273	1	

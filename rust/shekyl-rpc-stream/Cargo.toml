@@ -38,7 +38,14 @@ shekyl-wire = { path = "../shekyl-wire" }
 hex = "0.4"
 # `test-util`: the stall tests pause time. A drain is spaced across the
 # stall bound, and a quiet transport is not.
-tokio = { version = "1", default-features = false, features = ["io-util", "macros", "rt", "time", "test-util"] }
+# `net`: RT-P11's driver (examples/rt_p11_progress_gaps.rs) runs the stream
+# over real TCP connections.
+tokio = { version = "1", default-features = false, features = ["io-util", "macros", "net", "rt", "time", "test-util"] }
+
+# RT-P11's driver: its request head has unit tests.
+[[example]]
+name = "rt_p11_progress_gaps"
+test = true
 
 [lints]
 workspace = true

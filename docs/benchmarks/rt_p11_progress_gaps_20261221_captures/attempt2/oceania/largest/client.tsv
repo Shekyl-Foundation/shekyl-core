@@ -1,0 +1,182 @@
+# start	1798008085552536668
+sample	leg	kind	event	at_ns	bytes	note
+0	oceania	ordinary	connected	1798008087510334341		
+0	oceania	ordinary	handshaken	1798008088469322323		
+0	oceania	ordinary	sent	1798008088471966127		
+0	oceania	ordinary	read	1798008121086034649	529	
+0	oceania	ordinary	read	1798008151112334705	529	
+0	oceania	ordinary	answered	1798008151112392140	1	
+1	oceania	ordinary	connected	1798008153263788049		
+1	oceania	ordinary	handshaken	1798008154406837620		
+1	oceania	ordinary	sent	1798008154409115609		
+1	oceania	ordinary	read	1798008187297335110	529	
+1	oceania	ordinary	read	1798008217313639287	529	
+1	oceania	ordinary	answered	1798008217313683295	1	
+2	oceania	ordinary	connected	1798008219993830974		
+2	oceania	ordinary	handshaken	1798008221309754688		
+2	oceania	ordinary	sent	1798008221311796489		
+2	oceania	ordinary	read	1798008254802401892	529	
+2	oceania	ordinary	read	1798008284808109947	529	
+2	oceania	ordinary	answered	1798008284808163315	1	
+3	oceania	ordinary	connected	1798008287064829510		
+3	oceania	ordinary	handshaken	1798008288296183039		
+3	oceania	ordinary	sent	1798008288297972366		
+3	oceania	ordinary	read	1798008322346806050	529	
+3	oceania	ordinary	read	1798008352337965269	529	
+3	oceania	ordinary	answered	1798008352338016727	1	
+4	oceania	ordinary	connected	1798008354374307821		
+4	oceania	ordinary	handshaken	1798008355514904578		
+4	oceania	ordinary	sent	1798008355515960564		
+4	oceania	ordinary	read	1798008388217239798	529	
+4	oceania	ordinary	read	1798008418222685914	529	
+4	oceania	ordinary	answered	1798008418222747410	1	
+5	oceania	ordinary	connected	1798008420987887501		
+5	oceania	ordinary	handshaken	1798008422154685703		
+5	oceania	ordinary	sent	1798008422158504497		
+5	oceania	ordinary	read	1798008454846586333	529	
+5	oceania	ordinary	read	1798008484861340438	529	
+5	oceania	ordinary	answered	1798008484861391339	1	
+6	oceania	ordinary	connected	1798008486817560019		
+6	oceania	ordinary	handshaken	1798008487986932615		
+6	oceania	ordinary	sent	1798008487989023780		
+6	oceania	ordinary	read	1798008521004603254	529	
+6	oceania	ordinary	read	1798008551062042130	529	
+6	oceania	ordinary	answered	1798008551062118175	1	
+7	oceania	ordinary	connected	1798008553513706459		
+7	oceania	ordinary	handshaken	1798008554980383209		
+7	oceania	ordinary	sent	1798008554982102052		
+7	oceania	ordinary	read	1798008588104480159	529	
+7	oceania	ordinary	read	1798008618119516551	529	
+7	oceania	ordinary	answered	1798008618119569738	1	
+8	oceania	ordinary	connected	1798008620092531276		
+8	oceania	ordinary	handshaken	1798008621480493752		
+8	oceania	ordinary	sent	1798008621482845149		
+8	oceania	ordinary	read	1798008654267119778	529	
+8	oceania	ordinary	read	1798008684285878568	529	
+8	oceania	ordinary	answered	1798008684285924260	1	
+9	oceania	ordinary	connected	1798008686259689915		
+9	oceania	ordinary	handshaken	1798008687462519847		
+9	oceania	ordinary	sent	1798008687464528475		
+9	oceania	ordinary	read	1798008720194191636	529	
+9	oceania	ordinary	read	1798008750196481451	529	
+9	oceania	ordinary	answered	1798008750196543357	1	
+10	oceania	ordinary	connected	1798008752389096920		
+10	oceania	ordinary	handshaken	1798008753607851893		
+10	oceania	ordinary	sent	1798008753610008559		
+10	oceania	ordinary	read	1798008786098183185	529	
+10	oceania	ordinary	read	1798008816086346171	529	
+10	oceania	ordinary	answered	1798008816086394421	1	
+11	oceania	ordinary	connected	1798008819259413812		
+11	oceania	ordinary	handshaken	1798008820787547737		
+11	oceania	ordinary	sent	1798008820789677310		
+11	oceania	ordinary	read	1798008853700742018	529	
+11	oceania	ordinary	read	1798008883773826232	529	
+11	oceania	ordinary	answered	1798008883773902179	1	
+12	oceania	ordinary	connected	1798008886309748125		
+12	oceania	ordinary	handshaken	1798008887316007129		
+12	oceania	ordinary	sent	1798008887321424962		
+12	oceania	ordinary	read	1798008919971371977	529	
+12	oceania	ordinary	read	1798008949776988385	529	
+12	oceania	ordinary	answered	1798008949777041801	1	
+13	oceania	ordinary	connected	1798008951907756408		
+13	oceania	ordinary	handshaken	1798008953300699096		
+13	oceania	ordinary	sent	1798008953302782386		
+13	oceania	ordinary	read	1798008985901170646	529	
+13	oceania	ordinary	read	1798009015911314935	529	
+13	oceania	ordinary	answered	1798009015911376037	1	
+14	oceania	ordinary	connected	1798009018540595012		
+14	oceania	ordinary	handshaken	1798009019624160214		
+14	oceania	ordinary	sent	1798009019625409811		
+14	oceania	ordinary	read	1798009052449914894	529	
+14	oceania	ordinary	read	1798009082432628629	529	
+14	oceania	ordinary	answered	1798009082432688481	1	
+15	oceania	ordinary	connected	1798009084821118527		
+15	oceania	ordinary	handshaken	1798009085799236131		
+15	oceania	ordinary	sent	1798009085801146500		
+15	oceania	ordinary	read	1798009118528015906	529	
+15	oceania	ordinary	read	1798009148618147552	529	
+15	oceania	ordinary	answered	1798009148618190112	1	
+16	oceania	ordinary	connected	1798009150963718581		
+16	oceania	ordinary	handshaken	1798009152009680912		
+16	oceania	ordinary	sent	1798009152011992500		
+16	oceania	ordinary	read	1798009184850206850	529	
+16	oceania	ordinary	read	1798009215094701933	1058	
+16	oceania	ordinary	answered	1798009215094761934	1	
+17	oceania	ordinary	connected	1798009217790437569		
+17	oceania	ordinary	handshaken	1798009219275986738		
+17	oceania	ordinary	sent	1798009219277710478		
+17	oceania	ordinary	read	1798009252223527151	529	
+17	oceania	ordinary	read	1798009282227896684	529	
+17	oceania	ordinary	answered	1798009282227946953	1	
+18	oceania	ordinary	connected	1798009284175201326		
+18	oceania	ordinary	handshaken	1798009285326779432		
+18	oceania	ordinary	sent	1798009285328825109		
+18	oceania	ordinary	read	1798009317973791511	529	
+18	oceania	ordinary	read	1798009347975133614	529	
+18	oceania	ordinary	answered	1798009347975192034	1	
+19	oceania	ordinary	connected	1798009350701137846		
+19	oceania	ordinary	handshaken	1798009352188738036		
+19	oceania	ordinary	sent	1798009352190641101		
+19	oceania	ordinary	read	1798009385332706235	529	
+19	oceania	ordinary	read	1798009415335418649	529	
+19	oceania	ordinary	answered	1798009415335474450	1	
+20	oceania	ordinary	connected	1798009418031311471		
+20	oceania	ordinary	handshaken	1798009419431598311		
+20	oceania	ordinary	sent	1798009419432628469		
+20	oceania	ordinary	read	1798009452571337879	529	
+20	oceania	ordinary	read	1798009482638214765	529	
+20	oceania	ordinary	answered	1798009482638261345	1	
+21	oceania	ordinary	connected	1798009484730963803		
+21	oceania	ordinary	handshaken	1798009485905208121		
+21	oceania	ordinary	sent	1798009485906148883		
+21	oceania	ordinary	read	1798009518864190091	529	
+21	oceania	ordinary	read	1798009548833882474	529	
+21	oceania	ordinary	answered	1798009548833939634	1	
+22	oceania	ordinary	connected	1798009550981323911		
+22	oceania	ordinary	handshaken	1798009552058296131		
+22	oceania	ordinary	sent	1798009552060444663		
+22	oceania	ordinary	read	1798009584784277783	529	
+22	oceania	ordinary	read	1798009614786203596	529	
+22	oceania	ordinary	answered	1798009614786254124	1	
+23	oceania	ordinary	connected	1798009617966637670		
+23	oceania	ordinary	handshaken	1798009619133763832		
+23	oceania	ordinary	sent	1798009619135810105		
+23	oceania	ordinary	read	1798009652333928847	529	
+23	oceania	ordinary	read	1798009682330634200	529	
+23	oceania	ordinary	answered	1798009682330693634	1	
+24	oceania	ordinary	connected	1798009684192420077		
+24	oceania	ordinary	handshaken	1798009685197410656		
+24	oceania	ordinary	sent	1798009685199575637		
+24	oceania	ordinary	read	1798009717791769097	529	
+24	oceania	ordinary	read	1798009747751247647	529	
+24	oceania	ordinary	answered	1798009747751306250	1	
+25	oceania	ordinary	connected	1798009750776388403		
+25	oceania	ordinary	handshaken	1798009752152855843		
+25	oceania	ordinary	sent	1798009752154752594		
+25	oceania	ordinary	read	1798009784765723899	529	
+25	oceania	ordinary	read	1798009814762585356	529	
+25	oceania	ordinary	answered	1798009814762643418	1	
+26	oceania	ordinary	connected	1798009817418512826		
+26	oceania	ordinary	handshaken	1798009818552346282		
+26	oceania	ordinary	sent	1798009818554357897		
+26	oceania	ordinary	read	1798009851438113142	529	
+26	oceania	ordinary	read	1798009881458954226	529	
+26	oceania	ordinary	answered	1798009881459020762	1	
+27	oceania	ordinary	connected	1798009884300492771		
+27	oceania	ordinary	handshaken	1798009885998767057		
+27	oceania	ordinary	sent	1798009885999907355		
+27	oceania	ordinary	read	1798009920030328682	529	
+27	oceania	ordinary	read	1798009949946491994	529	
+27	oceania	ordinary	answered	1798009949946542867	1	
+28	oceania	ordinary	connected	1798009951867561788		
+28	oceania	ordinary	handshaken	1798009952812980683		
+28	oceania	ordinary	sent	1798009952814790127		
+28	oceania	ordinary	read	1798009985400305565	529	
+28	oceania	ordinary	read	1798010015401405940	529	
+28	oceania	ordinary	answered	1798010015401468940	1	
+29	oceania	ordinary	connected	1798010017810565085		
+29	oceania	ordinary	handshaken	1798010018935276298		
+29	oceania	ordinary	sent	1798010018937709808		
+29	oceania	ordinary	read	1798010051660171908	529	
+29	oceania	ordinary	read	1798010081676928864	529	
+29	oceania	ordinary	answered	1798010081676974553	1	

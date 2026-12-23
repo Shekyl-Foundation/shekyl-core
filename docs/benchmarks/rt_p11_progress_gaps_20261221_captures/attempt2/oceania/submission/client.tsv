@@ -1,0 +1,182 @@
+# start	1798006084588851145
+sample	leg	kind	event	at_ns	bytes	note
+0	oceania	submission	connected	1798006088657370105		
+0	oceania	submission	handshaken	1798006089655370347		
+0	oceania	submission	sent	1798006089658906473		
+0	oceania	submission	read	1798006122011620549	529	
+0	oceania	submission	read	1798006152007107476	529	
+0	oceania	submission	answered	1798006152007170379	1	
+1	oceania	submission	connected	1798006154133355484		
+1	oceania	submission	handshaken	1798006155125137994		
+1	oceania	submission	sent	1798006155126541890		
+1	oceania	submission	read	1798006187724341667	529	
+1	oceania	submission	read	1798006217717971297	529	
+1	oceania	submission	answered	1798006217718021884	1	
+2	oceania	submission	connected	1798006219798186696		
+2	oceania	submission	handshaken	1798006221146929165		
+2	oceania	submission	sent	1798006221148732572		
+2	oceania	submission	read	1798006254110865228	529	
+2	oceania	submission	read	1798006284109699491	529	
+2	oceania	submission	answered	1798006284109757141	1	
+3	oceania	submission	connected	1798006291522658976		
+3	oceania	submission	handshaken	1798006292654910529		
+3	oceania	submission	sent	1798006292656003564		
+3	oceania	submission	read	1798006325026488738	529	
+3	oceania	submission	read	1798006355036256752	529	
+3	oceania	submission	answered	1798006355036301907	1	
+4	oceania	submission	connected	1798006357181678173		
+4	oceania	submission	handshaken	1798006358314107133		
+4	oceania	submission	sent	1798006358315210039		
+4	oceania	submission	read	1798006390963239416	529	
+4	oceania	submission	read	1798006420973165298	529	
+4	oceania	submission	answered	1798006420973220054	1	
+5	oceania	submission	connected	1798006422784203121		
+5	oceania	submission	handshaken	1798006424376464985		
+5	oceania	submission	sent	1798006424378773437		
+5	oceania	submission	read	1798006469608658621	529	
+5	oceania	submission	read	1798006499597213646	529	
+5	oceania	submission	answered	1798006499597265575	1	
+6	oceania	submission	connected	1798006501702894495		
+6	oceania	submission	handshaken	1798006502667515964		
+6	oceania	submission	sent	1798006502668914992		
+6	oceania	submission	read	1798006536038191584	529	
+6	oceania	submission	read	1798006565327772063	1058	
+6	oceania	submission	answered	1798006565327824377	1	
+7	oceania	submission	connected	1798006567565379534		
+7	oceania	submission	handshaken	1798006568604375742		
+7	oceania	submission	sent	1798006568606683008		
+7	oceania	submission	read	1798006600921557148	529	
+7	oceania	submission	read	1798006630911382499	529	
+7	oceania	submission	answered	1798006630911432551	1	
+8	oceania	submission	connected	1798006632883455462		
+8	oceania	submission	handshaken	1798006634282027120		
+8	oceania	submission	sent	1798006634285313409		
+8	oceania	submission	read	1798006666878388500	529	
+8	oceania	submission	read	1798006696869682781	529	
+8	oceania	submission	answered	1798006696869731584	1	
+9	oceania	submission	connected	1798006699084738787		
+9	oceania	submission	handshaken	1798006700095156988		
+9	oceania	submission	sent	1798006700097629918		
+9	oceania	submission	read	1798006732607846312	529	
+9	oceania	submission	read	1798006762611491359	529	
+9	oceania	submission	answered	1798006762611569274	1	
+10	oceania	submission	connected	1798006764598997437		
+10	oceania	submission	handshaken	1798006765738236129		
+10	oceania	submission	sent	1798006765740487333		
+10	oceania	submission	read	1798006798307678344	529	
+10	oceania	submission	read	1798006828301713230	529	
+10	oceania	submission	answered	1798006828301762303	1	
+11	oceania	submission	connected	1798006830600688303		
+11	oceania	submission	handshaken	1798006831692615153		
+11	oceania	submission	sent	1798006831693708718		
+11	oceania	submission	read	1798006863857618842	529	
+11	oceania	submission	read	1798006893869288993	529	
+11	oceania	submission	answered	1798006893869334160	1	
+12	oceania	submission	connected	1798006895720475626		
+12	oceania	submission	handshaken	1798006896964382872		
+12	oceania	submission	sent	1798006896966475072		
+12	oceania	submission	read	1798006929216175556	529	
+12	oceania	submission	read	1798006959200896863	529	
+12	oceania	submission	answered	1798006959200954647	1	
+13	oceania	submission	connected	1798006961286210314		
+13	oceania	submission	handshaken	1798006962762843088		
+13	oceania	submission	sent	1798006962763883247		
+13	oceania	submission	read	1798006995152430046	529	
+13	oceania	submission	read	1798007025154373034	529	
+13	oceania	submission	answered	1798007025154420266	1	
+14	oceania	submission	connected	1798007027395397241		
+14	oceania	submission	handshaken	1798007028584300457		
+14	oceania	submission	sent	1798007028586318192		
+14	oceania	submission	read	1798007061207320782	529	
+14	oceania	submission	read	1798007091196555905	529	
+14	oceania	submission	answered	1798007091196601757	1	
+15	oceania	submission	connected	1798007093617025846		
+15	oceania	submission	handshaken	1798007094576142046		
+15	oceania	submission	sent	1798007094578026279		
+15	oceania	submission	read	1798007127274883154	529	
+15	oceania	submission	read	1798007157073991354	529	
+15	oceania	submission	answered	1798007157074088444	1	
+16	oceania	submission	connected	1798007159622572696		
+16	oceania	submission	handshaken	1798007160910544885		
+16	oceania	submission	sent	1798007160912777385		
+16	oceania	submission	read	1798007193712692869	529	
+16	oceania	submission	read	1798007223738412000	529	
+16	oceania	submission	answered	1798007223738477423	1	
+17	oceania	submission	connected	1798007225969561526		
+17	oceania	submission	handshaken	1798007227349548711		
+17	oceania	submission	sent	1798007227351699659		
+17	oceania	submission	read	1798007260311489563	529	
+17	oceania	submission	read	1798007290309900716	529	
+17	oceania	submission	answered	1798007290309958740	1	
+18	oceania	submission	connected	1798007293034221592		
+18	oceania	submission	handshaken	1798007294582627624		
+18	oceania	submission	sent	1798007294583847683		
+18	oceania	submission	read	1798007327682714182	529	
+18	oceania	submission	read	1798007357810219556	1058	
+18	oceania	submission	answered	1798007357810264849	1	
+19	oceania	submission	connected	1798007359596961905		
+19	oceania	submission	handshaken	1798007360664268999		
+19	oceania	submission	sent	1798007360667397300		
+19	oceania	submission	read	1798007392925708216	529	
+19	oceania	submission	read	1798007422939705500	529	
+19	oceania	submission	answered	1798007422939777346	1	
+20	oceania	submission	connected	1798007425306964911		
+20	oceania	submission	handshaken	1798007426469612431		
+20	oceania	submission	sent	1798007426472127340		
+20	oceania	submission	read	1798007459207393571	529	
+20	oceania	submission	read	1798007489185584894	529	
+20	oceania	submission	answered	1798007489185632497	1	
+21	oceania	submission	connected	1798007491178540660		
+21	oceania	submission	handshaken	1798007492226046392		
+21	oceania	submission	sent	1798007492228494840		
+21	oceania	submission	read	1798007524801184571	529	
+21	oceania	submission	read	1798007554802638027	529	
+21	oceania	submission	answered	1798007554802695410	1	
+22	oceania	submission	connected	1798007557113437846		
+22	oceania	submission	handshaken	1798007558272965640		
+22	oceania	submission	sent	1798007558275336967		
+22	oceania	submission	read	1798007590610870561	529	
+22	oceania	submission	read	1798007620633491370	529	
+22	oceania	submission	answered	1798007620633553407	1	
+23	oceania	submission	connected	1798007623105860177		
+23	oceania	submission	handshaken	1798007624240991156		
+23	oceania	submission	sent	1798007624242034763		
+23	oceania	submission	read	1798007656839207656	529	
+23	oceania	submission	read	1798007686843284131	529	
+23	oceania	submission	answered	1798007686843331465	1	
+24	oceania	submission	connected	1798007689024730667		
+24	oceania	submission	handshaken	1798007690486345345		
+24	oceania	submission	sent	1798007690488533494		
+24	oceania	submission	read	1798007723338151515	529	
+24	oceania	submission	read	1798007753351906750	529	
+24	oceania	submission	answered	1798007753351956445	1	
+25	oceania	submission	connected	1798007755896926784		
+25	oceania	submission	handshaken	1798007757366573059		
+25	oceania	submission	sent	1798007757369343632		
+25	oceania	submission	read	1798007790386321096	529	
+25	oceania	submission	read	1798007820346895052	529	
+25	oceania	submission	answered	1798007820346948142	1	
+26	oceania	submission	connected	1798007823446273277		
+26	oceania	submission	handshaken	1798007824871611885		
+26	oceania	submission	sent	1798007824873724461		
+26	oceania	submission	read	1798007858127297212	529	
+26	oceania	submission	read	1798007888113283730	529	
+26	oceania	submission	answered	1798007888113330219	1	
+27	oceania	submission	connected	1798007890592841826		
+27	oceania	submission	handshaken	1798007891727411665		
+27	oceania	submission	sent	1798007891728501922		
+27	oceania	submission	read	1798007924160727332	529	
+27	oceania	submission	read	1798007954120349233	529	
+27	oceania	submission	answered	1798007954120399807	1	
+28	oceania	submission	connected	1798007956378675952		
+28	oceania	submission	handshaken	1798007957508021549		
+28	oceania	submission	sent	1798007957509136457		
+28	oceania	submission	read	1798007989780786142	529	
+28	oceania	submission	read	1798008019780279287	529	
+28	oceania	submission	answered	1798008019780331117	1	
+29	oceania	submission	connected	1798008022323565144		
+29	oceania	submission	handshaken	1798008023291207915		
+29	oceania	submission	sent	1798008023293326307		
+29	oceania	submission	read	1798008055563257128	529	
+29	oceania	submission	read	1798008085549321425	529	
+29	oceania	submission	answered	1798008085549386603	1	

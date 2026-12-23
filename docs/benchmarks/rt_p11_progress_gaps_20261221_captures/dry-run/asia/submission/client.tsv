@@ -1,0 +1,10 @@
+# start	1797994474873350968
+sample	leg	kind	event	at_ns	bytes	note
+0	asia	submission	connected	1797994477272816359		
+0	asia	submission	handshaken	1797994478348886840		
+0	asia	submission	sent	1797994478350401922		
+0	asia	submission	read	1797994510945080769	529	
+0	asia	submission	read	1797994540941518851	529	
+0	asia	submission	read	1797994570933061323	529	
+0	asia	submission	read	1797994600925487091	529	
+0	asia	submission	answered	1797994600925538911	3	
