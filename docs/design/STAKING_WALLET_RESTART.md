@@ -79,17 +79,25 @@ never was. A launch staked; it did not reopen the stake it had made.
   **RULED (Rick, 2026-12-16).** Both are a goal of the alpha.14 cut:
   staking ships on every platform the wallet does.
 
-  **RULED (Rick, 2026-12-23).** On Windows the server listens on this
-  account's pipe for the network (§2.3), built first. The task, its stop
-  and its install wait until the staking service's design round rules
-  where the wallet runs. If they go ahead, these stand:
-  - The task repeats every minute with `IgnoreNew`, and a stop disables
-    the task before it stops the wallet.
+  **RULED (Rick, 2026-12-23).** The staking service's design round may
+  replace the wallet as the staker, so until it rules where staking runs,
+  only what every design needs is built. On Windows that is the server's
+  owner-only listener on this account's pipe for the network (§2.3): a
+  standalone wallet server needs it whether or not it stakes. The stop
+  without a console, the macOS agent, the Windows task, their install
+  words and the upgrade are held.
+
+  **RULED AND HELD (Rick, 2026-12-23).** Nothing below is built. Each
+  stands if the per-user task goes ahead:
   - The task has one action. Its start runs every check
     `--config-verify` runs before it binds, with a test for each
-    refusal.
+    refusal. Two actions, a verify and then a start, cannot hold that
+    order: Task Scheduler ran a task's second action 70 ms after its
+    first exited with a failure status, and the task's result was the
+    second's (measured on a Windows Server 2025 host, 2026-12-23).
   - The installer stops the wallet through the Restart Manager and never
-    restarts it that way: the task's repetition restarts the wallet.
+    restarts it that way: the task's repetition (SWR-Q4) restarts the
+    wallet.
   - The task is registered with `schtasks.exe /XML`, by its absolute
     path in `System32`, and read back.
   - The GUI refuses a wallet the task holds, in new words.
@@ -149,12 +157,18 @@ never was. A launch staked; it did not reopen the stake it had made.
   wallet is a per-user scheduled task, never a service
   ([`WINDOWS_WALLET_SUPPORT.md`](WINDOWS_WALLET_SUPPORT.md) WP-D7), and
   Task Scheduler's restart on failure does not restart a task whose
-  program exits with a failure status (measured on a Windows Server 2025
-  host, 2026-12-23). The task's repetition (SWR-Q1, 2026-12-23) is what
-  starts it again, and its last result and the log file are the signal.
-  On macOS, launchd has no "give up after N" (`KeepAlive` restarts
-  forever, throttled), so the signal there is the exit code and its log
-  line.
+  program exits with a failure status: tasks that exited 4 and 130 each
+  ran once and were not started again in four minutes (measured on a
+  Windows Server 2025 host, 2026-12-23). On macOS, launchd has no "give
+  up after N" (`KeepAlive` restarts forever, throttled), so the signal
+  there is the exit code and its log line.
+
+  **RULED AND HELD (Rick, 2026-12-23).** Not built; it stands if the
+  per-user task goes ahead (SWR-Q1, 2026-12-23). The task repeats every
+  minute with `IgnoreNew`, so a wallet that exited is started again
+  within a minute and a running one is left alone, and a stop disables
+  the task before it stops the wallet, so the repetition does not start
+  it again. The task's last result and the log file are the signal.
 - **SWR-Q5 — what the user is told.** A staking wallet that is closed
   says nothing, because nothing of it runs. How the user learns that
   their stake is not being served (rule 82): at the next open, from the
@@ -199,8 +213,8 @@ never was. A launch staked; it did not reopen the stake it had made.
 
 ## 2.2 As built (macOS)
 
-Not built: the launchd agent waits on the staking service's design round
-(SWR-Q1, 2026-12-23).
+Not built: the launchd agent is held until the staking service's design
+round rules where staking runs (SWR-Q1, 2026-12-23).
 
 ## 2.3 As built (Windows): the listener
 
@@ -230,8 +244,9 @@ Not built: the launchd agent waits on the staking service's design round
   record on every call, so a restarted server is reached on its new pipe,
   refuses another sign-in session's record without dialling, and opens
   the pipe through the peer check before a byte is written.
-- **Not built yet:** the task, a stop without a console, the install
-  words and the upgrade (SWR-Q1, 2026-12-23).
+- **Held:** the task, a stop without a console, the install words and
+  the upgrade, until the staking service's design round rules where
+  staking runs (SWR-Q1, 2026-12-23).
 
 ## 3. Out of scope
 
