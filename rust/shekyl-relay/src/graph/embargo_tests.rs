@@ -1686,22 +1686,53 @@ fn a_queue_at_its_total_takes_no_new_source() {
 }
 
 /// A stem that already waits for its lane is not queued a second time: a
-/// verdict and a failed write can both report the same stem, and a second
-/// entry would use up the bound and be offered to the lane twice.
+/// verdict and a failed write can both report the same stem. A second
+/// entry would use up its source's bound, and at the bound a stem that
+/// already waits would be turned away as a newcomer and take the fire
+/// path while it still held its place.
 ///
-/// Red edit: drop the "already queued" check in `wait_stem`.
+/// Red edit: drop the "already queued" check in `wait_stem`. The source's
+/// count goes one past what it has waiting, and at its bound the stem
+/// that waits is fired.
 #[test]
 fn a_stem_that_already_waits_takes_one_place_in_its_queue() {
     let mut rng = SplitMix64::new(0xF2);
     let mut z = lane_zone(&[1, 2], &mut rng);
     z.set_node_sync(NodeSync::Synchronised, 0);
     let lane = z.stem_slots()[0].expect("a slot");
-    let waiting = tx(1);
-    for at in [0, 10] {
-        let work = z.wait_stem(&stem_of(&waiting, lane, Some(id(9))), at, &mut rng);
+    let source = Some(id(9));
+    let bound = z.source_bound(lane);
+    // The source fills its bound, and its first stem is reported again.
+    for n in 0..bound {
+        let work = z.wait_stem(&stem_of(&numbered(n), lane, source), 0, &mut rng);
         assert!(work.stems.is_empty() && work.published.is_empty());
     }
-    assert_eq!(z.waiting_for(lane), 1, "one place, however often it waits");
+    let work = z.wait_stem(&stem_of(&numbered(0), lane, source), 10, &mut rng);
+    assert!(
+        work.stems.is_empty() && work.published.is_empty(),
+        "a stem that already waits was turned away as a newcomer: {work:?}"
+    );
+    assert_eq!(
+        z.waiting_for(lane),
+        bound,
+        "one place, however often it waits"
+    );
+    // The lane takes it once: the source's next is its second stem.
+    assert_eq!(
+        z.next_waiting(lane).map(|next| next.tx),
+        Some(numbered(0).0)
+    );
+    z.lane_took(lane, &numbered(0).0);
+    assert_eq!(
+        z.next_waiting(lane).map(|next| next.tx),
+        Some(numbered(1).0)
+    );
+    // And one place came free with it, no more: one newcomer waits, the
+    // next is past the bound.
+    let work = z.wait_stem(&stem_of(&numbered(bound), lane, source), 20, &mut rng);
+    assert!(work.stems.is_empty() && work.published.is_empty());
+    let work = z.wait_stem(&stem_of(&numbered(bound + 1), lane, source), 20, &mut rng);
+    assert_eq!(work.stems.len() + work.published.len(), 1);
 }
 
 /// **Within one source, first in, first out.** A transaction that
