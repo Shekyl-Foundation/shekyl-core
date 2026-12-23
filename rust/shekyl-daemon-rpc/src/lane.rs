@@ -18,7 +18,7 @@
 //! A lane runs its jobs one at a time, in the order sent. Closing a lane
 //! lets the thread finish the job it is in and every job queued by the time
 //! it next looks, including a stop a running job detaches as it ends. After
-//! the thread has left, [`Lane::run`] answers [`FactsFault::NotReady`] and
+//! the thread has left, [`Lane::run`] answers [`LaneFault::Ended`] and
 //! [`Lane::detach`] runs its job on the caller: that job is a miner's stop,
 //! and shutdown is the only caller left to run it.
 //!

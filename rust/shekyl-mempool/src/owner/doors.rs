@@ -77,7 +77,7 @@ pub(super) struct Offer {
 #[must_use = "an answer not awaited is dropped unread"]
 pub struct Awaited<T> {
     wait: futures_channel::oneshot::Receiver<T>,
-    /// A value taken by [`Self::answered_now`]. A later wait returns it.
+    /// A value taken by `answered_now` (a test seam). A later wait returns it.
     /// Observing the answer does not consume it.
     held: Option<T>,
     /// The sender dropped, or a wait already delivered the value.
