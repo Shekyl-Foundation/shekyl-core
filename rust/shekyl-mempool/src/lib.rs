@@ -46,6 +46,8 @@
 mod block;
 #[cfg(feature = "pool")]
 mod committed;
+
+pub mod departure;
 #[cfg(feature = "pool")]
 mod door;
 #[cfg(feature = "pool")]
@@ -73,6 +75,8 @@ mod view;
 pub use block::Offers;
 #[cfg(feature = "pool")]
 pub use committed::{CommittedBlock, TipChange};
+
+pub use departure::Departure;
 #[cfg(feature = "pool")]
 pub use door::{judge, stateless, AtTip, DoorFault, Judged, Kept};
 #[cfg(feature = "pool")]

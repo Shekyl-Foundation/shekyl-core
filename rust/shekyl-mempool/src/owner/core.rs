@@ -58,6 +58,7 @@ use super::reading::{
     ShownAnswer, TipDone, Wall,
 };
 use super::relayed::InFlight;
+use crate::departure::Departure;
 use crate::door::{stateless, AtTip, DoorFault};
 use crate::pool::{Pool, ReadScope};
 use crate::relay::shown;
@@ -491,7 +492,10 @@ impl Owner {
         if !evicted.is_empty() {
             self.touched();
             (self.events)(PoolEvent::Departed(
-                evicted.iter().map(|(id, _)| *id).collect(),
+                evicted
+                    .iter()
+                    .map(|(id, why)| (*id, Departure::of_evicted(*why)))
+                    .collect(),
             ));
         }
         EvictAnswer::Evicted(evicted)
@@ -507,7 +511,9 @@ impl Owner {
             .collect();
         if !gone.is_empty() {
             self.touched();
-            (self.events)(PoolEvent::Departed(gone.clone()));
+            (self.events)(PoolEvent::Departed(
+                gone.iter().map(|id| (*id, Departure::Flushed)).collect(),
+            ));
         }
         gone
     }

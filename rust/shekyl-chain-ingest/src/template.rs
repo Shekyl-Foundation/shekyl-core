@@ -53,7 +53,7 @@ use shekyl_chain_store::store::{ReadSnapshot, SnapshotView, StoreBundleView, Sto
 use shekyl_crypto_pq::TxKey;
 use shekyl_economics::EconomicParams;
 use shekyl_mempool::owner::{EvictAnswer, NodeDoor, ShownAnswer};
-use shekyl_mempool::{select_shown, Evicted};
+use shekyl_mempool::select_shown;
 use shekyl_miner::{Job, ListedBody};
 use shekyl_types::{BlockHash, SectionRoot, Timestamp, TxHash};
 use shekyl_wire::transaction::COINBASE_RESERVE;
@@ -78,8 +78,6 @@ pub(crate) struct Produced {
     /// The built coinbase's weight. The fill priced the listing at
     /// [`COINBASE_RESERVE`], which is at least this.
     pub(crate) coinbase_weight: u64,
-    /// What CEN-M10 took from the pool after the selection.
-    pub(crate) evicted: Vec<(TxHash, Evicted)>,
     /// The block's bundle section, when it admits any: what the header's
     /// root commits.
     pub(crate) section: Option<PostedSection>,
@@ -193,7 +191,6 @@ pub(crate) fn produce(
     let Listing {
         bodies: listed,
         summaries,
-        evicted,
     } = match pool {
         None => Listing::default(),
         Some(pool) => list(snap, producer, &facts, &rule_set, pool)?,
@@ -232,7 +229,6 @@ pub(crate) fn produce(
         block_weight: template.block_weight,
         block_reward: template.block_reward,
         coinbase_weight,
-        evicted,
         section,
     })
 }
@@ -288,19 +284,18 @@ pub(crate) fn section(
     }))
 }
 
-/// The bodies the fill admits, and what CEN-M10 evicted.
+/// The bodies the fill admits.
 #[derive(Default)]
 struct Listing {
     /// In `select`'s order.
     bodies: Vec<Transaction>,
     /// Each body's id, weight and fee, in the same order.
     summaries: Vec<ListedBody>,
-    /// After the selection.
-    evicted: Vec<(TxHash, Evicted)>,
 }
 
-/// The bodies the fill admits, in `select`'s order, and what CEN-M10
-/// evicted after the selection.
+/// The bodies the fill admits, in `select`'s order. What CEN-M10 evicted
+/// after the selection the pool's owner reports itself, with why
+/// (`shekyl_mempool::Departure`).
 ///
 /// The chain snapshot is already open. The pool's owner is asked for the
 /// shown entries, if it judged them at this parent; the selection runs here
@@ -351,15 +346,15 @@ fn list(
     }
     let refused: Vec<TxHash> = selected.refused.iter().map(|(txid, _)| *txid).collect();
     let listed: Vec<TxHash> = selected.transactions.iter().map(|body| body.id).collect();
-    let evicted = match pool
+    match pool
         .evict_selected(facts.previous, refused, listed)
         .and_then(|wait| wait.recv().ok())
     {
         None => return Ok(Listing::default()),
         Some(EvictAnswer::OnAnotherTip) => return Err(NoTemplate::PoolOnAnotherTip),
         Some(EvictAnswer::BodyGone) => return Err(NoTemplate::BodyGone),
-        Some(EvictAnswer::Evicted(evicted)) => evicted,
-    };
+        Some(EvictAnswer::Evicted(_reported_by_the_owner)) => {}
+    }
     let summaries = selected
         .transactions
         .iter()
@@ -374,11 +369,7 @@ fn list(
         .into_iter()
         .map(|body| body.tx)
         .collect();
-    Ok(Listing {
-        bodies,
-        summaries,
-        evicted,
-    })
+    Ok(Listing { bodies, summaries })
 }
 
 /// One template's secrets: the coinbase's transaction key and its draw

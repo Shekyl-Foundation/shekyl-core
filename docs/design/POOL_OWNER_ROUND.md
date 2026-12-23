@@ -67,7 +67,17 @@ The RPC submit contract classifies its reply from facts read at one instant: the
 
 **The tip.** The attendant tells the owner when the tip moves and waits for the reconcile before it builds the template. The template's selection is asked of the owner and answered only if the pool was judged at that tip, which is today's rule (`pool.rs:207-210`).
 
-**Departures.** The owner emits them. No caller has to remember.
+**Departures.** The owner emits them. No caller has to remember. Each
+carries why it left (`shekyl_mempool::Departure`: mined, expired by
+reference age, an input spent by a block, below the fee floor, another
+row's refusal, evicted for the template or for weight, made room, flushed),
+and the node says what was dropped from that one event: a count per reason
+at `info`, each hash at `debug` only, so an operator's log at the default
+level never holds a list of hashes and when the pool dropped them. A mined
+transaction is not counted. The pool keeps no record of what it dropped,
+and the RPC says nothing more of a transaction it no longer holds: a send
+whose reference is too old is ended by the wallet itself (WR-Q3) (Rick,
+2026-12-23; shekyl-dev #46).
 
 **Reads.** The pool's state is internal to the owner. A read is a message on the asker's lane, answered with shared immutable data. There is no published copy (RV-5).
 
