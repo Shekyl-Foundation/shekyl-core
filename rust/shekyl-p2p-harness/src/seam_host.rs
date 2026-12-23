@@ -12,6 +12,7 @@
 
 use std::net::SocketAddr;
 use std::num::NonZeroUsize;
+use std::sync::mpsc::Receiver;
 use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::Duration;
@@ -59,8 +60,22 @@ impl SeamHost {
     }
 }
 
-/// Bind on loopback and serve one seeded handshake.
+/// What a send-over host waits for before the send its cap refuses. The
+/// refusal drops the queue's tail, so an answer still queued is lost.
+pub(crate) enum RefusalAfter {
+    /// The peer, in this process, says it has read the answers.
+    AnswersRead(Receiver<()>),
+    /// The peer is another process: [`SEND_OVER_SETTLE`].
+    Settle,
+}
+
+/// Bind on loopback and serve one seeded handshake to a peer in another
+/// process.
 pub fn serve_seam_once(seed: u64) -> Result<SeamHost, Error> {
+    serve_seam(seed, RefusalAfter::Settle)
+}
+
+pub(crate) fn serve_seam(seed: u64, refusal: RefusalAfter) -> Result<SeamHost, Error> {
     let plan = script(seed)?;
     let engine = EngineService::start(MonotonicClock::new());
     let pool = runtime(
@@ -89,7 +104,7 @@ pub fn serve_seam_once(seed: u64) -> Result<SeamHost, Error> {
     )?;
     let addr = listener.local_addr();
     let done = std::thread::spawn(move || {
-        let result = serve(&mut listener, seed, &plan);
+        let result = serve(&mut listener, seed, &plan, &refusal);
         listener.shutdown();
         drop(engine);
         result
@@ -101,6 +116,7 @@ fn serve(
     listener: &mut Listener<MonotonicClock>,
     seed: u64,
     plan: &Script,
+    refusal: &RefusalAfter,
 ) -> Result<Transcript, Error> {
     let handle = listener.runtime_handle().clone();
     let mut session = handle.block_on(async {
@@ -147,7 +163,7 @@ fn serve(
                     reader.complete_handshake(ReceiveCaps::new(host_caps()));
                     raised = true;
                 }
-                apply_after(&mut session, plan, &mut sent, &mut events)?;
+                apply_after(&mut session, plan, refusal, &mut sent, &mut events)?;
             }
             Answer::EmptyInvoke(bytes) => {
                 session
@@ -182,6 +198,7 @@ fn serve(
 fn apply_after(
     session: &mut Session,
     plan: &Script,
+    refusal: &RefusalAfter,
     sent: &mut Vec<u8>,
     events: &mut Vec<Event>,
 ) -> Result<(), Error> {
@@ -198,7 +215,12 @@ fn apply_after(
             Ok(())
         }
         AfterHandshake::SendOver => {
-            std::thread::sleep(SEND_OVER_SETTLE);
+            match refusal {
+                RefusalAfter::AnswersRead(read) => read
+                    .recv_timeout(HOST_READ_WAIT)
+                    .map_err(|_| Error::new("the peer never read the answers"))?,
+                RefusalAfter::Settle => std::thread::sleep(SEND_OVER_SETTLE),
+            }
             let over = vec![0u8; SEND_QUEUE_BYTES + 1];
             match session.try_send(over) {
                 Err(CloseKind::SendQueueFull) => Ok(()),

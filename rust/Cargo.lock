@@ -3044,6 +3044,7 @@ dependencies = [
  "shekyl-timing-engine",
  "shekyl-transport-layer",
  "shekyl-types",
+ "shekyl-warning",
  "shekyl-wire",
  "tempfile",
  "tokio",
@@ -3334,6 +3335,7 @@ dependencies = [
  "shekyl-tor-supervisor",
  "shekyl-types",
  "shekyl-version",
+ "shekyl-warning",
  "shekyl-win-sec",
  "shekyl-wire",
  "socket2",
@@ -5197,6 +5199,7 @@ dependencies = [
  "shekyl-process",
  "shekyl-rpc-channel",
  "shekyl-rpc-client",
+ "shekyl-rpc-rendezvous",
  "shekyl-rpc-transport",
  "shekyl-rpc-types",
  "shekyl-scanner",
@@ -5216,6 +5219,10 @@ dependencies = [
  "tracing-subscriber",
  "zeroize",
 ]
+
+[[package]]
+name = "shekyl-warning"
+version = "3.1.0"
 
 [[package]]
 name = "shekyl-win-sec"

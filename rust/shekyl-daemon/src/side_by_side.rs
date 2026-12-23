@@ -23,8 +23,13 @@
 //!   the state); the watch stops cleanly.
 //! - **Present, unconfirmed** (a full queue, no state in time, any other
 //!   error): the start refuses, each with its own code
-//!   (`config.service.presence.*`); the watch logs it once, with its code,
-//!   and keeps running. A running node never stops for one.
+//!   (`config.service.presence.*`); the watch warns once, with its code,
+//!   again when the code changes, and once when no service is there any
+//!   more, and keeps running. A running node never stops for one. The
+//!   warning is a standing one (`shekyl-warning`) an event ends: each
+//!   check of this watch is that event. "Gone" is said only when the
+//!   check finds no service. A known state, a shutdown, or a fault stops
+//!   the watch instead, and does not say the service has gone.
 //! - **The computer shutting down** (Windows): the start refuses; the watch
 //!   takes the normal stop, a clean one.
 //! - **A fault** (a denied access, another account at the service's
@@ -37,6 +42,8 @@ use shekyl_options::{Code, Diagnostic, Source};
 use shekyl_rpc_rendezvous::{
     Instance, Presence, PresenceAt, PresenceFault, Unconfirmed, PRESENCE_WATCH_EVERY,
 };
+
+use shekyl_warning::{Edge, Warning, WithAnEvent};
 
 use crate::stop;
 
@@ -137,14 +144,49 @@ fn seen(checked: Result<Presence, PresenceFault>) -> Seen {
     }
 }
 
+/// What one check tells the operator about the unconfirmed warning.
+#[derive(Debug, PartialEq, Eq)]
+enum Utterance<'a> {
+    /// It stands, and this code began or changed.
+    Unconfirmed(&'a Unconfirmed),
+    /// It stood, and the check found no service.
+    Gone,
+}
+
+/// Weigh the unconfirmed warning on one check.
+///
+/// The warning stands, with its code, while the service is present and
+/// unconfirmed. [`Utterance::Gone`] is produced only from [`Seen::Absent`]:
+/// a known state, a shutdown, or a fault does not weigh it, because those
+/// end the watch and "no service is there" would be false.
+fn utterance<'a>(
+    warning: &mut Warning<&'static str, WithAnEvent>,
+    seen: &'a Seen,
+) -> Option<Utterance<'a>> {
+    match seen {
+        Seen::Absent => match warning.weigh(None) {
+            Some(Edge::Over) => Some(Utterance::Gone),
+            // A clear reading cannot begin the warning or change its code.
+            Some(Edge::Begins | Edge::Changed) | None => None,
+        },
+        Seen::Unconfirmed(why) => match warning.weigh(Some(why.code())) {
+            Some(Edge::Begins | Edge::Changed) => Some(Utterance::Unconfirmed(why)),
+            // A code is a standing reading. It cannot be the end.
+            Some(Edge::Over) | None => None,
+        },
+        Seen::Started(_) | Seen::ShuttingDown | Seen::Fault(_) => None,
+    }
+}
+
 /// While the daemon runs, check for the service `at` on `pool`: once as
 /// the task starts, then every [`PRESENCE_WATCH_EVERY`]. Stand down cleanly
 /// when one appears
 /// with its state known ([`stop::service_started`]), take the normal stop
 /// when the computer is shutting down ([`stop::computer_shutting_down`]),
 /// stop as a failure on a fault ([`stop::service_fault`]), and keep
-/// running beside a service that cannot be confirmed now, saying so once
-/// per change. The task ends with the pool, so a watch never outlives its
+/// running beside a service that cannot be confirmed now, saying so when
+/// it begins, when its code changes, and when the check finds no service.
+/// The task ends with the pool, so a watch never outlives its
 /// start. Each check runs on the pool's blocking thread: it waits at most
 /// [`shekyl_rpc_rendezvous::PRESENCE_ANSWER_WITHIN`] for the service's
 /// answer.
@@ -154,9 +196,10 @@ pub fn watch(
     network: shekyl_daemon_config::network::Network,
 ) -> tokio::task::JoinHandle<()> {
     pool.spawn(async move {
-        // The unconfirmed outcome last said, by its code: said again only
-        // when it changes, so a service that stays busy is one line.
-        let mut said: Option<&'static str> = None;
+        // The unconfirmed outcome, by its code: said when it begins and
+        // when the code changes, so a service that stays busy is one line,
+        // and said when the check finds no service.
+        let mut unconfirmed = Warning::new();
         loop {
             // Check, then sleep, so the first look is not a blind period
             // and a service that appears during the store's open is already
@@ -173,8 +216,23 @@ pub fn watch(
                     continue;
                 }
             };
-            match seen(checked) {
-                Seen::Absent => said = None,
+            let seen = seen(checked);
+            match utterance(&mut unconfirmed, &seen) {
+                Some(Utterance::Unconfirmed(why)) => tracing::warn!(
+                    target: "global",
+                    "{}: a service node for {} is on this computer and cannot be confirmed now: {why}; this node keeps running",
+                    why.code(),
+                    network.name()
+                ),
+                Some(Utterance::Gone) => tracing::info!(
+                    target: "global",
+                    "no service node for {} is on this computer now; this node keeps running",
+                    network.name()
+                ),
+                None => {}
+            }
+            match seen {
+                Seen::Absent | Seen::Unconfirmed(_) => {}
                 Seen::Started(state) => {
                     stop::service_started(network, state);
                     return;
@@ -186,17 +244,6 @@ pub fn watch(
                 Seen::Fault(fault) => {
                     stop::service_fault(network, fault);
                     return;
-                }
-                Seen::Unconfirmed(why) => {
-                    if said != Some(why.code()) {
-                        said = Some(why.code());
-                        tracing::warn!(
-                            target: "global",
-                            "{}: a service node for {} is on this computer and cannot be confirmed now: {why}; this node keeps running",
-                            why.code(),
-                            network.name()
-                        );
-                    }
                 }
             }
             tokio::time::sleep(PRESENCE_WATCH_EVERY).await;
@@ -250,6 +297,70 @@ mod tests {
             PresenceFault::UnknownState("9".into()),
         ] {
             assert_eq!(seen(Err(fault.clone())), Seen::Fault(fault));
+        }
+    }
+
+    /// **The unconfirmed warning ends when the service goes** (Rick,
+    /// 2026-12-23: every standing warning on the one type): said when it
+    /// begins and when its code changes, and said once when no service is
+    /// there any more. A service that stays unconfirmed with the same code
+    /// says nothing more. The watch's check is the event, so a standing
+    /// warning asks for no wake of its own.
+    ///
+    /// Red edits: leave `Absent` unweighed, and the warning never ends;
+    /// give the warning a cadence, and a standing one asks for a wake.
+    #[test]
+    fn the_unconfirmed_warning_is_said_when_it_begins_changes_and_ends() {
+        let mut warning = Warning::new();
+        let busy = Seen::Unconfirmed(Unconfirmed::QueueFull("full".to_owned()));
+        let silent = Seen::Unconfirmed(Unconfirmed::NoState("late".to_owned()));
+        assert_eq!(utterance(&mut warning, &Seen::Absent), None);
+        assert_eq!(
+            utterance(&mut warning, &busy),
+            Some(Utterance::Unconfirmed(unconfirmed(&busy)))
+        );
+        assert_eq!(warning.again(), None, "the check is the event");
+        assert_eq!(utterance(&mut warning, &busy), None);
+        assert_eq!(
+            utterance(&mut warning, &silent),
+            Some(Utterance::Unconfirmed(unconfirmed(&silent)))
+        );
+        assert_eq!(
+            utterance(&mut warning, &Seen::Absent),
+            Some(Utterance::Gone)
+        );
+        assert_eq!(utterance(&mut warning, &Seen::Absent), None);
+        assert_eq!(warning.standing(), None);
+    }
+
+    /// **Stopping is not "the service has gone".** A known state, a shutdown,
+    /// or a fault ends the watch on its own line. The unconfirmed warning
+    /// stays as it stood, and the watch does not say that no service is there.
+    ///
+    /// Red edit: weigh `None` on those outcomes, and the warning clears or
+    /// the watch says [`Utterance::Gone`].
+    #[test]
+    fn a_stop_does_not_say_the_service_is_gone() {
+        let busy = Seen::Unconfirmed(Unconfirmed::QueueFull("full".to_owned()));
+        let stopping = [
+            Seen::Started("running"),
+            Seen::ShuttingDown,
+            Seen::Fault(PresenceFault::AccessDenied("denied".to_owned())),
+        ];
+        for stop in stopping {
+            let mut warning = Warning::new();
+            assert!(utterance(&mut warning, &busy).is_some());
+            assert_eq!(utterance(&mut warning, &stop), None);
+            assert_eq!(warning.standing(), Some(&"presence.queue-full"));
+        }
+    }
+
+    fn unconfirmed(seen: &Seen) -> &Unconfirmed {
+        match seen {
+            Seen::Unconfirmed(why) => why,
+            Seen::Absent | Seen::Started(_) | Seen::ShuttingDown | Seen::Fault(_) => {
+                panic!("the check was unconfirmed")
+            }
         }
     }
 }

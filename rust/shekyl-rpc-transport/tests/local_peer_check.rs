@@ -21,7 +21,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use shekyl_network::Network;
-use shekyl_rpc_rendezvous::{Instance, Record, PIPE_PREFIX};
+use shekyl_rpc_rendezvous::{Instance, Record, RecordKind, PIPE_PREFIX};
 use shekyl_rpc_transport::local::{LocalFault, LocalTarget};
 use tokio::net::windows::named_pipe::{NamedPipeServer, ServerOptions};
 use windows_sys::Win32::Foundation::LocalFree;
@@ -102,6 +102,7 @@ async fn a_pipe_failing_the_peer_check_is_a_security_failure_dialled_once() {
     std::fs::write(
         target.path().expect("a named directory"),
         Record {
+            kind: RecordKind::Owner,
             pipe: pipe.clone(),
             session: session.as_str().to_owned(),
         }

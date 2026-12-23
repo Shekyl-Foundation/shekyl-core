@@ -522,6 +522,7 @@ fn serve_at(record: &Path, handler: Arc<Handler>) {
         shekyl_win_sec::OwnerOnlyPipeListener::bind(pipe.clone()).expect("the owner pipe binds")
     };
     let bytes = shekyl_rpc_rendezvous::Record {
+        kind: shekyl_rpc_rendezvous::RecordKind::Owner,
         pipe,
         session: session.as_str().to_owned(),
     }

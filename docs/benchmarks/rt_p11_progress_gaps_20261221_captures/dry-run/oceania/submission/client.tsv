@@ -1,0 +1,10 @@
+# start	1797994482238199173
+sample	leg	kind	event	at_ns	bytes	note
+0	oceania	submission	connected	1797994484200617823		
+0	oceania	submission	handshaken	1797994485344262665		
+0	oceania	submission	sent	1797994485345567459		
+0	oceania	submission	read	1797994517690832310	529	
+0	oceania	submission	read	1797994547682808665	529	
+0	oceania	submission	read	1797994577677508556	529	
+0	oceania	submission	read	1797994607667851999	529	
+0	oceania	submission	answered	1797994607667897191	3	

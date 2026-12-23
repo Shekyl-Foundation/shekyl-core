@@ -136,6 +136,7 @@ pub struct ThrottlePoint {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct BudgetThrottleReport {
+    pub reservation_per_epoch: f64,
     pub points: Vec<ThrottlePoint>,
     pub transfer_curve: Vec<BudgetRead>,
     /// The load-bearing verdict: does the throttle materially starve coverage at

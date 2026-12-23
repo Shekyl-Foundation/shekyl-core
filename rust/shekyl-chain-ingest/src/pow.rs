@@ -28,7 +28,7 @@ use std::sync::Arc;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use shekyl_chain_rules::Substrate;
-use shekyl_hasher::{Class, Hasher, Lent, Loan, Ranked, Residency, Resident, Unhashed};
+use shekyl_hasher::{Class, Hasher, Lent, Loan, Ranked, Resident, Unhashed};
 use shekyl_pow_randomx::Seedhash;
 use shekyl_types::{BlockHash, PowHash, Timestamp};
 
@@ -124,7 +124,10 @@ pub trait Pow: Send + Sync + 'static {
     fn warm(&self, seed: &BlockHash) -> bool;
 
     /// What is resident, for a caller that waits for [`warm`](Self::warm)
-    /// to change. `None` when every seed is always warm.
+    /// to change. `None` when every seed is always warm. A wait on it asks
+    /// [`Resident::warm`] of the reading it is handed, never this trait:
+    /// the wait's closure holds the watch's read lock, and a second borrow
+    /// of the watch under it deadlocks against a publish.
     fn resident(&self) -> Option<tokio::sync::watch::Receiver<Resident>>;
 
     /// The most hashes that run at once: the threads a `lend` job is worth
@@ -207,7 +210,7 @@ fn system_clock() -> Result<Timestamp, SubstrateFault> {
     Ok(Timestamp::from_raw(since_epoch.as_secs()))
 }
 
-fn seedhash(seed: &BlockHash) -> Seedhash {
+pub(crate) fn seedhash(seed: &BlockHash) -> Seedhash {
     Seedhash::from_bytes(*seed.as_bytes())
 }
 
@@ -398,15 +401,7 @@ impl Pow for ProductionPow {
     }
 
     fn warm(&self, seed: &BlockHash) -> bool {
-        let seed = seedhash(seed);
-        self.hasher
-            .resident()
-            .borrow()
-            .caches
-            .iter()
-            .any(|(held, state)| {
-                *held == seed && matches!(state, Residency::Warm | Residency::Leased)
-            })
+        self.hasher.resident().borrow().warm(&seedhash(seed))
     }
 
     fn resident(&self) -> Option<tokio::sync::watch::Receiver<Resident>> {

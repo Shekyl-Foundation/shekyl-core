@@ -29,7 +29,8 @@ use shekyl_options::Value;
 use shekyl_rpc_types::operator::{
     Command, DaemonPlace, PasswordPlace, WalletPlace, WalletServer, CONFIG_FILE,
     DAEMON_BUNDLE_FILE, DAEMON_ENDPOINT, DAEMON_SOCKS, RPC_KEY_FILE, RUN_TARGET_OPTIONS,
-    WALLET_DIR, WALLET_FILE, WALLET_PASSWORD_FILE, WALLET_RPC_ENDPOINT, WALLET_RPC_SOCKET_FILE,
+    WALLET_DIR, WALLET_FILE, WALLET_PASSWORD_FILE, WALLET_RPC_ENDPOINT, WALLET_RPC_PIPE,
+    WALLET_RPC_SOCKET_FILE,
 };
 use shekyl_wallet_rpc::Network;
 
@@ -71,7 +72,7 @@ fn endpoint(resolved: &Resolved, name: &str) -> Option<String> {
 /// This run's target, from its resolved values on `network`. A
 /// `wallet-file` names the wallet; without one a `wallet-dir` names its
 /// folder. An endpoint names the wallet server; without one a socket file
-/// does. `config-file` has a value only when the command line named one: a
+/// does, and without that the pipe. `config-file` has a value only when the command line named one: a
 /// run that read its default carries none, and the reader's next run reads
 /// the same default.
 #[must_use]
@@ -81,7 +82,11 @@ pub fn from_resolved(resolved: &Resolved, network: Network) -> RunTarget {
         .or_else(|| path(resolved, WALLET_DIR).map(WalletPlace::Dir));
     let wallet_server = endpoint(resolved, WALLET_RPC_ENDPOINT)
         .map(WalletServer::Endpoint)
-        .or_else(|| path(resolved, WALLET_RPC_SOCKET_FILE).map(WalletServer::SocketFile));
+        .or_else(|| path(resolved, WALLET_RPC_SOCKET_FILE).map(WalletServer::SocketFile))
+        .or_else(|| {
+            matches!(given(resolved, WALLET_RPC_PIPE), Some(Value::Switch(true)))
+                .then_some(WalletServer::Pipe)
+        });
     let password = match given(resolved, WALLET_PASSWORD_FILE) {
         Some(Value::Path(path)) => Some(PasswordPlace::File(path.clone())),
         Some(Value::Word(word)) if *word == PASSWORD_STDIN => {

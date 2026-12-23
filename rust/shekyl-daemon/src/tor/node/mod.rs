@@ -34,6 +34,7 @@ use shekyl_tor_control_client::supervisor::{
 };
 use shekyl_tor_status::{self as wire, ManagedTor, TorStatus};
 use shekyl_tor_supervisor::HostInput;
+use shekyl_warning::Edge;
 
 pub(super) mod actor;
 mod dials;
@@ -265,17 +266,22 @@ impl NodeLayer {
         self.quiet_line()
     }
 
-    /// Re-read the quiet line, while Tor runs. It is said when it begins,
-    /// and only while no cause is named: as the progress line, in the
-    /// instance's turn.
+    /// Re-read the quiet line, while Tor runs. It is said when it begins and
+    /// when it ends, and only while no cause is named: as the progress line,
+    /// in the instance's turn. The line that ends it is the same status
+    /// without the quiet sentence.
     fn quiet_line(&mut self) -> Vec<NodeEffect> {
         if !self.tor.running {
             return Vec::new();
         }
-        if self.dials.evaluate() && !self.tor.cause_named {
-            vec![NodeEffect::Instance(HostInput::Say(SayAsk::Progress))]
-        } else {
-            Vec::new()
+        match self.dials.evaluate() {
+            Some(Edge::Begins | Edge::Over) if !self.tor.cause_named => {
+                vec![NodeEffect::Instance(HostInput::Say(SayAsk::Progress))]
+            }
+            // The line keeps the first impaired reading's instant, so what
+            // it says does not move while it stands; a named cause speaks
+            // for the node instead.
+            Some(Edge::Begins | Edge::Changed | Edge::Over) | None => Vec::new(),
         }
     }
 

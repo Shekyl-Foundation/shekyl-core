@@ -430,9 +430,10 @@ async fn forward(
             if pool.stopped().is_some() {
                 ended.send_replace(Some(fault.clone()));
             }
-            // A node that did not answer in time is a gateway's timeout; any
-            // other fault is the leg to the node failing.
-            let status = if fault == ChannelFault::Budget {
+            // A node that did not answer in time, by the call's limit or
+            // by the limit on silence, is a gateway's timeout; any other
+            // fault is the leg to the node failing. The body says which.
+            let status = if matches!(fault, ChannelFault::Budget | ChannelFault::Silent) {
                 StatusCode::GATEWAY_TIMEOUT
             } else {
                 StatusCode::BAD_GATEWAY

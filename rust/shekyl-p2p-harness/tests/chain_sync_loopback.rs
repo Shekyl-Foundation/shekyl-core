@@ -543,8 +543,10 @@ async fn a_forged_header_closes_on_its_first_real_hash() {
 /// ends an hour after the last refusal, with no session open and nobody
 /// connecting.
 ///
-/// Red edits: publish nothing; read the endpoint after the close; arm no
-/// wake for the warning.
+/// Red edits: publish nothing; arm no wake for the warning; leave the
+/// machine's sleep out of the figure. Sending the record after the close
+/// is not red here, since the session's endpoint is still held then;
+/// `clock_refusal_tests` pins that order.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn peers_a_day_ahead_name_the_clock_and_are_closed_as_before() {
     const DAY: u64 = 86_400;

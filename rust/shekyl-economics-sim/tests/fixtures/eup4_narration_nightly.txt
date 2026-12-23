@@ -192,37 +192,36 @@ it gains), at the 20 % share.
 EI-6 — HIGH ELASTICITY. The 15/80/5 mix with High's share at 5, 2.5, 1 and 0 %, the
 share it gives up moved to Standard, and an elastic arm (a declared behaviour): High keeps
 5 % x min(1, P0/P), P its fee and P0 its fee at the fold's first block, unit elasticity.
-Per cell: A1's onset (flat-25, best), its fee leg at the flat-25 onset, and miner income
-per block at the sampled years (SKL).
+Per cell: miner income per block at the sampled years (SKL).
 == inherited | 15/80/5 x1.000
-  baseline_steady_state  onset flat-25 y38, best y51; fee leg 510246.0 SKL/yr (84.5%) at y38
+  baseline_steady_state
       owed y1 863.33 y4 776.18 y8 660.73 y10 605.33 y12 553.62 y15 482.74 y20 413.04 y30 220.05 y40 118.42 y60 33.85
 == inherited | 15/82.5/2.5 x1.000
-  baseline_steady_state  onset flat-25 y34, best y43; fee leg 340382.7 SKL/yr (65.1%) at y34
+  baseline_steady_state
       owed y1 787.15 y4 707.58 y8 602.06 y10 551.95 y12 504.80 y15 439.95 y20 393.16 y30 211.75 y40 113.95 y60 32.58
 == inherited | 15/84/1 x1.000
-  baseline_steady_state  onset flat-25 y32, best y37; fee leg 192927.5 SKL/yr (42.9%) at y32
+  baseline_steady_state
       owed y1 741.60 y4 666.35 y8 566.93 y10 519.93 y12 475.59 y15 414.30 y20 383.07 y30 206.80 y40 111.31 y60 31.81
 == inherited | 15/85/0 x1.000
-  baseline_steady_state  onset flat-25 y30, best y32; fee leg 72729.2 SKL/yr (16.9%) at y30
+  baseline_steady_state
       owed y1 711.09 y4 638.76 y8 543.56 y10 498.55 y12 456.00 y15 397.31 y20 376.57 y30 203.50 y40 109.51 y60 31.31
 == inherited | 15/80/5 elastic x1.000
-  baseline_steady_state  onset flat-25 y38, best y51; fee leg 510246.0 SKL/yr (84.5%) at y38
+  baseline_steady_state
       owed y1 863.33 y4 776.18 y8 660.73 y10 605.33 y12 553.62 y15 482.74 y20 413.04 y30 220.05 y40 118.42 y60 33.85
 == re-derived | 15/80/5 x1.000
-  baseline_steady_state  onset flat-25 y32, best y44; fee leg 531085.9 SKL/yr (72.3%) at y32
+  baseline_steady_state
       owed y1 914.42 y4 794.47 y8 644.09 y10 572.93 y12 510.97 y15 430.76 y20 319.10 y30 172.75 y40 92.96 y60 26.58
 == re-derived | 15/82.5/2.5 x1.000
-  baseline_steady_state  onset flat-25 y30, best y39; fee leg 369106.1 SKL/yr (56.4%) at y30
+  baseline_steady_state
       owed y1 891.55 y4 774.35 y8 627.60 y10 558.51 y12 498.10 y15 419.33 y20 310.74 y30 168.20 y40 90.52 y60 25.88
 == re-derived | 15/84/1 x1.000
-  baseline_steady_state  onset flat-25 y28, best y34; fee leg 261860.8 SKL/yr (39.7%) at y28
+  baseline_steady_state
       owed y1 878.01 y4 762.27 y8 617.82 y10 549.81 y12 490.40 y15 412.49 y20 305.70 y30 165.46 y40 89.06 y60 25.46
 == re-derived | 15/85/0 x1.000
-  baseline_steady_state  onset flat-25 y27, best y31; fee leg 174577.9 SKL/yr (27.1%) at y27
+  baseline_steady_state
       owed y1 868.88 y4 754.24 y8 611.30 y10 544.07 y12 485.27 y15 407.96 y20 302.43 y30 163.66 y40 88.07 y60 25.18
 == re-derived | 15/80/5 elastic x1.000
-  baseline_steady_state  onset flat-25 y32, best y44; fee leg 531201.2 SKL/yr (72.3%) at y32
+  baseline_steady_state
       owed y1 908.09 y4 790.16 y8 643.42 y10 572.90 y12 510.97 y15 430.76 y20 319.10 y30 172.75 y40 92.96 y60 26.58
 
 EI-7 — MEDIAN PATH-DEPENDENCE. The inherited arm's 15/80/5 baseline with a demand blip, the

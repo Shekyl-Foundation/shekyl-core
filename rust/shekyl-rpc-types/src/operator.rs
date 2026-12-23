@@ -45,7 +45,8 @@ use crate::Network;
 pub use crate::run_target::{
     DaemonPlace, PasswordPlace, RunTarget, WalletPlace, WalletServer, CONFIG_FILE,
     DAEMON_BUNDLE_FILE, DAEMON_ENDPOINT, DAEMON_SOCKS, RPC_KEY_FILE, RUN_TARGET_OPTIONS,
-    WALLET_DIR, WALLET_FILE, WALLET_PASSWORD_FILE, WALLET_RPC_ENDPOINT, WALLET_RPC_SOCKET_FILE,
+    WALLET_DIR, WALLET_FILE, WALLET_PASSWORD_FILE, WALLET_RPC_ENDPOINT, WALLET_RPC_PIPE,
+    WALLET_RPC_SOCKET_FILE,
 };
 
 /// The program every printed command is typed to.
@@ -231,8 +232,10 @@ impl Command<'_> {
         for (name, value) in target.options() {
             line.push_str(" --");
             line.push_str(name);
-            line.push(' ');
-            line.push_str(&word(&value));
+            if let Some(value) = value {
+                line.push(' ');
+                line.push_str(&word(&value));
+            }
         }
         if self.needs_password_file() && target.password.is_none() {
             line.push_str(" --");
@@ -417,10 +420,7 @@ mod tests {
         // A folder's trailing separator is not printed: a quoted word that
         // ends in a backslash reads differently in each Windows shell.
         let (folder, printed) = if cfg!(windows) {
-            (
-                r"C:\my wallets\",
-                r#"--wallet-dir "C:\my wallets" tx alarm"#,
-            )
+            (r"C:\my wallets\", r"--wallet-dir 'C:\my wallets' tx alarm")
         } else {
             ("/my wallets/", "--wallet-dir '/my wallets' tx alarm")
         };
@@ -444,6 +444,17 @@ mod tests {
         assert!(
             create.contains("--wallet-password-file /w/password"),
             "{create}"
+        );
+
+        // The pipe is a switch: its name alone, and the next word is the
+        // command's. Red edit: give it a value, and a word follows it.
+        let on_pipe = RunTarget {
+            wallet_server: Some(WalletServer::Pipe),
+            ..RunTarget::on(Network::Testnet)
+        };
+        assert_eq!(
+            Command::TxAlarm.invocation_for(&on_pipe),
+            "shekyl-cli --network testnet --wallet-rpc-pipe tx alarm"
         );
 
         let every = RunTarget {

@@ -660,51 +660,30 @@ fn dial(node: &str, path: &Path, _deadline: Option<Instant>) -> Result<LocalStre
 }
 
 /// Dial the owner's leg the record at `path` names. A busy pipe is waited
-/// for no later than `deadline`.
+/// for no later than `deadline`. The reading and the dial are the shared
+/// ones every Windows record's client uses (`crate::pipe_rendezvous`).
 #[cfg(windows)]
 fn dial(node: &str, path: &Path, deadline: Option<Instant>) -> Result<LocalStream, LocalFault> {
-    use shekyl_win_sec::DialError;
+    use crate::pipe_rendezvous::DialFault;
 
-    let bytes = match std::fs::read(path) {
-        Ok(bytes) => bytes,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            return Err(LocalFault::NotRunning {
+    crate::pipe_rendezvous::dial(shekyl_rpc_rendezvous::RecordKind::Owner, path, deadline).map_err(
+        |fault| match fault {
+            DialFault::NotRunning => LocalFault::NotRunning {
                 node: node.to_owned(),
-            })
-        }
-        Err(e) => {
-            return Err(LocalFault::Unreachable(format!(
-                "{} cannot be read: {e}",
-                path.display()
-            )))
-        }
-    };
-    let Some(record) = shekyl_rpc_rendezvous::Record::parse(&bytes) else {
-        return Err(LocalFault::PeerCheck(format!(
-            "{} is not a rendezvous record",
-            path.display()
-        )));
-    };
-    let session = shekyl_win_sec::current_logon_sid().map_err(|e| {
-        LocalFault::Unreachable(format!("this sign-in session cannot be identified: {e}"))
-    })?;
-    if record.session != session.as_str() {
-        return Err(LocalFault::OtherSession);
-    }
-    let opened = match deadline {
-        Some(deadline) => shekyl_win_sec::open_verified_by(&record.pipe, deadline),
-        None => shekyl_win_sec::open_verified(&record.pipe),
-    };
-    match opened {
-        Ok(pipe) => Ok(pipe),
-        Err(DialError::NotFound) => Err(LocalFault::Stale {
-            node: node.to_owned(),
-        }),
-        Err(DialError::Refused(e)) => Err(LocalFault::PeerCheck(e.to_string())),
-        Err(e @ (DialError::Busy | DialError::Open(_) | DialError::Sid(_))) => {
-            Err(LocalFault::Unreachable(e.to_string()))
-        }
-    }
+            },
+            DialFault::Stale => LocalFault::Stale {
+                node: node.to_owned(),
+            },
+            DialFault::NotARecord => {
+                LocalFault::PeerCheck(format!("{} is not a rendezvous record", path.display()))
+            }
+            DialFault::OtherSession => LocalFault::OtherSession,
+            DialFault::Refused(why) => LocalFault::PeerCheck(why),
+            DialFault::Unreadable(why) | DialFault::Unreachable(why) => {
+                LocalFault::Unreachable(why)
+            }
+        },
+    )
 }
 
 /// What a call nobody waits for ends as. Nobody reads it: the future that
@@ -2000,6 +1979,7 @@ mod tests {
         std::fs::write(
             target.path().expect("a named directory"),
             shekyl_rpc_rendezvous::Record {
+                kind: shekyl_rpc_rendezvous::RecordKind::Owner,
                 pipe: pipe.clone(),
                 session: session.as_str().to_owned(),
             }

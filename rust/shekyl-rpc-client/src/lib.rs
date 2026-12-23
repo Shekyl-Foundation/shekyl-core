@@ -78,6 +78,9 @@ pub enum WalletChannelFault {
     /// The node closed the connection during the call. Check its status before repeating a submission.
     #[error("The node closed the connection during the call. Check its status before repeating a submission.")]
     Closed,
+    /// The node sent nothing while the call waited for its answer, and the wallet ended the connection. The node may have stopped, or the connection to it may have failed. Check its status before repeating a submission.
+    #[error("The node sent nothing while the call waited for its answer, and the wallet ended the connection. The node may have stopped, or the connection to it may have failed. Check its status before repeating a submission.")]
+    Silent,
     /// The node revoked this client's enrollment. Enroll it again with the command.
     #[error(
         "The node revoked this client's enrollment. Enroll it again with: {}",

@@ -19,8 +19,12 @@ There is no V3.1 / V3.2 / V3.x release train.
   - Owner: serving lane with settlement, [serve-credit wargames](design/ARCHIVAL_SERVE_CREDIT_SPEC.md) §17 and request rule §5.1
   - Target: pre-genesis
 
-- **Settle the remaining sim inputs (2026-12-22).** The drift check is built. Obtain rulings or evidence for the eleven open groups before treating their conditional outputs as assessment findings. Record a source, sweep or exclusion for each.
-  - Owner: economics sim lane with Rick, [input decisions](design/ECONOMICS_SIM_INPUTS.md#decisions-for-rick)
+- **Apply the sim input rulings (2026-12-22).** The eleven groups are ruled. Rick cleared the [outside-value audit](design/ECONOMICS_SIM_INPUTS.md#outside-value-audit-before-removal) on 2026-12-23. Complete the remaining input dispositions and entry-policy comparison before assessment preparation. Keep conditional readings separate from assessment findings.
+  - Owner: economics sim lane with Rick, [input decisions](design/ECONOMICS_SIM_INPUTS.md#input-rulings)
+  - Target: pre-genesis
+
+- **Build the annual goal 6 readings before EUP-4.** Match yearly offered and carried demand and the ordinary Standard send against its limit with income, market coverage, recovery and incentives. Include growth to the last valid year, recording each early stop and leaving later years ungraded. Both budget targets remain unset.
+  - Owner: economics sim lane, assessment-run preparation, [umbrella §4](design/ECONOMY_UMBRELLA_PLAN.md#4-the-assessment-set-written-before-eup-4-runs)
   - Target: pre-genesis
 
 - **Measure unpaid organic service on market personas (2026-12-19).** At each epoch boundary subtract the persona's chain-issued challenge draws from the change in its existing served total. Report the residual and reconcile retries and failed service before pricing it. Exclude seeds.
@@ -507,7 +511,7 @@ Default. Lands before genesis if it should exist at launch.
   - Owner: `GF-7` — [`ARCHIVAL_FIREWALL_GATE6.md`](design/ARCHIVAL_FIREWALL_GATE6.md)
   - Target: pre-genesis
 
-- **Nothing reopens a staking wallet on macOS or Windows after a reboot or a wallet-server crash, and a closed staking wallet tells its user nothing.** On Linux the per-user unit `shekyl-wallet-rpc@<network>` opens the wallet its account names at every start (SWR-Q1, SWR-Q2; Rick, 2026-12-13). macOS and Windows have no per-user start yet, so a closed wallet's scan, serving, bond post, claims and exit stop there until a person opens it (SWR-F1…SWR-F4). The ruling shipped Linux alone for alpha.13; the launchd agent and the Windows per-user task are a goal of the alpha.14 cut (Rick, 2026-12-16); what a user whose staking wallet is closed is told is SWR-Q5, open. Falsify on each platform by its per-user service opening the named wallet with no client call after the wallet server is killed, with the persona scan and serving running again.
+- **Nothing reopens a staking wallet on macOS or Windows after a reboot or a wallet-server crash, and a closed staking wallet tells its user nothing.** On Linux the per-user unit `shekyl-wallet-rpc@<network>` opens the wallet its account names at every start (SWR-Q1, SWR-Q2; Rick, 2026-12-13). macOS and Windows have no per-user start yet, so a closed wallet's scan, serving, bond post, claims and exit stop there until a person opens it (SWR-F1…SWR-F4). The ruling shipped Linux alone for alpha.13; the launchd agent and the Windows per-user task are a goal of the alpha.14 cut (Rick, 2026-12-16). On Windows the server's owner-only listener and the CLI's dial of it are built (`rpc-pipe`, `wallet-rpc-pipe`); the task and the agent are held until the staking service round's STS-Q1 is ruled (STS-Q2; Rick, 2026-12-23). What a user whose staking wallet is closed is told is SWR-Q5, open. Falsify on each platform by its per-user service opening the named wallet with no client call after the wallet server is killed, with the persona scan and serving running again.
   - Owner: `SWR-Q` — [`STAKING_WALLET_RESTART.md`](design/STAKING_WALLET_RESTART.md)
   - Target: pre-genesis (due: before the alpha.14 cut)
 

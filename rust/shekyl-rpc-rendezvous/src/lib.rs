@@ -42,10 +42,11 @@ mod presence;
 
 pub use place::{
     account_dir, console_leg_place, file_name, network_key, service_file_name, service_record_at,
-    service_record_path, service_rendezvous, PublishedBytes, Record, ServiceChannel, ServiceRecord,
-    ServiceRecordAt, CHANNEL_BUNDLE_FILE, CHANNEL_KEY_FILE, CONSOLE_KEY_FILE, CONSOLE_PIPE_FILE,
-    CONSOLE_PIPE_PREFIX, CONSOLE_SOCKET_FILE, PIPE_PREFIX, RECORD_FORMAT, RENDEZVOUS_DIR,
-    RENDEZVOUS_KEY, SERVICE_DATA_HOME, SERVICE_RECORD_FORMAT,
+    service_record_path, service_rendezvous, wallet_record_path, PublishedBytes, Record,
+    RecordKind, ServiceChannel, ServiceRecord, ServiceRecordAt, CHANNEL_BUNDLE_FILE,
+    CHANNEL_KEY_FILE, CONSOLE_KEY_FILE, CONSOLE_PIPE_FILE, CONSOLE_PIPE_PREFIX,
+    CONSOLE_SOCKET_FILE, PIPE_PREFIX, RECORD_FORMAT, RENDEZVOUS_DIR, RENDEZVOUS_KEY,
+    SERVICE_DATA_HOME, SERVICE_RECORD_FORMAT, WALLET_PIPE_PREFIX, WALLET_RECORD_FORMAT,
 };
 #[cfg(unix)]
 pub use presence::service_live_path;

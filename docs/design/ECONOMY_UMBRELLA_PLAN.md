@@ -60,7 +60,7 @@ for direction, not level, until EUP-4.
 
 | # | Mechanism | Job | Ruled / specified | Couples to (→ feeds, ← fed by) | Measured (ESR, on PR #936) |
 | --- | --- | --- | --- | --- | --- |
-| 1 | Emission curve | PoW security budget; predictable, no governance. ESF 22 per block | `DESIGN_CONCEPTS.md` §3, §13; FL-R12′ | → miner pay, staker share (11), fee floor (5), every onset | Code ran 21 per block (A) |
+| 1 | Emission curve | PoW security budget; predictable, no governance. ESF 22 per block | `DESIGN_CONCEPTS.md` §3, §13; FL-R12′ | → miner pay, staker share (11), fee floor (5), each era’s income | Code ran 21 per block (A) |
 | 2 | Perpetual tail | Avoid the fee-only end state; 0.3 SKL/min | FL-R12′ | → security budget | — |
 | 3 | Release multiplier | Demand-paced emission, 0.8–1.3× over a 720-block window | Component 1; FL-R24 (operand) | ← volume; → emission (1), correction C (6) | ESR-4 (`896d95c33`): step response over 720 blocks; ESR-6 (`49b313eeb`): pinned at 0.8 while blocks carry 22 of 50 |
 | 4 | Block-weight governance | Penalty past the median; 300 KB zone; 2× limit; penalty applied last | FL-R12′ (order); zone value punted (G) | ← weights; → floor (5), fill rule, paid reward | ESR-6 on #936: eleven years, growth in year 11. Re-measured 2026-10-17 (finding 1): eighteen years, growth in year 19 |
@@ -74,9 +74,9 @@ for direction, not level, until EUP-4.
 | 12 | Archival budget | Emission leg + fee leg; unclaimed after 26 epochs is never created | `ARCHIVAL_BUDGET_SCHEDULE.md` §4 | ← (9), (11); → reward division (13) | — |
 | 13 | Reward division | Pay-for-service by capped serve-work | `REWARD_EMISSION_LEG.md` §4 | ← budget, work; → archiver income | — |
 | 14 | The archival good | Prunable bodies + `pqc_auths`, for rescan, audit, dispute | `V3_STAKER_ARCHIVAL.md`; PDM-Q6, PDM-Q2 | → burden | ESR-6: corpus at year 10 is 229 864 closed shards |
-| 15 | Bond | Honesty anchor, slashable; 0.75 SKL per shard | Component 3; magnitude underived (I) | → locked capital, the binding burden (F-G) | — |
+| 15 | Bond | Honesty anchor, slashable; 0.75 SKL per shard | Component 3; magnitude underived (I) | → locked SKL at the supported market population | — |
 | 16 | Challenge | Exhaustive, 3 per pair per epoch, whole-shard read | `ARCHIVAL_CHALLENGE_MECHANISM.md`; SF-D1 | → archiver egress cost | Not yet in the economics sim (H) |
-| 17 | Coverage | Market-set by budget → APR → entry | L11 | ← budget; → availability | — |
+| 17 | Coverage | Conditional on the per-epoch reservation rate in L11. Free entry uses zero in the base and 2% as a sensitivity | L11, ABS §13 | ← budget; → availability | — |
 | 18 | Total staked | An observable; under bonds-only, the bonded principal | F-D deleted the burn consumer | (was) → burn | Retained (ruled 2026-10-03; staking is being built) |
 | 19 | Supply accounting | Net circulating = generated − burned | FL-R16 family | → burn, ratios | ESR-5 |
 
@@ -84,11 +84,11 @@ for direction, not level, until EUP-4.
 breaks:
 
 - **Everything rides the curve.** `F ∝ R`, so every fee, every stuffing
-  cost, every onset year and the capacity unlock (year 19 on the 2026-10-17 run; year 11 on #936) move with the emission
+  cost, annual income and the capacity unlock (year 19 on the 2026-10-17 run; year 11 on #936) move with the emission
   speed factor (A).
 - **Block growth rides the staker share and the burn** (ESR-6 finding 2). A
   change to the decay schedule, the burn curve or C moves the year the default
-  fee can first grow blocks, and with it the corpus, the purse and the onsets.
+  fee can first grow blocks, and with it the corpus, the purse and participation.
 - **Two inherited constants gate capacity.** `w_ref = 3 000` and the
   300 000-byte zone were sized for a Monero transaction, a quarter to a fifth of
   ours (ESR-6 finding 1; G).
@@ -114,11 +114,11 @@ disposition verbatim**.
 | **B** | `DESIGN_CONCEPTS.md` still carries the stake-ratio governance signal F-D deleted. | "Great finding, that should be fixed immediately because it is likely to send both humans and agents down the wrong path early." | Corrected in this PR. | EUP-1 |
 | **C** | Component 3's rationale ("FCMP++ needs historical tree state") contradicts its design home: the good is prunable bodies for rescan, audit and dispute. | "This has recently evolved during implementation, and this is one place where the landed code is ahead of the design documents … We need to, but we also need to make sure that we aren't unbalancing the whole cart, as it were." | Corrected in this PR; the balance question is EUP-4's. | EUP-1, EUP-4 |
 | **D** | The anti-stuffing argument assumes a consensus floor; a miner's own transactions bypass it. | "Yes, this is one of the things we need from the sim, and then decide how it should be implemented holistically." | ESR-7 measured it; noted at the argument in this PR; decided at EUP-5 with the floor-basis question. | EUP-5 |
-| **E** | The yield and outcome tables were computed at a flat 0.10 SKL fee and the deleted stake-ratio concept. | "And they should be fixed, based on taking current implementation into the sim. This staking section is where we are ahead, and same problem - how is what we have implemented going to affect the system as a whole." | Marked records-was in this PR; recomputed from the sim at EUP-4. | EUP-1, EUP-4 |
+| **E** | The yield and outcome tables were computed at a flat 0.10 SKL fee and the deleted stake-ratio concept. | "And they should be fixed, based on taking current implementation into the sim. This staking section is where we are ahead, and same problem - how is what we have implemented going to affect the system as a whole." | Keep the historical tables. EUP-4 measures staker SKL per held GB-year after on-chain fees and holders supported by free entry. | EUP-1, EUP-4 |
 | **F** | The escalation is described as live and ships flat; the knee was derived from a trajectory the chain does not carry. | "This is a deviation that was recently coded in, and we have to re-evaluate this when we have the sim aligned - then we will probably have to make some design decisions." | Held: the knee test bounds, not pins (2026-10-03); FOLLOWUPS row owned by the GF-7 ceremony. | EUP-5 |
 | **G** | The 300 KB zone and `w_ref = 3 000` were never derived for Shekyl; FL-R13 (floor basis) is open on the same surface. | "Yes, and that punt needs to have some derivation behind it - which is why we stopped to run the sim under the new/current paradigm." | ESR-10's second arm; FOLLOWUPS rows (zone capacity leg; `w_ref`). **Requirement from FL-V12** (`FEE_LADDER_DERIVATION.md` §2, 2026-10-16): the served rate is whole atomic units per byte, and where `F` is small that resolution acts as an output quantizer — 18 of `--fee-ladder`'s 600 feedback cells toggle one floor unit, worst 833 bp against FL-E1's 50 bp bar. Whatever basis G derives states the served rate's resolution such that one unit of the rate stays inside that bar across the reachable state space. | EUP-2, EUP-5 |
 | **H** | The challenge doctrine's egress (~80× storage, L19i) breaches the budget in calibrated cells; the two were ruled in different rounds. | "Yes, they need to be reconciled." | Egress into the population model. | EUP-3, EUP-5 |
-| **I** | The bond's magnitude has no derivation; F-G found it the binding burden. | "Yes, which is why we need to re-sim it. Or sim it the first time, since it was not part of the original design, or at least not part of the design that was fully assessed." | First-time sim of the bond. | EUP-3, EUP-5 |
+| **I** | The bond still needs a derivation. F-G’s old comparison depended on assumed replication, tariffs and a required return. Rick retired that comparison on 2026-12-23. | "Yes, which is why we need to re-sim it. Or sim it the first time, since it was not part of the original design, or at least not part of the design that was fully assessed." | First-time sim of the bond. | EUP-3, EUP-5 |
 | **J** | Design goal 5 and the release multiplier are intact. | "Yes, I think the 720-block operand has been tested in a number of ways (check this) and is actually more derived than it looks. However, I think we are still calling it provisional because it has NOT been stress tested." | Checked: FL-R24 ruled the operand's *form* (the exact SMA) from FL-E1–E3; window-length arms were run in round 2b and recorded "not selected, not read for selection". The form is derived, the length is provisional, and no stress test of the length has run. ESR-4 put the window into the fold, so step response, boom/bust and a stuffer working the window's edge are now runnable; they are written into EUP-5 as their own measurement (§4.2). Reopened (Rick, 2026-11-15) to cover the volume signal's form, crossed with the zone: §4.3. | EUP-5 |
 
 **One conflict, resolved by the later ruling.** The relayed program lists
@@ -311,6 +311,8 @@ the original set on 2026-11-13 and restated goal 6 on 2026-12-22.
 Keep April's figures where they still apply. New thresholds remain
 **PROPOSED** until Rick ratifies them before the run. Where a target
 remains unset, print the measure and leave the comparison open.
+Setting a threshold after seeing the numbers is the failure this section
+exists to prevent.
 The Tail's `k` stays his, provisional at 1 on the 95th-percentile block, and needs no
 ruling before EUP-4 runs (Rick, 2026-12-03).
 
@@ -319,7 +321,7 @@ ruling before EUP-4 runs (Rick, 2026-12-03).
 | 2. Long-run security budget | Miner income (reward + kept fees) per block, by year; the tail era's share that is fee. Instrument: `--miner-income` (EI-1) | Miner income ≥ 85 % of no-share in year 1, 95 % by year 10 | Holds on the baseline and the boom/bust schedule. **RATIFIED (Rick, 2026-11-13):** no year in which the tail-era miner income falls below the tail subsidy alone |
 | 3. Predictability | Emitted fraction by year; release multiplier's range. Instrument: `--predictability` (EI-2) | 50 % ~year 11, 80 % ~year 25 | The owner's curve test pins April's figures on the neutral trajectory. **RESTATED (Rick, 2026-11-17):** on every scenario the emitted fraction by year stays inside the envelope the release rails allow, and total supply is unchanged. The rails alone put the halfway point between about year 8.5 (`M_r` held at 1.3) and year 13.8 (held at 0.8) |
 | 5. Demand-responsive emission | Release multiplier and burn under step, boom/bust and stuffing schedules; the 720 window's step response. Instrument: `--demand-response` (EI-3, with the window-edge stuffer) | M_r in [0.8, 1.3] | **RATIFIED (Rick, 2026-11-13):** a stuffer working the window's edge cannot hold M_r above 1.0 for longer than the window at a cost below the ESR-7 envelope |
-| 6. Sustained three-way balance (the overarching goal) | Miner and staker income, staking fees, holders at each shard age, send cost, demand carried, settling time and gains from padding or archive stuffing | Superseded below | **RESTATED (Rick, 2026-12-22).** Apply all five tests below together each year, on every scenario. Both annual budget targets remain unset. |
+| 6. Sustained three-way balance (the overarching goal) | Miner and staker income, staking fees, holders at each shard age, send cost, demand carried, settling time and gains from padding or archive stuffing | Superseded below | **RESTATED (Rick, 2026-12-22).** Apply all five tests below together each year, on every scenario. The market-holder floor is three at every age (2026-12-23). Both annual budget targets remain unset. |
 | Capacity (no April row) | Transactions carried per block against demand; years to carry the baseline's 50. Instrument: `--capacity` (EI-4) | — (April assumed blocks carry demand) | **RATIFIED (Rick, 2026-11-13):** the default rung carries the baseline's demand from genesis, or the deviation is a ruled choice |
 | Usability (no April row) | Standard-rung fee for an ordinary transaction, by year | — | **RATIFIED (Rick, 2026-11-06):** the year-1 Standard-rung fee for an ordinary 1-in/2-out transaction is at most **0.05 %** of the year-1 block reward: about 0.496 SKL (496 289 839 atomic) on the design curve, whose year-1 mean block reward is 992.58 SKL (`projected_already_generated` over the first 262 800 blocks, read at `b8b11453e`). The floor is the stuffing criterion, applied in year 1. Set before ESR-10 runs, which prints this fee for every cell |
 | Tail (no April row; ruled a criterion, §3.2) | Per-block fee revenue, median and variance, on the baseline, in the structural arms to about year 135 | — | **RATIFIED except `k` (Rick, 2026-11-13; Rick sets `k`):** at maturity the tail is at least `k` × the median per-block fee revenue, `k ≥ 1`. The tail's ratio of the asymptote per year is read off this table and then ratified. **Basis RULED (Rick, 2026-11-19): the miner's net on both sides** (the tail after the stakers' cut, the fees after the burn). **Starting point PROVISIONAL (Rick, 2026-11-19), set before any run: the 95th-percentile block, `k` = 1.** It is an exploration: a later change to the percentile or to `k` is recorded as an adjustment made after seeing the numbers, with the numbers that prompted it. EUP-4 prep 3 prints the measure gross and net, at the median, 95th and 99th percentile, with the deciles ([`ECONOMICS_SIM_PRODUCTION_REBASE.md`](ECONOMICS_SIM_PRODUCTION_REBASE.md) §5.37) |
@@ -337,8 +339,14 @@ the send and capacity checks to every year.
 
 1. **Miners.** Check that miner income meets that year's security budget.
 2. **Stakers.** Check that staker income meets that year's storage budget,
-   covers the chain's own staking fees and supports three market holders
-   at every shard age.
+   covers the chain's own staking fees and supports a **floor of three
+   bonded market holders per pruned shard at every age**. Rick's ruling
+   of 2026-12-23 supersedes the 2026-12-19 goal without a pass line.
+   Derive holders from free entry over the cost sweep. Print each year's
+   minimum, its signed distance from three and the number of shards below
+   three. Zero margin is the edge of failure. Any shard below three is
+   an economic failure even if Foundation archives prevent data loss.
+   Exclude those archives from the count.
 3. **Transactions.** Check that an ordinary Standard send stays within
    the usability limit above and the chain carries the demand offered.
 4. **Recovery.** After a demand step, a boom and bust, or a padding
@@ -354,6 +362,15 @@ the two annual target inputs. The **security budget target** and
 **storage budget target** are both **unset**. Print both incomes and
 leave the budget comparisons ungraded until Rick sets the targets.
 No example from the budget tables supplies a default.
+
+**Owner for all three gaps — assessment-run preparation (economics sim
+lane).** First capacity crossing cannot establish sustained service.
+Record offered and carried demand every year. Extend the year-one
+ordinary Standard send comparison to every year at that year's weight
+and fee. Build the joint goal 6 instrument matching those readings to
+income, market coverage, recovery and incentives on the same histories.
+Follow §4.1 for incomplete horizons. None of these three instruments
+is complete.
 
 **Report without grading** each year's staker earnings in SKL per
 GB-year after on-chain staking fees and each leg's share of total payout.
@@ -383,8 +400,8 @@ the realigned sim (#936) failed three tests that each used "year 60" to mean
 "the fee era". On the design curve it is not: the neutral trajectory reaches
 the tail near year 119, and the control arm's fold near year 132 (the release
 multiplier's floor slows it); at year 60 the curve still mints ≈ 23.9
-SKL/block. Two of the tests state tail-era facts and now start in the tail era
-and assert it (`onset::tests::assert_tail_era`). The third is the escalation
+SKL/block. Two tests then asserted the tail premise in the former onset module.
+The funded-horizon comparison was retired on 2026-12-23. The third is the escalation
 knee's band, whose high fell to 2,079,614 against a shipped knee of 2,250,000;
 the knee is held, not re-pinned (`docs/FOLLOWUPS.md`).
 
@@ -432,7 +449,7 @@ low anchor, the production-arm baseline's closed shards at year 10, is
 years 61 and 65) is the flat fee, which does not scale with `R`, so there the
 reward does not cancel. If the reading holds when the production tables run,
 G (`w_ref` and the zone) is the first decision of EUP-5 rather than one of
-six: the purse, the knee, the onset and the stuffer's cost are not readable
+six: the purse, the knee, coverage and the stuffer's cost are not readable
 on a chain capped at the zone.
 
 *Amended 2026-10-04 (§3.1), ruled 2026-10-05 (§3.2, 1).* "The production
