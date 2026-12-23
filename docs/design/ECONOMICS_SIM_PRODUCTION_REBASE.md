@@ -6412,6 +6412,17 @@ capacity, annual send usability and their joint reading with the rest of
 [goal 6](ECONOMY_UMBRELLA_PLAN.md#4-the-assessment-set-written-before-eup-4-runs).
 Neither annual budget target has been set. No assessment was run.
 
+### 5.45 One annual reading
+
+**Prediction, 2026-12-23, before the comparison.** With the corrected
+dilution in `84001054a2`, passing each year's market directly to the
+same free-entry search will change no reading. Compare every field of
+the production-fee Gate 7 and standard Stage 2 controls in §5.44 while
+both routes exist, including missing observations, locks and responses.
+Check the old file digest against each export separately. Stop on any
+difference in the readings. The economy still sets the purse without
+feedback from the market. Both annual budget targets remain open.
+
 ## 6. The staking sim — the plan for staking, checked against what is built (a separate PR)
 
 **The check half landed 2026-11-08** (EUP-3, branch
