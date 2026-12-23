@@ -3,8 +3,10 @@
 // All rights reserved.
 // BSD-3-Clause
 
-//! Axum JSON-RPC server: `POST /` over TCP, a Unix domain socket, or — for
-//! the in-process host on Windows — an owner-only named pipe.
+//! Axum JSON-RPC server: `POST /` over TCP, a Unix domain socket, or on
+//! Windows an owner-only named pipe: the in-process host's, or this
+//! account's pipe for the network (`rpc-pipe`), named in a record its
+//! clients read.
 //!
 //! Also exposes [`spawn_in_process`] so Shape B (`shekyl-cli`) can host an
 //! in-process server without shelling out (`WALLET_REWRITE_PLAN.md` Phase 3).
@@ -71,13 +73,57 @@ pub enum ListenAddr {
     Uds(PathBuf),
     /// The in-process host's named pipe (Windows).
     ///
-    /// Not a form of `rpc-listen` or `rpc-socket-file`, and
-    /// [`SelfHostedPipe`] has no public constructor, so no option and no
-    /// embedder can stand up a pipe server by hand. Windows ships **no**
-    /// external local form (`WINDOWS_WALLET_SUPPORT.md` §8.1 ruling); the
-    /// absence is structural rather than a parse-time refusal.
+    /// Not a form of any option, and [`SelfHostedPipe`] has no public
+    /// constructor, so no option and no embedder can stand up a pipe server
+    /// by a name of its own.
     #[cfg(windows)]
     SelfHostedPipe(SelfHostedPipe),
+    /// This account's pipe for the network (`rpc-pipe`, Windows): a pipe
+    /// with a random name on each start, named in a record by the network
+    /// (`WINDOWS_WALLET_SUPPORT.md` §8.1, `STAKING_WALLET_RESTART.md` §2.3).
+    /// [`AccountPipe`] is made from an account's home and a network alone,
+    /// so no caller names a pipe or a record path of its own.
+    #[cfg(windows)]
+    AccountPipe(AccountPipe),
+}
+
+/// Where `rpc-pipe`'s record goes: the account's rendezvous directory and
+/// the record's path in it, by the network
+/// (`shekyl_rpc_rendezvous::wallet_record_path`, the path a client reads).
+#[cfg(windows)]
+#[derive(Clone, Debug)]
+pub struct AccountPipe {
+    record: PathBuf,
+    dir: PathBuf,
+    data_home: PathBuf,
+}
+
+#[cfg(windows)]
+impl AccountPipe {
+    /// This account's pipe for `network`, for the account whose home (its
+    /// local application data folder) is `home`: the data home in it, the
+    /// rendezvous directory in that, and the network's record there.
+    #[must_use]
+    pub fn in_home(home: &std::path::Path, network: Network) -> Self {
+        let dir = shekyl_rpc_rendezvous::account_dir(home);
+        Self {
+            record: shekyl_rpc_rendezvous::wallet_record_path(&dir, &network.network_id()),
+            dir,
+            data_home: shekyl_os_account::per_account_root_in(home),
+        }
+    }
+
+    /// The record's path.
+    #[must_use]
+    pub fn record(&self) -> &std::path::Path {
+        &self.record
+    }
+
+    /// The rendezvous directory the record is in.
+    #[must_use]
+    pub fn dir(&self) -> &std::path::Path {
+        &self.dir
+    }
 }
 
 /// The self-hosted pipe's name, constructible only by [`spawn_in_process`].
@@ -350,7 +396,7 @@ fn daemon_disclosures(config: &ServerConfig) -> DaemonDisclosures {
 const LOCAL_ENDPOINT_HINT: &str = if cfg!(unix) {
     " (or rpc-socket-file)"
 } else {
-    ""
+    " (or rpc-pipe)"
 };
 
 /// Enforce the local-only wallet listener policy during configuration load and at bind.
@@ -360,7 +406,7 @@ pub(crate) fn tcp_listen_posture(listen: &ListenAddr, source: Source) -> Result<
         #[cfg(unix)]
         ListenAddr::Uds(_) => return Ok(()),
         #[cfg(windows)]
-        ListenAddr::SelfHostedPipe(_) => return Ok(()),
+        ListenAddr::SelfHostedPipe(_) | ListenAddr::AccountPipe(_) => return Ok(()),
     };
     let rule = match classify_listen(*addr) {
         ListenClass::Loopback => return Ok(()),
@@ -541,6 +587,14 @@ enum BoundListener {
     Uds(UnixListener, UdsCleanup),
     #[cfg(windows)]
     Pipe(PipeListener),
+    /// This account's pipe and its record. The record goes when the
+    /// graceful shutdown begins, before the pipe closes, so a client never
+    /// finds a record whose pipe is gone from a clean stop.
+    #[cfg(windows)]
+    AccountPipe(
+        PipeListener,
+        shekyl_rpc_transport::pipe_rendezvous::PipeRendezvous,
+    ),
 }
 
 impl BoundListener {
@@ -568,6 +622,8 @@ impl BoundListener {
                 let listener = shekyl_win_sec::OwnerOnlyPipeListener::bind(pipe.name.clone())?;
                 Ok(Self::Pipe(PipeListener(listener)))
             }
+            #[cfg(windows)]
+            ListenAddr::AccountPipe(at) => bind_account_pipe(at),
         }
     }
 
@@ -578,7 +634,9 @@ impl BoundListener {
             #[cfg(unix)]
             Self::Uds(_, cleanup) => Ok(InProcessListen::Uds(cleanup.0.clone())),
             #[cfg(windows)]
-            Self::Pipe(listener) => Ok(InProcessListen::NamedPipe(listener.0.name().to_owned())),
+            Self::Pipe(listener) | Self::AccountPipe(listener, _) => {
+                Ok(InProcessListen::NamedPipe(listener.0.name().to_owned()))
+            }
         }
     }
 
@@ -592,6 +650,11 @@ impl BoundListener {
             Self::Uds(_, cleanup) => format!("{what} (UDS) at {}", cleanup.0.display()),
             #[cfg(windows)]
             Self::Pipe(_) => format!("{what} (named pipe)"),
+            #[cfg(windows)]
+            Self::AccountPipe(_, rendezvous) => format!(
+                "{what} (this account's named pipe; its record is {})",
+                rendezvous.path().display()
+            ),
         })
     }
 
@@ -636,8 +699,74 @@ impl BoundListener {
                     .with_graceful_shutdown(graceful)
                     .await
             }
+            #[cfg(windows)]
+            Self::AccountPipe(listener, rendezvous) => {
+                // The record is the graceful future's: it is removed as the
+                // stop begins, before axum drops the listener, and on any
+                // other exit when the future is dropped.
+                let graceful = async move {
+                    graceful.await;
+                    drop(rendezvous);
+                };
+                axum::serve(listener, app)
+                    .with_graceful_shutdown(graceful)
+                    .await
+            }
         }
     }
+}
+
+/// Create this account's pipe and publish its record, after the start-up
+/// dial (`shekyl_rpc_transport::pipe_rendezvous::publish`, the daemon's
+/// owner's leg's own): a server of this account already serving the
+/// network is refused, a record nothing answers is replaced, and a record or
+/// pipe that is not this account's is reported and left.
+#[cfg(windows)]
+fn bind_account_pipe(at: &AccountPipe) -> Result<BoundListener, BoxErr> {
+    use shekyl_os_account::private_file::{CommitError, Durability};
+    use shekyl_rpc_transport::pipe_rendezvous::{publish, PipePlan, PublishRefusal};
+
+    let record = at.record.display();
+    let published = publish(&PipePlan {
+        kind: shekyl_rpc_rendezvous::RecordKind::WalletServer,
+        path: &at.record,
+        dir: &at.dir,
+        data_home: Some(&at.data_home),
+    })
+    .map_err(|refusal| -> BoxErr {
+        match refusal {
+            PublishRefusal::Running => format!(
+                "another shekyl-wallet-rpc of this account serves this network on its pipe \
+                 (its record is {record}); stop it first"
+            ),
+            PublishRefusal::Impostor(found) => format!(
+                "{record} is not this account's wallet server record, so it is left alone: \
+                 {found}"
+            ),
+            PublishRefusal::Unusable(found) => {
+                format!("{} cannot hold the record: {found}", at.dir.display())
+            }
+            PublishRefusal::Commit(held @ CommitError::HeldOpen(_)) => format!(
+                "{held}, most likely by an antivirus scanner or a search indexer; exclude {} \
+                 from scanning and start again",
+                at.dir.display()
+            ),
+            PublishRefusal::Commit(read_only @ CommitError::ReadOnly(_)) => {
+                format!("{read_only}; clear its read-only attribute and start again")
+            }
+            PublishRefusal::Commit(
+                CommitError::Io { error: e, .. } | CommitError::Unsynced(_, e),
+            ) => format!("the record {record} cannot be published: {e}"),
+        }
+        .into()
+    })?;
+    if let Durability::Unconfirmed(why) = &published.durability {
+        warn!("the record {record} was written, but its write is not known to be on disk: {why}");
+    }
+    Ok(BoundListener::AccountPipe(
+        PipeListener(published.listener),
+        published.rendezvous,
+    ))
 }
 
 /// The self-hosted pipe as an axum [`Listener`](axum::serve::Listener).
@@ -984,6 +1113,10 @@ fn combine_ends(
         (Err(served), Err(removed)) => Err(format!("{served}; {removed}").into()),
     }
 }
+
+#[cfg(all(test, windows))]
+#[path = "account_pipe_tests.rs"]
+mod account_pipe_tests;
 
 #[cfg(test)]
 mod tests {

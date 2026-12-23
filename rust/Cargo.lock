@@ -5193,6 +5193,7 @@ dependencies = [
  "shekyl-process",
  "shekyl-rpc-channel",
  "shekyl-rpc-client",
+ "shekyl-rpc-rendezvous",
  "shekyl-rpc-transport",
  "shekyl-rpc-types",
  "shekyl-scanner",

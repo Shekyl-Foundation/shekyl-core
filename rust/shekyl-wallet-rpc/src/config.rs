@@ -129,7 +129,7 @@ fn build(
     stdin_is_terminal: bool,
 ) -> Result<Loaded, Vec<Diagnostic>> {
     let mut faults = Vec::new();
-    let listen = listen_of(resolved, &mut faults);
+    let listen = listen_of(resolved, platform, network, &mut faults);
     let auth = auth_of(resolved, &mut faults);
     if let Some(listen) = &listen {
         let source = resolved
@@ -269,12 +269,16 @@ fn open_at_start_of(
     (Some(OpenAtStart { name, password }), Some(folder))
 }
 
-/// `rpc-listen`'s derived default: [`DEFAULT_LISTEN`] when neither it nor
-/// `rpc-socket-file` is set, and nothing beside a socket file, which is
-/// listened on in its place. Filled in before the effective configuration
-/// is said, so the line names only the listener the server binds.
+/// `rpc-listen`'s derived default: [`DEFAULT_LISTEN`] when none of it,
+/// `rpc-socket-file` and `rpc-pipe` is set, and nothing beside a socket
+/// file or the pipe, which is listened on in its place. Filled in before the
+/// effective configuration is said, so the line names only the listener the
+/// server binds.
 fn derive_listen(resolved: &mut Resolved) {
-    if resolved.get("rpc-listen").is_some() || resolved.get("rpc-socket-file").is_some() {
+    if resolved.get("rpc-listen").is_some()
+        || resolved.get("rpc-socket-file").is_some()
+        || pipe_set(resolved)
+    {
         return;
     }
     // The row's own kind reads it, as a given value is read; a test holds
@@ -289,26 +293,55 @@ fn derive_listen(resolved: &mut Resolved) {
     }
 }
 
-fn listen_of(resolved: &Resolved, faults: &mut Vec<Diagnostic>) -> Option<ListenAddr> {
-    match (
-        path_of(resolved, "rpc-socket-file"),
-        resolved.get("rpc-listen"),
-    ) {
-        (Some(_), Some(_)) => {
-            faults.push(
-                Diagnostic::new(Code::ValueConflict, Source::Cli)
-                    .option("rpc-listen")
-                    .param("conflict", "rpc-socket-file is set"),
-            );
-            None
-        }
-        (Some(path), _) => socket_listen(path, faults),
-        (None, Some(Value::Endpoint(addr))) => Some(ListenAddr::Tcp(*addr)),
-        (None, _) => {
-            faults.push(requires("rpc-listen", "a value, or rpc-socket-file"));
-            None
-        }
+/// `rpc-pipe`, given as a switch.
+fn pipe_set(resolved: &Resolved) -> bool {
+    matches!(resolved.get("rpc-pipe"), Some(Value::Switch(true)))
+}
+
+/// `rpc-listen`, `rpc-socket-file` or `rpc-pipe`: one of them. `rpc-listen`
+/// has a derived default, so two set is one beside another someone gave.
+fn listen_of(
+    resolved: &Resolved,
+    platform: &Platform,
+    network: Network,
+    faults: &mut Vec<Diagnostic>,
+) -> Option<ListenAddr> {
+    let tcp = match resolved.get("rpc-listen") {
+        Some(Value::Endpoint(addr)) => Some(*addr),
+        _ => None,
+    };
+    let socket = path_of(resolved, "rpc-socket-file");
+    let pipe = pipe_set(resolved);
+    let set: Vec<&str> = [
+        ("rpc-listen", tcp.is_some()),
+        ("rpc-socket-file", socket.is_some()),
+        ("rpc-pipe", pipe),
+    ]
+    .into_iter()
+    .filter_map(|(name, is_set)| is_set.then_some(name))
+    .collect();
+    if let [first, second, ..] = set[..] {
+        faults.push(
+            Diagnostic::new(Code::ValueConflict, Source::Cli)
+                .option(first)
+                .param("conflict", format!("{second} is set")),
+        );
+        return None;
     }
+    if let Some(addr) = tcp {
+        return Some(ListenAddr::Tcp(addr));
+    }
+    if let Some(path) = socket {
+        return socket_listen(path, faults);
+    }
+    if pipe {
+        return pipe_listen(platform, network, faults);
+    }
+    faults.push(requires(
+        "rpc-listen",
+        "a value, or rpc-socket-file, or rpc-pipe",
+    ));
+    None
 }
 
 #[cfg(unix)]
@@ -327,8 +360,56 @@ fn socket_listen(_path: PathBuf, faults: &mut Vec<Diagnostic>) -> Option<ListenA
             .option("rpc-socket-file")
             .param(
                 "reason",
-                "a Unix socket has no Windows form; the Windows wallet is self-hosted by \
-                 shekyl-cli, and a standalone server listens on rpc-listen",
+                "a Unix socket has no Windows form; listen on this account's pipe with \
+                 rpc-pipe, or on rpc-listen",
+            ),
+    );
+    None
+}
+
+/// This account's pipe for `network` (`rpc-pipe`): its record in the
+/// account's rendezvous directory, by the name the client reads
+/// (`shekyl_rpc_rendezvous::wallet_record_path`). An existing directory is
+/// checked here, as the start checks it before it binds, so
+/// `config-verify` refuses what the start would; a missing one is created
+/// by the start.
+#[cfg(windows)]
+fn pipe_listen(
+    platform: &Platform,
+    network: Network,
+    faults: &mut Vec<Diagnostic>,
+) -> Option<ListenAddr> {
+    if let Err(d) = paths::root(platform, RunMode::User, "rpc-pipe") {
+        faults.push(d);
+        return None;
+    }
+    let at = crate::server::AccountPipe::in_home(platform.home.as_deref()?, network);
+    if at.dir().exists() {
+        if let Err(e) = shekyl_win_sec::rendezvous::check_owner_only_labelled(at.dir()) {
+            faults.push(
+                Diagnostic::new(Code::SocketDirUnusable, Source::Machine)
+                    .option("rpc-pipe")
+                    .param("path", at.dir().display().to_string())
+                    .param("found", e.to_string()),
+            );
+            return None;
+        }
+    }
+    Some(ListenAddr::AccountPipe(at))
+}
+
+#[cfg(not(windows))]
+fn pipe_listen(
+    _platform: &Platform,
+    _network: Network,
+    faults: &mut Vec<Diagnostic>,
+) -> Option<ListenAddr> {
+    faults.push(
+        Diagnostic::new(Code::PipePlatform, Source::Cli)
+            .option("rpc-pipe")
+            .param(
+                "reason",
+                "only Windows has named pipes; use rpc-socket-file or rpc-listen",
             ),
     );
     None
@@ -795,5 +876,52 @@ mod tests {
             Ok(Action::Verify(_))
         ));
         assert!(!refused(&["--config-verify", "--rpc-bind", "x"]).is_empty());
+    }
+
+    /// `rpc-pipe` is one of the three listeners: beside `rpc-listen` or
+    /// `rpc-socket-file` it is a conflict, and it takes `rpc-listen`'s
+    /// default away. On Windows it is this account's pipe for the network;
+    /// elsewhere it is refused, naming the platform. Red edits: leave
+    /// `rpc-pipe` out of the derived default, and the pipe alone conflicts
+    /// with the default address; drop the Unix refusal, and it loads.
+    #[test]
+    fn rpc_pipe_is_one_of_the_listeners() {
+        assert_eq!(
+            refused(&["--rpc-listen", "127.0.0.1:29500", "--rpc-pipe"]),
+            [Code::ValueConflict]
+        );
+        let socket = if cfg!(windows) {
+            r"C:\w\rpc.sock"
+        } else {
+            "/run/user/1000/w/rpc.sock"
+        };
+        assert_eq!(
+            refused(&["--rpc-socket-file", socket, "--rpc-pipe"]),
+            [Code::ValueConflict]
+        );
+        #[cfg(windows)]
+        {
+            let loaded = served(&["--rpc-pipe", "--network", "regtest"]);
+            let ListenAddr::AccountPipe(at) = &loaded.server.listen else {
+                panic!("{:?}", loaded.server.listen);
+            };
+            let home = platform().home.expect("the test's home");
+            assert_eq!(
+                at.record(),
+                crate::server::AccountPipe::in_home(&home, Network::Regtest).record()
+            );
+            assert!(
+                loaded.effective.contains("rpc-pipe"),
+                "{}",
+                loaded.effective
+            );
+            assert!(
+                !loaded.effective.contains("rpc-listen"),
+                "{}",
+                loaded.effective
+            );
+        }
+        #[cfg(not(windows))]
+        assert_eq!(refused(&["--rpc-pipe"]), [Code::PipePlatform]);
     }
 }

@@ -103,8 +103,9 @@ socket2 = { version = "0.6", features = ["all"] }
 rustix = { version = "1", features = ["fs"] }
 
 [target.'cfg(windows)'.dependencies]
-# The logon session, and the pipe's open with its peer check
-# (`open_verified`).
+# The logon session, the pipe's open with its peer check (`open_verified`),
+# and a server's owner-only pipe and rendezvous directory
+# (`pipe_rendezvous::publish`).
 shekyl-win-sec = { path = "../shekyl-win-sec" }
 
 [dev-dependencies]

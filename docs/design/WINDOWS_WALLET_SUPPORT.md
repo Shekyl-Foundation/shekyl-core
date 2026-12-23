@@ -2,15 +2,18 @@
 
 **Status:** Design round R0 — **RULED 2026-08-19.** WP-Q1 is decided (named
 pipe with an owner-only security descriptor). Every other question raised in
-the round is decided here rather than deferred; **one** item remains open
-(§9.2, with a reopening criterion). §9.1 closed on the §6 scope ruling.
+the round is decided here rather than deferred. §9.1 closed on the §6
+scope ruling, and §9.2 on the 2026-12-23 external form (§8.1).
 **WP-D8 reopened 2026-10-09:** its no-label clause is contradicted by a
 measurement — a same-user low-integrity process can read the exported seed
 file — and a fix is proposed there, awaiting a ruling.
-**WP-W2 ruled 2026-08-20 (§8.1): Windows ships self-hosted only** — no
-`npipe://` and no `uds://` external form — and the client-side peer check is
-**live and load-bearing on the self-hosted path**, a correction of the first
-form of that ruling, recorded in §8.1 as an error corrected by grounding.
+**WP-W2 ruled 2026-08-20, widened 2026-12-23 (§8.1):** Windows has no
+`npipe://` and no `uds://` form; its one external local form is this
+account's wallet server on its pipe for the network (`rpc-pipe`,
+`wallet-rpc-pipe`), named in a record the client reads and never by the
+user. The client-side peer check is **live and load-bearing on both pipe
+paths**, a correction of the first form of the 2026-08-20 ruling, recorded
+in §8.1 as an error corrected by grounding. **§9.2 closed 2026-12-23.**
 **WP-W5 landed:** the Windows release host (the matrix's MinGW row) builds
 and stages `shekyl-cli` and `shekyl-wallet-rpc`, the Windows archive and
 installer carry them, and the wallet stack's Windows tests and its two
@@ -238,9 +241,10 @@ SID is necessarily the squatter's — which is exactly what the check detects.
 
 Instance scoping follows §3.1's split: **self-hosted** appends pid + spawn
 counter (mirroring `private_socket_dir`'s reasoning); **external** is
-user-named, as `uds://` is today. (*2026-08-20:* no external form ships on
-Windows — §8.1 — so only the self-hosted clause is implemented; the external
-clause stays as the shape §9.2 would reopen into.)
+user-named, as `uds://` is today. (*2026-12-23:* Windows's one external
+form, §8.1, is not user-named: its pipe's name is drawn at random and read
+from a record at a path derived from the account and the network, so the
+external clause above is not implemented, and §9.2 is closed.)
 
 ### WP-D2 — where the `unsafe` lives: **its own crate**
 
@@ -785,8 +789,14 @@ calls the external form *"an untrusted `uds://` server"* in tree. If `npipe://`
 ships, the client-side owner-SID check (WP-D4) is the only thing between a
 mistyped — or attacker-suggested — pipe name and a passphrase.
 
-**RULED 2026-08-20 — self-hosted only.** Windows ships no external local
-form: no `npipe://`, and `uds://` does not parse. Concretely:
+**RULED 2026-08-20; widened 2026-12-23 (Rick, the staking wallet's
+step 1).** Windows has no URL form for a local server: no `npipe://`, and
+`uds://` does not parse. Its one external local form is this account's
+wallet server for the network: `shekyl-wallet-rpc --rpc-pipe` serves it, and
+`shekyl-cli --wallet-rpc-pipe` reaches it. A staking wallet runs as its own
+per-user task (`STAKING_WALLET_RESTART.md` §2.3) and is reached by the CLI
+the way the daemon's owner's leg is reached (`RPC_CHANNEL.md` §7.1).
+Concretely:
 
 - `RpcUrlForm::Uds` is `#[cfg(unix)]`. The Windows arm of `parse_rpc_url`
   cannot compile with a `uds://` branch; the prefix is matched and **rejected
@@ -797,12 +807,31 @@ form: no `npipe://`, and `uds://` does not parse. Concretely:
 - **The server side has the same surface, found while cutting.**
   `ListenAddr::parse` ([`server.rs:90`](../../rust/shekyl-wallet-rpc/src/server.rs))
   string-matches `uds://` for `--rpc-bind` and would have compiled on Windows
-  just as silently. `ListenAddr::Uds` is `#[cfg(unix)]` for the same reason,
-  and the standalone `shekyl-wallet-rpc` binary on Windows listens on TCP
-  only (the external `http://` form, unchanged). The self-hosted pipe is a
-  `cfg(windows)` variant whose payload has no public constructor, so no
-  `--rpc-bind` string and no embedder can produce it: the absence of an
-  external pipe form is structural, not a parse-time refusal.
+  just as silently. `ListenAddr::Uds` is `#[cfg(unix)]` for the same reason.
+  The self-hosted pipe is a `cfg(windows)` variant whose payload has no
+  public constructor, so no option and no embedder can name it.
+- **This account's pipe (`rpc-pipe`) names no pipe either.**
+  `ListenAddr::AccountPipe` is made from the account's home and the network
+  alone (`AccountPipe::in_home`). The pipe's name is drawn at random on each
+  start and created with `first_pipe_instance`, so a pipe made in advance
+  under a guessed name has no effect (RT-P8 item 2). The record that names
+  it is an owner-only, no-read-up file in the account's rendezvous
+  directory, named by RT-O10 for the network
+  (`shekyl_rpc_rendezvous::wallet_record_path`), with its own format line
+  and pipe prefix, so neither the daemon nor the wallet server reads the
+  other's. The start dials an existing record first: a server that answers
+  refuses this start, one per network; a record nothing answers is
+  replaced; a record or pipe that fails the peer check is reported and
+  left. The record is published after the pipe exists and removed before it
+  closes. All of it is the daemon's owner's leg's own code
+  (`shekyl_rpc_transport::pipe_rendezvous`), so the two cannot drift. The
+  descriptor is WP-D6's: the logon SID, not the account.
+- **The client of that pipe supplies no name.** `wallet-rpc-pipe` derives
+  the record's path from the account and the network, reads the record on
+  every call, refuses another sign-in session's record without dialling,
+  and opens the pipe through `open_verified` (WP-D4) before a byte is
+  written. WP-D1's self-consistency holds: the name comes from a file only
+  this account can write, not from the user.
 - The `UDS_IO_TIMEOUT` read/write bound
   ([`rpc_client.rs:49-59`](../../rust/shekyl-cli/src/rpc_client.rs)) exists,
   by its own comment, to guard the *external* `uds://` path against a server
@@ -924,6 +953,15 @@ importable rather than copyable.
 *2026-08-20:* the §8.1 ruling ships **no** external form, so the first
 trigger above is preceded by one more: an external local form being ruled in
 at all. Until then this section describes a shape, not a gap.
+
+**CLOSED 2026-12-23.** §8.1's external form (`rpc-pipe`) is ruled in, and it
+is not the user-supplied-name shape this section feared: a client derives
+the record's path from its account and the network, and reads the pipe's
+name from a record only that account can write, so there is a derived name
+to be self-consistent with. The check a third-party client owes is named in
+[`wallet_rpc.yaml`](../api/wallet_rpc.yaml)'s `servers` entry, and it is
+importable as one call, `shekyl_rpc_transport::pipe_rendezvous::dial`: read
+the record, refuse another session's, open through `open_verified`.
 
 **Placement is deferred, existence is not.** ~~The check lives inline in the
 CLI's external-connect path until a second consumer appears; it moves into the

@@ -73,7 +73,7 @@ const ROWS: &[Row] = &[
     row("network", Kind::OneOf(NETWORKS), Default::Value(DEFAULT_NETWORK.name()), Surface::Cli, "The network: mainnet, testnet, stagenet or regtest. Leave it out for the default. Chooses the configuration file."),
     row("config-file", Kind::PATH, Default::Derived("this account's root and shekyl-cli-<network>.toml"), Surface::Cli, "The configuration file. A missing file at the default path means the defaults; a missing file at a named path is refused."),
     row("wallet-dir", Kind::PATH, Default::Derived("this account's root and wallets/<network>"), Surface::Both, "The directory of wallet files, for the wallet server this program hosts."),
-    row("wallet-file", Kind::PATH, Default::Unset, Surface::Both, "The wallet to open at start, as the absolute path of its <name>.wallet file. Its folder is the wallet directory. Not with wallet-rpc-endpoint or wallet-rpc-socket-file: that server's wallets are on its computer, so open one there by its name."),
+    row("wallet-file", Kind::PATH, Default::Unset, Surface::Both, "The wallet to open at start, as the absolute path of its <name>.wallet file. Its folder is the wallet directory. Not with wallet-rpc-endpoint, wallet-rpc-socket-file or wallet-rpc-pipe: that server's wallets are on its computer, so open one there by its name."),
     rejected("daemon-address", Takes::Value, "use daemon-endpoint and daemon-bundle-file for the node’s authenticated channel"),
     rejected("proxy", Takes::Value, "use daemon-socks with daemon-endpoint to reach the node through SOCKS5"),
     row("daemon-endpoint", Kind::PeerEndpoint(PeerRule::Any), Default::Unset, Surface::Both, "The daemon on another computer: an IP address and a port, or an onion and a port (reached through daemon-socks). Unset is this computer's node."),
@@ -82,6 +82,7 @@ const ROWS: &[Row] = &[
     row("rpc-key-file", Kind::PATH, Default::Derived("this account's root and rpc-client-<network>.key"), Surface::Both, "This client's channel key, readable by this account alone."),
     row("wallet-rpc-endpoint", Kind::PeerEndpoint(PeerRule::Any), Default::Unset, Surface::Both, "An external shekyl-wallet-rpc to use instead of hosting one: an IP address and a port, or an onion and a port (reached through daemon-socks)."),
     row("wallet-rpc-socket-file", Kind::PATH, Default::Unset, Surface::Both, "An external shekyl-wallet-rpc's Unix socket, in place of wallet-rpc-endpoint. Not on Windows."),
+    row("wallet-rpc-pipe", Kind::Switch, Default::Unset, Surface::Both, "Use this account's shekyl-wallet-rpc for the network, the one started with rpc-pipe, in place of wallet-rpc-endpoint. Windows only."),
     row("daemon-socks", Kind::Endpoint(EndpointRule::Any), Default::Unset, Surface::Both, "A SOCKS5 proxy for the connections to another computer; the proxy resolves names. Required for an onion."),
     rejected("daemon-ca-cert", Takes::Value, "the https arm is removed: the RPC channel replaces TLS (RPC_TRANSPORT_POSTURE.md RT-O8)"),
     row("debug", Kind::Switch, Default::Unset, Surface::Both, "Print the machine detail of a failure."),
@@ -92,7 +93,7 @@ const ROWS: &[Row] = &[
     row("log-level", LEVEL, Default::Value("warn"), Surface::Both, "The log level: error, warn, info, debug or trace."),
     row("log-category", LOG_CATEGORY, Default::Value("none"), Surface::Both, "A log level for one subsystem, as subsystem=level; `none` is no overrides."),
     row("log-size-max", BYTES, Default::Value("1GiB"), Surface::Both, "The disk a named log file may use, live file and archives together."),
-    row(TOR_FILE_OPTION, Kind::PATH, Default::Unset, Surface::Both, "The Tor binary the wallet server this program hosts runs when it serves. Unset, the bundled one is found. Either way it must match the pinned build. Not with wallet-rpc-endpoint or wallet-rpc-socket-file."),
+    row(TOR_FILE_OPTION, Kind::PATH, Default::Unset, Surface::Both, "The Tor binary the wallet server this program hosts runs when it serves. Unset, the bundled one is found. Either way it must match the pinned build. Not with wallet-rpc-endpoint, wallet-rpc-socket-file or wallet-rpc-pipe."),
 ];
 
 /// The network a run is on when `--network` is not given: the network row's

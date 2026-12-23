@@ -243,7 +243,7 @@ fn build(
     let socks = socks_of(resolved);
     // Named, including a row that was set and refused. Absence is the only
     // hosted run. A refused address is not "no server".
-    let wallet_server = wallet_server(resolved, faults);
+    let wallet_server = wallet_server(resolved, platform, network, faults);
     let external = wallet_server.is_named();
     let wallet_rpc = wallet_server.into_url();
     let (wallet, named_dir) = wallet_of(resolved, external, faults);
@@ -291,7 +291,8 @@ fn build(
 /// Where this run's wallet server is. `Refused` is a row that was set and
 /// did not parse: the load fails, and the hosted checks do not run.
 enum WalletServer {
-    /// No `wallet-rpc-endpoint` and no `wallet-rpc-socket-file`. This process
+    /// None of `wallet-rpc-endpoint`, `wallet-rpc-socket-file` and
+    /// `wallet-rpc-pipe`. This process
     /// hosts the server.
     Hosted,
     /// An address the session dials.
@@ -347,34 +348,55 @@ fn tor_file_of(
     }
 }
 
-/// `wallet-rpc-endpoint`, or `wallet-rpc-socket-file` in its place.
+/// `wallet-rpc-endpoint`, `wallet-rpc-socket-file` or `wallet-rpc-pipe`:
+/// one of them.
 ///
 /// A row that is present and refused is [`WalletServer::Refused`], not
 /// [`WalletServer::Hosted`]: the hosted checks must not run on a
 /// configuration that named an external server.
-fn wallet_server(resolved: &Resolved, faults: &mut Vec<Diagnostic>) -> WalletServer {
+fn wallet_server(
+    resolved: &Resolved,
+    platform: &Platform,
+    network: Network,
+    faults: &mut Vec<Diagnostic>,
+) -> WalletServer {
+    let endpoint = resolved.get("wallet-rpc-endpoint");
     let socket = path_of(resolved, "wallet-rpc-socket-file");
-    match (resolved.get("wallet-rpc-endpoint"), socket) {
-        (None, None) => WalletServer::Hosted,
-        (Some(_), Some(_)) => {
-            faults.push(conflict(
-                "wallet-rpc-endpoint",
-                "wallet-rpc-socket-file is set",
-            ));
-            WalletServer::Refused
-        }
-        (None, Some(path)) => match socket_url(&path, faults) {
+    let pipe = switch_of(resolved, "wallet-rpc-pipe");
+    let set: Vec<&str> = [
+        ("wallet-rpc-endpoint", endpoint.is_some()),
+        ("wallet-rpc-socket-file", socket.is_some()),
+        ("wallet-rpc-pipe", pipe),
+    ]
+    .into_iter()
+    .filter_map(|(name, is_set)| is_set.then_some(name))
+    .collect();
+    if let [first, second, ..] = set[..] {
+        faults.push(conflict(first, &format!("{second} is set")));
+        return WalletServer::Refused;
+    }
+    if let Some(path) = socket {
+        return match socket_url(&path, faults) {
             Some(url) => WalletServer::External(url),
             None => WalletServer::Refused,
-        },
-        (Some(Value::Peer(peer)), None) => match PeerRoute::reach(peer, socks_addr(resolved)) {
+        };
+    }
+    if pipe {
+        return match pipe_url(platform, network, faults) {
+            Some(url) => WalletServer::External(url),
+            None => WalletServer::Refused,
+        };
+    }
+    match endpoint {
+        None => WalletServer::Hosted,
+        Some(Value::Peer(peer)) => match PeerRoute::reach(peer, socks_addr(resolved)) {
             Ok(route) => WalletServer::External(route.http_base()),
             Err(error) => {
                 faults.push(error.diagnostic("wallet-rpc-endpoint"));
                 WalletServer::Refused
             }
         },
-        (Some(other), None) => unreachable!("wallet-rpc-endpoint is a peer, not {other:?}"),
+        Some(other) => unreachable!("wallet-rpc-endpoint is a peer, not {other:?}"),
     }
 }
 
@@ -394,8 +416,46 @@ fn socket_url(_path: &Path, faults: &mut Vec<Diagnostic>) -> Option<String> {
             .option("wallet-rpc-socket-file")
             .param(
                 "reason",
-                "a Unix socket has no Windows form; leave it unset to host the wallet server \
-                 here, or name wallet-rpc-endpoint",
+                "a Unix socket has no Windows form; use wallet-rpc-pipe for this account's \
+                 server, leave it unset to host the wallet server here, or name \
+                 wallet-rpc-endpoint",
+            ),
+    );
+    None
+}
+
+/// `wallet-rpc-pipe`: this account's wallet server for `network`, by the
+/// record it publishes in the account's rendezvous directory
+/// (`shekyl_rpc_rendezvous::wallet_record_path`, the path the server
+/// writes). The record is read at each call, so a server restarted on a new
+/// pipe is reached without restarting this program.
+#[cfg(windows)]
+fn pipe_url(platform: &Platform, network: Network, faults: &mut Vec<Diagnostic>) -> Option<String> {
+    if let Err(d) = paths::root(platform, RunMode::User, "wallet-rpc-pipe") {
+        faults.push(d);
+        return None;
+    }
+    let dir = shekyl_rpc_rendezvous::account_dir(platform.home.as_deref()?);
+    let record = shekyl_rpc_rendezvous::wallet_record_path(&dir, &network.network_id());
+    Some(format!(
+        "{}{}",
+        crate::rpc_client::PIPE_RECORD_SCHEME,
+        record.display()
+    ))
+}
+
+#[cfg(not(windows))]
+fn pipe_url(
+    _platform: &Platform,
+    _network: Network,
+    faults: &mut Vec<Diagnostic>,
+) -> Option<String> {
+    faults.push(
+        Diagnostic::new(Code::PipePlatform, Source::Cli)
+            .option("wallet-rpc-pipe")
+            .param(
+                "reason",
+                "only Windows has named pipes; use wallet-rpc-socket-file or wallet-rpc-endpoint",
             ),
     );
     None
@@ -1153,5 +1213,101 @@ mod tests {
             [Code::NameRejected]
         );
         assert_eq!(refused(&["--daemon-ca-cert", &path]), [Code::NameRejected]);
+    }
+
+    /// `wallet-rpc-pipe` is one of the three ways of naming an external
+    /// server: beside another it is a conflict, and it is an external
+    /// server, so a wallet file beside it is refused. On Windows it resolves
+    /// to the record the server publishes for the network; elsewhere it is
+    /// refused, naming the platform. Red edit: drop the Unix refusal, and
+    /// it loads.
+    #[test]
+    fn wallet_rpc_pipe_is_one_of_the_servers() {
+        assert_eq!(
+            refused(&["--wallet-rpc-endpoint", "127.0.0.1:1", "--wallet-rpc-pipe"]),
+            [Code::ValueConflict]
+        );
+        let socket = absolute("s");
+        assert_eq!(
+            refused(&["--wallet-rpc-socket-file", &socket, "--wallet-rpc-pipe"]),
+            [Code::ValueConflict]
+        );
+        #[cfg(windows)]
+        {
+            let file = absolute("alice.wallet");
+            assert_eq!(
+                refused(&["--wallet-file", &file, "--wallet-rpc-pipe"]),
+                [Code::ValueConflict],
+                "the pipe's server keeps its own wallets"
+            );
+            let (options, _) = run(&["--wallet-rpc-pipe", "--network", "regtest"]);
+            let home = platform().home.expect("the test's home");
+            let record = shekyl_wallet_rpc::server::AccountPipe::in_home(&home, Network::Regtest);
+            assert_eq!(
+                options.wallet_rpc,
+                Some(format!(
+                    "{}{}",
+                    crate::rpc_client::PIPE_RECORD_SCHEME,
+                    record.record().display()
+                )),
+                "the client reads the record the server writes"
+            );
+        }
+        #[cfg(not(windows))]
+        assert_eq!(refused(&["--wallet-rpc-pipe"]), [Code::PipePlatform]);
+    }
+
+    /// The CLI reaches this account's wallet server through its record, and
+    /// says so when none runs: a real server on its account pipe, dialled by
+    /// the session `wallet-rpc-pipe` makes. Red edit: resolve the record
+    /// once at connect, and the call after the restart reaches the first
+    /// server's closed pipe.
+    #[cfg(windows)]
+    #[test]
+    fn wallet_rpc_pipe_reaches_this_accounts_server() {
+        use shekyl_wallet_rpc::server::AccountPipe;
+        use shekyl_wallet_rpc::{spawn_in_process_with, AuthConfig, ListenAddr, ServerConfig};
+
+        let home = tempfile::tempdir().unwrap();
+        let platform = Platform {
+            home: Some(home.path().to_path_buf()),
+            ..Platform::default()
+        };
+        let mut faults = Vec::new();
+        let url = pipe_url(&platform, Network::Regtest, &mut faults).expect("the record's form");
+        assert!(faults.is_empty(), "{faults:?}");
+        let session = crate::rpc_client::RpcSession::connect(&url, None, false).unwrap();
+        let none = session
+            .call("get_version", serde_json::json!({}))
+            .expect_err("no server runs");
+        assert!(
+            none.to_string()
+                .contains("no shekyl-wallet-rpc of this account serves"),
+            "{none}"
+        );
+
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let config = || ServerConfig {
+            listen: ListenAddr::AccountPipe(AccountPipe::in_home(home.path(), Network::Regtest)),
+            wallet_dir: home.path().join("wallets"),
+            network: Network::Regtest,
+            daemon: DaemonTarget::ThisComputer {
+                network: Network::Regtest,
+                key_file: None,
+            },
+            auth: AuthConfig::Disabled,
+            kdf: shekyl_crypto_pq::wallet_envelope::KdfParams::default(),
+            tor_file: TorFile::discover(),
+        };
+        for start in ["first", "restarted"] {
+            let server = runtime
+                .block_on(spawn_in_process_with(config()))
+                .unwrap_or_else(|e| panic!("the {start} server: {e}"));
+            let version = session
+                .call("get_version", serde_json::json!({}))
+                .unwrap_or_else(|e| panic!("the {start} server: {e}"));
+            assert!(version["api_version"].is_number(), "{version}");
+            runtime.block_on(server.shutdown()).unwrap();
+        }
     }
 }

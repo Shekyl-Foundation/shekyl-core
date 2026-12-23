@@ -960,10 +960,15 @@ info:
 servers:
   - url: "uds:///run/user/{uid}/shekyl.sock"
     description: >-
-      Recommended — Unix domain socket, filesystem-permission auth. Unix only:
-      on Windows the wallet RPC is self-hosted in-process by shekyl-cli over an
-      owner-only named pipe that no URL names, and uds:// is refused at parse
-      (docs/design/WINDOWS_WALLET_SUPPORT.md §8.1).
+      Recommended — Unix domain socket, filesystem-permission auth. Unix only;
+      uds:// is refused at parse on Windows. On Windows the server listens on
+      an owner-only named pipe that no URL names: shekyl-cli's in-process
+      server's, or this account's for the network (--rpc-pipe), whose name a
+      record in the account's rendezvous directory gives. A client of that
+      pipe reads the record, refuses another sign-in session's without
+      dialling, and checks the pipe's owner and integrity level before it
+      writes a byte, as shekyl_rpc_transport::pipe_rendezvous::dial does
+      (docs/design/WINDOWS_WALLET_SUPPORT.md §8.1, §9.2).
   - url: "http://127.0.0.1:29500"
     description: >-
       Loopback HTTP with basic auth, for tooling compatibility. The server
