@@ -79,12 +79,35 @@ pub(crate) struct SpendFact {
 }
 
 /// The ledger as one build sees it, read in one step.
+///
+/// [`Self::horizon`] is the tip the outputs were classified at. It is that
+/// step's snapshot tip, so a build cannot classify against one height and
+/// anchor against another.
 #[derive(Clone, Debug)]
 pub(crate) struct SpendView {
-    /// The wallet's tip and the block hashes of its reorg window.
+    /// The horizon the outputs were classified at: the ledger's tip in
+    /// the same step that produced [`Self::snapshot`].
+    pub(crate) horizon: SpendHorizon,
+    /// The wallet's tip and the block hashes of its reorg window, read
+    /// with the classification.
     pub(crate) snapshot: LedgerSnapshot,
     /// The outputs the build counts, in ledger order.
     pub(crate) outputs: Vec<SpendFact>,
+}
+
+impl SpendView {
+    /// Classify `wallet` at its own tip. `None` when nothing has been
+    /// scanned: there is no horizon to spend at.
+    fn at_tip(wallet: &WalletLedger, gate: &TreeSpendGate) -> Option<Self> {
+        let snapshot = LedgerSnapshot::from_ledger(&wallet.ledger);
+        let tip = snapshot.synced_height?;
+        let horizon = SpendHorizon::at_tip(tip);
+        Some(Self {
+            horizon,
+            snapshot,
+            outputs: spend_facts_of(wallet, horizon, gate),
+        })
+    }
 }
 
 /// The journal's half of a held send
@@ -243,15 +266,15 @@ fn inputs_unspent_of(wallet: &WalletLedger, inputs: &[AssembleInput]) -> Result<
 // ── Questions ──────────────────────────────────────────────────────────
 
 impl LedgerHandle {
-    /// The outputs a build at `horizon` counts, with the tip and the reorg
-    /// window, in one step. `gate` is the tree's readiness, read before this
-    /// question ([`LedgerHandle::balance_read`] gives why that order).
+    /// The outputs a build counts, classified at the owner's tip, with that
+    /// tip and the reorg window, in one step. `None` when nothing has been
+    /// scanned. `gate` is the tree's readiness, read before this question
+    /// ([`LedgerHandle::balance_read`] gives why that order).
     pub(crate) async fn spend_view(
         &self,
-        horizon: SpendHorizon,
         gate: TreeSpendGate,
-    ) -> Result<SpendView, LedgerStopped> {
-        self.ask(ReadSpendView { horizon, gate }).await
+    ) -> Result<Option<SpendView>, LedgerStopped> {
+        self.ask(ReadSpendView { gate }).await
     }
 
     /// Re-check the inputs a build reserved, and answer their identities.
@@ -362,23 +385,18 @@ impl LedgerHandle {
 
 /// [`LedgerHandle::spend_view`].
 pub(crate) struct ReadSpendView {
-    horizon: SpendHorizon,
     gate: TreeSpendGate,
 }
 
 impl Message<ReadSpendView> for LedgerActor {
-    type Reply = Answer<SpendView>;
+    type Reply = Answer<Option<SpendView>>;
 
     async fn handle(
         &mut self,
         msg: ReadSpendView,
         _: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
-        let wallet = &self.state.ledger;
-        Ok(SpendView {
-            snapshot: LedgerSnapshot::from_ledger(&wallet.ledger),
-            outputs: spend_facts_of(wallet, msg.horizon, &msg.gate),
-        })
+        Ok(SpendView::at_tip(&self.state.ledger, &msg.gate))
     }
 }
 

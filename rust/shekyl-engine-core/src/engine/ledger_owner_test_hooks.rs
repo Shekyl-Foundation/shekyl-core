@@ -7,6 +7,8 @@
 //! decomposition ratchet. A child module, so it reaches the owner's private
 //! items without widening them; built only for tests and `test-helpers`.
 
+use kameo::message::Context;
+
 use super::*;
 
 /// Test hooks: an owner that saves nothing, and a test's way to arrange or

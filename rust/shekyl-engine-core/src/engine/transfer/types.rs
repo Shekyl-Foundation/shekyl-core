@@ -239,11 +239,10 @@ impl ConsumerHeldEntry {
 /// # Field semantics
 ///
 /// - `current_snapshot` — the engine's view of the latest
-///   [`SnapshotId`]; Stage 1 refreshes this on every mutating call
-///   from `self.ledger.snapshot()` (exact under the mutex guard).
-///   Stage 4's `PendingTxActor` maintains this via
-///   `LedgerDiagnostic::SnapshotMerged` events under mailbox-FIFO
-///   semantics.
+///   [`SnapshotId`]. A build or a submit asks the ledger owner for a
+///   snapshot before it takes this lock, then stores the id here
+///   ([`super::engine::refresh_current_snapshot`]). The owner is not
+///   asked while the lock is held.
 /// - `output_locks` — per-output lock map. Insert at `build` (one
 ///   entry per selected output); remove at `submit` success /
 ///   `discard` (sweep all entries for the rid). The key-by-output shape enforces the no-double-

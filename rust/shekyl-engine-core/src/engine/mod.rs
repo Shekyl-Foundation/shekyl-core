@@ -8,11 +8,11 @@
 //! `shekyl-engine-core::engine` is the home of the [`Engine`] type
 //! that composes the file envelope ([`shekyl_engine_file::WalletFile`]),
 //! identity material ([`shekyl_crypto_pq::account::AllKeysBlob`]), the
-//! ledger ([`crate::engine::ledger_owner::LedgerHandle`] aggregating
+//! ledger ([`crate::engine::ledger_owner::LedgerHandle`]: one owner for
 //! [`shekyl_engine_state::WalletLedger`] and
-//! [`shekyl_engine_state::LedgerIndexes`] under interior-mutability
-//! `RwLock` per the `LedgerEngine` trait contract — the trait itself
-//! is `pub(crate)` per `V3_ENGINE_TRAIT_BOUNDARIES.md` §1.4), the daemon RPC
+//! [`shekyl_engine_state::LedgerIndexes`], reached by message;
+//! `LedgerEngine` is `pub(crate)` per `V3_ENGINE_TRAIT_BOUNDARIES.md`
+//! §1.4), the daemon RPC
 //! client (via the `DaemonEngine` trait, default `D = DaemonClient`,
 //! also `pub(crate)` per §1.4), and the per-process scanning
 //! surface into a single audited domain orchestrator. `Engine<S, D, L>`
@@ -642,45 +642,22 @@ pub struct Engine<
     // `21-reversion-clause-discipline.mdc`.
     curve_tree: CurveTreeHandle,
 
-    /// Construction-time view-secret projection for the merge post-pass
-    /// ([`Engine::apply_scan_result`]), per `STAGE_2_KEY_ENGINE_ACTOR.md` §6
-    /// option 6-i. That path is synchronous and runs under the ledger
-    /// `RwLock` write guard, so it cannot `ask` the actor (6-ii is foreclosed
-    /// until the Ledger actor lands, §8.1); it derives the per-output
-    /// `OutputHandle` from the view secret carried here instead. This is the
-    /// *second* construction-time view-secret holder — the first is
-    /// [`ViewMaterial`], moved into
-    /// [`LocalRefresh`] for scanning. The
-    /// two are deliberately distinct types so neither is mistaken for a clone
-    /// of the other; both are Stage-2-minimal pending the 6-ii re-route.
+    /// View secret the merge derives output handles from, before the
+    /// merge message ([`HandleDerivationViewSecret`]). The ledger owner
+    /// holds no secret and waits on no other owner, so the handles ride
+    /// the message. Routing them through
+    /// [`KeyActor`](crate::engine::key_actor::KeyActor) is the open half
+    /// of `OW-R5` package 1.
     merge_view_secret: HandleDerivationViewSecret,
 
-    /// Persistent wallet state plus its runtime-only index projection,
-    /// aggregated under a single [`std::sync::RwLock`] by [`LedgerHandle`].
+    /// The ledger owner. The default `L` is [`LedgerHandle`]: one owner
+    /// for the wallet ledger and its runtime indexes, reached by
+    /// message. [`LedgerEngine`] is the read surface the rest of the
+    /// engine is generic over. Merges, spends and durable edits are
+    /// questions on [`LedgerHandle`].
     ///
-    /// The aggregate carries:
-    ///
-    /// - The [`shekyl_engine_state::WalletLedger`] — scanner-derived
-    ///   transfers, bookkeeping (primary label and address book), tx
-    ///   metadata (`tx_keys`, scanned pool
-    ///   txs), and the sync-state block. **Reservations do not live
-    ///   here** — see [`local_pending_tx`]
-    ///   below (reservations live in `LocalPendingTx`, not in the ledger).
-    /// - The [`shekyl_engine_state::LedgerIndexes`] — runtime-only
-    ///   indexes derived from chain replay (key-image / pubkey lookup
-    ///   maps, staker-pool accrual aggregate). Per the
-    ///   `RuntimeWalletState audit` Decision Log entry (2026-04-25),
-    ///   these fields are reconstructible from the [`WalletLedger`](shekyl_engine_state::wallet_ledger::WalletLedger)
-    ///   plus daemon block replay and are never persisted; they are
-    ///   rebuilt at every `Engine::open*` and mutated together with
-    ///   the `WalletLedger` by `apply_scan_result`.
-    ///
-    /// Stage 1 PR 2 promotes this aggregate from two `&mut self`-gated
-    /// fields to a single `RwLock`-gated [`LedgerHandle`] so the
-    /// in-process orchestration can call into [`LedgerEngine`] methods
-    /// through `&self`. The trait surface (commit 1) and the field
-    /// shape (this commit) are co-aligned: [`LedgerHandle`] is the
-    /// Stage 1 implementor.
+    /// Reservations do not live in the ledger. They live in
+    /// [`local_pending_tx`].
     ///
     /// [`LedgerEngine`]: traits::LedgerEngine
     ledger: L,

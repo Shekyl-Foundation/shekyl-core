@@ -309,25 +309,21 @@ where
         // Nothing scanned holds nothing to spend: the build is refused
         // before it binds a reference.
         //
-        // A rescan's wipe under way is waited out first; the outputs are then
-        // read in one question to the owner, before this engine's lock is
-        // taken, and the selection checks that no wipe started in between.
+        // A rescan's wipe under way is waited out first. The owner then
+        // classifies at its own tip and returns that horizon with the
+        // outputs, in one question, before this engine's lock is taken.
+        // The selection checks that no wipe started in between.
         let wipe_epoch = self
             .wait_out_wipe()
             .await
             .map_err(|err| fail_build_after_attempted(self.sink.as_ref(), err))?;
-        let tip = self
+        let view = self
             .ledger
-            .synced_height()
+            .spend_view(tree_gate.clone())
             .await
             .map_err(|stopped| fail_build_after_attempted(self.sink.as_ref(), stopped.into()))?
             .ok_or_else(|| fail_build_after_attempted(self.sink.as_ref(), SendError::NotSynced))?;
-        let horizon = shekyl_engine_state::SpendHorizon::at_tip(tip);
-        let view = self
-            .ledger
-            .spend_view(horizon, tree_gate.clone())
-            .await
-            .map_err(|stopped| fail_build_after_attempted(self.sink.as_ref(), stopped.into()))?;
+        let horizon = view.horizon;
         let (reference, layers) = match &self.curve_tree {
             Some(handle) => match horizon.reference() {
                 Some(rh) if tree_gate.covers(rh) => {
@@ -369,7 +365,6 @@ where
             fee_snapshot,
             &tree_gate,
             &view,
-            horizon,
             reference,
             layers,
             wipe_epoch,

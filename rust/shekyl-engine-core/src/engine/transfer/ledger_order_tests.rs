@@ -31,18 +31,12 @@ async fn a_wipe_that_came_and_went_since_the_read_refuses_the_reservation() {
     let (pending, ledger, _tree_dir) = funded_pending_tx().await;
     let gate = TreeSpendGate::Unenforced;
     let fees = ValidatedFeeEstimates::try_new(test_fee_estimates()).expect("well-formed");
-    let tip = ledger
-        .synced_height()
+    let read_at = pending.wait_out_wipe().await.expect("no wipe is under way");
+    let view = ledger
+        .spend_view(gate.clone())
         .await
         .expect("the owner runs")
         .expect("the fixture is synced");
-    let horizon = shekyl_engine_state::SpendHorizon::at_tip(tip);
-
-    let read_at = pending.wait_out_wipe().await.expect("no wipe is under way");
-    let view = ledger
-        .spend_view(horizon, gate.clone())
-        .await
-        .expect("the owner runs");
     drop(pending.wipe_mark().expect("no reservation blocks the wipe"));
 
     let refused = pending.build_select_sync(
@@ -50,7 +44,6 @@ async fn a_wipe_that_came_and_went_since_the_read_refuses_the_reservation() {
         fees,
         &gate,
         &view,
-        horizon,
         None,
         None,
         read_at,
@@ -70,7 +63,6 @@ async fn a_wipe_that_came_and_went_since_the_read_refuses_the_reservation() {
         fees,
         &gate,
         &view,
-        horizon,
         None,
         None,
         now,

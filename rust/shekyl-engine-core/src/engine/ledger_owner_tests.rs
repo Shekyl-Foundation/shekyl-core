@@ -9,13 +9,19 @@
 //! answers [`LedgerStopped`], and a change whose save fails is undone in
 //! the same step.
 //!
-//! Wired as a `#[path]` child of `ledger_owner::tests`, so `use super::*`
-//! reaches the owner's messages. A store here runs on the owner's thread,
+//! Wired as a `#[path]` child of `ledger_owner`, so `use super::*` reaches
+//! the owner. A store here runs on the owner's thread,
 //! so it never asks the owner anything: that would wait on itself.
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
+use shekyl_types::TxHash;
+
+use super::super::local_ledger_ops::SetTxNoteError;
+use super::super::merge::DetectionResidue;
+use super::messages::SyncedHeight;
 use super::*;
+use crate::scan::ScanResult;
 
 /// What a [`CountingStore`] saw, shared with the test that reads it.
 #[derive(Clone, Default)]

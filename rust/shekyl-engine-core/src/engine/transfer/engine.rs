@@ -13,7 +13,6 @@ use shekyl_curve_tree::{
     should_reanchor, two_sided_reference_height, AssembleInput, BlockHash, BlockHeight,
     CurveTreeRoot, ReferenceBlock, TwoSidedRefusal, REF_ANCHOR_AGE,
 };
-use shekyl_engine_state::SpendHorizon;
 use shekyl_units::AtomicUnits;
 
 use super::super::curve_tree_actor::{CurveTreeHandle, CurveTreeHandleError};
@@ -75,10 +74,9 @@ use super::types::{
 /// `LocalPendingTx` delegates all spend-secret access through the
 /// `Signer` trait surface and never holds spend material directly),
 /// owns the `O: OutputSelector` and `F: FeeEstimator` aggregates by
-/// value, and takes the `L: LedgerEngine` handle by value (matches
-/// the workspace pattern of holding `LedgerEngine` implementors by
-/// concrete value rather than by `Arc<dyn>` — `LedgerEngine` is not
-/// object-safe because of its `impl Future + Send` method).
+/// value, and takes the ledger owner's [`LedgerHandle`] by value.
+/// Every ledger read and edit is a question to that owner, asked
+/// while this engine's lock is not held.
 ///
 /// # `#[non_exhaustive]` not used
 ///
@@ -113,11 +111,10 @@ use super::types::{
 /// reach its trait surface directly — only through the inherent
 /// methods on `Engine` that the C6 dispatch lands.
 //
-// `private_bounds` allow: `LocalPendingTx`'s `L: LedgerEngine` bound
-// references a `pub(crate)` trait. The same `#[allow]` lives on
-// `Engine<S, D, L, R, …>` per `engine/mod.rs` for the same reason —
-// external callers name the type slot but cannot reach the trait
-// surface directly. Stage 4's trait promotion deletes this allow.
+// `private_bounds` allow: the constructor bounds (`Signer`,
+// `OutputSelector`, and the rest) are `pub(crate)` traits. External
+// callers name `LocalPendingTx` in `Engine`'s default and cannot reach
+// those traits. The same allow lives on `Engine` for the same reason.
 //
 #[allow(private_bounds)]
 pub struct LocalPendingTx<S, O, F, FS, TS>
@@ -286,7 +283,6 @@ where
         fee_snapshot: super::super::fee_policy::ValidatedFeeEstimates,
         tree_gate: &TreeSpendGate,
         view: &SpendView,
-        horizon: SpendHorizon,
         reference: Option<ReferenceBlock>,
         layers: Option<shekyl_tx_weight::SpendLayers>,
         wipe_epoch: u64,
@@ -338,10 +334,11 @@ where
         refresh_current_snapshot(&mut state, &view.snapshot);
 
         // C2 (2A §3.7.5): when a curve tree is enforced the build anchors to
-        // the horizon's reference block, the one it was bound from, and every
-        // output is classified at that horizon (A17): the balance and the
-        // build decide spendability by one predicate at one tip. Without a
-        // tree there is no FCMP reference, so C2 does not apply.
+        // the view's horizon, the tip the owner classified at, and every
+        // output was classified there (A17): the balance and the build
+        // decide spendability by one predicate at one tip. Without a tree
+        // there is no FCMP reference, so C2 does not apply.
+        let horizon = view.horizon;
         let c2_active = matches!(tree_gate, TreeSpendGate::Enforced(_));
         let reference_height = if c2_active { horizon.reference() } else { None };
         debug_assert!(
