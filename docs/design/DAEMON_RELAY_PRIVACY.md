@@ -3111,11 +3111,17 @@ the same mechanism: nothing a node does marks a transaction as its own.
    one source like any other. When the lane is free it takes the oldest
    waiting stem of the source whose turn it is, and that source goes to
    the back. Within one source, first in, first out. There is no retry
-   grid.
+   grid. Every session that has closed is one source with the others
+   that have: when a session closes, what it left waiting moves to that
+   shared source, behind what waits there, and a stem of a closed session
+   that comes to wait later joins it too. The shared source has one turn
+   in the round and the bound of one source. This node's own source
+   never departs.
 6. The queue is bounded twice: what one source may have waiting, and what
    the lane holds in all. A newcomer past either bound takes the path of
    item 4 at once, own or relayed alike, and the stems of other sources
-   stay where they are.
+   stay where they are. A closed session's stem that the shared source
+   has no room for takes that path at the close.
 7. No successor is chosen at the door. The second stem is reached only
    through the timer, or item 6. A local backlog never picks a successor.
 8. No code on this path reads whose transaction it is.
@@ -3138,7 +3144,7 @@ the same mechanism: nothing a node does marks a transaction as its own.
 Holding a relayed stem is safe for the network: the node upstream runs its
 own embargo on it.
 
-**The three attacks that set the rule** (wargamed 2026-12-23). Any rule
+**The attacks that set the rule** (wargamed 2026-12-23). Any rule
 that treats own and relayed differently when a stem cannot be sent is a
 difference an attacker can switch on.
 
@@ -3146,7 +3152,8 @@ difference an attacker can switch on.
 | --- | --- | --- | --- |
 | A stem successor stops reading. Windows to it are refused and its lane stalls. | none | Were relayed stems then fluffed and the node's own held, whatever later came down that lane without having been fluffed would be the node's own: the reverse identification ruled out on 2026-11-18. | Everything for that lane waits, then moves to the other stem at its timer. That is Dandelion's ordinary answer to a silent successor, and nothing distinguishes the node's own. |
 | An inbound peer sends valid stems that map to one lane until it is busy for good. | fees | The same fingerprint. And an own transaction retried on a grid, getting in only if the lane had room at that instant, is starved for as long as the peer pays. | The node's transaction waits its turn behind the peer's paid ones, then takes the other stem. To force a fluff the peer must keep both lanes busy past the timer, and the fluff then looks like any relay's failed stem. |
-| One inbound session keeps the first places of a lane's queue filled with its own valid stems. A lane sends one message a window and a waiting stem's embargo is a few windows long, so only those places are ever served. | fees | Served in arrival order, every other transaction for that lane, this node's own included, would reach its timer unsent, take the other stem or fluff, and what was left unfluffed on that lane would be the attacker's own. | The queue takes turns by source (item 5). A session that floods delays its own stems and nobody else's: each other source waits one window for each source ahead of it in the round. To hold a transaction back by some number of windows a round, the attacker needs that many sources that map to the lane, each with a stem waiting, not that many stems. A source is a session it holds, or one it held whose stems still wait (below). |
+| One inbound session keeps the first places of a lane's queue filled with its own valid stems. A lane sends one message a window and a waiting stem's embargo is a few windows long, so only those places are ever served. | fees | Served in arrival order, every other transaction for that lane, this node's own included, would reach its timer unsent, take the other stem or fluff, and what was left unfluffed on that lane would be the attacker's own. | The queue takes turns by source (item 5). A session that floods delays its own stems and nobody else's: each other source waits one window for each source ahead of it in the round. To hold a transaction back by some number of windows a round, the attacker needs that many sources that map to the lane, each with a stem waiting, not that many stems. A source is a session it holds. Sessions it held and closed are one source between them, so reconnecting gains it nothing. |
+| Many inbound sessions, each from a different host, each keep a valid stem waiting for one lane. In an embargo of 36 to 53 s a lane sends 5 to 16 messages at one a window (3.3 to 6.7 s), so a round of about 16 or more live sources outlasts the embargo of whatever waits behind it. | that many addresses, and the fees. Served in arrival order it took one session. | Nothing a difference would add: the rule is the same for every source. | Every other source's stem for that lane, this node's own included, reaches its timer unsent, takes the other stem or fluffs. **Standing: accepted** (Rick, 2026-12-23: "Accept it as is - it's a greatly reduced attack surface."). Dandelion assumes the same limit: an attacker who controls enough of a node's peers wins. **Reopening criterion:** it is taken up again with any work on inbound peer diversity. Nothing is built for it in the relay, and no code symbol is reserved for it. |
 
 Fluffing both at once shows no difference either, but a stalled successor
 then makes the node broadcast its own transactions on demand, at no cost.
@@ -3168,8 +3175,7 @@ that is `ceil(481 000 / 3 333) = 145` stems a source
 The lane's total is that bound squared, 21 025 stems
 (`Relay::lane_total`). Service never reaches it: a lane sends 145
 messages in that span, whoever they belong to. The total bounds what the
-queue holds when sources are many, whether they are sessions or one peer
-that takes a new source each time it reconnects. The lane takes one stem
+queue holds when sources are many. The lane takes one stem
 a source a round, so a round of more than 145 sources outlasts the span
 and a source beyond that is not reached at all; the total is that many
 sources, each at its own bound. Both bounds are functions of the embargo
@@ -3186,22 +3192,45 @@ reserved, so about 474 a lane, more than the 145 a round can serve, and
 no bound at all where the process has no descriptor limit. Sessions at
 once are therefore not what an attacker runs short of; hosts and time
 are. A host is accepted at most once every 6 s after a burst of 3
-(`CLEARNET_HOST_RATE`). A session that closes leaves its waiting stems
-in the queue under its own source, with its place in the round, so one
-host that reconnects gains a source each time: about 83 in the 481 s
-span, half of them on each lane.
+(`CLEARNET_HOST_RATE`), which would be about 83 sessions in the 481 s
+span were each to keep a source. It does not: a session that closes
+gives up its source, and what it left waiting shares one turn and one
+bound of 145 with every other closed session's (item 5). An honest peer
+that disconnects has its waiting stems served a little later for it,
+and they take the timer's path if their turn does not come; the node
+upstream still runs its own embargo on them. A host therefore holds one
+source for each session it has open, and the attack that remains needs
+many hosts at once (the table's last row).
 
-**The memory the two queues can hold.** A queue holds each waiting
-transaction's id twice, 32 bytes each, once in its source's order and
-once as the key that finds its source: at the total that is 1.35 MB of
-ids a lane, 2.7 MB a node, before the maps' own overhead. The bytes they
-name are the zone's held rows, one shared handle a transaction, which
-exist for every stem the node relays whether or not it waits, and which
-the pool bounds (every pool departure releases the row): the queues add
-no transaction bytes to what the pool already admitted. A lane also
-holds one encoded notice, the one in flight: at most the stem notice's
-cap (`CAP_STEM_TRANSACTION`, 148 632 bytes), twice a node. The carrier
-keeps no backlog of its own.
+**The memory the two queues can hold.** A queue entry is ids and no
+bytes: the transaction's id in its source's order (32 bytes) and again
+as the key that finds its source (32 bytes and the source, 17), about
+100 bytes an entry with the maps' overhead. At the total that is about
+2.1 MB a lane and 4.2 MB a node.
+
+The bytes a waiting stem names are the zone's held row for it
+(`Held::blob`). That is the relay's own copy, one allocation a
+transaction, shared by handle inside the relay (the row, the stem work,
+the lane's notice). It is not the pool's allocation: the owner copies
+each admitted transaction when it hands the pool its bytes
+(`owner/port.rs`, `RelayHandle::relay_local`). A held row exists for
+every stem the node relays, whether it waits or was sent, until it
+fluffs or leaves the pool.
+
+Were the lane's total the only bound, 21 025 stems at the largest stem
+notice (`CAP_STEM_TRANSACTION`, 148 632 bytes) would be 3.1 GB a lane
+and 6.2 GB a node, more than the floor device's 4 GB. The total is a
+count and does not bound bytes. The pool does: a transaction waits here
+only while the pool holds it (every pool departure releases the row,
+`Relay::release`), so the held rows are within the pool's own limit,
+100 blocks of the block weight limit in force
+(`shekyl_mempool::Limits::of_block_limit`): at most 400 MB at the
+maximum block weight (4 000 000), and 30 307 transactions
+(`MAX_POOL_TXS`), which is fewer than the two lanes' totals together
+(42 050). The relay's copy at most doubles the bytes the pool already
+admitted. A lane also holds one encoded notice, the one in flight: at
+most the stem notice's cap, twice a node. The carrier keeps no backlog
+of its own.
 
 **What a stem in flight costs.** A stem of the longest run takes eight
 windows, up to 53 s at the slowest cadence, and the embargo's floor is

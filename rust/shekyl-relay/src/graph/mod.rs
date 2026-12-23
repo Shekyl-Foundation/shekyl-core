@@ -838,7 +838,18 @@ impl Relay {
     /// peer goes with it — the inherited code drops the context wholesale, and
     /// re-routing a batch to a different peer would be a routing decision this
     /// step is not entitled to make.
-    pub fn on_connection_close(&mut self, id: &ConnectionId) {
+    ///
+    /// The stems that arrived on it and still wait for a lane move to the
+    /// source every closed session shares
+    /// ([`Self::sources_stems_depart`]). The returned work is the step
+    /// of each one that source had no room for.
+    #[must_use = "a stem the shared source has no room for is re-stemmed or published by the returned work"]
+    pub fn on_connection_close<R: RelayRng + ?Sized>(
+        &mut self,
+        id: &ConnectionId,
+        now: Millis,
+        rng: &mut R,
+    ) -> EmbargoWork {
         self.contexts.remove(id);
         self.note_hidden_class();
         // F-8 (§39): dropping the tally is the intentional answer to §33.6's
@@ -853,6 +864,7 @@ impl Relay {
         // The scheduler holds its own pending-deadline map; leaving the peer
         // there would keep waking the driver for a connection that is gone.
         self.fluff.forget(*id);
+        self.sources_stems_depart(*id, now, rng)
     }
 
     /// Outbound, and the connector has an assessed transit. A connector
@@ -883,8 +895,21 @@ impl Relay {
     pub fn drop_outbound_for_test(&mut self) {
         let ids = self.outbound_ids();
         for id in ids {
-            self.on_connection_close(&id);
+            self.closes(&id);
         }
+    }
+
+    /// A session closes that left no stem waiting past the shared
+    /// source's bound. A test that stages one calls
+    /// [`Self::on_connection_close`] and reads its work.
+    #[cfg(test)]
+    pub fn closes(&mut self, id: &ConnectionId) {
+        let mut rng = shekyl_draw_rng::SplitMix64::new(0);
+        let work = self.on_connection_close(id, 0, &mut rng);
+        assert!(
+            work.stems.is_empty() && work.published.is_empty(),
+            "the close had a stem to act on"
+        );
     }
 
     /// Merge the currently live outbound connections into the stem map,

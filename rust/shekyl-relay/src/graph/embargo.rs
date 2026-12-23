@@ -52,7 +52,10 @@
 //!
 //! **The queue takes turns by source** (Rick, 2026-12-23). A source is the
 //! session a stem arrived on, and this node is one source like any other.
-//! When the lane is free it takes the oldest stem of the source whose turn
+//! Every session that has closed is one source with the others that have
+//! ([`Source::Departed`]): what a session left waiting moves there when it
+//! closes, so a peer that reconnects holds one turn and one bound for
+//! all of it and gains nothing by reconnecting. When the lane is free it takes the oldest stem of the source whose turn
 //! it is ([`Relay::next_waiting`]); within a source, first in, first out.
 //! A lane sends one message a window and a waiting stem's embargo is a few
 //! windows long, so only the first places of a queue are ever served:
@@ -289,7 +292,8 @@ pub(super) struct Embargoes {
     /// for a successor that has a lane, so there are at most as many as
     /// the zone has stem slots, each within [`Relay::source_bound`] a
     /// source and [`Relay::lane_total`] in all. The entries are ids: the
-    /// bytes are the held rows', which the pool bounds.
+    /// bytes are the held rows', the relay's own copy, which the pool's
+    /// limit bounds (§12.12).
     pub(super) lanes: HashMap<ConnectionId, LaneQueue>,
 }
 
@@ -302,22 +306,38 @@ impl Embargoes {
     }
 }
 
+/// The source a waiting stem is queued under.
+///
+/// It is a key and nothing branches on which it is: each source has one
+/// turn in the round and one bound.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) enum Source {
+    /// This node. It never departs.
+    Own,
+    /// A session that is open, by its id.
+    Session(ConnectionId),
+    /// Every session that has closed, together. A peer that reconnects
+    /// has a new session, and what its closed ones left waiting is here:
+    /// reconnecting gains it no turn and no room (§12.12).
+    Departed,
+}
+
 /// The stems waiting for one lane: a queue a source, served in turn.
 ///
-/// A source is the session a stem arrived on, and this node is one source
-/// like any other (`None`). When the lane is free it takes the oldest stem
-/// of the source whose turn it is, and that source goes to the back of
-/// the ring. A source that queues many stems therefore delays its own and
-/// nobody else's (§12.12). The source is a key here and nothing branches
-/// on it.
+/// A source is the session a stem arrived on, this node is one source
+/// like any other, and the sessions that have closed are one source
+/// between them ([`Source`]). When the lane is free it takes the oldest
+/// stem of the source whose turn it is, and that source goes to the back
+/// of the ring. A source that queues many stems therefore delays its own
+/// and nobody else's (§12.12).
 #[derive(Debug, Default)]
 pub(super) struct LaneQueue {
     /// The sources with a stem waiting, in the order their turns come.
-    turns: VecDeque<Option<ConnectionId>>,
+    turns: VecDeque<Source>,
     /// Each such source's stems, oldest first. No entry is empty.
-    waiting: HashMap<Option<ConnectionId>, VecDeque<TxId>>,
+    waiting: HashMap<Source, VecDeque<TxId>>,
     /// The source each waiting stem is queued under.
-    source_of: HashMap<TxId, Option<ConnectionId>>,
+    source_of: HashMap<TxId, Source>,
 }
 
 impl LaneQueue {
@@ -327,7 +347,7 @@ impl LaneQueue {
     }
 
     /// How many of `source`'s stems wait.
-    fn of(&self, source: Option<ConnectionId>) -> usize {
+    fn of(&self, source: Source) -> usize {
         self.waiting.get(&source).map_or(0, VecDeque::len)
     }
 
@@ -344,7 +364,7 @@ impl LaneQueue {
 
     /// `tx` joins the end of `source`'s stems. A source with nothing
     /// waiting joins the back of the ring.
-    fn push(&mut self, source: Option<ConnectionId>, tx: TxId) {
+    fn push(&mut self, source: Source, tx: TxId) {
         let queue = self.waiting.entry(source).or_default();
         if queue.is_empty() {
             self.turns.push_back(source);
@@ -355,7 +375,7 @@ impl LaneQueue {
 
     /// `tx` leaves the queue. Its source keeps its place in the ring
     /// while it has another stem waiting.
-    fn remove(&mut self, tx: &TxId) -> Option<Option<ConnectionId>> {
+    fn remove(&mut self, tx: &TxId) -> Option<Source> {
         let source = self.source_of.remove(tx)?;
         let queue = self.waiting.get_mut(&source)?;
         queue.retain(|waiting| waiting != tx);
@@ -376,6 +396,21 @@ impl LaneQueue {
             self.turns.remove(at);
             self.turns.push_back(source);
         }
+    }
+
+    /// `session` closed: its stems leave their own source, oldest first,
+    /// and its turn goes with them. The caller queues each again under
+    /// [`Source::Departed`], within that source's bound.
+    fn close(&mut self, session: ConnectionId) -> VecDeque<TxId> {
+        let source = Source::Session(session);
+        let Some(stems) = self.waiting.remove(&source) else {
+            return VecDeque::new();
+        };
+        self.turns.retain(|turn| *turn != source);
+        for tx in &stems {
+            self.source_of.remove(tx);
+        }
+        stems
     }
 }
 
@@ -584,14 +619,15 @@ impl Relay {
                     self.embargoes.lanes.remove(&peer);
                 }
             }
+            let source = self.queued_under(stem.source);
             let queue = self.embargoes.lanes.entry(stem.peer).or_default();
             if !queue.contains(&stem.tx) {
-                if queue.of(stem.source) >= a_source || queue.len() >= in_all {
+                if queue.of(source) >= a_source || queue.len() >= in_all {
                     self.stem_watch.drop_observation(&stem.tx);
                     self.fire(stem.tx, now, rng, &mut work);
                     return work;
                 }
-                queue.push(stem.source, stem.tx);
+                queue.push(source, stem.tx);
             }
         }
         if !self.stem_watch.watches(&stem.tx) {
@@ -601,6 +637,59 @@ impl Relay {
             };
             self.stem_watch
                 .waiting(stem.tx, stem.peer, Some(earlier), stem.source, deadline);
+        }
+        work
+    }
+
+    /// The source a stem that arrived from `from` waits under: this node,
+    /// the session it arrived on while that is open, and the one shared
+    /// source of every closed session after. A stem can come to wait after
+    /// its session closed (a re-stem, a notice whose lane was lost), so
+    /// the answer is read here, when it queues, and
+    /// [`Self::on_connection_close`] moves what already waits.
+    fn queued_under(&self, from: Option<ConnectionId>) -> Source {
+        match from {
+            None => Source::Own,
+            Some(session) if self.contexts.contains_key(&session) => Source::Session(session),
+            Some(_) => Source::Departed,
+        }
+    }
+
+    /// `session` closed: what it left waiting for each lane moves to the
+    /// one source every closed session shares, behind what waits there
+    /// and in the order it waited. That source has one turn in the round
+    /// and one bound ([`Self::source_bound`]), so a peer gains nothing by
+    /// reconnecting. A stem that would take it past its bound runs the
+    /// fire path here, at once, as any source's newcomer does: the
+    /// returned work is its re-stem or its publication.
+    pub(super) fn sources_stems_depart<R: RelayRng + ?Sized>(
+        &mut self,
+        session: ConnectionId,
+        now: Millis,
+        rng: &mut R,
+    ) -> EmbargoWork {
+        let mut work = EmbargoWork::default();
+        // The queue for the closed session's own lane goes with the lane:
+        // what waited for it waits under its timer alone.
+        self.embargoes.lanes.remove(&session);
+        let lanes: Vec<ConnectionId> = self.embargoes.lanes.keys().copied().collect();
+        for lane in lanes {
+            let bound = self.source_bound(lane);
+            let Some(queue) = self.embargoes.lanes.get_mut(&lane) else {
+                continue;
+            };
+            let mut past = Vec::new();
+            for tx in queue.close(session) {
+                if queue.of(Source::Departed) < bound {
+                    queue.push(Source::Departed, tx);
+                } else {
+                    past.push(tx);
+                }
+            }
+            for tx in past {
+                self.stem_watch.drop_observation(&tx);
+                self.fire(tx, now, rng, &mut work);
+            }
         }
         work
     }
@@ -636,8 +725,7 @@ impl Relay {
     ///
     /// Service never reaches it: a lane sends [`Self::source_bound`]
     /// messages in the span that bound is drawn from, whoever they
-    /// belong to. It bounds what the queue holds when sources are many:
-    /// sessions, or one peer that takes a new source by reconnecting.
+    /// belong to. It bounds what the queue holds when sources are many.
     /// The lane takes one stem a source a round, so a round of more
     /// sources than [`Self::source_bound`] outlasts that span and a
     /// source beyond it is not reached at all. The total is that many

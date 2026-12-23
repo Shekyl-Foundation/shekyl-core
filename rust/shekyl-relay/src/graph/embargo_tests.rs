@@ -130,12 +130,7 @@ fn a_dropped_stem_gets_one_reaction_own_or_relayed() {
     let run = |seed: u64, own: bool| {
         let mut rng = SplitMix64::new(0xD0 + seed);
         let mut z = stem_zone(&[1, 2], &mut rng);
-        z.on_session_established(
-            id(9),
-            PeerDirection::Inbound,
-            ConnectorId::Clearnet,
-            &mut rng,
-        );
+        sessions(&mut z, [8, 9], &mut rng);
         z.set_node_sync(NodeSync::Synchronised, 0);
         let source = (!own).then_some(id(9));
         let RelayPlan::Stem(successor) =
@@ -225,12 +220,7 @@ fn no_embargo_fires_before_a_stem_could_return() {
     let run = |seed: u64, own: bool| {
         let mut rng = SplitMix64::new(0xF1 + seed);
         let mut z = stem_zone(&[1, 2], &mut rng);
-        z.on_session_established(
-            id(9),
-            PeerDirection::Inbound,
-            ConnectorId::Clearnet,
-            &mut rng,
-        );
+        sessions(&mut z, [8, 9], &mut rng);
         z.set_node_sync(NodeSync::Synchronised, 0);
         let source = (!own).then_some(id(9));
         let RelayPlan::Stem(successor) =
@@ -648,7 +638,7 @@ fn a_churn_refill_does_not_change_the_alternate() {
     originate(&mut z, &sent, &mut rng);
     let alternate = z.alternate_of(&sent.0).expect("an alternate");
 
-    z.on_connection_close(&alternate);
+    z.closes(&alternate);
     z.on_session_established(
         id(3),
         PeerDirection::Outbound,
@@ -893,12 +883,7 @@ fn a_reshape_that_was_not_sent_waits_once_and_its_next_fire_broadcasts() {
     let run = |own: bool| {
         let mut rng = SplitMix64::new(0xEA);
         let mut z = stem_zone(&[1, 2], &mut rng);
-        z.on_session_established(
-            id(9),
-            PeerDirection::Inbound,
-            ConnectorId::Clearnet,
-            &mut rng,
-        );
+        sessions(&mut z, [8, 9], &mut rng);
         z.set_node_sync(NodeSync::Synchronised, 0);
         let source = (!own).then_some(id(9));
         let RelayPlan::Stem(successor) =
@@ -937,7 +922,7 @@ fn a_reshape_that_was_not_sent_waits_once_and_its_next_fire_broadcasts() {
     let sent = tx(42);
     originate(&mut z, &sent, &mut rng);
     let (stem, fire) = first_reshape(&mut z, &mut rng);
-    z.on_connection_close(&stem.peer);
+    z.closes(&stem.peer);
     let at_once = z.wait_stem(&stem, fire, &mut rng);
     assert!(
         at_once.stems.is_empty() && at_once.published.is_empty(),
@@ -1069,6 +1054,13 @@ fn lane_zone(peers: &[u8], rng: &mut SplitMix64) -> Relay {
     panic!("no stem epoch in 10k draws");
 }
 
+/// Inbound sessions on `peers`: the sources stems arrive from.
+fn sessions(z: &mut Relay, peers: impl IntoIterator<Item = u8>, rng: &mut SplitMix64) {
+    for peer in peers {
+        z.on_session_established(id(peer), PeerDirection::Inbound, ConnectorId::Clearnet, rng);
+    }
+}
+
 fn stem_of(sent: &(TxId, TxBlob), peer: ConnectionId, source: Option<ConnectionId>) -> StemWork {
     StemWork {
         peer,
@@ -1132,12 +1124,7 @@ impl Unsent {
     fn new(own: bool) -> Self {
         let mut rng = SplitMix64::new(0xD1);
         let mut z = lane_zone(&[1, 2, 3], &mut rng);
-        z.on_session_established(
-            id(9),
-            PeerDirection::Inbound,
-            ConnectorId::Clearnet,
-            &mut rng,
-        );
+        sessions(&mut z, [8, 9], &mut rng);
         z.set_node_sync(NodeSync::Synchronised, 0);
         let source = (!own).then_some(id(9));
         let RelayPlan::Stem(planned) = z.plan_relay(source, own, NodeSync::Synchronised, &mut rng)
@@ -1626,6 +1613,7 @@ fn a_source_past_its_bound_takes_the_fire_path_and_other_sources_still_wait() {
     let lane = z.stem_slots()[0].expect("a slot");
     let bound = z.source_bound(lane);
     assert_eq!(z.lane_total(lane), bound * bound);
+    sessions(&mut z, [8, 9], &mut rng);
     let flooding = Some(id(8));
     for n in 0..bound {
         let work = z.wait_stem(&stem_of(&numbered(n), lane, flooding), 0, &mut rng);
@@ -1673,6 +1661,7 @@ fn a_queue_at_its_total_takes_no_new_source() {
     let bound = z.source_bound(lane);
     assert!(bound < 200, "the sources below are told apart by one byte");
     let source = |n: usize| Some(id(u8::try_from(50 + n).expect("fits")));
+    sessions(&mut z, 50..=250, &mut rng);
     for n in 0..bound * bound {
         let stem = stem_of(&numbered(n), lane, source(n % bound));
         let work = z.wait_stem(&stem, 0, &mut rng);
@@ -1683,6 +1672,129 @@ fn a_queue_at_its_total_takes_no_new_source() {
     let work = z.wait_stem(&one_more, 5, &mut rng);
     assert_eq!(work.stems.len() + work.published.len(), 1);
     assert_eq!(z.waiting_for(lane), z.lane_total(lane));
+}
+
+/// **A host that reconnects holds one turn for everything it left
+/// waiting, not a turn a session** (Rick, 2026-12-23). Four sessions in a
+/// row each leave two stems waiting for a lane and close. A fifth closes
+/// with a stem still on its way to the queue, which comes to wait after
+/// the close. Then a session that is open, and this node, each have one
+/// stem. The lane takes the closed sessions' oldest, then the open
+/// session's, then this node's: the closed sessions are one source.
+///
+/// Red edits, either alone: in `Relay::on_connection_close`, do not call
+/// `sources_stems_depart` (the second stem taken is then the second
+/// closed session's); in `Relay::queued_under`, key a closed session by
+/// its id (the second taken is then the stem that came late).
+#[test]
+fn a_host_that_reconnects_holds_one_turn_for_all_it_left_waiting() {
+    let mut rng = SplitMix64::new(0xF8);
+    let mut z = lane_zone(&[1, 2], &mut rng);
+    z.set_node_sync(NodeSync::Synchronised, 0);
+    let lane = z.stem_slots()[0].expect("a slot");
+    let mut n = 0;
+    let mut waits = |z: &mut Relay, source: Option<ConnectionId>, rng: &mut SplitMix64| {
+        let work = z.wait_stem(&stem_of(&numbered(n), lane, source), 0, rng);
+        assert!(work.stems.is_empty() && work.published.is_empty());
+        n += 1;
+    };
+    for session in 20..24 {
+        sessions(&mut z, [session], &mut rng);
+        waits(&mut z, Some(id(session)), &mut rng);
+        waits(&mut z, Some(id(session)), &mut rng);
+        z.closes(&id(session));
+    }
+    sessions(&mut z, [24], &mut rng);
+    z.closes(&id(24));
+    waits(&mut z, Some(id(24)), &mut rng);
+    sessions(&mut z, [9], &mut rng);
+    waits(&mut z, Some(id(9)), &mut rng);
+    waits(&mut z, None, &mut rng);
+    assert_eq!(z.waiting_for(lane), 11);
+    let mut took = Vec::new();
+    for _ in 0..4 {
+        let next = z.next_waiting(lane).expect("eleven wait");
+        z.lane_took(lane, &next.tx);
+        took.push(next.source);
+    }
+    assert_eq!(
+        took,
+        vec![Some(id(20)), Some(id(9)), None, Some(id(20))],
+        "one turn a round for every closed session together"
+    );
+}
+
+/// **The closed sessions' source is bounded as one source.** A session
+/// leaves as many stems waiting as a source may, and closes: they all
+/// stay. A second leaves three and closes: each of the three takes the
+/// fire path at the close. A stem of a third closed session that comes to
+/// wait afterwards takes it too.
+///
+/// Red edit: in `Relay::sources_stems_depart`, queue every stem whatever
+/// the source holds. The second close then acts on nothing.
+#[test]
+fn the_closed_sessions_source_is_bounded_as_one_source() {
+    let mut rng = SplitMix64::new(0xF9);
+    let mut z = lane_zone(&[1, 2], &mut rng);
+    z.set_node_sync(NodeSync::Synchronised, 0);
+    let lane = z.stem_slots()[0].expect("a slot");
+    let bound = z.source_bound(lane);
+    sessions(&mut z, [20, 21, 22], &mut rng);
+    for n in 0..bound {
+        let work = z.wait_stem(&stem_of(&numbered(n), lane, Some(id(20))), 0, &mut rng);
+        assert!(work.stems.is_empty() && work.published.is_empty());
+    }
+    for n in bound..bound + 3 {
+        let work = z.wait_stem(&stem_of(&numbered(n), lane, Some(id(21))), 0, &mut rng);
+        assert!(work.stems.is_empty() && work.published.is_empty());
+    }
+    z.closes(&id(20));
+    assert_eq!(
+        z.waiting_for(lane),
+        bound + 3,
+        "the first session's all stay"
+    );
+    let work = z.on_connection_close(&id(21), 5, &mut rng);
+    assert_eq!(
+        work.stems.len() + work.published.len(),
+        3,
+        "each stem past the bound takes the fire path at the close"
+    );
+    assert_eq!(z.waiting_for(lane), bound);
+    z.closes(&id(22));
+    let late = stem_of(&numbered(bound + 3), lane, Some(id(22)));
+    let work = z.wait_stem(&late, 6, &mut rng);
+    assert_eq!(work.stems.len() + work.published.len(), 1);
+    assert_eq!(z.waiting_for(lane), bound);
+}
+
+/// **An open session's stem is served ahead of what the closed sessions
+/// left, by the round.** A closed session left twenty stems waiting. A
+/// stem that then arrives on an open session is the second the lane
+/// takes, not the twenty-first.
+///
+/// Red edit: in `LaneQueue::took`, leave the source at the front of the
+/// ring. The lane then takes the closed session's second stem.
+#[test]
+fn an_open_sessions_stem_is_served_ahead_of_what_the_closed_ones_left() {
+    let mut rng = SplitMix64::new(0xFA);
+    let mut z = lane_zone(&[1, 2], &mut rng);
+    z.set_node_sync(NodeSync::Synchronised, 0);
+    let lane = z.stem_slots()[0].expect("a slot");
+    sessions(&mut z, [20, 9], &mut rng);
+    for n in 0..20 {
+        let work = z.wait_stem(&stem_of(&numbered(n), lane, Some(id(20))), 0, &mut rng);
+        assert!(work.stems.is_empty() && work.published.is_empty());
+    }
+    z.closes(&id(20));
+    let live = numbered(20);
+    let work = z.wait_stem(&stem_of(&live, lane, Some(id(9))), 1, &mut rng);
+    assert!(work.stems.is_empty() && work.published.is_empty());
+    let first = z.next_waiting(lane).expect("twenty-one wait");
+    z.lane_took(lane, &first.tx);
+    assert_eq!(first.source, Some(id(20)));
+    let second = z.next_waiting(lane).expect("twenty wait");
+    assert_eq!(second.tx, live.0, "the open session's, in its turn");
 }
 
 /// A stem that already waits for its lane is not queued a second time: a
@@ -1892,7 +2004,7 @@ fn a_successor_that_closes_fires_its_embargo_at_its_deadline() {
     let deadline = z.stem_observation_deadline().expect("armed");
     assert!(deadline > 0, "the fire is due later");
 
-    z.on_connection_close(&successor);
+    z.closes(&successor);
     assert_eq!(
         z.stem_observation_deadline(),
         Some(deadline),
@@ -1922,7 +2034,7 @@ fn a_successor_that_closes_fires_its_embargo_at_its_deadline() {
     z.commit_stem(&first.stems[0], deadline, &mut rng);
     let restem_deadline = z.stem_observation_deadline().expect("re-armed");
 
-    z.on_connection_close(&alternate);
+    z.closes(&alternate);
     let second = z.fire_embargoes(restem_deadline, &mut rng);
     assert!(second.stems.is_empty(), "the cap is one re-stem");
     assert_eq!(second.published, vec![sent.0], "then it is broadcast");
@@ -1969,7 +2081,7 @@ fn a_relayed_stem_whose_successor_closes_is_fluffed_at_its_deadline() {
     );
 
     let deadline = relay.stem_observation_deadline().expect("armed");
-    relay.on_connection_close(&successor);
+    relay.closes(&successor);
     let early = relay.fire_embargoes(deadline - 1, &mut rng);
     assert!(
         early.stems.is_empty() && early.published.is_empty(),

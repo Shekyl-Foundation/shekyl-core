@@ -535,12 +535,19 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
                 if let Some(queue) = self.noise.as_mut() {
                     queue.closed(id);
                 }
-                self.driver.zone_mut().on_connection_close(&id);
+                let now = self.now();
+                let departed = self
+                    .driver
+                    .zone_mut()
+                    .on_connection_close(&id, now, &mut *self.rng);
                 // The stem map hears of the close here, so no plan names a
                 // session that is gone: a stem planned to one would not be
                 // sent, and would wait out an embargo for nothing. A source
                 // pinned to the closed peer walks to its frozen alternate.
                 self.driver.zone_mut().update_stems(&mut *self.rng);
+                // What the closed session left waiting past the shared
+                // source's bound takes its next step now.
+                self.waits(departed, now);
                 if self.refill.closed(id) {
                     self.start_refill();
                 }

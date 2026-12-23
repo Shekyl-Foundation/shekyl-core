@@ -233,7 +233,7 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
 
     /// Act on what the zone handed back for a stem that waits: nothing,
     /// or the step a full queue's newcomer takes at once.
-    fn waits(&mut self, work: EmbargoWork, now: Millis) {
+    pub(super) fn waits(&mut self, work: EmbargoWork, now: Millis) {
         let EmbargoWork { stems, published } = work;
         if stems.is_empty() && published.is_empty() {
             tracing::debug!("a stem was not sent; it waits under its embargo");

@@ -122,7 +122,7 @@ fn close_removes_the_peer_and_its_queue() {
         ConnectorId::Clearnet,
         &mut rng,
     );
-    z.on_connection_close(&id(1));
+    z.closes(&id(1));
     assert_eq!(z.peer_count(), 1);
     assert!(z.peer(&id(1)).is_none());
     assert!(z.peer(&id(2)).is_some());

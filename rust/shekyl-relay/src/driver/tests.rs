@@ -232,7 +232,7 @@ fn a_due_channel_with_an_unbound_slot_clears_at_every_tick() {
     // AND re-offer only the survivor, so nothing backfills.
     let slot0_peer = d.zone().stem_slots()[0].expect("slot 0 bound");
     let keep = d.zone().stem_slots()[1].expect("slot 1 bound");
-    d.zone_mut().on_connection_close(&slot0_peer);
+    d.zone_mut().closes(&slot0_peer);
     d.zone_mut().on_session_established(
         keep,
         PeerDirection::Outbound,
@@ -333,7 +333,7 @@ fn a_rebind_and_a_noise_disabled_zone_emit_no_unbind() {
     );
     let slot0_peer = d.zone().stem_slots()[0].expect("slot 0 bound");
     let keep = d.zone().stem_slots()[1].expect("slot 1 bound");
-    d.zone_mut().on_connection_close(&slot0_peer);
+    d.zone_mut().closes(&slot0_peer);
     d.zone_mut().on_session_established(
         id(3),
         PeerDirection::Outbound,
@@ -387,7 +387,7 @@ fn a_rebind_and_a_noise_disabled_zone_emit_no_unbind() {
     );
     let slot0_peer = d.zone().stem_slots()[0].expect("slot 0 bound");
     let keep = d.zone().stem_slots()[1].expect("slot 1 bound");
-    d.zone_mut().on_connection_close(&slot0_peer);
+    d.zone_mut().closes(&slot0_peer);
     d.zone_mut().on_session_established(
         keep,
         PeerDirection::Outbound,
@@ -693,7 +693,7 @@ fn an_unbound_channel_emits_no_send_and_shifts_no_other() {
     // when this test was first written against a close-only recipe.)
     let slot0_peer = d.zone().stem_slots()[0].expect("slot 0 bound");
     let keep = d.zone().stem_slots()[1].expect("slot 1 bound");
-    d.zone_mut().on_connection_close(&slot0_peer);
+    d.zone_mut().closes(&slot0_peer);
     d.zone_mut().on_session_established(
         keep,
         PeerDirection::Outbound,
@@ -884,7 +884,7 @@ fn a_stem_observation_resolves_on_the_poll_clock_and_a_close_drops_the_tally() {
     assert_eq!((t.propagated, t.silent), (0, 1));
 
     // A close drops the tally rather than retaining it (F-8: no persistence).
-    d.zone_mut().on_connection_close(&id(1));
+    d.zone_mut().closes(&id(1));
     assert!(
         d.zone().stem_tally(&id(1)).is_none(),
         "a departed peer's reputation is dropped, not quietly retained"
