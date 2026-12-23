@@ -156,6 +156,7 @@
 
 mod error;
 mod fragment;
+mod handshake_gap;
 mod header;
 mod ingress;
 mod link_commands;
@@ -165,9 +166,9 @@ mod reader;
 
 pub use error::Error;
 pub use fragment::{fragmented_notify, noise_notify};
+pub use handshake_gap::{HandshakeKind, HandshakeMessage};
 pub use header::{
-    AfterFrame, BucketHead, Flags, FrameHeads, HandshakeFrame, HandshakeKind, HEADER_SIZE,
-    LEVIN_SIGNATURE, PROTOCOL_VERSION_1,
+    AfterFrame, BucketHead, Flags, FrameHeads, HEADER_SIZE, LEVIN_SIGNATURE, PROTOCOL_VERSION_1,
 };
 pub use ingress::{
     ingress_payload_cap, AnswerCommand, CapsInForce, Command, PayloadCap, TipCommand,

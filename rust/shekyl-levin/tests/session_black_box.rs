@@ -579,7 +579,10 @@ fn a_flood_of_notifications_is_read_one_at_a_time_without_growing_memory() {
                     e.kind(),
                     std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
                 ) => {}
-            Err(e) => panic!("the flood's write failed: {e}"),
+            Err(e) => panic!(
+                "the flood's write failed: {e}\n--- daemon log tail ---\n{}",
+                log_tail(&daemon)
+            ),
         }
         assert!(
             started.elapsed() < Duration::from_secs(120),
@@ -673,7 +676,10 @@ fn the_download_cap_paces_and_counts_the_bytes_on_the_wire() {
                     e.kind(),
                     std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
                 ) => {}
-            Err(e) => panic!("the capped flood's write failed: {e}"),
+            Err(e) => panic!(
+                "the capped flood's write failed: {e}\n--- daemon log tail ---\n{}",
+                log_tail(&daemon)
+            ),
         }
         assert!(
             started.elapsed() < Duration::from_secs(120),

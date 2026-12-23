@@ -221,97 +221,11 @@ mod tests {
     }
 }
 
-/// Which handshake frame a session waits for: the request on a session
-/// the peer opened, the response on one this node dialed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum HandshakeKind {
-    /// The peer opened the session; its `COMMAND_HANDSHAKE` request ends
-    /// the wait.
-    Request,
-    /// This node dialed; the peer's `COMMAND_HANDSHAKE` response ends it.
-    Response,
-}
-
-impl HandshakeKind {
-    fn matches(self, head: &BucketHead) -> bool {
-        let request = head.flags.contains(Flags::REQUEST);
-        let response = head.flags.contains(Flags::RESPONSE);
-        head.command == crate::COMMAND_HANDSHAKE
-            && match self {
-                Self::Request => request && !response && head.expects_response(),
-                Self::Response => response && !request,
-            }
-    }
-}
-
-/// Whether the peer's first complete handshake frame has arrived, fed the
-/// bytes as they are read. The transport's handshake gap measures the
-/// peer's silence up to this point (Rick, 2026-10-14), so it disarms here
-/// and not on the strand's verdict, which is this node's own work. A frame
-/// is the [`HEADER_SIZE`]-byte header and the `payload_len` bytes it
-/// declares.
-///
-/// Only the handshake frame of the expected [`HandshakeKind`] counts. A
-/// complete frame of any other command is read past: a peer that sends a
-/// timed-sync request, or anything else, and never its handshake stays
-/// under the gap (Copilot on #1056: one such frame had disarmed it, and
-/// the session then held an admission slot with no deadline at all). A
-/// header whose signature is not [`LEVIN_SIGNATURE`] ends the tracking:
-/// the gap stays armed, and the strand closes the connection on the bad
-/// signature as before.
-#[derive(Debug)]
-pub struct HandshakeFrame {
-    kind: HandshakeKind,
-    frames: FrameHeads,
-    complete: bool,
-}
-
-impl HandshakeFrame {
-    /// A tracker of `kind` that has seen no byte.
-    #[must_use]
-    pub fn new(kind: HandshakeKind) -> Self {
-        Self {
-            kind,
-            frames: FrameHeads::new(),
-            complete: false,
-        }
-    }
-
-    /// Feed the next `bytes` read from the peer. Returns whether the
-    /// handshake frame has arrived, now or before; once true it stays true.
-    ///
-    /// The walk stops at that frame. Bytes after it in the same slice are
-    /// not read, which is the gap's old rule: the tracker is finished, and
-    /// a later header in the same read is the strand's.
-    pub fn feed(&mut self, bytes: &[u8]) -> bool {
-        if !self.complete {
-            let kind = self.kind;
-            let complete = &mut self.complete;
-            self.frames.feed(bytes, |head| {
-                if kind.matches(head) {
-                    *complete = true;
-                    AfterFrame::Stop
-                } else {
-                    AfterFrame::Continue
-                }
-            });
-        }
-        self.complete
-    }
-
-    /// Whether the handshake frame has arrived.
-    #[must_use]
-    pub const fn complete(&self) -> bool {
-        self.complete
-    }
-}
-
 /// What the walk does after handing over one complete frame.
 ///
 /// [`AfterFrame::Stop`] ends this `feed` call. The unread tail of that
 /// slice is left unread: a caller that stops and then feeds a later slice
 /// is starting at a header boundary only if it passes the tail first.
-/// [`HandshakeFrame`] stops for good, so it never feeds the tail.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AfterFrame {
     /// Keep walking this slice.

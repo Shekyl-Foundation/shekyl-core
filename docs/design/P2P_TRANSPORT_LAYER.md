@@ -314,13 +314,14 @@ The Tor connector is `shekyl-tor`. The stream is the channel: no Noise,
 no handshake on the blocking pool. It uses the same byte cap and the
 same socket copy as clearnet. The gap is an arm of that wait. The gap
 measures the peer's silence (Rick, 2026-10-14). It ends at the peer's
-first complete handshake frame, on both connectors: its
-`COMMAND_HANDSHAKE` request on a session it opened, its response on one
-this node dialed (`shekyl_levin::HandshakeFrame`). It never ends at
-`session_established`, which is this node's own work, and a complete
-frame of any other command does not end it: a peer that sent one and
+whole handshake message, on both connectors: its `COMMAND_HANDSHAKE`
+request on a session it opened, its reply on one this node dialed
+(`shekyl_levin::HandshakeMessage`, a walk over the link layer's cells
+that ends at the last byte of the message's `LAST` cell). It never ends
+at `session_established`, which is this node's own work, and a whole
+message of any other command does not end it: a peer that sent one and
 stopped would otherwise have held an admission slot with no deadline at
-all. A peer that sends no complete handshake frame inside
+all. A peer that sends no whole handshake message inside
 the gap is the Levin handshake timeout. Each
 driver polls its reader before the gap's wake. A fired wake then waits
 one IO driver turn for the reader (`SilenceGap` in

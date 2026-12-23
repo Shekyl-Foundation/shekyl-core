@@ -23,6 +23,7 @@ use shekyl_p2p::{
 use shekyl_p2p_session::harness::{handshake_request, Reassembly};
 use shekyl_p2p_session::Command;
 use shekyl_p2p_transport::Initiator;
+use shekyl_transport_layer::spans::CLEARNET_GAP_WITHIN_NANOS;
 use tokio::sync::watch;
 
 struct NoSync;
@@ -282,6 +283,21 @@ fn a_clearnet_handshake_is_answered_with_tor_off() {
         network.session_counts(),
         (0, 1),
         "one inbound session is established"
+    );
+    // The connector's handshake gap ended at the peer's whole handshake
+    // message, so the session outlives the gap. (Found 2026-12-22 by the
+    // live black-box walk: the gap still waited for the frame of the
+    // framing before cells, and closed every session at its end.)
+    //
+    // Red edit: never store the connector's `frame` flag
+    // (`shekyl-clearnet/src/drive.rs`, `read_half`). The session is gone.
+    std::thread::sleep(
+        Duration::from_nanos(CLEARNET_GAP_WITHIN_NANOS) + Duration::from_millis(500),
+    );
+    assert_eq!(
+        network.session_counts(),
+        (0, 1),
+        "the session must outlive the connector's handshake gap"
     );
     drop(stream);
     network.stop();
