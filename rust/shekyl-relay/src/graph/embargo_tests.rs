@@ -1433,6 +1433,25 @@ fn own_and_relayed_take_the_same_steps_when_a_stem_is_not_sent() {
 /// the newcomer joins the end even though the lane is free at that
 /// instant: nothing is sent at the door of a lane.
 ///
+/// A stem that already waits for its lane is not queued a second time: a
+/// verdict and a failed write can both report the same stem, and a second
+/// entry would use up the bound and be offered to the lane twice.
+///
+/// Red edit: drop the "already queued" check in `wait_stem`.
+#[test]
+fn a_stem_that_already_waits_takes_one_place_in_its_queue() {
+    let mut rng = SplitMix64::new(0xF2);
+    let mut z = lane_zone(&[1, 2], &mut rng);
+    z.set_node_sync(NodeSync::Synchronised, 0);
+    let lane = z.stem_slots()[0].expect("a slot");
+    let waiting = tx(1);
+    for at in [0, 10] {
+        let work = z.wait_stem(&stem_of(&waiting, lane, Some(id(9))), at, &mut rng);
+        assert!(work.stems.is_empty() && work.published.is_empty());
+    }
+    assert_eq!(z.waiting_for(lane), 1, "one place, however often it waits");
+}
+
 /// Red edit: retry on a grid. Give a waiting stem a `due` time in
 /// `wait_stem` and have `oldest_waiting` skip one that is not due: the
 /// newcomer, due at once, is then taken first. Or push the newcomer to the

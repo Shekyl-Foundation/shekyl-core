@@ -443,8 +443,13 @@ fn own_and_relayed_are_treated_alike_when_no_stem_is_left() {
 /// The carrier is drained for long enough that a second copy queued
 /// behind the first would have gone out too, before anything is counted.
 ///
-/// What edit reds this: queue an id in `wait_stem` that its lane's queue
-/// already holds, and have `lane_took` take only the front one.
+/// Three things keep the second copy off the wire, and each alone is
+/// enough here: `wait_stem` queues an id once, `lane_took` removes every
+/// copy, and `record_stem` clears the id from its lane when the first is
+/// sent. What edit reds this: undo all three (queue the id twice, take only
+/// the front, and leave the lane alone in `record_stem`). The first alone
+/// is pinned in the zone by
+/// `a_stem_that_already_waits_takes_one_place_in_its_queue`.
 #[test]
 fn a_transaction_that_already_waits_is_not_queued_twice() {
     let rig = carrier_rig();

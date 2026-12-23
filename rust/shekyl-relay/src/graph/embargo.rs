@@ -30,7 +30,10 @@
 //! bring a difference back is any branch on `source` in
 //! [`Relay::record_stem`], [`Relay::wait_stem`] or
 //! [`Relay::fire_embargoes`]**;
-//! `a_dropped_stem_gets_one_reaction_own_or_relayed` fails on it.
+//! `a_dropped_stem_gets_one_reaction_own_or_relayed` fails on one in the
+//! record or the fire, and
+//! `own_and_relayed_take_the_same_steps_when_a_stem_is_not_sent` on one in
+//! the wait.
 //!
 //! **A stem is recorded when its write lands.** The zone asks for a reshape
 //! or a held origin's first send ([`StemWork`]) and the caller writes it;

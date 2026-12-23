@@ -54,6 +54,9 @@ struct Seen {
     refusing: HashSet<ConnectionId>,
     /// Sessions with a message open: a session holds one.
     open: HashSet<ConnectionId>,
+    /// How often a lane asked for a message for a session that had one
+    /// open. The session would refuse; a lane never asks.
+    asked_while_open: usize,
 }
 
 /// A message open on one session.
@@ -148,9 +151,14 @@ impl CarrierLink for Record {
     fn open(&mut self, peer: ConnectionId) -> Option<(Flight, CarrierToken)> {
         let message = *self.waiting.get(&peer)?.front()?;
         let mut seen = self.seen.borrow_mut();
-        if seen.refusing.contains(&peer) || !seen.open.insert(peer) {
+        if seen.open.contains(&peer) {
+            seen.asked_while_open += 1;
             return None;
         }
+        if seen.refusing.contains(&peer) {
+            return None;
+        }
+        seen.open.insert(peer);
         self.waiting.get_mut(&peer)?.pop_front();
         self.next_id += 1;
         seen.opened.push((self.next_id, peer, message.label));
@@ -259,8 +267,9 @@ fn a_message_reports_sent_only_when_its_last_window_goes_out() {
 /// its peer is taken only when that is finished, the oldest first, and
 /// until then it is still waiting where the zone can act on it.
 ///
-/// Red edit: let `window` open a message while a flight is set. The second
-/// message then leaves the waiting list while the first is in flight.
+/// Red edit: let `window` ask its link for a message while a flight is
+/// set. The session would refuse the second, so the count of such asks is
+/// what shows it.
 #[test]
 fn a_lane_takes_the_next_message_only_when_its_flight_is_finished() {
     let peer = id(1);
@@ -273,6 +282,11 @@ fn a_lane_takes_the_next_message_only_when_its_flight_is_finished() {
     assert_eq!(link.waiting_for(peer), vec![8, 9], "one message taken");
     q.due(0, Some(peer), &mut link);
     assert_eq!(link.waiting_for(peer), vec![8, 9], "still one");
+    assert_eq!(
+        link.seen.borrow().asked_while_open,
+        0,
+        "a lane with a flight asks for nothing"
+    );
     q.due(0, Some(peer), &mut link);
     q.due(0, Some(peer), &mut link);
     assert_eq!(

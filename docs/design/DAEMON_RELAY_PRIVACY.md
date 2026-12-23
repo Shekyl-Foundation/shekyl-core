@@ -16042,7 +16042,9 @@ interval's own symbols are deleted, as the block below records).
 > **The edit that would bring a difference back** is any read of "is this
 > one mine" on the embargo path: in `record_stem`'s deadline, in
 > `wait_stem` or in `fire_embargoes`. `a_dropped_stem_gets_one_reaction_own_or_relayed`
-> (`graph/embargo_tests.rs`) fails on it.
+> fails on one in `record_stem` or `fire_embargoes`, and
+> `own_and_relayed_take_the_same_steps_when_a_stem_is_not_sent` on one in
+> `wait_stem` (both in `graph/embargo_tests.rs`).
 >
 > Where the rest of this section says an origin re-broadcasts at 1176 s,
 > read it as the record of the interval that was reversed.
