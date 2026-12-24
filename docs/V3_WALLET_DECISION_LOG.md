@@ -7865,3 +7865,34 @@ challenged over the entire frozen corpus.
 **Reopen** only if `durability_count` comes to drive something an attacker
 could profit from, such as a reward or a pruning decision. A bonded
 `CompleteTree` record would then need a cost that scales with that profit.
+## 2026-12-23 — A transaction draws a seed; `r` and the KEM root are its separate outputs
+
+**Decision** (Rick, 2026-12-23; `OKC-Q2`, `design/PQ_OUTPUT_KEY_CUSTODY.md`).
+A transaction draws a 32-byte seed. One HKDF-SHA-512 over the seed gives the
+transaction scalar `r` (`shekyl/tx-seed-key-v1`, 64 bytes reduced), the KEM
+root every output's KEM seed is derived from (`shekyl/tx-seed-kem-root-v1`),
+and the output order's stream (`shekyl/tx-output-order-v2`). Nothing derives
+from `r`. The genesis transaction (`shekyl/genesis-tx-seed-v1`) and a multisig
+spend (`shekyl/multisig-intent-tx-seed-v1`) go through the same split. The
+wallet stores the seed where it stored `r`. An outbound proof discloses the
+seed; the verifier derives `r`, refuses the proof unless `r·G` is the
+transaction's `R`, and re-derives as before. Both outbound proof domain
+strings are `-v2`.
+
+**Why.** Each output's KEM seed took `r` as its input, and `R = r·G` is on
+the chain. Whoever takes a discrete logarithm reads `r`, and with a
+recipient's address rebuilds that output's shared secret and its
+post-quantum key (`OKC-F5`). The seed is on no chain, and one labelled
+output of it tells nothing about another.
+
+**What moved.** Every network's genesis, network id and wire prefix
+(`design/NETWORK_IDENTITY.md` NI-R5). `TX_SEED_V1.json` is new.
+`TX_OUTPUT_ORDER_V1.json` is `TX_OUTPUT_ORDER_V2.json`.
+`MULTISIG_INTENT_DERIVE_V1.json`, `KEM_DERIVE_V1_KAT.json` and
+`PQC_SCAN_OUTPUT_KAT.json` are regenerated: the last keeps its frozen
+inputs, whose `tx_key` bytes are now the transaction's seed. The vectors
+framed under a network id are re-recorded on the new ids. Every chain
+captured or forged on the previous regtest genesis is captured or forged
+again.
+
+**Reopen** only on a break of HKDF-SHA-512 as a pseudorandom function.
