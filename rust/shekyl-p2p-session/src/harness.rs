@@ -26,7 +26,7 @@ use shekyl_levin::{
     NewTransactions, PeerlistEntry, PortableMap, RequestHeaders, TimedSyncRequest,
     TimedSyncResponse,
 };
-use shekyl_link::{decode, whole, CellBody, Decoded, Flags, MessageHeader, MessageId};
+use shekyl_link::{decode, CellBody, Decoded, Flags, MessageHeader, MessageId, Outgoing};
 use shekyl_peer_policy::InboundCeiling;
 use shekyl_timing_engine::Tick;
 use shekyl_transport_layer::{
@@ -132,10 +132,15 @@ impl Reassembly {
             };
             self.bytes.drain(..consumed);
             if let Some(key) = done {
-                let (message, payload) = self
+                let (message, mut payload) = self
                     .open
                     .remove(&key)
                     .ok_or_else(|| format!("{key:?} ended unopened"))?;
+                // A last cell is padded to the send length: what is past
+                // the declared length is not the message's.
+                if let Ok(declared) = usize::try_from(message.declared.get()) {
+                    payload.truncate(declared);
+                }
                 if usize::try_from(message.declared.get()).ok() != Some(payload.len()) {
                     return Err(format!("{key:?} is not its declared length"));
                 }
@@ -203,15 +208,15 @@ impl Wire {
     /// Build both ends. With `drain`, a writer thread drains the session's
     /// queue to the wire, one push per piece; without it the queue fills.
     #[must_use]
-    pub fn open(id: SocketId, send_cap: usize, drain: bool) -> (Self, Session) {
-        let ends = StreamEnds::open(send_cap);
+    pub fn open(id: SocketId, drain: bool) -> (Self, Session) {
+        let ends = StreamEnds::open(crate::CONNECTOR_QUEUE);
         let (tx, out) = mpsc::unbounded_channel();
         let writer = drain.then(|| {
             let queue: ByteQueue = ends.writer_queue.clone();
             thread::spawn(move || {
-                while let Ok(bytes) = queue.pop_blocking() {
-                    queue.release(bytes.len());
-                    if let Err(_test_gone) = tx.send(bytes) {}
+                while let Ok(taken) = queue.pop_blocking() {
+                    queue.release(&taken);
+                    if let Err(_test_gone) = tx.send(taken.bytes) {}
                 }
             })
         });
@@ -357,7 +362,6 @@ pub struct Loopback {
     ceiling: InboundCeiling,
     answers: Mutex<VecDeque<Answer>>,
     dialed: mpsc::UnboundedSender<Wire>,
-    send_cap: usize,
 }
 
 impl Loopback {
@@ -367,7 +371,6 @@ impl Loopback {
     pub fn new(
         sockets: Sockets,
         ceiling: InboundCeiling,
-        send_cap: usize,
     ) -> (Arc<Self>, mpsc::UnboundedReceiver<Wire>) {
         let (dialed, wires) = mpsc::unbounded_channel();
         (
@@ -376,7 +379,6 @@ impl Loopback {
                 ceiling,
                 answers: Mutex::new(VecDeque::new()),
                 dialed,
-                send_cap,
             }),
             wires,
         )
@@ -393,9 +395,9 @@ impl Loopback {
     /// # Panics
     /// The admission table refused it.
     #[must_use]
-    pub fn accept(&self, endpoint: Endpoint, send_cap: usize, drain: bool) -> (Wire, Channel) {
+    pub fn accept(&self, endpoint: Endpoint, drain: bool) -> (Wire, Channel) {
         let open = admit(&self.sockets, &endpoint, Tick::new(0), self.ceiling).expect("admitted");
-        let (wire, session) = Wire::open(open.id(), send_cap, drain);
+        let (wire, session) = Wire::open(open.id(), drain);
         (
             wire,
             Channel {
@@ -427,7 +429,7 @@ impl Dial for Loopback {
                         cause,
                     )),
                     Ok(open) => {
-                        let (wire, session) = Wire::open(open.id(), self.send_cap, true);
+                        let (wire, session) = Wire::open(open.id(), true);
                         if let Err(_test_gone) = self.dialed.send(wire) {}
                         Ok(Channel {
                             open,
@@ -445,9 +447,7 @@ impl Dial for Loopback {
     fn stamp_stream_end(&self, _connector: ConnectorId, end: StreamEnd) -> DialFailure {
         match end {
             StreamEnd::PeerClosed => DialFailure::uncertain(Retry::Again, Reached::StreamOpened),
-            StreamEnd::IoError | StreamEnd::SendQueueFull => {
-                DialFailure::local(Retry::Again, Reached::StreamOpened)
-            }
+            StreamEnd::IoError => DialFailure::local(Retry::Again, Reached::StreamOpened),
         }
     }
 }
@@ -499,8 +499,15 @@ pub fn notice(command: Command, payload: &[u8]) -> Vec<u8> {
 #[must_use]
 pub fn request(command: Command, payload: &[u8]) -> (u32, Vec<u8>) {
     let id = next_id();
-    let cells = whole(MessageId::new(id), false, command.link(), payload).expect("a message");
+    let cells = cells(id, false, command, payload);
     (id, cells)
+}
+
+/// The cells of one whole message, as a peer's scheduler cuts them.
+fn cells(id: u32, reply: bool, command: Command, payload: &[u8]) -> Vec<u8> {
+    Outgoing::new(MessageId::new(id), reply, command.link(), payload.into())
+        .expect("a message")
+        .cells()
 }
 
 /// The far side's reply of `command` to the session's request `id`, whole.
@@ -509,7 +516,7 @@ pub fn request(command: Command, payload: &[u8]) -> (u32, Vec<u8>) {
 /// The payload is longer than a message declares.
 #[must_use]
 pub fn reply(id: u32, command: Command, payload: &[u8]) -> Vec<u8> {
-    whole(MessageId::new(id), true, command.link(), payload).expect("a message")
+    cells(id, true, command, payload)
 }
 
 /// A peer's 1001 request.

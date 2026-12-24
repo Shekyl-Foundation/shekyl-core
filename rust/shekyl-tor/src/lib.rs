@@ -32,7 +32,7 @@ use shekyl_net_address::NetworkAddress;
 use shekyl_peer_policy::InboundCeiling;
 use shekyl_runtime::Pool;
 use shekyl_timing_engine::{Clock, Handle, Tick};
-use shekyl_transport_layer::{CloseCause, CloseKind, DialEnd, Sockets};
+use shekyl_transport_layer::{CloseCause, DialEnd, Sockets};
 use tokio::net::TcpListener;
 use tokio::sync::{mpsc, oneshot};
 
@@ -49,8 +49,10 @@ pub use drive::{
     accept_inbound, accept_one, dial_one, publish_on, Accept, Admitted, Dial, Inbound, Publish,
 };
 
-/// Caller inputs. The dial span, the gap span, and the send-queue byte
-/// cap are unmeasured until a measurement names them.
+pub use shekyl_capped_stream::{Lane, PushError, QueueRoom};
+
+/// Caller inputs. The dial span, the gap span, and the send queue's room
+/// are unmeasured until a measurement names them.
 pub struct Config {
     /// The SOCKS5 proxy outbound dials go through, with the pair it asks
     /// for, if any.
@@ -64,7 +66,7 @@ pub struct Config {
     pub dial_within: Tick,
     /// Starts when the stream exists. The session layer ends it.
     pub gap_within: Tick,
-    pub send_queue_bytes: usize,
+    pub send_queue: QueueRoom,
     pub accept_backoff: Duration,
     pub shutdown_timeout: Duration,
     pub on_cause: Arc<dyn Fn(CloseCause) + Send + Sync>,
@@ -120,7 +122,8 @@ impl ForwardAddr {
 ///
 /// `established` is dropped first. A drop before
 /// [`Self::session_established`] ends the connection with
-/// [`CloseKind::LocalClose`] instead of waiting out the gap.
+/// [`CloseKind::LocalClose`](shekyl_transport_layer::CloseKind::LocalClose)
+/// instead of waiting out the gap.
 pub struct Session {
     established: Option<oneshot::Sender<()>>,
     bytes: shekyl_capped_stream::Session,
@@ -145,18 +148,25 @@ impl Session {
 
     /// The cause the connector stored when it closed this stream.
     ///
-    /// [`CloseKind::PeerClosed`] only when the reader saw end-of-file.
+    /// [`CloseKind::PeerClosed`](shekyl_transport_layer::CloseKind::PeerClosed)
+    /// only when the reader saw end-of-file.
     #[must_use]
     pub fn close_cause(&self) -> CloseCause {
         self.bytes.close_cause()
     }
 
-    /// Queue bytes up to the caller's cap. A buffer that does not fit is
-    /// not stored, and the connection closes with
-    /// [`CloseKind::SendQueueFull`]. The cap is unmeasured until PWD-T6's
-    /// session-established limit plus measurement names it.
-    pub fn try_send(&self, bytes: Vec<u8>) -> Result<(), CloseKind> {
-        self.bytes.try_send(bytes)
+    /// Queue bytes in `lane`, up to the caller's room for that lane. A
+    /// buffer that does not fit its lane is refused: it is not stored,
+    /// nothing closes, and the stream keeps what it held. The room is
+    /// unmeasured until PWD-T6's session-established limit plus measurement
+    /// names it.
+    ///
+    /// # Errors
+    ///
+    /// [`PushError::Full`]: the lane has no room for `bytes`.
+    /// [`PushError::Closed`]: the stream's queue is closed.
+    pub fn try_send(&self, lane: Lane, bytes: Vec<u8>) -> Result<(), PushError> {
+        self.bytes.try_send(lane, bytes)
     }
 
     /// The Levin handshake is done. The gap arm is disarmed.
@@ -186,7 +196,7 @@ pub struct Listener<C: Clock + Clone> {
     proxy: shekyl_socks::Proxy,
     dial_within: Tick,
     gap_within: Tick,
-    send_queue_bytes: usize,
+    send_queue: QueueRoom,
     on_cause: Arc<dyn Fn(CloseCause) + Send + Sync>,
     admitted_tx: mpsc::UnboundedSender<drive::Admitted>,
 }
@@ -233,7 +243,7 @@ where
                 let on_cause = Arc::clone(&self.on_cause);
                 Arc::new(move |end: DialEnd| on_cause(end.cause()))
             },
-            send_queue_bytes: self.send_queue_bytes,
+            send_queue: self.send_queue,
             admitted: publish_on(self.admitted_tx.clone()),
         };
         let engine = self.engine.clone();
@@ -285,7 +295,7 @@ where
     let proxy = config.proxy.clone();
     let dial_within = config.dial_within;
     let gap_within = config.gap_within;
-    let send_queue_bytes = config.send_queue_bytes;
+    let send_queue = config.send_queue;
     let ceiling = config.ceiling;
     let backoff = config.accept_backoff;
     let on_cause = Arc::clone(&config.on_cause);
@@ -306,7 +316,7 @@ where
             ceiling: move || ceiling,
             gap_within,
             on_cause: Arc::clone(&on_cause),
-            send_queue_bytes,
+            send_queue,
             admitted: publish_on(admitted_tx.clone()),
             backoff,
         };
@@ -327,7 +337,7 @@ where
         proxy,
         dial_within,
         gap_within,
-        send_queue_bytes,
+        send_queue,
         on_cause: on_cause_keep,
         admitted_tx: admitted_keep,
     })

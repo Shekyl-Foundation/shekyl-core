@@ -20,10 +20,10 @@
 //! The session's fuzz target drives it
 //! (`fuzz/fuzz_targets/fuzz_session_reader.rs`).
 
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use shekyl_capped_stream::{ByteQueue, StreamEnds};
 use shekyl_levin::{PortableMap, TimedSyncRequest, TimedSyncResponse, TipCaps};
 use shekyl_link::{CellHeader, Charged, Message, MessageId, CELL_HEADER_LEN};
 use shekyl_transport_layer::{CloseCause, ConnectorId, DialEnd, SocketId};
@@ -38,25 +38,14 @@ use crate::owners::Taken;
 use crate::route::{self, Phase, Route, Unrouted};
 use crate::Command;
 
-/// What the probe's handle and leases reach: a clock the probe moves, and
-/// a queue that takes every send or refuses every send.
+/// What the probe's handle and leases reach: a clock the probe moves.
 #[derive(Debug)]
 struct Bench {
     now: Mutex<Duration>,
-    refuse: AtomicBool,
-    sent: AtomicUsize,
     closed: Mutex<Option<CloseCause>>,
 }
 
 impl Control for Bench {
-    fn send(&self, _id: SocketId, _bytes: Vec<u8>) -> Result<(), SendRefused> {
-        if self.refuse.load(Ordering::Relaxed) {
-            return Err(SendRefused::QueueFull);
-        }
-        self.sent.fetch_add(1, Ordering::Relaxed);
-        Ok(())
-    }
-
     fn close(&self, _id: SocketId, cause: CloseCause) {
         self.closed
             .lock()
@@ -120,6 +109,12 @@ pub struct Probe {
     link: Arc<Link>,
     bench: Arc<Bench>,
     handle: SessionHandle,
+    /// The connector's side of the session's queue, and the ends that
+    /// keep it open.
+    wire: ByteQueue,
+    _ends: StreamEnds,
+    /// Whether the far side takes no bytes.
+    stalled: bool,
     unread: Unread,
     stage: Stage,
     connector: ConnectorId,
@@ -149,11 +144,11 @@ impl Probe {
         let now = Duration::from_secs(1);
         let bench = Arc::new(Bench {
             now: Mutex::new(now),
-            refuse: AtomicBool::new(false),
-            sent: AtomicUsize::new(0),
             closed: Mutex::new(None),
         });
-        let link = Arc::new(Link::new(caps, now));
+        let ends = StreamEnds::open(link::CONNECTOR_QUEUE);
+        let wire = ends.writer_queue.clone();
+        let link = Arc::new(Link::new(caps, now, ends.session.send_half()));
         let id = SocketId::from_ffi(1).expect("one is an id");
         let control: Arc<dyn Control> = Arc::clone(&bench) as Arc<dyn Control>;
         let handle = SessionHandle::new(id, endpoint, control, Arc::clone(&link));
@@ -161,6 +156,9 @@ impl Probe {
             link,
             bench,
             handle,
+            wire,
+            _ends: ends,
+            stalled: false,
             unread: Unread::default(),
             stage: Stage::Opening(phase),
             connector: endpoint.connector(),
@@ -385,11 +383,39 @@ impl Probe {
                 Ok(())
             }
         };
-        let close = expired.err()?;
-        self.link_closed = true;
-        let end = route::refused_end(phase, self.connector, Refused::Link(close));
+        if let Err(close) = expired {
+            self.link_closed = true;
+            let end = route::refused_end(phase, self.connector, Refused::Link(close));
+            self.close(end);
+            return Some(end);
+        }
+        // What is due leaves first, as the task's timers have it: a message
+        // is late only when the far side did not take it.
+        self.drain();
+        let late = self.link.lock().expire_sends(now).err()?;
+        tracing::debug!(%late, "a send deadline passed");
+        let end = handshake::send_stalled();
         self.close(end);
         Some(end)
+    }
+
+    /// The far side takes what the session has queued and what is due
+    /// behind it, unless it is stalled.
+    fn drain(&self) {
+        let now = self.bench.now();
+        loop {
+            let mut took = false;
+            if !self.stalled {
+                while let Some(taken) = self.wire.pop_now() {
+                    self.wire.release(&taken);
+                    took = true;
+                }
+            }
+            let _next = self.link.lock().pump(now, &self.link.send);
+            if !took {
+                break;
+            }
+        }
     }
 
     /// An owner sends `request` on the established session.
@@ -398,26 +424,35 @@ impl Probe {
     /// As [`SessionHandle::request`]; [`SendRefused::Closed`] before the
     /// handshake is done and after a close.
     pub fn request(&mut self, request: &Request) -> Result<RequestId, SendRefused> {
-        match self.stage {
+        let sent = match self.stage {
             Stage::Open => self.handle.request(request),
             Stage::Opening(_) | Stage::Closed(_) => Err(SendRefused::Closed),
-        }
+        };
+        self.drain();
+        sent
     }
 
-    /// The session sends its own 1002, unless one is unanswered, the
-    /// session is not established or the queue refuses it. The id it went
-    /// under.
+    /// The session sends its own 1002, unless one is unanswered or the
+    /// session is not established. The id it went under.
     pub fn timed_sync(&mut self) -> Option<u32> {
         if !matches!(self.stage, Stage::Open) || self.sync_asked.is_some() {
             return None;
         }
         let now = self.bench.now();
-        let mut link = self.link.lock();
-        let id = link.ask(Command::TimedSync, now).ok()?;
-        if self.bench.send(self.handle.id(), Vec::new()).is_err() {
-            link.receiver.withdraw(id);
-            return None;
-        }
+        let id = {
+            let mut link = self.link.lock();
+            let id = link.ask(Command::TimedSync, now).ok()?;
+            if link
+                .start(now, id, Command::TimedSync, Arc::from([]))
+                .is_err()
+            {
+                link.receiver.withdraw(id);
+                link.unmint(id);
+                return None;
+            }
+            id
+        };
+        self.drain();
         self.sync_asked = Some(id);
         Some(id.get())
     }
@@ -428,9 +463,12 @@ impl Probe {
         self.caps = caps;
     }
 
-    /// Whether the queue refuses every send from here on.
-    pub fn refuse_sends(&mut self, refuse: bool) {
-        self.bench.refuse.store(refuse, Ordering::Relaxed);
+    /// Whether the far side takes no bytes from here on. What the session
+    /// sends is then held: a cell in the connector's queue and the rest in
+    /// the scheduler, until a deadline closes the session.
+    pub fn stall_wire(&mut self, stalled: bool) {
+        self.stalled = stalled;
+        self.drain();
     }
 
     /// What the session's receive side holds charged.

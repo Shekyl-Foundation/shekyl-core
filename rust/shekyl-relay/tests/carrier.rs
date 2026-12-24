@@ -53,7 +53,7 @@ fn read_all(rig: &Rig, wires: &mut [&mut Wire]) -> Vec<Batch> {
 fn spanning(tag: u8, windows: usize) -> Vec<u8> {
     let blob = vec![tag; (windows - 1) * WINDOW.bytes() + WINDOW.bytes() / 2];
     assert_eq!(
-        WINDOW.windows_for(blob.len() + 16),
+        shekyl_link::windows_for(blob.len() + 16),
         windows,
         "fixture: the notice takes {windows} windows"
     );
@@ -167,10 +167,7 @@ fn a_real_transaction_rides_the_carrier_and_is_recorded_when_its_window_goes_out
 /// the stem notice should be.
 #[test]
 fn a_stem_notice_stays_open_while_a_fluff_notice_goes_whole() {
-    let rig = carrier_rig_from(Build {
-        send_cap: 1 << 20,
-        ..Build::default()
-    });
+    let rig = carrier_rig_from(Build { ..Build::default() });
     let mut first = rig.outbound(1);
     let mut second = rig.outbound(2);
     let stems = rig.inbound(1);
@@ -246,10 +243,7 @@ fn a_stem_notice_stays_open_while_a_fluff_notice_goes_whole() {
 /// peer before its timer).
 #[test]
 fn a_stem_whose_session_closes_waits_and_moves_to_the_other_stem_at_its_timer() {
-    let rig = carrier_rig_from(Build {
-        send_cap: 1 << 20,
-        ..Build::default()
-    });
+    let rig = carrier_rig_from(Build { ..Build::default() });
     let mut wires = vec![rig.outbound(1), rig.outbound(2)];
     let sender = rig.inbound(1);
     let large = spanning(4, 5);
@@ -539,10 +533,7 @@ fn a_transaction_the_pool_drops_while_it_waits_is_never_sent() {
 /// (`Cmd::Departed` no longer drops it).
 #[test]
 fn a_verdict_for_a_transaction_the_pool_dropped_records_nothing() {
-    let rig = carrier_rig_from(Build {
-        send_cap: 1 << 20,
-        ..Build::default()
-    });
+    let rig = carrier_rig_from(Build { ..Build::default() });
     let mut first = rig.outbound(1);
     let mut second = rig.outbound(2);
     let sender = rig.inbound(1);
@@ -637,10 +628,7 @@ fn a_stem_its_session_refuses_waits_and_takes_the_timers_path() {
 /// never open together.
 #[test]
 fn two_stems_to_two_successors_are_open_at_once_and_both_arrive_whole() {
-    let rig = carrier_rig_from(Build {
-        send_cap: 1 << 20,
-        ..Build::default()
-    });
+    let rig = carrier_rig_from(Build { ..Build::default() });
     let mut first = rig.outbound(1);
     let mut second = rig.outbound(2);
     // Sources until both stems have one: a source is pinned by a draw.
@@ -751,7 +739,7 @@ fn a_long_stem_whose_timer_comes_round_mid_send_reaches_one_successor_only() {
     // past the largest transaction.
     let long = vec![0x77u8; (LONG - 1) * WINDOW.bytes() + 64];
     assert_eq!(
-        WINDOW.windows_for(long.len() + 16),
+        shekyl_link::windows_for(long.len() + 16),
         LONG,
         "fixture: the notice takes the longest run"
     );

@@ -44,6 +44,7 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::budget::Cap;
 use crate::cell::{CellHeader, Flags, MessageId};
 use crate::clock::{total_deadline, Clock, RunningTime};
 use crate::message::{Command, Declared, MessageHeader};
@@ -68,6 +69,39 @@ pub const fn cells_for(payload: usize) -> usize {
 #[must_use]
 pub const fn windows_for(payload: usize) -> usize {
     cells_for(payload).div_ceil(WINDOW_CELLS)
+}
+
+/// The carrier's window, held by whoever has shown its length to be the
+/// scheduler's: a whole number of send cells, [`WINDOW_CELLS`] of them. A
+/// carrier builds it once, in a constant, so a change to the cell's
+/// length or the window's cannot part them unnoticed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Window(());
+
+impl Window {
+    /// The window, when `len` is its length in bytes; `None` for any
+    /// other.
+    #[must_use]
+    pub const fn new(len: usize) -> Option<Self> {
+        if len.is_multiple_of(SEND_CELL_LEN) && len / SEND_CELL_LEN == WINDOW_CELLS {
+            Some(Self(()))
+        } else {
+            None
+        }
+    }
+
+    /// The window's length in bytes.
+    #[must_use]
+    pub const fn bytes(self) -> usize {
+        WINDOW_LEN
+    }
+
+    /// The most windows any message within `cap` takes: those of a
+    /// message at the cap, since a shorter one never takes more.
+    #[must_use]
+    pub const fn longest_run(self, cap: Cap) -> usize {
+        windows_for(cap.largest().bytes())
+    }
 }
 
 /// A message that cannot be sent.
@@ -113,6 +147,22 @@ impl Outgoing {
             header: MessageHeader { command, declared },
             payload,
         })
+    }
+
+    /// Every cell of the message, in order, in one piece: what a writer
+    /// that sends this one message and nothing beside it puts on the
+    /// stream. The cells are the ones a [`Sender`] gives.
+    #[must_use]
+    pub fn cells(self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(cells_for(self.payload.len()) * SEND_CELL_LEN);
+        let mut held = Held {
+            message: self,
+            sent: 0,
+            opened: false,
+            deadline: Clock::start(Duration::ZERO).at(Duration::ZERO),
+        };
+        while !held.cut(&mut out) {}
+        out
     }
 
     /// The message's name among those a sender holds.
@@ -198,6 +248,14 @@ impl Held {
     }
 }
 
+/// A message whose last cell the sender has cut and the transport has not
+/// taken yet: it holds no place, and its deadline still runs.
+#[derive(Clone, Copy, Debug)]
+struct Leaving {
+    name: Name,
+    deadline: RunningTime,
+}
+
 /// One dummy cell onto `out`.
 fn push_dummy(out: &mut Vec<u8>) {
     let cell = CellHeader::for_body(Flags::DUMMY, MessageId::DUMMY, SEND_CELL_BODY)
@@ -250,6 +308,10 @@ pub struct Sender {
     waiting: Vec<(MessageId, Outgoing)>,
     /// Messages a carrier sends by windows, outside the round.
     carried: Vec<Held>,
+    /// The message whose last paced cell the transport has not taken.
+    leaving_cell: Option<Leaving>,
+    /// The carried message whose last window the transport has not taken.
+    leaving_window: Option<Leaving>,
     age: Age,
     /// When the next paced cell may leave.
     due: Duration,
@@ -267,6 +329,8 @@ impl Sender {
             round: VecDeque::new(),
             waiting: Vec::new(),
             carried: Vec::new(),
+            leaving_cell: None,
+            leaving_window: None,
             age: Age::new(now),
             due: now,
             clock: Clock::start(now),
@@ -365,8 +429,26 @@ impl Sender {
         }
     }
 
+    /// The transport has taken every paced cell [`Self::poll`] gave: a
+    /// message whose last cell was among them has left, and its deadline
+    /// is met.
+    pub const fn cell_taken(&mut self) {
+        self.leaving_cell = None;
+    }
+
+    /// The transport has taken every window [`Self::window`] gave.
+    pub const fn window_taken(&mut self) {
+        self.leaving_window = None;
+    }
+
     /// The next paced cell, if one is held and due at `now`.
+    ///
+    /// The caller asks only when its transport has taken the cell before:
+    /// asking is [`Self::cell_taken`]. A message has left when the
+    /// transport has taken its last cell, and its deadline runs until
+    /// then.
     pub fn poll(&mut self, now: Duration) -> Poll {
+        self.cell_taken();
         if self.round.is_empty() {
             self.age.read(now, false);
             return Poll::Idle;
@@ -378,7 +460,12 @@ impl Sender {
         let mut held = self.round.pop_front().expect("the round is not empty");
         let mut cell = Vec::with_capacity(SEND_CELL_LEN);
         if held.cut(&mut cell) {
-            self.release(held.message.name(), now);
+            let name = held.message.name();
+            self.leaving_cell = Some(Leaving {
+                name,
+                deadline: held.deadline,
+            });
+            self.release(name, now);
         } else {
             self.round.push_back(held);
         }
@@ -416,7 +503,11 @@ impl Sender {
     /// One window at `now`: the next cells of the carried message `id`,
     /// and dummy cells for the rest. Exactly [`WINDOW_LEN`] bytes, whatever
     /// it carries, a window of dummies when `id` is `None` or not held.
+    ///
+    /// As with [`Self::poll`], the caller asks only when its transport has
+    /// taken the window before: asking is [`Self::window_taken`].
     pub fn window(&mut self, now: Duration, id: Option<MessageId>) -> Vec<u8> {
+        self.window_taken();
         let mut out = Vec::with_capacity(WINDOW_LEN);
         let at = id.and_then(|id| self.carried.iter().position(|h| h.message.id == id));
         let mut cells = 0;
@@ -428,7 +519,12 @@ impl Sender {
             }
             if last {
                 let left = self.carried.remove(at);
-                self.release(left.message.name(), now);
+                let name = left.message.name();
+                self.leaving_window = Some(Leaving {
+                    name,
+                    deadline: left.deadline,
+                });
+                self.release(name, now);
             }
         }
         while cells < WINDOW_CELLS {
@@ -458,8 +554,15 @@ impl Sender {
         self.clock.resume(now);
     }
 
-    fn deadlines(&self) -> impl Iterator<Item = &Held> {
-        self.round.iter().chain(&self.carried)
+    /// Every deadline that runs: the open messages', the carried ones',
+    /// and those of the messages whose last bytes the transport has not
+    /// taken.
+    fn deadlines(&self) -> impl Iterator<Item = Leaving> + '_ {
+        let held = self.round.iter().chain(&self.carried).map(|h| Leaving {
+            name: h.message.name(),
+            deadline: h.deadline,
+        });
+        held.chain(self.leaving_cell).chain(self.leaving_window)
     }
 
     /// When, on the caller's clock, the first deadline has passed if
@@ -467,7 +570,7 @@ impl Sender {
     /// running.
     #[must_use]
     pub fn next_deadline(&self) -> Option<Duration> {
-        let first = self.deadlines().map(|h| h.deadline).min()?;
+        let first = self.deadlines().map(|l| l.deadline).min()?;
         self.clock.when(first)
     }
 
@@ -478,10 +581,8 @@ impl Sender {
     /// [`Late`]: a message has not fully left in time. The session closes.
     pub fn expire(&self, now: Duration) -> Result<(), Late> {
         let ran = self.clock.at(now);
-        match self.deadlines().find(|h| h.deadline.passed(ran)) {
-            Some(late) => Err(Late {
-                name: late.message.name(),
-            }),
+        match self.deadlines().find(|l| l.deadline.passed(ran)) {
+            Some(late) => Err(Late { name: late.name }),
             None => Ok(()),
         }
     }

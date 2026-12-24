@@ -187,6 +187,12 @@ impl ByteQueue {
         }
     }
 
+    /// Whether the queue is closed: no send is taken any more.
+    #[must_use]
+    pub fn is_closed(&self) -> bool {
+        self.inner.lock().expect("outbound").closed.is_some()
+    }
+
     /// Whether `n` more bytes fit `lane` now.
     #[must_use]
     pub fn fits(&self, lane: Lane, n: usize) -> bool {
@@ -308,8 +314,10 @@ impl ByteQueue {
         }
     }
 
-    #[cfg(test)]
-    pub(crate) fn pop_now(&self) -> Option<Taken> {
+    /// The next buffer if one is queued, without waiting: for a harness
+    /// that drains by hand, with no thread and no task.
+    #[must_use]
+    pub fn pop_now(&self) -> Option<Taken> {
         self.inner.lock().expect("outbound").next()?.ok()
     }
 }

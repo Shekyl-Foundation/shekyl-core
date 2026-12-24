@@ -84,6 +84,12 @@ impl SendHalf {
         self.queue.fits(lane, n)
     }
 
+    /// Whether the queue is closed: no send is taken any more.
+    #[must_use]
+    pub fn is_closed(&self) -> bool {
+        self.queue.is_closed()
+    }
+
     /// Whether the writer is waiting on this node's own upload limiter.
     #[must_use]
     pub fn limited(&self) -> bool {

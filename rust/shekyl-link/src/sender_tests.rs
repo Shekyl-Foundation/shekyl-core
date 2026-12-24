@@ -392,6 +392,22 @@ proptest! {
     }
 }
 
+/// A message's cells in one piece are the cells a sender gives for it.
+#[test]
+fn a_message_in_one_piece_is_the_senders_cells() {
+    for len in edges() {
+        let mut sender = sender();
+        sender
+            .push(START, message(7, BULK, len), None)
+            .expect("room");
+        let paced: Vec<u8> = drain(&mut sender, START)
+            .into_iter()
+            .flat_map(|(_, cell)| cell)
+            .collect();
+        assert_eq!(message(7, BULK, len).cells(), paced);
+    }
+}
+
 // ----- Turns -----
 
 /// With M messages open each gets one cell a round, in the order they

@@ -32,12 +32,12 @@ use shekyl_capped_stream::Session;
 use shekyl_levin::{
     Command, CoreSyncData, PortableMap, TimedSyncRequest, TimedSyncResponse, TipCaps,
 };
-use shekyl_link::{whole, Charge, Message, MessageId};
+use shekyl_link::{Charge, Message, MessageId};
 use shekyl_timing_engine::{Clock, OwnerClass};
 use shekyl_transport_layer::{ConnectorId, DialEnd, SocketId, StreamEnd};
 use tokio::sync::{oneshot, Notify, OwnedSemaphorePermit, Semaphore};
 
-use crate::handle::{Asked, Control, Established, SendRefused};
+use crate::handle::{refused, Asked, Control, Established, SendRefused};
 use crate::handshake;
 use crate::layer::{DialAim, DialOutcome, Shared, SESSION_QUEUE_DEPTH};
 use crate::link::{self, Link, Read, Refused, Unasked, Unread};
@@ -263,7 +263,11 @@ impl<'a, C: Clock + Clone + Send + Sync + 'static> Task<'a, C> {
         };
         let deadlines = Deadlines::new(owner);
         let caps = advertised.floor(shared.tip.borrow().caps);
-        let link = Arc::new(Link::new(caps, link::at(deadlines.now())));
+        let link = Arc::new(Link::new(
+            caps,
+            link::at(deadlines.now()),
+            session.send_half(),
+        ));
         Ok(Self {
             shared,
             id,
@@ -301,10 +305,19 @@ impl<'a, C: Clock + Clone + Send + Sync + 'static> Task<'a, C> {
         link::at(self.deadlines.now())
     }
 
-    /// Arm the wake for the link's first deadline as it stands.
+    /// Move the cells that are due into the connector's queue, and arm
+    /// the wakes for the link's first deadline and the send scheduler's
+    /// next instant as they stand.
     fn arm_link(&mut self) {
-        let next = self.link.lock().receiver.next_deadline();
+        let now = self.link_now();
+        let (next, pumped) = {
+            let mut link = self.link.lock();
+            let pumped = link.pump(now, &self.link.send);
+            (link.receiver.next_deadline(), pumped)
+        };
         self.deadlines.set_link(next.map(link::tick));
+        let send = [pumped.due, pumped.deadline].into_iter().flatten().min();
+        self.deadlines.set_send(send.map(link::tick));
     }
 
     /// Arm the opening deadline and send the opening request, then read
@@ -329,9 +342,10 @@ impl<'a, C: Clock + Clone + Send + Sync + 'static> Task<'a, C> {
     }
 
     /// Send one of the session layer's own requests, 1001 or 1002: its
-    /// reply's entitlement is registered before its bytes are queued, and
-    /// withdrawn if the queue refuses them. The reply is held to the
-    /// command's own cap.
+    /// reply's entitlement is registered before the send scheduler has
+    /// it, and withdrawn if the scheduler refuses it. The reply is held to
+    /// the command's own cap, and its deadline runs from here, whether or
+    /// not the peer takes the request's bytes.
     fn ask(&mut self, command: Command, payload: &[u8]) -> Result<MessageId, SendRefused> {
         let now = self.link_now();
         let id = {
@@ -348,11 +362,10 @@ impl<'a, C: Clock + Clone + Send + Sync + 'static> Task<'a, C> {
                     return Err(SendRefused::Closed);
                 }
             };
-            let cells = whole(id, false, command.link(), payload)
-                .expect("a payload within a fixed cap is within what a message declares");
-            if let Err(refused) = self.shared.send_bytes(self.id, cells) {
+            if let Err(untaken) = link.start(now, id, command, payload.into()) {
                 link.receiver.withdraw(id);
-                return Err(refused);
+                link.unmint(id);
+                return Err(refused(command, payload.len(), untaken));
             }
             id
         };
@@ -360,16 +373,21 @@ impl<'a, C: Clock + Clone + Send + Sync + 'static> Task<'a, C> {
         Ok(id)
     }
 
-    /// Answer the peer's request `asked` with `payload`, whole.
+    /// Answer the peer's request `asked` with `payload`. The task arms
+    /// what the answer changed on its next turn.
     fn answer_request(
         &self,
         asked: &Asked,
         command: Command,
         payload: &[u8],
     ) -> Result<(), SendRefused> {
-        let cells = whole(asked.id(), true, command.link(), payload)
-            .expect("a payload within a fixed cap is within what a message declares");
-        self.shared.send_bytes(self.id, cells)
+        let now = self.link_now();
+        self.link
+            .lock()
+            .answer(now, asked.id(), command, payload.into())
+            .map_err(|untaken| refused(command, payload.len(), untaken))?;
+        self.link.rearm.notify_one();
+        Ok(())
     }
 
     async fn read_loop(&mut self, stop: &Notify) -> Stop {
@@ -391,6 +409,10 @@ impl<'a, C: Clock + Clone + Send + Sync + 'static> Task<'a, C> {
                     continue;
                 }
                 () = self.link.rearm.notified() => {
+                    self.arm_link();
+                    continue;
+                }
+                () = self.link.send.turned() => {
                     self.arm_link();
                     continue;
                 }
@@ -434,6 +456,7 @@ impl<'a, C: Clock + Clone + Send + Sync + 'static> Task<'a, C> {
                         }
                     }
                     () = self.link.rearm.notified() => self.arm_link(),
+                    () = self.link.send.turned() => self.arm_link(),
                     frame = self.session.recv() => {
                         let Some(frame) = frame else {
                             // The connector closed the inbound end and
@@ -487,17 +510,15 @@ impl<'a, C: Clock + Clone + Send + Sync + 'static> Task<'a, C> {
         }
     }
 
-    /// A send this task made did not queue. A full queue is the layer's
-    /// close, with the stamped end recorded, so the task stops. A closed
-    /// queue is the connector sealing the stream: it stored its end on the
-    /// inbound side, which the reader is about to deliver, so the task
-    /// keeps reading rather than ending on this node's close. A close of
-    /// this node's own has recorded its end and rung the stop already.
-    fn unsent(&mut self, refused: &SendRefused) {
-        tracing::debug!(id = ?self.id, %refused, "a message was not queued");
-        if matches!(refused, SendRefused::QueueFull) {
-            self.state = State::Closing;
-        }
+    /// A send this task made was not taken. Nothing closes for it here.
+    /// A closed queue is the connector sealing the stream: it stored its
+    /// end on the inbound side, which the reader is about to deliver, so
+    /// the task keeps reading rather than ending on this node's close. A
+    /// close of this node's own has recorded its end and rung the stop
+    /// already. The scheduler has a place for each of the session's own
+    /// messages (`link::SEND_ROOM`), so it refuses none of them for room.
+    fn unsent(&self, refused: &SendRefused) {
+        tracing::debug!(id = ?self.id, %refused, "a message was not taken");
     }
 
     /// Close with `end` and answer a dial whose role was already taken out
@@ -530,6 +551,14 @@ impl<'a, C: Clock + Clone + Send + Sync + 'static> Task<'a, C> {
                     if let Err(close) = expired {
                         tracing::debug!(id = ?self.id, %close, "a link deadline passed");
                         self.close(self.refused_end(Refused::Link(close)));
+                        return;
+                    }
+                }
+                Due::Send => {
+                    let late = self.link.lock().expire_sends(link::at(now));
+                    if let Err(late) = late {
+                        tracing::debug!(id = ?self.id, %late, "a send deadline passed");
+                        self.close(handshake::send_stalled());
                         return;
                     }
                 }

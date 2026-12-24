@@ -76,6 +76,12 @@ impl Cap {
     }
 }
 
+/// The messages of one command a sender holds at most: one open, and one
+/// waiting for it to end. A peer admits one unfinished message a command
+/// (`LINK_LAYER_LAYOUT.md` §5, transition 6), so a second cannot open
+/// beside the first, and a third is refused until one has left.
+pub const PLACES_A_COMMAND: usize = 2;
+
 /// The closed command set.
 #[derive(Clone, Copy, Debug)]
 pub struct CommandTable<T: 'static> {
@@ -216,6 +222,49 @@ impl<T: Copy> CommandTable<T> {
             i += 1;
         }
         r
+    }
+
+    /// How many requests answered by `answer` this node's peer may have
+    /// awaiting their replies at once: the replies of that command this
+    /// node may owe at one time. The handshake's is counted.
+    #[must_use]
+    pub const fn owed(&self, answer: Command) -> usize {
+        let mut owed = 0;
+        let mut i = 0;
+        while i < self.rows.len() {
+            if let Kind::Request {
+                answer: by,
+                in_flight,
+                ..
+            } = self.rows[i].kind
+            {
+                if by.get() == answer.get() {
+                    owed += in_flight;
+                }
+            }
+            i += 1;
+        }
+        owed
+    }
+
+    /// The messages one session's sender holds at most (`WSZ-7`):
+    /// [`PLACES_A_COMMAND`] for each command this node may start, the
+    /// handshake included, and one for each reply it may owe.
+    #[must_use]
+    pub const fn send_room(&self) -> usize {
+        let mut room = 0;
+        let mut i = 0;
+        while i < self.rows.len() {
+            let row = &self.rows[i];
+            if row.starts().is_some() {
+                room += PLACES_A_COMMAND;
+            }
+            if let Kind::Request { in_flight, .. } = row.kind {
+                room += in_flight;
+            }
+            i += 1;
+        }
+        room
     }
 
     /// K: how many messages a peer may have unfinished at once once the

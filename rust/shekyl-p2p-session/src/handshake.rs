@@ -87,6 +87,18 @@ pub(crate) const fn reply_late() -> DialEnd {
     )
 }
 
+/// A message this node was sending had not fully left within the total
+/// deadline a receiver would hold it to (`shekyl_link::Late`): the peer
+/// takes bytes slower than the slowest honest link. Judged as a reply
+/// that came late is: the path or the peer, and this node cannot tell
+/// which.
+pub(crate) const fn send_stalled() -> DialEnd {
+    DialEnd::new(
+        DialFailure::uncertain(Retry::AgainInsideWindow, Reached::StreamOpened),
+        CloseCause::new(CloseKind::SendStalled),
+    )
+}
+
 /// What a decoded handshake, either direction, hands on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Checked {

@@ -472,9 +472,6 @@ pub struct Build {
     /// clearnet one. The rig opens no session on it, so the node has a
     /// hidden connector and no session that hides its address.
     pub hidden: bool,
-    /// Each channel's send-queue cap. A message larger than this closes
-    /// the session it is sent on.
-    pub send_cap: usize,
     /// The relay owner's draw source.
     pub draws: Draws,
     /// A node synchronised from its start asks its first session for a
@@ -491,7 +488,6 @@ impl Default for Build {
             node_sync: NodeSync::Synchronised,
             offline: false,
             hidden: false,
-            send_cap: SEND_CAP,
             draws: Draws::Seeded,
             answer_start_refill: true,
         }
@@ -512,7 +508,6 @@ pub struct Rig {
     /// the message's command and how long its `Taken` lived, on the manual
     /// clock.
     holds: Arc<Mutex<Vec<(Command, Duration)>>>,
-    send_cap: usize,
     /// Outlives the layer, which reads it.
     tip: watch::Sender<AdvertisedTip>,
     /// A manual clock does not wake the engine by moving: a command does.
@@ -536,7 +531,7 @@ impl Rig {
         let clock = ManualClock::new(Tick::new(1_000_000));
         // No accept-rate gate: the loopback admits at a fixed tick.
         let sockets = Sockets::with_clearnet_gate(None);
-        let (loopback, dialed) = Loopback::new(sockets.clone(), CEILING, build.send_cap);
+        let (loopback, dialed) = Loopback::new(sockets.clone(), CEILING);
         let engine = EngineService::start(clock.clone());
         let timing = engine.handle();
         let nudge = timing
@@ -611,7 +606,6 @@ impl Rig {
             timing,
             others,
             holds,
-            send_cap: build.send_cap,
             tip: tip_tx,
             nudge,
             loopback,
@@ -650,7 +644,7 @@ impl Rig {
     /// An inbound channel from `endpoint`, adopted by the layer; the far
     /// side is returned.
     pub fn accept(&self, endpoint: Endpoint) -> Wire {
-        let (wire, channel) = self.loopback.accept(endpoint, self.send_cap, true);
+        let (wire, channel) = self.loopback.accept(endpoint, true);
         self.layer.adopt(channel);
         wire
     }

@@ -55,9 +55,6 @@ use super::dial::{PeerDial, SyncPeer};
 /// The network every harness node and peer names in its handshake.
 pub const NETWORK_ID: [u8; 16] = [0x5a; 16];
 
-/// Each channel's outbound byte cap.
-const SEND_CAP: usize = 64 * 1024 * 1024;
-
 /// What the owners that are not under test were told (module docs).
 #[derive(Debug, Default, Clone)]
 pub struct Record {
@@ -305,7 +302,6 @@ impl Node {
             sockets.clone(),
             NETWORK_ID,
             InboundCeiling::Bounded(64),
-            SEND_CAP,
         ));
         let recorder = Arc::new(Recorder::default());
         let (sync_port, inbound) = port::port();

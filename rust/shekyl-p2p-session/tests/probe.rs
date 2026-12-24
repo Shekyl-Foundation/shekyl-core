@@ -10,10 +10,10 @@
 use std::time::Duration;
 
 use shekyl_levin::{
-    BasicNodeData, CoreSyncData, HandshakeRequest, HandshakeResponse, PortableMap, RequestHeaders,
-    TipCaps, LEVIN_SIGNATURE,
+    BasicNodeData, CoreSyncData, HandshakeRequest, HandshakeResponse, PortableMap,
+    RequestBundleBodies, RequestHeaders, TipCaps, LEVIN_SIGNATURE,
 };
-use shekyl_link::{whole, MessageId};
+use shekyl_link::{MessageId, Outgoing, PLACES_A_COMMAND};
 use shekyl_p2p_session::harness::new_transactions;
 use shekyl_p2p_session::probe::{Probe, Step};
 use shekyl_p2p_session::{CloseKind, Command, Request, SendRefused};
@@ -37,7 +37,9 @@ fn tip() -> CoreSyncData {
 }
 
 fn message(id: u32, reply: bool, command: Command, payload: &[u8]) -> Vec<u8> {
-    whole(MessageId::new(id), reply, command.link(), payload).expect("a message")
+    Outgoing::new(MessageId::new(id), reply, command.link(), payload.into())
+        .expect("a message")
+        .cells()
 }
 
 fn handshake(network_id: [u8; 16]) -> Vec<u8> {
@@ -195,17 +197,71 @@ fn a_reply_that_never_comes_closes_the_session_and_charges_nothing_after() {
     assert_eq!(probe.charged().requested, 0);
 }
 
+/// A far side that takes no bytes: the first request is the cell in the
+/// connector's queue, and the scheduler holds the next two, one open and
+/// one waiting. The one after is refused by name, registers nothing and
+/// closes nobody; the far side taking bytes again gives the places back.
+///
+/// Red edit: in `LinkState::start`, take a message when one of its command
+/// waits already. The fourth request is then taken. And in
+/// `SessionHandle::request`, drop the `withdraw` on a refused send: the
+/// refused request stays charged.
 #[test]
-fn a_request_the_queue_refuses_holds_no_place() {
+fn a_request_past_its_commands_places_is_refused_and_holds_nothing() {
     let mut probe = established();
+    let request = |n: u8| Request::BundleBodies {
+        request: RequestBundleBodies {
+            hashes: vec![[n; 32]],
+        },
+        answer_cap: 4_096,
+    };
+    probe.stall_wire(true);
+    for n in 0..=PLACES_A_COMMAND {
+        assert!(probe.has_room(Command::RequestBundleBodies));
+        probe
+            .request(&request(u8::try_from(n).expect("small")))
+            .expect("a place");
+    }
+    assert!(!probe.has_room(Command::RequestBundleBodies));
+    let charged = probe.charged().requested;
+    let refused = probe.request(&request(9)).expect_err("no place");
+    assert!(
+        matches!(
+            refused,
+            SendRefused::Full {
+                command: Command::RequestBundleBodies,
+                held: PLACES_A_COMMAND
+            }
+        ),
+        "{refused:?}"
+    );
+    assert_eq!(probe.charged().requested, charged);
+    assert!(probe.closed().is_none(), "a refusal closes nobody");
+
+    probe.stall_wire(false);
+    assert_eq!(probe.advance(Duration::from_secs(1)), None);
+    assert!(probe.has_room(Command::RequestBundleBodies));
+    probe.request(&request(9)).expect("a place again");
+}
+
+/// A far side that takes no bytes for as long as the request's deadline:
+/// the session closes as a stalled send (`WSZ-5`'s total deadline, read
+/// from the hand-over).
+///
+/// Red edit: in `Sender::deadlines`, leave out the message whose last cell
+/// the transport has not taken. Nothing is late and the session stays
+/// open.
+#[test]
+fn a_far_side_that_takes_no_bytes_closes_the_session_at_the_send_deadline() {
+    let mut probe = established();
+    probe.stall_wire(true);
     let request = Request::Headers(RequestHeaders {
         block_ids: vec![[3; 32]],
     });
-    probe.refuse_sends(true);
-    assert!(matches!(
-        probe.request(&request),
-        Err(SendRefused::QueueFull)
-    ));
-    assert_eq!(probe.charged().requested, 0);
-    assert!(probe.has_room(Command::RequestHeaders));
+    probe.request(&request).expect("a place");
+    assert_eq!(probe.advance(Duration::from_secs(29)), None);
+    let end = probe
+        .advance(Duration::from_secs(600))
+        .expect("the deadline passed");
+    assert_eq!(end.cause().kind(), CloseKind::SendStalled);
 }

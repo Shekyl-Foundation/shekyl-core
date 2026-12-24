@@ -31,6 +31,12 @@
 //! - [`clock`]: the deadlines, on a clock that stops while an owner holds
 //!   the session's permit.
 //!
+//! The send side (slice 4):
+//!
+//! - [`sender`]: [`Sender`], the scheduler: one cell size, turns, the
+//!   carrier's windows, the room and the deadlines;
+//! - [`pace`]: the rate a backlog's age gives, in integers.
+//!
 //! Every refusal a cell shows on its own is one variant of [`CellRefusal`]
 //! (the layout's §5, transition 1). A short non-final cell is reported by
 //! the codec ([`Cell::under_floor`]) and closed on by the receiver.
@@ -45,8 +51,8 @@
 //! (`shekyl-p2p-transport`), and depends on neither.
 //!
 //! The session (`shekyl-p2p-session`) reads and sends through this crate:
-//! [`Receiver`] admits and assembles, [`whole`] and [`Paced`] cut what a
-//! session sends (`WSZ-8` step 3). `shekyl-levin` holds the one command
+//! [`Receiver`] admits and assembles, and [`Sender`] says which cell
+//! leaves next, and when (`WSZ-7`). `shekyl-levin` holds the one command
 //! table, whose caps it derives, and reads [`MAX_ONE_CELL_PAYLOAD`], which
 //! sizes the requests that must fit one cell.
 
@@ -56,7 +62,6 @@ pub mod clock;
 pub mod message;
 pub mod pace;
 pub mod receive;
-pub mod send;
 pub mod sender;
 pub mod table;
 
@@ -70,8 +75,14 @@ pub use clock::{
     second_cell_deadline, total_deadline, RunningTime, DEADLINE_ALLOWANCE, LINK_FLOOR_RATE,
 };
 pub use message::{Command, Declared, MessageHeader, MESSAGE_HEADER_LEN};
+pub use pace::{
+    cell_interval, A_MAX, DOUBLING, SEND_CELL_BODY, SEND_CELL_LEN, SEND_OPENING_ROOM, START_RATE,
+};
 pub use receive::{
     Charged, Close, Entitlement, Event, Message, Received, Receiver, RequestRefused,
 };
-pub use send::{whole, CutError, Paced, Piece, Window, MIN_DUMMY_LEN, MIN_WINDOW_LEN};
-pub use table::{CapRule, CapsInForce, CommandRow, CommandTable, Kind};
+pub use sender::{
+    cells_for, windows_for, CutError, Full, Late, Name, Outgoing, Poll, Sender, Window,
+    WINDOW_CELLS, WINDOW_LEN,
+};
+pub use table::{CapRule, CapsInForce, CommandRow, CommandTable, Kind, PLACES_A_COMMAND};

@@ -3,25 +3,45 @@
 // All rights reserved.
 // BSD-3-Clause
 
-//! One session's link state: the receive side, and the ids this node
-//! gives the messages it sends (`LINK_LAYER_LAYOUT.md` §5 and §6).
+//! One session's link state: the receive side, the send scheduler, and
+//! the ids this node gives the messages it sends (`LINK_LAYER_LAYOUT.md`
+//! §5 and §6, and "The send side").
 //!
 //! The session's task reads through it and every [`crate::SessionHandle`]
-//! sends through it, under one lock. A request is registered, queued and,
-//! when the queue refuses it, withdrawn without that lock being let go, so
-//! a reply can never arrive before its entitlement exists and a request
-//! that was never written holds no place.
+//! sends through it, under one lock. A request is registered, handed to
+//! the scheduler and, when the scheduler refuses it, withdrawn without
+//! that lock being let go, so a reply can never arrive before its
+//! entitlement exists and a request that was never taken holds no place.
+//!
+//! # Sending
+//!
+//! A message is handed to the session's [`Sender`], which cuts it into
+//! cells of one size and says when each may leave. [`LinkState::pump`]
+//! moves the cells that are due into the connector's queue while that has
+//! room, under this lock, so cells reach the queue in the scheduler's
+//! order. It runs when a message is handed over, when the connector's
+//! writer finishes a cell, and when the next cell falls due.
+//!
+//! The scheduler does not know what a message is. The rule that a peer
+//! admits one unfinished message a command is kept here ([`Places`]): a
+//! second message of a command waits for the first to leave, and a third
+//! is refused.
 //!
 //! Reading is synchronous: bytes in, and a whole message or a close out.
 //! The task's waiting is around it, never inside it.
 
-use std::collections::BTreeSet;
-use std::sync::{Mutex, MutexGuard};
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
-use shekyl_levin::{Command, PayloadCap, TipCaps, TipCommand, LEVIN_SIGNATURE};
+use shekyl_capped_stream::{Lane, PushError, QueueRoom, SendHalf};
+use shekyl_levin::{
+    Command, PayloadCap, TipCaps, TipCommand, LEVIN_SIGNATURE, LINK_COMMANDS,
+    REQUESTS_IN_FLIGHT_TIMED_SYNC,
+};
 use shekyl_link::{
-    Cap, Charge, Close, Entitlement, Event, Message, MessageId, Received, Receiver, RequestRefused,
+    Cap, Charge, Close, Entitlement, Event, Late, Message, MessageId, Name, Outgoing, Poll,
+    Received, Receiver, RequestRefused, Sender, PLACES_A_COMMAND, SEND_CELL_LEN, WINDOW_LEN,
 };
 use shekyl_timing_engine::Tick;
 use tokio::sync::Notify;
@@ -36,27 +56,60 @@ pub(crate) fn tick(at: Duration) -> Tick {
     Tick::new(u64::try_from(at.as_nanos()).unwrap_or(u64::MAX))
 }
 
+/// What the connector's queue holds of one session's cells (`WSZ-7`,
+/// amended 2026-12-24): one paced cell, and one carrier window beside it.
+/// The same on every session, whether or not a carrier runs on it.
+///
+/// The scheduler decides what leaves next, so what waits behind it in the
+/// connector is as little as lets the writer work: the cell it is
+/// writing. A window leaves at its own tick whatever the paced lane
+/// holds, so it has its own room.
+pub const CONNECTOR_QUEUE: QueueRoom = QueueRoom {
+    paced: SEND_CELL_LEN,
+    window: WINDOW_LEN,
+};
+
+/// The messages one session's scheduler holds at most: two for each
+/// command this node may start and one for each reply it may owe
+/// (`shekyl_link::CommandTable::send_room`).
+pub const SEND_ROOM: usize = LINK_COMMANDS.send_room();
+
+// The session's own 1002 always has its place (Rick, 2026-12-24): one is
+// outstanding at most, so no second waits behind it, and a command's
+// places are its own, which no other command's messages take.
+const _: () = assert!(REQUESTS_IN_FLIGHT_TIMED_SYNC <= PLACES_A_COMMAND);
+// And so does the answer to the peer's.
+const _: () = assert!(LINK_COMMANDS.owed(Command::TimedSync.link()) >= 1);
+
 /// One session's link, shared by its task and its handles.
 pub(crate) struct Link {
     state: Mutex<LinkState>,
-    /// Rung when a deadline moved off the task: a handle registered a
-    /// request. The task re-arms. A lease that drops rings nothing: the
+    /// Rung when something the task waits on moved off it: a handle
+    /// registered a request, or handed over a message whose next cell is
+    /// due later. The task re-arms. A lease that drops rings nothing: the
     /// permit it frees wakes the task, which arms after every read.
     pub(crate) rearm: Notify,
+    /// The connector's queue for this session.
+    pub(crate) send: SendHalf,
 }
 
 impl Link {
     /// A session that opens at `now` under the tip caps `caps`, before its
-    /// handshake.
-    pub(crate) fn new(caps: TipCaps, now: Duration) -> Self {
+    /// handshake, sending through `send`.
+    pub(crate) fn new(caps: TipCaps, now: Duration, send: SendHalf) -> Self {
+        let on_link = caps.on_link();
         Self {
             state: Mutex::new(LinkState {
-                receiver: Receiver::new(caps.on_link(), now),
+                sender: Sender::new(on_link.turns(), SEND_ROOM, now),
+                receiver: Receiver::new(on_link, now),
                 caps,
                 last_id: 0,
-                paced: BTreeSet::new(),
+                started: BTreeMap::new(),
+                owed: BTreeMap::new(),
+                limited: false,
             }),
             rearm: Notify::new(),
+            send,
         }
     }
 
@@ -73,10 +126,50 @@ pub(crate) struct LinkState {
     /// The last id this node gave a message on this session. Ids count up
     /// from 1 and are never reused (layout §6 item 2); 0 is the dummy's.
     last_id: u32,
-    /// The commands of which this node has a message open across windows
-    /// ([`crate::Pacing`]). The peer admits one unfinished message a
-    /// command, so a second is refused here before it is sent.
-    paced: BTreeSet<Command>,
+    /// The send scheduler.
+    pub(crate) sender: Sender,
+    /// The messages this node started that the scheduler holds, by
+    /// command.
+    started: BTreeMap<Command, Places>,
+    /// The replies this node owes that the scheduler holds, by the
+    /// reply's command.
+    owed: BTreeMap<Command, Vec<MessageId>>,
+    /// Whether the scheduler's deadlines are stopped: the connector's
+    /// writer is waiting on this node's own upload limiter.
+    limited: bool,
+}
+
+/// The messages of one command this node started that the scheduler
+/// holds: the one that is open, or carried, and the one waiting for it.
+#[derive(Clone, Copy, Debug)]
+struct Places {
+    open: MessageId,
+    waiting: Option<MessageId>,
+}
+
+/// Why the scheduler did not take a message.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Untaken {
+    /// The command's places are taken: `held` messages of it are held.
+    Full { held: usize },
+    /// A message of the command is open, and this one cannot wait behind
+    /// it: a carrier's message is sent by windows from the instant it is
+    /// handed over.
+    Open,
+    /// The payload is longer than a message can declare.
+    TooLong,
+}
+
+/// What [`LinkState::pump`] left the task to wait for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Pumped {
+    /// When the next paced cell is due, when one is held and the
+    /// connector has room for it. `None`: nothing is held, or the
+    /// connector's writer will ring when it has room.
+    pub(crate) due: Option<Duration>,
+    /// When the first message's deadline has passed. `None` while none
+    /// runs.
+    pub(crate) deadline: Option<Duration>,
 }
 
 impl LinkState {
@@ -86,6 +179,14 @@ impl LinkState {
         let next = self.last_id.checked_add(1)?;
         self.last_id = next;
         Some(MessageId::new(next))
+    }
+
+    /// Give back `id`, the last one minted, which no message went out
+    /// under: the scheduler refused it.
+    pub(crate) fn unmint(&mut self, id: MessageId) {
+        if self.last_id == id.get() {
+            self.last_id -= 1;
+        }
     }
 
     /// Register one of the session layer's own requests, 1001 or 1002,
@@ -132,20 +233,224 @@ impl LinkState {
         }
     }
 
-    /// Whether this node has a message of `command` open across windows.
-    pub(crate) fn is_paced(&self, command: Command) -> bool {
-        self.paced.contains(&command)
+    fn name(id: MessageId) -> Name {
+        Name { id, reply: false }
     }
 
-    /// A message of `command` opens across windows. `false` when one is
-    /// open already.
-    pub(crate) fn pace(&mut self, command: Command) -> bool {
-        self.paced.insert(command)
+    /// The places of `command` as they stand: a message that has left
+    /// gives its place up.
+    fn places(&mut self, command: Command) -> Option<Places> {
+        let places = *self.started.get(&command)?;
+        let waiting = places
+            .waiting
+            .filter(|id| self.sender.holds(Self::name(*id)));
+        let now = if self.sender.holds(Self::name(places.open)) {
+            Some(Places {
+                open: places.open,
+                waiting,
+            })
+        } else {
+            waiting.map(|open| Places {
+                open,
+                waiting: None,
+            })
+        };
+        match now {
+            Some(places) => self.started.insert(command, places),
+            None => self.started.remove(&command),
+        };
+        now
     }
 
-    /// The paced message of `command` is finished, or will not be.
-    pub(crate) fn paced_done(&mut self, command: Command) {
-        self.paced.remove(&command);
+    /// Whether another message of `command` that this node starts has a
+    /// place: none is held, or one is and none waits behind it.
+    pub(crate) fn has_place(&mut self, command: Command) -> bool {
+        self.places(command)
+            .is_none_or(|places| places.waiting.is_none())
+    }
+
+    /// Hand the scheduler message `id` of `command`, which this node
+    /// starts. The first of a command opens in its turn; a second waits
+    /// for the first to leave.
+    ///
+    /// # Errors
+    ///
+    /// [`Untaken`]: nothing was taken.
+    pub(crate) fn start(
+        &mut self,
+        now: Duration,
+        id: MessageId,
+        command: Command,
+        payload: Arc<[u8]>,
+    ) -> Result<(), Untaken> {
+        let message =
+            Outgoing::new(id, false, command.link(), payload).map_err(|_| Untaken::TooLong)?;
+        let places = match self.places(command) {
+            None => Places {
+                open: id,
+                waiting: None,
+            },
+            Some(Places {
+                open,
+                waiting: None,
+            }) => Places {
+                open,
+                waiting: Some(id),
+            },
+            Some(_) => {
+                return Err(Untaken::Full {
+                    held: PLACES_A_COMMAND,
+                })
+            }
+        };
+        let after = places.waiting.map(|_| places.open);
+        self.sender
+            .push(now, message, after)
+            .map_err(|full| Untaken::Full { held: full.held })?;
+        self.started.insert(command, places);
+        Ok(())
+    }
+
+    /// Hand the scheduler message `id` of `command` for a carrier to send
+    /// by windows. Its command's open place is its own while it is held.
+    ///
+    /// # Errors
+    ///
+    /// [`Untaken::Open`] when a message of the command is held already.
+    pub(crate) fn carry(
+        &mut self,
+        now: Duration,
+        id: MessageId,
+        command: Command,
+        payload: Arc<[u8]>,
+    ) -> Result<(), Untaken> {
+        let message =
+            Outgoing::new(id, false, command.link(), payload).map_err(|_| Untaken::TooLong)?;
+        if self.places(command).is_some() {
+            return Err(Untaken::Open);
+        }
+        self.sender
+            .carry(now, message)
+            .map_err(|full| Untaken::Full { held: full.held })?;
+        let places = Places {
+            open: id,
+            waiting: None,
+        };
+        self.started.insert(command, places);
+        Ok(())
+    }
+
+    /// Hand the scheduler the reply `command` to the peer's request `id`.
+    /// A command has as many places as the table lets a peer have requests
+    /// for it awaiting replies; a peer that asks past that is not
+    /// answered past it.
+    ///
+    /// # Errors
+    ///
+    /// [`Untaken`]: nothing was taken.
+    pub(crate) fn answer(
+        &mut self,
+        now: Duration,
+        id: MessageId,
+        command: Command,
+        payload: Arc<[u8]>,
+    ) -> Result<(), Untaken> {
+        let message =
+            Outgoing::new(id, true, command.link(), payload).map_err(|_| Untaken::TooLong)?;
+        let sender = &self.sender;
+        let owed = self.owed.entry(command).or_default();
+        owed.retain(|id| {
+            sender.holds(Name {
+                id: *id,
+                reply: true,
+            })
+        });
+        if owed.len() >= LINK_COMMANDS.owed(command.link()) {
+            return Err(Untaken::Full { held: owed.len() });
+        }
+        self.sender
+            .push(now, message, None)
+            .map_err(|full| Untaken::Full { held: full.held })?;
+        owed.push(id);
+        Ok(())
+    }
+
+    /// Move the cells that are due at `now` into the connector's queue
+    /// while it has room, and say what is waited for next. The deadlines'
+    /// clock follows the connector's writer: it stops while that waits on
+    /// this node's own upload limiter.
+    pub(crate) fn pump(&mut self, now: Duration, send: &SendHalf) -> Pumped {
+        let limited = send.limited();
+        if limited != self.limited {
+            self.limited = limited;
+            if limited {
+                self.sender.pause(now);
+            } else {
+                self.sender.resume(now);
+            }
+        }
+        // A lane with room has given the transport what it held: a message
+        // whose last bytes were there has left.
+        if send.fits(Lane::Window, WINDOW_LEN) {
+            self.sender.window_taken();
+        }
+        if send.fits(Lane::Paced, SEND_CELL_LEN) {
+            self.sender.cell_taken();
+        }
+        let mut due = None;
+        while send.fits(Lane::Paced, SEND_CELL_LEN) {
+            match self.sender.poll(now) {
+                Poll::Cell(cell) => {
+                    if send.try_send(Lane::Paced, cell).is_err() {
+                        // The queue closed under this lock's holder: the
+                        // session is ending, and nothing more leaves.
+                        break;
+                    }
+                }
+                Poll::Due(at) => {
+                    due = Some(at);
+                    break;
+                }
+                Poll::Idle => break,
+            }
+        }
+        Pumped {
+            due,
+            deadline: self.sender.next_deadline(),
+        }
+    }
+
+    /// Whether every message the scheduler holds is within its deadline.
+    ///
+    /// # Errors
+    ///
+    /// [`Late`]: the session closes.
+    pub(crate) fn expire_sends(&self, now: Duration) -> Result<(), Late> {
+        self.sender.expire(now)
+    }
+
+    /// One carrier window into the connector's queue: the next cells of
+    /// the carried message `id` and dummies for the rest, or all dummies.
+    /// Nothing of the message moves when the queue has no room for it.
+    ///
+    /// # Errors
+    ///
+    /// [`PushError`]: the window lane holds a window, or the queue is
+    /// closed.
+    pub(crate) fn window(
+        &mut self,
+        now: Duration,
+        send: &SendHalf,
+        id: Option<MessageId>,
+    ) -> Result<(), PushError> {
+        if send.is_closed() {
+            return Err(PushError::Closed);
+        }
+        if !send.fits(Lane::Window, WINDOW_LEN) {
+            return Err(PushError::Full);
+        }
+        let window = self.sender.window(now, id);
+        send.try_send(Lane::Window, window)
     }
 }
 
@@ -258,27 +563,23 @@ mod tests {
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
+    use shekyl_capped_stream::StreamEnds;
     use shekyl_levin::{Command, RequestBundleBodies, TipCaps};
     use shekyl_link::MessageId;
     use shekyl_transport_layer::{CloseCause, CloseKind, Direction, SocketId};
 
-    use super::{Link, Unasked};
+    use super::{Link, Unasked, CONNECTOR_QUEUE, SEND_CELL_LEN};
     use crate::endpoint::Endpoint;
     use crate::handle::{Control, Request, RequestId, SendRefused, SessionHandle};
 
-    /// The layer as a handle reaches it: what was queued, and what the
-    /// session was asked to close with.
+    /// The layer as a handle reaches it: what the session was asked to
+    /// close with.
     #[derive(Default)]
     struct Recorded {
-        sent: Mutex<Vec<Vec<u8>>>,
         closes: Mutex<Vec<CloseCause>>,
     }
 
     impl Recorded {
-        fn sent(&self) -> usize {
-            self.sent.lock().expect("sent").len()
-        }
-
         fn closes(&self) -> Vec<CloseKind> {
             let closes = self.closes.lock().expect("closes");
             closes.iter().map(|cause| cause.kind()).collect()
@@ -286,11 +587,6 @@ mod tests {
     }
 
     impl Control for Recorded {
-        fn send(&self, _id: SocketId, bytes: Vec<u8>) -> Result<(), SendRefused> {
-            self.sent.lock().expect("sent").push(bytes);
-            Ok(())
-        }
-
         fn close(&self, _id: SocketId, cause: CloseCause) {
             self.closes.lock().expect("closes").push(cause);
         }
@@ -302,10 +598,14 @@ mod tests {
         fn held(&self, _command: Command, _held: Duration) {}
     }
 
-    fn session() -> (SessionHandle, Arc<Link>, Arc<Recorded>) {
+    /// A session whose connector takes each cell as it is queued. The
+    /// ends keep the queue open.
+    fn session() -> (SessionHandle, Arc<Link>, Arc<Recorded>, StreamEnds) {
+        let ends = StreamEnds::open(CONNECTOR_QUEUE);
         let link = Arc::new(Link::new(
             TipCaps::of_empty_sections(),
             Duration::from_secs(1),
+            ends.session.send_half(),
         ));
         let recorded = Arc::new(Recorded::default());
         let handle = SessionHandle::new(
@@ -318,7 +618,7 @@ mod tests {
             Arc::clone(&recorded) as Arc<dyn Control>,
             Arc::clone(&link),
         );
-        (handle, link, recorded)
+        (handle, link, recorded, ends)
     }
 
     /// A 2016, of which a session may have four awaiting replies.
@@ -347,14 +647,20 @@ mod tests {
     /// dummy's id 0, and the one after it is given id 1 again.
     #[test]
     fn a_session_out_of_message_ids_refuses_the_request_and_closes() {
-        let (handle, link, recorded) = session();
+        let (handle, link, recorded, ends) = session();
+        let sent = || {
+            let taken = ends.writer_queue.pop_now()?;
+            ends.writer_queue.release(&taken);
+            Some(taken.bytes.len())
+        };
         let first = handle.request(&bundle_bodies()).expect("the first id");
         assert_eq!(first, RequestId::of(MessageId::new(1)), "ids start at 1");
+        assert_eq!(sent(), Some(SEND_CELL_LEN));
 
         link.lock().last_id = u32::MAX - 1;
         let last = handle.request(&bundle_bodies()).expect("the last id");
         assert_eq!(last, RequestId::of(MessageId::new(u32::MAX)));
-        assert_eq!(recorded.sent(), 2);
+        assert_eq!(link.lock().sender.held(), 1, "the second is held");
         assert!(recorded.closes().is_empty(), "the last id closes nothing");
 
         // No id is left. Twice: the refusal does not move the counter.
@@ -365,9 +671,9 @@ mod tests {
                 "a request past the last id was not refused as closed: {refused:?}"
             );
             assert_eq!(
-                recorded.sent(),
-                2,
-                "a request was queued with no id left to give it"
+                (sent(), link.lock().sender.held()),
+                (None, 1),
+                "a request was taken with no id left to give it"
             );
             assert_eq!(link.lock().last_id, u32::MAX, "the counter left its end");
         }
@@ -393,7 +699,7 @@ mod tests {
     /// Red edit: as above; the 1002 is then registered under id 0.
     #[test]
     fn a_session_out_of_message_ids_does_not_ask_its_own_request() {
-        let (_handle, link, _recorded) = session();
+        let (_handle, link, _recorded, _ends) = session();
         let mut link = link.lock();
         link.last_id = u32::MAX;
         let asked = link.ask(Command::TimedSync, Duration::from_secs(1));

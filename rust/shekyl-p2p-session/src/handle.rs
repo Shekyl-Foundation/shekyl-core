@@ -23,27 +23,38 @@
 //! layer's own, and the handle refuses to send one on an owner's behalf by
 //! having no arm for it.
 //!
-//! Every message is cut into cells of the largest size and queued in one
-//! piece (`LINK_LAYER_LAYOUT.md`; the byte-fair sender is a later step).
-//! The one message sent a window at a time is the relay carrier's
-//! ([`Pacing`]).
+//! Every verb hands its message to the session's send scheduler, which
+//! cuts it into cells of one size and paces them out in turn with the
+//! session's other messages (`LINK_LAYER_LAYOUT.md`, "The send side"). A
+//! verb returns when the scheduler has the message, not when it has left.
+//! The one message sent outside the turns is the relay carrier's, a
+//! window at a time ([`Pacing`]).
+//!
+//! # A refusal is not a close
+//!
+//! The scheduler holds two messages of a command and no more, and one
+//! reply for each request the peer may have waiting. A send past that is
+//! refused as [`SendRefused::Full`]: nothing was taken, the session stays
+//! open, and the owner holds the message back or drops it. Only
+//! [`SendRefused::Closed`] says the session is gone.
 
 use std::fmt;
 use std::ops::Deref;
 use std::sync::Arc;
 use std::time::Duration;
 
+use shekyl_capped_stream::PushError;
 use shekyl_levin::{
     Command, GetTxpoolComplement, NewBundle, NewCompactBlock, NewTransactions, PayloadCap,
     PayloadError, PortableMap, RequestBodies, RequestBundleBodies, RequestCompactMissingTx,
     RequestHeaders, ResponseBodies, ResponseBundleBodies, ResponseHeaders,
     ResponseTxpoolComplement, StemTransaction, LINK_COMMANDS,
 };
-use shekyl_link::{whole, Cap, Entitlement, MessageId, Paced, RequestRefused, Window};
+use shekyl_link::{Cap, Entitlement, MessageId, Name, RequestRefused, Window};
 use shekyl_transport_layer::{CloseCause, CloseKind, ConnectorId, Direction, SocketId};
 
 use crate::endpoint::Endpoint;
-use crate::link::Link;
+use crate::link::{Link, LinkState, Untaken};
 
 /// A payload within its command's fixed cap, or the refusal. The four
 /// commands that carry a bundle section (2008, 2014, 2015, 2017) have no
@@ -53,7 +64,7 @@ use crate::link::Link;
 /// every section the rules admit encodes within the bound at its epochs'
 /// sizes (§18.3); the relay gate sends a block or a bundle only to a peer
 /// whose claim covers those epochs.
-fn within_cap(command: Command, payload: Vec<u8>) -> Result<Vec<u8>, PayloadError> {
+fn within_cap(command: Command, payload: Vec<u8>) -> Result<Arc<[u8]>, PayloadError> {
     if let PayloadCap::Fixed(cap) = command.payload_cap() {
         let max = usize::try_from(cap).unwrap_or(usize::MAX);
         if payload.len() > max {
@@ -63,7 +74,7 @@ fn within_cap(command: Command, payload: Vec<u8>) -> Result<Vec<u8>, PayloadErro
             });
         }
     }
-    Ok(payload)
+    Ok(payload.into())
 }
 
 /// One message an owner sends that asks for nothing and answers nothing.
@@ -116,11 +127,12 @@ impl Notice {
 }
 
 /// A [`Notice`]'s payload under its command. Minted by [`Notice::encode`]
-/// only, so an owner cannot send bytes the typed set does not name.
+/// only, so an owner cannot send bytes the typed set does not name. The
+/// bytes are shared: every session a notice goes to holds the one copy.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EncodedNotice {
     command: Command,
-    payload: Vec<u8>,
+    payload: Arc<[u8]>,
 }
 
 impl EncodedNotice {
@@ -207,7 +219,7 @@ impl Request {
         }
     }
 
-    fn payload(&self) -> Result<Vec<u8>, PayloadError> {
+    fn payload(&self) -> Result<Arc<[u8]>, PayloadError> {
         let payload = match self {
             Self::CompactMissingTx(m) => m.store()?,
             Self::TxpoolComplement(m) => m.store()?,
@@ -272,7 +284,7 @@ impl Reply {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EncodedReply {
     command: Command,
-    payload: Vec<u8>,
+    payload: Arc<[u8]>,
 }
 
 impl EncodedReply {
@@ -345,33 +357,36 @@ impl Asked {
     }
 }
 
-/// Why a send did not queue.
+/// Why a send was not taken.
 #[derive(Debug)]
 pub enum SendRefused {
-    /// The connector's send queue is past its byte bound. The session
-    /// layer has closed the session with the stamped end.
-    QueueFull,
     /// The session has an end recorded, or its row is gone.
     Closed,
     /// The message did not serialize. Nothing was sent.
     Encoding(PayloadError),
-    /// The session already has as many requests of this command awaiting
-    /// replies as the command table gives it room for. Nothing was sent
-    /// and nobody is closed: the owner holds the request back until one is
-    /// answered.
+    /// The session has no room for another message of this command: as
+    /// many requests of it await replies as the command table gives it
+    /// room for, or the send scheduler holds as many messages of it as it
+    /// has places for. Nothing was sent and nobody is closed: the owner
+    /// holds the message back until one has left or been answered, or
+    /// drops it.
     Full {
-        /// The request's command.
+        /// The command.
         command: Command,
         /// The command's room, which is taken.
-        in_flight: usize,
+        held: usize,
     },
-    /// This node has a message of the command open across windows on this
-    /// session, and the peer admits one unfinished message a command.
-    /// Nothing was sent.
+    /// A message of the command is held on this session, and a carrier's
+    /// message cannot wait behind it: the peer admits one unfinished
+    /// message a command. Nothing was sent.
     Open {
         /// The command.
         command: Command,
     },
+    /// The connector still holds the carrier's last window: the peer has
+    /// not taken it. Nothing was sent, nothing of the message moved, and
+    /// the same window is next.
+    Busy,
     /// The reply is not the command that answers the request. Nothing was
     /// sent.
     NotTheAnswer {
@@ -385,16 +400,16 @@ pub enum SendRefused {
 impl fmt::Display for SendRefused {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::QueueFull => f.write_str("the session's send queue is full; it is closing"),
             Self::Closed => f.write_str("the session is closed"),
             Self::Encoding(err) => write!(f, "the message did not encode: {err}"),
-            Self::Full { command, in_flight } => write!(
+            Self::Full { command, held } => write!(
                 f,
-                "the session already has {in_flight} requests of {command:?} awaiting replies"
+                "the session has no room for another {command:?}: it holds {held}"
             ),
             Self::Open { command } => {
                 write!(f, "a message of {command:?} is open on the session")
             }
+            Self::Busy => f.write_str("the connector still holds the last window"),
             Self::NotTheAnswer { request, offered } => {
                 write!(f, "{offered:?} does not answer {request:?}")
             }
@@ -407,7 +422,6 @@ impl std::error::Error for SendRefused {}
 /// What a handle reaches the layer with. Implemented by the layer's
 /// shared state; never by an owner.
 pub(crate) trait Control: Send + Sync {
-    fn send(&self, id: SocketId, bytes: Vec<u8>) -> Result<(), SendRefused>;
     fn close(&self, id: SocketId, cause: CloseCause);
     /// The engine clock's now, as the link layer counts it.
     fn now(&self) -> Duration;
@@ -478,41 +492,43 @@ impl SessionHandle {
         &self.endpoint
     }
 
-    /// Encode `notice` and queue it whole on the connector's send queue.
+    /// Encode `notice` and hand it to the session's send scheduler.
     ///
     /// # Errors
-    /// [`SendRefused`]: the queue is full (the session is then closing),
-    /// the session is closed, the notice did not encode, or a message of
-    /// its command is open across windows ([`SendRefused::Open`]).
+    /// [`SendRefused`]: the session is closed, the notice did not encode,
+    /// or the session holds as many messages of its command as it has
+    /// places for ([`SendRefused::Full`]): nothing is closed, and the
+    /// owner sends it later or not at all.
     pub fn send(&self, notice: &Notice) -> Result<(), SendRefused> {
         let encoded = notice.encode().map_err(SendRefused::Encoding)?;
         self.send_encoded(&encoded)
     }
 
-    /// Queue an already-encoded notice whole: its cells in one piece, so
-    /// no other message's fall between them. The payload is copied: one
-    /// [`EncodedNotice`] goes to many sessions.
+    /// Hand an already-encoded notice to the session's send scheduler.
+    /// The payload is shared, not copied: one [`EncodedNotice`] goes to
+    /// many sessions.
     ///
     /// # Errors
     /// As [`Self::send`], but for the encoding.
     pub fn send_encoded(&self, encoded: &EncodedNotice) -> Result<(), SendRefused> {
-        let mut link = self.link.lock();
-        if link.is_paced(encoded.command) {
-            return Err(SendRefused::Open {
-                command: encoded.command,
-            });
-        }
+        let now = self.control.now();
+        let mut link = self.open()?;
         let id = self.mint(&mut link)?;
-        let cells = cut(id, false, encoded.command, &encoded.payload)?;
-        self.control.send(self.id, cells)
+        let command = encoded.command;
+        if let Err(untaken) = link.start(now, id, command, Arc::clone(&encoded.payload)) {
+            link.unmint(id);
+            return Err(refused(command, encoded.payload.len(), untaken));
+        }
+        self.pump(link, now);
+        Ok(())
     }
 
     /// Send `request` and return its id, which its reply arrives with.
     ///
     /// The reply's entitlement is registered with the session's receive
-    /// side before the request's bytes are queued, so the reply cannot
-    /// arrive before it. A queue that refuses the bytes withdraws it: a
-    /// request that was never written holds no place and no charge.
+    /// side before the scheduler has the request, so the reply cannot
+    /// arrive before it. A scheduler that refuses the request withdraws
+    /// it: a request that was never taken holds no place and no charge.
     ///
     /// # Errors
     /// [`SendRefused::Full`] when the command has no room on this session:
@@ -520,7 +536,8 @@ impl SessionHandle {
     pub fn request(&self, request: &Request) -> Result<RequestId, SendRefused> {
         let payload = request.payload().map_err(SendRefused::Encoding)?;
         let command = request.command();
-        let mut link = self.link.lock();
+        let now = self.control.now();
+        let mut link = self.open()?;
         let entitled = match request.answer_cap() {
             Some(bytes) => Cap::of_bytes(bytes),
             None => link
@@ -528,96 +545,131 @@ impl SessionHandle {
                 .expect("a request that carries no answer cap is answered under a cap in force"),
         };
         let id = self.mint(&mut link)?;
-        let cells = cut(id, false, command, &payload)?;
         let entitlement = Entitlement {
             request: command.link(),
             entitled,
         };
-        link.receiver
-            .request_sent(id, entitlement, self.control.now())
-            .map_err(|refused| self.unregistered(command, refused))?;
-        if let Err(refused) = self.control.send(self.id, cells) {
-            link.receiver.withdraw(id);
-            return Err(refused);
+        if let Err(unregistered) = link.receiver.request_sent(id, entitlement, now) {
+            link.unmint(id);
+            return Err(self.unregistered(command, unregistered));
         }
-        drop(link);
+        let len = payload.len();
+        if let Err(untaken) = link.start(now, id, command, payload) {
+            link.receiver.withdraw(id);
+            link.unmint(id);
+            return Err(refused(command, len, untaken));
+        }
         // The reply's deadline is the session's to arm.
-        self.link.rearm.notify_one();
+        self.pump(link, now);
         Ok(RequestId::of(id))
     }
 
     /// Whether another request of `command` can go on this session now:
-    /// the command table has room for it. A planner asks before it builds
+    /// the command table has room for it, and the scheduler a place. A planner asks before it builds
     /// a request. `false` for a command that is not a request, and on a
     /// closed session.
     #[must_use]
     pub fn has_room(&self, command: Command) -> bool {
-        self.link.lock().receiver.has_room(command.link())
+        let mut link = self.link.lock();
+        link.receiver.has_room(command.link()) && link.has_place(command)
     }
 
-    /// Answer the request `asked` with `reply`, whole.
+    /// Answer the request `asked` with `reply`.
     ///
-    /// The request is spent either way. When the answer is refused the
-    /// session is closed here: the peer would otherwise wait out its own
-    /// deadline for a reply nothing can send any more.
+    /// The request is spent either way. A reply that is not the request's
+    /// answer closes the session here: the peer would otherwise wait out
+    /// its own deadline for a reply nothing can send any more. A reply
+    /// the scheduler has no place for is refused and closes nothing: the
+    /// peer has more requests of the command waiting than the command
+    /// table lets it, and is not answered past that.
     ///
     /// # Errors
     /// [`SendRefused::NotTheAnswer`] when `reply` is not the command that
-    /// answers the request; otherwise the queue's refusals.
+    /// answers the request; [`SendRefused::Full`] when the session already
+    /// owes as many replies of the command as a peer may have waiting;
+    /// [`SendRefused::Closed`] on a closed session.
     #[expect(
         clippy::needless_pass_by_value,
         reason = "the request is answered here or not at all: taking it leaves the caller none to answer twice"
     )]
     pub fn reply(&self, asked: Asked, reply: &EncodedReply) -> Result<(), SendRefused> {
         let Asked { id, request } = asked;
-        let sent = if LINK_COMMANDS.answer_to(request.link()) == Some(reply.command.link()) {
-            cut(id, true, reply.command, &reply.payload)
-                .and_then(|cells| self.control.send(self.id, cells))
-        } else {
-            Err(SendRefused::NotTheAnswer {
-                request,
-                offered: reply.command,
-            })
-        };
-        if sent.is_err() {
+        let command = reply.command;
+        if LINK_COMMANDS.answer_to(request.link()) != Some(command.link()) {
             self.close(CloseCause::new(CloseKind::LocalClose));
-        }
-        sent
-    }
-
-    /// Open `notice` as a message sent one window at a time, by the
-    /// relay's carrier (`DAEMON_RELAY_PRIVACY.md` §42). Until it is
-    /// finished no other message of its command is sent on this session.
-    ///
-    /// # Errors
-    /// [`SendRefused::Open`] when a message of the command is already open
-    /// across windows; [`SendRefused::Closed`] on a closed session.
-    pub fn pace(&self, notice: &EncodedNotice) -> Result<Pacing, SendRefused> {
-        let mut link = self.link.lock();
-        if link.is_paced(notice.command) {
-            return Err(SendRefused::Open {
-                command: notice.command,
+            return Err(SendRefused::NotTheAnswer {
+                request,
+                offered: command,
             });
         }
+        let now = self.control.now();
+        let mut link = self.open()?;
+        link.answer(now, id, command, Arc::clone(&reply.payload))
+            .map_err(|untaken| refused(command, reply.payload.len(), untaken))?;
+        self.pump(link, now);
+        Ok(())
+    }
+
+    /// Hand `notice` to the session's send scheduler as a message the
+    /// relay's carrier sends one window at a time
+    /// (`DAEMON_RELAY_PRIVACY.md` §42), outside the turns and the pace.
+    ///
+    /// # Errors
+    /// [`SendRefused::Open`] when a message of the command is already held
+    /// on this session; [`SendRefused::Closed`] on a closed session.
+    pub fn pace(&self, notice: &EncodedNotice) -> Result<Pacing, SendRefused> {
+        let now = self.control.now();
+        let mut link = self.open()?;
         let id = self.mint(&mut link)?;
-        let paced = Paced::new(id, notice.command.link(), notice.payload.clone())
-            .map_err(|_| too_long(notice.payload.len()))?;
-        link.pace(notice.command);
+        let command = notice.command;
+        if let Err(untaken) = link.carry(now, id, command, Arc::clone(&notice.payload)) {
+            link.unmint(id);
+            return Err(refused(command, notice.payload.len(), untaken));
+        }
+        self.pump(link, now);
         Ok(Pacing {
-            paced,
-            command: notice.command,
+            id,
             handle: self.clone(),
         })
     }
 
-    /// Queue one window that carries nothing: a dummy cell of the window's
+    /// Queue one window that carries nothing: dummy cells of the window's
     /// length. Nothing can be read from it but its length, which every
     /// window shares.
     ///
     /// # Errors
-    /// [`SendRefused::QueueFull`] or [`SendRefused::Closed`].
+    /// [`SendRefused::Busy`] or [`SendRefused::Closed`].
     pub fn send_dummy(&self, window: Window) -> Result<(), SendRefused> {
-        self.control.send(self.id, window.dummy())
+        self.window(window, None)
+    }
+
+    /// One window into the connector's queue: the carried message `id`'s
+    /// next cells, or dummies.
+    fn window(&self, _window: Window, id: Option<MessageId>) -> Result<(), SendRefused> {
+        let now = self.control.now();
+        let mut link = self.link.lock();
+        link.window(now, &self.link.send, id)
+            .map_err(|refused| match refused {
+                PushError::Full => SendRefused::Busy,
+                PushError::Closed => SendRefused::Closed,
+            })
+    }
+
+    /// The session's link state, when the session is open.
+    fn open(&self) -> Result<std::sync::MutexGuard<'_, LinkState>, SendRefused> {
+        if self.link.send.is_closed() {
+            return Err(SendRefused::Closed);
+        }
+        Ok(self.link.lock())
+    }
+
+    /// Move what is due into the connector's queue, and leave the rest to
+    /// the session's task: it arms the next cell's instant and the
+    /// deadlines.
+    fn pump(&self, mut link: std::sync::MutexGuard<'_, LinkState>, now: Duration) {
+        let _next = link.pump(now, &self.link.send);
+        drop(link);
+        self.link.rearm.notify_one();
     }
 
     /// Ask the session layer to close this session with `cause`. The
@@ -629,7 +681,7 @@ impl SessionHandle {
 
     /// The next id for a message this node sends. A session that has used
     /// every id closes as this node's own close: an id is never reused.
-    fn mint(&self, link: &mut crate::link::LinkState) -> Result<MessageId, SendRefused> {
+    fn mint(&self, link: &mut LinkState) -> Result<MessageId, SendRefused> {
         link.mint().ok_or_else(|| {
             tracing::error!(id = ?self.id, "the session has used every message id; closing");
             self.control
@@ -641,7 +693,10 @@ impl SessionHandle {
     /// What a request the receive side did not register is refused as.
     fn unregistered(&self, command: Command, refused: RequestRefused) -> SendRefused {
         match refused {
-            RequestRefused::Full { in_flight, .. } => SendRefused::Full { command, in_flight },
+            RequestRefused::Full { in_flight, .. } => SendRefused::Full {
+                command,
+                held: in_flight,
+            },
             // An id is minted once, and every `Request` is a request of the
             // table: neither is reached.
             RequestRefused::IdInUse { .. } | RequestRefused::NotARequest { .. } => {
@@ -660,28 +715,28 @@ fn too_long(len: usize) -> SendRefused {
     })
 }
 
-/// The cells of one message, whole.
-fn cut(
-    id: MessageId,
-    reply: bool,
-    command: Command,
-    payload: &[u8],
-) -> Result<Vec<u8>, SendRefused> {
-    whole(id, reply, command.link(), payload).map_err(|_| too_long(payload.len()))
+/// What the scheduler's refusal of a message of `command`, `len` bytes
+/// long, is to an owner.
+pub(crate) fn refused(command: Command, len: usize, untaken: Untaken) -> SendRefused {
+    match untaken {
+        Untaken::Full { held } => SendRefused::Full { command, held },
+        Untaken::Open => SendRefused::Open { command },
+        Untaken::TooLong => too_long(len),
+    }
 }
 
 /// A message this node sends one window at a time
-/// ([`SessionHandle::pace`]). While it lives, its command is open on the
-/// session and no other message of that command is sent there.
+/// ([`SessionHandle::pace`]). While it lives and is unfinished, its
+/// command is open on the session, and it is held to the deadline a
+/// receiver would hold it to, from the instant it was handed over.
 ///
-/// A send the queue refuses changes nothing here: the same window is
-/// offered again, under the same id. Dropped unfinished after its first
-/// window went, it closes the session as this node's own close, because
-/// the peer holds a message that will never end.
+/// A window the connector refuses changes nothing here: the same window
+/// is offered again, under the same id. Dropped unfinished after its
+/// first window went, it closes the session as this node's own close,
+/// because the peer holds a message that will never end.
 #[derive(Debug)]
 pub struct Pacing {
-    paced: Paced,
-    command: Command,
+    id: MessageId,
     handle: SessionHandle,
 }
 
@@ -694,35 +749,42 @@ impl Pacing {
 
     /// Whether every byte of the message has been sent.
     #[must_use]
-    pub const fn done(&self) -> bool {
-        self.paced.done()
+    pub fn done(&self) -> bool {
+        let name = Name {
+            id: self.id,
+            reply: false,
+        };
+        !self.handle.link.lock().sender.holds(name)
     }
 
-    /// How many windows of `window` the rest of the message takes.
+    /// How many windows the rest of the message takes.
     #[must_use]
-    pub fn windows_left(&self, window: Window) -> usize {
-        self.paced.windows_left(window)
+    pub fn windows_left(&self, _window: Window) -> usize {
+        self.handle.link.lock().sender.windows_left(self.id)
     }
 
-    /// Queue the message's next window, exactly `window` long.
+    /// Queue the message's next window, exactly `window` long: its next
+    /// cells and dummy cells for the rest, or all dummies once it is
+    /// done.
     ///
     /// # Errors
-    /// [`SendRefused::QueueFull`] or [`SendRefused::Closed`]; the message
-    /// has not moved, and the same window is next.
+    /// [`SendRefused::Busy`] or [`SendRefused::Closed`]; the message has
+    /// not moved, and the same window is next.
     pub fn send_next(&mut self, window: Window) -> Result<(), SendRefused> {
-        let Some(piece) = self.paced.next(window) else {
-            return self.handle.send_dummy(window);
-        };
-        self.handle.control.send(self.handle.id, piece.bytes)?;
-        self.paced.sent(window);
-        Ok(())
+        self.handle.window(window, Some(self.id))
     }
 }
 
 impl Drop for Pacing {
     fn drop(&mut self) {
-        self.handle.link.lock().paced_done(self.command);
-        if self.paced.opened() && !self.paced.done() {
+        let now = self.handle.control.now();
+        let unfinished = {
+            let mut link = self.handle.link.lock();
+            let open = link.sender.carried_open(self.id);
+            link.sender.drop_carried(now, self.id);
+            open
+        };
+        if unfinished {
             self.handle.close(CloseCause::new(CloseKind::LocalClose));
         }
     }

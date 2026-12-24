@@ -69,7 +69,7 @@ impl CarrierLink for Wire<'_> {
         // does not stand in front of the others. It waits under its
         // embargo alone.
         let carried = stem_notice(&stem.blob)
-            .filter(|encoded| WINDOW.windows_for(encoded.len()) <= LONGEST_RUN);
+            .filter(|encoded| shekyl_link::windows_for(encoded.len()) <= LONGEST_RUN);
         let Some(encoded) = carried else {
             self.zone.leave_lane(&stem.tx);
             return None;

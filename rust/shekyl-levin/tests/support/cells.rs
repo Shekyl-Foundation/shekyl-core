@@ -23,7 +23,14 @@ use std::collections::BTreeMap;
 use shekyl_levin::{
     Command, CoreSyncData, PortableMap, ResponseTxpoolComplement, TimedSyncResponse,
 };
-use shekyl_link::{decode, whole, CellBody, Decoded, Flags, MessageHeader, MessageId};
+use shekyl_link::{decode, CellBody, Decoded, Flags, MessageHeader, MessageId, Outgoing};
+
+/// The cells of one whole message, as a peer's scheduler cuts them.
+fn cells(id: u32, reply: bool, command: Command, payload: &[u8]) -> Vec<u8> {
+    Outgoing::new(MessageId::new(id), reply, command.link(), payload.into())
+        .expect("a message")
+        .cells()
+}
 
 /// One whole message the daemon wrote, as the far side read it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -89,10 +96,15 @@ impl FarSide {
             };
             self.bytes.drain(..consumed);
             if let Some(key) = done {
-                let (message, payload) = self
+                let (message, mut payload) = self
                     .open
                     .remove(&key)
                     .ok_or_else(|| format!("message {key:?} ended unopened"))?;
+                // A last cell is padded to the send length: what is past
+                // the declared length is not the message's.
+                if let Ok(declared) = usize::try_from(message.declared.get()) {
+                    payload.truncate(declared);
+                }
                 let number = message.command.get();
                 let command = Command::from_wire(u32::from(number))
                     .ok_or_else(|| format!("command {number} is not one of the protocol's"))?;
@@ -114,8 +126,7 @@ impl FarSide {
     /// The payload is longer than a message declares.
     pub fn message(&mut self, command: Command, payload: &[u8]) -> (u32, Vec<u8>) {
         self.last_id += 1;
-        let cells =
-            whole(MessageId::new(self.last_id), false, command.link(), payload).expect("a message");
+        let cells = cells(self.last_id, false, command, payload);
         (self.last_id, cells)
     }
 
@@ -150,6 +161,6 @@ impl FarSide {
             _ => return None,
         };
         let payload = payload.expect("a reply encodes");
-        Some(whole(MessageId::new(heard.id), true, command.link(), &payload).expect("a message"))
+        Some(cells(heard.id, true, command, &payload))
     }
 }

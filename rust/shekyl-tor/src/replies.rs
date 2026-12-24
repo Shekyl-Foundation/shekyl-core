@@ -236,7 +236,7 @@ impl Observed {
 #[must_use]
 pub const fn stamp_stream_end(end: StreamEnd) -> DialFailure {
     match end {
-        StreamEnd::PeerClosed | StreamEnd::IoError | StreamEnd::SendQueueFull => {
+        StreamEnd::PeerClosed | StreamEnd::IoError => {
             DialFailure::uncertain(Retry::Again, Reached::StreamOpened)
         }
     }
@@ -301,11 +301,7 @@ mod tests {
     /// Uncertain on Tor (the one guard link) and keeps its redial.
     #[test]
     fn an_onion_streams_end_is_uncertain() {
-        for end in [
-            StreamEnd::PeerClosed,
-            StreamEnd::IoError,
-            StreamEnd::SendQueueFull,
-        ] {
+        for end in [StreamEnd::PeerClosed, StreamEnd::IoError] {
             let failure = stamp_stream_end(end);
             assert_eq!(failure.evidence(), Evidence::Uncertain, "{end:?}");
             assert_eq!(failure.retry(), Retry::Again, "{end:?}");
@@ -380,7 +376,6 @@ mod tests {
         for (kind, end) in [
             (CloseKind::PeerClosed, StreamEnd::PeerClosed),
             (CloseKind::IoError, StreamEnd::IoError),
-            (CloseKind::SendQueueFull, StreamEnd::SendQueueFull),
         ] {
             let stamped = stream_side_end(CloseCause::new(kind));
             assert_eq!(stamped.failure(), stamp_stream_end(end), "{end:?}");

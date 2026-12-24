@@ -6,7 +6,7 @@
 //! The board follows the rows, and a ban or a stop drops what must not stay.
 
 use crate::common::{
-    self, inbound_clearnet, kind, outbound_clearnet, Event, Rig, Settings, SEND_CAP, SETTLE,
+    self, inbound_clearnet, kind, outbound_clearnet, Event, Rig, Settings, SETTLE,
 };
 use crate::session_test;
 use shekyl_p2p_session::{
@@ -125,7 +125,7 @@ session_test!(
         let mut rig = Rig::new(Settings::default());
         // The connector admitted the host and the channel waits for its row
         // when the ban lands: there is no session yet for the ban to close.
-        let (mut wire, channel) = rig.loopback.accept(inbound_clearnet(26), SEND_CAP, true);
+        let (mut wire, channel) = rig.loopback.accept(inbound_clearnet(26), true);
         let far = Tick::new(rig.timing.clock().now().get() + 60_000_000_000);
         rig.layer.ban_host(common::ip(26), far);
         rig.layer.adopt(channel);

@@ -17,14 +17,14 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use shekyl_clearnet::{listen, Config, Listener, Session};
+use shekyl_clearnet::{listen, Config, Lane, Listener, PushError, QueueRoom, Session};
 use shekyl_levin::{
     response, BucketReader, HandshakeRequest, PortableMap, ReceiveCaps, Received, COMMAND_HANDSHAKE,
 };
 use shekyl_peer_policy::InboundCeiling;
 use shekyl_runtime::{runtime, RuntimeBudget, ThreadName};
 use shekyl_timing_engine::{EngineService, MonotonicClock, Tick};
-use shekyl_transport_layer::{CloseCause, CloseKind, ConnectorId, Sockets};
+use shekyl_transport_layer::{CloseCause, ConnectorId, Sockets};
 
 use crate::script::{
     host_caps, script, AfterHandshake, Script, READ_PAUSE, SEAM_NETWORK_ID, SEND_OVER_SETTLE,
@@ -97,7 +97,10 @@ pub(crate) fn serve_seam(seed: u64, refusal: RefusalAfter) -> Result<SeamHost, E
             ceiling: InboundCeiling::Bounded(HOST_INBOUND_CEILING),
             handshake_within: Tick::new(HOST_HANDSHAKE_NS),
             shutdown_timeout: HOST_SHUTDOWN,
-            send_queue_bytes: SEND_QUEUE_BYTES,
+            send_queue: QueueRoom {
+                paced: SEND_QUEUE_BYTES,
+                window: 0,
+            },
             accept_backoff: HOST_ACCEPT_BACKOFF,
             on_cause,
         },
@@ -152,7 +155,7 @@ fn serve(
         match answer(&framed.received, &plan.invoke_reply) {
             Answer::Handshake(bytes) => {
                 session
-                    .try_send(bytes.clone())
+                    .try_send(Lane::Paced, bytes.clone())
                     .map_err(|_| Error::new("send refused"))?;
                 sent.extend_from_slice(&bytes);
                 if plan.version() == TranscriptVersion::V2 {
@@ -167,7 +170,7 @@ fn serve(
             }
             Answer::EmptyInvoke(bytes) => {
                 session
-                    .try_send(bytes.clone())
+                    .try_send(Lane::Paced, bytes.clone())
                     .map_err(|_| Error::new("send refused"))?;
                 sent.extend_from_slice(&bytes);
                 if end != End::Established {
@@ -209,7 +212,7 @@ fn apply_after(
                 .follow_bytes()
                 .ok_or_else(|| Error::new("follow plan without bytes"))?;
             session
-                .try_send(follow.clone())
+                .try_send(Lane::Paced, follow.clone())
                 .map_err(|_| Error::new("send refused"))?;
             sent.extend_from_slice(&follow);
             Ok(())
@@ -222,10 +225,15 @@ fn apply_after(
                 RefusalAfter::Settle => std::thread::sleep(SEND_OVER_SETTLE),
             }
             let over = vec![0u8; SEND_QUEUE_BYTES + 1];
-            match session.try_send(over) {
-                Err(CloseKind::SendQueueFull) => Ok(()),
+            match session.try_send(Lane::Paced, over) {
+                // The queue refuses it and closes nothing. This host then
+                // closes, which is the script's end for the peer.
+                Err(PushError::Full) => {
+                    session.send_half().discard();
+                    Ok(())
+                }
                 Ok(()) => Err(Error::new("oversize send was accepted")),
-                Err(kind) => Err(Error::new(format!("oversize send: {kind:?}"))),
+                Err(PushError::Closed) => Err(Error::new("oversize send: the queue is closed")),
             }
         }
         AfterHandshake::Pause => {
