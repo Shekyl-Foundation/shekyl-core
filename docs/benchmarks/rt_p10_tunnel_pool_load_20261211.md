@@ -16,8 +16,8 @@ what changed.
 per-key cap, and extra sessions closed after `EXTRA_SESSION_IDLE` (30 s).
 This probe asks whether they are the right size under load (§13's RT-P10
 row). It also measures what a held connection costs the daemon, which
-`rpc-connections-max` (IG-Q12, shipping the inherited 25) needs before a
-share can be ruled.
+`rpc-connections-max` (IG-Q12, then shipping an inherited 25) needed
+before its default could be derived.
 
 The pass lines were ruled on 2026-12-10, and the wait's place on
 2026-12-11: a local connection beyond the cap waits in the kernel's accept
@@ -738,12 +738,30 @@ second.
 
 ### What follows
 
-- This run changes neither `SESSIONS_PER_CLIENT` nor
-  `EXTRA_SESSION_IDLE`. Line 3's first part failed as registered, and
-  what is done about it is not decided in this record.
-- `rpc-connections-max` (`RT-O9.4`, `INPUT_GRAMMAR.md` IG-Q12) is derived
-  from the stranger step's figures in its own change, once the memory
-  share is ruled.
+- **`SESSIONS_PER_CLIENT` and `EXTRA_SESSION_IDLE` stand.** Line 1 found
+  no throughput the pool's cap withheld, line 2 found no wait as long as
+  a session open, and the churn series, which measures the idle directly,
+  passed.
+- **Line 3's first part failed as registered, and that verdict stays.**
+  It asked that the steady steps open nothing after the pool's first
+  fill. The pool does not fill once: a lend that finds no parked session
+  dials one while its key is under the cap, at any time. The four opens
+  were that growth. None followed a session closed for idle in the same
+  step, which is the one thing `EXTRA_SESSION_IDLE` could cause and the
+  thing the line was written to catch.
+- **How a later run reads the line (2026-12-24).** A run registered
+  after this one counts, in each steady step's read window, the sessions
+  opened after a session on the same tunnel closed in that window, and
+  passes on none. Sessions opened on demand are reported beside it and
+  fail nothing. `scripts/bench/rt_p10_summary.py` reads the line as this
+  run registered it; the run that registers the new reading changes the
+  script and its test with the registration.
+- **`rpc-connections-max` keeps 25, now derived** (`RT-O9.4`,
+  `INPUT_GRAMMAR.md` IG-Q12; `RPC_CHANNEL.md` §6.3). A held connection is
+  counted at 32 kB, the upper reading, and one descriptor. Neither binds
+  on the floor device, so the cap is what it serves: five clients, which
+  is an Assumption and not this run's finding, at four sessions each and
+  five connections to spare.
 
 ## The first two attempts, and the driver's fault (2026-12-24)
 
