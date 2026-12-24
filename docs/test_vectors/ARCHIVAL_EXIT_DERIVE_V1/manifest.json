@@ -21,13 +21,13 @@
     "tier2 exit_spend_sk_hex, exit_view_sk_hex (HKDF then reduction mod l)",
     "tier2 exit_spend_pk_hex, exit_view_pk_hex (Ed25519 base-point multiplication)",
     "tier2 exit_x25519_pk_hex (Edwards-to-Montgomery map of the view key)",
-    "tier2 release_tx_public_key_hex (HKDF, reduction mod l, base-point multiplication)"
+    "tier2 release_tx_public_key_hex (HKDF, reduction mod l, base-point multiplication)",
+    "tier2 network_id_hex, exit_outputs_hash_hex (the signing envelope over the two pinned output encodings)"
   ],
   "oracle_self_pinned": [
     "tier2 exit_ml_kem_ek_hex, exit_ml_kem_dk_hex (fips203 keygen)",
     "tier2 control_pk_hex, control_sk_hex (Ed25519 + ML-DSA-65)",
-    "tier2 release_output_0_hex, release_output_1_hex (the output constructor's amount-free part)",
-    "tier2 exit_outputs_hash_hex (the signing envelope over the two outputs)"
+    "tier2 release_output_0_hex, release_output_1_hex (the output constructor's amount-free part)"
   ],
   "regeneration_command": "SHEKYL_PINNED_REGEN_DECISION=\"YYYY-MM-DD <rationale>\" cargo test -p shekyl-crypto-pq --test kat_archival_exit_derive_v1 kat_regenerate_archival_exit_derive_v1 -- --ignored --nocapture",
   "regeneration_decision": "2026-12-23 First recording: the staking service's exit, control and release-key derivations (STAKING_SERVICE.md STS-Q12, STS-Q16; slice 1)",

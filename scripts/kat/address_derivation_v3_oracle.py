@@ -52,6 +52,7 @@ DEFAULT_VECTORS_ROOT = ROOT / "docs" / "test_vectors"
 ADDRESS_DIR = "ADDRESS_DERIVATION_V3"
 ARCHIVAL_DIR = "ARCHIVAL_P_DERIVE_V2"
 EXIT_DIR = "ARCHIVAL_EXIT_DERIVE_V1"
+EXIT_OUTPUTS_DOMAIN = b"shekyl/release-exit-outputs-v1"
 
 _SPEC = importlib.util.spec_from_file_location(
     "stdlib_cshake", pathlib.Path(__file__).resolve().parent / "stdlib_cshake.py"
@@ -469,11 +470,20 @@ def check_exit(c: Checker, vectors: dict) -> set[str]:
         c.eq(vid + " x25519_pk", ed25519_to_x25519(view_pk), exp["exit_x25519_pk_hex"])
         release = scalar_from_wide(archival_out("release_tx_key_seed", master, net, slot))
         c.eq(vid + " release R", scalar_base_mult(release), exp["release_tx_public_key_hex"])
-        # The outputs and their hash are self-pinned. Each output's encoding
-        # has one length, and the two differ.
+        # The outputs are self-pinned: they are the constructor's. Each
+        # encoding has one length, and the two differ.
         outputs = [bytes.fromhex(exp[f"release_output_{i}_hex"]) for i in (0, 1)]
         c.fact(vid, all(len(o) == 1227 for o in outputs), "a release output is not 1227 bytes")
         c.differ(vid + " outputs", outputs[0], outputs[1])
+        # The hash is not: it is the envelope over the two encodings, bound
+        # to the network id this oracle derives from the genesis block.
+        nid = cs.network_id(v["network"])
+        c.eq(vid + " network id", nid, exp["network_id_hex"])
+        c.eq(
+            vid + " exit outputs hash",
+            cs.frame(EXIT_OUTPUTS_DOMAIN, nid, outputs),
+            exp["exit_outputs_hash_hex"],
+        )
     return networks
 
 

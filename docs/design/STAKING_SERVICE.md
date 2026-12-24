@@ -942,10 +942,29 @@ accepted (§3, STS-F26).
   The bond is public; the pair is not. An outbound payment proof
   publishes the transaction key and would open every release built from
   it; the release lane keeps no such key today.
+- *One slot, one release.* The release's transaction key and the exit
+  keys are per slot, so two releases from one slot would pay the same
+  output keys, and only one of the two could be spent. Consensus admits
+  one release per persona. A persona joins once: a second join is refused
+  while its record exists (`RecordExists`,
+  `rust/shekyl-archival-retention/src/bond_post.rs:272`), and a release
+  keeps the record. A release takes the whole bond
+  (`DebitNotFullBalance`), a released record has nothing to release
+  (`NothingToRelease`, `rust/shekyl-archival-retention/src/bond_post.rs:307`),
+  and nothing credits it again: a reinstatement restates holdings that a
+  released record no longer has. The derivations rest on those rules. A
+  change that let a persona bond again would need something per bond in
+  them.
+- *A leaf record that binds the amount.* The hash covers the whole leaf
+  entry, which today does not depend on the amount. If the record half
+  comes to bind it, that half cannot be built at the post, and the hash
+  would cover the commitment point alone. OPEN, with the crypto lane's
+  output key custody round.
 
 **Open inside this design**, to settle in its own PR's round: whether a
 release may be rebuilt at all under one key, and if so what hides its
-amount.
+amount. The hash's domain string and its vectors are provisional until
+that and the leaf record are settled: both may move its bytes.
 
 ## 8. Build order — PROPOSED, not ruled
 
