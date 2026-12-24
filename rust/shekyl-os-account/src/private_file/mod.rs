@@ -96,8 +96,10 @@ use std::time::Duration;
 use zeroize::Zeroizing;
 
 mod create;
+mod keep;
 
 pub use create::{create_whole, created_file, Create, CreateError};
+pub use keep::{keep_private, KeepError, Kept};
 
 /// Appended to a destination's file name to name the staged file of a
 /// [`Journal`] or a [`Replace`].

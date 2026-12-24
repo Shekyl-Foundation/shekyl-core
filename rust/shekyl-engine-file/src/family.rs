@@ -1,0 +1,434 @@
+// Copyright (c) 2025-2026, The Shekyl Foundation
+//
+// All rights reserved.
+// BSD-3-Clause
+
+//! A wallet's files are its owner's alone, at every open.
+//!
+//! Every file this crate writes is made mode `0600`
+//! ([`Access::Private`](shekyl_os_account::private_file::Access::Private)).
+//! A file that got to its path another way is whatever that way left it: a
+//! build that let the umask choose, a copy, a restore from a backup. The
+//! wallet's files say what it owns. The curve-tree store alone names which
+//! outputs on the chain are the wallet's. So a mode is not left to how a
+//! file arrived: [`keep_family_private`] runs at every open, under the
+//! keys-file lock and before anything past the keys file is read, and at
+//! every create, before anything is written, and makes each of the
+//! wallet's files its owner's alone.
+//!
+//! # Which files
+//!
+//! Every file in the wallet's folder whose name is the wallet file's name,
+//! or that name followed by a dot and anything: the files this crate
+//! derives ([`crate::paths`]), their staged siblings, and whatever a person
+//! put beside them under the wallet's name, a copy of the keys file
+//! included.
+//!
+//! A directory is not one of them. The wallet's one directory is its Tor
+//! data directory ([`crate::paths::tor_data_dir_from`]), and that has its
+//! own rule where the staking engine sets it up: one another account can
+//! write is refused, never tightened, because what it holds may be that
+//! account's. Tightening it here first would hide that from the check.
+//!
+//! # What refuses the open
+//!
+//! One of the wallet's own files ([`FamilyFile`]) that cannot be made
+//! private: it is a link, or another account's. The wallet does not run on
+//! a file somebody else can read. A file this crate does not know, under
+//! the wallet's name, is tightened the same way; one that cannot be is
+//! logged and left, because the wallet never reads it.
+//!
+//! # What is never said
+//!
+//! A path. The error and the log name the file by its kind.
+//!
+//! On Windows a wallet file's protection is its folder's, and nothing here
+//! changes a file.
+
+use std::ffi::OsStr;
+use std::path::Path;
+
+use shekyl_os_account::private_file::{keep_private, KeepError, Kept};
+use shekyl_os_account::private_file::{CREATING_SUFFIX, REPLACING_SUFFIX};
+
+use crate::error::WalletFileError;
+use crate::paths::{
+    CURVE_TREE_STORE_SUFFIX, KEYS_FILE_SUFFIX, MULTISIG_STATE_SUFFIX, PENDING_POST_SUFFIX,
+    PSCAN_STATE_SUFFIX, P_STORE_SUFFIX, STAKING_OUTCOMES_SUFFIX,
+};
+
+/// One of the files a wallet is made of, by what it holds. A staged sibling
+/// (`<file>.new`, `<file>.creating`) is its file's kind: it holds the same
+/// bytes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FamilyFile {
+    /// The wallet file itself: the sealed ledger.
+    Wallet,
+    /// `.keys`: the sealed keys.
+    Keys,
+    /// `.curvetree`: the membership data, which names the wallet's outputs.
+    CurveTree,
+    /// `.pstore`: the staker's serving body store.
+    PStore,
+    /// `.pscan`: the staker's archival-scan state.
+    PScan,
+    /// `.pending`: a post the wallet has still to make.
+    Pending,
+    /// `.outcomes`: the staking outcomes.
+    Outcomes,
+    /// `.multisig`: a group wallet's signing state.
+    Multisig,
+}
+
+impl FamilyFile {
+    /// Every kind, with the suffix that follows the wallet file's name.
+    const SUFFIXES: [(Self, &'static str); 8] = [
+        (Self::Wallet, ""),
+        (Self::Keys, KEYS_FILE_SUFFIX),
+        (Self::CurveTree, CURVE_TREE_STORE_SUFFIX),
+        (Self::PStore, P_STORE_SUFFIX),
+        (Self::PScan, PSCAN_STATE_SUFFIX),
+        (Self::Pending, PENDING_POST_SUFFIX),
+        (Self::Outcomes, STAKING_OUTCOMES_SUFFIX),
+        (Self::Multisig, MULTISIG_STATE_SUFFIX),
+    ];
+
+    /// The kind's one-word name, for a log line and a wire's `data.file`:
+    /// the file's suffix without its dot, and `wallet` for the wallet file.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Wallet => "wallet",
+            Self::Keys => "keys",
+            Self::CurveTree => "curvetree",
+            Self::PStore => "pstore",
+            Self::PScan => "pscan",
+            Self::Pending => "pending",
+            Self::Outcomes => "outcomes",
+            Self::Multisig => "multisig",
+        }
+    }
+
+    /// The kind of the file whose name is the wallet file's name followed
+    /// by `rest`, or `None` for a name this crate does not derive.
+    fn of_suffix(rest: &[u8]) -> Option<Self> {
+        let live = [REPLACING_SUFFIX, CREATING_SUFFIX]
+            .iter()
+            .find_map(|staged| rest.strip_suffix(staged.as_bytes()))
+            .unwrap_or(rest);
+        Self::SUFFIXES
+            .iter()
+            .find(|(_, suffix)| suffix.as_bytes() == live)
+            .map(|(kind, _)| *kind)
+    }
+}
+
+impl std::fmt::Display for FamilyFile {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.name())
+    }
+}
+
+/// What a name in the wallet's folder is to the wallet at `base_name`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Member {
+    /// One of the wallet's own files.
+    Known(FamilyFile),
+    /// Another file under the wallet's name. The wallet never reads it.
+    Beside,
+}
+
+/// Whether `name` belongs to the wallet whose file is named `base_name`,
+/// and as what.
+fn member(base_name: &OsStr, name: &OsStr) -> Option<Member> {
+    let rest = name
+        .as_encoded_bytes()
+        .strip_prefix(base_name.as_encoded_bytes())?;
+    if !(rest.is_empty() || rest.starts_with(b".")) {
+        return None;
+    }
+    Some(FamilyFile::of_suffix(rest).map_or(Member::Beside, Member::Known))
+}
+
+/// Make every file of the wallet at `base` its owner's alone.
+///
+/// An open calls it with the keys-file lock held, so no other process is
+/// writing the wallet's files underneath; a create calls it before the
+/// wallet has a file to lock.
+///
+/// # Errors
+///
+/// [`WalletFileError::NotPrivate`] when one of the wallet's own files
+/// cannot be made private; [`WalletFileError::Io`] when the wallet's
+/// folder cannot be listed.
+pub(crate) fn keep_family_private(base: &Path) -> Result<(), WalletFileError> {
+    let Some(base_name) = base.file_name() else {
+        // No file name, no wallet: the open that follows says so.
+        return Ok(());
+    };
+    let folder = match base.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent,
+        _ => Path::new("."),
+    };
+    for entry in std::fs::read_dir(folder)? {
+        let entry = entry?;
+        let Some(member) = member(base_name, &entry.file_name()) else {
+            continue;
+        };
+        // The entry's own type, a link's included: a directory keeps its
+        // own rule (the module's text).
+        if entry.file_type()?.is_dir() {
+            continue;
+        }
+        let kind = match member {
+            Member::Known(file) => file.name(),
+            Member::Beside => "beside",
+        };
+        match keep_private(&entry.path()) {
+            Ok(Kept::AlreadyPrivate | Kept::FolderProtected) => {}
+            Ok(Kept::Tightened { was }) => tracing::warn!(
+                file = kind,
+                was = format_args!("{was:04o}"),
+                "a wallet file other accounts on this computer could read is now this \
+                 account's alone; what it held may already have been read"
+            ),
+            // A staged file its writer removed since the listing.
+            Err(KeepError::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(cause) => match member {
+                Member::Known(file) => return Err(WalletFileError::NotPrivate { file, cause }),
+                Member::Beside => tracing::warn!(
+                    file = kind,
+                    cause = %cause,
+                    "a file beside the wallet, under its name, can be read by other \
+                     accounts and was left as it is"
+                ),
+            },
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn kind(base: &str, name: &str) -> Option<Member> {
+        member(OsStr::new(base), OsStr::new(name))
+    }
+
+    #[test]
+    fn every_derived_path_is_a_known_member() {
+        let base = Path::new("primary.wallet");
+        let derived = [
+            (crate::paths::state_path_from(base), FamilyFile::Wallet),
+            (crate::paths::keys_path_from(base), FamilyFile::Keys),
+            (
+                crate::paths::curve_tree_store_path_from(base),
+                FamilyFile::CurveTree,
+            ),
+            (crate::paths::p_store_path_from(base), FamilyFile::PStore),
+            (crate::paths::pscan_state_path_from(base), FamilyFile::PScan),
+            (
+                crate::paths::pending_post_path_from(base),
+                FamilyFile::Pending,
+            ),
+            (
+                crate::paths::staking_outcomes_path_from(base),
+                FamilyFile::Outcomes,
+            ),
+            (
+                crate::paths::multisig_state_path_from(base),
+                FamilyFile::Multisig,
+            ),
+        ];
+        assert_eq!(derived.len(), FamilyFile::SUFFIXES.len());
+        for (path, file) in derived {
+            assert_eq!(
+                member(base.as_os_str(), path.as_os_str()),
+                Some(Member::Known(file)),
+                "{file}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_staged_sibling_is_its_files_kind() {
+        for (name, file) in [
+            ("primary.wallet.new", FamilyFile::Wallet),
+            ("primary.wallet.keys.new", FamilyFile::Keys),
+            ("primary.wallet.keys.creating", FamilyFile::Keys),
+            ("primary.wallet.curvetree.creating", FamilyFile::CurveTree),
+            ("primary.wallet.pstore.creating", FamilyFile::PStore),
+        ] {
+            assert_eq!(
+                kind("primary.wallet", name),
+                Some(Member::Known(file)),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn another_name_under_the_wallets_is_beside_it() {
+        for name in [
+            "primary.wallet.keys.bak",
+            "primary.wallet.old",
+            "primary.wallet.old.keys",
+            "primary.wallet.",
+        ] {
+            assert_eq!(kind("primary.wallet", name), Some(Member::Beside), "{name}");
+        }
+    }
+
+    #[test]
+    fn another_wallets_file_is_not_this_wallets() {
+        for name in [
+            "primary.wallet2",
+            "primary.wallet2.keys",
+            "primary",
+            "other.wallet.keys",
+            "xprimary.wallet",
+        ] {
+            assert_eq!(kind("primary.wallet", name), None, "{name}");
+        }
+    }
+
+    #[test]
+    fn every_kind_has_its_own_name() {
+        let mut names: Vec<_> = FamilyFile::SUFFIXES
+            .iter()
+            .map(|(file, _)| file.name())
+            .collect();
+        names.sort_unstable();
+        names.dedup();
+        assert_eq!(names.len(), FamilyFile::SUFFIXES.len());
+    }
+
+    #[cfg(unix)]
+    mod unix {
+        use super::super::*;
+        use std::os::unix::fs::PermissionsExt;
+
+        fn mode(path: &Path) -> u32 {
+            std::fs::symlink_metadata(path)
+                .expect("the file")
+                .permissions()
+                .mode()
+                & 0o7777
+        }
+
+        fn loose(path: &Path, mode: u32) {
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).expect("chmod");
+        }
+
+        #[test]
+        fn every_file_of_the_wallet_becomes_its_owners_alone() {
+            let dir = tempfile::tempdir().expect("a folder");
+            let base = dir.path().join("primary.wallet");
+            let names = [
+                "primary.wallet",
+                "primary.wallet.keys",
+                "primary.wallet.curvetree",
+                "primary.wallet.pstore",
+                "primary.wallet.pscan",
+                "primary.wallet.pending",
+                "primary.wallet.outcomes",
+                "primary.wallet.multisig",
+                "primary.wallet.keys.new",
+                "primary.wallet.keys.bak",
+            ];
+            for name in names {
+                let path = dir.path().join(name);
+                std::fs::write(&path, b"x").expect("write");
+                loose(&path, 0o664);
+            }
+            // The Tor directory has its own rule: this leaves its mode.
+            let tor = dir.path().join("primary.wallet.tor");
+            std::fs::create_dir(&tor).expect("mkdir");
+            loose(&tor, 0o775);
+            let other = dir.path().join("second.wallet.keys");
+            std::fs::write(&other, b"x").expect("write");
+            loose(&other, 0o664);
+
+            keep_family_private(&base).expect("the sweep");
+
+            for name in names {
+                assert_eq!(mode(&dir.path().join(name)), 0o600, "{name}");
+            }
+            assert_eq!(mode(&tor), 0o775, "the Tor directory keeps its own rule");
+            assert_eq!(mode(&other), 0o664, "another wallet's file is not touched");
+        }
+
+        #[test]
+        fn a_link_at_one_of_the_wallets_names_refuses_and_its_target_is_unchanged() {
+            let dir = tempfile::tempdir().expect("a folder");
+            let base = dir.path().join("primary.wallet");
+            let elsewhere = dir.path().join("somebody-elses");
+            std::fs::write(&elsewhere, b"x").expect("write");
+            loose(&elsewhere, 0o644);
+            std::os::unix::fs::symlink(&elsewhere, dir.path().join("primary.wallet.curvetree"))
+                .expect("a link");
+
+            let refused = keep_family_private(&base).expect_err("a link is refused");
+
+            assert!(
+                matches!(
+                    refused,
+                    WalletFileError::NotPrivate {
+                        file: FamilyFile::CurveTree,
+                        cause: KeepError::NotPlain,
+                    }
+                ),
+                "{refused:?}"
+            );
+            assert_eq!(mode(&elsewhere), 0o644);
+        }
+
+        #[test]
+        fn a_link_beside_the_wallet_is_left_and_its_target_is_unchanged() {
+            let dir = tempfile::tempdir().expect("a folder");
+            let base = dir.path().join("primary.wallet");
+            let elsewhere = dir.path().join("somebody-elses");
+            std::fs::write(&elsewhere, b"x").expect("write");
+            loose(&elsewhere, 0o644);
+            std::os::unix::fs::symlink(&elsewhere, dir.path().join("primary.wallet.shortcut"))
+                .expect("a link");
+
+            keep_family_private(&base).expect("a file the wallet never reads does not refuse");
+
+            assert_eq!(mode(&elsewhere), 0o644);
+        }
+
+        #[test]
+        fn the_refusal_names_the_kind_and_no_part_of_the_path() {
+            let dir = tempfile::tempdir().expect("a folder");
+            let base = dir.path().join("primary.wallet");
+            std::os::unix::fs::symlink(
+                dir.path().join("nowhere"),
+                dir.path().join("primary.wallet.keys"),
+            )
+            .expect("a link");
+
+            let refused = keep_family_private(&base).expect_err("a link is refused");
+            let said = format!("{refused} / {refused:?}");
+
+            assert!(said.contains("keys"), "{said}");
+            let folder = dir.path().to_string_lossy().into_owned();
+            assert!(!said.contains(&folder), "{said}");
+            assert!(!said.contains("primary"), "{said}");
+        }
+
+        #[test]
+        fn a_wallet_with_no_loose_file_changes_nothing() {
+            let dir = tempfile::tempdir().expect("a folder");
+            let base = dir.path().join("primary.wallet");
+            let keys = dir.path().join("primary.wallet.keys");
+            std::fs::write(&keys, b"x").expect("write");
+            loose(&keys, 0o400);
+
+            keep_family_private(&base).expect("the sweep");
+
+            assert_eq!(mode(&keys), 0o400, "a read-only keys file keeps its mode");
+        }
+    }
+}

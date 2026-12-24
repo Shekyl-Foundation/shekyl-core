@@ -1,0 +1,265 @@
+// Copyright (c) 2025-2026, The Shekyl Foundation
+//
+// All rights reserved.
+// BSD-3-Clause
+
+//! Making a file this account already has private again.
+//!
+//! A file made through [`Access::Private`](super::Access::Private) is mode
+//! `0600` from its first byte. A file that got to its path another way is
+//! whatever that way left it: a build before this one that let the umask
+//! choose, a copy, a restore from a backup. [`keep_private`] is the rule
+//! for those: every open of such a file tightens it, so no file stays
+//! readable by another account because of how it arrived.
+//!
+//! The change is made through the handle the function opens, which does
+//! not follow a link. A name another account swapped for a link to
+//! somebody else's file is refused, never changed. So is a directory: one
+//! another account could write may hold what that account put there, and
+//! whether to trust it is its owner's rule, not a mode to repair.
+//!
+//! This is the rule for a wallet's files, and it is the opposite of a key
+//! file's ([`crate::key_file`]: refused, never repaired). A key another
+//! account could read is replaced. A wallet is not, and its sealed files
+//! open only with its password, so it is tightened and the change is the
+//! caller's to log (Rick, 2026-12-23).
+//!
+//! No error here carries a path. The caller knows which file it asked
+//! about, and what it tells its user is its own decision.
+
+use std::path::Path;
+
+/// What [`keep_private`] found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kept {
+    /// No other account could read it.
+    AlreadyPrivate,
+    /// Another account could: its mode was `was`. It is now its owner's
+    /// alone.
+    Tightened {
+        /// The permission bits it had.
+        was: u32,
+    },
+    /// This system keeps no mode on a file. Its protection is its folder's
+    /// ([`Access::Private`](super::Access::Private) on Windows), and
+    /// nothing was read or changed.
+    FolderProtected,
+}
+
+/// Why a file could not be made private.
+#[derive(Debug)]
+pub enum KeepError {
+    /// It could not be opened, read or changed.
+    Io(std::io::Error),
+    /// It is a link, a directory, or something else that is not a file.
+    NotPlain,
+    /// Another account owns it, so this one cannot change who reads it.
+    OtherOwner,
+}
+
+impl std::fmt::Display for KeepError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            // The kind alone: an OS error's own text can name a path.
+            Self::Io(error) => write!(f, "it could not be changed ({})", error.kind()),
+            Self::NotPlain => f.write_str("it is a link, or not a file"),
+            Self::OtherOwner => f.write_str("it belongs to another account"),
+        }
+    }
+}
+
+impl std::error::Error for KeepError {}
+
+/// The mode a private file has.
+#[cfg(unix)]
+const PRIVATE_FILE: u32 = 0o600;
+/// The bits that let anyone but the owner in.
+#[cfg(unix)]
+const OTHERS: u32 = 0o077;
+
+/// Make the file at `path` readable and writable by its owner alone, if it
+/// is not already.
+///
+/// A file becomes mode `0600`. One that already gives no bit to its group
+/// or to others is left exactly as it is, a read-only `0400` included, and
+/// is not opened.
+///
+/// A directory is refused, not changed: whether a directory another
+/// account could write is still to be trusted is its owner's rule to make,
+/// and tightening it here would hide that it was ever loose.
+///
+/// # Errors
+///
+/// [`KeepError::NotPlain`] for a link, a directory, a pipe, a socket or a
+/// device; [`KeepError::OtherOwner`] when the system refuses the change
+/// because the file is another account's; [`KeepError::Io`] when it cannot
+/// be opened, read or changed.
+#[cfg(unix)]
+pub fn keep_private(path: &Path) -> Result<Kept, KeepError> {
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+
+    // The name is read first, without following a link, so a file that is
+    // private already is never opened: one this account cannot read, a
+    // copy the superuser made, is private all the same.
+    let seen = std::fs::symlink_metadata(path).map_err(KeepError::Io)?;
+    if !seen.file_type().is_file() {
+        return Err(KeepError::NotPlain);
+    }
+    if seen.permissions().mode() & OTHERS == 0 {
+        return Ok(Kept::AlreadyPrivate);
+    }
+    // The change goes through a handle. `O_NOFOLLOW`: a link put under the
+    // name since the look above is refused at the open, so nothing below
+    // acts on a file the name only points to. `O_NONBLOCK`: a pipe put
+    // there returns at once, to be refused by its type.
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)
+        .map_err(|error| {
+            // The errno for a refused link differs by system, so the link is
+            // named by looking. A wrong look changes the refusal's wording
+            // and nothing else.
+            let link = std::fs::symlink_metadata(path).is_ok_and(|meta| meta.is_symlink());
+            if link {
+                KeepError::NotPlain
+            } else {
+                KeepError::Io(error)
+            }
+        })?;
+    let meta = file.metadata().map_err(KeepError::Io)?;
+    if !meta.file_type().is_file() {
+        return Err(KeepError::NotPlain);
+    }
+    let was = meta.permissions().mode() & 0o7777;
+    if was & OTHERS == 0 {
+        return Ok(Kept::AlreadyPrivate);
+    }
+    file.set_permissions(std::fs::Permissions::from_mode(PRIVATE_FILE))
+        .map_err(|error| {
+            if error.kind() == std::io::ErrorKind::PermissionDenied {
+                KeepError::OtherOwner
+            } else {
+                KeepError::Io(error)
+            }
+        })?;
+    Ok(Kept::Tightened { was })
+}
+
+/// On this system a private file's protection is its folder's, so there is
+/// no mode to tighten.
+///
+/// # Errors
+///
+/// None.
+#[cfg(not(unix))]
+pub fn keep_private(_path: &Path) -> Result<Kept, KeepError> {
+    Ok(Kept::FolderProtected)
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    fn mode(path: &Path) -> u32 {
+        std::fs::symlink_metadata(path)
+            .expect("stat")
+            .permissions()
+            .mode()
+            & 0o7777
+    }
+
+    fn file_with_mode(dir: &Path, name: &str, mode: u32) -> std::path::PathBuf {
+        let path = dir.join(name);
+        std::fs::write(&path, b"x").expect("write");
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).expect("chmod");
+        path
+    }
+
+    /// Every mode that lets a group or anyone else in becomes `0600`, and
+    /// the call says what the mode was. Red edit: return before the
+    /// `set_permissions`, and each file keeps its mode.
+    #[test]
+    fn a_file_others_can_read_becomes_its_owners_alone() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        for loose in [0o664, 0o644, 0o640, 0o606, 0o666, 0o777, 0o601] {
+            let path = file_with_mode(dir.path(), &format!("f{loose:o}"), loose);
+            assert_eq!(
+                keep_private(&path).expect("kept"),
+                Kept::Tightened { was: loose }
+            );
+            assert_eq!(mode(&path), 0o600, "{loose:04o}");
+        }
+    }
+
+    /// A file that already gives others nothing is not touched: a read-only
+    /// file stays read-only.
+    #[test]
+    fn a_private_file_keeps_its_mode() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        for private in [0o600, 0o400, 0o700] {
+            let path = file_with_mode(dir.path(), &format!("f{private:o}"), private);
+            assert_eq!(keep_private(&path).expect("kept"), Kept::AlreadyPrivate);
+            assert_eq!(mode(&path), private);
+        }
+    }
+
+    /// A directory is refused and keeps its mode: a directory another
+    /// account could write has its own rule (the wallet's Tor directory is
+    /// refused, not repaired). Red edit: tighten a directory to `0700` as a
+    /// file is tightened, and the mode changes.
+    #[test]
+    fn a_directory_is_refused_and_keeps_its_mode() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let sub = dir.path().join("d");
+        std::fs::create_dir(&sub).expect("mkdir");
+        std::fs::set_permissions(&sub, std::fs::Permissions::from_mode(0o775)).expect("chmod");
+        assert!(matches!(keep_private(&sub), Err(KeepError::NotPlain)));
+        assert_eq!(mode(&sub), 0o775);
+    }
+
+    /// A link is refused, and the file it points to keeps its mode: the
+    /// change never reaches a file the name only points to. Red edit: drop
+    /// `O_NOFOLLOW`, and the target becomes `0600`.
+    #[test]
+    fn a_link_is_refused_and_its_target_is_not_changed() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let target = file_with_mode(dir.path(), "target", 0o644);
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink(&target, &link).expect("symlink");
+        assert!(matches!(keep_private(&link), Err(KeepError::NotPlain)));
+        assert_eq!(mode(&target), 0o644);
+    }
+
+    /// A pipe under the name is refused by its type, and the call returns.
+    #[test]
+    fn a_pipe_is_refused_without_waiting() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let pipe = dir.path().join("pipe");
+        let made = std::process::Command::new("mkfifo")
+            .arg(&pipe)
+            .status()
+            .expect("mkfifo runs");
+        assert!(made.success());
+        assert!(matches!(keep_private(&pipe), Err(KeepError::NotPlain)));
+    }
+
+    /// A name with nothing under it is an I/O refusal, and no refusal's
+    /// text holds any part of the path.
+    #[test]
+    fn no_refusal_names_the_path() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let missing = dir.path().join("a-name-only-this-test-uses");
+        let error = keep_private(&missing).expect_err("nothing there");
+        assert!(matches!(error, KeepError::Io(_)));
+        for text in [
+            error.to_string(),
+            KeepError::NotPlain.to_string(),
+            KeepError::OtherOwner.to_string(),
+        ] {
+            assert!(!text.contains("a-name-only-this-test-uses"), "{text}");
+            assert!(!text.contains('/'), "{text}");
+        }
+    }
+}
