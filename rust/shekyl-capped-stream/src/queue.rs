@@ -6,14 +6,18 @@
 //! The outbound cap. Bytes stay counted until the writer finishes them,
 //! so a peer that stops reading cannot grow the queue past the cap.
 //!
+//! The queue has two lanes, each with its own room ([`QueueRoom`]): one
+//! for the cells a session's send scheduler paces out, and one for a
+//! carrier window, which leaves at its own tick whatever the paced lane
+//! holds. A send that does not fit its lane is refused and nothing else
+//! happens: the sender keeps the bytes and offers them again when
+//! [`ByteQueue::turned`] says the writer finished some.
+//!
 //! A queue closes once, and **why** it closed is recorded in the same
 //! step, under its lock: a writer that finds it closed reads the reason
-//! with the fact. Were the reason set after the close, a writer woken in
-//! between would read "closed" without "full" and record the connection
-//! as closed locally.
+//! with the fact.
 
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 
 use shekyl_transport_layer::{CloseCause, CloseKind, MessageClass};
@@ -21,7 +25,46 @@ use tokio::sync::Notify;
 
 struct Item {
     class: MessageClass,
+    lane: Lane,
     bytes: Vec<u8>,
+}
+
+/// Which of a queue's two rooms a buffer is counted in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Lane {
+    /// A cell the send scheduler paced out.
+    Paced,
+    /// A carrier window.
+    Window,
+}
+
+impl Lane {
+    const fn at(self) -> usize {
+        match self {
+            Self::Paced => 0,
+            Self::Window => 1,
+        }
+    }
+}
+
+/// The bytes a queue holds in each lane at most.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct QueueRoom {
+    /// The paced lane's room.
+    pub paced: usize,
+    /// The window lane's room.
+    pub window: usize,
+}
+
+/// One buffer taken from a queue. Its bytes stay counted in its lane
+/// until [`ByteQueue::release`] is given it back.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Taken {
+    /// The class the sender named.
+    pub class: MessageClass,
+    /// The buffer.
+    pub bytes: Vec<u8>,
+    lane: Lane,
 }
 
 /// Outbound bytes. The cap is the only storage limit. A send that does
@@ -32,14 +75,19 @@ pub struct ByteQueue {
     data: Arc<Notify>,
     /// Wakes [`Self::pop_blocking`]. The async path uses [`Self::data`].
     parked: Arc<Condvar>,
-    /// Tripped by the overflow that closes this queue, and by nothing
-    /// else: the queue is the event's one owner.
-    overfull: Arc<Overfull>,
+    /// Rung when something a sender waits for changed: the writer
+    /// finished a buffer, or began or ended a wait on this node's own
+    /// upload limiter.
+    turn: Arc<Notify>,
 }
 
 struct ByteQueueInner {
-    limit: usize,
-    used: usize,
+    limit: [usize; 2],
+    used: [usize; 2],
+    /// Whether the writer is waiting on this node's own upload limiter.
+    limited: bool,
+    /// Whether [`ByteQueue::discard`] dropped the tail.
+    discarded: bool,
     /// `Some` once the queue is closed, with why. Set once; the first
     /// reason stands.
     closed: Option<CloseReason>,
@@ -54,8 +102,6 @@ pub enum CloseReason {
     /// caller's [`crate::Session`] or the connection task's
     /// [`crate::QueueHold`] was dropped.
     Local,
-    /// A send did not fit under the cap.
-    Overfull,
     /// The connector closed this end with `cause`.
     Named(CloseCause),
 }
@@ -66,42 +112,86 @@ impl CloseReason {
     pub const fn kind(self) -> CloseKind {
         match self {
             Self::Local => CloseKind::LocalClose,
-            Self::Overfull => CloseKind::SendQueueFull,
             Self::Named(cause) => cause.kind(),
         }
     }
 }
 
-/// A push could not store the buffer. [`crate::SendHalf::try_send`] maps
-/// each case to its close kind.
-#[derive(Debug, PartialEq, Eq)]
+/// A push could not store the buffer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PushError {
-    /// `bytes` would pass the cap. Nothing was stored.
+    /// `bytes` would pass the lane's room. Nothing was stored, and the
+    /// queue is as it was.
     Full,
     /// The queue was closed. Nothing was stored.
     Closed,
 }
 
 impl ByteQueue {
-    pub(crate) fn new(limit: usize) -> Self {
+    pub(crate) fn new(room: QueueRoom) -> Self {
         Self {
             inner: Arc::new(Mutex::new(ByteQueueInner {
-                limit,
-                used: 0,
+                limit: [room.paced, room.window],
+                used: [0; 2],
+                limited: false,
+                discarded: false,
                 closed: None,
                 items: VecDeque::new(),
             })),
             data: Arc::new(Notify::new()),
             parked: Arc::new(Condvar::new()),
-            overfull: Arc::new(Overfull::new()),
+            turn: Arc::new(Notify::new()),
         }
     }
 
-    /// The signal this queue trips when a send does not fit: what a copy
-    /// in progress selects on to stop.
+    /// Wait until something a sender waits for changed since the last
+    /// wait returned: the writer finished a buffer, so a lane may have
+    /// room, or [`Self::limited`] changed. One waiter.
+    pub async fn turned(&self) {
+        self.turn.notified().await;
+    }
+
+    /// Whether the writer is waiting on this node's own upload limiter:
+    /// what holds the queued bytes is then this node, not the peer.
     #[must_use]
-    pub fn overfull(&self) -> Arc<Overfull> {
-        Arc::clone(&self.overfull)
+    pub fn limited(&self) -> bool {
+        self.inner.lock().expect("outbound").limited
+    }
+
+    /// The writer began, or ended, a wait on the upload limiter.
+    pub(crate) fn set_limited(&self, limited: bool) {
+        let mut inner = self.inner.lock().expect("outbound");
+        if inner.limited != limited {
+            inner.limited = limited;
+            drop(inner);
+            self.turn.notify_one();
+        }
+    }
+
+    /// Wait until the queue's tail is discarded ([`Self::discard`]), and
+    /// say why the queue closed. A write in progress selects on this, so
+    /// a session this node closes does not wait for a peer that has
+    /// stopped reading. A close that keeps the tail does not end it: the
+    /// writer drains what is queued.
+    pub(crate) async fn discarded(&self) -> CloseReason {
+        loop {
+            let mut notified = std::pin::pin!(self.data.notified());
+            notified.as_mut().enable();
+            {
+                let inner = self.inner.lock().expect("outbound");
+                if let (true, Some(reason)) = (inner.discarded, inner.closed) {
+                    return reason;
+                }
+            }
+            notified.await;
+        }
+    }
+
+    /// Whether `n` more bytes fit `lane` now.
+    #[must_use]
+    pub fn fits(&self, lane: Lane, n: usize) -> bool {
+        let inner = self.inner.lock().expect("outbound");
+        inner.closed.is_none() && inner.fits(lane, n)
     }
 
     fn wake(&self) {
@@ -109,7 +199,7 @@ impl ByteQueue {
         self.parked.notify_all();
     }
 
-    pub(crate) fn try_push(&self, bytes: Vec<u8>) -> Result<(), PushError> {
+    pub(crate) fn try_push(&self, lane: Lane, bytes: Vec<u8>) -> Result<(), PushError> {
         let n = bytes.len();
         let mut inner = self.inner.lock().expect("outbound");
         if inner.closed.is_some() {
@@ -118,15 +208,13 @@ impl ByteQueue {
         if n == 0 {
             return Ok(());
         }
-        let Some(next) = inner.used.checked_add(n) else {
-            return self.overflow(inner);
-        };
-        if next > inner.limit {
-            return self.overflow(inner);
+        if !inner.fits(lane, n) {
+            return Err(PushError::Full);
         }
-        inner.used = next;
+        inner.used[lane.at()] += n;
         inner.items.push_back(Item {
             class: MessageClass::Session,
+            lane,
             bytes,
         });
         drop(inner);
@@ -135,29 +223,18 @@ impl ByteQueue {
         Ok(())
     }
 
-    /// The buffer does not fit. The queue closes **as overfull** under the
-    /// caller's lock, so a later send cannot land in the gap before the
-    /// copy task exits and a writer cannot see the close without its
-    /// reason. The signal is tripped before anyone is woken.
-    fn overflow(
-        &self,
-        mut inner: std::sync::MutexGuard<'_, ByteQueueInner>,
-    ) -> Result<(), PushError> {
-        inner.closed = Some(CloseReason::Overfull);
-        drop(inner);
-        self.overfull.trip();
-        self.wake();
-        Err(PushError::Full)
-    }
-
-    /// Return `n` bytes of cap after the writer finishes that buffer.
-    pub fn release(&self, n: usize) {
+    /// Return a buffer's bytes to its lane after the writer finishes it,
+    /// and tell the sender.
+    pub fn release(&self, taken: &Taken) {
         let mut inner = self.inner.lock().expect("outbound");
-        inner.used = inner.used.saturating_sub(n);
+        let used = &mut inner.used[taken.lane.at()];
+        *used = used.saturating_sub(taken.bytes.len());
+        drop(inner);
+        self.turn.notify_one();
     }
 
-    /// Close from an end of the connection. An overflow that already
-    /// closed the queue keeps its reason.
+    /// Close from an end of the connection. A reason already stored
+    /// stands.
     pub(crate) fn close(&self) {
         self.inner
             .lock()
@@ -182,23 +259,22 @@ impl ByteQueue {
     ///
     /// This is the local-close path: a ban, a protocol refusal, or
     /// `del_in_connections` has nothing it needs delivered, so the tail is
-    /// dropped, not flushed. An overflow that already closed the queue keeps
-    /// its reason. It does not touch a write already in progress —
-    /// `write_all` on the frame the writer already popped runs to completion
-    /// or the socket errors; a stalled in-flight write is not bounded here.
+    /// dropped, not flushed. A reason already stored stands. A write
+    /// already in progress is cut off ([`Self::discarded`]), so a peer
+    /// that has stopped reading does not hold the socket.
     pub(crate) fn discard(&self) {
         let mut inner = self.inner.lock().expect("outbound");
         inner.closed.get_or_insert(CloseReason::Local);
         inner.items.clear();
-        inner.used = 0;
+        inner.discarded = true;
+        inner.used = [0; 2];
         drop(inner);
         self.wake();
     }
 
-    /// The next buffer and the class the sender named, or why the queue
-    /// closed once it is closed and empty. The byte count stays until
-    /// [`Self::release`].
-    pub(crate) async fn pop(&self) -> Result<(MessageClass, Vec<u8>), CloseReason> {
+    /// The next buffer, or why the queue closed once it is closed and
+    /// empty. The byte count stays until [`Self::release`].
+    pub(crate) async fn pop(&self) -> Result<Taken, CloseReason> {
         loop {
             let mut notified = std::pin::pin!(self.data.notified());
             notified.as_mut().enable();
@@ -209,35 +285,21 @@ impl ByteQueue {
         }
     }
 
-    /// The next buffer, if one is waiting. Does not wait, and does not
-    /// return the bytes to the cap: the writer calls [`Self::release`]
-    /// after it finishes them.
-    #[must_use]
-    pub fn try_pop(&self) -> Option<Vec<u8>> {
-        self.inner
-            .lock()
-            .expect("outbound")
-            .items
-            .pop_front()
-            .map(|item| item.bytes)
-    }
-
     /// The next buffer, or why the queue closed once it is closed and
     /// empty. Blocks the calling thread. The byte count stays until
     /// [`Self::release`].
     ///
     /// [`crate::write_capped`] waits the same way on a task. This is the
-    /// wait for a thread that is not a task: the seam harness writer, until
-    /// zone bind runs the connector's `write_capped`.
+    /// wait for a thread that is not a task: a harness's writer.
     ///
     /// # Errors
     ///
     /// The [`CloseReason`] once the queue is closed and empty.
-    pub fn pop_blocking(&self) -> Result<Vec<u8>, CloseReason> {
+    pub fn pop_blocking(&self) -> Result<Taken, CloseReason> {
         let mut inner = self.inner.lock().expect("outbound");
         loop {
             if let Some(next) = inner.next() {
-                return next.map(|(_class, bytes)| bytes);
+                return next;
             }
             inner = self
                 .parked
@@ -247,60 +309,25 @@ impl ByteQueue {
     }
 
     #[cfg(test)]
-    pub(crate) fn pop_now(&self) -> Option<Vec<u8>> {
-        self.try_pop()
+    pub(crate) fn pop_now(&self) -> Option<Taken> {
+        self.inner.lock().expect("outbound").next()?.ok()
     }
 }
 
 impl ByteQueueInner {
+    fn fits(&self, lane: Lane, n: usize) -> bool {
+        self.used[lane.at()]
+            .checked_add(n)
+            .is_some_and(|next| next <= self.limit[lane.at()])
+    }
+
     /// What a pop takes now: the next buffer, or the close reason once the
     /// queue is closed and empty; `None` to wait. One reading for both
     /// pops, under the lock that set the reason.
-    fn next(&mut self) -> Option<Result<(MessageClass, Vec<u8>), CloseReason>> {
+    fn next(&mut self) -> Option<Result<Taken, CloseReason>> {
         match self.items.pop_front() {
-            Some(item) => Some(Ok((item.class, item.bytes))),
+            Some(Item { class, lane, bytes }) => Some(Ok(Taken { class, bytes, lane })),
             None => self.closed.map(Err),
-        }
-    }
-}
-
-/// The signal that a send did not fit, owned and tripped by its
-/// [`ByteQueue`].
-///
-/// The flag is the fact. The notify wakes a write already in progress and
-/// a reader. `notify_waiters` stores no permit, so the flag is what a late
-/// waiter observes. A writer finding the queue closed does not read this:
-/// the queue's [`CloseReason`] is set with the close.
-pub struct Overfull {
-    flag: AtomicBool,
-    notify: Notify,
-}
-
-impl Overfull {
-    pub(crate) fn new() -> Self {
-        Self {
-            flag: AtomicBool::new(false),
-            notify: Notify::new(),
-        }
-    }
-
-    pub(crate) fn trip(&self) {
-        self.flag.store(true, Ordering::Release);
-        self.notify.notify_waiters();
-    }
-
-    pub(crate) fn tripped(&self) -> bool {
-        self.flag.load(Ordering::Acquire)
-    }
-
-    pub(crate) async fn wait(&self) {
-        loop {
-            let mut notified = std::pin::pin!(self.notify.notified());
-            notified.as_mut().enable();
-            if self.tripped() {
-                return;
-            }
-            notified.await;
         }
     }
 }
@@ -309,74 +336,114 @@ impl Overfull {
 mod tests {
     use shekyl_transport_layer::CloseKind;
 
-    use super::{ByteQueue, CloseReason};
+    use super::{ByteQueue, CloseReason, Lane, PushError, QueueRoom};
+
+    fn queue(paced: usize, window: usize) -> ByteQueue {
+        ByteQueue::new(QueueRoom { paced, window })
+    }
 
     #[test]
     fn the_cap_counts_bytes_and_holds_more_than_one_buffer() {
-        let queue = ByteQueue::new(4);
-        queue.try_push(b"ab".to_vec()).expect("first");
+        let queue = queue(4, 0);
+        queue.try_push(Lane::Paced, b"ab".to_vec()).expect("first");
         let first = queue.pop_now().expect("queued");
-        queue.release(first.len());
+        queue.release(&first);
         queue
-            .try_push(b"cdef".to_vec())
+            .try_push(Lane::Paced, b"cdef".to_vec())
             .expect("the release freed the cap");
     }
 
+    /// A send that does not fit its lane is refused and the queue is as
+    /// it was: open, holding what it held, and taking the next send that
+    /// fits. Bytes a writer took stay counted until it gives them back.
+    ///
+    /// Red edit: in `try_push`, close the queue on `Full`
+    /// (`inner.closed = Some(CloseReason::Local)` before the return).
     #[test]
-    fn a_send_that_does_not_fit_closes_the_queue() {
-        let queue = ByteQueue::new(4);
-        queue.try_push(b"ab".to_vec()).expect("fits");
+    fn a_send_that_does_not_fit_is_refused_and_closes_nothing() {
+        let queue = queue(4, 0);
+        queue.try_push(Lane::Paced, b"ab".to_vec()).expect("fits");
         assert_eq!(
-            queue.try_push(b"cdef".to_vec()),
-            Err(super::PushError::Full)
+            queue.try_push(Lane::Paced, b"cde".to_vec()),
+            Err(PushError::Full)
         );
-        assert_eq!(queue.try_push(b"c".to_vec()), Err(super::PushError::Closed));
-        assert_eq!(queue.pop_now().as_deref(), Some(b"ab".as_slice()));
-        assert!(queue.pop_now().is_none());
+        assert!(queue.fits(Lane::Paced, 2));
+        assert!(!queue.fits(Lane::Paced, 3));
+        queue.try_push(Lane::Paced, b"cd".to_vec()).expect("fits");
+        let first = queue.pop_now().expect("queued");
+        assert_eq!(first.bytes, b"ab");
+        assert!(!queue.fits(Lane::Paced, 1), "taken, not yet written");
+        queue.release(&first);
+        assert!(queue.fits(Lane::Paced, 2));
     }
 
-    /// The overflow's reason is read with its close: by the time
-    /// `try_push` returns `Full`, a pop of the drained queue reports
-    /// `Overfull` and the signal is tripped. With the reason set after
-    /// the close, a writer woken in between read a local close.
+    /// Each lane has its own room: a full paced lane does not refuse a
+    /// window, and a window does not take a paced cell's place.
+    ///
+    /// Red edit: in `Lane::at`, give both lanes index 0.
     #[test]
-    fn an_overflow_closes_with_its_reason() {
-        let queue = ByteQueue::new(0);
-        assert_eq!(queue.try_push(b"x".to_vec()), Err(super::PushError::Full));
-        assert!(queue.overfull().tripped(), "tripped before the wake");
-        assert_eq!(queue.pop_blocking(), Err(CloseReason::Overfull));
-        queue.close();
+    fn the_lanes_have_their_own_room() {
+        let queue = queue(2, 6);
+        queue.try_push(Lane::Paced, b"ab".to_vec()).expect("paced");
         assert_eq!(
-            queue.pop_blocking(),
-            Err(CloseReason::Overfull),
-            "a later local close keeps the first reason"
+            queue.try_push(Lane::Paced, b"c".to_vec()),
+            Err(PushError::Full)
         );
+        queue
+            .try_push(Lane::Window, b"window".to_vec())
+            .expect("a window beside a full paced lane");
+        assert_eq!(
+            queue.try_push(Lane::Window, b"w".to_vec()),
+            Err(PushError::Full)
+        );
+        let paced = queue.pop_now().expect("first in, first out");
+        assert_eq!(paced.bytes, b"ab");
+        queue.release(&paced);
+        assert!(queue.fits(Lane::Paced, 2));
+        assert!(!queue.fits(Lane::Window, 1));
+    }
+
+    /// A release and a change of the limiter's hold each ring the
+    /// sender's wait; a hold that does not change rings nothing.
+    #[tokio::test]
+    async fn a_release_and_a_limiter_change_wake_the_sender() {
+        let queue = queue(4, 0);
+        queue.try_push(Lane::Paced, b"ab".to_vec()).expect("fits");
+        let taken = queue.pop_now().expect("queued");
+        queue.release(&taken);
+        queue.turned().await;
+
+        assert!(!queue.limited());
+        queue.set_limited(false);
+        queue.set_limited(true);
+        assert!(queue.limited());
+        queue.turned().await;
+        queue.set_limited(true);
+        let quiet = tokio::time::timeout(std::time::Duration::from_millis(20), queue.turned());
+        assert!(quiet.await.is_err(), "nothing changed");
     }
 
     #[test]
     fn a_local_close_is_local() {
-        let queue = ByteQueue::new(4);
-        queue.try_push(b"ab".to_vec()).expect("fits");
+        let queue = queue(4, 0);
+        queue.try_push(Lane::Paced, b"ab".to_vec()).expect("fits");
         queue.close();
-        assert_eq!(queue.pop_blocking().as_deref(), Ok(b"ab".as_slice()));
+        assert_eq!(
+            queue.try_push(Lane::Paced, b"c".to_vec()),
+            Err(PushError::Closed)
+        );
+        assert_eq!(queue.pop_blocking().map(|t| t.bytes), Ok(b"ab".to_vec()));
         assert_eq!(queue.pop_blocking(), Err(CloseReason::Local));
-        assert!(!queue.overfull().tripped());
         assert_eq!(CloseReason::Local.kind(), CloseKind::LocalClose);
-        assert_eq!(CloseReason::Overfull.kind(), CloseKind::SendQueueFull);
     }
 
     /// A local close drops the tail. The next pop is the reason, not the
     /// bytes that were queued.
     #[test]
-    fn a_discard_drops_the_tail_and_keeps_an_earlier_reason() {
-        let queue = ByteQueue::new(8);
-        queue.try_push(b"ab".to_vec()).expect("fits");
+    fn a_discard_drops_the_tail() {
+        let queue = queue(8, 0);
+        queue.try_push(Lane::Paced, b"ab".to_vec()).expect("fits");
         queue.discard();
         assert_eq!(queue.pop_blocking(), Err(CloseReason::Local));
-
-        let full = ByteQueue::new(0);
-        assert_eq!(full.try_push(b"x".to_vec()), Err(super::PushError::Full));
-        full.discard();
-        assert_eq!(full.pop_blocking(), Err(CloseReason::Overfull));
     }
 }
