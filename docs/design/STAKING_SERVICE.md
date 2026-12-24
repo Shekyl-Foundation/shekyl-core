@@ -1,8 +1,9 @@
 # Staking service: persona keys in their own service
 
 **Status:** OPEN, Round 1 (posed 2026-12-23; Rick's rulings of 2026-12-23
-recorded). A public design round. Fourteen of its sixteen questions are
-ruled (§5); STS-Q3 and STS-Q11 are open. §7, the registered exit
+and 2026-12-24 recorded). A public design round. Fourteen of its sixteen
+questions are ruled (§5); STS-Q3 is open, and of STS-Q11 the binary's
+name is ruled and its words are open. §7, the registered exit
 outputs, is the DRS lane's starting brief and is not ruled, and §8, the
 build order, is proposed and not ruled. Slice 1 of §8 is built: the
 derivations and the hash, in `shekyl-crypto-pq`. Nothing calls them yet,
@@ -319,9 +320,12 @@ finding was read at the ground. Paths under `engine/` are in
   calls the same function (§8, slice 6), beside the claims STS-Q14 puts
   before the release. The predicate takes the tip of the persona's own
   node, read after its host stopped answering reads and from a node that
-  reports itself synchronized. Today that is the wallet's saved stop; in
-  the service it is the service's own record, because the service is the
-  host that stops. Tested: the wallet's wait
+  reports itself synchronized. Today that is the wallet's saved stop. In
+  the service it is a record of the service's own (Rick, 2026-12-24):
+  the service writes it when it stops answering reads. A service that
+  starts and finds a stopping persona with no stop tip records the tip
+  it reads then, which is later and so makes the release wait longer.
+  Tested: the wallet's wait
   (`engine/stake_engine/release_tests.rs:114`), and on a chain a release
   that outruns its last pass and one held for it
   (`rust/shekyl-chain-ingest/src/archival_slash_tests.rs:912`, `:979`).
@@ -521,7 +525,8 @@ The rulings, all Rick's, 2026-12-23; §5 has each in full:
   shard store, the gather and the plan (STS-Q9). The wallet keeps the
   slot mark, each handoff and the funding it sent (STS-Q9, STS-Q10).
 
-**Its runtime directory — PROPOSED, not ruled.**
+**Its runtime directory.** The stem is the binary's name, ruled
+(Rick, 2026-12-24, STS-Q11); where each platform puts it is as below.
 [`SERVE_TARGET_SOCKET.md`](SERVE_TARGET_SOCKET.md) §4.3 leaves the
 directory of the service's serve sockets to this document: one fixed
 path on each platform, owned by the service's account, mode 0700, not
@@ -533,18 +538,15 @@ holds both, so a directory that breaks either does not compile.
 
 | | Directory | Its length | The path | Created by |
 | --- | --- | --- | --- | --- |
-| Linux | `/run/shekyl-staking` | 19 | 62 | the unit's `RuntimeDirectory` |
-| macOS | `/var/db/shekyl-staking-run` | 26 | 69 | the installer, at a path that outlasts a reboot |
-| FreeBSD | `/var/run/shekyl-staking` | 23 | 66 | the rc.d script |
+| Linux | `/run/shekyl-stakerd` | 19 | 62 | the unit's `RuntimeDirectory` |
+| macOS | `/var/db/shekyl-stakerd-run` | 26 | 69 | the installer, at a path that outlasts a reboot |
+| FreeBSD | `/var/run/shekyl-stakerd` | 23 | 66 | the rc.d script |
 
 The macOS directory is not cleared at boot, so a start can find a socket
 file a stopped service left; the stale-socket rule covers it
 (`SERVE_TARGET_SOCKET.md` §4.5). Windows has no directory to name: its
-serve target is not a Unix socket (`SERVE_TARGET_SOCKET.md` §4.2). Two things this table does not settle.
-The stem `shekyl-staking` stands for the service's name, which is
-STS-Q11's to rule, and the directories follow it. And STS-Q5 names
-Linux, macOS and Windows: the FreeBSD row is the path the service would
-take there, and no ruling says it ships there.
+serve target is not a Unix socket (`SERVE_TARGET_SOCKET.md` §4.2). The
+service ships on FreeBSD (STS-Q5), so its row is a path that is used.
 
 **What the design amends.** Each is a ruled or stated text that changes:
 
@@ -740,6 +742,11 @@ its own status.
   daemon's: both programs parse bytes from strangers, and one account
   turns a bug in either into both.
 
+  **RULED (Rick, 2026-12-24): FreeBSD too.** The service ships there, as
+  the daemon and the tunnel do (`rust/xtask/matrix.toml`'s FreeBSD host;
+  the rc.d scripts under `contrib/packaging/freebsd/`). Tor on FreeBSD is
+  a separate matter and not in this round.
+
   What the code adds: the install library makes its calls on Windows
   only, and Linux and macOS install the daemon from packaging files
   (STS-F24). "Through the library" is a third plan on Windows and a unit,
@@ -830,11 +837,18 @@ its own status.
   holder of the seed can make.
 
   STS-F27 is the reading behind the third check, and §4.8 its limits.
-- **STS-Q11 — OPEN — the name of the binary and its words.** For the
-  input grammar round ([`INPUT_GRAMMAR.md`](INPUT_GRAMMAR.md)): the
-  binary's name, its option table, its service words, the three grants'
-  names and the words the wallet uses for the handoff and the stop. A new
-  binary is a new Part there, carried by this lane.
+- **STS-Q11 — the name RULED 2026-12-24, the words OPEN — the name of
+  the binary and its words.**
+
+  **RULED (Rick, 2026-12-24): the binary is `shekyl-stakerd`.** "Staker"
+  stays the word for the person. The runtime directories take that stem
+  (§3).
+
+  Open, for the input grammar round
+  ([`INPUT_GRAMMAR.md`](INPUT_GRAMMAR.md)): its option table, its service
+  words, the three grants' names and the words the wallet uses for the
+  handoff and the stop. A new binary is a new Part there, carried by this
+  lane.
 - **STS-Q12 — RULED 2026-12-23 — the returned bond.** STS-F10: a release
   that pays persona keys returns the bond to keys the service holds.
 
@@ -1074,7 +1088,7 @@ first three, which touch none of the wallet's owners.
 | 2. Registered exit outputs. The DRS lane's; the chain forge lane forges Chain L after it | §7's consensus change, in its own PR after its own design round: wire, record, schema version, the release's rule, every producer, Chain L forged again | The consensus conformance suite, the forged chains, the schema snapshot gate |
 | 3. A channel server any program can take | The listener, the enrolment store and the session index out of the daemon's crate; grants as a vocabulary the server supplies. The daemon moves onto it with no change on the wire | The channel's tests and the daemon's RPC suite, unchanged |
 | 4. The keystore | One encrypted format, and a wrapping-key provider for each platform, after the three measurements of STS-Q7 | The format's vectors; a run on a host of each platform, with and without a TPM, that also shows core dumps off and decrypted key memory locked where the platform allows; a test that after `ADD_ONION` with a key from the keystore Tor's data directory holds no onion key (STS-Q7) |
-| 5. The service's shell | The binary, its account, its install on three platforms, its stop, its runtime directory (§3), its own Tor (the wallet's Tor manager, moved here), its channel listener with three grants, the check of a signed stop (STS-Q16), and its words (STS-Q11) | The launch-recipe gate; an install, a reboot and a failed exit on a host of each platform |
+| 5. The service's shell | The binary, its account, its install on Linux, macOS, Windows and FreeBSD, its stop, its runtime directory (§3), its own Tor (the wallet's Tor manager, moved here), its channel listener with three grants, the check of a signed stop (STS-Q16), and its words (STS-Q11) | The launch-recipe gate; an install, a reboot and a failed exit on a host of each platform |
 | 6. Personas in the service | The stake engine, the persona scan, the body store, the gather, the plan, the post, the claims and the release, run from the keystore. Every owed claim before the release (STS-Q14). The no-bond transfer to the exit keys, and the stop and transfer of a fully slashed persona (STS-Q15) | The stake engine's suite moved with it; the local Chain L walk through the service; a regtest that slashes a real persona |
 | 7. The wallet's side | The handoff and its record, the signed stop, the funding from the service's shard list, the check of the posted hash, the exit-key scan and the drain from the exit keys. In the same change, the wallet's own staking paths, its unit and its two options go, and so does the wallet's Tor manager: it existed so that the wallet could serve shards, and it moves to the service (Rick, 2026-12-23) | The wallet's suite; the local walk end to end with no state made by hand |
 | 8. Reading staking state | `staking_info` and the alarms over the channel, for the CLI and, in a paired change, the graphical wallet | The wallet RPC contract's tests; the graphical wallet's |
