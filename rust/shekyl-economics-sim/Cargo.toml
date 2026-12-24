@@ -8,6 +8,7 @@ repository.workspace = true
 description = "Economics simulation harness: scenario folds and instruments over the production economics crates"
 
 [dependencies]
+shekyl-staking-sim = { path = "../shekyl-staking-sim", default-features = false }
 shekyl-economics = { path = "../shekyl-economics" }
 # `AtomicUnits`, the operand type of `CirculatingSupply::derive` — the one
 # owner of the net supply the burn reads (ECONOMICS_SIM_PRODUCTION_REBASE.md

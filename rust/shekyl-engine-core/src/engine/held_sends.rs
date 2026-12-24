@@ -57,6 +57,10 @@ pub enum UnheldSend {
     /// The user abandoned the send, its locks are released, and its inputs
     /// are still unspent.
     Abandoned,
+    /// The wallet stopped watching the send with no evidence either way:
+    /// the coins it spent are out of the wallet's view. The sentence does
+    /// not say the send failed, because it may have been mined.
+    OutOfView,
     /// The submit has not named a verdict. The row is `Dispatched` with no
     /// lock yet.
     Pending,
@@ -78,40 +82,80 @@ impl UnheldSend {
                 "this send can no longer confirm, and its outputs are not available to send"
             }
             Self::Abandoned => "this send was given up and its funds are free",
+            Self::OutOfView => {
+                "this wallet can no longer see the coins this send spent, so it cannot tell \
+                 whether the send confirmed — ask the recipient before you pay again"
+            }
             Self::Pending => "this send is still being submitted — wait for it to finish",
         }
     }
 }
 
+/// What the ledger holds of the inputs a send carries.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CarriedInputs {
+    /// Every carried input is an unspent output in the ledger.
+    Free,
+    /// The ledger holds none of them: the wallet cannot see whether they
+    /// were spent.
+    OutOfView,
+    /// Anything else: one is spent, or only some are in the ledger, or the
+    /// row carries none. An empty input list claims nothing.
+    Taken,
+}
+
 /// The standing of a journal row that is not in the held projection.
 ///
-/// `inputs_free` is whether every carried input is still an unspent
-/// output in the ledger. The sentence claims the money is available only
-/// then: a terminal refusal of a double-spend, and a release whose outputs
-/// the scan has spent or dropped, are [`UnheldSend::Unavailable`].
-pub(crate) fn unheld_standing(state: SendState, inputs_free: bool) -> UnheldSend {
-    match state {
-        SendState::Confirmed { .. } => UnheldSend::Confirmed,
-        SendState::Dispatched => UnheldSend::Pending,
-        SendState::PresumedDead | SendState::TerminalRejected | SendState::Abandoned
-            if !inputs_free =>
-        {
-            UnheldSend::Unavailable
+/// The sentence claims the money is available only when the inputs are
+/// [`CarriedInputs::Free`]: a terminal refusal of a double-spend, and a
+/// release whose outputs the scan has spent, are
+/// [`UnheldSend::Unavailable`]. That sentence also says the send can no
+/// longer confirm. A release and a refusal are evidence of that whatever
+/// the ledger holds now. An abandon is not evidence either. The
+/// reconciler writes `OutOfView { Abandoned }` when an abandoned send's
+/// coins leave view, and the `OutOfView` arm reports that. The
+/// `(Abandoned, OutOfView)` arm is that same transition read before the
+/// write: a torn read must not say the send can no longer confirm.
+pub(crate) fn unheld_standing(state: SendState, inputs: CarriedInputs) -> UnheldSend {
+    match (state, inputs) {
+        (SendState::Confirmed { .. }, _) => UnheldSend::Confirmed,
+        (SendState::Dispatched, _) => UnheldSend::Pending,
+        // Whatever its inputs: "can no longer confirm" is not known of it.
+        (SendState::OutOfView { .. }, _) | (SendState::Abandoned, CarriedInputs::OutOfView) => {
+            UnheldSend::OutOfView
         }
-        SendState::PresumedDead | SendState::TerminalRejected => UnheldSend::Released,
-        SendState::Abandoned => UnheldSend::Abandoned,
+        (SendState::PresumedDead | SendState::TerminalRejected, CarriedInputs::Free) => {
+            UnheldSend::Released
+        }
+        (SendState::Abandoned, CarriedInputs::Free) => UnheldSend::Abandoned,
+        (
+            SendState::PresumedDead | SendState::TerminalRejected,
+            CarriedInputs::Taken | CarriedInputs::OutOfView,
+        )
+        | (SendState::Abandoned, CarriedInputs::Taken) => UnheldSend::Unavailable,
     }
 }
 
-/// Whether every input `row` carries is still an unspent output. An empty
-/// input list claims nothing, so it is not free.
-pub(crate) fn carried_inputs_free(row: &SendRecord, transfers: &[TransferDetails]) -> bool {
-    !row.inputs.is_empty()
-        && row.inputs.iter().all(|input| {
-            transfers
-                .iter()
-                .any(|output| output.global_output_index.to_raw() == input.gindex && !output.spent)
-        })
+/// What the ledger holds of the inputs `row` carries.
+pub(crate) fn carried_inputs(row: &SendRecord, transfers: &[TransferDetails]) -> CarriedInputs {
+    let held = |gindex: u64| {
+        transfers
+            .iter()
+            .find(|output| output.global_output_index.to_raw() == gindex)
+    };
+    if row.inputs.is_empty() {
+        CarriedInputs::Taken
+    } else if row.inputs.iter().all(|input| held(input.gindex).is_none()) {
+        CarriedInputs::OutOfView
+    } else if row
+        .inputs
+        .iter()
+        .all(|input| held(input.gindex).is_some_and(|output| !output.spent))
+    {
+        CarriedInputs::Free
+    } else {
+        CarriedInputs::Taken
+    }
 }
 
 impl std::fmt::Display for UnheldSend {
@@ -468,20 +512,65 @@ mod tests {
     #[test]
     fn a_refused_send_whose_outputs_are_spent_does_not_say_the_funds_are_free() {
         use shekyl_engine_state::SendState;
-        let spent = unheld_standing(SendState::TerminalRejected, false);
+        let spent = unheld_standing(SendState::TerminalRejected, CarriedInputs::Taken);
         assert_eq!(spent, UnheldSend::Unavailable);
         assert!(!spent.words().contains("funds are free"));
         assert_eq!(
-            unheld_standing(SendState::TerminalRejected, true),
+            unheld_standing(SendState::TerminalRejected, CarriedInputs::Free),
             UnheldSend::Released
         );
         assert_eq!(
-            unheld_standing(SendState::PresumedDead, true),
+            unheld_standing(SendState::PresumedDead, CarriedInputs::Free),
             UnheldSend::Released
         );
         assert_eq!(
-            unheld_standing(SendState::PresumedDead, false),
+            unheld_standing(SendState::PresumedDead, CarriedInputs::Taken),
             UnheldSend::Unavailable
+        );
+        // A release is evidence, so inputs that later left view do not
+        // turn it into "cannot tell".
+        assert_eq!(
+            unheld_standing(SendState::PresumedDead, CarriedInputs::OutOfView),
+            UnheldSend::Unavailable
+        );
+    }
+
+    /// A send the wallet stopped watching is neither released nor
+    /// unavailable: the wallet does not know. Its words tell the user to
+    /// ask the recipient, and never say the send failed or the funds are
+    /// free. Red edit: fold `OutOfView` into the `PresumedDead` arm, and
+    /// the wallet tells a user whose payment may have arrived to send it
+    /// again.
+    #[test]
+    fn a_send_out_of_view_says_to_ask_the_recipient() {
+        use shekyl_engine_state::{SendState, WatchOrigin};
+        for origin in [WatchOrigin::Dispatched, WatchOrigin::Abandoned] {
+            for inputs in [
+                CarriedInputs::Free,
+                CarriedInputs::Taken,
+                CarriedInputs::OutOfView,
+            ] {
+                let standing = unheld_standing(SendState::OutOfView { origin }, inputs);
+                assert_eq!(standing, UnheldSend::OutOfView);
+                let words = standing.words();
+                assert!(words.contains("ask the recipient before you pay again"));
+                assert!(!words.contains("funds are free"));
+                assert!(!words.contains("can no longer confirm"));
+            }
+        }
+        // The same transition, read before the reconciler writes
+        // `OutOfView { Abandoned }`. "can no longer confirm" would be a guess.
+        assert_eq!(
+            unheld_standing(SendState::Abandoned, CarriedInputs::OutOfView),
+            UnheldSend::OutOfView
+        );
+        assert_eq!(
+            unheld_standing(SendState::Abandoned, CarriedInputs::Taken),
+            UnheldSend::Unavailable
+        );
+        assert_eq!(
+            unheld_standing(SendState::Abandoned, CarriedInputs::Free),
+            UnheldSend::Abandoned
         );
     }
 }

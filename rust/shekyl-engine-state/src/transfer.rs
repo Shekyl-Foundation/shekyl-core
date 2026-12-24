@@ -84,9 +84,12 @@ pub fn eligible_height(block_height: BlockHeight, additional_timelock: Timelock)
 /// - **Confirmed-present:** refresh marks the transfer `spent`; every
 ///   consumer checks `spent` before the lock map.
 /// - **Confirmed-absent:** the journal row's `lock_baseline` is cleared
-///   (via `mark_presumed_dead` — the watchdog's horizon, or the
-///   reconciler's evidence-bound release); derivation drops the inputs.
-///   Release is not rebuild authorization (§2.6 invariant 3).
+///   by `mark_presumed_dead` (the watchdog's horizon, or the reconciler
+///   when another transaction spent a carried input) or by
+///   `mark_out_of_view` (the ledger holds none of the coins). A later
+///   scan that sees the coins calls `note_inputs_visible` and puts the
+///   baseline back. Derivation drops the inputs while the baseline is
+///   clear. Release is not rebuild authorization (§2.6 invariant 3).
 ///
 /// **No [`Zeroize`] impl, deliberately** (rule 35): both fields are
 /// public chain facts (a canonical txid and a block height), and the
