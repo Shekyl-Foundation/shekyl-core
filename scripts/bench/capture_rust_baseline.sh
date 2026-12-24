@@ -181,7 +181,10 @@ NIGHTLY_BENCHES=(
 #             `[[gated_row]]` spells it. A pull request's capture passes
 #             the rows whose path sets its change can reach
 #             (`scripts/ci/change_scope.py`, `bench_rows`); the push to
-#             `dev` captures all.
+#             `dev` passes `all`, and the envelope then names every row of
+#             the set. A row that is no longer in the set is not in that
+#             list, so compare treats it as out of scope rather than as a
+#             measurement the run dropped.
 #
 # A name that is not a row of the set is an error, not a row skipped: a
 # typo would otherwise capture nothing and compare clean. So is a
@@ -205,7 +208,13 @@ row_id() {
 SELECTED=()
 if [[ "${BENCH_ROWS}" == "all" ]]; then
   SELECTED=("${SET_ROWS[@]}")
-  CAPTURED_ROWS="all"
+  # Name the rows this run selected. The token `all` would tell compare
+  # that every baseline row was attempted, so retiring a row from the set
+  # would read as a dropped measurement.
+  CAPTURED_ROWS=""
+  for row in "${SELECTED[@]}"; do
+    CAPTURED_ROWS="${CAPTURED_ROWS:+${CAPTURED_ROWS} }$(row_id "${row}")"
+  done
 else
   CAPTURED_ROWS=""
   for want in ${BENCH_ROWS}; do
@@ -524,11 +533,9 @@ if zero_entries and not allow_zero:
     flake_path = pathlib.Path(str(out_json) + ".flake.json")
     flake_envelope = {
         "schema_version": "shekyl_rust_v0",
-    # `all`, or the `<crate>::<gungraun-target>` rows this run captured.
-    # `compare.py` reads it: a baseline row outside a scoped capture is
-    # out of scope, not deleted.
-    "bench_set": os.environ["BENCH_SET"],
-    "captured_rows": captured_rows,
+        # The `<crate>::<gungraun-target>` rows this run selected.
+        # `compare.py` reads it: a baseline row outside that list is out of
+        # scope, not a measurement the run dropped.
         "bench_set": os.environ["BENCH_SET"],
         "captured_rows": captured_rows,
         "captured_on": {
@@ -599,9 +606,9 @@ if zero_entries and allow_zero:
 
 envelope = {
     "schema_version": "shekyl_rust_v0",
-    # `all`, or the `<crate>::<gungraun-target>` rows this run captured.
-    # `compare.py` reads it: a baseline row outside a scoped capture is
-    # out of scope, not deleted.
+    # The `<crate>::<gungraun-target>` rows this run selected.
+    # `compare.py` reads it: a baseline row outside that list is out of
+    # scope, not a measurement the run dropped.
     "bench_set": os.environ["BENCH_SET"],
     "captured_rows": captured_rows,
     "captured_on": {
