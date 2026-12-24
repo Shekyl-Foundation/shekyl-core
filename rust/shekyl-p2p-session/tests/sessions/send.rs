@@ -8,11 +8,14 @@
 
 use std::time::Duration;
 
-use crate::common::{inbound_clearnet, kind, second_before, timed_sync_response, Rig, Settings};
+use crate::common::{
+    inbound_clearnet, kind, request_headers, second_before, timed_sync_response, Event, Rig,
+    Settings,
+};
 use crate::session_test;
-use shekyl_levin::NewTransactions;
+use shekyl_levin::{BlockCompleteEntry, NewCompactBlock, NewTransactions};
 use shekyl_link::{cells_for, total_deadline, Declared, PLACES_A_COMMAND};
-use shekyl_p2p_session::{CloseKind, Command, Intervals, Notice, SendRefused};
+use shekyl_p2p_session::{CloseKind, Command, Intervals, Notice, Reply, SendRefused, SyncInbound};
 
 /// A fluff notice (2002) carrying one transaction of `bytes` bytes.
 fn notice(bytes: usize, tag: u8) -> Notice {
@@ -207,3 +210,87 @@ session_test!(bytes_held_by_this_nodes_own_limiter_are_not_late, async {
     let (_, end) = rig.closed(wire.id).await;
     assert_eq!(kind(end), CloseKind::SendStalled);
 });
+
+// Two nodes on cells: a transaction relayed while a block and a reply
+// are both part sent arrives without waiting for either to finish
+// (`WSZ-7`: open messages take turns, a cell each). The block and the
+// reply are 60 kB each, about sixty cells; the transaction is one cell,
+// and the far side has it whole within a few cells of its hand-over,
+// with most of both large messages still to come. Both then arrive
+// whole.
+//
+// Red edit: send whole. In `Sender::poll`, give the next cell to the
+// message that had the last one until it has ended. The transaction
+// arrives after the block and the reply.
+session_test!(
+    a_transaction_does_not_wait_for_a_block_or_a_reply_to_finish,
+    async {
+        const LARGE: usize = 60_000;
+        let mut rig = Rig::new(Settings::default());
+        let (mut wire, _gap) = rig.accept(inbound_clearnet(45));
+        let session = rig.establish_inbound(&mut wire).await;
+
+        let block = Notice::NewCompactBlock(NewCompactBlock {
+            b: BlockCompleteEntry {
+                pruned: false,
+                block: vec![7; LARGE],
+                block_weight: 0,
+                txs: Vec::new(),
+                bundle_references: Vec::new(),
+            },
+            current_blockchain_height: 1,
+        });
+        session.send(&block).expect("taken");
+        let (id, cells) = request_headers();
+        wire.inject(cells).await;
+        let Event::Sync(_, _, taken, SyncInbound::RequestHeaders(asked, _)) = rig.event().await
+        else {
+            panic!("2011 to the sync owner");
+        };
+        let answer = Reply::Headers(shekyl_levin::ResponseHeaders {
+            blobs: vec![vec![9; LARGE]],
+            tip_work: 0,
+            more: false,
+        })
+        .encode()
+        .expect("encodes");
+        session.reply(asked, &answer).expect("taken");
+        drop(taken);
+        // Both are open and part sent.
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        assert!(wire.read_now().is_empty(), "neither is whole yet");
+        let before = wire.pushes().len();
+        assert!(before >= 2, "cells of both have left: {before}");
+
+        session.send(&notice(8, 1)).expect("taken");
+        let heard = wire.read().await;
+        assert_eq!(
+            heard.command,
+            Command::NewTransactions,
+            "the transaction is the first whole message"
+        );
+        let waited = wire.pushes().len() - before;
+        assert!(
+            waited < cells_for(LARGE) / 2,
+            "the transaction waited {waited} cells of {} a large message",
+            cells_for(LARGE)
+        );
+
+        let mut rest = vec![wire.read().await, wire.read().await];
+        rest.sort_by_key(|heard| heard.reply);
+        assert_eq!(
+            (rest[0].command, rest[0].payload.len() >= LARGE),
+            (Command::NewCompactBlock, true)
+        );
+        assert_eq!(
+            (
+                rest[1].command,
+                rest[1].reply,
+                rest[1].id,
+                rest[1].payload.len() >= LARGE
+            ),
+            (Command::ResponseHeaders, true, id, true)
+        );
+        assert_eq!(rig.layer.len(), 1);
+    }
+);
