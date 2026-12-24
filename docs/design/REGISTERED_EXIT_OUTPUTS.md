@@ -8,7 +8,7 @@ built.
 
 **Ground:** every code anchor was read at `dev` `27eca1d13c`. Anchors in
 `shekyl-crypto-pq`'s `exit_outputs` and `archival_p` additions are read
-at #2032's head `e4201fb019`, which is not merged. Where §7 and the code
+at #2032's heads `e4201fb019` and `877255f004`, which are not merged. Where §7 and the code
 disagree, the code wins, and §6 lists each place.
 
 **Identifier family:** `REO-` (registered here and in
@@ -58,8 +58,9 @@ written by `join` alone and never by an update. The codec writes it,
 `SCHEMA_VERSION` goes to 37, and `bond_record.snap` changes with it
 (rule 142). `ExitOutputsHash` lives in `shekyl-types`, beside the record:
 `shekyl-types` and `shekyl-store-codec` cannot depend on
-`shekyl-crypto-pq`, which depends on `shekyl-types` (rule 118). #2032 is
-asked to define it there.
+`shekyl-crypto-pq`, which depends on `shekyl-types` (rule 118). #2032
+defines it there, at `877255f004`: `shekyl_types::ExitOutputsHash`, a
+`hash32!` word at the crate root, which `exit_outputs_hash` returns.
 
 **REO-D3: one new rule, its own census row.** A release whose two
 outputs do not hash to its record's `exit_outputs` is refused, under a
