@@ -1,0 +1,145 @@
+# Registered exit outputs: the release pays only the wallet's own outputs
+
+**Status:** OPEN, Round 0 (posed 2026-12-24). The design round for
+[`STAKING_SERVICE.md`](STAKING_SERVICE.md) §7, which Rick gave the DRS
+lane on 2026-12-23. STS-Q12 rules *what* this does; this document
+proposes *how*, and nothing here is ruled. REO-Q1 is open. Nothing is
+built.
+
+**Ground:** every code anchor was read at `dev` `27eca1d13c`. Anchors in
+`shekyl-crypto-pq`'s `exit_outputs` and `archival_p` additions are read
+at #2032's head `e4201fb019`, which is not merged. Where §7 and the code
+disagree, the code wins, and §6 lists each place.
+
+**Identifier family:** `REO-` (registered here and in
+[`IMPLEMENTATION_INDEX.md`](IMPLEMENTATION_INDEX.md) §2 at birth, rule
+194). `REO-D#` is a design decision, `REO-T#` an attacker objective,
+`REO-Q#` a question for Rick.
+
+## 1. What it is for
+
+A staking service holds a persona's keys, `bond_spend_sk` included, so it
+can sign the persona's release (STAKING_SERVICE.md §4.1). Without this
+change the release may pay any two outputs, and the service, or whoever
+holds its keys, can take the bond. With it, the join registers a 32-byte
+hash of the release's two outputs as the wallet built them ahead
+(STS-F17), and consensus refuses a release whose outputs do not hash to
+it. The service can still release early, which pays the wallet's exit
+keys. It can no longer pay anyone else.
+
+## 2. The audit (rule 126 A2)
+
+| Surface | Today, at `27eca1d13c` | What changes |
+| --- | --- | --- |
+| The post on the wire | `BondPost` and `BondPostKind::JoinMarket{bond_spend_pk, receipt_sign_pk, endpoint}`, `rust/shekyl-wire/src/transaction.rs:650-704`; write, read, validate `:707-820`; `bond_post_input_len` measures the writer `:823-864`. No version byte: the discriminants are `post_kind` and `holdings_kind`, `:101-128` | REO-D1 |
+| The post's second codec | `ArchivalBondPostVin`, `rust/shekyl-archival-retention/src/bond_wire.rs:199-211`, `join_market :354`, `write :461-485`, `read_payload :493-538`; joined to the wire post by `retention_vin`, `rust/shekyl-chain-rules/src/rules/tx_bond.rs:625-681`, and `bond_post_input`, `rust/shekyl-archival-bond-builder/src/wire_input.rs:24-65` | REO-D1 |
+| Length formulas | `release_input_len`, `rust/shekyl-wire/src/transaction/weight.rs:690-713`; `join_market_input_len`, `rust/shekyl-engine-core/src/engine/p_lane_fee.rs:356-378`; `PERSONA_POST_WEIGHT`, `rust/shekyl-chain-forge/executor/posts.rs:39-41` | REO-D1 |
+| The record | `BondRecord`, `rust/shekyl-types/src/archival/bond.rs:321-387`; codec `rust/shekyl-store-codec/src/archival.rs:27-230`; `SCHEMA_VERSION = 36`, `rust/shekyl-chain-store/src/codec/schema_version.rs:428`; snapshot `rust/shekyl-chain-store/schemas/bond_record.snap` | REO-D2 |
+| Who writes the record | Only `join` inserts it, `rust/shekyl-chain-rules/src/archival/inputs.rs:62-122`, and refuses a persona that already has one (SI-19, `:79-82`). `release` `:126-177` and `reinstate` `:179-` update it in place. `RecordWriteKind` has Insert and Update and no delete, `archival/delta.rs:254-263` | REO-D2, REO-T2, REO-T5 |
+| The release's judge | `judge_release(view, rule_set, arm, pqc_auths, input, locus)`, `tx_bond.rs:417-452`, reads the record, the cold-authority pin (J13) and the release terms (J16), and not the transaction. `judge_bond_post` holds `cx.tx`, `tx_bond.rs:275-318`. `judge_against` has the network, `rust/shekyl-chain-rules/src/lone.rs:273-291`, `validate.rs:794-875` | REO-D3 |
+| What the judge may assume | `tx_form` runs before `tx_against`, `validate.rs:691-741`: H21 holds a release to two spends and two outputs, `rules/tx.rs:801-809`; I19 holds `extra` to one `0x06` field of `1120·n` bytes and one `0x07` field of `64·n`, every leaf point canonical, `rules/tx_extra.rs:52-89` | REO-D3 |
+| The outputs' fields | Output `key`, `view_tag`, `transaction.rs:875-890`; `CtBase{enc_amounts, enc_labels, commitments}`, `:933-947`; `pqc_kem_per_output`, `pqc_leaf_entries_per_output`, `rust/shekyl-wire/src/tx_extra/mod.rs:443-467` | REO-D3 |
+| The hash | `exit_outputs_hash(&NetworkId, &[AmountFreeOutput; 2])` over each output's key, view tag, amount tag byte, encrypted label, KEM ciphertext and whole `0x07` entry; `RELEASE_EXIT_OUTPUTS`, `shekyl-crypto-pq/src/exit_outputs.rs:50-174` (#2032) | REO-D3, REO-D7 |
+| Producers | Wallet join `rust/shekyl-engine-core/src/engine/stake_engine/bond.rs:83-201`; wallet release `stake_engine/release.rs:253-420`, today with a random `TxKey`, `stake_engine/bond_post_assemble.rs:103-104`; harness `rust/shekyl-harness-spender/src/persona.rs:181-311`; rules fixture `rust/shekyl-chain-rules/src/harness/fixture/archival.rs:263-293`; the forge, `rust/shekyl-chain-forge/executor/mod.rs:1231-1269`, `executor/posts.rs:241-310` | REO-D4 |
+| Chains and vectors that carry a join | Chain L and Chain M (hosted, `rust/shekyl-chain-forge/chains/hosted.toml:82-128`, fetched by CI, `.github/workflows/build.yml:603`, read by `shekyl-chain-ingest`'s `chain_l` tests); the small chain and the producer plan (`plans/small.toml:60-61`, `plans/producer.toml:46-47`); the bond-post vector `rust/shekyl-chain-ingest/tests/vectors/bond-post/`; the bench corpora `block_path_bond_post_{unit,full}.corpus` | REO-D5 |
+
+## 3. The design
+
+**REO-D1: the JoinMarket post carries the hash.** `BondPostKind::JoinMarket`
+gains `exit_outputs: ExitOutputsHash`, 32 bytes after `endpoint`, in
+both codecs and every length formula. §7 says "every post of every kind
+of bond"; market and complete-tree are the two holdings of the one
+JoinMarket post (`transaction.rs:579-648`), and only the join writes the
+record, so this is that rule and no narrower. Release and reinstate posts
+carry nothing new.
+
+**REO-D2: the record keeps it.** `BondRecord` gains `exit_outputs`,
+written by `join` alone and never by an update. The codec writes it,
+`SCHEMA_VERSION` goes to 37, and `bond_record.snap` changes with it
+(rule 142). `ExitOutputsHash` lives in `shekyl-types`, beside the record:
+`shekyl-types` and `shekyl-store-codec` cannot depend on
+`shekyl-crypto-pq`, which depends on `shekyl-types` (rule 118). #2032 is
+asked to define it there.
+
+**REO-D3: one new rule, its own census row.** A release whose two
+outputs do not hash to its record's `exit_outputs` is refused, under a
+new row (CEN-J38 at this pin), after J13 and J16 so their refusals keep
+their names. It is not folded into J16: a release that is on time and
+pays the wrong outputs is a different failure. `judge_release` gains the
+transaction and the network from `judge_bond_post`. It builds the two
+`AmountFreeOutput`s from the outputs, `CtBase`'s encrypted amounts and
+labels, and `extra`'s `0x06` and `0x07` fields, and refuses, never
+indexes, if any is missing (rule 44), though H21 and I19 have already
+held the shape on both paths.
+
+**REO-D4: every producer builds the release ahead.** The wallet derives
+the exit keys and the release key (`derive_exit_keys`,
+`derive_release_tx_key_seed`, `TxKey::from_release_seed`), computes the
+hash with `release_outputs_ahead` before the join, and puts it in the
+post. The release is built under that same transaction key, so its
+outputs are the registered ones. The harness, the rules fixture and the
+forge do the same.
+
+**REO-D5: the chains are forged again inside this PR.** A join is 32
+bytes longer, so Chain L and Chain M no longer parse under the new code.
+As in #1908, which pinned Chain L at its own commit (`eed474564f`), the
+chain forge lane forges both from this branch and the PR pins their new
+digests. §7's "after the DRS lane's PR" becomes "from its branch". The
+small chain, the producer plan, the bond-post vector and the bench
+corpora are in-tree and regenerate in the PR.
+
+**REO-D6: a release key is used once.** The release key is per slot
+(`derive_release_tx_key_seed(master_seed, net, p_slot)`). Consensus
+already holds a persona to one join (SI-19) and one release (the debit
+must equal the record's total, and a released record's total is zero,
+`release_connect`'s `DebitZero`), and keeps the record for good. So the
+same outputs, R and key images cannot reach the chain twice.
+
+**REO-D7: the hash covers the amount-free fields.** It covers each
+output's key, view tag, amount tag byte, encrypted label, KEM ciphertext
+and whole `0x07` entry, because a release that keeps the keys and
+publishes another leaf would leave the exit keys unable to spend (the
+spend opens the leaf, not the key). It does not cover R, the commitments
+or the eight encrypted amount bytes: they take the amount, which the fee
+sets (STS-F17). OKC-Q1 keeps the `0x07` entry at 64 bytes, so the
+claim-key anchor changes what the entry commits to and not what this
+hash binds.
+
+## 4. Attacker objectives (rule 126 A3)
+
+- **REO-T1, the service pays itself.** Closed by REO-D3: any other
+  output key, label, ciphertext or leaf changes the hash.
+- **REO-T2, the service registers its own hash.** Before the post the
+  hash is the service's to write, and that window is ruled accepted
+  (STS-F26). After it, no arm writes the field again (REO-D2), so it
+  cannot be replaced. The wallet's bond watch checks the posted hash and
+  raises the alarm.
+- **REO-T3, the service publishes the honest keys with another leaf.**
+  Closed by REO-D7.
+- **REO-T4, the service burns the bond.** Open: REO-Q1.
+- **REO-T5, one release key twice.** Closed by REO-D6.
+- **REO-T6, a malformed release reaches the new rule.** It is refused,
+  never indexed or unwrapped (REO-D3, rule 44).
+
+## 5. Questions for Rick
+
+- **REO-Q1, a release with wrong amounts.** The hash leaves out the
+  commitments and the encrypted amounts. A release that pays the
+  registered outputs with a commitment the wallet cannot open, or an
+  encrypted amount that does not decrypt to it, passes consensus, and the
+  wallet's scan refuses the output. That burns the whole bond and takes
+  none of it. Whoever holds the service's keys can do it, as they can
+  stop serving to have the bond slashed (§4.1).
+- **REO-Q2, a release rebuilt under the same key.** Open with Rick from
+  the staking service lane. Two commitments under one mask disclose the
+  difference of the amounts.
+
+## 6. Where §7 and the code disagree
+
+- §7: "every post of every kind of bond". The code has one post kind
+  that writes the record, JoinMarket, with two holdings (REO-D1).
+- §7: "the hash of its two output keys". The hash covers every
+  amount-free field (REO-D7; the staking service lane is amending §7 in
+  #2032).
+- §7: Chain L "after the DRS lane's PR". CI replays it, so it is forged
+  from the PR's branch (REO-D5).
