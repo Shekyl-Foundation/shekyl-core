@@ -1,0 +1,7 @@
+Microsoft Windows NT 10.0.22631.0 AMD64 pwsh 7.6.11 .NET 10.0.16 AF_UNIX
+start 2026-12-24T04:03:08Z
+unix, a peer reading at the slowest pace served:
+  sender SO_SNDBUF=65536 (set ok); peer SO_RCVBUF=65536
+  fill accepted 131072
+  240 s at 5,000 B/s: the peer read 1200000; the sender was given room 18 times and sent 1179648; longest stretch with no room 13.2 s (the stall bound is 30 s)
+end 2026-12-24T04:07:08Z

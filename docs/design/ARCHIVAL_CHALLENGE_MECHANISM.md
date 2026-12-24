@@ -1818,6 +1818,44 @@ against these.
    the witness leg (fetch the whole shard over the rendezvous, verify) was the
    other half; W₂ was then a rig measurement and is now ruled (§9.7 item 6a).
 
+### 9.6.1 The serving host's hard invariants (recorded 2026-12-24)
+
+The SP-T3 spike's brief (August 2026) gave the serving path eight hard
+invariants. Code comments have cited them by number since; the list was
+never in the repository. Rick gave it on 2026-12-23 and ruled where it
+is kept: here, beside the custody boundary (item 1 above), under the
+original numbers, so that a comment's number means what it always did.
+Code comments that say "hard invariant N" cite this section.
+
+| No. | Status | Invariant |
+| --- | --- | --- |
+| 1 | RETIRED | Applied only to the spike. The number is not reused |
+| 2 | IN FORCE | The onion key is derived from the seed and never written; any other secret at rest is encrypted (`STS-Q7`) |
+| 3 | IN FORCE | No `Detach`: the onion is never detached from the control connection that made it. The flag does not exist in `OnionFlags` |
+| 4 | IN FORCE | Only the owner can reach the serve target |
+| 5 | IN FORCE | Never logged: the onion `ServiceID`, the SOCKS username, circuit IDs, request paths, peer addresses, the server's per-request timings |
+| 6 | RETIRED | Applied only to the spike. The number is not reused |
+| 7 | IN FORCE | Two personas are indistinguishable to a client at the header, timing-shape and error-response level |
+| 8 | RETIRED | A repository rule, not an invariant of the serving path. The number is not reused |
+
+**Invariant 4, as built today.** The serve target is a TCP port on
+loopback, which keeps it off every routable interface and does not keep
+other local accounts out. [`SERVE_TARGET_SOCKET.md`](SERVE_TARGET_SOCKET.md)
+(`SH-4`, PROPOSED) is the change that makes the invariant true as
+worded; until it is built the code comments say "for a TCP target,
+loopback".
+
+**Invariant 2, checked against the service keystore (2026-12-24).** With
+the wallet as host, the first clause holds: the wallet derives the
+expanded onion identity and hands it to Tor, and the persona bundle is
+not persisted (`STAKING_SERVICE.md` `STS-F9`). Under the staking service
+it does not hold as worded: the service has no seed, so it cannot derive
+the key, and it keeps the persona bundle, the onion keypair in it
+(`STS-F2`'s table), in its keystore, encrypted (`STS-Q7`, and §3's
+amendment of `STS-F9`). The second clause holds there. The first clause
+is put to Rick before the service's keystore is built; this row is not
+reworded here.
+
 ## 9.7 The composition slice (SH-1, landed 2026-08-12)
 
 §9.5 item 3's "lifecycle wiring" and §9.6 items 1/4 land together in

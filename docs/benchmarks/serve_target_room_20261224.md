@@ -67,7 +67,7 @@ with their outputs and a `SHA256SUMS`:
 
 | Hop | Linux: longest stretch with no room | macOS | Windows |
 | --- | --- | --- | --- |
-| Unix socket | 26.2 s | 11.9 s | not run |
+| Unix socket | 26.2 s | 11.9 s | 13.2 s |
 | TCP loopback | 25.7 s | **104.6 s** | **213.8 s** |
 
 The stall bound is 30 s. Over TCP the sender went 104.6 s without room on
@@ -108,6 +108,18 @@ The peer's receive buffer as each system reported it: over the Unix
 socket 212,992 on Linux and 8,192 on macOS; over TCP 131,072 on Linux and
 408,300 on macOS.
 
+**Windows over a Unix socket** (`room-unix-windows.txt`; 04:03:08Z to
+04:07:08Z). Python on Windows has no Unix socket family, so the paced
+part of `sndroom3.py` was ported to PowerShell 7.6.11 on .NET 10.0.16,
+with the same shape: `SO_SNDBUF` 65,536 set on the accepted socket, a
+non-blocking sender of 64 KiB blocks, the peer reading 500 bytes every
+100 ms for 240 s. The fill took 131,072 bytes. The sender was given room
+18 times and sent 1,179,648 bytes, one 65,536-byte block each time, and
+its longest stretch with no room was 13.2 s. The port is
+`unix_room.ps1`; the copy here takes the account's temporary directory
+where the run named its directory outright, and differs in nothing
+else.
+
 Earlier runs on the same Mac, with the first two versions of the probe
 (TCP alone), set the peer's receive buffer three ways: to half of what it
 was given before connecting, as the endpoint's own test does; untouched;
@@ -139,11 +151,11 @@ reason (`SERVE_TARGET_SOCKET.md` §4.3).
 
 ## What the record does not show
 
-- **Windows and a Unix socket.** The pinned Windows Tor, 0.4.9.18, with
-  its network off and nothing listening, answered `250` with a
-  `ServiceID` to `Port=80,unix:<path>` in both path spellings
-  (`onion-reply-windows.txt`). Tor connecting to such a socket, a fetch
-  through it, and the room over a Unix socket on Windows were not run.
+- **Tor connecting to a Unix socket on Windows.** The pinned Windows
+  Tor, 0.4.9.18, with its network off and nothing listening, answered
+  `250` with a `ServiceID` to `Port=80,unix:<path>` in both path
+  spellings (`onion-reply-windows.txt`). Tor connecting to such a socket
+  and a fetch through it were not run.
 - **A real Tor as the peer.** The peer is a script that reads evenly. Tor
   reads as its circuit's windows open. The round's per-system test checks
   the endpoint itself, by bytes read and not by a clock.

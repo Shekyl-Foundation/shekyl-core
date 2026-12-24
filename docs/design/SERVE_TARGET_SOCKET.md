@@ -1,8 +1,12 @@
 # The serve target: a Unix socket between the serving host and its Tor
 
 **Status:** OPEN, Round 0 (rule 126) — PROPOSED 2026-12-24. Rick ruled
-the round's frame on 2026-12-23 (§0.2); every decision below is proposed
-and none is ruled. Five questions are open (§8). Nothing is built.
+the round's frame on 2026-12-23 (§0.2) and its five questions on
+2026-12-23, on the pull request (§8): `SH-Q1`(a), `SH-Q3`, `SH-Q4` and
+`SH-Q5` are RULED; `SH-Q2` and `SH-Q1`(b) wait on the Windows
+measurements, which the pre-flight runs first (§10). `SH-4` to `SH-13`
+are proposed and not ruled. Nothing is built, and nothing is built until
+the pre-flight's results are in (Rick, 2026-12-23).
 
 **Decision authority:** this document proposes; Rick rules.
 
@@ -99,13 +103,13 @@ its proposals:
 | `SH-4` — PROPOSED | On Linux, macOS and FreeBSD the serve target is a Unix stream socket, and the onion's port line names it | §4.1 |
 | `SH-5` — PROPOSED, and in question | Windows keeps TCP loopback as ruled; measured after the ruling, it has the fault too (`SH-Q2`) | §4.2 |
 | `SH-6` — PROPOSED | The socket lives in the host account's runtime directory, never under a data directory, and its path is bounded | §4.3 |
-| `SH-7` — PROPOSED | The socket's name is a hash of the network and the persona's onion address | §4.4 |
+| `SH-7` — PROPOSED; its input RULED (`SH-Q3`) | The socket's name is a hash of the network and the persona's onion address, and exists only in a directory the host has verified | §4.4 |
 | `SH-8` — PROPOSED | A stale socket is replaced; a live one refuses the start; nothing else in the directory is touched | §4.5 |
 | `SH-9` — PROPOSED | No fallback: each way the socket cannot be made is its own start failure | §4.6 |
 | `SH-10` — PROPOSED | The host publishes through the Tor it launched, and the type says so | §4.7 |
-| `SH-11` — PROPOSED | The stall rule is unchanged; the send buffer is set on each accepted socket; the assertion and the tests are restated | §5 |
-| `SH-12` — PROPOSED | The hard invariants are one numbered list in `ARCHIVAL_CHALLENGE_MECHANISM.md` | §6 |
-| `SH-13` — PROPOSED, and in question | The socket helpers move to `shekyl-os-account` (`SH-Q5`) | §4.8 |
+| `SH-11` — PROPOSED; its buffer RULED (`SH-Q4`) | The stall rule is unchanged; `SEND_BUFFER_BYTES` is the effective buffer; the assertion and the tests are restated | §5 |
+| `SH-12` — RULED (`SH-Q1`(a)) and recorded | The hard invariants are one numbered list in `ARCHIVAL_CHALLENGE_MECHANISM.md` §9.6.1 | §6 |
+| `SH-13` — PROPOSED; its crate RULED (`SH-Q5`) | The socket helpers move to a new small crate for the owner-only socket and pipe | §4.8 |
 
 ---
 
@@ -175,7 +179,7 @@ nothing:
 
 | A peer reading 5,000 bytes a second for 240 s: the sender's longest wait for room | Linux | macOS | Windows |
 | --- | --- | --- | --- |
-| Unix socket | 26.2 s | 11.9 s | not run: the probe's Python has no Unix socket there |
+| Unix socket | 26.2 s | 11.9 s | 13.2 s (a port of the probe's paced part to .NET) |
 | TCP loopback | 25.7 s | 104.6 s | 213.8 s |
 
 Over the Unix socket the sender never waited for more than its own buffer
@@ -192,8 +196,9 @@ through the onion returned the socket's bytes on both.
 The pinned Windows Tor also answered `250` to the Unix-socket port line;
 it was not asked to connect to one.
 
-Not measured: a Unix socket on Windows, as Tor's target or for its room
-(`SH-Q2`); FreeBSD; and a real Tor as the slow peer on any system.
+Not measured: Tor connecting to a Unix socket on Windows and a fetch
+through it (`SH-Q2`); FreeBSD; and a real Tor as the slow peer on any
+system.
 
 ---
 
@@ -290,11 +295,25 @@ What the round can say without a ruling:
   reports room to its sender. Those three are the pre-flight's first
   item (§10).
 
-If all three hold, the proposal is that Windows takes §4.1, with a
+**The room is in, and holds** (2026-12-24, the same Windows machine,
+.NET's Unix-socket endpoint): with `SO_SNDBUF` 65,536 set on the accepted
+socket and the peer reading 5,000 bytes a second for 240 s, the sender's
+longest wait for room was 13.2 s, against 213.8 s over TCP there. The
+fill took 131,072 bytes and every later refill exactly 65,536, so the
+kernel's accepted bytes stayed bounded where TCP's reached 2 MB. Tor's
+connect and the fetch are not run yet.
+
+**RULED (Rick, 2026-12-23, `SH-Q2`):** the pre-flight runs Windows first:
+Tor connects to a Unix socket, a fetch arrives through it, room is
+bounded by the sender's buffer, and the kernel's accepted bytes stay
+bounded on that socket. If all hold, Windows takes §4.1 and the frame's
+item 3 is re-ruled. If any fails, the results come back before anything
+is chosen.
+
+If all hold, the proposal is that Windows takes §4.1, with a
 directory under the account's local application data folder guarded by
 its access list as the Windows rendezvous is, and one transport on every
-system. That contradicts the ruled frame's item 3 and is `SH-Q2`. If any
-fails, the choices are the others `SH-Q2` names.
+system.
 
 ### 4.3 `SH-6` — PROPOSED: where the socket lives, and its length
 
@@ -385,8 +404,12 @@ onion address (the 32-byte v3 public key).
   address is public once published. The name is visible only inside a
   directory the host's account alone can read.
 
-The input is this round's choice inside the ruled "a derived hash as
-`RT-O10` does" (`SH-Q3`).
+**RULED (Rick, 2026-12-23, `SH-Q3`):** accepted as proposed, on one
+condition: the derived name exists only inside a directory the host has
+verified is owner-only and unlistable by others, and the host refuses to
+bind anywhere else. So the assertion of §4.3 is not a check beside the
+bind: the bind takes the verified directory as its argument and has no
+form that takes a bare path.
 
 ### 4.5 `SH-8` — PROPOSED: a stale socket, and a live one
 
@@ -465,27 +488,24 @@ Tor it does not launch, and names the account that Tor runs under. The
 reopen then has to say how that account reaches the socket and what that
 does to invariant 4.
 
-### 4.8 `SH-13` — PROPOSED, and in question: where the socket helpers live
+### 4.8 `SH-13` — PROPOSED; its crate RULED: where the socket helpers live
 
 `shekyl-p-serve` needs `bind_owner_only_socket`, `may_replace_socket`
 and the socket-mode constant. They live in `shekyl-rpc-transport`, whose
 other contents are the RPC client's transport. Making the serving
 endpoint depend on the RPC transport to bind a socket would put a
-network client in the serving crate's graph for no reason. The ruled
-frame says they move to a shared crate if they do not fit as written
-(§0.2 item 11), and they do not fit.
+network client in the serving crate's graph for no reason.
 
-The round proposes `shekyl-os-account` as that crate: it already holds
-the directory check the helpers call and the directory's creation. The
-cost is real and is why this is posed (`SH-Q5`): that crate is a leaf
-with no network stack by ruling (2026-11-13, recorded in its manifest),
-the helpers bring `rustix`'s file calls and a connect probe on a Unix
-socket into it, and the GUI wallet builds it. The alternative is a new
-crate that holds only the owner-only socket.
+**RULED (Rick, 2026-12-23, `SH-Q5`):** a new small crate for the
+owner-only socket and pipe: the directory check, the stale-socket check
+and the bind. `shekyl-rpc-transport`'s copy moves into it.
+`shekyl-os-account` stays as ruled, a leaf with no network stack.
 
-Wherever they land, the helpers move unchanged, `shekyl-rpc-transport`'s
-four callers import from the new place, and the move is its own pull
-request with no change of behaviour, before the build.
+The crate is its own pull request (rule 126: a new crate is its own
+change), with no change of behaviour, before the build.
+`shekyl-rpc-transport`'s four callers import from it. Its name and the
+pipe's half are settled in that pull request's own pre-flight, with the
+RPC lane, whose Windows pipe listener is the pipe's first user.
 
 The helpers use blocking calls with a bounded probe, as every listener
 that uses them today does. The endpoint binds once at start.
@@ -499,7 +519,7 @@ that uses them today does. The endpoint binds once at start.
 `WRITE_STALL_TIMEOUT` stays 30 s. `WRITE_TIMEOUT` stays 600 s. The
 slowest pace served stays 5,000 bytes a second.
 
-### 5.2 The send buffer, and the assertion
+### 5.2 The send buffer, and the assertion — RULED (`SH-Q4`)
 
 **Set on each accepted socket.** Over TCP the endpoint sets the size on
 the listener and relies on inheritance. Over the Unix socket it sets
@@ -507,23 +527,24 @@ the listener and relies on inheritance. Over the Unix socket it sets
 is what was measured, and it does not rest on whether a Unix listener's
 size is inherited on each system.
 
-**What the buffer bounds.** Over the Unix socket the sender waits for
-room no longer than its own buffer takes to be read. The assertion
-becomes: the largest buffer any supported system gives for the size
-asked drains inside the stall bound at the slowest pace. Linux gives
-twice the size asked, so the constant assertion is the one the code has,
-`2 × SEND_BUFFER_BYTES ≤ pace × WRITE_STALL_TIMEOUT`, 131,072 against
-150,000. What changes is that it is now sufficient on every Unix system,
-where over TCP it said nothing about the peer.
+**RULED (Rick, 2026-12-23):** `SEND_BUFFER_BYTES` becomes the effective
+buffer, 64 KiB. The size asked for is derived for each platform from
+it: half on Linux, which doubles what is asked (`socket(7)`,
+`SO_SNDBUF`). The assertion is on the effective size:
+`SEND_BUFFER_BYTES ≤ pace × WRITE_STALL_TIMEOUT`, 65,536 against
+150,000. A test reads `SO_SNDBUF` back after binding and fails above
+`SEND_BUFFER_BYTES`.
 
-**The margin.** On Linux the wait is 26.2 s of 30. Asking Linux for half
-the size would give 65,536 bytes and about 13 s, as macOS has. Whether
-to do that is `SH-Q4`: the round proposes no change, and poses it.
+**What the buffer bounds.** Over the Unix socket the sender waits for
+room no longer than its own buffer takes to be read: 65,536 bytes at
+5,000 a second, about 13 s, on every system. Measured at that effective
+size: 11.9 s on macOS and 13.2 s on Windows. Linux was measured at
+131,072, 26.2 s, before this ruling; the build's test is what holds it
+at the new size.
 
 **The comment's limits are restated.** "What it does not bound" in
 `SEND_BUFFER_BYTES`'s comment (the peer's receive buffer) no longer
-applies on Unix and is deleted there. It stays, worded for Windows, for
-the Windows build.
+applies where the target is a Unix socket and is deleted there.
 
 ### 5.3 The endpoint's other claims that named TCP
 
@@ -571,25 +592,25 @@ the Windows build.
 
 ---
 
-## 6. The hard invariants as one list — `SH-12`, PROPOSED
+## 6. The hard invariants as one list — `SH-12`, RULED and recorded
 
-The list is recorded in
+**RULED (Rick, 2026-12-23, `SH-Q1`(a)):** the list's source is the SP-T3
+spike brief's hard invariants (August 2026, eight entries), recorded
+under their original numbers; 1, 6 and 8 are RETIRED.
+
+The list is
 [`ARCHIVAL_CHALLENGE_MECHANISM.md`](ARCHIVAL_CHALLENGE_MECHANISM.md)
-§9.6, beside item 1, the custody boundary. Each code comment that says
-"hard invariant N" cites that section.
+§9.6.1, added in this pull request, and the five code comments that say
+"hard invariant N" cite it. Invariant 4 reads "only the owner can reach
+the serve target"; the comments at its sites say what that means for
+the TCP target the code still has.
 
-Three entries are known from the code and from one commit message:
-
-| No. | Invariant | Source |
-| --- | --- | --- |
-| 3 | The onion is never detached: no `Detach` flag exists | `control/onion.rs:658` |
-| 4 | Only the owner can reach the serve target (was: the serve target is loopback) | `shekyl-p-host/src/host.rs:228`, `:538` |
-| 7 | Two personas are indistinguishable at the header level | commit `b066545e95`, 2026-08-03 |
-
-**Entries 1, 2, 5 and 6 are not in the repository**, in any document or
-at any commit, and this round does not compose them (`SH-Q1`). The list
-is written when its content is given. This pull request adds no list to
-`ARCHIVAL_CHALLENGE_MECHANISM.md`.
+**Invariant 2 was checked against the service keystore, as ruled, and
+does not hold there as worded.** The staking service has no seed and
+keeps the onion keypair in its encrypted keystore, so "derived from the
+seed and never written" is true of the wallet as host and not of the
+service. §9.6.1 records the check. It is put to Rick; it does not bear
+on this round's design.
 
 ---
 
@@ -607,38 +628,31 @@ is written when its content is given. This pull request adds no list to
 
 ---
 
-## 8. Questions
+## 8. Questions, and their rulings
 
-- **`SH-Q1` — OPEN — the invariants list, and invariant 4 on Windows.**
-  (a) What entries 1, 2, 5 and 6 are, and whether the list ends at 7.
-  (b) "Only the owner can reach the serve target" is false on Windows
-  while Windows binds loopback. Either the invariant carries a stated
-  Windows exception with §4.2's reopening criterion, or it is worded so
-  that it is true of both.
-- **`SH-Q2` — OPEN — Windows.** TCP loopback on Windows has the stall
-  fault, measured (§4.2), and keeps the open local port. The pinned
-  Windows Tor takes the Unix-socket port line; the connect, the fetch
-  and the room are not measured. If they hold, the proposal is that
-  Windows takes §4.1 and the frame's "Windows stays on TCP loopback" is
-  re-ruled. If they do not, the choices are: Windows serving
-  ships with the fault as a stated limit and a reopening criterion; or
-  Windows serving is held until Tor has such a target; or a different
-  way for the endpoint to learn that its peer is reading is designed for
-  Windows, which is its own round. The round does not choose among
-  them.
-- **`SH-Q3` — OPEN — what the socket's name hashes.** Proposed: the
-  network id and the persona's onion address, under its own
-  customization (§4.4). The alternative is a random name for each start,
-  which needs no registry row and links nothing, and which cannot
-  recognise its own stale file or refuse a second host for the same
-  persona.
-- **`SH-Q4` — OPEN — Linux's margin.** Keep 64 KiB asked (131,072 given,
-  26.2 s of 30 measured), or ask Linux for 32 KiB (65,536, about 13 s).
-  The second widens the margin and halves how far the endpoint reads
-  ahead of a requester on Linux.
-- **`SH-Q5` — OPEN — where the socket helpers live.** `shekyl-os-account`,
-  at the cost §4.8 names to a crate ruled a leaf, or a new crate for the
-  owner-only socket alone.
+All ruled by Rick on 2026-12-23, on the pull request.
+
+- **`SH-Q1`(a) — RULED — the invariants list.** The SP-T3 spike brief's
+  eight, under their original numbers, 1, 6 and 8 RETIRED, in
+  `ARCHIVAL_CHALLENGE_MECHANISM.md` §9.6; code comments cite it (§6).
+- **`SH-Q1`(b) — WAITS ON `SH-Q2` — invariant 4 on Windows.** No Windows
+  exception is written in advance; it follows `SH-Q2`.
+- **`SH-Q2` — RULED as a procedure, its outcome OPEN — Windows.** The
+  pre-flight runs Windows first, four measurements (§4.2). All hold:
+  Windows takes §4.1 and the frame's item 3 is re-ruled. Any fails: the
+  results come back before anything is chosen. As of 2026-12-24 the room
+  and the bounded accepted bytes hold; Tor's connect and the fetch are
+  not run.
+- **`SH-Q3` — RULED — what the socket's name hashes.** As proposed, on
+  the condition that the name exists only in a directory the host has
+  verified owner-only and unlistable by others, with no bind anywhere
+  else (§4.4).
+- **`SH-Q4` — RULED — the buffer.** `SEND_BUFFER_BYTES` is the effective
+  buffer, 64 KiB; the ask is derived per platform; the assertion is on
+  the effective size; a test reads it back (§5.2).
+- **`SH-Q5` — RULED — where the socket helpers live.** A new small crate
+  for the owner-only socket and pipe; `shekyl-os-account` stays as ruled
+  (§4.8).
 
 ---
 
@@ -657,12 +671,15 @@ is written when its content is given. This pull request adds no list to
 
 ## 10. The build, in order — PROPOSED, not authorized
 
-1. The helpers move to `shekyl-os-account` (§4.8). No behaviour changes.
+1. The new crate for the owner-only socket and pipe, and the helpers'
+   move into it (§4.8). No behaviour changes.
 2. The build's pre-flight (rule 126), each item run and recorded before
    the first production commit:
-   - Windows: the pinned Tor connecting to a Unix socket and carrying a
-     fetch to it, and the room probe over a Unix socket there; then
-     `SH-Q2`'s ruling;
+   - **Windows, first** (`SH-Q2`): the pinned Tor connects to a Unix
+     socket; a fetch arrives through it; room is bounded by the sender's
+     buffer (in: 13.2 s); the kernel's accepted bytes stay bounded on
+     that socket (in: 131,072 at the fill, 65,536 after). Then Windows
+     takes §4.1, or the results go back to Rick;
    - FreeBSD: the room probe over a Unix socket, and the pinned Tor
      carrying a fetch to a Unix-socket target. `SH-4` names FreeBSD on
      the strength of Linux and macOS alone until then;
@@ -676,8 +693,8 @@ is written when its content is given. This pull request adds no list to
    `shekyl-p-serve`; `OnionPort`'s second constructor and the registry
    row; the supervisor's and `shekyl-p-host`'s start path and failures;
    the launched-Tor value; every caller of the endpoint's address
-   (below); the tests of §5.4; the invariants list once `SH-Q1` is
-   answered.
+   (below); the tests of §5.4; invariant 4's comments reworded for the
+   new target.
 
 **Callers of the endpoint's address**, all of which change in step 3:
 `shekyl-p-host/src/host.rs` (the one production use) and its `serve_addr`
