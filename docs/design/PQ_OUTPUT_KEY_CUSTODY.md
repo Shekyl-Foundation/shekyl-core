@@ -281,10 +281,11 @@ the same (`OKC-F5`).
   A changed preimage is a new domain string (rule 30).
 - **The scan.** The wallet recomputes the entry with its own `a`, as it
   recomputes it today. An entry that binds a different anchor fails the
-  existing comparison and the output is `UNSPENDABLE`
+  existing comparison, which today makes the output `UNSPENDABLE`
   (`rust/shekyl-engine-state/src/transfer.rs:198-224`). This check is
   what makes the binding sound against a creator who writes someone
-  else's anchor: the wallet never counts such an output as received.
+  else's anchor: the wallet never counts such an output as safely
+  held. It does not refuse it either: it sweeps it (§9).
 - **The claim**, when V4 designs it: reveal `pk`, `r_h`, the amount and
   the claim keys; check the keys against `a` and the record against
   all of them; require a signature under `pk` and under the claim key
@@ -318,7 +319,7 @@ claims alone. V4 designs that switch (`docs/FOLLOWUPS.md`, V4).
 | The same holder, after a break, while the chain still accepts v3 spends | Read `b` from `B` and spend the output live | The output. (a) does not reach this; the break switch does |
 | The same holder, at a claim, before or after a break | Open the record. It cannot sign under a claim key | Nothing |
 | A third party after a break, knowing the address | With §8.4's fix it cannot rebuild `combined_ss` (`OKC-F5`), and it lacks the claim keys | Nothing |
-| A creator who writes its own anchor into the record | Claim that output later | Nothing the recipient counted: the wallet marked it `UNSPENDABLE` at scan |
+| A creator who writes its own anchor into the record | Claim that output later | Nothing the recipient keeps there: the wallet saw the wrong record at scan, warned, and swept the output to one it built (§9) |
 | An observer of claims | See the claim keys at each claim | Every claim by one account links to the others and to the account's address |
 
 ### 5.3 What a claim reveals and links, and when
@@ -648,6 +649,17 @@ key the spend reveals.
 - the claim keys' storage, in memory and at rest;
 - whether anything else a claim must assert is bound only classically:
   lock terms, the output's kind (`OKC-F6`).
+
+**An output whose record does not match is counted and swept, not
+refused (Rick, 2026-12-24).** A wrong record breaks only a claim after
+a break; the live v3 spend still works. So the wallet does not leave
+such an output `UNSPENDABLE` (§5.3, the scan): it counts it, warns the user, and
+sweeps it to an output it builds itself, whose record it then knows is
+right. Round 1 writes this out: the state, the warning's words, when
+the sweep runs and what it costs. It matters first for the staking
+service's release, whose exit-outputs hash covers the leaf's point and
+not its record (Rick's ruling on `REO-Q3`), so a release can carry a
+wrong record.
 
 **Order:** `OKC-Q2`'s pull request; then this document's, with these
 rulings; then Round 1; then the build. All before genesis.
