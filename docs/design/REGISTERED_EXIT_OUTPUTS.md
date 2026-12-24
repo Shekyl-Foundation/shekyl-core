@@ -3,8 +3,10 @@
 **Status:** OPEN, Round 0 (posed 2026-12-24). The design round for
 [`STAKING_SERVICE.md`](STAKING_SERVICE.md) §7, which Rick gave the DRS
 lane on 2026-12-23. STS-Q12 rules *what* this does; this document
-proposes *how*, and nothing here is ruled. REO-Q1 and REO-Q3 are open.
-Nothing is built.
+proposes *how*. One part is ruled: REO-D6's ground, that a persona id
+joins once (Rick, 2026-12-24). The rest is proposed, and REO-Q1, REO-Q2
+and REO-Q3 are open. The registered hash is not built; the join-once
+rule's test on the store is.
 
 **Ground:** every code anchor was read at `dev` `27eca1d13c`. Anchors in
 `shekyl-crypto-pq`'s `exit_outputs` and `archival_p` additions are read
@@ -101,19 +103,33 @@ first of the OKC work and moves every network's genesis. So this PR's
 chains are forged on #2031's genesis, after #2031's own re-forge, and
 are forged once.
 
-**REO-D6: a release key is used once.** The release key and the exit
+**REO-D6: a release key is used once (its ground RULED 2026-12-24).**
+Rick ruled that a persona id joins once, for the life of the chain, and
+that rejoin and any record deletion that forgets the id are REJECTED
+([`V3_WALLET_DECISION_LOG.md`](../V3_WALLET_DECISION_LOG.md), "A persona
+id joins once"). The release key and the exit
 destination are per slot (`derive_release_tx_key_seed(master_seed, net,
 p_slot)`), so two releases from one slot would carry the same output keys
 and one key image. Consensus already makes a second bond under one slot
 impossible. A slot has one identity key, CEN-J11 makes the persona's id
 the hash of that key, and J13 makes that key sign the post, so a slot has
 one id. SI-19 lets an id join once and the record is never deleted. One
-release per record follows: the debit must equal the record's total, and a
-released record's total is zero (`release_connect`'s `DebitZero`). So the
+release per record follows: CEN-J16 refuses a release of a record whose
+total is zero, before it reads the debit (`release_pre_cooldown_guards`'
+`NothingToRelease`), and `release_connect`'s `DebitZero` is the fold's
+belt beneath it. So the
 same outputs, R and key images cannot reach the chain twice, and the
 derivation needs nothing per bond. The wallet also never reuses a slot
 (SA-R-6's monotone cursor), so an honest wallet does not reach the
-refusal.
+refusal. The rule is witnessed on the store by `shekyl-chain-ingest`'s
+`a_released_persona_posts_nothing_more_and_the_next_slot_joins`: after
+a release connects, the persona's second join, second release and
+reinstate are each refused, the record is still there with a zero
+total, and the next slot's persona joins on the same chain.
+
+The cost is one permanent record for each persona that ever joined. A
+later trim of a released record may drop everything but the id, which is
+all the refusal reads. That trim is not designed or built here.
 
 **REO-D7: the hash covers the amount-free fields.** It covers each
 output's key, view tag, amount tag byte, encrypted label, KEM ciphertext

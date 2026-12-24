@@ -213,6 +213,15 @@ persona ids and taking the max. A stored counter alone resets to zero on
 restore and re-offers slot 0 on exactly the path where the operator is
 recovering rather than paying attention. Both halves are the ruling.
 
+*Amended 2026-12-24 (Rick; [`V3_WALLET_DECISION_LOG.md`](../V3_WALLET_DECISION_LOG.md),
+"A persona id joins once").* The reasoning above is superseded and the
+wallet half stands. Consensus does refuse a second join for a persona id
+(CEN-J14 over SI-19) and does keep that state: no post deletes a bond
+record. The registered exit outputs rest on the refusal
+([`REGISTERED_EXIT_OUTPUTS.md`](REGISTERED_EXIT_OUTPUTS.md), REO-D6). The
+wallet's mark keeps its own reason: a reused slot links the operator's
+personas, and an honest wallet never reaches the refusal.
+
 ---
 
 ## 2.1 SA-2 domain assignment — six surfaces (ratified 2026-08-09)
