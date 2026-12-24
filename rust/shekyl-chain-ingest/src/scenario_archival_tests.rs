@@ -556,9 +556,10 @@ async fn a_join_markets_receipt_key_is_the_records_and_a_release_leaves_it() {
 /// and of the next slot's join beside them.
 ///
 /// Red edits: make `verify_join_market_bond_post` ignore `record_exists`
-/// and the second join is refused at L7, the fold's belt, not J14; drop
-/// `release_pre_cooldown_guards`' `NothingToRelease` arm and the second
-/// release is refused for its debit or at the fold.
+/// and the second join is refused at L7, the fold's belt, not J14; make
+/// `release_pre_cooldown_guards` pass a record whose total is zero (drop
+/// `NothingToRelease` and the debit equality behind it) and the second
+/// release is refused at L7, the fold's belt, not J16.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_released_persona_posts_nothing_more_and_the_next_slot_joins() {
     // The join spends coinbase 0; the release spends 1 and 2 one block
