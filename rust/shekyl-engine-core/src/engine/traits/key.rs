@@ -534,7 +534,7 @@ pub(crate) struct TxSignatures {
     /// The tx secret scalar minted by `sign_bridge::sign_tx` for this
     /// transaction — carried out of the signing frame so the submit
     /// path can persist it into `TxMetaBlock.tx_keys` at
-    /// submit-ACCEPTED (`docs/api/wallet_rpc.yaml` OUTBOUND
+    /// submit-accepted (`docs/api/wallet_rpc.yaml` OUTBOUND
     /// PREREQUISITE, lifecycle pin 1). Zeroizes on drop; every
     /// build-then-discard path wipes it structurally.
     pub tx_key: shekyl_crypto_pq::TxKey,

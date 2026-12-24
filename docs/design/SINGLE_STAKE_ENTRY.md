@@ -158,11 +158,17 @@ of the wallet's personas.
 
 1. persist the stop;
 2. `PersonaServingHost::shutdown`;
-3. the cooldown: CEN-J16's `RELEASE_COOLDOWN_EPOCHS` since the last-served
+3. the wait for the last passes (Rick, 2026-12-23): no Release until
+   `L + W₂` blocks past the tip the persona's node reported once its host
+   was down (`last_passes_recorded`, the same file as the cooldown). A pass
+   is recorded up to `W₂` blocks after its draw, and J16 reads recorded
+   passes only, so a Release sent sooner can connect ahead of a pass and
+   that pass then settles nothing;
+4. the cooldown: CEN-J16's `RELEASE_COOLDOWN_EPOCHS` since the last-served
    epoch, with slashes settled
    (`shekyl-archival-retention/src/release_cooldown.rs`);
-4. the Release, posted automatically when J16 admits it;
-5. the drain, automatic.
+5. the Release, posted automatically when both hold;
+6. the drain, automatic.
 
 Amended by the staking service round (Rick, 2026-12-23;
 [`STAKING_SERVICE.md`](STAKING_SERVICE.md) STS-Q12): the service posts
@@ -314,11 +320,20 @@ FOLLOWUPS row.
   drains after it.
 - `-29517` through `-29522` are retired in the contract (never reused):
   `unstake` sends nothing, so it meets no readiness, funding, transport or
-  fate refusal. Its reply is `STOPPED {onion_down}` or `WITHDRAWN`.
+  fate refusal. Its reply is `stopped {onion_down}` or `withdrawn`.
 - The cadence's `stopped-release` leg (`cadence/release.rs`) sends the
   Release once J16 admits it: a cooldown not elapsed waits for the next
   close, a slash still settling or a transient fault waits for the next
   advance, and it yields to a foreground send.
+- The leg first records where each stop's serving ended: once the
+  persona's host is down and the node reports itself synchronized, it
+  saves the node's tip beside the stop, once. The exit-readiness check
+  (`ensure_exit_ready`) posts nothing for a stop with no such tip
+  (`ServingEndNotRecorded`), and nothing until the record it read is
+  `L + W₂` blocks past it (`LastPassesInFlight`). The tip is read after
+  the host is down because a persona signs passes until then. A lagging
+  node is bounded by the persona's own pre-sign gate (SF-D5): a node more
+  than `L` behind signs nothing an honest requester asks.
 - Claims, Release and drain take the persona they act for. The claim leg
   claims for the serving persona and for every stopped persona whose exit
   the scan has not yet observed, each by its own slot, so a stopped
