@@ -77,7 +77,6 @@ use shekyl_address::ShekylAddress;
 use shekyl_crypto_pq::kem::{HybridCiphertext, SharedSecret};
 use shekyl_crypto_pq::key_image::KeyImage;
 use shekyl_crypto_pq::montgomery::ed25519_pk_to_x25519_pk;
-use shekyl_crypto_pq::tx_key::StoredKeyError;
 use shekyl_crypto_pq::TxKey;
 use shekyl_encoding::armor::ArmorError;
 use shekyl_proofs::error::ProofError;
@@ -97,7 +96,7 @@ use super::proof_bridge::{
     InboundProofOutput, InboundProofRequest, ReserveProofOutput, ReserveProofRequest,
 };
 use super::proofs_chain_facts::{
-    confirmations_of, fetch_proof_tx, on_chain_outputs_of, ProofChainView,
+    confirmations_of, fetch_proof_tx, on_chain_outputs_of, tx_public_key_of, ProofChainView,
 };
 use super::signer::EngineSignerKind;
 use super::traits::{DaemonEngine, EconomicsEngine, PendingTxEngine, RefreshEngine};
@@ -139,11 +138,12 @@ pub enum ProofsError {
     #[error("no retained tx secret for this transaction (not sent by this wallet)")]
     TxSecretUnavailable,
     /// `get_tx_proof` OUTBOUND: the retained per-tx secret is present but
-    /// does not open as a transaction key (`TxKey::open`): the record was
-    /// not written by this wallet's key mint. An internal failure, not a
-    /// contract code of its own.
-    #[error("the retained tx secret does not open: {0}")]
-    TxSecretUnreadable(#[from] StoredKeyError),
+    /// the key it opens to does not make the transaction's public key (its
+    /// `0x01` extra field): the record is not this transaction's. A proof
+    /// from it would be refused by every verifier, so none is made. An
+    /// internal failure, not a contract code of its own.
+    #[error("the retained tx secret does not make this transaction's public key")]
+    TxSecretMismatch,
 
     /// Nothing to prove: INBOUND with no owned outputs in the tx,
     /// OUTBOUND where no output derives to the given address under the
@@ -489,13 +489,17 @@ async fn generate_outbound<D: Rpc>(
     message: &str,
 ) -> Result<GeneratedTxProof, ProofsError> {
     // The owner opens the stored key into its own wiped cell; the reply
-    // moves it without copying the scalar.
-    let tx_key: TxKey = match ctx.ledger.open_tx_key(txid).await? {
-        Some(opened) => opened?,
-        None => return Err(ProofsError::TxSecretUnavailable),
+    // moves it without copying the seed.
+    let Some(tx_key): Option<TxKey> = ctx.ledger.open_tx_key(txid).await? else {
+        return Err(ProofsError::TxSecretUnavailable);
     };
 
     let fetched = fetch_proof_tx(ctx.daemon, txid.to_bytes()).await?;
+    // Any 32 bytes open as a key, so the record is this transaction's only
+    // if its key makes the transaction's `R`: what a verifier checks first.
+    if tx_public_key_of(&fetched.tx)? != Some(tx_key.public_bytes()) {
+        return Err(ProofsError::TxSecretMismatch);
+    }
     let on_chain = on_chain_outputs_of(&fetched.tx)?;
 
     let recipient_x25519 = address_x25519_pk(counterparty)?;
@@ -792,10 +796,15 @@ pub async fn check_tx_proof<R: Rpc>(
     let verify_result = match direction {
         TxProofDirection::Outbound => {
             let recipient_x25519 = address_x25519_pk(address)?;
+            // A transaction without a public key has no key to disclose.
+            let Some(tx_public_key) = tx_public_key_of(&fetched.tx)? else {
+                return Ok(CheckedTxProof::Invalid);
+            };
             verify_outbound_proof(
                 &network_id,
                 proof_bytes,
                 &txid,
+                &tx_public_key,
                 &address_bytes,
                 message.as_bytes(),
                 &address.spend_key,

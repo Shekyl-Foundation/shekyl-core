@@ -20,14 +20,16 @@
 //!         ‖ varint(len(ek)) ‖ ek              ML-KEM-768 encap key
 //!         ‖ amount_atomic as u64 LE (8 bytes)
 //!
-//! seed      = frame("shekyl/genesis-txkey-v3", name_id, [R])   32 bytes
-//! tx_secret = seed reduced mod ℓ  (Scalar::from_bytes_mod_order, ≡ C++ sc_reduce32)
+//! seed      = frame("shekyl/genesis-tx-seed-v1", name_id, [R])   32 bytes
+//! tx_secret = the seed's scalar: HKDF-SHA-512(no salt, seed)
+//!               .expand("shekyl/tx-seed-key-v1", 64), reduced mod ℓ
 //! tx_pub    = tx_secret · G       (compressed Ed25519; the tx_extra 0x01 field)
 //! ```
 //!
-//! The frame and the reduction are `shekyl-crypto-pq`'s
-//! (`TxKey::from_genesis_seed`, its `GENESIS_TXKEY` domain): the one place
-//! a transaction key is made. This module writes `R`.
+//! The frame and the seed's split are `shekyl-crypto-pq`'s
+//! (`TxKey::from_genesis_seed`, its `GENESIS_TX_SEED` domain): the one place
+//! a transaction key is made, and a genesis seed splits as any
+//! transaction's does. This module writes `R`.
 //!
 //! `frame` is the signing envelope's (`shekyl_network::envelope`): cSHAKE256
 //! under the customization, over the 16-byte binding then each field behind
@@ -58,7 +60,7 @@ use crate::recipients::Recipient;
 /// The genesis transaction's key for `net` over the validated recipients,
 /// per the module-doc spec: [`TxKey::from_genesis_seed`] over the network's
 /// `name_id` and the recipients field `R`, under
-/// [`shekyl_crypto_pq::tx_key::GENESIS_TXKEY`].
+/// [`shekyl_crypto_pq::tx_key::GENESIS_TX_SEED`].
 ///
 /// The key is **not secret** — it is recomputable by anyone holding the
 /// published recipients file; see the module docs for why that is sound.

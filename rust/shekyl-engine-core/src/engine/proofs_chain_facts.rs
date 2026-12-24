@@ -289,6 +289,17 @@ pub(crate) fn on_chain_outputs_of(tx: &Transaction) -> Result<Vec<OnChainOutput>
     Ok(out)
 }
 
+/// The transaction's public key `R`, compressed: its first `0x01` extra
+/// field, or `None` for a transaction that carries none. What an OUTBOUND
+/// proof's disclosed seed is checked against.
+pub(crate) fn tx_public_key_of(tx: &Transaction) -> Result<Option<[u8; 32]>, ProofsError> {
+    let extra = Extra::read(&mut tx.prefix.extra.as_slice())
+        .map_err(|e| RpcError::InvalidNode(format!("transaction extra unparseable: {e}")))?;
+    Ok(extra
+        .keys()
+        .and_then(|(keys, _)| keys.first().map(|key| key.compress().to_bytes())))
+}
+
 /// The chain count a mined reply's own arithmetic implies.
 ///
 /// The daemon's contract is `confirmations = chain_count - block_height`

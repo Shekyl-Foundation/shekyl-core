@@ -16,8 +16,9 @@
 //! The draw is an unbiased Fisher–Yates shuffle (Durstenfeld's form) over a
 //! stream expanded from the key:
 //!
-//! - **Stream.** HKDF-SHA-512 with no salt and the key's scalar bytes as
-//!   IKM; block `b` is `expand(`[`LABEL_TX_OUTPUT_ORDER`]` ‖ u64_le(b), 64)`,
+//! - **Stream.** HKDF-SHA-512 with no salt and the transaction's seed as
+//!   IKM (`crate::tx_key`; the same instance the scalar and the KEM root
+//!   expand from, under their own labels); block `b` is `expand(`[`LABEL_TX_OUTPUT_ORDER`]` ‖ u64_le(b), 64)`,
 //!   for `b = 0, 1, …`. The stream is the blocks in order, read as
 //!   little-endian `u32` words, sixteen to a block.
 //! - **Shuffle.** Start from `recipient_at = [0, 1, …, n−1]`. For
@@ -45,7 +46,7 @@ use crate::derivation::make_info;
 use crate::tx_key::TxKey;
 
 /// HKDF info prefix of the output-order stream's blocks.
-pub const LABEL_TX_OUTPUT_ORDER: &[u8] = b"shekyl/tx-output-order-v1";
+pub const LABEL_TX_OUTPUT_ORDER: &[u8] = b"shekyl/tx-output-order-v2";
 
 /// The length of one expanded block of the stream.
 const BLOCK_LEN: usize = 64;
@@ -114,7 +115,7 @@ struct Words {
 impl Words {
     fn of(tx_key: &TxKey) -> Self {
         Self {
-            hk: Hkdf::<Sha512>::new(None, tx_key.ikm()),
+            hk: tx_key.hkdf(),
             block: Zeroizing::new([0u8; BLOCK_LEN]),
             next_block: 0,
             offset: BLOCK_LEN,

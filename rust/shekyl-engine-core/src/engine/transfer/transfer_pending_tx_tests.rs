@@ -1953,16 +1953,14 @@ async fn submit_persists_tx_key_and_pending_hash() {
         .hash();
 
     let guard = pending.ledger.state_copy();
-    let stored = guard
+    // The record the OUTBOUND proof will read back. That it is this
+    // transaction's key is `proofs_tests`' to hold, against the chain.
+    guard
         .ledger
         .tx_meta
         .tx_keys
         .get(&tx_hash.to_bytes())
         .expect("dispatch persists the per-tx secret keyed by canonical txid");
-    // The persisted record opens as a transaction key: what the OUTBOUND
-    // proof will read back.
-    shekyl_crypto_pq::TxKey::open(stored.primary.stored())
-        .expect("the persisted secret is a minted transaction key");
     assert!(
         guard
             .ledger

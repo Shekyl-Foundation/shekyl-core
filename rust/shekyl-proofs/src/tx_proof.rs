@@ -18,13 +18,20 @@
 //!
 //! ```text
 //! Outbound: 101 + 132*N bytes
-//!   header: version[1] + tx_key[32] (disclosed) + schnorr[64] + output_count[4]
+//!   header: version[1] + tx_seed[32] (disclosed) + schnorr[64] + output_count[4]
 //!   per-output: vout_index[u32 LE] + ho[32] + y[32] + z[32] + k_amount[32]
 //!
 //! Inbound: 69 + 132*N bytes
 //!   header: version[1] + schnorr[64] + output_count[4]
 //!   per-output: vout_index[u32 LE] + ho[32] + y[32] + z[32] + k_amount[32]
 //! ```
+//!
+//! An outbound proof discloses the transaction's seed
+//! (`shekyl_crypto_pq::tx_key`). The verifier derives the scalar `r` from
+//! it and refuses the proof unless `r·G` is the transaction's own public
+//! key `R` (its `0x01` extra field): only then is the seed the
+//! transaction's, and the KEM root it gives the one the outputs were built
+//! from. The Schnorr is `r`'s.
 //!
 //! Each entry carries the transaction-level output index (`vout_index`) it
 //! proves, and entries are ordered strictly increasing by that index. The
@@ -64,20 +71,20 @@ use shekyl_network::NetworkId;
 /// is refused as an unsupported version.
 pub const CURRENT_PROOF_VERSION: u8 = 3;
 
-const OUTBOUND_DOMAIN: &[u8] = b"shekyl-outbound-tx-proof-v1";
+const OUTBOUND_DOMAIN: &[u8] = b"shekyl-outbound-tx-proof-v2";
 const INBOUND_DOMAIN: &[u8] = b"shekyl-inbound-tx-proof-v1";
 
 /// What an outbound proof's Schnorr signs: the envelope frame, bound to the
 /// network's id, of `[txid, address_bytes, user_message, per_output_data]`
 /// (the signing envelope §2.3; NI-R15: proved against the chain, so the id).
-pub const OUTBOUND_MESSAGE: IdDomain<4> = IdDomain::new(b"shekyl/tx-proof-outbound-v1");
+pub const OUTBOUND_MESSAGE: IdDomain<4> = IdDomain::new(b"shekyl/tx-proof-outbound-v2");
 
 /// What an inbound proof's Schnorr signs: the same fields under their own
 /// domain, so an outbound and an inbound proof never sign the same message.
 pub const INBOUND_MESSAGE: IdDomain<4> = IdDomain::new(b"shekyl/tx-proof-inbound-v1");
 
 const PER_OUTPUT_SIZE: usize = 132; // vout[4] + ho[32] + y[32] + z[32] + k_amount[32]
-const OUTBOUND_HEADER_SIZE: usize = 101; // version[1] + tx_key[32] + sig[64] + count[4]
+const OUTBOUND_HEADER_SIZE: usize = 101; // version[1] + tx_seed[32] + sig[64] + count[4]
 const INBOUND_HEADER_SIZE: usize = 69; // version[1] + sig[64] + count[4]
 
 // ── Per-output entry serialization ──────────────────────────────────
@@ -317,6 +324,9 @@ pub struct OnChainOutput {
 /// # Arguments
 /// - `proof_bytes`: the serialized proof blob
 /// - `txid`: transaction hash (32 bytes)
+/// - `tx_public_key`: the transaction's public key `R`, its `0x01` extra
+///   field; the disclosed seed's scalar must make it
+///   ([`ProofError::TxKeyMismatch`])
 /// - `address_bytes`: canonical encoding of the recipient address
 /// - `user_message`: arbitrary user-supplied message string
 /// - `recipient_spend_pubkey`: B (32 bytes)
@@ -329,6 +339,7 @@ pub fn verify_outbound_proof(
     network_id: &NetworkId,
     proof_bytes: &[u8],
     txid: &[u8; 32],
+    tx_public_key: &[u8; 32],
     address_bytes: &[u8],
     user_message: &[u8],
     recipient_spend_pubkey: &[u8; 32],
@@ -385,9 +396,13 @@ pub fn verify_outbound_proof(
         per_output_blob,
     );
 
-    let tx_key = DisclosedTxKey::from_bytes(&disclosed).ok_or(ProofError::InvalidFormat(
-        "the disclosed transaction key is not canonical".into(),
-    ))?;
+    // The seed is the transaction's only if its scalar makes the
+    // transaction's `R`. Compared as compressed bytes: `R` is read off the
+    // chain and never decompressed here.
+    let tx_key = DisclosedTxKey::from_bytes(&disclosed);
+    if tx_key.public().compress().as_bytes() != tx_public_key {
+        return Err(ProofError::TxKeyMismatch);
+    }
 
     if !tx_key.signed(OUTBOUND_DOMAIN, &message, &sig) {
         return Err(ProofError::SignatureFailed);

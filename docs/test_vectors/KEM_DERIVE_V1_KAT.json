@@ -8,7 +8,7 @@
       "output_index": 0,
       "per_output_seed": "da7ed2e7184b075f6a7156ff64765cd51b96906432a2e47c40726da03bdffa8cfde050596f663b409bb0fd953bea36503e8d911a331d90bb5072175c290e5747",
       "recipient_fingerprint": "9a7f066743096a62ae71f2cab03f6819a9b816be1fbbfe190d4e75595befebee",
-      "tx_key_secret": "0000000000000000000000000000000000000000000000000000000000000000",
+      "kem_root": "0000000000000000000000000000000000000000000000000000000000000000",
       "x25519_eph_pk": "c79107e47f3cf52b9930e2afa90316aa2c9bc80f21f0f459b40c8828d59f0d50",
       "x25519_pk": "ce8d3ad1ccb633ec7b70c17814a5c76ecd029685050d344745ba05870e587d59",
       "x25519_ss": "be6188e31de1ddbc07cfd0167587c0e0b8ce3b55443dc43a39ec8fef30a5550e"
@@ -21,7 +21,7 @@
       "output_index": 1,
       "per_output_seed": "a9e1ec9b921cae9af5039875a6501c6fc9c193de0d0abc0422709e2660a2a27128485638500f768e1526d87da625097e3112a770d333835d3a4683926f254ea1",
       "recipient_fingerprint": "9a7f066743096a62ae71f2cab03f6819a9b816be1fbbfe190d4e75595befebee",
-      "tx_key_secret": "0000000000000000000000000000000000000000000000000000000000000000",
+      "kem_root": "0000000000000000000000000000000000000000000000000000000000000000",
       "x25519_eph_pk": "4ce636a7b1bb93b0eed143fec929a3b764a0aa2196543dfce8d75cfffddf8a37",
       "x25519_pk": "ce8d3ad1ccb633ec7b70c17814a5c76ecd029685050d344745ba05870e587d59",
       "x25519_ss": "1f2bc77f4dbfdfe226504b6363c55843ab1f9539835814e5414d38254ad81022"
@@ -34,7 +34,7 @@
       "output_index": 0,
       "per_output_seed": "606b1517bb1cde8857536e2b0ba496acd81091883e00badd2e17b170ae5ed766665c276efea1801d275a75561dce9ed16b3af26f0266910442a1b5acfbaac21b",
       "recipient_fingerprint": "9a7f066743096a62ae71f2cab03f6819a9b816be1fbbfe190d4e75595befebee",
-      "tx_key_secret": "abababababababababababababababababababababababababababababababab",
+      "kem_root": "abababababababababababababababababababababababababababababababab",
       "x25519_eph_pk": "750f1a2932a00da28725bba1a6ee65cff9571d4f9eb23f11f0c60443c4c7501a",
       "x25519_pk": "ce8d3ad1ccb633ec7b70c17814a5c76ecd029685050d344745ba05870e587d59",
       "x25519_ss": "7492b1a81071379b6b56afb3d49271dccaa54e54912a0c8b49735435aaa22158"
@@ -47,7 +47,7 @@
       "output_index": 42,
       "per_output_seed": "5a5c4101f75e3c7d0c660aa3647a08bbb04364a1e3171d63c581f7f93df863b8fb06e7bd33eb7e2f5bbdb9652eadabe8f4396776508ad13df8204cba1596797e",
       "recipient_fingerprint": "9a7f066743096a62ae71f2cab03f6819a9b816be1fbbfe190d4e75595befebee",
-      "tx_key_secret": "abababababababababababababababababababababababababababababababab",
+      "kem_root": "abababababababababababababababababababababababababababababababab",
       "x25519_eph_pk": "a9d7e8e892209b6b071124fbb9a9f8e110bdd651a476ed4139c85ac1f8e5f30f",
       "x25519_pk": "ce8d3ad1ccb633ec7b70c17814a5c76ecd029685050d344745ba05870e587d59",
       "x25519_ss": "3299c83670c76e7d2a63b67be99072430e6364829eebf20eff2ce52843479775"
@@ -60,7 +60,7 @@
       "output_index": 0,
       "per_output_seed": "109d1e5b622b546947e91929af7973ec7bc9ab826e36a835755721c9aab5102dd10c7a05c6be17dbc5719fd7e80ddc3c223fc858001e85c85746ee7a78d10eef",
       "recipient_fingerprint": "9a7f066743096a62ae71f2cab03f6819a9b816be1fbbfe190d4e75595befebee",
-      "tx_key_secret": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+      "kem_root": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
       "x25519_eph_pk": "626b6cf3aec0637326a7a80f2db7a8eab57fb6efc88c3cfed6d5e27a356abe08",
       "x25519_pk": "ce8d3ad1ccb633ec7b70c17814a5c76ecd029685050d344745ba05870e587d59",
       "x25519_ss": "8e3e81941b7a3fea604321f3a8d40baf84a0535608dcde35a9a7a8425018005a"
@@ -73,7 +73,7 @@
       "output_index": 18446744073709551615,
       "per_output_seed": "c39e7fef0446c583e5d11d2d769c6296a93108a489f5b0553a3afb12d4883f13428022995df901f40b234b748f675da48e2d03e08b3969148c4a972f4ba9438e",
       "recipient_fingerprint": "9a7f066743096a62ae71f2cab03f6819a9b816be1fbbfe190d4e75595befebee",
-      "tx_key_secret": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+      "kem_root": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
       "x25519_eph_pk": "d1b6b48722a31f3f7f15b3cde9f16a99b77c742450d43c8ec23e55814555e54c",
       "x25519_pk": "ce8d3ad1ccb633ec7b70c17814a5c76ecd029685050d344745ba05870e587d59",
       "x25519_ss": "8a38ad98ce119c466f6d146cab6689012da14d565580c316f2b873abce947556"
@@ -86,7 +86,7 @@
       "output_index": 0,
       "per_output_seed": "f47a0802485c97270e597b9835133c774806980f0512173a7953d9637a7428d973c1c8dc718da175dd9a01cd297b9ca2350327a1c0e753c9c83a2e37bbc83109",
       "recipient_fingerprint": "9a7f066743096a62ae71f2cab03f6819a9b816be1fbbfe190d4e75595befebee",
-      "tx_key_secret": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "kem_root": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
       "x25519_eph_pk": "4eaa5ac8a02dc3d10d261fdad281226385575a9e31b955419ee94bb7b427cb1e",
       "x25519_pk": "ce8d3ad1ccb633ec7b70c17814a5c76ecd029685050d344745ba05870e587d59",
       "x25519_ss": "f7d6bdc1891324bccf3ef2248f78304e5ca0fc45859beeb6bebfe34c5abafb32"
@@ -99,7 +99,7 @@
       "output_index": 1000,
       "per_output_seed": "57786c43c11683a6ad3de3e882cafd47882a08902a69ce4e14b4f2427f7ae4d8e862c3762beef271ccb78eae5558732cb2ec8f4bf27d121039ba4465c9ef1e66",
       "recipient_fingerprint": "9a7f066743096a62ae71f2cab03f6819a9b816be1fbbfe190d4e75595befebee",
-      "tx_key_secret": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "kem_root": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
       "x25519_eph_pk": "b342474ef878e050c7527222cb8ee17784066a1c42ad06038109e6fcee72c41c",
       "x25519_pk": "ce8d3ad1ccb633ec7b70c17814a5c76ecd029685050d344745ba05870e587d59",
       "x25519_ss": "b3cb1ef410eeb93afa1864fe9d4e1719cc2f3a5b6b8010f7807b50edce602019"

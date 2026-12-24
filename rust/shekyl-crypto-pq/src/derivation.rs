@@ -139,7 +139,8 @@ pub(crate) const HKDF_SALT_OUTPUT_DERIVE: &[u8] = b"shekyl-output-derive-v1";
 /// HKDF salt for ML-KEM-keyed view-tag pre-filter (Instance 2).
 const HKDF_SALT_VIEW_TAG_PREFILTER: &[u8] = b"shekyl-view-tag-prefilter-v1";
 
-/// HKDF salt for deterministic KEM seed derivation from tx_key (Instance 3).
+/// HKDF salt for deterministic KEM seed derivation from the transaction's
+/// KEM root (Instance 3; `crate::tx_key`).
 ///
 /// Used by `construct_output` (sender-side deterministic encapsulation) and
 /// `rederive_combined_ss` (proof verification re-derivation).
@@ -381,18 +382,31 @@ pub fn derive_view_tag_x25519_counterfactual(x25519_ss: &[u8; 32], output_index:
     expand_first_byte(&hk, LABEL, output_index)
 }
 
-/// Derive the per-output KEM seed from `tx_key` and recipient public keys.
+/// Derive the per-output KEM seed from the transaction's KEM root
+/// (`crate::tx_key`) and recipient public keys.
 ///
 /// Returns a 64-byte seed split as:
 ///   - `[0..32]`: X25519 ephemeral secret
 ///   - `[32..64]`: ML-KEM-768 encapsulation seed (for `encaps_from_seed`)
+///
+/// The IKM is the KEM root and never the transaction's scalar `r`: `r` is
+/// a discrete logarithm of the on-chain `R`, and an input here would give
+/// every output's encapsulation to whoever can take one.
+///
+/// The two halves are one HKDF-Expand block (`T(1)`, one HMAC-SHA-512
+/// output). The first is itself a discrete logarithm of a value on the
+/// chain, the X25519 ephemeral public key. Reading it gives nothing of the
+/// second: HMAC-SHA-512 under the unknown PRK is a PRF, so its output's 64
+/// bytes are indistinguishable from uniform and no part of them predicts
+/// another. The ML-KEM encapsulation seed therefore stays as hidden as the
+/// KEM root, and the halves need no separate expansion.
 ///
 /// The HKDF `info` field uses a 40-byte domain separator:
 /// `SHA3-256(x25519_pk || ml_kem_ek)` (32-byte fingerprint) `|| output_index_le64`.
 /// The fingerprint is collision-resistant at 2^128, far exceeding what's needed
 /// for domain separation, while avoiding a 1224-byte info field.
 pub(crate) fn derive_kem_seed(
-    tx_key_secret: &[u8; 32],
+    kem_root: &[u8; 32],
     x25519_pk: &[u8; 32],
     ml_kem_ek: &[u8],
     output_index: u64,
@@ -408,7 +422,7 @@ pub(crate) fn derive_kem_seed(
     info[..32].copy_from_slice(&fingerprint);
     info[32..].copy_from_slice(&output_index.to_le_bytes());
 
-    let hk = Hkdf::<Sha512>::new(Some(SALT_KEM_DERIVE_V1), tx_key_secret);
+    let hk = Hkdf::<Sha512>::new(Some(SALT_KEM_DERIVE_V1), kem_root);
     let mut seed = zeroize::Zeroizing::new([0u8; 64]);
     hk.expand(&info, seed.as_mut())
         .expect("HKDF-Expand failed for 64-byte KEM seed output");
@@ -729,7 +743,7 @@ mod tests {
 
     #[derive(serde::Deserialize)]
     struct KemDeriveKat {
-        tx_key_secret: String,
+        kem_root: String,
         x25519_pk: String,
         ml_kem_ek: String,
         output_index: u64,
@@ -758,11 +772,11 @@ mod tests {
         );
 
         for (i, v) in file.vectors.iter().enumerate() {
-            let tx_key: [u8; 32] = hex::decode(&v.tx_key_secret)
-                .unwrap_or_else(|_| panic!("vector {i}: invalid tx_key_secret hex"))
+            let tx_key: [u8; 32] = hex::decode(&v.kem_root)
+                .unwrap_or_else(|_| panic!("vector {i}: invalid kem_root hex"))
                 .as_slice()
                 .try_into()
-                .unwrap_or_else(|_| panic!("vector {i}: tx_key_secret not 32 bytes"));
+                .unwrap_or_else(|_| panic!("vector {i}: kem_root not 32 bytes"));
             let x25519_pk: [u8; 32] = hex::decode(&v.x25519_pk)
                 .unwrap_or_else(|_| panic!("vector {i}: invalid x25519_pk hex"))
                 .as_slice()
@@ -933,7 +947,7 @@ mod tests {
                 crate::kem::combine_shared_secrets(x_ss.as_bytes(), &ml_ss_bytes).unwrap();
 
             vectors.push(serde_json::json!({
-                "tx_key_secret": hex::encode(tx_key),
+                "kem_root": hex::encode(tx_key),
                 "x25519_pk": hex::encode(x25519_pk.as_bytes()),
                 "ml_kem_ek": hex::encode(ek_bytes),
                 "output_index": output_index,

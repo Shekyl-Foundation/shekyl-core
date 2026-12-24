@@ -1355,6 +1355,7 @@ mod check_workflows {
             &shekyl_network::HARNESS_NETWORK_ID,
             &with_secrets,
             &fx.txid,
+            &shekyl_crypto_pq::TxKey::seeded(TX_KEY_SECRET).public_bytes(),
             &address_bytes,
             MSG.as_bytes(),
             keys.spend_pk.as_canonical_bytes(),
@@ -1425,26 +1426,24 @@ mod check_workflows {
         assert_eq!(outputs.len(), 2);
     }
 
-    /// A retained record that is not a canonical scalar loads with the
-    /// ledger but does not open, and the proof is refused by name.
+    /// A retained record that is not this transaction's key opens (any 32
+    /// bytes are a seed) but does not make the transaction's `R`, and the
+    /// proof is refused by name.
     #[tokio::test]
-    async fn a_retained_key_that_does_not_open_is_refused() {
+    async fn a_retained_key_that_is_not_the_transactions_is_refused() {
         let fx = make_fixture(vec![]);
         // The record's bytes, read as the ledger reads any record (its
         // serialized form is the 32 bytes); only `TxKey::store` writes one in
         // code.
-        let unreadable: shekyl_engine_state::TxSecretKey =
+        let anothers: shekyl_engine_state::TxSecretKey =
             serde_json::from_value(serde_json::json!([0xFFu8; 32].to_vec()))
                 .expect("the record reads");
-        let err = outbound_from_ledger(&fx, Some(unreadable))
+        let err = outbound_from_ledger(&fx, Some(anothers))
             .await
-            .expect_err("a record that does not open proves nothing");
+            .expect_err("another transaction's record proves nothing");
         assert!(
-            matches!(
-                err,
-                ProofsError::TxSecretUnreadable(StoredKeyError::NotCanonical)
-            ),
-            "expected TxSecretUnreadable, got {err:?}"
+            matches!(err, ProofsError::TxSecretMismatch),
+            "expected TxSecretMismatch, got {err:?}"
         );
     }
 
