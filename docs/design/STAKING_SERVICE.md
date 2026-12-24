@@ -950,16 +950,20 @@ first:
   commitment or encrypted amount is wrong is refused by the recipient's
   scan. That burns the returned bond and takes none of it.
 - *One transaction key, more than one transaction.* No consensus, pool or
-  scanner state is keyed on a transaction's public key. The release is
-  never rebuilt today: a retry sends the same bytes, and the lane reopens
-  only at the record's end date, with a new fee. Under this design that
-  reopening reuses the key with other amounts, so two releases that were
-  both broadcast share each output's mask and amount key. Their
-  commitments differ by the difference of the amounts, which the two
-  public fees already give. Their encrypted amounts XOR to the XOR of the
-  amounts, and that with the known difference gives bits of the amount
-  itself, which is half of the persona's pair and its bond less the fee.
-  The bond is public; the pair is not. An outbound payment proof
+  scanner state is keyed on a transaction's public key. A retry sends the
+  same bytes. A release that cannot be mined as signed is rebuilt at other
+  amounts under the same key, so two releases that were both broadcast
+  share each output's mask and amount key. Their commitments differ by
+  the difference of the amounts, which the two public fees already give.
+  The eight encrypted amount bytes are an XOR under the same key stream
+  in both versions (`rust/shekyl-crypto-pq/src/output.rs:619`), so an
+  observer of both also learns the XOR of the two amounts, a few low bits
+  of the change output's amount. Accepted (Rick, 2026-12-24, `REO-Q2` of
+  the registered exit outputs round): both versions spend the same
+  inputs, so only one reaches the chain; the bond total and the fees are
+  public; and both outputs belong to the exit keys. The service keeps no
+  record of the amounts it signed under a key and refuses no rebuild, and
+  the release key's derivation takes no index. An outbound payment proof
   publishes the transaction key and would open every release built from
   it; the release lane keeps no such key today.
 - *One slot, one release.* The release's transaction key and the exit
@@ -979,15 +983,6 @@ first:
   and not the record. A release that carries the registered point and a
   wrong record spends today and fails its claim after a break. Accepted
   (Rick, 2026-12-24).
-
-**One release key, one set of amounts** (Rick, 2026-12-24). A release
-key never carries two different sets of amounts. The service writes down
-the amounts it signed under a key before it broadcasts, and refuses to
-sign other amounts under that key. Sending the same release again is
-allowed, and so is rebuilding its proofs with the outputs unchanged. The
-check is built with the slice that builds the release. How a release
-whose amounts must change gets a fresh key is the registered exit
-outputs round's question (`REO-Q2`).
 
 The hash's vectors move once more, when a transaction key becomes a
 32-byte seed (`OKC-Q2`).
