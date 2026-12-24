@@ -404,14 +404,15 @@ impl Probe {
     fn drain(&self) {
         let now = self.bench.now();
         loop {
-            let mut took = false;
-            if !self.stalled {
-                while let Some(taken) = self.wire.pop_now() {
-                    self.wire.release(&taken);
-                    took = true;
-                }
-            }
             let _next = self.link.lock().pump(now, &self.link.send);
+            if self.stalled {
+                break;
+            }
+            let mut took = false;
+            while let Some(taken) = self.wire.pop_now() {
+                self.wire.release(&taken);
+                took = true;
+            }
             if !took {
                 break;
             }
@@ -424,6 +425,9 @@ impl Probe {
     /// As [`SessionHandle::request`]; [`SendRefused::Closed`] before the
     /// handshake is done and after a close.
     pub fn request(&mut self, request: &Request) -> Result<RequestId, SendRefused> {
+        // What is due has left before the request is judged, so the room
+        // it finds is the room [`Self::has_room`] reported.
+        self.drain();
         let sent = match self.stage {
             Stage::Open => self.handle.request(request),
             Stage::Opening(_) | Stage::Closed(_) => Err(SendRefused::Closed),
@@ -512,6 +516,7 @@ impl Probe {
     /// Whether another request of `command` has room on the session.
     #[must_use]
     pub fn has_room(&self, command: Command) -> bool {
+        self.drain();
         self.handle.has_room(command)
     }
 
