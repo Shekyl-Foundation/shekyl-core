@@ -272,11 +272,40 @@ impl Reply {
             Self::BundleBodies(m) => m.store()?,
         };
         let command = self.command();
+        let payload = within_cap(command, payload)?;
+        let bound = match self {
+            Self::Bodies(m) => Some(budget_bound(
+                payload.len(),
+                m.bodies.iter().map(shekyl_levin::encoded_body_len),
+            )),
+            Self::BundleBodies(m) => Some(budget_bound(
+                payload.len(),
+                m.bodies.iter().map(|held| held.body.len()),
+            )),
+            Self::CompactBlock(_) | Self::TxpoolComplement(_) | Self::Headers(_) => None,
+        };
         Ok(EncodedReply {
             command,
-            payload: within_cap(command, payload)?,
+            payload,
+            bound,
         })
     }
+}
+
+/// The most bytes a body reply of `len` encoded bytes may be under the
+/// serving rule both body replies share (`BODIES_RESPONSE_BYTES`): the
+/// first body is sent whatever its size, and each later one only while
+/// the bodies sent fit the budget. So the bodies are at most the larger
+/// of the budget and the first, and the reply at most that beside what it
+/// carries that is not a body. A reply built to the rule is within it; one
+/// that carries two bodies past the budget is not.
+fn budget_bound(len: usize, bodies: impl Iterator<Item = usize> + Clone) -> u64 {
+    let wide = |n: usize| u64::try_from(n).unwrap_or(u64::MAX);
+    let first = bodies.clone().next().map_or(0, wide);
+    let sent = bodies.map(wide).fold(0, u64::saturating_add);
+    wide(len)
+        .saturating_sub(sent)
+        .saturating_add(first.max(shekyl_levin::BODIES_RESPONSE_BYTES))
 }
 
 /// A [`Reply`]'s payload under its command. Minted by [`Reply::encode`]
@@ -285,6 +314,10 @@ impl Reply {
 pub struct EncodedReply {
     command: Command,
     payload: Arc<[u8]>,
+    /// The most bytes the serving rule lets this reply be, for a reply
+    /// whose size its request fixed (2014, 2017). `None` for a reply
+    /// whose command has a cap in force.
+    bound: Option<u64>,
 }
 
 impl EncodedReply {
@@ -578,15 +611,16 @@ impl SessionHandle {
     ///
     /// The request is spent either way. A reply that is not the request's
     /// answer closes the session here: the peer would otherwise wait out
-    /// its own deadline for a reply nothing can send any more. The
-    /// scheduler has a place for the reply: the session's task hands an
-    /// owner a request only once its reply has one (`Task::reply_place`).
+    /// its own deadline for a reply nothing can send any more. The reply
+    /// is never refused for room: its request took the reply's place when
+    /// it was delivered, and holds it until the reply has left (`WSZ-5`).
+    /// A reply over the cap it is sent under closes the session the same
+    /// way, since the request can no longer be answered.
     ///
     /// # Errors
     /// [`SendRefused::NotTheAnswer`] when `reply` is not the command that
-    /// answers the request; [`SendRefused::Full`] when the session already
-    /// owes as many replies of the command as a peer may have waiting;
-    /// [`SendRefused::Closed`] on a closed session.
+    /// answers the request; [`SendRefused::Encoding`] when the reply is
+    /// over its cap; [`SendRefused::Closed`] on a closed session.
     #[expect(
         clippy::needless_pass_by_value,
         reason = "the request is answered here or not at all: taking it leaves the caller none to answer twice"
@@ -603,8 +637,12 @@ impl SessionHandle {
         }
         let now = self.control.now();
         let mut link = self.open()?;
-        link.answer(now, id, command, Arc::clone(&reply.payload))
-            .map_err(|untaken| refused(command, reply.payload.len(), untaken))?;
+        if let Err(untaken) = link.answer(now, id, command, Arc::clone(&reply.payload), reply.bound)
+        {
+            drop(link);
+            self.close(CloseCause::new(CloseKind::LocalClose));
+            return Err(refused(command, reply.payload.len(), untaken));
+        }
         self.pump(link, now);
         Ok(())
     }
@@ -721,6 +759,8 @@ pub(crate) fn refused(command: Command, len: usize, untaken: Untaken) -> SendRef
         Untaken::Full { held } => SendRefused::Full { command, held },
         Untaken::Open => SendRefused::Open { command },
         Untaken::TooLong => too_long(len),
+        Untaken::OverCap { max } => SendRefused::Encoding(PayloadError::OverCap { got: len, max }),
+        Untaken::Unplaced => SendRefused::Closed,
     }
 }
 
@@ -841,5 +881,37 @@ mod tests {
         ));
         let under = notice(16);
         assert!(under.encode().is_ok());
+    }
+
+    /// A body reply's bound is the serving rule's: the bodies within the
+    /// budget, or the first body when it is larger, beside what the reply
+    /// carries that is not a body. A reply built to the rule is within its
+    /// bound, and one that carries two bodies past the budget is not.
+    ///
+    /// Red edit: in `budget_bound`, allow every body sent (`sent` in place
+    /// of `first`): the reply past the budget is then within its bound.
+    #[test]
+    fn a_body_reply_is_bound_by_the_serving_budget() {
+        let budget = usize::try_from(shekyl_levin::BODIES_RESPONSE_BYTES).expect("small");
+        let overhead = 100;
+        let bound = |bodies: &[usize]| {
+            let len = overhead + bodies.iter().sum::<usize>();
+            (
+                u64::try_from(len).expect("small"),
+                super::budget_bound(len, bodies.iter().copied()),
+            )
+        };
+        // Within the budget, however many bodies.
+        let (len, within) = bound(&[budget / 2, budget / 2]);
+        assert!(len <= within);
+        // One body past the budget is sent whatever its size.
+        let (len, within) = bound(&[budget + 5]);
+        assert_eq!(len, within);
+        // Two bodies past the budget are not a reply the rule builds.
+        let (len, within) = bound(&[budget, 1]);
+        assert_eq!(len, within + 1);
+        // No body: the budget is unused.
+        let (len, within) = bound(&[]);
+        assert!(len <= within);
     }
 }

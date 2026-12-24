@@ -114,6 +114,14 @@ pub enum CutError {
         /// The payload's length.
         len: usize,
     },
+    /// The payload is longer than the cap the message is sent under.
+    #[error("a payload of {len} bytes is over the cap of {} it is sent under", cap.largest().get())]
+    OverCap {
+        /// The payload's length.
+        len: usize,
+        /// The cap.
+        cap: Cap,
+    },
 }
 
 /// One message to send, as the scheduler takes it.
@@ -155,8 +163,10 @@ impl Outgoing {
     #[must_use]
     pub fn cells(self) -> Vec<u8> {
         let mut out = Vec::with_capacity(cells_for(self.payload.len()) * SEND_CELL_LEN);
+        let cap = Cap::new(self.header.declared);
         let mut held = Held {
             message: self,
+            cap,
             sent: 0,
             opened: false,
             deadline: Clock::start(Duration::ZERO).at(Duration::ZERO),
@@ -172,6 +182,45 @@ impl Outgoing {
             id: self.id,
             reply: self.reply,
         }
+    }
+
+    /// The message, shown to be within `cap`: the cap in force for its
+    /// command, or for a reply the size its request entitled. A
+    /// [`Sender`] takes no other, so what it holds is bounded in bytes by
+    /// the caps of its places ([`Sender::bound_bytes`]).
+    ///
+    /// # Errors
+    ///
+    /// [`CutError::OverCap`] for a payload past the cap.
+    pub fn under(self, cap: Cap) -> Result<Placed, CutError> {
+        if !cap.admits(self.header.declared) {
+            return Err(CutError::OverCap {
+                len: self.payload.len(),
+                cap,
+            });
+        }
+        Ok(Placed { message: self, cap })
+    }
+}
+
+/// A message within the cap it is sent under ([`Outgoing::under`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Placed {
+    message: Outgoing,
+    cap: Cap,
+}
+
+impl Placed {
+    /// The message.
+    #[must_use]
+    pub const fn message(&self) -> &Outgoing {
+        &self.message
+    }
+
+    /// The cap it is sent under.
+    #[must_use]
+    pub const fn cap(&self) -> Cap {
+        self.cap
     }
 }
 
@@ -190,6 +239,8 @@ pub struct Name {
 #[derive(Debug)]
 struct Held {
     message: Outgoing,
+    /// The cap it was taken under.
+    cap: Cap,
     /// The payload bytes that have left.
     sent: usize,
     /// Whether the opening cell has left.
@@ -305,7 +356,7 @@ pub struct Sender {
     round: VecDeque<Held>,
     /// Messages that follow one still held: each joins the round when the
     /// message it names has left.
-    waiting: Vec<(MessageId, Outgoing)>,
+    waiting: Vec<(MessageId, Placed)>,
     /// Messages a carrier sends by windows, outside the round.
     carried: Vec<Held>,
     /// The message whose last paced cell the transport has not taken.
@@ -347,8 +398,19 @@ impl Sender {
     #[must_use]
     pub fn held_bytes(&self) -> usize {
         let held = self.round.iter().chain(&self.carried).map(|h| &h.message);
-        held.chain(self.waiting.iter().map(|(_, message)| message))
+        held.chain(self.waiting.iter().map(|(_, placed)| &placed.message))
             .map(|message| message.payload.len())
+            .sum()
+    }
+
+    /// The most payload bytes the held messages could be: the sum of the
+    /// caps they were taken under. [`Self::held_bytes`] is never more,
+    /// since each message is within its cap ([`Outgoing::under`]).
+    #[must_use]
+    pub fn bound_bytes(&self) -> u64 {
+        let held = self.round.iter().chain(&self.carried).map(|h| h.cap);
+        held.chain(self.waiting.iter().map(|(_, placed)| placed.cap))
+            .map(|cap| u64::from(cap.largest().get()))
             .sum()
     }
 
@@ -357,7 +419,7 @@ impl Sender {
     #[must_use]
     pub fn holds(&self, name: Name) -> bool {
         let held = self.round.iter().chain(&self.carried).map(|h| &h.message);
-        held.chain(self.waiting.iter().map(|(_, message)| message))
+        held.chain(self.waiting.iter().map(|(_, placed)| &placed.message))
             .any(|message| message.name() == name)
     }
 
@@ -371,17 +433,19 @@ impl Sender {
 
     /// A message enters the round, or the carrier's hands, at `now`: its
     /// deadline runs from here.
-    fn hold(&self, message: Outgoing, now: Duration) -> Held {
+    fn hold(&self, placed: Placed, now: Duration) -> Held {
+        let Placed { message, cap } = placed;
         let within = total_deadline(message.header.declared, self.turns);
         Held {
             message,
+            cap,
             sent: 0,
             opened: false,
             deadline: self.clock.at(now).after(within),
         }
     }
 
-    fn join(&mut self, message: Outgoing, now: Duration) {
+    fn join(&mut self, message: Placed, now: Duration) {
         let backlog = !self.round.is_empty();
         self.age.read(now, backlog);
         if !backlog {
@@ -402,7 +466,7 @@ impl Sender {
     pub fn push(
         &mut self,
         now: Duration,
-        message: Outgoing,
+        message: Placed,
         after: Option<MessageId>,
     ) -> Result<(), Full> {
         self.check_room()?;
@@ -478,7 +542,7 @@ impl Sender {
     /// # Errors
     ///
     /// [`Full`]: the sender has no room. Nothing was taken.
-    pub fn carry(&mut self, now: Duration, message: Outgoing) -> Result<(), Full> {
+    pub fn carry(&mut self, now: Duration, message: Placed) -> Result<(), Full> {
         self.check_room()?;
         let held = self.hold(message, now);
         self.carried.push(held);

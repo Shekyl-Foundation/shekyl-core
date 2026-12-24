@@ -150,6 +150,8 @@ struct Rig {
     /// The message the carrier is sending, and its next tick.
     carried: Option<MessageId>,
     tick: Duration,
+    /// The caps in force.
+    caps: CapsInForce,
     /// What was handed over and has not arrived.
     owed: BTreeMap<Name, (Command, Arc<[u8]>)>,
 }
@@ -254,6 +256,7 @@ impl Rig {
         let command = Command::new(command);
         let message = Outgoing::new(id, false, command, payload.clone()).expect("small");
         self.owed.insert(message.name(), (command, payload));
+        let message = message.under(cap(most)).expect("within its cap");
         self.sender
             .push(self.now, message, after)
             .expect("the session's rule never fills the sender");
@@ -281,6 +284,8 @@ impl Rig {
         let command = Command::new(answer);
         let message = Outgoing::new(id, true, command, payload.clone()).expect("small");
         self.owed.insert(message.name(), (command, payload));
+        // A reply is taken under what its request entitled.
+        let message = message.under(cap(most)).expect("within its cap");
         self.sender
             .push(self.now, message, None)
             .expect("the session's rule never fills the sender");
@@ -298,6 +303,7 @@ impl Rig {
         let command = Command::new(2);
         let message = Outgoing::new(id, false, command, payload.clone()).expect("small");
         self.owed.insert(message.name(), (command, payload));
+        let message = message.under(cap(CARRIED_CAP)).expect("within its cap");
         self.sender
             .carry(self.now, message)
             .expect("the session's rule never fills the sender");
@@ -327,6 +333,21 @@ impl Rig {
             }
         }
         assert!(self.sender.held() <= TABLE.send_room());
+        // The bytes held are within the caps they were taken under, and
+        // those within the send bound under the caps in force: what this
+        // side starts, and a reply for each request the far side may have
+        // waiting at what the request entitled.
+        let held = u64::try_from(self.sender.held_bytes()).expect("small");
+        let under = self.sender.bound_bytes();
+        assert!(held <= under, "{held} bytes held under caps of {under}");
+        let replies: u64 = ASKED
+            .iter()
+            .map(|(_, answer, most)| {
+                u64::try_from(TABLE.owed(Command::new(*answer))).expect("small") * u64::from(*most)
+            })
+            .sum();
+        let bound = self.caps.started_bound() + replies;
+        assert!(under <= bound, "caps of {under} past the bound of {bound}");
         Some(())
     }
 }
@@ -338,6 +359,7 @@ fuzz_target!(|data: &[u8]| {
     receiver.establish();
     let mut rig = Rig {
         sender: Sender::new(caps.turns(), TABLE.send_room(), now),
+        caps,
         receiver,
         now,
         next_started: 0,

@@ -332,8 +332,11 @@ impl RelayOwner for Port {
         // One request, one answer: the asker asks again, naming what it now
         // holds, for the next batch.
         let reply = Reply::TxpoolComplement(ResponseTxpoolComplement { txs, more });
-        // A reply that does not go closes the session: the asker's
-        // request can no longer be answered.
+        // The reply has its place from the request's delivery, so it is
+        // not refused for room. One the session does refuse (it is over
+        // its cap, or the session closed) leaves the session closed. One
+        // that does not encode closes it here: the asker's request can no
+        // longer be answered.
         match reply.encode() {
             Ok(encoded) => {
                 if let Err(refused) = session.reply(asked, &encoded) {

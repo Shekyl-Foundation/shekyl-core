@@ -110,12 +110,18 @@ fn payload(id: u32, len: usize) -> Arc<[u8]> {
         .collect()
 }
 
-fn message(id: u32, command: Command, len: usize) -> Outgoing {
-    Outgoing::new(MessageId::new(id), false, command, payload(id, len)).expect("a message")
+fn message(id: u32, command: Command, len: usize) -> Placed {
+    Outgoing::new(MessageId::new(id), false, command, payload(id, len))
+        .expect("a message")
+        .under(cap())
+        .expect("within the cap")
 }
 
-fn reply(id: u32, len: usize) -> Outgoing {
-    Outgoing::new(MessageId::new(id), true, ANSWER, payload(id, len)).expect("a reply")
+fn reply(id: u32, len: usize) -> Placed {
+    Outgoing::new(MessageId::new(id), true, ANSWER, payload(id, len))
+        .expect("a reply")
+        .under(cap())
+        .expect("within the cap")
 }
 
 const fn name(id: u32) -> Name {
@@ -311,6 +317,7 @@ fn the_schedule_cannot_see_what_a_message_is() {
             let id = first_id + n(at);
             let payload: Arc<[u8]> = vec![command.get().to_le_bytes()[0]; len].into();
             let message = Outgoing::new(MessageId::new(id), false, command, payload).expect("ok");
+            let message = message.under(cap()).expect("within the cap");
             sender.push(now, message, None).expect("room");
         }
         seen.extend(
@@ -358,7 +365,7 @@ fn one_size(len: usize) {
         assert_eq!(flags.contains(Flags::LAST), at + 1 == cells.len());
         delivered.extend(feed(&mut receiver, START, cell).expect("an honest stream"));
     }
-    assert_eq!(delivered, [(7, false, sent.payload.to_vec())]);
+    assert_eq!(delivered, [(7, false, sent.message.payload.to_vec())]);
 }
 
 /// Every cell is [`SEND_CELL_LEN`] bytes: a one-cell message's, an
@@ -403,7 +410,7 @@ fn a_message_in_one_piece_is_the_senders_cells() {
             .into_iter()
             .flat_map(|(_, cell)| cell)
             .collect();
-        assert_eq!(message(7, BULK, len).cells(), paced);
+        assert_eq!(message(7, BULK, len).message.cells(), paced);
     }
 }
 
@@ -507,6 +514,7 @@ fn all_open(sender: &mut Sender, receiver: &mut Receiver, len: usize) -> usize {
             .expect("room for the request");
         let payload = payload(asked, len);
         let reply = Outgoing::new(MessageId::new(asked), true, answer, payload).expect("ok");
+        let reply = reply.under(cap()).expect("within the cap");
         sender.push(START, reply, None).expect("room");
         open += 1;
     }
@@ -610,7 +618,7 @@ fn carried_whole(len: usize) -> usize {
             windows_for(len) - windows
         );
     }
-    assert_eq!(delivered, [(5, false, sent.payload.to_vec())]);
+    assert_eq!(delivered, [(5, false, sent.message.payload.to_vec())]);
     windows
 }
 
@@ -807,6 +815,35 @@ fn a_send_past_the_room_is_refused() {
     sender
         .push(now, message(6, ASK, 1), None)
         .expect("room again");
+}
+
+/// A message is taken only within the cap it is sent under, and what the
+/// sender holds is never more than the caps of what it took.
+///
+/// Red edit: in `Outgoing::under`, return the message whatever its
+/// length: a message a byte over its cap is then taken.
+#[test]
+fn a_message_over_its_cap_is_not_taken() {
+    let over = usize::try_from(CAP).expect("small") + 1;
+    let long = Outgoing::new(MessageId::new(1), false, BULK, payload(1, over)).expect("a message");
+    assert_eq!(
+        long.under(cap()),
+        Err(CutError::OverCap {
+            len: over,
+            cap: cap()
+        })
+    );
+    let mut sender = sender();
+    assert_eq!(sender.bound_bytes(), 0);
+    sender.push(START, message(1, BULK, 10), None).expect("1");
+    sender
+        .push(START, message(2, BULK, 20), Some(MessageId::new(1)))
+        .expect("2");
+    sender.carry(START, message(3, NOTE, 30)).expect("3");
+    assert_eq!(sender.held_bytes(), 60);
+    assert_eq!(sender.bound_bytes(), 3 * u64::from(CAP));
+    // What this node starts is bounded by the caps in force.
+    assert_eq!(caps().started_bound(), 2 * (900 + 4 * u64::from(CAP)));
 }
 
 /// A reply and a message this node started may carry the same id: they

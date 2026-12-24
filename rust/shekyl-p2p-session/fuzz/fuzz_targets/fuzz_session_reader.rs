@@ -44,7 +44,7 @@ use libfuzzer_sys::fuzz_target;
 use shekyl_levin::{
     BasicNodeData, Command, CoreSyncData, GetTxpoolComplement, HandshakeRequest, HandshakeResponse,
     NewTransactions, PortableMap, RequestBodies, RequestBundleBodies, RequestCompactMissingTx,
-    RequestHeaders, StemTransaction, TimedSyncRequest, TimedSyncResponse, TipCaps,
+    RequestHeaders, StemTransaction, TimedSyncRequest, TimedSyncResponse, TipCaps, LINK_COMMANDS,
 };
 use shekyl_link::{MessageId, Outgoing, CELL_HEADER_LEN};
 use shekyl_p2p_session::probe::{Probe, Step};
@@ -101,6 +101,10 @@ struct Rig {
     far: u32,
     established: bool,
     closed: Option<CloseKind>,
+    /// The far side's requests delivered here, by the command that
+    /// answers them. This rig answers none, so each holds its reply's
+    /// place for good.
+    owing: BTreeMap<Command, usize>,
     /// Whether the far side takes no bytes, and whether it ever did not.
     stalled: bool,
     stalled_once: bool,
@@ -303,6 +307,15 @@ impl Rig {
             CloseKind::FramingMismatch => !self.dialed && !self.established,
             // A send is late only when the far side took no bytes.
             CloseKind::SendStalled => self.established && self.stalled_once,
+            // A request past the table: every place of some answer is
+            // taken.
+            CloseKind::RequestPastTable => {
+                self.established
+                    && self
+                        .owing
+                        .iter()
+                        .any(|(answer, owing)| *owing == LINK_COMMANDS.owed(answer.link()))
+            }
             CloseKind::InvokeTimeout => {
                 self.opening.is_some() || self.sync.is_some() || !self.asked.is_empty()
             }
@@ -337,6 +350,17 @@ impl Rig {
                         }
                     } else {
                         assert_ne!(command, Command::Handshake);
+                        let answer = LINK_COMMANDS
+                            .answer_to(command.link())
+                            .and_then(|answer| Command::from_wire(u32::from(answer.get())));
+                        if let Some(answer) = answer {
+                            let owing = self.owing.entry(answer).or_default();
+                            *owing += 1;
+                            assert!(
+                                *owing <= LINK_COMMANDS.owed(answer.link()),
+                                "a request past the table was delivered"
+                            );
+                        }
                     }
                 } else {
                     assert_eq!(command, Command::Handshake);
@@ -469,6 +493,7 @@ fuzz_target!(|data: &[u8]| {
         dialed,
         opening,
         asked: BTreeMap::new(),
+        owing: BTreeMap::new(),
         sync: None,
         far: 100,
         established: false,

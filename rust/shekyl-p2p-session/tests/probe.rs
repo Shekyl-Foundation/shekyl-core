@@ -11,7 +11,8 @@ use std::time::Duration;
 
 use shekyl_levin::{
     BasicNodeData, CoreSyncData, HandshakeRequest, HandshakeResponse, PortableMap,
-    RequestBundleBodies, RequestHeaders, TipCaps, LEVIN_SIGNATURE,
+    RequestBundleBodies, RequestHeaders, TipCaps, CAP_REQUEST_HEADERS, LEVIN_SIGNATURE,
+    REQUESTS_IN_FLIGHT_HEADERS,
 };
 use shekyl_link::{MessageId, Outgoing, PLACES_A_COMMAND};
 use shekyl_p2p_session::harness::new_transactions;
@@ -264,4 +265,48 @@ fn a_far_side_that_takes_no_bytes_closes_the_session_at_the_send_deadline() {
         .advance(Duration::from_secs(600))
         .expect("the deadline passed");
     assert_eq!(end.cause().kind(), CloseKind::SendStalled);
+}
+
+/// The bytes a session's scheduler holds are within the caps its messages
+/// were taken under, and those within the send bound under the caps in
+/// force (`WSZ-7`): two messages of each command this node starts and each
+/// owed reply, at their caps. With nothing leaving, a header request is
+/// held at its own length under a header request's cap, and the bound is
+/// the same whatever is held.
+///
+/// Red edit: in `LinkState::placed`, take a message under a cap twice its
+/// command's. The cap of what is held is then not a header request's.
+#[test]
+fn what_the_scheduler_holds_is_within_the_bound_under_the_caps_in_force() {
+    let mut probe = established();
+    let (held, under, bound) = probe.send_bytes();
+    assert_eq!((held, under), (0, 0), "nothing is held to send");
+    probe.stall_wire(true);
+    let request = Request::Headers(RequestHeaders {
+        block_ids: vec![[7; 32]],
+    });
+    let mut sent = 0;
+    for _ in 0..REQUESTS_IN_FLIGHT_HEADERS {
+        if probe.request(&request).is_ok() {
+            sent += 1;
+        }
+    }
+    assert_eq!(sent, REQUESTS_IN_FLIGHT_HEADERS);
+    let (held, under, again) = probe.send_bytes();
+    assert_eq!(again, bound, "the bound is the caps in force's alone");
+    assert!(
+        held > 0 && held <= under,
+        "{held} bytes under caps of {under}"
+    );
+    // The first request's one cell is in the connector's hands; the
+    // second is held, under one header request's cap.
+    assert_eq!(under, CAP_REQUEST_HEADERS);
+    assert!(under <= bound, "caps of {under} past the bound of {bound}");
+    // The bound at this tip: what this node starts, twice over, and the
+    // replies whose caps are in force.
+    let started = caps().on_link().started_bound();
+    assert!(
+        bound > started && bound < started + 16 * 1024 * 1024,
+        "{bound}"
+    );
 }

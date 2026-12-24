@@ -44,8 +44,10 @@ const _: () = assert!(SEND_CELL_BODY >= NON_FINAL_BODY_FLOOR);
 /// The bytes a second a link with no backlog sends at, on the wire
 /// (`WSZ-7`, S2).
 ///
-/// **PROVISIONAL** until the "after" texture run and `CBS-E5`. A typical
-/// transaction, about 17 kB, leaves in about a second.
+/// **PROVISIONAL** until the "after" texture run and `CBS-E5`: the first
+/// build's figure. The pace is there so a transaction's cells look like
+/// the link's other traffic; the time a message takes to leave is its
+/// cost, and the run looks for the fastest pace that keeps the shape.
 pub const START_RATE: u64 = 16 * 1024;
 
 /// How long a backlog takes to double the rate (`WSZ-7`, S2).

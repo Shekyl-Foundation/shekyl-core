@@ -1801,13 +1801,18 @@ where
                     return ControlFlow::Continue(());
                 };
                 match served {
-                    // The answer goes under the request's own id. The
-                    // session gave the request out once its reply had a
-                    // place; a reply that is not the request's answer
-                    // closes the session where it is refused.
+                    // The answer goes under the request's own id, into the
+                    // place the request took when it was delivered: it is
+                    // never refused for room. What can refuse it is a
+                    // closed session, or a reply that is not the request's
+                    // answer or is over its cap, and the session closes
+                    // itself for either of those where it refuses. So
+                    // nothing is left for this owner to do but say so.
                     Served::Reply(encoded) => {
                         if let Some(handle) = self.sessions.get(&session) {
-                            let _sent = handle.reply(asked, &encoded);
+                            if let Err(refused) = handle.reply(asked, &encoded) {
+                                tracing::debug!(%session, %refused, "an answer was not sent");
+                            }
                         }
                     }
                     Served::Failed => self.close(session),

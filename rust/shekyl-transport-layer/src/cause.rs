@@ -129,18 +129,26 @@ close_kinds! {
     // deadline a receiver would hold it to (`WSZ-5`; Rick, 2026-12-24):
     // the peer takes bytes slower than the slowest honest link.
     (26, SendStalled, ChannelExists),
+    // The peer made a request while this node already owed it as many
+    // replies of that request's answer as the command table lets a peer
+    // have waiting (`WSZ-5`; Rick, 2026-12-24, "close"). The capacities
+    // are the protocol's, the same on every node, and this node frees a
+    // reply's place before the peer can hold the reply whole, so a peer
+    // that keeps to the table never reaches it. A refusal of the
+    // session's form with its own kind ([`CloseKind::refuses_session`]).
+    (27, RequestPastTable, ChannelExists),
 }
 
 impl CloseKind {
     /// Whether this node closed the session because the peer broke the
     /// session's form: [`Self::SessionRefused`], and any refusal of that
-    /// class that carries a kind of its own. None does today. A reader
-    /// that treats `SessionRefused` as a class (the dialer's lists) asks
-    /// this, so a refusal given its own kind stays in the class it came
-    /// from.
+    /// class that carries a kind of its own, which
+    /// [`Self::RequestPastTable`] does. A reader that treats
+    /// `SessionRefused` as a class (the dialer's lists) asks this, so a
+    /// refusal given its own kind stays in the class it came from.
     #[must_use]
     pub const fn refuses_session(self) -> bool {
-        matches!(self, Self::SessionRefused)
+        matches!(self, Self::SessionRefused | Self::RequestPastTable)
     }
 }
 
@@ -222,6 +230,7 @@ mod tests {
             CloseKind::InvokeTimeout,
             CloseKind::FramingMismatch,
             CloseKind::SendStalled,
+            CloseKind::RequestPastTable,
         ];
         let after = [
             CloseKind::PeerClosed,
@@ -232,6 +241,7 @@ mod tests {
             CloseKind::InvokeTimeout,
             CloseKind::FramingMismatch,
             CloseKind::SendStalled,
+            CloseKind::RequestPastTable,
         ];
         assert_eq!(kinds_in(Phase::BeforeChannel), before);
         assert_eq!(kinds_in(Phase::Gap), gap);
@@ -246,21 +256,25 @@ mod tests {
             .collect()
     }
 
-    /// The session-refusal class is `SessionRefused` and nothing else: a
-    /// kind added to the table is outside the class until someone puts it
-    /// in. A framing mismatch is outside it: it is not a delivery an owner
-    /// declined.
+    /// The session-refusal class is `SessionRefused` and the one refusal
+    /// of that class with a kind of its own, a request past the command
+    /// table: a kind added to the table is outside the class until someone
+    /// puts it in. A framing mismatch is outside it: it is not a delivery
+    /// an owner declined.
     ///
-    /// Red edit: answer `false` for it in `refuses_session`; the dialer
-    /// then reads that close as an ordinary drop.
+    /// Red edit: answer `false` for either in `refuses_session`; the
+    /// dialer then reads that close as an ordinary drop.
     #[test]
-    fn the_session_refusal_class_is_one_kind() {
+    fn the_session_refusal_class_is_two_kinds() {
         let class: Vec<CloseKind> = CloseKind::ALL
             .iter()
             .copied()
             .filter(|kind| kind.refuses_session())
             .collect();
-        assert_eq!(class, [CloseKind::SessionRefused]);
+        assert_eq!(
+            class,
+            [CloseKind::SessionRefused, CloseKind::RequestPastTable]
+        );
         for kind in class {
             assert!(kind.applies_in(Phase::Gap) && kind.applies_in(Phase::AfterChannel));
             assert!(!kind.applies_in(Phase::BeforeChannel));
@@ -294,6 +308,7 @@ mod tests {
             (19, CloseKind::InvokeTimeout),
             (25, CloseKind::FramingMismatch),
             (26, CloseKind::SendStalled),
+            (27, CloseKind::RequestPastTable),
         ];
         assert_eq!(CloseKind::ALL.len(), numbers.len());
         for (code, kind) in numbers {

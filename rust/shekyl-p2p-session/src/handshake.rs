@@ -99,6 +99,17 @@ pub(crate) const fn send_stalled() -> DialEnd {
     )
 }
 
+/// The peer made a request past the command table: this node already
+/// owed it as many replies of that request's answer as a peer may have
+/// waiting (`WSZ-5`; Rick, 2026-12-24). The peer broke the session's
+/// form, so it is judged as a form failure is, under its own kind.
+pub(crate) const fn request_past_table() -> DialEnd {
+    DialEnd::new(
+        DialFailure::local(Retry::Again, Reached::StreamOpened),
+        CloseCause::new(CloseKind::RequestPastTable),
+    )
+}
+
 /// What a decoded handshake, either direction, hands on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Checked {

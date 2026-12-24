@@ -22,7 +22,9 @@ use shekyl_chain_rules::{form_header, target_claim, FormAttempt};
 use shekyl_chain_store::codec::FollowingDegradedCell;
 use shekyl_chain_store::store::SnapshotView;
 use shekyl_chain_sync::SyncState;
-use shekyl_levin::{Command, RequestBodies, ResponseBodies, ResponseHeaders};
+use shekyl_levin::{
+    Command, RequestBodies, ResponseBodies, ResponseHeaders, REQUESTS_IN_FLIGHT_HEADERS,
+};
 use shekyl_p2p_harness::sync::{
     announcement, fork_headers, frame, own_hasher, request_headers, Bodies, Corpus,
     HeaderChainPeer, Heard, Node, ServingPeer, Silent, Step, SyncPeer,
@@ -1044,22 +1046,26 @@ async fn a_locator_hash_held_only_as_an_alternative_is_skipped() {
 
 /// A chunk that mixes chain-sync requests with a relay is dispatched
 /// message by message under the session's one permit (`SESSION_QUEUE_DEPTH`):
-/// a request's permit is held until its answer is sent, so the peer's
-/// remaining bytes wait in the stream and nothing queues at the owner. A
-/// flood of header requests packed beside a relay is therefore answered
-/// once per request, the relay reaches its owner in its turn, and the
-/// session stays open. A last request for our tip (answered with no
-/// headers) marks the end of the flood's serving.
+/// a request's permit is held until its answer is handed over, so the
+/// peer's remaining bytes wait in the stream and nothing queues at the
+/// owner. Header requests at the command table's capacity, packed beside a
+/// relay, are each answered, the relay reaches its owner in its turn, and
+/// the session stays open. A last request for our tip (answered with no
+/// headers), sent once both answers are whole, marks the end. A request
+/// past the capacity closes the session, which the session's own tests
+/// hold with a clock they control (`a_request_past_the_table_closes_the_session`):
+/// here the instant a reply leaves is the scheduler's, and a place is
+/// free again when it has.
 ///
 /// Red edit: in the sync owner's `serve`, let the lease go when serving
 /// starts. The next request is read while one is being served, and the
 /// session closes.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_request_flood_beside_a_relay_is_served_in_turn_under_the_permit() {
+async fn requests_at_the_tables_capacity_beside_a_relay_are_served_in_turn() {
     logs();
     let (corpus, steps) = spend();
     let mut node = Node::start(
-        "serve-flood",
+        "serve-capacity",
         corpus.rules(),
         &steps,
         1,
@@ -1072,21 +1078,30 @@ async fn a_request_flood_beside_a_relay_is_served_in_turn_under_the_permit() {
     let id = node
         .connect(Box::new(Asker(Arc::clone(&answers))), None)
         .await;
-    const REQUESTS: usize = 64;
     let mut chunk = Vec::new();
-    for index in 0..REQUESTS {
+    for index in 0..REQUESTS_IN_FLIGHT_HEADERS {
         chunk.extend_from_slice(&request_headers(vec![[0; 32]]));
-        if index == REQUESTS / 2 {
+        if index == 0 {
             chunk.extend_from_slice(&new_transactions(1));
         }
     }
     assert!(node.inject(id, chunk).await);
+    let answered = |answers: &Arc<Mutex<Answers>>| {
+        let answers = answers.lock().expect("answers");
+        answers
+            .headers
+            .iter()
+            .filter(|response| !response.blobs.is_empty())
+            .count()
+    };
     assert!(
         node.wait(LIMIT, |node| {
-            node.closed(id).is_some() || node.record().transactions.contains(&id)
+            node.closed(id).is_some()
+                || (node.record().transactions.contains(&id)
+                    && answered(&answers) == REQUESTS_IN_FLIGHT_HEADERS)
         })
         .await,
-        "the relay did not reach its owner"
+        "the requests were not each answered, or the relay did not reach its owner"
     );
     assert_eq!(
         node.closed(id),
@@ -1107,18 +1122,7 @@ async fn a_request_flood_beside_a_relay_is_served_in_turn_under_the_permit() {
             .await,
         "the marker request was not answered"
     );
-    let flood = answers
-        .lock()
-        .expect("answers")
-        .headers
-        .iter()
-        .filter(|response| !response.blobs.is_empty())
-        .count();
-    eprintln!("{REQUESTS} packed header requests were answered {flood} times");
-    assert_eq!(
-        flood, REQUESTS,
-        "a request the permit admitted went unanswered"
-    );
+    assert_eq!(answered(&answers), REQUESTS_IN_FLIGHT_HEADERS);
     assert_eq!(node.closed(id), None);
     node.stop().await;
 }

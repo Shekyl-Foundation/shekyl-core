@@ -520,6 +520,20 @@ impl Probe {
         self.handle.has_room(command)
     }
 
+    /// The payload bytes the session's scheduler holds; the most they
+    /// could be by the caps its messages were taken under; and the send
+    /// bound under the caps in force (`WSZ-7`). Each is at most the next.
+    #[must_use]
+    pub fn send_bytes(&self) -> (u64, u64, u64) {
+        let link = self.link.lock();
+        let (held, under) = link.send_bytes();
+        (
+            u64::try_from(held).unwrap_or(u64::MAX),
+            under,
+            link.send_bound(),
+        )
+    }
+
     /// The first deadline of the session's link, as time since the probe
     /// opened counts it.
     #[must_use]

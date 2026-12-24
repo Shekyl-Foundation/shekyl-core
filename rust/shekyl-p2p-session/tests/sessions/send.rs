@@ -13,9 +13,12 @@ use crate::common::{
     Settings,
 };
 use crate::session_test;
+use shekyl_levin::REQUESTS_IN_FLIGHT_HEADERS;
 use shekyl_levin::{BlockCompleteEntry, NewCompactBlock, NewTransactions};
 use shekyl_link::{cells_for, total_deadline, Declared, PLACES_A_COMMAND};
-use shekyl_p2p_session::{CloseKind, Command, Intervals, Notice, Reply, SendRefused, SyncInbound};
+use shekyl_p2p_session::{
+    Asked, CloseKind, Command, Intervals, Notice, Reply, SendRefused, SyncInbound,
+};
 
 /// A fluff notice (2002) carrying one transaction of `bytes` bytes.
 fn notice(bytes: usize, tag: u8) -> Notice {
@@ -396,4 +399,122 @@ session_test!(a_block_announcement_crosses_a_hop_in_these_times, async {
             }
         }
     }
+});
+
+/// A header reply of `bytes` bytes of blob.
+fn headers_reply(bytes: usize) -> shekyl_p2p_session::EncodedReply {
+    Reply::Headers(shekyl_levin::ResponseHeaders {
+        blobs: vec![vec![9; bytes]],
+        tip_work: 0,
+        more: false,
+    })
+    .encode()
+    .expect("encodes")
+}
+
+/// The next header request reaches the sync owner; its `Asked`, and the
+/// id it came under. The lease is given back, so the session reads on.
+async fn asked_for_headers(rig: &mut Rig, wire: &mut crate::common::Wire) -> (Asked, u32) {
+    let (id, cells) = request_headers();
+    wire.inject(cells).await;
+    let Event::Sync(_, _, taken, SyncInbound::RequestHeaders(asked, _)) = rig.event().await else {
+        panic!("2011 to the sync owner");
+    };
+    drop(taken);
+    (asked, id)
+}
+
+// A request that arrives when this node already owes as many replies of
+// its answer as the command table lets a peer have waiting closes the
+// session under its own kind (`WSZ-5`; Rick, 2026-12-24). The peer has
+// two header requests unanswered, which is the table's capacity, and
+// sends a third: it is not delivered, and the session closes.
+//
+// Red edit: in `LinkState::owe`, take the place whatever is owed. The
+// third request reaches the sync owner and nothing closes.
+session_test!(a_request_past_the_table_closes_the_session, async {
+    let mut rig = Rig::new(no_sync());
+    let (mut wire, _gap) = rig.accept(inbound_clearnet(47));
+    let _session = rig.establish_inbound(&mut wire).await;
+    let mut unanswered = Vec::new();
+    for _ in 0..REQUESTS_IN_FLIGHT_HEADERS {
+        unanswered.push(asked_for_headers(&mut rig, &mut wire).await);
+    }
+    assert!(rig.no_event().await, "the table's capacity closes nothing");
+    let (_, cells) = request_headers();
+    wire.inject(cells).await;
+    let (facts, end) = rig.closed(wire.id).await;
+    assert!(facts.established);
+    assert_eq!(kind(end), CloseKind::RequestPastTable);
+    assert!(kind(end).refuses_session(), "the peer broke the form");
+});
+
+// A peer at exactly the table's capacity is answered in full, however
+// often it refills: it keeps two header requests unanswered, and the
+// instant a reply is whole in its hands it asks again. This node frees a
+// reply's place when the reply's last cell is cut for the transport,
+// which is before the peer can hold the reply whole, so the new request
+// always finds a place. Each reply is several cells, so the other reply
+// is part sent when the new request arrives.
+//
+// Red edit: in `LinkState::owed_now`, keep every place (retain all). The
+// first refill closes the session as a request past the table.
+session_test!(a_peer_at_the_tables_capacity_is_answered_in_full, async {
+    const REPLY: usize = 5_000;
+    const REFILLS: usize = 12;
+    let mut rig = Rig::new(no_sync());
+    let (mut wire, _gap) = rig.accept(inbound_clearnet(48));
+    let session = rig.establish_inbound(&mut wire).await;
+    let mut ids = Vec::new();
+    for _ in 0..REQUESTS_IN_FLIGHT_HEADERS {
+        let (asked, id) = asked_for_headers(&mut rig, &mut wire).await;
+        session
+            .reply(asked, &headers_reply(REPLY))
+            .expect("a place");
+        ids.push(id);
+    }
+    let mut answered = 0;
+    for _ in 0..REFILLS {
+        let heard = wire.read().await;
+        assert_eq!(
+            (heard.command, heard.reply, heard.payload.len() >= REPLY),
+            (Command::ResponseHeaders, true, true)
+        );
+        let at = ids.iter().position(|id| *id == heard.id).expect("asked");
+        ids.swap_remove(at);
+        answered += 1;
+        // The peer's entry is free: it asks again at once.
+        let (asked, id) = asked_for_headers(&mut rig, &mut wire).await;
+        session
+            .reply(asked, &headers_reply(REPLY))
+            .expect("a place");
+        ids.push(id);
+    }
+    assert_eq!(answered, REFILLS);
+    assert_eq!(rig.layer.len(), 1, "the session is open");
+});
+
+// Every message is held to its cap at hand-over, a command whose cap
+// follows the tip at the cap in force: a block announcement a byte over
+// this session's compact-block cap is refused to its caller, by the cap,
+// and nothing is held of it.
+//
+// Red edit: in `LinkState::placed`, take the message under the largest
+// length a message can declare in place of its cap in force.
+session_test!(a_message_over_its_cap_in_force_is_not_taken, async {
+    let mut rig = Rig::new(no_sync());
+    let (mut wire, _gap) = rig.accept(inbound_clearnet(49));
+    let session = rig.establish_inbound(&mut wire).await;
+    let cap =
+        usize::try_from(shekyl_levin::TipCaps::of_empty_sections().compact_block).expect("small");
+    let refused = session.send(&block(cap)).expect_err("over the cap");
+    assert!(
+        matches!(
+            refused,
+            SendRefused::Encoding(shekyl_levin::PayloadError::OverCap { max, .. }) if max == cap
+        ),
+        "{refused:?}"
+    );
+    assert!(rig.no_event().await);
+    assert_eq!(rig.layer.len(), 1, "a refusal closes nothing");
 });

@@ -38,9 +38,11 @@ pub enum Kind<T> {
         answer: Command,
         /// The most requests of this command this node may have awaiting
         /// their replies on one session at once, a reply that has opened
-        /// included. A local figure, not a protocol one: a peer cannot see
-        /// it. The owner that sends the command is held to it by the
-        /// request table and counts nothing of its own.
+        /// included. A protocol figure, the same on every node: it is also
+        /// the most replies of `answer` a node owes one session at once,
+        /// and a request past it closes the session. The owner that sends
+        /// the command is held to it by the request table and counts
+        /// nothing of its own.
         in_flight: usize,
     },
     /// A command that only ever answers a request. The request entitles its
@@ -397,6 +399,21 @@ impl CapsInForce {
     #[must_use]
     pub const fn turns(&self) -> usize {
         self.k + self.r
+    }
+
+    /// The most payload bytes a sender holds of the messages this node
+    /// starts (`WSZ-7`): [`PLACES_A_COMMAND`] messages of each command it
+    /// may start, the handshake among them, each at its cap in force. The
+    /// replies it owes are beside this, each at the size its request
+    /// entitled.
+    #[must_use]
+    pub fn started_bound(&self) -> u64 {
+        let places = u64::try_from(PLACES_A_COMMAND).unwrap_or(u64::MAX);
+        self.commands
+            .iter()
+            .filter_map(|row| row.cap)
+            .map(|cap| u64::from(cap.largest().get()).saturating_mul(places))
+            .fold(0, u64::saturating_add)
     }
 
     /// What `request` asks for, or `None` when it is not a request.

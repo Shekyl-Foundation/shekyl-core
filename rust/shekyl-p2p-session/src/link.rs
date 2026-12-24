@@ -40,7 +40,7 @@ use shekyl_levin::{
     MAX_UNFINISHED_MESSAGES, REQUESTS_IN_FLIGHT_TIMED_SYNC, REQUEST_TABLE_CAPACITY,
 };
 use shekyl_link::{
-    Cap, Charge, Close, Entitlement, Event, Late, Message, MessageId, Name, Outgoing, Poll,
+    Cap, Charge, Close, Entitlement, Event, Late, Message, MessageId, Name, Outgoing, Placed, Poll,
     Received, Receiver, RequestRefused, Sender, PLACES_A_COMMAND, SEND_CELL_LEN, WINDOW_LEN,
 };
 use shekyl_timing_engine::Tick;
@@ -137,9 +137,9 @@ pub(crate) struct LinkState {
     /// The messages this node started that the scheduler holds, by
     /// command.
     started: BTreeMap<Command, Places>,
-    /// The replies this node owes that the scheduler holds, by the
-    /// reply's command.
-    owed: BTreeMap<Command, Vec<MessageId>>,
+    /// The replies this node owes, by the reply's command: one place for
+    /// each request delivered to its owner whose reply has not left.
+    owed: BTreeMap<Command, Vec<Owed>>,
     /// Whether the scheduler's deadlines are stopped: the connector's
     /// writer is waiting on this node's own upload limiter.
     limited: bool,
@@ -153,6 +153,28 @@ struct Places {
     waiting: Option<MessageId>,
 }
 
+/// One reply this node owes: the place its request took when it was
+/// delivered. The place is the request's until the reply has left the
+/// scheduler, so the reply is never refused for room.
+#[derive(Clone, Copy, Debug)]
+struct Owed {
+    /// The request's id, which the reply goes out under.
+    id: MessageId,
+    /// The cap the reply was handed over under; `None` until an owner
+    /// has handed it over.
+    handed: Option<Cap>,
+}
+
+/// The peer made a request while this node owed it as many replies of the
+/// request's answer as the command table lets a peer have waiting.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct PastTable {
+    /// The command that answers the request.
+    pub(crate) answer: Command,
+    /// The replies of it this node owed.
+    pub(crate) owed: usize,
+}
+
 /// Why the scheduler did not take a message.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Untaken {
@@ -164,6 +186,14 @@ pub(crate) enum Untaken {
     Open,
     /// The payload is longer than a message can declare.
     TooLong,
+    /// The payload is longer than the cap its message is sent under:
+    /// `max` bytes.
+    OverCap { max: usize },
+    /// A reply has no place: its request was not delivered on this
+    /// session, or was answered already. No owner reaches this through
+    /// [`crate::Asked`], which is minted at delivery and spent by its one
+    /// answer; the session closes on it.
+    Unplaced,
 }
 
 /// What [`LinkState::pump`] left the task to wait for.
@@ -179,6 +209,13 @@ pub(crate) struct Pumped {
 }
 
 impl LinkState {
+    /// The payload bytes the scheduler holds, and the most they could be
+    /// by the caps its messages were taken under.
+    #[cfg(any(test, feature = "harness"))]
+    pub(crate) fn send_bytes(&self) -> (usize, u64) {
+        (self.sender.held_bytes(), self.sender.bound_bytes())
+    }
+
     /// The next id, or `None` when the session has used every one. The
     /// caller closes the session: an id is never reused.
     pub(crate) fn mint(&mut self) -> Option<MessageId> {
@@ -289,8 +326,7 @@ impl LinkState {
         command: Command,
         payload: Arc<[u8]>,
     ) -> Result<(), Untaken> {
-        let message =
-            Outgoing::new(id, false, command.link(), payload).map_err(|_| Untaken::TooLong)?;
+        let message = self.placed(id, false, command, payload, None)?;
         let places = match self.places(command) {
             None => Places {
                 open: id,
@@ -330,8 +366,7 @@ impl LinkState {
         command: Command,
         payload: Arc<[u8]>,
     ) -> Result<(), Untaken> {
-        let message =
-            Outgoing::new(id, false, command.link(), payload).map_err(|_| Untaken::TooLong)?;
+        let message = self.placed(id, false, command, payload, None)?;
         if self.places(command).is_some() {
             return Err(Untaken::Open);
         }
@@ -346,53 +381,126 @@ impl LinkState {
         Ok(())
     }
 
-    /// Whether the scheduler has a place for another reply of `command`:
-    /// fewer are held than a peer may have requests awaiting them.
-    pub(crate) fn reply_has_place(&mut self, command: Command) -> bool {
-        let sender = &self.sender;
-        let owed = self.owed.entry(command).or_default();
-        owed.retain(|id| {
-            sender.holds(Name {
-                id: *id,
-                reply: true,
+    /// The message as the scheduler takes it: within the cap in force for
+    /// its command, or within `bound` for a reply whose size its request
+    /// fixed and its owner bounds.
+    fn placed(
+        &self,
+        id: MessageId,
+        reply: bool,
+        command: Command,
+        payload: Arc<[u8]>,
+        bound: Option<u64>,
+    ) -> Result<Placed, Untaken> {
+        let cap = self
+            .cap_in_force(command)
+            .or_else(|| bound.map(Cap::of_bytes))
+            .ok_or(Untaken::OverCap { max: 0 })?;
+        Outgoing::new(id, reply, command.link(), payload)
+            .map_err(|_| Untaken::TooLong)?
+            .under(cap)
+            .map_err(|_| Untaken::OverCap {
+                max: usize::try_from(cap.largest().get()).unwrap_or(usize::MAX),
             })
-        });
-        owed.len() < LINK_COMMANDS.owed(command.link())
     }
 
-    /// Hand the scheduler the reply `command` to the peer's request `id`.
-    /// A command has as many places as the table lets a peer have requests
-    /// for it awaiting replies; a peer that asks past that is not
-    /// answered past it.
+    /// The replies of `command` this node owes now: a reply the scheduler
+    /// no longer holds has left, and its place with it.
+    fn owed_now(&mut self, command: Command) -> &mut Vec<Owed> {
+        let sender = &self.sender;
+        let owed = self.owed.entry(command).or_default();
+        owed.retain(|place| {
+            place.handed.is_none()
+                || sender.holds(Name {
+                    id: place.id,
+                    reply: true,
+                })
+        });
+        owed
+    }
+
+    /// The peer's request `id`, answered by `answer`, is delivered to its
+    /// owner: it takes a place for its reply, which it holds until the
+    /// reply has left the scheduler. A reply leaves when its last cell is
+    /// cut for the transport, which is before the peer can hold it whole,
+    /// so a peer that waits for a reply before it asks again always finds
+    /// the place free.
     ///
     /// # Errors
     ///
-    /// [`Untaken`]: nothing was taken.
+    /// [`PastTable`]: the session closes.
+    pub(crate) fn owe(&mut self, answer: Command, id: MessageId) -> Result<(), PastTable> {
+        let most = LINK_COMMANDS.owed(answer.link());
+        let owed = self.owed_now(answer);
+        if owed.len() >= most {
+            return Err(PastTable {
+                answer,
+                owed: owed.len(),
+            });
+        }
+        owed.push(Owed { id, handed: None });
+        Ok(())
+    }
+
+    /// Hand the scheduler the reply `command` to the peer's request `id`,
+    /// into the place the request took at delivery ([`Self::owe`]).
+    /// `bound` is the owner's bound on a reply whose size its request
+    /// fixed.
+    ///
+    /// # Errors
+    ///
+    /// [`Untaken`]: nothing was taken. Never for room.
     pub(crate) fn answer(
         &mut self,
         now: Duration,
         id: MessageId,
         command: Command,
         payload: Arc<[u8]>,
+        bound: Option<u64>,
     ) -> Result<(), Untaken> {
-        let message =
-            Outgoing::new(id, true, command.link(), payload).map_err(|_| Untaken::TooLong)?;
-        let sender = &self.sender;
-        let owed = self.owed.entry(command).or_default();
-        owed.retain(|id| {
-            sender.holds(Name {
-                id: *id,
-                reply: true,
-            })
-        });
-        if owed.len() >= LINK_COMMANDS.owed(command.link()) {
-            return Err(Untaken::Full { held: owed.len() });
+        let message = self.placed(id, true, command, payload, bound)?;
+        let cap = message.cap();
+        let owed = self.owed_now(command);
+        let Some(at) = owed
+            .iter()
+            .position(|place| place.id == id && place.handed.is_none())
+        else {
+            return Err(Untaken::Unplaced);
+        };
+        owed[at].handed = Some(cap);
+        if self.sender.push(now, message, None).is_err() {
+            // The scheduler's room is the sum of the places
+            // (`SEND_ROOM`), and this reply had one.
+            self.owed_now(command).retain(|place| place.id != id);
+            return Err(Untaken::Unplaced);
         }
-        self.sender
-            .push(now, message, None)
-            .map_err(|full| Untaken::Full { held: full.held })?;
-        owed.push(id);
         Ok(())
+    }
+
+    /// The most payload bytes the scheduler holds under the caps in
+    /// force (`WSZ-7`): two messages of each command this node starts,
+    /// each at its cap, and each reply it owes at its cap. A reply whose
+    /// size its request fixed counts from when its owner hands it over,
+    /// at the owner's bound.
+    #[cfg(any(test, feature = "harness"))]
+    pub(crate) fn send_bound(&self) -> u64 {
+        let started = self.caps.on_link().started_bound();
+        let replies = Command::ALL.iter().map(|command| {
+            let owed = LINK_COMMANDS.owed(command.link());
+            match self.cap_in_force(*command) {
+                Some(cap) => u64::from(cap.largest().get())
+                    .saturating_mul(u64::try_from(owed).unwrap_or(u64::MAX)),
+                None => self
+                    .owed
+                    .get(command)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|place| place.handed)
+                    .map(|cap| u64::from(cap.largest().get()))
+                    .fold(0, u64::saturating_add),
+            }
+        });
+        replies.fold(started, u64::saturating_add)
     }
 
     /// Move the cells that are due at `now` into the connector's queue
@@ -530,6 +638,8 @@ pub(crate) enum Refused {
     NotThisWire,
     /// The link layer's close.
     Link(Close),
+    /// A request past the command table (`WSZ-5`).
+    PastTable(PastTable),
 }
 
 /// Whether `bytes`, a session's first, open with the frame signature of
@@ -570,6 +680,15 @@ pub(crate) fn read(
                 unread.heard = true;
                 unread.at = unread.at.saturating_add(consumed).min(unread.bytes.len());
                 if let Event::Delivered(message, charge) = event {
+                    // A request takes its reply's place as it is
+                    // delivered, or closes the session.
+                    let answer = (!message.reply)
+                        .then(|| LINK_COMMANDS.answer_to(message.command))
+                        .flatten()
+                        .and_then(|answer| Command::from_wire(u32::from(answer.get())));
+                    if let Some(answer) = answer {
+                        state.owe(answer, message.id).map_err(Refused::PastTable)?;
+                    }
                     return Ok(Read::Message(message, charge));
                 }
             }

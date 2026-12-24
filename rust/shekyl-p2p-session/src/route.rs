@@ -70,6 +70,7 @@ pub(crate) const fn refused_end(phase: Phase, connector: ConnectorId, refused: R
             Phase::Accepted => handshake::framing_mismatch(),
         },
         Refused::Link(Close::ReplyLate { .. }) => handshake::reply_late(),
+        Refused::PastTable(_) => handshake::request_past_table(),
         Refused::Link(_) => form_end(phase, connector),
     }
 }
