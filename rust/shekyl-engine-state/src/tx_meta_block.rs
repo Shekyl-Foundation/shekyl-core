@@ -224,12 +224,12 @@ impl fmt::Debug for TxSecretKey {
     }
 }
 
-/// Per-txid secret keys: the single tx secret scalar the wallet generated
-/// when it constructed the transaction.
+/// Per-txid secret keys: the single transaction seed the wallet drew when
+/// it constructed the transaction.
 ///
-/// Shekyl's tx construction uses **one** scalar per transaction for every
-/// output including change (`sign_bridge::sign_tx` mints one
-/// `tx_key_secret` and derives every output from it); Shekyl has no
+/// Shekyl's tx construction uses **one** seed per transaction for every
+/// output including change (`sign_bridge::sign_tx` mints one `TxKey` and
+/// derives every output from it); Shekyl has no
 /// subaddresses, so the wallet2-era per-output `additional` keys are
 /// unrepresentable by design (deleted at `TX_META_BLOCK_VERSION` 2). The
 /// struct wrapper is retained rather than flattened to a bare

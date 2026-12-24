@@ -279,8 +279,8 @@ included (7 salts + 35 infos).
 
 The 2026-11-15 refresh (multisig E′ slice 4a-1, R-14) adds four
 mechanism-2 info labels, each an HKDF-SHA-512 expand of a spend intent's
-`kem_randomness_seed`: `shekyl/multisig-intent-tx-key-v1` (the
-transaction key), `shekyl/multisig-intent-pseudo-out-blind-v1` (each
+`kem_randomness_seed`: `shekyl/multisig-intent-tx-seed-v1` (the
+transaction's seed, 32 bytes), `shekyl/multisig-intent-pseudo-out-blind-v1` (each
 input's pseudo-out blind but the last, which balances the outputs' masks),
 `shekyl/multisig-intent-rerandomize-v1` (each input's FCMP++
 rerandomization seed) and `shekyl/multisig-intent-seed-fingerprint-v1`
@@ -293,11 +293,10 @@ checked by an independent stdlib oracle
 (`scripts/kat/multisig_intent_derive_oracle.py`).
 
 The 2026-11-17 refresh (multisig E′ slice 4a-1, R-24) adds one
-mechanism-2 info prefix, `shekyl/tx-output-order-v1`: the stream a
-transaction key expands, with no salt, for the Fisher–Yates shuffle that
+mechanism-2 info prefix, `shekyl/tx-output-order-v2`: the stream a transaction's seed expands, with no salt, for the Fisher–Yates shuffle that
 orders every wallet-built transaction's outputs
 (`shekyl-crypto-pq` `output_order.rs`, `TxKey::output_order`). Its vectors
-(`docs/test_vectors/TX_OUTPUT_ORDER_V1.json`) are written and checked by an
+(`docs/test_vectors/TX_OUTPUT_ORDER_V2.json`) are written and checked by an
 independent stdlib oracle (`scripts/kat/tx_output_order_oracle.py`). The
 same refresh recounts every mechanism from the pins, mechanism 1
 included (56).
@@ -348,10 +347,36 @@ not a security one: the proof inside is verified. Each kind has its own
 domain so a proof of one kind never checks as the other. Mechanism 1 is
 60, and the five mechanisms total 136 (141 with the two micro-buckets).
 
+The 2026-12-23 refresh (the transaction seed) adds two mechanism-2 info
+labels and changes what three others expand from. A transaction draws a
+32-byte seed, and one HKDF-SHA-512 instance over it, with no salt, gives
+the scalar `r` under `shekyl/tx-seed-key-v1` (64 bytes, reduced mod ℓ) and
+the KEM root under `shekyl/tx-seed-kem-root-v1` (32 bytes), the IKM of
+every output's KEM seed (`shekyl-output-kem-v1`); the output order's
+stream expands from the same instance (`shekyl-crypto-pq` `tx_key.rs`).
+Before this the KEM seed's IKM was `r` itself. `R = r·G` is on the chain,
+so an adversary able to take a discrete logarithm, knowing a recipient's
+address, could rebuild the X25519 ephemeral secret and the ML-KEM
+encapsulation seed of every output paid to it, and with them the shared
+secret and the per-output key: the hybrid KEM gave such an address no
+post-quantum protection. Now `r` is an input of nothing. A discrete
+logarithm still reads `r`, and the X25519 ephemeral secret from the
+ephemeral public key, and neither gives the ML-KEM encapsulation seed or
+the KEM root (HMAC-SHA-512 as a PRF). The wallet stores the seed, and an
+outbound payment proof discloses it under `-v2` domains
+(`shekyl-outbound-tx-proof-v2`, mechanism 5, and
+`shekyl/tx-proof-outbound-v2`, mechanism 1), its verifier checking the
+seed's scalar against the transaction's `R`. The genesis seed's frame is
+`shekyl/genesis-tx-seed-v1` (was `genesis-txkey-v3`). The vectors
+(`docs/test_vectors/TX_SEED_V1.json`) are written and checked by an
+independent stdlib oracle (`scripts/kat/tx_seed_oracle.py`). Mechanism 2 is
+7 salts and 41 infos, and the five mechanisms total 138 (143 with the two
+micro-buckets).
+
 | Mechanism | Entry point | Count | Frozen-inherited |
 |---|---|---|---|
 | 1 — cSHAKE256 customization | `cshake256_*`, `CShake256Core::new` | 60 | 0 |
-| 2 — HKDF salt + info | `Hkdf::new(Some(salt))`, `.expand(info)` | 7 salts + 39 infos | 0 |
+| 2 — HKDF salt + info | `Hkdf::new(Some(salt))`, `.expand(info)` | 7 salts + 41 infos | 0 |
 | 3 — FROST transcript label | `RecommendedTranscript::new`, `.domain_separate`, `Curve::CONTEXT/ID` | 8 | 7 |
 | 4 — Blake2b DST | first `Blake2b512::update`; `sal_dst` tags | 8 | 0 |
 | 5 — keccak / schnorr challenge DST | schnorr domain; `keccak256(..)` hash-to-point/scalar prefix | 14 | 8 |
@@ -441,7 +466,7 @@ because no production-ready lattice ZK stack existed to cover it with:
 | Surface | Construction | What a CRQC gets | What it does NOT get |
 |---|---|---|---|
 | Range proofs | Bulletproof+ (Pedersen commitments, discrete log) | **Binding/soundness**: forge a proof over an unbalanced commitment — inflation risk. An *online* attack against the live chain | **Hiding**: Pedersen commitments are perfectly hiding — recorded amounts stay private *retroactively*, even against a future CRQC |
-| Membership + spend-auth linkage | FCMP++ (curve trees + SAL, discrete log) | **Soundness** (online): forge membership for a leaf not in the tree. **Retroactive linkability is the harvest-now axis**: any recorded artifact whose *unlinkability* rests on computational DL hardness (the SAL linking-tag layer) is exposed to a future CRQC replaying the chain — unlike amounts, this is not information-theoretically protected | Theft on the proof alone — the per-input **hybrid PQC auth (§2 surface A) co-signs every spend**, so spend forgery additionally requires breaking ML-DSA-65. And the *view/scanning* layer does not fall with DL: per-output key derivation is hybrid-KEM (X25519 ‖ ML-KEM-768) from genesis |
+| Membership + spend-auth linkage | FCMP++ (curve trees + SAL, discrete log) | **Soundness** (online): forge membership for a leaf not in the tree. **Retroactive linkability is the harvest-now axis**: any recorded artifact whose *unlinkability* rests on computational DL hardness (the SAL linking-tag layer) is exposed to a future CRQC replaying the chain — unlike amounts, this is not information-theoretically protected | Theft on the proof alone — the per-input **hybrid PQC auth (§2 surface A) co-signs every spend**, so spend forgery additionally requires breaking ML-DSA-65. And the *view/scanning* layer does not fall with DL: per-output key derivation is hybrid-KEM (X25519 ‖ ML-KEM-768) from genesis, and the encapsulation's randomness is no function of anything a discrete logarithm reveals (the transaction seed, below) |
 
 Posture, stated precisely — two different "V4"s must not be conflated:
 
