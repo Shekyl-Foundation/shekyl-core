@@ -177,7 +177,10 @@ moves to this coverage.
   records it. The wallet's bond watch raises an alarm when the release
   pays an output it cannot open.
 - **REO-Q2, a release rebuilt under the same key: ACCEPTED.** Two
-  commitments under one mask disclose the difference of the amounts.
+  commitments under one mask disclose the difference of the amounts,
+  and the encrypted amount bytes, an XOR under one key stream
+  (`rust/shekyl-crypto-pq/src/output.rs:492`), disclose the XOR of the
+  two amounts: a few low bits of the change output's amount.
   Three reasons make that harmless, recorded beside REO-Q1 in §4.1:
   both versions spend the same inputs, so only one reaches the chain;
   the bond total and the fees are public; and both outputs belong to the

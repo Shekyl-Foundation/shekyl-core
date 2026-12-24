@@ -549,10 +549,13 @@ slash caused by stopping.
   leaf point and not its 32-byte record, which binds the amount. Such an
   output spends today and fails its claim after a break.
 - **A release rebuilt under the same key.** Two commitments under one
-  mask disclose the difference of the amounts. That is harmless: both
-  versions spend the same inputs, so only one reaches the chain; the bond
-  total and the fees are public; and both outputs belong to the exit
-  keys.
+  mask disclose the difference of the amounts. The eight encrypted
+  amount bytes are an XOR under the same key stream in both versions
+  (`rust/shekyl-crypto-pq/src/output.rs:492`), so an observer of both
+  also learns the XOR of the two amounts: a few low bits of the change
+  output's amount. That is harmless: both versions spend the same
+  inputs, so only one reaches the chain; the bond total and the fees are
+  public; and both outputs belong to the exit keys.
 
 ### 4.2 The persona–Principal link at rest
 
