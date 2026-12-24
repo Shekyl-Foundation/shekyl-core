@@ -662,10 +662,10 @@ and claims that age toward the 26-epoch floor (STS-F6).
 
 | Event | Built | Service |
 | --- | --- | --- |
-| Logout | Linux: keeps running, with lingering. macOS and Windows: stops; no per-user agent or task is built (STS-Q2). | Keeps running on all three. |
+| Logout | Linux: keeps running, with lingering. macOS and Windows: stops; no per-user agent or task is built (STS-Q2). | Keeps running on every platform. |
 | Sleep | Stops on every platform. | Stops on every platform. No design here changes that. |
 | Reboot | Linux: the unit starts at boot. macOS and Windows: nothing runs until the person logs in. | Starts at boot. The keystore opens with nobody present, from the platform's store (STS-Q7). |
-| A failed exit | Linux: the unit restarts it. Windows: a task would not (STS-F15). | The service manager restarts it on all three (STS-Q5). |
+| A failed exit | Linux: the unit restarts it. Windows: a task would not (STS-F15). | The service manager restarts it on every platform (STS-Q5). |
 | Upgrade | The installer stops the wallet server; a per-user process is restarted by its own account. | The installer stops and restarts the service. A keystore or handoff format that changed must be read or refused by name, and the wallet and the service can be of different versions across the channel. |
 
 ### 4.8 Two services with the same persona
