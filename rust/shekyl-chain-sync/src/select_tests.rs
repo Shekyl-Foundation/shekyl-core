@@ -184,7 +184,7 @@ fn prove<R: Fn(BlockHeight) -> RuleSet>(sync: &mut Sync<u8, R>, built: Extension
     built.chain.with_view(|view| {
         let mut out = Vec::new();
         if sync.transit(9).is_none() {
-            sync.handle(
+            sync.step(
                 Event::SessionOpened {
                     session: 9,
                     transit: Duration::from_secs(1),
@@ -196,7 +196,7 @@ fn prove<R: Fn(BlockHeight) -> RuleSet>(sync: &mut Sync<u8, R>, built: Extension
             )
             .expect("the fork view answers");
         }
-        sync.claim(
+        sync.step_claim(
             9,
             PeerClaim {
                 count: ChainCount::from_raw(2),
@@ -217,7 +217,7 @@ fn prove<R: Fn(BlockHeight) -> RuleSet>(sync: &mut Sync<u8, R>, built: Extension
         .store()
         .expect("the response encodes");
         out.clear();
-        sync.handle(
+        sync.step(
             Event::Headers { session: 9, bytes },
             &view,
             Instant::now(),
@@ -231,7 +231,7 @@ fn prove<R: Fn(BlockHeight) -> RuleSet>(sync: &mut Sync<u8, R>, built: Extension
         }) else {
             return;
         };
-        sync.handle(
+        sync.step(
             Event::Proven {
                 job,
                 results: vec![Proved::Formed(Box::new(built.formed))],
@@ -257,7 +257,7 @@ fn observe_tall<R: Fn(BlockHeight) -> RuleSet>(
         anchors: Vec::new(),
     };
     let mut out = Vec::new();
-    sync.handle(
+    sync.step(
         Event::Tip {
             tip: Tip {
                 height: BlockHeight::from_raw(height),
@@ -323,7 +323,7 @@ fn the_locator_reads_logarithmically() {
     };
     let mut sync = Sync::new(Trust::UNPINNED, issued);
     let mut out = Vec::new();
-    sync.handle(
+    sync.step(
         Event::SessionOpened {
             session: 1,
             transit: Duration::from_secs(30),
@@ -335,7 +335,7 @@ fn the_locator_reads_logarithmically() {
     )
     .unwrap();
     view.reads.set(0);
-    sync.claim(
+    sync.step_claim(
         1,
         PeerClaim {
             count: ChainCount::from_raw(2),
@@ -373,7 +373,7 @@ fn selection_reads_one_header_per_candidate_tip() {
         anchors,
     };
     let mut out = Vec::new();
-    sync.handle(
+    sync.step(
         Event::SessionClosed { session: 9 },
         &view,
         Instant::now(),
@@ -382,7 +382,7 @@ fn selection_reads_one_header_per_candidate_tip() {
     )
     .unwrap();
     view.reads.set(0);
-    sync.handle(
+    sync.step(
         Event::Tip {
             tip: Tip {
                 height: view.tip_height(),
@@ -416,7 +416,7 @@ fn a_header_deadline_is_transit_plus_the_response_bound() {
     let mut sync = Sync::new(Trust::UNPINNED, issued);
     let mut out = Vec::new();
     let now = Instant::now();
-    sync.handle(
+    sync.step(
         Event::SessionOpened {
             session: 1,
             transit: Duration::from_secs(30),
@@ -427,7 +427,7 @@ fn a_header_deadline_is_transit_plus_the_response_bound() {
         &mut out,
     )
     .unwrap();
-    sync.claim(
+    sync.step_claim(
         1,
         PeerClaim {
             count: ChainCount::from_raw(2),
@@ -505,7 +505,7 @@ fn adopt_formed<'id, R, H>(
 {
     let mut out = Vec::new();
     if sync.transit(9).is_none() {
-        sync.handle(
+        sync.step(
             Event::SessionOpened {
                 session: 9,
                 transit: Duration::from_secs(1),
@@ -517,7 +517,7 @@ fn adopt_formed<'id, R, H>(
         )
         .expect("main answers");
     }
-    sync.claim(
+    sync.step_claim(
         9,
         PeerClaim {
             count: ChainCount::from_raw(2),
@@ -538,7 +538,7 @@ fn adopt_formed<'id, R, H>(
     .store()
     .expect("the response encodes");
     out.clear();
-    sync.handle(
+    sync.step(
         Event::Headers { session: 9, bytes },
         main,
         Instant::now(),
@@ -569,7 +569,7 @@ fn adopt_formed<'id, R, H>(
             results.push(Proved::Formed(Box::new(formed)));
         }
         out.clear();
-        sync.handle(
+        sync.step(
             Event::Proven { job, results },
             main,
             Instant::now(),
@@ -596,7 +596,7 @@ fn an_unverified_header_run_above_a_fixed_main_chain_joins_the_tree() {
         let tip = view.tip().expect("main answers").expect("a tip");
         assert_eq!(tip.height.to_raw(), 100);
         let mut out = Vec::new();
-        sync.handle(
+        sync.step(
             Event::Tip { tip },
             &view,
             Instant::now(),
@@ -682,7 +682,7 @@ fn adopting_ten_thousand_unverified_headers_does_not_walk_the_branch() {
     main.with_view(|view| {
         let tip = view.tip().expect("main answers").expect("a tip");
         let mut out = Vec::new();
-        sync.handle(
+        sync.step(
             Event::Tip { tip },
             &view,
             Instant::now(),
@@ -735,7 +735,7 @@ fn a_header_judged_against_the_wrong_view_is_recorded() {
     main.with_view(|view| {
         let tip = view.tip().expect("main answers").expect("a tip");
         let mut out = Vec::new();
-        sync.handle(
+        sync.step(
             Event::Tip { tip },
             &view,
             Instant::now(),
@@ -779,7 +779,7 @@ fn a_heavier_unverified_branch_takes_the_long_run_slot() {
         let view = HeavyTip(view);
         let tip = view.tip().expect("main answers").expect("a tip");
         let mut out = Vec::new();
-        sync.handle(
+        sync.step(
             Event::Tip { tip },
             &view,
             Instant::now(),
@@ -788,7 +788,7 @@ fn a_heavier_unverified_branch_takes_the_long_run_slot() {
         )
         .expect("main answers");
         for session in [1u8, 2] {
-            sync.handle(
+            sync.step(
                 Event::SessionOpened {
                     session,
                     transit: Duration::from_secs(1),
@@ -799,7 +799,7 @@ fn a_heavier_unverified_branch_takes_the_long_run_slot() {
                 &mut out,
             )
             .expect("main answers");
-            sync.claim(
+            sync.step_claim(
                 session,
                 PeerClaim {
                     count: ChainCount::from_raw(2),
@@ -893,7 +893,7 @@ where
     .store()
     .expect("the response encodes");
     let mut out = Vec::new();
-    sync.handle(
+    sync.step(
         Event::Headers { session, bytes },
         main,
         Instant::now(),
@@ -924,7 +924,7 @@ where
             results.push(Proved::Formed(Box::new(formed)));
         }
         out.clear();
-        sync.handle(
+        sync.step(
             Event::Proven { job, results },
             main,
             Instant::now(),

@@ -2,17 +2,20 @@
 
 **Status:** OPEN, Round 0 (posed 2026-12-10; SWR-Q3 and SWR-Q4 ruled
 2026-12-11 and confirmed 2026-12-12; SWR-Q1 and SWR-Q2 ruled 2026-12-13;
-SWR-Q5 open). The maintainer gave this question its own design round
+SWR-Q3 and SWR-Q5 SUPERSEDED 2026-12-23 by the staking service round).
+The maintainer gave this question its own design round
 (2026-12-10) when the single stake entry moved the Foundation posture off
 a startup option ([`SINGLE_STAKE_ENTRY.md`](SINGLE_STAKE_ENTRY.md)
 SV-Q1). Built on Linux: `shekyl-wallet-rpc`'s `wallet-file` and
 `wallet-password-file` open one wallet at start, and the per-user unit
 `contrib/packaging/linux/shekyl-wallet-rpc@.service` runs it (§2.1). On
 Windows the server's owner-only listener is built (§2.3). The macOS
-launchd agent and the Windows per-user task are not built; they are held
-until the staking service round's STS-Q1 is ruled
-([`STAKING_SERVICE.md`](STAKING_SERVICE.md) STS-Q2; Rick, 2026-12-23),
-and the one FOLLOWUPS row names what is left.
+launchd agent and the Windows per-user task are not built. They were held
+under the staking service round's STS-Q2
+([`STAKING_SERVICE.md`](STAKING_SERVICE.md); Rick, 2026-12-23), and its
+STS-Q1 has since ruled that the service replaces the wallet as staker in
+alpha.14, so they are not built. The one FOLLOWUPS row names what is
+left.
 
 **Ground:** `shekyl-core` `feat/single-stake-entry` at `3c4cdfc28b`.
 Every `file:line` below was read at that commit.
@@ -60,7 +63,7 @@ The Foundation's startup option hid this: it staked again at every
 launch, so a launch looked like the thing that kept a stake alive. It
 never was. A launch staked; it did not reopen the stake it had made.
 
-## 2. Questions — SWR-Q1 to SWR-Q4 ruled, SWR-Q5 open
+## 2. Questions — SWR-Q1, SWR-Q2 and SWR-Q4 ruled; SWR-Q3 and SWR-Q5 SUPERSEDED 2026-12-23
 
 - **SWR-Q1 — what starts a staking wallet without a person.** A per-user
   service (a systemd user unit with lingering, a launchd agent, a
@@ -81,9 +84,9 @@ never was. A launch staked; it did not reopen the stake it had made.
   staking ships on every platform the wallet does.
 
   **RULED (Rick, 2026-12-23).** The staking service round
-  ([`STAKING_SERVICE.md`](STAKING_SERVICE.md)) may replace the wallet as
-  the staker, so until its STS-Q1 is ruled only what every design needs
-  is built (STS-Q2). On Windows that is the server's owner-only listener
+  ([`STAKING_SERVICE.md`](STAKING_SERVICE.md)) replaces the wallet as
+  the staker (its STS-Q1, ruled the same day: in alpha.14, after the
+  owners packages), so only what every design needs is built (STS-Q2). On Windows that is the server's owner-only listener
   on this account's pipe for the network (§2.3): a standalone wallet
   server needs it whether or not it stakes (STS-F7). The stop without a
   console, the macOS agent, the Windows task, their install words and
@@ -147,8 +150,10 @@ never was. A launch staked; it did not reopen the stake it had made.
   the host cannot read on its own. Both start with the key layout check
   this question already owes.
 
-  The staking service round, opened 2026-12-23, may replace this
-  downgrade ([`STAKING_SERVICE.md`](STAKING_SERVICE.md), STS-Q1).
+  **SUPERSEDED (Rick, 2026-12-23).** The staking service replaces the
+  wallet as staker, and with it this downgrade
+  ([`STAKING_SERVICE.md`](STAKING_SERVICE.md) STS-Q1). The downgrade is
+  not designed and not built.
 - **SWR-Q4 — what a crash loop does.** The restart policy, and how a
   wallet that fails to open on every restart (a bad password file, a
   locked file, a refused network) is made visible rather than retried
@@ -179,8 +184,10 @@ never was. A launch staked; it did not reopen the stake it had made.
   their stake is not being served (rule 82): at the next open, from the
   daemon, or from the supervisor.
 
-  The staking service round, opened 2026-12-23, may replace this
-  question ([`STAKING_SERVICE.md`](STAKING_SERVICE.md), STS-Q8).
+  **SUPERSEDED (Rick, 2026-12-23).** Answered for the staking service by
+  [`STAKING_SERVICE.md`](STAKING_SERVICE.md) STS-Q8: alarms are shown at
+  the next wallet open, a service that is not running is the service
+  manager's to show, and nothing is pushed to a closed wallet.
 
 ## 2.1 As built (Linux)
 
@@ -221,8 +228,8 @@ never was. A launch staked; it did not reopen the stake it had made.
 
 ## 2.2 As built (macOS)
 
-Not built: the launchd agent is held until STS-Q1 is ruled (SWR-Q1,
-2026-12-23).
+Not built: the launchd agent was held under STS-Q2 (SWR-Q1, 2026-12-23),
+and the staking service supersedes it (STS-Q1).
 
 ## 2.3 As built (Windows): the listener
 
@@ -252,8 +259,9 @@ Not built: the launchd agent is held until STS-Q1 is ruled (SWR-Q1,
   record on every call, so a restarted server is reached on its new pipe,
   refuses another sign-in session's record without dialling, and opens
   the pipe through the peer check before a byte is written.
-- **Held:** the task, a stop without a console, the install words and
-  the upgrade, until STS-Q1 is ruled (SWR-Q1, 2026-12-23).
+- **Held, then superseded:** the task, a stop without a console, the
+  install words and the upgrade were held under STS-Q2 (SWR-Q1,
+  2026-12-23). The staking service supersedes them (STS-Q1).
 
 ## 3. Out of scope
 

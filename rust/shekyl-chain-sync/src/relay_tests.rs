@@ -239,7 +239,7 @@ fn with_requests_off_nothing_is_asked_and_a_mined_tip_still_relays() {
                     transit: std::time::Duration::from_secs(1),
                 },
             ));
-            sync.claim(
+            sync.step_claim(
                 1,
                 PeerClaim {
                     count: ChainCount::from_raw(20),

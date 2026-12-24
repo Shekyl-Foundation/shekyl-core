@@ -694,14 +694,15 @@ completed or been withdrawn with its funds returned."
 
 **To whom: the wallet's owner.** The wallet RPC has no per-connection
 grant table. A caller reaches it on a Unix socket protected by
-filesystem permission, or on TCP behind HTTP basic auth or a loopback
-bind (`shekyl-wallet-rpc/src/auth.rs:6-10`).
+filesystem permission, on Windows on this account's pipe (`rpc-pipe`),
+or on TCP behind HTTP basic auth or a loopback bind
+(`shekyl-wallet-rpc/src/auth.rs:6-10`).
 
 - Every admitted caller holds every method, the same set that can already
   call `transfer` and `unstake`.
-- The grants of `RPC_CHANNEL.md` §6.1 are the daemon's. The slice that
-  puts the wallet RPC on the channel, RT-W12, is not authorized
-  (`RPC_CHANNEL.md:2410`).
+- The grants of `RPC_CHANNEL.md` §6.1 are the daemon's. RT-W12 put the
+  wallet's daemon client on the channel; the wallet RPC's own listeners
+  took no grant table from it.
 - If L1 ever gains per-connection grants, these fields belong to whatever
   grant then holds staking state.
 

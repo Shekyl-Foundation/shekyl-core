@@ -411,7 +411,10 @@ where
                 let Some(stake) = g.stake_handle() else {
                     return;
                 };
-                let stopped = g.ledger.stopped_slots();
+                // A closing wallet releases nothing more.
+                let Ok(stopped) = g.ledger.stopped_slots().await else {
+                    return;
+                };
                 if stopped.is_empty() {
                     return;
                 }
@@ -629,10 +632,14 @@ async fn note_if_final<S, D, L, E, R, P>(
     let (ledger, depth, store) = {
         let g = engine.read().await;
         (
-            g.ledger.snapshot(),
+            g.ledger.clone(),
             g.file().effective_max_reorg_depth(),
             g.pending_store(),
         )
+    };
+    // A closing wallet keeps the reading; the next session judges it again.
+    let Ok(ledger) = ledger.snapshot().await else {
+        return;
     };
     let verdict = judge_slash(
         &mut state.lock().expect("release leg state lock").sightings,

@@ -163,7 +163,7 @@ fn on_chain(
         };
         let step = |sync: &mut Sync<u8, _>, event: Event<u8>| {
             let mut out = Vec::new();
-            sync.handle(event, &view, Instant::now(), &mut NoDraw, &mut out)
+            sync.step(event, &view, Instant::now(), &mut NoDraw, &mut out)
                 .expect("the view answers");
             out
         };
@@ -551,7 +551,7 @@ fn a_run_not_being_hashed_owes_the_opening_nothing() {
         let tip = view.tip().expect("main answers").expect("a tip");
         let step = |sync: &mut Sync<u8, _>, event: Event<u8>| {
             let mut out = Vec::new();
-            sync.handle(event, &view, Instant::now(), &mut NoDraw, &mut out)
+            sync.step(event, &view, Instant::now(), &mut NoDraw, &mut out)
                 .expect("the view answers");
             out
         };

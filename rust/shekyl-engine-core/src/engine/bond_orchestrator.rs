@@ -14,7 +14,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use super::local_ledger::LocalLedger;
+use super::ledger_owner::LedgerHandle;
 use rand_core::RngCore as _;
 use shekyl_archival_retention::{
     bond_floor, HoldingsDescriptor, HoldingsKind, ShardSet, ShardSetError,
@@ -352,6 +352,10 @@ pub enum StakeError {
     /// unsent (W1).
     #[error("stake engine failed: {0}")]
     Engine(String),
+    /// The wallet is closing: its ledger answers no more questions, so
+    /// nothing was saved or sent.
+    #[error("{0}; nothing was saved")]
+    LedgerStopped(#[from] super::ledger_owner::LedgerStopped),
     /// The request does not describe a stake: an empty list, a repeated
     /// shard, or less storage than one shard. The caller's to correct.
     #[error("{0}; nothing was saved")]
@@ -587,7 +591,7 @@ impl<
         D: DaemonEngine,
         E: EconomicsEngine,
         P: PendingTxEngine,
-    > Engine<S, D, LocalLedger, E, super::LocalRefresh, P, WalletFile>
+    > Engine<S, D, LedgerHandle, E, super::LocalRefresh, P, WalletFile>
 where
     Self: Send + Sync,
 {
@@ -619,17 +623,12 @@ where
         request: StakeRequest,
     ) -> Result<StakeOutcome, StakeError> {
         let slot = PSlot::from_raw(slot);
-        let (stake, services, store, cursor) = {
+        let (stake, services, store) = {
             let g = self_arc.read().await;
-            let (stake, services) = g.stake_parts()?;
-            let cursor = g
-                .ledger
-                .read()
-                .ledger
-                .staking
-                .monotone_current_slot_from_record();
-            (stake, services, g.pending_store(), cursor)
+            let (stake, services) = g.stake_parts().await?;
+            (stake, services, g.pending_store())
         };
+        let cursor = services.ledger.staking_facts().await?.cursor;
 
         // An unfunded stake, a plan, a signed post, or an ended or stopped
         // stake whose funds are returning refuses (SV-Q6: a serving stake
@@ -676,7 +675,7 @@ where
             amount,
             needed,
             funding_fee,
-            services.ledger.balance().balance(),
+            services.ledger.balance().await?.balance(),
         )?;
 
         stake
@@ -701,16 +700,16 @@ where
     /// No stake engine is resident: `staking_enabled` without one is exactly
     /// the mid-session bond-watch recovery state, which names its remedy
     /// (reopen) rather than an internal fault over a healthy wallet.
-    pub(crate) fn stake_parts(
+    pub(crate) async fn stake_parts(
         &self,
     ) -> Result<(StakeEngineHandle, Arc<EngineStakeServices<D, P>>), StakeError> {
-        let stake = self.stake_handle().ok_or_else(|| {
-            if self.ledger.read().ledger.staking.staking_enabled {
+        let Some(stake) = self.stake_handle() else {
+            return Err(if self.ledger.staking_enabled().await? {
                 StakeError::RecoveredPendingReopen
             } else {
                 StakeError::NoStakeEngine
-            }
-        })?;
+            });
+        };
         let services = self.stake_services(&stake);
         Ok((stake, services))
     }

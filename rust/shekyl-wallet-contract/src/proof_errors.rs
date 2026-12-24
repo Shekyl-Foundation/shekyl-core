@@ -18,6 +18,8 @@ use crate::error::{from_daemon_rpc_error, WalletRpcError};
 impl From<ProofsError> for WalletRpcError {
     fn from(err: ProofsError) -> Self {
         match err {
+            // The wallet's ledger owner stopped: its session ended (`-29006`).
+            ProofsError::LedgerStopped(_) => WalletRpcError::WalletSessionEnded,
             ProofsError::Malformed(detail) => {
                 tracing::warn!(detail = %detail, "proof rejected as malformed");
                 WalletRpcError::ProofMalformed

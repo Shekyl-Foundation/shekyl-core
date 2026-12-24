@@ -232,7 +232,7 @@ invent them:
 
 - **`KV_SERIALIZE_OPT`.** Store omits the field when the value equals
   the default; load uses the default when the field is absent. Missing
-  this is how handshake peerlists and `dandelionpp_fluff` diverge. The
+  this is how handshake peerlists diverge. The
   codec just encodes whatever keys are present.
 - **`KV_SERIALIZE_VAL_POD_AS_BLOB`.** A POD is one `SERIALIZE_TYPE_STRING`
   of `sizeof` bytes, not a section. The codec sees a blob.

@@ -79,38 +79,34 @@
 /// change does not leave this paragraph behind.)*
 ///
 /// The derivation is **enforced, not performed** — `tests/carrier_window.rs`
-/// builds a real `NOTIFY_NEW_TRANSACTIONS` at the predicted size and
-/// asserts it fits, so a proof-size change reds a test naming this constant
-/// instead of silently eroding the margin. Both numbers above are read back
-/// from `predict_size_and_weight` and `notify` there; neither is a literal
-/// the test could agree with by construction.
+/// builds a real stem notice at the predicted size and asserts the link
+/// layer cuts it into one window, so a proof-size change reds a test naming
+/// this constant instead of silently eroding the margin. Both numbers above
+/// are read back from `predict_size_and_weight` and the notice's encoder
+/// there; neither is a literal the test could agree with by construction.
 pub const WINDOW_BYTES: usize = 20_480;
 
-/// The most windows one real notification may occupy on a noise channel.
+/// The most windows one stem notice may occupy on a noise channel.
 ///
-/// # Derived, and comfortable
+/// # Derived
 ///
-/// A correctness bound: `ceil(S_max / WINDOW_BYTES)`, where `S_max` is the
-/// largest message any mineable shape produces, at the widest fee varint.
-/// The corner of the count limits is not that message: a cap-sized spend at
-/// the deepest tree is over the weight limit. `tests/carrier_window.rs`
-/// computes `S_max` from the legal-shape function and pins this constant
-/// equal to the ceiling. The byte figure lives in that test, not here.
+/// The longest run of windows the link layer cuts a stem notice within its
+/// cap into: `Window::longest_run` over `CAP_STEM_TRANSACTION`, a notice
+/// carrying a transaction at the weight limit. Neither fact is linked by
+/// this crate's default build, so the equality is held where both are:
+/// at compile time in `shekyl-relay`'s `noise_queue`, and in
+/// `tests/carrier_window.rs`, which also checks that every mineable shape
+/// is within the cap. The byte figures live there, not here.
 ///
-/// The structural max is the right basis *here*, where it is a correctness
+/// The weight limit is the right basis *here*, where it is a correctness
 /// bound that does not drift as the tree deepens — unlike the window, which
 /// is sized for the latency of the common case.
 ///
-/// Two ceilings sit above it and neither binds: the epoch affords
-/// [`noise_windows_in_epoch`]`(300) = 44` windows — 20 before the 2026-08-28
-/// cadence change, and the coincidence that made the inherited cap equal to
-/// that number is gone rather than moved — and the most a levin train's
-/// inner message may be, one transaction notice behind its header
-/// (`CAP_NOISE_CLASS`), affords far more. Both are asserted in
-/// `tests/carrier_window.rs` against the real constants. The derivation itself
-/// is `ceil(S_max / WINDOW_BYTES)`, pinned as equality there — the inherited
-/// 20 sat in `[ceil, epoch-ceiling]` and would still go green under a
-/// one-sided bound.
+/// The same count is the grace a rebind waits (`REBIND_GRACE`), so one
+/// ceiling sits above it: an epoch must afford a grace and a full run, twice
+/// this constant, against [`noise_windows_in_epoch`]`(300) = 44`. Asserted in
+/// `tests/carrier_window.rs`, and `shekyl-relay` refuses a shorter epoch at
+/// construction.
 pub const MAX_FRAGMENTS: u32 = 8;
 
 /// Minimum gap between covert emissions, in **milliseconds**.
@@ -381,14 +377,14 @@ const _: () = assert!(
 /// (`NOISE_MIN_DELAY_MS + NOISE_DELAY_JITTER_MS`).
 ///
 /// Integer division: one window short of `MAX_FRAGMENTS * per_send` drops a
-/// whole window. A full-size message that cannot finish inside one epoch may
-/// never arrive: any roll that hands its channel to a DIFFERENT peer restarts
-/// it from the first fragment (CV-1). A roll on its own discards nothing —
-/// pending work survives it, which `a_queued_message_survives_an_epoch_roll`
-/// pins.
+/// whole window. A roll that hands a channel to a different peer takes
+/// effect after a grace of [`MAX_FRAGMENTS`] windows, in which a message in
+/// flight finishes on the session it started on; a message queued behind it
+/// needs one more run on the new binding. An epoch must afford both, or a
+/// queued full-size message could wait across rolls without end.
 ///
-/// This is the **ceiling** [`MAX_FRAGMENTS`] must stay under, not its
-/// definition — the inherited value was silently set equal to it.
+/// This is the **ceiling** twice [`MAX_FRAGMENTS`] must stay under, not its
+/// definition.
 ///
 /// Moved here with the cadence it divides by, and now in milliseconds.
 ///

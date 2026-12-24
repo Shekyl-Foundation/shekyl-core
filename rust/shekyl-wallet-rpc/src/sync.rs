@@ -35,8 +35,7 @@ pub(crate) async fn refresh(
     let summary = until_stopping(tenants, Engine::refresh_to_tip(&engine)).await?;
     let synced_height = {
         let engine = engine.read().await;
-        let ledger = engine.ledger();
-        wallet_height(engine.wallet_position(&ledger.ledger))?
+        wallet_height(engine.wallet_position().await?)?
     };
     let result = refresh_result(&summary, synced_height);
     serde_json::to_value(result)
@@ -67,8 +66,7 @@ pub(crate) async fn rescan_blockchain(
     let summary = until_stopping(tenants, Engine::rescan_from_floor(&engine)).await?;
     let synced_height = {
         let engine = engine.read().await;
-        let ledger = engine.ledger();
-        wallet_height(engine.wallet_position(&ledger.ledger))?
+        wallet_height(engine.wallet_position().await?)?
     };
     // OpenAPI `RescanBlockchainResult` omits `reorg_fork_height`.
     let result = rescan_result(&summary, synced_height);

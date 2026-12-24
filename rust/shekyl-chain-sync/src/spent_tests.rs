@@ -154,7 +154,7 @@ fn an_answer_already_held_spends_the_session_until_its_claim_changes() {
         assert!(headers_asked(&out, 2).is_empty(), "{out:?}");
         // The peer's claim moves: it is a source again.
         let mut out = Vec::new();
-        sync.claim(
+        sync.step_claim(
             2,
             PeerClaim {
                 count: ChainCount::from_raw(3),

@@ -21,10 +21,9 @@ use shekyl_engine_state::{BlockchainTip, LedgerBlock};
 use shekyl_rpc_client::Rpc;
 
 use super::error::RefreshError;
-use super::local_ledger::LocalLedger;
+use super::ledger_owner::LedgerHandle;
 use super::local_refresh::LocalRefresh;
 use super::reorg_finality::finality_depth;
-use super::traits::ledger::LedgerEngine;
 use super::traits::DaemonEngine;
 use shekyl_types::{BlockCount, BlockHash, BlockHeight, ChainCount};
 
@@ -258,7 +257,7 @@ pub(crate) async fn fetch_anchor_block<D: DaemonEngine>(
 /// a refusal settled here reaches the caller typed, and the client's cached
 /// verdict means the producer cannot meet one afterwards.
 pub(crate) async fn prepare_refresh<D: DaemonEngine>(
-    ledger: &LocalLedger,
+    ledger: &LedgerHandle,
     daemon: &D,
     scan_start_floor: BlockHeight,
 ) -> Result<(), RefreshError> {
@@ -272,11 +271,11 @@ pub(crate) async fn prepare_refresh<D: DaemonEngine>(
 /// If the wallet's scan floor is above the ledger's next scan height,
 /// anchor the ledger at `floor - 1` using the daemon's block hash.
 async fn ensure_birthday_anchor<D: DaemonEngine>(
-    ledger: &LocalLedger,
+    ledger: &LedgerHandle,
     daemon: &D,
     scan_start_floor: BlockHeight,
 ) -> Result<(), RefreshError> {
-    let synced = ledger.synced_height();
+    let synced = ledger.synced_height().await?;
     if !needs_birthday_anchor(synced, scan_start_floor) {
         return Ok(());
     }
@@ -296,8 +295,7 @@ async fn ensure_birthday_anchor<D: DaemonEngine>(
 
     let anchor = fetch_anchor_block(daemon, anchor).await?;
 
-    let mut guard = ledger.write();
-    anchor_ledger_block(&mut guard.ledger.ledger, anchor)
+    ledger.anchor_birthday(anchor).await?
 }
 
 #[cfg(test)]

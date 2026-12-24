@@ -53,7 +53,7 @@
 //! # Fixture-shape divergence from `engine_trait_bench_ledger_balance`
 //!
 //! The `LedgerEngine` bench uses `(Box<Engine<SoloSigner,
-//! DaemonClient, LocalLedger>>, TempDir)`; this bench uses
+//! DaemonClient, LedgerHandle>>, TempDir)`; this bench uses
 //! `Box<LocalKeys>`. The divergence is forced by substrate, not
 //! convenience:
 //!

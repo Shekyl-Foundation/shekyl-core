@@ -92,7 +92,7 @@ use shekyl_units::AtomicUnits;
 
 use super::error::KeyEngineError;
 use super::key_actor::KeyEngineHandle;
-use super::local_ledger::LocalLedger;
+use super::ledger_owner::LedgerHandle;
 use super::proof_bridge::{
     InboundProofOutput, InboundProofRequest, ReserveProofOutput, ReserveProofRequest,
 };
@@ -221,6 +221,11 @@ pub enum ProofsError {
     /// error: contract `-32602 INVALID_PARAMS`.
     #[error("the message is {len} bytes; a proof's message is at most {max}")]
     MessageTooLong { len: usize, max: usize },
+
+    /// The wallet is closing: its ledger answers no more questions, so no
+    /// proof was made.
+    #[error(transparent)]
+    LedgerStopped(#[from] super::ledger_owner::LedgerStopped),
 }
 
 impl From<KeyEngineError> for ProofsError {
@@ -410,7 +415,7 @@ pub(crate) struct ProofsCtx<'a, D> {
     pub daemon: &'a D,
     /// Wallet ledger: owned-output enumeration, retained tx secrets,
     /// reserve selection.
-    pub ledger: &'a LocalLedger,
+    pub ledger: &'a LedgerHandle,
     /// The wallet's own primary address (INBOUND binding + direction
     /// selection).
     pub primary_address: ShekylAddress,
@@ -445,29 +450,7 @@ async fn generate_inbound<D: Rpc>(
     txid: TxHash,
     message: &str,
 ) -> Result<GeneratedTxProof, ProofsError> {
-    // Collect under a short read guard, dropped before the actor await.
-    let mut outputs: Vec<InboundProofOutput> = {
-        let state = ctx.ledger.read();
-        state
-            .ledger
-            .ledger
-            .transfers
-            .iter()
-            .filter(|td| td.tx_hash == txid)
-            .filter_map(|td| {
-                // Scanner invariant: every recorded incoming transfer
-                // carries a source ciphertext (merge.rs populates it on
-                // every incoming path); a vout above u32::MAX cannot
-                // occur in a canonical tx.
-                let ciphertext = td.source_ciphertext.clone()?;
-                let vout_index = u32::try_from(td.internal_output_index.to_raw()).ok()?;
-                Some(InboundProofOutput {
-                    vout_index,
-                    ciphertext,
-                })
-            })
-            .collect()
-    };
+    let mut outputs = ctx.ledger.inbound_proof_outputs(txid).await?;
     if outputs.is_empty() {
         return Err(ProofsError::NoProvableOutputs(
             "this wallet owns no outputs in the named transaction".into(),
@@ -505,14 +488,11 @@ async fn generate_outbound<D: Rpc>(
     counterparty: &ShekylAddress,
     message: &str,
 ) -> Result<GeneratedTxProof, ProofsError> {
-    // Short read guard; the stored key is opened into its own wiped cell
-    // so the guard is not held across the daemon fetch.
-    let tx_key: TxKey = {
-        let state = ctx.ledger.read();
-        match state.ledger.tx_meta.tx_keys.get(txid.as_bytes()) {
-            Some(keys) => TxKey::open(keys.primary.stored())?,
-            None => return Err(ProofsError::TxSecretUnavailable),
-        }
+    // The owner opens the stored key into its own wiped cell; the reply
+    // moves it without copying the scalar.
+    let tx_key: TxKey = match ctx.ledger.open_tx_key(txid).await? {
+        Some(opened) => opened?,
+        None => return Err(ProofsError::TxSecretUnavailable),
     };
 
     let fetched = fetch_proof_tx(ctx.daemon, txid.to_bytes()).await?;
@@ -591,7 +571,7 @@ fn encode_tx_proof(direction: TxProofDirection, proof_bytes: &[u8]) -> Result<St
 
 /// One eligible unspent output, projected out of the ledger for
 /// selection. Pure data so the selection policy is unit-testable.
-struct ReserveCandidate {
+pub(crate) struct ReserveCandidate {
     txid: [u8; 32],
     vout: u32,
     amount: AtomicUnits,
@@ -608,6 +588,47 @@ struct ReserveCandidate {
 /// send's outgoing and change), as are unspendable outputs and spent ones.
 /// Rows missing a key image or a source ciphertext cannot be disclosed and
 /// are skipped rather than failing the proof.
+/// The outputs a reserve proof may select from, read from `wallet` in one
+/// step (the ledger owner's answer to
+/// [`LedgerHandle::reserve_candidates`]). Nothing scanned holds no outputs,
+/// so there is nothing to prove.
+pub(crate) fn reserve_candidates_of(
+    wallet: &shekyl_engine_state::WalletLedger,
+) -> Vec<ReserveCandidate> {
+    match wallet.ledger.height() {
+        Some(tip) => reserve_candidates(
+            wallet.ledger.transfers(),
+            shekyl_engine_state::SpendHorizon::at_tip(tip),
+            &wallet.spend_locks(),
+        ),
+        None => Vec::new(),
+    }
+}
+
+/// The outputs of `txid` this wallet owns, as an inbound proof names them
+/// (the ledger owner's answer to [`LedgerHandle::inbound_proof_outputs`]).
+pub(crate) fn inbound_proof_outputs_of(
+    ledger: &shekyl_engine_state::LedgerBlock,
+    txid: TxHash,
+) -> Vec<InboundProofOutput> {
+    ledger
+        .transfers
+        .iter()
+        .filter(|td| td.tx_hash == txid)
+        .filter_map(|td| {
+            // Scanner invariant: every recorded incoming transfer carries a
+            // source ciphertext (merge.rs populates it on every incoming
+            // path); a vout above u32::MAX cannot occur in a canonical tx.
+            let ciphertext = td.source_ciphertext.clone()?;
+            let vout_index = u32::try_from(td.internal_output_index.to_raw()).ok()?;
+            Some(InboundProofOutput {
+                vout_index,
+                ciphertext,
+            })
+        })
+        .collect()
+}
+
 fn reserve_candidates(
     transfers: &[shekyl_engine_state::TransferDetails],
     horizon: shekyl_engine_state::SpendHorizon,
@@ -645,19 +666,7 @@ pub(crate) async fn get_reserve_proof<D: Rpc>(
     message: &str,
 ) -> Result<GeneratedReserveProof, ProofsError> {
     check_proof_message(message)?;
-    // Project candidates under a short read guard.
-    let candidates: Vec<ReserveCandidate> = {
-        let state = ctx.ledger.read();
-        // Nothing scanned holds no outputs, so there is nothing to prove.
-        match state.ledger.ledger.height() {
-            Some(tip) => reserve_candidates(
-                state.ledger.ledger.transfers(),
-                shekyl_engine_state::SpendHorizon::at_tip(tip),
-                &state.ledger.spend_locks(),
-            ),
-            None => Vec::new(),
-        }
-    };
+    let candidates = ctx.ledger.reserve_candidates().await?;
 
     let (selected, total) = select_reserve_outputs(candidates, amount)?;
 
@@ -1047,8 +1056,8 @@ fn parse_reserve_locators(payload: &[u8]) -> Result<(Vec<ReserveLocator>, &[u8])
 
 // ── Engine delegators (thin shell; assemble the ctx and forward) ─────
 
-// `L = LocalLedger` and `F = WalletFile`: the workflows read through
-// `LocalLedger`'s lock (the same specialization as `Engine::ledger` and
+// `L = LedgerHandle` and `F = WalletFile`: the workflows read through
+// `LedgerHandle`'s lock (the same specialization as `Engine::ledger` and
 // the `staking_read` impl block, which also pins this `allow` shape —
 // the engine-composition traits are deliberately crate-private).
 #[allow(private_bounds)]
@@ -1058,14 +1067,14 @@ impl<
         E: EconomicsEngine,
         R: RefreshEngine,
         P: PendingTxEngine,
-    > Engine<S, D, LocalLedger, E, R, P, shekyl_engine_file::WalletFile>
+    > Engine<S, D, LedgerHandle, E, R, P, shekyl_engine_file::WalletFile>
 {
     /// Assemble the proofs workflow context from engine capabilities.
     fn proofs_ctx(&self) -> ProofsCtx<'_, D> {
         ProofsCtx {
             key: &self.key,
             daemon: &self.daemon,
-            ledger: self.ledger.as_ref(),
+            ledger: &self.ledger,
             primary_address: self.primary_address(),
         }
     }

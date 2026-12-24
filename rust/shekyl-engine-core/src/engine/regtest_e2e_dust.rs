@@ -57,7 +57,7 @@ async fn spend_layers(arc: &Arc<RwLock<Engine<SoloSigner>>>) -> ProofLayers {
     let (reference, tree) = {
         let engine = arc.read().await;
         let tip = engine
-            .ledger()
+            .ledger_copy()
             .ledger
             .height()
             .expect("the wallet has scanned the chain");
@@ -115,11 +115,7 @@ async fn mine_until_spendable(
     for _ in 0..24 {
         daemon.generate_blocks(10).await;
         refresh(arc).await;
-        let spendable = {
-            let g = arc.read().await;
-            let spendable = g.ledger().balance().spendable.to_raw();
-            spendable
-        };
+        let spendable = arc.read().await.ledger_copy().balance().spendable.to_raw();
         if spendable > 0 {
             return spendable;
         }
@@ -130,7 +126,7 @@ async fn mine_until_spendable(
 async fn unspent_amounts(arc: &Arc<RwLock<Engine<SoloSigner>>>) -> Vec<u64> {
     let g = arc.read().await;
     let amounts: Vec<u64> = g
-        .ledger()
+        .ledger_copy()
         .ledger
         .transfers()
         .iter()

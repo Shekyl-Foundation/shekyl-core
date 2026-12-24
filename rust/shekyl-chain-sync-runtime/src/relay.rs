@@ -12,10 +12,10 @@
 //! has already decided that the block is relayed. A bundle goes by the same
 //! fan-out once the queue has admitted it.
 
-use shekyl_chain_rules::{AtHeight, RuleSet, SectionOf};
+use shekyl_chain_rules::{AtHeight, RuleSet, SectionOf, Tip};
 use shekyl_chain_store::store::{ChainStore, StoreError};
 use shekyl_levin::{BlockCompleteEntry, NewCompactBlock};
-use shekyl_p2p_session::{Encoded, Established};
+use shekyl_p2p_session::{EncodedNotice, Established};
 use shekyl_types::{BlockHash, BlockHeight, ChainCount};
 
 use crate::session::Session;
@@ -23,6 +23,18 @@ use crate::session::Session;
 /// `block_weight` of zero is omitted on the wire. A relay does not claim
 /// a weight; the receiver forms the block.
 const OMITTED_BLOCK_WEIGHT: u64 = 0;
+
+/// How many blocks the chain whose newest block is `tip` holds: what the
+/// wire's `current_blockchain_height` states (2008, 2009). No tip is the
+/// empty chain, and the empty chain holds zero blocks, so zero here is the
+/// count and never "not read": a store that does not read is the caller's
+/// error, and reaches no count.
+///
+/// The count is the height the next block connects at
+/// ([`Tip::connecting_height`], [`ChainCount::from_next_height`]).
+pub(crate) fn chain_count(tip: Option<&Tip>) -> ChainCount {
+    ChainCount::from_next_height(Tip::connecting_height(tip))
+}
 
 /// The main chain's block `hash` as one 2008 with its height, or `None`
 /// when `hash` is not on main.
@@ -41,10 +53,7 @@ pub(crate) fn announcement(
         AtHeight::Recorded(Some(references)) => references.into_inner(),
         _ => Vec::new(),
     };
-    let current_blockchain_height = snap
-        .tip()?
-        .recorded
-        .map_or(0, |tip| tip.height.to_raw().saturating_add(1));
+    let current_blockchain_height = chain_count(snap.tip()?.recorded.as_ref()).to_raw();
     Ok(Some((
         height,
         NewCompactBlock {
@@ -109,7 +118,7 @@ impl Relayed {
 pub(crate) fn fan_out<'a>(
     sessions: impl IntoIterator<Item = (&'a Session, &'a Established)>,
     from: Option<Session>,
-    encoded: &Encoded,
+    encoded: &EncodedNotice,
     relayed: Relayed,
     rules: &RuleSet,
     claimed: impl Fn(Session) -> Option<ChainCount>,

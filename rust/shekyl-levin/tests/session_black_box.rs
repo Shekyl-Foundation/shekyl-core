@@ -18,13 +18,12 @@ mod live_daemon;
 use std::io::{Read, Write};
 use std::time::{Duration, Instant};
 
+use live_daemon::cells::{FarSide, Heard};
 use live_daemon::sealed_stream::SealedStream;
 use live_daemon::{connect_from, regtest_network_id, rpc_body, Daemon, LoopbackHost};
 use shekyl_levin::{
-    invoke, notify, BasicNodeData, BucketReader, Command, CoreSyncData, GetTxpoolComplement,
-    HandshakeRequest, NewTransactions, PortableMap, Received, ResponseTxpoolComplement,
-    TimedSyncRequest, COMMAND_HANDSHAKE, COMMAND_TIMED_SYNC, NOTIFY_GET_TXPOOL_COMPLEMENT,
-    NOTIFY_NEW_TRANSACTIONS, NOTIFY_RESPONSE_TXPOOL_COMPLEMENT,
+    BasicNodeData, Command, CoreSyncData, GetTxpoolComplement, HandshakeRequest, NewTransactions,
+    PortableMap, ResponseTxpoolComplement, TimedSyncRequest,
 };
 
 /// How long a test waits for the daemon to act on one message. Loopback;
@@ -32,7 +31,7 @@ use shekyl_levin::{
 /// that ends quiet is the daemon doing nothing, not doing it late.
 const SETTLE: Duration = Duration::from_secs(5);
 
-/// How many bytes of frames the flood seals into one record: under the
+/// How many bytes of messages the flood seals into one record: under the
 /// record framer's 65,535-byte body.
 const FLOOD_RECORD_BYTES: usize = 60 * 1024;
 
@@ -49,7 +48,7 @@ const CAPPED_FLOOD_WIRE_BYTES: u64 = 640 * 1024;
 #[derive(Debug)]
 enum Wire {
     /// A whole message arrived.
-    Message(Received),
+    Message(Heard),
     /// The daemon closed the socket.
     Closed,
     /// Nothing arrived and the socket stayed open for the whole wait.
@@ -59,10 +58,10 @@ enum Wire {
 /// A simulated peer on one loopback host.
 struct Peer {
     stream: SealedStream,
-    reader: BucketReader,
-    /// Bytes read and not yet taken by the reader. One read can be larger
-    /// than the pre-session ceiling; the handshake parses out of the prefix.
-    pending: Vec<u8>,
+    far: FarSide,
+    /// The claim this peer's handshake made, which its answer to the
+    /// daemon's timed sync repeats.
+    claim: CoreSyncData,
 }
 
 impl Peer {
@@ -77,8 +76,8 @@ impl Peer {
             .unwrap_or_else(|e| panic!("the daemon did not open the channel: {e}"));
         Self {
             stream,
-            reader: BucketReader::new(),
-            pending: Vec::new(),
+            far: FarSide::default(),
+            claim: genesis_claim(),
         }
     }
 
@@ -86,49 +85,75 @@ impl Peer {
         self.stream.write_all(bytes).expect("the peer's write");
     }
 
-    /// The next message within `within`, or how the wait ended.
+    /// Send a message of `command` this peer starts, a notice or a
+    /// request, and return its id: a reply carries it.
+    fn start(&mut self, command: Command, payload: &[u8]) -> u32 {
+        let (id, cells) = self.far.message(command, payload);
+        self.send(&cells);
+        id
+    }
+
+    /// The next message within `within`, or how the wait ended. A request
+    /// the daemon makes of every peer is answered on the way
+    /// (`FarSide::owed`), and returned like any other message.
     fn next(&mut self, within: Duration) -> Wire {
         let deadline = Instant::now() + within;
         let mut buf = vec![0u8; 65536];
         loop {
-            match self.reader.next_message() {
-                Ok(Some(message)) => return Wire::Message(message),
+            match self.far.next() {
+                Ok(Some(message)) => {
+                    if let Some(reply) = FarSide::owed(&message, &self.claim) {
+                        // A daemon that has closed answers the read below.
+                        drop(self.stream.write_all(&reply));
+                    }
+                    return Wire::Message(message);
+                }
                 Ok(None) => {}
                 Err(e) => panic!("the daemon sent bytes the reader refused: {e}"),
             }
-            if self.pending.is_empty() {
-                let now = Instant::now();
-                if now >= deadline {
-                    return Wire::Quiet;
-                }
-                self.stream
-                    .set_read_timeout(Some(deadline - now))
-                    .expect("read timeout");
-                match self.stream.read(&mut buf) {
-                    Ok(0) => return Wire::Closed,
-                    Ok(n) => self.pending.extend_from_slice(&buf[..n]),
-                    Err(e)
-                        if matches!(
-                            e.kind(),
-                            std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
-                        ) =>
-                    {
-                        return Wire::Quiet
-                    }
-                    Err(e)
-                        if matches!(
-                            e.kind(),
-                            std::io::ErrorKind::ConnectionReset
-                                | std::io::ErrorKind::ConnectionAborted
-                                | std::io::ErrorKind::BrokenPipe
-                        ) =>
-                    {
-                        return Wire::Closed
-                    }
-                    Err(e) => panic!("the peer's read: {e}"),
-                }
+            let now = Instant::now();
+            if now >= deadline {
+                return Wire::Quiet;
             }
-            self.reader.feed_pending(&mut self.pending).expect("feed");
+            self.stream
+                .set_read_timeout(Some(deadline - now))
+                .expect("read timeout");
+            match self.stream.read(&mut buf) {
+                Ok(0) => return Wire::Closed,
+                Ok(n) => self.far.feed(&buf[..n]),
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                    ) =>
+                {
+                    return Wire::Quiet
+                }
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        std::io::ErrorKind::ConnectionReset
+                            | std::io::ErrorKind::ConnectionAborted
+                            | std::io::ErrorKind::BrokenPipe
+                    ) =>
+                {
+                    return Wire::Closed
+                }
+                Err(e) => panic!("the peer's read: {e}"),
+            }
+        }
+    }
+
+    /// Read until the daemon has been quiet for half a second, answering
+    /// what it asked on the way: a peer about to write for a long while
+    /// without reading leaves nothing of the daemon's unanswered.
+    fn answer_what_is_owed(&mut self) {
+        loop {
+            match self.next(Duration::from_millis(500)) {
+                Wire::Message(_) => {}
+                Wire::Quiet => return,
+                Wire::Closed => panic!("the daemon closed a session that owed it nothing"),
+            }
         }
     }
 
@@ -157,11 +182,12 @@ impl Peer {
             node_data: BasicNodeData {
                 network_id: network,
             },
-            payload_data: claim,
+            payload_data: claim.clone(),
             nonce: [0x5c; 32],
         };
+        self.claim = claim;
         let payload = request.store().expect("a handshake encodes");
-        self.send(&invoke(COMMAND_HANDSHAKE, &payload));
+        self.start(Command::Handshake, &payload);
         self.next(SETTLE)
     }
 
@@ -169,7 +195,7 @@ impl Peer {
     fn established(daemon: &Daemon, host: LoopbackHost, claim: CoreSyncData) -> Self {
         let mut peer = Self::connect(daemon, host);
         match peer.handshake(regtest_network_id(), claim) {
-            Wire::Message(Received::Response { command, .. }) if command == COMMAND_HANDSHAKE => {}
+            Wire::Message(heard) if heard.command == Command::Handshake && heard.reply => {}
             other => panic!(
                 "the handshake must be answered; the wire did {other:?}\n--- daemon log tail ---\n{}",
                 log_tail(daemon)
@@ -178,7 +204,7 @@ impl Peer {
         peer
     }
 
-    /// Send a 1002 request carrying `claim` and expect its response: the
+    /// Send a 1002 request carrying `claim` and expect its reply: the
     /// session is alive. The claim is the peer's standing one: a timed
     /// sync replaces the claim the handshake made.
     fn timed_sync_is_answered(&mut self, claim: CoreSyncData) -> bool {
@@ -186,11 +212,11 @@ impl Peer {
             payload_data: claim,
         };
         let payload = request.store().expect("a timed sync encodes");
-        self.send(&invoke(COMMAND_TIMED_SYNC, &payload));
+        let asked = self.start(Command::TimedSync, &payload);
         loop {
             match self.next(SETTLE) {
-                Wire::Message(Received::Response { command, .. })
-                    if command == COMMAND_TIMED_SYNC =>
+                Wire::Message(heard)
+                    if heard.command == Command::TimedSync && heard.reply && heard.id == asked =>
                 {
                     return true
                 }
@@ -241,16 +267,13 @@ fn ahead_claim() -> CoreSyncData {
     }
 }
 
+/// A 2002's payload.
 fn new_transactions(txs: Vec<Vec<u8>>) -> Vec<u8> {
     let batch = NewTransactions {
         txs,
         padding: Vec::new(),
-        dandelionpp_fluff: false,
     };
-    notify(
-        NOTIFY_NEW_TRANSACTIONS,
-        &batch.store().expect("a batch encodes"),
-    )
+    batch.store().expect("a batch encodes")
 }
 
 /// `daemon_status.synchronized`, the node's `SyncState::Synced` as the RPC
@@ -357,10 +380,7 @@ fn nothing_but_a_handshake_is_accepted_before_it() {
     let request = TimedSyncRequest {
         payload_data: genesis_claim(),
     };
-    early_sync.send(&invoke(
-        COMMAND_TIMED_SYNC,
-        &request.store().expect("encodes"),
-    ));
+    early_sync.start(Command::TimedSync, &request.store().expect("encodes"));
     match early_sync.next(SETTLE) {
         Wire::Closed => {}
         other => panic!(
@@ -370,7 +390,10 @@ fn nothing_but_a_handshake_is_accepted_before_it() {
 
     // Transactions before the handshake: refused, the socket closed.
     let mut early_txs = Peer::connect(&daemon, LoopbackHost::peer(1));
-    early_txs.send(&new_transactions(vec![vec![0xAB; 64]]));
+    early_txs.start(
+        Command::NewTransactions,
+        &new_transactions(vec![vec![0xAB; 64]]),
+    );
     match early_txs.next(SETTLE) {
         Wire::Closed => {}
         other => panic!(
@@ -378,7 +401,7 @@ fn nothing_but_a_handshake_is_accepted_before_it() {
         ),
     }
 
-    // Every other command, as the notify its owner would read: each closes
+    // Every other command, as the message its owner would read: each closes
     // the socket unanswered. The payload is not read before the command is
     // judged, so an empty one stands for any.
     let others = Command::ALL.into_iter().filter(|command| {
@@ -389,7 +412,7 @@ fn nothing_but_a_handshake_is_accepted_before_it() {
     });
     for (n, command) in (2u32..).zip(others) {
         let mut early = Peer::connect(&daemon, LoopbackHost::peer(n));
-        early.send(&notify(command.wire_id(), &[]));
+        early.start(command, &[]);
         match early.next(SETTLE) {
             Wire::Closed => {}
             other => panic!(
@@ -411,10 +434,10 @@ fn a_second_handshake_closes_the_session() {
         payload_data: genesis_claim(),
         nonce: [0x5c; 32],
     };
-    peer.send(&invoke(
-        COMMAND_HANDSHAKE,
+    peer.start(
+        Command::Handshake,
         &request.store().expect("a handshake encodes"),
-    ));
+    );
     assert!(
         peer.is_closed_within(SETTLE),
         "a second handshake must close the session"
@@ -452,7 +475,10 @@ fn a_malformed_transaction_severs_its_session_behind_or_synchronised() {
     // is behind too (`Admit::RefusedForm`). What waits for the node to be
     // synchronised is the judgement of a well-formed one, in the pool's
     // relayed lane (shekyl-relay's owner tests hold that wait).
-    ahead.send(&new_transactions(vec![vec![0xAB; 64]]));
+    ahead.start(
+        Command::NewTransactions,
+        &new_transactions(vec![vec![0xAB; 64]]),
+    );
     assert!(
         ahead.is_closed_within(SETTLE),
         "a malformed transaction on an unsynchronised node must sever the session"
@@ -468,7 +494,10 @@ fn a_malformed_transaction_severs_its_session_behind_or_synchronised() {
     );
 
     // The same batch on a synced node severs its session the same way.
-    level.send(&new_transactions(vec![vec![0xAB; 64]]));
+    level.start(
+        Command::NewTransactions,
+        &new_transactions(vec![vec![0xAB; 64]]),
+    );
     assert!(
         level.is_closed_within(SETTLE),
         "a malformed transaction on a synced node must sever the session"
@@ -485,19 +514,24 @@ fn the_txpool_complement_is_served() {
     let request = GetTxpoolComplement {
         hashes: vec![[0x42; 32]],
     };
-    peer.send(&notify(
-        NOTIFY_GET_TXPOOL_COMPLEMENT,
+    let asked = peer.start(
+        Command::GetTxpoolComplement,
         &request.store().expect("encodes"),
-    ));
+    );
     let reply = loop {
         match peer.next(SETTLE) {
-            Wire::Message(Received::Notification { command, payload })
-                if command == NOTIFY_RESPONSE_TXPOOL_COMPLEMENT =>
+            Wire::Message(heard)
+                if heard.command == Command::ResponseTxpoolComplement
+                    && heard.reply
+                    && heard.id == asked =>
             {
-                break ResponseTxpoolComplement::load(&payload).expect("the complement decodes")
+                break ResponseTxpoolComplement::load(&heard.payload)
+                    .expect("the complement decodes")
             }
             Wire::Message(_) => {}
-            other => panic!("the complement must be served as a 2018; the wire did {other:?}"),
+            other => panic!(
+                "the complement must be served as a 2018 reply to its request; the wire did {other:?}"
+            ),
         }
     };
     // An empty pool's complement of one unknown hash is empty, and nothing
@@ -513,20 +547,31 @@ fn the_txpool_complement_is_served() {
 fn a_flood_of_notifications_is_read_one_at_a_time_without_growing_memory() {
     let daemon = start("flood");
     // Empty batches: each is dispatched to the relay owner, judged, and
-    // found to carry nothing. The session reads one frame per permit
+    // found to carry nothing. The session reads one message per permit
     // (`SESSION_QUEUE_DEPTH` = 1); what the peer sends faster than that
     // waits in the kernel's buffers and, when they are full, in the peer.
     let mut peer = Peer::established(&daemon, LoopbackHost::peer(0), genesis_claim());
+    peer.answer_what_is_owed();
     let before = settled_resident_kib(&daemon);
-    // Many frames to a record: this test measures how the daemon reads
+    // Many messages to a record: this test measures how the daemon reads
     // them, and a record for each 2002 would measure this debug-built peer
-    // sealing. The daemon still dispatches one frame per permit.
-    let frame = new_transactions(Vec::new());
-    let frames = frame.repeat(FLOOD_RECORD_BYTES / frame.len());
+    // sealing. The daemon still dispatches one message per permit. Each
+    // message goes under its own id, so each record is cut afresh.
+    let batch = new_transactions(Vec::new());
+    let per_record = {
+        let (_, one) = peer.far.message(Command::NewTransactions, &batch);
+        let count = FLOOD_RECORD_BYTES / one.len();
+        peer.send(&one);
+        count
+    };
     let target: usize = 32 * 1024 * 1024;
     let mut sent = 0usize;
     let started = Instant::now();
     while sent < target {
+        let mut frames = Vec::with_capacity(FLOOD_RECORD_BYTES);
+        for _ in 0..per_record {
+            frames.extend_from_slice(&peer.far.message(Command::NewTransactions, &batch).1);
+        }
         match peer.stream.write(&frames) {
             Ok(n) => sent += n,
             Err(e)
@@ -534,7 +579,10 @@ fn a_flood_of_notifications_is_read_one_at_a_time_without_growing_memory() {
                     e.kind(),
                     std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
                 ) => {}
-            Err(e) => panic!("the flood's write failed: {e}"),
+            Err(e) => panic!(
+                "the flood's write failed: {e}\n--- daemon log tail ---\n{}",
+                log_tail(&daemon)
+            ),
         }
         assert!(
             started.elapsed() < Duration::from_secs(120),
@@ -612,13 +660,15 @@ fn the_download_cap_paces_and_counts_the_bytes_on_the_wire() {
         &["--p2p-download-max", CAPPED_DOWNLOAD],
     );
     let mut peer = Peer::established(&daemon, LoopbackHost::peer(0), genesis_claim());
-    let frame = new_transactions(Vec::new());
+    peer.answer_what_is_owed();
+    let batch = new_transactions(Vec::new());
     let rate = CAPPED_DOWNLOAD_BYTES_PER_SEC;
     let first_byte = peer.stream.on_wire_sent();
     let mut plain_sent = 0u64;
     let started = Instant::now();
     while peer.stream.on_wire_sent() - first_byte < CAPPED_FLOOD_WIRE_BYTES {
-        // One frame, one record.
+        // One message, one record.
+        let (_, frame) = peer.far.message(Command::NewTransactions, &batch);
         match peer.stream.write(&frame) {
             Ok(n) => plain_sent += n as u64,
             Err(e)
@@ -626,7 +676,10 @@ fn the_download_cap_paces_and_counts_the_bytes_on_the_wire() {
                     e.kind(),
                     std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
                 ) => {}
-            Err(e) => panic!("the capped flood's write failed: {e}"),
+            Err(e) => panic!(
+                "the capped flood's write failed: {e}\n--- daemon log tail ---\n{}",
+                log_tail(&daemon)
+            ),
         }
         assert!(
             started.elapsed() < Duration::from_secs(120),
@@ -679,7 +732,7 @@ fn the_download_cap_paces_and_counts_the_bytes_on_the_wire() {
     );
     // The peer ends its half; the daemon reads the end, closes, and every
     // read it had been granted is given back.
-    while !matches!(peer.next(Duration::from_millis(500)), Wire::Quiet) {}
+    peer.answer_what_is_owed();
     peer.stream.shutdown_write().expect("the peer's half-close");
     assert!(
         peer.is_closed_within(Duration::from_secs(30)),

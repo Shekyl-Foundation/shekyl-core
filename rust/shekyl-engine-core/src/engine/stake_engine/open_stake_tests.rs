@@ -24,6 +24,7 @@ use super::super::test_fixtures::spawn_over;
 use super::super::StakeEngineHandle;
 use super::*;
 use crate::engine::error::PersistenceError;
+use crate::engine::ledger_owner::LedgerStopped;
 use crate::engine::pending::{ReservationId, SnapshotId};
 use crate::engine::pending_post_gate::{ForegroundSession, PendingPostGate, UserPendingPost};
 use crate::engine::pscan::block_source::{BlockSource, BlockSourceError};
@@ -110,8 +111,8 @@ impl Wallet {
 }
 
 impl StakeServices for Wallet {
-    fn synced_height(&self) -> Option<BlockHeight> {
-        Some(BlockHeight::from_raw(TIP))
+    fn synced_height(&self) -> Boxed<'_, Result<Option<BlockHeight>, LedgerStopped>> {
+        Box::pin(async move { Ok(Some(BlockHeight::from_raw(TIP))) })
     }
 
     fn foreground(&self) -> ForegroundSession {
@@ -245,9 +246,11 @@ impl StakeServices for Wallet {
         self.step("discard");
     }
 
-    fn record_bond(&self, slot: PSlot) -> Result<PersistedBondTicket, StakeError> {
-        self.step("record bond");
-        Ok(PersistedBondTicket::__test_only_forge(slot))
+    fn record_bond(&self, slot: PSlot) -> Boxed<'_, Result<PersistedBondTicket, StakeError>> {
+        Box::pin(async move {
+            self.step("record bond");
+            Ok(PersistedBondTicket::__test_only_forge(slot))
+        })
     }
 
     fn record_funding(&self, plan: PendingBondPlan) -> Boxed<'_, Result<bool, StakeError>> {
@@ -296,8 +299,8 @@ impl StakeServices for Wallet {
         Box::pin(async move { Ok(self.write(|block| block.withdraw_plan(&persona, at))) })
     }
 
-    fn record_stop(&self, _slot: PSlot) -> Result<(), PersistenceError> {
-        Ok(())
+    fn record_stop(&self, _slot: PSlot) -> Boxed<'_, Result<(), PersistenceError>> {
+        Box::pin(async move { Ok(()) })
     }
 }
 

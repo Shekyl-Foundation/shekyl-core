@@ -10,19 +10,17 @@
 //! decomposition ratchet asks.
 
 use super::super::diagnostics::{emit_pending_tx_diagnostic, PendingTxDiagnostic};
-use super::super::dispatch_durability::{
-    commit_dispatch, lock_unverdicted_send, DispatchRecord, DurableTxBytes, LedgerCommit,
-};
+use super::super::dispatch_durability::DurableTxBytes;
 use super::super::error::SubmitError;
 use super::super::fee_estimator::FeeEstimator;
 use super::super::fee_snapshot::FeeSnapshotSource;
+use super::super::ledger_owner::LedgerStopped;
+use super::super::ledger_spend::{DispatchEntry, DispatchSaveRefusal};
 use super::super::output_selector::OutputSelector;
 use super::super::pending::{ReservationId, TxHash};
 use super::super::signer::Signer;
-use super::super::traits::LedgerEngine;
 use super::super::transaction_submitter::TransactionSubmitter;
 use super::engine::LocalPendingTx;
-use super::types::{OutputId, Stage1LedgerSpendableAccess};
 
 /// What a dispatch records, gathered under the state lock at the flip and
 /// written under the ledger guard by `commit_dispatch` (A19).
@@ -30,7 +28,8 @@ pub(super) struct DispatchFacts {
     pub(super) txid: TxHash,
     pub(super) fee: u64,
     pub(super) tx_bytes: Vec<u8>,
-    pub(super) selected: Vec<OutputId>,
+    /// The inputs the bytes spend, as the build selected and signed them.
+    pub(super) inputs: Vec<shekyl_engine_state::SendInputRef>,
     pub(super) retained: shekyl_engine_state::TxSecretKey,
     /// The recipients the journal records. A group still carries its
     /// address; the journal stores it with the row.
@@ -41,25 +40,14 @@ pub(super) struct DispatchFacts {
     pub(super) reference_height: shekyl_curve_tree::BlockHeight,
 }
 
-/// Why [`LocalPendingTx::save_dispatch`] recorded nothing that may leave.
-enum DispatchSaveRefusal {
-    /// The ledger has no tip to record the dispatch at: a rollback past
-    /// every kept block took the chain the bytes were built on.
-    NothingScanned,
-    /// The record was written but its save was not confirmed
-    /// ([`commit_dispatch`]).
-    NotSaved(super::super::error::PersistenceError),
-}
-
 #[allow(private_bounds)]
-impl<S, O, F, FS, TS, L> LocalPendingTx<S, O, F, FS, TS, L>
+impl<S, O, F, FS, TS> LocalPendingTx<S, O, F, FS, TS>
 where
     S: Signer,
     O: OutputSelector,
     F: FeeEstimator,
     FS: FeeSnapshotSource,
     TS: TransactionSubmitter,
-    L: LedgerEngine + Stage1LedgerSpendableAccess,
 {
     /// Write the dispatch record and save it before the bytes can leave
     /// (A19; WI-RPC-3 pin 1, dispatch form), minting the [`DurableTxBytes`]
@@ -89,68 +77,44 @@ where
     /// this session's: the watchdog may resend its bytes on its own (rung
     /// 1). A held send outside that set was dispatched before a restart, and
     /// resending it is the user's decision (§5.3).
-    pub(super) fn save_dispatch<C: LedgerCommit>(
+    pub(super) async fn save_dispatch(
         &self,
         id: ReservationId,
         dispatch: DispatchFacts,
-        commit: &C,
     ) -> Result<DurableTxBytes, SubmitError> {
         let DispatchFacts {
             txid: dispatch_txid,
             fee: realized_fee,
             tx_bytes,
-            selected,
+            inputs,
             retained,
             recipients,
             reference_height,
         } = dispatch;
-        let saved = self.ledger.with_wallet_ledger_mut(|wallet| {
-            // The tip at dispatch is read under the write guard the save
-            // holds. A wallet that holds a reservation has scanned the
-            // blocks its inputs are in, and a rescan refuses while any
-            // reservation is held, so only a rollback past every kept
-            // block leaves none: the chain the bytes were built on is gone
-            // from the wallet's view, and nothing is recorded or sent.
-            let Some(dispatched_at) = wallet.ledger.height() else {
-                return Err(DispatchSaveRefusal::NothingScanned);
-            };
-            // The input set is resolved here, under the write guard the
-            // save holds, so the row records the transfers the lock names.
-            let inputs = selected
-                .iter()
-                .map(|&idx| {
-                    let td = wallet.ledger.transfers().get(idx).unwrap_or_else(|| {
-                        panic!("dispatch: output_locks references missing transfer index {idx}")
-                    });
-                    shekyl_engine_state::SendInputRef {
-                        gindex: td.global_output_index.to_raw(),
-                        amount: td.amount().to_raw(),
-                    }
-                })
-                .collect();
-            commit_dispatch(
-                wallet,
-                commit,
-                DispatchRecord {
-                    txid: dispatch_txid.to_bytes(),
-                    retained,
-                    fee: realized_fee,
-                    recipients,
-                    inputs,
-                    tx_bytes,
-                    heights: shekyl_engine_state::DispatchHeights {
-                        dispatched_at,
-                        reference: reference_height,
-                    },
-                },
-            )
-            .map_err(DispatchSaveRefusal::NotSaved)
-        });
-
+        // The owner reads the tip at dispatch where it writes the record,
+        // and saves the whole ledger in the same step
+        // ([`LedgerHandle::record_dispatch`](super::super::ledger_owner::LedgerHandle)).
+        let saved = self
+            .ledger
+            .record_dispatch(DispatchEntry {
+                txid: dispatch_txid.to_bytes(),
+                retained,
+                fee: realized_fee,
+                recipients,
+                inputs,
+                tx_bytes,
+                reference: reference_height,
+            })
+            .await;
         let mut state = self
             .state
             .lock()
             .map_err(|_| SubmitError::ReservationNotFound { reservation_id: id })?;
+        let saved = match saved {
+            Ok(Ok(durable)) => Ok(durable),
+            Ok(Err(refusal)) => Err(Some(refusal)),
+            Err(LedgerStopped) => Err(None),
+        };
         match saved {
             Ok(durable) => {
                 state.dispatched_this_session.insert(dispatch_txid);
@@ -167,7 +131,9 @@ where
                     state.consumer_held.insert(id, flight.entry);
                 }
                 match refusal {
-                    DispatchSaveRefusal::NotSaved(source) => {
+                    // The wallet closed before the record was made.
+                    None => Err(SubmitError::LedgerStopped { reservation_id: id }),
+                    Some(DispatchSaveRefusal::NotSaved(source)) => {
                         emit_pending_tx_diagnostic(
                             self.sink.as_ref(),
                             PendingTxDiagnostic::SubmitNotSaved { reservation_id: id },
@@ -180,54 +146,12 @@ where
                     // Nothing was recorded or saved: the wallet is
                     // resyncing, and the reservation is kept for a retry
                     // once it has scanned a block again.
-                    DispatchSaveRefusal::NothingScanned => {
+                    Some(DispatchSaveRefusal::NothingScanned) => {
                         Err(SubmitError::ReanchorUnavailable { reservation_id: id })
                     }
                 }
             }
         }
-    }
-
-    /// Lock the dispatched send `txid` at its dispatch height in memory,
-    /// for a submit that ended before it named a verdict
-    /// ([`UnverdictedDispatchGuard`](super::reservation_cleanup::UnverdictedDispatchGuard)).
-    /// Nothing is saved here: the next save writes the lock, and a crash
-    /// before it leaves a row the open sweep locks the same way.
-    pub(super) fn lock_unverdicted_in_memory(&self, txid: &TxHash) {
-        let send_end = self.ledger.send_end_rule();
-        self.ledger.with_wallet_ledger_mut(|wallet| {
-            lock_unverdicted_send(wallet, &txid.to_bytes(), send_end);
-        });
-    }
-
-    /// The saved network-exposed bytes of the held send `tx_hash`, cloned
-    /// for the watchdog's resubmit-same-bytes probe. They live on the
-    /// send's journal row, saved at dispatch (A19), so they survive a
-    /// restart; `None` only for a row that holds none
-    /// ([`SendRecord::tx_bytes`](shekyl_engine_state::SendRecord::tx_bytes)).
-    pub(crate) fn held_bytes_for(&self, tx_hash: &TxHash) -> Option<Vec<u8>> {
-        self.ledger.with_wallet_ledger(|wallet| {
-            wallet
-                .send_journal
-                .tx_bytes(&tx_hash.to_bytes())
-                .map(<[u8]>::to_vec)
-        })
-    }
-
-    /// Drop the saved bytes of every send that can no longer need them
-    /// ([`SendJournalBlock::prune_settled_tx_bytes`](shekyl_engine_state::SendJournalBlock::prune_settled_tx_bytes)):
-    /// by row state, with confirmations kept until they are deeper than the
-    /// session's reorg depth (the one its send end rule uses). Re-derivable
-    /// housekeeping: it rides the next save.
-    pub(crate) fn prune_settled_send_bytes(&self) {
-        let margin = self.ledger.send_end_rule().max_reorg_depth.to_raw();
-        self.ledger.with_wallet_ledger_mut(|wallet| {
-            // With nothing scanned no confirmation has a depth, so every
-            // row keeps its bytes until the next scan.
-            if let Some(synced) = wallet.ledger.height() {
-                wallet.send_journal.prune_settled_tx_bytes(synced, margin);
-            }
-        });
     }
 
     /// Whether `tx_hash` was dispatched (or resent by the user) in this

@@ -111,9 +111,10 @@ deliberate-absence discipline in §3.2).
 - **Lives in:** the associated-type rustdoc (or a documented-absence
   note in the trait/module doc).
 - **Reference exemplars:**
-  - `LedgerEngine` — declares `type Error: Into<LedgerError>` with a
-    `# type Error` section stating no Stage 1 method surfaces it; it
-    is the named landing pad for future additive variants per §8.2.
+  - `LedgerEngine` — **deliberate absence**, documented: no
+    associated `Error`. Every method is a question to the ledger owner,
+    and its one refusal is `LedgerStopped` (the owner has stopped); the
+    trait's module doc says so (`OW-R2`, `OWNERSHIP_ROUND.md`).
   - `PendingTxEngine` — **deliberate absence**, documented: no
     associated `Error`; the four methods return concrete error
     vocabularies (`SendError` / `SubmitError` / `PendingTxError`)
@@ -164,9 +165,10 @@ deliberate-absence discipline in §3.2).
   becomes `ActorRef<*Actor>` at Stage 4; callers binding against the
   trait get the swap-in for free.
 - **Lives in:** the module-level or trait-item rustdoc.
-- **Reference exemplars:** `LedgerEngine` (`LocalLedger` →
-  `ActorRef<LedgerActor>`) and `DaemonEngine` (`DaemonClient` →
-  `ActorRef<DaemonActor>`) both carry the note.
+- **Reference exemplars:** `DaemonEngine` (`DaemonClient` →
+  `ActorRef<DaemonActor>`) carries the note. `LedgerEngine` made the
+  swap in `OW-R5` package 1: its one implementor is `LedgerHandle`, the
+  ledger owner's handle.
 - **Pass criterion:** the invariance is stated explicitly, so a Stage 4
   cutover that would change a signature is caught against a written
   contract rather than discovered late.
@@ -207,8 +209,8 @@ deliberate-absence discipline in §3.2).
 - **Pass criterion:** every trait-owned public value/error type either
   carries the appropriate forward-compat attribute **with a documented
   rationale**, or documents why it is exempt (e.g. it re-exports a
-  pre-existing aggregate defined outside the trait file, as
-  `LedgerEngine::balance` does with `shekyl_scanner::BalanceSummary`).
+  pre-existing aggregate defined outside the trait file, as the ledger
+  owner's balance answer does with `shekyl_scanner::BalanceSummary`).
 - **Why this is the "seventh" lens.** The conformance scorecard's "+"
   annotations — `DaemonEngine (+#[non_exhaustive] value types)` and
   `RefreshEngine (+unit-variant pin)` — are this lens. It is easy to

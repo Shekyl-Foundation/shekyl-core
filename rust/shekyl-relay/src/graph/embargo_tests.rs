@@ -9,8 +9,6 @@
 
 #![cfg(test)]
 
-use std::ops::ControlFlow;
-
 use shekyl_draw_rng::SplitMix64;
 use shekyl_relay_privacy::conformance::RecoveryBudget;
 use shekyl_relay_privacy::params::{origin_retry_one_in, DandelionParams};
@@ -20,13 +18,13 @@ use super::*;
 use crate::driver::{Driver, Effect};
 use crate::stem_watch::TxId;
 
-fn id(byte: u8) -> ConnectionId {
+pub(super) fn id(byte: u8) -> ConnectionId {
     let mut b = [0u8; 16];
     b[0] = byte;
     ConnectionId::from_bytes(b)
 }
 
-fn tx(byte: u8) -> (TxId, TxBlob) {
+pub(super) fn tx(byte: u8) -> (TxId, TxBlob) {
     (
         TxId::from_bytes([byte; 32]),
         TxBlob::from(&[byte, 0xAB, 0xCD][..]),
@@ -34,7 +32,7 @@ fn tx(byte: u8) -> (TxId, TxBlob) {
 }
 
 /// A clearnet zone in a stem epoch with outbound sessions on `peers`.
-fn stem_zone(peers: &[u8], rng: &mut SplitMix64) -> Relay {
+pub(super) fn stem_zone(peers: &[u8], rng: &mut SplitMix64) -> Relay {
     for _ in 0..10_000 {
         let mut z = Relay::new(
             DandelionParams::inherited(),
@@ -63,7 +61,11 @@ fn stem_zone(peers: &[u8], rng: &mut SplitMix64) -> Relay {
 
 /// Plan this node's own transaction and record its stem, as the C++ does
 /// after a successful send. Returns the successor.
-fn originate(z: &mut Relay, sent: &(TxId, TxBlob), rng: &mut SplitMix64) -> ConnectionId {
+pub(super) fn originate(
+    z: &mut Relay,
+    sent: &(TxId, TxBlob),
+    rng: &mut SplitMix64,
+) -> ConnectionId {
     z.set_node_sync(NodeSync::Synchronised, 0);
     let RelayPlan::Stem(successor) = z.plan_relay(None, true, NodeSync::Synchronised, rng) else {
         panic!("the origin has a stem");
@@ -132,12 +134,7 @@ fn a_dropped_stem_gets_one_reaction_own_or_relayed() {
     let run = |seed: u64, own: bool| {
         let mut rng = SplitMix64::new(0xD0 + seed);
         let mut z = stem_zone(&[1, 2], &mut rng);
-        z.on_session_established(
-            id(9),
-            PeerDirection::Inbound,
-            ConnectorId::Clearnet,
-            &mut rng,
-        );
+        sessions(&mut z, [8, 9], &mut rng);
         z.set_node_sync(NodeSync::Synchronised, 0);
         let source = (!own).then_some(id(9));
         let RelayPlan::Stem(successor) =
@@ -227,12 +224,7 @@ fn no_embargo_fires_before_a_stem_could_return() {
     let run = |seed: u64, own: bool| {
         let mut rng = SplitMix64::new(0xF1 + seed);
         let mut z = stem_zone(&[1, 2], &mut rng);
-        z.on_session_established(
-            id(9),
-            PeerDirection::Inbound,
-            ConnectorId::Clearnet,
-            &mut rng,
-        );
+        sessions(&mut z, [8, 9], &mut rng);
         z.set_node_sync(NodeSync::Synchronised, 0);
         let source = (!own).then_some(id(9));
         let RelayPlan::Stem(successor) =
@@ -650,7 +642,7 @@ fn a_churn_refill_does_not_change_the_alternate() {
     originate(&mut z, &sent, &mut rng);
     let alternate = z.alternate_of(&sent.0).expect("an alternate");
 
-    z.on_connection_close(&alternate);
+    z.closes(&alternate);
     z.on_session_established(
         id(3),
         PeerDirection::Outbound,
@@ -880,26 +872,22 @@ fn first_reshape(z: &mut Relay, rng: &mut SplitMix64) -> (StemWork, Millis) {
     (fired.stems.remove(0), fire)
 }
 
-/// **A reshape whose write missed gets one more embargo, then is broadcast,
-/// own or relayed.** The fire asks for the reshape and arms nothing. The
-/// caller reports the miss, the zone draws one embargo on the alternate, and
-/// that fire ends the stem phase: the one re-stem was spent on the attempt.
-/// With the alternate gone the miss cannot be armed and says so, so the
-/// caller ends the phase at once and nothing is left waiting on a wake that
-/// never comes. Red edits: arm the reshape in `fire_embargoes` (the
-/// not-armed assertion); clear `restemmed` on a miss (a second reshape); or
-/// branch on `source` in `reject_stem` (own and relayed differ).
+/// **A reshape that was not sent waits under one more embargo, then is
+/// broadcast, own or relayed.** The fire asks for the reshape and arms
+/// nothing. The caller reports it not sent, the zone draws one embargo for
+/// it, and that fire ends the stem phase: the one re-stem was spent on the
+/// attempt. With the alternate gone the embargo is still a draw, over the
+/// longest transit: a close does not choose the moment the phase ends. Red
+/// edits: arm the reshape in `fire_embargoes` (the not-armed assertion);
+/// clear `restemmed` on a wait (a second reshape); branch on `source` in
+/// `wait_stem` (own and relayed differ); or end the phase at once when the
+/// alternate is gone (the last assertion).
 #[test]
-fn a_missed_reshape_is_armed_once_and_its_next_fire_broadcasts() {
+fn a_reshape_that_was_not_sent_waits_once_and_its_next_fire_broadcasts() {
     let run = |own: bool| {
         let mut rng = SplitMix64::new(0xEA);
         let mut z = stem_zone(&[1, 2], &mut rng);
-        z.on_session_established(
-            id(9),
-            PeerDirection::Inbound,
-            ConnectorId::Clearnet,
-            &mut rng,
-        );
+        sessions(&mut z, [8, 9], &mut rng);
         z.set_node_sync(NodeSync::Synchronised, 0);
         let source = (!own).then_some(id(9));
         let RelayPlan::Stem(successor) =
@@ -917,21 +905,14 @@ fn a_missed_reshape_is_armed_once_and_its_next_fire_broadcasts() {
         );
         let (stem, fire) = first_reshape(&mut z, &mut rng);
         assert!(
-            !z.holds_unsent(&sent.0),
-            "sent once: no longer a first send"
-        );
-        assert!(
             z.stem_observation_deadline().is_none(),
             "the fire arms nothing"
         );
-        assert_eq!(
-            z.reject_stem(&stem, fire, &mut SplitMix64::new(2)),
-            ControlFlow::Continue(()),
-            "the alternate is connected: the miss stays armed"
-        );
+        let at_once = z.wait_stem(&stem, fire, &mut SplitMix64::new(2));
+        assert!(at_once.stems.is_empty() && at_once.published.is_empty());
         let last = z
             .stem_observation_deadline()
-            .expect("the miss armed one embargo");
+            .expect("the wait is under one embargo");
         let ended = z.fire_embargoes(last, &mut rng);
         assert!(ended.stems.is_empty(), "the one re-stem is spent");
         assert_eq!(ended.published, vec![sent.0], "the next fire broadcasts");
@@ -945,55 +926,27 @@ fn a_missed_reshape_is_armed_once_and_its_next_fire_broadcasts() {
     let sent = tx(42);
     originate(&mut z, &sent, &mut rng);
     let (stem, fire) = first_reshape(&mut z, &mut rng);
-    z.on_connection_close(&stem.peer);
-    assert_eq!(
-        z.reject_stem(&stem, fire, &mut rng),
-        ControlFlow::Break(()),
-        "a gone alternate carries no embargo: the caller ends the phase"
+    z.closes(&stem.peer);
+    let at_once = z.wait_stem(&stem, fire, &mut rng);
+    assert!(
+        at_once.stems.is_empty() && at_once.published.is_empty(),
+        "a gone alternate does not end the phase at the close"
     );
-    assert_eq!(z.relay_state_len(), 0, "the row is released with the break");
-    assert!(z.stem_observation_deadline().is_none());
+    let last = z.stem_observation_deadline().expect("still a drawn wait");
+    assert!(last > fire);
+    assert_eq!(z.fire_embargoes(last, &mut rng).published, vec![sent.0]);
 }
 
-/// **A missed stem the zone has no row for is released, not adopted.**
-/// Stem effects come only from unsent rows and held rows, so this is a
-/// transaction the pool dropped between the ask and the write, or a caller
-/// that kept a stem too long. The zone answers `Break` and writes no row:
-/// the caller broadcasts. Red edit: hold whatever is not in the held rows
-/// as unsent (a relayed transaction becomes this node's own, with no
-/// source, and is planned again on the grid).
+/// **A held origin's first send that was not sent waits like any stem.**
+/// `due_unsent` hands the stem out and arms nothing. Reported not sent, it
+/// leaves the unsent grid: it is held under one embargo, with its first
+/// arm time kept, and the fire re-stems it to its alternate as it would a
+/// relayed one. Red edits: leave it unsent in `wait_stem` (the grid plans
+/// it again and no embargo is armed: the retry grid the ruling of
+/// 2026-12-23 removed); or start `armed_at` over (the publication budget
+/// starts again with each attempt).
 #[test]
-fn a_missed_stem_with_no_row_is_released_and_never_adopted() {
-    let mut rng = SplitMix64::new(0xED);
-    let mut z = stem_zone(&[1, 2], &mut rng);
-    z.set_node_sync(NodeSync::Synchronised, 0);
-    let stray = tx(44);
-    let stem = StemWork {
-        peer: id(1),
-        tx: stray.0,
-        blob: TxBlob::clone(&stray.1),
-        source: Some(id(2)),
-    };
-
-    assert_eq!(
-        z.reject_stem(&stem, 0, &mut rng),
-        ControlFlow::Break(()),
-        "no row: the caller broadcasts"
-    );
-    assert!(!z.holds_unsent(&stray.0), "not adopted as an own origin");
-    assert_eq!(z.relay_state_len(), 0, "no row is written");
-    assert_eq!(z.stem_observations_in_flight(), 0, "no embargo is armed");
-    assert_eq!(z.unsent_deadline(), None, "nothing is planned on the grid");
-}
-
-/// **A held origin's first send that misses stays unsent.** `due_unsent`
-/// hands the stem out and arms nothing; with no record the row is still
-/// unsent, not planned again before the grid, and planned again at it.
-/// Red edits: record the stem in `due_unsent` (the transaction counts as
-/// sent though no byte left, and reacts as a sent one); or leave `due`
-/// where it was (every poll sends it again).
-#[test]
-fn a_first_send_that_misses_stays_unsent_and_is_planned_again_on_the_grid() {
+fn a_first_send_that_was_not_sent_leaves_the_grid_and_waits_under_an_embargo() {
     let mut rng = SplitMix64::new(0xEC);
     let mut z = stem_zone(&[1, 2], &mut rng);
     z.set_node_sync(NodeSync::Synchronised, 0);
@@ -1003,142 +956,124 @@ fn a_first_send_that_misses_stays_unsent_and_is_planned_again_on_the_grid() {
     let first = z.due_unsent(NEVER_SENT_RETRY_MS, &mut rng);
     assert_eq!(first.stems.len(), 1, "due at the grid");
     assert_eq!(first.stems[0].source, None);
+    let at_once = z.wait_stem(&first.stems[0], NEVER_SENT_RETRY_MS, &mut rng);
+    assert!(at_once.stems.is_empty() && at_once.published.is_empty());
+    assert!(!z.holds_unsent(&sent.0), "it is off the grid");
+    assert_eq!(z.unsent_deadline(), None, "nothing is planned on the grid");
+    assert_eq!(z.stem_observations_in_flight(), 1, "one embargo is armed");
     assert_eq!(
-        z.reject_stem(&first.stems[0], NEVER_SENT_RETRY_MS, &mut rng),
-        ControlFlow::Continue(()),
-        "a missed first send stays with the zone"
+        z.origin_armed().get(&sent.0),
+        Some(&0),
+        "the first arm time is kept"
     );
-    assert!(z.holds_unsent(&sent.0), "still unsent: no byte left");
-    assert_eq!(z.stem_observations_in_flight(), 0, "no embargo is armed");
-    assert_eq!(
-        z.unsent_deadline(),
-        Some(2 * NEVER_SENT_RETRY_MS),
-        "it waits one grid"
-    );
-    let early = z.due_unsent(2 * NEVER_SENT_RETRY_MS - 1, &mut rng);
-    assert!(early.stems.is_empty() && early.published.is_empty());
-    let again = z.due_unsent(2 * NEVER_SENT_RETRY_MS, &mut rng);
-    assert_eq!(again.stems.len(), 1, "planned again at the grid");
-    assert!(again.published.is_empty(), "never shown by a failed write");
+    let fire = z.stem_observation_deadline().expect("armed");
+    let fired = z.fire_embargoes(fire, &mut rng);
+    assert_eq!(fired.stems.len(), 1, "the fire re-stems to the alternate");
+    assert_ne!(fired.stems[0].peer, first.stems[0].peer);
+    assert!(fired.published.is_empty());
 }
 
-/// A stem successor that disconnects before its deadline does not strand
-/// the transaction it was given. Its observation is released, untallied,
-/// and keeps its drawn deadline: the close does not bring the fire
-/// forward, so the successor cannot choose its moment. At the deadline the
-/// fire re-stems this node's own transaction to its alternate. When that
-/// alternate closes too, the fire at its deadline fluffs to the sessions
-/// left and publishes. A closed peer is charged no silence.
+/// The unsent hold is taken for the two plans it was made for, a node not
+/// yet synchronised and an origin with no safe route, and for nothing
+/// else: a stem that was planned and not sent is never held unsent,
+/// whatever kept it from being sent (D.4, Rick 2026-12-23).
 ///
-/// Red edits: drop the successor's observations in `StemWatch::forget`
-/// (`pending.retain`, as before): no deadline is left, no fire ever comes,
-/// and the held transaction is never published — the stressnet lost sends
-/// of 2026-12-07. Or set the released deadline to now: the early fire
-/// assertion fails.
+/// Red edit: call `hold_origin` from `wait_stem` when the stem has no
+/// source. The lane case below then holds it unsent, on the grid.
 #[test]
-fn a_successor_that_closes_fires_its_embargo_at_its_deadline() {
-    let mut rng = SplitMix64::new(0xE7);
-    let mut z = stem_zone(&[1, 2, 3], &mut rng);
-    let sent = tx(7);
-    let successor = originate(&mut z, &sent, &mut rng);
-    let alternate = z.alternate_of(&sent.0).expect("two slots: an alternate");
-    let deadline = z.stem_observation_deadline().expect("armed");
-    assert!(deadline > 0, "the fire is due later");
-
-    z.on_connection_close(&successor);
+fn the_unsent_hold_is_for_await_sync_and_no_own_edge_and_never_for_a_busy_lane() {
+    // AwaitSync: a node that is not synchronised.
+    let mut rng = SplitMix64::new(0xF0);
+    let mut z = lane_zone(&[1, 2], &mut rng);
     assert_eq!(
-        z.stem_observation_deadline(),
-        Some(deadline),
-        "released: the drawn deadline stands"
+        z.plan_relay(None, true, NodeSync::Unsynchronised, &mut rng),
+        RelayPlan::AwaitSync
     );
-    let early = z.fire_embargoes(deadline - 1, &mut rng);
-    assert!(
-        early.stems.is_empty() && early.published.is_empty(),
-        "the close does not bring the fire forward"
-    );
-    let first = z.fire_embargoes(deadline, &mut rng);
-    assert_eq!(
-        first.stems,
-        vec![StemWork {
-            peer: alternate,
-            tx: sent.0,
-            blob: TxBlob::clone(&sent.1),
-            source: None,
-        }],
-        "at the deadline the transaction re-stems to the alternate"
-    );
-    assert!(first.published.is_empty());
-    assert!(
-        z.stem_snapshot().iter().all(|(peer, _)| *peer != successor),
-        "a closed successor is charged nothing"
-    );
-    z.commit_stem(&first.stems[0], deadline, &mut rng);
-    let restem_deadline = z.stem_observation_deadline().expect("re-armed");
+    let own = tx(50);
+    z.hold_origin(std::slice::from_ref(&own), 0);
+    assert!(z.holds_unsent(&own.0));
 
-    z.on_connection_close(&alternate);
-    let second = z.fire_embargoes(restem_deadline, &mut rng);
-    assert!(second.stems.is_empty(), "the cap is one re-stem");
-    assert_eq!(second.published, vec![sent.0], "then it is broadcast");
-    let left = [id(1), id(2), id(3)]
-        .into_iter()
-        .find(|peer| *peer != successor && *peer != alternate)
-        .expect("three sessions, two closed");
-    assert_eq!(
-        z.peer(&left).expect("connected").queued,
-        [TxBlob::clone(&sent.1)],
-        "fluffed to the session left"
+    // NoOwnEdge: a hidden connector configured, and no session that hides
+    // this node's address.
+    let mut hidden = Relay::new(
+        DandelionParams::inherited(),
+        2,
+        false,
+        &[ConnectorId::Clearnet, ConnectorId::Tor],
+        0,
+        &mut rng,
+    )
+    .unwrap();
+    hidden.on_session_established(
+        id(1),
+        PeerDirection::Outbound,
+        ConnectorId::Clearnet,
+        &mut rng,
     );
-    assert_eq!(z.relay_state_len(), 0, "and nothing is left held");
-    assert_eq!(z.stem_observation_deadline(), None);
-}
+    assert_eq!(
+        hidden.plan_relay(None, true, NodeSync::Synchronised, &mut rng),
+        RelayPlan::NoOwnEdge
+    );
 
-/// The same for a relay position: a relayed stem whose successor closes,
-/// with no live alternate, is fluffed to every session but its source at
-/// its drawn deadline and published. Red edits: as above.
-#[test]
-fn a_relayed_stem_whose_successor_closes_is_fluffed_at_its_deadline() {
-    let mut rng = SplitMix64::new(0xE8);
-    let mut relay = stem_zone(&[1], &mut rng);
-    for inbound in [9, 10] {
-        relay.on_session_established(
-            id(inbound),
-            PeerDirection::Inbound,
-            ConnectorId::Clearnet,
-            &mut rng,
-        );
-    }
-    let forwarded = tx(18);
-    let RelayPlan::Stem(successor) =
-        relay.plan_relay(Some(id(9)), false, NodeSync::Synchronised, &mut rng)
+    // A busy lane: this node's own stem, planned, and not sent.
+    z.set_node_sync(NodeSync::Synchronised, 0);
+    let RelayPlan::Stem(successor) = z.plan_relay(None, true, NodeSync::Synchronised, &mut rng)
     else {
         panic!("a stem epoch stems");
     };
-    relay.record_stem(
-        std::slice::from_ref(&forwarded),
-        successor,
-        Some(id(9)),
-        0,
-        &mut rng,
-    );
+    let waits = tx(51);
+    let work = z.wait_stem(&stem_of(&waits, successor, None), 0, &mut rng);
+    assert!(work.stems.is_empty() && work.published.is_empty());
+    assert!(!z.holds_unsent(&waits.0), "a busy lane is not a hold");
+    assert_eq!(z.waiting_for(successor), 1, "it waits its turn");
+    assert!(z.stem_observation_deadline().is_some(), "under its timer");
+}
 
-    let deadline = relay.stem_observation_deadline().expect("armed");
-    relay.on_connection_close(&successor);
-    let early = relay.fire_embargoes(deadline - 1, &mut rng);
-    assert!(
-        early.stems.is_empty() && early.published.is_empty(),
-        "the close does not bring the fire forward"
-    );
-    let fired = relay.fire_embargoes(deadline, &mut rng);
-    assert!(fired.stems.is_empty(), "no live alternate");
-    assert_eq!(fired.published, vec![forwarded.0], "published");
-    assert_eq!(
-        relay.peer(&id(10)).expect("connected").queued,
-        [TxBlob::clone(&forwarded.1)],
-        "fluffed to the sessions other than its source"
-    );
-    assert!(
-        relay.peer(&id(9)).expect("connected").queued.is_empty(),
-        "not back to its source"
-    );
-    assert_eq!(relay.relay_state_len(), 0);
+/// A clearnet zone that runs the carrier, in a stem epoch, with outbound
+/// sessions on `peers`. Its two stem slots are two lanes.
+pub(super) fn lane_zone(peers: &[u8], rng: &mut SplitMix64) -> Relay {
+    for _ in 0..10_000 {
+        let mut z = Relay::new(
+            DandelionParams::inherited(),
+            2,
+            true,
+            &[ConnectorId::Clearnet],
+            0,
+            rng,
+        )
+        .unwrap();
+        if z.is_fluffing() {
+            continue;
+        }
+        for peer in peers {
+            z.on_session_established(
+                id(*peer),
+                PeerDirection::Outbound,
+                ConnectorId::Clearnet,
+                rng,
+            );
+        }
+        return z;
+    }
+    panic!("no stem epoch in 10k draws");
+}
+
+/// Inbound sessions on `peers`: the sources stems arrive from.
+pub(super) fn sessions(z: &mut Relay, peers: impl IntoIterator<Item = u8>, rng: &mut SplitMix64) {
+    for peer in peers {
+        z.on_session_established(id(peer), PeerDirection::Inbound, ConnectorId::Clearnet, rng);
+    }
+}
+
+pub(super) fn stem_of(
+    sent: &(TxId, TxBlob),
+    peer: ConnectionId,
+    source: Option<ConnectionId>,
+) -> StemWork {
+    StemWork {
+        peer,
+        tx: sent.0,
+        blob: TxBlob::clone(&sent.1),
+        source,
+    }
 }

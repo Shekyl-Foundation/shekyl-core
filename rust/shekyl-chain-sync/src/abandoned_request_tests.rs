@@ -4,10 +4,11 @@
 // BSD-3-Clause
 
 //! A new `H*` withdraws the header request in flight: its locator is
-//! stale. The peer still owes that request its answer, and sends it. The
-//! answer is to a request this node made, so it is not the peer's fault;
-//! it is discarded, and the next answer is judged against the request that
-//! replaced it.
+//! stale, and its place stays until the link releases it. The peer still
+//! owes that request its answer. The answer is to a request this node
+//! made, so it is not the peer's fault. It arrives under its request's
+//! id, which the model is not judging, and the owner frees the place; the
+//! answer to the request built then is judged.
 
 #![cfg(test)]
 
@@ -67,9 +68,12 @@ fn requests(out: &[Command<u8>]) -> Vec<u64> {
 /// case): `H*` moves, and the request is withdrawn. The answer is `X1..X6`
 /// from main's block 7, well formed for the locator it was asked with.
 ///
-/// It is discarded: no close, nothing judged. The request that replaced it
-/// is answered with the same page, and that answer is judged: `X1` is
-/// held, `X2..X6` are the run.
+/// The model awaits that answer no longer, so the owner drops it: no
+/// close, nothing judged. The request that replaced it is answered with
+/// the same page, and that answer is judged: `X1` is held, `X2..X6` are
+/// the run. Red edit: in `Sync::reselect`, keep the request in flight
+/// when `H*` moves — the stale request is still awaited, and its page is
+/// judged against a locator this node has left.
 ///
 /// Before 2026-11-03 the withdrawn request was forgotten. Its answer
 /// matched no request and closed the session at
@@ -78,7 +82,7 @@ fn requests(out: &[Command<u8>]) -> Vec<u64> {
 /// blocks connected once a second, and every header request in flight
 /// across one of them cost the session.
 #[test]
-fn an_answer_to_a_withdrawn_request_is_discarded_and_the_next_is_judged() {
+fn a_withdrawn_request_is_awaited_no_longer_and_its_replacement_is_judged() {
     let rules = fixed(1, 64);
     let fixture = chain_of(8);
     let template = candidate_on(&fixture, Vec::new()).block;
@@ -121,7 +125,7 @@ fn an_answer_to_a_withdrawn_request_is_discarded_and_the_next_is_judged() {
 
     let drive = |sync: &mut Sync<u8, _>, view: &Prefix<'_>, event: Event<u8>| {
         let mut out = Vec::new();
-        sync.handle(event, view, Instant::now(), &mut NoDraw, &mut out)
+        sync.step(event, view, Instant::now(), &mut NoDraw, &mut out)
             .expect("the view answers");
         out
     };
@@ -139,7 +143,7 @@ fn an_answer_to_a_withdrawn_request_is_discarded_and_the_next_is_judged() {
             transit: Duration::from_secs(1),
         },
     );
-    sync.claim(
+    sync.step_claim(
         1,
         PeerClaim {
             count: ChainCount::from_raw(14),
@@ -161,36 +165,38 @@ fn an_answer_to_a_withdrawn_request_is_discarded_and_the_next_is_judged() {
     let view = Prefix(&records);
     let tip = view.tip().expect("answers").expect("a tip");
     let out = drive(&mut sync, &view, Event::Tip { tip });
-    let mut later = requests(&out);
     assert!(closes(&out).is_empty(), "a new tip closes nothing: {out:?}");
+    assert!(
+        requests(&out).is_empty(),
+        "the withdrawn request keeps its place: {out:?}"
+    );
+    assert!(
+        !sync.awaits(1, first[0]),
+        "the withdrawn request's answer is nobody's"
+    );
 
-    // The answer to the withdrawn request: discarded, not judged.
+    // The link delivers that answer and frees the place. The model builds
+    // the next locator then, and awaits that one.
     let out = drive(
         &mut sync,
         &view,
-        Event::Headers {
+        Event::HeaderPlaceFreed {
             session: 1,
-            bytes: response(&x_pows, above, false),
+            request: first[0],
         },
     );
-    later.extend(requests(&out));
-    assert!(
-        closes(&out).is_empty(),
-        "an answer this node asked for is not the peer's fault: {:?}",
-        closes(&out)
-    );
-    assert_eq!(sync.run_len(1), 0, "a stale answer is not judged");
-    assert!(
-        !out.iter()
-            .any(|command| matches!(command, Command::Prove { .. })),
-        "a stale answer is not proven: {out:?}"
-    );
+    let later = requests(&out);
     assert_eq!(
         later.len(),
         1,
-        "the withdrawn request is replaced by one: {later:?}"
+        "the place freeing builds one request: {later:?}"
     );
     assert_ne!(later[0], first[0], "the replacement is a new request");
+    assert!(
+        sync.awaits(1, later[0]),
+        "the replacement's answer is awaited"
+    );
+    assert_eq!(sync.run_len(1), 0, "nothing is judged yet");
 
     // The answer to the replacement is judged: `X1` is held, `X2..X6` run.
     let out = drive(
@@ -212,4 +218,85 @@ fn an_answer_to_a_withdrawn_request_is_discarded_and_the_next_is_judged() {
             .any(|command| matches!(command, Command::Prove { .. })),
         "the run is being proven: {out:?}"
     );
+}
+
+/// A session's follow-up is asked from one point, and then from another
+/// before the first is answered. The first's place stays until the link
+/// releases it, and the second point is asked then: the model awaits the
+/// second's answer and no longer the first's, so the owner drops the
+/// first's answer when it comes, under its own id, and the session is not
+/// judged by a page it was asked for at another point.
+///
+/// Red edit: in `Sync::awaits`, take any id as the session's follow-up
+/// while one is out (an answer told from another by its session alone).
+/// The first request's answer is then judged against the second's
+/// locator, which closed an honest session at
+/// `HeadersForm(ParentUnrequested)`.
+#[test]
+fn a_follow_up_asked_again_replaces_the_first_and_only_its_answer_is_awaited() {
+    let rules = fixed(1, 64);
+    let fixture = chain_of(8);
+    let mut sync = Sync::new(Trust::UNPINNED, move |_| rules);
+    sync.set_wall(shekyl_types::Timestamp::from_raw(u64::MAX / 4));
+    let base: Vec<HeaderRecord> = fixture.with_view(|view| {
+        (0..8)
+            .map(
+                |height| match view.header_at(BlockHeight::from_raw(height)) {
+                    Ok(AtHeight::Recorded(record)) => record,
+                    _ => panic!("main has height {height}"),
+                },
+            )
+            .collect()
+    });
+    let view = Prefix(&base);
+    let now = Instant::now();
+    let mut out = Vec::new();
+    for event in [
+        Event::Tip {
+            tip: view.tip().expect("answers").expect("a tip"),
+        },
+        Event::Room { seats: 4 },
+        Event::SessionOpened {
+            session: 1,
+            transit: Duration::from_secs(1),
+        },
+    ] {
+        sync.step(event, &view, now, &mut NoDraw, &mut out)
+            .expect("the view answers");
+    }
+
+    out.clear();
+    sync.follow_up(1, (BlockHeight::from_raw(6), base[6].hash), now, &mut out);
+    sync.follow_up(1, (BlockHeight::from_raw(7), base[7].hash), now, &mut out);
+    let asked = requests(&out);
+    assert_eq!(
+        asked.len(),
+        1,
+        "the first follow-up keeps the place: {out:?}"
+    );
+    assert!(closes(&out).is_empty(), "asking again closes nobody");
+    assert!(
+        !sync.awaits(1, asked[0]),
+        "the replaced follow-up's answer is nobody's"
+    );
+    let mut out = Vec::new();
+    sync.step(
+        Event::HeaderPlaceFreed {
+            session: 1,
+            request: asked[0],
+        },
+        &view,
+        now,
+        &mut NoDraw,
+        &mut out,
+    )
+    .expect("the view answers");
+    let next = requests(&out);
+    assert_eq!(
+        next.len(),
+        1,
+        "the freed place asks the second point: {out:?}"
+    );
+    assert_ne!(next[0], asked[0], "the second goes under its own id");
+    assert!(sync.awaits(1, next[0]), "the second's answer is awaited");
 }

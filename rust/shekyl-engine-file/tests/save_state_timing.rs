@@ -3,15 +3,18 @@
 // All rights reserved.
 // BSD-3-Clause
 
-//! What one `save_state` costs on a large wallet (A19).
+//! What one `save_state` costs, by wallet size (A19, `OW-R6`).
 //!
 //! Since A19 every send saves the whole ledger twice: once before its bytes
-//! leave, and once with the daemon's verdict. This measures that save on a
-//! ledger of `TRANSFERS` synthetic transfers (each with its source
-//! ciphertext, so the row is as large as a received output's) and a send
-//! journal of `HELD_SENDS` rows holding their signed bytes, on the machine
-//! it runs on. Ignored: it is a measurement, run by hand on the floor device
-//! and reported in the PR, not a pass/fail gate.
+//! leave, and once with the daemon's verdict. The ledger owner also saves on
+//! every merge (`OWNERSHIP_ROUND.md` `OW-R6`), and a read waits behind the
+//! owner's longest step (`OW-R2`). This measures that save on ledgers of
+//! each of `TRANSFERS` synthetic transfers (each with its source ciphertext,
+//! so the row is as large as a received output's) and a send journal of
+//! `HELD_SENDS` rows holding their signed bytes, on the machine it runs on:
+//! the whole save, then its seal and its write apart. Ignored: it is a
+//! measurement, run by hand on the floor device and reported in the PR, not
+//! a pass/fail gate.
 //!
 //! ```text
 //! cargo test --release -p shekyl-engine-file --test save_state_timing -- --ignored --nocapture
@@ -34,7 +37,9 @@ use shekyl_engine_state::{
 };
 use shekyl_types::{BlockHash, BlockHeight, TxHash};
 
-const TRANSFERS: usize = 10_000;
+/// The ledger sizes measured: a new wallet's, the floor sync figure's
+/// 3,000-transfer wallet (`wallet_sync_chunk_pi4_rust_*`), and a large one.
+const TRANSFERS: [usize; 3] = [100, 3_000, 10_000];
 const HELD_SENDS: usize = 50;
 /// A two-input, two-output FCMP++ transaction is a few kilobytes; the
 /// journal's bytes are sized at the top of that range.
@@ -80,7 +85,7 @@ fn transfer(seed: u64) -> TransferDetails {
     }
 }
 
-fn large_ledger() -> WalletLedger {
+fn ledger_of(transfers: usize) -> WalletLedger {
     let mut wallet = WalletLedger::empty();
     let tip = BlockchainTip::new(
         BlockHeight::from_raw(200),
@@ -97,7 +102,7 @@ fn large_ledger() -> WalletLedger {
             .collect(),
     };
     wallet.ledger = LedgerBlock::new(
-        (0..TRANSFERS as u64).map(transfer).collect(),
+        (0..transfers as u64).map(transfer).collect(),
         Some(tip),
         reorg,
     );
@@ -154,25 +159,49 @@ fn save_state_on_a_large_wallet() {
     .expect("create");
     let key = file.session_wrap_key_region_2();
 
-    let ledger = large_ledger();
-    let body = ledger.to_postcard_bytes().expect("serializes").len();
+    for transfers in TRANSFERS {
+        let ledger = ledger_of(transfers);
+        let body = ledger.to_postcard_bytes().expect("serializes").len();
 
-    let mut times: Vec<Duration> = Vec::with_capacity(SAVES);
-    for _ in 0..SAVES {
-        let started = Instant::now();
-        file.save_state(key, &ledger).expect("save");
-        times.push(started.elapsed());
+        let mut times: Vec<Duration> = Vec::with_capacity(SAVES);
+        let mut seals: Vec<Duration> = Vec::with_capacity(SAVES);
+        let mut writes: Vec<Duration> = Vec::with_capacity(SAVES);
+        for _ in 0..SAVES {
+            let started = Instant::now();
+            file.save_state(key, &ledger).expect("save");
+            times.push(started.elapsed());
+            // The same save in its two halves: the seal (encode and encrypt,
+            // the processor's part) and the write (file, fsync, rename, the
+            // disk's part), which a caller may run apart.
+            let started = Instant::now();
+            let sealed = file.seal_ledger(key, &ledger).expect("seal");
+            seals.push(started.elapsed());
+            let started = Instant::now();
+            sealed.write().expect("write");
+            writes.push(started.elapsed());
+        }
+        let file_size = std::fs::metadata(&base).expect("state file").len();
+        eprintln!(
+            "save_state: {transfers} transfers, {HELD_SENDS} held sends of {SEND_BYTES} bytes; \
+             ledger {body} bytes, file {file_size} bytes; {SAVES} saves: {}; \
+             its seal: {}; its write: {}",
+            spread(&mut times),
+            spread(&mut seals),
+            spread(&mut writes),
+        );
     }
+}
+
+/// The minimum, median, 90th percentile and maximum of `times`.
+fn spread(times: &mut [Duration]) -> String {
     times.sort();
     let ms = |d: Duration| d.as_secs_f64() * 1_000.0;
-    let file_size = std::fs::metadata(&base).expect("state file").len();
-    eprintln!(
-        "save_state: {TRANSFERS} transfers, {HELD_SENDS} held sends of {SEND_BYTES} bytes; \
-         ledger {body} bytes, file {file_size} bytes; {SAVES} saves: \
-         min {:.1} ms, median {:.1} ms, p90 {:.1} ms, max {:.1} ms",
+    let n = times.len();
+    format!(
+        "min {:.1} ms, median {:.1} ms, p90 {:.1} ms, max {:.1} ms",
         ms(times[0]),
-        ms(times[SAVES / 2]),
-        ms(times[SAVES * 9 / 10]),
-        ms(times[SAVES - 1]),
-    );
+        ms(times[n / 2]),
+        ms(times[n * 9 / 10]),
+        ms(times[n - 1]),
+    )
 }

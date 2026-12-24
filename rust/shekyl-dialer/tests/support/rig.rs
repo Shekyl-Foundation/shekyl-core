@@ -26,14 +26,14 @@ use std::time::{Duration, Instant};
 use shekyl_dialer::{DialAim, Dialer};
 use shekyl_draw_rng::SplitMix64;
 use shekyl_levin::{
-    GetTxpoolComplement, HandshakeRequest, NewTransactions, PeerlistEntry, PortableMap, Received,
-    ResponseTxpoolComplement,
+    GetTxpoolComplement, HandshakeRequest, NewTransactions, PeerlistEntry, PortableMap,
+    ResponseTxpoolComplement, StemTransaction,
 };
 use shekyl_p2p_session::harness::{self, Loopback, Wire};
 use shekyl_p2p_session::{
-    Channel, ClaimCarrier, Command, ConnectFuture, CoreSyncData, Dial, Endpoint, Established,
-    Intervals, Owners, Parts, PerConnector, ProbeArrival, ProbeSink, RelayOwner, SessionConfig,
-    SessionFacts, SessionLayer, SyncInbound, SyncOwner, Taken,
+    Asked, Channel, ClaimCarrier, Command, ConnectFuture, CoreSyncData, Dial, Endpoint,
+    Established, Intervals, Owners, Parts, PerConnector, ProbeArrival, ProbeSink, RelayOwner,
+    RequestId, SessionConfig, SessionFacts, SessionLayer, SyncInbound, SyncOwner, Taken,
 };
 use shekyl_peer_policy::InboundCeiling;
 use shekyl_peerlist::{ConnectorId, NetworkAddress, RefusedSet, Tick};
@@ -71,7 +71,8 @@ pub fn peer_tip(height: u64) -> CoreSyncData {
 }
 
 /// A peer's handshake response on `network_id` disclosing `peers`, at
-/// height 20.
+/// height 20. It answers the dialer's handshake request, which is the first
+/// message of a session the dialer opened ([`harness::FIRST_ID`]).
 pub fn reply(network_id: [u8; 16], peers: Vec<NetworkAddress>) -> Vec<u8> {
     reply_at(network_id, peers, 20)
 }
@@ -79,6 +80,7 @@ pub fn reply(network_id: [u8; 16], peers: Vec<NetworkAddress>) -> Vec<u8> {
 /// [`reply`] at `height`.
 pub fn reply_at(network_id: [u8; 16], peers: Vec<NetworkAddress>, height: u64) -> Vec<u8> {
     harness::handshake_response(
+        harness::FIRST_ID,
         network_id,
         peers.into_iter().map(|adr| PeerlistEntry { adr }).collect(),
         peer_tip(height),
@@ -199,16 +201,27 @@ impl RelayOwner for Recorder {
         self.note(Told::Relay(session.id(), batch.txs.len()));
     }
 
+    fn stem_transaction(&self, session: &Established, _stem: StemTransaction, _taken: Taken) {
+        self.note(Told::Relay(session.id(), 1));
+    }
+
     fn txpool_complement(
         &self,
         session: &Established,
         request: GetTxpoolComplement,
+        _asked: Asked,
         _taken: Taken,
     ) {
         self.note(Told::Complement(session.id(), request.hashes.len()));
     }
 
-    fn txpool_refill(&self, session: &Established, reply: ResponseTxpoolComplement, _taken: Taken) {
+    fn txpool_refill(
+        &self,
+        session: &Established,
+        _request: RequestId,
+        reply: ResponseTxpoolComplement,
+        _taken: Taken,
+    ) {
         self.note(Told::Refill(session.id(), reply.txs.len()));
     }
 }
@@ -397,7 +410,6 @@ impl Default for Build {
             // of those timers sets them.
             handshake_within: Duration::from_secs(24 * 3600),
             intervals: Intervals {
-                invoke_timeout: Duration::from_secs(365 * 24 * 3600),
                 timed_sync_min: Duration::from_secs(365 * 24 * 3600),
                 timed_sync_jitter: Duration::from_secs(1),
             },
@@ -531,6 +543,7 @@ impl Rig {
                 probes: Some(recorder.clone()),
                 sessions: None,
                 established: None,
+                holds: None,
             },
             connectors: peer.clone(),
             timing: timing.clone(),
@@ -608,11 +621,13 @@ impl Rig {
 
     /// The handshake request the dialer wrote on held channel `id`.
     pub fn request(&self, id: SocketId) -> HandshakeRequest {
-        self.with_held(id, |wire| match wire.read_blocking() {
-            Received::Request { command, payload } if command == Command::Handshake.wire_id() => {
-                HandshakeRequest::load(&payload).expect("a handshake request")
-            }
-            other => panic!("not a handshake request: {other:?}"),
+        self.with_held(id, |wire| {
+            let heard = wire.read_blocking();
+            assert!(
+                heard.command == Command::Handshake && !heard.reply,
+                "not a handshake request: {heard:?}"
+            );
+            HandshakeRequest::load(&heard.payload).expect("a handshake request")
         })
     }
 
@@ -643,10 +658,10 @@ impl Rig {
     pub fn establish_inbound(&self, wire: &mut Wire) {
         wire.inject_blocking(request(NETWORK, [9; 32]));
         let received = wire.read_blocking();
-        let Received::Response { command, .. } = received else {
-            panic!("expected the handshake response, got {received:?}");
-        };
-        assert_eq!(command, Command::Handshake.wire_id());
+        assert!(
+            received.command == Command::Handshake && received.reply,
+            "expected the handshake response, got {received:?}"
+        );
         let id = wire.id;
         wait_until("the inbound row is established", || {
             self.layer
@@ -681,7 +696,7 @@ impl Rig {
         let mut wire = self.dialed();
         let received = wire.read_blocking();
         assert!(
-            matches!(received, Received::Request { command, .. } if command == Command::Handshake.wire_id()),
+            received.command == Command::Handshake && !received.reply,
             "the dialer wrote its handshake request first, not {received:?}"
         );
         for frame in frames {

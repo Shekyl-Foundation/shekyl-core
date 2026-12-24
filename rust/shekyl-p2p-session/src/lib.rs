@@ -7,11 +7,11 @@
 //!
 //! One task per admitted connection, on the transport runtime. The task
 //! owns the connection's [`shekyl_capped_stream::Session`], feeds its
-//! bytes to one [`shekyl_levin::BucketReader`], runs the Levin handshake
-//! in whichever direction the connection was made, takes the self-connection
-//! nonces, sends and answers timed sync, correlates requests with
-//! responses, and dispatches every other bucket by its [`Command`] to the
-//! one owner that holds it (`Owners`). Every wake it needs is an owner
+//! bytes to the link layer's receiver (`shekyl_link`: cells, request ids
+//! and reply deadlines), runs the handshake as a request and its reply in
+//! whichever direction the connection was made, takes the self-connection
+//! nonces, sends and answers timed sync, and dispatches every other
+//! message by its [`Command`] to the one owner that holds it (`Owners`). Every wake it needs is an owner
 //! of the daemon's one timing engine.
 //!
 //! What sits above sees two things: an [`Established`] handle, minted here
@@ -39,25 +39,34 @@ mod handshake;
 #[cfg(feature = "harness")]
 pub mod harness;
 mod layer;
+mod link;
 mod nonce;
 mod owners;
+#[cfg(feature = "harness")]
+pub mod probe;
+mod route;
 mod session;
 mod timing;
 
 pub use board::{Board, Row};
 pub use dial::{Channel, ConnectFuture, Dial};
 pub use endpoint::Endpoint;
-pub use handle::{Encoded, Established, Message, SendRefused, SessionHandle};
+pub use handle::{
+    Asked, EncodedNotice, EncodedReply, Established, Notice, Pacing, Reply, Request, RequestId,
+    SendRefused, SessionHandle,
+};
 pub use layer::{
     AdvertisedTip, DialAim, DialOutcome, Dialed, Parts, PerConnector, ProbeHandshake,
     SessionConfig, SessionLayer, SESSION_QUEUE_DEPTH,
 };
 pub use nonce::{HandshakeNonce, HandshakeNonceSet, InFlightNonce, NonceTake};
 pub use owners::{
-    ClaimCarrier, EstablishedSink, Owners, PeerOwner, ProbeArrival, ProbeSink, RelayOwner,
-    SessionFacts, SessionsSink, SyncInbound, SyncOwner, Taken,
+    ClaimCarrier, EstablishedSink, HoldSink, Owners, PeerOwner, ProbeArrival, ProbeSink,
+    RelayOwner, SessionFacts, SessionsSink, SyncInbound, SyncOwner, Taken,
 };
-pub use timing::{Intervals, OwnerClass, INVOKE_TIMEOUT, TIMED_SYNC_JITTER, TIMED_SYNC_MIN};
+pub use timing::{Intervals, OwnerClass, TIMED_SYNC_JITTER, TIMED_SYNC_MIN};
+
+pub use shekyl_link::Window;
 
 pub use shekyl_levin::{Command, CoreSyncData};
 pub use shekyl_transport_layer::{

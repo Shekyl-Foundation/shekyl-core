@@ -366,12 +366,16 @@ where
         };
 
         // The chain as it stands after the fill.
-        let (curve_tree, tip_hash_at, bonded) = {
+        let (curve_tree, ledger) = {
             let g = self_arc.read().await;
-            let snap = g.ledger.snapshot();
-            let tip_hash_at = move |h: BlockHeight| snap.block_hash_at(h);
-            (g.curve_tree.clone(), tip_hash_at, g.ledger.bonded_slots())
+            (g.curve_tree.clone(), g.ledger.clone())
         };
+        let closing = |e: crate::engine::ledger_owner::LedgerStopped| {
+            DueBlock::assembly("the wallet's ledger", e)
+        };
+        let snap = ledger.snapshot().await.map_err(closing)?;
+        let tip_hash_at = move |h: BlockHeight| snap.block_hash_at(h);
+        let bonded = ledger.bonded_slots().await.map_err(closing)?;
 
         // The plan's own funding, at this block's reference.
         let witness = SpentRecordsDurablyPruned::arm1_watch_pruning_live();
@@ -679,11 +683,15 @@ where
     fn persona_serving(&self, p_slot: PSlot) -> impl std::future::Future<Output = ()> + Send {
         let engine = self.engine.clone();
         async move {
-            let (stake, stopped) = {
+            let (stake, ledger) = {
                 let guard = engine.read().await;
-                let stopped = guard.ledger.stopped_slots().contains(&p_slot.index());
-                (guard.stake_handle(), stopped)
+                (guard.stake_handle(), guard.ledger.clone())
             };
+            // A closing wallet begins nothing: its ledger has stopped.
+            let Ok(stopped_slots) = ledger.stopped_slots().await else {
+                return;
+            };
+            let stopped = stopped_slots.contains(&p_slot.index());
             // SV-Q5: a stopped persona's post is still live through its
             // cooldown, and its onion stays down.
             if stopped {
@@ -709,25 +717,34 @@ where
     fn slot_retired(&self, p_slot: PSlot) -> impl std::future::Future<Output = ()> + Send {
         let engine = self.engine.clone();
         async move {
-            engine
-                .read()
-                .await
-                .ledger
-                .retire_bonded_slot(p_slot.index());
+            let ledger = engine.read().await.ledger.clone();
+            // A closing wallet's open-time reconcile retires the slot at the
+            // next open, from the same durable record.
+            if ledger.retire_bonded_slot(p_slot.index()).await.is_err() {
+                tracing::debug!("staking: the wallet closed before a retired slot left its record");
+            }
         }
     }
 
     fn funding_fates(
         &self,
         txs: BTreeSet<TxHash>,
-    ) -> impl std::future::Future<Output = BTreeMap<TxHash, FundingFate>> + Send {
+    ) -> impl std::future::Future<
+        Output = Result<BTreeMap<TxHash, FundingFate>, crate::engine::ledger_owner::LedgerStopped>,
+    > + Send {
         let engine = self.engine.clone();
         async move {
-            let guard = engine.read().await;
-            // A stake in the foreground seals its plan before it saves the
-            // funding's row: a row missing while it runs is not yet written.
-            let judge_missing = !guard.pending_gate.foreground_in_flight();
-            guard.ledger.funding_fates(&txs, judge_missing)
+            let (ledger, judge_missing) = {
+                let guard = engine.read().await;
+                // A stake in the foreground seals its plan before it saves
+                // the funding's row: a row missing while it runs is not yet
+                // written.
+                (
+                    guard.ledger.clone(),
+                    !guard.pending_gate.foreground_in_flight(),
+                )
+            };
+            ledger.funding_fates(txs, judge_missing).await
         }
     }
 
@@ -738,8 +755,11 @@ where
             let Some(host) = guard.pending.watchdog_host() else {
                 return;
             };
-            let carried_over = host
-                .held_send_facts()
+            // A wallet that closed meanwhile has nothing to resend.
+            let Ok(facts) = host.held_send_facts().await else {
+                return;
+            };
+            let carried_over = facts
                 .iter()
                 .any(|fact| fact.tx_hash == tx && !fact.dispatched_this_session);
             if !carried_over {

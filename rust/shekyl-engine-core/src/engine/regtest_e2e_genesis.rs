@@ -54,7 +54,7 @@ async fn refresh(arc: &Arc<RwLock<Engine<SoloSigner>>>) -> super::super::Refresh
 /// What the wallet's ledger holds at block 0, summed.
 fn held_at_genesis(engine: &Engine<SoloSigner>) -> u64 {
     engine
-        .ledger()
+        .ledger_copy()
         .ledger
         .transfers()
         .iter()
@@ -80,7 +80,7 @@ async fn regtest_wallet_one_sees_its_genesis_allocation() {
     let daemon = RegtestDaemon::start().await;
     let (wallet, _tmp) = create_wallet(daemon.wallet_rpc(), &WALLET_ONE, b"genesis-scan");
     assert_eq!(
-        wallet.synced_height(),
+        wallet.synced_height().await.expect("the owner runs"),
         None,
         "a fresh wallet has scanned nothing"
     );
@@ -95,7 +95,7 @@ async fn regtest_wallet_one_sees_its_genesis_allocation() {
 
     let g = arc.read().await;
     assert!(
-        g.synced_height().is_some(),
+        g.synced_height().await.expect("the owner runs").is_some(),
         "the refresh scanned the chain, genesis included"
     );
     assert_eq!(
@@ -137,7 +137,7 @@ async fn a_wallet_created_on_a_long_chain_finds_its_first_payment() {
     refresh(&arc).await;
     let g = arc.read().await;
     let paid_at: Vec<u64> = g
-        .ledger()
+        .ledger_copy()
         .ledger
         .transfers()
         .iter()
@@ -174,7 +174,7 @@ async fn a_genesis_output_is_spent_and_confirms() {
     let mut spendable = AtomicUnits::ZERO;
     for _ in 0..MAX_MINE_BATCHES {
         refresh(&arc).await;
-        spendable = arc.read().await.ledger().balance().spendable;
+        spendable = arc.read().await.ledger_copy().balance().spendable;
         if spendable > AtomicUnits::ZERO {
             break;
         }
@@ -232,7 +232,7 @@ async fn a_genesis_output_is_spent_and_confirms() {
     refresh(&arc).await;
 
     let g = arc.read().await;
-    let wallet = g.ledger();
+    let wallet = g.ledger_copy();
     let row = wallet
         .send_journal
         .rows

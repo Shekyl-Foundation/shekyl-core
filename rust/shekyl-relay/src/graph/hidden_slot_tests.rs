@@ -99,7 +99,7 @@ fn the_origin_pin_walks_to_its_alternate_and_then_holds_until_the_epoch() {
         );
 
         // The slot's peer drops. The next origination rides the alternate.
-        z.on_connection_close(&primary);
+        z.closes(&primary);
         let RelayPlan::OwnEdge(alternate) =
             z.plan_relay(None, true, NodeSync::Synchronised, &mut rng)
         else {
@@ -123,7 +123,7 @@ fn the_origin_pin_walks_to_its_alternate_and_then_holds_until_the_epoch() {
         // The alternate drops too: the pin is exhausted. Two address-hiding
         // sessions are still up (the third initial one and session 4) and
         // neither serves the origin this epoch.
-        z.on_connection_close(&alternate);
+        z.closes(&alternate);
         assert_eq!(
             z.plan_relay(None, true, NodeSync::Synchronised, &mut rng),
             RelayPlan::NoOwnEdge,
@@ -191,13 +191,13 @@ fn an_alternate_that_dropped_first_leaves_the_origin_holding_at_the_primary_drop
         let others: Vec<ConnectionId> = (1..=3).map(id).filter(|p| *p != primary).collect();
         let (dropped, kept) = (others[0], others[1]);
 
-        z.on_connection_close(&dropped);
+        z.closes(&dropped);
         assert_eq!(
             z.plan_relay(None, true, NodeSync::Synchronised, &mut rng),
             RelayPlan::OwnEdge(primary),
             "the primary is live; nothing moves"
         );
-        z.on_connection_close(&primary);
+        z.closes(&primary);
         match z.plan_relay(None, true, NodeSync::Synchronised, &mut rng) {
             RelayPlan::NoOwnEdge => {
                 // `dropped` was the alternate: exhausted although `kept` is up.
@@ -243,7 +243,7 @@ fn an_all_hidden_node_whose_slot_zero_died_before_the_pin_rides_the_survivor() {
         let survivor = z.stem_slots()[1].expect("filled");
         // Slot 0's peer dies before any origination; the next outbound
         // handshake merges (a repeat of the survivor is enough).
-        z.on_connection_close(&dead);
+        z.closes(&dead);
         z.update_stems(&mut rng);
         assert_eq!(
             z.stem_slots()[0],
@@ -307,7 +307,7 @@ fn a_mixed_node_with_its_only_hidden_session_in_slot_one_still_plans_own_edge() 
             continue;
         }
         reached += 1;
-        z.on_connection_close(&dead);
+        z.closes(&dead);
         z.update_stems(&mut rng);
         assert_eq!(z.stem_slots()[0], None);
         assert_eq!(
@@ -353,7 +353,7 @@ fn a_boot_pin_over_one_hidden_session_holds_after_it_drops() {
         z.plan_relay(None, true, NodeSync::Synchronised, &mut rng),
         RelayPlan::OwnEdge(id(1))
     );
-    z.on_connection_close(&id(1));
+    z.closes(&id(1));
     for byte in 2..=5 {
         z.on_session_established(
             id(byte),
@@ -538,7 +538,7 @@ fn a_live_hop_leaves_an_empty_later_slot_empty() {
             relay.stem_slots().contains(&Some(clear)),
             "the clearnet session occupies a slot"
         );
-        relay.on_connection_close(&clear);
+        relay.closes(&clear);
         relay.update_stems(&mut rng);
         assert!(
             relay.stem_slots().iter().any(Option::is_none),
@@ -590,7 +590,7 @@ fn a_departed_hop_off_slot_zero_walks_to_the_frozen_alternate() {
         };
         assert_eq!(relay.stem_slots()[HIDDEN_SLOT], Some(primary));
 
-        relay.on_connection_close(&primary);
+        relay.closes(&primary);
         let RelayPlan::OwnEdge(second) = originate(&mut relay, &mut rng) else {
             panic!("the first alternate was live");
         };
@@ -613,7 +613,7 @@ fn a_departed_hop_off_slot_zero_walks_to_the_frozen_alternate() {
             "a live hop does not fill the empty slot 0"
         );
 
-        relay.on_connection_close(&second);
+        relay.closes(&second);
         let RelayPlan::OwnEdge(third) = originate(&mut relay, &mut rng) else {
             panic!("a departed hop off slot 0 held while a frozen alternate was live");
         };
@@ -624,7 +624,7 @@ fn a_departed_hop_off_slot_zero_walks_to_the_frozen_alternate() {
         assert_eq!(third, remaining);
         assert!(relay.stem_slots().contains(&Some(third)));
 
-        relay.on_connection_close(&third);
+        relay.closes(&third);
         assert_eq!(originate(&mut relay, &mut rng), RelayPlan::NoOwnEdge);
     }
 }
@@ -675,7 +675,7 @@ fn the_origin_verdict_follows_the_class_and_the_pin() {
             panic!("three address-hiding sessions and no pin");
         };
         assert_eq!(z.origin_verdict(), OriginVerdict::Routable);
-        z.on_connection_close(&primary);
+        z.closes(&primary);
         assert_eq!(
             z.origin_verdict(),
             OriginVerdict::Routable,
@@ -684,7 +684,7 @@ fn the_origin_verdict_follows_the_class_and_the_pin() {
         let RelayPlan::OwnEdge(alternate) = originate(&mut z, &mut rng) else {
             panic!("the alternate was live");
         };
-        z.on_connection_close(&alternate);
+        z.closes(&alternate);
         assert_eq!(
             z.origin_verdict(),
             OriginVerdict::Connected,
@@ -769,7 +769,7 @@ fn the_origin_verdict_after_a_plan_is_that_plans_outcome() {
                 2 if !live.is_empty() => {
                     let at = draw_below(&mut rng, live.len());
                     let gone = live.remove(at);
-                    z.on_connection_close(&gone);
+                    z.closes(&gone);
                 }
                 3 => z.rebuild_stems(&mut rng),
                 _ => {}

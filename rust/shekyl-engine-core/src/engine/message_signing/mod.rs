@@ -62,7 +62,7 @@ use shekyl_engine_file::WalletFile;
 
 use super::error::KeyEngineError;
 use super::key_actor::KeyEngineHandle;
-use super::local_ledger::LocalLedger;
+use super::ledger_owner::LedgerHandle;
 use super::signer::EngineSignerKind;
 use super::traits::key::KeyEngine;
 use super::traits::{DaemonEngine, EconomicsEngine, PendingTxEngine, RefreshEngine};
@@ -316,7 +316,7 @@ fn decode_signer_address(
 
 // ── Engine delegator (thin shell; assemble the ctx and forward) ─────
 
-// `L = LocalLedger` and `F = WalletFile`: the workflow reads the open
+// `L = LedgerHandle` and `F = WalletFile`: the workflow reads the open
 // file and the key handle (same specialization shape as `proofs` and
 // `staking_read`).
 #[allow(private_bounds)]
@@ -326,7 +326,7 @@ impl<
         E: EconomicsEngine,
         R: RefreshEngine,
         P: PendingTxEngine,
-    > Engine<S, D, LocalLedger, E, R, P, WalletFile>
+    > Engine<S, D, LedgerHandle, E, R, P, WalletFile>
 {
     /// Assemble the message-signing workflow context from engine caps.
     fn message_sign_ctx(&self) -> MessageSignCtx<'_> {

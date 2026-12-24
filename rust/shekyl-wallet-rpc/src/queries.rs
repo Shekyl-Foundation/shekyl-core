@@ -12,7 +12,7 @@ use std::cmp::Ordering;
 
 use serde::Deserialize;
 use serde_json::Value;
-use shekyl_engine_state::{SendJournalBlock, TransferDetails};
+use shekyl_engine_core::TransferRecords;
 use shekyl_rpc_client::Rpc;
 use shekyl_types::TxHash;
 use shekyl_wallet_contract::wire_names;
@@ -99,9 +99,7 @@ fn below_since(block_height: Option<u64>, since: Option<u64>) -> bool {
 /// Split out from the handler so the merge, both filters and the order
 /// are reachable without an open engine (rule 50).
 fn collect_transfers(
-    ledger_rows: &[TransferDetails],
-    journal: &SendJournalBlock,
-    tx_notes: &std::collections::BTreeMap<[u8; 32], String>,
+    records: &TransferRecords,
     filters: &GetTransfersParams,
     since: Option<u64>,
 ) -> Result<Vec<TransferView>, WalletRpcError> {
@@ -114,18 +112,19 @@ fn collect_transfers(
 
     let mut rows: Vec<(TransferOrder, TransferView)> = Vec::new();
 
-    // Derive once for the whole projection (PR-SJ-1b).
-    let spend_locks = journal.spend_locks();
+    // Derived once by the owner, with the rows (PR-SJ-1b).
+    let spend_locks = &records.spend_locks;
+    let tx_notes = &records.notes;
 
     if want_incoming {
-        for td in ledger_rows {
+        for td in &records.transfers {
             // Ledger rows are scanner-observed, so always mined.
             if below_since(Some(td.block_height.to_raw()), since) {
                 continue;
             }
             if filters
                 .state
-                .is_some_and(|st| transfer_state(td, &spend_locks) != st)
+                .is_some_and(|st| transfer_state(td, spend_locks) != st)
             {
                 continue;
             }
@@ -135,7 +134,7 @@ fn collect_transfers(
             {
                 continue;
             }
-            let view = transfer_view(td, &spend_locks, tx_notes);
+            let view = transfer_view(td, spend_locks, tx_notes);
             rows.push((
                 TransferOrder {
                     block_height: view.block_height,
@@ -149,7 +148,7 @@ fn collect_transfers(
     }
 
     if want_outgoing {
-        for (txid, row) in &journal.rows {
+        for (txid, row) in &records.sends {
             if below_since(outgoing_block_height(row), since) {
                 continue;
             }
@@ -195,11 +194,11 @@ pub(crate) async fn get_balance(
     require_empty_object(params, "get_balance")?;
     let gated = at_tip.reached().await?;
     let engine = gated.read().await?;
-    // The engine owns the snapshot-then-read choreography and the
-    // degrade/loud split (`StakeFacade::balance_snapshot_with`): an unreadable
-    // staking seal degrades to absent staking fields, a corrupt total fails
-    // loud. The sealed-file leg is synchronous I/O, hence `block_in_place`.
-    let view = tokio::task::block_in_place(|| engine.stake().balance_view())
+    // The engine owns the one-question read and the degrade/loud split
+    // (`StakeFacade::balance_view`): an unreadable staking seal degrades to
+    // absent staking fields, a corrupt total fails loud. The sealed-file leg
+    // is synchronous I/O, hence `off_the_worker`.
+    let view = crate::staking::off_the_worker(engine.stake().balance_view())
         .map_err(crate::staking::map_balance_view)?;
     let result = get_balance_result(&view);
     serde_json::to_value(result)
@@ -226,7 +225,7 @@ pub(crate) async fn get_primary_address(
 ///
 /// CLI `engine_info` is the sole production consumer at land time. No new
 /// inherent `Engine` method: the balance and the staking block come from
-/// one [`shekyl_engine_core::StakeFacade::balance_snapshot_with`], so they
+/// one [`shekyl_engine_core::StakeFacade::balance_snapshot`], so they
 /// share a ledger snapshot, plus one daemon height probe.
 pub(crate) async fn get_wallet_info(
     tenants: &tokio::sync::Mutex<TenantState>,
@@ -253,19 +252,13 @@ pub(crate) async fn get_wallet_info(
     let (identity, balance, staking, wallet_height, restore_height, daemon) = {
         let engine = shared.read().await;
 
-        // The engine owns the snapshot-then-read choreography
-        // (`StakeFacade::balance_snapshot_with`): heights ride the closure so they
-        // stay coherent with the balance summary under ONE ledger guard.
-        let snapshot = tokio::task::block_in_place(|| {
-            engine.stake().balance_snapshot_with(|wallet| {
-                let position = engine.wallet_position(&wallet.ledger);
-                let restore_height = i64::try_from(wallet.sync_state.restore_from_height.to_raw())
-                    .unwrap_or(i64::MAX);
-                (position, restore_height)
-            })
-        })
-        .map_err(crate::staking::map_balance_view)?;
-        let (position, restore_height) = snapshot.extra;
+        // The engine reads the balance and the heights from ONE question to
+        // the ledger owner (`StakeFacade::balance_snapshot`), so they agree.
+        let snapshot = crate::staking::off_the_worker(engine.stake().balance_snapshot())
+            .map_err(crate::staking::map_balance_view)?;
+        let position = snapshot.position;
+        let restore_height =
+            i64::try_from(snapshot.restore_from_height.to_raw()).unwrap_or(i64::MAX);
         let wallet_height = crate::project::wallet_height(position)?;
         let staking_view = snapshot.staking;
 
@@ -334,15 +327,9 @@ pub(crate) async fn get_transfers(
 
     let gated = at_tip.reached().await?;
     let engine = gated.read().await?;
-    let ledger = engine.ledger();
+    let records = engine.transfer_records().await?;
 
-    let transfers = collect_transfers(
-        ledger.ledger.transfers(),
-        &ledger.send_journal,
-        ledger.tx_meta.notes(),
-        &filters,
-        since,
-    )?;
+    let transfers = collect_transfers(&records, &filters, since)?;
 
     let result = GetTransfersResult { transfers };
     serde_json::to_value(result)
@@ -364,27 +351,25 @@ pub(crate) async fn get_transfer_by_id(
 
     let gated = at_tip.reached().await?;
     let engine = gated.read().await?;
-    let ledger = engine.ledger();
+    let records = engine.transfer_records().await?;
 
     let transfer = match lookup {
         TransferLookupId::Incoming {
             tx_hash,
             output_index,
-        } => ledger
-            .ledger
-            .transfers()
+        } => records
+            .transfers
             .iter()
             .find(|td| {
                 td.tx_hash == tx_hash
                     && td.internal_output_index
                         == shekyl_types::OutputIndexInTx::from_raw(output_index)
             })
-            .map(|td| transfer_view(td, &ledger.spend_locks(), ledger.tx_meta.notes())),
-        TransferLookupId::Outgoing { tx_hash } => ledger
-            .send_journal
-            .rows
+            .map(|td| transfer_view(td, &records.spend_locks, &records.notes)),
+        TransferLookupId::Outgoing { tx_hash } => records
+            .sends
             .get(&tx_hash.to_bytes())
-            .map(|row| outgoing_transfer_view(&tx_hash, row, ledger.tx_meta.notes()))
+            .map(|row| outgoing_transfer_view(&tx_hash, row, &records.notes))
             .transpose()?,
     };
 
@@ -403,8 +388,7 @@ pub(crate) async fn get_height(
     let shared = require_open_engine(tenants).await?;
     let (wallet_height, daemon) = {
         let engine = shared.read().await;
-        let wallet_height =
-            crate::project::wallet_height(engine.wallet_position(&engine.ledger().ledger))?;
+        let wallet_height = crate::project::wallet_height(engine.wallet_position().await?)?;
         (wallet_height, engine.daemon().clone())
     };
 
@@ -429,7 +413,21 @@ pub(crate) async fn get_height(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use shekyl_engine_state::{SendRecipient, SendRecord, SendState};
+    use shekyl_engine_state::{SendJournalBlock, SendRecipient, SendRecord, SendState};
+
+    /// What the ledger owner answers for a wallet with no received outputs,
+    /// these sends and these notes.
+    fn records(
+        block: &SendJournalBlock,
+        notes: &std::collections::BTreeMap<[u8; 32], String>,
+    ) -> TransferRecords {
+        TransferRecords {
+            transfers: Vec::new(),
+            sends: block.rows.clone(),
+            notes: notes.clone(),
+            spend_locks: block.spend_locks(),
+        }
+    }
 
     fn journal(rows: &[(u8, SendState)]) -> SendJournalBlock {
         let mut block = SendJournalBlock::empty();
@@ -493,14 +491,12 @@ mod tests {
             },
         )]);
 
-        let all = collect_transfers(&[], &block, &no_notes(), &filters(None, None), None)
+        let all = collect_transfers(&records(&block, &no_notes()), &filters(None, None), None)
             .expect("project");
         assert_eq!(ids(&all), vec!["ab".repeat(32)]);
 
         let outgoing = collect_transfers(
-            &[],
-            &block,
-            &no_notes(),
+            &records(&block, &no_notes()),
             &filters(Some(TransferDirection::Outgoing), None),
             None,
         )
@@ -510,9 +506,7 @@ mod tests {
         // The journal is the OUTGOING source only: asking for INCOMING
         // must never surface a send.
         let incoming = collect_transfers(
-            &[],
-            &block,
-            &no_notes(),
+            &records(&block, &no_notes()),
             &filters(Some(TransferDirection::Incoming), None),
             None,
         )
@@ -544,9 +538,12 @@ mod tests {
             (TransferState::Dropped, "04"),
             (TransferState::Abandoned, "05"),
         ] {
-            let got =
-                collect_transfers(&[], &block, &no_notes(), &filters(None, Some(state)), None)
-                    .expect("project");
+            let got = collect_transfers(
+                &records(&block, &no_notes()),
+                &filters(None, Some(state)),
+                None,
+            )
+            .expect("project");
             assert_eq!(
                 ids(&got),
                 vec![expected_seed.repeat(32)],
@@ -556,9 +553,7 @@ mod tests {
 
         // SPENT is receive-side only; no send ever matches it.
         let spent = collect_transfers(
-            &[],
-            &block,
-            &no_notes(),
+            &records(&block, &no_notes()),
             &filters(None, Some(TransferState::Spent)),
             None,
         )
@@ -581,12 +576,12 @@ mod tests {
         let mut notes = no_notes();
         notes.insert([0xab; 32], "rent".to_owned());
 
-        let with =
-            collect_transfers(&[], &block, &notes, &filters(None, None), None).expect("project");
+        let with = collect_transfers(&records(&block, &notes), &filters(None, None), None)
+            .expect("project");
         assert_eq!(with.len(), 1);
         assert_eq!(with[0].note.as_deref(), Some("rent"));
 
-        let without = collect_transfers(&[], &block, &no_notes(), &filters(None, None), None)
+        let without = collect_transfers(&records(&block, &no_notes()), &filters(None, None), None)
             .expect("project");
         assert_eq!(without[0].note, None);
     }
@@ -606,7 +601,7 @@ mod tests {
         let mut f = filters(None, None);
         f.attribution = Some(ReceiveAttributionFilter::Unattributed);
 
-        let got = collect_transfers(&[], &block, &no_notes(), &f, None).expect("project");
+        let got = collect_transfers(&records(&block, &no_notes()), &f, None).expect("project");
         assert!(
             got.is_empty(),
             "a send matched a receive-attribution filter"
@@ -635,8 +630,12 @@ mod tests {
 
         // Watermark far above the dispatch height: the confirmed row is
         // below it and drops out; the four unmined rows stay.
-        let got = collect_transfers(&[], &block, &no_notes(), &filters(None, None), Some(1_000))
-            .expect("project");
+        let got = collect_transfers(
+            &records(&block, &no_notes()),
+            &filters(None, None),
+            Some(1_000),
+        )
+        .expect("project");
         assert_eq!(
             ids(&got),
             vec![
@@ -648,9 +647,12 @@ mod tests {
         );
 
         // At its own height the confirmed row is included (inclusive bound).
-        let at_height =
-            collect_transfers(&[], &block, &no_notes(), &filters(None, None), Some(250))
-                .expect("project");
+        let at_height = collect_transfers(
+            &records(&block, &no_notes()),
+            &filters(None, None),
+            Some(250),
+        )
+        .expect("project");
         assert!(at_height.iter().any(|v| v.id == "02".repeat(32)));
     }
 
@@ -675,7 +677,7 @@ mod tests {
             },
         ];
 
-        let err = collect_transfers(&[], &block, &no_notes(), &filters(None, None), None)
+        let err = collect_transfers(&records(&block, &no_notes()), &filters(None, None), None)
             .expect_err("overflowing recipient sum must not project");
         assert!(matches!(err, WalletRpcError::InternalError(_)), "{err:?}");
     }

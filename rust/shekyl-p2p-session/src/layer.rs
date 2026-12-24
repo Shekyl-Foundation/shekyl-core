@@ -19,7 +19,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use shekyl_capped_stream::SendHalf;
 use shekyl_draw_rng::RelayRng;
-use shekyl_levin::{BasicNodeData, CoreSyncData, PeerlistEntry, ReceiveCaps, TipCaps};
+use shekyl_levin::{BasicNodeData, Command, CoreSyncData, PeerlistEntry, TipCaps};
+use shekyl_link::{whole, MessageId};
 use shekyl_timing_engine::{Clock, Handle, Stamp, Tick};
 use shekyl_transport_layer::{
     monotonic_ms, CloseCause, CloseKind, ConnectorId, DialEnd, DialFailure, Direction, Ipv4Subnet,
@@ -32,14 +33,16 @@ use crate::dial::{Channel, Dial};
 use crate::endpoint::Endpoint;
 use crate::handle::{Control, Established, SendRefused, SessionHandle};
 use crate::handshake;
+use crate::link::{self, Link};
 use crate::nonce::{HandshakeNonceSet, InFlightNonce};
 use crate::owners::{Owners, SessionFacts, SessionsSink};
 use crate::session::{self, Role};
 use crate::timing::Intervals;
 
-/// Messages a session hands to owners before it reads the next frame
+/// Messages a session hands to owners before it reads the next cell
 /// (brief §7.7): one. The owner's [`crate::Taken`] is the permit; a
-/// second slot would hide the stall from the peer.
+/// second slot would hide the stall from the peer, and the session's
+/// derived memory figure counts on there being one (`WSZ-6`).
 pub const SESSION_QUEUE_DEPTH: usize = 1;
 
 /// One value per connector.
@@ -77,7 +80,7 @@ pub struct SessionConfig {
     /// How long an inbound session may sit in `Handshaking`, per
     /// connector: the connector profile's `handshake_within`.
     pub handshake_within: PerConnector<Duration>,
-    /// The invoke deadline and the timed-sync draw.
+    /// The timed-sync draw.
     pub intervals: Intervals,
 }
 
@@ -127,7 +130,8 @@ pub enum DialOutcome {
 pub struct ProbeHandshake {
     /// The probe nonce. Keep it until the probe ends.
     pub nonce: InFlightNonce,
-    /// The 1001 request frame carrying the nonce.
+    /// The 1001 request carrying the nonce, as the cells a dialer writes:
+    /// the stream's first message, under the first id.
     pub request: Vec<u8>,
     /// When the nonce was minted; the arrival names the probe by it.
     pub minted_at: Tick,
@@ -141,6 +145,7 @@ pub struct Dialed<C: Clock + Clone + Send + Sync + 'static> {
     shared: Arc<Shared<C>>,
     channel: Option<Channel>,
     nonce: Option<InFlightNonce>,
+    /// The 1001 request's payload.
     request: Vec<u8>,
     /// The caps at the tip `request` advertises, from the same watch value.
     advertised: TipCaps,
@@ -529,7 +534,7 @@ impl<C: Clock + Clone + Send + Sync + 'static> SessionLayer<C> {
         // the session reads under until it advertises another (§18.5).
         let tip = shared.tip.borrow().clone();
         let Some(request) =
-            handshake::request_bucket(shared.config.network_id, tip.sync, *nonce.bytes())
+            handshake::request_payload(shared.config.network_id, tip.sync, *nonce.bytes())
         else {
             return Err(DialEnd::local_close());
         };
@@ -566,7 +571,16 @@ impl<C: Clock + Clone + Send + Sync + 'static> SessionLayer<C> {
                 .mint_probe(ConnectorId::Tor, minted_at, &mut **rng)
         };
         let tip = shared.tip.borrow().sync.clone();
-        let request = handshake::request_bucket(shared.config.network_id, tip, *nonce.bytes())?;
+        let payload = handshake::request_payload(shared.config.network_id, tip, *nonce.bytes())?;
+        // The probe's dial writes these bytes itself and reads nothing: the
+        // inbound side drops the session when it reads the nonce.
+        let request = whole(
+            MessageId::new(1),
+            false,
+            Command::Handshake.link(),
+            &payload,
+        )
+        .ok()?;
         Some(ProbeHandshake {
             nonce,
             request,
@@ -761,7 +775,7 @@ impl<C: Clock + Clone + Send + Sync + 'static> Shared<C> {
     pub(crate) fn establish(
         self: &Arc<Self>,
         id: SocketId,
-        caps: ReceiveCaps,
+        link: Arc<Link>,
     ) -> Option<Established> {
         let (endpoint, report) = {
             let mut table = self.table.lock().expect("session table");
@@ -776,7 +790,7 @@ impl<C: Clock + Clone + Send + Sync + 'static> Shared<C> {
         self.deliver_sessions(report);
         let control: Arc<dyn Control> = Arc::clone(self) as Arc<dyn Control>;
         Some(Established::mint(SessionHandle::new(
-            id, endpoint, control, caps,
+            id, endpoint, control, link,
         )))
     }
 
@@ -850,6 +864,16 @@ impl<C: Clock + Clone + Send + Sync + 'static> Control for Shared<C> {
             cause,
         );
         Shared::close(self, id, end);
+    }
+
+    fn now(&self) -> Duration {
+        link::at(self.timing.clock().now())
+    }
+
+    fn held(&self, command: Command, held: Duration) {
+        if let Some(sink) = &self.owners.holds {
+            sink(command, held);
+        }
     }
 }
 

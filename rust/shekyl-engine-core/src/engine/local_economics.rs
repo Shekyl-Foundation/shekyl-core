@@ -49,7 +49,7 @@ use super::traits::economics::EconomicsEngine;
 /// V3.0 [`EconomicsEngine`] implementor — a pure-projection rulebook over
 /// the build-time-resolved [`EconomicParams`].
 // `pub` (not `pub(crate)`) to match the other default `Engine`
-// implementors (`LocalLedger`, `LocalRefresh`, `LocalPendingTx`): it is
+// implementors (`LedgerHandle`, `LocalRefresh`, `LocalPendingTx`): it is
 // the default `E` type argument of the `pub` `Engine`, so a more-private
 // visibility trips `private_interfaces`. The `EconomicsEngine` trait
 // itself stays `pub(crate)`, so R6 holds — external crates cannot name

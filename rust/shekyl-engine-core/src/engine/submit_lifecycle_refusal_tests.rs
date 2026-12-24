@@ -31,7 +31,7 @@ async fn retryable_rejection_alarms_needs_rebuild_and_stops_resubmits() {
     }));
     let mut d = driver();
 
-    d.tick(&host, &daemon, &NoSaveCommit).await;
+    d.tick(&host, &daemon).await;
 
     assert_eq!(
         alarm_reasons(&host.events()),
@@ -42,7 +42,7 @@ async fn retryable_rejection_alarms_needs_rebuild_and_stops_resubmits() {
     assert!(host.resubmits_are_stopped(&tx));
 
     host.set_synced(1_000 + CEILING + 1);
-    d.tick(&host, &daemon, &NoSaveCommit).await;
+    d.tick(&host, &daemon).await;
     assert_eq!(
         daemon.submit_calls(),
         1,
@@ -74,13 +74,13 @@ async fn a_daemon_behind_the_reference_keeps_the_resubmits() {
         }));
         let mut d = driver();
 
-        d.tick(&host, &daemon, &NoSaveCommit).await;
+        d.tick(&host, &daemon).await;
         assert!(
             alarm_reasons(&host.events()).is_empty(),
             "{cause:?}: a daemon behind the bytes is not an alarm"
         );
         assert!(!host.resubmits_are_stopped(&tx), "{cause:?}");
-        let facts = host.held_send_facts();
+        let facts = host.held_send_facts().await.expect("the stub answers");
         let fact = &facts[0];
         assert_eq!(
             held_send_attention(
@@ -94,7 +94,7 @@ async fn a_daemon_behind_the_reference_keeps_the_resubmits() {
         );
 
         host.set_synced(1_000 + CEILING + 1);
-        d.tick(&host, &daemon, &NoSaveCommit).await;
+        d.tick(&host, &daemon).await;
         assert_eq!(
             daemon.submit_calls(),
             2,
@@ -126,13 +126,13 @@ async fn a_stale_refusal_after_an_earlier_alarm_still_alarms_stale() {
     }));
     let mut d = driver();
 
-    d.tick(&host, &daemon, &NoSaveCommit).await;
+    d.tick(&host, &daemon).await;
 
     assert_eq!(
         alarm_reasons(&host.events()),
         vec![WatchdogAlarmReason::ReferenceStaleNeedsRebuild]
     );
-    let fact = host.held_send_facts()[0];
+    let fact = host.held_send_facts().await.expect("the stub answers")[0];
     assert_eq!(
         held_send_attention(
             fact.has_bytes,

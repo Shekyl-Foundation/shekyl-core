@@ -445,7 +445,8 @@ fn an_unjudged_input_leaves_the_rest_unread() {
 
 /// A body or bundle body request this node cannot serve is still answered:
 /// a body request with every hash missed, a bundle body request with
-/// nothing. The asker holds the answer's cap until an answer comes.
+/// nothing. The asker holds the request's place on the session until an
+/// answer comes.
 ///
 /// Red edit: drop the `or_else` from `answer_bodies` or
 /// `answer_bundle_bodies`. The fault then comes back and nothing is sent.
@@ -454,7 +455,7 @@ fn a_body_request_not_served_is_answered() {
     let request = shekyl_levin::RequestBodies {
         hashes: vec![[1; 32], [2; 32]],
     };
-    let missed = super::encode(&shekyl_p2p_session::Message::ResponseBodies(
+    let missed = super::encode_reply(&shekyl_p2p_session::Reply::Bodies(
         shekyl_levin::ResponseBodies {
             bodies: Vec::new(),
             deferred: Vec::new(),
@@ -466,7 +467,7 @@ fn a_body_request_not_served_is_answered() {
         missed,
         "every hash missed"
     );
-    let nothing = super::encode(&shekyl_p2p_session::Message::ResponseBundleBodies(
+    let nothing = super::encode_reply(&shekyl_p2p_session::Reply::BundleBodies(
         shekyl_levin::ResponseBundleBodies { bodies: Vec::new() },
     ));
     assert_eq!(
@@ -593,4 +594,43 @@ fn a_stall_names_the_branch_whose_cap_does_not_read() {
         stall_cause(Some(BlockHeight::from_raw(17)), None, behind),
         "the body cap of the branch leaving the chain at 17 does not read"
     );
+}
+
+/// A reply is matched to the request that went out under its id, in
+/// whatever order replies come (Rick, 2026-12-22: a 2017 is matched to its
+/// 2016 by request id). Two 2016s are out on one session, and the second
+/// is answered first: it is the second block's ask that the reply is
+/// judged against, the first's stays out, and an id answered once holds
+/// nothing.
+///
+/// Red edit: have `Asks::answered` take the oldest request out, whatever
+/// id the reply carries. The first assert reads the first block.
+#[test]
+fn a_reply_is_matched_to_its_request_by_id_in_any_order() {
+    use super::{Asks, BundleAsk, Out};
+
+    let ask = |block: u8| {
+        Out::Bundles(BundleAsk {
+            block: BlockHash::from_bytes([block; 32]),
+            references: Vec::new(),
+        })
+    };
+    let block_of = |out: Option<Out>| match out {
+        Some(Out::Bundles(ask)) => Some(ask.block),
+        Some(_) => panic!("a 2016 was kept"),
+        None => None,
+    };
+    let mut asks = Asks::<u32>::default();
+    asks.out.insert(5, ask(1));
+    asks.out.insert(9, ask(2));
+    assert_eq!(
+        block_of(asks.answered(&9)),
+        Some(BlockHash::from_bytes([2; 32]))
+    );
+    assert_eq!(block_of(asks.answered(&9)), None, "an id is answered once");
+    assert_eq!(
+        block_of(asks.answered(&5)),
+        Some(BlockHash::from_bytes([1; 32]))
+    );
+    assert!(asks.out.is_empty());
 }

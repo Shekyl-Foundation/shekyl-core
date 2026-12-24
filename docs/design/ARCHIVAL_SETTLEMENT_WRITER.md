@@ -2452,8 +2452,9 @@ sender's.
   message over the cap is invalid, or from a sender that ignored the gate.
   The session is closed with a cause that carries no penalty, and the peer
   may reconnect.
-- **2014, the body span.** One span is in flight per session, and the next
-  is planned only once the last is answered or past its deadline; a new
+- **2014, the body span.** A session holds as many spans as its request
+  table has room for 2013 (`LINK_COMMANDS`, one today), and the planner asks
+  the table before it plans one; the model keeps no count of its own. A new
   `H*` leaves a span in flight in place, so its answer is judged against
   the span it answers and read at that span's cap. The reader holds one
   slot for it. Only a notification is an answer and spends a cap; an

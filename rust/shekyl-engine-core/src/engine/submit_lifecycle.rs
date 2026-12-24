@@ -90,9 +90,9 @@ use std::collections::{HashMap, HashSet};
 use shekyl_types::{BlockHash, BlockHeight, TxHash};
 
 use super::diagnostics::{PendingTxDiagnostic, WatchdogAlarmReason, WatchdogProbeOutcome};
-use super::dispatch_durability::LedgerCommit;
 pub(crate) use super::dispatch_durability::ReleasePersistence;
 use super::error::HeldProbe;
+use super::ledger_owner::LedgerStopped;
 use super::local_pending_tx::RescanRequest;
 use super::submit_watchdog::{
     apply_probe_outcome, escape_ladder_step, AlarmReason, HeldSubmit, ProbeDisposition,
@@ -174,32 +174,37 @@ pub(crate) fn held_send_attention(
 /// stored block hashes, release the confirmed-absent F14 locks, and emit
 /// observability events — and nothing else. The production implementor
 /// is `LocalPendingTx`; the contract is small enough to stub in tests.
+/// A host answer that asks the ledger owner: [`LedgerStopped`] once the
+/// wallet has closed. Boxed so the host stays object-safe.
+pub(crate) type HostAnswer<'a, T> =
+    std::pin::Pin<Box<dyn std::future::Future<Output = Result<T, LedgerStopped>> + Send + 'a>>;
+
 pub(crate) trait WatchdogHost: Send + Sync {
     /// Project the current held-submit set from the ledger's F14 locks
     /// ([`submit_watchdog::held_submits`](super::submit_watchdog::held_submits)),
     /// one fresh entry per awaited txid (relay unread).
-    fn held_submits(&self) -> Vec<HeldSubmit>;
+    fn held_submits(&self) -> HostAnswer<'_, Vec<HeldSubmit>>;
 
     /// The wallet's current synced chain height — the horizon reference
     /// and the fruitless-soundness guard's `synced_height`. `None` before
     /// the first block is scanned; a held send spends ledger outputs, so
     /// any held send implies a tip (I-1).
-    fn synced_height(&self) -> Option<BlockHeight>;
+    fn synced_height(&self) -> HostAnswer<'_, Option<BlockHeight>>;
 
     /// The ledger's stored block hash at `height`, or `None` when the
     /// height is outside the retained range. Used by the F40 executor's
     /// cheap hash-compare (decision 1).
-    fn block_hash_at(&self, height: BlockHeight) -> Option<BlockHash>;
+    fn block_hash_at(&self, height: BlockHeight) -> HostAnswer<'_, Option<BlockHash>>;
 
     /// The saved network-exposed bytes of the held send `tx_hash`, cloned
     /// for the resubmit-same-bytes probe (they live on its journal row,
     /// saved at dispatch). `None` when the row holds none.
-    fn held_bytes_for(&self, tx_hash: &TxHash) -> Option<Vec<u8>>;
+    fn held_bytes_for(&self, tx_hash: &TxHash) -> HostAnswer<'_, Option<Vec<u8>>>;
 
     /// What the journal says about `tx_hash` when it is not in the held
     /// projection. The resend's answer for an id the projection does not
     /// hold: a send the end step released is not an unknown id.
-    fn unheld_send(&self, tx_hash: &TxHash) -> super::held_sends::UnheldSend;
+    fn unheld_send(&self, tx_hash: &TxHash) -> HostAnswer<'_, super::held_sends::UnheldSend>;
 
     /// Stop the watchdog's resubmits of `tx_hash` until the user resends it
     /// (a stale refusal: the same bytes would be refused again). Returns
@@ -215,7 +220,7 @@ pub(crate) trait WatchdogHost: Send + Sync {
     /// Drop the saved bytes of every send that has settled. The rule
     /// reads each row's state, never the held projection: a send awaiting
     /// its verdict is outside the projection and still needs its bytes.
-    fn prune_settled_send_bytes(&self);
+    fn prune_settled_send_bytes(&self) -> HostAnswer<'_, ()>;
 
     /// Whether this session dispatched `tx_hash` (or the user resent it):
     /// only then may the watchdog re-offer its bytes on its own.
@@ -241,7 +246,7 @@ pub(crate) trait WatchdogHost: Send + Sync {
 
     /// Release the F14 awaiting-confirmation locks under every txid in
     /// `tx_hashes` (the §2.6 confirmed-absent leg) and save the release
-    /// through `commit` under the same ledger guard. The release frees
+    /// with it, in one step of the ledger owner. The release frees
     /// inputs a new send can select, so it reaches disk before anything
     /// else can act on it. A save that fails before the rename puts the
     /// locks back. A rename whose durability was not confirmed leaves the
@@ -249,12 +254,11 @@ pub(crate) trait WatchdogHost: Send + Sync {
     fn release_awaiting_confirmation(
         &self,
         tx_hashes: &HashSet<TxHash>,
-        commit: &dyn LedgerCommit,
-    ) -> ReleasePersistence;
+    ) -> HostAnswer<'_, ReleasePersistence>;
 
     /// Every held send, read once: the journal row, whether this session
     /// owns it, and the alarm latched for it. See [`HeldSendFact`].
-    fn held_send_facts(&self) -> Vec<HeldSendFact>;
+    fn held_send_facts(&self) -> HostAnswer<'_, Vec<HeldSendFact>>;
 
     /// The user resent the held send `tx_hash`: this session owns it from
     /// here (the watchdog's rung 1 applies again), and its alarm and its
@@ -367,13 +371,19 @@ impl SubmitLifecycleDriver {
     /// `host` and `daemon` are borrowed for the tick only. No mutex
     /// guard is held across an `.await` — every host read is a discrete
     /// call — so the driver cannot deadlock the wallet state lock across
-    /// a daemon round-trip.
-    pub(crate) async fn tick<D: DaemonEngine>(
+    /// a daemon round-trip. A ledger owner that has stopped (the wallet
+    /// closed) ends the tick where it is.
+    pub(crate) async fn tick<D: DaemonEngine>(&mut self, host: &dyn WatchdogHost, daemon: &D) {
+        if self.tick_until_stopped(host, daemon).await.is_err() {
+            tracing::debug!("the submit lifecycle tick ended: the ledger owner has stopped");
+        }
+    }
+
+    async fn tick_until_stopped<D: DaemonEngine>(
         &mut self,
         host: &dyn WatchdogHost,
         daemon: &D,
-        commit: &dyn LedgerCommit,
-    ) {
+    ) -> Result<(), LedgerStopped> {
         // Seed rescan targets from the host queue before reconciling, so
         // the just-enqueued targets survive the live-set prune (their
         // F14 locks are placed, so they are in the held projection).
@@ -386,12 +396,12 @@ impl SubmitLifecycleDriver {
                 });
         }
 
-        let projected = host.held_submits();
+        let projected = host.held_submits().await?;
         let live: HashSet<TxHash> = projected.iter().map(|h| h.tx_hash).collect();
-        self.reconcile_overlays(host, &live, &projected);
+        self.reconcile_overlays(host, &live, &projected).await?;
 
-        self.execute_rescans(host, daemon).await;
-        self.run_escape_ladder(host, daemon, commit).await;
+        self.execute_rescans(host, daemon).await?;
+        self.run_escape_ladder(host, daemon).await
     }
 
     /// Fetch health once and step the escape ladder per held tx.
@@ -399,31 +409,30 @@ impl SubmitLifecycleDriver {
         &mut self,
         host: &dyn WatchdogHost,
         daemon: &D,
-        commit: &dyn LedgerCommit,
-    ) {
+    ) -> Result<(), LedgerStopped> {
         // Nothing awaiting → skip the health RPC entirely.
         if self.overlay.is_empty() {
-            return;
+            return Ok(());
         }
 
         // A failed health round-trip is not a verdict (§7.2): without
         // health facts the ladder cannot separate "tx stuck" from
         // "daemon behind / peerless", so make no decision this tick.
         let Ok(health) = daemon.get_health().await else {
-            return;
+            return Ok(());
         };
         // A rescan keeps dispatched sends while it clears the tip; the
         // ladder waits for the scan to place a block before it judges.
-        let Some(synced) = host.synced_height().map(BlockHeight::to_raw) else {
-            return;
+        let Some(synced) = host.synced_height().await?.map(BlockHeight::to_raw) else {
+            return Ok(());
         };
         // Snapshot the entries so no overlay borrow is held across the
         // per-tx `.await`.
         let entries: Vec<HeldSubmit> = self.overlay.values().copied().collect();
         for held in entries {
-            self.step_held(host, daemon, commit, held, synced, health)
-                .await;
+            self.step_held(host, daemon, held, synced, health).await?;
         }
+        Ok(())
     }
 
     /// Drop overlay / alarm / rescan state for txids that left the
@@ -441,20 +450,21 @@ impl SubmitLifecycleDriver {
     /// success path: a tx that left the held set confirmed via refresh
     /// (`mark_spent` cleared the F14 lock), so the `AlreadyInChain` claim
     /// was truthful — the consecutive-fruitless streak resets by removal.
-    fn reconcile_overlays(
+    async fn reconcile_overlays(
         &mut self,
         host: &dyn WatchdogHost,
         live: &HashSet<TxHash>,
         projected: &[HeldSubmit],
-    ) {
+    ) -> Result<(), LedgerStopped> {
         self.overlay.retain(|tx, _| live.contains(tx));
         host.release_alarms(live);
         self.rescan_targets.retain(|tx, _| live.contains(tx));
         self.breaker_tripped.retain(|tx| live.contains(tx));
-        host.prune_settled_send_bytes();
+        host.prune_settled_send_bytes().await?;
         for h in projected {
             self.overlay.entry(h.tx_hash).or_insert(*h);
         }
+        Ok(())
     }
 
     /// Execute the F40 targeted re-scan verification for every active
@@ -462,12 +472,16 @@ impl SubmitLifecycleDriver {
     /// remaining after [`reconcile_overlays`](Self::reconcile_overlays)
     /// are held (spend unobserved); each is re-checked against the
     /// daemon's block hash at the claimed height.
-    async fn execute_rescans<D: DaemonEngine>(&mut self, host: &dyn WatchdogHost, daemon: &D) {
+    async fn execute_rescans<D: DaemonEngine>(
+        &mut self,
+        host: &dyn WatchdogHost,
+        daemon: &D,
+    ) -> Result<(), LedgerStopped> {
         if self.rescan_targets.is_empty() {
-            return;
+            return Ok(());
         }
-        let Some(synced) = host.synced_height().map(BlockHeight::to_raw) else {
-            return;
+        let Some(synced) = host.synced_height().await?.map(BlockHeight::to_raw) else {
+            return Ok(());
         };
         // Snapshot keys so no `rescan_targets` borrow is held across the
         // per-target `.await`.
@@ -478,8 +492,9 @@ impl SubmitLifecycleDriver {
             .collect();
         for (tx_hash, claimed_height) in targets {
             self.check_rescan_target(host, daemon, tx_hash, claimed_height, synced)
-                .await;
+                .await?;
         }
+        Ok(())
     }
 
     /// Verify one targeted re-scan (decision 1 + its fruitless-soundness
@@ -493,7 +508,7 @@ impl SubmitLifecycleDriver {
         tx_hash: TxHash,
         claimed_height: u64,
         synced: u64,
-    ) {
+    ) -> Result<(), LedgerStopped> {
         // Fruitless-soundness guard (decision 1 refinement), re-checked at
         // execution time: synced_height may have rewound below the claimed
         // height since enqueue (reorg). Above current synced the block is
@@ -501,27 +516,30 @@ impl SubmitLifecycleDriver {
         // not absence — re-route to the §2.6 path-1 wait (the escape ladder
         // owns liveness), never the fruitless counter.
         if claimed_height > synced {
-            return;
+            return Ok(());
         }
 
         // The ledger's stored hash at the claimed height. Absent (outside
         // the retained range) → the cheap hash-compare is impossible, so
         // the fruitless inference cannot be made soundly: defer (the
         // escape ladder still bounds liveness). Counter untouched.
-        let Some(ledger_hash) = host.block_hash_at(BlockHeight::from_raw(claimed_height)) else {
-            return;
+        let Some(ledger_hash) = host
+            .block_hash_at(BlockHeight::from_raw(claimed_height))
+            .await?
+        else {
+            return Ok(());
         };
 
         // One block-header fetch — the entire per-lie cost cap (decision
         // 1). A claimed height that exceeds `usize` on this platform is
         // unrepresentable/unfetchable: defer, counter untouched.
         let Ok(height_usize) = usize::try_from(claimed_height) else {
-            return;
+            return Ok(());
         };
         // Transport ambiguity is not a verdict: retry next tick, counter
         // untouched.
         let Ok(daemon_hash) = daemon.get_block_hash(height_usize).await else {
-            return;
+            return Ok(());
         };
 
         if daemon_hash == ledger_hash {
@@ -534,6 +552,7 @@ impl SubmitLifecycleDriver {
         // block at the claimed height. Defer to the refresh reorg-heal
         // machinery (parent-hash divergence at synced+1 rewinds and
         // re-scans); counter untouched (decision 1).
+        Ok(())
     }
 
     /// Record one fruitless re-scan for `tx_hash` and trip the R2 breaker
@@ -563,18 +582,18 @@ impl SubmitLifecycleDriver {
         &mut self,
         host: &dyn WatchdogHost,
         daemon: &D,
-        commit: &dyn LedgerCommit,
         held: HeldSubmit,
         synced: u64,
         health: DaemonHealth,
-    ) {
+    ) -> Result<(), LedgerStopped> {
         match escape_ladder_step(&held, synced, health, self.config) {
-            WatchdogStep::Wait(_) => {}
+            WatchdogStep::Wait(_) => Ok(()),
             WatchdogStep::OperatorAlarm(reason) => {
                 raise_alarm(host, held.tx_hash, project_alarm(reason));
+                Ok(())
             }
             WatchdogStep::ProbeResubmitSameBytes => {
-                self.probe(host, daemon, commit, held, synced, health).await;
+                self.probe(host, daemon, held, synced, health).await
             }
         }
     }
@@ -586,12 +605,11 @@ impl SubmitLifecycleDriver {
         &mut self,
         host: &dyn WatchdogHost,
         daemon: &D,
-        commit: &dyn LedgerCommit,
         held: HeldSubmit,
         synced: u64,
         health: DaemonHealth,
-    ) {
-        let bytes = host.held_bytes_for(&held.tx_hash);
+    ) -> Result<(), LedgerStopped> {
+        let bytes = host.held_bytes_for(&held.tx_hash).await?;
         match held_send_attention(
             bytes.is_some(),
             host.dispatched_this_session(&held.tx_hash),
@@ -603,7 +621,7 @@ impl SubmitLifecycleDriver {
             // the user-facing list uses.
             HeldSendAttention::Ask(reason) => {
                 raise_alarm(host, held.tx_hash, reason);
-                return;
+                return Ok(());
             }
             HeldSendAttention::Automatic { .. } => {}
         }
@@ -620,7 +638,7 @@ impl SubmitLifecycleDriver {
                 tx_hash: held.tx_hash,
                 outcome: WatchdogProbeOutcome::TransportAmbiguous,
             });
-            return;
+            return Ok(());
         };
 
         let verdict = classify_probe(outcome);
@@ -632,52 +650,54 @@ impl SubmitLifecycleDriver {
         if let ClassifiedProbe::Kernel(kernel_outcome) =
             settle_classified(host, held.tx_hash, verdict)
         {
-            self.apply_kernel_outcome(host, commit, held, kernel_outcome, synced, health);
+            self.apply_kernel_outcome(host, held, kernel_outcome, synced, health)
+                .await?;
         }
+        Ok(())
     }
 
     /// Record a kernel [`ProbeOutcome`] and judge the sight it wrote.
     ///
     /// A probe the judgment asks for is the next chain advance, not a
     /// second round-trip in this tick. Only an operator alarm acts now.
-    fn apply_kernel_outcome(
+    async fn apply_kernel_outcome(
         &mut self,
         host: &dyn WatchdogHost,
-        commit: &dyn LedgerCommit,
         held: HeldSubmit,
         outcome: ProbeOutcome,
         probe_height: u64,
         health: DaemonHealth,
-    ) {
-        let RecordedVerdict::Continued(next) =
-            self.record_verdict(host, commit, held, outcome, probe_height)
+    ) -> Result<(), LedgerStopped> {
+        let RecordedVerdict::Continued(next) = self
+            .record_verdict(host, held, outcome, probe_height)
+            .await?
         else {
-            return;
+            return Ok(());
         };
         if let WatchdogStep::OperatorAlarm(reason) =
             escape_ladder_step(&next, probe_height, health, self.config)
         {
             raise_alarm(host, next.tx_hash, project_alarm(reason));
         }
+        Ok(())
     }
 
     /// Write a probe outcome into the overlay, or release on a definite
     /// terminal verdict. Shared by the probe and by the user's resend, so
     /// the two cannot record different sights for one answer.
-    fn record_verdict(
+    async fn record_verdict(
         &mut self,
         host: &dyn WatchdogHost,
-        commit: &dyn LedgerCommit,
         held: HeldSubmit,
         outcome: ProbeOutcome,
         probe_height: u64,
-    ) -> RecordedVerdict {
-        match apply_probe_outcome(&held, outcome, probe_height) {
+    ) -> Result<RecordedVerdict, LedgerStopped> {
+        Ok(match apply_probe_outcome(&held, outcome, probe_height) {
             ProbeDisposition::ReleaseConfirmedAbsent => {
                 // §2.6 release path 2: the definite terminal verdict
                 // proves the tx never confirmed; release the F14 locks.
                 let released: HashSet<TxHash> = std::iter::once(held.tx_hash).collect();
-                let persistence = host.release_awaiting_confirmation(&released, commit);
+                let persistence = host.release_awaiting_confirmation(&released).await?;
                 if persistence.inputs_confirmed_free() {
                     self.overlay.remove(&held.tx_hash);
                     host.clear_alarm(&held.tx_hash);
@@ -688,38 +708,47 @@ impl SubmitLifecycleDriver {
                 self.overlay.insert(next.tx_hash, next);
                 RecordedVerdict::Continued(next)
             }
-        }
+        })
     }
 
     /// Record a verdict learned outside a tick — the user's resend.
     /// The sight lands in this overlay. The next tick judges it against
     /// the daemon's health; this call does not invent that health.
-    pub(crate) fn apply_reported_verdict(
+    ///
+    /// # Errors
+    ///
+    /// [`LedgerStopped`]: the wallet closed before the verdict was
+    /// recorded.
+    pub(crate) async fn apply_reported_verdict(
         &mut self,
         host: &dyn WatchdogHost,
-        commit: &dyn LedgerCommit,
         held: HeldSubmit,
         outcome: TxSubmitOutcome,
-    ) -> ReportedVerdict {
+    ) -> Result<ReportedVerdict, LedgerStopped> {
         // A rescan keeps dispatched sends while it clears the tip; until
         // the scan places a block there is no height to anchor the sight
         // at, so the resend's verdict is asked again later.
-        let Some(synced) = host.synced_height().map(BlockHeight::to_raw) else {
-            return ReportedVerdict::Unrecorded;
+        let Some(synced) = host.synced_height().await?.map(BlockHeight::to_raw) else {
+            return Ok(ReportedVerdict::Unrecorded);
         };
-        match settle_classified(host, held.tx_hash, classify_probe(outcome)) {
-            ClassifiedProbe::StaleRoot | ClassifiedProbe::NotYetServed => {
-                ReportedVerdict::Unrecorded
-            }
-            ClassifiedProbe::Kernel(kernel_outcome) => {
-                match self.record_verdict(host, commit, held, kernel_outcome, synced) {
-                    RecordedVerdict::Continued(_) => ReportedVerdict::Continued,
-                    RecordedVerdict::Released(persistence) => {
-                        ReportedVerdict::Released(persistence)
+        Ok(
+            match settle_classified(host, held.tx_hash, classify_probe(outcome)) {
+                ClassifiedProbe::StaleRoot | ClassifiedProbe::NotYetServed => {
+                    ReportedVerdict::Unrecorded
+                }
+                ClassifiedProbe::Kernel(kernel_outcome) => {
+                    match self
+                        .record_verdict(host, held, kernel_outcome, synced)
+                        .await?
+                    {
+                        RecordedVerdict::Continued(_) => ReportedVerdict::Continued,
+                        RecordedVerdict::Released(persistence) => {
+                            ReportedVerdict::Released(persistence)
+                        }
                     }
                 }
-            }
-        }
+            },
+        )
     }
 }
 

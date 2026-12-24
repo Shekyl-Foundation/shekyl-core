@@ -271,7 +271,7 @@ async fn run_tip_watch(
         // synced height is the latest it knows. A wallet with nothing
         // scanned (a rescan under way) knows none, and the next wake
         // reads the daemon.
-        if let Some(synced) = (watch.synced_height)() {
+        if let Some(synced) = (watch.synced_height)().await {
             serving_awake::woke_in(&alarms, epoch_at(synced));
         }
     }

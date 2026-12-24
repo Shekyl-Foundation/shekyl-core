@@ -436,7 +436,7 @@ impl DandelionParams {
     /// **`time_between_hop_ms` is derived through
     /// [`crate::verify_cost::adopted_hop_ms`]** — the spec machine's modal
     /// verification cell (the pool door's sequence at 1 input, genesis tree:
-    /// 141.08 ms on the Pi 4), its node crypto (0.96 ms), and the labelled
+    /// 141.00 ms on the Pi 4), its node crypto (0.96 ms), and the labelled
     /// 50 ms transit assumption: 192 ms, where the inherited set restates
     /// `175`. The inherited number was never pure transit (§71.3 — a ~80 ms
     /// Monero-era verification figure plus one ocean crossing); our

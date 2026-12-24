@@ -32,14 +32,14 @@ async fn absent_reoffer_is_held_and_asked_again() {
     }));
     let mut d = driver();
 
-    d.tick(&host, &daemon, &NoSaveCommit).await;
+    d.tick(&host, &daemon).await;
     assert_eq!(daemon.submit_calls(), 1);
     assert!(
         alarm_reasons(&host.events()).is_empty(),
         "a re-offer is a remedy, not an alarm"
     );
 
-    d.tick(&host, &daemon, &NoSaveCommit).await;
+    d.tick(&host, &daemon).await;
     assert_eq!(
         daemon.submit_calls(),
         2,
@@ -64,7 +64,7 @@ async fn terminal_probe_releases_confirmed_absent() {
     }));
     let mut d = driver();
 
-    d.tick(&host, &daemon, &NoSaveCommit).await;
+    d.tick(&host, &daemon).await;
 
     assert!(host.released().contains(&tx), "locks released");
     assert!(!host.is_held(&tx), "tx left the held projection");
@@ -86,7 +86,7 @@ async fn missing_bytes_degrade_probe_to_alarm() {
     let daemon = StubDaemon::new();
     let mut d = driver();
 
-    d.tick(&host, &daemon, &NoSaveCommit).await;
+    d.tick(&host, &daemon).await;
 
     assert_eq!(daemon.submit_calls(), 0, "no bytes → no resubmit");
     assert_eq!(
@@ -111,7 +111,7 @@ async fn a_send_from_an_earlier_session_alarms_instead_of_resending() {
     let daemon = StubDaemon::new();
     let mut d = driver();
 
-    d.tick(&host, &daemon, &NoSaveCommit).await;
+    d.tick(&host, &daemon).await;
 
     assert_eq!(
         daemon.submit_calls(),
@@ -124,6 +124,8 @@ async fn a_send_from_an_earlier_session_alarms_instead_of_resending() {
     );
     assert_eq!(
         host.held_send_facts()
+            .await
+            .expect("the stub answers")
             .iter()
             .find(|fact| fact.tx_hash == tx)
             .map(|fact| fact.latched),
@@ -138,7 +140,7 @@ async fn a_send_from_an_earlier_session_alarms_instead_of_resending() {
     assert!(host.released().is_empty());
 
     // Edge-triggered: a second tick does not alarm again.
-    d.tick(&host, &daemon, &NoSaveCommit).await;
+    d.tick(&host, &daemon).await;
     assert_eq!(alarm_reasons(&host.events()).len(), 1);
     assert_eq!(daemon.submit_calls(), 0);
 }
@@ -155,19 +157,21 @@ async fn a_resend_returns_the_send_to_the_automatic_rung() {
     let daemon = StubDaemon::new();
     let mut d = driver();
 
-    d.tick(&host, &daemon, &NoSaveCommit).await;
+    d.tick(&host, &daemon).await;
     assert_eq!(daemon.submit_calls(), 0);
 
     host.adopt_into_session(tx);
     assert_eq!(
         host.held_send_facts()
+            .await
+            .expect("the stub answers")
             .iter()
             .find(|fact| fact.tx_hash == tx)
             .map(|fact| fact.latched),
         Some(None),
         "the resend clears the alarm"
     );
-    d.tick(&host, &daemon, &NoSaveCommit).await;
+    d.tick(&host, &daemon).await;
     assert_eq!(daemon.submit_calls(), 1, "rung 1 runs for an adopted send");
 }
 
@@ -182,7 +186,7 @@ async fn missing_bytes_outrank_an_earlier_session() {
     let daemon = StubDaemon::new();
     let mut d = driver();
 
-    d.tick(&host, &daemon, &NoSaveCommit).await;
+    d.tick(&host, &daemon).await;
 
     assert_eq!(daemon.submit_calls(), 0);
     assert_eq!(
@@ -206,7 +210,7 @@ async fn a_reported_resend_replaces_the_overdue_sight() {
         relay: Publication::Overdue,
     }));
     let mut d = driver();
-    d.tick(&host, &daemon, &NoSaveCommit).await;
+    d.tick(&host, &daemon).await;
     assert_eq!(
         alarm_reasons(&host.events()),
         vec![WatchdogAlarmReason::HeldOverdue]
@@ -216,21 +220,25 @@ async fn a_reported_resend_replaces_the_overdue_sight() {
     host.adopt_into_session(tx);
     let held = host
         .held_submits()
+        .await
+        .expect("the stub answers")
         .into_iter()
         .find(|row| row.tx_hash == tx)
         .expect("still held");
-    let recorded = d.apply_reported_verdict(
-        &host,
-        &NoSaveCommit,
-        held,
-        TxSubmitOutcome::AlreadyInPool {
-            hash: tx,
-            relay: Publication::Public,
-        },
-    );
+    let recorded = d
+        .apply_reported_verdict(
+            &host,
+            held,
+            TxSubmitOutcome::AlreadyInPool {
+                hash: tx,
+                relay: Publication::Public,
+            },
+        )
+        .await
+        .expect("the ledger owner runs");
     assert!(matches!(recorded, ReportedVerdict::Continued));
 
-    d.tick(&host, &daemon, &NoSaveCommit).await;
+    d.tick(&host, &daemon).await;
     assert_eq!(
         daemon.submit_calls(),
         2,
@@ -254,14 +262,16 @@ async fn a_resend_refused_stale_keeps_the_locks_and_stops_resubmits() {
         .with_held(held(1, 1_000))
         .with_bytes(tx, vec![0xAB; 8]);
     let mut d = driver();
-    let recorded = d.apply_reported_verdict(
-        &host,
-        &NoSaveCommit,
-        held(1, 1_000),
-        TxSubmitOutcome::Rejected {
-            cause: Rejection::StaleRoot,
-        },
-    );
+    let recorded = d
+        .apply_reported_verdict(
+            &host,
+            held(1, 1_000),
+            TxSubmitOutcome::Rejected {
+                cause: Rejection::StaleRoot,
+            },
+        )
+        .await
+        .expect("the ledger owner runs");
     assert!(matches!(recorded, ReportedVerdict::Unrecorded));
     assert!(host.released().is_empty());
     assert!(host.resubmits_are_stopped(&tx));
@@ -280,7 +290,10 @@ async fn a_resend_the_daemon_queues_answers_queued() {
         .with_bytes(tx, vec![0xAB; 8]);
     let mut d = driver();
     let outcome = TxSubmitOutcome::Queued { hash: tx };
-    let recorded = d.apply_reported_verdict(&host, &NoSaveCommit, held(1, 1_000), outcome.clone());
+    let recorded = d
+        .apply_reported_verdict(&host, held(1, 1_000), outcome.clone())
+        .await
+        .expect("the ledger owner runs");
     let receipt = crate::engine::held_sends::resend_answer(tx, outcome, &recorded)
         .expect("a queued offer is delivered");
     assert_eq!(
@@ -324,14 +337,14 @@ async fn a_queued_probe_changes_nothing_and_is_asked_again() {
 
     for nth in 1..=2u64 {
         host.set_synced(1_000 + CEILING + nth);
-        d.tick(&host, &daemon, &NoSaveCommit).await;
+        d.tick(&host, &daemon).await;
         assert_eq!(
             daemon.submit_calls(),
             usize::try_from(nth).expect("small"),
             "each tick offers the same bytes"
         );
         assert_eq!(
-            host.held_submits(),
+            host.held_submits().await.expect("the stub answers"),
             vec![held(1, 1_000)],
             "the baseline and the sight stand"
         );
@@ -345,7 +358,7 @@ async fn a_queued_probe_changes_nothing_and_is_asked_again() {
     );
 
     host.set_synced(1_000 + CEILING + 3);
-    d.tick(&host, &daemon, &NoSaveCommit).await;
+    d.tick(&host, &daemon).await;
     assert_eq!(
         traces().last(),
         Some(&WatchdogProbeOutcome::InPool(Publication::Public)),

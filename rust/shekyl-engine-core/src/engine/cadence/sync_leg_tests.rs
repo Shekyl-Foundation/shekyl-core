@@ -94,7 +94,14 @@ impl Rig {
     }
 
     async fn wallet_count(&self) -> u64 {
-        scanned_count(self.engine.read().await.synced_height()).to_raw()
+        let synced = self
+            .engine
+            .read()
+            .await
+            .synced_height()
+            .await
+            .expect("the ledger owner runs while the wallet is open");
+        scanned_count(synced).to_raw()
     }
 
     /// Stop the leg as a close does: its pass cancelled, the runner gone.
@@ -375,7 +382,7 @@ async fn the_progress_read_answers_during_a_pass() {
 
     let read = tokio::time::timeout(Duration::from_secs(5), async {
         let engine = rig.engine.read().await;
-        let wallet = scanned_count(engine.synced_height());
+        let wallet = scanned_count(engine.synced_height().await.expect("the owner runs"));
         let daemon = shekyl_rpc_client::Rpc::get_height(&engine.daemon).await;
         (wallet, daemon)
     })
@@ -433,7 +440,7 @@ async fn a_close_mid_pass_keeps_every_finished_chunk() {
         OpenedEngine::Loaded(engine) => engine,
         OpenedEngine::Restored { wallet, .. } => wallet,
     };
-    let kept = scanned_count(reopened.synced_height()).to_raw();
+    let kept = scanned_count(reopened.synced_height().await.expect("the owner runs")).to_raw();
     assert!(
         kept >= chunk,
         "the first chunk was saved before the second was fetched: kept {kept} of {chunk}"
@@ -512,7 +519,7 @@ async fn a_rescan_after_the_gate_refuses_the_read_until_it_is_back_at_the_tip() 
         .await
         .expect("at the tip, the gate passes");
     assert!(
-        pass.check(&*rig.engine.read().await).is_ok(),
+        pass.check(&*rig.engine.read().await).await.is_ok(),
         "no reset since the gate"
     );
 
@@ -524,7 +531,7 @@ async fn a_rescan_after_the_gate_refuses_the_read_until_it_is_back_at_the_tip() 
         .expect("the reset");
     rig.advance(COUNT).await;
     within("the scan back being under way", scan_back.reached()).await;
-    match pass.check(&*rig.engine.read().await) {
+    match pass.check(&*rig.engine.read().await).await {
         Err(TipRefusal::Behind {
             wallet_height,
             node_height,
@@ -548,7 +555,7 @@ async fn a_rescan_after_the_gate_refuses_the_read_until_it_is_back_at_the_tip() 
     })
     .await;
     assert!(
-        pass.check(&*rig.engine.read().await).is_ok(),
+        pass.check(&*rig.engine.read().await).await.is_ok(),
         "back at the tip the gate passed at"
     );
     rig.stop_leg().await;

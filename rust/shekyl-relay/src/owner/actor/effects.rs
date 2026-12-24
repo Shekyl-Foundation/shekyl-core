@@ -7,39 +7,114 @@
 //!
 //! The task decides when. This is the work of one effect.
 
-use std::ops::ControlFlow;
+use std::collections::HashMap;
 
-use shekyl_levin::{fragmented_notify, NewTransactions, PortableMap, NOTIFY_NEW_TRANSACTIONS};
-use shekyl_p2p_session::{Established, Message};
+use shekyl_levin::{NewTransactions, StemTransaction};
+use shekyl_p2p_session::{EncodedNotice, Established, Notice, Pacing};
 use shekyl_relay_privacy::schedule::Millis;
 use shekyl_relay_privacy::stem_map::ConnectionId;
 use shekyl_timing_engine::Clock;
 
-use super::{Actor, Pending};
+use super::Actor;
 use crate::driver::Effect;
-use crate::graph::{OriginVerdict, RelayCarrier, RelayDispatch, RelayPlan, TxBlob};
-use crate::noise_queue::{CarrierOutcome, CarrierToken};
+use crate::graph::{EmbargoWork, OriginVerdict, Relay, RelayDispatch, RelayPlan, StemWork, TxBlob};
+use crate::noise_queue::{CarrierLink, CarrierOutcome, CarrierToken, Unsent, LONGEST_RUN, WINDOW};
 use crate::stem_watch::TxId;
 
-/// Why a stem fell back to fluff after its retry: the inherited
-/// retry-then-fluff, the designed path. None is a fault. A node with no
-/// outbound session takes it for every stem it holds, so it is a debug line.
+/// One stem notice (2019) for `blob`, encoded. `None` when it does not
+/// encode; the line does not name the transaction.
+fn stem_notice(blob: &TxBlob) -> Option<EncodedNotice> {
+    let notice = Notice::StemTransaction(StemTransaction { tx: blob.to_vec() });
+    match notice.encode() {
+        Ok(encoded) => Some(encoded),
+        Err(err) => {
+            tracing::debug!(%err, "a stem notice did not encode");
+            None
+        }
+    }
+}
+
+/// The sessions and the zone's waiting stems as the carrier's lanes reach
+/// them: the next stem waiting for a lane's peer, in the zone's order,
+/// sent one window at a time by the session's paced send, and the
+/// session's dummy.
+struct Wire<'a> {
+    sessions: &'a HashMap<ConnectionId, Established>,
+    zone: &'a mut Relay,
+    /// The stems the lanes hold, by token.
+    flights: &'a mut HashMap<u64, StemWork>,
+    next_token: &'a mut u64,
+    channel: usize,
+}
+
+impl Wire<'_> {
+    /// Timestamp and size only: the realised cadence is read from these
+    /// lines (`DAEMON_RELAY_PRIVACY.md` §97); whether a window carried a
+    /// stem or a dummy is not written down.
+    fn written(&self) {
+        tracing::debug!(
+            channel = self.channel,
+            bytes = WINDOW.bytes(),
+            "a carrier window was written"
+        );
+    }
+}
+
+impl CarrierLink for Wire<'_> {
+    type Flight = Pacing;
+
+    fn open(&mut self, peer: ConnectionId) -> Option<(Pacing, CarrierToken)> {
+        let stem = self.zone.next_waiting(peer)?;
+        // A notice the lane cannot carry at all leaves the queue, so it
+        // does not stand in front of the others. It waits under its
+        // embargo alone.
+        let carried = stem_notice(&stem.blob)
+            .filter(|encoded| WINDOW.windows_for(encoded.len()) <= LONGEST_RUN);
+        let Some(encoded) = carried else {
+            self.zone.leave_lane(&stem.tx);
+            return None;
+        };
+        let flight = self.sessions.get(&peer)?.pace(&encoded).ok()?;
+        self.zone.lane_took(peer, &stem.tx);
+        let token = *self.next_token;
+        *self.next_token = self.next_token.wrapping_add(1);
+        self.flights.insert(token, stem);
+        Some((flight, CarrierToken(token)))
+    }
+
+    fn send_next(&mut self, flight: &mut Pacing) -> Result<bool, Unsent> {
+        flight.send_next(WINDOW).map_err(|_refused| Unsent)?;
+        self.written();
+        Ok(flight.done())
+    }
+
+    fn send_dummy(&mut self, peer: ConnectionId) -> Result<(), Unsent> {
+        self.sessions
+            .get(&peer)
+            .ok_or(Unsent)?
+            .send_dummy(WINDOW)
+            .map_err(|_refused| Unsent)?;
+        self.written();
+        Ok(())
+    }
+}
+
+/// Why a batch fluffed where it might have stemmed: the designed path.
+/// Neither is a fault. A node with no outbound session takes it for every
+/// stem it holds, so it is a debug line.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum StemFallback {
     /// No outbound session is a stem successor, after the refresh.
     NoSuccessor,
-    /// The refresh turned the epoch to fluff.
+    /// The epoch fluffs.
     EpochFluffs,
-    /// The successor's session was gone when it was written, twice.
-    WriteFailed,
 }
 
 impl StemFallback {
     const fn reason(self) -> &'static str {
         match self {
             Self::NoSuccessor => "no outbound session to stem to",
-            Self::EpochFluffs => "the epoch turned to fluff",
-            Self::WriteFailed => "the stem successor's session was closing",
+            Self::EpochFluffs => "the epoch fluffs",
         }
     }
 }
@@ -48,7 +123,7 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
     pub(super) fn apply(&mut self, effect: Effect) {
         match effect {
             Effect::Fluff { peer, blobs } => {
-                if self.send_batch(peer, &blobs, true) {
+                if self.send_fluff(peer, &blobs) {
                     tracing::debug!(
                         ?peer,
                         count = blobs.len(),
@@ -62,113 +137,115 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
             // The log never names a stem's successor or its transactions
             // (`RPC_CHANNEL.md` §6.4, RT-O9.3): it sits on disk, at any
             // level a runtime option may raise.
-            //
-            // The zone armed nothing when it asked for this stem. The write
-            // commits it; a write that did not land is the zone's rejection.
             Effect::Stem { stem } => {
                 let now = self.now();
-                if self.send_batch(stem.peer, std::slice::from_ref(&stem.blob), false) {
-                    tracing::debug!("a reshape stem was written");
-                    self.driver
-                        .zone_mut()
-                        .commit_stem(&stem, now, &mut *self.rng);
-                } else {
-                    tracing::debug!("a reshape stem was not written");
-                    if let ControlFlow::Break(()) =
-                        self.driver
-                            .zone_mut()
-                            .reject_stem(&stem, now, &mut *self.rng)
-                    {
-                        tracing::debug!(
-                            "fluffing what could not stem: {}",
-                            StemFallback::WriteFailed.reason()
-                        );
-                        self.fluff_and_record(
-                            &[(stem.tx, TxBlob::clone(&stem.blob))],
-                            stem.source,
-                            now,
-                        );
-                    }
-                }
+                self.send_stem(&stem, now);
             }
-            Effect::Published { txs } => {
-                for tx in &txs {
-                    self.pool.shown(tx);
-                }
-            }
-            Effect::NoiseSend { channel, peer } => {
-                // `take_for_send` hands back the same window until a
-                // resolution: `sent` advances one fragment, `failed` restarts
-                // the channel so a partly sent message is never finished to
-                // a different successor.
-                let Some(queue) = self.noise.as_mut() else {
-                    debug_assert!(false, "NoiseSend on a zone with no carrier");
-                    return;
-                };
-                let Some(send) = queue.take_for_send(channel, peer) else {
-                    return;
-                };
-                let written = self
-                    .sessions
-                    .get(&peer)
-                    .is_some_and(|session: &Established| session.send_window(send.bytes()).is_ok());
-                if written {
-                    // Timestamp and size only: the realised cadence is read
-                    // from these lines (`DAEMON_RELAY_PRIVACY.md` §97); whether
-                    // a window carried a stem or a dummy is not written down.
-                    tracing::debug!(
-                        channel,
-                        ?peer,
-                        bytes = send.bytes().len(),
-                        "a carrier window was written"
-                    );
-                    send.sent(queue);
-                } else {
-                    send.failed(queue);
-                }
-            }
-            Effect::NoiseUnbind { channel } => {
-                let Some(queue) = self.noise.as_mut() else {
-                    debug_assert!(false, "NoiseUnbind on a zone with no carrier");
-                    return;
-                };
-                queue.unbind(channel);
-            }
+            Effect::Published { txs } => self.published(&txs),
+            Effect::NoiseSend { channel, peer } => self.carrier_due(channel, Some(peer)),
+            Effect::NoiseUnbind { channel } => self.carrier_due(channel, None),
         }
     }
 
-    /// A carrier verdict: the last window of a held message went out, or
-    /// the carrier dropped it. The pool is told only now, when the send is
-    /// known to have been made and the successor is known (§3.1d).
+    /// One scheduled tick of a carrier channel: the lane sends a window to
+    /// the peer the channel is bound to, which during a grace is not the
+    /// peer its slot names. A free lane takes the next stem waiting for
+    /// its peer, in the zone's order.
+    fn carrier_due(&mut self, channel: usize, slot: Option<ConnectionId>) {
+        let Some(lanes) = self.noise.as_mut() else {
+            debug_assert!(false, "a carrier tick on a zone with no carrier");
+            return;
+        };
+        let mut wire = Wire {
+            sessions: &self.sessions,
+            zone: self.driver.zone_mut(),
+            flights: &mut self.flights,
+            next_token: &mut self.next_token,
+            channel,
+        };
+        lanes.due(channel, slot, &mut wire);
+    }
+
+    /// The zone published `txs`: the pool shows them, and a lane still
+    /// carrying one has nothing left to report.
+    fn published(&mut self, txs: &[TxId]) {
+        for tx in txs {
+            self.pool.shown(tx);
+        }
+        self.flights.retain(|_, flight| !txs.contains(&flight.tx));
+    }
+
+    /// A carrier verdict: the last window of a lane's message went out, or
+    /// the lane dropped it. Sent is the zone's record, made only now, when
+    /// the send is known to have been made (§3.1d). Not sent is the zone's
+    /// wait, as for every stem that was not sent.
     pub(super) fn apply_verdict(&mut self, outcome: CarrierOutcome) {
         let CarrierToken(token) = outcome.token();
-        let Some(pending) = self.carrier_pending.remove(&token) else {
+        let Some(stem) = self.flights.remove(&token) else {
+            // The zone moved the transaction on while its lane carried it.
             tracing::debug!(token, "a carrier verdict named a token nothing holds");
             return;
         };
-        let one = [(pending.tx, pending.blob)];
-        if !outcome.was_sent() {
-            if pending.local {
-                // An origin the carrier dropped is held, neither shown nor
-                // fluffed (§92.5c).
-                let now = self.now();
-                self.driver.zone_mut().hold_origin(&one, now);
-                return;
-            }
-            // A forwarded stem the carrier dropped takes the failed-stem
-            // fallback: it fluffs, which is what moves it along.
-            tracing::debug!("the carrier discarded a forwarded stem; fluffing");
-            let now = self.now();
-            self.fluff_and_record(&one, pending.source, now);
-            return;
-        }
-        let Some(successor) = outcome.peer() else {
-            return;
-        };
         let now = self.now();
-        self.driver
-            .zone_mut()
-            .record_stem(&one, successor, pending.source, now, &mut *self.rng);
+        if outcome.was_sent() {
+            tracing::debug!("the carrier sent a stem's last window");
+            self.driver
+                .zone_mut()
+                .commit_stem(&stem, now, &mut *self.rng);
+        } else {
+            tracing::debug!("the carrier dropped a stem with its session");
+            let work = self.driver.zone_mut().lane_lost(&stem, now, &mut *self.rng);
+            self.waits(work, now);
+        }
+    }
+
+    /// Send one stem, and tell the zone how it went: sent, or not sent.
+    /// **Every stem leaves through here**, whatever asked for it: a
+    /// dispatch, a reshape, a held origin's first send.
+    ///
+    /// A transaction whose notice a lane is sending is committed to that
+    /// session until its last window, and the zone holds that: its fire
+    /// asks for no stem of it, and a second offer of it, which is not
+    /// written to a covered successor, is not queued again
+    /// ([`Relay::wait_stem`]).
+    fn send_stem(&mut self, stem: &StemWork, now: Millis) {
+        if self.write_stem(stem) {
+            tracing::debug!(
+                txs = measured_ids(&[(stem.tx, TxBlob::clone(&stem.blob))]).as_deref(),
+                "a stem was written"
+            );
+            self.driver
+                .zone_mut()
+                .commit_stem(stem, now, &mut *self.rng);
+        } else {
+            self.not_sent(stem, now);
+        }
+    }
+
+    /// `stem` was not sent. **The one place a stem that was not sent
+    /// goes**, whatever the cause: the zone holds it under its embargo
+    /// ([`Relay::wait_stem`]). What the zone hands back is the step a full
+    /// lane's newcomer takes at once.
+    fn not_sent(&mut self, stem: &StemWork, now: Millis) {
+        let work = self.driver.zone_mut().wait_stem(stem, now, &mut *self.rng);
+        self.waits(work, now);
+    }
+
+    /// Act on what the zone handed back for a stem that waits: nothing,
+    /// or the step a full queue's newcomer takes at once.
+    pub(super) fn waits(&mut self, work: EmbargoWork, now: Millis) {
+        let EmbargoWork { stems, published } = work;
+        if stems.is_empty() && published.is_empty() {
+            tracing::debug!("a stem was not sent; it waits under its embargo");
+        } else {
+            tracing::debug!("a stem was not sent and its lane's queue is full");
+        }
+        if !published.is_empty() {
+            self.published(&published);
+        }
+        for next in stems {
+            self.send_stem(&next, now);
+        }
     }
 
     /// Hold this node's own transactions and say why.
@@ -192,10 +269,13 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
         self.driver.zone_mut().hold_origin(txs, now);
     }
 
-    /// `dandelionpp_notify`: plan, then send on the carrier the plan names,
-    /// retry once over refreshed stems, and fluff what could not stem.
-    /// `now` is the clock as the caller read it for the arrival, as for
-    /// [`Self::fluff_and_record`].
+    /// Plan, then stem each transaction to the successor the plan names,
+    /// or fluff when the plan is to fluff. `now` is the clock as the caller
+    /// read it for the arrival, as for [`Self::fluff_and_record`].
+    ///
+    /// `local` is read by the plan and by nothing after it: a stem that
+    /// was not sent waits the same way whoever originated it, and no
+    /// second successor is tried here.
     pub(super) fn dispatch(
         &mut self,
         txs: &[(TxId, TxBlob)],
@@ -204,13 +284,13 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
         now: Millis,
     ) {
         let node_sync = *self.node_sync.borrow();
-        let RelayDispatch { plan, carrier } = self.driver.zone_mut().plan_dispatch_with_refresh(
+        let RelayDispatch { plan, .. } = self.driver.zone_mut().plan_dispatch_with_refresh(
             source,
             local,
             node_sync,
             &mut *self.rng,
         );
-        match plan {
+        let fallback = match plan {
             RelayPlan::AwaitSync => {
                 tracing::debug!("unsynchronised node originates no stem; the zone holds it");
                 self.driver.zone_mut().hold_origin(txs, now);
@@ -220,121 +300,24 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
                 self.hold_own_origin(txs, now);
                 return;
             }
-            RelayPlan::OwnEdge(destination) => {
-                if self.send_stem(destination, txs) {
-                    self.driver.zone_mut().record_stem(
-                        txs,
-                        destination,
+            // One notice a transaction: two in one would share a successor.
+            RelayPlan::OwnEdge(peer) | RelayPlan::Stem(peer) => {
+                for (tx, blob) in txs {
+                    let stem = StemWork {
+                        peer,
+                        tx: *tx,
+                        blob: TxBlob::clone(blob),
                         source,
-                        now,
-                        &mut *self.rng,
-                    );
-                    return;
+                    };
+                    self.send_stem(&stem, now);
                 }
-                tracing::debug!("the own-edge write failed; the origin is held");
-                self.driver.zone_mut().hold_origin(txs, now);
                 return;
             }
-            RelayPlan::Stem(_) | RelayPlan::NoRoute | RelayPlan::FluffEpoch => {}
-        }
-        let mut to_send: Vec<(TxId, TxBlob)> = txs.to_vec();
-        if let (RelayPlan::Stem(_), RelayCarrier::Noise { channel }) = (plan, carrier) {
-            // One transaction per carrier message: two in one would share
-            // a window, a slot and a successor. What the carrier refuses
-            // takes the ordinary stem below; the batch splits rather than
-            // failing whole, so one oversize transaction does not put its
-            // neighbours on the clear wire.
-            let mut refused = Vec::new();
-            for (tx, blob) in to_send {
-                if self
-                    .carrier_pending
-                    .values()
-                    .any(|pending| pending.tx == tx)
-                {
-                    // The carrier owns it; its verdict resolves it.
-                    continue;
-                }
-                let Some(framed) = self.frame_for_carrier(&blob) else {
-                    refused.push((tx, blob));
-                    continue;
-                };
-                let token = self.next_token;
-                self.next_token = self.next_token.wrapping_add(1);
-                // Recorded before enqueued: both sides own the token or
-                // neither does.
-                self.carrier_pending.insert(
-                    token,
-                    Pending {
-                        tx,
-                        blob: TxBlob::clone(&blob),
-                        source,
-                        local,
-                    },
-                );
-                let enqueued = self
-                    .noise
-                    .as_mut()
-                    .is_some_and(|queue| queue.enqueue(channel.get(), framed, CarrierToken(token)));
-                if !enqueued {
-                    self.carrier_pending.remove(&token);
-                    refused.push((tx, blob));
-                }
-            }
-            to_send = refused;
-            if to_send.is_empty() {
-                return;
-            }
-        }
-        if plan != RelayPlan::FluffEpoch {
-            if let RelayPlan::Stem(destination) = plan {
-                if self.send_stem(destination, &to_send) {
-                    self.driver.zone_mut().record_stem(
-                        &to_send,
-                        destination,
-                        source,
-                        now,
-                        &mut *self.rng,
-                    );
-                    return;
-                }
-            }
-            self.driver.zone_mut().update_stems(&mut *self.rng);
-            let retry = self
-                .driver
-                .zone_mut()
-                .plan_relay(source, local, node_sync, &mut *self.rng);
-            let fallback = match retry {
-                RelayPlan::AwaitSync => return,
-                RelayPlan::NoOwnEdge => {
-                    // The first plan answers this for every origin today. A
-                    // retry that reaches it takes the same hold, and never
-                    // fluffs on a link whose peer learns the address.
-                    self.hold_own_origin(&to_send, now);
-                    return;
-                }
-                RelayPlan::Stem(destination) | RelayPlan::OwnEdge(destination) => {
-                    if self.send_stem(destination, &to_send) {
-                        self.driver.zone_mut().record_stem(
-                            &to_send,
-                            destination,
-                            source,
-                            now,
-                            &mut *self.rng,
-                        );
-                        return;
-                    }
-                    StemFallback::WriteFailed
-                }
-                RelayPlan::NoRoute => StemFallback::NoSuccessor,
-                RelayPlan::FluffEpoch => StemFallback::EpochFluffs,
-            };
-            tracing::debug!(
-                count = to_send.len(),
-                "fluffing what could not stem: {}",
-                fallback.reason()
-            );
-        }
-        self.fluff_and_record(&to_send, source, now);
+            RelayPlan::NoRoute => StemFallback::NoSuccessor,
+            RelayPlan::FluffEpoch => StemFallback::EpochFluffs,
+        };
+        tracing::debug!(count = txs.len(), "fluffing: {}", fallback.reason());
+        self.fluff_and_record(txs, source, now);
     }
 
     /// The pool is told the transactions are shown, then the zone queues
@@ -371,56 +354,50 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
         }
     }
 
-    fn send_stem(&self, destination: ConnectionId, txs: &[(TxId, TxBlob)]) -> bool {
-        let blobs: Vec<TxBlob> = txs.iter().map(|(_, blob)| TxBlob::clone(blob)).collect();
-        let sent = self.send_batch(destination, &blobs, false);
-        if sent {
-            tracing::debug!(
-                count = txs.len(),
-                txs = measured_ids(txs).as_deref(),
-                "a stem was forwarded"
-            );
+    /// Write one stem notice (2019) whole on `stem.peer`'s session.
+    /// `false` when it was not sent.
+    ///
+    /// A peer the carrier sends to takes no stem here: its session holds
+    /// one unfinished stem notice, sent a window at a time by its lane, and
+    /// nothing carrying a transaction leaves a covered session outside a
+    /// window. Such a stem is not sent now, with or without a lane.
+    fn write_stem(&self, stem: &StemWork) -> bool {
+        if self.driver.zone().covered(stem.peer) {
+            return false;
         }
-        sent
+        let Some(session): Option<&Established> = self.sessions.get(&stem.peer) else {
+            return false;
+        };
+        let Some(encoded) = stem_notice(&stem.blob) else {
+            return false;
+        };
+        match session.send_encoded(&encoded) {
+            Ok(()) => true,
+            // A stem's successor is not named (§6.4).
+            Err(refused) => {
+                tracing::debug!(%refused, "a stem notice was not sent");
+                false
+            }
+        }
     }
 
-    /// One 2002 to `peer`, `fluff` as the batch's flag. `false` when the
-    /// session is not held or the write was refused.
-    fn send_batch(&self, peer: ConnectionId, blobs: &[TxBlob], fluff: bool) -> bool {
+    /// One fluff notice (2002) to `peer`. `false` when the session is not
+    /// held or the send was refused.
+    fn send_fluff(&self, peer: ConnectionId, blobs: &[TxBlob]) -> bool {
         let Some(session): Option<&Established> = self.sessions.get(&peer) else {
             return false;
         };
-        let message = Message::NewTransactions(NewTransactions {
+        let notice = Notice::NewTransactions(NewTransactions {
             txs: blobs.iter().map(|blob| blob.to_vec()).collect(),
             padding: Vec::new(),
-            dandelionpp_fluff: fluff,
         });
-        match session.send(&message) {
+        match session.send(&notice) {
             Ok(()) => true,
-            // A stem's successor is not named (§6.4); a fluff's peer is.
-            Err(refused) if fluff => {
+            Err(refused) => {
                 tracing::debug!(?peer, %refused, "a fluff batch was not sent");
                 false
             }
-            Err(refused) => {
-                tracing::debug!(%refused, "a stem batch was not sent");
-                false
-            }
         }
-    }
-
-    /// A stem as the carrier carries it: one 2002 with the one blob, cut
-    /// into the carrier's windows.
-    fn frame_for_carrier(&self, blob: &TxBlob) -> Option<Vec<u8>> {
-        let window = self.noise.as_ref()?.window();
-        let payload = NewTransactions {
-            txs: vec![blob.to_vec()],
-            padding: Vec::new(),
-            dandelionpp_fluff: false,
-        }
-        .store()
-        .ok()?;
-        fragmented_notify(window, NOTIFY_NEW_TRANSACTIONS, &payload).ok()
     }
 }
 

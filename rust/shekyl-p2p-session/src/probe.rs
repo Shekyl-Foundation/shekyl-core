@@ -1,0 +1,486 @@
+// Copyright (c) 2026, The Shekyl Foundation
+//
+// All rights reserved.
+// BSD-3-Clause
+
+//! One session's reader with no task around it (feature `harness`): the
+//! bytes a peer sent go in, and what the session makes of them comes out,
+//! one step at a time and with no runtime.
+//!
+//! The probe is the session's task with its waiting taken out. It reads
+//! through the session's own reader, takes the session's own decisions
+//! (`route`: what opens a session, the dispatch table, the end a refusal
+//! carries), registers requests through a real [`SessionHandle`] and holds
+//! a delivered message under a real [`Taken`]. What it leaves out is what
+//! a task does with a message once it is routed: no owner hears of it, no
+//! reply is written, no nonce is taken. So it answers one question, for
+//! bytes from anyone: what does the reader deliver, and how does the
+//! session close?
+//!
+//! The session's fuzz target drives it
+//! (`fuzz/fuzz_targets/fuzz_session_reader.rs`).
+
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use shekyl_levin::{PortableMap, TimedSyncRequest, TimedSyncResponse, TipCaps};
+use shekyl_link::{CellHeader, Charged, Message, MessageId, CELL_HEADER_LEN};
+use shekyl_transport_layer::{CloseCause, ConnectorId, DialEnd, SocketId};
+use tokio::sync::Semaphore;
+
+use crate::endpoint::Endpoint;
+use crate::handle::{Control, Request, RequestId, SendRefused, SessionHandle};
+use crate::handshake;
+use crate::layer::SESSION_QUEUE_DEPTH;
+use crate::link::{self, Link, Read, Refused, Unread};
+use crate::owners::Taken;
+use crate::route::{self, Phase, Route, Unrouted};
+use crate::Command;
+
+/// What the probe's handle and leases reach: a clock the probe moves, and
+/// a queue that takes every send or refuses every send.
+#[derive(Debug)]
+struct Bench {
+    now: Mutex<Duration>,
+    refuse: AtomicBool,
+    sent: AtomicUsize,
+    closed: Mutex<Option<CloseCause>>,
+}
+
+impl Control for Bench {
+    fn send(&self, _id: SocketId, _bytes: Vec<u8>) -> Result<(), SendRefused> {
+        if self.refuse.load(Ordering::Relaxed) {
+            return Err(SendRefused::QueueFull);
+        }
+        self.sent.fetch_add(1, Ordering::Relaxed);
+        Ok(())
+    }
+
+    fn close(&self, _id: SocketId, cause: CloseCause) {
+        self.closed
+            .lock()
+            .expect("the bench's close")
+            .get_or_insert(cause);
+    }
+
+    fn now(&self) -> Duration {
+        *self.now.lock().expect("the bench's clock")
+    }
+
+    fn held(&self, _command: Command, _held: Duration) {}
+}
+
+/// Where the probe's session stands.
+#[derive(Clone, Copy, Debug)]
+enum Stage {
+    /// Before the handshake.
+    Opening(Phase),
+    /// Established.
+    Open,
+    /// Closed, with its first end.
+    Closed(DialEnd),
+}
+
+/// A delivered message an owner would hold: what it was, and its lease.
+#[derive(Debug)]
+struct Held {
+    command: Command,
+    reply: bool,
+    bytes: u64,
+    _taken: Taken,
+}
+
+/// What one read did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Step {
+    /// The bytes given so far end inside a cell, or are used up.
+    More,
+    /// A delivered message is still held: nothing was read.
+    Held,
+    /// A whole message was delivered, and is held until
+    /// [`Probe::release`].
+    Delivered {
+        /// Its command.
+        command: Command,
+        /// Its id: the request it answers when a reply, the peer's own
+        /// otherwise.
+        id: u32,
+        /// Whether it answers a request the probe sent.
+        reply: bool,
+        /// Its payload's length.
+        bytes: u64,
+    },
+    /// The session is closed, with this end.
+    Closed(DialEnd),
+}
+
+/// One session's reader, driven by hand.
+pub struct Probe {
+    link: Arc<Link>,
+    bench: Arc<Bench>,
+    handle: SessionHandle,
+    unread: Unread,
+    stage: Stage,
+    connector: ConnectorId,
+    network_id: [u8; 16],
+    caps: TipCaps,
+    permits: Arc<Semaphore>,
+    held: Option<Held>,
+    /// The probe's own 1002 while its reply is awaited.
+    sync_asked: Option<MessageId>,
+    /// Whether the reader has taken a cell from the peer.
+    heard: bool,
+    /// Whether the close was the link layer's own.
+    link_closed: bool,
+}
+
+impl std::fmt::Debug for Probe {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Probe")
+            .field("stage", &self.stage)
+            .field("held", &self.held)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Probe {
+    fn open(endpoint: Endpoint, network_id: [u8; 16], caps: TipCaps, phase: Phase) -> Self {
+        let now = Duration::from_secs(1);
+        let bench = Arc::new(Bench {
+            now: Mutex::new(now),
+            refuse: AtomicBool::new(false),
+            sent: AtomicUsize::new(0),
+            closed: Mutex::new(None),
+        });
+        let link = Arc::new(Link::new(caps, now));
+        let id = SocketId::from_ffi(1).expect("one is an id");
+        let control: Arc<dyn Control> = Arc::clone(&bench) as Arc<dyn Control>;
+        let handle = SessionHandle::new(id, endpoint, control, Arc::clone(&link));
+        Self {
+            link,
+            bench,
+            handle,
+            unread: Unread::default(),
+            stage: Stage::Opening(phase),
+            connector: endpoint.connector(),
+            network_id,
+            caps,
+            permits: Arc::new(Semaphore::new(SESSION_QUEUE_DEPTH)),
+            held: None,
+            sync_asked: None,
+            heard: false,
+            link_closed: false,
+        }
+    }
+
+    /// A session this node accepted, on `network_id`, under the tip caps
+    /// `caps`: it waits for the peer's 1001.
+    #[must_use]
+    pub fn accepted(network_id: [u8; 16], caps: TipCaps) -> Self {
+        Self::open(Endpoint::TorInbound, network_id, caps, Phase::Accepted)
+    }
+
+    /// A session this node dialed: its 1001 is sent, under the id this
+    /// returns, and it waits for the reply.
+    ///
+    /// # Panics
+    /// A new session did not register its handshake.
+    #[must_use]
+    pub fn dialed(network_id: [u8; 16], caps: TipCaps) -> (Self, u32) {
+        let endpoint = Endpoint::Tor {
+            key: [7; 32],
+            port: 1,
+        };
+        let probe = Self::open(endpoint, network_id, caps, Phase::Dialing);
+        let now = probe.bench.now();
+        let id = probe
+            .link
+            .lock()
+            .ask(Command::Handshake, now)
+            .expect("a new session registers its handshake");
+        (probe, id.get())
+    }
+
+    /// Bytes the transport delivered. A closed session takes none.
+    pub fn push(&mut self, bytes: Vec<u8>) {
+        if !matches!(self.stage, Stage::Closed(_)) && !bytes.is_empty() {
+            self.unread.push(bytes);
+        }
+    }
+
+    /// Read until a message is whole, the bytes run out or the session
+    /// closes. Nothing is read while a delivered message is held.
+    ///
+    /// # Panics
+    /// When the reader breaks what the session relies on: bytes left
+    /// unread that hold a whole cell; a refusal as another framing after a
+    /// cell was read; a message the link layer admitted and the dispatch
+    /// table has no place for; a timed-sync reply the session did not
+    /// await.
+    pub fn read(&mut self) -> Step {
+        let phase = match self.stage {
+            Stage::Closed(end) => return Step::Closed(end),
+            Stage::Opening(phase) => phase,
+            Stage::Open => Phase::Accepted,
+        };
+        if self.held.is_some() {
+            return Step::Held;
+        }
+        let permit = Arc::clone(&self.permits)
+            .try_acquire_owned()
+            .expect("no message is held, so the permit is free");
+        let now = self.bench.now();
+        let before = self.unread.rest().len();
+        let read = {
+            let mut link = self.link.lock();
+            link.set_caps(self.caps);
+            link::read(&mut link, now, &mut self.unread)
+        };
+        let took = self.unread.rest().len() < before;
+        let heard_before = self.heard;
+        self.heard |= took;
+        match read {
+            Ok(Read::More) => {
+                self.nothing_whole_is_left();
+                Step::More
+            }
+            Err(refused) => {
+                if refused == Refused::NotThisWire {
+                    assert!(
+                        !heard_before && !took,
+                        "another framing is a session's first bytes only"
+                    );
+                }
+                self.link_closed = matches!(refused, Refused::Link(_));
+                self.close(route::refused_end(phase, self.connector, refused))
+            }
+            Ok(Read::Message(message, charge)) => {
+                let command = Command::from_wire(u32::from(message.command.get()))
+                    .expect("the link layer admits only the table's commands");
+                let reply = message.reply;
+                let id = message.id.get();
+                let bytes = u64::try_from(message.payload.len()).unwrap_or(u64::MAX);
+                assert_eq!(
+                    u64::from(charge.declared().get()),
+                    bytes,
+                    "a delivered message is what it declared"
+                );
+                if let Err(end) = self.take(phase, command, message) {
+                    return self.close(end);
+                }
+                let since = self.bench.now();
+                let control: Arc<dyn Control> = Arc::clone(&self.bench) as Arc<dyn Control>;
+                self.held = Some(Held {
+                    command,
+                    reply,
+                    bytes,
+                    _taken: Taken::lease(
+                        permit,
+                        charge,
+                        Arc::clone(&self.link),
+                        control,
+                        command,
+                        since,
+                    ),
+                });
+                Step::Delivered {
+                    command,
+                    id,
+                    reply,
+                    bytes,
+                }
+            }
+        }
+    }
+
+    /// What the session does with one whole message, up to the owner it
+    /// would go to.
+    fn take(&mut self, phase: Phase, command: Command, message: Message) -> Result<(), DialEnd> {
+        if let Stage::Opening(_) = self.stage {
+            if !route::opens(phase, command, message.reply) {
+                return Err(route::form_end(phase, self.connector));
+            }
+            match phase {
+                Phase::Accepted => {
+                    handshake::check_request(&message.payload, self.network_id, self.connector)?;
+                }
+                Phase::Dialing => {
+                    handshake::check_response(&message.payload, self.network_id, self.connector)?;
+                }
+            }
+            self.link.lock().receiver.establish();
+            self.stage = Stage::Open;
+            return Ok(());
+        }
+        match route::route(command, message) {
+            Ok(Route::TimedSyncRequest(_, payload)) => TimedSyncRequest::load(&payload)
+                .map(drop)
+                .map_err(|_| handshake::form_failure()),
+            Ok(Route::TimedSyncReply(id, payload)) => {
+                assert_eq!(
+                    self.sync_asked.take(),
+                    Some(id),
+                    "a timed-sync reply is delivered only for the request awaited"
+                );
+                TimedSyncResponse::load(&payload)
+                    .map(drop)
+                    .map_err(|_| handshake::form_failure())
+            }
+            Ok(
+                Route::Fluff(_)
+                | Route::Stem(_)
+                | Route::Complement(..)
+                | Route::Refill(..)
+                | Route::Sync(_),
+            ) => Ok(()),
+            Err(Unrouted::Payload) => Err(handshake::form_failure()),
+            Err(Unrouted::OffTable) => {
+                panic!("the link layer admitted {command:?} where the table has no place for it")
+            }
+        }
+    }
+
+    fn close(&mut self, end: DialEnd) -> Step {
+        self.stage = Stage::Closed(end);
+        Step::Closed(end)
+    }
+
+    /// A read that asks for more leaves less than one cell.
+    fn nothing_whole_is_left(&self) {
+        let rest = self.unread.rest();
+        if let Some(header) = rest.first_chunk::<CELL_HEADER_LEN>() {
+            let cell = CellHeader::decode(header)
+                .map(|header| usize::from(header.length().get()))
+                .expect("a header the reader did not refuse decodes");
+            assert!(cell > rest.len(), "a whole cell was left unread");
+        }
+    }
+
+    /// The owner lets the delivered message go: its charge is released
+    /// and the session reads again.
+    pub fn release(&mut self) {
+        self.held = None;
+    }
+
+    /// Time passes. A reply past its deadline closes the session; none is
+    /// late while a delivered message is held.
+    pub fn advance(&mut self, by: Duration) -> Option<DialEnd> {
+        let now = {
+            let mut now = self.bench.now.lock().expect("the bench's clock");
+            *now = now.saturating_add(by);
+            *now
+        };
+        let phase = match self.stage {
+            Stage::Closed(_) => return None,
+            Stage::Opening(phase) => phase,
+            Stage::Open => Phase::Accepted,
+        };
+        let expired = {
+            let mut link = self.link.lock();
+            let due = link.receiver.next_deadline().is_some_and(|by| by <= now);
+            if due {
+                link.receiver.expire(now)
+            } else {
+                Ok(())
+            }
+        };
+        let close = expired.err()?;
+        self.link_closed = true;
+        let end = route::refused_end(phase, self.connector, Refused::Link(close));
+        self.close(end);
+        Some(end)
+    }
+
+    /// An owner sends `request` on the established session.
+    ///
+    /// # Errors
+    /// As [`SessionHandle::request`]; [`SendRefused::Closed`] before the
+    /// handshake is done and after a close.
+    pub fn request(&mut self, request: &Request) -> Result<RequestId, SendRefused> {
+        match self.stage {
+            Stage::Open => self.handle.request(request),
+            Stage::Opening(_) | Stage::Closed(_) => Err(SendRefused::Closed),
+        }
+    }
+
+    /// The session sends its own 1002, unless one is unanswered, the
+    /// session is not established or the queue refuses it. The id it went
+    /// under.
+    pub fn timed_sync(&mut self) -> Option<u32> {
+        if !matches!(self.stage, Stage::Open) || self.sync_asked.is_some() {
+            return None;
+        }
+        let now = self.bench.now();
+        let mut link = self.link.lock();
+        let id = link.ask(Command::TimedSync, now).ok()?;
+        if self.bench.send(self.handle.id(), Vec::new()).is_err() {
+            link.receiver.withdraw(id);
+            return None;
+        }
+        self.sync_asked = Some(id);
+        Some(id.get())
+    }
+
+    /// The node's tip moved: the session reads under `caps` from the next
+    /// cell it parses.
+    pub fn set_tip_caps(&mut self, caps: TipCaps) {
+        self.caps = caps;
+    }
+
+    /// Whether the queue refuses every send from here on.
+    pub fn refuse_sends(&mut self, refuse: bool) {
+        self.bench.refuse.store(refuse, Ordering::Relaxed);
+    }
+
+    /// What the session's receive side holds charged.
+    #[must_use]
+    pub fn charged(&self) -> Charged {
+        self.link.lock().receiver.charged()
+    }
+
+    /// The delivered message that is held: whether it is a reply, and its
+    /// bytes.
+    #[must_use]
+    pub fn held(&self) -> Option<(Command, bool, u64)> {
+        self.held
+            .as_ref()
+            .map(|held| (held.command, held.reply, held.bytes))
+    }
+
+    /// The end the session closed with.
+    #[must_use]
+    pub const fn closed(&self) -> Option<DialEnd> {
+        match self.stage {
+            Stage::Closed(end) => Some(end),
+            Stage::Opening(_) | Stage::Open => None,
+        }
+    }
+
+    /// Whether the session closed by the link layer's own close: a cell or
+    /// a message it refuses, or a deadline. The receive side then holds
+    /// nothing but what an owner still holds.
+    #[must_use]
+    pub const fn link_closed(&self) -> bool {
+        self.link_closed
+    }
+
+    /// Whether the handshake is done and the session is open.
+    #[must_use]
+    pub const fn is_established(&self) -> bool {
+        matches!(self.stage, Stage::Open)
+    }
+
+    /// Whether another request of `command` has room on the session.
+    #[must_use]
+    pub fn has_room(&self, command: Command) -> bool {
+        self.handle.has_room(command)
+    }
+
+    /// The first deadline of the session's link, as time since the probe
+    /// opened counts it.
+    #[must_use]
+    pub fn next_deadline(&self) -> Option<Duration> {
+        self.link.lock().receiver.next_deadline()
+    }
+}

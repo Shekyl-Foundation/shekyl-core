@@ -2220,9 +2220,11 @@ a demonstrated operator recovery need returns it as a ruled capability.
   condition. A service takes no `data-dir` (Rick, 2026-12-11): its data
   directory is always `<network>` in this home, so its clients find its
   console where the daemon's own paths put it.
-- **The channel listener is off by default (Rick, 2026-11-14).**
-  `rpc-listen` is `none` unless the operator gives it: no channel port is
-  ruled. A service always publishes its machine-wide rendezvous (§7.1;
+- **The channel listener's default follows how the node runs (Rick,
+  2026-11-14; RT-W12 D7).** A node run as its owner has none: its
+  `rpc-listen` is `none` unless the operator gives it, and its owner uses
+  the socket. A service listens on loopback at its network's channel
+  port. A service always publishes its machine-wide rendezvous (§7.1;
   Rick, 2026-11-17, amending 2026-11-14's "only when it listens on the
   channel"): when it listens on the channel the record names the address
   loopback reaches (a wildcard by its family's loopback address) and its

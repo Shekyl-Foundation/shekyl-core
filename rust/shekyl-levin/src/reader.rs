@@ -121,12 +121,10 @@ const _: () = assert!(RECEIVE_BUFFER_BEFORE_SESSION < receive_buffer_bytes(CAP_N
 ///
 /// Two kinds. This node's tip caps ([`TipCaps`]) follow its tip, and the
 /// session sets them from the same value it advertises its height from.
-/// An answer's cap is registered by the request it answers, **before**
-/// that request is sent, so the answer can never arrive ahead of its cap,
-/// and a delivered answer spends it. A send the queue refuses drops that
-/// registration ([`ReceiveCaps::hold_answer`]). With none registered, an answer
-/// command takes [`CAP_BEFORE_SESSION`], so an answer nobody asked for is
-/// refused at its header.
+/// An answer's cap is registered by the request it answers
+/// ([`ReceiveCaps::await_answer`]), and a delivered answer spends it. With
+/// none registered, an answer command takes [`CAP_BEFORE_SESSION`], so an
+/// answer nobody asked for is refused at its header.
 ///
 /// The two answer commands hold their caps differently, as their askers
 /// hold their requests:
@@ -187,34 +185,13 @@ impl ReceiveCaps {
         self.state().tip = tip;
     }
 
-    /// Register `cap` for `answer` and keep it. A send that may be refused
-    /// uses [`Self::hold_answer`], whose drop undoes the registration.
+    /// Register `cap` for `answer`. A body request replaces the one
+    /// awaited before it (type docs).
     pub fn await_answer(&self, answer: AnswerCommand, cap: u64) {
-        self.hold_answer(answer, cap).keep();
-    }
-
-    /// Register `cap` for `answer` before the request is queued, so the
-    /// answer cannot arrive ahead of its cap. A body request replaces the
-    /// one awaited before it (type docs). Drop the hold when the queue
-    /// refuses the bytes: the registration is undone if it is still the
-    /// one in force. [`AnswerHold::keep`] leaves it once the bytes are
-    /// queued.
-    #[must_use = "drop undoes the registration; call keep() once the send is queued"]
-    pub fn hold_answer(&self, answer: AnswerCommand, cap: u64) -> AnswerHold {
         let mut state = self.state();
-        let kind = match answer {
-            AnswerCommand::Bodies => HoldKind::Bodies {
-                installed: cap,
-                previous: state.bodies.replace(cap),
-            },
-            AnswerCommand::BundleBodies => {
-                state.bundle_bodies.push_back(cap);
-                HoldKind::Bundle { installed: cap }
-            }
-        };
-        AnswerHold {
-            caps: self.clone(),
-            kind: Some(kind),
+        match answer {
+            AnswerCommand::Bodies => state.bodies = Some(cap),
+            AnswerCommand::BundleBodies => state.bundle_bodies.push_back(cap),
         }
     }
 
@@ -236,62 +213,6 @@ impl ReceiveCaps {
             AnswerCommand::Bodies => state.bodies = None,
             AnswerCommand::BundleBodies => {
                 state.bundle_bodies.pop_front();
-            }
-        }
-    }
-}
-
-/// What [`ReceiveCaps::hold_answer`] installed, and what a body request
-/// displaced. Private: the hold is the only way to undo it.
-enum HoldKind {
-    /// The body slot, and the cap it replaced.
-    Bodies {
-        installed: u64,
-        previous: Option<u64>,
-    },
-    /// One bundle-body cap, appended.
-    Bundle { installed: u64 },
-}
-
-/// A cap registered for a request that has not been queued yet.
-///
-/// Drop undoes the registration when it is still the one in force: the
-/// body slot is restored to the cap the hold replaced, and a bundle-body
-/// cap is popped only while it is still the newest. An answer that arrived
-/// in the window has already spent the slot, and a later request has
-/// replaced it; neither is put back.
-#[must_use = "drop undoes the registration; call keep() once the send is queued"]
-pub struct AnswerHold {
-    caps: ReceiveCaps,
-    kind: Option<HoldKind>,
-}
-
-impl AnswerHold {
-    /// The bytes were queued. The cap stays.
-    pub fn keep(mut self) {
-        self.kind = None;
-    }
-}
-
-impl Drop for AnswerHold {
-    fn drop(&mut self) {
-        let Some(kind) = self.kind.take() else {
-            return;
-        };
-        let mut state = self.caps.state();
-        match kind {
-            HoldKind::Bodies {
-                installed,
-                previous,
-            } => {
-                if state.bodies == Some(installed) {
-                    state.bodies = previous;
-                }
-            }
-            HoldKind::Bundle { installed } => {
-                if state.bundle_bodies.back() == Some(&installed) {
-                    state.bundle_bodies.pop_back();
-                }
             }
         }
     }

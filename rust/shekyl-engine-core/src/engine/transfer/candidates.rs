@@ -8,20 +8,22 @@
 //!
 //! Each output is classified once by the one classifier
 //! ([`shekyl_engine_state::TransferDetails::state`], A17) at the build's
-//! horizon, the same horizon its reference block was bound from. The tree
-//! gate is applied after the classifier: an output spendable by the rule is
-//! a candidate when the wallet's tree has reached the reference and can
-//! serve that output's path, and money waiting on the rebuild otherwise. Outputs reserved by other built,
-//! unsubmitted sends are skipped: they are spendable money already promised.
+//! horizon, the same horizon its reference block was bound from, by the
+//! ledger owner ([`super::super::ledger_spend`]). The tree gate is applied
+//! after the classifier: an output spendable by the rule is a candidate when
+//! the wallet's tree has reached the reference and can serve that output's
+//! path, and money waiting on the rebuild otherwise. Outputs reserved by
+//! other built, unsubmitted sends are skipped here, under the pending-tx
+//! lock: they are spendable money already promised.
 
 use std::collections::HashSet;
 
-use shekyl_engine_state::{OutputState, SpendHorizon, WalletLedger};
+use shekyl_engine_state::SpendHorizon;
 use shekyl_types::BlockHeight;
 
 use super::super::error::SendError;
+use super::super::ledger_spend::{SpendClass, SpendFact};
 use super::super::output_selector::OutputCandidate;
-use super::support::TreeSpendGate;
 use super::types::OutputId;
 
 /// The wallet's outputs at one horizon, as a build sees them. Amounts are
@@ -43,40 +45,34 @@ pub(super) struct CandidatePartition {
 }
 
 impl CandidatePartition {
-    /// Classify `wallet`'s outputs at `horizon`, skipping those `reserved`
-    /// by other builds, with the tree gate applied to the spendable ones.
-    pub fn of(
-        wallet: &WalletLedger,
-        horizon: SpendHorizon,
-        tree_gate: &TreeSpendGate,
-        reserved: &HashSet<OutputId>,
-    ) -> Self {
-        let locks = wallet.spend_locks();
+    /// Partition the outputs the ledger owner classified at the build's
+    /// horizon ([`spend_facts_of`](super::super::ledger_spend::spend_facts_of)),
+    /// skipping those `reserved` by other builds. A candidate's index is its
+    /// place in `outputs`: the selector picks places in this one answer,
+    /// and the build names its picks by global index before it reserves
+    /// them.
+    pub fn of(outputs: &[SpendFact], reserved: &HashSet<OutputId>) -> Self {
         let mut partition = Self::default();
-        for (index, td) in wallet.ledger.transfers().iter().enumerate() {
-            if reserved.contains(&index) {
+        for (index, fact) in outputs.iter().enumerate() {
+            if reserved.contains(&fact.gindex) {
                 continue;
             }
-            let amount = td.amount();
-            let raw = amount.to_raw();
-            match td.state(horizon, &locks) {
-                OutputState::Spendable => {
-                    // The gate asks whether the wallet's tree has reached
-                    // the horizon's reference, and whether it holds this
-                    // output's path: the balance's predicate.
-                    let covered = tree_gate.serves(horizon, td);
-                    if covered {
-                        partition.spendable_now = partition.spendable_now.saturating_add(raw);
-                        partition.candidates.push(OutputCandidate { index, amount });
-                    } else {
-                        partition.pending_rebuild = partition.pending_rebuild.saturating_add(raw);
-                    }
+            let raw = fact.amount.to_raw();
+            match fact.class {
+                SpendClass::Ready => {
+                    partition.spendable_now = partition.spendable_now.saturating_add(raw);
+                    partition.candidates.push(OutputCandidate {
+                        index,
+                        amount: fact.amount,
+                    });
                 }
-                OutputState::Incoming => {
+                SpendClass::Rebuilding => {
+                    partition.pending_rebuild = partition.pending_rebuild.saturating_add(raw);
+                }
+                SpendClass::Incoming { eligible } => {
                     partition.incoming_total = partition.incoming_total.saturating_add(raw);
-                    partition.incoming.push((td.eligible_height, raw));
+                    partition.incoming.push((eligible, raw));
                 }
-                OutputState::Spent | OutputState::Unspendable | OutputState::InFlight => {}
             }
         }
         partition

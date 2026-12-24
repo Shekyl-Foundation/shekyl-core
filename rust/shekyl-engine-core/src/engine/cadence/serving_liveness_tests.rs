@@ -340,6 +340,7 @@ async fn serving_liveness_leg_stops_a_stopped_personas_host_without_the_stake_en
     arc.read()
         .await
         .persist_stop(shekyl_types::PSlot::from_raw(3))
+        .await
         .expect("the stop is saved");
     stake.shutdown().await;
     assert!(
@@ -415,6 +416,7 @@ async fn serving_liveness_leg_ends_a_stopped_persona_still_on_the_slot() {
     arc.read()
         .await
         .persist_stop(shekyl_types::PSlot::from_raw(3))
+        .await
         .expect("the stop is saved");
     tick.send(()).expect("loop alive");
     let lane = arc.read().await.open_slots.serving.clone();

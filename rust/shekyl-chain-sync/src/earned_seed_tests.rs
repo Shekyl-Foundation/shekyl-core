@@ -57,7 +57,7 @@ fn headers_under_an_earned_seed_share_that_seeds_jobs() {
         let tip = view.tip().expect("main answers").expect("a tip");
         let drive = |sync: &mut Sync<u8, _>, event: Event<u8>| {
             let mut out = Vec::new();
-            sync.handle(event, &view, Instant::now(), &mut NoDraw, &mut out)
+            sync.step(event, &view, Instant::now(), &mut NoDraw, &mut out)
                 .expect("the view answers");
             out
         };

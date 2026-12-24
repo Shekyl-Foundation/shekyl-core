@@ -6,7 +6,7 @@
 //! Sync and async [`Engine`] refresh entry points.
 //!
 //! One `impl` — `start_refresh` / `spawn_refresh_producer` take the
-//! `LocalLedger` specialization (the M3b merge post-pass needs
+//! `LedgerHandle` specialization (the M3b merge post-pass needs
 //! `view_secret`; FOLLOWUPS P1). The synchronous `refresh` /
 //! `refresh_with` are test-only, in `sync_driver.rs`.
 
@@ -17,16 +17,14 @@ use tokio_util::sync::CancellationToken;
 use super::{RefreshHandle, RefreshOptions, RefreshPhase, RefreshProgress, SlotGuard};
 #[cfg(test)]
 use crate::engine::error::RefreshError;
-use crate::engine::local_ledger::LocalLedger;
+use crate::engine::ledger_owner::LedgerHandle;
 use crate::engine::signer::EngineSignerKind;
-#[cfg(test)]
-use crate::engine::traits::LedgerEngine;
 use crate::engine::traits::{DaemonEngine, RefreshEngine};
 use crate::engine::Engine;
 
 // `D: DaemonEngine` private-bound: see the rationale on the
 // `pub struct Engine` definition in `engine/mod.rs`.
-// Specialized to `LocalLedger` because both the async producer
+// Specialized to `LedgerHandle` because both the async producer
 // ([`super::task::run_refresh_task`]) and the sync
 // [`Engine::apply_scan_result`] merge need the M3b engine post-pass
 // under the merge guard (FOLLOWUPS P1). The snapshot read still
@@ -39,7 +37,7 @@ impl<
         E: crate::engine::traits::EconomicsEngine,
         R: RefreshEngine + crate::engine::scan_floor::ScanStartFloorProvider,
         P: crate::engine::traits::PendingTxEngine,
-    > Engine<S, D, LocalLedger, E, R, P>
+    > Engine<S, D, LedgerHandle, E, R, P>
 {
     /// Spawn an async refresh task and return a [`RefreshHandle`]
     /// for observing and controlling it.
@@ -116,7 +114,7 @@ impl<
         // accurate baseline rather than a misleading `height: 0`.
         let (slot, synced_height) = {
             let engine = self_arc.read().await;
-            (engine.scanner.slot(), engine.ledger.synced_height())
+            (engine.scanner.slot(), engine.ledger.synced_height().await?)
         };
         let slot_guard = slot.try_claim().ok_or(RefreshError::AlreadyRunning)?;
 

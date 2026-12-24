@@ -5,6 +5,15 @@ on a daemon/p2p cutover this series excludes (§2.9a). The C++ covert
 restructure (§2.1 stages 1–3) is not being pursued; stage 4 enablement is
 not startable. See §2.9 for the series, §3 for what has landed.
 
+> **UPDATE 2026-12-23 — the executor keeps no backlog.** With the session on
+> cells a lane holds the one stem notice in flight and takes the next from
+> the zone's waiting queue (`DAEMON_RELAY_PRIVACY.md` §12.12, §42.6, §42.7).
+> `NoiseQueues::enqueue`, its refusal over `MAX_FRAGMENTS` windows, the
+> restart of a run on a rebind (CV-1) and the test
+> `a_queued_message_survives_an_epoch_roll` are gone with it. The dated
+> sections below that name them are the record of the queue they were
+> written about.
+
 > **REOPENED 2026-11-15 — Tor-zone cover is this document's subject again.**
 > The 2026-09-12 update that took the Tor zone out of this carrier's scope
 > rested on [`TOR_COVER_POSTURE.md`](TOR_COVER_POSTURE.md) (TRC): operator
@@ -88,7 +97,7 @@ application SUPERSEDED 2026-09-12, TRC; **REOPENED 2026-11-15 (banner).**)* Ever
 | `Zone::covert_deadline` / `due_covert_channel` / `covert_deadline_at` / `covert_enabled` | same | complete |
 | `inherited::NOISE_CHANNELS` mirror | `shekyl-relay-privacy/src/params.rs` | pins the C++ constant |
 | `carrier::WINDOW_BYTES` / `MAX_FRAGMENTS` | `shekyl-relay-privacy/src/params/carrier.rs` | derived window and fragment cap; **not** inherited mirrors |
-| `NoiseQueues` | `shekyl-relay/src/noise_queue/mod.rs` | executor; `enqueue` refuses over `MAX_FRAGMENTS` windows |
+| `NoiseQueues` | `shekyl-relay/src/noise_queue/mod.rs` | executor: one lane a stem successor, holding the one notice in flight and no backlog; what waits is in the zone (`DAEMON_RELAY_PRIVACY.md` §12.12, §42.7) |
 | covert linkage instruments | `shekyl-relay-privacy/src/conformance/linkage.rs` | Q-11 Unit 2's substrate |
 
 **The Rust half already models the target architecture** and the C++ half does
