@@ -10,8 +10,10 @@
 //! [`NodeParts`].
 //!
 //! An install runs in this order, refusing, never repairing, at each step:
-//! it refuses unless elevated, and refuses an install directory anyone but
-//! the platform can write; it registers the service, with its quoted
+//! it refuses unless elevated, and refuses a link in the install path; an
+//! install directory that anyone but the platform can write is named in
+//! the report, and the install goes on (Rick, 2026-12-16); it registers
+//! the service, with its quoted
 //! command line, its virtual account, a restricted service SID, one
 //! required privilege, two restarts after a failure and a delayed automatic
 //! start,
