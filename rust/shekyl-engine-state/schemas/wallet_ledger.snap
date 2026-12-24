@@ -3527,6 +3527,10 @@
                                     {
                                       "name": "Abandoned",
                                       "ty": "UnitVariant"
+                                    },
+                                    {
+                                      "name": "OutOfView",
+                                      "ty": "UnitVariant"
                                     }
                                   ]
                                 }

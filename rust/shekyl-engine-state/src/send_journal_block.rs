@@ -32,7 +32,8 @@
 //! appended after the last variant, so old files read forward with no
 //! encoding migration. The discriminant-stability KAT below pins this;
 //! treat a KAT failure as a broken promise, not a snapshot to refresh.
-//! (`Abandoned` was the first such append, PR-SJ-3.)
+//! (`Abandoned` was the first such append, PR-SJ-3; `OutOfView` the
+//! second.)
 
 use std::collections::BTreeMap;
 
@@ -80,7 +81,12 @@ use crate::pending_post_block::end_date;
 /// own chain ([`SendEndRule`]), and that date is keyed on this height,
 /// never on the dispatch height. Strict-equality gating, pre-genesis, no
 /// migration: a version-7 wallet is restored from its seed.
-pub const SEND_JOURNAL_BLOCK_VERSION: u32 = 8;
+/// Version `9` (2026-12-23): appends [`SendState::OutOfView`], the state
+/// of a send none of whose coins the wallet's ledger holds any more. The
+/// append is encoding-additive (the discriminant KAT pins every
+/// earlier encoding). Strict-equality gating, pre-genesis, no migration:
+/// a version-8 wallet is restored from its seed.
+pub const SEND_JOURNAL_BLOCK_VERSION: u32 = 9;
 
 /// The wallet's own outputs that must not be spent again yet, keyed by
 /// `global_output_index`: for each, a transaction spending it is already
@@ -277,12 +283,14 @@ pub enum SendState {
     /// the tx never relayed (single-egress). Kept as failed-send
     /// history (rule 82).
     TerminalRejected,
-    /// The F14 locks were released without a confirmation: the tx is
-    /// presumed dead. Two entry points, both via
-    /// [`SendJournalBlock::mark_presumed_dead`] — the watchdog's
-    /// confirmed-absent horizon, and the reconciler's evidence-bound
-    /// release when the ledger refutes the send outright
-    /// ([`crate::WalletLedger::reconcile_send_journal`] step 3).
+    /// The F14 locks were released without a confirmation, on evidence
+    /// that the send cannot confirm: the tx is presumed dead. Every entry
+    /// is [`SendJournalBlock::mark_presumed_dead`]: the watchdog's
+    /// terminal refusal of the bytes offered again, the reconciler's
+    /// release when another transaction spent a carried input
+    /// ([`crate::WalletLedger::reconcile_send_journal`] step 3), and the
+    /// end step once the send's end date is final. A send the wallet has
+    /// no evidence about is [`Self::OutOfView`], never this.
     /// **Display state** (P3-1/P3-4): keys and the I-2 reference are
     /// retained; a late confirmation flips this to [`Self::Confirmed`]
     /// loudly.
@@ -299,6 +307,23 @@ pub enum SendState {
     /// `pending_tx_hashes` entry, this row **is** the I-2 live
     /// reference for the retained tx secret.
     Abandoned,
+    /// The wallet stopped watching the send with no evidence either way
+    /// (Rick, 2026-12-23). The ledger holds none of the coins the send
+    /// carried: a rescan began above the blocks that funded them, or a
+    /// reorg removed those blocks and the chain since has not returned
+    /// them. The wallet cannot match their key images, so it cannot see
+    /// whether the send was mined. One entry,
+    /// [`SendJournalBlock::mark_out_of_view`], from the reconciler's
+    /// step 3 ([`crate::WalletLedger::reconcile_send_journal`]).
+    ///
+    /// Not [`Self::PresumedDead`]: that state is evidence the send cannot
+    /// confirm, and this one is the absence of evidence. A user told such
+    /// a send never reached the chain may pay the recipient twice.
+    ///
+    /// The row locks nothing (the coins are not in the ledger) and keeps
+    /// its keys and I-2 reference. A confirmation the scan later sees
+    /// still flips it to [`Self::Confirmed`].
+    OutOfView,
 }
 
 impl SendState {
@@ -307,15 +332,15 @@ impl SendState {
     /// `abandon_send` migrates the pending set, the journal row is what
     /// keeps the secret from being collected as an orphan.
     ///
-    /// Distinct from [`Self::locks_carried_inputs`]: `PresumedDead` still
-    /// holds retention (keys / I-2) but never locks inputs — its
-    /// baseline was cleared by the release.
+    /// Distinct from [`Self::locks_carried_inputs`]: `PresumedDead` and
+    /// `OutOfView` still hold retention (keys / I-2) but never lock
+    /// inputs — their baseline was cleared by the release.
     #[must_use]
     pub const fn holds_tx_key_retention(self) -> bool {
-        matches!(
-            self,
-            Self::Dispatched | Self::PresumedDead | Self::Abandoned
-        )
+        match self {
+            Self::Dispatched | Self::PresumedDead | Self::Abandoned | Self::OutOfView => true,
+            Self::Confirmed { .. } | Self::TerminalRejected => false,
+        }
     }
 
     /// Whether a row in this state locks the inputs it carried, given a
@@ -326,14 +351,23 @@ impl SendState {
     /// minus states that have deliberately released.
     #[must_use]
     pub const fn locks_carried_inputs(self) -> bool {
-        matches!(self, Self::Dispatched | Self::Abandoned)
+        match self {
+            Self::Dispatched | Self::Abandoned => true,
+            Self::Confirmed { .. }
+            | Self::TerminalRejected
+            | Self::PresumedDead
+            | Self::OutOfView => false,
+        }
     }
 
     /// Whether the user-authored abandon edge may fire from this state
-    /// (`Dispatched | PresumedDead → Abandoned`).
+    /// (`Dispatched | PresumedDead | OutOfView → Abandoned`).
     #[must_use]
     pub const fn is_abandonable(self) -> bool {
-        matches!(self, Self::Dispatched | Self::PresumedDead)
+        match self {
+            Self::Dispatched | Self::PresumedDead | Self::OutOfView => true,
+            Self::Confirmed { .. } | Self::TerminalRejected | Self::Abandoned => false,
+        }
     }
 }
 
@@ -760,7 +794,9 @@ impl SendJournalBlock {
     /// confirmed less than `reorg_margin` blocks deep, since a reorg past
     /// its block returns it to `Dispatched` ([`crate::WalletLedger::reconcile_send_journal`]).
     /// `TerminalRejected` and `PresumedDead` rows have a definite answer
-    /// and drop them.
+    /// and drop them. An `OutOfView` row has no answer, and drops them
+    /// because nothing offers its bytes again: it is out of the held
+    /// projection, and a resend refuses a send that is not held.
     ///
     /// The rule reads the row's state, never membership of a projection:
     /// a dispatched row has no baseline until its verdict lands, and a
@@ -777,7 +813,9 @@ impl SendJournalBlock {
                 SendState::Confirmed { height } => {
                     synced.to_raw().saturating_sub(height.to_raw()) >= reorg_margin
                 }
-                SendState::TerminalRejected | SendState::PresumedDead => true,
+                SendState::TerminalRejected | SendState::PresumedDead | SendState::OutOfView => {
+                    true
+                }
             };
             if settled {
                 row.tx_bytes = None;
@@ -824,14 +862,16 @@ impl SendJournalBlock {
     /// [`Self::spend_locks`] and from the watchdog's held
     /// projection.
     ///
-    /// Three callers, one meaning — "the wait is over without a
-    /// confirmation." The watchdog reaches here on a terminal refusal of the
-    /// re-offered bytes (`DAEMON_SUBMIT_VERDICT.md` §2.6 invariant 2); the
-    /// merge reconciler reaches here when the ledger *refutes* the send
+    /// Three callers, one meaning — "the wait is over, on evidence the
+    /// send cannot confirm." The watchdog reaches here on a terminal
+    /// refusal of the re-offered bytes (`DAEMON_SUBMIT_VERDICT.md` §2.6
+    /// invariant 2); the merge reconciler reaches here when another
+    /// transaction spent a carried input
     /// ([`crate::WalletLedger::reconcile_send_journal`] step 3); and the end
     /// step reaches here once the send's end date is final
     /// ([`crate::WalletLedger::end_final_sends`]). None authorizes a
-    /// rebuild (§2.6 invariant 3).
+    /// rebuild (§2.6 invariant 3). A send released with no evidence is
+    /// [`Self::mark_out_of_view`]'s.
     ///
     /// An `Abandoned` row keeps its user-authored state but the baseline
     /// clears the same way: releasing evidence is what ends an
@@ -849,13 +889,44 @@ impl SendJournalBlock {
                 SendState::Abandoned => {
                     row.lock_baseline = None;
                 }
-                _ => {}
+                SendState::Confirmed { .. }
+                | SendState::TerminalRejected
+                | SendState::PresumedDead
+                | SendState::OutOfView => {}
+            }
+        }
+    }
+
+    /// Stop watching a send whose carried inputs are all out of the
+    /// wallet's view: `Dispatched → OutOfView`, and the baseline clears,
+    /// since the ledger holds no coin to lock. One caller, the
+    /// reconciler's step 3 ([`crate::WalletLedger::reconcile_send_journal`]).
+    /// It is not evidence about the send, so the row never becomes
+    /// [`SendState::PresumedDead`] here.
+    ///
+    /// An `Abandoned` row keeps its user-authored state and loses its
+    /// baseline, as in [`Self::mark_presumed_dead`]. No-op for every
+    /// other state.
+    pub fn mark_out_of_view(&mut self, txid: &[u8; 32]) {
+        if let Some(row) = self.rows.get_mut(txid) {
+            match row.state {
+                SendState::Dispatched => {
+                    row.state = SendState::OutOfView;
+                    row.lock_baseline = None;
+                }
+                SendState::Abandoned => {
+                    row.lock_baseline = None;
+                }
+                SendState::Confirmed { .. }
+                | SendState::TerminalRejected
+                | SendState::PresumedDead
+                | SendState::OutOfView => {}
             }
         }
     }
 
     /// The user-authored abandon edge (`abandon_tx`, P3-4):
-    /// `Dispatched | PresumedDead → Abandoned`, idempotent on an
+    /// `Dispatched | PresumedDead | OutOfView → Abandoned`, idempotent on an
     /// already-`Abandoned` row, refused from terminal states.
     ///
     /// State-edge only — the I-2 reference migration that pairs with it

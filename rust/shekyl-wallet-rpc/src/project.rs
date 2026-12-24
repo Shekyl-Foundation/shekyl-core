@@ -194,7 +194,8 @@ pub fn outgoing_block_height(row: &SendRecord) -> Option<u64> {
         SendState::Dispatched
         | SendState::TerminalRejected
         | SendState::PresumedDead
-        | SendState::Abandoned => None,
+        | SendState::Abandoned
+        | SendState::OutOfView => None,
     }
 }
 
@@ -870,6 +871,17 @@ mod tests {
         );
         assert_eq!(TransferState::Abandoned.as_str(), "ABANDONED");
         assert_eq!(TransferState::Dropped.as_str(), "DROPPED");
+        // UNWATCHED is its own value: read as DROPPED it would say a
+        // payment was not made that may have been.
+        assert_eq!(
+            outgoing_transfer_state(&sample_send_record(SendState::OutOfView)),
+            TransferState::Unwatched
+        );
+        assert_eq!(
+            serde_json::to_value(TransferState::Unwatched).expect("serialize"),
+            serde_json::json!("UNWATCHED")
+        );
+        assert_eq!(TransferState::Unwatched.as_str(), "UNWATCHED");
     }
 
     /// Only a refresh-observed confirmation yields a height. The
@@ -890,6 +902,7 @@ mod tests {
             SendState::TerminalRejected,
             SendState::PresumedDead,
             SendState::Abandoned,
+            SendState::OutOfView,
         ] {
             assert_eq!(
                 outgoing_block_height(&sample_send_record(unmined)),
@@ -950,6 +963,15 @@ mod tests {
                 .expect("project");
         let json = serde_json::to_value(&dropped).expect("serialize");
         assert_eq!(json["state"], "DROPPED");
+
+        // A send the wallet stopped watching may be in a block, but the
+        // wallet holds no height for it, so it reports none.
+        let unwatched =
+            outgoing_transfer_view(&txid, &sample_send_record(SendState::OutOfView), &empty)
+                .expect("project");
+        let json = serde_json::to_value(&unwatched).expect("serialize");
+        assert_eq!(json["state"], "UNWATCHED");
+        assert!(json.get("block_height").is_none(), "{json}");
     }
 
     /// A row whose recipient amounts do not sum cannot have come from

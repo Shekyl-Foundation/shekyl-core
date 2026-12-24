@@ -331,9 +331,10 @@ fn print_transfer_row(t: &Value) {
 }
 
 /// What an outgoing send's state means for its user when the word alone
-/// does not say it: a send that is over without reaching the chain. The
-/// wallet's row is the only place a user learns it; a node keeps no record
-/// of a send it dropped (shekyl-dev #46; Rick, 2026-12-23).
+/// does not say it: a send that is over without reaching the chain, and a
+/// send the wallet can no longer judge. The wallet's row is the only place
+/// a user learns it; a node keeps no record of a send it dropped
+/// (shekyl-dev #46; Rick, 2026-12-23).
 ///
 /// A `DROPPED` send ended one of three ways (the network refused its bytes
 /// when they were offered again, another send spent one of its coins, or
@@ -343,6 +344,13 @@ fn print_transfer_row(t: &Value) {
 /// balance is held for it, and leaves the balance to say what can be spent
 /// (a coin the other send took is already gone from it). "Holds" alone
 /// could be read as the coins, a reservation or a record.
+///
+/// An `UNWATCHED` send is not known to have ended. The wallet's ledger
+/// holds none of the coins it spent, so the wallet cannot see whether it
+/// was mined. The text gives no cause, because there are two (a rescan
+/// from above those coins, a reorg that removed them). It never says the
+/// recipient was not paid or to send again: a user told that may pay
+/// twice.
 pub(crate) fn ended_send_text(state: &str) -> Option<&'static str> {
     match state {
         "DROPPED" => Some(
@@ -354,6 +362,11 @@ pub(crate) fn ended_send_text(state: &str) -> Option<&'static str> {
             "the network refused this send, so it never reached the chain. The recipient was \
              not paid by it, and none of your balance is held for it. Send it again if you \
              still mean to pay",
+        ),
+        "UNWATCHED" => Some(
+            "this wallet can no longer see the coins this send spent, so it cannot tell whether \
+             the send reached the chain. It may have paid the recipient. Ask the recipient \
+             before you pay again. None of your balance is held for it",
         ),
         _ => None,
     }
@@ -407,8 +420,9 @@ pub(crate) fn unspendable_reason_text(reason: &str) -> String {
 /// Inclusion height, or `—` when the transaction is not on chain.
 ///
 /// `block_height` is absent for a send that was never mined (PENDING /
-/// FAILED / DROPPED). Printing `0` there would render a plausible block
-/// number beside a send that does not exist on chain.
+/// FAILED / DROPPED / ABANDONED) and for one whose block the wallet does
+/// not know (UNWATCHED). Printing `0` there would render a plausible block
+/// number beside a send the wallet has not seen on chain.
 pub(crate) fn format_height(t: &Value) -> String {
     t.get("block_height")
         .and_then(serde_json::Value::as_i64)
@@ -812,6 +826,26 @@ mod tests {
         }
         for state in ["PENDING", "CONFIRMED", "SPENT", "UNSPENDABLE", "ABANDONED"] {
             assert_eq!(ended_send_text(state), None, "{state}");
+        }
+    }
+
+    /// A send the wallet can no longer judge never tells its user to pay
+    /// again: it may have been mined. Red edit: give `UNWATCHED` the
+    /// `DROPPED` text, and a user who follows it pays twice.
+    #[test]
+    fn a_send_out_of_view_says_to_ask_the_recipient_first() {
+        use super::ended_send_text;
+        let text = ended_send_text("UNWATCHED").expect("UNWATCHED says");
+        for part in [
+            "cannot tell whether the send reached the chain",
+            "may have paid the recipient",
+            "Ask the recipient before you pay again",
+            "None of your balance is held for it",
+        ] {
+            assert!(text.contains(part), "{part}: {text}");
+        }
+        for refuted in ["never reached the chain", "was not paid", "Send it again"] {
+            assert!(!text.contains(refuted), "{refuted}: {text}");
         }
     }
 }

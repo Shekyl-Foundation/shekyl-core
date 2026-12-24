@@ -42,6 +42,10 @@ fn send_state_set_predicates() {
     assert!(SendState::Dispatched.holds_tx_key_retention());
     assert!(SendState::PresumedDead.holds_tx_key_retention());
     assert!(SendState::Abandoned.holds_tx_key_retention());
+    assert!(
+        SendState::OutOfView.holds_tx_key_retention(),
+        "a send that may have confirmed keeps its key for the proof"
+    );
     assert!(!SendState::Confirmed {
         height: BlockHeight::from_raw(1)
     }
@@ -54,6 +58,10 @@ fn send_state_set_predicates() {
         !SendState::PresumedDead.locks_carried_inputs(),
         "PresumedDead holds retention but never re-places locks"
     );
+    assert!(
+        !SendState::OutOfView.locks_carried_inputs(),
+        "inputs the wallet cannot see cannot be selected, so nothing is held"
+    );
     assert!(!SendState::Confirmed {
         height: BlockHeight::from_raw(1)
     }
@@ -61,6 +69,7 @@ fn send_state_set_predicates() {
 
     assert!(SendState::Dispatched.is_abandonable());
     assert!(SendState::PresumedDead.is_abandonable());
+    assert!(SendState::OutOfView.is_abandonable());
     assert!(!SendState::Abandoned.is_abandonable());
     assert!(!SendState::Confirmed {
         height: BlockHeight::from_raw(1)
@@ -80,11 +89,12 @@ fn postcard_round_trips_all_states() {
         SendState::TerminalRejected,
         SendState::PresumedDead,
         SendState::Abandoned,
+        SendState::OutOfView,
     ]
     .into_iter()
     .enumerate()
     {
-        let key = u8::try_from(i).expect("five variants fit in u8");
+        let key = u8::try_from(i).expect("six variants fit in u8");
         let mut block = SendJournalBlock::empty();
         block.rows.insert([key; 32], sample_record(state, Some(43)));
         let bytes = postcard::to_allocvec(&block).expect("serialize");
@@ -102,7 +112,7 @@ fn postcard_round_trips_all_states() {
 /// to refresh.
 #[test]
 fn send_state_discriminants_are_pinned() {
-    let pins: [(SendState, &[u8]); 5] = [
+    let pins: [(SendState, &[u8]); 6] = [
         (SendState::Dispatched, &[0]),
         // variant index 1, then height 99 as a varint
         (
@@ -117,6 +127,8 @@ fn send_state_discriminants_are_pinned() {
         // are byte-identical to their v1 encodings, which is the
         // append-only promise this KAT exists to keep.
         (SendState::Abandoned, &[4]),
+        // The second append: the five pins above did not move.
+        (SendState::OutOfView, &[5]),
     ];
     for (state, expected) in pins {
         let bytes = postcard::to_allocvec(&state).expect("serialize");
@@ -251,6 +263,60 @@ fn record_dispatched_computes_change_and_starts_unlocked() {
     assert!(!block.stamp_lock_baseline(&txid, 1));
 }
 
+/// The out-of-view edge moves a `Dispatched` row and releases its lock.
+/// It never renames a row that already has an answer: an `Abandoned`
+/// row keeps the user's word and only loses its lock, and a row with
+/// evidence (`PresumedDead`, `TerminalRejected`, `Confirmed`) keeps it.
+/// Red edit: let the edge move `PresumedDead`, and a send the wallet saw
+/// superseded reads as "may have paid".
+#[test]
+fn mark_out_of_view_moves_only_a_dispatched_row() {
+    let mut block = SendJournalBlock::empty();
+    let confirmed = SendState::Confirmed {
+        height: BlockHeight::from_raw(50),
+    };
+    for (key, state, baseline) in [
+        (1u8, SendState::Dispatched, Some(43)),
+        (2, SendState::Abandoned, Some(43)),
+        (3, SendState::PresumedDead, None),
+        (4, SendState::TerminalRejected, None),
+        (5, confirmed, Some(43)),
+        (6, SendState::OutOfView, None),
+    ] {
+        block.rows.insert([key; 32], sample_record(state, baseline));
+        block.mark_out_of_view(&[key; 32]);
+    }
+    assert_eq!(block.rows[&[1; 32]].state, SendState::OutOfView);
+    assert_eq!(block.rows[&[1; 32]].lock_baseline, None);
+    assert_eq!(block.rows[&[2; 32]].state, SendState::Abandoned);
+    assert_eq!(
+        block.rows[&[2; 32]].lock_baseline, None,
+        "an abandoned send whose inputs left view holds nothing"
+    );
+    assert_eq!(block.rows[&[3; 32]].state, SendState::PresumedDead);
+    assert_eq!(block.rows[&[4; 32]].state, SendState::TerminalRejected);
+    assert_eq!(block.rows[&[5; 32]].state, confirmed);
+    assert_eq!(block.rows[&[5; 32]].lock_baseline, Some(43));
+    assert_eq!(block.rows[&[6; 32]].state, SendState::OutOfView);
+    assert!(block.spend_locks().is_empty(), "no row here holds a coin");
+    // An unknown txid is a no-op.
+    block.mark_out_of_view(&[9; 32]);
+    assert!(!block.rows.contains_key(&[9; 32]));
+}
+
+/// The evidence edge does not rename an out-of-view row either: the
+/// wallet has no evidence about it. Red edit: add `OutOfView` to the
+/// `Dispatched` arm of `mark_presumed_dead`.
+#[test]
+fn mark_presumed_dead_leaves_an_out_of_view_row() {
+    let mut block = SendJournalBlock::empty();
+    block
+        .rows
+        .insert([1; 32], sample_record(SendState::OutOfView, None));
+    block.mark_presumed_dead(&[1; 32]);
+    assert_eq!(block.rows[&[1; 32]].state, SendState::OutOfView);
+}
+
 /// The P3-4 abandon edge: applies from `Dispatched` and
 /// `PresumedDead`, is idempotent on `Abandoned`, refuses terminal
 /// states, and **retains** the lock baseline (the carried-input
@@ -372,6 +438,7 @@ fn derive_in_flight_spend_locks_covers_exactly_the_locking_set() {
         (dispatched, SendState::Dispatched, Some(25), 100),
         (abandoned, SendState::Abandoned, Some(30), 101),
         ([3u8; 32], SendState::PresumedDead, Some(35), 102),
+        ([7u8; 32], SendState::OutOfView, Some(35), 106),
         (
             [4u8; 32],
             SendState::Confirmed {
@@ -579,15 +646,18 @@ fn prune_settled_tx_bytes_follows_row_state() {
     block
         .rows
         .insert([7; 32], with_bytes(SendState::TerminalRejected, None));
+    block
+        .rows
+        .insert([8; 32], with_bytes(SendState::OutOfView, None));
 
     // Synced at 100, margin 10: the row confirmed at 90 is 10 deep
     // (settled), the one at 95 is 5 deep (a reorg can still undo it).
     let dropped = block.prune_settled_tx_bytes(BlockHeight::from_raw(100), 10);
-    assert_eq!(dropped, 3);
+    assert_eq!(dropped, 4);
     for kept in [[1; 32], [2; 32], [3; 32], [4; 32]] {
         assert!(block.tx_bytes(&kept).is_some(), "{:?} kept", kept[0]);
     }
-    for gone in [[5; 32], [6; 32], [7; 32]] {
+    for gone in [[5; 32], [6; 32], [7; 32], [8; 32]] {
         assert!(block.tx_bytes(&gone).is_none(), "{:?} dropped", gone[0]);
     }
 }

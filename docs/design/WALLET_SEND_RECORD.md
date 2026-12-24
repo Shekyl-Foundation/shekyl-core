@@ -333,7 +333,12 @@ only, never the read path.
   release paths.
 - **SJ-DQ-3 — state machine and per-edge authority.**
   `Dispatched → Confirmed{height} | TerminalRejected | PresumedDead |
-  Abandoned`, plus reorg back-edges (`Confirmed → Dispatched`-class).
+  Abandoned | OutOfView`, plus reorg back-edges (`Confirmed →
+  Dispatched`-class). `OutOfView` (Rick, 2026-12-23) is the one state
+  with no evidence and no user decision behind it: the wallet stopped
+  watching a send whose carried inputs all left its view. It holds no
+  lock, keeps the tx key, and is `UNWATCHED` on the wire, whose words
+  tell the user to ask the recipient before paying again.
   Produce the per-edge authority table (refresh / watchdog / submit
   verdict / user) and audit each edge against C3. **Pass-3 gate
   (added 2026-08-06, roadmap review R-2):** ratifying this machine is
@@ -697,12 +702,18 @@ reopen criteria at ratification. Then:
      *foreign* txid (a same-seed sibling instance), and a rescan floor
      raised above the funding blocks, which puts every carried input
      permanently out of view. `reconcile_send_journal` gained a
-     numbered **step 3, evidence-bound release**, covering both: it
-     `mark_presumed_dead`s a row the ledger refutes. Conservative by
-     construction — the unwitnessable leg is gated on
+     numbered **step 3**, covering both. A row the ledger refutes (the
+     foreign spend) is `mark_presumed_dead`. A row the ledger can no
+     longer see is `mark_out_of_view`, a state of its own (Rick,
+     2026-12-23): nothing shows that send failed, and it may have been
+     mined, so it is never reported as `DROPPED`. Conservative by
+     construction — the out-of-view leg is gated on
      `ledger.height() >= dispatched_at_height`, so a wiped-but-still-
-     replaying ledger never reads as "gone," and a row it cannot
-     refute keeps both its lock and its watchdog tracking.
+     replaying ledger never reads as "gone," and a row with one input
+     still in view keeps both its lock and its watchdog tracking. Step
+     3 runs before the end step, so a send out of view is not ended by
+     its end date either: the end date is evidence only for a send the
+     scan could have seen spent.
    - *The §7.1 self-link defence became opt-in.* A `BTreeMap` type
      alias let any caller satisfy the parameter with
      `&Default::default()`. `InFlightSpendLocks` is now a newtype with
