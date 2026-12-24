@@ -395,6 +395,12 @@ is already slashed); the epochs *after* the last serve — at most the cooldown 
 unserved by definition, earning nothing — are **exit-forgiven by construction**, because
 slashability ends at the `Release` connect and the refund is never clawed back.
 
+"Last serve" here is the last **recorded** pass. A pass is recorded up to `W₂` blocks
+after its draw, so a `Release` can connect while a pass from a draw within `W₂` is
+unrecorded, and that pass then settles nothing (Rick, 2026-12-23: accepted, no consensus
+rule; `release_cooldown.rs`, "What the anchor cannot see"). The producer waits it out:
+`last_passes_recorded`, called by the wallet's exit-readiness check.
+
 On confirm: `bond_debit == bonded_total`; refund output(s) to `P`; zero
 `bonded_total_atomic`; decrement `total_bonded_atomic`; append **clean interval-close** to
 `bond_event_log` (F3) so `good_through(E)` stays true — **backlog emission still verifies

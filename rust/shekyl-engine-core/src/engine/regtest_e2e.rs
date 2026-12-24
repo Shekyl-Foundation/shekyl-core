@@ -7614,10 +7614,71 @@ async fn e2e_release_accepted_and_connected() {
         "the confirmed market bond's record must hold exactly the holdings floor"
     );
 
+    let pruning_landed = SpentRecordsDurablyPruned::for_test();
+
+    // The exit is a stopped persona's (ruled 2026-12-23): with no saved stop
+    // the seam posts nothing, and with one it waits `L + W₂` blocks past the
+    // tip the persona's serving ended at, so a pass still in flight is
+    // recorded before the cooldown is read. The live daemon answers each.
+    let exit_refusal = || async {
+        super::Engine::submit_release(
+            fixture.arc.clone(),
+            &release_rpc,
+            super::pending_post_gate::NoClaimOwed::for_test(slot),
+            &pruning_landed,
+        )
+        .await
+        .expect_err("the exit is not ready yet")
+    };
+    let refused = exit_refusal().await;
+    assert!(
+        matches!(
+            refused,
+            ReleaseRequestError::Stake(StakeEngineError::ReleaseNotReady(
+                super::stake_engine::ReleaseNotReady::ServingEndNotRecorded
+            ))
+        ),
+        "a persona that is not stopped posts no exit: {refused}"
+    );
+    let stopped = super::pscan::block_source::daemon_claimed_tip(&release_rpc)
+        .await
+        .expect("a synchronized daemon")
+        .tip()
+        .expect("a tip");
+    {
+        let g = fixture.arc.read().await;
+        g.persist_stop(slot).await.expect("save the stop");
+        assert!(
+            matches!(
+                g.ledger.record_serving_end(slot, stopped).await,
+                Ok(Ok(true))
+            ),
+            "the stop takes the tip its serving ended at"
+        );
+    }
+    let refused = exit_refusal().await;
+    assert!(
+        matches!(
+            refused,
+            ReleaseRequestError::Stake(StakeEngineError::ReleaseNotReady(
+                super::stake_engine::ReleaseNotReady::LastPassesInFlight { .. }
+            ))
+        ),
+        "the exit waits out the persona's last passes: {refused}"
+    );
+    let ready_from = shekyl_archival_retention::last_passes_recorded_from(
+        stopped,
+        shekyl_archival_retention::SettlementSchedule::effective(),
+    )
+    .expect("the reach fits");
+    daemon
+        .generate_blocks(ready_from.to_raw() - stopped.to_raw())
+        .await;
+    refresh(&fixture.arc).await;
+
     // Dispatch through the production seam, with the bond path's own
     // reference-spendability retry ladder (the BondPostChange output must be
     // in the curve tree at the anchored reference, which lags the tip).
-    let pruning_landed = SpentRecordsDurablyPruned::for_test();
     let mut receipt = None;
     for attempt in 0..24 {
         match super::Engine::submit_release(
