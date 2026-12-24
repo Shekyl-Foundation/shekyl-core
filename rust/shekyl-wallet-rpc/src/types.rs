@@ -682,7 +682,7 @@ wire_names!(["tx"] struct BuildPendingTxResult {
 /// wire `SubmitVerdict` success arms (`DAEMON_SUBMIT_VERDICT.md` §2.1;
 /// projected by `project::submit_pending_tx_result`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+#[serde(rename_all = "kebab-case")]
 pub enum SubmitVerdictView {
     /// Fresh accept / broadcast success.
     Accepted,
@@ -712,7 +712,7 @@ pub struct SubmitPendingTxResult {
     pub verdict_saved: bool,
     /// Success verdict.
     pub verdict: SubmitVerdictView,
-    /// Present iff verdict is `ALREADY_IN_CHAIN`: the daemon-claimed
+    /// Present iff verdict is `already-in-chain`: the daemon-claimed
     /// confirming height (untrusted display metadata,
     /// `DAEMON_SUBMIT_VERDICT.md` §7.2 — never settlement truth). The
     /// field exists only on this result type — no refresh-populated
@@ -1581,7 +1581,7 @@ pub struct AcknowledgeStakingOutcomeResult {
 }
 wire_names!(["stake"] struct AcknowledgeStakingOutcomeResult { cleared });
 
-/// A stopped persona (`unstake`, verdict `STOPPED`). A plain struct so
+/// A stopped persona (`unstake`, verdict `stopped`). A plain struct so
 /// `onion_down` is a name serde reads; the result enum flattens it beside
 /// `verdict`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -1599,7 +1599,7 @@ wire_names!(["stake"] struct UnstakeStopped { onion_down });
 /// by the wallet on its own once consensus admits it
 /// (`SINGLE_STAKE_ENTRY.md` SV-Q5). Internally tagged on `verdict`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(tag = "verdict", rename_all = "SCREAMING_SNAKE_CASE")]
+#[serde(tag = "verdict", rename_all = "kebab-case")]
 pub enum UnstakeResult {
     /// The persona was stopped: its stop is saved and it is not served
     /// again. Its exit follows once its cooldown ends and its slashes are
@@ -1617,7 +1617,7 @@ wire_names!(["stake"] enum UnstakeResult tag "verdict" {
     Self::Withdrawn,
 });
 
-/// One pass of `collect_unstaked`, as its `SWEPT` and `QUEUED` arms carry it.
+/// One pass of `collect_unstaked`, as its `swept` and `queued` arms carry it.
 ///
 /// A pass spends every coin that persona holds, so the persona is empty
 /// when this value exists. [`Self::another_pool_remains`] is the completion
@@ -1638,13 +1638,13 @@ wire_names!(["stake"] struct SweepPassView {
 });
 
 /// `collect_unstaked` result (PR-C). Internally tagged to match
-/// [`shekyl_engine_core::CollectOutcome`]: the `SWEPT` and `QUEUED` arms
+/// [`shekyl_engine_core::CollectOutcome`]: the `swept` and `queued` arms
 /// *require* `tx_hash`, `swept` and `another_pool_remains`. A pass spends
 /// every coin that persona holds, so there is no residue field. Omitting
 /// `another_pool_remains` would let one persona's collection read as the
 /// lane being done.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(tag = "status", rename_all = "SCREAMING_SNAKE_CASE")]
+#[serde(tag = "status", rename_all = "kebab-case")]
 pub enum CollectUnstakedResult {
     /// One sweep pass was sent: the daemon admitted it, or already had it.
     Swept(SweepPassView),

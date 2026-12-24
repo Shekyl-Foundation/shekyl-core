@@ -314,7 +314,7 @@ FOLLOWUPS row.
   drains after it.
 - `-29517` through `-29522` are retired in the contract (never reused):
   `unstake` sends nothing, so it meets no readiness, funding, transport or
-  fate refusal. Its reply is `STOPPED {onion_down}` or `WITHDRAWN`.
+  fate refusal. Its reply is `stopped {onion_down}` or `withdrawn`.
 - The cadence's `stopped-release` leg (`cadence/release.rs`) sends the
   Release once J16 admits it: a cooldown not elapsed waits for the next
   close, a slash still settling or a transient fault waits for the next
