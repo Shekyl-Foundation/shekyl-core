@@ -746,6 +746,11 @@ well, but that proves nothing a discrete-log adversary could not also
 prove). Under `PL-D4` the leaf's own hash commitment serves the same role.
 **Disposition:** RESERVED (rule 23) — named so
 every candidate is checked against R4, **no code symbol, no wire tag**.
+**As named, `PL-D5` does not prove ownership (found 2026-12-24,
+`OKC-F4`):** `pk` and `r_h` derive from `combined_ss`, which the
+output's creator and others hold, so each of them can make this claim
+(§13; [`PQ_OUTPUT_KEY_CUSTODY.md`](PQ_OUTPUT_KEY_CUSTODY.md), `OKC-Q1`
+open). It also binds no amount (`OKC-F6`).
 **Reopening criteria.** The V4 transition design, or a ruling that a bridge
 is wanted before the §6.5 leg lands. **Re-evaluation shape.** That round.
 
@@ -1081,6 +1086,22 @@ keys, not to the commitment, and it is not this round's to fix.
 **Reopener:** a post-quantum signature scheme with recipient-side key
 derivation (the recipient contributes entropy the sender never sees), or a
 recipient-contributed key-custody round; either is a `PL-D4`-class round
-of its own. **Not examined:** the wallet-side scan/store of the leaf value
+of its own.
+
+**The sender residual has a theft half (found 2026-12-24, `OKC-F4`; open
+as `OKC-Q1`).** The paragraph above records what the creator can see.
+It can also sign: the per-output key and `r_h` are functions of
+`combined_ss` alone, so wherever that key alone decides — the `PL-D5`
+claim of §7.5, or a lattice-only spend rule — the creator can take the
+output, and so can every other holder of `combined_ss`
+([`PQ_OUTPUT_KEY_CUSTODY.md`](PQ_OUTPUT_KEY_CUSTODY.md) `OKC-F2`,
+`OKC-F5`). The v3 spend is not affected: it needs the recipient's spend
+key. **Reopener:** `OKC-Q1`'s ruling. If it binds a recipient-held key
+into the record, this half closes for outputs created after that lands
+and the privacy half above stays. If it accepts the residual, the V4
+transition's design round reopens it, and that round may not let a v3
+output's per-output key decide by itself.
+
+**Not examined:** the wallet-side scan/store of the leaf value
 for *timing* side channels (which output a wallet re-derives when) — named
 for the next round's scope, not claimed clean.

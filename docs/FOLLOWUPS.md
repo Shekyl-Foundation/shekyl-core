@@ -1385,7 +1385,7 @@ Exceptional deferral with a named blocker. This list stays tiny.
   - Target: post-genesis
   - Owner: the multisig protocol — [`PQC_MULTISIG.md`](PQC_MULTISIG.md) (§11.6, R-19)
 
-- **Multisig: 1-of-N with provable attribution.** DEFERRED (rule 23, R-11 ruled 2026-11-12): either of two people can spend with separate keys, and it is provable which one did. E′ refuses `m < 2` and cannot deliver this honestly: the dealer generated every member's keys, and whoever built an output (for change, a group member) can derive every member's per-output signing key for it, so the attribution is forgeable by either party. Named blocker: per-output keys only the recipient can derive (the sender-known-seed round in core). Zero code exists.
+- **Multisig: 1-of-N with provable attribution.** DEFERRED (rule 23, R-11 ruled 2026-11-12): either of two people can spend with separate keys, and it is provable which one did. E′ refuses `m < 2` and cannot deliver this honestly: the dealer generated every member's keys, and whoever built an output (for change, a group member) can derive every member's per-output signing key for it, so the attribution is forgeable by either party. Named blocker: per-output keys only the recipient can derive (the sender-known-seed round in core, open since 2026-12-24 as [`PQ_OUTPUT_KEY_CUSTODY.md`](design/PQ_OUTPUT_KEY_CUSTODY.md), `OKC-Q1`). Zero code exists.
   - Target: post-genesis
   - Owner: the multisig protocol — [`PQC_MULTISIG.md`](PQC_MULTISIG.md) (§5.1, R-11)
 
@@ -1404,3 +1404,7 @@ approving primitives such as lattice threshold signatures.
 
 - **Lattice-only spend / drop hybrid classical half** once a NIST (or successor) lattice signature and (if needed) lattice threshold scheme are actually approved and implemented. Not a parking lot for unrelated work.
   - Target: V4
+
+- **A v3 output's post-quantum key is not its recipient's alone, so no V4 rule may let that key decide by itself.** The key and the record's blind derive from the KEM shared secret, which the output's creator holds, as does anyone shown an outbound proof of its transaction, every holder of a multisig intent, everyone for a genesis output, and, after a classical break, anyone who knows the recipient's address. Under `PL-D5` as named, or a lattice-only spend that keeps the per-output key as the authorisation, each of them can take the output. Open as `OKC-Q1` (2026-12-24): whether v3 outputs bind a recipient-held key from creation; until it is ruled, the V4 design assumes they do not.
+  - Target: V4
+  - Owner: the output key custody round — [`PQ_OUTPUT_KEY_CUSTODY.md`](design/PQ_OUTPUT_KEY_CUSTODY.md) (`OKC-Q1`)

@@ -441,7 +441,7 @@ because no production-ready lattice ZK stack existed to cover it with:
 | Surface | Construction | What a CRQC gets | What it does NOT get |
 |---|---|---|---|
 | Range proofs | Bulletproof+ (Pedersen commitments, discrete log) | **Binding/soundness**: forge a proof over an unbalanced commitment — inflation risk. An *online* attack against the live chain | **Hiding**: Pedersen commitments are perfectly hiding — recorded amounts stay private *retroactively*, even against a future CRQC |
-| Membership + spend-auth linkage | FCMP++ (curve trees + SAL, discrete log) | **Soundness** (online): forge membership for a leaf not in the tree. **Retroactive linkability is the harvest-now axis**: any recorded artifact whose *unlinkability* rests on computational DL hardness (the SAL linking-tag layer) is exposed to a future CRQC replaying the chain — unlike amounts, this is not information-theoretically protected | Theft on the proof alone — the per-input **hybrid PQC auth (§2 surface A) co-signs every spend**, so spend forgery additionally requires breaking ML-DSA-65. And the *view/scanning* layer does not fall with DL: per-output key derivation is hybrid-KEM (X25519 ‖ ML-KEM-768) from genesis |
+| Membership + spend-auth linkage | FCMP++ (curve trees + SAL, discrete log) | **Soundness** (online): forge membership for a leaf not in the tree. **Retroactive linkability is the harvest-now axis**: any recorded artifact whose *unlinkability* rests on computational DL hardness (the SAL linking-tag layer) is exposed to a future CRQC replaying the chain — unlike amounts, this is not information-theoretically protected | Theft on the proof alone — the per-input **hybrid PQC auth (§2 surface A) co-signs every spend**, so spend forgery additionally requires breaking ML-DSA-65. And the *view/scanning* layer does not fall with DL against an adversary who does not know the recipient's address: per-output key derivation is hybrid-KEM (X25519 ‖ ML-KEM-768) from genesis. Against one who knows the address it does fall (`OKC-F5`, below) |
 
 Posture, stated precisely — two different "V4"s must not be conflated:
 
@@ -466,6 +466,30 @@ decision is the upgrade lane's, this inventory only records it); (b) a
 CRQC-credibility reassessment moves the harvest-now horizon inside the
 chain's expected privacy lifetime, which would make the retroactive
 linkability row above the binding constraint rather than a residual.
+
+**The per-output key is not the recipient's alone (found 2026-12-24;
+[`PQ_OUTPUT_KEY_CUSTODY.md`](design/PQ_OUTPUT_KEY_CUSTODY.md), `OKC-Q1`
+open).** Each output's hybrid signing key (`ml_dsa_seed` and
+`ed25519_pqc_seed`) and the blinds of its `0x07` entry are HKDF outputs
+of the KEM shared secret `combined_ss` and of nothing else. Whoever
+holds `combined_ss` holds the key: the recipient, the output's creator,
+anyone shown an outbound proof of the transaction, every holder of a
+multisig intent, everyone for a genesis output, and a holder of the view
+secrets (`OKC-F2`). Two consequences:
+
+- **The hybrid co-signature guards a spend against a forger who holds
+  no shared secret.** It does not tell the recipient from the creator.
+  In v3 the spend key does that, through the FCMP++ proof. A rule that
+  lets the per-output key decide by itself, the `PL-D5` claim or a
+  lattice-only spend, gives every holder of `combined_ss` the output
+  (`OKC-F4`).
+- **The transaction key bounds the hybrid KEM (`OKC-F5`).** The ML-KEM
+  encapsulation's seed is derived from the transaction key `r`, and
+  `R = r·G` is on chain. An adversary who breaks discrete log reads `r`,
+  and with a recipient's address rebuilds `combined_ss` for every output
+  paid to it, already on chain or not: the amount, the fact of payment
+  and the per-output key. A fix is proposed in that document's §8.4 and
+  is not ruled.
 
 ---
 
