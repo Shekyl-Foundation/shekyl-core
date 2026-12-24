@@ -41,9 +41,9 @@ use sha2::{Digest, Sha256};
 use shekyl_crypto_pq::account::{Network, MASTER_SEED_BYTES};
 use shekyl_crypto_pq::archival_p::{
     derive_control_key, derive_exit_keys, derive_release_tx_key_seed,
-    derive_slot_intermediate_for_tests, ARCHIVAL_P_CONTROL_ED_INFO, ARCHIVAL_P_CONTROL_ML_DSA_INFO,
-    ARCHIVAL_P_EXIT_KEM_INFO, ARCHIVAL_P_EXIT_SPEND_INFO, ARCHIVAL_P_EXIT_VIEW_INFO,
-    ARCHIVAL_P_RELEASE_TX_KEY_INFO,
+    derive_slot_intermediate_for_tests, ArchivalPLabelRef, ARCHIVAL_P_CONTROL_ED_INFO,
+    ARCHIVAL_P_CONTROL_ML_DSA_INFO, ARCHIVAL_P_EXIT_KEM_INFO, ARCHIVAL_P_EXIT_SPEND_INFO,
+    ARCHIVAL_P_EXIT_VIEW_INFO, ARCHIVAL_P_RELEASE_TX_KEY_INFO,
 };
 use shekyl_crypto_pq::exit_outputs::{exit_outputs_hash, release_outputs_ahead};
 use shekyl_crypto_pq::TxKey;
@@ -58,14 +58,33 @@ const DERIVATION_VERSION: &str = "v1 (salt name_id(net) || shekyl-master-derive-
 const MASTER_33: [u8; MASTER_SEED_BYTES] = [0x33; MASTER_SEED_BYTES];
 const MASTER_44: [u8; MASTER_SEED_BYTES] = [0x44; MASTER_SEED_BYTES];
 
-/// Each intermediate: its kind, its label and its length.
-const INTERMEDIATES: [(&str, &[u8], usize); 6] = [
-    ("exit_spend_wide", ARCHIVAL_P_EXIT_SPEND_INFO, 64),
-    ("exit_view_wide", ARCHIVAL_P_EXIT_VIEW_INFO, 64),
-    ("exit_kem_d_z", ARCHIVAL_P_EXIT_KEM_INFO, 64),
-    ("control_ed_seed", ARCHIVAL_P_CONTROL_ED_INFO, 32),
-    ("control_ml_dsa_seed", ARCHIVAL_P_CONTROL_ML_DSA_INFO, 32),
-    ("release_tx_key_seed", ARCHIVAL_P_RELEASE_TX_KEY_INFO, 64),
+/// Each intermediate: its kind and its family row. The row's width is the
+/// expand length.
+const INTERMEDIATES: &[(&str, ArchivalPLabelRef)] = &[
+    (
+        "exit_spend_wide",
+        ArchivalPLabelRef::Wide(ARCHIVAL_P_EXIT_SPEND_INFO),
+    ),
+    (
+        "exit_view_wide",
+        ArchivalPLabelRef::Wide(ARCHIVAL_P_EXIT_VIEW_INFO),
+    ),
+    (
+        "exit_kem_d_z",
+        ArchivalPLabelRef::Wide(ARCHIVAL_P_EXIT_KEM_INFO),
+    ),
+    (
+        "control_ed_seed",
+        ArchivalPLabelRef::Seed(ARCHIVAL_P_CONTROL_ED_INFO),
+    ),
+    (
+        "control_ml_dsa_seed",
+        ArchivalPLabelRef::Seed(ARCHIVAL_P_CONTROL_ML_DSA_INFO),
+    ),
+    (
+        "release_tx_key_seed",
+        ArchivalPLabelRef::Wide(ARCHIVAL_P_RELEASE_TX_KEY_INFO),
+    ),
 ];
 
 /// The inputs every tier is built over: all four networks, two seeds.
@@ -89,33 +108,32 @@ fn network_name(net: Network) -> &'static str {
 fn intermediate(
     master: &[u8; MASTER_SEED_BYTES],
     net: Network,
-    label: &[u8],
-    len: usize,
+    label: ArchivalPLabelRef,
     slot: u32,
 ) -> String {
-    match len {
-        32 => hex::encode(*derive_slot_intermediate_for_tests::<32>(
-            master, net, label, slot,
-        )),
-        64 => hex::encode(*derive_slot_intermediate_for_tests::<64>(
-            master, net, label, slot,
-        )),
-        other => panic!("no intermediate is {other} bytes"),
-    }
+    let bytes = match label {
+        ArchivalPLabelRef::Wide(label) => {
+            derive_slot_intermediate_for_tests(master, net, label, slot).to_vec()
+        }
+        ArchivalPLabelRef::Seed(label) => {
+            derive_slot_intermediate_for_tests(master, net, label, slot).to_vec()
+        }
+    };
+    hex::encode(bytes)
 }
 
 fn build_tier1() -> Vec<Value> {
     let mut out = Vec::new();
     for (case, net, master, slot) in CASES {
-        for (kind, label, len) in INTERMEDIATES {
+        for (kind, label) in INTERMEDIATES {
             out.push(json!({
                 "id": format!("{kind}_{case}"),
                 "kind": kind,
-                "label": std::str::from_utf8(label).expect("labels are ASCII"),
+                "label": std::str::from_utf8(label.info()).expect("labels are ASCII"),
                 "master_seed_hex": hex::encode(master),
                 "network": network_name(net),
                 "p_slot": slot,
-                "expected": { "out_hex": intermediate(master, net, label, len, slot) },
+                "expected": { "out_hex": intermediate(master, net, *label, slot) },
             }));
         }
     }
@@ -140,13 +158,13 @@ fn build_tier2() -> Vec<Value> {
                 "network": network_name(net),
                 "p_slot": slot,
                 "expected": {
-                    "exit_spend_sk_hex": hex::encode(exit.spend_sk.as_canonical_bytes()),
-                    "exit_spend_pk_hex": hex::encode(exit.spend_pk.as_canonical_bytes()),
-                    "exit_view_sk_hex": hex::encode(exit.view_sk.as_canonical_bytes()),
-                    "exit_view_pk_hex": hex::encode(exit.view_pk.as_canonical_bytes()),
-                    "exit_x25519_pk_hex": hex::encode(exit.x25519_pk),
-                    "exit_ml_kem_ek_hex": hex::encode(exit.ml_kem_ek),
-                    "exit_ml_kem_dk_hex": hex::encode(exit.ml_kem_dk.as_canonical_bytes()),
+                    "exit_spend_sk_hex": hex::encode(exit.spend_sk().as_canonical_bytes()),
+                    "exit_spend_pk_hex": hex::encode(exit.spend_pk().as_canonical_bytes()),
+                    "exit_view_sk_hex": hex::encode(exit.view_sk().as_canonical_bytes()),
+                    "exit_view_pk_hex": hex::encode(exit.view_pk().as_canonical_bytes()),
+                    "exit_x25519_pk_hex": hex::encode(exit.x25519_pk()),
+                    "exit_ml_kem_ek_hex": hex::encode(exit.ml_kem_ek()),
+                    "exit_ml_kem_dk_hex": hex::encode(exit.ml_kem_dk().as_canonical_bytes()),
                     "control_pk_hex": hex::encode(
                         control_pk.to_canonical_bytes().expect("a derived key encodes")),
                     "control_sk_hex": hex::encode(&*control_sk

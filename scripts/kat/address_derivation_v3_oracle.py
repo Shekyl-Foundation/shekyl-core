@@ -53,6 +53,26 @@ ADDRESS_DIR = "ADDRESS_DERIVATION_V3"
 ARCHIVAL_DIR = "ARCHIVAL_P_DERIVE_V2"
 EXIT_DIR = "ARCHIVAL_EXIT_DERIVE_V1"
 EXIT_OUTPUTS_DOMAIN = b"shekyl/release-exit-outputs-v1"
+# Amount-free output encoding, the same widths the Rust record sums.
+# Independent of the Rust consts: a width drift fails the length check below.
+_OUTPUT_KEY_LEN = 32
+_VIEW_TAG_LEN = 1
+_AMOUNT_TAG_LEN = 1
+_LABEL_CIPHERTEXT_LEN = 8
+_LABEL_TAG_LEN = 1
+_X25519_CT_LEN = 32
+_ML_KEM_768_CT_LEN = 1088
+_PQC_LEAF_ENTRY_LEN = 64
+AMOUNT_FREE_OUTPUT_LEN = (
+    _OUTPUT_KEY_LEN
+    + _VIEW_TAG_LEN
+    + _AMOUNT_TAG_LEN
+    + _LABEL_CIPHERTEXT_LEN
+    + _LABEL_TAG_LEN
+    + _X25519_CT_LEN
+    + _ML_KEM_768_CT_LEN
+    + _PQC_LEAF_ENTRY_LEN
+)
 
 _SPEC = importlib.util.spec_from_file_location(
     "stdlib_cshake", pathlib.Path(__file__).resolve().parent / "stdlib_cshake.py"
@@ -473,7 +493,11 @@ def check_exit(c: Checker, vectors: dict) -> set[str]:
         # The outputs are self-pinned: they are the constructor's. Each
         # encoding has one length, and the two differ.
         outputs = [bytes.fromhex(exp[f"release_output_{i}_hex"]) for i in (0, 1)]
-        c.fact(vid, all(len(o) == 1227 for o in outputs), "a release output is not 1227 bytes")
+        c.fact(
+            vid,
+            all(len(o) == AMOUNT_FREE_OUTPUT_LEN for o in outputs),
+            f"a release output is not {AMOUNT_FREE_OUTPUT_LEN} bytes",
+        )
         c.differ(vid + " outputs", outputs[0], outputs[1])
         # The hash is not: it is the envelope over the two encodings, bound
         # to the network id this oracle derives from the genesis block.

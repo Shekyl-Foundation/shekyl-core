@@ -10,46 +10,15 @@ use super::*;
 use crate::account::{Network, MASTER_SEED_BYTES};
 use crate::archival_p::{
     derive_archival_p_keys, derive_control_key, derive_exit_keys, derive_release_tx_key_seed,
-    ExitKeys, ARCHIVAL_P_ACCOUNT_SIGN_INFO, ARCHIVAL_P_BOND_SPEND_ED_INFO,
-    ARCHIVAL_P_BOND_SPEND_ML_DSA_INFO, ARCHIVAL_P_CONTROL_ED_INFO, ARCHIVAL_P_CONTROL_ML_DSA_INFO,
-    ARCHIVAL_P_EXIT_KEM_INFO, ARCHIVAL_P_EXIT_SPEND_INFO, ARCHIVAL_P_EXIT_VIEW_INFO,
-    ARCHIVAL_P_HS_ID_INFO, ARCHIVAL_P_KEM_INFO, ARCHIVAL_P_ML_DSA_INFO, ARCHIVAL_P_RECEIPT_ED_INFO,
-    ARCHIVAL_P_RECEIPT_FN_DSA_INFO, ARCHIVAL_P_RELEASE_TX_KEY_INFO, ARCHIVAL_P_SPEND_INFO,
-    ARCHIVAL_P_VIEW_INFO,
+    ExitKeys,
 };
+use crate::kem::{ML_KEM_768_CT_LEN, X25519_KEM_CT_LEN};
+use crate::leaf_commitment::PQC_LEAF_ENTRY_LEN;
 use crate::output::{construct_output, scan_output_recover, OutputData};
 
 const MASTER: [u8; MASTER_SEED_BYTES] = [0x33u8; MASTER_SEED_BYTES];
 const NET: Network = Network::Testnet;
 const SLOT: u32 = 5;
-
-/// Every label of the per-slot family: the persona's ten and this slice's six.
-const FAMILY: [&[u8]; 16] = [
-    ARCHIVAL_P_SPEND_INFO,
-    ARCHIVAL_P_VIEW_INFO,
-    ARCHIVAL_P_KEM_INFO,
-    ARCHIVAL_P_ACCOUNT_SIGN_INFO,
-    ARCHIVAL_P_ML_DSA_INFO,
-    ARCHIVAL_P_BOND_SPEND_ED_INFO,
-    ARCHIVAL_P_BOND_SPEND_ML_DSA_INFO,
-    ARCHIVAL_P_HS_ID_INFO,
-    ARCHIVAL_P_RECEIPT_ED_INFO,
-    ARCHIVAL_P_RECEIPT_FN_DSA_INFO,
-    ARCHIVAL_P_EXIT_SPEND_INFO,
-    ARCHIVAL_P_EXIT_VIEW_INFO,
-    ARCHIVAL_P_EXIT_KEM_INFO,
-    ARCHIVAL_P_CONTROL_ED_INFO,
-    ARCHIVAL_P_CONTROL_ML_DSA_INFO,
-    ARCHIVAL_P_RELEASE_TX_KEY_INFO,
-];
-
-/// The principal path's labels, which no per-slot label may be
-/// (`ARCHIVAL_FIREWALL_GATE6.md` §9.3).
-const FORBIDDEN: [&[u8]; 3] = [
-    b"shekyl-ed25519-spend",
-    b"shekyl-ed25519-view",
-    b"shekyl-ml-kem-768",
-];
 
 fn release_key(net: Network, slot: u32) -> TxKey {
     TxKey::from_release_seed(&derive_release_tx_key_seed(&MASTER, net, slot))
@@ -71,10 +40,10 @@ fn control_pk(net: Network, slot: u32) -> Vec<u8> {
 fn public_material(net: Network, slot: u32) -> Vec<(&'static str, Vec<u8>)> {
     let keys = exit(net, slot);
     vec![
-        ("exit spend", keys.spend_pk.as_canonical_bytes().to_vec()),
-        ("exit view", keys.view_pk.as_canonical_bytes().to_vec()),
-        ("exit x25519", keys.x25519_pk.to_vec()),
-        ("exit ml-kem", keys.ml_kem_ek.to_vec()),
+        ("exit spend", keys.spend_pk().as_canonical_bytes().to_vec()),
+        ("exit view", keys.view_pk().as_canonical_bytes().to_vec()),
+        ("exit x25519", keys.x25519_pk().to_vec()),
+        ("exit ml-kem", keys.ml_kem_ek().to_vec()),
         ("control", control_pk(net, slot)),
         (
             "release key",
@@ -110,29 +79,6 @@ fn built(net: Network, slot: u32, amounts: [u64; RELEASE_OUTPUTS]) -> Vec<Output
 }
 
 #[test]
-fn labels_are_prefix_free_hyphenated_and_versioned() {
-    for (i, a) in FAMILY.iter().enumerate() {
-        assert!(a.ends_with(b"-v1"), "{}", String::from_utf8_lossy(a));
-        assert!(a.starts_with(b"shekyl-archival-p-"));
-        assert!(
-            a.iter()
-                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'-'),
-            "{}: the family is lower-case, digits and hyphens",
-            String::from_utf8_lossy(a)
-        );
-        assert!(!FORBIDDEN.contains(a));
-        for (j, b) in FAMILY.iter().enumerate() {
-            assert!(
-                i == j || !b.starts_with(a),
-                "{} is a prefix of {}",
-                String::from_utf8_lossy(a),
-                String::from_utf8_lossy(b)
-            );
-        }
-    }
-}
-
-#[test]
 fn another_slot_or_network_changes_every_key() {
     let base = public_material(NET, SLOT);
     let mut others = vec![("slot", public_material(NET, SLOT + 1))];
@@ -154,16 +100,16 @@ fn another_slot_or_network_changes_every_key() {
 fn exit_and_control_keys_are_not_the_personas() {
     let persona = derive_archival_p_keys(&MASTER, NET, SLOT).expect("a persona derives");
     let exit = exit(NET, SLOT);
-    assert_ne!(exit.spend_pk, persona.spend_pk);
-    assert_ne!(exit.view_pk, persona.view_pk);
-    assert_ne!(exit.x25519_pk, persona.x25519_pk);
-    assert_ne!(exit.ml_kem_ek, persona.ml_kem_ek);
+    assert_ne!(exit.spend_pk(), &persona.spend_pk);
+    assert_ne!(exit.view_pk(), &persona.view_pk);
+    assert_ne!(exit.x25519_pk(), &persona.x25519_pk);
+    assert_ne!(exit.ml_kem_ek(), &persona.ml_kem_ek);
     assert_ne!(
-        exit.spend_sk.as_canonical_bytes(),
+        exit.spend_sk().as_canonical_bytes(),
         persona.spend_sk.as_canonical_bytes()
     );
     assert_ne!(
-        exit.view_sk.as_canonical_bytes(),
+        exit.view_sk().as_canonical_bytes(),
         persona.view_sk.as_canonical_bytes()
     );
 
@@ -202,8 +148,10 @@ fn a_built_release_carries_the_ahead_parts_for_any_amount() {
     let mut commitments = Vec::new();
     for pair in amounts {
         let outputs = built(NET, SLOT, pair);
-        let carried: [AmountFreeOutput; RELEASE_OUTPUTS] =
-            [outputs[0].amount_free(), outputs[1].amount_free()];
+        let carried: [AmountFreeOutput; RELEASE_OUTPUTS] = [
+            AmountFreeOutput::from_output(&outputs[0]),
+            AmountFreeOutput::from_output(&outputs[1]),
+        ];
         assert_eq!(carried, ahead, "amounts {pair:?}");
         assert_eq!(exit_outputs_hash(&NET.network_id(), &carried), registered);
         commitments.push((outputs[0].commitment, outputs[0].enc_amount_bytes()));
@@ -238,14 +186,14 @@ fn the_exit_keys_scan_the_built_release() {
             )
         };
         let recovered = scan(
-            keys.view_sk.as_canonical_bytes(),
-            keys.ml_kem_dk.as_canonical_bytes(),
+            keys.view_sk().as_canonical_bytes(),
+            keys.ml_kem_dk().as_canonical_bytes(),
         )
         .expect("the exit keys scan their output");
         assert_eq!(recovered.amount, amounts[index]);
         assert_eq!(
             &recovered.recovered_spend_key,
-            keys.spend_pk.as_canonical_bytes()
+            keys.spend_pk().as_canonical_bytes()
         );
         assert_eq!(
             recovered.pqc_leaf.entry_bytes(),
@@ -262,27 +210,27 @@ fn the_exit_keys_scan_the_built_release() {
 #[test]
 fn the_encoding_is_the_fields_in_order() {
     let output = AmountFreeOutput {
-        key: [1; 32],
+        key: [1; OUTPUT_KEY_LEN],
         view_tag: 2,
         amount_tag: 3,
-        enc_label: [4; 9],
-        kem_x25519: [5; 32],
+        enc_label: [4; ENC_LABEL_LEN],
+        kem_x25519: [5; X25519_KEM_CT_LEN],
         kem_ml_kem: [6; ML_KEM_768_CT_LEN],
         pqc_leaf_entry: [7; PQC_LEAF_ENTRY_LEN],
     };
     let mut expected = Vec::new();
     for (byte, len) in [
-        (1u8, 32usize),
-        (2, 1),
-        (3, 1),
-        (4, 9),
-        (5, 32),
-        (6, 1088),
-        (7, 64),
+        (1u8, OUTPUT_KEY_LEN),
+        (2, VIEW_TAG_LEN),
+        (3, AMOUNT_TAG_LEN),
+        (4, ENC_LABEL_LEN),
+        (5, X25519_KEM_CT_LEN),
+        (6, ML_KEM_768_CT_LEN),
+        (7, PQC_LEAF_ENTRY_LEN),
     ] {
         expected.extend(std::iter::repeat_n(byte, len));
     }
-    assert_eq!(expected.len(), 1227);
+    assert_eq!(expected.len(), AMOUNT_FREE_OUTPUT_LEN);
     assert_eq!(output.encode().to_vec(), expected);
 }
 

@@ -82,7 +82,6 @@ use crate::derivation::{
     derive_kem_seed, derive_output_opening, derive_output_secrets, derive_view_tag_prefilter,
     keygen_from_seed, OutputSecrets,
 };
-use crate::exit_outputs::AmountFreeOutput;
 use crate::kem::MlKemDecapsKey;
 use crate::kem::{
     combine_shared_secrets, SharedSecret, ML_KEM_768_CT_LEN, ML_KEM_768_DK_LEN, ML_KEM_768_EK_LEN,
@@ -203,20 +202,33 @@ impl OutputData {
         self.enc_amount
     }
 
-    /// The output's public parts that do not take its amount: what
-    /// [`crate::exit_outputs::exit_outputs_hash`] covers.
+    /// The public bytes that do not read the amount.
     #[must_use]
-    pub fn amount_free(&self) -> AmountFreeOutput {
-        amount_free_parts(
-            &self.output_key,
-            self.view_tag_prefilter,
-            self.enc_amount.tag(),
-            self.enc_label,
-            &self.kem_ciphertext_x25519,
-            &self.kem_ciphertext_ml_kem,
-            &self.pqc_leaf,
-        )
+    pub(crate) fn amount_independent(&self) -> AmountIndependent<'_> {
+        AmountIndependent {
+            output_key: &self.output_key,
+            view_tag: self.view_tag_prefilter,
+            amount_tag: self.enc_amount.tag(),
+            enc_label: self.enc_label,
+            kem_x25519: &self.kem_ciphertext_x25519,
+            kem_ml_kem: &self.kem_ciphertext_ml_kem,
+            pqc_leaf: &self.pqc_leaf,
+        }
     }
+}
+
+/// The public bytes of one solo output that do not read its amount.
+///
+/// Borrowed from a built output or from the ahead constructor. The exit-output
+/// hash owns the encoding of these bytes; this type does not.
+pub(crate) struct AmountIndependent<'a> {
+    pub output_key: &'a [u8; 32],
+    pub view_tag: u8,
+    pub amount_tag: u8,
+    pub enc_label: EncryptedOutputField,
+    pub kem_x25519: &'a [u8; 32],
+    pub kem_ml_kem: &'a [u8],
+    pub pqc_leaf: &'a PqcLeafCommitment,
 }
 
 // CLIPPY: omitted fields are intentionally redacted (secrets or bulky ciphertexts).
@@ -336,8 +348,8 @@ pub fn construct_output_with_label_plaintext(
 /// commitment and the encrypted amount, the only two parts that take it.
 ///
 /// [`construct_output_with_label_plaintext`] is this and then the amount, so
-/// what is computed ahead of an amount ([`Self::amount_free`]) is what the
-/// built output carries: there is one body, not two.
+/// what is computed ahead of an amount ([`Self::amount_independent`]) is what
+/// the built output carries: there is one body, not two.
 pub(crate) struct SoloOutputAhead {
     core: OutputCoreAhead,
     pqc_public_key: Vec<u8>,
@@ -373,17 +385,17 @@ pub(crate) fn solo_output_ahead(
 }
 
 impl SoloOutputAhead {
-    /// The output's public parts that do not take its amount.
-    pub(crate) fn amount_free(&self) -> AmountFreeOutput {
-        amount_free_parts(
-            &self.core.output_key,
-            self.core.view_tag_prefilter,
-            self.core.secrets.amount_tag,
-            self.core.enc_label,
-            &self.core.kem_ciphertext_x25519,
-            &self.core.kem_ciphertext_ml_kem,
-            &self.pqc_leaf,
-        )
+    /// The public bytes that do not read the amount.
+    pub(crate) fn amount_independent(&self) -> AmountIndependent<'_> {
+        AmountIndependent {
+            output_key: &self.core.output_key,
+            view_tag: self.core.view_tag_prefilter,
+            amount_tag: self.core.secrets.amount_tag,
+            enc_label: self.core.enc_label,
+            kem_x25519: &self.core.kem_ciphertext_x25519,
+            kem_ml_kem: &self.core.kem_ciphertext_ml_kem,
+            pqc_leaf: &self.pqc_leaf,
+        }
     }
 
     /// The output, paying `amount`.
@@ -404,31 +416,6 @@ impl SoloOutputAhead {
             k_amount: core.secrets.k_amount,
             k_label: core.secrets.k_label,
         }
-    }
-}
-
-/// One [`AmountFreeOutput`] from an output's fields. The one place the
-/// record is assembled from a built output, ahead of its amount
-/// ([`SoloOutputAhead::amount_free`]) or after ([`OutputData::amount_free`]).
-fn amount_free_parts(
-    output_key: &[u8; 32],
-    view_tag: u8,
-    amount_tag: u8,
-    enc_label: EncryptedOutputField,
-    kem_x25519: &[u8; 32],
-    kem_ml_kem: &[u8],
-    pqc_leaf: &PqcLeafCommitment,
-) -> AmountFreeOutput {
-    AmountFreeOutput {
-        key: *output_key,
-        view_tag,
-        amount_tag,
-        enc_label: enc_label.to_bytes(),
-        kem_x25519: *kem_x25519,
-        kem_ml_kem: kem_ml_kem
-            .try_into()
-            .expect("an ML-KEM-768 encapsulation is ML_KEM_768_CT_LEN bytes"),
-        pqc_leaf_entry: pqc_leaf.entry_bytes(),
     }
 }
 

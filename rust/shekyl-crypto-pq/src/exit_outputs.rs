@@ -41,23 +41,41 @@ use shekyl_network::NetworkId;
 use shekyl_types::ExitOutputsHash;
 
 use crate::archival_p::ExitDestination;
-use crate::kem::ML_KEM_768_CT_LEN;
+use crate::kem::{ML_KEM_768_CT_LEN, X25519_KEM_CT_LEN};
 use crate::label::sentinel_plaintext;
 use crate::leaf_commitment::PQC_LEAF_ENTRY_LEN;
-use crate::output::solo_output_ahead;
+use crate::output::{solo_output_ahead, AmountIndependent, OutputData, SoloOutputAhead};
 use crate::tx_key::TxKey;
 use crate::CryptoError;
 
 /// The number of outputs a release carries (`CEN-H21`).
 pub const RELEASE_OUTPUTS: usize = 2;
 
-/// The length of an encrypted output field on the wire: eight ciphertext
-/// bytes and one tag byte.
-const ENC_FIELD_LEN: usize = 9;
+/// A compressed Edwards output key.
+const OUTPUT_KEY_LEN: usize = 32;
+
+/// The view tag, one byte on the wire.
+const VIEW_TAG_LEN: usize = 1;
+
+/// The amount-tag byte of the encrypted amount. The eight ciphertext bytes
+/// take the amount and are not covered.
+const AMOUNT_TAG_LEN: usize = 1;
+
+/// An encrypted label: eight ciphertext bytes and one tag byte.
+const LABEL_CIPHERTEXT_LEN: usize = 8;
+const LABEL_TAG_LEN: usize = 1;
+const ENC_LABEL_LEN: usize = LABEL_CIPHERTEXT_LEN + LABEL_TAG_LEN;
 
 /// The length of [`AmountFreeOutput::encode`].
-pub const AMOUNT_FREE_OUTPUT_LEN: usize =
-    32 + 1 + 1 + ENC_FIELD_LEN + 32 + ML_KEM_768_CT_LEN + PQC_LEAF_ENTRY_LEN;
+pub const AMOUNT_FREE_OUTPUT_LEN: usize = OUTPUT_KEY_LEN
+    + VIEW_TAG_LEN
+    + AMOUNT_TAG_LEN
+    + ENC_LABEL_LEN
+    + X25519_KEM_CT_LEN
+    + ML_KEM_768_CT_LEN
+    + PQC_LEAF_ENTRY_LEN;
+
+const _: () = assert!(VIEW_TAG_LEN == 1 && AMOUNT_TAG_LEN == 1);
 
 /// The frame of [`ExitOutputsHash`]: `frame(this domain, network_id,
 /// [output at position 0, output at position 1])`, each field one output's
@@ -73,16 +91,16 @@ pub const RELEASE_EXIT_OUTPUTS: IdDomain<RELEASE_OUTPUTS> =
 #[derive(Clone, PartialEq, Eq)]
 pub struct AmountFreeOutput {
     /// The one-time output key.
-    pub key: [u8; 32],
+    pub key: [u8; OUTPUT_KEY_LEN],
     /// The view tag.
     pub view_tag: u8,
     /// The tag byte of the encrypted amount (byte 8 of the wire field). It
     /// is derived from the output's shared secret, not from the amount.
     pub amount_tag: u8,
     /// The encrypted label, ciphertext and tag.
-    pub enc_label: [u8; ENC_FIELD_LEN],
+    pub enc_label: [u8; ENC_LABEL_LEN],
     /// The KEM ciphertext's X25519 half.
-    pub kem_x25519: [u8; 32],
+    pub kem_x25519: [u8; X25519_KEM_CT_LEN],
     /// The KEM ciphertext's ML-KEM-768 half.
     pub kem_ml_kem: [u8; ML_KEM_768_CT_LEN],
     /// The `0x07` PQC leaf entry, commitment point and record.
@@ -109,6 +127,36 @@ impl AmountFreeOutput {
         put(&self.pqc_leaf_entry);
         debug_assert_eq!(at, AMOUNT_FREE_OUTPUT_LEN);
         out
+    }
+
+    /// The owned record from an output's amount-independent bytes. The one
+    /// assembly: ahead of the amount ([`Self::from_ahead`]) and after it
+    /// ([`Self::from_output`]) both come through here.
+    fn from_parts(parts: &AmountIndependent<'_>) -> Self {
+        Self {
+            key: *parts.output_key,
+            view_tag: parts.view_tag,
+            amount_tag: parts.amount_tag,
+            enc_label: parts.enc_label.to_bytes(),
+            kem_x25519: *parts.kem_x25519,
+            kem_ml_kem: parts
+                .kem_ml_kem
+                .try_into()
+                .expect("an ML-KEM-768 encapsulation is ML_KEM_768_CT_LEN bytes"),
+            pqc_leaf_entry: parts.pqc_leaf.entry_bytes(),
+        }
+    }
+
+    /// The record for an output built ahead of its amount.
+    pub(crate) fn from_ahead(ahead: &SoloOutputAhead) -> Self {
+        Self::from_parts(&ahead.amount_independent())
+    }
+
+    /// The record for an output whose amount is already set. The covered
+    /// bytes do not read that amount.
+    #[must_use]
+    pub fn from_output(output: &OutputData) -> Self {
+        Self::from_parts(&output.amount_independent())
     }
 }
 
@@ -161,14 +209,13 @@ pub fn release_outputs_ahead(
         let (position, ()) = placed
             .next()
             .expect("a placement holds every output it was given");
-        Ok(solo_output_ahead(
+        Ok(AmountFreeOutput::from_ahead(&solo_output_ahead(
             position,
             exit.x25519_pk(),
             exit.ml_kem_ek(),
             exit.spend_pk().as_canonical_bytes(),
             &label,
-        )?
-        .amount_free())
+        )?))
     };
     Ok([next()?, next()?])
 }
