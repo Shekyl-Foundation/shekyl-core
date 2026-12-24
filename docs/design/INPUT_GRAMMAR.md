@@ -912,6 +912,21 @@ The wallet RPC and the console publish the names they carry, as `shekyl-rpc-type
 - **The console.** Every command that runs, and each flag it takes, from `shekyl-cli`'s catalog: [`shekyl-cli_commands.tsv`](../generated/shekyl-cli_commands.tsv). The options are walked by each binary's own test (§12).
 - **Names from before the rename.** The wallet keeps its names until its own rename (§16.1). Those that are not glossary paths are listed in `scripts/ci/wallet_names_before_rename.tsv`, by surface, holder and name. The list only shrinks: the gate holds its length, and refuses a row whose name is gone or has become a path. A new name is never added to it; its terms get their §19 rows first.
 
+### 16.12 The send the wallet stopped watching
+
+A send none of whose spent coins the wallet's ledger holds (a rescan began above their blocks, or a reorg removed them) can no longer be seen to confirm, and nothing shows it failed (Rick, 2026-12-23). It has its own value, so no client words it as a payment that was not made. The journal stores where the send left (`Dispatched`, or `Abandoned` when the user had given it up). While the coins stay out of view the wire is `UNWATCHED` either way, so the list and a resend agree. A later scan that holds a carried input again, unspent by another send, returns the row to in flight or to `ABANDONED`. Wallet RPC 0.56.0, under the same rules as §16.1:
+
+| Method | Field or parameter | Change | Notes |
+|---|---|---|---|
+| `get_transfers`, `get_transfer` | `state`, and `get_transfers`' `state` filter | value: `UNWATCHED` | an OUTGOING send only, including one the user abandoned whose coins then left view. It carries no `block_height`. A client's words say to ask the recipient before paying again, and never that the send failed or should be sent again. Coins visible again, and unspent by another send, return the row to `PENDING` or `ABANDONED` |
+| `tx_resend` | — | refusal `-29121 TX_NOT_HELD`'s message gains one sentence | the same refusal for every `UNWATCHED` send. An abandoned send whose coins have left view is this value until they return |
+
+**IG-Q127 — the state's name — RECOMMENDED 2026-12-23; the name is Rick's to rule.** `UNWATCHED`, in the form of the field's other values, which keep their names until the wallet's rename (§16.11); the keyword then is `unwatched`.
+
+- **One meaning (IG-2).** `untracked` is taken: a transaction the node holds with no record of publishing it (§19, `publication`). This state is about the wallet's scan, not the relay.
+- **No negation (IG-4).** `un-` forms a keyword of its own, as `unheld`, `unfinal` and `unspent` do. `not`, `no` and `non` are refused.
+- **It says what the wallet does, not what happened to the send.** The wallet does not know what happened. `DROPPED` and `FAILED` say the send ended, and `ABANDONED` that the user ended it. An abandoned send whose coins then leave view is `UNWATCHED` until they return: the wallet cannot judge it, and the abandon is stored with the row so it comes back with the coins.
+
 ## 17. The method census
 
 Every method served at `2470176c1`: 68 served names (43 JSON-RPC names and 25 REST paths, aliases counted) over 54 methods, which become 42; RT-W10 step 4 adds IG-Q87's five (§25.3), and SL-D18 adds `shard_show`, 48 in all. The grant is `RPC_CHANNEL.md` §6.1's. A parameter's kind is IG-6's or RW-Q4's.
@@ -1306,7 +1321,7 @@ Rows below add to §3 and §11. A term already there that gains a parent here ke
 | expected | file | beside `found`, the format version this binary reads | |
 | height | stake | beside `cause`, the block that ends it | |
 
-Value keywords added: `open`, `unfinal`, `unpriced` (cause, under `stake`), `idle`, `gathering`, `ready`, `pending`, `dispatched`, `refused` (stage), `cancelled`, `unheld`, `balance-short` (outcome, under `stake`), `unspent` (spent), `shards`, `complete-tree` (holding), `clearnet`, `tor` (connector), `white`, `gray` (tier); by Part F, `live`, `halted` (writer), `held`, `overdue`, `public`, `untracked` (publication), `unpeered`, `behind`, `following`, `synced` (sync state), the session modes, and the verdict and cause keywords of IG-Q86.
+Value keywords added: `open`, `unfinal`, `unpriced` (cause, under `stake`), `idle`, `gathering`, `ready`, `pending`, `dispatched`, `refused` (stage), `cancelled`, `unheld`, `balance-short` (outcome, under `stake`), `unspent` (spent), `shards`, `complete-tree` (holding), `clearnet`, `tor` (connector), `white`, `gray` (tier); by Part F, `live`, `halted` (writer), `held`, `overdue`, `public`, `untracked` (publication), `unpeered`, `behind`, `following`, `synced` (sync state), the session modes, and the verdict and cause keywords of IG-Q86. The wallet RPC's `UNWATCHED` (a transfer's state, §16.12) is `unwatched` at the wallet's rename.
 
 Every term of §3 and §11 used as a field (`height`, `hash`, `count`, `weight`, `fee`, `address`, `size`, `depth`, `seed`, `threads`, `difficulty`, `from`, `to`, `blocks`, `download`, `upload`, `inbound`, `local`, `endpoint`, `white`, `gray`, …) gains the object that holds it as a parent and keeps its one meaning; the schema RW-Q7's table generates lists those edges for the gate. The implementing PR builds the field table from the reply types (RW-Q7) and brings any term this census missed as a row for ruling in its review.
 

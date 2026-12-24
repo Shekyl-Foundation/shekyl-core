@@ -12,9 +12,9 @@ use shekyl_engine_core::RefreshSummary;
 use shekyl_engine_core::{SubmitOutcome, SubmitReceipt};
 use shekyl_engine_state::{
     DisputeReason, InFlightSpendLocks, OutputStanding, ReceiveAttribution, ReceivedOutput,
-    SendRecord, SendState,
+    SendRecord,
 };
-use shekyl_types::{ChainCount, TxHash};
+use shekyl_types::{BlockHeight, ChainCount, TxHash};
 use shekyl_units::AtomicUnits;
 
 use crate::error::WalletRpcError;
@@ -180,22 +180,15 @@ pub fn outgoing_transfer_id(txid: &TxHash) -> String {
     txid.to_string()
 }
 
-/// Inclusion height of a send, or `None` when it is not on chain.
+/// Inclusion height of a send, as the raw count the wire encodes, or
+/// `None` when the send is not on chain.
 ///
-/// Only a refresh-observed `Confirmed { height }` yields a height. The
-/// journal also records `dispatched_at_height`, but that is a local
-/// sync counter, not an inclusion height: projecting it would put a
-/// plausible block number beside a send that was never mined, and would
-/// make the projected height move *backwards* when a reorg flips a
-/// confirmed row back to `Dispatched` (rule 82).
+/// Which states have a height is
+/// [`shekyl_wallet_contract::outgoing_block_height`]. This is that height
+/// as the `u64` OpenAPI encodes as int64.
+#[must_use]
 pub fn outgoing_block_height(row: &SendRecord) -> Option<u64> {
-    match row.state {
-        SendState::Confirmed { height } => Some(height.to_raw()),
-        SendState::Dispatched
-        | SendState::TerminalRejected
-        | SendState::PresumedDead
-        | SendState::Abandoned => None,
-    }
+    shekyl_wallet_contract::outgoing_block_height(row.state).map(BlockHeight::to_raw)
 }
 
 /// The journal → wire state map, single-owned by the contract crate.
@@ -391,6 +384,7 @@ pub fn pending_tx_result(tx: &PendingTx) -> BuildPendingTxResult {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use shekyl_engine_state::SendState;
     use shekyl_units::AtomicUnits;
 
     #[test]
@@ -872,6 +866,19 @@ mod tests {
         );
         assert_eq!(TransferState::Abandoned.as_str(), "ABANDONED");
         assert_eq!(TransferState::Dropped.as_str(), "DROPPED");
+        // UNWATCHED is its own value: read as DROPPED it would say a
+        // payment was not made that may have been.
+        assert_eq!(
+            outgoing_transfer_state(&sample_send_record(SendState::OutOfView {
+                origin: shekyl_engine_state::WatchOrigin::Dispatched,
+            })),
+            TransferState::Unwatched
+        );
+        assert_eq!(
+            serde_json::to_value(TransferState::Unwatched).expect("serialize"),
+            serde_json::json!("UNWATCHED")
+        );
+        assert_eq!(TransferState::Unwatched.as_str(), "UNWATCHED");
     }
 
     /// Only a refresh-observed confirmation yields a height. The
@@ -892,6 +899,9 @@ mod tests {
             SendState::TerminalRejected,
             SendState::PresumedDead,
             SendState::Abandoned,
+            SendState::OutOfView {
+                origin: shekyl_engine_state::WatchOrigin::Abandoned,
+            },
         ] {
             assert_eq!(
                 outgoing_block_height(&sample_send_record(unmined)),
@@ -952,6 +962,20 @@ mod tests {
                 .expect("project");
         let json = serde_json::to_value(&dropped).expect("serialize");
         assert_eq!(json["state"], "DROPPED");
+
+        // A send the wallet stopped watching may be in a block, but the
+        // wallet holds no height for it, so it reports none.
+        let unwatched = outgoing_transfer_view(
+            &txid,
+            &sample_send_record(SendState::OutOfView {
+                origin: shekyl_engine_state::WatchOrigin::Dispatched,
+            }),
+            &empty,
+        )
+        .expect("project");
+        let json = serde_json::to_value(&unwatched).expect("serialize");
+        assert_eq!(json["state"], "UNWATCHED");
+        assert!(json.get("block_height").is_none(), "{json}");
     }
 
     /// A row whose recipient amounts do not sum cannot have come from
