@@ -1131,7 +1131,8 @@ pub struct Report {
 pub struct Writable {
     /// The path.
     pub path: PathBuf,
-    /// The accounts, by SID.
+    /// The accounts, each by its name with its SID after it, or by its
+    /// SID alone when Windows has no name for it.
     pub writers: Vec<String>,
 }
 

@@ -994,7 +994,20 @@ info:
   # send an UNWATCHED payment again. tx_resend's -29121 message for such
   # a send says to ask the recipient first. api_version stays 1.
   #
-  # 0.57.0 (follows 0.56.0): open, create and restore answer the new -29023
+  # 0.57.0 (follows 0.56.0): the verdict keywords are lower-case and
+  # hyphenated, as every keyword on the wire is (INPUT_GRAMMAR.md IG-Q86;
+  # Rick, 2026-12-24), and as the node's tx_submit already spells them.
+  # submit_pending_tx and tx_resend, verdict: accepted, already-in-pool,
+  # already-in-chain, queued (were ACCEPTED, ALREADY_IN_POOL,
+  # ALREADY_IN_CHAIN, QUEUED). unstake, verdict: stopped, withdrawn (were
+  # STOPPED, WITHDRAWN). collect_unstaked, status: swept, queued,
+  # nothing-left (were SWEPT, QUEUED, NOTHING_LEFT). No old spelling is
+  # accepted or sent. A client that matches these strings changes with
+  # this version; the fields and their meanings are unchanged. The notes
+  # above spell each keyword as it was at their version. api_version
+  # stays 1.
+  #
+  # 0.58.0 (follows 0.57.0): open, create and restore answer the new -29023
   # WALLET_FILE_UNUSABLE when the wallet could not make one of its own files
   # its account's alone (a link, another account's file, a file that would
   # not take the change); data.file says which. A wallet file other accounts
@@ -1002,7 +1015,7 @@ info:
   # build before 0.54.0 made .curvetree and .pstore at the umask's mode).
   # An earlier client that matched the wallet-file codes exhaustively must
   # add the arm. api_version stays 1.
-  version: 0.57.0
+  version: 0.58.0
   description: >
     JSON-RPC 2.0 interface served by `shekyl-wallet-rpc` (Phase 4 of the
     wallet rewrite; replaces the C++ `wallet_rpc_server`). One wallet-bearing
@@ -3259,20 +3272,20 @@ components:
             reopens (cause earlier-session).
         verdict:
           type: string
-          enum: [ACCEPTED, ALREADY_IN_POOL, ALREADY_IN_CHAIN, QUEUED]
+          enum: [accepted, already-in-pool, already-in-chain, queued]
           description: >
             Success projection of the wire `SubmitVerdict`
             (`shekyl_rpc_types::SubmitVerdict`; DAEMON_SUBMIT_VERDICT.md
-            §2.5). QUEUED is delivered with the verdict pending: the daemon
+            §2.5). `queued` is delivered with the verdict pending: the daemon
             is behind the chain or busy, holds the bytes, and judges them in
-            their turn. The send is held as an ACCEPTED one is, and the
+            their turn. The send is held as an accepted one is, and the
             wallet collects the verdict by offering the same bytes again.
             Rejections surface as error -29106 with the verdict detail in
             `error.data`; transport ambiguity as -29107.
         confirmed_height:
           type: integer
           format: int64
-          description: Present iff verdict is ALREADY_IN_CHAIN.
+          description: Present iff verdict is `already-in-chain`.
 
     DiscardPendingTxParams:
       type: object
@@ -4916,7 +4929,7 @@ components:
       required: [verdict]
       description: >
         Either the stop of a bonded persona or the withdrawal of a stake
-        that was still a plan; neither sends a transaction. STOPPED: the
+        that was still a plan; neither sends a transaction. `stopped`: the
         stop is saved and the persona is not served again; the wallet sends
         its exit once consensus admits it, and collect_unstaked completes
         the arc once that exit confirms (staking_info shows it in_flight).
@@ -4925,7 +4938,7 @@ components:
         A stop whose save was not confirmed on disk did not stop the
         persona, which still serves: the save's own code answers by cause
         (-29120, -29128..-29134), after which a retry stops it. A stake not
-        yet sent is withdrawn instead (verdict WITHDRAWN): nothing is
+        yet sent is withdrawn instead (verdict `withdrawn`): nothing is
         posted, the stake's outcome is `withdrawn`, and its funds return to
         the principal balance by a drain the wallet sends; a stake already
         signed is not withdrawn and answers -29515. A withdrawal while the
@@ -4940,7 +4953,7 @@ components:
           properties:
             verdict:
               type: string
-              const: STOPPED
+              const: stopped
             onion_down:
               type: boolean
               description: >
@@ -4953,7 +4966,7 @@ components:
           properties:
             verdict:
               type: string
-              const: WITHDRAWN
+              const: withdrawn
 
     CollectUnstakedParams:
       type: object
@@ -4975,8 +4988,8 @@ components:
 
     CollectUnstakedResult:
       description: >
-        Internally tagged (status). SWEPT is a pass the daemon admitted.
-        QUEUED is a pass the daemon holds and has not judged yet; it carries
+        Internally tagged (status). `swept` is a pass the daemon admitted.
+        `queued` is a pass the daemon holds and has not judged yet; it carries
         the same fields, and the wallet, while it stays open, offers the same
         bytes again until the daemon has judged them. A pass spends every
         coin that persona holds, or it refuses, so the persona is empty
@@ -4985,7 +4998,7 @@ components:
         slot included) still holds an uncollected pool — call
         collect_unstaked again. The caller cannot infer it from the
         payment (normally false: one persona stakes at a time, and true
-        only as rotation residue). NOTHING_LEFT means no exited pool holds
+        only as rotation residue). `nothing-left` means no exited pool holds
         anything: the collection is complete and the funded-gated
         retirement proceeds engine-side on its own (an active persona
         retires after its next rotation).
@@ -4996,7 +5009,7 @@ components:
           properties:
             status:
               type: string
-              enum: [SWEPT, QUEUED]
+              enum: [swept, queued]
             tx_hash:
               $ref: "#/components/schemas/Hex32"
               description: The pass's transaction hash.
@@ -5016,7 +5029,7 @@ components:
           properties:
             status:
               type: string
-              const: NOTHING_LEFT
+              const: nothing-left
 
     # ── Proofs — WI-RPC-3 (Phase 2c) ─────────────────────────────────
     # DLEQ-based payment and reserve proofs over rust/shekyl-proofs. Two
@@ -5178,7 +5191,7 @@ components:
         retention commit every OUTBOUND request truthfully answers
         -29301. The retention write's lifecycle pins: (1) WRITE at
         DISPATCH, not at build and not at the accept verdict
-        (review-hardened 2026-07-24 from the original submit-ACCEPTED
+        (review-hardened 2026-07-24 from the original submit-accepted
         form): the record — secret plus its pending-record reference —
         is persisted atomically immediately before the bytes can leave
         for the daemon, because the verdict is an observation about

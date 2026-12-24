@@ -868,7 +868,7 @@ async fn serving_walk(rig: &Rig) -> Served {
     let log_from = rig.server.log_text().len();
     let stopped_at = rig.daemon.height().await;
     let stopped = rig.server.ok("unstake", json!({}));
-    assert_eq!(stopped["verdict"], "STOPPED", "{stopped}");
+    assert_eq!(stopped["verdict"], "stopped", "{stopped}");
     assert_eq!(stopped["onion_down"], true, "{stopped}");
     rig.does_not_answer("A, stopped,", &a.target, &expected)
         .await;
