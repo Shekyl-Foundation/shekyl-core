@@ -3078,6 +3078,169 @@ RP-2-adjacent and must be inherited honestly:
   observable is a new capability — price it before building on it,** the same
   discipline as part D, at the layer where observables are actually created.
 
+### 12.12 A stem that was not sent waits under the same timer (Rick, 2026-12-23)
+
+§12.2 says what a node does when the embargo of a stem it **sent** fires.
+This says what it does with a stem it could **not send**, and the answer is
+the same mechanism: nothing a node does marks a transaction as its own.
+
+**The rule.**
+
+1. The link and session layers say "sent" or "not sent" and nothing else.
+   They never decide what becomes of a transaction.
+2. Every stem that was not sent waits in the zone, whatever kept it back:
+   a covered successor with no lane (§42.7), a lane that is busy, a
+   session that refused the send, a message the carrier dropped with its
+   session. One function takes them all (`Relay::wait_stem`,
+   `rust/shekyl-relay/src/graph/embargo.rs`).
+3. It waits under an embargo drawn the way a sent stem's is drawn: its
+   successor's connector's floor and memoryless draw, the same for this
+   node's own transaction and a relayed one (Rick, 2026-11-18). When the
+   successor's connector cannot be read, the draw is the longest declared
+   transit's. The moment a wait ends is always a draw, never an event a
+   peer chooses.
+4. When that embargo fires, §12.2's single path runs: re-stem once to the
+   alternate, which is the node's second stem; otherwise fluff. A re-stem
+   that is not sent waits the same way under one more embargo, whose fire
+   ends the stem phase. An alternate that cannot carry a stem is not a
+   stem path, and the transaction fluffs at that fire: a connector with
+   no assessed transit, or a covered session with no lane, which would
+   only hold the transaction through a second embargo and fluff it then.
+5. A successor's lane has one waiting queue, and the queue takes turns by
+   source. A source is the session a stem arrived on, and this node is
+   one source like any other. When the lane is free it takes the oldest
+   waiting stem of the source whose turn it is, and that source goes to
+   the back. Within one source, first in, first out. There is no retry
+   grid. Every session that has closed is one source with the others
+   that have: when a session closes, what it left waiting moves to that
+   shared source, behind what waits there, and a stem of a closed session
+   that comes to wait later joins it too. The shared source has one turn
+   in the round and the bound of one source. This node's own source
+   never departs.
+6. The queue is bounded twice: what one source may have waiting, and what
+   the lane holds in all. A newcomer past either bound takes the path of
+   item 4 at once, own or relayed alike, and the stems of other sources
+   stay where they are. A closed session's stem that the shared source
+   has no room for takes that path at the close.
+7. No successor is chosen at the door. The second stem is reached only
+   through the timer, or item 6. A local backlog never picks a successor.
+8. No code on this path reads whose transaction it is.
+9. A stem that waits is charged to nobody. Its successor was handed
+   nothing, so its embargo firing writes no tally (§12.11): a peer that
+   stalls, or fills a lane, cannot write one.
+10. RX-2's unsent hold keeps the two cases it was made for: no safe route
+    at all (`NoOwnEdge`) and a node not yet synchronised (`AwaitSync`).
+    A busy lane is not one of them, and neither is a send that failed.
+11. A notice in flight is committed to its session. From the first
+    window a lane sends of a stem's notice to the last, the transaction's
+    timer is set aside: no fire re-stems or fluffs it, and a second offer
+    of it queues nothing. Its embargo is drawn when its last window is
+    accepted, from that successor's connector, as a sent stem's is. If
+    the session is gone before the last window the stem was never
+    delivered, and it goes back to waiting under a timer (item 2). The
+    lane's longest run bounds the time in flight, or the session's loss
+    ends it. The same for this node's own transaction and a relayed one.
+
+Holding a relayed stem is safe for the network: the node upstream runs its
+own embargo on it.
+
+**The attacks that set the rule** (wargamed 2026-12-23). Any rule
+that treats own and relayed differently when a stem cannot be sent is a
+difference an attacker can switch on.
+
+| Attack | Cost | What a difference would give | What it gets under the rule |
+| --- | --- | --- | --- |
+| A stem successor stops reading. Windows to it are refused and its lane stalls. | none | Were relayed stems then fluffed and the node's own held, whatever later came down that lane without having been fluffed would be the node's own: the reverse identification ruled out on 2026-11-18. | Everything for that lane waits, then moves to the other stem at its timer. That is Dandelion's ordinary answer to a silent successor, and nothing distinguishes the node's own. |
+| An inbound peer sends valid stems that map to one lane until it is busy for good. | fees | The same fingerprint. And an own transaction retried on a grid, getting in only if the lane had room at that instant, is starved for as long as the peer pays. | The node's transaction waits its turn behind the peer's paid ones, then takes the other stem. To force a fluff the peer must keep both lanes busy past the timer, and the fluff then looks like any relay's failed stem. |
+| One inbound session keeps the first places of a lane's queue filled with its own valid stems. A lane sends one message a window and a waiting stem's embargo is a few windows long, so only those places are ever served. | fees | Served in arrival order, every other transaction for that lane, this node's own included, would reach its timer unsent, take the other stem or fluff, and what was left unfluffed on that lane would be the attacker's own. | The queue takes turns by source (item 5). A session that floods delays its own stems and nobody else's: each other source waits one window for each source ahead of it in the round. To hold a transaction back by some number of windows a round, the attacker needs that many sources that map to the lane, each with a stem waiting, not that many stems. A source is a session it holds. Sessions it held and closed are one source between them, so reconnecting gains it nothing. |
+| Many inbound sessions, each from a different host, each keep a valid stem waiting for one lane. In an embargo of 36 to 53 s a lane sends 5 to 16 messages at one a window (3.3 to 6.7 s), so a round of about 16 or more live sources outlasts the embargo of whatever waits behind it. | that many addresses, and the fees. Served in arrival order it took one session. | Nothing a difference would add: the rule is the same for every source. | Every other source's stem for that lane, this node's own included, reaches its timer unsent, takes the other stem or fluffs. **Standing: accepted** (Rick, 2026-12-23: "Accept it as is - it's a greatly reduced attack surface."). Dandelion assumes the same limit: an attacker who controls enough of a node's peers wins. **Reopening criterion:** it is taken up again with any work on inbound peer diversity. Nothing is built for it in the relay, and no code symbol is reserved for it. |
+
+Fluffing both at once shows no difference either, but a stalled successor
+then makes the node broadcast its own transactions on demand, at no cost.
+That is why the stems wait.
+
+**The queue's bounds are derived.** A lane starts at most one message a
+window, and its windows come no faster than the carrier's shortest interval
+(`carrier::NOISE_MIN_DELAY_MS`, 3 333 ms). A waiting stem's embargo outlasts
+the timer's 1-in-10 survival quantile one time in ten (the confidence a
+relay asks whether a stem completed, `origin_retry_one_in`). So one
+source's stem deeper than the windows of that span is not reached before
+its embargo fires, even when the source has the lane to itself, every
+message ahead of it is one window long and every window comes at the
+shortest interval: holding it would only delay the step its embargo takes.
+On the clearnet timer (floor 36.25 s, mean 230 s, 1-in-10 quantile 481 s)
+that is `ceil(481 000 / 3 333) = 145` stems a source
+(`Relay::source_bound`).
+
+The lane's total is that bound squared, 21 025 stems
+(`Relay::lane_total`). Service never reaches it: a lane sends 145
+messages in that span, whoever they belong to. The total bounds what the
+queue holds when sources are many. The lane takes one stem
+a source a round, so a round of more than 145 sources outlasts the span
+and a source beyond that is not reached at all; the total is that many
+sources, each at its own bound. Both bounds are functions of the embargo
+timer and the carrier's cadence and move with them; neither is a
+provisional figure and neither has a ledger row of its own.
+
+**How many sources can map to one lane.** A source's stems go to the
+stem its pin names, and a new source's pin takes the less used of the
+two stems, so about half of a node's sources map to each lane. Inbound
+sessions are bounded by the process's descriptor limit less what the
+node holds and has reserved (`InboundCeiling::resolve`,
+`shekyl-peer-policy`): 948 at a limit of 1 024 with 64 held and 12
+reserved, so about 474 a lane, more than the 145 a round can serve, and
+no bound at all where the process has no descriptor limit. Sessions at
+once are therefore not what an attacker runs short of; hosts and time
+are. A host is accepted at most once every 6 s after a burst of 3
+(`CLEARNET_HOST_RATE`), which would be about 83 sessions in the 481 s
+span were each to keep a source. It does not: a session that closes
+gives up its source, and what it left waiting shares one turn and one
+bound of 145 with every other closed session's (item 5). An honest peer
+that disconnects has its waiting stems served a little later for it,
+and they take the timer's path if their turn does not come; the node
+upstream still runs its own embargo on them. A host therefore holds one
+source for each session it has open, and the attack that remains needs
+many hosts at once (the table's last row).
+
+**The memory the two queues can hold.** A queue entry is ids and no
+bytes: the transaction's id in its source's order (32 bytes) and again
+as the key that finds its source (32 bytes and the source, 17), about
+100 bytes an entry with the maps' overhead. At the total that is about
+2.1 MB a lane and 4.2 MB a node.
+
+The bytes a waiting stem names are the zone's held row for it
+(`Held::blob`). That is the relay's own copy, one allocation a
+transaction, shared by handle inside the relay (the row, the stem work,
+the lane's notice). It is not the pool's allocation: the owner copies
+each admitted transaction when it hands the pool its bytes
+(`owner/port.rs`, `RelayHandle::relay_local`). A held row exists for
+every stem the node relays, whether it waits or was sent, until it
+fluffs or leaves the pool.
+
+Were the lane's total the only bound, 21 025 stems at the largest stem
+notice (`CAP_STEM_TRANSACTION`, 148 632 bytes) would be 3.1 GB a lane
+and 6.2 GB a node, more than the floor device's 4 GB. The total is a
+count and does not bound bytes. The pool does: a transaction waits here
+only while the pool holds it (every pool departure releases the row,
+`Relay::release`), so the held rows are within the pool's own limit,
+100 blocks of the block weight limit in force
+(`shekyl_mempool::Limits::of_block_limit`): at most 400 MB at the
+maximum block weight (4 000 000), and 30 307 transactions
+(`MAX_POOL_TXS`), which is fewer than the two lanes' totals together
+(42 050). The relay's copy at most doubles the bytes the pool already
+admitted. A lane also holds one encoded notice, the one in flight: at
+most the stem notice's cap, twice a node. The carrier keeps no backlog
+of its own.
+
+**What a stem in flight costs.** A stem of the longest run takes eight
+windows, up to 53 s at the slowest cadence, and the embargo's floor is
+36 s, so a timer drawn while the stem waited can come round while its
+windows are still going out. Item 11 sets that timer aside: the notice
+finishes on its session and its embargo runs from its last window, so the
+watch for a successor that swallows the stem begins when the successor
+holds all of it. A one-window stem that finds its lane free is sent
+within one interval, well inside the floor.
+
 ---
 
 ## 13. The ε adopt-criterion (form only) — superseded as a decision basis by §14
@@ -3352,6 +3515,14 @@ the two-slot occupancy instrument (§12.5) measures.
 3. **The `ρ` question dissolves.** We do not pick a general tolerance for a leak
    that buys us the wrong thing (performance). §13's `δ` table (the general leak)
    is what reshape drives to ~0; the only `δ` left to price is W3's.
+4. **A stem that could not be sent takes the same path** (Rick, 2026-12-23;
+   §12.12). It is not fluffed where it stands, which would be fluff-on-failure,
+   the same spend of privacy for speed one step earlier, and one a successor
+   could trigger at no cost by not reading. It waits under an embargo and
+   reshapes when that fires. The last-resort fluff is still W3's: both stems
+   unavailable past the timer. An alternate that cannot carry a stem counts
+   as unavailable at that fire (§12.12 item 4), and a notice a lane is still
+   sending is not reshaped at all until its last window has gone (item 11).
 
 ### 14.8 Honest boundary — where this reversal could still be wrong
 
@@ -4667,7 +4838,7 @@ these are numbered in discovery order, which is not document order):
 
 | ID | Invariant | Defined | Acceptance |
 | --- | --- | --- | --- |
-| **CV-1** | repointing a channel discards the in-flight remainder | §20.5 | item 2 |
+| **CV-1** | repointing a channel discards the in-flight remainder. **RETIRED 2026-12-22 (§42.6)** | §20.5 | item 2 |
 | **CV-2** | an empty slot emits no covert send at that index and shifts no other | §20.3 | item 3 |
 | **CV-3** | an armed covert deadline survives wakes it did not cause | §20.2a | item 9 |
 | **CV-4** | the covert schedule is payload-blind — *when* never depends on *what* | §20.2 | item 10 |
@@ -5300,6 +5471,9 @@ own witness *in this round*, written before the code moves:
 > **CV-1.** Repointing a covert channel discards any in-flight message remainder.
 > A real message interrupted by a repoint is restarted from its first fragment or
 > dropped — never resumed.
+>
+> *(RETIRED 2026-12-22, §42.6: a rebind waits a fixed grace and a message
+> finishes on the session it started on.)*
 
 **Witnessed 2026-07-29**, after part B and deliberately not before:
 `noise_repoint_discards_in_flight_remainder`
@@ -9069,6 +9243,80 @@ fall-through**.
 4. **CV-4 is unaffected** — the schedule still cannot consult the queue, and
    restricting *which* class enters the queue is not the schedule reacting to
    its contents.
+
+### 42.6 Retired with the session on cells (Rick, 2026-12-22)
+
+Link layer slice 3 puts every session on the link layer's cells
+([`WIRE_SIZE_SYSTEM.md`](WIRE_SIZE_SYSTEM.md), `WSZ-8` step 3). Two things
+this document set are retired by it.
+
+1. **CV-1, "a repoint restarts the message and never resumes it", is
+   retired.** Its restart sent the head of a message to two peers. On cells
+   a session admits one unfinished message a command, so a run abandoned
+   mid-message would also close its session. What stands in its place:
+   - A rebind takes effect a fixed grace after the epoch roll, in flight
+     or not. The grace is the carrier's longest run, the windows a stem
+     notice within its cap takes (8 at `carrier::WINDOW_BYTES`).
+   - During the grace the old peer keeps getting a window at every tick:
+     the message in flight finishes there, and dummies fill the rest. So a
+     rebind looks the same on the wire whether or not a message was in
+     flight.
+   - No new message starts on a channel during its grace. A stem that
+     waits for the old peer stays waiting under its embargo (§42.7). An
+     unbind takes the same grace.
+   - A window the session refuses is sent again at the next tick under the
+     same id. A message leaves its lane unsent only when its session is
+     gone, and then waits in the zone like any stem that was not sent
+     (§12.12): the lane picks no successor for it.
+   - The cost is one grace of waiting at a rebind, about 40 s at the
+     provisioned cadence. An epoch must afford a grace and a full run.
+   - Rejected: an abort flag on the wire.
+
+   The code and its tests are `rust/shekyl-relay/src/noise_queue/`. CV-2,
+   CV-3 and CV-4 stand.
+2. **The fragment train's class rule is retired** (`PWD-B12`'s divergences
+   10 and 11 in `rust/shekyl-levin/src/lib.rs`: one bucket of the noise
+   class claims at most a transaction notice and its header, and a train
+   carries a transaction notice). A stem is its own command, 2019, sent by
+   the carrier one window at a time as that message's cells, and its cap is
+   `CAP_STEM_TRANSACTION`. No session reads a fragment train. The Levin
+   reader that held the two rules is deleted with the fragment code
+   (`WSZ-8` step 3, the deletions).
+
+### 42.7 Two lanes a node, and a lane says only "sent" or "not sent" (Rick, 2026-12-23)
+
+The zone's stem width is two, and channel `i` follows stem slot `i`
+(§20.3). So "one stem lane a covered session" means **one lane a stem
+successor: two lanes a node**, each on its own successor's session, each
+holding one unfinished stem notice at most.
+
+1. **Nothing carrying a transaction leaves a covered session outside a
+   window.** A stem to a covered peer is never sent whole. With no lane
+   (the peer holds no stem slot), or with its lane busy, it is not sent.
+2. **A lane holds the one notice in flight and no backlog.** When it is
+   free it takes the next stem waiting for its peer from the zone, which
+   serves sources in turn (`CarrierLink::open`, §12.12 item 5). It reports
+   each message once: sent, or not sent. From its first window to its
+   last the notice is committed to that session (§12.12 item 11).
+3. **What becomes of a stem that was not sent is the zone's decision**,
+   one function for every cause, this node's own and relayed alike:
+   §12.12. The lane decides nothing.
+4. **The lanes are independent.** A lane that is busy, stalled or in its
+   grace never blocks, delays or changes the other: each has its own
+   flight, binding and waiting queue.
+5. **The grace is a channel's own.** After an epoch roll both channels may
+   be in grace at once, and each counts its own windows.
+6. **The second stem is the alternate the timer re-stems to** (§12.2,
+   §12.12). It is not a spare lane for the first one's backlog.
+7. **RX-2's hold does not cover a busy lane.** An own transaction behind a
+   busy lane waits its turn and its timer like every other; the unsent
+   hold is for `NoOwnEdge` and `AwaitSync` (§12.12 item 10).
+8. **CV-4 stands.** The schedule sees neither a lane nor what waits for
+   one; the waiting queues are read by the executor at a tick the schedule
+   already chose.
+
+The code and its tests are `rust/shekyl-relay/src/noise_queue/` (the
+lanes) and `rust/shekyl-relay/src/graph/embargo.rs` (the wait).
 
 ## 43. Three corrections the configuration-B deletion forces on the F-7 unit
 
@@ -15853,25 +16101,29 @@ interval's own symbols are deleted, as the block below records).
 > timer's median) is the price of the shared draw, and it is paid: an origin
 > whose stem is still travelling may reshape it, exactly as a relay may.
 >
-> **What stays.** The own/relayed distinction before the first send, where
-> a hold is not seen: the sync hold, the hidden-address edge, a write that
-> failed, and a message the carrier discarded (the carrier-discard
-> paragraph below, `NEVER_SENT_RETRY_MS`). The rate derived here, 1 in 10,
+> **What stays.** The own/relayed distinction before a stem is planned,
+> where a hold is not seen: the sync hold and the hidden-address edge
+> (`AwaitSync`, `NoOwnEdge`; `NEVER_SENT_RETRY_MS`). A stem that was
+> planned and not sent, by a failed write, a busy lane or a carrier
+> discard, is not held: it waits under the shared timer, own or relayed
+> alike (Rick, 2026-12-23; §12.12). The rate derived here, 1 in 10,
 > also stays, as the confidence of a **status** figure: the age at which
 > the daemon reports an unpublished own transaction overdue is the shared
 > timer's 1-in-10 quantile over two fires
 > (`origin_publication_budget_ms`, 2466 s). Nothing is sent on that figure.
 >
 > **Recorded when the write lands.** The zone asks for a reshape or a held
-> origin's first send and arms nothing; the stem is recorded, and its
-> embargo drawn, when the write lands. A first send whose write fails stays
-> unsent and is planned again on the short grid. A reshape whose write
-> fails draws one embargo, and its next fire broadcasts.
+> origin's first send and arms nothing; the stem is recorded as sent, and
+> its embargo drawn from the send, when the write lands. A stem that was
+> not sent, a first send or a reshape, waits under one embargo drawn the
+> same way, and that fire takes the next step (§12.12).
 >
 > **The edit that would bring a difference back** is any read of "is this
-> one mine" on the embargo path: in `record_stem`'s deadline or in
-> `fire_embargoes`. `a_dropped_stem_gets_one_reaction_own_or_relayed`
-> (`graph/embargo_tests.rs`) fails on it.
+> one mine" on the embargo path: in `record_stem`'s deadline, in
+> `wait_stem` or in `fire_embargoes`. `a_dropped_stem_gets_one_reaction_own_or_relayed`
+> fails on one in `record_stem` or `fire_embargoes`, and
+> `own_and_relayed_take_the_same_steps_when_a_stem_is_not_sent` on one in
+> `wait_stem` (both in `graph/embargo_tests.rs`).
 >
 > Where the rest of this section says an origin re-broadcasts at 1176 s,
 > read it as the record of the interval that was reversed.
@@ -17471,7 +17723,7 @@ row. Pins below were read at `98fbd20acb`.
 | `INHERITED_EMBARGO_SECS`, 39 s | `params.rs:486` | **Assumption.** The inherited daemon's `CRYPTONOTE_DANDELIONPP_EMBARGO_AVERAGE`, kept as the records-was the tests pin against | Tests only: `adopted_params_change_provenance_not_behaviour` and the FFI's "not the inherited 39 s" assertion. No production consumer | Not measured; it is the number F-1 replaced |
 | Carrier cadence: `NOISE_MIN_DELAY_MS` 3333, `NOISE_DELAY_JITTER_MS` 3334, `MEAN_CADENCE_MS` 5000 | `params/carrier.rs:136`, `:178`, `:189` | **Derived** from the 16 KiB/s bandwidth ceiling, which is a ruling (`COVER_TRAFFIC_RESTORATION.md` §2.8, §3.1), so **Assumption**-based. The realised cadence is **RustPath since 2026-11-05 (fleet hosts, `--dev-relay-cover`, clearnet only).** **UPDATE 2026-11-05 (shekyl-dev `infrastructure/captures/p2p-remnant/README.md`):** the relay owner transports each window; the written lines carry timestamp and size only. On a lab host with two open links: 275 windows, gaps per channel n=273 min 3340 p50 5078 p90 6334 max 6663 ms against the drawn 3333 + U(0, 3334) ms (min 3333, mean 5000, max 6667) — the realised cadence is the drawn one end to end; every window 20 480 bytes. On the origin host: 258 windows, gaps n=256 with the same body (min 3339 p50 5083 p90 6466 ms) and two gaps of 28.3 and 32.3 s on both channels at once — the relay-owner stall in the `hop` row, during which the carrier is silent: **an observable timing event on the cover link**, reported with the record. Two things the run also shows: the carrier refuses a Tor-only node (`NoiseWithoutOpenLink`: Tor is volume cover), so no Tor cadence exists to read; and an embargo reshape is written as a direct 2002 outside the windows (`Effect::Stem` → `send_batch`), a non-cadenced write on the link, raised as a design question, not ruled. | `NoiseCadence`, the carrier schedule, behind `set_carrier_development` (off in every shipped build) | §3.1c's budget-versus-actual reading on the floor device, development flag only; and whichever ruling the stall and the reshape questions get |
 | Connector deadlines (`shekyl-transport-layer::spans`; *records-was* `transport_spans` in C++, moved 2026-10-13): clearnet dial 1.415 s, handshake 1.426 s, gap 1.430 s; Tor dial 120 s, gap 37.4 s | `rust/shekyl-transport-layer/src/spans.rs:52` to `:81`; D9 (`P2P_TRANSPORT_LAYER.md`, 2026-09-30); clearnet from `docs/benchmarks/p2p_cutover_crossbuild_20260929.md`, Tor from `docs/benchmarks/p2p_tor_gap_cold_20261014.md` | **Clearnet: CppPath for the adopted values; a RustPath reading recorded 2026-11-05, outside D9's conditions.** **UPDATE 2026-11-05 (shekyl-dev `infrastructure/captures/p2p-remnant/README.md`):** the Rust dialer's spans over twelve clearnet dials (two dialers, two targets each, three legs; lab-local and lab-to-cloud across the public internet, x86 hosts): connect 2.3–39.8 ms, handshake 2.0–35.2 ms, dial-to-established 4.3–65.1 ms, every one under the 1.415 s / 1.426 s deadlines by a wide margin. Twelve samples on fleet hosts are not D9's measurement conditions (the floor device, the stated RTT ceiling), so the values stand as written. *Records-was:* **Clearnet: CppPath.** The distributions were taken with the C++ dial path in front (`idle_worker` on the two-worker io pool, the starvation defect the dialer brief records) and the C++ Levin handshake inside the gap. The 700 ms GEO-satellite RTT ceiling in the clearnet form is an **Assumption**, stated. **Tor: RustPath** (`TOR_SPANS_BASIS`; Rick, 2026-10-14): cold first contact on the Rust dialer, 189 sessions pooled from two responders. The dial is bounded by Tor's own SOCKS timeout, where the distribution is censored; the gap is twice the pooled p99, 18.69 s, rounded up. Reopen at 500 pooled Rust-path samples. **Ruled 2026-10-08 (Rick):** each connector's gap is the outbound handshake's only clock, armed by the connector | The connector's armed deadlines (`shekyl_zone_params`), the shutdown wait; the dialer's handshake clock | Clearnet: after PR-3, on the Rust dialer, under D9's measurement conditions; into this register. Tor: at 500 pooled Rust-path samples |
-| Levin invoke timer: the session layer's `INVOKE_TIMEOUT`, 120 s, for a 1002 request's response (`shekyl-p2p-session/src/timing.rs`, brief §7.6). *Records-was:* `P2P_DEFAULT_HANDSHAKE_INVOKE_TIMEOUT` 5000 ms, `src/cryptonote_config.h` at `ac3836de90` (line 199), armed at `net_node.inl:1414` inside `do_handshake_with_peer` and at `:2696` inside `try_get_support_flags` — deleted 2026-11-05 with the C++ host | `timing.rs`; one timing engine wakes it | **Assumption.** The Levin handler's `LEVIN_DEFAULT_TIMEOUT_PRECONDITION`, kept as written. **Not the dialer's clock (Rick, 2026-10-08):** the outbound handshake's only clock is each connector's transport gap, the D9 row above; an inbound handshake is held by the connector profile's `handshake_within` | The session's outstanding 1002 request | Not re-measured; it is a ceiling on a reply, not a pacing value. Support flags are not invoked (the capability is carried in the handshake) |
+| Levin invoke timer: **RETIRED 2026-12-22 with the session on cells.** The session keeps no invoke timer; a 1002 request has the link layer's reply deadline like every request (`WIRE_SIZE_SYSTEM.md` `WSZ-5`). What follows is the record of the 120 s `INVOKE_TIMEOUT` it replaced (`shekyl-p2p-session/src/timing.rs`, brief §7.6). *Records-was:* `P2P_DEFAULT_HANDSHAKE_INVOKE_TIMEOUT` 5000 ms, `src/cryptonote_config.h` at `ac3836de90` (line 199), armed at `net_node.inl:1414` inside `do_handshake_with_peer` and at `:2696` inside `try_get_support_flags` — deleted 2026-11-05 with the C++ host | `timing.rs`; one timing engine wakes it | **Assumption.** The Levin handler's `LEVIN_DEFAULT_TIMEOUT_PRECONDITION`, kept as written. **Not the dialer's clock (Rick, 2026-10-08):** the outbound handshake's only clock is each connector's transport gap, the D9 row above; an inbound handshake is held by the connector profile's `handshake_within` | The session's outstanding 1002 request | Not re-measured; it is a ceiling on a reply, not a pacing value. Support flags are not invoked (the capability is carried in the handshake) |
 | Dial wake spacing | Each connector's dial profile, `shekyl-transport-layer` `dial_profile(connector).wake` (the dial profile, Rick 2026-10-27), drawn by `shekyl-dialer/src/pace.rs` `next_wake_nanos`. **R3 (Rick, 2026-10-12):** `0.5 s + U(0, 1.0 s)`, mean 1 s, PWD-B2's bounded-uniform shape, drawn per dial (`P2P_3_SLICE_3_DIALER_BRIEF.md`, the fill). *Records-was:* ruled 2026-09-25 as a jittered per-dial wake with no number; before the Rust dialer, the C++ `m_connections_maker_interval` idle maker and the 60 s housekeeping timer | **Assumption.** The shape and the number are ruled; neither is measured | The fill (dialer brief) | After PR-3, on the Rust dialer: dial pacing, into this register |
 | In-flight dial bound: Tor 5, clearnet 1 | Each connector's dial profile, `rust/shekyl-transport-layer/src/profile.rs` `dial_profile(connector).in_flight_bound` (the dial profile, Rick 2026-10-27); each dial attempt a task on the transport runtime (the dialer in-flight bound, revision 2, Rick 2026-10-25); a Tor attempt that fails at or after the managed Tor's `SocksTimeout` is final within its test (revision 4, Rick 2026-10-26) | **Measured** (Tor), the floor device, 2026-10-26, on #1190's merged head (`d22ac70aa`): at half dead bound 5's median fill is 508 s over 5 samples, inside the 600 s horizon (bound 1, 1064 s); refill after a Tor respawn 126 s over 3 (bound 1, 928 s) (`docs/benchmarks/p2p_tor_inflight_bound_20261025.md`, the short series; nine full-window `0xF0` replies were still retried then, fixed on #1203, so the medians are slightly long). **Derived** 2026-10-25, restated 2026-10-26, the same record, with half the draws dead, on the full-window-final lifecycle (a dead attempt modelled at the 120 s dial deadline; the managed Tor answers at its 105 s `SocksTimeout`, from 104 s to a few seconds past, always inside 120 s, so the times are an upper bound): five is the smallest bound whose median fill of the 12-session Tor target is within one stem epoch (`min_epoch_secs` 600): 523 s, four 597 s. The record's three-column table is the evidence: one attempt per test gives the same answer (517 s), and three attempts with a waiting `Keep` holding its place meets no horizon (a plateau at about 1,585 s). The half: two attacker sessions at the intake cap (2 × 24) plant as many onions as an honest pool at the diversity floor (48). Dial times: the 189 cold-contact sessions of the 2026-10-14 rerun. Past six the fill stops improving: a dead pending `Keep` holds its target place for its window. **Two regimes, recorded and not changed.** On a large network the bound sets the fill time. On a small one the white diversity floor does: with 64 onions in gray, floor run 1 filled in 258 s at bound 5 against 190 s at bound 1, because the extra slots drew gray down, white stayed under its floor of 48, and the fill rule confirmed rather than kept (one sample: 15 keeps, 45 confirms). That is the floor building white diversity first, as designed. **Fingerprint (`TSR-Q9`).** A stock Tor client's cap on circuits under construction, `MaxClientCircuitsPending` (default 32), counts only general and descriptor-fetch circuits (`CIRCUIT_PURPOSE_COUNTS_TOWARDS_MAXPENDING`), not introduction or rendezvous circuits; the Tor 0.4.9.14 files and lines are in the record. Five connects hold at most five descriptor fetches pending, under a sixth of that cap. **Dead-onion stalling.** A planted dead onion holds one slot and one target place for about 105 s, until Tor's `0x06`, then cools: 2 min, doubling to 1 h, with U(0, 50%) jitter. Holding all five slots for an hour takes 5 × 3,600 / 105 ≈ 171 draws, every one a plant, so the plants must be nearly all of the drawable pool; that share is the binding cost. While the node holds any session the ladder climbs: at the 1 h cap a plant is drawable at most once an hour, so about 170 plants at the cap, planted once: 8 attacker sessions at the intake cap (24 per session per 24 h). With no sign of life on Tor (`DIALER_OUTAGE_EVIDENCE.md` §3.3) a plant's failure is excused and waits the outage retry, 10–15 s, so a plant is redrawn about every 2 min (its 105 s and the retry) and about six plants hold the hour (5 × 117.5 / 105); the node then reaches nothing already, and every honest onion in gray cycles the same way. *Records-was, SUPERSEDED (#1235):* under the quiet stretch a plant was redrawn every first step, about 4 to 5 min, and about 13 held the hour. At bound one, a fifth as many plants held the whole connector. **Assumption** (clearnet): one, the 2026-10-08 interim; a clearnet dial ends within 1.4 s. *Records-was: one dial per connector, unmeasured, and the loop thread sat inside each dial, so no second dial could start* | The fill (`plan`); the descriptor reservation adds each connector's bound to its target | A floor-device fill at half dead past one stem epoch at bound 5, or a dead share argued above one half |
 | Clearnet accept rates: the connector's bucket one token every 100 ms, a burst of 20; the host's (an IPv4 address, or an IPv6 /64) one token every 6 s, a burst of 3 | `rust/shekyl-transport-layer/src/accept_rate.rs` `CLEARNET_CONNECTOR_RATE`, `CLEARNET_HOST_RATE`, read by `accept_bound(Clearnet)` beside the declaration (rule 171); the mechanism is `AcceptGate`, checked at accept before any cryptography (`P2P_TRANSPORT_LAYER.md` D10.3) | **Assumption** (Rick, 2026-10-31), written ahead of the measurement. **CPU:** at the full connector rate the responder spends about 0.7 % of a floor-device core (10 handshakes a second at 684.5 µs, C5, `docs/benchmarks/p2p_c5_pi4_20260926T005507Z.txt`), which proposes a CPU budget of about 1 % of a core. **Linger:** with the clearnet handshake span (1.426 s) the linger cap is 20 + ⌊1.426 s / 100 ms⌋ = 34 descriptors, reserved beside the inbound ceiling (D10.2). **Honest arrivals:** about two hundred times below the connector rate. **Per host:** the burst holds a dial and a white redial from one peer, and a few nodes behind one NAT. Several nodes on one machine reach each other from one loopback host and share its bucket | `AcceptGate` per connector and per host (`Sockets::accept_clearnet`); the linger cap (`linger_cap`, `clearnet_linger_descriptors`) and through it the daemon's descriptor reservation (`reserved_descriptors`) | The step 7 record's item 6 (`NOISE_STEP7_EVALUATION_BRIEF.md`): the flood measured against this limiter on the floor device, in two configurations; the rates and the CPU budget are re-derived from it and ruled |

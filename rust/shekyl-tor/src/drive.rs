@@ -473,10 +473,10 @@ where
     // the dialler's handshake request; on the dialler, the first reply.
     let mut first_read = true;
     // The gap measures the peer's silence (Rick, 2026-10-14): it ends at
-    // the peer's first complete handshake frame, read here, not at the
+    // the peer's whole handshake message, read here, not at the
     // strand's verdict, which is this node's own work.
-    let mut handshake = shekyl_levin::HandshakeFrame::new(if outbound {
-        shekyl_levin::HandshakeKind::Response
+    let mut handshake = shekyl_levin::HandshakeMessage::new(if outbound {
+        shekyl_levin::HandshakeKind::Reply
     } else {
         shekyl_levin::HandshakeKind::Request
     });

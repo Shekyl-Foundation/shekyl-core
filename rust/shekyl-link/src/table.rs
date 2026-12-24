@@ -36,6 +36,12 @@ pub enum Kind<T> {
         cap: CapRule<T>,
         /// The command of its reply. A command may answer itself.
         answer: Command,
+        /// The most requests of this command this node may have awaiting
+        /// their replies on one session at once, a reply that has opened
+        /// included. A local figure, not a protocol one: a peer cannot see
+        /// it. The owner that sends the command is held to it by the
+        /// request table and counts nothing of its own.
+        in_flight: usize,
     },
     /// A command that only ever answers a request. The request entitles its
     /// size, so it has no cap here.
@@ -87,8 +93,8 @@ impl<T: Copy> CommandTable<T> {
     ///
     /// At compile time, for the one table there is: when a command is
     /// listed twice, a request's answer is not a command of the table, a
-    /// reply answers no request, or the handshake is not a request with a
-    /// fixed one-cell cap.
+    /// request has room for none in flight, a reply answers no request, or the handshake is not a request with a
+    /// fixed one-cell cap and room for exactly one.
     #[must_use]
     pub const fn new(rows: &'static [CommandRow<T>], handshake: Command) -> Self {
         let mut table = Self {
@@ -103,11 +109,15 @@ impl<T: Copy> CommandTable<T> {
                 matches!(table.position(row.command), Some(at) if at == i),
                 "a command is listed twice"
             );
-            if let Kind::Request { answer, .. } = row.kind {
+            if let Kind::Request {
+                answer, in_flight, ..
+            } = row.kind
+            {
                 assert!(
                     table.position(answer).is_some(),
                     "a request's answer is not in the table"
                 );
+                assert!(in_flight > 0, "a request no session may send");
             }
             if matches!(row.kind, Kind::Reply) {
                 assert!(table.answers(row.command), "a reply answers no request");
@@ -119,10 +129,11 @@ impl<T: Copy> CommandTable<T> {
         };
         let Kind::Request {
             cap: CapRule::Fixed(cap),
+            in_flight: 1,
             ..
         } = rows[at].kind
         else {
-            panic!("the handshake is a request with a fixed one-cell cap")
+            panic!("the handshake is a request with a fixed one-cell cap and room for one")
         };
         assert!(
             cap.one_cell(),
@@ -171,6 +182,42 @@ impl<T: Copy> CommandTable<T> {
         }
     }
 
+    /// How many requests of `request` this node may have awaiting replies
+    /// on one session at once, or `None` when `request` is not a request of
+    /// this table.
+    #[must_use]
+    pub const fn in_flight(&self, request: Command) -> Option<usize> {
+        match self.position(request) {
+            Some(at) => match self.rows[at].kind {
+                Kind::Request { in_flight, .. } => Some(in_flight),
+                Kind::Notice(_) | Kind::Reply => None,
+            },
+            None => None,
+        }
+    }
+
+    /// R: the most requests this node may have awaiting their replies on
+    /// one session at once once the handshake is done, the sum of every
+    /// request command's own figure (Rick, 2026-12-22: one capacity a
+    /// command, so a busy command never takes another's place). The
+    /// handshake is outside it: its one request is all there is before the
+    /// handshake completes, and it is not sent again after.
+    #[must_use]
+    pub const fn r(&self) -> usize {
+        let mut r = 0;
+        let mut i = 0;
+        while i < self.rows.len() {
+            let row = &self.rows[i];
+            if let Kind::Request { in_flight, .. } = row.kind {
+                if row.command.get() != self.handshake.get() {
+                    r += in_flight;
+                }
+            }
+            i += 1;
+        }
+        r
+    }
+
     /// K: how many messages a peer may have unfinished at once once the
     /// handshake is done, one for each command it may then start (`WSZ-6`,
     /// amended 2026-12-22). A message that fits one cell counts: a sender
@@ -202,6 +249,12 @@ impl<T: Copy> CommandTable<T> {
                     CapRule::Fixed(cap) => cap,
                     CapRule::FollowsTip(which) => tip(which),
                 }),
+                asks: match row.kind {
+                    Kind::Request {
+                        answer, in_flight, ..
+                    } => Some(Asks { answer, in_flight }),
+                    Kind::Notice(_) | Kind::Reply => None,
+                },
             })
             .collect();
         let after = commands
@@ -213,6 +266,7 @@ impl<T: Copy> CommandTable<T> {
             before_handshake: Share::of(core::iter::once(self.handshake_cap)),
             handshake: self.handshake,
             k: self.k(),
+            r: self.r(),
             commands,
         }
     }
@@ -224,6 +278,17 @@ struct Admissible {
     command: Command,
     /// `None` for a command no peer may start.
     cap: Option<Cap>,
+    /// `None` for a command that asks for nothing.
+    asks: Option<Asks>,
+}
+
+/// What a request command asks for, and how many may wait at once.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Asks {
+    /// The command of its reply.
+    pub(crate) answer: Command,
+    /// The most of it awaiting replies on one session at once.
+    pub(crate) in_flight: usize,
 }
 
 /// The cap of every command a peer may start on one session now, and the
@@ -234,6 +299,7 @@ pub struct CapsInForce {
     commands: Vec<Admissible>,
     handshake: Command,
     k: usize,
+    r: usize,
     share: Share,
     before_handshake: Share,
 }
@@ -269,13 +335,27 @@ impl CapsInForce {
         self.k
     }
 
+    /// R, from the table these caps came from.
+    #[must_use]
+    pub const fn r(&self) -> usize {
+        self.r
+    }
+
     /// N: the most messages a link may carry at once in one direction, K
-    /// the peer starts and [`crate::REQUEST_TABLE_CAPACITY`] replies. Their
-    /// turns share the link, so each message's deadlines are read at an
-    /// N-th of its rate (`WSZ-5`, amended 2026-12-22).
+    /// the peer starts and R replies. Their turns share the link, so each
+    /// message's deadlines are read at an N-th of its rate (`WSZ-5`,
+    /// amended 2026-12-22).
     #[must_use]
     pub const fn turns(&self) -> usize {
-        self.k + crate::REQUEST_TABLE_CAPACITY
+        self.k + self.r
+    }
+
+    /// What `request` asks for, or `None` when it is not a request.
+    pub(crate) fn asks(&self, request: Command) -> Option<Asks> {
+        self.commands
+            .iter()
+            .find(|row| row.command == request)
+            .and_then(|row| row.asks)
     }
 
     /// The one command admitted before the handshake completes.

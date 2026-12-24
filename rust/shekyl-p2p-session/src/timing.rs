@@ -18,13 +18,12 @@ use shekyl_timing_engine::{Clock, OwnerHandle, Tick};
 
 pub use shekyl_timing_engine::OwnerClass;
 
-/// How long an inbound session may sit in `Handshaking` before it is
-/// closed; the connector profile's `handshake_within`, in the layer's
-/// [`crate::SessionConfig`].
-///
-/// How long a request may wait for its response (brief §7.6): the Levin
-/// handler's `LEVIN_DEFAULT_TIMEOUT_PRECONDITION`, kept.
-pub const INVOKE_TIMEOUT: Duration = Duration::from_secs(120);
+// How long an inbound session may sit in `Handshaking` before it is
+// closed is the connector profile's `handshake_within`, in the layer's
+// `SessionConfig`. How long a request may wait for its reply is the link
+// layer's: the reply's entitled size at an N-th of the link's rate, and
+// the allowance (`shekyl_link::total_deadline`). The session has no clock
+// of its own on a reply.
 
 /// The timed-sync draw's floor (brief §7.6, Assumption for Ruling B):
 /// `TIMED_SYNC_MIN + U(0, TIMED_SYNC_JITTER)` has the mean PWD-B2 fixed,
@@ -38,8 +37,6 @@ pub const TIMED_SYNC_JITTER: Duration = Duration::from_secs(30);
 /// are the brief's; a test narrows them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Intervals {
-    /// The invoke deadline, armed at each request this node sends.
-    pub invoke_timeout: Duration,
     /// The timed-sync draw's floor.
     pub timed_sync_min: Duration,
     /// The timed-sync draw's width; `0` is a fixed interval.
@@ -49,7 +46,6 @@ pub struct Intervals {
 impl Default for Intervals {
     fn default() -> Self {
         Self {
-            invoke_timeout: INVOKE_TIMEOUT,
             timed_sync_min: TIMED_SYNC_MIN,
             timed_sync_jitter: TIMED_SYNC_JITTER,
         }
@@ -80,17 +76,20 @@ pub(crate) fn after(now: Tick, span: Tick) -> Tick {
 pub(crate) enum Due {
     /// An inbound handshake did not complete in time.
     Handshake,
-    /// A request's response did not arrive in time.
-    Invoke,
+    /// The link layer's first deadline: a message the peer started, or a
+    /// reply this node awaits, is late if it has not moved on by now.
+    Link,
     /// This session's own timed sync is to be sent.
     TimedSync,
 }
 
 /// The three deadlines one session may hold, and the owner they share.
+/// The link's is read from the session's receive side; the session only
+/// arms the wake for it.
 pub(crate) struct Deadlines<C: Clock> {
     owner: OwnerHandle<C>,
     handshake: Option<Tick>,
-    invoke: Option<Tick>,
+    link: Option<Tick>,
     timed_sync: Option<Tick>,
 }
 
@@ -99,7 +98,7 @@ impl<C: Clock> Deadlines<C> {
         Self {
             owner,
             handshake: None,
-            invoke: None,
+            link: None,
             timed_sync: None,
         }
     }
@@ -112,11 +111,6 @@ impl<C: Clock> Deadlines<C> {
         self.owner.clock().now()
     }
 
-    /// Whether a request is outstanding.
-    pub(crate) const fn invoke_pending(&self) -> bool {
-        self.invoke.is_some()
-    }
-
     pub(crate) fn set_handshake(&mut self, at: Tick) {
         self.handshake = Some(at);
         self.rearm();
@@ -127,14 +121,14 @@ impl<C: Clock> Deadlines<C> {
         self.rearm();
     }
 
-    pub(crate) fn set_invoke(&mut self, at: Tick) {
-        self.invoke = Some(at);
-        self.rearm();
-    }
-
-    pub(crate) fn clear_invoke(&mut self) {
-        self.invoke = None;
-        self.rearm();
+    /// The link layer's first deadline, as it stands now: `None` when no
+    /// message is open and no reply awaited, or while an owner holds the
+    /// session's lease.
+    pub(crate) fn set_link(&mut self, at: Option<Tick>) {
+        if self.link != at {
+            self.link = at;
+            self.rearm();
+        }
     }
 
     pub(crate) fn set_timed_sync(&mut self, at: Tick) {
@@ -144,26 +138,34 @@ impl<C: Clock> Deadlines<C> {
 
     /// The deadlines at or before `now`, each taken out of the table as
     /// it is reported. The caller acts on each and sets what follows.
+    ///
+    /// The owner's one wake is spent by the time this is called, so what
+    /// is left in the table is armed again here: a deadline that stays
+    /// where it was is set by nobody afterwards, and would otherwise never
+    /// fire.
     pub(crate) fn due(&mut self, now: Tick) -> Vec<Due> {
         let mut due = Vec::new();
         if self.handshake.is_some_and(|at| at.get() <= now.get()) {
             self.handshake = None;
             due.push(Due::Handshake);
         }
-        if self.invoke.is_some_and(|at| at.get() <= now.get()) {
-            self.invoke = None;
-            due.push(Due::Invoke);
+        if self.link.is_some_and(|at| at.get() <= now.get()) {
+            self.link = None;
+            due.push(Due::Link);
         }
         if self.timed_sync.is_some_and(|at| at.get() <= now.get()) {
             self.timed_sync = None;
             due.push(Due::TimedSync);
+        }
+        if !due.is_empty() {
+            self.rearm();
         }
         due
     }
 
     /// The earliest live deadline, for the tests.
     pub(crate) fn earliest(&self) -> Option<Tick> {
-        [self.handshake, self.invoke, self.timed_sync]
+        [self.handshake, self.link, self.timed_sync]
             .into_iter()
             .flatten()
             .min_by_key(|at| at.get())
@@ -199,7 +201,6 @@ mod tests {
     #[test]
     fn the_defaults_are_the_briefs() {
         let intervals = Intervals::default();
-        assert_eq!(intervals.invoke_timeout, Duration::from_secs(120));
         assert_eq!(intervals.timed_sync_min, Duration::from_secs(45));
         assert_eq!(intervals.timed_sync_jitter, Duration::from_secs(30));
     }
@@ -228,7 +229,6 @@ mod tests {
     #[test]
     fn a_zero_min_and_zero_jitter_draw_zero() {
         let intervals = Intervals {
-            invoke_timeout: Duration::ZERO,
             timed_sync_min: Duration::ZERO,
             timed_sync_jitter: Duration::ZERO,
         };

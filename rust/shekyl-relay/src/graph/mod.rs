@@ -34,12 +34,14 @@ use shekyl_transport_layer::{declaration, Assessment, Declaration, NativeEncrypt
 pub use shekyl_transport_layer::{ConnectorId, CoverClass};
 use shekyl_types::relay::RelayMethod;
 
+use crate::noise_queue::NOISE_EPOCH_WINDOWS;
 use crate::stem_watch::{StemTally, StemTallySnapshot, StemWatch, TxId};
 
 mod cover;
 mod embargo;
 mod epoch_map;
 mod hidden_slot;
+mod lane;
 mod origin;
 
 pub use embargo::{
@@ -231,13 +233,11 @@ impl PeerFluff {
 /// caller, so the notice can be smaller than the count and never larger. A
 /// repeat that lies beyond this run goes on a later flush.
 fn take_one_notice(queued: &mut VecDeque<TxBlob>) -> Vec<TxBlob> {
-    // A fluff leaves the flag at its default.
-    const FLUFF: bool = true;
     let mut size = NewTransactionsSize::EMPTY;
     let mut taken = 0;
     for blob in queued.iter() {
         let with = size.with(blob.len());
-        if taken > 0 && with.encoded_len(FLUFF) > CAP_NEW_TRANSACTIONS {
+        if taken > 0 && with.encoded_len() > CAP_NEW_TRANSACTIONS {
             break;
         }
         size = with;
@@ -282,9 +282,10 @@ pub enum NodeSync {
 ///   falling through to fluff would publish it early.
 /// - [`RelayPlan::OwnEdge`] is the first hop of a local origin whose address
 ///   a peer must not learn: the hidden stem slot's peer, or the live
-///   alternate of the origin's pin (§95.3, §98). One ordinary send. A failed
-///   write is terminal: no stem-map refresh, no second plan, no fluff.
-///   Success records `relay_method::local`.
+///   alternate of the origin's pin (§95.3, §98). One send to that one
+///   peer, with no stem-map refresh and no second plan at the door. A
+///   stem that was not sent waits under its embargo as any other does
+///   ([`Relay::wait_stem`]). Success records `relay_method::local`.
 /// - [`RelayPlan::NoOwnEdge`] is that plan with no address-hiding session
 ///   slotted, or with the origin's pin exhausted for the epoch. Send nothing
 ///   and record nothing. Refreshing the stem map cannot manufacture a
@@ -354,15 +355,16 @@ pub enum RelayNewError {
         /// The stem/channel count that was requested.
         got: usize,
     },
-    /// The epoch cannot carry a full-size message, so the message may never
-    /// arrive: it cannot finish within one epoch, and any roll that hands its
-    /// slot to a different peer restarts it from the first fragment (CV-1).
+    /// The epoch cannot carry a full-size message after a rebind. A roll
+    /// that moves a channel's slot spends the grace on the peer it was
+    /// bound to, and no message starts until it is over, so an epoch
+    /// shorter than the grace and one longest run could start none.
     ///
     /// Budget is [`carrier::noise_windows_in_epoch`] against
-    /// [`carrier::MAX_FRAGMENTS`]. Runtime, not `const`, because the
-    /// epoch crosses as `min_epoch_secs`.
+    /// [`crate::REBIND_GRACE`] plus [`crate::LONGEST_RUN`]. Runtime, not
+    /// `const`, because the epoch crosses as `min_epoch_secs`.
     NoiseCannotCrossOneEpoch {
-        /// Windows a full-size message needs.
+        /// Windows the grace and a full-size message need.
         needs: u32,
         /// Windows the epoch affords.
         affords: u32,
@@ -389,9 +391,9 @@ impl fmt::Display for RelayNewError {
             ),
             Self::NoiseCannotCrossOneEpoch { needs, affords } => write!(
                 f,
-                "noise epoch carries {affords} windows but a full message needs \
-                 {needs}; a roll that rebinds the slot restarts it from the first \
-                 fragment, so it may never finish"
+                "noise epoch carries {affords} windows but a rebind's grace and a \
+                 full message need {needs}; no message could start in an epoch \
+                 that began with a rebind"
             ),
             Self::HiddenSlotWidth { got } => write!(
                 f,
@@ -560,11 +562,11 @@ impl Relay {
     /// [`inherited::NOISE_CHANNELS`].** `stems` is that width. This was a
     /// `debug_assert!`, which compiles out in release.
     ///
-    /// **A noise epoch must carry a full-size message.** Otherwise it cannot
-    /// finish inside one epoch, and a roll that rebinds its slot restarts it
-    /// from the first fragment (CV-1). The budget is
-    /// [`carrier::noise_windows_in_epoch`] against
-    /// [`carrier::MAX_FRAGMENTS`].
+    /// **A noise epoch must carry a rebind's grace and a full-size
+    /// message.** A roll that moves a slot spends the grace on the peer the
+    /// channel was bound to, and no message starts until it is over. The
+    /// budget is [`carrier::noise_windows_in_epoch`] against
+    /// [`NOISE_EPOCH_WINDOWS`].
     ///
     /// **A hidden connector needs a stem width of at least two.** Slot 0 is
     /// then reserved for the sessions that hide this node's address, and the
@@ -593,9 +595,9 @@ impl Relay {
                 return Err(RelayNewError::NoiseChannelCount { got: stems });
             }
             let affords = carrier::noise_windows_in_epoch(params.min_epoch_secs);
-            if affords < carrier::MAX_FRAGMENTS {
+            if affords < NOISE_EPOCH_WINDOWS {
                 return Err(RelayNewError::NoiseCannotCrossOneEpoch {
-                    needs: carrier::MAX_FRAGMENTS,
+                    needs: NOISE_EPOCH_WINDOWS,
                     affords,
                 });
             }
@@ -671,6 +673,13 @@ impl Relay {
                 Assessment::Assessed(CoverClass::OpenLink)
             )
         })
+    }
+
+    /// Whether stems to `peer` go by the carrier: this zone runs noise
+    /// channels and `peer` is a destination of theirs.
+    #[must_use]
+    pub fn covered(&self, peer: ConnectionId) -> bool {
+        self.noise.enabled() && self.noise_destination(peer)
     }
 
     /// Whether this zone runs noise channels.
@@ -830,7 +839,18 @@ impl Relay {
     /// peer goes with it — the inherited code drops the context wholesale, and
     /// re-routing a batch to a different peer would be a routing decision this
     /// step is not entitled to make.
-    pub fn on_connection_close(&mut self, id: &ConnectionId) {
+    ///
+    /// The stems that arrived on it and still wait for a lane move to the
+    /// source every closed session shares
+    /// ([`Self::sources_stems_depart`]). The returned work is the step
+    /// of each one that source had no room for.
+    #[must_use = "a stem the shared source has no room for is re-stemmed or published by the returned work"]
+    pub fn on_connection_close<R: RelayRng + ?Sized>(
+        &mut self,
+        id: &ConnectionId,
+        now: Millis,
+        rng: &mut R,
+    ) -> EmbargoWork {
         self.contexts.remove(id);
         self.note_hidden_class();
         // F-8 (§39): dropping the tally is the intentional answer to §33.6's
@@ -845,6 +865,7 @@ impl Relay {
         // The scheduler holds its own pending-deadline map; leaving the peer
         // there would keep waking the driver for a connection that is gone.
         self.fluff.forget(*id);
+        self.sources_stems_depart(*id, now, rng)
     }
 
     /// Outbound, and the connector has an assessed transit. A connector
@@ -875,15 +896,29 @@ impl Relay {
     pub fn drop_outbound_for_test(&mut self) {
         let ids = self.outbound_ids();
         for id in ids {
-            self.on_connection_close(&id);
+            self.closes(&id);
         }
+    }
+
+    /// A session closes that left no stem waiting past the shared
+    /// source's bound. A test that stages one calls
+    /// [`Self::on_connection_close`] and reads its work.
+    #[cfg(test)]
+    pub fn closes(&mut self, id: &ConnectionId) {
+        let mut rng = shekyl_draw_rng::SplitMix64::new(0);
+        let work = self.on_connection_close(id, 0, &mut rng);
+        assert!(
+            work.stems.is_empty() && work.published.is_empty(),
+            "the close had a stem to act on"
+        );
     }
 
     /// Merge the currently live outbound connections into the stem map,
     /// **keeping** slots whose peer is still connected.
     ///
     /// The mid-epoch refresh: the inherited `connection_map::update`. An
-    /// outbound handshake calls it. So does a stem-send failure. When every
+    /// outbound handshake calls it. So does a session's close, in the
+    /// owner, so no plan names a session that is gone. When every
     /// slot is live and the map is at full width, the merge returns unchanged
     /// and draws nothing: a bound slot is taken out of the candidate pool
     /// rather than re-drawn, so the call cannot re-point an existing stem.
@@ -894,11 +929,13 @@ impl Relay {
     ///
     /// **Not what an epoch boundary does.** See [`Relay::rebuild_stems`]; the two
     /// are separate methods because collapsing them freezes the stem graph, and
-    /// nothing about the merged result looks wrong when it happens. A close
-    /// does not call this. The dead slot stays until the next merge.
+    /// nothing about the merged result looks wrong when it happens.
+    /// [`Relay::on_connection_close`] does not call this itself: the owner
+    /// calls it after the close.
     pub fn update_stems<R: RelayRng + ?Sized>(&mut self, rng: &mut R) {
         let (class, rest) = self.partitioned_outbound_ids();
         self.map.merge_outbound(class, rest, rng);
+        self.drop_lanes_without_carrier();
     }
 
     /// Draw a wholly new stem set over `outbound` — what an epoch rollover does.
@@ -927,6 +964,7 @@ impl Relay {
             let outbound = self.outbound_ids();
             self.map = EpochMap::uniform(outbound, self.stems, rng);
         }
+        self.drop_lanes_without_carrier();
     }
 
     /// Begin a new epoch at `now`: re-draw the fluff/stem role and the end time.
@@ -1265,21 +1303,13 @@ impl Relay {
     /// degradation, not a routing one.
     fn carrier_for(&self, plan: RelayPlan) -> RelayCarrier {
         match plan {
-            RelayPlan::Stem(destination) if self.noise.enabled() => {
-                match self.map.slot_of(destination) {
-                    Some(slot) if self.noise_destination(destination) => {
-                        RelayCarrier::Noise { channel: slot }
-                    }
-                    Some(_) => RelayCarrier::Ordinary,
-                    None => {
-                        debug_assert!(
-                            false,
-                            "planned a relayed stem to a peer with no slot: the destination came \
-                         from this map in this call, so this is map corruption, not a posture"
-                        );
-                        RelayCarrier::Ordinary
-                    }
-                }
+            RelayPlan::Stem(destination) => {
+                debug_assert!(
+                    !self.noise.enabled() || self.map.slot_of(destination).is_some(),
+                    "planned a relayed stem to a peer with no slot: the destination came \
+                     from this map in this call, so this is map corruption, not a posture"
+                );
+                self.carrier_to(destination)
             }
             // No cover on Tor by ruling. OwnEdge leaves on the ordinary
             // connection. On a cover-bearing link the own-edge is
@@ -1289,8 +1319,27 @@ impl Relay {
             | RelayPlan::NoOwnEdge
             | RelayPlan::AwaitSync
             | RelayPlan::NoRoute
-            | RelayPlan::FluffEpoch
-            | RelayPlan::Stem(_) => RelayCarrier::Ordinary,
+            | RelayPlan::FluffEpoch => RelayCarrier::Ordinary,
+        }
+    }
+
+    /// The wire a stem to `peer` takes, whatever asked for it: a plan, a
+    /// reshape to the alternate, a held origin's first send.
+    ///
+    /// A peer the carrier sends to takes every stem on its slot's channel
+    /// and none whole: its session holds one unfinished stem notice, and
+    /// the channel is that lane. A covered peer with no slot has no lane
+    /// and is sent no stem ([`RelayCarrier::Ordinary`] names no wire for
+    /// it: the owner asks [`Self::covered`] first). Any other peer takes
+    /// the stem whole on its session.
+    #[must_use]
+    pub fn carrier_to(&self, peer: ConnectionId) -> RelayCarrier {
+        if !self.covered(peer) {
+            return RelayCarrier::Ordinary;
+        }
+        match self.map.slot_of(peer) {
+            Some(slot) => RelayCarrier::Noise { channel: slot },
+            None => RelayCarrier::Ordinary,
         }
     }
 
@@ -1360,6 +1409,8 @@ mod embargo_tests;
 mod hidden_class_tests;
 #[cfg(test)]
 mod hidden_slot_tests;
+#[cfg(test)]
+mod lane_tests;
 #[cfg(test)]
 mod stem_draw;
 #[cfg(test)]

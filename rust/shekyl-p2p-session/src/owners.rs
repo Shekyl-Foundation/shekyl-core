@@ -21,27 +21,92 @@
 use std::fmt;
 use std::sync::Arc;
 
+use std::time::Duration;
+
 use shekyl_levin::{
     Command, CoreSyncData, GetTxpoolComplement, NewTransactions, PeerlistEntry,
-    ResponseTxpoolComplement,
+    ResponseTxpoolComplement, StemTransaction,
 };
+use shekyl_link::Charge;
 use shekyl_timing_engine::{Asleep, Tick};
 use shekyl_transport_layer::{ConnectorId, DialEnd, Direction, SocketId};
 use tokio::sync::OwnedSemaphorePermit;
 
 use crate::endpoint::Endpoint;
-use crate::handle::Established;
+use crate::handle::{Asked, Control, Established, RequestId};
 use crate::layer::PerConnector;
+use crate::link::Link;
 
-/// The session's permit for one owner-bound message. Dropping it lets the
-/// session read its next frame.
+/// The lease on one delivered message (`WSZ-6`, amended 2026-12-22): the
+/// session's one permit, and the charge the message's bytes are held
+/// under. Holding the message means holding both, and dropping this drops
+/// both: the charge is released, the session's deadlines run again, and it
+/// reads its next cell.
+///
+/// While it is held the session parses nothing more from its peer and no
+/// deadline of the link runs, because the wait is this node's. An owner
+/// keeps it only while it waits on local work; otherwise it moves the
+/// bytes under a bound of its own and drops it.
 pub struct Taken {
+    lease: Option<Lease>,
+    /// Released last, after the charge and the clock.
     _permit: OwnedSemaphorePermit,
 }
 
+/// What a lease gives back when it drops.
+struct Lease {
+    charge: Charge,
+    link: Arc<Link>,
+    control: Arc<dyn Control>,
+    command: Command,
+    since: Duration,
+}
+
 impl Taken {
-    pub(crate) const fn new(permit: OwnedSemaphorePermit) -> Self {
-        Self { _permit: permit }
+    /// The lease on a message of `command`, delivered under `charge`, held
+    /// from `since`: the session's link is paused here, and runs again
+    /// when the lease drops.
+    pub(crate) fn lease(
+        permit: OwnedSemaphorePermit,
+        charge: Charge,
+        link: Arc<Link>,
+        control: Arc<dyn Control>,
+        command: Command,
+        since: Duration,
+    ) -> Self {
+        link.lock().receiver.pause(since);
+        Self {
+            lease: Some(Lease {
+                charge,
+                link,
+                control,
+                command,
+                since,
+            }),
+            _permit: permit,
+        }
+    }
+}
+
+impl Drop for Taken {
+    fn drop(&mut self) {
+        let Some(lease) = self.lease.take() else {
+            return;
+        };
+        let Lease {
+            charge,
+            link,
+            control,
+            command,
+            since,
+        } = lease;
+        drop(charge);
+        let now = control.now();
+        // The deadlines run again from here. The task arms the first of
+        // them: it waits on the permit this lease holds, which is released
+        // after this, and it arms the link after every read.
+        link.lock().receiver.resume(now);
+        control.held(command, now.saturating_sub(since));
     }
 }
 
@@ -105,26 +170,35 @@ pub trait PeerOwner: Send + Sync {
 /// One message the sync owner receives: the payload as the wire carried
 /// it, under the arm that names its command. Decoding is the owner's,
 /// as it was the router's.
-#[derive(Clone, Debug, PartialEq, Eq)]
+///
+/// A request a peer made comes with its [`Asked`], which the answer takes.
+/// A reply comes with the [`RequestId`] of the request this node sent: the
+/// link layer has already held it to that request's command, its entitled
+/// size and its deadline, so the owner finds what it asked by the id and
+/// matches nothing by hand. A reply whose id the owner has forgotten is
+/// one to a request it withdrew: it is dropped, with no fault to the peer.
+#[derive(Debug, PartialEq, Eq)]
 pub enum SyncInbound {
-    /// 2008.
+    /// 2008, announced.
     NewCompactBlock(Vec<u8>),
+    /// 2008 as the reply to a 2009 this node sent.
+    MissingTxs(RequestId, Vec<u8>),
     /// 2009.
-    RequestCompactMissingTx(Vec<u8>),
+    RequestCompactMissingTx(Asked, Vec<u8>),
     /// 2011.
-    RequestHeaders(Vec<u8>),
+    RequestHeaders(Asked, Vec<u8>),
     /// 2012.
-    ResponseHeaders(Vec<u8>),
+    ResponseHeaders(RequestId, Vec<u8>),
     /// 2013.
-    RequestBodies(Vec<u8>),
+    RequestBodies(Asked, Vec<u8>),
     /// 2014.
-    ResponseBodies(Vec<u8>),
+    ResponseBodies(RequestId, Vec<u8>),
     /// 2015.
     NewBundle(Vec<u8>),
     /// 2016.
-    RequestBundleBodies(Vec<u8>),
+    RequestBundleBodies(Asked, Vec<u8>),
     /// 2017.
-    ResponseBundleBodies(Vec<u8>),
+    ResponseBundleBodies(RequestId, Vec<u8>),
 }
 
 impl SyncInbound {
@@ -132,15 +206,15 @@ impl SyncInbound {
     #[must_use]
     pub const fn command(&self) -> Command {
         match self {
-            Self::NewCompactBlock(_) => Command::NewCompactBlock,
-            Self::RequestCompactMissingTx(_) => Command::RequestCompactMissingTx,
-            Self::RequestHeaders(_) => Command::RequestHeaders,
-            Self::ResponseHeaders(_) => Command::ResponseHeaders,
-            Self::RequestBodies(_) => Command::RequestBodies,
-            Self::ResponseBodies(_) => Command::ResponseBodies,
+            Self::NewCompactBlock(_) | Self::MissingTxs(..) => Command::NewCompactBlock,
+            Self::RequestCompactMissingTx(..) => Command::RequestCompactMissingTx,
+            Self::RequestHeaders(..) => Command::RequestHeaders,
+            Self::ResponseHeaders(..) => Command::ResponseHeaders,
+            Self::RequestBodies(..) => Command::RequestBodies,
+            Self::ResponseBodies(..) => Command::ResponseBodies,
             Self::NewBundle(_) => Command::NewBundle,
-            Self::RequestBundleBodies(_) => Command::RequestBundleBodies,
-            Self::ResponseBundleBodies(_) => Command::ResponseBundleBodies,
+            Self::RequestBundleBodies(..) => Command::RequestBundleBodies,
+            Self::ResponseBundleBodies(..) => Command::ResponseBundleBodies,
         }
     }
 
@@ -149,14 +223,15 @@ impl SyncInbound {
     pub fn payload(&self) -> &[u8] {
         match self {
             Self::NewCompactBlock(p)
-            | Self::RequestCompactMissingTx(p)
-            | Self::RequestHeaders(p)
-            | Self::ResponseHeaders(p)
-            | Self::RequestBodies(p)
-            | Self::ResponseBodies(p)
+            | Self::MissingTxs(_, p)
+            | Self::RequestCompactMissingTx(_, p)
+            | Self::RequestHeaders(_, p)
+            | Self::ResponseHeaders(_, p)
+            | Self::RequestBodies(_, p)
+            | Self::ResponseBodies(_, p)
             | Self::NewBundle(p)
-            | Self::RequestBundleBodies(p)
-            | Self::ResponseBundleBodies(p) => p,
+            | Self::RequestBundleBodies(_, p)
+            | Self::ResponseBundleBodies(_, p) => p,
         }
     }
 }
@@ -170,7 +245,7 @@ pub trait SyncOwner: Send + Sync {
     /// claims queue no faster than the owner takes them.
     fn claim(&self, session: &Established, sync: CoreSyncData, carrier: ClaimCarrier, taken: Taken);
 
-    /// One of the owner's nine commands arrived.
+    /// One of the owner's commands arrived.
     fn message(&self, session: &Established, message: SyncInbound, taken: Taken);
 
     /// A session completed its handshake.
@@ -186,15 +261,33 @@ pub trait SyncOwner: Send + Sync {
 
 /// The relay owner: transaction relay and the pool complement.
 pub trait RelayOwner: Send + Sync {
-    /// 2002 arrived and decoded.
+    /// 2002 arrived and decoded: transactions in fluff. The command says
+    /// so; the notice carries no flag.
     fn new_transactions(&self, session: &Established, batch: NewTransactions, taken: Taken);
 
-    /// 2010 arrived and decoded.
-    fn txpool_complement(&self, session: &Established, request: GetTxpoolComplement, taken: Taken);
+    /// 2019 arrived and decoded: one transaction on its stem.
+    fn stem_transaction(&self, session: &Established, stem: StemTransaction, taken: Taken);
 
-    /// 2018 arrived and decoded: a refill batch. The owner decides whether
-    /// this node asked this session for it, and closes the session if not.
-    fn txpool_refill(&self, session: &Established, reply: ResponseTxpoolComplement, taken: Taken);
+    /// 2010 arrived and decoded. `asked` is what the one 2018 answers.
+    fn txpool_complement(
+        &self,
+        session: &Established,
+        request: GetTxpoolComplement,
+        asked: Asked,
+        taken: Taken,
+    );
+
+    /// 2018 arrived and decoded: the refill batch answering the 2010 this
+    /// node sent as `request`. The link layer has held it to that request;
+    /// an id the owner has forgotten is a round it gave up, and the batch
+    /// is dropped with no fault to the peer.
+    fn txpool_refill(
+        &self,
+        session: &Established,
+        request: RequestId,
+        reply: ResponseTxpoolComplement,
+        taken: Taken,
+    );
 
     /// A session completed its handshake.
     fn on_established(&self, session: &Established) {
@@ -252,6 +345,15 @@ pub type SessionsSink = Arc<dyn Fn(PerConnector<u32>) + Send + Sync>;
 /// return without waiting and must not re-enter the session layer.
 pub type EstablishedSink = Arc<dyn Fn(ConnectorId, Direction) + Send + Sync>;
 
+/// Where the layer reports how long an owner held each delivered message:
+/// its command, and the time its [`Taken`] lived. While that time runs the
+/// session reads nothing from its peer, so this is the measurement a
+/// second slot for a session would be reopened on
+/// (`LINK_LAYER_LAYOUT.md`, the lease). Called from whichever thread drops
+/// the lease; it must return without waiting and must not re-enter the
+/// session layer.
+pub type HoldSink = Arc<dyn Fn(Command, Duration) + Send + Sync>;
+
 /// The three owners, as the composition hands them to the layer, and what
 /// the managed Tor supervisor hears from it.
 #[derive(Clone)]
@@ -271,6 +373,9 @@ pub struct Owners {
     /// Each session established, for the Tor Manager's onion-path reading
     /// (`TOR_SUPERVISOR.md` §4.5a). `None` when no supervisor runs.
     pub established: Option<EstablishedSink>,
+    /// How long each delivered message was held, by command. `None` when
+    /// nothing records it.
+    pub holds: Option<HoldSink>,
 }
 
 impl Owners {

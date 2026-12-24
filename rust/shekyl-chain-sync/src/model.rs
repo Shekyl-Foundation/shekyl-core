@@ -21,18 +21,32 @@ use shekyl_levin::{
 use shekyl_types::Timestamp;
 use shekyl_types::{BlockCount, BlockHash, BlockHeight, ChainCount};
 
-use crate::peer::{Dispute, HeaderRequest, Peer};
+use crate::peer::{Dispute, HeaderPlace, HeaderRequest, Peer};
 
 use crate::claim::{self, PayloadRefused, PeerClaim};
 use crate::locator::{locator, locator_heights};
 use crate::state::{Declaration, SyncState};
 use crate::tree::{HeaderTree, Star};
 
-/// How many body spans may be outstanding at once.
+/// How many body spans may be outstanding at once, over every session:
+/// the node's total. How many one session may hold is its command
+/// table's figure, which the planner asks for ([`CommandTables`]).
 ///
 /// Assumption, replaced by CS-Q11's measurement of how many spans the
 /// floor device can have in flight before the entry's room is the limit.
 pub const BODY_REQUESTS_IN_FLIGHT: usize = 4;
+
+/// The sessions' command tables, as the body planner asks them.
+///
+/// The table is the one bound on the body requests a session holds
+/// (`shekyl_levin::REQUESTS_IN_FLIGHT_BODIES`). The model keeps no count
+/// of its own beside it: a place is taken when a request is sent and is
+/// free again when the answer arrives or the link's deadline passes,
+/// which only the session knows.
+pub trait CommandTables<K> {
+    /// Whether another body request (2013) can go on `session` now.
+    fn has_room_for_bodies(&self, session: K) -> bool;
+}
 
 pub use crate::protocol::{
     AheadOfClock, BoundArrival, CapUnread, CloseCause, Command, Event, HashClass, HeadersFormFault,
@@ -134,9 +148,11 @@ pub struct Sync<K, R> {
     pub(crate) tree: HeaderTree,
     /// `H*`: the local tip, or a heavier reachable tip in `T`.
     pub(crate) star: Star,
-    /// The one header request that extends `H*`, if one is out.
-    /// A peer's own follow-up lives on that peer.
-    pub(crate) header_request: Option<HeaderRequest<K>>,
+    /// The one header place that extends `H*`, if the link holds one.
+    /// A peer's own follow-up lives on that peer. A held place is a
+    /// request whose answer is not judged; the next locator is built when
+    /// the link releases it.
+    pub(crate) header_request: Option<HeaderPlace<K>>,
     pub(crate) next_id: u64,
     pub(crate) next_tag: u64,
     /// Seats still free. `None` until the first `Room`. An offer spends
@@ -282,18 +298,24 @@ where
     /// A recorded claim does not change [`Self::state`]. A claim that
     /// beats `H*` can start the one header request, whose locator is
     /// read from `main`. A claim naming a tip this node holds can make the
-    /// session a body source, and bodies are planned at once.
+    /// session a body source, and bodies are planned at once, on a session
+    /// whose table in `tables` has room ([`CommandTables`]).
     ///
     /// # Errors
     ///
     /// [`PayloadRefused`] when the block count is 0, or the work is
     /// below that count. The main view's fault, when the locator cannot
     /// be read.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the claim and its session, then what `handle` takes: the chain, the tables, the instant, the draws and the commands out"
+    )]
     pub fn claim<'id, H: HeaderView<'id>>(
         &mut self,
         session: K,
         claim: PeerClaim,
         main: &H,
+        tables: &impl CommandTables<K>,
         now: Instant,
         rng: &mut impl RelayRng,
         out: &mut Vec<Command<K>>,
@@ -311,7 +333,7 @@ where
         }
         self.plan(main, now, rng, out).map_err(ClaimError::View)?;
         // The tip a claim names can make the session a body source (CS-F8).
-        self.plan_bodies(now, out);
+        self.plan_bodies(tables, now, out);
         // A claim that needs no answer can resolve the opening; it never
         // grants a state otherwise.
         self.settle_opening();
@@ -525,7 +547,7 @@ where
             && self.outstanding.is_empty()
             && self.peers.values().all(|peer| {
                 peer.follow_up.is_none()
-                    && peer.span.is_none()
+                    && peer.spans.is_empty()
                     && peer.announced.is_empty()
                     && peer.run.as_ref().is_none_or(|run| run.proof().is_none())
             })
@@ -551,12 +573,9 @@ where
         })
     }
 
-    /// Body spans the peers are serving.
+    /// Body spans the peers are serving, over every session.
     pub(crate) fn spans_in_flight(&self) -> usize {
-        self.peers
-            .values()
-            .filter(|peer| peer.span.is_some())
-            .count()
+        self.peers.values().map(|peer| peer.spans.len()).sum()
     }
 
     /// What the node's ranked list needs of the header runs
@@ -603,7 +622,105 @@ where
         (self.rules)(height)
     }
 
-    /// Apply one event. `main` is the chain as of `now`.
+    /// Whether this model still judges the answer to `request`, a header
+    /// or body request it issued to `session` under that id.
+    ///
+    /// The owner asks before it hands an answer over. The link layer
+    /// matches every answer to its request by id, and the owner keeps the
+    /// model's id beside the link's. An answer to a place this model
+    /// holds but no longer wants is not judged: the owner tells the model
+    /// the place is free, and the next request is built then.
+    #[must_use]
+    pub fn awaits(&self, session: K, request: u64) -> bool {
+        let frontier = self
+            .header_request
+            .as_ref()
+            .is_some_and(|place| place.wanted().is_some() && place.holds(&session, request));
+        frontier
+            || self.peers.get(&session).is_some_and(|peer| {
+                peer.follow_up
+                    .as_ref()
+                    .is_some_and(|place| place.wanted().is_some() && place.id() == request)
+                    || peer.spans.get(request).is_some()
+            })
+    }
+
+    /// The link released header request `request` on `session`, or the
+    /// owner could not send it. A place the link held comes free and the
+    /// follow-up point remembered for it is asked now. A request that was
+    /// never sent is simply forgotten: the link does not hold it.
+    pub(crate) fn release_header_place(
+        &mut self,
+        session: K,
+        request: u64,
+        now: Instant,
+        out: &mut Vec<Command<K>>,
+    ) {
+        if self
+            .header_request
+            .as_ref()
+            .is_some_and(|place| place.holds(&session, request))
+        {
+            self.header_request = None;
+        }
+        let next = self.peers.get_mut(&session).and_then(|peer| {
+            let held = peer
+                .follow_up
+                .as_ref()
+                .is_some_and(|place| place.id() == request);
+            if !held {
+                return None;
+            }
+            peer.follow_up = None;
+            peer.follow_next.take()
+        });
+        if let Some(point) = next {
+            self.follow_up(session, point, now, out);
+        }
+    }
+
+    /// The point remembered for `session`'s follow-up, when that place
+    /// is free.
+    pub(crate) fn take_follow_next(&mut self, session: K) -> Option<(BlockHeight, BlockHash)> {
+        let peer = self.peers.get_mut(&session)?;
+        if peer.follow_up.is_some() {
+            return None;
+        }
+        peer.follow_next.take()
+    }
+
+    /// A header request the owner did not send. The link does not hold
+    /// it, so the place does not stay.
+    pub fn drop_unsent_header(&mut self, session: K, request: u64) {
+        if self
+            .header_request
+            .as_ref()
+            .is_some_and(|place| place.wanted().is_some() && place.holds(&session, request))
+        {
+            self.header_request = None;
+        }
+        if let Some(peer) = self.peers.get_mut(&session) {
+            if peer
+                .follow_up
+                .as_ref()
+                .is_some_and(|place| place.wanted().is_some() && place.id() == request)
+            {
+                peer.follow_up = None;
+            }
+        }
+    }
+
+    /// A body request the owner did not send. The span leaves without
+    /// excluding the session: the session was not asked.
+    pub fn drop_unsent_body(&mut self, session: K, request: u64) {
+        if let Some(peer) = self.peers.get_mut(&session) {
+            peer.spans.take(request);
+        }
+    }
+
+    /// Apply one event. `main` is the chain as of `now`, and `tables` the
+    /// sessions' command tables as of now: the body planner asks them for
+    /// room ([`CommandTables`]).
     ///
     /// # Errors
     ///
@@ -613,12 +730,13 @@ where
         &mut self,
         event: Event<K>,
         main: &H,
+        tables: &impl CommandTables<K>,
         now: Instant,
         rng: &mut impl RelayRng,
         out: &mut Vec<Command<K>>,
     ) -> Result<(), H::Fault> {
         let before = self.state();
-        self.expire_waiting(now, out);
+        self.expire_waiting(now);
         let header_response = match &event {
             Event::Headers { session, .. } => Some(*session),
             _ => None,
@@ -660,7 +778,15 @@ where
             Event::AlarmRefused => self.alarm_refused(now, out),
             Event::AlarmRetry => self.alarm_retry(out),
             Event::Fill { frontier } => self.fill_frontier = frontier,
-            Event::Deadline { session, request } => self.on_deadline(session, request),
+            Event::Deadline { session, request } => {
+                self.on_deadline(session, request);
+                if let Some(point) = self.take_follow_next(session) {
+                    self.follow_up(session, point, now, out);
+                }
+            }
+            Event::HeaderPlaceFreed { session, request } => {
+                self.release_header_place(session, request, now, out);
+            }
             Event::Unsent {
                 session,
                 request,
@@ -675,12 +801,24 @@ where
             Event::Headers { session, bytes } => {
                 self.on_headers(main, session, &bytes, now, out)?
             }
-            Event::Bodies { session, bytes } => self.on_bodies(session, &bytes, now, out),
+            Event::Bodies {
+                session,
+                request,
+                bytes,
+            } => self.on_bodies(session, request, &bytes, now, out),
             Event::Proven { job, results } => self.on_proven(main, job, &results, now, out)?,
             Event::Entry { tag, outcome } => self.on_entry(main, tag, outcome, now, out)?,
             Event::Room { seats } => self.on_room(seats, out),
             Event::Announce { session, body } => {
                 self.on_announce(main, session, &body, now, out)?
+            }
+            Event::MissingTxs {
+                session,
+                block,
+                txs,
+            } => self.on_missing_txs(session, block, txs, now, out),
+            Event::MissingTxsUnasked { session, block } => {
+                self.on_missing_txs_unasked(session, block);
             }
             Event::BundleBodies {
                 session,
@@ -711,7 +849,7 @@ where
             None => self.start_evidence(rng, now, out),
         }
         self.plan(main, now, rng, out)?;
-        self.plan_bodies(now, out);
+        self.plan_bodies(tables, now, out);
         Ok(())
     }
 
@@ -764,23 +902,16 @@ where
             self.tree
                 .select(main, Star::local(local.hash, local.work), local.height, cap)?;
         if self.star.hash != previous {
-            // The request in flight carries the old locator. Its answer
-            // is still owed, and it is this node's doing, not the peer's:
-            // the session remembers the id so the answer is discarded
-            // rather than judged as unasked-for (defect 10, 2026-11-03).
-            if let Some(request) = self.header_request.take() {
-                if let Some(peer) = self.peers.get_mut(&request.session) {
-                    peer.withdrawn.push(request.id);
-                }
-            }
+            // The request in flight carries the old locator, so its answer
+            // is not judged. The link still holds the place until that
+            // answer or the link deadline, and the next locator is built
+            // when the place comes free (defect 10, 2026-11-03).
+            HeaderPlace::withdraw(&mut self.header_request);
             for peer in self.peers.values_mut() {
                 // A body span in flight stays until its answer or its
-                // deadline: the answer is still owed, and arrives judged
-                // against the span it answers. A new span on the session
-                // before then would put a second request in flight, whose
-                // answer the first one's would be judged against (and the
-                // reader holds one body-answer cap a session, §18.5). The
-                // session is planned under the new `H*` once it is free.
+                // deadline: the answer is still owed, and what it carries
+                // is still wanted. The session is planned under the new
+                // `H*` when its table has room.
                 peer.bodies = crate::peer::BodySource::Open;
                 // A new `H*` is a new locator: an answer that yielded
                 // nothing from the old one says nothing about this one,
@@ -792,9 +923,12 @@ where
     }
 
     /// At most one header request extends `H*`. It goes to a session
-    /// whose claim beats `H*`, drawn uniformly, and the next is drawn
-    /// only after this one is answered and its headers are proven, late,
-    /// or its session closes.
+    /// whose claim beats `H*`, drawn uniformly. The next is drawn when
+    /// this one's place is free: its answer was judged, its deadline
+    /// passed, the link released a request this model is not judging, or
+    /// its session closed. A move of `H*` withdraws the request in flight
+    /// without freeing its place, and the next locator is built when the
+    /// link releases it.
     fn plan<'id, H: HeaderView<'id>>(
         &mut self,
         main: &H,
@@ -893,12 +1027,13 @@ where
         let deadline = request.deadline;
         let remembered = match slot {
             HeaderSlot::Extending => {
-                self.header_request = Some(request);
+                self.header_request = Some(HeaderPlace::Wanted(request));
                 true
             }
             HeaderSlot::FollowUp => match self.peers.get_mut(&session) {
                 Some(peer) => {
-                    peer.follow_up = Some(request);
+                    peer.follow_up = Some(HeaderPlace::Wanted(request));
+                    peer.follow_next = None;
                     true
                 }
                 None => false,

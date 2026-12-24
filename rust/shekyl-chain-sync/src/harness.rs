@@ -150,7 +150,7 @@ where
     H::Fault: std::fmt::Debug,
 {
     let mut out = Vec::new();
-    sync.handle(
+    sync.step(
         Event::SessionOpened {
             session,
             transit: Duration::from_secs(1),
@@ -161,7 +161,7 @@ where
         &mut out,
     )
     .expect("main answers");
-    sync.claim(
+    sync.step_claim(
         session,
         PeerClaim {
             count: ChainCount::from_raw(2),
@@ -198,7 +198,7 @@ where
     .store()
     .expect("the response encodes");
     let mut out = Vec::new();
-    sync.handle(
+    sync.step(
         Event::Headers { session, bytes },
         main,
         Instant::now(),
@@ -241,7 +241,7 @@ where
             }
         }
         let mut next = Vec::new();
-        sync.handle(
+        sync.step(
             Event::Proven { job, results },
             main,
             Instant::now(),
@@ -287,7 +287,7 @@ fn an_honest_chain_longer_than_one_response_is_never_refused() {
     main.with_view(|view| {
         let tip = view.tip().expect("main answers").expect("a tip");
         let mut out = Vec::new();
-        sync.handle(
+        sync.step(
             Event::Tip { tip },
             &view,
             Instant::now(),
@@ -329,7 +329,7 @@ fn a_run_that_does_not_beat_the_selected_chain_is_not_hashed() {
     main.with_view(|view| {
         let tip = view.tip().unwrap().unwrap();
         let mut out = Vec::new();
-        sync.handle(
+        sync.step(
             Event::Tip { tip },
             &view,
             Instant::now(),
@@ -368,7 +368,7 @@ fn a_lighter_run_kept_for_its_continuation_does_not_hold_the_draw() {
     main.with_view(|view| {
         let tip = view.tip().unwrap().unwrap();
         let mut out = Vec::new();
-        sync.handle(
+        sync.step(
             Event::Tip { tip },
             &view,
             Instant::now(),
@@ -399,7 +399,7 @@ fn a_lighter_run_kept_for_its_continuation_does_not_hold_the_draw() {
         // A heavier source opens while the lighter run waits for its
         // continuation. The run is not being proven, so it is drawn.
         let mut opened = Vec::new();
-        sync.handle(
+        sync.step(
             Event::SessionOpened {
                 session: 2,
                 transit: Duration::from_secs(1),
@@ -410,7 +410,7 @@ fn a_lighter_run_kept_for_its_continuation_does_not_hold_the_draw() {
             &mut opened,
         )
         .unwrap();
-        sync.claim(
+        sync.step_claim(
             2,
             PeerClaim {
                 count: ChainCount::from_raw(40),
@@ -431,7 +431,7 @@ fn a_lighter_run_kept_for_its_continuation_does_not_hold_the_draw() {
         );
         assert_eq!(sync.run_len(1), 1, "the run waits for its continuation");
         let mut late = Vec::new();
-        sync.handle(
+        sync.step(
             Event::Deadline {
                 session: 1,
                 request: follow_up,
@@ -457,7 +457,7 @@ fn the_selected_chain_is_the_most_verified_work() {
     main.with_view(|view| {
         let tip = view.tip().unwrap().unwrap();
         let mut out = Vec::new();
-        sync.handle(
+        sync.step(
             Event::Tip { tip },
             &view,
             Instant::now(),
@@ -487,9 +487,9 @@ fn a_claim_never_changes_the_derived_state() {
         main.with_view(|view| {
             let tip = view.tip().unwrap().unwrap();
             let mut out = Vec::new();
-            sync.handle(Event::Tip { tip }, &view, Instant::now(), &mut NoDraw, &mut out).unwrap();
+            sync.step(Event::Tip { tip }, &view, Instant::now(), &mut NoDraw, &mut out).unwrap();
             let before = sync.state();
-            sync.claim(
+            sync.step_claim(
                 1,
                 PeerClaim {
                     count: ChainCount::from_raw(count),
@@ -515,7 +515,7 @@ fn the_latch_does_not_withhold_synced() {
     main.with_view(|view| {
         let tip = view.tip().unwrap().unwrap();
         let mut out = Vec::new();
-        sync.handle(
+        sync.step(
             Event::SessionOpened {
                 session: 1,
                 transit: Duration::from_secs(1),
@@ -526,7 +526,7 @@ fn the_latch_does_not_withhold_synced() {
             &mut out,
         )
         .unwrap();
-        sync.handle(
+        sync.step(
             Event::Tip { tip },
             &view,
             Instant::now(),
@@ -537,7 +537,7 @@ fn the_latch_does_not_withhold_synced() {
         // No claim arrives: the opening resolves at its deadline.
         crate::proof::resolve_opening(&mut sync, &view);
         assert_eq!(sync.state(), crate::SyncState::Synced);
-        sync.handle(
+        sync.step(
             Event::Latch { set: true },
             &view,
             Instant::now(),
@@ -558,7 +558,7 @@ fn a_missed_deadline_ends_the_request_and_does_not_close() {
     main.with_view(|view| {
         let tip = view.tip().unwrap().unwrap();
         let mut out = Vec::new();
-        sync.handle(
+        sync.step(
             Event::Tip { tip },
             &view,
             Instant::now(),
@@ -568,7 +568,7 @@ fn a_missed_deadline_ends_the_request_and_does_not_close() {
         .unwrap();
         open_and_claim(&mut sync, &view, 1, u128::MAX);
         out.clear();
-        sync.handle(
+        sync.step(
             Event::SessionOpened {
                 session: 2,
                 transit: Duration::from_secs(1),
@@ -580,7 +580,7 @@ fn a_missed_deadline_ends_the_request_and_does_not_close() {
         )
         .unwrap();
         // The request was drawn for session 1. Its deadline is not a close.
-        sync.handle(
+        sync.step(
             Event::Deadline {
                 session: 1,
                 request: 1,
@@ -604,7 +604,7 @@ fn payload_refused_is_only_an_impossible_claim() {
         let main = chain_of(2);
         main.with_view(|view| {
             let mut out = Vec::new();
-            sync.handle(
+            sync.step(
                 Event::SessionOpened { session: 1, transit: Duration::from_secs(1) },
                 &view,
                 Instant::now(),
@@ -613,7 +613,7 @@ fn payload_refused_is_only_an_impossible_claim() {
             )
             .unwrap();
             let work = u128::from(count) + extra;
-            sync.claim(
+            sync.step_claim(
                 1,
                 PeerClaim { count: ChainCount::from_raw(count), work: CumulativeDifficulty::from_raw(work), top: BlockHash::NULL },
                 &view,
@@ -622,7 +622,7 @@ fn payload_refused_is_only_an_impossible_claim() {
                 &mut out,
             )
             .expect("a chain is not refused");
-            let zero = sync.claim(
+            let zero = sync.step_claim(
                 1,
                 PeerClaim { count: ChainCount::ZERO, work: CumulativeDifficulty::from_raw(work), top: BlockHash::NULL },
                 &view,
@@ -631,7 +631,7 @@ fn payload_refused_is_only_an_impossible_claim() {
                 &mut out,
             );
             assert!(matches!(zero, Err(crate::ClaimError::Refused(_))));
-            let short = sync.claim(
+            let short = sync.step_claim(
                 1,
                 PeerClaim {
                     count: ChainCount::from_raw(count),
@@ -658,7 +658,7 @@ fn a_proof_refusal_closes_and_a_stale_does_not() {
     main.with_view(|view| {
         let tip = view.tip().unwrap().unwrap();
         let mut out = Vec::new();
-        sync.handle(
+        sync.step(
             Event::Tip { tip },
             &view,
             Instant::now(),
@@ -681,7 +681,7 @@ fn a_proof_refusal_closes_and_a_stale_does_not() {
         .store()
         .unwrap();
         out.clear();
-        sync.handle(
+        sync.step(
             Event::Headers { session: 1, bytes },
             &view,
             Instant::now(),
@@ -701,7 +701,7 @@ fn a_proof_refusal_closes_and_a_stale_does_not() {
         item.seed = BlockHash::from_bytes([9; 32]);
         let formed = crate::proof::prove_item(&item).expect("target 1 accepts the altered seed");
         out.clear();
-        sync.handle(
+        sync.step(
             Event::Proven {
                 job,
                 results: vec![Proved::Formed(Box::new(formed))],
@@ -718,7 +718,7 @@ fn a_proof_refusal_closes_and_a_stale_does_not() {
         );
         assert!(sync.transit(1).is_some());
         out.clear();
-        sync.handle(
+        sync.step(
             Event::Proven {
                 job: Job::from_raw(999),
                 results: vec![Proved::Refused(shekyl_chain_rules::InvalidBlock::new(
@@ -746,7 +746,7 @@ fn no_body_is_requested_off_the_selected_chain() {
     main.with_view(|view| {
         let tip = view.tip().unwrap().unwrap();
         let mut out = Vec::new();
-        sync.handle(
+        sync.step(
             Event::Tip { tip },
             &view,
             Instant::now(),
@@ -771,7 +771,7 @@ fn no_body_is_requested_off_the_selected_chain() {
         let _ = answer(&mut sync, &view, 1, block.pow_blob(), u128::MAX, false);
         assert_eq!(sync.selected().hash, hash);
         out.clear();
-        sync.handle(
+        sync.step(
             Event::Room { seats: 4 },
             &view,
             Instant::now(),
@@ -808,7 +808,7 @@ fn no_header_request_is_drawn_while_a_run_is_being_proven() {
     main.with_view(|view| {
         let tip = view.tip().expect("main answers").expect("a tip");
         let mut out = Vec::new();
-        sync.handle(
+        sync.step(
             Event::Tip { tip },
             &view,
             Instant::now(),
@@ -831,7 +831,7 @@ fn no_header_request_is_drawn_while_a_run_is_being_proven() {
         .store()
         .expect("the response encodes");
         let mut out = Vec::new();
-        sync.handle(
+        sync.step(
             Event::Headers { session: 1, bytes },
             &view,
             Instant::now(),
@@ -847,7 +847,7 @@ fn no_header_request_is_drawn_while_a_run_is_being_proven() {
         );
         // A second source opens while the proof is in flight.
         let mut opened = Vec::new();
-        sync.handle(
+        sync.step(
             Event::SessionOpened {
                 session: 2,
                 transit: Duration::from_secs(1),
@@ -858,7 +858,7 @@ fn no_header_request_is_drawn_while_a_run_is_being_proven() {
             &mut opened,
         )
         .expect("main answers");
-        sync.claim(
+        sync.step_claim(
             2,
             PeerClaim {
                 count: ChainCount::from_raw(40),

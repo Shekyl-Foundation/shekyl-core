@@ -612,6 +612,7 @@ cleared = [
   { through = "71b51abfaaac90578712ebccbaab1362ecad412c", reason = "rustc 1.97.1 pin (#1628): one comment in verify_cost.rs (`?` in a const fn, now naming rustc 1.97). The rate is the floor device's distribution OpenSSL, which no compiler of this tree builds, so the throughput this row prices does not move." },
   { through = "5fc229d4a1e238b273511dd628253d639052035a", reason = "The door's floor re-measure: verify_cost.rs's doc figures and test pins restate the new cells, and node_crypto_ms's worst-fraction pin moves to 8 inputs. PI4_AES_BYTES_PER_SEC, NODE_CRYPTO_PASSES and node_crypto_ms are untouched, and the rate is the device's OpenSSL, so the throughput this row prices does not move." },
   { through = "d49118068dd2dbf166e7bf2c78d9b642fbc967b3", reason = "d49118068d: the door's floor session on fips204 0.5.1 re-cites the cells' capture in verify_cost.rs's module doc and moves the modal-hop and node-crypto-fraction test pins and comments with the cells. PI4_AES_BYTES_PER_SEC, NODE_CRYPTO_PASSES and node_crypto_ms are untouched, and the rate is the floor device's distribution OpenSSL, which no code here builds, so the throughput this row prices does not move." },
+  { through = "3cf38ca590481cec00f0200fcfd65267f2183d46", reason = "Documentation only in verify_cost.rs: two comments name the stem notice as the message a cell's size is taken from. PI4_AES_BYTES_PER_SEC, NODE_CRYPTO_PASSES and node_crypto_ms are untouched, and the rate is the floor device's distribution OpenSSL, which no code here changes, so the throughput this row prices does not move." },
   { through = "939f78caf4baf13494c7025fc9b4079f64b64742", reason = "939f78caf4: the door's floor session on fips204 0.5.2 re-cites the cells' capture in verify_cost.rs's module and table docs and moves the modal-hop test's tail pin (1324 to 1327 ms) and its comments with the cells; the node-crypto-fraction pin holds. PI4_AES_BYTES_PER_SEC, NODE_CRYPTO_PASSES and node_crypto_ms are untouched, and the rate is the floor device's distribution OpenSSL, which no code here builds, so the throughput this row prices does not move." },
 ]
 
@@ -1159,6 +1160,10 @@ stale_through = [
   { through = "7271b3636fd65c2c3ef28252ef1ff2e06d2e5a3e", note = "shekyl-p2p-transport takes the workspace's lints. The Noise responder drops its ephemeral X25519 secret right after the Diffie-Hellman that is its last use, so the same zeroize runs a few statements earlier; no I/O or computation is added. The other changes are in noise.rs's unit tests and the c5_iai bench, which the spans do not run. Dial, handshake and gap waits are unchanged. Not re-measured." },
   { through = "85e9d21f42a4c1ca7952f9fb487d35a79aee3a2f", note = "In these paths the item-2 change (Rick, 2026-12-11) adds one variant, NetworkDown, to the link's inbound cause enum in link.rs, with its comment: a value the node layer carries when the managed Tor says its network is down. No dial, handshake, gap or shutdown code changes and no I/O is added; no cost moved." },
   { through = "bfe604d2b2491d3d9d09cf9f7f75ac1df7083b6d", note = "In these paths the commit adds one match in Links::publish_down, under the lock it already holds: a Reachable inbound facet becomes Publishing when its route goes down. It runs when a route falls, never on a dial, handshake, gap or shutdown wait; no I/O is added; no cost moved." },
+  { through = "894cb9c549175e22e052c34af9f5325a078752b3", note = "In these paths the commit changes cause.rs alone: the four close kinds that named the fragment train (20 to 23) are retired with their numbers kept, FramingMismatch (25) is added for a connection whose first bytes are another framing, and the session-refusal class is two kinds. A close kind is a label read after a session has ended. No dial, handshake, gap or shutdown code changes and no I/O is added; no cost moved." },
+  { through = "3cf38ca590481cec00f0200fcfd65267f2183d46", note = "In these paths the commit changes cause.rs alone: close kind 24 (RefillUnasked) is retired with its number kept, and the session-refusal class is one kind again. A close kind is a label read after a session has ended. No dial, handshake, gap or shutdown code changes and no I/O is added; no cost moved." },
+  { through = "5d7375f3ca536da771d13dbdb42f79766e18a282", note = "In these paths the commit changes sizes.rs alone: the size record's class match gains an arm for the stem notice, and the module text says what the walker reads on cells. The record is built only in a measurement build and classifies a message after it is read. No dial, handshake or gap code changes and no I/O is added; no cost moved." },  { through = "ab6d71fc9928a75df5dfaaf9494e5b58b17d3a7c", note = "In these paths the commit changes what the reader feeds each read to until the peer's handshake has wholly arrived: a walk over the link layer's cells (one 7-byte cell header and one 6-byte message header held, no body kept, no allocation) in place of the walk over Levin buckets (one 29-byte header held). After the handshake neither runs. The gap's span and its arming are unchanged, and the handshake it waits for is 16 bytes of headers shorter. No dial or channel-handshake code changes and no I/O is added; no cost moved." },
+  { through = "9cde2c29ff92d6ce315819543ee0c9dfb1c0ac8f", note = "In these paths the commit changes tests alone: cause.rs's test of the close kinds' numbers pins every row, and a comment in the clearnet gap tests names one edit. No code a connection runs is changed, so no span moves." },
 ]
 
 [[constant]]
@@ -1320,6 +1325,10 @@ cleared = [
   { through = "3bbfcac83ede387374eeb9f57112ef5fe66f5667", reason = "A listener test only: the closed-SOCKS-port test waits up to ten seconds for its cause, because Windows refuses a loopback connect to a closed port only after about two seconds. No code path changes; the Tor dial, the gap, the shutdown wait and their I/O are unchanged, so the 2026-10-14 capture still prices this tree." },
   { through = "85e9d21f42a4c1ca7952f9fb487d35a79aee3a2f", reason = "In these paths the item-2 change (Rick, 2026-12-11) adds one variant, NetworkDown, to the link's inbound cause enum in link.rs, with its comment: a value the node layer carries when the managed Tor says its network is down. No dial, handshake, gap or shutdown code changes and no I/O is added; no cost moved." },
   { through = "bfe604d2b2491d3d9d09cf9f7f75ac1df7083b6d", reason = "In these paths the commit adds one match in Links::publish_down, under the lock it already holds: a Reachable inbound facet becomes Publishing when its route goes down. It runs when a route falls, never on a dial, handshake, gap or shutdown wait; no I/O is added; no cost moved." },
+  { through = "894cb9c549175e22e052c34af9f5325a078752b3", reason = "In these paths the commit changes cause.rs alone: the four close kinds that named the fragment train (20 to 23) are retired with their numbers kept, FramingMismatch (25) is added for a connection whose first bytes are another framing, and the session-refusal class is two kinds. A close kind is a label read after a session has ended. No dial, handshake, gap or shutdown code changes and no I/O is added; no cost moved." },
+  { through = "3cf38ca590481cec00f0200fcfd65267f2183d46", reason = "In these paths the commit changes cause.rs alone: close kind 24 (RefillUnasked) is retired with its number kept, and the session-refusal class is one kind again. A close kind is a label read after a session has ended. No dial, handshake, gap or shutdown code changes and no I/O is added; no cost moved." },
+  { through = "ab6d71fc9928a75df5dfaaf9494e5b58b17d3a7c", reason = "In these paths the commit changes what the reader feeds each read to until the peer's handshake has wholly arrived: a walk over the link layer's cells (one 7-byte cell header and one 6-byte message header held, no body kept, no allocation) in place of the walk over Levin buckets (one 29-byte header held). After the handshake neither runs. The gap's span and its arming are unchanged, and the handshake it waits for is 16 bytes of headers shorter. No dial or channel-handshake code changes and no I/O is added; no cost moved." },
+  { through = "9cde2c29ff92d6ce315819543ee0c9dfb1c0ac8f", reason = "In these paths the commit changes tests alone: cause.rs's test of the close kinds' numbers pins every row, and a comment in the clearnet gap tests names one edit. No code a connection runs is changed, so no span moves." },
 ]
 
 [[constant]]
@@ -2519,8 +2528,8 @@ path_set = "tor-wake"
 
 # The link layer's deadlines (`LINK_LAYER_LAYOUT.md` §5, "Clocks"): how fast
 # a message a peer started must arrive. The link and the Tor network set
-# these times, not this tree's code. No session sends a cell yet, so nothing
-# can read them before the session moves onto cells (`WSZ-8` step 3).
+# these times, not this tree's code. The session is on cells (`WSZ-8` step 3),
+# so a fleet run can read them.
 
 [[path_set]]
 id = "link-deadlines"
@@ -2536,7 +2545,7 @@ measured_by = ["BA-T52"]
 status = "unmeasured"
 compiler_built = false
 compiler_independent_reason = "The bytes a second the slowest honest Tor link carries: set by the link and the Tor network, not by codegen."
-carrier = "BA-T52. PROVISIONAL (2026-12-22): starts at chain sync's 8 KiB/s and is no longer held equal to it. It is the link's rate, not one message's: open messages take byte-fair turns (WSZ-7), so each of the N = K + R a link carries gets an N-th, and the run reads the link with N open over the managed Tor. Owner: the link layer."
+carrier = "BA-T52. PROVISIONAL (2026-12-22): starts at chain sync's 8 KiB/s and is no longer held equal to it. It is the link's rate, not one message's: open messages take byte-fair turns (WSZ-7), so each of the N = K + R a link carries gets an N-th, and the run reads the link with N open over the managed Tor. This node's own sender is held to the same figure: with a backlog it must never send below this rate, or this node misses other nodes' deadlines. That is a const assertion against the speed-up curve's figures once they exist (CBS-E5, the send scheduler, WSZ-8 step 3); until then this row carries it. Owner: the link layer."
 path_set = "link-deadlines"
 disposition = "floor"
 
@@ -2554,12 +2563,84 @@ disposition = "floor"
 
 [[constant]]
 name = "link_request_table_capacity"
-defined_in = "rust/shekyl-link/src/receive.rs"
-needle = "pub const REQUEST_TABLE_CAPACITY: usize = 1 + 1 + 2 + 1 + 4 + 4;"
+defined_in = "rust/shekyl-levin/src/link_commands.rs"
+needle = "const _: () = assert!(REQUEST_TABLE_CAPACITY == 11);"
 measured_by = ["BA-T52"]
 status = "unmeasured"
 compiler_built = false
-compiler_independent_reason = "How many requests this node's owners keep awaiting replies on one session: a count of their own bounds, not a time codegen sets."
-carrier = "BA-T52. PROVISIONAL (2026-12-22): R, counted from what this node's owners may have outstanding to one session at dev 6aceb8af8d (1002: 1, 2010: 1, 2011: 2, 2013: 1, 2016: 4), and 4 for 2009, which nothing bounds today. It counts in N, so the run opens N = K + R messages. The session on cells sends the owners' requests through the table (WSZ-8 step 3), and the count is redone from their wired bounds. Owner: the link layer."
+compiler_independent_reason = "The sum of the six per-command figures below, counted from the command table: not a time codegen sets."
+carrier = "BA-T52. PROVISIONAL (Rick, 2026-12-22): R is the sum of each request command's room on one session (1002: 1, 2010: 1, 2011: 2, 2013: 1, 2016: 4, 2009: 2), asserted as that sum and as 11. The request table holds each command to its own figure and is the one bound: no owner counts what it has asked. With K = 10, N = 21. It counts in N, so a larger figure lengthens every deadline on the link, and BA-T52 runs with N = K + R messages open. Owner: the link layer."
+path_set = "link-deadlines"
+disposition = "floor"
+
+[[constant]]
+name = "link_requests_in_flight_timed_sync"
+defined_in = "rust/shekyl-levin/src/link_commands.rs"
+needle = "pub const REQUESTS_IN_FLIGHT_TIMED_SYNC: usize = 1;"
+measured_by = ["BA-T52"]
+status = "unmeasured"
+compiler_built = false
+compiler_independent_reason = "How many requests of one command this node keeps awaiting replies on one session: a count from its own plans, not a time codegen sets."
+carrier = "BA-T52. PROVISIONAL (Rick, 2026-12-22): the session's one timed sync (1002) at a time. It counts in N, so a larger figure lengthens every deadline on the link, and BA-T52 runs with N = K + R messages open. Owner: the link layer."
+path_set = "link-deadlines"
+disposition = "floor"
+
+[[constant]]
+name = "link_requests_in_flight_txpool_complement"
+defined_in = "rust/shekyl-levin/src/link_commands.rs"
+needle = "pub const REQUESTS_IN_FLIGHT_TXPOOL_COMPLEMENT: usize = 1;"
+measured_by = ["BA-T52"]
+status = "unmeasured"
+compiler_built = false
+compiler_independent_reason = "How many requests of one command this node keeps awaiting replies on one session: a count from its own plans, not a time codegen sets."
+carrier = "BA-T52. PROVISIONAL (Rick, 2026-12-22): one pool refill round (2010) for the node. It counts in N, so a larger figure lengthens every deadline on the link, and BA-T52 runs with N = K + R messages open. Owner: the link layer."
+path_set = "link-deadlines"
+disposition = "floor"
+
+[[constant]]
+name = "link_requests_in_flight_headers"
+defined_in = "rust/shekyl-levin/src/link_commands.rs"
+needle = "pub const REQUESTS_IN_FLIGHT_HEADERS: usize = 2;"
+measured_by = ["BA-T52"]
+status = "unmeasured"
+compiler_built = false
+compiler_independent_reason = "How many requests of one command this node keeps awaiting replies on one session: a count from its own plans, not a time codegen sets."
+carrier = "BA-T52. PROVISIONAL (Rick, 2026-12-22): the extending header request (2011) and the session's follow-up. A request chain sync no longer wants keeps its place until it is answered or its deadline passes, and the planner asks the table first. It counts in N, so a larger figure lengthens every deadline on the link, and BA-T52 runs with N = K + R messages open. Owner: the link layer."
+path_set = "link-deadlines"
+disposition = "floor"
+
+[[constant]]
+name = "link_requests_in_flight_bodies"
+defined_in = "rust/shekyl-levin/src/link_commands.rs"
+needle = "pub const REQUESTS_IN_FLIGHT_BODIES: usize = 1;"
+measured_by = ["BA-T52"]
+status = "unmeasured"
+compiler_built = false
+compiler_independent_reason = "How many requests of one command this node keeps awaiting replies on one session: a count from its own plans, not a time codegen sets."
+carrier = "BA-T52. PROVISIONAL (Rick, 2026-12-22): one body span (2013) a session. Reopened by a measurement on the floor device of a node syncing from one peer that sits idle between spans. It counts in N, so a larger figure lengthens every deadline on the link, and BA-T52 runs with N = K + R messages open. Owner: the link layer."
+path_set = "link-deadlines"
+disposition = "floor"
+
+[[constant]]
+name = "link_requests_in_flight_bundle_bodies"
+defined_in = "rust/shekyl-levin/src/link_commands.rs"
+needle = "pub const REQUESTS_IN_FLIGHT_BUNDLE_BODIES: usize = 4;"
+measured_by = ["BA-T52"]
+status = "unmeasured"
+compiler_built = false
+compiler_independent_reason = "How many requests of one command this node keeps awaiting replies on one session: a count from its own plans, not a time codegen sets."
+carrier = "BA-T52. PROVISIONAL (Rick, 2026-12-22): one bundle body request (2016) for each block that may wait on a session (AWAITING_PER_SESSION). It counts in N, so a larger figure lengthens every deadline on the link, and BA-T52 runs with N = K + R messages open. Owner: the link layer."
+path_set = "link-deadlines"
+disposition = "floor"
+
+[[constant]]
+name = "link_requests_in_flight_compact_missing_tx"
+defined_in = "rust/shekyl-levin/src/link_commands.rs"
+needle = "pub const REQUESTS_IN_FLIGHT_COMPACT_MISSING_TX: usize = 2;"
+measured_by = ["BA-T52"]
+status = "unmeasured"
+compiler_built = false
+compiler_independent_reason = "How many requests of one command this node keeps awaiting replies on one session: a count from its own plans, not a time codegen sets."
+carrier = "BA-T52. PROVISIONAL (Rick, 2026-12-22): one round for an honest announce (2009) and a one-block reorg announced beside the new tip. Past that the announced block is dropped and a body request fetches it. It counts in N, so a larger figure lengthens every deadline on the link, and BA-T52 runs with N = K + R messages open. Owner: the link layer."
 path_set = "link-deadlines"
 disposition = "floor"

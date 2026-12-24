@@ -5,20 +5,22 @@
 
 //! LV-2b notify maps: 2002–2004 / 2006–2010.
 //!
-//! Pins fluff OPT, empty-container omit, CONTAINER_POD_AS_BLOB, pruned vs
+//! Pins the fluff and stem notices, empty-container omit, CONTAINER_POD_AS_BLOB, pruned vs
 //! unpruned `txs`, and the bundle-references transport cap.
 
 use shekyl_levin::{
-    hash_list_request_len, missing_tx_request_len, notify, BlockCompleteEntry, BucketReader,
-    Command, GetTxpoolComplement, NewCompactBlock, NewTransactions, PayloadCap, PayloadError,
-    PortableMap, Received, RequestBodies, RequestBundleBodies, RequestCompactMissingTx,
-    RequestHeaders, ResponseTxpoolComplement, ResponseTxpoolComplementSize, TxBlobEntry,
-    CAP_REQUEST_COMPACT_MISSING_TX, CAP_RESPONSE_TXPOOL_COMPLEMENT, HASH_SIZE, MAX_BLOCK_TXS,
+    hash_list_request_len, missing_tx_request_len, notify, stem_transaction_len,
+    BlockCompleteEntry, BucketReader, Command, GetTxpoolComplement, NewCompactBlock,
+    NewTransactions, PayloadCap, PayloadError, PortableMap, Received, RequestBodies,
+    RequestBundleBodies, RequestCompactMissingTx, RequestHeaders, ResponseTxpoolComplement,
+    ResponseTxpoolComplementSize, StemTransaction, TxBlobEntry, CAP_REQUEST_COMPACT_MISSING_TX,
+    CAP_RESPONSE_TXPOOL_COMPLEMENT, CAP_STEM_TRANSACTION, HASH_SIZE, MAX_BLOCK_TXS,
     MAX_BODIES_REQUESTED, MAX_BUNDLE_BODY_REQUEST_COUNT, MAX_BUNDLE_REFERENCES, MAX_LOCATOR_IDS,
     MAX_POOL_TXS, NOTIFY_NEW_TRANSACTIONS, NOTIFY_REQUEST_COMPACT_MISSING_TX,
-    NOTIFY_RESPONSE_TXPOOL_COMPLEMENT,
+    NOTIFY_RESPONSE_TXPOOL_COMPLEMENT, NOTIFY_STEM_TRANSACTION,
 };
 use shekyl_portable_storage::{store_to_binary, Array, Section, Value};
+use shekyl_wire::transaction::TX_WEIGHT_LIMIT;
 
 fn round_trip<T: PortableMap + PartialEq + std::fmt::Debug>(value: &T) {
     let bytes = value.store().expect("store");
@@ -52,29 +54,59 @@ fn a_blocks_references_are_at_most_one_sections() {
     );
 }
 
+/// A 2002 is the fluff notice and says nothing else: it has no
+/// `dandelionpp_fluff` member (Rick, 2026-12-22), and its two members are
+/// the padding and the transactions.
+///
+/// Red edit: write a `dandelionpp_fluff` member in
+/// `NewTransactions::to_section`.
 #[test]
-fn new_transactions_fluff_omitted_when_true() {
+fn a_fluff_notice_has_no_stem_flag() {
     let msg = NewTransactions {
         txs: vec![b"tx1".to_vec()],
-        padding: Vec::new(),
-        dandelionpp_fluff: true,
+        padding: b"pad".to_vec(),
     };
     let section = msg.to_section().expect("section");
     assert!(section.get("dandelionpp_fluff").is_none());
     assert!(section.get("_").is_some());
+    assert!(section.get("txs").is_some());
     round_trip(&msg);
 }
 
+/// The stem notice (2019) is one transaction under its key, its counter is
+/// the encoder, and its cap is the notice of one transaction at the weight
+/// limit, the largest a pool admits.
+///
+/// Red edit: drop the blob's length varint from `stem_transaction_len`, or
+/// derive `CAP_STEM_TRANSACTION` from `MAX_TX_SIZE`.
 #[test]
-fn new_transactions_stem_stores_false() {
-    let msg = NewTransactions {
-        txs: vec![b"tx1".to_vec()],
-        padding: b"pad".to_vec(),
-        dandelionpp_fluff: false,
+fn a_stem_notice_is_one_transaction_and_its_cap_is_the_weight_limit() {
+    let msg = StemTransaction {
+        tx: b"tx1".to_vec(),
     };
     let section = msg.to_section().expect("section");
-    assert_eq!(section.get("dandelionpp_fluff"), Some(&Value::Bool(false)));
+    assert_eq!(section.get("tx"), Some(&Value::Bytes(b"tx1".to_vec())));
     round_trip(&msg);
+
+    for len in [0, 1, 63, 64, 16_383, 16_384, TX_WEIGHT_LIMIT] {
+        let notice = StemTransaction {
+            tx: vec![0x5A; len],
+        };
+        assert_eq!(stored_len(&notice), stem_transaction_len(len), "{len}");
+    }
+    assert_eq!(CAP_STEM_TRANSACTION, stem_transaction_len(TX_WEIGHT_LIMIT));
+    assert_eq!(
+        Command::from_wire(NOTIFY_STEM_TRANSACTION).map(Command::payload_cap),
+        Some(shekyl_levin::PayloadCap::Fixed(CAP_STEM_TRANSACTION))
+    );
+    assert_eq!(NOTIFY_STEM_TRANSACTION, 2019);
+}
+
+/// A stem notice without its transaction is not one.
+#[test]
+fn a_stem_notice_without_its_transaction_is_refused() {
+    let bytes = store_to_binary(&Section::new()).expect("encode");
+    assert!(StemTransaction::load(&bytes).is_err());
 }
 
 #[test]
@@ -82,7 +114,6 @@ fn new_transactions_empty_txs_omitted() {
     let msg = NewTransactions {
         txs: Vec::new(),
         padding: Vec::new(),
-        dandelionpp_fluff: true,
     };
     let section = msg.to_section().expect("section");
     assert!(section.get("txs").is_none());
@@ -90,12 +121,11 @@ fn new_transactions_empty_txs_omitted() {
 }
 
 #[test]
-fn new_transactions_missing_fluff_loads_true() {
+fn new_transactions_with_only_padding_loads_empty() {
     let mut section = Section::new();
     section.insert("_", Value::Bytes(Vec::new()));
     let bytes = store_to_binary(&section).expect("encode");
     let loaded = NewTransactions::load(&bytes).expect("load");
-    assert!(loaded.dandelionpp_fluff);
     assert!(loaded.txs.is_empty());
 }
 
@@ -104,7 +134,6 @@ fn new_transactions_notify_survives_bucket_reader() {
     let msg = NewTransactions {
         txs: vec![b"tx".to_vec()],
         padding: Vec::new(),
-        dandelionpp_fluff: true,
     };
     let body = msg.store().expect("store");
     let bucket = notify(NOTIFY_NEW_TRANSACTIONS, &body);

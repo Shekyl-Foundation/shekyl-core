@@ -20,7 +20,7 @@ use shekyl_capped_stream::{
     accept_error_is_transient, node_gate, read_capped, write_capped, ByteQueue, InboundEnd,
     Overfull, QueueHold, StreamEnds,
 };
-use shekyl_levin::{HandshakeFrame, HandshakeKind};
+use shekyl_levin::{HandshakeKind, HandshakeMessage};
 use shekyl_net_address::NetworkAddress;
 use shekyl_p2p_transport::{NetworkId, INITIATOR_FLIGHT_LEN};
 use shekyl_peer_policy::InboundCeiling;
@@ -485,8 +485,8 @@ struct ChannelOpen {
 }
 
 enum GapEnd {
-    /// The peer's handshake frame arrived: the gap ends.
-    HandshakeFrame,
+    /// The peer's whole handshake message arrived: the gap ends.
+    HandshakeMessage,
     Dropped,
     Timeout,
     Closed,
@@ -557,7 +557,7 @@ async fn watch_gap<C: Clock>(watch: Option<GapWatch<C>>, frame: Arc<AtomicBool>)
             }
         }
         match ready!(gap.poll(&frame, wake.as_mut(), cx)) {
-            None => Poll::Ready(GapEnd::HandshakeFrame),
+            None => Poll::Ready(GapEnd::HandshakeMessage),
             Some(Ok(_)) => Poll::Ready(GapEnd::Timeout),
             Some(Err(_)) => Poll::Ready(GapEnd::Closed),
         }
@@ -638,7 +638,7 @@ where
     let frame = Arc::new(AtomicBool::new(false));
     let handshake = match job.role {
         Role::Responder => HandshakeKind::Request,
-        Role::Initiator => HandshakeKind::Response,
+        Role::Initiator => HandshakeKind::Reply,
     };
     let read_fut = read_half(
         read,
@@ -646,7 +646,7 @@ where
         inbound,
         Arc::clone(&overfull),
         conn,
-        HandshakeFrame::new(handshake),
+        HandshakeMessage::new(handshake),
         Arc::clone(&frame),
     );
     tokio::pin!(read_fut);
@@ -671,7 +671,7 @@ where
             end = gap_fut.as_mut(), if gap_open => {
                 gap_open = false;
                 match end {
-                    GapEnd::HandshakeFrame => {
+                    GapEnd::HandshakeMessage => {
                         tracing::debug!(conn, "clearnet handshake frame received; the gap ends");
                     }
                     GapEnd::Dropped | GapEnd::Closed => {
@@ -875,14 +875,14 @@ async fn read_half(
     inbound: shekyl_capped_stream::InboundEnd,
     overfull: Arc<Overfull>,
     conn: u64,
-    mut handshake: HandshakeFrame,
+    mut handshake: HandshakeMessage,
     frame: Arc<AtomicBool>,
 ) -> CloseCause {
     // The responder's timestamps (Rick, 2026-10-14): first byte read.
     let mut first_read = true;
     let mut sizes = SizeTap::new(Way::Received, conn);
-    // The peer's handshake frame, over the plaintext the seam hands up: it
-    // ends the handshake gap.
+    // The peer's handshake message, over the plaintext the seam hands up:
+    // it ends the handshake gap.
     read_capped(&mut read, inbound, &overfull, &node_gate(), conn, |chunk| {
         if first_read {
             first_read = false;

@@ -1163,7 +1163,9 @@ serving node sends (command 2014): `crypto_bench_levin_frame_read`
 (`BucketReader::feed` and `next_message` on a reader past the handshake,
 130,871 instructions) and `crypto_bench_levin_bodies_decode`
 (`ResponseBodies::decode` and `check_form`, 1,022,813). The frame's
-record decryption is not in either; it is the record rows below.
+record decryption is not in either; it is the record rows below. The
+session reads cells (`shekyl_link::Receiver`), so the first row is the
+bucket reader's own cost and goes with that reader (`WSZ-8`, slice 5).
 
 **A block template (`BA-T46`).** `crypto_bench_block_template_build`, in
 `shekyl-chain-ingest` `benches/block_template_iai.rs`:

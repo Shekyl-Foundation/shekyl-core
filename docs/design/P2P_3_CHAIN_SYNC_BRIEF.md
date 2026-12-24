@@ -303,7 +303,13 @@ ingest deciding forks.**
     (`abandoned_request_tests`). Now the answer to a withdrawn request
     is discarded unjudged and its deadline, if it passes first, drops
     the id. A follow-up sent before the withdrawn request is answered
-    before it and is judged as before.
+    before it and is judged as before. **Amended 2026-12-22 (the
+    session on cells):** every request carries an id and its reply names
+    it, so a reply is matched to what was asked and nothing rests on
+    arrival order. `Peer::withdrawn` is deleted; a reply to a request the
+    model no longer wants is discarded by its id. "At most one
+    outstanding request" above is each command's capacity in the
+    session's request table (`LINK_COMMANDS`).
 
 **Steps.**
 1. **Hint.**

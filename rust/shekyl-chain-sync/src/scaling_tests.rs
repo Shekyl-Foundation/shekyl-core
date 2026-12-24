@@ -154,7 +154,7 @@ pub(crate) fn sync_then_connect(count: usize) -> (Cost, Cost) {
     main.with_view(|view| {
         let tip = view.tip().expect("main answers").expect("a tip");
         let mut out = Vec::new();
-        sync.handle(
+        sync.step(
             Event::Tip { tip },
             &view,
             Instant::now(),
@@ -199,7 +199,7 @@ pub(crate) fn sync_then_connect(count: usize) -> (Cost, Cost) {
             .expect("the headers encode");
             let mut out = Vec::new();
             let started = Instant::now();
-            sync.handle(
+            sync.step(
                 Event::Headers { session: 1, bytes },
                 &view,
                 Instant::now(),
@@ -231,7 +231,7 @@ pub(crate) fn sync_then_connect(count: usize) -> (Cost, Cost) {
                     .collect();
                 out.clear();
                 let started = Instant::now();
-                sync.handle(
+                sync.step(
                     Event::Proven { job, results },
                     &view,
                     Instant::now(),
@@ -271,7 +271,7 @@ pub(crate) fn sync_then_connect(count: usize) -> (Cost, Cost) {
             let at = grown.tip().expect("grown answers").expect("a tip");
             let mut out = Vec::new();
             let started = Instant::now();
-            sync.handle(
+            sync.step(
                 Event::Tip { tip: at },
                 &grown,
                 Instant::now(),

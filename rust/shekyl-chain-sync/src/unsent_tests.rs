@@ -91,7 +91,7 @@ fn unsent(report: Report) -> Seen {
     main.with_view(|view| {
         let drive = |sync: &mut Sync<u8, _>, event: Event<u8>| {
             let mut out = Vec::new();
-            sync.handle(event, &view, Instant::now(), &mut NoDraw, &mut out)
+            sync.step(event, &view, Instant::now(), &mut NoDraw, &mut out)
                 .expect("main answers");
             out
         };
@@ -134,7 +134,7 @@ fn unsent(report: Report) -> Seen {
         // The peer now claims the branch's head, and its header request
         // for more resolves: only the bodies are still wanted.
         let mut out = Vec::new();
-        sync.claim(
+        sync.step_claim(
             PEER,
             PeerClaim {
                 count: ChainCount::from_raw(26),
@@ -147,7 +147,11 @@ fn unsent(report: Report) -> Seen {
             &mut out,
         )
         .expect("the claim is a chain");
-        if let Some(request) = sync.header_request.as_ref().map(|request| request.id) {
+        if let Some(request) = sync
+            .header_request
+            .as_ref()
+            .map(crate::peer::HeaderPlace::id)
+        {
             drive(
                 &mut sync,
                 Event::Deadline {
@@ -209,8 +213,8 @@ fn unsent(report: Report) -> Seen {
         let asked_at_once = body_request(&out).is_some();
         let peer = sync.peers.get(&PEER).expect("open");
         let excluded = peer.bodies.excluded();
-        let bound = peer.span.is_some();
-        let rebound = peer.span.as_ref().is_some_and(|span| span.id != id);
+        let bound = !peer.spans.is_empty();
+        let rebound = peer.spans.iter().any(|span| span.id != id);
         let asked_on_room = body_request(&drive(&mut sync, Event::Room { seats: 4 })).is_some();
         let stalled = sync.stalled();
         let uncapped = sync.uncapped();

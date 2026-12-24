@@ -61,10 +61,21 @@
 //!   2016 is served from the body store like any other request. When the
 //!   model asks for a block's bundle bodies (`RequestBundleBodies`), what
 //!   the body store holds goes back at once and the rest is asked of the
-//!   sender as 2016; its 2017 answers the oldest ask to that session and
-//!   is accepted body by body, and a 2017 nothing asked for closes it.
+//!   sender as 2016; its 2017 answers the ask whose request id it
+//!   carries and is accepted body by body.
+//! - **Requests** this node sends carry the id the session gave them, and
+//!   a reply is matched to its request by that id alone. Each command has
+//!   a capacity per session, held by the link's table: the owner asks the
+//!   session whether the command has room before it sends, and the
+//!   table's refusal is its signal. The model does not emit a header or
+//!   body request the table cannot hold, and a request it did emit that
+//!   the table refuses is forgotten here: the link does not have it. A
+//!   2009 or a 2016 with no room is not sent, and the model is told. A
+//!   reply to a header place the model is not judging frees that place. A
+//!   reply to any other request the model does not await is dropped, with
+//!   no fault to the peer.
 
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap};
 use std::ops::ControlFlow;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -84,8 +95,9 @@ use shekyl_levin::{
     RequestCompactMissingTx, RequestHeaders,
 };
 use shekyl_p2p_session::{
-    ClaimCarrier, CloseCause, CloseKind, Encoded, Established, Message, SocketId, SyncInbound,
-    Taken,
+    Asked, ClaimCarrier, CloseCause, CloseKind, Command as WireCommand, EncodedNotice,
+    EncodedReply, Established, Notice, Reply as Answer, Request as Asking, RequestId, SendRefused,
+    SocketId, SyncInbound, Taken,
 };
 use shekyl_runtime::{Pool, RuntimeBudget, ThreadName};
 use shekyl_timing_engine::{Clock, OwnerHandle, Tick};
@@ -110,8 +122,8 @@ use crate::session::Session;
 use crate::transit::{micros, Transit};
 use crate::warning::Warnings;
 use shekyl_chain_sync::{
-    AheadOfClock, BoundArrival, CapUnread, ClaimError, Command, Declaration, Event, Job, Outcome,
-    PeerClaim, Proved, Requesting, SpanOn, Sync as Model, SyncState, SyncView,
+    AheadOfClock, BoundArrival, CapUnread, ClaimError, Command, CommandTables, Declaration, Event,
+    Job, Outcome, PeerClaim, Proved, Requesting, SpanOn, Sync as Model, SyncState, SyncView,
 };
 
 /// The owner row's name in the thread ledger.
@@ -478,7 +490,7 @@ enum Input {
         session: Session,
         h: BlockHeight,
         offered: Result<BundleOffered, String>,
-        relay: Option<Encoded>,
+        relay: Option<EncodedNotice>,
     },
     /// The latch write a `RaiseAlarm` asked for was refused.
     AlarmRefused,
@@ -518,10 +530,15 @@ enum ServeRequest {
     BundleBodies(RequestBundleBodies),
 }
 
-/// Frame an answer on the serving thread, so the owner's task sends it
+/// Encode an answer on the serving thread, so the owner's task sends it
 /// without encoding.
-fn encode(message: &Message) -> Result<Encoded, String> {
-    message.encode().map_err(|err| err.to_string())
+fn encode_reply(reply: &Answer) -> Result<EncodedReply, String> {
+    reply.encode().map_err(|err| err.to_string())
+}
+
+/// Encode a notice once, for every session it goes to.
+fn encode_notice(notice: &Notice) -> Result<EncodedNotice, String> {
+    notice.encode().map_err(|err| err.to_string())
 }
 
 /// A body request the owner did not send, told to the model after the
@@ -569,16 +586,16 @@ struct NamedStall {
 
 /// The answer to the body request `request`, served as `served`. One this
 /// node cannot serve is still answered, every hash missed: the asker holds
-/// the answer's cap until an answer comes (`shekyl_levin::ReceiveCaps`).
+/// the request's place on the session until an answer comes.
 fn answer_bodies(
     request: &RequestBodies,
     served: Result<shekyl_levin::ResponseBodies, String>,
-) -> Result<Encoded, String> {
+) -> Result<EncodedReply, String> {
     served
-        .and_then(|response| encode(&Message::ResponseBodies(response)))
+        .and_then(|response| encode_reply(&Answer::Bodies(response)))
         .or_else(|err| {
             tracing::error!(%err, "a body request is answered with every hash missed");
-            encode(&Message::ResponseBodies(shekyl_levin::ResponseBodies {
+            encode_reply(&Answer::Bodies(shekyl_levin::ResponseBodies {
                 bodies: Vec::new(),
                 deferred: Vec::new(),
                 missed_ids: request.hashes.clone(),
@@ -591,27 +608,88 @@ fn answer_bodies(
 /// [`answer_bodies`].
 fn answer_bundle_bodies(
     served: Result<shekyl_levin::ResponseBundleBodies, String>,
-) -> Result<Encoded, String> {
+) -> Result<EncodedReply, String> {
     served
-        .and_then(|response| encode(&Message::ResponseBundleBodies(response)))
+        .and_then(|response| encode_reply(&Answer::BundleBodies(response)))
         .or_else(|err| {
             tracing::error!(%err, "a bundle body request is answered with nothing");
-            encode(&Message::ResponseBundleBodies(
-                shekyl_levin::ResponseBundleBodies { bodies: Vec::new() },
-            ))
+            encode_reply(&Answer::BundleBodies(shekyl_levin::ResponseBundleBodies {
+                bodies: Vec::new(),
+            }))
         })
 }
 
-/// What serving one request came to.
+/// What serving one request came to. Every request is answered or its
+/// session is closed: a request left unanswered would hold its place on
+/// the peer's side until the peer's own deadline closed the session.
 enum Served {
-    /// The answer, framed.
-    Send(Encoded),
-    /// Nothing is sent: a header or missing-transaction request the store
-    /// could not answer, or a block that left the main chain after it was
-    /// announced. A body or bundle body request is always answered.
-    Nothing,
+    /// The answer, encoded.
+    Reply(EncodedReply),
+    /// This node could not answer: its store did not read, or the answer
+    /// did not encode. The session closes, and no fault is the peer's.
+    Failed,
     /// The request was the peer's fault: the session closes.
     Close(MissingTxsRefused),
+}
+
+/// What this node asked a session, kept under the id the request went
+/// under until its reply. The link layer matches a reply to its request
+/// by that id; this is what the owner needs to hand the reply on.
+enum Out {
+    /// A 2011, and the model's id for it.
+    Headers(u64),
+    /// A 2013, and the model's id for it.
+    Bodies(u64),
+    /// A 2009, and the block it asked about.
+    MissingTxs(BlockHash),
+    /// A 2016.
+    Bundles(BundleAsk),
+}
+
+/// One session's requests out, by the id each went under. A reply is
+/// matched to its request by that id and by nothing else: replies come
+/// in any order (`ARCHIVAL_SERVE_CREDIT_SPEC.md` §7.5, amended
+/// 2026-12-22). `I` is the id a request goes out under.
+struct Asks<I = RequestId> {
+    out: HashMap<I, Out>,
+}
+
+impl<I> Default for Asks<I> {
+    fn default() -> Self {
+        Self {
+            out: HashMap::new(),
+        }
+    }
+}
+
+impl<I: Eq + std::hash::Hash> Asks<I> {
+    /// The request that went out under `id` is answered: what it was.
+    /// `None` for an id nothing is held under.
+    fn answered(&mut self, id: &I) -> Option<Out> {
+        self.out.remove(id)
+    }
+}
+
+/// The sessions' command tables, as the model's body planner asks them:
+/// each session's own answer for 2013, read when it is asked. A session
+/// this owner does not hold has no room.
+struct Tables<'a>(&'a BTreeMap<Session, Established>);
+
+impl CommandTables<Session> for Tables<'_> {
+    fn has_room_for_bodies(&self, session: Session) -> bool {
+        self.0
+            .get(&session)
+            .is_some_and(|handle| handle.has_room(WireCommand::RequestBodies))
+    }
+}
+
+/// Why a request was not sent.
+enum Unasked {
+    /// The command has no room on the session.
+    NoRoom,
+    /// The session is gone, or its queue refused the bytes: the
+    /// transport's close.
+    Gone,
 }
 
 /// What the owner keeps beside the model.
@@ -631,10 +709,11 @@ struct Owner<C: Clock + Clone, R> {
     base: (Instant, Tick),
     /// Offered arrivals, by tag.
     offered: HashMap<u64, Offered>,
-    /// The request each session has being served, as the permit the
-    /// session layer handed it with. Dropped when the answer is sent,
-    /// which is when the session reads its next frame (module docs).
-    serving: HashMap<Session, Taken>,
+    /// The request each session has being served: the lease the session
+    /// layer handed it with, and the request to answer. The lease drops
+    /// when the answer is sent, which is when the session reads its next
+    /// message (module docs).
+    serving: HashMap<Session, (Taken, Asked)>,
     /// Header and body requests in flight, and seat waits. Records the
     /// profile is timed from. Nothing the owner decides reads them.
     transit: Transit,
@@ -649,11 +728,8 @@ struct Owner<C: Clock + Clone, R> {
     frontier: watch::Sender<Option<Frontier>>,
     state_tx: watch::Sender<SyncState>,
     published: Published,
-    /// The 2016s each session has been sent and not yet answered, oldest
-    /// first: the block each asks for and the references it names. A
-    /// session answers in the order it was asked, so a 2017 answers the
-    /// first.
-    bundle_asks: HashMap<Session, VecDeque<BundleAsk>>,
+    /// What each session has been asked and has not answered, by request id.
+    asks: HashMap<Session, Asks>,
     /// The rules in force at each height: a body request's answer cap is
     /// read under the rules of the span it asks for.
     rules: ChainRules,
@@ -760,7 +836,7 @@ where
         frontier,
         state_tx,
         published,
-        bundle_asks: HashMap::new(),
+        asks: HashMap::new(),
         rules,
         memo: DrawableMemo::new(),
         named_stall: None,
@@ -1027,7 +1103,9 @@ where
         let result = match self.store.begin_read() {
             Ok(snap) => {
                 let main = SnapshotView::new(&snap);
-                self.sync.handle(event, &main, now, &mut self.rng, &mut out)
+                let tables = Tables(&self.sessions);
+                self.sync
+                    .handle(event, &main, &tables, now, &mut self.rng, &mut out)
             }
             Err(err) => Err(err),
         };
@@ -1097,8 +1175,9 @@ where
         let result = match self.store.begin_read() {
             Ok(snap) => {
                 let main = SnapshotView::new(&snap);
+                let tables = Tables(&self.sessions);
                 self.sync
-                    .claim(session, claim, &main, now, &mut self.rng, &mut out)
+                    .claim(session, claim, &main, &tables, now, &mut self.rng, &mut out)
             }
             Err(err) => Err(ClaimError::View(err)),
         };
@@ -1164,92 +1243,125 @@ where
                 }
                 self.transit.forget_session(session);
                 self.serving.remove(&session);
-                self.bundle_asks.remove(&session);
+                self.asks.remove(&session);
                 self.door.session_closed(SessionId(session.socket().get()));
                 self.event(Event::SessionClosed { session });
             }
         }
     }
 
-    /// One of the owner's nine commands. A response goes to the model
-    /// now, and `taken` drops with it; a request is served, and `taken`
-    /// is held until the answer is sent. A relayed bundle is held to the
-    /// queue's verdict the same way.
+    /// One of the owner's commands. A reply goes to the model when the
+    /// model still awaits it, and `taken` drops with it; a request is
+    /// served, and `taken` is held until the answer is sent. A relayed
+    /// bundle is held to the queue's verdict the same way.
     fn message(&mut self, session: Session, message: SyncInbound, taken: Taken) {
         match message {
             SyncInbound::NewCompactBlock(payload) => {
                 self.announce(session, &payload);
                 drop(taken);
             }
-            SyncInbound::RequestCompactMissingTx(payload) => {
+            SyncInbound::MissingTxs(id, payload) => {
+                if let Some(Out::MissingTxs(block)) = self.answered(session, id) {
+                    self.missing_txs_answered(session, block, &payload);
+                }
+                drop(taken);
+            }
+            SyncInbound::RequestCompactMissingTx(asked, payload) => {
                 match RequestCompactMissingTx::load(&payload) {
-                    Ok(request) => self.serve(session, ServeRequest::MissingTxs(request), taken),
+                    Ok(request) => {
+                        self.serve(session, ServeRequest::MissingTxs(request), asked, taken);
+                    }
                     Err(err) => {
                         tracing::debug!(%session, %err, "a missing-tx request that does not decode");
                         self.close(session);
                     }
                 }
             }
-            SyncInbound::ResponseHeaders(payload) => {
-                if let Some(sent) = self.transit.take_headers(session) {
-                    let transit = sent.elapsed();
-                    self.executor
-                        .metrics()
-                        .headers_transited(payload.len(), transit);
-                    tracing::debug!(
-                        %session,
-                        kind = "headers",
-                        bytes = payload.len(),
-                        transit_us = micros(transit),
-                        "a sync response"
-                    );
+            SyncInbound::ResponseHeaders(id, payload) => {
+                match self.answered(session, id) {
+                    Some(Out::Headers(request)) if self.sync.awaits(session, request) => {
+                        if let Some(sent) = self.transit.take_headers(session) {
+                            let transit = sent.elapsed();
+                            self.executor
+                                .metrics()
+                                .headers_transited(payload.len(), transit);
+                            tracing::debug!(
+                                %session,
+                                kind = "headers",
+                                bytes = payload.len(),
+                                transit_us = micros(transit),
+                                "a sync response"
+                            );
+                        }
+                        self.event(Event::Headers {
+                            session,
+                            bytes: payload,
+                        });
+                    }
+                    Some(Out::Headers(request)) => {
+                        // The place was held: the answer is not judged, and
+                        // the link has released it. The model builds the
+                        // next request for that place.
+                        tracing::debug!(%session, "a header response to a request sync no longer awaits frees its place");
+                        self.event(Event::HeaderPlaceFreed { session, request });
+                    }
+                    Some(_) | None => {}
                 }
-                self.event(Event::Headers {
-                    session,
-                    bytes: payload,
-                });
                 drop(taken);
             }
-            SyncInbound::ResponseBodies(payload) => {
-                if let Some((sent, blocks)) = self.transit.take_bodies(session) {
-                    let transit = sent.elapsed();
-                    self.executor
-                        .metrics()
-                        .transited(blocks, payload.len(), transit);
-                    tracing::debug!(
-                        %session,
-                        kind = "bodies",
-                        bytes = payload.len(),
-                        items = blocks,
-                        transit_us = micros(transit),
-                        "a sync response"
-                    );
+            SyncInbound::ResponseBodies(id, payload) => {
+                let awaited = match self.answered(session, id) {
+                    Some(Out::Bodies(request)) if self.sync.awaits(session, request) => {
+                        Some(request)
+                    }
+                    _ => None,
+                };
+                if let Some(request) = awaited {
+                    if let Some((sent, blocks)) = self.transit.take_bodies(session) {
+                        let transit = sent.elapsed();
+                        self.executor
+                            .metrics()
+                            .transited(blocks, payload.len(), transit);
+                        tracing::debug!(
+                            %session,
+                            kind = "bodies",
+                            bytes = payload.len(),
+                            items = blocks,
+                            transit_us = micros(transit),
+                            "a sync response"
+                        );
+                    }
+                    self.event(Event::Bodies {
+                        session,
+                        request,
+                        bytes: payload,
+                    });
+                } else {
+                    tracing::debug!(%session, "a body response to a request sync no longer awaits is dropped");
                 }
-                self.event(Event::Bodies {
-                    session,
-                    bytes: payload,
-                });
                 drop(taken);
             }
-            SyncInbound::RequestHeaders(payload) => match RequestHeaders::decode(&payload) {
-                Ok(request) => self.serve(session, ServeRequest::Headers(request), taken),
+            SyncInbound::RequestHeaders(asked, payload) => match RequestHeaders::decode(&payload) {
+                Ok(request) => {
+                    self.serve(session, ServeRequest::Headers(request), asked, taken);
+                }
                 Err(err) => {
                     tracing::debug!(%session, %err, "a header request that does not decode");
                     self.close(session);
                 }
             },
-            SyncInbound::RequestBodies(payload) => match RequestBodies::decode(&payload) {
-                Ok(request) => self.serve(session, ServeRequest::Bodies(request), taken),
+            SyncInbound::RequestBodies(asked, payload) => match RequestBodies::decode(&payload) {
+                Ok(request) => self.serve(session, ServeRequest::Bodies(request), asked, taken),
                 Err(err) => {
                     tracing::debug!(%session, %err, "a body request that does not decode");
                     self.close(session);
                 }
             },
             SyncInbound::NewBundle(payload) => self.bundle_relayed(session, &payload, taken),
-            SyncInbound::RequestBundleBodies(payload) => {
+            SyncInbound::RequestBundleBodies(asked, payload) => {
                 match RequestBundleBodies::load(&payload) {
                     Ok(request) => {
-                        self.serve(session, ServeRequest::BundleBodies(request), taken);
+                        self.serve(session, ServeRequest::BundleBodies(request), asked, taken);
                     }
                     Err(err) => {
                         tracing::debug!(%session, %err, "a bundle body request that does not decode");
@@ -1257,9 +1369,11 @@ where
                     }
                 }
             }
-            SyncInbound::ResponseBundleBodies(payload) => {
+            SyncInbound::ResponseBundleBodies(id, payload) => {
                 drop(taken);
-                self.bundle_bodies_answered(session, &payload);
+                if let Some(Out::Bundles(ask)) = self.answered(session, id) {
+                    self.bundle_bodies_answered(session, &ask, &payload);
+                }
             }
         }
     }
@@ -1283,7 +1397,7 @@ where
         let h = reference.h();
         tokio::spawn(async move {
             // Encoded before the offer takes the two: sent only if queued.
-            let relay = encode(&relay_message(&reference, &body)).ok();
+            let relay = encode_notice(&relay_message(&reference, &body)).ok();
             let offered = door
                 .offer_bundle(reference, body)
                 .await
@@ -1305,18 +1419,10 @@ where
     /// the store's part as the store's, never as the session's answer, and
     /// counts the ask until that answer or until no 2016 went out.
     ///
-    /// **The asks a session may leave unanswered are bounded**, at the
-    /// model's own per-session bound ([`shekyl_chain_sync::AWAITING_PER_SESSION`]).
-    /// A session answers every 2016, if only with nothing (`SCS-P27`), and
-    /// the transport keeps its answers in order, so matching a 2017 to the
-    /// oldest ask is sound. The model counts each ask until this owner
-    /// matches its 2017, whether or not the block still waits, so it asks a
-    /// session past the bound only after one of its asks has gone
-    /// unanswered for [`shekyl_chain_sync::AWAITING_AGE`]. A session that
-    /// already has that many asks unanswered is then not keeping up its
-    /// side and is closed; dropping one ask instead would match its next
-    /// answer to the wrong block. Over every session the asks are at most
-    /// that bound times the sessions open.
+    /// **The asks a session may leave unanswered are bounded by the
+    /// session's command table**, which gives 2016 its room. Past it no
+    /// 2016 is sent and the command is reported as not asked; nobody is
+    /// closed for it. A 2017 is matched to its 2016 by the request's id.
     fn ask_bundle_bodies(
         &mut self,
         session: Session,
@@ -1355,24 +1461,14 @@ where
     }
 
     /// Send `session` a 2016 for `references`, `block`'s bodies the store
-    /// does not hold, and queue it for its 2017. `false` when no 2016 went
-    /// out: the session is gone, or is closed at the bound
-    /// ([`Self::ask_bundle_bodies`]).
+    /// does not hold, and keep it under its id for its 2017. `false` when
+    /// no 2016 went out: the session is gone, or 2016 has no room on it.
     fn send_bundle_ask(
         &mut self,
         session: Session,
         block: BlockHash,
         references: Vec<shekyl_archival_retention::BundleRef>,
     ) -> bool {
-        if !self.sessions.contains_key(&session) {
-            return false;
-        }
-        let outstanding = self.bundle_asks.get(&session).map_or(0, VecDeque::len);
-        if outstanding >= shekyl_chain_sync::AWAITING_PER_SESSION {
-            tracing::debug!(%session, outstanding, "a session left its bundle body requests unanswered");
-            self.close(session);
-            return false;
-        }
         // The references are a subset of one block's section, which the
         // block codec held to one section's references; a list past that
         // is no section, and no peer's 2016 codec takes it.
@@ -1390,35 +1486,30 @@ where
                 .map(|reference| *reference.prunable_hash())
                 .collect(),
         };
-        let cap = crate::caps::bundle_bodies_answer_cap(&asked);
-        if !self.request(session, &Message::RequestBundleBodies(request), cap) {
-            return false;
+        let answer_cap = crate::caps::bundle_bodies_answer_cap(&asked);
+        let out = Out::Bundles(BundleAsk {
+            block,
+            references: asked.into_references(),
+        });
+        let asking = Asking::BundleBodies {
+            request,
+            answer_cap,
+        };
+        match self.ask(session, &asking, out) {
+            Ok(()) => true,
+            Err(Unasked::NoRoom) => {
+                tracing::debug!(%session, %block, "bundle body requests have no room on the session: not asked");
+                false
+            }
+            Err(Unasked::Gone) => false,
         }
-        self.bundle_asks
-            .entry(session)
-            .or_default()
-            .push_back(BundleAsk {
-                block,
-                references: asked.into_references(),
-            });
-        true
     }
 
-    /// A session's 2017. It answers the oldest 2016 this owner sent it; a
-    /// 2017 with none outstanding is the sender's fault and closes the
-    /// session, as does one that is not an answer to the references asked
-    /// (`accept_bundle_bodies`). The bodies it carries go to the model,
-    /// which decides what an empty answer means.
-    fn bundle_bodies_answered(&mut self, session: Session, payload: &[u8]) {
-        let Some(ask) = self
-            .bundle_asks
-            .get_mut(&session)
-            .and_then(VecDeque::pop_front)
-        else {
-            tracing::debug!(%session, "a bundle body response nothing asked for");
-            self.close(session);
-            return;
-        };
+    /// A session's 2017, for the 2016 `ask`, matched by the request's id.
+    /// One that is not an answer to the references asked closes the
+    /// session (`accept_bundle_bodies`). The bodies it carries go to the
+    /// model, which decides what an empty answer means.
+    fn bundle_bodies_answered(&mut self, session: Session, ask: &BundleAsk, payload: &[u8]) {
         let accepted = shekyl_levin::ResponseBundleBodies::load(payload)
             .map_err(|err| err.to_string())
             .and_then(|response| {
@@ -1441,9 +1532,118 @@ where
         }
     }
 
+    /// A session's reply to the 2009 this owner sent it for `block`: a
+    /// 2008 carrying the transactions asked for. One that does not
+    /// decode, or a pruned entry, is the sender's form failure. The model
+    /// merges the transactions into the announce it kept.
+    fn missing_txs_answered(&mut self, session: Session, block: BlockHash, payload: &[u8]) {
+        match NewCompactBlock::load(payload) {
+            Ok(reply) if !reply.b.pruned => self.event(Event::MissingTxs {
+                session,
+                block,
+                txs: reply
+                    .b
+                    .txs
+                    .into_iter()
+                    .map(|tx| TxBody::Full(tx.blob))
+                    .collect(),
+            }),
+            Ok(_) => {
+                tracing::debug!(%session, "a pruned reply to a missing-tx request");
+                self.close(session);
+            }
+            Err(err) => {
+                tracing::debug!(%session, %err, "a reply to a missing-tx request that does not decode");
+                self.close(session);
+            }
+        }
+    }
+
+    /// The request `id` on `session` is answered: what it was. `None` for
+    /// an id this owner holds nothing under.
+    fn answered(&mut self, session: Session, id: RequestId) -> Option<Out> {
+        self.asks.get_mut(&session)?.answered(&id)
+    }
+
+    /// Send `asking` to `session` and keep `out` under its id.
+    ///
+    /// The table is asked first: a command with no room is not built into
+    /// bytes, and the caller holds its request back or drops it.
+    fn ask(&mut self, session: Session, asking: &Asking, out: Out) -> Result<(), Unasked> {
+        let Some(handle) = self.sessions.get(&session) else {
+            return Err(Unasked::Gone);
+        };
+        if !handle.has_room(asking.command()) {
+            return Err(Unasked::NoRoom);
+        }
+        match handle.request(asking) {
+            Ok(id) => {
+                self.asks.entry(session).or_default().out.insert(id, out);
+                Ok(())
+            }
+            Err(SendRefused::Full { .. }) => Err(Unasked::NoRoom),
+            // A refused send is the transport's close, not sync's.
+            Err(_) => Err(Unasked::Gone),
+        }
+    }
+
+    /// Send the model's header request `id`. `true` when it went out.
+    ///
+    /// The model emits one only when its place is free, which is the
+    /// link's place for that request. A table that refuses it disagrees
+    /// with that account: the request was not sent, so the model forgets
+    /// it and the next event plans again.
+    fn ask_headers(&mut self, session: Session, id: u64, request: RequestHeaders) -> bool {
+        match self.ask(session, &Asking::Headers(request), Out::Headers(id)) {
+            Ok(()) => {
+                self.transit.note_headers(session, Instant::now());
+                true
+            }
+            Err(Unasked::NoRoom) => {
+                tracing::error!(%session, id, "a header request found no place on the session");
+                self.sync.drop_unsent_header(session, id);
+                false
+            }
+            Err(Unasked::Gone) => false,
+        }
+    }
+
+    /// Send the model's body request `id`, whose answer may be
+    /// `answer_cap` bytes. `true` when it went out.
+    ///
+    /// The planner asked the session's table before it emitted this
+    /// request. A refusal means that account and the table disagree: the
+    /// span leaves, and the session is not excluded for a request it was
+    /// not sent.
+    fn ask_bodies(
+        &mut self,
+        session: Session,
+        id: u64,
+        request: RequestBodies,
+        answer_cap: u64,
+    ) -> bool {
+        let hashes = request.hashes.len();
+        let asking = Asking::Bodies {
+            request,
+            answer_cap,
+        };
+        match self.ask(session, &asking, Out::Bodies(id)) {
+            Ok(()) => {
+                self.transit.note_bodies(session, Instant::now(), hashes);
+                true
+            }
+            Err(Unasked::NoRoom) => {
+                tracing::error!(%session, id, "a body request found no place on the session");
+                self.sync.drop_unsent_body(session, id);
+                false
+            }
+            Err(Unasked::Gone) => false,
+        }
+    }
+
     /// Relay a bundle this node filed (2015) to every established session.
     fn relay_filed(&mut self, filed: &FiledBundle) {
-        match encode(&relay_message(&filed.reference, &filed.body)) {
+        match encode_notice(&relay_message(&filed.reference, &filed.body)) {
             Ok(encoded) => {
                 let h = filed.reference.h();
                 relay::fan_out(
@@ -1460,13 +1660,17 @@ where
     }
 
     /// Serve `request` on a blocking thread. `taken` is held until the
-    /// answer is sent ([`Input::Served`]), so the session's next frame
-    /// waits in the transport (module docs). A request arriving while one
-    /// is held cannot happen under the layer's one-permit bound; were it
-    /// to, the earlier permit drops here and the later request is served.
-    fn serve(&mut self, session: Session, request: ServeRequest, taken: Taken) {
-        if self.serving.insert(session, taken).is_some() {
+    /// answer is sent ([`Input::Served`]), so the session's next message
+    /// waits in the transport (module docs), and `asked` is kept beside it
+    /// for the answer to go under. A request arriving while one is held
+    /// cannot happen under the layer's one-permit bound; were it to, the
+    /// earlier request can no longer be answered, and the session closes.
+    fn serve(&mut self, session: Session, request: ServeRequest, asked: Asked, taken: Taken) {
+        if self.serving.insert(session, (taken, asked)).is_some() {
             tracing::debug!(%session, "a request arrived while one was being served");
+            self.serving.remove(&session);
+            self.close(session);
+            return;
         }
         let store = Arc::clone(&self.store);
         let inputs = self.inputs.clone();
@@ -1474,30 +1678,29 @@ where
             let served = match request {
                 ServeRequest::Headers(request) => serve_headers(&store, &request)
                     .map_err(|err| err.to_string())
-                    .and_then(|response| encode(&Message::ResponseHeaders(response)))
-                    .map(Served::Send),
+                    .and_then(|response| encode_reply(&Answer::Headers(response)))
+                    .map(Served::Reply),
                 ServeRequest::Bodies(request) => answer_bodies(
                     &request,
                     serve_bodies(&store, &request).map_err(|err| err.to_string()),
                 )
-                .map(Served::Send),
+                .map(Served::Reply),
                 ServeRequest::BundleBodies(request) => answer_bundle_bodies(
                     serve_bundle_bodies(&store, &request).map_err(|err| err.to_string()),
                 )
-                .map(Served::Send),
+                .map(Served::Reply),
                 ServeRequest::MissingTxs(request) => serve_missing_txs(&store, &request)
                     .map_err(|err| err.to_string())
                     .and_then(|served| match served {
                         MissingTxsServed::Answer(block) => {
-                            encode(&Message::NewCompactBlock(block)).map(Served::Send)
+                            encode_reply(&Answer::CompactBlock(block)).map(Served::Reply)
                         }
-                        MissingTxsServed::LeftMain => Ok(Served::Nothing),
                         MissingTxsServed::Refused(refused) => Ok(Served::Close(refused)),
                     }),
             };
             let served = served.unwrap_or_else(|err| {
-                tracing::error!(%err, "a request could not be served");
-                Served::Nothing
+                tracing::error!(%err, "a request could not be served: its session closes");
+                Served::Failed
             });
             let _gone = inputs.send(Input::Served { session, served });
         });
@@ -1571,22 +1774,28 @@ where
                 }
             },
             Input::Served { session, served } => {
+                // The session closed while its request was served: there
+                // is nothing to answer, and nothing to close.
+                let Some((taken, asked)) = self.serving.remove(&session) else {
+                    return ControlFlow::Continue(());
+                };
                 match served {
-                    // A refused send is the transport's close, not sync's.
-                    Served::Send(encoded) => {
+                    // The answer goes under the request's own id. A
+                    // refused send closes the session where it is refused.
+                    Served::Reply(encoded) => {
                         if let Some(handle) = self.sessions.get(&session) {
-                            let _sent = handle.send_encoded(&encoded);
+                            let _sent = handle.reply(asked, &encoded);
                         }
                     }
-                    Served::Nothing => {}
+                    Served::Failed => self.close(session),
                     Served::Close(refused) => {
                         tracing::debug!(%session, ?refused, "a missing-tx request closes its session");
                         self.close(session);
                     }
                 }
                 // The answer is sent (or the session closed): the session
-                // may read its next frame.
-                self.serving.remove(&session);
+                // may read its next message.
+                drop(taken);
             }
         }
         ControlFlow::Continue(())
@@ -1640,7 +1849,7 @@ where
             }
         };
         // Encoded once, sent to every session.
-        let encoded = match Message::NewCompactBlock(compact).encode() {
+        let encoded = match Notice::NewCompactBlock(compact).encode() {
             Ok(encoded) => encoded,
             Err(err) => {
                 tracing::error!(%err, "a relayed block did not encode");
@@ -1685,10 +1894,15 @@ where
         match self.store.begin_read() {
             Ok(snap) => {
                 let main = SnapshotView::new(&snap);
-                if let Err(err) =
-                    self.sync
-                        .handle(Event::Latch { set }, &main, now, &mut self.rng, &mut out)
-                {
+                let tables = Tables(&self.sessions);
+                if let Err(err) = self.sync.handle(
+                    Event::Latch { set },
+                    &main,
+                    &tables,
+                    now,
+                    &mut self.rng,
+                    &mut out,
+                ) {
                     tracing::error!(%err, "the store could not be read: the event is dropped");
                 }
             }
@@ -1785,23 +1999,6 @@ where
             }
         }
         self.rearm();
-    }
-
-    fn send(&mut self, session: Session, message: &Message) {
-        // A refused send is the transport's close, not sync's.
-        if let Some(handle) = self.sessions.get(&session) {
-            let _sent = handle.send(message);
-        }
-    }
-
-    /// Send a request whose answer the request caps (2013, 2016), its
-    /// answer's cap registered with the session's reader first. `false`
-    /// when the session is gone or the send was refused; a refused send is
-    /// the transport's close, as in [`Self::send`].
-    fn request(&mut self, session: Session, message: &Message, answer_cap: u64) -> bool {
-        self.sessions
-            .get(&session)
-            .is_some_and(|handle| handle.request(message, answer_cap).is_ok())
     }
 
     /// A header refused by this node's clock. Its session is still held:
@@ -1939,6 +2136,8 @@ where
         // Body requests not sent: told to the model after this batch, as
         // the held bundle bodies are, and before them.
         let mut unsent = Vec::new();
+        // Missing-transaction requests not sent, told the same way.
+        let mut unasked_txs = Vec::new();
         for command in out {
             match command {
                 Command::Publish { state } => {
@@ -1956,9 +2155,12 @@ where
                         locator = request.block_ids.len(),
                         "a header request"
                     );
-                    self.send(session, &Message::RequestHeaders(request));
-                    self.transit.note_headers(session, Instant::now());
-                    self.arm(deadline, session, id);
+                    // The deadline starts when the request is sent. It
+                    // ends the model's wait and closes nobody. A request
+                    // the table refused was not sent, and has no deadline.
+                    if self.ask_headers(session, id, request) {
+                        self.arm(deadline, session, id);
+                    }
                 }
                 Command::ArmOpening {
                     session,
@@ -1977,17 +2179,14 @@ where
                     deadline,
                     on,
                 } => {
-                    let hashes = request.hashes.len();
                     match read_bodies_cap(&self.store, &self.rules, &mut self.memo, on) {
                         Ok(cap) => {
-                            if self.request(session, &Message::RequestBodies(request), cap) {
-                                self.transit.note_bodies(session, Instant::now(), hashes);
+                            // The deadline starts when the request is sent.
+                            // A cap that did not read, above, arms none: no
+                            // answer is coming.
+                            if self.ask_bodies(session, id, request, cap) {
+                                self.arm(deadline, session, id);
                             }
-                            // A request its session refused to queue is the
-                            // transport's close; its deadline is armed all
-                            // the same. A cap that did not read arms none:
-                            // no answer is coming.
-                            self.arm(deadline, session, id);
                         }
                         Err(fault) => {
                             let disposition = fault.disposition();
@@ -2068,24 +2267,49 @@ where
                     block,
                     indices,
                 } => {
-                    let current = self
+                    // How many blocks this node's chain holds, as the
+                    // request states it. A store that does not read sends
+                    // no request: the count is not guessed. A store that
+                    // reads no tip is an empty chain, which holds zero
+                    // blocks: there zero is the count and not a stand-in.
+                    let count = self
                         .store
                         .begin_read()
-                        .ok()
-                        .and_then(|snap| snap.tip().ok())
-                        .and_then(|tip| tip.recorded)
-                        .map_or(0, |tip| tip.height.to_raw().saturating_add(1));
-                    let request = RequestCompactMissingTx {
-                        block_hash: *block.as_bytes(),
-                        current_blockchain_height: current,
-                        missing_tx_indices: indices,
+                        .and_then(|snap| snap.tip())
+                        .map(|tip| relay::chain_count(tip.recorded.as_ref()).to_raw());
+                    let sent = match count {
+                        Ok(current) => {
+                            let request = RequestCompactMissingTx {
+                                block_hash: *block.as_bytes(),
+                                current_blockchain_height: current,
+                                missing_tx_indices: indices,
+                            };
+                            self.ask(
+                                session,
+                                &Asking::CompactMissingTx(request),
+                                Out::MissingTxs(block),
+                            )
+                            .is_ok()
+                        }
+                        Err(err) => {
+                            tracing::error!(%err, "the store could not be read: a missing-tx request is not sent");
+                            false
+                        }
                     };
-                    self.send(session, &Message::RequestCompactMissingTx(request));
+                    // No room for another 2009 on the session, or no
+                    // session: the announce is dropped, and the body
+                    // planner fetches the block.
+                    if !sent {
+                        unasked_txs.push((session, block));
+                    }
                 }
             }
         }
         for notice in unsent {
             self.tell_unsent(notice);
+        }
+        for (session, block) in unasked_txs {
+            self.event(Event::MissingTxsUnasked { session, block });
         }
         for held in held_bodies {
             self.event(held);

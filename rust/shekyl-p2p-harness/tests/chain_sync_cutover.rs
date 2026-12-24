@@ -17,11 +17,10 @@ use shekyl_chain_ingest::follower::{NoJob, Posting};
 use shekyl_chain_rules::AtHeight;
 use shekyl_chain_sync::SyncState;
 use shekyl_chain_sync_runtime::owner::{EndCause, Ended};
-use shekyl_levin::{
-    notify, NewCompactBlock, PortableMap, RequestCompactMissingTx, NOTIFY_NEW_COMPACT_BLOCK,
-    NOTIFY_REQUEST_COMPACT_MISSING_TX,
+use shekyl_levin::{Command, NewCompactBlock, PortableMap, RequestCompactMissingTx};
+use shekyl_p2p_harness::sync::{
+    frame, message_numbered, Bodies, HeaderChainPeer, Node, ServingPeer, SyncPeer,
 };
-use shekyl_p2p_harness::sync::{Bodies, HeaderChainPeer, Node, ServingPeer, SyncPeer};
 use shekyl_transport_layer::CloseKind;
 use shekyl_types::{BlockHash, BlockHeight};
 use shekyl_wire::Block;
@@ -451,7 +450,7 @@ async fn a_retired_chain_request_is_refused_by_the_ingress() {
     .await;
     let (peer, _) = HeaderChainPeer::new(Vec::new(), 0);
     let id = node.connect(Box::new(peer), None).await;
-    assert!(node.inject(id, notify(2006, b"chain")).await);
+    assert!(node.inject(id, message_numbered(2006, b"chain")).await);
     assert!(
         node.wait(LIMIT, |node| node.closed(id).is_some()).await,
         "the session stayed open"
@@ -460,23 +459,23 @@ async fn a_retired_chain_request_is_refused_by_the_ingress() {
     node.stop().await;
 }
 
-/// The 2008s an asking peer got back from a missing-transaction serve.
+/// The 2008s an asking peer got back in reply to its 2009s.
 #[derive(Default)]
 struct CompactAnswers {
     blocks: Vec<NewCompactBlock>,
 }
 
-/// Records each 2008 and answers nothing.
+/// Records each 2008 that is a reply and answers nothing.
 struct CompactAsker(Arc<Mutex<CompactAnswers>>);
 
 impl SyncPeer for CompactAsker {
-    fn on_message(&mut self, command: u32, payload: &[u8]) -> Vec<Vec<u8>> {
-        if command == NOTIFY_NEW_COMPACT_BLOCK {
+    fn on_message(&mut self, heard: &shekyl_p2p_harness::sync::Heard) -> Vec<Vec<u8>> {
+        if heard.command == Command::NewCompactBlock && heard.reply {
             self.0
                 .lock()
                 .expect("answers")
                 .blocks
-                .push(NewCompactBlock::load(payload).expect("the node's 2008 decodes"));
+                .push(NewCompactBlock::load(&heard.payload).expect("the node's 2008 decodes"));
         }
         Vec::new()
     }
@@ -515,8 +514,8 @@ async fn the_owner_serves_a_missing_tx_request_and_closes_on_its_faults() {
             .expect("the corpus lists a transaction")
     };
     let ask = |indices: Vec<u64>, block: BlockHash| {
-        frame_notify(
-            NOTIFY_REQUEST_COMPACT_MISSING_TX,
+        frame(
+            Command::RequestCompactMissingTx,
             &RequestCompactMissingTx {
                 block_hash: *block.as_bytes(),
                 current_blockchain_height: 1,
@@ -572,11 +571,6 @@ async fn the_owner_serves_a_missing_tx_request_and_closes_on_its_faults() {
         );
     }
     node.stop().await;
-}
-
-/// `message` as one Levin notify of `command`.
-fn frame_notify(command: u32, message: &impl PortableMap) -> Vec<u8> {
-    notify(command, &message.store().expect("the message encodes"))
 }
 
 /// **An owner whose timing engine closes reports why** (the CS-5

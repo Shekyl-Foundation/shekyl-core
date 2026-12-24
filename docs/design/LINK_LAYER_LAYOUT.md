@@ -1,6 +1,6 @@
 # Link layer: cell layout and receive-state table (draft 4, 2026-12-22)
 
-**Status: OPEN — draft 4 (2026-12-22): the share is every startable command's cap and no longer a check, K counts every startable command, the deadlines are read at an N-th of the link's rate, and the lease (Rick, 2026-12-22).** The cell codec (slice 1, as of 2026-12-07, #1654; [`LINK_LAYER_SLICE_1_BRIEF.md`](LINK_LAYER_SLICE_1_BRIEF.md)) and the receive side of §4 and §5 (slice 2, as of 2026-12-21) are built in `rust/shekyl-link`. No session uses either yet, and every measured figure is provisional. It implements rulings `WSZ-0` to `WSZ-7` of [`WIRE_SIZE_SYSTEM.md`](WIRE_SIZE_SYSTEM.md) with their amendments and adds nothing to them. Draft 1 (2026-11-21) left eight points open; Rick ruled them on 2026-12-06 (§6). Read at dev `736a8eacc3`; the file and line citations are at that commit.
+**Status: OPEN — draft 4 (2026-12-22): the share is every startable command's cap and no longer a check, K counts every startable command, the deadlines are read at an N-th of the link's rate, and the lease (Rick, 2026-12-22).** The cell codec (slice 1, as of 2026-12-07, #1654; [`LINK_LAYER_SLICE_1_BRIEF.md`](LINK_LAYER_SLICE_1_BRIEF.md)) and the receive side of §4 and §5 (slice 2, as of 2026-12-21) are built in `rust/shekyl-link`. The session reads and sends through both (slice 3, as of 2026-12-23). Every measured figure is provisional. It implements rulings `WSZ-0` to `WSZ-7` of [`WIRE_SIZE_SYSTEM.md`](WIRE_SIZE_SYSTEM.md) with their amendments and adds nothing to them. Draft 1 (2026-11-21) left eight points open; Rick ruled them on 2026-12-06 (§6). Read at dev `736a8eacc3`; the file and line citations are at that commit.
 
 Order of work is ruled (`WSZ-8`, Rick, 2026-11-21): #1489 lands as the interim bound; this design goes to the repo as a draft PR; the build follows in slices with provisional figures; the texture run on alpha.12 is the "before" reading; CPU and platform tests set the measured figures; the texture run is repeated on the new wire; the Noise flip follows on the final wire.
 
@@ -81,10 +81,10 @@ Checks run in the order listed. "Close" means close the session and release ever
 
 **Clocks** (neither runs while an owner holds the session's permit)
 
-The session does not read while an owner holds a delivered message. **RULED 2026-12-21 (Rick):** this is an invariant with a test, because the share rests on it (§6, item 3): the share is room for the messages a peer may have open, not for messages owners still hold. A delivered message carries the session's one permit, and the reader takes the permit before it parses. `nothing_is_parsed_while_an_owner_holds_a_message` (`rust/shekyl-p2p-session/tests/sessions/dispatch.rs`) holds it on today's reader.
+The session does not read while an owner holds a delivered message. **RULED 2026-12-21 (Rick):** this is an invariant with a test, because the share rests on it (§6, item 3): the share is room for the messages a peer may have open, not for messages owners still hold. A delivered message carries the session's one permit, and the reader takes the permit before it parses. `nothing_is_parsed_while_an_owner_holds_a_message` (`rust/shekyl-p2p-session/tests/sessions/dispatch.rs`) holds it.
 
 **The lease. RULED 2026-12-22 (Rick), built with the session on cells (`WSZ-8` step 3):**
-- The owner's `Taken` owns the delivered message's `Charge`. Holding the message's bytes is holding the session's one permit, and dropping either drops both. `SESSION_QUEUE_DEPTH` stays 1. The session pauses the receiver's clocks when it hands a lease out and resumes them when the lease drops, and the test above moves onto the lease.
+- The owner's `Taken` owns the delivered message's `Charge`. Holding the message's bytes is holding the session's one permit, and dropping either drops both. `SESSION_QUEUE_DEPTH` stays 1. The session pauses the receiver's clocks when it hands a lease out and resumes them when the lease drops; the test above is on the lease.
 - **The owner rule.** An owner keeps a lease only while it waits on local work: the pool judging a transaction batch, the store serving a request, a bundle judged against the tip. Otherwise it moves the bytes under its own bound and drops the lease, as the relay does with a batch while the node is behind. Each owner has a test of its rule.
 - **The hold time** is reported per command in the session's metrics. It is the measurement a slot per command would be reconsidered on.
 
@@ -104,7 +104,7 @@ Only the rate and the allowance are measured, by `BA-T52` ([`BENCHMARK_ALIGNMENT
 
 **Before the handshake completes,** only the handshake command is admitted, at its own derived cap (`CAP_HANDSHAKE`, `rust/shekyl-levin/src/ingress.rs:121`). This replaces the 256 KiB pre-handshake limit. **Once it completes** (2026-12-22), a peer that starts the handshake again closes at its opening cell, under a cause of its own; both stand at transition 4.
 
-**The request table** holds at most R requests awaiting replies, those whose replies have opened included (2026-12-22). A request past R is refused before it is sent and charges nothing; the owner holds it back, and no session closes.
+**The request table** holds at most R requests awaiting replies, those whose replies have opened included (2026-12-22). Each request command has its own capacity, and R is their sum (Rick, 2026-12-22): 1002: 1; 2010: 1; 2011: 2; 2013: 1; 2016: 4; 2009: 2; so R is 11, asserted at compile time as the sum (`rust/shekyl-levin/src/link_commands.rs`). A request past its command's capacity is refused before it is sent and charges nothing; the refusal names the command, the owner holds the request back, and no session closes. A command at its capacity takes no place from another. The table is the one bound: an owner asks it whether its command has room on a session and keeps no count of its own. A 2009 at its capacity is not asked: the announced block is dropped, and a 2013 fetches it.
 
 ## 6. Draft 1's open points — RULED 2026-12-06 (Rick)
 
@@ -118,7 +118,7 @@ Draft 1 left eight points open for review. Rick walked them on 2026-12-06; the r
    - **By rule.** It is computed from the session's caps in force, the advertised tip's floor included. So it is the same on every node at the same advertised tip, and it is neither a constant nor a setting. When a cap moves the share moves; one that shrinks under what is already charged closes nothing.
    - **Its precondition** is the lease: the session does not read while an owner holds a delivered message (§5, "Clocks").
 
-   The table is `LINK_COMMANDS` (`rust/shekyl-levin/src/link_commands.rs`): 1002, 2002, 2008, 2009, 2010, 2011, 2013, 2015 and 2016 may be started once the handshake is done, so K is 9, and the build stops if the set moves it. At a tip with no archival section the share is 6,085,604 bytes; the caps of 2008 and 2015 grow it with the chain.
+   The table is `LINK_COMMANDS` (`rust/shekyl-levin/src/link_commands.rs`): 1002, 2002, 2008, 2009, 2010, 2011, 2013, 2015, 2016 and 2019 may be started once the handshake is done, so K is 10, and the build stops if the set moves it. 2019 is the stem notice (Rick, 2026-12-22): a stem is its own command and 2002 is the fluff notice only, so a stem the relay's carrier sends across windows stays open beside a fluff to the same peer. With R = 11, N is 21. At a tip with no archival section the share is 6,234,216 bytes; the caps of 2008 and 2015 grow it with the chain.
 4. **What the charge counts.** **RULED 2026-12-06:** wire bytes, the message's `declared` length. Decoding's extra memory is a derived upper-bound multiple per command, with a test that decodes each command's largest legal message; the multiple sets node-wide memory, never the share.
 5. **Discarding and K.** Closed by item 3 (2026-12-06); items 6 and 7 then deleted Discarding.
 6. **A reply whose deadline passes mid-flight.** **RULED 2026-12-06:** the session closes (transition 14), as a missed deadline on a message the peer started does (transition 13). Amends `WSZ-5`.
@@ -135,7 +135,7 @@ Levin's caps are bare `u64` values compared with `min`, with `u64::MAX` standing
 
 ## 8. What is not here
 
-- The session on cells: request ids through the session and chain sync (`WSZ-8` step 3, slice 3), and Levin's deletion after it.
+- Levin's deletion (the bucket reader and the seam harness on it), after the session on cells.
 - The send scheduler and its speed-up curve.
 - The measured figures: F, the piece size, and the link's floor rate and allowance the deadlines are read at. The share and N are not among them (§5, "Clocks"; §6, item 3).
 - The memory multiple of decoding, one per command (§6, item 4).

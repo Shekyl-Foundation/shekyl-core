@@ -23,18 +23,22 @@
 //!   in force since the account was last empty;
 //! - a delivered message is exactly what it declared, and its drop
 //!   releases exactly that;
+//! - a request is taken exactly when its command has room in the table
+//!   and its id is free, so no command ever has more awaiting replies than
+//!   its own figure, and one at its figure takes nothing from another;
+//! - a withdrawn request gives back exactly what it was charged;
 //! - a close releases everything but what an owner still holds, and a
 //!   closed session answers its first cause for good.
 
 #![no_main]
 
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 use libfuzzer_sys::fuzz_target;
 use shekyl_link::{
     Cap, CapRule, CapsInForce, Charge, Close, Command, CommandRow, CommandTable, Declared,
     Entitlement, Event, Kind, MessageId, Received, Receiver, RequestRefused, CELL_HEADER_LEN,
-    REQUEST_TABLE_CAPACITY,
 };
 
 const fn cap(bytes: u32) -> Cap {
@@ -56,6 +60,7 @@ const TABLE: CommandTable<()> = CommandTable::new(
             Kind::Request {
                 cap: CapRule::Fixed(cap(64)),
                 answer: Command::new(0),
+                in_flight: 1,
             },
         ),
         row(1, Kind::Notice(CapRule::Fixed(cap(70_000)))),
@@ -65,6 +70,7 @@ const TABLE: CommandTable<()> = CommandTable::new(
             Kind::Request {
                 cap: CapRule::Fixed(cap(2_000)),
                 answer: Command::new(4),
+                in_flight: 3,
             },
         ),
         row(4, Kind::Reply),
@@ -73,6 +79,7 @@ const TABLE: CommandTable<()> = CommandTable::new(
             Kind::Request {
                 cap: CapRule::Fixed(cap(700)),
                 answer: Command::new(2),
+                in_flight: 2,
             },
         ),
     ],
@@ -131,6 +138,9 @@ struct Rig {
     bound: u64,
     /// Delivered messages' charges, with whether each was a reply.
     held: Vec<(bool, Charge)>,
+    /// The requests taken whose replies have not been delivered: each id's
+    /// command and what it entitled.
+    asked: BTreeMap<u32, (Command, u32)>,
     closed: Option<Close>,
 }
 
@@ -163,6 +173,15 @@ impl Rig {
         // Transition 7, the share check, is retired.
         assert!((1..=14).contains(&cause.transition()) && cause.transition() != 7);
         assert_eq!(*self.closed.get_or_insert(cause), cause);
+        self.asked.clear();
+    }
+
+    /// How many requests of `command` await replies.
+    fn awaiting(&self, command: Command) -> usize {
+        self.asked
+            .values()
+            .filter(|(asked, _)| *asked == command)
+            .count()
     }
 
     /// Hand over a stream's bytes until they run out, the session closes, or
@@ -186,6 +205,9 @@ impl Rig {
                         Event::Admitted => {}
                         Event::Delivered(message, charge) => {
                             assert_eq!(message.payload.len(), charge.declared().get() as usize);
+                            if message.reply {
+                                assert!(self.asked.remove(&message.id.get()).is_some());
+                            }
                             self.held.push((message.reply, charge));
                             self.check();
                             return;
@@ -212,35 +234,71 @@ impl Rig {
                 let length = usize::from(script.short()?);
                 self.feed(script.take(length));
             }
-            160..=183 => {
-                // Past R ids, so a full table is reached; a cell's id is
-                // under 4, so its replies are too.
-                let ids = u8::try_from(REQUEST_TABLE_CAPACITY + 2).expect("R is small");
-                let id = MessageId::new(u32::from(script.byte()? % ids));
-                let reply = Command::new([0, 2, 4][usize::from(script.byte()? % 3)]);
+            160..=177 => {
+                // More ids than the table has places, so each command's
+                // room is reached; a cell's id is under 4, so its replies
+                // are too. Command 1 is a notice: not a request.
+                let raw = u32::from(script.byte()? % 8);
+                let id = MessageId::new(raw);
+                let request = Command::new([0, 3, 5, 1][usize::from(script.byte()? % 4)]);
                 let entitled = u32::from(script.short()?);
                 let before = self.receiver.charged().requested;
                 let sent = self.receiver.request_sent(
                     id,
                     Entitlement {
-                        reply,
+                        request,
                         entitled: cap(entitled),
-                        within: Duration::from_secs(60),
                     },
                     self.now,
                 );
                 let charged = self.receiver.charged().requested - before;
                 let taken = sent.is_ok() && self.closed.is_none();
                 assert_eq!(charged, if taken { u64::from(entitled) } else { 0 });
-                if sent == Err(RequestRefused::Full) {
-                    assert!(self.closed.is_none());
+                if self.closed.is_none() {
+                    let room = TABLE.in_flight(request);
+                    let expected = match room {
+                        None => Err(RequestRefused::NotARequest { command: request }),
+                        Some(_) if self.asked.contains_key(&raw) => {
+                            Err(RequestRefused::IdInUse { id })
+                        }
+                        Some(in_flight) if self.awaiting(request) >= in_flight => {
+                            Err(RequestRefused::Full {
+                                command: request,
+                                in_flight,
+                            })
+                        }
+                        Some(_) => Ok(()),
+                    };
+                    assert_eq!(sent, expected);
+                    if sent.is_ok() {
+                        self.asked.insert(raw, (request, entitled));
+                    }
+                    let has_room = room.is_some_and(|room| self.awaiting(request) < room);
+                    assert_eq!(self.receiver.has_room(request), has_room);
+                } else {
+                    assert_eq!(sent, Ok(()), "a closed session takes it and forgets it");
+                }
+            }
+            178..=183 => {
+                let raw = u32::from(script.byte()? % 8);
+                let before = self.receiver.charged().requested;
+                if self.receiver.withdraw(MessageId::new(raw)) {
+                    // Only a request whose reply has not opened is withdrawn.
+                    let (_, entitled) = self.asked.remove(&raw).expect("it was taken");
+                    let released = before - self.receiver.charged().requested;
+                    assert_eq!(released, u64::from(entitled));
+                } else {
+                    assert_eq!(self.receiver.charged().requested, before);
                 }
             }
             184..=199 => self.receiver.establish(),
             200..=211 => self.receiver.set_caps(caps(script.short()?)),
             212..=223 => {
                 self.now += Duration::from_millis(u64::from(script.short()?));
-                let due = self.receiver.next_deadline().is_some_and(|by| by <= self.now);
+                let due = self
+                    .receiver
+                    .next_deadline()
+                    .is_some_and(|by| by <= self.now);
                 match self.receiver.expire(self.now) {
                     Ok(()) => assert!(!due),
                     Err(cause) => {
@@ -281,6 +339,7 @@ fuzz_target!(|data: &[u8]| {
         receiver: Receiver::new(caps, now),
         now,
         held: Vec::new(),
+        asked: BTreeMap::new(),
         closed: None,
     };
     let mut script = Script(data);

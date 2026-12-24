@@ -81,11 +81,12 @@ use crate::payload::TipCaps;
 use crate::{
     Error, CAP_GET_TXPOOL_COMPLEMENT, CAP_NEW_TRANSACTIONS, CAP_REQUEST_BODIES,
     CAP_REQUEST_BUNDLE_BODIES, CAP_REQUEST_COMPACT_MISSING_TX, CAP_REQUEST_HEADERS,
-    CAP_RESPONSE_HEADERS, CAP_RESPONSE_TXPOOL_COMPLEMENT, COMMAND_HANDSHAKE, COMMAND_TIMED_SYNC,
-    HASH_SIZE, NOTIFY_GET_TXPOOL_COMPLEMENT, NOTIFY_NEW_BUNDLE, NOTIFY_NEW_COMPACT_BLOCK,
-    NOTIFY_NEW_TRANSACTIONS, NOTIFY_REQUEST_BODIES, NOTIFY_REQUEST_BUNDLE_BODIES,
-    NOTIFY_REQUEST_COMPACT_MISSING_TX, NOTIFY_REQUEST_HEADERS, NOTIFY_RESPONSE_BODIES,
-    NOTIFY_RESPONSE_BUNDLE_BODIES, NOTIFY_RESPONSE_HEADERS, NOTIFY_RESPONSE_TXPOOL_COMPLEMENT,
+    CAP_RESPONSE_HEADERS, CAP_RESPONSE_TXPOOL_COMPLEMENT, CAP_STEM_TRANSACTION, COMMAND_HANDSHAKE,
+    COMMAND_TIMED_SYNC, HASH_SIZE, NOTIFY_GET_TXPOOL_COMPLEMENT, NOTIFY_NEW_BUNDLE,
+    NOTIFY_NEW_COMPACT_BLOCK, NOTIFY_NEW_TRANSACTIONS, NOTIFY_REQUEST_BODIES,
+    NOTIFY_REQUEST_BUNDLE_BODIES, NOTIFY_REQUEST_COMPACT_MISSING_TX, NOTIFY_REQUEST_HEADERS,
+    NOTIFY_RESPONSE_BODIES, NOTIFY_RESPONSE_BUNDLE_BODIES, NOTIFY_RESPONSE_HEADERS,
+    NOTIFY_RESPONSE_TXPOOL_COMPLEMENT, NOTIFY_STEM_TRANSACTION,
 };
 
 /// The four defined Levin flag bits. Bits outside this mask are unknown at
@@ -125,7 +126,7 @@ const CAP_HANDSHAKE: u64 =
 const _: () = assert!(CAP_HANDSHAKE < 65_536);
 const _: () = assert!(HASH_SIZE == 32);
 
-/// The closed set of Levin commands this protocol speaks: the fourteen
+/// The closed set of Levin commands this protocol speaks: the fifteen
 /// live commands, each with its wire id and its payload cap. Wire ids stay
 /// `u32` on the header; [`Command::from_wire`] is the one place an unknown
 /// id becomes `None`, and that is the set a Q/S-flagged bucket may name.
@@ -165,13 +166,15 @@ pub enum Command {
     ResponseBundleBodies,
     /// `NOTIFY_RESPONSE_TXPOOL_COMPLEMENT` (2018).
     ResponseTxpoolComplement,
+    /// `NOTIFY_STEM_TRANSACTION` (2019), the stem notice.
+    StemTransaction,
 }
 
 impl Command {
     /// Every arm, in declaration order. [`Self::wire_id`] and
     /// [`Self::from_wire`] match the same set, so a new command is a new
     /// arm in all three.
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 15] = [
         Self::Handshake,
         Self::TimedSync,
         Self::NewTransactions,
@@ -186,6 +189,7 @@ impl Command {
         Self::RequestBundleBodies,
         Self::ResponseBundleBodies,
         Self::ResponseTxpoolComplement,
+        Self::StemTransaction,
     ];
 
     /// Wire id this arm speaks.
@@ -206,6 +210,7 @@ impl Command {
             Self::RequestBundleBodies => NOTIFY_REQUEST_BUNDLE_BODIES,
             Self::ResponseBundleBodies => NOTIFY_RESPONSE_BUNDLE_BODIES,
             Self::ResponseTxpoolComplement => NOTIFY_RESPONSE_TXPOOL_COMPLEMENT,
+            Self::StemTransaction => NOTIFY_STEM_TRANSACTION,
         }
     }
 
@@ -228,6 +233,7 @@ impl Command {
             NOTIFY_REQUEST_BUNDLE_BODIES => Some(Self::RequestBundleBodies),
             NOTIFY_RESPONSE_BUNDLE_BODIES => Some(Self::ResponseBundleBodies),
             NOTIFY_RESPONSE_TXPOOL_COMPLEMENT => Some(Self::ResponseTxpoolComplement),
+            NOTIFY_STEM_TRANSACTION => Some(Self::StemTransaction),
             _ => None,
         }
     }
@@ -250,6 +256,7 @@ impl Command {
             Self::RequestBundleBodies => PayloadCap::Fixed(CAP_REQUEST_BUNDLE_BODIES),
             Self::ResponseBundleBodies => PayloadCap::Answer(AnswerCommand::BundleBodies),
             Self::ResponseTxpoolComplement => PayloadCap::Fixed(CAP_RESPONSE_TXPOOL_COMPLEMENT),
+            Self::StemTransaction => PayloadCap::Fixed(CAP_STEM_TRANSACTION),
         }
     }
 }
@@ -424,14 +431,16 @@ mod tests {
     }
 
     #[test]
-    fn the_command_set_has_fourteen_arms() {
-        // 14 live commands: ping gone (PWD-B10), support flags gone
+    fn the_command_set_has_fifteen_arms() {
+        // 15 live commands: ping gone (PWD-B10), support flags gone
         // (2026-10-19), 2001 gone (PWD-B6), and 2003, 2004, 2006 and 2007
         // retired by chain sync's cutover (CS-5), whose 2011–2014 are in
         // the one set (RC-Q1: one dispatch table, one command enum), as
         // are the bundle transport's 2015–2017 (SO-D12 4b) and the pool
-        // refill's reply 2018 (POOL_OWNER_ROUND.md, ruled 2026-11-28).
-        assert_eq!(Command::ALL.len(), 14);
+        // refill's reply 2018 (POOL_OWNER_ROUND.md, ruled 2026-11-28) and
+        // the stem notice 2019 (ruled 2026-12-22: a stem is its own
+        // command, and 2002 is the fluff notice only).
+        assert_eq!(Command::ALL.len(), 15);
         for retired in [1003, 1007, 2001, 2003, 2004, 2006, 2007] {
             assert!(Command::from_wire(retired).is_none(), "{retired}");
         }

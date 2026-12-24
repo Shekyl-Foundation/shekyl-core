@@ -9,8 +9,8 @@
 //!
 //! `shekyl-link` holds the type and the rules counted from it. The one
 //! table is here, because this crate owns [`Command`] and derives every cap
-//! ([`Command::payload_cap`]); the table repeats neither. No session reads
-//! by it yet: that is the wiring slice (`WSZ-8` step 3).
+//! ([`Command::payload_cap`]); the table repeats neither. The session
+//! layer reads and sends by it.
 
 use shekyl_link::{Cap, CapRule, CommandRow, CommandTable, Kind};
 
@@ -36,11 +36,13 @@ impl Command {
         }
     }
 
-    /// A request answered by `answer`.
-    const fn answered_by(self, answer: Self) -> Kind<TipCommand> {
+    /// A request answered by `answer`, of which `in_flight` may await
+    /// replies on one session at once.
+    const fn answered_by(self, answer: Self, in_flight: usize) -> Kind<TipCommand> {
         Kind::Request {
             cap: self.start_cap(),
             answer: answer.link(),
+            in_flight,
         }
     }
 
@@ -48,17 +50,32 @@ impl Command {
     /// command does not build until it says.
     const fn link_kind(self) -> Kind<TipCommand> {
         match self {
-            // Each answers itself, under the cell's `REPLY` flag.
-            Self::Handshake | Self::TimedSync => self.answered_by(self),
+            // Each answers itself, under the cell's `REPLY` flag. The
+            // handshake's one request is all a session sends before it
+            // completes.
+            Self::Handshake => self.answered_by(self, 1),
+            Self::TimedSync => self.answered_by(self, REQUESTS_IN_FLIGHT_TIMED_SYNC),
             // 2008 also answers 2009, under `REPLY`.
-            Self::NewTransactions | Self::NewCompactBlock | Self::NewBundle => {
-                Kind::Notice(self.start_cap())
+            Self::NewTransactions
+            | Self::StemTransaction
+            | Self::NewCompactBlock
+            | Self::NewBundle => Kind::Notice(self.start_cap()),
+            Self::RequestCompactMissingTx => {
+                self.answered_by(Self::NewCompactBlock, REQUESTS_IN_FLIGHT_COMPACT_MISSING_TX)
             }
-            Self::RequestCompactMissingTx => self.answered_by(Self::NewCompactBlock),
-            Self::GetTxpoolComplement => self.answered_by(Self::ResponseTxpoolComplement),
-            Self::RequestHeaders => self.answered_by(Self::ResponseHeaders),
-            Self::RequestBodies => self.answered_by(Self::ResponseBodies),
-            Self::RequestBundleBodies => self.answered_by(Self::ResponseBundleBodies),
+            Self::GetTxpoolComplement => self.answered_by(
+                Self::ResponseTxpoolComplement,
+                REQUESTS_IN_FLIGHT_TXPOOL_COMPLEMENT,
+            ),
+            Self::RequestHeaders => {
+                self.answered_by(Self::ResponseHeaders, REQUESTS_IN_FLIGHT_HEADERS)
+            }
+            Self::RequestBodies => {
+                self.answered_by(Self::ResponseBodies, REQUESTS_IN_FLIGHT_BODIES)
+            }
+            Self::RequestBundleBodies => {
+                self.answered_by(Self::ResponseBundleBodies, REQUESTS_IN_FLIGHT_BUNDLE_BODIES)
+            }
             Self::ResponseHeaders
             | Self::ResponseBodies
             | Self::ResponseBundleBodies
@@ -92,10 +109,55 @@ pub const LINK_COMMANDS: CommandTable<TipCommand> = {
 
 /// K (`WSZ-6`, amended 2026-12-22): every command a peer may start once the
 /// handshake is done, whatever its cap. They are 1002, 2002, 2008, 2009,
-/// 2010, 2011, 2013, 2015 and 2016. A command added to the set or taken
-/// from it is a change of the protocol, so it stops the build here.
+/// 2010, 2011, 2013, 2015, 2016 and 2019, the stem notice (2026-12-22). A
+/// command added to the set or taken from it is a change of the protocol,
+/// so it stops the build here.
 pub const MAX_UNFINISHED_MESSAGES: usize = LINK_COMMANDS.k();
-const _: () = assert!(MAX_UNFINISHED_MESSAGES == 9);
+const _: () = assert!(MAX_UNFINISHED_MESSAGES == 10);
+
+/// How many timed syncs (1002) this node may have awaiting replies on one
+/// session: the session's one.
+///
+/// Each of these six is **PROVISIONAL** and local: what an honest node's
+/// plans need of one session at once, never more (Rick, 2026-12-22). A
+/// peer cannot see them. The request table holds each command to its own
+/// figure, so the owner that sends it counts nothing itself and a busy
+/// command takes no place from another. Each counts in N
+/// ([`shekyl_link::CapsInForce::turns`]), so a larger figure lengthens
+/// every deadline on the link.
+pub const REQUESTS_IN_FLIGHT_TIMED_SYNC: usize = 1;
+/// Pool refills (2010): one round for the node.
+pub const REQUESTS_IN_FLIGHT_TXPOOL_COMPLEMENT: usize = 1;
+/// Header requests (2011): the node's extending request and the session's
+/// follow-up. A request chain sync no longer wants, because its chain
+/// moved, keeps its place until it is answered or its deadline passes.
+pub const REQUESTS_IN_FLIGHT_HEADERS: usize = 2;
+/// Body requests (2013): one span a session. Reopened by a measurement on
+/// the floor device of a node syncing from one peer that sits idle between
+/// spans.
+pub const REQUESTS_IN_FLIGHT_BODIES: usize = 1;
+/// Bundle body requests (2016): one for each block that may wait on a
+/// session (`shekyl-chain-sync`'s `AWAITING_PER_SESSION`).
+pub const REQUESTS_IN_FLIGHT_BUNDLE_BODIES: usize = 4;
+/// Missing-transaction requests (2009): one round for an honest announce,
+/// and a one-block reorg announced beside the new tip. Past that the
+/// announced block is dropped, and a body request fetches it.
+pub const REQUESTS_IN_FLIGHT_COMPACT_MISSING_TX: usize = 2;
+
+/// R: the most requests this node may have awaiting their replies on one
+/// session at once once the handshake is done, a reply that has opened
+/// included. The sum of the six figures above, counted from the table.
+pub const REQUEST_TABLE_CAPACITY: usize = LINK_COMMANDS.r();
+const _: () = assert!(
+    REQUEST_TABLE_CAPACITY
+        == REQUESTS_IN_FLIGHT_TIMED_SYNC
+            + REQUESTS_IN_FLIGHT_TXPOOL_COMPLEMENT
+            + REQUESTS_IN_FLIGHT_HEADERS
+            + REQUESTS_IN_FLIGHT_BODIES
+            + REQUESTS_IN_FLIGHT_BUNDLE_BODIES
+            + REQUESTS_IN_FLIGHT_COMPACT_MISSING_TX
+);
+const _: () = assert!(REQUEST_TABLE_CAPACITY == 11);
 
 impl TipCaps {
     /// The caps a session's receive side admits under at these tip caps,
