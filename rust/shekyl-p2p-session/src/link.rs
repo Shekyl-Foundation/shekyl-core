@@ -276,38 +276,53 @@ impl LinkState {
         }
     }
 
-    fn name(id: MessageId) -> Name {
-        Name { id, reply: false }
+    /// The places of `command`, as [`Self::finished`] left them when each
+    /// message's last cell was cut.
+    fn places(&self, command: Command) -> Option<Places> {
+        self.started.get(&command).copied()
     }
 
-    /// The places of `command` as they stand: a message that has left
-    /// gives its place up.
-    fn places(&mut self, command: Command) -> Option<Places> {
-        let places = *self.started.get(&command)?;
-        let waiting = places
-            .waiting
-            .filter(|id| self.sender.holds(Self::name(*id)));
-        let now = if self.sender.holds(Self::name(places.open)) {
+    /// `name`'s last cell was cut. A reply's place ends. A command's open
+    /// place ends, and the message waiting behind it takes that place.
+    fn finished(&mut self, name: Name) {
+        if name.reply {
+            self.owed.retain(|_, owed| {
+                owed.retain(|place| place.id != name.id);
+                !owed.is_empty()
+            });
+            return;
+        }
+        let Some(command) = self.started.iter().find_map(|(&command, places)| {
+            (places.open == name.id || places.waiting == Some(name.id)).then_some(command)
+        }) else {
+            return;
+        };
+        match self.started.get(&command).copied() {
             Some(Places {
-                open: places.open,
-                waiting,
-            })
-        } else {
-            waiting.map(|open| Places {
+                open,
+                waiting: Some(next),
+            }) if open == name.id => {
+                self.started.insert(
+                    command,
+                    Places {
+                        open: next,
+                        waiting: None,
+                    },
+                );
+            }
+            Some(Places {
                 open,
                 waiting: None,
-            })
-        };
-        match now {
-            Some(places) => self.started.insert(command, places),
-            None => self.started.remove(&command),
-        };
-        now
+            }) if open == name.id => {
+                self.started.remove(&command);
+            }
+            _ => {}
+        }
     }
 
     /// Whether another message of `command` that this node starts has a
     /// place: none is held, or one is and none waits behind it.
-    pub(crate) fn has_place(&mut self, command: Command) -> bool {
+    pub(crate) fn has_place(&self, command: Command) -> bool {
         self.places(command)
             .is_none_or(|places| places.waiting.is_none())
     }
@@ -404,41 +419,25 @@ impl LinkState {
             })
     }
 
-    /// The replies of `command` this node owes now: a reply the scheduler
-    /// no longer holds has left, and its place with it.
-    fn owed_now(&mut self, command: Command) -> &mut Vec<Owed> {
-        let sender = &self.sender;
-        let owed = self.owed.entry(command).or_default();
-        owed.retain(|place| {
-            place.handed.is_none()
-                || sender.holds(Name {
-                    id: place.id,
-                    reply: true,
-                })
-        });
-        owed
-    }
-
     /// The peer's request `id`, answered by `answer`, is delivered to its
     /// owner: it takes a place for its reply, which it holds until the
-    /// reply has left the scheduler. A reply leaves when its last cell is
-    /// cut for the transport, which is before the peer can hold it whole,
-    /// so a peer that waits for a reply before it asks again always finds
-    /// the place free.
+    /// reply's last cell is cut ([`Self::finished`]). That is before the
+    /// peer can hold the reply whole, so a peer that waits for a reply
+    /// before it asks again always finds the place free.
     ///
     /// # Errors
     ///
     /// [`PastTable`]: the session closes.
     pub(crate) fn owe(&mut self, answer: Command, id: MessageId) -> Result<(), PastTable> {
         let most = LINK_COMMANDS.owed(answer.link());
-        let owed = self.owed_now(answer);
-        if owed.len() >= most {
-            return Err(PastTable {
-                answer,
-                owed: owed.len(),
-            });
+        let owed = self.owed.get(&answer).map_or(0, Vec::len);
+        if owed >= most {
+            return Err(PastTable { answer, owed });
         }
-        owed.push(Owed { id, handed: None });
+        self.owed
+            .entry(answer)
+            .or_default()
+            .push(Owed { id, handed: None });
         Ok(())
     }
 
@@ -460,7 +459,9 @@ impl LinkState {
     ) -> Result<(), Untaken> {
         let message = self.placed(id, true, command, payload, bound)?;
         let cap = message.cap();
-        let owed = self.owed_now(command);
+        let Some(owed) = self.owed.get_mut(&command) else {
+            return Err(Untaken::Unplaced);
+        };
         let Some(at) = owed
             .iter()
             .position(|place| place.id == id && place.handed.is_none())
@@ -468,12 +469,11 @@ impl LinkState {
             return Err(Untaken::Unplaced);
         };
         owed[at].handed = Some(cap);
-        if self.sender.push(now, message, None).is_err() {
-            // The scheduler's room is the sum of the places
-            // (`SEND_ROOM`), and this reply had one.
-            self.owed_now(command).retain(|place| place.id != id);
-            return Err(Untaken::Unplaced);
-        }
+        // The sender's room counts every reply this session may owe, and
+        // this reply had a place that was not yet in the sender.
+        self.sender
+            .push(now, message, None)
+            .expect("a reply's place is one the sender's room counts");
         Ok(())
     }
 
@@ -517,19 +517,18 @@ impl LinkState {
                 self.sender.resume(now);
             }
         }
-        // A lane with room has given the transport what it held: a message
-        // whose last bytes were there has left.
-        if send.fits(Lane::Window, WINDOW_LEN) {
-            self.sender.window_taken();
-        }
-        if send.fits(Lane::Paced, SEND_CELL_LEN) {
-            self.sender.cell_taken();
-        }
+        // A lane with room has taken the unit it held. That is the only
+        // acknowledgement: asking the scheduler for the next unit does
+        // not meet a deadline.
+        self.lanes_taken(send);
         let mut due = None;
         while send.fits(Lane::Paced, SEND_CELL_LEN) {
             match self.sender.poll(now) {
-                Poll::Cell(cell) => {
-                    if send.try_send(Lane::Paced, cell).is_err() {
+                Poll::Cell(cut) => {
+                    if let Some(name) = cut.finished() {
+                        self.finished(name);
+                    }
+                    if send.try_send(Lane::Paced, cut.into_bytes()).is_err() {
                         // The queue closed under this lock's holder: the
                         // session is ending, and nothing more leaves.
                         break;
@@ -545,6 +544,17 @@ impl LinkState {
         Pumped {
             due,
             deadline: self.sender.next_deadline(),
+        }
+    }
+
+    /// Tell the scheduler which lanes have room: each such lane has taken
+    /// the unit it held.
+    fn lanes_taken(&mut self, send: &SendHalf) {
+        if send.fits(Lane::Window, WINDOW_LEN) {
+            self.sender.window_taken();
+        }
+        if send.fits(Lane::Paced, SEND_CELL_LEN) {
+            self.sender.cell_taken();
         }
     }
 
@@ -577,8 +587,26 @@ impl LinkState {
         if !send.fits(Lane::Window, WINDOW_LEN) {
             return Err(PushError::Full);
         }
-        let window = self.sender.window(now, id);
-        send.try_send(Lane::Window, window)
+        self.sender.window_taken();
+        let cut = self.sender.window(now, id);
+        if let Some(name) = cut.finished() {
+            self.finished(name);
+        }
+        send.try_send(Lane::Window, cut.into_bytes())
+    }
+
+    /// The carrier gives up the carried message `id`. `true` when its
+    /// opening cell has been sent: the peer holds a message that will not
+    /// end. Its place ends either way when the scheduler still held it.
+    pub(crate) fn drop_carried(&mut self, now: Duration, id: MessageId) -> bool {
+        let name = Name { id, reply: false };
+        let open = self.sender.carried_open(id);
+        let held = self.sender.holds(name);
+        self.sender.drop_carried(now, id);
+        if held {
+            self.finished(name);
+        }
+        open
     }
 }
 

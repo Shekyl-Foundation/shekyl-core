@@ -82,7 +82,7 @@ pub use receive::{
     Charged, Close, Entitlement, Event, Message, Received, Receiver, RequestRefused,
 };
 pub use sender::{
-    cells_for, windows_for, CutError, Full, Late, Name, Outgoing, Placed, Poll, Sender, Window,
-    WINDOW_CELLS, WINDOW_LEN,
+    cells_for, windows_for, Cut, CutError, Full, Late, Name, Outgoing, Placed, Poll, Sender,
+    Window, WINDOW_CELLS, WINDOW_LEN,
 };
 pub use table::{CapRule, CapsInForce, CommandRow, CommandTable, Kind, PLACES_A_COMMAND};

@@ -191,11 +191,27 @@ impl Rig {
         }
     }
 
-    /// One window at the carrier's tick.
+    /// The paced place of `name` ends: its last cell was cut.
+    fn place_finished(&mut self, name: Name) {
+        if name.reply {
+            return;
+        }
+        let id = name.id;
+        for places in self.places.values_mut() {
+            places.retain(|&held| held != id);
+        }
+        self.places.retain(|_, places| !places.is_empty());
+    }
+
+    /// One window at the carrier's tick. The transport takes it at this
+    /// instant.
     fn window(&mut self) {
-        let window = self.sender.window(self.now, self.carried);
-        assert_eq!(window.len(), WINDOW_LEN);
-        self.feed(&window);
+        let cut = self.sender.window(self.now, self.carried);
+        assert_eq!(cut.bytes().len(), WINDOW_LEN);
+        self.feed(cut.bytes());
+        if let Some(name) = cut.finished() {
+            self.place_finished(name);
+        }
         self.sender.window_taken();
         if self
             .carried
@@ -211,9 +227,14 @@ impl Rig {
     fn run_to(&mut self, target: Duration) {
         loop {
             let due = match self.sender.poll(self.now) {
-                Poll::Cell(cell) => {
-                    assert_eq!(cell.len(), SEND_CELL_LEN);
-                    self.feed(&cell);
+                Poll::Cell(cut) => {
+                    assert_eq!(cut.bytes().len(), SEND_CELL_LEN);
+                    self.feed(cut.bytes());
+                    if let Some(name) = cut.finished() {
+                        self.place_finished(name);
+                    }
+                    // Taken at the instant it was due.
+                    self.sender.cell_taken();
                     continue;
                 }
                 Poll::Due(at) => Some(at),
@@ -234,7 +255,6 @@ impl Rig {
             }
         }
         self.now = self.now.max(target);
-        self.sender.cell_taken();
         self.in_time();
     }
 
@@ -243,9 +263,7 @@ impl Rig {
     fn start(&mut self, script: &mut Script<'_>) -> Option<()> {
         let (command, most) = PACED[usize::from(script.byte()?) % PACED.len()];
         let payload = script.payload(most)?;
-        let sender = &self.sender;
         let places = self.places.entry(command).or_default();
-        places.retain(|&id| sender.holds(Name { id, reply: false }));
         if places.len() >= PLACES_A_COMMAND {
             return Some(());
         }

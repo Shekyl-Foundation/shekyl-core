@@ -132,12 +132,16 @@ const fn name(id: u32) -> Name {
 }
 
 /// Every paced cell the sender gives up, each at the instant it is due,
-/// starting at `now`: when it left, and its bytes.
+/// starting at `now`: when it left, and its bytes. The transport this
+/// drain stands in for takes each cell at that instant.
 fn drain(sender: &mut Sender, mut now: Duration) -> Vec<(Duration, Vec<u8>)> {
     let mut out = Vec::new();
     loop {
         match sender.poll(now) {
-            Poll::Cell(cell) => out.push((now, cell)),
+            Poll::Cell(cell) => {
+                out.push((now, cell.into_bytes()));
+                sender.cell_taken();
+            }
             Poll::Due(at) => {
                 assert!(at > now, "a cell that is due was not given");
                 now = at;
@@ -265,7 +269,7 @@ fn the_age_falls_while_nothing_is_held() {
     // Three seconds of backlog, then nothing more of this message.
     while held_for < Duration::from_secs(3) {
         match sender.poll(now) {
-            Poll::Cell(_) => {}
+            Poll::Cell(_) => sender.cell_taken(),
             Poll::Due(at) => now = at,
             Poll::Idle => panic!("the message is longer than three seconds"),
         }
@@ -309,7 +313,10 @@ fn the_schedule_cannot_see_what_a_message_is() {
             let arrives = START + Duration::from_millis(400) * n(at);
             while now < arrives {
                 match sender.poll(now) {
-                    Poll::Cell(cell) => seen.push((now, cell.len())),
+                    Poll::Cell(cell) => {
+                        seen.push((now, cell.bytes().len()));
+                        sender.cell_taken();
+                    }
                     Poll::Due(at) => now = at.min(arrives),
                     Poll::Idle => now = arrives,
                 }
@@ -433,7 +440,10 @@ fn open_messages_take_turns_one_cell_each() {
     let mut ids = Vec::new();
     while ids.len() < 6 {
         match sender.poll(now) {
-            Poll::Cell(cell) => ids.push(read(&cell).0),
+            Poll::Cell(cell) => {
+                ids.push(read(cell.bytes()).0);
+                sender.cell_taken();
+            }
             Poll::Due(at) => now = at,
             Poll::Idle => panic!("cells are held"),
         }
@@ -610,8 +620,9 @@ fn carried_whole(len: usize) -> usize {
     let mut delivered = Vec::new();
     while sender.holds(name(5)) {
         let window = sender.window(START, Some(MessageId::new(5)));
-        assert_eq!(window_cells(&window).len(), WINDOW_CELLS);
-        delivered.extend(feed(&mut receiver, START, &window).expect("an honest stream"));
+        assert_eq!(window_cells(window.bytes()).len(), WINDOW_CELLS);
+        delivered.extend(feed(&mut receiver, START, window.bytes()).expect("an honest stream"));
+        sender.window_taken();
         windows += 1;
         assert_eq!(
             sender.windows_left(MessageId::new(5)),
@@ -634,11 +645,11 @@ fn a_window_is_one_length_whatever_it_carries() {
     assert_eq!(WINDOW_LEN, 20_480);
     let mut sender = sender();
     let dummies = sender.window(START, None);
-    assert!(window_cells(&dummies)
+    assert!(window_cells(dummies.bytes())
         .iter()
         .all(|(id, flags)| *id == 0 && flags.contains(Flags::DUMMY)));
     let mut receiver = receiver();
-    assert_eq!(feed(&mut receiver, START, &dummies), Ok(Vec::new()));
+    assert_eq!(feed(&mut receiver, START, dummies.bytes()), Ok(Vec::new()));
 
     // What one window carries of a message, and one byte more.
     let fills = SEND_OPENING_ROOM + (WINDOW_CELLS - 1) * SEND_CELL_BODY;
@@ -698,7 +709,7 @@ fn a_window_that_ends_a_message_is_filled_with_dummies() {
             message(5, NOTE, SEND_OPENING_ROOM + 2 * SEND_CELL_BODY),
         )
         .expect("room");
-    let cells = window_cells(&sender.window(START, Some(MessageId::new(5))));
+    let cells = window_cells(sender.window(START, Some(MessageId::new(5))).bytes());
     assert_eq!(cells[0], (5, Flags::OPEN));
     assert_eq!(cells[1], (5, Flags::NONE));
     assert_eq!(cells[2], (5, Flags::LAST));
@@ -733,10 +744,13 @@ fn a_window_does_not_move_the_pace() {
         loop {
             match sender.poll(now) {
                 Poll::Cell(cell) => {
-                    seen.push((now, read(&cell)));
+                    seen.push((now, read(cell.bytes())));
+                    sender.cell_taken();
                     if windows {
                         let window = sender.window(now, Some(MessageId::new(5)));
-                        assert_eq!(window.len(), WINDOW_LEN);
+                        assert_eq!(window.bytes().len(), WINDOW_LEN);
+                        // Taken between the paced cells, as the carrier does.
+                        sender.window_taken();
                     }
                 }
                 Poll::Due(at) => now = at,
@@ -806,7 +820,7 @@ fn a_send_past_the_room_is_refused() {
     let mut now = START;
     while sender.holds(name(5)) {
         match sender.poll(now) {
-            Poll::Cell(_) => {}
+            Poll::Cell(_) => sender.cell_taken(),
             Poll::Due(at) => now = at,
             Poll::Idle => panic!("cells are held"),
         }
@@ -894,6 +908,51 @@ fn a_message_that_has_not_left_by_its_deadline_is_late() {
     assert_eq!(sender.expire(missed + within), Ok(()));
 }
 
+/// Cutting a message's last cell does not meet its deadline. The deadline
+/// runs until the transport takes that cell, and a second cell is not cut
+/// while the first is still untaken.
+///
+/// Red edit: in `Sender::poll`, clear `leaving_cell` before the cut. The
+/// deadline is then met by asking, and the second cell is given.
+#[test]
+fn a_last_cell_is_late_until_the_transport_takes_it() {
+    let mut sender = sender();
+    sender
+        .push(START, message(1, BULK, 10), None)
+        .expect("room");
+    let within = total_deadline(Declared::new(10), turns());
+    let Poll::Cell(cut) = sender.poll(START) else {
+        panic!("a one-cell message leaves at once");
+    };
+    assert_eq!(cut.finished(), Some(name(1)));
+    assert!(!sender.holds(name(1)));
+    let missed = START + within + Duration::from_nanos(1);
+    assert_eq!(sender.expire(missed), Err(Late { name: name(1) }));
+    sender.cell_taken();
+    assert_eq!(sender.next_deadline(), None);
+    assert_eq!(sender.expire(missed), Ok(()));
+}
+
+/// Red edit: in `Sender::poll`, drop the assertion that `leaving_cell` is
+/// clear. The second message's cell is then cut while the first is untaken.
+#[test]
+#[should_panic(expected = "the cell the previous poll gave has not been taken")]
+fn a_second_cell_is_not_cut_while_the_previous_is_untaken() {
+    let mut sender = sender();
+    sender
+        .push(START, message(1, BULK, 10), None)
+        .expect("room");
+    sender
+        .push(START, message(2, BULK, 10), None)
+        .expect("room");
+    let Poll::Cell(cut) = sender.poll(START) else {
+        panic!("the first cell leaves at once");
+    };
+    assert!(cut.finished().is_some());
+    let due = START + cell_interval(Duration::ZERO);
+    let _ = sender.poll(due);
+}
+
 /// The deadlines' clock does not run while this node's own upload limiter
 /// holds the bytes.
 ///
@@ -948,6 +1007,8 @@ fn a_waiting_message_has_no_deadline_until_it_can_send() {
     let mut now = START;
     while sender.holds(name(1)) {
         match sender.poll(now.max(later)) {
+            // The last cell stays untaken: its deadline still runs, and
+            // the short message's is the one the assertions below read.
             Poll::Cell(_) => {}
             Poll::Due(at) => now = at,
             Poll::Idle => panic!("cells are held"),

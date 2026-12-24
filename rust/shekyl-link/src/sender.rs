@@ -32,9 +32,11 @@
 //!   held keeps one cell's credit, so a first cell leaves at once.
 //! - **Deadlines.** Each message has the total deadline a receiver would
 //!   hold it to ([`total_deadline`]), from the instant it can first send.
-//!   [`Sender::expire`] names one that has not fully left by then, and
-//!   the session closes. The clock stops while this node's own upload
-//!   limiter holds the bytes ([`Sender::pause`]).
+//!   A message has left when the transport has taken its last cell
+//!   ([`Sender::cell_taken`], [`Sender::window_taken`]). [`Sender::expire`]
+//!   names one that has not, and the session closes. The clock stops
+//!   while this node's own upload limiter holds the bytes
+//!   ([`Sender::pause`]).
 //! - **Windows.** A carrier window is [`WINDOW_CELLS`] cells in one piece:
 //!   the next cells of a carried message, and dummy cells for the rest.
 //!   It is outside the turns and the pace, and does not count toward the
@@ -316,11 +318,42 @@ fn push_dummy(out: &mut Vec<u8>) {
     out.resize(end, 0);
 }
 
+/// Bytes the scheduler cut, and the message whose last byte was among
+/// them.
+///
+/// `finished` is the message whose place ends at this cut. Its deadline
+/// runs until the transport takes these bytes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Cut {
+    bytes: Vec<u8>,
+    finished: Option<Name>,
+}
+
+impl Cut {
+    /// The bytes to hand to the connector.
+    #[must_use]
+    pub fn bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+
+    /// The bytes, consumed.
+    #[must_use]
+    pub fn into_bytes(self) -> Vec<u8> {
+        self.bytes
+    }
+
+    /// The message whose last cell was among [`Self::bytes`], when one was.
+    #[must_use]
+    pub const fn finished(&self) -> Option<Name> {
+        self.finished
+    }
+}
+
 /// What [`Sender::poll`] found.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Poll {
-    /// A cell to hand to the connector now: [`SEND_CELL_LEN`] bytes.
-    Cell(Vec<u8>),
+    /// A cell to hand to the connector now. Its bytes are [`SEND_CELL_LEN`].
+    Cell(Cut),
     /// Cells are held and the next is due at this instant.
     Due(Duration),
     /// No paced cell is held.
@@ -414,8 +447,10 @@ impl Sender {
             .sum()
     }
 
-    /// Whether the message `name` is held: given to the sender, and its
-    /// last cell not yet taken from it.
+    /// Whether the sender is still cutting `name`: it was given, and its
+    /// last cell has not been cut. A message whose last cell is cut and
+    /// not yet taken by the transport is absent here. Its deadline runs
+    /// until [`Self::cell_taken`] or [`Self::window_taken`].
     #[must_use]
     pub fn holds(&self, name: Name) -> bool {
         let held = self.round.iter().chain(&self.carried).map(|h| &h.message);
@@ -493,26 +528,31 @@ impl Sender {
         }
     }
 
-    /// The transport has taken every paced cell [`Self::poll`] gave: a
-    /// message whose last cell was among them has left, and its deadline
-    /// is met.
+    /// The transport has taken the paced cell [`Self::poll`] gave. A
+    /// message whose last cell that was has left, and its deadline is met.
+    /// The caller does this when the paced lane has room for another cell,
+    /// which is when the one it held has left.
     pub const fn cell_taken(&mut self) {
         self.leaving_cell = None;
     }
 
-    /// The transport has taken every window [`Self::window`] gave.
+    /// The transport has taken the window [`Self::window`] gave. The
+    /// caller does this when the window lane has room for another window.
     pub const fn window_taken(&mut self) {
         self.leaving_window = None;
     }
 
     /// The next paced cell, if one is held and due at `now`.
     ///
-    /// The caller asks only when its transport has taken the cell before:
-    /// asking is [`Self::cell_taken`]. A message has left when the
-    /// transport has taken its last cell, and its deadline runs until
-    /// then.
+    /// The caller has taken the cell the previous poll gave
+    /// ([`Self::cell_taken`]). The connector's queue holds one paced cell,
+    /// so the next cell is asked for only once that one has left. Asking
+    /// does not take it: a last cell's deadline runs until `cell_taken`.
     pub fn poll(&mut self, now: Duration) -> Poll {
-        self.cell_taken();
+        assert!(
+            self.leaving_cell.is_none(),
+            "the cell the previous poll gave has not been taken"
+        );
         if self.round.is_empty() {
             self.age.read(now, false);
             return Poll::Idle;
@@ -522,19 +562,21 @@ impl Sender {
         }
         let age = self.age.read(now, true);
         let mut held = self.round.pop_front().expect("the round is not empty");
-        let mut cell = Vec::with_capacity(SEND_CELL_LEN);
-        if held.cut(&mut cell) {
+        let mut bytes = Vec::with_capacity(SEND_CELL_LEN);
+        let finished = if held.cut(&mut bytes) {
             let name = held.message.name();
             self.leaving_cell = Some(Leaving {
                 name,
                 deadline: held.deadline,
             });
             self.release(name, now);
+            Some(name)
         } else {
             self.round.push_back(held);
-        }
+            None
+        };
         self.due = self.due.saturating_add(cell_interval(age));
-        Poll::Cell(cell)
+        Poll::Cell(Cut { bytes, finished })
     }
 
     /// Take `message` for a carrier to send by windows.
@@ -568,17 +610,21 @@ impl Sender {
     /// and dummy cells for the rest. Exactly [`WINDOW_LEN`] bytes, whatever
     /// it carries, a window of dummies when `id` is `None` or not held.
     ///
-    /// As with [`Self::poll`], the caller asks only when its transport has
-    /// taken the window before: asking is [`Self::window_taken`].
-    pub fn window(&mut self, now: Duration, id: Option<MessageId>) -> Vec<u8> {
-        self.window_taken();
-        let mut out = Vec::with_capacity(WINDOW_LEN);
+    /// The caller has taken the window the previous call gave
+    /// ([`Self::window_taken`]). Asking does not take it.
+    pub fn window(&mut self, now: Duration, id: Option<MessageId>) -> Cut {
+        assert!(
+            self.leaving_window.is_none(),
+            "the window the previous call gave has not been taken"
+        );
+        let mut bytes = Vec::with_capacity(WINDOW_LEN);
         let at = id.and_then(|id| self.carried.iter().position(|h| h.message.id == id));
         let mut cells = 0;
+        let mut finished = None;
         if let Some(at) = at {
             let mut last = false;
             while cells < WINDOW_CELLS && !last {
-                last = self.carried[at].cut(&mut out);
+                last = self.carried[at].cut(&mut bytes);
                 cells += 1;
             }
             if last {
@@ -589,13 +635,14 @@ impl Sender {
                     deadline: left.deadline,
                 });
                 self.release(name, now);
+                finished = Some(name);
             }
         }
         while cells < WINDOW_CELLS {
-            push_dummy(&mut out);
+            push_dummy(&mut bytes);
             cells += 1;
         }
-        out
+        Cut { bytes, finished }
     }
 
     /// The carrier gives up the carried message `id`. Nothing more of it

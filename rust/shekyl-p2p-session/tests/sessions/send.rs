@@ -457,8 +457,8 @@ session_test!(a_request_past_the_table_closes_the_session, async {
 // always finds a place. Each reply is several cells, so the other reply
 // is part sent when the new request arrives.
 //
-// Red edit: in `LinkState::owed_now`, keep every place (retain all). The
-// first refill closes the session as a request past the table.
+// Red edit: in `LinkState::finished`, leave a reply's place. The first
+// refill closes the session as a request past the table.
 session_test!(a_peer_at_the_tables_capacity_is_answered_in_full, async {
     const REPLY: usize = 5_000;
     const REFILLS: usize = 12;

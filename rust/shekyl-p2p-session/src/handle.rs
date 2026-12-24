@@ -603,7 +603,7 @@ impl SessionHandle {
     /// closed session.
     #[must_use]
     pub fn has_room(&self, command: Command) -> bool {
-        let mut link = self.link.lock();
+        let link = self.link.lock();
         link.receiver.has_room(command.link()) && link.has_place(command)
     }
 
@@ -819,9 +819,7 @@ impl Drop for Pacing {
         let now = self.handle.control.now();
         let unfinished = {
             let mut link = self.handle.link.lock();
-            let open = link.sender.carried_open(self.id);
-            link.sender.drop_carried(now, self.id);
-            open
+            link.drop_carried(now, self.id)
         };
         if unfinished {
             self.handle.close(CloseCause::new(CloseKind::LocalClose));
