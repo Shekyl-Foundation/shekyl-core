@@ -444,8 +444,10 @@ class ScopedCaptureTests(unittest.TestCase):
         self.assertEqual(report["summary"]["fail"], 1)
 
     def test_an_unscoped_capture_reads_every_absent_row_as_missing(self) -> None:
-        # No `captured_rows` key is the envelope every capture wrote before
-        # scoping; `all` is the push to dev's. Both mean the whole set.
+        # No `captured_rows` key is an envelope from before scoping. The
+        # token `all` is an envelope from before a full run named its rows.
+        # Both still mean every baseline row was attempted. A full run now
+        # writes the list, and a row absent from that list is out of scope.
         base = _envelope(
             [self._row("crate-a", "a_iai", 1_000), self._row("crate-b", "b_iai", 2_000)]
         )

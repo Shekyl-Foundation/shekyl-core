@@ -76,7 +76,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use shekyl_crypto_pq::{handle::derive_output_handle, kem::HybridCiphertext};
+use shekyl_crypto_pq::kem::HybridCiphertext;
 use shekyl_curve_tree::{OwnershipSync, REORG_HASH_WINDOW_BLOCKS};
 use shekyl_engine_state::{LedgerBlock, LedgerIndexes};
 use shekyl_scanner::{LedgerIndexesExt, RecoveredWalletOutput, Timelocked};
@@ -90,7 +90,10 @@ use crate::{
     engine::{
         ledger_owner::{LedgerHandle, LedgerStopped, MergeSeal},
         local_ledger::LedgerState,
-        traits::DaemonEngine,
+        traits::{
+            key::{OutputPosition, OutputPositions},
+            DaemonEngine,
+        },
         Engine, EngineSignerKind, RefreshError,
     },
     scan::ScanResult,
@@ -169,23 +172,52 @@ impl<
     /// refresh, because re-running the scan against the same daemon
     /// will produce the same contract violation.
     ///
-    /// Returns [`RefreshError::LedgerStopped`] when the wallet is closing.
+    /// Returns [`RefreshError::LedgerStopped`] or
+    /// [`RefreshError::KeyOwnerStopped`] when the wallet is closing: the
+    /// owner asked had stopped, and nothing was merged.
     ///
     /// # Handles before the message
     ///
-    /// Each new output's [`shekyl_crypto_pq::handle::OutputHandle`] is
-    /// derived here, before the message, into the [`DetectionResidue`]
-    /// the owner applies ([`collect_detection_residue`]). The owner's one
-    /// step then runs the bookkeeping merge and the handle population
-    /// together, so no reader sees a freshly-merged transfer whose handle
-    /// is still `None`.
+    /// Each new output's [`shekyl_crypto_pq::handle::OutputHandle`] comes
+    /// from the key owner before the merge message
+    /// ([`Self::detection_residue`]), into the [`DetectionResidue`] the
+    /// ledger owner applies. The ledger owner's one step then runs the
+    /// bookkeeping merge and the handle population together, so no reader
+    /// sees a freshly-merged transfer whose handle is still `None`, and the
+    /// ledger owner waits on no other owner (`OWNERSHIP_ROUND.md` `OW-R4`).
     pub(crate) async fn apply_scan_result(
         &self,
         result: ScanResult,
     ) -> Result<MergeSeal, RefreshError> {
-        let residue =
-            collect_detection_residue(&result, self.merge_view_secret.as_canonical_bytes());
+        let residue = self.detection_residue(&result).await?;
         self.ledger.merge(result, residue).await?
+    }
+
+    /// The residue of `result`'s detected outputs: each one's on-chain
+    /// ciphertext, and its handle from the key owner.
+    ///
+    /// One [`KeyEngineHandle::output_handles`](super::key_actor::KeyEngineHandle::output_handles)
+    /// message for the batch, which holds no more than
+    /// [`MAX_OUTPUT_POSITIONS`](super::traits::key::MAX_OUTPUT_POSITIONS)
+    /// positions; a batch that detected more is asked in parts of that
+    /// size, so the key owner's step does not grow with what the node's
+    /// blocks hold. The engine holds no view secret for this.
+    ///
+    /// # Errors
+    ///
+    /// [`RefreshError::KeyOwnerStopped`] when the key owner has stopped, and
+    /// [`RefreshError::InternalInvariantViolation`] if the owner answered
+    /// with another number of handles than outputs detected.
+    pub(super) async fn detection_residue(
+        &self,
+        result: &ScanResult,
+    ) -> Result<DetectionResidue, RefreshError> {
+        let positions = detected_positions(result);
+        let mut handles = Vec::with_capacity(positions.len());
+        for part in OutputPositions::parts(&positions) {
+            handles.extend(self.key.output_handles(part).await?);
+        }
+        collect_detection_residue(result, &handles)
     }
 
     /// Feed the curve tree the heights carried by `result` **before** the
@@ -689,8 +721,31 @@ pub(crate) type DetectionResidue =
 pub(crate) struct DetectedOutput {
     /// The output's on-chain hybrid ciphertext.
     pub(crate) ciphertext: HybridCiphertext,
-    /// The output's handle ([`derive_output_handle`]).
+    /// The output's handle
+    /// ([`derive_output_handle`](shekyl_crypto_pq::handle::derive_output_handle)).
     pub(crate) handle: shekyl_crypto_pq::handle::OutputHandle,
+}
+
+/// Where one detected output sits. [`detected_positions`] asks the key
+/// owner in this order, and [`collect_detection_residue`] keys the residue
+/// by the same function, so the ciphertext and the handle cannot be stored
+/// under another output's position.
+fn position_of(output: &RecoveredWalletOutput) -> OutputPosition {
+    let wallet_output = output.wallet_output();
+    (
+        wallet_output.transaction(),
+        shekyl_types::OutputIndexInTx::from_raw(wallet_output.index_in_transaction()),
+    )
+}
+
+/// The on-chain position of each of `result`'s detected outputs, in the
+/// order the scan found them: what the key owner derives handles from.
+pub(crate) fn detected_positions(result: &ScanResult) -> Vec<OutputPosition> {
+    result
+        .new_transfers
+        .iter()
+        .map(|detected| position_of(&detected.output))
+        .collect()
 }
 
 /// Build a [`DetectionResidue`] map from a [`ScanResult`]'s detected
@@ -698,28 +753,36 @@ pub(crate) struct DetectedOutput {
 /// [`apply_scan_result_to_state`].
 ///
 /// The on-chain hybrid ciphertext is preserved on each
-/// [`shekyl_scanner::RecoveredWalletOutput`] per the M3b scanner
-/// residue plumbing; the handle is derived from `view_secret` and the
-/// output's `(tx_hash, index)`. Runs on the caller's side of the merge
-/// message, so the ledger owner never holds the view secret.
+/// [`shekyl_scanner::RecoveredWalletOutput`]. `handles` is the key owner's
+/// answer for [`detected_positions`] of `result`, one each in that order.
+/// The map key is the transfer's own position ([`position_of`]), not a
+/// second slice that could be reordered. Runs on the caller's side of the
+/// merge message, and neither it nor the ledger owner holds the view secret.
+///
+/// # Errors
+///
+/// [`RefreshError::InternalInvariantViolation`] when `handles` is not one
+/// per detected output: a row would merge without its handle.
 pub(crate) fn collect_detection_residue(
     result: &ScanResult,
-    view_secret: &[u8; 32],
-) -> DetectionResidue {
-    let mut map = HashMap::with_capacity(result.new_transfers.len());
-    for dt in &result.new_transfers {
-        let wo = dt.output.wallet_output();
-        let tx_hash = wo.transaction();
-        let index = wo.index_in_transaction();
+    handles: &[shekyl_crypto_pq::handle::OutputHandle],
+) -> Result<DetectionResidue, RefreshError> {
+    if handles.len() != result.new_transfers.len() {
+        return Err(RefreshError::InternalInvariantViolation {
+            context: "the key owner's handles do not match the batch's detected outputs",
+        });
+    }
+    let mut map = HashMap::with_capacity(handles.len());
+    for (detected, handle) in result.new_transfers.iter().zip(handles) {
         map.insert(
-            (tx_hash, shekyl_types::OutputIndexInTx::from_raw(index)),
+            position_of(&detected.output),
             DetectedOutput {
-                ciphertext: dt.output.source_ciphertext().clone(),
-                handle: derive_output_handle(view_secret, &tx_hash, index),
+                ciphertext: detected.output.source_ciphertext().clone(),
+                handle: *handle,
             },
         );
     }
-    map
+    Ok(map)
 }
 
 /// Engine post-pass for the M3b scanner reroute (per
@@ -736,15 +799,12 @@ pub(crate) fn collect_detection_residue(
 ///
 /// # Where the handle comes from
 ///
-/// The handle is derived before the merge message, on the caller's side
-/// ([`collect_detection_residue`]), from the view secret, the transaction
+/// The handle is derived by the key owner before the merge message
+/// ([`Engine::detection_residue`]), from the view secret, the transaction
 /// hash and the output's index. This post-pass only copies it onto the
-/// matching row, inside the ledger owner's merge step: the owner never
-/// holds the view secret, and no reader sees a row without its handle.
-/// Whether the derivation moves onto the key owner
-/// ([`super::traits::key::KeyEngine::try_claim_output`]) is carried by
-/// docs/FOLLOWUPS.md, "The claim reroute through the key owner has no
-/// production caller".
+/// matching row, inside the ledger owner's merge step: the ledger owner
+/// never holds the view secret, and no reader sees a row without its
+/// handle.
 ///
 /// # Permanent sync/async split
 ///
@@ -761,9 +821,9 @@ pub(crate) fn collect_detection_residue(
 /// transitional drift.
 ///
 /// **Visibility.** `pub(crate)` (rather than module-private) so the
-/// §5.3 B9 merge-path bench fixture (`key_dispatch_bench`, gated behind
+/// merge-path bench fixture (`merge_projection_bench`, gated behind
 /// `bench-internals`) can drive this exact post-pass over a synthetic
-/// batch — the bench measures the real 6-i projection, not a
+/// batch — the bench measures the real post-pass, not a
 /// re-implementation. Production callers still reach it only through
 /// [`Engine::apply_scan_result`].
 pub(crate) fn populate_engine_handle_fields(

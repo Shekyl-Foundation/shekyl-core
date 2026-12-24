@@ -46,15 +46,16 @@ use crate::MAC1_LEN;
 
 /// The daemon's CPU for one handshake, in nanoseconds: the 99th percentile
 /// on the floor device, the daemon's steps summed per handshake, mac1
-/// included (RT-P6 re-measured with mac1,
-/// `docs/benchmarks/rt_p6_mac1_stranger_20261020.md`, 2,163.8 µs).
-pub const HANDSHAKE_DAEMON_CPU_NANOS: u64 = 2_163_800;
+/// included (RT-P6's cell with mac1, read again at the pinned compiler on
+/// 2026-12-24, `docs/benchmarks/rt_p10_tunnel_pool_load_20261211.md`,
+/// 2,418.3 µs).
+pub const HANDSHAKE_DAEMON_CPU_NANOS: u64 = 2_418_300;
 
 /// The share of one core the bucket's long-run charge rate allows, in
 /// thousandths: a quarter (confirmed 2026-10-20).
 ///
 /// On the floor device that is a sixteenth of the machine, and at
-/// [`HANDSHAKE_DAEMON_CPU_NANOS`] it admits 115 handshakes a second, far
+/// [`HANDSHAKE_DAEMON_CPU_NANOS`] it admits 103 handshakes a second, far
 /// above what an enrolled set of wallets and tunnels makes (a tunnel holds
 /// its sessions open).
 pub const HANDSHAKE_CPU_SHARE_PERMILLE: u64 = 250;
@@ -248,24 +249,24 @@ mod tests {
         key.mac1(&n.to_le_bytes())
     }
 
-    /// The ruled budget admits 115 at once and 115 a second after, and the
+    /// The ruled budget admits 103 at once and 103 a second after, and the
     /// replay window is that same burst.
     #[test]
-    fn the_ruled_budget_is_115_handshakes_a_second() {
+    fn the_ruled_budget_is_103_handshakes_a_second() {
         let key = test_key();
         let t0 = Instant::now();
         let budget = HandshakeBudget::new(t0);
-        assert_eq!(budget.burst_admissions(), 115);
-        assert_eq!(HANDSHAKE_REPLAY_SLOTS, 115);
+        assert_eq!(budget.burst_admissions(), 103);
+        assert_eq!(HANDSHAKE_REPLAY_SLOTS, 103);
         let admitted = (0..1_000)
             .filter(|i| budget.present(&mac(&key, *i), t0) == Admission::Admitted)
             .count();
-        assert_eq!(admitted, 115, "the burst, then nothing");
+        assert_eq!(admitted, 103, "the burst, then nothing");
         let later = t0 + Duration::from_secs(1);
         let admitted = (0..1_000)
             .filter(|i| budget.present(&mac(&key, 1_000 + *i), later) == Admission::Admitted)
             .count();
-        assert_eq!(admitted, 115, "one second earns one second's share");
+        assert_eq!(admitted, 103, "one second earns one second's share");
     }
 
     /// Over any window, admissions times their cost never exceed the share

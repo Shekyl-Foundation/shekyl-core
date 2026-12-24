@@ -10,14 +10,14 @@
 //!
 //! * Real-impl methods get round-trip tests against
 //!   `shekyl_crypto_pq::output::construct_output`-produced inputs
-//!   (constructed sender-side, claimed receiver-side via
-//!   `try_claim_output`).
+//!   (constructed sender-side, their spend secrets derived
+//!   receiver-side and signed with).
 //! * Stub-bearing methods get one-each test verifying the named
 //!   `KeyEngineError` variant is returned.
-//! * The deterministic-handle property (same `(view_secret,
-//!   tx_hash, output_index)` → same `OutputHandle`) is verified
-//!   by re-claiming the same input and observing the handle stays
-//!   stable.
+//! * The output-handle properties (one wallet, one position, the
+//!   same handle each time asked) are pinned beside the key owner's
+//!   handle message, in `key_actor.rs`; whose output it is, in
+//!   `shekyl-scanner`'s `solo_receive_tests.rs`.
 //!
 //! Wired as a `#[path]` child of `engine/local_keys.rs`, so `use super::*`
 //! and `super::` paths resolve into the workflow module and private items
@@ -27,8 +27,9 @@
 //!
 
 use super::*;
-use shekyl_crypto_pq::output::construct_output;
+use shekyl_crypto_pq::output::{construct_output, scan_output_recover};
 use shekyl_types::{BlockHash, PrefixHash};
+use shekyl_units::AtomicUnits;
 
 /// Standard test seed; every test uses this unless it specifically
 /// exercises seed-divergence behavior.
@@ -38,77 +39,6 @@ const TEST_SEED: [u8; 32] = [7u8; 32];
 /// call. The actual value doesn't matter for receiver-side
 /// recovery — the recipient only sees the resulting ciphertext.
 const TEST_TX_KEY_SECRET: [u8; 32] = [11u8; 32];
-
-/// First claim index past the primary. V3.0 claims only index 0
-/// (`PRIMARY_CLAIM_INDEX_LE` in `shekyl_crypto_pq::output_claim`).
-const NON_PRIMARY_CLAIM_INDEX: u32 = 1;
-
-/// Spend-public bytes for an output paid to `D + m_i·G`.
-///
-/// `m_i` is `output_spend_offset_scalar`. The point is computed from this
-/// wallet's keys for the one test that pays to a non-primary index.
-/// `LocalKeys` does not store it.
-fn spend_pk_at_claim_index(keys: &LocalKeys, index: u32) -> [u8; 32] {
-    use curve25519_dalek::constants::ED25519_BASEPOINT_TABLE;
-    use curve25519_dalek::edwards::CompressedEdwardsY;
-    use shekyl_crypto_pq::output_claim::output_spend_offset_scalar;
-
-    let view_scalar = Zeroizing::new(Scalar::from_bytes_mod_order(
-        *keys.keys.view_sk.as_canonical_bytes(),
-    ));
-    let spend_public = CompressedEdwardsY(*keys.keys.spend_pk.as_canonical_bytes())
-        .decompress()
-        .expect("spend_pk from account_from_seed decompresses");
-    let offset = output_spend_offset_scalar(&view_scalar, &index.to_le_bytes());
-    (spend_public + (&offset * ED25519_BASEPOINT_TABLE))
-        .compress()
-        .to_bytes()
-}
-
-/// Build a synthetic on-chain output paid to the wallet's primary
-/// address, packaged as the `OutputDetectionInput` shape the trait
-/// surface consumes.
-///
-/// Returns `(input, expected_amount)` so tests can compare the
-/// recovered amount.
-fn build_paid_to_self(
-    keys: &LocalKeys,
-    output_index: u64,
-    amount: u64,
-    tx_hash: [u8; 32],
-) -> (OutputDetectionInput, u64) {
-    use crate::engine::traits::key::ViewTag;
-    use shekyl_crypto_pq::kem::HybridCiphertext;
-
-    let constructed = construct_output(
-        shekyl_crypto_pq::TxKey::seeded(TEST_TX_KEY_SECRET)
-            .output_positions(usize::try_from(output_index).unwrap() + 1)
-            .at(output_index)
-            .unwrap(),
-        &keys.keys.x25519_pk,
-        &keys.keys.ml_kem_ek,
-        keys.keys.spend_pk.as_canonical_bytes(),
-        amount,
-    )
-    .expect("construct_output succeeds for self-paid synthetic output");
-
-    let input = OutputDetectionInput {
-        ciphertext: HybridCiphertext {
-            x25519: constructed.kem_ciphertext_x25519,
-            ml_kem: constructed.kem_ciphertext_ml_kem.clone(),
-        },
-        output_key: constructed.output_key,
-        commitment: constructed.commitment,
-        view_tag: ViewTag([constructed.view_tag_prefilter]),
-        enc_amount: constructed.enc_amount_bytes(),
-        amount_tag_on_chain: constructed.amount_tag(),
-        enc_label: constructed.enc_label_bytes(),
-        label_tag_on_chain: constructed.label_tag(),
-        output_index,
-        tx_hash: shekyl_types::TxHash::from_bytes(tx_hash),
-    };
-    (input, amount)
-}
 
 // ─────────────────────────────────────────────────────────────────
 // M3c-via-C inline test fixtures
@@ -181,8 +111,8 @@ fn make_recipient_output_info(
 
 /// Compute the Ed25519 key image `L = I * x` for the verifier's
 /// public input. Mirrors `shekyl_crypto_pq::output::compute_output_key_image`
-/// without going through `OutputClaim` so the test can assemble
-/// the verifier inputs directly from the engine bundle.
+/// so the test can assemble the verifier inputs directly from the
+/// engine bundle.
 fn compute_test_key_image(output_key: [u8; 32], spend_key_x: [u8; 32]) -> [u8; 32] {
     let i_point = shekyl_curve_generators::biased_hash_to_point(output_key);
     let x_scalar =
@@ -203,125 +133,6 @@ fn account_public_address_returns_cached_material() {
     let addr2 = keys.account_public_address();
     assert_eq!(addr.classical_address_bytes, addr2.classical_address_bytes);
     assert_eq!(addr.pqc_public_key, addr2.pqc_public_key);
-}
-
-#[tokio::test]
-async fn try_claim_output_happy_path_for_primary_address() {
-    let keys = LocalKeys::from_test_seed(TEST_SEED);
-    let (input, expected_amount) = build_paid_to_self(&keys, 0, 12345, [3u8; 32]);
-
-    let result = keys
-        .try_claim_output(&input)
-        .await
-        .expect("real impl returns Ok on a self-paid output");
-
-    match result {
-        OutputClaimResult::Mine(claim) => {
-            assert_eq!(
-                claim.amount_atomic_units,
-                AtomicUnits::from_raw(expected_amount)
-            );
-            assert_ne!(claim.key_image.as_bytes(), &[0u8; 32]);
-        }
-        _ => panic!("OutputClaimResult::Mine expected for self-paid output"),
-    }
-}
-
-#[tokio::test]
-async fn try_claim_output_handle_is_deterministic() {
-    let keys = LocalKeys::from_test_seed(TEST_SEED);
-    let (input, _) = build_paid_to_self(&keys, 0, 12345, [3u8; 32]);
-
-    let handle_1 = match keys.try_claim_output(&input).await.unwrap() {
-        OutputClaimResult::Mine(c) => c.handle,
-        _ => unreachable!(),
-    };
-    let handle_2 = match keys.try_claim_output(&input).await.unwrap() {
-        OutputClaimResult::Mine(c) => c.handle,
-        _ => unreachable!(),
-    };
-    assert_eq!(
-        handle_1, handle_2,
-        "deterministic-handle pathway: same input must produce same handle"
-    );
-}
-
-#[tokio::test]
-async fn try_claim_output_different_tx_hash_yields_different_handle() {
-    // The handle is keyed on (view_secret, tx_hash, output_index);
-    // varying tx_hash must vary the handle.
-    let keys = LocalKeys::from_test_seed(TEST_SEED);
-    let (input_a, _) = build_paid_to_self(&keys, 0, 12345, [1u8; 32]);
-    let (input_b, _) = build_paid_to_self(&keys, 0, 12345, [2u8; 32]);
-
-    let handle_a = match keys.try_claim_output(&input_a).await.unwrap() {
-        OutputClaimResult::Mine(c) => c.handle,
-        _ => unreachable!(),
-    };
-    let handle_b = match keys.try_claim_output(&input_b).await.unwrap() {
-        OutputClaimResult::Mine(c) => c.handle,
-        _ => unreachable!(),
-    };
-    assert_ne!(handle_a, handle_b);
-}
-
-#[tokio::test]
-async fn try_claim_output_for_other_wallet_returns_not_mine() {
-    // Build a `LocalKeys` from one seed; receive a payment built
-    // for a wallet derived from a different seed. The view-tag
-    // pre-filter rejects the output cheaply; trait surface
-    // surfaces as `NotMine`.
-    let receiver_keys = LocalKeys::from_test_seed(TEST_SEED);
-    let other_keys = LocalKeys::from_test_seed([99u8; 32]);
-
-    let (input_for_other, _) = build_paid_to_self(&other_keys, 0, 12345, [3u8; 32]);
-
-    let result = receiver_keys
-        .try_claim_output(&input_for_other)
-        .await
-        .unwrap();
-    assert!(matches!(result, OutputClaimResult::NotMine));
-}
-
-#[tokio::test]
-async fn try_claim_output_for_derived_spend_point_returns_not_mine() {
-    // FA-2: outputs paid to `D + m_i*G` for `i ≠ 0` (not bare `D`)
-    // surface as `NotMine` — V3.0 claims only the primary address.
-    let keys = LocalKeys::from_test_seed(TEST_SEED);
-    let derived_spend_pk = spend_pk_at_claim_index(&keys, NON_PRIMARY_CLAIM_INDEX);
-
-    let constructed = construct_output(
-        shekyl_crypto_pq::TxKey::seeded(TEST_TX_KEY_SECRET)
-            .output_positions(1)
-            .at(0)
-            .unwrap(),
-        &keys.keys.x25519_pk,
-        &keys.keys.ml_kem_ek,
-        &derived_spend_pk,
-        999,
-    )
-    .expect("construct_output succeeds against derived spend pk");
-
-    use crate::engine::traits::key::ViewTag;
-    use shekyl_crypto_pq::kem::HybridCiphertext;
-    let input = OutputDetectionInput {
-        ciphertext: HybridCiphertext {
-            x25519: constructed.kem_ciphertext_x25519,
-            ml_kem: constructed.kem_ciphertext_ml_kem.clone(),
-        },
-        output_key: constructed.output_key,
-        commitment: constructed.commitment,
-        view_tag: ViewTag([constructed.view_tag_prefilter]),
-        enc_amount: constructed.enc_amount_bytes(),
-        amount_tag_on_chain: constructed.amount_tag(),
-        enc_label: constructed.enc_label_bytes(),
-        label_tag_on_chain: constructed.label_tag(),
-        output_index: 0,
-        tx_hash: shekyl_types::TxHash::from_bytes([0u8; 32]),
-    };
-
-    let result = keys.try_claim_output(&input).await.unwrap();
-    assert!(matches!(result, OutputClaimResult::NotMine));
 }
 
 /// Smoke test for `derive_primary_source_secrets_bundle` (M3b D1 Layer 2):
