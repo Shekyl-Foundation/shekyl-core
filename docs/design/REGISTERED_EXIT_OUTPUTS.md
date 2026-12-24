@@ -86,7 +86,13 @@ As in #1908, which pinned Chain L at its own commit (`eed474564f`), the
 chain forge lane forges both from this branch and the PR pins their new
 digests. §7's "after the DRS lane's PR" becomes "from its branch". The
 small chain, the producer plan, the bond-post vector and the bench
-corpora are in-tree and regenerate in the PR.
+corpora are in-tree and regenerate in the PR. The shard-fill chain holds
+no join (`plans/shard-fill.toml`) and parses unchanged; whether the
+schema bump moves the store digest its trace carries is checked in the
+build. Crypto Audit's #2031 (the transaction key from a seed) re-forges
+every chain too, so the two PRs agree an order with that lane and the
+chain forge lane, and the chains are forged at most twice, once if a
+branch holds both.
 
 **REO-D6: a release key is used once.** The release key is per slot
 (`derive_release_tx_key_seed(master_seed, net, p_slot)`). Consensus
