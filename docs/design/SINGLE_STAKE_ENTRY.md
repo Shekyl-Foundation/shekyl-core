@@ -167,8 +167,8 @@ of the wallet's personas.
 Amended by the staking service round (Rick, 2026-12-23;
 [`STAKING_SERVICE.md`](STAKING_SERVICE.md) STS-Q12): the service posts
 the Release to exit keys the bond post registered, and the drain is the
-wallet's, from those keys, at an attended open. Whether the last claim
-goes before the Release is its STS-Q14, open. Not built.
+wallet's, from those keys, at an attended open. The service makes
+every owed claim before the Release (its STS-Q14). Not built.
 
 The persisted stop comes before the shutdown. `unstake` still withdraws an
 unsigned plan (BD §3.6) and still answers `-29515` for a signed post.

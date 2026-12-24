@@ -62,8 +62,8 @@ The table has 20 staking items and the wallet's six ownership packages. Four are
 | **Owners, package 4:** the curve tree on its own thread | `OW-R5`, `OW-R2`, `OW-R3` | Wallet lane | Package 2 |
 | **Owners, package 5:** the pending-tx owner with the submit driver | `OW-R5` | Wallet lane | Package 4 |
 | **Owners, package 6:** the engine lock goes. `shekyl-wallet-rpc` holds actor handles, the GUI converts in a paired pull request, and the CI gate lands | `OW-R5` | Wallet lane; GUI sync lane for the paired pull request | Package 5 |
-| **The staking service:** staking runs in its own service under its own account, and the wallet no longer stays open to stake. It supersedes the two per-user rows this table had (the macOS agent and the Windows task; held under STS-Q2, then superseded). Its build order is proposed, not ruled (`STAKING_SERVICE.md` §8) | `STAKING_SERVICE.md` STS-Q1, ruled 2026-12-23: in alpha.14, after the owners packages | Staking service lane | Package 6; STS-Q3, STS-Q11, STS-Q14 and STS-Q15 |
-| **Consensus:** the bond post registers a hash of the release's two output keys, and a release that pays any others is refused. Chain L is forged again | `STAKING_SERVICE.md` STS-Q12, ruled 2026-12-23; the design is proposed (§7) | Not assigned | Its design (`STAKING_SERVICE.md` §7) being ruled; its own PR |
+| **The staking service:** staking runs in its own service under its own account, and the wallet no longer stays open to stake. It supersedes the two per-user rows this table had (the macOS agent and the Windows task; held under STS-Q2, then superseded). Its build order is proposed, not ruled (`STAKING_SERVICE.md` §8) | `STAKING_SERVICE.md` STS-Q1, ruled 2026-12-23: in alpha.14, after the owners packages | Staking service lane | Package 6; STS-Q3 and STS-Q11 |
+| **Consensus:** the bond post registers a hash of the release's two output keys, and a release that pays any others is refused. Chain L is forged again | `STAKING_SERVICE.md` STS-Q12, ruled 2026-12-23; the design is proposed (§7) | DRS lane; the chain forge lane forges Chain L after its PR | The staking service lane's slice 1 (the exit and control derivations); the DRS lane's own design round on §7 (rule 126) |
 | Record edits: `MARKET_STAKE_ENTRY.md` §7’s document sweep, with the build. The fee tier, the wipe, the restake closure and their FOLLOWUPS rows were recorded on 2026-12-16 | SL-D13 | The market stake record | The build |
 
 Two alpha.13 bugs blocked staking. Both are fixed on `dev`:
@@ -85,7 +85,7 @@ Four rounds still have unruled questions, and staking is not complete until each
 | Question | Where it stands | Why staking needs it | Owner |
 | --- | --- | --- | --- |
 | **SV-Q7: the gap after the old persona's onion drops** | Proposed, not ruled | Every restake passes through it | `SINGLE_STAKE_ENTRY.md` |
-| **The staking service: STS-Q3, STS-Q11, STS-Q14, STS-Q15 and the design of the registered exit outputs** | Open; eleven of its questions ruled 2026-12-23. SWR-Q5 is answered by its STS-Q8 | The service is how staking is implemented (STS-Q1). These decide whether a claim stays a spend, the binary's name, the last claim, the exit of a fully slashed persona and the consensus change | `STAKING_SERVICE.md` |
+| **The staking service: STS-Q3, STS-Q11 and the design of the registered exit outputs** | Open; fourteen of its sixteen questions ruled 2026-12-23. SWR-Q5 is answered by its STS-Q8 | The service is how staking is implemented (STS-Q1). These decide whether a claim stays a spend, the binary's name and words, and the consensus change | `STAKING_SERVICE.md` |
 | **Bond sizing (`ABS-`)** | Open, Round 0; reopened 2026-12-16 | The market bond a user is quoted and the exclusive bound for funding cover | `ARCHIVAL_BOND_SIZING.md` |
 | **Exit readiness view** | Needs a wire ruling | Nothing on the wire tells a stopped persona when CEN-J16 will admit its release | `SINGLE_STAKE_ENTRY.md` (FOLLOWUPS) |
 
@@ -127,7 +127,7 @@ flowchart TB
     direction LR
     svq7["SV-Q7<br/>gap after A's onion drops"]
     exitview["Exit readiness<br/>wire ruling for CEN-J16"]
-    sts["Staking service round<br/>STS-Q3, Q11, Q14, Q15, exit outputs"]
+    sts["Staking service round<br/>STS-Q3, STS-Q11, exit outputs"]
   end
   subgraph wallet["Wallet"]
     direction LR

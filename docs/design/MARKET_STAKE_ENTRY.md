@@ -561,8 +561,12 @@ A further amendment is ruled and not built (Rick, 2026-12-23;
 registers a hash of the release's two output keys, the release pays
 those keys and no others, and the exit drain is sent by the wallet from
 them. Its design is proposed and not ruled (§7 there), and it is a
-consensus change with its own PR. The first build condition below, a claim after the release that
-spends the release's outputs, is that round's STS-Q14, open.
+consensus change with its own PR. The first build condition below, a
+claim after the release that spends the release's outputs, leaves the
+code: the service makes every owed claim before the release, and the
+consensus rule that admits a backlog claim is unchanged (STS-Q14). A
+fully slashed persona is stopped by the service, and its pair goes to
+the exit keys (STS-Q15).
 
 **One funding and one drain per persona.** The only drain is the
 automatic one at exit, because repeated drains form a cluster. The build
