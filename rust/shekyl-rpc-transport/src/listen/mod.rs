@@ -23,29 +23,11 @@
 //! notation (`[::1]` and `::1` name the same interface); anything else is not
 //! a literal.
 //!
-//! On Unix the socket bind every listener shares (`bind_owner_only_socket`)
-//! lives beside this classifier and is re-exported here, so a listener names
-//! one module for both.
+//! The Unix socket bind every listener shares is `shekyl-owner-socket`'s
+//! (`bind_owner_only_socket`).
 
 use std::fmt;
 use std::net::{IpAddr, SocketAddr};
-
-/// How long a start waits for the server at a socket file to accept its
-/// probe, and how long it waits to take the directory while another start
-/// holds it.
-#[cfg(unix)]
-pub const SOCKET_PROBE_BOUND: std::time::Duration = std::time::Duration::from_secs(2);
-
-#[cfg(unix)]
-mod socket;
-
-#[cfg(unix)]
-pub use shekyl_os_account::directory::AccountAloneFault;
-#[cfg(unix)]
-pub use socket::{
-    bind_owner_only_socket, Cleared, ListenerLine, OwnerOnlyListener, OwnerSocketRefusal,
-    SocketRefusal, OWNER_ONLY_SOCKET_MODE,
-};
 
 /// What a TCP listen address is, under RT-1/RT-2.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

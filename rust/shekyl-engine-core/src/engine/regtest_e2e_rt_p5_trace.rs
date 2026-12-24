@@ -74,7 +74,7 @@ impl CountingProxy {
             .path()
             .expect("a test target names its socket")
             .to_owned();
-        let listener = shekyl_rpc_transport::listen::bind_owner_only_socket(&socket)
+        let listener = shekyl_owner_socket::bind_owner_only_socket(&socket)
             .expect("bind the proxy")
             .into_std();
         listener.set_nonblocking(false).expect("a blocking accept");

@@ -22,7 +22,9 @@
 //!   share that shrinks closes nothing, so the bound is the largest share
 //!   in force since the account was last empty;
 //! - a delivered message is exactly what it declared, and its drop
-//!   releases exactly that;
+//!   releases exactly that, whatever padding its last cell carried; a cell
+//!   is refused for carrying more than its message owes only when it is
+//!   not the last;
 //! - a request is taken exactly when its command has room in the table
 //!   and its id is free, so no command ever has more awaiting replies than
 //!   its own figure, and one at its figure takes nothing from another;
@@ -38,8 +40,12 @@ use std::time::Duration;
 use libfuzzer_sys::fuzz_target;
 use shekyl_link::{
     Cap, CapRule, CapsInForce, Charge, Close, Command, CommandRow, CommandTable, Declared,
-    Entitlement, Event, Kind, MessageId, Received, Receiver, RequestRefused, CELL_HEADER_LEN,
+    Entitlement, Event, Flags, Kind, MessageId, Received, Receiver, RequestRefused,
+    CELL_HEADER_LEN,
 };
+
+/// Where a cell's flag byte is: after its two-byte length.
+const FLAGS_AT: usize = 2;
 
 const fn cap(bytes: u32) -> Cap {
     Cap::new(Declared::new(bytes))
@@ -216,6 +222,11 @@ impl Rig {
                     stream = &stream[consumed..];
                 }
                 Err(cause) => {
+                    // Padding is a last cell's alone: only a cell without
+                    // `LAST` is ever refused for carrying too much.
+                    if matches!(cause, Close::PastDeclared { .. }) && self.closed.is_none() {
+                        assert_eq!(stream[FLAGS_AT] & Flags::LAST.bits(), 0);
+                    }
                     self.close(cause);
                     return;
                 }

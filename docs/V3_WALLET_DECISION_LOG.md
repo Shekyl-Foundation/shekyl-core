@@ -266,7 +266,7 @@ not their containment the way it is for a socket on a BSD-derived system.
 
 **Decision.** Every Unix socket listener — the wallet RPC server, the
 daemon's owner socket, the daemon's console leg and the RPC tunnel — binds
-through one function, `shekyl_rpc_transport::listen::bind_owner_only_socket`.
+through one function, `shekyl_owner_socket::bind_owner_only_socket`.
 In order: the socket's directory must be this account's alone; what is at the
 path must be nothing, or a socket this account owns whose server is gone
 (the listeners' shared replace decision); then the socket is created and

@@ -462,13 +462,13 @@ fn answer(status: StatusCode, text: &str) -> Response<Full<Bytes>> {
 
 /// A socket at `path`, in a directory only this account can enter (R0
 /// §1.1's construction), bound through the listeners' shared bind
-/// (`shekyl_rpc_transport::listen::bind_owner_only_socket`): 0600 from
+/// (`shekyl_owner_socket::bind_owner_only_socket`): 0600 from
 /// before it listens. A socket there that a tunnel answers on, or one whose
 /// server cannot be shown gone, is not taken over; one left by a stopped
 /// tunnel (the connection refused) is replaced.
 #[cfg(unix)]
 fn bind_socket(path: &std::path::Path) -> Result<tokio::net::UnixListener, String> {
-    use shekyl_rpc_transport::listen::{bind_owner_only_socket, ListenerLine};
+    use shekyl_owner_socket::{bind_owner_only_socket, ListenerLine};
     let directory = path
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
