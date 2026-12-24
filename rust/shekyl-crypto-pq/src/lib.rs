@@ -60,6 +60,7 @@ mod coinbase;
 pub mod derivation;
 mod encrypted_output_field;
 pub mod error;
+pub mod exit_outputs;
 pub mod fn_dsa_hybrid;
 pub mod handle;
 pub mod held_key_image;

@@ -596,13 +596,39 @@ impl FoldStop {
 
 /// The state an adversary is priced at: a year's first block.
 #[derive(Debug, Clone, Copy)]
-struct Snapshot {
+pub(crate) struct Snapshot {
     year: u64,
     median: u64,
     generated: u64,
     volume: TxVolume,
     burn_pct: u64,
     economy_tx: OrdinaryTx,
+}
+
+impl Snapshot {
+    pub(crate) fn at(year: u64, seen: &BlockSeen<'_, '_>, params: &SimParams) -> Self {
+        let priced = seen.priced;
+        // Use the relay floor in both arms. The flat control has an
+        // admission rate but no Economy rung for an ordinary send.
+        let at = &priced.fee_point;
+        let economy_tx = params
+            .fee
+            .rung_tx(FeePriority::Economy, at)
+            .unwrap_or_else(|| {
+                let fee =
+                    crate::burden::ordinary_tx_fee(at.chain_leaves, params.fee.admission_rate(at))
+                        .expect("the flat admission rate prices an ordinary body");
+                crate::fee_model::tx_paying(fee, at)
+            });
+        Self {
+            year,
+            median: priced.medians.effective_median.to_raw(),
+            generated: priced.fee_point.already_generated,
+            volume: priced.volume,
+            burn_pct: priced.burn_pct,
+            economy_tx,
+        }
+    }
 }
 
 /// One year's sums as the probe takes them.
@@ -750,17 +776,7 @@ impl FoldProbe for EconomyProbe<'_> {
         let economic = params.economic();
         let year = seen.block / self.blocks_per_year + 1;
         if seen.block.is_multiple_of(self.blocks_per_year) && ADVERSARY_YEARS.contains(&year) {
-            self.snapshots.push(Snapshot {
-                year,
-                median: priced.medians.effective_median.to_raw(),
-                generated: priced.fee_point.already_generated,
-                volume: priced.volume,
-                burn_pct: priced.burn_pct,
-                economy_tx: params
-                    .fee
-                    .rung_tx(FeePriority::Economy, &priced.fee_point)
-                    .expect("every arm prices the Economy rung"),
-            });
+            self.snapshots.push(Snapshot::at(year, seen, params));
         }
         let filled = &priced.filled;
         let paid = &priced.paid;
@@ -941,7 +957,11 @@ fn years_from(
 /// The adversaries priced at each snapshot, on `params`' destination and
 /// burn, against production's deferred penalty.
 #[allow(clippy::cast_precision_loss)]
-fn adversaries(snapshots: &[Snapshot], aggs: &[A1YearAgg], params: &SimParams) -> Vec<Adversaries> {
+pub(crate) fn adversaries(
+    snapshots: &[Snapshot],
+    aggs: &[A1YearAgg],
+    params: &SimParams,
+) -> Vec<Adversaries> {
     let economic = params.economic();
     let destination = params.economy.penalty;
     let blocks = BLOCK_WEIGHT_LONG_TERM_WINDOW / 2 + 1;

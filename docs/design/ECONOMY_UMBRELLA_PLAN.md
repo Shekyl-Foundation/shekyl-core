@@ -305,8 +305,9 @@ whole plausible range of S (a review recommendation).
 
 Graded at EUP-4 against the design curve, both fee arms, every scenario.
 The instruments in `--eup4` print measures and leave grading to Rick
-([EUP-4 prep 2](ECONOMICS_SIM_PRODUCTION_REBASE.md) §5.32). The new
-joint reading for goal 6 still needs instrumentation. Rick ratified
+([EUP-4 prep 2](ECONOMICS_SIM_PRODUCTION_REBASE.md) §5.32). The manual
+[`--goal6` reading](ECONOMICS_SIM_PRODUCTION_REBASE.md#546-goal-6-yearly-readings)
+follows a single history through the full horizon. Rick ratified
 the original set on 2026-11-13 and restated goal 6 on 2026-12-22.
 Keep April's figures where they still apply. New thresholds remain
 **PROPOSED** until Rick ratifies them before the run. Where a target
@@ -363,14 +364,19 @@ the two annual target inputs. The **security budget target** and
 leave the budget comparisons ungraded until Rick sets the targets.
 No example from the budget tables supplies a default.
 
-**Owner for all three gaps — assessment-run preparation (economics sim
-lane).** First capacity crossing cannot establish sustained service.
-Record offered and carried demand every year. Extend the year-one
-ordinary Standard send comparison to every year at that year's weight
-and fee. Build the joint goal 6 instrument matching those readings to
-income, market coverage, recovery and incentives on the same histories.
-Follow §4.1 for incomplete horizons. None of these three instruments
-is complete.
+**Yearly measures, 2026-12-24.** First capacity crossing cannot establish
+sustained service. The manual instrument joins offered and carried
+demand, the ordinary Standard send, both incomes, the market, release
+recovery and incentive measures for each completed year. It holds the
+ratified year-one fee ceiling fixed and reports both the mean fee paid
+on carried Standard sends and the closing quote at that year's depth.
+See §4.1 for incomplete horizons.
+
+**Remaining work for the economics sim lane.** At fixed pair count,
+balanced placement gives an **upper bound on the minimum and margin**.
+The count below three describes that placement only. Entry policy on
+free entry must measure actual placement at each age before grading.
+Assessment-run preparation owns the joint run across histories.
 
 **Report without grading** each year's staker earnings in SKL per
 GB-year after on-chain staking fees and each leg's share of total payout.

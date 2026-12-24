@@ -186,7 +186,7 @@ SITES: dict[tuple[str, str], tuple[str, int, str]] = {
         "never a signing nonce. Made only by IntentSeed::rerandomization_seed, per input in "
         "the intent's input order, by HKDF under shekyl/multisig-intent-rerandomize-v1 from "
         "the intent's group-secret seed (PQC_MULTISIG.md §9.5); no caller passes one in"),
-    ("shekyl-crypto-pq/src/output.rs", "construct_output_with_label_plaintext"): (
+    ("shekyl-crypto-pq/src/output.rs", "solo_output_ahead"): (
         "G1", 1, "the output's ML-DSA seed, derived from the transaction secret's shared secret"),
     ("shekyl-crypto-pq/src/output.rs", "keygen_from_seed_bytes"): (
         "G1", 1, "ML-DSA keygen from an output's derived seed"),

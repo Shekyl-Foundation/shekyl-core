@@ -3,6 +3,7 @@
 // All rights reserved.
 // BSD-3-Clause
 
+use super::label::{family_avoids_principal_labels, family_is_prefix_free, PRINCIPAL_LABELS};
 use super::*;
 
 const MASTER: [u8; MASTER_SEED_BYTES] = [0x33u8; MASTER_SEED_BYTES];
@@ -98,11 +99,12 @@ fn wrong_label_yields_different_key() {
         "distinct labels must give distinct seeds"
     );
 
-    // A one-byte label perturbation must also diverge.
-    let mut tweaked = ARCHIVAL_P_ACCOUNT_SIGN_INFO.to_vec();
+    // A one-byte label perturbation must also diverge. The bytes are not a
+    // family row; production expansion cannot take them.
+    let mut tweaked = ARCHIVAL_P_ACCOUNT_SIGN_INFO.info().to_vec();
     let last = tweaked.len() - 1;
     tweaked[last] ^= 0x01;
-    let perturbed = p_expand_32(&MASTER, Network::Mainnet, &tweaked, 0);
+    let perturbed = expand_info::<SEED_LABEL_BYTES>(&MASTER, Network::Mainnet, &tweaked, 0);
     assert_ne!(
         account.as_slice(),
         perturbed.as_slice(),
@@ -236,11 +238,38 @@ fn receipt_key_shares_no_seed_with_its_siblings() {
     assert_ne!(&receipt_ed_pk, k.spend_pk.as_canonical_bytes());
 }
 
+/// The family is one list. A label outside it is not expanded, and no row is
+/// a prefix of another or of a principal-path label.
+#[test]
+fn labels_are_prefix_free_hyphenated_and_versioned() {
+    assert!(!ARCHIVAL_P_LABELS.is_empty(), "the family has no rows");
+    assert!(family_is_prefix_free());
+    assert!(family_avoids_principal_labels());
+    for label in ARCHIVAL_P_LABELS {
+        let info = label.info();
+        let text = String::from_utf8_lossy(info);
+        assert!(info.ends_with(b"-v1"), "{text}");
+        assert!(info.starts_with(b"shekyl-archival-p-"), "{text}");
+        assert!(
+            info.iter()
+                .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || *byte == b'-'),
+            "{text}: the family is lower-case, digits and hyphens"
+        );
+        for principal in PRINCIPAL_LABELS {
+            assert_ne!(info, *principal, "{text} reuses a principal label");
+            assert!(
+                !info.starts_with(principal) && !principal.starts_with(info),
+                "{text} shares a prefix with a principal label"
+            );
+        }
+    }
+}
+
 /// The frozen info-string layout: `LABEL ‖ 0x00 ‖ p_slot_le32`.
 #[test]
 fn info_string_layout_is_frozen() {
-    let info = p_info(ARCHIVAL_P_SPEND_INFO, 0x0403_0201);
-    let mut expected = ARCHIVAL_P_SPEND_INFO.to_vec();
+    let info = p_info(ARCHIVAL_P_SPEND_INFO.info(), 0x0403_0201);
+    let mut expected = ARCHIVAL_P_SPEND_INFO.info().to_vec();
     expected.push(0x00);
     expected.extend_from_slice(&[0x01, 0x02, 0x03, 0x04]);
     assert_eq!(info, expected);

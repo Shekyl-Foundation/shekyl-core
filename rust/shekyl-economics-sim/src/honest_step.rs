@@ -25,7 +25,8 @@ use crate::stage2::{a1_year_aggs_probed, BlockSeen, FoldProbe};
 use crate::step_response::{step_scenario, TRACE_AFTER};
 use crate::window_stuffer::{ratio_at, scaled, years_through};
 
-/// The up edge of the declared step.
+/// Movement of the release multiplier after a change in scheduled demand.
+#[derive(Serialize)]
 pub(crate) struct StepRead {
     /// `M_r` over the window before the edge, and over the trace's last window.
     pub(crate) before: f64,
@@ -122,9 +123,18 @@ pub(crate) fn lower_median(counts: &BTreeMap<u64, u64>, blocks: u64) -> u64 {
     0
 }
 
-struct Sample {
+pub(crate) struct Sample {
     m_r: u64,
     ratio: u64,
+}
+
+impl Sample {
+    pub(crate) fn at(seen: &BlockSeen<'_, '_>, params: &SimParams) -> Self {
+        Self {
+            m_r: release_multiplier_at(seen, params),
+            ratio: ratio_at(seen, params),
+        }
+    }
 }
 
 struct StepProbe<'p> {
@@ -142,13 +152,8 @@ struct StepProbe<'p> {
 impl FoldProbe for StepProbe<'_> {
     fn seen(&mut self, seen: &BlockSeen<'_, '_>) {
         if self.trace.contains(&seen.block) {
-            self.samples.insert(
-                seen.block,
-                Sample {
-                    m_r: release_multiplier_at(seen, self.params),
-                    ratio: ratio_at(seen, self.params),
-                },
-            );
+            self.samples
+                .insert(seen.block, Sample::at(seen, self.params));
         }
         if self.counted.contains(&seen.block) {
             let ratio = ratio_at(seen, self.params);
@@ -181,7 +186,7 @@ fn covers_ninety_five(value: u64, old: u64, new: u64) -> bool {
 
 /// The up edge's window means, and the blocks until the rolling mean covers
 /// 95 % of the move from the first to the last. `None` when they are equal.
-fn settle_up(samples: &BTreeMap<u64, Sample>, edge: u64) -> StepRead {
+pub(crate) fn settle_up(samples: &BTreeMap<u64, Sample>, edge: u64) -> StepRead {
     let before_m = window_mean(samples, edge, |s| s.m_r);
     let after_m = window_mean(samples, edge + TRACE_AFTER, |s| s.m_r);
     let resting = window_mean(samples, edge, |s| s.ratio);
