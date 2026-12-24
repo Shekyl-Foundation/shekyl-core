@@ -425,6 +425,11 @@ it. When it looks again is read off the seam's own refusal:
   the set of stops is unchanged, so a new stop is read on the next tick;
 - a slash through the last-served epoch still settling, a confirming bond
   post, a syncing daemon, or a raced record: the next advance;
+- the stop's last passes not yet recorded (`LastPassesInFlight`), or no tip
+  saved for where its serving ended (`ServingEndNotRecorded`): the next
+  advance. Before it reads readiness the leg saves that tip for each stop
+  whose host is down, from a synchronized node, once
+  (`SINGLE_STAKE_ENTRY.md` §4.3);
 - a user pending-post operation in flight: the leg yields, checked inside
   the seal's critical section (`ReleaseRequestError::ForegroundHold`), as
   leg 3 does;

@@ -132,6 +132,42 @@ continuous storage.
 - Set only on **demonstrated response** this epoch — not "bonded and never failed."
 - Challenge metadata stays **gate-2-internal** — not in this contract.
 
+#### Readers of a recorded pass
+
+A pass is recorded when a block admits its bundle, up to `W₂`
+(`SettlementSchedule::challenge_response_blocks`) blocks after the draw's own
+block. The record is the `passed` flag on an issued draw: an economy draw
+(`IndexedDraw.state.passed`) or a support draw (`SupportIssue.passed`). Three
+functions read it, and nothing else on the consensus surface does:
+
+| Reader | Reads | Called from | What it decides |
+|---|---|---|---|
+| `settle_pair` (`shekyl-archival-retention/src/settlement_select.rs`) | The three beacon-selected draws of one `(persona, shard, epoch)`, after the fold keeps only draws the persona held the shard for at issuance (`slash.rs`, `counted`) | The settlement fold, `shekyl-chain-rules/src/archival/slash.rs` | That pair's settlement row: `Served` or `Missed` |
+| `settle_support` (`shekyl-archival-retention/src/support_draw.rs`) | One tree's support draws of an epoch, through `settle_pair` | The same fold | That tree's support row |
+| `release_last_served` (`shekyl-chain-rules/src/rules/tx_bond.rs`) | Every recorded pass of one persona over the cooldown window, on a shard its record holds now, or any support pass for a tree | CEN-J16 at block connect and in the pool, and the daemon's claim source for the wallet | The cooldown anchor of that persona's own `Release` |
+
+Each reads the passes of one persona and decides something for that persona
+only. Draw issuance, the work total and the slash schedule read no pass. The
+store and its codec carry the flag and judge nothing from it. The chain
+forge, the simulators and the tests' draw helper read it outside production.
+
+**What a pass that is never counted changes for others.** A `Served` row is
+an input to the epoch's gather (`shekyl-chain-rules/src/archival/close.rs`):
+it puts the persona in that epoch's `Σwork` and in the co-holder count behind
+`R_market`. A `Release` that connects before a pass is recorded leaves the
+record holding no shard, so the fold of that epoch counts no draw for it and
+writes no `Served` row (`release_cooldown.rs`, "What the anchor cannot see").
+The persona is then absent from that epoch's `Σwork`, and every other
+claimant's share of the epoch is larger by it, never smaller. No other
+persona's row, slash or cooldown reads it. A tree's support row is no input
+to the gather: it feeds only that tree's own support failure, which a
+released record no longer answers for.
+
+**The anchor and the row count differently.** `release_last_served` counts any
+recorded pass on a held shard. The row counts only the three selected draws.
+A persona whose one recorded pass is not among the selected three has a
+cooldown anchor in an epoch that settles `Missed`.
+
 ### 3.2 Shard registry (gate 2)
 
 ```text

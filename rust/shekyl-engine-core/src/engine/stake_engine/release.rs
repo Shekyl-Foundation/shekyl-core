@@ -33,13 +33,13 @@ use shekyl_archival_retention::bond_connect::MAX_BOND_BAD_INTERVALS;
 
 use shekyl_archival_retention::id::p_canonical_id_from_hybrid_pubkey;
 use shekyl_archival_retention::persona_shape::PERSONA_SPENDS;
-use shekyl_archival_retention::release_cooldown::release_cooldown_elapsed;
+use shekyl_archival_retention::release_cooldown::{last_passes_recorded, release_cooldown_elapsed};
 use shekyl_crypto_pq::signature::{HybridEd25519MlDsa, SignatureScheme as _};
 use shekyl_tx_builder::TreeContext;
 use shekyl_tx_weight::MIN_NON_COINBASE_OUTPUTS;
 use shekyl_units::AtomicUnits;
 
-use shekyl_types::{PCanonicalId, SigningPayloadHash};
+use shekyl_types::{BlockHeight, PCanonicalId, SigningPayloadHash};
 
 use crate::engine::bond_assembly::{BondAssemblyError, FundingInputContext, PBoundBytes};
 use crate::engine::emission_source::{ClaimSourceFor, ServeAnchor};
@@ -61,7 +61,9 @@ use super::types::*;
 /// - **One read view.** Every field comes from a single response, so
 ///   `bonded_total_atomic` and the cooldown anchor cannot straddle a block —
 ///   which would otherwise let readiness be computed on one view and the vin be
-///   built against another.
+///   built against another. The height the record was read at comes from it
+///   too, so the wait for the persona's last passes is judged on the view the
+///   cooldown anchor was read from.
 /// - **One persona.** The id travels with the facts, so a caller cannot pair
 ///   persona A's balance and anchors with persona B's handle. Field-by-field
 ///   assembly is what would allow that, and it is not available.
@@ -86,6 +88,16 @@ pub(crate) struct ReleaseRecordState {
     last_served: ServeAnchor,
     /// The settled epoch the daemon derived from its own tip.
     current_settlement_epoch: u64,
+    /// The block this record was read at: the response's own tip.
+    read_at: BlockHeight,
+    /// The tip the persona's serving ended at, from the wallet's saved stop.
+    /// `None` when the persona is not stopped or the tip is not read yet
+    /// (rule 43), and then no exit is ready.
+    ///
+    /// The one fact here that is not the daemon's. It is the wallet's own
+    /// record of when this persona stopped answering reads, and the exit
+    /// waits `L + W₂` blocks past it ([`last_passes_recorded`]).
+    served_until: Option<BlockHeight>,
 }
 
 impl ReleaseRecordState {
@@ -103,7 +115,16 @@ impl ReleaseRecordState {
     /// error. Both the record facts and `current_settlement_epoch` come from
     /// this one response, so the settled epoch a refusal quotes is the epoch
     /// the anchors were read against.
-    pub(crate) fn from_claim_source(fetched: &ClaimSourceFor) -> Option<Self> {
+    ///
+    /// `served_until` is the tip the persona's serving ended at, as the
+    /// wallet's stop recorded it; `None` when there is none. It is a required
+    /// operand so that no caller can build an exit's readiness without
+    /// saying when the persona stopped: a staking service that posts a
+    /// persona's `Release` passes its own record of the same fact.
+    pub(crate) fn from_claim_source(
+        fetched: &ClaimSourceFor,
+        served_until: Option<BlockHeight>,
+    ) -> Option<Self> {
         let source = fetched.source();
         let bond = source.bond.as_ref()?;
         Some(Self {
@@ -112,6 +133,8 @@ impl ReleaseRecordState {
             bad_interval_count: bond.bad_interval_count,
             last_served: bond.last_served,
             current_settlement_epoch: source.current_settled_epoch,
+            read_at: source.anchor().height,
+            served_until,
         })
     }
 
@@ -130,7 +153,8 @@ impl ReleaseRecordState {
     ///
     /// Mirrors the verify arm's record-state checks in the same order, using the
     /// same predicates, so a refusal here and a rejection there cannot disagree
-    /// about *why*.
+    /// about *why*. Then, last, the one wait that is not consensus's: the
+    /// persona's last passes (ruled 2026-12-23).
     pub(crate) fn ensure_exit_ready(&self) -> Result<(), ReleaseNotReady> {
         // FIRST, because it is first at the verifier: `NothingToRelease` is
         // checked before the interval log, the cooldown, or the watermark
@@ -165,9 +189,11 @@ impl ReleaseRecordState {
         // `ServedAt` match. That trades a wrong message for a missing check:
         // if the absent arm ever moved, the match would *skip* the predicate
         // instead of running it. The cooldown is also the settlement
-        // guarantee: with the L16 pin, every exit it admits connects after the
-        // block that folds the anchor epoch's slashes, so no watermark is
-        // read here (`release_cooldown` module docs).
+        // guarantee for the anchor it is given: with the L16 pin, every exit
+        // it admits connects after the block that folds the anchor epoch's
+        // slashes, so no watermark is read here (`release_cooldown` module
+        // docs). What it cannot see is a pass not recorded yet, which is the
+        // check after this one.
         // The refusals carry the anchor as read, so no branch here has to
         // restate what consensus does with `None`.
         if !release_cooldown_elapsed(
@@ -178,6 +204,36 @@ impl ReleaseRecordState {
             return Err(ReleaseNotReady::CooldownNotElapsed {
                 last_served: self.last_served,
                 current_settlement_epoch: self.current_settlement_epoch,
+            });
+        }
+
+        // LAST, and not consensus's: the chain would admit this exit. The
+        // anchor above counts recorded passes only, and a pass is recorded up
+        // to `W₂` blocks after its draw, so a persona that served a read
+        // shortly before it stopped can read as never having served. A
+        // `Release` sent then connects, and the pass it outran settles
+        // nothing. So the exit waits until every pass the persona signed is
+        // on the chain as of the block this record was read at; from there
+        // the anchor above is complete, and a pass it now counts refuses as
+        // `CooldownNotElapsed` on the next read.
+        //
+        // After the cooldown on purpose. Both are judged on one read, so
+        // their order changes no verdict, only which wait is named; and a
+        // record still inside its cooldown is the common case, which the
+        // release leg sleeps through to the next close.
+        let Some(served_until) = self.served_until else {
+            return Err(ReleaseNotReady::ServingEndNotRecorded);
+        };
+        if !last_passes_recorded(
+            served_until,
+            self.read_at,
+            // The process-latched schedule, as the settled epoch the daemon
+            // reported is checked against: a levered epoch has its own `W₂`.
+            shekyl_archival_retention::SettlementSchedule::effective(),
+        ) {
+            return Err(ReleaseNotReady::LastPassesInFlight {
+                served_until,
+                read_at: self.read_at,
             });
         }
 
