@@ -39,9 +39,7 @@ use std::time::{Duration, Instant};
 
 use shekyl_chain_rules::harness::fixture;
 use shekyl_chain_rules::{tx_form, RuleSet, TxSlot};
-use shekyl_levin::{
-    notify, NewTransactions, PortableMap, CAP_NEW_TRANSACTIONS, NOTIFY_NEW_TRANSACTIONS,
-};
+use shekyl_levin::{NewTransactions, PortableMap, CAP_NEW_TRANSACTIONS};
 
 use super::peer::{Claim, Dial, TestPeer};
 use super::*;
@@ -69,17 +67,12 @@ fn host(block: u8, n: u32) -> Ipv4Addr {
     Ipv4Addr::new(127, block, high, low)
 }
 
-/// One flood batch: as many of the rules' fixture spends as one message
-/// carries, each over its own key image (a batch that repeats a blob closes
-/// its session), all well formed and paying one atomic unit, so the owner
-/// refuses each for its fee and the session stays open.
+/// One flood batch, as a fluff notice's payload: as many of the rules'
+/// fixture spends as one message carries, each over its own key image (a
+/// batch that repeats a blob closes its session), all well formed and
+/// paying one atomic unit, so the owner refuses each for its fee and the
+/// session stays open. Returned with how many spends it carries.
 fn batch() -> (Vec<u8>, usize) {
-    let (body, count) = batch_body();
-    (notify(NOTIFY_NEW_TRANSACTIONS, &body), count)
-}
-
-/// [`batch`]'s notification body, and how many spends it carries.
-fn batch_body() -> (Vec<u8>, usize) {
     let spend = |k: u64| fixture::paying_fee(fixture::listed(fixture::point_at(k)), 1);
     let first = spend(1);
     assert!(
@@ -96,7 +89,6 @@ fn batch_body() -> (Vec<u8>, usize) {
         let body = NewTransactions {
             txs,
             padding: Vec::new(),
-            dandelionpp_fluff: true,
         }
         .store()
         .expect("encode a flood batch");
@@ -297,7 +289,7 @@ async fn phase(
 /// message under the cap.
 #[test]
 fn the_flood_batch_fits_one_message_and_its_spends_are_distinct() {
-    let (body, per_batch) = batch_body();
+    let (body, per_batch) = batch();
     let cap = usize::try_from(CAP_NEW_TRANSACTIONS).expect("the cap fits");
     assert!(body.len() <= cap, "{} bytes past the cap {cap}", body.len());
     let txs = NewTransactions::load(&body).expect("decodes").txs;
@@ -333,7 +325,7 @@ async fn dialed(daemon: &RegtestDaemon, p2p: u16, dial: Dial) -> TestPeer {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "BA-T48's live flood, a registered floor measurement run by hand (FLOOR_RUN_SHEET.md §10); requires SHEKYLD_BIN"]
 async fn a_flood_of_transactions_leaves_handshakes_and_timed_syncs_answered() {
-    let (frame, per_batch) = batch();
+    let (payload, per_batch) = batch();
     let serial = serial_lock().lock_owned().await;
     let p2p = RegtestDaemon::free_port();
     let daemon = RegtestDaemon::spawn(
@@ -369,7 +361,7 @@ async fn a_flood_of_transactions_leaves_handshakes_and_timed_syncs_answered() {
                 Dial {
                     from: host(1, n),
                     claim: Claim::Genesis,
-                    flood: Some(frame.clone()),
+                    flood: Some(payload.clone()),
                 },
             )
             .await,
@@ -413,7 +405,7 @@ async fn a_flood_of_transactions_leaves_handshakes_and_timed_syncs_answered() {
 
     eprintln!(
         "flood peers={FLOOD_PEERS} spends_per_batch={per_batch} batch_bytes={} phase_secs={}",
-        frame.len(),
+        payload.len(),
         PHASE.as_secs()
     );
     for read in [&behind, &synchronised, &idle] {

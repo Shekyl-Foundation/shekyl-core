@@ -11,5 +11,5 @@
   "check_command": "python3 docs/test_vectors/RPC_CHANNEL_NAMES_V1/generate.py --check",
   "derivation_version": "v1",
   "regeneration_command": "python3 docs/test_vectors/RPC_CHANNEL_NAMES_V1/generate.py",
-  "vectors_sha256_hex": "074d75a52ff5521cdbe381c3fa5afb75159427919b8396dc1a8e17f43b5d8ad8"
+  "vectors_sha256_hex": "699a0c308e81fc5dc0bd1bcae694a72ded17a705d00f58d3b2f36f31265c797a"
 }

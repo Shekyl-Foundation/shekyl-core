@@ -86,6 +86,9 @@ shekyl-rpc-transport = { path = "../shekyl-rpc-transport" }
 # caller's structural floor (the transport's 2 and 1), not Tokio's unset
 # defaults. The D5 pin replaces them.
 shekyl-runtime = { path = "../shekyl-runtime" }
+# The server's lanes (`lane.rs`): each is a dedicated thread in the D5
+# ledger, joined when the server's state goes.
+shekyl-thread-ledger = { path = "../shekyl-thread-ledger" }
 # DRS-X PR 3 (DRS_X_STORE_FLIP.md DX-Q3): the store-backed facts read the
 # chain store and derive through the rules crate (both above), staged until
 # the flip; the adjusted time is projected over the difficulty crate's MTP

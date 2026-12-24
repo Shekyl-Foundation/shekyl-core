@@ -314,13 +314,14 @@ The Tor connector is `shekyl-tor`. The stream is the channel: no Noise,
 no handshake on the blocking pool. It uses the same byte cap and the
 same socket copy as clearnet. The gap is an arm of that wait. The gap
 measures the peer's silence (Rick, 2026-10-14). It ends at the peer's
-first complete handshake frame, on both connectors: its
-`COMMAND_HANDSHAKE` request on a session it opened, its response on one
-this node dialed (`shekyl_levin::HandshakeFrame`). It never ends at
-`session_established`, which is this node's own work, and a complete
-frame of any other command does not end it: a peer that sent one and
+whole handshake message, on both connectors: its `COMMAND_HANDSHAKE`
+request on a session it opened, its reply on one this node dialed
+(`shekyl_levin::HandshakeMessage`, a walk over the link layer's cells
+that ends at the last byte of the message's `LAST` cell). It never ends
+at `session_established`, which is this node's own work, and a whole
+message of any other command does not end it: a peer that sent one and
 stopped would otherwise have held an admission slot with no deadline at
-all. A peer that sends no complete handshake frame inside
+all. A peer that sends no whole handshake message inside
 the gap is the Levin handshake timeout. Each
 driver polls its reader before the gap's wake. A fired wake then waits
 one IO driver turn for the reader (`SilenceGap` in
@@ -1999,6 +2000,27 @@ request or response of a command other than the transaction notice. The
 code's table is the source; it also carries
 `NetworkMismatch` (18) and `InvokeTimeout` (19), which
 `P2P_3_REMNANT_CUTOVER_BRIEF.md` F5 records.
+
+**Amended 2026-12-22 (the session on cells, `WIRE_SIZE_SYSTEM.md` `WSZ-8`
+step 3).** Kinds 20 to 23 are retired: a session reads the link layer's
+cells, which have no fragment trains, so nothing closes under them. Kind 24
+(`RefillUnasked`, the pool refill's close for an answer nobody asked for) is
+retired: a refill answer is a reply matched to its request by id, and the
+link layer refuses a reply to no open request as it does any other, with
+`SessionRefused`. A retired number is not given out again. `InvokeTimeout`
+(19) is a request whose reply did not arrive within the link layer's
+deadline for it, whatever the command. `FramingMismatch` (25) is added, in
+the third row: the first bytes a peer sent on an accepted connection are not
+a cell of this wire, as a node on the earlier framing's are. It is this
+node's own close, judged against nobody: the peer is not banned and not
+scored for it. The same bytes in answer to this node's own dial are not
+this kind: the address is not a node on this wire, which is what a refused
+dial is, and the dialer's failure judge handles it as any other (counted
+against the address, and the address dropped where the connector
+authenticates its destination). Both sides are meant and neither is an
+exception to the other (Rick, 2026-12-23); `route::refused_end`
+(`rust/shekyl-p2p-session/src/route.rs`) chooses between them.
+`SessionRefused` is again the one kind in the session-refusal class.
 
 This table is a requirement of the transport layer. It is not implemented
 on the pipe. A failure an operator can act on is one of these values

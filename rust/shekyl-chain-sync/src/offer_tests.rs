@@ -150,7 +150,7 @@ fn a_claim_naming_the_selected_tip_makes_a_body_source_without_a_header_request(
                 },
             );
             let mut out = Vec::new();
-            sync.claim(
+            sync.step_claim(
                 session,
                 PeerClaim {
                     count: ChainCount::from_raw(tip.height.to_raw() + 2),

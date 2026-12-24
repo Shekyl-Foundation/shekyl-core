@@ -17,21 +17,20 @@ use shekyl_curve_tree::{
     select_reference_height, AssembleInput, BlockHash, BlockHeight, CurveTreeClient, CurveTreeRoot,
     Gindex, ReferenceBlock, REF_ANCHOR_AGE,
 };
-use shekyl_engine_state::LedgerBlock;
 use shekyl_rpc_client::FeeRate;
 use shekyl_scanner::RecoveredWalletOutput;
 use shekyl_units::AtomicUnits;
 use tempfile::TempDir;
 
 use super::support::TreeSpendGate;
-use super::types::{ContentFingerprint, Stage1LedgerSpendableAccess, SubmitLoopBreaker};
+use super::types::{ContentFingerprint, SubmitLoopBreaker};
 use super::LocalPendingTx;
 use crate::engine::curve_tree_actor::CurveTreeHandle;
 use crate::engine::diagnostics::{
     AssertionSink, DiagnosticSink, DiscardReason, PanickingSink, PanickingSinkTrigger,
     PendingTxDiagnostic, TracingDiagnosticSink,
 };
-use crate::engine::dispatch_durability::{DurableTxBytes, NoSaveCommit};
+use crate::engine::dispatch_durability::DurableTxBytes;
 use crate::engine::error::{
     AmbiguousErrorKind, PendingTxError, RetryableRejectCause, SendError, SubmitError,
     TerminalErrorKind,
@@ -54,7 +53,7 @@ use crate::engine::transaction_submitter::{
     canonical_tx_id, BroadcastKind, SubmitSuccess, SubmitterError, TransactionSubmitter,
 };
 use crate::engine::tx_counts::{InputCount, OutputCount};
-use crate::engine::LocalLedger;
+use crate::engine::LedgerHandle;
 
 /// Deterministic 32-byte test seed. Distinct from `SIGNER_TEST_MASTER_SEED`
 /// (`engine/signer.rs`) so pending-tx tests do not share derivation state
@@ -109,8 +108,8 @@ fn test_signer_handle() -> KeyEngineHandle {
     )
 }
 
-fn test_ledger() -> LocalLedger {
-    LocalLedger::from_test_blocks(Vec::new())
+fn test_ledger() -> LedgerHandle {
+    LedgerHandle::empty_for_test()
 }
 
 fn test_fee_estimates() -> FeeEstimates {
@@ -177,13 +176,15 @@ fn test_submitter() -> Arc<TestTransactionSubmitter> {
 #[tokio::test]
 async fn local_pending_tx_new_constructs() {
     let key = test_signer_handle();
+    let ledger = test_ledger();
     let pending = LocalPendingTx::new(
         Arc::new(LocalSigner::new(key)),
         WalletGreedyOutputSelector,
         DaemonFeeEstimator,
         test_fee_snapshot_source(),
         test_submitter(),
-        Arc::new(test_ledger()),
+        ledger.clone(),
+        &ledger.snapshot_now(),
         None,
         Arc::new(TracingDiagnosticSink),
         ReservationTTLConfig::default(),
@@ -242,113 +243,113 @@ fn make_recovered_output(seed: u8, global_index: u64, amount: u64) -> RecoveredW
 /// the `[h & 0xFF; 32]` block-hash scheme `populate_ledger` uses so an earlier
 /// reference height stays canonical. Used by the CT-5d re-anchor KATs to age a
 /// reference past the rebuild horizon without changing the funded set.
-fn advance_ledger_empty_blocks(ledger: &LocalLedger, from: u64, to: u64) {
+fn advance_ledger_empty_blocks(ledger: &LedgerHandle, from: u64, to: u64) {
     use shekyl_scanner::{LedgerIndexesExt, Timelocked};
 
-    let mut guard = ledger.write();
-    let state = &mut *guard;
-    let ledger_block = &mut state.ledger.ledger;
-    let indexes = &mut state.indexes;
-    for h in from..=to {
-        let hash = [u8::try_from(h & 0xFF).unwrap(); 32];
-        let _ = indexes.process_scanned_outputs(
-            ledger_block,
-            shekyl_types::BlockHeight::from_raw(h),
-            BlockHash::from_bytes(hash),
-            Timelocked::from_vec(Vec::new()),
-        );
-    }
+    ledger.with_state(move |state| {
+        let ledger_block = &mut state.ledger.ledger;
+        let indexes = &mut state.indexes;
+        for h in from..=to {
+            let hash = [u8::try_from(h & 0xFF).unwrap(); 32];
+            let _ = indexes.process_scanned_outputs(
+                ledger_block,
+                shekyl_types::BlockHeight::from_raw(h),
+                BlockHash::from_bytes(hash),
+                Timelocked::from_vec(Vec::new()),
+            );
+        }
+    });
 }
 
 fn populate_ledger(
-    ledger: &LocalLedger,
+    ledger: &LedgerHandle,
     block_height: u64,
     outputs: Vec<RecoveredWalletOutput>,
     final_height: u64,
 ) {
     use shekyl_scanner::{LedgerIndexesExt, Timelocked};
 
-    let mut guard = ledger.write();
-    let state = &mut *guard;
-    let ledger_block = &mut state.ledger.ledger;
-    let indexes = &mut state.indexes;
-    let timelocked = Timelocked::from_vec(outputs);
-    let block_hash = [u8::try_from(block_height & 0xFF).unwrap(); 32];
-    let inserted_range = indexes.process_scanned_outputs(
-        ledger_block,
-        shekyl_types::BlockHeight::from_raw(block_height),
-        BlockHash::from_bytes(block_hash),
-        timelocked,
-    );
-    assert!(!inserted_range.is_empty() || ledger_block.transfer_count() == 0);
-    for h in (block_height + 1)..=final_height {
-        let hash = [u8::try_from(h & 0xFF).unwrap(); 32];
-        let _ = indexes.process_scanned_outputs(
+    ledger.with_state(move |state| {
+        let ledger_block = &mut state.ledger.ledger;
+        let indexes = &mut state.indexes;
+        let timelocked = Timelocked::from_vec(outputs);
+        let block_hash = [u8::try_from(block_height & 0xFF).unwrap(); 32];
+        let inserted_range = indexes.process_scanned_outputs(
             ledger_block,
-            shekyl_types::BlockHeight::from_raw(h),
-            BlockHash::from_bytes(hash),
-            Timelocked::from_vec(Vec::new()),
+            shekyl_types::BlockHeight::from_raw(block_height),
+            BlockHash::from_bytes(block_hash),
+            timelocked,
         );
-    }
+        assert!(!inserted_range.is_empty() || ledger_block.transfer_count() == 0);
+        for h in (block_height + 1)..=final_height {
+            let hash = [u8::try_from(h & 0xFF).unwrap(); 32];
+            let _ = indexes.process_scanned_outputs(
+                ledger_block,
+                shekyl_types::BlockHeight::from_raw(h),
+                BlockHash::from_bytes(hash),
+                Timelocked::from_vec(Vec::new()),
+            );
+        }
 
-    // Scan-only test paths skip the merge post-pass; align on-chain fields
-    // with `construct_output` so the 2a-3 sign bridge can run.
-    use shekyl_crypto_pq::handle::derive_output_handle;
-    use shekyl_crypto_pq::kem::HybridCiphertext;
-    use shekyl_crypto_pq::output::{compute_output_key_image, construct_output};
-    use shekyl_curve_generators::biased_hash_to_point;
+        // Scan-only test paths skip the merge post-pass; align on-chain fields
+        // with `construct_output` so the 2a-3 sign bridge can run.
+        use shekyl_crypto_pq::handle::derive_output_handle;
+        use shekyl_crypto_pq::kem::HybridCiphertext;
+        use shekyl_crypto_pq::output::{compute_output_key_image, construct_output};
+        use shekyl_curve_generators::biased_hash_to_point;
 
-    let blob = test_account_blob();
-    let local = LocalKeys::from_test_seed(PENDING_TX_TEST_RAW_SEED);
-    let transfer_count = ledger_block.transfer_count();
-    for i in 0..transfer_count {
-        let Some(td) = ledger_block.transfer_mut(i) else {
-            continue;
-        };
-        let amount = td.amount().to_raw();
-        let output_index = td.internal_output_index.to_raw();
-        let constructed = construct_output(
-            shekyl_crypto_pq::TxKey::seeded(TEST_OUTPUT_TX_KEY)
-                .output_positions(usize::try_from(output_index).unwrap() + 1)
-                .at(output_index)
-                .unwrap(),
-            &blob.x25519_pk,
-            &blob.ml_kem_ek,
-            &test_recipient_spend_pk(),
-            amount,
-        )
-        .expect("construct_output for test ledger output");
+        let blob = test_account_blob();
+        let local = LocalKeys::from_test_seed(PENDING_TX_TEST_RAW_SEED);
+        let transfer_count = ledger_block.transfer_count();
+        for i in 0..transfer_count {
+            let Some(td) = ledger_block.transfer_mut(i) else {
+                continue;
+            };
+            let amount = td.amount().to_raw();
+            let output_index = td.internal_output_index.to_raw();
+            let constructed = construct_output(
+                shekyl_crypto_pq::TxKey::seeded(TEST_OUTPUT_TX_KEY)
+                    .output_positions(usize::try_from(output_index).unwrap() + 1)
+                    .at(output_index)
+                    .unwrap(),
+                &blob.x25519_pk,
+                &blob.ml_kem_ek,
+                &test_recipient_spend_pk(),
+                amount,
+            )
+            .expect("construct_output for test ledger output");
 
-        let ciphertext = HybridCiphertext {
-            x25519: constructed.kem_ciphertext_x25519,
-            ml_kem: constructed.kem_ciphertext_ml_kem.clone(),
-        };
-        td.source_ciphertext = Some(ciphertext.clone());
-        td.output_handle = Some(derive_output_handle(
-            blob.view_sk.as_canonical_bytes(),
-            &td.tx_hash,
-            output_index,
-        ));
+            let ciphertext = HybridCiphertext {
+                x25519: constructed.kem_ciphertext_x25519,
+                ml_kem: constructed.kem_ciphertext_ml_kem.clone(),
+            };
+            td.source_ciphertext = Some(ciphertext.clone());
+            td.output_handle = Some(derive_output_handle(
+                blob.view_sk.as_canonical_bytes(),
+                &td.tx_hash,
+                output_index,
+            ));
 
-        let bundle = local
-            .derive_primary_source_secrets_bundle(&ciphertext, output_index)
-            .expect("derive secrets for test output");
-        let combined: [u8; 64] = bundle.combined_ss[..64]
-            .try_into()
-            .expect("combined_ss length");
-        let hp = biased_hash_to_point(constructed.output_key)
-            .compress()
-            .to_bytes();
-        let ki = compute_output_key_image(
-            &combined,
-            output_index,
-            blob.spend_sk.as_canonical_bytes(),
-            &hp,
-        )
-        .expect("key image for test output")
-        .key_image;
-        indexes.set_key_image(ledger_block, i, ki);
-    }
+            let bundle = local
+                .derive_primary_source_secrets_bundle(&ciphertext, output_index)
+                .expect("derive secrets for test output");
+            let combined: [u8; 64] = bundle.combined_ss[..64]
+                .try_into()
+                .expect("combined_ss length");
+            let hp = biased_hash_to_point(constructed.output_key)
+                .compress()
+                .to_bytes();
+            let ki = compute_output_key_image(
+                &combined,
+                output_index,
+                blob.spend_sk.as_canonical_bytes(),
+                &hp,
+            )
+            .expect("key image for test output")
+            .key_image;
+            indexes.set_key_image(ledger_block, i, ki);
+        }
+    });
 }
 
 fn standard_request(amount: u64) -> TxRequest {
@@ -368,17 +369,18 @@ type TestPendingTx = LocalPendingTx<
     DaemonFeeEstimator,
     FixedFeeSnapshotSource,
     TestTransactionSubmitter,
-    LocalLedger,
 >;
 
-fn test_pending_tx_on(ledger: Arc<LocalLedger>, network: Network) -> TestPendingTx {
+fn test_pending_tx_on(ledger: Arc<LedgerHandle>, network: Network) -> TestPendingTx {
+    let opened = ledger.snapshot_now();
     LocalPendingTx::new(
         Arc::new(LocalSigner::new(test_signer_handle())),
         WalletGreedyOutputSelector,
         DaemonFeeEstimator,
         test_fee_snapshot_source(),
         test_submitter(),
-        ledger,
+        Arc::unwrap_or_clone(ledger),
+        &opened,
         None,
         Arc::new(TracingDiagnosticSink),
         ReservationTTLConfig::default(),
@@ -386,21 +388,23 @@ fn test_pending_tx_on(ledger: Arc<LocalLedger>, network: Network) -> TestPending
     )
 }
 
-fn test_pending_tx(ledger: Arc<LocalLedger>) -> TestPendingTx {
+fn test_pending_tx(ledger: Arc<LedgerHandle>) -> TestPendingTx {
     test_pending_tx_on(ledger, Network::Mainnet)
 }
 
 fn test_pending_tx_with_sink(
-    ledger: Arc<LocalLedger>,
+    ledger: Arc<LedgerHandle>,
     sink: Arc<dyn DiagnosticSink>,
 ) -> TestPendingTx {
+    let opened = ledger.snapshot_now();
     LocalPendingTx::new(
         Arc::new(LocalSigner::new(test_signer_handle())),
         WalletGreedyOutputSelector,
         DaemonFeeEstimator,
         test_fee_snapshot_source(),
         test_submitter(),
-        ledger,
+        Arc::unwrap_or_clone(ledger),
+        &opened,
         None,
         sink,
         ReservationTTLConfig::default(),
@@ -408,7 +412,7 @@ fn test_pending_tx_with_sink(
     )
 }
 
-fn funded_ledger() -> Arc<LocalLedger> {
+fn funded_ledger() -> Arc<LedgerHandle> {
     let ledger = Arc::new(test_ledger());
     populate_ledger(
         ledger.as_ref(),
@@ -540,13 +544,15 @@ async fn an_out_of_set_selection_is_the_wallets_fault() {
     use crate::engine::diagnostics::BuildErrorKind;
 
     let sink = Arc::new(AssertionSink::new());
+    let ledger = funded_ledger();
     let pending = LocalPendingTx::new(
         Arc::new(LocalSigner::new(test_signer_handle())),
         OutOfSetSelector,
         DaemonFeeEstimator,
         test_fee_snapshot_source(),
         test_submitter(),
-        funded_ledger(),
+        (*ledger).clone(),
+        &ledger.snapshot_now(),
         None,
         Arc::clone(&sink) as Arc<dyn DiagnosticSink>,
         ReservationTTLConfig::default(),
@@ -581,7 +587,7 @@ const FRAGMENT_ATOMIC: u64 = 1_000_000;
 
 /// A ledger of more like-sized outputs than one transaction spends, as a
 /// miner's wallet holds its coinbases.
-fn fragmented_ledger() -> Arc<LocalLedger> {
+fn fragmented_ledger() -> Arc<LedgerHandle> {
     let count = u8::try_from(shekyl_tx_builder::MAX_INPUTS + 4)
         .expect("the FCMP generator tables bound the cap at 128, so this fits a seed");
     let ledger = Arc::new(test_ledger());
@@ -717,8 +723,20 @@ async fn funded_ledger_and_tree(
     specs: &[(u8, u64)],
     owned_block: u64,
     synced: u64,
-) -> (Arc<LocalLedger>, TempDir, CurveTreeHandle) {
-    let (ledger, dir, tree) = funded_ledger_and_unregistered_tree(specs, owned_block, synced).await;
+) -> (Arc<LedgerHandle>, TempDir, CurveTreeHandle) {
+    funded_ledger_and_tree_on(test_ledger(), specs, owned_block, synced).await
+}
+
+/// [`funded_ledger_and_tree`] over a caller's owner, for a test that
+/// spawns its owner with a store of its own.
+async fn funded_ledger_and_tree_on(
+    ledger: LedgerHandle,
+    specs: &[(u8, u64)],
+    owned_block: u64,
+    synced: u64,
+) -> (Arc<LedgerHandle>, TempDir, CurveTreeHandle) {
+    let (ledger, dir, tree) =
+        funded_ledger_and_unregistered_tree_on(ledger, specs, owned_block, synced).await;
     register_ledger_outputs(&ledger, &tree, None).await;
     (ledger, dir, tree)
 }
@@ -726,12 +744,12 @@ async fn funded_ledger_and_tree(
 /// The refresh's registration pass over the ledger's outputs, all of them,
 /// or all but the one at `except`'s gindex.
 async fn register_ledger_outputs(
-    ledger: &LocalLedger,
+    ledger: &LedgerHandle,
     tree: &CurveTreeHandle,
     except: Option<u64>,
 ) {
     let pairs: Vec<_> = {
-        let g = ledger.read();
+        let g = ledger.state_copy();
         g.ledger
             .ledger
             .transfers()
@@ -751,7 +769,17 @@ async fn funded_ledger_and_unregistered_tree(
     specs: &[(u8, u64)],
     owned_block: u64,
     synced: u64,
-) -> (Arc<LocalLedger>, TempDir, CurveTreeHandle) {
+) -> (Arc<LedgerHandle>, TempDir, CurveTreeHandle) {
+    funded_ledger_and_unregistered_tree_on(test_ledger(), specs, owned_block, synced).await
+}
+
+/// [`funded_ledger_and_unregistered_tree`] over a caller's owner.
+async fn funded_ledger_and_unregistered_tree_on(
+    ledger: LedgerHandle,
+    specs: &[(u8, u64)],
+    owned_block: u64,
+    synced: u64,
+) -> (Arc<LedgerHandle>, TempDir, CurveTreeHandle) {
     use curve25519_dalek::scalar::Scalar;
     use shekyl_crypto_pq::output::construct_output;
     use shekyl_curve_primitives::Commitment;
@@ -760,7 +788,7 @@ async fn funded_ledger_and_unregistered_tree(
     // Ledger side: the same `make_recovered_output` outputs `populate_ledger`
     // wires the secret-pathway fields (`source_ciphertext`, `output_handle`,
     // `key_image`) for. `global_output_index` = position = tree gindex.
-    let ledger = Arc::new(test_ledger());
+    let ledger = Arc::new(ledger);
     let recovered: Vec<_> = specs
         .iter()
         .enumerate()
@@ -822,7 +850,7 @@ async fn funded_ledger_and_unregistered_tree(
     (ledger, dir, handle)
 }
 
-fn test_pending_tx_with_tree(ledger: Arc<LocalLedger>, tree: CurveTreeHandle) -> TestPendingTx {
+fn test_pending_tx_with_tree(ledger: Arc<LedgerHandle>, tree: CurveTreeHandle) -> TestPendingTx {
     test_pending_tx_with_tree_and_fee_source(ledger, tree, test_fee_snapshot_source())
 }
 
@@ -830,7 +858,7 @@ fn test_pending_tx_with_tree(ledger: Arc<LocalLedger>, tree: CurveTreeHandle) ->
 /// source — the seam the build-permit serialization pin uses to park a
 /// build *inside* its body at a deterministic suspension point.
 fn test_pending_tx_with_tree_and_fee_source<FS: FeeSnapshotSource>(
-    ledger: Arc<LocalLedger>,
+    ledger: Arc<LedgerHandle>,
     tree: CurveTreeHandle,
     fee_snapshot_source: FS,
 ) -> LocalPendingTx<
@@ -839,15 +867,16 @@ fn test_pending_tx_with_tree_and_fee_source<FS: FeeSnapshotSource>(
     DaemonFeeEstimator,
     FS,
     TestTransactionSubmitter,
-    LocalLedger,
 > {
+    let opened = ledger.snapshot_now();
     LocalPendingTx::new(
         Arc::new(LocalSigner::new(test_signer_handle())),
         WalletGreedyOutputSelector,
         DaemonFeeEstimator,
         fee_snapshot_source,
         test_submitter(),
-        ledger,
+        Arc::unwrap_or_clone(ledger),
+        &opened,
         Some(tree),
         Arc::new(TracingDiagnosticSink),
         ReservationTTLConfig::default(),
@@ -856,17 +885,19 @@ fn test_pending_tx_with_tree_and_fee_source<FS: FeeSnapshotSource>(
 }
 
 fn test_pending_tx_with_tree_and_sink(
-    ledger: Arc<LocalLedger>,
+    ledger: Arc<LedgerHandle>,
     tree: CurveTreeHandle,
     sink: Arc<dyn DiagnosticSink>,
 ) -> TestPendingTx {
+    let opened = ledger.snapshot_now();
     LocalPendingTx::new(
         Arc::new(LocalSigner::new(test_signer_handle())),
         WalletGreedyOutputSelector,
         DaemonFeeEstimator,
         test_fee_snapshot_source(),
         test_submitter(),
-        ledger,
+        Arc::unwrap_or_clone(ledger),
+        &opened,
         Some(tree),
         sink,
         ReservationTTLConfig::default(),
@@ -880,7 +911,7 @@ fn test_pending_tx_with_tree_and_sink(
 /// signer builds a real proof. Returns the pending engine, the ledger, and
 /// the tree-store `TempDir` (which the caller must keep alive). Replaces the
 /// pre-CT-5c `test_pending_tx(funded_ledger())`, which had no tree.
-async fn funded_pending_tx() -> (TestPendingTx, Arc<LocalLedger>, TempDir) {
+async fn funded_pending_tx() -> (TestPendingTx, Arc<LedgerHandle>, TempDir) {
     let (ledger, dir, tree) = funded_ledger_and_tree(&[(1, 50_000), (2, 30_000)], 1, 20).await;
     let pending = test_pending_tx_with_tree(Arc::clone(&ledger), tree);
     (pending, ledger, dir)
@@ -889,7 +920,7 @@ async fn funded_pending_tx() -> (TestPendingTx, Arc<LocalLedger>, TempDir) {
 /// [`funded_pending_tx`] with a caller-supplied diagnostic sink.
 async fn funded_pending_tx_with_sink(
     sink: Arc<dyn DiagnosticSink>,
-) -> (TestPendingTx, Arc<LocalLedger>, TempDir) {
+) -> (TestPendingTx, Arc<LedgerHandle>, TempDir) {
     let (ledger, dir, tree) = funded_ledger_and_tree(&[(1, 50_000), (2, 30_000)], 1, 20).await;
     let pending = test_pending_tx_with_tree_and_sink(Arc::clone(&ledger), tree, sink);
     (pending, ledger, dir)
@@ -898,7 +929,7 @@ async fn funded_pending_tx_with_sink(
 /// [`funded_pending_tx`] with a **single** 50_000 output — for reservation
 /// tests that assert a second build is blocked because the one output is
 /// locked (a two-output fixture would let the second build use the spare).
-async fn funded_pending_tx_one() -> (TestPendingTx, Arc<LocalLedger>, TempDir) {
+async fn funded_pending_tx_one() -> (TestPendingTx, Arc<LedgerHandle>, TempDir) {
     let (ledger, dir, tree) = funded_ledger_and_tree(&[(1, 50_000)], 1, 20).await;
     let pending = test_pending_tx_with_tree(Arc::clone(&ledger), tree);
     (pending, ledger, dir)
@@ -915,12 +946,11 @@ async fn funded_pending_tx_one() -> (TestPendingTx, Arc<LocalLedger>, TempDir) {
 #[tokio::test]
 async fn refresh_registration_reconciles_once_then_is_held_and_spends_from_captures() {
     use crate::engine::ownership::{curve_tree_sync_owned, owned_output};
-    use crate::engine::traits::LedgerEngine as _;
 
     let (ledger, _dir, tree) =
         funded_ledger_and_unregistered_tree(&[(1, 50_000), (2, 30_000)], 1, 20).await;
     let pairs: Vec<_> = {
-        let g = ledger.read();
+        let g = ledger.state_copy();
         g.ledger
             .ledger
             .transfers()
@@ -953,8 +983,12 @@ async fn refresh_registration_reconciles_once_then_is_held_and_spends_from_captu
     // The spend path: assembly through the actor over exactly these inputs,
     // from their captures. The handler registers nothing and has no rebuild
     // to fall back to (`CA-7`).
-    let height =
-        ledger.synced_height().expect("the wallet has scanned") - shekyl_curve_tree::REF_ANCHOR_AGE;
+    let height = ledger
+        .synced_height()
+        .await
+        .expect("the ledger owner runs")
+        .expect("the wallet has scanned")
+        - shekyl_curve_tree::REF_ANCHOR_AGE;
     let (root, _) = tree
         .reference_root_and_depth(height)
         .await
@@ -965,12 +999,12 @@ async fn refresh_registration_reconciles_once_then_is_held_and_spends_from_captu
         block_hash: shekyl_types::BlockHash::NULL,
     };
     let inputs: Vec<_> = {
-        let g = ledger.read();
+        let g = ledger.state_copy();
         g.ledger
             .ledger
             .transfers()
             .iter()
-            .map(super::support::assemble_input)
+            .map(crate::engine::signing_assembly::assemble_input)
             .collect()
     };
     let paths = tree
@@ -1425,7 +1459,7 @@ async fn real_root_membership_proof_builds_and_submits() {
     );
 
     let tx_hash = pending
-        .submit(built.id, built.content_gen, &NoSaveCommit)
+        .submit(built.id, built.content_gen)
         .await
         .expect("submit ok")
         .hash();
@@ -1565,7 +1599,7 @@ async fn submit_reanchors_at_horizon_then_broadcasts() {
     }
 
     pending
-        .submit(built.id, built.content_gen, &NoSaveCommit)
+        .submit(built.id, built.content_gen)
         .await
         .expect("horizon re-anchor reproves and broadcasts transparently");
     assert_eq!(
@@ -1607,7 +1641,7 @@ async fn a_bound_submit_withholds_a_reanchored_id_then_sends_under_it() {
     }
 
     let refused = pending
-        .submit_bound(built.id, built.content_gen, built_id, &NoSaveCommit)
+        .submit_bound(built.id, built.content_gen, built_id)
         .await;
     let Err(SubmitError::BoundIdChanged {
         reservation_id,
@@ -1628,16 +1662,14 @@ async fn a_bound_submit_withholds_a_reanchored_id_then_sends_under_it() {
         1,
         "nothing was sent: the reservation is still the consumer's"
     );
-    ledger.with_wallet_ledger(|wallet| {
-        assert!(
-            wallet.send_journal.tx_bytes(&built_id.to_bytes()).is_none()
-                && wallet.send_journal.tx_bytes(&txid.to_bytes()).is_none(),
-            "no dispatch record was written under either id"
-        );
+    let recorded = ledger.with_wallet_ledger(move |wallet| {
+        wallet.send_journal.tx_bytes(&built_id.to_bytes()).is_some()
+            || wallet.send_journal.tx_bytes(&txid.to_bytes()).is_some()
     });
+    assert!(!recorded, "no dispatch record was written under either id");
 
     let receipt = pending
-        .submit_bound(built.id, built.content_gen, txid, &NoSaveCommit)
+        .submit_bound(built.id, built.content_gen, txid)
         .await
         .expect("bound to the re-anchored id, the submit sends");
     assert_eq!(
@@ -1667,7 +1699,7 @@ async fn submit_reanchor_unavailable_when_tree_too_far_behind() {
     advance_ledger_empty_blocks(ledger.as_ref(), 21, 80);
 
     let err = pending
-        .submit(built.id, built.content_gen, &NoSaveCommit)
+        .submit(built.id, built.content_gen)
         .await
         .unwrap_err();
     assert!(
@@ -1707,14 +1739,13 @@ async fn a_submit_with_nothing_scanned_sends_nothing_and_keeps_the_reservation()
 
     // A rollback past the kept window: no tip and no window, the outputs
     // below the fork still held.
-    {
-        let mut guard = ledger.write();
-        guard.ledger.ledger.tip = None;
-        guard.ledger.ledger.reorg_blocks.blocks.clear();
-    }
+    ledger.with_ledger_block(|block| {
+        block.tip = None;
+        block.reorg_blocks.blocks.clear();
+    });
 
     let err = pending
-        .submit(built.id, built.content_gen, &NoSaveCommit)
+        .submit(built.id, built.content_gen)
         .await
         .unwrap_err();
     assert!(
@@ -1722,12 +1753,10 @@ async fn a_submit_with_nothing_scanned_sends_nothing_and_keeps_the_reservation()
         "nothing scanned must refuse as ReanchorUnavailable, got {err:?}"
     );
     assert_eq!(pending.outstanding(), 1, "the reservation is kept");
-    ledger.with_wallet_ledger(|wallet| {
-        assert!(
-            wallet.send_journal.rows.is_empty(),
-            "no dispatch record was written"
-        );
-    });
+    assert!(
+        ledger.with_wallet_ledger(|wallet| wallet.send_journal.rows.is_empty()),
+        "no dispatch record was written"
+    );
 }
 
 /// **A reservation discarded while its submit re-anchors is never reported
@@ -1761,7 +1790,7 @@ async fn a_reservation_discarded_during_its_reanchor_is_not_reported_held() {
         .expect("build ok");
     advance_ledger_empty_blocks(ledger.as_ref(), 21, 80);
 
-    let submit = pending.submit(built.id, built.content_gen, &NoSaveCommit);
+    let submit = pending.submit(built.id, built.content_gen);
     let interleave = async {
         while entered.load(Ordering::SeqCst) < 2 {
             tokio::task::yield_now().await;
@@ -1854,7 +1883,7 @@ async fn build_then_submit_places_awaiting_confirmation_lock() {
     assert_eq!(pending.outstanding(), 1);
 
     let tx_hash = pending
-        .submit(built.id, built.content_gen, &NoSaveCommit)
+        .submit(built.id, built.content_gen)
         .await
         .expect("submit ok")
         .hash();
@@ -1865,7 +1894,7 @@ async fn build_then_submit_places_awaiting_confirmation_lock() {
     // (keyed by the accepted txid), not a durable `spent` write —
     // refresh is the settlement authority for `spent`.
     {
-        let guard = pending.ledger.read();
+        let guard = pending.ledger.state_copy();
         let spend_locks = guard.ledger.spend_locks();
         let td = guard.ledger.ledger.transfers().first().expect("output 0");
         assert!(!td.spent, "spent stays refresh-authoritative");
@@ -1906,7 +1935,7 @@ async fn submit_persists_tx_key_and_pending_hash() {
     // entry in the persistent store — the secret rides the runtime
     // `consumer_held` entry only.
     {
-        let guard = pending.ledger.read();
+        let guard = pending.ledger.state_copy();
         assert!(
             guard.ledger.tx_meta.tx_keys.is_empty(),
             "no tx_keys write at build time"
@@ -1918,12 +1947,12 @@ async fn submit_persists_tx_key_and_pending_hash() {
     }
 
     let tx_hash = pending
-        .submit(built.id, built.content_gen, &NoSaveCommit)
+        .submit(built.id, built.content_gen)
         .await
         .expect("submit ok")
         .hash();
 
-    let guard = pending.ledger.read();
+    let guard = pending.ledger.state_copy();
     let stored = guard
         .ledger
         .tx_meta
@@ -1961,7 +1990,7 @@ async fn discard_never_persists_tx_key() {
         .discard(built.id, DiscardReason::ConsumerExplicit)
         .expect("discard ok");
 
-    let guard = pending.ledger.read();
+    let guard = pending.ledger.state_copy();
     assert!(
         guard.ledger.tx_meta.tx_keys.is_empty(),
         "a discarded build leaves no orphan secret in tx_keys"
@@ -1993,23 +2022,21 @@ async fn confirmed_absent_release_keeps_retention_record() {
         .await
         .expect("build ok");
     let tx_hash = pending
-        .submit(built.id, built.content_gen, &NoSaveCommit)
+        .submit(built.id, built.content_gen)
         .await
         .expect("submit ok")
         .hash();
 
-    let released = WatchdogHost::release_awaiting_confirmation(
-        &pending,
-        &HashSet::from([tx_hash]),
-        &NoSaveCommit,
-    );
+    let released = WatchdogHost::release_awaiting_confirmation(&pending, &HashSet::from([tx_hash]))
+        .await
+        .expect("the ledger owner runs");
     assert_eq!(
         released,
         ReleasePersistence::Confirmed,
         "the F14 lock is released"
     );
 
-    let guard = pending.ledger.read();
+    let guard = pending.ledger.state_copy();
     assert!(
         guard
             .ledger
@@ -2050,11 +2077,11 @@ async fn terminal_reject_retires_dispatch_persisted_record() {
         kind: TerminalErrorKind::DoubleSpend,
     }));
     pending
-        .submit(built.id, built.content_gen, &NoSaveCommit)
+        .submit(built.id, built.content_gen)
         .await
         .expect_err("terminal reject");
 
-    let guard = pending.ledger.read();
+    let guard = pending.ledger.state_copy();
     assert!(
         guard.ledger.tx_meta.tx_keys.is_empty(),
         "a daemon-refused build leaves no retained secret"
@@ -2082,11 +2109,11 @@ async fn retryable_reject_retires_dispatch_persisted_record() {
         cause: RetryableRejectCause::StaleRoot,
     }));
     pending
-        .submit(built.id, built.content_gen, &NoSaveCommit)
+        .submit(built.id, built.content_gen)
         .await
         .expect_err("retryable reject");
 
-    let guard = pending.ledger.read();
+    let guard = pending.ledger.state_copy();
     assert!(
         guard.ledger.tx_meta.tx_keys.is_empty(),
         "a provably-unrelayed build leaves no retained secret"
@@ -2116,11 +2143,11 @@ async fn ambiguous_verdict_keeps_dispatch_persisted_record() {
         kind: AmbiguousErrorKind::DaemonTimeout,
     }));
     pending
-        .submit(built.id, built.content_gen, &NoSaveCommit)
+        .submit(built.id, built.content_gen)
         .await
         .expect_err("ambiguous verdict");
 
-    let guard = pending.ledger.read();
+    let guard = pending.ledger.state_copy();
     assert_eq!(
         guard.ledger.tx_meta.tx_keys.len(),
         1,
@@ -2171,7 +2198,7 @@ async fn submit_already_in_chain_above_synced_clamps_the_lock_baseline() {
     }));
 
     let outcome = pending
-        .submit(built.id, built.content_gen, &NoSaveCommit)
+        .submit(built.id, built.content_gen)
         .await
         .expect("AlreadyInChain resolves the submit successfully");
     assert_eq!(
@@ -2188,7 +2215,7 @@ async fn submit_already_in_chain_above_synced_clamps_the_lock_baseline() {
     // The F14 lock is a view of the journal baseline (clamped claim);
     // `spent` stays refresh-written and takes precedence over the view.
     {
-        let guard = pending.ledger.read();
+        let guard = pending.ledger.state_copy();
         let row = guard
             .ledger
             .send_journal
@@ -2288,7 +2315,7 @@ async fn submit_already_in_chain_at_or_below_synced_requests_rescan_never_releas
     }));
 
     let outcome = pending
-        .submit(built.id, built.content_gen, &NoSaveCommit)
+        .submit(built.id, built.content_gen)
         .await
         .expect("AlreadyInChain resolves the submit successfully");
     assert_eq!(
@@ -2305,7 +2332,7 @@ async fn submit_already_in_chain_at_or_below_synced_requests_rescan_never_releas
     // R1 pin: the re-scan *request* releases nothing — the F14 lock
     // stands, baselined at the claimed height.
     {
-        let guard = pending.ledger.read();
+        let guard = pending.ledger.state_copy();
         let spend_locks = guard.ledger.spend_locks();
         let locked: Vec<_> = guard
             .ledger
@@ -2377,7 +2404,7 @@ async fn submit_already_in_pool_surfaces_verdict_without_changing_disposition() 
     }));
 
     let outcome = pending
-        .submit(built.id, built.content_gen, &NoSaveCommit)
+        .submit(built.id, built.content_gen)
         .await
         .expect("a pool-resident duplicate resolves the submit successfully");
     assert_eq!(
@@ -2392,7 +2419,7 @@ async fn submit_already_in_pool_surfaces_verdict_without_changing_disposition() 
     // Disposition parity with the fresh-accept arm: F14 lock placed,
     // `spent` untouched — the kind rode through as data, not dispatch.
     {
-        let guard = pending.ledger.read();
+        let guard = pending.ledger.state_copy();
         let spend_locks = guard.ledger.spend_locks();
         let locked: Vec<_> = guard
             .ledger
@@ -2451,7 +2478,7 @@ async fn submit_already_in_chain_absurd_height_leaves_the_watchdog_horizon_reach
     }));
 
     let outcome = pending
-        .submit(built.id, built.content_gen, &NoSaveCommit)
+        .submit(built.id, built.content_gen)
         .await
         .expect("AlreadyInChain resolves the submit successfully");
     assert_eq!(
@@ -2465,7 +2492,7 @@ async fn submit_already_in_chain_absurd_height_leaves_the_watchdog_horizon_reach
     );
 
     let held = {
-        let guard = pending.ledger.read();
+        let guard = pending.ledger.state_copy();
         held_submits(&guard.ledger)
     };
     let held = held.first().expect("the F14 lock is placed (F40)");
@@ -2525,7 +2552,7 @@ async fn production_submit_dispatch_projects_the_daemon_verdict() {
         // Nothing queued via `queue_submit_daemon_outcome`, so `submit_async`
         // takes the production branch and the scripted submitter answers.
         let outcome = pending
-            .submit(built.id, built.content_gen, &NoSaveCommit)
+            .submit(built.id, built.content_gen)
             .await
             .expect("submit resolves successfully");
         (hash, outcome.outcome)
@@ -2567,7 +2594,8 @@ async fn production_submit_dispatch_projects_the_daemon_verdict() {
 ///
 /// That is the one suspension point between build's pre-sign fold and
 /// its commit boundary, so it is where a test can reproduce a refresh
-/// merge landing in the window that only `revalidate_selected_inputs`
+/// merge landing in the window that only the commit-boundary re-check
+/// (`inputs_unspent_of`, asked by `commit_built`)
 /// still covers — the fold's `gindex` guard has already run and passed.
 struct HookedSigner {
     inner: LocalSigner,
@@ -2589,14 +2617,14 @@ impl crate::engine::signer::Signer for HookedSigner {
 /// Mark every ledger transfer spent — the effect a refresh merge has
 /// when it observes a co-spend of the wallet's outputs from another
 /// copy of the seed.
-fn mark_all_transfers_spent(ledger: &LocalLedger) {
-    let mut guard = ledger.write();
-    let ledger_block = &mut guard.ledger.ledger;
-    for index in 0..ledger_block.transfer_count() {
-        if let Some(td) = ledger_block.transfer_mut(index) {
-            td.spent = true;
+fn mark_all_transfers_spent(ledger: &LedgerHandle) {
+    ledger.with_ledger_block(|ledger_block| {
+        for index in 0..ledger_block.transfer_count() {
+            if let Some(td) = ledger_block.transfer_mut(index) {
+                td.spent = true;
+            }
         }
-    }
+    });
 }
 
 /// Build's commit boundary is its lock₂: selection happened before the
@@ -2623,7 +2651,8 @@ async fn build_refuses_when_a_selected_input_is_spent_during_signing() {
         DaemonFeeEstimator,
         test_fee_snapshot_source(),
         test_submitter(),
-        Arc::clone(&ledger),
+        (*ledger).clone(),
+        &ledger.snapshot_now(),
         Some(tree),
         Arc::new(TracingDiagnosticSink),
         ReservationTTLConfig::default(),
@@ -2652,7 +2681,7 @@ async fn build_refuses_when_a_selected_input_is_spent_during_signing() {
 }
 
 /// Negative control for the test above: the same fixture with an inert
-/// hook builds successfully. Without this, a `revalidate_selected_inputs`
+/// hook builds successfully. Without this, a commit-boundary re-check
 /// that refused unconditionally — or a `HookedSigner` that broke signing
 /// outright — would still satisfy the refusal assertion.
 #[tokio::test]
@@ -2667,7 +2696,8 @@ async fn build_commits_when_nothing_changes_under_the_signer() {
         DaemonFeeEstimator,
         test_fee_snapshot_source(),
         test_submitter(),
-        Arc::clone(&ledger),
+        (*ledger).clone(),
+        &ledger.snapshot_now(),
         Some(tree),
         Arc::new(TracingDiagnosticSink),
         ReservationTTLConfig::default(),
@@ -2798,12 +2828,12 @@ async fn dispatch_writes_the_send_journal_row() {
         .expect("build ok");
     let expected_fee = wire_fee(&built.tx_bytes);
     let outcome = pending
-        .submit(built.id, built.content_gen, &NoSaveCommit)
+        .submit(built.id, built.content_gen)
         .await
         .expect("submit ok");
     let txid = outcome.hash();
 
-    let guard = pending.ledger.read();
+    let guard = pending.ledger.state_copy();
     let row = guard
         .ledger
         .send_journal
@@ -2859,11 +2889,11 @@ async fn terminal_keeps_the_journal_row_retryable_removes_it() {
         kind: TerminalErrorKind::FeeTooLow,
     }));
     pending
-        .submit(built.id, built.content_gen, &NoSaveCommit)
+        .submit(built.id, built.content_gen)
         .await
         .expect_err("terminal refusal");
     {
-        let guard = pending.ledger.read();
+        let guard = pending.ledger.state_copy();
         let row = &guard.ledger.send_journal.rows[&txid.to_bytes()];
         assert_eq!(
             row.state,
@@ -2887,10 +2917,10 @@ async fn terminal_keeps_the_journal_row_retryable_removes_it() {
         cause: RetryableRejectCause::StaleRoot,
     }));
     pending
-        .submit(built.id, built.content_gen, &NoSaveCommit)
+        .submit(built.id, built.content_gen)
         .await
         .expect_err("retryable refusal");
-    let guard = pending.ledger.read();
+    let guard = pending.ledger.state_copy();
     assert!(
         !guard
             .ledger
@@ -3154,7 +3184,7 @@ async fn real_tree_bond_post_proofs() -> RealTreeBondProofs {
 
     // ── Reference selection — mirror the engine `build` path ─────────
     let synced = ledger
-        .with_ledger_block(LedgerBlock::height)
+        .with_ledger_block(|block| block.height())
         .expect("the wallet has scanned");
     let rh = select_reference_height(synced).expect("reference height resolves");
     let (curve_tree_root, ref_depth) = tree
@@ -3162,7 +3192,7 @@ async fn real_tree_bond_post_proofs() -> RealTreeBondProofs {
         .await
         .expect("reference root+depth");
     let block_hash = ledger
-        .with_ledger_block(|ledger| ledger.block_hash_at(rh).copied())
+        .with_ledger_block(move |ledger| ledger.block_hash_at(rh).copied())
         .expect("reference block hash present");
     let reference = ReferenceBlock {
         height: rh,
@@ -3428,7 +3458,7 @@ async fn submit_double_spend_emits_terminal_discarded() {
     }));
 
     let err = pending
-        .submit(built.id, built.content_gen, &NoSaveCommit)
+        .submit(built.id, built.content_gen)
         .await
         .unwrap_err();
     assert!(matches!(
@@ -3472,7 +3502,7 @@ async fn submit_fee_too_low_releases_outputs() {
         kind: TerminalErrorKind::FeeTooLow,
     }));
     let err = pending
-        .submit(built.id, built.content_gen, &NoSaveCommit)
+        .submit(built.id, built.content_gen)
         .await
         .unwrap_err();
     assert!(matches!(
@@ -3514,9 +3544,7 @@ async fn submit_malformed_releases_outputs() {
         kind: TerminalErrorKind::Malformed,
     }));
     assert!(matches!(
-        pending
-            .submit(built.id, built.content_gen, &NoSaveCommit)
-            .await,
+        pending.submit(built.id, built.content_gen).await,
         Err(SubmitError::DaemonRejectedTerminal {
             kind: TerminalErrorKind::Malformed
         })
@@ -3594,7 +3622,7 @@ async fn assert_loop_breaker_trips_on(kind: TerminalErrorKind) {
         .expect("build ok");
     pending.queue_submit_daemon_outcome(Err(SubmitterError::RejectedTerminal { kind }));
     pending
-        .submit(built.id, built.content_gen, &NoSaveCommit)
+        .submit(built.id, built.content_gen)
         .await
         .expect_err("first rejection");
 
@@ -3605,7 +3633,7 @@ async fn assert_loop_breaker_trips_on(kind: TerminalErrorKind) {
         .expect("one-shot rebuild allowed after first rejection");
     pending.queue_submit_daemon_outcome(Err(SubmitterError::RejectedTerminal { kind }));
     pending
-        .submit(rebuilt.id, rebuilt.content_gen, &NoSaveCommit)
+        .submit(rebuilt.id, rebuilt.content_gen)
         .await
         .expect_err("second rejection");
 
@@ -3672,7 +3700,7 @@ async fn submit_retryable_rejection_restores_reservation() {
     }));
 
     let err = pending
-        .submit(built.id, built.content_gen, &NoSaveCommit)
+        .submit(built.id, built.content_gen)
         .await
         .unwrap_err();
     assert!(matches!(
@@ -3718,7 +3746,7 @@ async fn submit_retryable_rejection_restores_reservation() {
 
     // The restored reservation resubmits — this time accepted.
     let tx_hash = pending
-        .submit(built.id, built.content_gen, &NoSaveCommit)
+        .submit(built.id, built.content_gen)
         .await
         .expect("restored reservation resubmits")
         .hash();
@@ -3752,7 +3780,7 @@ async fn an_ambiguous_submit_hands_the_send_to_the_watchdog() {
     }));
 
     let err = pending
-        .submit(built.id, built.content_gen, &NoSaveCommit)
+        .submit(built.id, built.content_gen)
         .await
         .unwrap_err();
     assert!(matches!(
@@ -3771,7 +3799,7 @@ async fn an_ambiguous_submit_hands_the_send_to_the_watchdog() {
         );
     }
     {
-        let guard = pending.ledger.read();
+        let guard = pending.ledger.state_copy();
         let row = guard
             .ledger
             .send_journal
@@ -3796,7 +3824,9 @@ async fn an_ambiguous_submit_hands_the_send_to_the_watchdog() {
             .check_invariants()
             .expect("I-2 across the handover");
     }
-    let held = WatchdogHost::held_submits(&pending);
+    let held = WatchdogHost::held_submits(&pending)
+        .await
+        .expect("the ledger owner runs");
     assert!(
         held.iter().any(|h| h.tx_hash == txid),
         "the watchdog sees the send: {held:?}"
@@ -3848,9 +3878,7 @@ async fn an_ambiguous_submit_hands_the_send_to_the_watchdog() {
         Err(PendingTxError::ReservationNotFound { .. })
     ));
     assert!(matches!(
-        pending
-            .submit(built.id, built.content_gen, &NoSaveCommit)
-            .await,
+        pending.submit(built.id, built.content_gen).await,
         Err(SubmitError::ReservationNotFound { .. })
     ));
 }
@@ -3876,20 +3904,20 @@ async fn the_watchdog_re_offers_an_ambiguous_send_on_its_next_tick() {
         kind: AmbiguousErrorKind::DaemonUnavailable,
     }));
     pending
-        .submit(built.id, built.content_gen, &NoSaveCommit)
+        .submit(built.id, built.content_gen)
         .await
         .expect_err("the answer was lost");
 
     let daemon = TestDaemon::with_seed(DEFAULT_TEST_SEED);
     let mut driver = SubmitLifecycleDriver::new();
-    driver.tick(&pending, &daemon, &NoSaveCommit).await;
+    driver.tick(&pending, &daemon).await;
 
     assert_eq!(
         daemon.submitted_count(),
         1,
         "rung 1 re-offered the same bytes on the first tick"
     );
-    let guard = pending.ledger.read();
+    let guard = pending.ledger.state_copy();
     let row = guard
         .ledger
         .send_journal
@@ -3905,28 +3933,66 @@ async fn the_watchdog_re_offers_an_ambiguous_send_on_its_next_tick() {
 #[path = "unanswered_send_tests.rs"]
 mod unanswered_send;
 
-/// Records, at each save, whether the reservation still held its inputs.
-struct ReservationAtSave<'a> {
-    pending: &'a TestPendingTx,
-    id: ReservationId,
-    held: std::sync::Mutex<Vec<bool>>,
+#[path = "ledger_order_tests.rs"]
+mod ledger_order;
+
+/// Poll `probe` until it holds, or fail naming `what`. For an effect a
+/// detached task makes (a dropped submit's guard), which nothing else
+/// signals.
+async fn eventually(mut probe: impl FnMut() -> bool, what: &str) {
+    for _ in 0..500 {
+        if probe() {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    panic!("timed out waiting for: {what}");
 }
 
-impl crate::engine::dispatch_durability::LedgerCommit for ReservationAtSave<'_> {
+/// The ledger owner's store for the test below: records, at each save the
+/// owner makes, whether the watched reservation still held its inputs. It
+/// watches nothing until the test names the reservation.
+/// The reservation [`ReservationAtSave`] watches: the pending engine's
+/// state and the reservation's id in it.
+type WatchedReservation = (
+    Arc<std::sync::Mutex<super::types::PendingTxState>>,
+    ReservationId,
+);
+
+#[derive(Clone, Default)]
+struct ReservationAtSave {
+    watched: Arc<std::sync::Mutex<Option<WatchedReservation>>>,
+    held: Arc<std::sync::Mutex<Vec<bool>>>,
+}
+
+impl crate::engine::dispatch_durability::LedgerCommit for ReservationAtSave {
     fn commit(
         &self,
         _ledger: &shekyl_engine_state::WalletLedger,
     ) -> Result<shekyl_engine_file::Durability, crate::engine::error::PersistenceError> {
-        let holds = self
-            .pending
-            .state
-            .lock()
-            .expect("state lock")
-            .output_locks
-            .values()
-            .any(|owner| *owner == self.id);
-        self.held.lock().expect("held").push(holds);
+        if let Some((state, id)) = &*self.watched.lock().expect("watched") {
+            let holds = state
+                .lock()
+                .expect("state lock")
+                .output_locks
+                .values()
+                .any(|owner| owner == id);
+            self.held.lock().expect("held").push(holds);
+        }
         Ok(shekyl_engine_file::Durability::Confirmed)
+    }
+}
+
+impl crate::engine::ledger_owner::LedgerStore for ReservationAtSave {
+    fn seal(
+        &self,
+        ledger: &shekyl_engine_state::WalletLedger,
+    ) -> Result<crate::engine::ledger_owner::SealedLedger, crate::engine::error::PersistenceError>
+    {
+        crate::engine::ledger_owner::LedgerStore::seal(
+            &crate::engine::ledger_owner::NoSaveStore,
+            ledger,
+        )
     }
 }
 
@@ -3953,7 +4019,14 @@ async fn a_lock_placing_verdict_is_saved_before_the_reservation_lets_go() {
         ]
     };
     for case in 0..3 {
-        let (pending, _ledger, _tree_dir) = funded_pending_tx().await;
+        let store = ReservationAtSave::default();
+        let owner = LedgerHandle::spawn(
+            crate::engine::local_ledger::LedgerState::empty_for_test(),
+            Box::new(store.clone()),
+        );
+        let (ledger, _tree_dir, tree) =
+            funded_ledger_and_tree_on(owner, &[(1, 50_000), (2, 30_000)], 1, 20).await;
+        let pending = test_pending_tx_with_tree(Arc::clone(&ledger), tree);
         let built = pending
             .build(standard_request(7_000))
             .await
@@ -3963,18 +4036,14 @@ async fn a_lock_placing_verdict_is_saved_before_the_reservation_lets_go() {
             .nth(case)
             .expect("three cases");
         pending.queue_submit_daemon_outcome(outcome);
-        let commit = ReservationAtSave {
-            pending: &pending,
-            id: built.id,
-            held: std::sync::Mutex::new(Vec::new()),
-        };
-        let submitted = pending.submit(built.id, built.content_gen, &commit).await;
+        *store.watched.lock().expect("watched") = Some((Arc::clone(&pending.state), built.id));
+        let submitted = pending.submit(built.id, built.content_gen).await;
         assert_eq!(
             submitted.is_ok(),
             case < 2,
             "case {case}: an answer is a receipt, a lost one an error: {submitted:?}"
         );
-        let held = commit.held.lock().expect("held").clone();
+        let held = store.held.lock().expect("held").clone();
         assert_eq!(
             held,
             vec![true, true],
@@ -3996,9 +4065,7 @@ async fn submit_daemon_unavailable_same_as_timeout() {
         kind: AmbiguousErrorKind::DaemonUnavailable,
     }));
     assert!(matches!(
-        pending
-            .submit(built.id, built.content_gen, &NoSaveCommit)
-            .await,
+        pending.submit(built.id, built.content_gen).await,
         Err(SubmitError::DaemonAmbiguous {
             kind: AmbiguousErrorKind::DaemonUnavailable,
             ..
@@ -4085,7 +4152,7 @@ async fn a_build_still_proving_blocks_a_wipe() {
 
     let mut wiped = false;
     assert_eq!(
-        pending.when_idle(|| wiped = true),
+        pending.wipe_mark().map(|_mark| wiped = true),
         Err(NonZeroUsize::MIN),
         "the build under way is one reservation"
     );
@@ -4093,7 +4160,7 @@ async fn a_build_still_proving_blocks_a_wipe() {
     assert_eq!(pending.outstanding(), 0, "a close's count does not see it");
 
     drop(build);
-    assert_eq!(pending.when_idle(|| wiped = true), Ok(()));
+    assert_eq!(pending.wipe_mark().map(|_mark| wiped = true), Ok(()));
     assert!(wiped, "an abandoned build lets its inputs go");
 }
 
@@ -4102,7 +4169,13 @@ async fn a_build_still_proving_blocks_a_wipe() {
 async fn a_built_and_a_submitting_reservation_each_block_a_wipe() {
     let (pending, _ledger, _tree_dir) = funded_pending_tx().await;
     let submitting = build_in_flight_mid_submit(&pending).await;
-    let refused = |pending: &TestPendingTx| pending.when_idle(|| ()).expect_err("blocked").get();
+    let refused = |pending: &TestPendingTx| {
+        pending
+            .wipe_mark()
+            .map(|_mark| ())
+            .expect_err("blocked")
+            .get()
+    };
     assert_eq!(refused(&pending), 1);
     pending.test_hold_reservation();
     assert_eq!(refused(&pending), 2);
@@ -4169,7 +4242,7 @@ async fn submit_carries_proof_across_benign_tip_advance() {
     );
 
     pending
-        .submit(built.id, built.content_gen, &NoSaveCommit)
+        .submit(built.id, built.content_gen)
         .await
         .expect("benign tip advance broadcasts the existing proof as-is");
     assert_eq!(pending.outstanding(), 0, "submit consumed the reservation");
@@ -4228,7 +4301,7 @@ async fn submit_with_mismatched_seen_gen_is_withheld_as_content_changed() {
     // Submit immediately (no tip advance → not stale, no re-anchor) with a
     // generation the consumer never saw: withhold, do not broadcast.
     let err = pending
-        .submit(built.id, built.content_gen + 1, &NoSaveCommit)
+        .submit(built.id, built.content_gen + 1)
         .await
         .unwrap_err();
     let SubmitError::ContentChanged {
@@ -4251,7 +4324,7 @@ async fn submit_with_mismatched_seen_gen_is_withheld_as_content_changed() {
 
     // Re-confirming with the correct generation broadcasts.
     pending
-        .submit(built.id, 0, &NoSaveCommit)
+        .submit(built.id, 0)
         .await
         .expect("correct seen_gen broadcasts");
     assert_eq!(pending.outstanding(), 0);
@@ -4259,35 +4332,35 @@ async fn submit_with_mismatched_seen_gen_is_withheld_as_content_changed() {
 
 /// Scan ingest only — leaves `key_image == None` (production scan sentinel path).
 fn populate_ledger_scan_only(
-    ledger: &LocalLedger,
+    ledger: &LedgerHandle,
     block_height: u64,
     outputs: Vec<RecoveredWalletOutput>,
     final_height: u64,
 ) {
     use shekyl_scanner::{LedgerIndexesExt, Timelocked};
 
-    let mut guard = ledger.write();
-    let state = &mut *guard;
-    let ledger_block = &mut state.ledger.ledger;
-    let indexes = &mut state.indexes;
-    let timelocked = Timelocked::from_vec(outputs);
-    let block_hash = [u8::try_from(block_height & 0xFF).unwrap(); 32];
-    let inserted_range = indexes.process_scanned_outputs(
-        ledger_block,
-        shekyl_types::BlockHeight::from_raw(block_height),
-        BlockHash::from_bytes(block_hash),
-        timelocked,
-    );
-    assert!(!inserted_range.is_empty() || ledger_block.transfer_count() == 0);
-    for h in (block_height + 1)..=final_height {
-        let hash = [u8::try_from(h & 0xFF).unwrap(); 32];
-        let _ = indexes.process_scanned_outputs(
+    ledger.with_state(move |state| {
+        let ledger_block = &mut state.ledger.ledger;
+        let indexes = &mut state.indexes;
+        let timelocked = Timelocked::from_vec(outputs);
+        let block_hash = [u8::try_from(block_height & 0xFF).unwrap(); 32];
+        let inserted_range = indexes.process_scanned_outputs(
             ledger_block,
-            shekyl_types::BlockHeight::from_raw(h),
-            BlockHash::from_bytes(hash),
-            Timelocked::from_vec(Vec::new()),
+            shekyl_types::BlockHeight::from_raw(block_height),
+            BlockHash::from_bytes(block_hash),
+            timelocked,
         );
-    }
+        assert!(!inserted_range.is_empty() || ledger_block.transfer_count() == 0);
+        for h in (block_height + 1)..=final_height {
+            let hash = [u8::try_from(h & 0xFF).unwrap(); 32];
+            let _ = indexes.process_scanned_outputs(
+                ledger_block,
+                shekyl_types::BlockHeight::from_raw(h),
+                BlockHash::from_bytes(hash),
+                Timelocked::from_vec(Vec::new()),
+            );
+        }
+    });
 }
 
 fn daemon_fee_estimates_distinct() -> FeeEstimates {
@@ -4307,22 +4380,23 @@ type DaemonBackedPendingTx = LocalPendingTx<
     crate::engine::transaction_submitter::DaemonTransactionSubmitter<
         crate::engine::test_support::TestDaemon,
     >,
-    LocalLedger,
 >;
 
 fn daemon_backed_pending_tx(
     daemon: Arc<crate::engine::test_support::TestDaemon>,
-    ledger: Arc<LocalLedger>,
+    ledger: Arc<LedgerHandle>,
     tree: CurveTreeHandle,
 ) -> DaemonBackedPendingTx {
     daemon.set_fee_estimates(daemon_fee_estimates_distinct());
+    let opened = ledger.snapshot_now();
     LocalPendingTx::new(
         Arc::new(LocalSigner::new(test_signer_handle())),
         WalletGreedyOutputSelector,
         DaemonFeeEstimator,
         crate::engine::fee_snapshot::DaemonFeeSnapshotSource::from_arc(Arc::clone(&daemon)),
         Arc::new(crate::engine::transaction_submitter::DaemonTransactionSubmitter::new(daemon)),
-        ledger,
+        Arc::unwrap_or_clone(ledger),
+        &opened,
         Some(tree),
         Arc::new(TracingDiagnosticSink),
         ReservationTTLConfig::default(),
@@ -4345,15 +4419,13 @@ async fn reserved_outputs_blocked_from_second_build() {
     );
 }
 
+/// A selected input whose key image the scan never set is refused before
+/// signing, as a build invariant naming the key image. The read of a
+/// selected input's spend facts (`spend_input_of`, which every
+/// `assemble_tx_to_sign` input passes through) is where the refusal lives.
 #[test]
-fn assemble_tx_to_sign_rejects_missing_key_image() {
-    use crate::engine::signing_assembly::assemble_tx_to_sign;
-    use crate::engine::tx_fee_model::build_fee_directive;
-    use shekyl_curve_tree::{
-        AssembleInput, AssembledPaths, BlockHash, BlockHeight, CurveTreeRoot, Gindex,
-        ReferenceBlock, WidePath, PADDING_LEAF,
-    };
-    use shekyl_rpc_client::FeeRate;
+fn spend_input_rejects_missing_key_image() {
+    use crate::engine::signing_assembly::{assemble_input, spend_input_of};
 
     let ledger = Arc::new(test_ledger());
     populate_ledger_scan_only(
@@ -4362,48 +4434,17 @@ fn assemble_tx_to_sign_rejects_missing_key_image() {
         vec![make_recovered_output(1, 100, 50_000)],
         20,
     );
-    let request = standard_request(7_000);
-    let rate = FeeRate::new(10).expect("rate");
-    let fee_directive = build_fee_directive(
-        &rate,
-        InputCount::clamped(1),
-        OutputCount::clamped(request.recipients.len()),
-        shekyl_tx_weight::ProofLayers::ONE,
-        &[],
-    )
-    .expect("the fee fits");
-    // The `gindex` must equal the output's `global_output_index` (100) so the
-    // index-stability guard passes and the missing-`key_image` check inside
-    // `input_context_from_transfer` is reached. The path is unused before
-    // that check fires, so a placeholder suffices, written through the
-    // test-only constructor (R-25, R-26).
-    let asked = AssembleInput {
-        gindex: Gindex::from_raw(100),
-        output_key: shekyl_curve_tree::OneTimePubkey::from_bytes([0u8; 32]),
-        commitment: shekyl_curve_tree::CommitmentBytes::from_bytes([0u8; 32]),
-    };
-    let paths = AssembledPaths::from_parts_unchecked(
-        ReferenceBlock {
-            height: BlockHeight::from_raw(1),
-            curve_tree_root: CurveTreeRoot::from_bytes([0u8; 32]),
-            block_hash: BlockHash::NULL,
-        },
-        1,
-        vec![(
-            asked,
-            WidePath::from_narrow(&[PADDING_LEAF], &[], &[]).expect("one leaf fits a chunk"),
-        )],
-    );
-    let err = ledger.with_ledger_block(|block| {
-        assemble_tx_to_sign(
-            Network::Mainnet,
-            &request,
-            &[0],
-            block.transfers(),
-            &paths,
-            fee_directive,
+    // The identity the selection asked for is the output's own, so the
+    // identity check passes and the missing-`key_image` check is reached.
+    let (had_key_image, err) = ledger.with_ledger_block(|block| {
+        let td = block.transfers().first().expect("the scanned output");
+        let asked = assemble_input(td);
+        (
+            td.key_image.is_some(),
+            spend_input_of(block.transfers(), &asked).map(|_| ()),
         )
     });
+    assert!(!had_key_image, "a scan-only row has no key image");
     let Err(SendError::BuildInvariant { reason }) = err else {
         panic!("expected BuildInvariant for missing key_image, got {err:?}");
     };
@@ -4490,7 +4531,7 @@ async fn build_then_submit_via_test_daemon_uses_daemon_fee() {
     );
 
     let tx_hash = pending
-        .submit(built.id, built.content_gen, &NoSaveCommit)
+        .submit(built.id, built.content_gen)
         .await
         .expect("submit ok")
         .hash();
@@ -4500,7 +4541,7 @@ async fn build_then_submit_via_test_daemon_uses_daemon_fee() {
     // F14 (§2.6): accept arms the journal-derived lock, not a durable
     // `spent` write.
     {
-        let guard = pending.ledger.read();
+        let guard = pending.ledger.state_copy();
         let spend_locks = guard.ledger.spend_locks();
         let td = guard.ledger.ledger.transfers().first().expect("output 0");
         assert!(!td.spent, "spent stays refresh-authoritative");
@@ -4529,7 +4570,7 @@ async fn daemon_dedupes_identical_tx_bytes() {
         .await
         .expect("build ok");
     pending
-        .submit(built.id, built.content_gen, &NoSaveCommit)
+        .submit(built.id, built.content_gen)
         .await
         .expect("first submit");
     assert_eq!(daemon.submitted_count(), 1);
@@ -4552,7 +4593,7 @@ async fn daemon_dedupes_identical_tx_bytes() {
     assert_eq!(daemon.submitted_count(), 1);
 
     let err = pending
-        .submit(built.id, built.content_gen, &NoSaveCommit)
+        .submit(built.id, built.content_gen)
         .await
         .unwrap_err();
     assert!(
@@ -4579,7 +4620,7 @@ impl TransactionSubmitter for NeverAnswers {
 /// test can reopen from exactly that state.
 #[derive(Default)]
 struct CapturingCommit {
-    saved: std::sync::Mutex<Option<Vec<u8>>>,
+    saved: Arc<std::sync::Mutex<Option<Vec<u8>>>>,
 }
 
 impl crate::engine::dispatch_durability::LedgerCommit for CapturingCommit {
@@ -4587,9 +4628,26 @@ impl crate::engine::dispatch_durability::LedgerCommit for CapturingCommit {
         &self,
         ledger: &shekyl_engine_state::WalletLedger,
     ) -> Result<shekyl_engine_file::Durability, crate::engine::error::PersistenceError> {
-        let bytes = ledger.to_postcard_bytes().expect("the ledger serializes");
-        *self.saved.lock().expect("capture lock") = Some(bytes);
+        // The first save is the dispatch save; the process dies after it,
+        // so no later save reaches the disk.
+        let mut saved = self.saved.lock().expect("capture lock");
+        if saved.is_none() {
+            *saved = Some(ledger.to_postcard_bytes().expect("the ledger serializes"));
+        }
         Ok(shekyl_engine_file::Durability::Confirmed)
+    }
+}
+
+impl crate::engine::ledger_owner::LedgerStore for CapturingCommit {
+    fn seal(
+        &self,
+        ledger: &shekyl_engine_state::WalletLedger,
+    ) -> Result<crate::engine::ledger_owner::SealedLedger, crate::engine::error::PersistenceError>
+    {
+        crate::engine::ledger_owner::LedgerStore::seal(
+            &crate::engine::ledger_owner::NoSaveStore,
+            ledger,
+        )
     }
 }
 
@@ -4612,7 +4670,8 @@ async fn a_submit_dropped_mid_round_trip_hands_the_send_to_the_watchdog() {
         DaemonFeeEstimator,
         test_fee_snapshot_source(),
         Arc::new(NeverAnswers),
-        Arc::clone(&ledger),
+        (*ledger).clone(),
+        &ledger.snapshot_now(),
         Some(tree),
         Arc::new(TracingDiagnosticSink),
         ReservationTTLConfig::default(),
@@ -4624,13 +4683,18 @@ async fn a_submit_dropped_mid_round_trip_hands_the_send_to_the_watchdog() {
         .expect("build ok");
     let txid = canonical_tx_id(&built.tx_bytes);
 
-    let submit = pending.submit(built.id, built.content_gen, &NoSaveCommit);
+    let submit = pending.submit(built.id, built.content_gen);
     let outcome = tokio::time::timeout(std::time::Duration::from_millis(500), submit).await;
     assert!(outcome.is_err(), "the submitter never answers");
 
-    assert_eq!(pending.outstanding(), 0, "the reservation is handed over");
+    // The guard's drop hands the send over from a detached task.
+    eventually(
+        || pending.outstanding() == 0,
+        "the reservation is handed over",
+    )
+    .await;
     {
-        let guard = pending.ledger.read();
+        let guard = pending.ledger.state_copy();
         let row = guard
             .ledger
             .send_journal
@@ -4648,6 +4712,8 @@ async fn a_submit_dropped_mid_round_trip_hands_the_send_to_the_watchdog() {
         }
     }
     assert!(WatchdogHost::held_submits(&pending)
+        .await
+        .expect("the ledger owner runs")
         .iter()
         .any(|held| held.tx_hash == txid));
     assert!(WatchdogHost::dispatched_this_session(&pending, &txid));
@@ -4700,7 +4766,8 @@ async fn a_send_abandoned_in_its_round_trip_keeps_its_inputs_locked() {
                 gate: Arc::clone(&gate),
                 accept: false,
             }),
-            Arc::clone(&ledger),
+            (*ledger).clone(),
+            &ledger.snapshot_now(),
             Some(tree),
             Arc::new(TracingDiagnosticSink),
             ReservationTTLConfig::default(),
@@ -4712,18 +4779,17 @@ async fn a_send_abandoned_in_its_round_trip_keeps_its_inputs_locked() {
             .expect("build ok");
         let txid = canonical_tx_id(&built.tx_bytes);
 
-        let mut submit = Box::pin(pending.submit(built.id, built.content_gen, &NoSaveCommit));
+        let mut submit = Box::pin(pending.submit(built.id, built.content_gen));
         assert!(
             tokio::time::timeout(std::time::Duration::from_millis(200), &mut submit)
                 .await
                 .is_err(),
             "the submit waits in the round trip"
         );
-        let send_end = ledger.send_end_rule();
-        let abandon = ledger
-            .write()
-            .ledger
-            .abandon_send(&txid.to_bytes(), send_end);
+        let abandon = ledger.with_state(move |state| {
+            let send_end = state.send_end;
+            state.ledger.abandon_send(&txid.to_bytes(), send_end)
+        });
         assert!(
             matches!(
                 abandon.edge,
@@ -4743,8 +4809,10 @@ async fn a_send_abandoned_in_its_round_trip_keeps_its_inputs_locked() {
             drop(submit);
         }
 
-        assert_eq!(pending.outstanding(), 0, "the reservation let go");
-        let guard = ledger.read();
+        // A dropped submit's guard lets the reservation go from a detached
+        // task.
+        eventually(|| pending.outstanding() == 0, "the reservation let go").await;
+        let guard = ledger.state_copy();
         let row = guard
             .ledger
             .send_journal
@@ -4803,7 +4871,8 @@ async fn a_round_trip_that_outlasts_the_end_date_ends_the_send_when_it_ends() {
                 gate: Arc::clone(&gate),
                 accept: matches!(ending, RoundTripEnd::Accepted),
             }),
-            Arc::clone(&ledger),
+            (*ledger).clone(),
+            &ledger.snapshot_now(),
             Some(tree),
             Arc::new(TracingDiagnosticSink),
             ReservationTTLConfig::default(),
@@ -4815,17 +4884,17 @@ async fn a_round_trip_that_outlasts_the_end_date_ends_the_send_when_it_ends() {
             .expect("build ok");
         let txid = canonical_tx_id(&built.tx_bytes);
 
-        let mut submit = Box::pin(pending.submit(built.id, built.content_gen, &NoSaveCommit));
+        let mut submit = Box::pin(pending.submit(built.id, built.content_gen));
         assert!(
             tokio::time::timeout(std::time::Duration::from_millis(200), &mut submit)
                 .await
                 .is_err(),
             "the submit waits in the round trip"
         );
-        let row = ledger.read().ledger.send_journal.rows[&txid.to_bytes()].clone();
+        let row = ledger.state_copy().ledger.send_journal.rows[&txid.to_bytes()].clone();
         unanswered_send::merge_blocks_to(&ledger, unanswered_send::the_ruled_end(&row), Vec::new());
         assert_eq!(
-            ledger.read().ledger.send_journal.rows[&txid.to_bytes()].lock_baseline,
+            ledger.state_copy().ledger.send_journal.rows[&txid.to_bytes()].lock_baseline,
             None,
             "the merges passed over a row with no lock"
         );
@@ -4845,18 +4914,20 @@ async fn a_round_trip_that_outlasts_the_end_date_ends_the_send_when_it_ends() {
             RoundTripEnd::Dropped => drop(submit),
         }
 
-        assert_eq!(
-            pending.outstanding(),
-            0,
-            "{ending:?}: the reservation let go"
-        );
+        // A dropped submit's guard lets the reservation go from a detached
+        // task.
+        eventually(
+            || pending.outstanding() == 0,
+            &format!("{ending:?}: the reservation let go"),
+        )
+        .await;
         assert_eq!(
             unanswered_send::held_and_locked(&ledger, &txid),
             (false, false),
             "{ending:?}: the send ended and its inputs are free"
         );
         assert_eq!(
-            ledger.read().ledger.send_journal.rows[&txid.to_bytes()].state,
+            ledger.state_copy().ledger.send_journal.rows[&txid.to_bytes()].state,
             shekyl_engine_state::SendState::PresumedDead,
             "{ending:?}"
         );
@@ -4875,15 +4946,24 @@ async fn a_round_trip_that_outlasts_the_end_date_ends_the_send_when_it_ends() {
 async fn a_crash_between_the_dispatch_save_and_the_send_reopens_held() {
     use crate::engine::submit_lifecycle::WatchdogHost;
 
+    // The owner saves through a store that keeps what the first save wrote.
+    let commit = CapturingCommit::default();
+    let owner = LedgerHandle::spawn(
+        crate::engine::local_ledger::LedgerState::empty_for_test(),
+        Box::new(CapturingCommit {
+            saved: Arc::clone(&commit.saved),
+        }),
+    );
     let (ledger, _tree_dir, tree) =
-        funded_ledger_and_tree(&[(1, 50_000), (2, 30_000)], 1, 20).await;
+        funded_ledger_and_tree_on(owner, &[(1, 50_000), (2, 30_000)], 1, 20).await;
     let pending = LocalPendingTx::new(
         Arc::new(LocalSigner::new(test_signer_handle())),
         WalletGreedyOutputSelector,
         DaemonFeeEstimator,
         test_fee_snapshot_source(),
         Arc::new(NeverAnswers),
-        Arc::clone(&ledger),
+        (*ledger).clone(),
+        &ledger.snapshot_now(),
         Some(tree),
         Arc::new(TracingDiagnosticSink),
         ReservationTTLConfig::default(),
@@ -4894,8 +4974,7 @@ async fn a_crash_between_the_dispatch_save_and_the_send_reopens_held() {
         .await
         .expect("build ok");
 
-    let commit = CapturingCommit::default();
-    let submit = pending.submit(built.id, built.content_gen, &commit);
+    let submit = pending.submit(built.id, built.content_gen);
     let outcome = tokio::time::timeout(std::time::Duration::from_millis(500), submit).await;
     assert!(outcome.is_err(), "the submitter never answers");
     drop(pending);
@@ -4938,22 +5017,21 @@ async fn a_crash_between_the_dispatch_save_and_the_send_reopens_held() {
         );
     }
 
-    let host = test_pending_tx(Arc::new(LocalLedger::new(
-        reopened,
-        shekyl_engine_state::LedgerIndexes::empty(),
-        crate::engine::pscan::end_date::send_end_rule(
-            shekyl_engine_state::WalletSafetyConstants::DEFAULTS.max_reorg_depth,
-        ),
-    )));
+    let host = test_pending_tx(Arc::new(LedgerHandle::of_wallet_for_test(reopened)));
     let tx_hash = shekyl_types::TxHash::from_bytes(txid);
     assert!(
         WatchdogHost::held_submits(&host)
+            .await
+            .expect("the ledger owner runs")
             .iter()
             .any(|held| held.tx_hash == tx_hash),
         "the send is held"
     );
     assert_eq!(
-        WatchdogHost::held_bytes_for(&host, &tx_hash).as_deref(),
+        WatchdogHost::held_bytes_for(&host, &tx_hash)
+            .await
+            .expect("the ledger owner runs")
+            .as_deref(),
         row.tx_bytes.as_deref(),
         "its bytes are there to resend"
     );
@@ -5085,11 +5163,11 @@ async fn a_solo_wallet_pays_a_three_of_five_group() {
 
     // The journal names the group and stores its address once.
     let txid = pending
-        .submit(built.id, built.content_gen, &NoSaveCommit)
+        .submit(built.id, built.content_gen)
         .await
         .expect("submit ok")
         .hash();
-    let guard = pending.ledger.read();
+    let guard = pending.ledger.state_copy();
     let journal = &guard.ledger.send_journal;
     let row = journal.rows.get(&txid.to_bytes()).expect("the row");
     assert_eq!(
@@ -5148,7 +5226,7 @@ fn a_group_payment_the_wallet_cannot_make_is_refused_at_the_request() {
 /// selection from a fresh read, as a build reads it. The balance is read
 /// first, since the fresh read publishes too.
 async fn balance_and_selection(
-    ledger: &LocalLedger,
+    ledger: &LedgerHandle,
     tree: &CurveTreeHandle,
 ) -> (
     shekyl_scanner::BalanceSummary,
@@ -5158,7 +5236,7 @@ async fn balance_and_selection(
     use shekyl_scanner::WalletLedgerExt;
 
     let published = tree.published_readiness();
-    let balance = ledger.with_wallet_ledger(|wallet| {
+    let balance = ledger.with_wallet_ledger(move |wallet| {
         wallet.balance_served(|horizon, td| {
             published
                 .as_deref()
@@ -5167,12 +5245,14 @@ async fn balance_and_selection(
     });
     let fresh = tree.spend_readiness().await.expect("a live tree answers");
     let gate = TreeSpendGate::Enforced(Arc::clone(&fresh));
-    let partition = ledger.with_wallet_ledger(|wallet| {
+    // The facts a build's spend view reads, partitioned as the build does.
+    let facts = ledger.with_wallet_ledger(move |wallet| {
         let horizon = shekyl_engine_state::SpendHorizon::at_tip(
             wallet.ledger.height().expect("the wallet has scanned"),
         );
-        super::candidates::CandidatePartition::of(wallet, horizon, &gate, &HashSet::new())
+        crate::engine::ledger_spend::spend_facts_of(wallet, horizon, &gate)
     });
+    let partition = super::candidates::CandidatePartition::of(&facts, &HashSet::new());
     (balance, partition, fresh)
 }
 

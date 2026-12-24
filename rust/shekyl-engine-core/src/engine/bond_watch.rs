@@ -182,7 +182,7 @@ pub(crate) fn watch_map(
 /// into `bonded_slots` and raises the monotone cursor, so an unknown slot
 /// would permanently burn the allocation sequence. Only a slot already in
 /// `persona_id_cache` — a slot this wallet asked to watch — may be adopted.
-/// Called under the ledger write guard, **before** the LedgerBlock apply, so
+/// Called inside the ledger owner's merge step, **before** the LedgerBlock apply, so
 /// a malformed result cannot advance the tip and then fail.
 pub(crate) fn validate_bond_sightings(
     result: &ScanResult,

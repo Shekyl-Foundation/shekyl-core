@@ -122,7 +122,7 @@ DESIGN_DIR = os.path.join(ROOT, "docs", "design")
 # upstream watch closed the shekyl-oxide divergence escalation-policy row.
 # 216, the list's length, on 2026-12-11, when the single stake entry's
 # merge with dev met the rows dev had closed meanwhile.
-GRANDFATHER_CEILING = 216
+GRANDFATHER_CEILING = 210
 # How far the ceiling may sit above the list before the gate demands it be
 # lowered. Small enough that a burn-down is locked in within a few rows.
 GRANDFATHER_SLACK = 5

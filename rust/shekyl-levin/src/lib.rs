@@ -22,10 +22,13 @@
 //!
 //! **Wiring status.** Since the p2p remnant cutover
 //! (`P2P_3_REMNANT_CUTOVER_BRIEF.md`) this crate is the only Levin
-//! implementation in the tree: `shekyl-p2p-session` reads every socket
-//! through [`BucketReader`] and writes every message through [`notify`] /
-//! [`invoke`] / [`response`], and the ingress policy (PWD-B3 / PWD-B3a /
-//! PWD-B4, [`ingress_payload_cap`]) runs in the session's reader. The epee
+//! implementation in the tree. Since the session moved onto cells
+//! (2026-12-22, `WIRE_SIZE_SYSTEM.md` `WSZ-8` step 3) the session reads
+//! and writes through `shekyl-link` and takes from this crate the
+//! payload codecs and the command table (`LINK_COMMANDS`). The bucket
+//! framing ([`BucketReader`], [`notify`] / [`invoke`] / [`response`],
+//! [`ingress_payload_cap`]) is read only by the seam conformance harness
+//! and its goldens until they move too. The epee
 //! Levin stack (`levin_base`, `levin_protocol_handler_async`) and the
 //! `shekyl_levin_*` FFI shims over this crate were deleted with the C++
 //! host. *Records-was (2026-08-13 to 2026-11-05):* the emit side was live
@@ -137,7 +140,8 @@
 //!    appended every fragment, padding included, up to the packet limit. Unreachable for a conforming
 //!    sender: [`fragmented_notify`] cuts the inner message into equal
 //!    bodies and pads only the last, so every earlier fragment ends short
-//!    of the inner message's end. One bucket is bounded by entry 10.
+//!    of the inner message's end. One bucket is bounded by
+//!    [`CAP_NOISE_CLASS`].
 //! 9. **inner dispatch class** (PWD-B12, 2026-11-20) — a reassembled inner
 //!    message must be a request or a response. An inner header that sets
 //!    neither `Q` nor `S` is refused when it is read
@@ -146,23 +150,16 @@
 //!    notification of whatever command its header named. Unreachable
 //!    for a conforming sender: the inner message of a train is a
 //!    [`notify`] bucket, which sets `Q`.
-//! 10. **class cap** (PWD-B12, 2026-11-21) — one bucket of the noise /
-//!     fragment class (a dummy, or one fragment) claims at most
-//!     [`CAP_NOISE_CLASS`]: a transaction notice of one largest transaction
-//!     and its inner header ([`Error::OversizePacket`]). The inherited
-//!     reader bounded such a bucket by the packet limit alone, so one
-//!     header could make a session wait on 100 MB. Unreachable for a
-//!     conforming sender: a dummy and a fragment are both the sender's
-//!     noise size, far below a notice.
-//! 11. **train carries a transaction notice** (PWD-B12, 2026-11-21) — a
-//!     reassembled inner message must be the transaction notice
-//!     ([`Error::InnerNotTransactionNotice`]), judged when the inner header
-//!     is read. The inherited reader reassembled any command. Unreachable
-//!     for a conforming sender: only transaction notices are cut into
-//!     trains.
+//! 10. *Retired 2026-12-22* (the class cap). No session reads this
+//!     crate's fragment train: a session reads the link layer's cells, and
+//!     a stem is its own command (2019) under its own cap
+//!     (`DAEMON_RELAY_PRIVACY.md` §42.6). The number is not reused.
+//! 11. *Retired 2026-12-22* (a train carries a transaction notice), with
+//!     entry 10 and for the same reason. The number is not reused.
 
 mod error;
 mod fragment;
+mod handshake_gap;
 mod header;
 mod ingress;
 mod link_commands;
@@ -172,24 +169,30 @@ mod reader;
 
 pub use error::Error;
 pub use fragment::{fragmented_notify, noise_notify};
+pub use handshake_gap::{HandshakeKind, HandshakeMessage};
 pub use header::{
-    AfterFrame, BucketHead, Flags, FrameHeads, HandshakeFrame, HandshakeKind, HEADER_SIZE,
-    LEVIN_SIGNATURE, PROTOCOL_VERSION_1,
+    AfterFrame, BucketHead, Flags, FrameHeads, HEADER_SIZE, LEVIN_SIGNATURE, PROTOCOL_VERSION_1,
 };
 pub use ingress::{
     ingress_payload_cap, AnswerCommand, CapsInForce, Command, PayloadCap, TipCommand,
     CAP_BEFORE_SESSION, CAP_NOISE_CLASS, FLAGS_DEFINED, HANDSHAKE_FIXED_MAX_BYTES,
     PEERLIST_ENTRY_MAX_ENCODED_BYTES,
 };
-pub use link_commands::{LINK_COMMANDS, MAX_UNFINISHED_MESSAGES};
+pub use link_commands::{
+    LINK_COMMANDS, MAX_UNFINISHED_MESSAGES, REQUESTS_IN_FLIGHT_BODIES,
+    REQUESTS_IN_FLIGHT_BUNDLE_BODIES, REQUESTS_IN_FLIGHT_COMPACT_MISSING_TX,
+    REQUESTS_IN_FLIGHT_HEADERS, REQUESTS_IN_FLIGHT_TIMED_SYNC,
+    REQUESTS_IN_FLIGHT_TXPOOL_COMPLEMENT, REQUEST_TABLE_CAPACITY,
+};
 pub use message::{invoke, notify, response};
 pub use payload::Error as PayloadError;
 pub use payload::{encoded_body_len, plan_bodies, BodiesFormFault, BodyPlan, BodyPlanner};
 pub use payload::{
-    hash_list_request_len, missing_tx_request_len, ResponseTxpoolComplement,
-    ResponseTxpoolComplementSize, CAP_GET_TXPOOL_COMPLEMENT, CAP_REQUEST_COMPACT_MISSING_TX,
-    CAP_RESPONSE_TXPOOL_COMPLEMENT, LOCATOR_DENSE, LOCATOR_FIRST_STEP, MAX_BLOCK_TXS,
-    MAX_BODIES_REQUESTED, MAX_LOCATOR_IDS, MAX_POOL_TXS, NOTIFY_RESPONSE_TXPOOL_COMPLEMENT,
+    hash_list_request_len, missing_tx_request_len, stem_transaction_len, ResponseTxpoolComplement,
+    ResponseTxpoolComplementSize, StemTransaction, CAP_GET_TXPOOL_COMPLEMENT,
+    CAP_REQUEST_COMPACT_MISSING_TX, CAP_RESPONSE_TXPOOL_COMPLEMENT, CAP_STEM_TRANSACTION,
+    LOCATOR_DENSE, LOCATOR_FIRST_STEP, MAX_BLOCK_TXS, MAX_BODIES_REQUESTED, MAX_LOCATOR_IDS,
+    MAX_POOL_TXS, NOTIFY_RESPONSE_TXPOOL_COMPLEMENT, NOTIFY_STEM_TRANSACTION,
 };
 pub use payload::{
     new_bundle_cap, new_compact_block_cap, response_bodies_cap, ResponseBundleBodiesSize, TipCaps,
@@ -213,4 +216,4 @@ pub use payload::{
     CAP_REQUEST_BUNDLE_BODIES, MAX_BUNDLE_BODY_REQUEST_COUNT, NOTIFY_NEW_BUNDLE,
     NOTIFY_REQUEST_BUNDLE_BODIES, NOTIFY_RESPONSE_BUNDLE_BODIES,
 };
-pub use reader::{AnswerHold, BucketReader, ReceiveCaps, Received, RECEIVE_BUFFER_BEFORE_SESSION};
+pub use reader::{BucketReader, ReceiveCaps, Received, RECEIVE_BUFFER_BEFORE_SESSION};

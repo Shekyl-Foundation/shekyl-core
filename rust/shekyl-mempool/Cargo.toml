@@ -40,6 +40,10 @@ shekyl-wire = { path = "../shekyl-wire", optional = true }
 # this crate's channel since Rust 1.67, without the select; the version is
 # the one already in Cargo.lock.
 crossbeam-channel = { version = "0.5.17", optional = true }
+# The one-shot answer an asker awaits (`owner::Awaited`) instead of parking
+# a thread on it: no runtime, so the owner's thread sends without one. The
+# version is the one already in Cargo.lock.
+futures-channel = { version = "0.3.34", optional = true }
 # The processor budget each proof worker takes its permit from, at the
 # pool's two classes (OWNERSHIP_ROUND.md OW-R7).
 shekyl-processor-budget = { path = "../shekyl-processor-budget", optional = true }
@@ -52,6 +56,7 @@ shekyl-processor-budget = { path = "../shekyl-processor-budget", optional = true
 default = ["pool"]
 pool = [
     "dep:crossbeam-channel",
+    "dep:futures-channel",
     "dep:shekyl-processor-budget",
     "dep:shekyl-network",
     "dep:shekyl-difficulty",
@@ -66,8 +71,10 @@ pool = [
 # (shekyl-chain-ingest's constant-work and held-worker tests), and
 # `AtTip::with_floors` and `CommittedBlock::listing` drive a reconcile by
 # lookup without the connector and under floors no regtest chain raises
-# (shekyl-chain-ingest's `pool_lookup_tests` and Chain L replay). Test builds only: both enable it from their dev edges, and
-# check_test_only_features.py holds that.
+# (shekyl-chain-ingest's `pool_lookup_tests` and Chain L replay), and
+# `Awaited::recv_timeout` / `answered_now` wait on an answer from a test
+# that runs no runtime. Test builds only: each crate that uses a seam
+# enables it from its dev edge, and check_test_only_features.py holds that.
 owner-test-seams = ["pool"]
 
 [dev-dependencies]

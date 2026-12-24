@@ -17,6 +17,7 @@ use shekyl_engine_state::pscan_state::PScanState;
 use shekyl_operator_alarm::{AlarmCondition, OperatorAlarm};
 use shekyl_types::PCanonicalId;
 
+use super::super::super::backing_set::PersonaPairError;
 use super::super::release::tests::{bonded, pooled};
 use super::super::Engine;
 use super::*;
@@ -79,6 +80,27 @@ fn claim_classify_maps_the_refusal_taxonomy() {
         E::NotStaker.tick_outcome(),
         ClaimTickOutcome::Fault
     ));
+}
+
+/// A refusal that names the height it was read at is warned once, not at
+/// every advance: the leg retries on each one, and the height moves.
+/// Red edit: key `warned` by the rendering itself.
+#[test]
+fn a_refusal_that_names_its_height_warns_once() {
+    let state = std::sync::Mutex::new(ClaimLegState::default());
+    let slot = Some(PSlot::from_raw(0));
+    let at = |tip| PersonaPairError::NoCoins {
+        tip: shekyl_types::BlockHeight::from_raw(tip),
+    };
+    assert!(log_claim_fault(&state, slot, &at(4_850)), "the first warns");
+    assert!(
+        !log_claim_fault(&state, slot, &at(4_851)),
+        "the next block's does not"
+    );
+    assert!(
+        log_claim_fault(&state, slot, &PersonaPairError::InFlight),
+        "a different refusal warns"
+    );
 }
 
 /// §4 evaluate-and-forfeit: a claimant's completed evaluation forfeits a
@@ -465,7 +487,7 @@ async fn a_stopped_persona_claims_until_its_drain_is_sent() {
     let (_tmp, engine) = crate::engine::test_support::staker_engine(3, 61).await;
     let slot = PSlot::from_raw(3);
     let id = seal_scan(&engine, slot, |id| bonded(&[id], &[])).await;
-    engine.persist_stop(slot).expect("save the stop");
+    engine.persist_stop(slot).await.expect("save the stop");
     let arc = Arc::new(RwLock::new(engine));
     let tip = 10 * shekyl_archival_retention::effective_settlement_epoch_blocks();
 
@@ -735,7 +757,11 @@ async fn a_stop_after_a_claim_reopens_the_evaluation() {
         "no stop: evaluated once this close"
     );
 
-    arc.read().await.persist_stop(slot).expect("save the stop");
+    arc.read()
+        .await
+        .persist_stop(slot)
+        .await
+        .expect("save the stop");
     leg.fire(tip).await;
     assert!(
         gate.no_claim_owed(slot, settled).is_some(),
@@ -793,4 +819,40 @@ fn not_taken() -> crate::engine::transaction_submitter::BroadcastSubmitError {
         kind: crate::engine::error::AmbiguousErrorKind::NotTaken,
     }
     .into()
+}
+
+/// A stopped persona found slashed to zero claims while its two coins are
+/// still owed back and no drain is in flight, so every claim owed it is sent
+/// before the drain spends those coins (`MARKET_STAKE_ENTRY.md` SL-D13, build
+/// condition 1). Once the drain is sealed, or its coins are gone, it claims no
+/// more, though the scan still holds its bond post. A bonded persona with no
+/// finding claims as it did. Red edit: drop the finding from
+/// `stopped_claimant`, and a drained slashed persona is a claimant for good.
+#[test]
+fn a_persona_found_slashed_claims_until_its_drain_is_sent() {
+    let id = PCanonicalId::from_bytes([1; 32]);
+    let slot = PSlot::from_raw(5);
+    let live: BTreeSet<PCanonicalId> = [id].into();
+    let mut found = shekyl_engine_state::PendingPostBlock::empty();
+    assert!(found.note_slashed_exit(shekyl_engine_state::SlashedExit {
+        p_slot: slot,
+        persona: id,
+        noted_at: shekyl_types::BlockHeight::from_raw(4_000),
+    }));
+
+    let with_coins = pooled(&[id], &[], &[5]);
+    assert!(stopped_claimant(
+        &live,
+        &with_coins,
+        Some(&found),
+        slot,
+        &id
+    ));
+
+    let drained = pooled(&[id], &[], &[]);
+    assert!(!stopped_claimant(&live, &drained, Some(&found), slot, &id));
+    assert!(
+        stopped_claimant(&live, &drained, None, slot, &id),
+        "with no finding, a bonded persona still claims"
+    );
 }

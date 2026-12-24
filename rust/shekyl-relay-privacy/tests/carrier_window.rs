@@ -7,7 +7,8 @@
 //! [`carrier::WINDOW_BYTES`] and [`carrier::MAX_FRAGMENTS`] are constants in
 //! `shekyl-relay-privacy`, whose default build depends only on
 //! `shekyl-draw-rng`. The size facts live in `shekyl-tx-weight`,
-//! `shekyl-levin`, and `shekyl-fcmp`, which that default build does not link,
+//! `shekyl-levin`, `shekyl-link` and `shekyl-fcmp`, which that default build
+//! does not link,
 //! so neither constant can be *computed* where it lives. This file is where
 //! they are **enforced** instead,
 //! and enforcement is the stronger form: a proof-size change reds a test that
@@ -17,16 +18,18 @@
 //! **Nothing here is a literal the assertions could agree with by
 //! construction.** Transaction sizes come from `predict_size_and_weight` (the
 //! predictor pinned to `Transaction::write` by
-//! `predict_weight_matches_wire_weight`), the envelope comes from building a
-//! real `NOTIFY_NEW_TRANSACTIONS` with `notify`, and the two ceilings come from
-//! `noise_windows_in_epoch` and levin's own `CAP_NOISE_CLASS`.
+//! `predict_weight_matches_wire_weight`), the message comes from encoding a
+//! real stem notice ([`StemTransaction`], command 2019), the window count comes
+//! from the link layer's own cutting rule ([`Window::windows_for`]), and the
+//! epoch ceiling comes from `noise_windows_in_epoch`.
 //!
 //! **Why this file exists at all.** The sizes it replaces — 8395 B "modal" and
 //! 16651 B "max admissible" — were asserted flatly, with no derivation, and
 //! were wrong by 1.55x and 5.9x. Nothing could go red, because nothing
 //! connected them to a transaction. That is the gap this closes.
 
-use shekyl_levin::{notify, NewTransactions, PortableMap as _, NOTIFY_NEW_TRANSACTIONS};
+use shekyl_levin::{PortableMap as _, StemTransaction, CAP_STEM_TRANSACTION};
+use shekyl_link::{Cap, Window};
 use shekyl_relay_privacy::params::{carrier, inherited};
 use shekyl_tx_weight::{
     legal_shapes_at, predict_size_and_weight, InputCount, OutputCount, ProofLayers, SpendLayers,
@@ -39,8 +42,15 @@ use shekyl_tx_weight::{
 /// Unit 0 deleted. Named here because the ceiling assertion needs a value.
 const PROVISIONED_EPOCH_SECS: u32 = 300;
 
-/// Wire bytes of the `NOTIFY_NEW_TRANSACTIONS` carrying one transaction of
-/// this shape — transaction *and* envelope, which is what a window must hold.
+/// The carrier's window, as the link layer cuts it.
+const WINDOW: Window = match Window::new(carrier::WINDOW_BYTES) {
+    Some(window) => window,
+    None => panic!("the carrier's window is a length the link layer cuts"),
+};
+
+/// Encoded bytes of the stem notice carrying one transaction of this shape —
+/// transaction *and* its notice encoding, which is the message the carrier
+/// sends one window at a time.
 ///
 /// The fee is `u64::MAX` so the varint that carries it is at its widest: the
 /// window is a bound, and a bound taken at a plausible fee would be one a
@@ -52,12 +62,10 @@ fn message_bytes(n_in: usize, n_out: usize, layers: ProofLayers) -> usize {
         layers,
         u64::MAX,
     );
-    let msg = NewTransactions {
-        txs: vec![vec![0u8; tx_bytes]],
-        padding: Vec::new(),
-        dandelionpp_fluff: false,
+    let msg = StemTransaction {
+        tx: vec![0u8; tx_bytes],
     };
-    notify(NOTIFY_NEW_TRANSACTIONS, &msg.store().expect("store")).len()
+    msg.store().expect("store").len()
 }
 
 /// The largest message any transaction consensus can mine produces, over every
@@ -89,74 +97,93 @@ fn structural_max_message() -> usize {
 #[test]
 fn the_window_holds_the_modal_transaction_at_max_tree_depth() {
     let needed = message_bytes(1, 2, SpendLayers::DEEPEST.as_proof());
-    assert!(
-        needed <= carrier::WINDOW_BYTES,
-        "the modal transaction at MAX_TREE_DEPTH needs {needed} B of window \
-         (transaction + NOTIFY_NEW_TRANSACTIONS envelope) but \
-         carrier::WINDOW_BYTES is {}; at n > 1 the carrier hop gains a whole \
-         cadence per extra fragment",
+    let windows = WINDOW.windows_for(needed);
+    assert_eq!(
+        windows,
+        1,
+        "the modal transaction at MAX_TREE_DEPTH is a {needed} B stem notice, \
+         which the link layer cuts into {windows} windows of {} B; at n > 1 \
+         the carrier hop gains a whole cadence per extra window",
         carrier::WINDOW_BYTES,
     );
 }
 
-/// The fragment cap is `ceil(S_max / WINDOW_BYTES)`, not slack under the
-/// epoch ceiling.
+/// The fragment cap is the longest run of windows a stem notice within its
+/// cap takes, not slack under the epoch ceiling.
 ///
-/// A one-sided `needs <= MAX_FRAGMENTS` is the same class of defect this
-/// file exists to remove: the inherited 20 sat in `[ceil, epoch-ceiling]`
-/// and would still go green. The derivation is the ceiling of the structural
-/// max over the window; equality is what makes 20 unable to hide.
+/// The cap is `CAP_STEM_TRANSACTION`, a notice carrying a transaction at the
+/// weight limit, and the run is the link layer's own count over it
+/// ([`Window::longest_run`]). `shekyl-relay` holds the same equality at
+/// compile time beside its queue; it is repeated here because this crate
+/// owns the constant and cannot link the relay.
+///
+/// A one-sided `needs <= MAX_FRAGMENTS` is the class of defect this file
+/// exists to remove: a cap anywhere in `[run, epoch-ceiling]` would go green.
+/// Equality is what makes a loose cap unable to hide.
 ///
 /// What edit reds this: raising or lowering `carrier::MAX_FRAGMENTS` without
-/// a matching window or wire-size change, shrinking the window, or a change to
-/// what consensus can mine (the weight limit, the input cap, the depth).
+/// a matching window or cap change, shrinking the window, or a change to the
+/// weight limit.
 #[test]
-fn the_fragment_cap_is_ceil_of_the_structural_max_over_the_window() {
-    let structural_max = structural_max_message();
-    let needs = structural_max.div_ceil(carrier::WINDOW_BYTES);
+fn the_fragment_cap_is_the_longest_run_of_a_stem_notice() {
+    let run = WINDOW.longest_run(Cap::of_bytes(CAP_STEM_TRANSACTION));
     assert_eq!(
-        u32::try_from(needs).expect("fragment count is small"),
+        u32::try_from(run).expect("a run is a few windows"),
         carrier::MAX_FRAGMENTS,
-        "the largest admissible message is {structural_max} B, which needs \
-         {needs} windows of {} B; carrier::MAX_FRAGMENTS is {} — the cap is \
-         ceil(S_max / WINDOW_BYTES), not slack under the epoch ceiling",
+        "a stem notice within its {CAP_STEM_TRANSACTION} B cap takes up to \
+         {run} windows of {} B; carrier::MAX_FRAGMENTS is {}",
         carrier::WINDOW_BYTES,
         carrier::MAX_FRAGMENTS,
     );
 }
 
-/// Both ceilings above the cap, asserted against the constants that set them.
+/// Every transaction consensus can mine is a stem notice within the cap, so
+/// none is refused by the carrier for its length.
 ///
-/// Neither binds at the derived cap, which is the finding rather than a
-/// formality: the inherited 20 sat exactly ON the epoch ceiling, so the
-/// relationship read as a derivation when it was a coincidence.
+/// The cap is taken at the weight limit and a mineable shape's size is under
+/// its weight, so this holds by the cap's derivation; the test holds the
+/// derivation to the legal-shape function, which is where a new shape would
+/// appear first.
 ///
-/// What edit reds this: raising `carrier::MAX_FRAGMENTS` past the epoch's
-/// window budget, or slowing the noise cadence without lowering the cap.
+/// What edit reds this: a shape whose encoded notice is over the cap (a
+/// weight rule that lets size exceed weight), or a cap taken below the
+/// weight limit.
 #[test]
-fn the_cap_stays_under_both_ceilings() {
-    let affords = carrier::noise_windows_in_epoch(PROVISIONED_EPOCH_SECS);
+fn every_mineable_shape_is_a_stem_notice_within_the_cap() {
+    let structural_max = structural_max_message();
     assert!(
-        carrier::MAX_FRAGMENTS <= affords,
-        "a {PROVISIONED_EPOCH_SECS} s epoch affords {affords} windows at the \
-         slowest cadence but the cap is {}; a full-size message could not \
-         finish inside an epoch, and a roll that rebinds its slot would restart \
-         it from the first fragment (CV-1)",
+        u64::try_from(structural_max).expect("a message length") <= CAP_STEM_TRANSACTION,
+        "the largest mineable shape is a {structural_max} B stem notice, over \
+         the {CAP_STEM_TRANSACTION} B cap",
+    );
+    let windows = WINDOW.windows_for(structural_max);
+    assert!(
+        windows <= carrier::MAX_FRAGMENTS as usize,
+        "the largest mineable shape takes {windows} windows, over the cap of {}",
         carrier::MAX_FRAGMENTS,
     );
+}
 
-    // The guard `levin_notify.cpp` used to carry as a static_assert over two
-    // C++ #defines, moved here with the constants it guards — which is what
-    // that comment's own FOLLOWUP asked for.
-    // Levin has no packet limit; what bounds a train is its inner message,
-    // one transaction notice behind its header.
-    let widest = u64::from(carrier::MAX_FRAGMENTS) * carrier::WINDOW_BYTES as u64;
+/// The epoch ceiling sits above what the carrier needs of an epoch.
+///
+/// A channel whose slot changes peer at a roll keeps sending to the old peer
+/// for a grace of one longest run, so a message in flight finishes on the
+/// session it started on. A message queued behind it then needs one more run
+/// on the new binding. An epoch must therefore afford two runs; `shekyl-relay`
+/// refuses a shorter one at construction.
+///
+/// What edit reds this: raising `carrier::MAX_FRAGMENTS` past half the
+/// epoch's window budget, or slowing the noise cadence without lowering the
+/// cap.
+#[test]
+fn an_epoch_affords_a_grace_and_a_full_run() {
+    let affords = carrier::noise_windows_in_epoch(PROVISIONED_EPOCH_SECS);
+    let needs = 2 * carrier::MAX_FRAGMENTS;
     assert!(
-        widest <= shekyl_levin::CAP_NOISE_CLASS,
-        "a full-size fragmented message is {widest} B, over levin's \
-         {} B bound on a train's inner message — most nodes would reject \
-         this fragment setting",
-        shekyl_levin::CAP_NOISE_CLASS,
+        needs <= affords,
+        "a {PROVISIONED_EPOCH_SECS} s epoch affords {affords} windows at the \
+         slowest cadence but a rebind's grace and one full-size message need \
+         {needs}",
     );
 }
 

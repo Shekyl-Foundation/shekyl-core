@@ -9,7 +9,7 @@
 //! Two nodes, each a real store, ingest service, sync owner and session
 //! layer, hold the same chain: the spend corpus and one more block whose
 //! `0x0C` commits to a witness key and seed this test holds. A bridge
-//! carries each node's buckets to the other through the session layers, as
+//! carries each node's messages to the other through the session layers, as
 //! a link between two daemons does. A bundle filed on A is admitted by A's
 //! queue, relayed as 2015, admitted by B's queue against B's own tip, and
 //! held there.
@@ -21,7 +21,12 @@
 //! A block whose section names that bundle then travels from A to B as a
 //! 2008, which carries the references alone. B's own body store holds
 //! the body, so B connects the block without a 2016 (`SCS-P27`).
+//!
+//! When B never held the bundle, B asks A for the body by 2016, A answers
+//! with a 2017, and B connects the block from it. A scripted peer shows
+//! the order a session's 2015 and its next message are taken in.
 
+use std::collections::HashMap;
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
@@ -36,9 +41,11 @@ use shekyl_chain_ingest::connector::{BundleOffered, TemplateFacts};
 use shekyl_chain_ingest::service::{ArrivalTag, Reply};
 use shekyl_chain_ingest::ChainRules;
 use shekyl_crypto_pq::fn_dsa_hybrid::{FnDsaHybridSecretKey, HybridEd25519FnDsa};
-use shekyl_levin::{NOTIFY_NEW_COMPACT_BLOCK, NOTIFY_REQUEST_BUNDLE_BODIES};
+use shekyl_levin::{
+    Command, HeldBundleBody, NewBundle, PortableMap, RequestBundleBodies, ResponseBundleBodies,
+};
 use shekyl_miner::Job;
-use shekyl_p2p_harness::sync::{Node, PeerDial, SyncPeer};
+use shekyl_p2p_harness::sync::{frame, reply, request, Heard, Node, PeerDial, SyncPeer};
 use shekyl_transport_layer::SocketId;
 use shekyl_types::{BlockHeight, SectionRoot, Timestamp};
 
@@ -51,26 +58,32 @@ mod support;
 use support::{logs, rng, session_rng, spend, LIMIT};
 
 /// The commands one node sent across the bridge, in order.
-type Carried = Arc<Mutex<Vec<u32>>>;
+type Carried = Arc<Mutex<Vec<Command>>>;
 
-/// The far side of one node's session: every bucket the node sends goes to
-/// the other node, and its command is recorded.
+/// The requests one node has open across the bridge: the id each went
+/// into the other node's session under, and the id its own node gave it.
+/// The other node's reply comes back under the first and is handed to the
+/// asker under the second.
+type Asked = Arc<Mutex<HashMap<u32, u32>>>;
+
+/// The far side of one node's session: every message the node sends goes
+/// to the other node, and its command is recorded.
 struct Bridge {
-    to: mpsc::Sender<(u32, Vec<u8>)>,
+    to: mpsc::Sender<Heard>,
     carried: Carried,
 }
 
 impl SyncPeer for Bridge {
-    fn on_message(&mut self, command: u32, payload: &[u8]) -> Vec<Vec<u8>> {
-        self.carried.lock().expect("carried").push(command);
+    fn on_message(&mut self, heard: &Heard) -> Vec<Vec<u8>> {
+        self.carried.lock().expect("carried").push(heard.command);
         // The other side gone is the test ending.
-        let _gone = self.to.send((command, payload.to_vec()));
+        let _gone = self.to.send(heard.clone());
         Vec::new()
     }
 }
 
 /// How many of `carried`'s commands are `command`.
-fn sent(carried: &Carried, command: u32) -> usize {
+fn sent(carried: &Carried, command: Command) -> usize {
     carried
         .lock()
         .expect("carried")
@@ -80,21 +93,37 @@ fn sent(carried: &Carried, command: u32) -> usize {
 }
 
 /// Carry what one node sent into the other node's session, once that
-/// session is established.
+/// session is established. A message the node started goes in under a new
+/// id, kept in `asked`. A reply goes in under the id the other node gave
+/// the request it answers, which `answered` holds.
 fn pump(
-    from: mpsc::Receiver<(u32, Vec<u8>)>,
+    from: mpsc::Receiver<Heard>,
     into: Arc<PeerDial>,
     session: Arc<OnceLock<SocketId>>,
+    asked: Asked,
+    answered: Asked,
 ) -> thread::JoinHandle<()> {
     thread::spawn(move || {
-        for (command, payload) in from {
+        for heard in from {
             let id = loop {
                 if let Some(id) = session.get() {
                     break *id;
                 }
                 thread::sleep(Duration::from_millis(5));
             };
-            let _open = into.inject(id, shekyl_levin::notify(command, &payload));
+            let cells = if heard.reply {
+                let theirs = answered
+                    .lock()
+                    .expect("answered")
+                    .remove(&heard.id)
+                    .expect("a reply answers a request that crossed the bridge");
+                reply(theirs, heard.command, &heard.payload)
+            } else {
+                let (ours, cells) = request(heard.command, &heard.payload);
+                asked.lock().expect("asked").insert(ours, heard.id);
+                cells
+            };
+            let _open = into.inject(id, cells);
         }
     })
 }
@@ -116,8 +145,22 @@ async fn link(a: &mut Node, b: &mut Node) -> Link {
     let (to_a, from_b) = mpsc::channel();
     let a_session = Arc::new(OnceLock::new());
     let b_session = Arc::new(OnceLock::new());
-    let _into_b = pump(from_a, Arc::clone(&b.dial), Arc::clone(&b_session));
-    let _into_a = pump(from_b, Arc::clone(&a.dial), Arc::clone(&a_session));
+    let asked_by_a = Asked::default();
+    let asked_by_b = Asked::default();
+    let _into_b = pump(
+        from_a,
+        Arc::clone(&b.dial),
+        Arc::clone(&b_session),
+        Arc::clone(&asked_by_a),
+        Arc::clone(&asked_by_b),
+    );
+    let _into_a = pump(
+        from_b,
+        Arc::clone(&a.dial),
+        Arc::clone(&a_session),
+        asked_by_b,
+        asked_by_a,
+    );
     let carried_a = Carried::default();
     let carried_b = Carried::default();
     let a_id = a
@@ -459,11 +502,11 @@ async fn a_bundle_filed_after_the_job_is_built_lands_in_the_next_block_without_a
 
     assert_eq!(b.chain.tip(), a.chain.tip(), "B holds A's chain");
     assert!(
-        sent(&from_a, NOTIFY_NEW_COMPACT_BLOCK) >= 1,
+        sent(&from_a, Command::NewCompactBlock) >= 1,
         "A relayed no 2008 for the block it mined"
     );
     assert_eq!(
-        sent(&from_b, NOTIFY_REQUEST_BUNDLE_BODIES),
+        sent(&from_b, Command::RequestBundleBodies),
         0,
         "B sent a 2016 for a body its store holds"
     );
@@ -473,4 +516,244 @@ async fn a_bundle_filed_after_the_job_is_built_lands_in_the_next_block_without_a
 
     a.stop().await;
     b.stop().await;
+}
+
+/// Whether `node`'s body store holds the body `reference` names.
+fn holds_body(node: &Node, reference: &BundleRef) -> bool {
+    node.chain
+        .store
+        .begin_read()
+        .expect("snapshot")
+        .bundle_body(reference.prunable_hash())
+        .expect("the body store reads")
+        .is_some()
+}
+
+/// A block whose section names a bundle B never heard of is connected by
+/// B from a body it fetches: the 2016 and its 2017 between two real nodes
+/// (`SCS-P27`; the owner's `ask_bundle_bodies` and
+/// `bundle_bodies_answered`). A files the bundle while it has no session,
+/// so no 2015 goes out and B's queue and body store never hold it. The
+/// two are then linked, and A mines the job that names the bundle. The
+/// block reaches B as a 2008, references only. B's store does not answer
+/// the section, so B sends A one 2016; A serves it from its own store and
+/// replies with a 2017 under the request's id; B's owner matches the
+/// reply to its ask, the model takes the body, and B connects the block
+/// and holds the body. No session is closed.
+///
+/// Red edit: in the owner's `message`, the `ResponseBundleBodies` arm,
+/// do not call `bundle_bodies_answered` (the 2017 is dropped). The 2016
+/// and the 2017 still cross, and B's tip never reaches `h + 1`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_block_naming_a_bundle_the_receiver_lacks_is_connected_from_a_fetched_body() {
+    logs();
+    let (corpus, steps) = spend();
+    let rules = corpus.rules();
+    let mut a = Node::start_mining(
+        "fetch-a",
+        rules,
+        &steps,
+        2,
+        rng(),
+        session_rng(),
+        miner_keys(),
+    )
+    .await;
+    let mut b = Node::start("fetch-b", rules, &steps, 2, rng(), session_rng()).await;
+
+    let witness = Witness::new(0x45);
+    let block = committed_block(&a, rules, &witness).await;
+    let h = connect_local(&a, block.clone()).await;
+    assert_eq!(
+        connect_local(&b, block).await,
+        h,
+        "both hold the same chain"
+    );
+
+    // Filed before the link: A has no session to relay it to. The
+    // follower posts once the node has a peer, so the job is read after.
+    let (reference, body) = witness.bundle(rules, h);
+    let filed = a
+        .chain
+        .service
+        .door()
+        .file_bundle(reference.clone(), body.clone())
+        .await
+        .expect("A's connector answers");
+    assert!(
+        matches!(filed, BundleOffered::Queued { h: queued_h, .. } if queued_h == h),
+        "A's queue admits its own bundle: {filed:?}"
+    );
+    let Link {
+        a_id,
+        b_id,
+        from_a,
+        from_b,
+    } = link(&mut a, &mut b).await;
+
+    let naming = SectionRoot::from_bytes(
+        section_root(std::slice::from_ref(&reference)).expect("one reference is a section"),
+    );
+    let next = h.to_raw() + 1;
+    let board = &a.miner.as_ref().expect("a mining node").board;
+    let mut named = None;
+    let posted = a
+        .wait(LIMIT, |_| {
+            named = board.posted().map(|(_, job)| job).filter(|job| {
+                job.height.to_raw() == next && job.block.header.section_root == naming
+            });
+            named.is_some()
+        })
+        .await;
+    assert!(posted, "A posted no job for h + 1 naming the bundle");
+    let job = named.expect("the job the wait saw");
+
+    assert!(queued(&b).is_empty(), "B's queue holds no bundle");
+    assert!(!holds_body(&b, &reference), "B's store holds no body");
+
+    let landed = connect_local(&a, job.block.serialize()).await;
+    assert_eq!(landed.to_raw(), next, "the bundle lands in h + 1");
+    let followed = b.wait(LIMIT, |node| node.count() == next + 1).await;
+    eprintln!(
+        "A sent {:?}; B sent {:?}",
+        from_a.lock().expect("carried"),
+        from_b.lock().expect("carried")
+    );
+    assert!(
+        followed,
+        "B's tip never reached h + 1: the block's body was not fetched"
+    );
+
+    assert_eq!(b.chain.tip(), a.chain.tip(), "B holds A's chain");
+    assert_eq!(
+        sent(&from_a, Command::NewBundle),
+        0,
+        "A relayed the bundle: B did not need to ask"
+    );
+    assert!(
+        sent(&from_a, Command::NewCompactBlock) >= 1,
+        "A relayed no 2008 for the block it mined"
+    );
+    assert_eq!(
+        sent(&from_b, Command::RequestBundleBodies),
+        1,
+        "B asks once for the one body its store lacks"
+    );
+    assert_eq!(
+        sent(&from_a, Command::ResponseBundleBodies),
+        1,
+        "A answers B's 2016 once"
+    );
+    assert!(
+        holds_body(&b, &reference),
+        "B holds the body its block's section names"
+    );
+    assert_eq!(
+        b.chain
+            .store
+            .begin_read()
+            .expect("snapshot")
+            .bundle_body(reference.prunable_hash())
+            .expect("the body store reads")
+            .as_ref()
+            .map(BundleBody::as_bytes),
+        Some(body.as_bytes()),
+        "B holds the body A filed"
+    );
+    assert!(queued(&b).is_empty(), "B queued nothing: the block took it");
+    assert_eq!(a.closed(a_id), None, "the fetch closed no session");
+    assert_eq!(b.closed(b_id), None, "the fetch closed no session");
+
+    a.stop().await;
+    b.stop().await;
+}
+
+/// The 2017s a scripted peer was sent.
+#[derive(Default)]
+struct BodyAnswers(Mutex<Vec<ResponseBundleBodies>>);
+
+/// A peer that keeps each 2017 the node answers it with.
+struct BodyAsker(Arc<BodyAnswers>);
+
+impl SyncPeer for BodyAsker {
+    fn on_message(&mut self, heard: &Heard) -> Vec<Vec<u8>> {
+        if heard.reply && heard.command == Command::ResponseBundleBodies {
+            self.0
+                 .0
+                .lock()
+                .expect("answers")
+                .push(ResponseBundleBodies::load(&heard.payload).expect("the node's 2017 decodes"));
+        }
+        Vec::new()
+    }
+}
+
+/// **The owner rule for a relayed bundle** (the owner's `bundle_relayed`):
+/// the lease on a 2015 is held until the queue has answered the offer, so
+/// the session's next message is not read while its bundle is being
+/// judged. A peer sends, in one write, a 2015 and then a 2016 for the
+/// body that 2015 carries. The store holds a body only once the queue has
+/// admitted its bundle, so what the 2017 carries tells which came first:
+/// the request was read after the verdict, and the answer carries the
+/// body. Were the request read while the offer is with the queue, it
+/// would be served from a store that does not hold the body yet, and
+/// answered with nothing.
+///
+/// Red edit: in `bundle_relayed`, move `drop(taken)` above the
+/// `tokio::spawn`. The 2016 is served while the offer waits its turn, and
+/// the 2017 is empty. Under that edit the two race, and the serve won
+/// each of three runs; with the lease held the order is fixed.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_relayed_bundle_is_judged_before_its_sessions_next_message_is_read() {
+    logs();
+    let (corpus, steps) = spend();
+    let rules = corpus.rules();
+    let mut node = Node::start("judge", rules, &steps, 2, rng(), session_rng()).await;
+
+    let witness = Witness::new(0x47);
+    let block = committed_block(&node, rules, &witness).await;
+    let h = connect_local(&node, block).await;
+    let (reference, body) = witness.bundle(rules, h);
+
+    let answers = Arc::new(BodyAnswers::default());
+    let id = node
+        .connect(Box::new(BodyAsker(Arc::clone(&answers))), None)
+        .await;
+    assert!(!holds_body(&node, &reference), "the store holds no body");
+
+    let mut chunk = frame(
+        Command::NewBundle,
+        &NewBundle {
+            reference: reference.encode(),
+            body: body.as_bytes().to_vec(),
+        },
+    );
+    chunk.extend_from_slice(&frame(
+        Command::RequestBundleBodies,
+        &RequestBundleBodies {
+            hashes: vec![*reference.prunable_hash()],
+        },
+    ));
+    assert!(node.inject(id, chunk).await);
+
+    let answered = node
+        .wait(LIMIT, |node| {
+            node.closed(id).is_some() || !answers.0.lock().expect("answers").is_empty()
+        })
+        .await;
+    assert!(answered, "the 2016 was not answered");
+    assert_eq!(node.closed(id), None, "the session closed");
+    let heard = answers.0.lock().expect("answers").clone();
+    assert_eq!(heard.len(), 1, "one 2016, one 2017");
+    assert_eq!(
+        heard[0].bodies,
+        vec![HeldBundleBody {
+            hash: *reference.prunable_hash(),
+            body: body.as_bytes().to_vec(),
+        }],
+        "the 2016 was read while the 2015 before it was still being judged"
+    );
+    assert_eq!(queued(&node), vec![h], "the queue admitted the bundle");
+
+    node.stop().await;
 }

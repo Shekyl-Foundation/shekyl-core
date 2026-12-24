@@ -166,14 +166,14 @@ where
                 let header_request = self
                     .header_request
                     .as_ref()
-                    .filter(|request| request.session == *session)
+                    .filter(|place| place.session() == session)
                     .or(peer.follow_up.as_ref())
-                    .map(|request| HeaderInFlight {
-                        sent: request.sent,
-                        deadline: request.deadline,
+                    .map(|place| HeaderInFlight {
+                        sent: place.request().sent,
+                        deadline: place.request().deadline,
                     });
                 let body_requests = peer
-                    .span
+                    .spans
                     .iter()
                     .filter_map(|span| {
                         let first = self.tree.connecting(*span.hashes.first()?)?;

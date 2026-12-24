@@ -19,13 +19,13 @@ use shekyl_chain_rules::AtHeight;
 use shekyl_chain_store::store::ChainStore;
 use shekyl_chain_sync_runtime::serve::{serve_bodies, serve_headers};
 use shekyl_levin::{
-    notify, BlockCompleteEntry, Command, NewCompactBlock, PortableMap, RequestBodies,
-    RequestHeaders, ResponseBodies, ResponseHeaders, TxBlobEntry, HASH_SIZE,
-    HEADERS_RESPONSE_BYTES, NOTIFY_NEW_COMPACT_BLOCK,
+    BlockCompleteEntry, Command, NewCompactBlock, RequestBodies, RequestHeaders, ResponseBodies,
+    ResponseHeaders, TxBlobEntry, HASH_SIZE, HEADERS_RESPONSE_BYTES,
 };
 use shekyl_types::{BlockHash, BlockHeight};
 use shekyl_wire::{Block, SkeletonTx, TxBody};
 
+use super::cells::{answer, frame, Heard};
 use super::dial::SyncPeer;
 
 /// What a peer was asked.
@@ -60,8 +60,8 @@ impl Seen {
         self.announcements.load(Ordering::Acquire)
     }
 
-    fn note_other(&self, command: u32) {
-        if command == NOTIFY_NEW_COMPACT_BLOCK {
+    fn note_other(&self, command: Command) {
+        if command == Command::NewCompactBlock {
             self.announcements.fetch_add(1, Ordering::AcqRel);
         } else {
             self.other.fetch_add(1, Ordering::AcqRel);
@@ -90,15 +90,15 @@ impl MutePeer {
 }
 
 impl SyncPeer for MutePeer {
-    fn on_message(&mut self, command: u32, _payload: &[u8]) -> Vec<Vec<u8>> {
-        match Command::from_wire(command) {
-            Some(Command::RequestHeaders) => {
+    fn on_message(&mut self, heard: &Heard) -> Vec<Vec<u8>> {
+        match heard.command {
+            Command::RequestHeaders => {
                 self.seen.header_requests.fetch_add(1, Ordering::AcqRel);
             }
-            Some(Command::RequestBodies) => {
+            Command::RequestBodies => {
                 self.seen.body_requests.fetch_add(1, Ordering::AcqRel);
             }
-            _ => self.seen.note_other(command),
+            command => self.seen.note_other(command),
         }
         Vec::new()
     }
@@ -224,29 +224,31 @@ impl ServingPeer {
 }
 
 impl SyncPeer for ServingPeer {
-    fn on_message(&mut self, command: u32, payload: &[u8]) -> Vec<Vec<u8>> {
-        match Command::from_wire(command) {
-            Some(Command::RequestHeaders) => {
+    fn on_message(&mut self, heard: &Heard) -> Vec<Vec<u8>> {
+        match heard.command {
+            Command::RequestHeaders => {
                 self.seen.header_requests.fetch_add(1, Ordering::AcqRel);
-                let request = RequestHeaders::decode(payload).expect("the node's request decodes");
+                let request =
+                    RequestHeaders::decode(&heard.payload).expect("the node's request decodes");
                 let mut response = serve_headers(&self.store, &request).expect("the store answers");
                 if let Some(work) = self.tip_work {
                     response.tip_work = work;
                 }
-                vec![frame(Command::ResponseHeaders, &response)]
+                vec![answer(heard, Command::ResponseHeaders, &response)]
             }
-            Some(Command::RequestBodies) => {
+            Command::RequestBodies => {
                 self.seen.body_requests.fetch_add(1, Ordering::AcqRel);
-                let request = RequestBodies::decode(payload).expect("the node's request decodes");
+                let request =
+                    RequestBodies::decode(&heard.payload).expect("the node's request decodes");
                 let response = self.bodies(&request);
-                let frame = frame(Command::ResponseBodies, &response);
+                let frame = answer(heard, Command::ResponseBodies, &response);
                 if let Bodies::Hold(held) = &self.bodies {
                     held.lock().expect("held").push(frame);
                     return Vec::new();
                 }
                 vec![frame]
             }
-            _ => {
+            command => {
                 self.seen.note_other(command);
                 Vec::new()
             }
@@ -322,42 +324,35 @@ impl HeaderChainPeer {
 }
 
 impl SyncPeer for HeaderChainPeer {
-    fn on_message(&mut self, command: u32, payload: &[u8]) -> Vec<Vec<u8>> {
-        match Command::from_wire(command) {
-            Some(Command::RequestHeaders) => {
+    fn on_message(&mut self, heard: &Heard) -> Vec<Vec<u8>> {
+        match heard.command {
+            Command::RequestHeaders => {
                 self.seen.header_requests.fetch_add(1, Ordering::AcqRel);
-                let request = RequestHeaders::decode(payload).expect("the node's request decodes");
-                vec![frame(Command::ResponseHeaders, &self.headers(&request))]
+                let request =
+                    RequestHeaders::decode(&heard.payload).expect("the node's request decodes");
+                vec![answer(
+                    heard,
+                    Command::ResponseHeaders,
+                    &self.headers(&request),
+                )]
             }
-            Some(Command::RequestBodies) => {
+            Command::RequestBodies => {
                 self.seen.body_requests.fetch_add(1, Ordering::AcqRel);
-                let request = RequestBodies::decode(payload).expect("the node's request decodes");
+                let request =
+                    RequestBodies::decode(&heard.payload).expect("the node's request decodes");
                 let response = ResponseBodies {
                     bodies: Vec::new(),
                     deferred: Vec::new(),
                     missed_ids: request.hashes,
                 };
-                vec![frame(Command::ResponseBodies, &response)]
+                vec![answer(heard, Command::ResponseBodies, &response)]
             }
-            _ => {
+            command => {
                 self.seen.note_other(command);
                 Vec::new()
             }
         }
     }
-}
-
-/// One chain-sync message as a Levin notify.
-///
-/// # Panics
-///
-/// The payload does not encode: a harness defect.
-#[must_use]
-pub fn frame(command: Command, payload: &impl PortableMap) -> Vec<u8> {
-    notify(
-        command.wire_id(),
-        &payload.store().expect("the payload encodes"),
-    )
 }
 
 /// A request a peer sends the node, as a Levin notify.
@@ -412,8 +407,5 @@ pub fn announcement(store: &ChainStore, height: u64) -> Vec<u8> {
         },
         current_blockchain_height: count,
     };
-    notify(
-        NOTIFY_NEW_COMPACT_BLOCK,
-        &payload.store().expect("the payload encodes"),
-    )
+    frame(Command::NewCompactBlock, &payload)
 }

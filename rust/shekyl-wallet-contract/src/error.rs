@@ -193,8 +193,9 @@ wallet_rpc_error_codes! {
     // only capability (rule 23), so no operation can be refused on
     // capability grounds. The number stays recorded in wallet_rpc.yaml
     // so it is never reallocated with a new meaning.
-    /// The open wallet's session has ended (its key actor stopped and the
-    /// key material is wiped); close and reopen the wallet, then retry.
+    /// The open wallet's session has ended (its key actor or its ledger
+    /// owner stopped; the key material is wiped); close and reopen the
+    /// wallet, then retry.
     WalletSessionEnded = -29006 => "WALLET_SESSION_ENDED",
     /// Open: the wallet file belongs to a different network than this
     /// server runs (`data`: `wallet`, `expected`).
@@ -219,9 +220,10 @@ wallet_rpc_error_codes! {
     /// The wallet's curve-tree membership data is unavailable for this
     /// session; close and reopen the wallet.
     CurveTreeUnavailable = -29015 => "CURVE_TREE_UNAVAILABLE",
-    /// Open: the wallet's curve-tree store (`.curvetree`) is damaged or from
-    /// a version this build cannot read. It is rebuilt from the chain once
-    /// deleted; `data.cause` says which.
+    /// Open: the wallet's curve-tree store (`.curvetree`) is damaged, from
+    /// a version this build cannot read, from another chain, or not a store
+    /// at all. It is rebuilt from the chain once deleted; `data.cause` says
+    /// which.
     CurveTreeStoreUnusable = -29016 => "CURVE_TREE_STORE_UNUSABLE",
     /// Open: this computer's random-number source failed the wallet's
     /// check, so the wallet did not open. Only a `conformance` build runs
@@ -241,6 +243,10 @@ wallet_rpc_error_codes! {
     /// Stake: the open wallet changed while the request was in flight, so
     /// it did nothing; open the wallet meant, then stake again.
     WalletChanged = -29021 => "WALLET_CHANGED",
+    /// Open: the file of the shard bodies a staking wallet serves
+    /// (`.pstore`) is not a store. Such a file holds nothing; it is made
+    /// again once deleted.
+    BodyStoreNotAStore = -29022 => "BODY_STORE_NOT_A_STORE",
     /// Build: address parse / network check failed.
     InvalidRecipient = -29100 => "INVALID_RECIPIENT",
     /// Build: spendable balance too low.
@@ -429,6 +435,8 @@ wallet_rpc_error_codes! {
     /// node says it is still synchronizing, so the wallet cannot name the
     /// chain's tip and does not act on the height it reports.
     DaemonSyncing = -29229 => "DAEMON_SYNCING",
+    /// The node sent nothing while the call waited for its answer, and the wallet ended the connection. The node may have stopped, or the connection to it may have failed. Check its status before repeating a submission.
+    ChannelSilent = -29230 => "CHANNEL_SILENT",
     /// `check_*`: proof string failed decode / framing / size caps.
     ProofMalformed = -29300 => "PROOF_MALFORMED",
     /// `get_tx_proof` OUTBOUND: no retained per-tx secret for the txid.
@@ -725,8 +733,8 @@ pub enum WalletRpcError {
     /// because the user action differs from every other internal failure —
     /// close and reopen the wallet, then retry (rule 82; the same ruling
     /// that gives the stake path's pending-reopen state `-29504`).
-    /// Currently emitted by `sign_message`; any future method that needs
-    /// the live key actor maps its stopped-actor failure here too.
+    /// Every method that asks the key actor or the wallet's ledger owner
+    /// maps a stopped owner here.
     #[error("wallet session ended — close and reopen the wallet, then retry")]
     WalletSessionEnded,
     /// `-29007`: the wallet file was made for another network. Network names
@@ -847,6 +855,16 @@ pub enum WalletRpcError {
          the wallet you meant, then send it again"
     )]
     WalletChanged,
+    /// `-29022`: the file of the shard bodies a staking wallet serves is not
+    /// a store: empty, or without redb's magic number, which redb writes
+    /// before any commit. A build that made the file in steps, stopped while
+    /// it was making it, leaves one. It holds nothing.
+    #[error(
+        "the file of the shards this wallet serves (the .pstore file beside it) is not a \
+         store — a wallet stopped while it was making that file can leave one, and it holds \
+         nothing. Delete that file and open the wallet again"
+    )]
+    BodyStoreNotAStore,
     /// `-29201`: the daemon did not answer.
     #[error(
         "the daemon did not answer — check that it is running and its address is right, then retry"
@@ -1677,6 +1695,7 @@ impl WalletRpcError {
             Self::SpendKeyDerivationFailed => WalletRpcErrorCode::SpendKeyDerivationFailed,
             Self::WalletInUse => WalletRpcErrorCode::WalletInUse,
             Self::WalletChanged => WalletRpcErrorCode::WalletChanged,
+            Self::BodyStoreNotAStore => WalletRpcErrorCode::BodyStoreNotAStore,
             Self::DaemonUnreachable => WalletRpcErrorCode::DaemonUnreachable,
             Self::WalletBehind { .. } => WalletRpcErrorCode::WalletBehind,
             Self::DaemonSyncing => WalletRpcErrorCode::DaemonSyncing,
@@ -2024,6 +2043,8 @@ impl WalletRpcError {
     #[must_use]
     pub fn from_rescan_failure_after_reset(err: &RefreshError) -> Self {
         match err {
+            // The wallet's ledger owner stopped: its session ended (`-29006`).
+            RefreshError::LedgerStopped(_) => Self::WalletSessionEnded,
             // Start-only refusals — unreachable on the join path. Preserve
             // their codes if they appear rather than inventing a third story.
             // And a tree built on another chain, which finishing the rescan
@@ -2126,6 +2147,8 @@ impl WalletRpcError {
     #[must_use]
     pub fn from_refresh_failure(err: &RefreshError) -> Self {
         match err {
+            // The wallet's ledger owner stopped: its session ended (`-29006`).
+            RefreshError::LedgerStopped(_) => Self::WalletSessionEnded,
             // The sync leg is the only scanner, so a second claim of its slot
             // is an embedder's defect, not a state a client can remedy
             // (`-29200` is retired).
@@ -2190,6 +2213,8 @@ impl From<TipRefusal> for WalletRpcError {
             // The wallet is closing or its host is stopping: the wait ended
             // without the pass.
             TipRefusal::Stopped => Self::RefreshCancelled,
+            // The wallet's ledger owner stopped: its session ended (`-29006`).
+            TipRefusal::LedgerStopped => Self::WalletSessionEnded,
             TipRefusal::NotFollowing => {
                 internal_detail("sync", "the engine was shared without its cadence driver")
             }
@@ -2212,6 +2237,8 @@ impl From<RescanFailure> for WalletRpcError {
 impl From<PScanStartError> for WalletRpcError {
     fn from(err: PScanStartError) -> Self {
         match err {
+            // The wallet's ledger owner stopped: its session ended (`-29006`).
+            PScanStartError::LedgerStopped(_) => Self::WalletSessionEnded,
             // The auto-start (`start_pscan_if_staker`) guards on the stake
             // engine before spawning, and a fresh open holds a fresh
             // single-flight slot, so neither is reachable on the lifecycle
@@ -2259,6 +2286,8 @@ fn wallet_file_name(path: &std::path::Path) -> Option<String> {
 impl From<ServingStartError> for WalletRpcError {
     fn from(err: ServingStartError) -> Self {
         match err {
+            // The wallet's ledger owner stopped: its session ended (`-29006`).
+            ServingStartError::LedgerStopped => Self::WalletSessionEnded,
             ServingStartError::NoStakeEngine => internal_detail("serving start", "no stake engine"),
             ServingStartError::AlreadyRunning => {
                 internal_detail("serving start", "task already running")
@@ -2320,9 +2349,10 @@ impl From<SendError> for WalletRpcError {
             SendError::Io(io) => from_io_error(&io),
             SendError::Sign(fault) => fault.into(),
             SendError::NotSynced => Self::WalletNotSynced,
-            // No spend-key material in scope: the session's signer is gone,
-            // which is what `-29006` names — reopen the wallet.
-            SendError::SignerUnavailable => Self::WalletSessionEnded,
+            // The session ended: its signer is gone (no spend-key material
+            // in scope) or its ledger owner stopped. `-29006` names that —
+            // reopen the wallet.
+            SendError::SignerUnavailable | SendError::LedgerStopped(_) => Self::WalletSessionEnded,
             SendError::SignerFailed { fault } => Self::SignerFailed {
                 fault: fault.keyword(),
             },
@@ -2388,6 +2418,7 @@ const fn channel_rpc_code(fault: shekyl_rpc_client::WalletChannelFault) -> Walle
         Fault::PoolFull => WalletRpcErrorCode::ChannelPoolFull,
         Fault::SessionCap => WalletRpcErrorCode::ChannelSessionCap,
         Fault::Closed => WalletRpcErrorCode::ChannelClosed,
+        Fault::Silent => WalletRpcErrorCode::ChannelSilent,
         Fault::Budget => WalletRpcErrorCode::ChannelBudget,
         Fault::Revoked { .. } => WalletRpcErrorCode::ChannelRevoked,
         Fault::RuntimeGone => WalletRpcErrorCode::ChannelRuntimeGone,
@@ -2615,6 +2646,10 @@ fn from_io_error(io: &IoError) -> WalletRpcError {
         IoError::WalletFile(e) => from_wallet_file_error(e),
         IoError::CurveTreeStore { fault, detail } => from_store_open_fault(*fault, detail),
         IoError::PStore { detail } => internal_detail("p-store", detail),
+        IoError::BodyStoreNotAStore { detail } => {
+            tracing::warn!(detail = %detail, "the persona body store is not a store");
+            WalletRpcError::BodyStoreNotAStore
+        }
         IoError::Daemon { fault, detail } => from_daemon_fault(*fault, detail),
         // Only this wallet's own view material reaches here as a scanner
         // failure (a daemon's malformed block is a `Daemon` protocol fault):
@@ -2722,6 +2757,8 @@ fn from_io_kind(kind: std::io::ErrorKind) -> WalletRpcError {
 impl From<PersistenceError> for WalletRpcError {
     fn from(err: PersistenceError) -> Self {
         match err {
+            // The wallet's ledger owner stopped: its session ended (`-29006`).
+            PersistenceError::LedgerStopped => Self::WalletSessionEnded,
             PersistenceError::WalletFile(e) => from_wallet_file_error(&e),
             // A dispatch whose rename landed but whose durability was not
             // confirmed. Nothing was sent. The submit path reports this as
@@ -2882,6 +2919,8 @@ pub fn from_unsaved_send(err: &PersistenceError, of: SaveOf) -> WalletRpcError {
     use WalletFileError as F;
     tracing::error!(error = %err, ?of, "the record could not be saved; nothing was sent");
     match err {
+        // The wallet's ledger owner stopped: its session ended (`-29006`).
+        PersistenceError::LedgerStopped => WalletRpcError::WalletSessionEnded,
         PersistenceError::WalletFile(file) => match file {
             F::SaveStep { step, source, .. } => from_save_io((*step).into(), source, of),
             F::ReadOnly { .. } => WalletRpcError::SaveNotWritable {
@@ -2992,6 +3031,11 @@ pub enum CurveTreeStoreCause {
     /// The store was built on another chain: its genesis is not the
     /// daemon's.
     OtherChain,
+    /// The file is not a store at all: empty, or without redb's magic
+    /// number, which redb writes last when it makes a file. A wallet stopped
+    /// while it was being created by a build that made the store in steps
+    /// leaves one.
+    NotAStore,
 }
 
 impl CurveTreeStoreCause {
@@ -3001,6 +3045,7 @@ impl CurveTreeStoreCause {
             Self::Corrupt => "corrupt",
             Self::Unsupported => "unsupported",
             Self::OtherChain => "other_chain",
+            Self::NotAStore => "not_a_store",
         }
     }
 }
@@ -3012,6 +3057,9 @@ fn curve_tree_store_message(cause: CurveTreeStoreCause) -> String {
         CurveTreeStoreCause::Corrupt => "is damaged",
         CurveTreeStoreCause::Unsupported => "was written by a version this build cannot read",
         CurveTreeStoreCause::OtherChain => "was built on another chain than the daemon's",
+        CurveTreeStoreCause::NotAStore => {
+            "is not a store (a wallet stopped while it was being created can leave one)"
+        }
     };
     format!(
         "the wallet's membership data (the .curvetree file beside it) {what} — delete that \
@@ -3030,6 +3078,9 @@ fn from_store_open_fault(fault: StoreOpenFault, detail: &str) -> WalletRpcError 
         StoreOpenFault::Unsupported => WalletRpcError::CurveTreeStoreUnusable {
             cause: CurveTreeStoreCause::Unsupported,
         },
+        StoreOpenFault::NotAStore => WalletRpcError::CurveTreeStoreUnusable {
+            cause: CurveTreeStoreCause::NotAStore,
+        },
         StoreOpenFault::Io => WalletRpcError::WalletFileIoFailed,
         StoreOpenFault::Internal => WalletRpcError::InternalError("curve-tree store open".into()),
     }
@@ -3044,6 +3095,8 @@ impl From<shekyl_engine_core::UnstakeError> for WalletRpcError {
     fn from(err: shekyl_engine_core::UnstakeError) -> Self {
         use shekyl_engine_core::UnstakeError as E;
         match err {
+            // The wallet's ledger owner stopped: its session ended (`-29006`).
+            E::LedgerStopped(_) => Self::WalletSessionEnded,
             E::NotStaker => Self::UnstakeNotStaker,
             E::NothingStaked => Self::UnstakeNothingStaked,
             E::BondConfirming => Self::UnstakeBondConfirming,
@@ -3070,6 +3123,8 @@ impl From<shekyl_engine_core::CollectUnstakedError> for WalletRpcError {
     fn from(err: shekyl_engine_core::CollectUnstakedError) -> Self {
         use shekyl_engine_core::CollectUnstakedError as E;
         match err {
+            // The wallet's ledger owner stopped: its session ended (`-29006`).
+            E::LedgerStopped(_) => Self::WalletSessionEnded,
             E::NotStaker => Self::UnstakeNotStaker,
             E::NoExitToCollect => Self::CollectNoExit,
             E::NothingSpendableYet => Self::CollectNotSpendableYet,
@@ -3129,6 +3184,8 @@ impl From<SubmitError> for WalletRpcError {
             SubmitError::SubmitAlreadyPending { .. } => Self::SubmitAlreadyPending,
             SubmitError::ReanchorUnavailable { .. } => Self::ReanchorUnavailable,
             SubmitError::ReselectionRequired { .. } => Self::ReselectionRequired,
+            // The wallet's ledger owner stopped: its session ended (`-29006`).
+            SubmitError::LedgerStopped { .. } => Self::WalletSessionEnded,
             SubmitError::DispatchNotSaved { source, .. } => {
                 from_unsaved_send(&source, SaveOf::Send)
             }
@@ -3157,6 +3214,8 @@ impl From<ResendError> for WalletRpcError {
     /// unspent.
     fn from(err: ResendError) -> Self {
         match err {
+            // The wallet's ledger owner stopped: its session ended (`-29006`).
+            ResendError::LedgerStopped(_) => Self::WalletSessionEnded,
             ResendError::NotHeld(standing) => Self::TxNotHeld {
                 words: standing.words(),
             },
@@ -3220,6 +3279,15 @@ impl From<shekyl_engine_core::AbandonTxError> for WalletRpcError {
             // failure, named by its cause (paths stay in the log).
             E::Persistence(e) => e.into(),
         }
+    }
+}
+
+impl From<shekyl_engine_core::LedgerStopped> for WalletRpcError {
+    /// A read the wallet's ledger owner could not answer because it stopped:
+    /// the session ended (`-29006`), the same answer as each operation's own
+    /// stopped variant.
+    fn from(_: shekyl_engine_core::LedgerStopped) -> Self {
+        Self::WalletSessionEnded
     }
 }
 
@@ -3334,6 +3402,8 @@ impl From<StakeError> for WalletRpcError {
     fn from(error: StakeError) -> Self {
         use StakeError as E;
         match error {
+            // The wallet's ledger owner stopped: its session ended (`-29006`).
+            E::LedgerStopped(_) => WalletRpcError::WalletSessionEnded,
             E::BondInFlight => WalletRpcError::StakeInFlight,
             E::EndedStakeReturning => WalletRpcError::StakeFundsReturning,
             // The amount cannot pay the cheapest bond and its three fees:
@@ -4562,6 +4632,11 @@ mod tests {
                 unusable("unsupported"),
             ),
             (
+                StoreOpenFault::NotAStore,
+                WalletRpcErrorCode::CurveTreeStoreUnusable,
+                unusable("not_a_store"),
+            ),
+            (
                 StoreOpenFault::Io,
                 WalletRpcErrorCode::WalletFileIoFailed,
                 None,
@@ -4585,6 +4660,25 @@ mod tests {
             // never to restore the wallet from its seed.
             assert!(!message.contains("seed"), "{message}");
         }
+    }
+
+    /// A body store that is not a store answers its own code, whose message
+    /// names the file and the remedy; the path stays off the wire. Red edit:
+    /// map it to `internal_detail` like the other body-store faults.
+    #[test]
+    fn a_body_store_that_is_not_a_store_names_its_remedy() {
+        let err: WalletRpcError = OpenError::Io(IoError::BodyStoreNotAStore {
+            detail: LOCAL_PATH.into(),
+        })
+        .into();
+        assert_eq!(err.code().as_i32(), -29022);
+        assert_eq!(err.data(), None);
+        let message = err.message();
+        for part in [".pstore", "holds nothing", "Delete that file"] {
+            assert!(message.contains(part), "{part}: {message}");
+        }
+        assert!(!message.contains("/home"), "{message}");
+        assert!(!message.contains("seed"), "{message}");
     }
 
     /// Each build refusal a user or operator can act on has its own code;
@@ -5105,6 +5199,11 @@ mod tests {
             (
                 DaemonFault::Channel(Channel::Closed),
                 C::ChannelClosed,
+                None,
+            ),
+            (
+                DaemonFault::Channel(Channel::Silent),
+                C::ChannelSilent,
                 None,
             ),
             (

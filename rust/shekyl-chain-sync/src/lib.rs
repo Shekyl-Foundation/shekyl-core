@@ -6,7 +6,7 @@
 //! Chain sync's model (CS-2, `P2P_3_CHAIN_SYNC_BRIEF.md` CS-Q2).
 //!
 //! Two machines. A peer machine (`peer`) owns one session's conversation: its run
-//! mode, its follow-up, its body span, and any announce proving beside
+//! mode, its follow-up, its body spans, and any announce proving beside
 //! the run. [`Sync`] is the coordinator: which peer to ask, how much to
 //! ask for, when the node is synced, and how a heavier fork is selected.
 //! Events come in, commands go out, and nothing here waits, hashes, or
@@ -38,6 +38,8 @@ mod long_run;
 #[cfg(test)]
 mod mid_sync_tests;
 #[cfg(test)]
+mod missing_txs_tests;
+#[cfg(test)]
 mod model_inspect;
 #[cfg(test)]
 mod offer_tests;
@@ -61,6 +63,8 @@ mod spent_tests;
 mod stall_tests;
 #[cfg(test)]
 mod switch_orphan_tests;
+#[cfg(test)]
+mod table_room_tests;
 
 mod arrivals;
 mod branch;
@@ -77,9 +81,9 @@ mod view;
 pub use claim::{PayloadRefused, PeerClaim};
 pub use locator::locator;
 pub use model::{
-    AheadOfClock, BoundArrival, CapUnread, ClaimError, CloseCause, Command, Event, HashClass,
-    HeadersFormFault, Job, OfferedBody, Outcome, ProveItem, Proved, Requesting, SpanOn, Spent,
-    Sync, ALARM_RETRY, BODY_REQUESTS_IN_FLIGHT, HEADERS_PER_PROOF_JOB,
+    AheadOfClock, BoundArrival, CapUnread, ClaimError, CloseCause, Command, CommandTables, Event,
+    HashClass, HeadersFormFault, Job, OfferedBody, Outcome, ProveItem, Proved, Requesting, SpanOn,
+    Spent, Sync, ALARM_RETRY, BODY_REQUESTS_IN_FLIGHT, HEADERS_PER_PROOF_JOB,
 };
 pub use runs::awaiting::{AWAITING_AGE, AWAITING_PER_SESSION, AWAITING_TOTAL};
 pub use shekyl_chain_rules::HeaderView;

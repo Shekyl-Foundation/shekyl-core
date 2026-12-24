@@ -99,7 +99,11 @@ async fn a_persona_funding_output_is_registered_by_the_refresh_not_by_its_spend(
     seal_funding(&engine, vec![record.clone()]);
 
     let pair = owned_p_output(&record);
-    let offered = engine.owned_outputs(&nothing_new()).outputs;
+    let offered = engine
+        .owned_outputs(&nothing_new())
+        .await
+        .expect("the ledger owner runs")
+        .outputs;
     assert_eq!(
         offered,
         vec![pair],
@@ -188,7 +192,10 @@ async fn an_undecodable_persona_seal_is_offered_without_and_reported() {
 
     // The control: an absent seal is a wallet that never scanned as the
     // persona. Nothing is missing, and nothing is reported.
-    let absent = engine.owned_outputs(&nothing_new());
+    let absent = engine
+        .owned_outputs(&nothing_new())
+        .await
+        .expect("the ledger owner runs");
     assert!(absent.outputs.is_empty());
     assert!(!absent.persona_seal_unreadable);
     assert!(reported(&absent).is_empty());
@@ -203,7 +210,10 @@ async fn an_undecodable_persona_seal_is_offered_without_and_reported() {
         .save_pscan_state(engine.state_wrap_key().as_bytes(), &garbage)
         .expect("the seal itself is well-formed; its body is not");
 
-    let unreadable = engine.owned_outputs(&nothing_new());
+    let unreadable = engine
+        .owned_outputs(&nothing_new())
+        .await
+        .expect("the ledger owner runs");
     assert!(unreadable.outputs.is_empty());
     assert!(unreadable.persona_seal_unreadable);
     assert!(
@@ -214,7 +224,7 @@ async fn an_undecodable_persona_seal_is_offered_without_and_reported() {
         "one event, naming the consequence"
     );
     assert!(
-        engine.staking_read_view().is_err(),
+        engine.staking_read_view().await.is_err(),
         "and the user's staking view fails closed on the same seal"
     );
 }
@@ -435,7 +445,10 @@ async fn a_detection_spent_within_the_same_result_is_held_until_the_spend_is_fin
         key_image: *result.new_transfers[0].output.key_image(),
         containing_tx_hash: shekyl_types::TxHash::from_bytes([0x33; 32]),
     });
-    let set = engine.owned_outputs(&result);
+    let set = engine
+        .owned_outputs(&result)
+        .await
+        .expect("the ledger owner runs");
     assert_eq!(set.outputs, vec![pair], "a shallow spend is held");
 
     // The edge: with the result's last block `margin` above the spend, the
@@ -447,14 +460,20 @@ async fn a_detection_spent_within_the_same_result_is_held_until_the_spend_is_fin
         spent_at.to_raw() + shekyl_curve_tree::SEGMENT_FREEZE_REORG_MARGIN_BLOCKS,
     );
     deep.processed_height_range.end = last_reachable;
-    let set = engine.owned_outputs(&deep);
+    let set = engine
+        .owned_outputs(&deep)
+        .await
+        .expect("the ledger owner runs");
     assert_eq!(
         set.outputs,
         vec![pair],
         "a spend a full-depth reorg still replaces is held"
     );
     deep.processed_height_range.end = last_reachable.saturating_add(BlockCount::ONE);
-    let set = engine.owned_outputs(&deep);
+    let set = engine
+        .owned_outputs(&deep)
+        .await
+        .expect("the ledger owner runs");
     assert!(set.outputs.is_empty(), "a final spend is not offered");
 
     engine
@@ -484,16 +503,24 @@ async fn a_ledger_row_the_result_supersedes_is_not_offered_from_the_ledger() {
         ),
     ];
     merged.new_transfers = vec![detected];
-    engine.apply_scan_result(merged).expect("the row merges");
+    engine
+        .apply_scan_result(merged)
+        .await
+        .expect("the row merges")
+        .expect("the merge seals")
+        .write()
+        .expect("the seal writes");
 
-    let from = |start: u64| {
+    let from = async |start: u64| {
         engine
             .owned_outputs(&ScanResult::empty_at(BlockHeight::from_raw(start), None))
+            .await
+            .expect("the ledger owner runs")
             .outputs
     };
-    assert_eq!(from(2), vec![pair], "a row below the range is held");
+    assert_eq!(from(2).await, vec![pair], "a row below the range is held");
     assert!(
-        from(1).is_empty(),
+        from(1).await.is_empty(),
         "a row at the range start is the result's to re-derive"
     );
 
@@ -503,13 +530,12 @@ async fn a_ledger_row_the_result_supersedes_is_not_offered_from_the_ledger() {
     // the fixture sentinel, so the row is given one the way a view-only
     // wallet's rederivation does.
     let key_image = KeyImage::from_bytes([0x5e; 32]);
-    {
-        let mut state = engine.ledger.write();
+    engine.ledger.with_state(move |state| {
         let crate::engine::local_ledger::LedgerState {
             ledger, indexes, ..
-        } = &mut *state;
+        } = state;
         indexes.set_key_image(&mut ledger.ledger, 0, key_image);
-    }
+    });
     let mut spending = ScanResult::empty_at(BlockHeight::from_raw(2), None);
     spending
         .spent_key_images
@@ -518,7 +544,10 @@ async fn a_ledger_row_the_result_supersedes_is_not_offered_from_the_ledger() {
             key_image,
             containing_tx_hash: shekyl_types::TxHash::from_bytes([0x44; 32]),
         });
-    let set = engine.owned_outputs(&spending);
+    let set = engine
+        .owned_outputs(&spending)
+        .await
+        .expect("the ledger owner runs");
     assert_eq!(
         set.outputs,
         vec![pair],
@@ -528,40 +557,53 @@ async fn a_ledger_row_the_result_supersedes_is_not_offered_from_the_ledger() {
         BlockHeight::from_raw(2 + shekyl_curve_tree::SEGMENT_FREEZE_REORG_MARGIN_BLOCKS);
     let final_at = reachable_at.saturating_add(BlockCount::ONE);
     spending.processed_height_range.end = reachable_at;
-    let set = engine.owned_outputs(&spending);
+    let set = engine
+        .owned_outputs(&spending)
+        .await
+        .expect("the ledger owner runs");
     assert_eq!(
         set.outputs,
         vec![pair],
         "held while a full-depth reorg still replaces the spend"
     );
     spending.processed_height_range.end = final_at;
-    let set = engine.owned_outputs(&spending);
+    let set = engine
+        .owned_outputs(&spending)
+        .await
+        .expect("the ledger owner runs");
     assert!(set.outputs.is_empty(), "and not once it is final");
 
     // The same, from the merge's own flag, on a result that starts past
     // the spend: held while the spend is in flight (no height) or a reorg
     // still replaces it, offered no more once it is final.
     let flag = |height: Option<u64>| {
-        let mut state = engine.ledger.write();
-        let td = state.ledger.ledger.transfer_mut(0).expect("the merged row");
-        td.spent = true;
-        td.spent_height = height.map(BlockHeight::from_raw);
+        engine.ledger.with_state(move |state| {
+            let td = state.ledger.ledger.transfer_mut(0).expect("the merged row");
+            td.spent = true;
+            td.spent_height = height.map(BlockHeight::from_raw);
+        });
     };
-    let from_to = |start: u64, end: BlockHeight| {
+    let from_to = async |start: u64, end: BlockHeight| {
         let mut result = ScanResult::empty_at(BlockHeight::from_raw(start), None);
         result.processed_height_range.end = end;
-        engine.owned_outputs(&result)
+        engine
+            .owned_outputs(&result)
+            .await
+            .expect("the ledger owner runs")
     };
     flag(None);
     assert_eq!(
-        from_to(3, final_at).outputs,
+        from_to(3, final_at).await.outputs,
         vec![pair],
         "a spend in flight is held"
     );
     flag(Some(2));
-    assert_eq!(from_to(3, BlockHeight::from_raw(3)).outputs, vec![pair]);
-    assert_eq!(from_to(3, reachable_at).outputs, vec![pair]);
-    assert!(from_to(3, final_at).outputs.is_empty());
+    assert_eq!(
+        from_to(3, BlockHeight::from_raw(3)).await.outputs,
+        vec![pair]
+    );
+    assert_eq!(from_to(3, reachable_at).await.outputs, vec![pair]);
+    assert!(from_to(3, final_at).await.outputs.is_empty());
 
     // A reorg's result starts at the fork and runs to the tip. The flagged
     // spend at the fork is one the merge is about to rewind, so however far
@@ -569,7 +611,7 @@ async fn a_ledger_row_the_result_supersedes_is_not_offered_from_the_ledger() {
     // result did not see the spend, and the row is held.
     let far = final_at.saturating_add(BlockCount::from_raw(1_000));
     assert_eq!(
-        from_to(2, far).outputs,
+        from_to(2, far).await.outputs,
         vec![pair],
         "a spend the result re-derives is not judged by the ledger's flag"
     );
@@ -594,19 +636,33 @@ async fn the_load_holds_a_spend_until_it_is_below_every_reorg() {
         ),
     ];
     merged.new_transfers = vec![detected];
-    engine.apply_scan_result(merged).expect("the row merges");
+    engine
+        .apply_scan_result(merged)
+        .await
+        .expect("the row merges")
+        .expect("the merge seals")
+        .write()
+        .expect("the seal writes");
 
     let depth = shekyl_curve_tree::SEGMENT_FREEZE_REORG_MARGIN_BLOCKS;
     let spent_at = BlockHeight::from_raw(2);
     let loaded_at = |synced: u64| {
-        let mut state = engine.ledger.write();
-        state.ledger.ledger.tip = Some(shekyl_engine_state::BlockchainTip::new(
-            BlockHeight::from_raw(synced),
-            shekyl_types::BlockHash::from_bytes([0x7E; 32]),
-        ));
-        let td = state.ledger.ledger.transfer_mut(0).expect("the merged row");
-        td.spent = true;
-        td.spent_height = Some(spent_at);
+        engine.ledger.with_state(move |state| {
+            state.ledger.ledger.tip = Some(shekyl_engine_state::BlockchainTip::new(
+                BlockHeight::from_raw(synced),
+                shekyl_types::BlockHash::from_bytes([0x7E; 32]),
+            ));
+            let td = state.ledger.ledger.transfer_mut(0).expect("the merged row");
+            td.spent = true;
+            td.spent_height = Some(spent_at);
+            // A spent row names the key image that spent it; the copy
+            // below goes through the ledger's codec, which refuses one
+            // without.
+            td.key_image = Some(shekyl_crypto_pq::key_image::KeyImage::from_canonical_bytes(
+                [0x33; 32],
+            ));
+        });
+        let state = engine.ledger.state_copy();
         let seals = super::PersonaSeals {
             file: &engine.persistence,
             wrap: engine.state_wrap_key(),
@@ -744,8 +800,7 @@ async fn refreshed_wallet(
     if saved {
         // The tree holds genesis, and so has the ledger scanned it: the
         // result continues from block 1 with genesis as its parent.
-        {
-            let mut state = engine.ledger.write();
+        engine.ledger.with_state(|state| {
             crate::engine::scan_floor::anchor_ledger_block(
                 &mut state.ledger.ledger,
                 crate::engine::scan_floor::AnchorBlock::new(
@@ -755,8 +810,14 @@ async fn refreshed_wallet(
                 ),
             )
             .expect("an empty ledger anchors at genesis");
-        }
-        engine.apply_scan_result(result).expect("the result merges");
+        });
+        engine
+            .apply_scan_result(result)
+            .await
+            .expect("the result merges")
+            .expect("the merge seals")
+            .write()
+            .expect("the seal writes");
     }
     let stray = block_two_output(7);
     let late = probe(&engine, stray).await;
@@ -776,7 +837,7 @@ async fn kill_and_reopen(
 ) -> Engine<SoloSigner> {
     use crate::engine::OpenedEngine;
     let network = engine.network();
-    engine.persist_for_close().expect("the state saves");
+    engine.persist_for_close().await.expect("the state saves");
     engine.release().await;
     let opened = Engine::<SoloSigner>::open_full(
         &tmp.path().join("wallet"),
@@ -845,8 +906,7 @@ async fn a_reopened_wallet_serves_what_it_holds_before_any_refresh() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_kill_between_accept_and_refresh_sweeps_nothing_the_held_send_needs() {
     let (tmp, engine, held, stray) = refreshed_wallet(SEED_MULT.wrapping_add(8), true).await;
-    {
-        let mut state = engine.ledger.write();
+    engine.ledger.with_state(move |state| {
         state.ledger.send_journal.rows.insert(
             [0x8a; 32],
             shekyl_engine_state::SendRecord {
@@ -864,7 +924,7 @@ async fn a_kill_between_accept_and_refresh_sweeps_nothing_the_held_send_needs() 
                 tx_bytes: None,
             },
         );
-    }
+    });
     let engine = kill_and_reopen(&tmp, engine).await;
 
     let read = engine

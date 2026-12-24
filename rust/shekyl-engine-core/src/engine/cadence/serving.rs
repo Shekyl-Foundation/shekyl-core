@@ -259,11 +259,15 @@ async fn reconcile<S, D, L, E, R, P>(
         // A saved stop is read first, and alone: a stopped persona's host
         // goes down whether or not the stake engine answers, because the
         // stop is durable and `unstake` has promised the shutdown (SV-Q5).
-        let (stake, stopped) = {
+        let (stake, ledger) = {
             let guard = engine.read().await;
-            let stopped = guard.ledger.stopped_slots().contains(&live_slot.index());
-            (guard.stake_handle(), stopped)
+            (guard.stake_handle(), guard.ledger.clone())
         };
+        // A closing wallet takes its host down with it.
+        let Ok(stopped) = ledger.stopped_slots().await else {
+            return;
+        };
+        let stopped = stopped.contains(&live_slot.index());
         if !stopped {
             let Some(stake) = stake else {
                 return;

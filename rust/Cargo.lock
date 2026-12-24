@@ -3044,6 +3044,7 @@ dependencies = [
  "shekyl-timing-engine",
  "shekyl-transport-layer",
  "shekyl-types",
+ "shekyl-warning",
  "shekyl-wire",
  "tempfile",
  "tokio",
@@ -3070,6 +3071,7 @@ version = "3.1.0"
 dependencies = [
  "shekyl-capped-stream",
  "shekyl-levin",
+ "shekyl-link",
  "shekyl-net-address",
  "shekyl-network",
  "shekyl-p2p-transport",
@@ -3279,6 +3281,8 @@ dependencies = [
  "shekyl-crypto-pq",
  "shekyl-fcmp",
  "shekyl-helioselene",
+ "shekyl-os-account",
+ "shekyl-store-image",
  "shekyl-types",
  "subtle",
  "tempfile",
@@ -3332,6 +3336,7 @@ dependencies = [
  "shekyl-tor-supervisor",
  "shekyl-types",
  "shekyl-version",
+ "shekyl-warning",
  "shekyl-win-sec",
  "shekyl-wire",
  "socket2",
@@ -3413,6 +3418,7 @@ dependencies = [
  "shekyl-rpc-types",
  "shekyl-runtime",
  "shekyl-store-image",
+ "shekyl-thread-ledger",
  "shekyl-tor-status",
  "shekyl-tx-builder",
  "shekyl-types",
@@ -3650,6 +3656,7 @@ dependencies = [
  "shekyl-p-loopback",
  "shekyl-p-serve",
  "shekyl-p-store",
+ "shekyl-p2p-session",
  "shekyl-p2p-transport",
  "shekyl-process",
  "shekyl-proofs",
@@ -4005,6 +4012,7 @@ name = "shekyl-mempool"
 version = "3.1.0"
 dependencies = [
  "crossbeam-channel",
+ "futures-channel",
  "shekyl-chain-rules",
  "shekyl-chain-store",
  "shekyl-difficulty",
@@ -4306,6 +4314,8 @@ dependencies = [
  "redb",
  "shekyl-chacha",
  "shekyl-crypto-hash",
+ "shekyl-os-account",
+ "shekyl-store-image",
  "shekyl-types",
  "tempfile",
  "zeroize",
@@ -4376,6 +4386,7 @@ dependencies = [
  "shekyl-harness-wallet",
  "shekyl-hasher",
  "shekyl-levin",
+ "shekyl-link",
  "shekyl-miner",
  "shekyl-network",
  "shekyl-p2p-session",
@@ -4402,6 +4413,7 @@ dependencies = [
  "shekyl-capped-stream",
  "shekyl-draw-rng",
  "shekyl-levin",
+ "shekyl-link",
  "shekyl-net-address",
  "shekyl-onion-v3",
  "shekyl-p2p-session",
@@ -4535,6 +4547,7 @@ dependencies = [
  "rand 0.8.8",
  "shekyl-draw-rng",
  "shekyl-levin",
+ "shekyl-link",
  "shekyl-p2p-session",
  "shekyl-peer-policy",
  "shekyl-relay-privacy",
@@ -4553,6 +4566,7 @@ version = "3.1.0"
 dependencies = [
  "shekyl-draw-rng",
  "shekyl-levin",
+ "shekyl-link",
  "shekyl-relay-privacy",
  "shekyl-stats",
  "shekyl-tx-weight",
@@ -4937,6 +4951,7 @@ version = "3.1.0"
 dependencies = [
  "shekyl-capped-stream",
  "shekyl-levin",
+ "shekyl-link",
  "shekyl-net-address",
  "shekyl-onion-v3",
  "shekyl-peer-policy",
@@ -5194,6 +5209,7 @@ dependencies = [
  "shekyl-process",
  "shekyl-rpc-channel",
  "shekyl-rpc-client",
+ "shekyl-rpc-rendezvous",
  "shekyl-rpc-transport",
  "shekyl-rpc-types",
  "shekyl-scanner",
@@ -5213,6 +5229,10 @@ dependencies = [
  "tracing-subscriber",
  "zeroize",
 ]
+
+[[package]]
+name = "shekyl-warning"
+version = "3.1.0"
 
 [[package]]
 name = "shekyl-win-sec"

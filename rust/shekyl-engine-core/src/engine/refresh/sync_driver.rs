@@ -19,13 +19,13 @@ use super::{
     RefreshSummary,
 };
 use crate::engine::error::RefreshError;
-use crate::engine::local_ledger::LocalLedger;
+use crate::engine::ledger_owner::{LedgerHandle, MergeSeal, SealedLedger};
 use crate::engine::signer::EngineSignerKind;
-use crate::engine::traits::{DaemonEngine, LedgerEngine, RefreshEngine};
+use crate::engine::traits::{DaemonEngine, RefreshEngine};
 use crate::engine::Engine;
 use crate::scan::ScanResult;
 
-// Specialized to `LocalLedger`, as `start_refresh` is (`driver.rs`): the
+// Specialized to `LedgerHandle`, as `start_refresh` is (`driver.rs`): the
 // merge needs the M3b engine post-pass under the merge guard.
 #[allow(private_bounds)]
 impl<
@@ -34,7 +34,7 @@ impl<
         E: crate::engine::traits::EconomicsEngine,
         R: RefreshEngine + crate::engine::scan_floor::ScanStartFloorProvider,
         P: crate::engine::traits::PendingTxEngine,
-    > Engine<S, D, LocalLedger, E, R, P>
+    > Engine<S, D, LedgerHandle, E, R, P>
 {
     /// Drive a refresh against the configured daemon: pull a snapshot
     /// of the wallet's ledger, ask the producer to scan
@@ -53,13 +53,10 @@ impl<
     ///
     /// # Why synchronous, why a runtime handle
     ///
-    /// `Engine::refresh` takes `&self`: as of Stage 1 PR 2 commit 5,
-    /// wallet-state mutation lives inside [`LocalLedger`]'s interior
-    /// `RwLock`, so the merge no longer needs an exclusive borrow on
-    /// the outer engine. The cross-cutting locking discipline still
-    /// applies — the implementor's write guard is the audited
-    /// mutation point — but the engine surface itself takes `&self`
-    /// for both queries and the refresh primitive. The signature
+    /// `Engine::refresh` takes `&self`: the wallet state lives in its
+    /// ledger owner ([`LedgerHandle`]), and the merge is a message to it,
+    /// so the merge needs no exclusive borrow on the outer engine. The
+    /// signature
     /// stays synchronous: an `async fn refresh(&self, …)` would mean
     /// callers could `await` other futures across a refresh in
     /// progress, complicating cancellation and cooperative scheduling
@@ -237,17 +234,22 @@ impl<
         // budget — so exhaustion always has a race in hand.
         loop {
             let attempt = retry.attempt();
-            // Snapshot via [`LedgerEngine::snapshot`] on the
-            // implementor field; the implementor manages its own
-            // read guard internally. `&self` on the outer engine is
-            // sufficient because mutation lives inside the
-            // implementor's write guard.
-            let snapshot = self.ledger.snapshot();
+            // The snapshot is a question to the ledger owner, asked on the
+            // owner's own runtime (this entry point is synchronous).
+            let snapshot = self.ledger.snapshot_now();
             let result = produce(attempt, &snapshot)?;
             let summary = summarize(&result, retry.attempt_nz());
 
-            match self.apply_scan_result(result) {
-                Ok(()) => return Ok(summary),
+            match merge_blocking(self.apply_scan_result(result)) {
+                Ok(seal) => {
+                    // The chunk's save, as the sync leg makes it
+                    // (`ChunkSave::write`): a failed save leaves the merge
+                    // in memory for the next save.
+                    if let Err(error) = seal.and_then(SealedLedger::write) {
+                        debug!(%error, "Engine::refresh: the merged chunk was not saved");
+                    }
+                    return Ok(summary);
+                }
                 Err(RefreshError::ConcurrentMutation { expected, result }) => {
                     debug!(
                         attempt,
@@ -270,4 +272,17 @@ impl<
             }
         }
     }
+}
+
+/// Drive the merge message to its answer from this synchronous entry point.
+/// The owner answers on its own runtime, so a throwaway current-thread
+/// runtime only has to wait for the reply. Callers are plain `#[test]`
+/// threads (or `Engine::refresh`'s, which holds no runtime context).
+fn merge_blocking(
+    merge: impl std::future::Future<Output = Result<MergeSeal, RefreshError>>,
+) -> Result<MergeSeal, RefreshError> {
+    tokio::runtime::Builder::new_current_thread()
+        .build()
+        .expect("a current-thread runtime builds")
+        .block_on(merge)
 }

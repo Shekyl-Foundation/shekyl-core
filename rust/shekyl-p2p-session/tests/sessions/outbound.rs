@@ -12,10 +12,10 @@ use crate::common::{
     Rig, Settings, NETWORK, OTHER_NETWORK, OUR_HEIGHT, PEER_HEIGHT,
 };
 use crate::session_test;
-use shekyl_levin::{notify, NewTransactions, PortableMap, Received, CAP_BEFORE_SESSION};
+use shekyl_levin::{NewTransactions, PortableMap, CAP_BEFORE_SESSION};
 use shekyl_p2p_session::{
     ClaimCarrier, CloseCause, CloseKind, Command, ConnectorId, DialAim, DialEnd, DialOutcome,
-    Direction, Intervals,
+    Direction,
 };
 use shekyl_transport_layer::{Evidence, Reached, Retry};
 
@@ -31,16 +31,19 @@ session_test!(
             .expect("loopback");
         assert_eq!(rig.layer.nonces().in_flight(ConnectorId::Clearnet), 1);
 
-        let Received::Request { command, payload } = wire.read().await else {
-            panic!("the request goes first");
-        };
-        assert_eq!(command, Command::Handshake.wire_id());
-        let request = shekyl_levin::HandshakeRequest::load(&payload).expect("decodes");
+        let heard = wire.read().await;
+        assert_eq!(
+            (heard.command, heard.reply),
+            (Command::Handshake, false),
+            "the request goes first"
+        );
+        let request = shekyl_levin::HandshakeRequest::load(&heard.payload).expect("decodes");
         assert_eq!(request.node_data.network_id, NETWORK);
         assert_eq!(request.payload_data.current_height, OUR_HEIGHT);
         assert_ne!(request.nonce, [0; 32]);
 
         wire.inject(handshake_response(
+            heard.id,
             NETWORK,
             vec![common::entry(5), common::entry(6)],
         ))
@@ -94,9 +97,13 @@ session_test!(
         let mut wire = within("the dialed wire", rig.dialed.recv())
             .await
             .expect("loopback");
-        let _ = wire.read().await;
-        wire.inject(handshake_response(NETWORK, vec![common::entry(5)]))
-            .await;
+        let asked = wire.read().await;
+        wire.inject(handshake_response(
+            asked.id,
+            NETWORK,
+            vec![common::entry(5)],
+        ))
+        .await;
         let outcome = within("the outcome", dial)
             .await
             .expect("task")
@@ -124,8 +131,8 @@ session_test!(
         let mut wire = within("the dialed wire", rig.dialed.recv())
             .await
             .expect("loopback");
-        let _ = wire.read().await;
-        wire.inject(handshake_response(OTHER_NETWORK, Vec::new()))
+        let asked = wire.read().await;
+        wire.inject(handshake_response(asked.id, OTHER_NETWORK, Vec::new()))
             .await;
         let end = within("the outcome", dial)
             .await
@@ -138,17 +145,12 @@ session_test!(
     }
 );
 
+// The handshake's reply is held to the link layer's deadline like any
+// other: the dial fails when it passes, and not before.
 session_test!(
-    no_response_within_the_invoke_deadline_fails_the_dial,
+    no_reply_within_the_handshakes_deadline_fails_the_dial,
     async {
-        let mut rig = Rig::new(Settings {
-            intervals: Intervals {
-                invoke_timeout: Duration::from_millis(200),
-                timed_sync_min: Duration::from_secs(30),
-                timed_sync_jitter: Duration::from_secs(1),
-            },
-            ..Settings::default()
-        });
+        let mut rig = Rig::manual(Settings::default());
         let layer = rig.layer.clone();
         let dial =
             tokio::spawn(async move { layer.dial(outbound_clearnet(4), DialAim::Keep).await });
@@ -156,6 +158,11 @@ session_test!(
             .await
             .expect("loopback");
         let _ = wire.read().await;
+        let deadline = common::reply_deadline(Command::Handshake);
+        rig.step(crate::common::second_before(deadline));
+        tokio::time::sleep(common::SETTLE).await;
+        assert!(!dial.is_finished(), "not late yet");
+        rig.step(Duration::from_secs(2));
         let end = within("the outcome", dial)
             .await
             .expect("task")
@@ -232,8 +239,29 @@ session_test!(
     }
 );
 
-// The same over a frame the peer broke: the framing error during this
-// node's own handshake is the dialed peer's refusal too.
+// What the next test's rule rests on: a node on the framing before the
+// cell layer refuses this node's opening cells at their first bytes, so it
+// closes on a dial and answers nothing. Its reader is still in the tree
+// (`shekyl_levin::BucketReader`), and is asked here.
+#[test]
+fn the_framing_before_cells_refuses_a_dials_opening_cells() {
+    let cells = handshake_request(NETWORK, [7; 32]);
+    let mut reader = shekyl_levin::BucketReader::new();
+    assert!(
+        reader.feed(&cells).is_err() || reader.next_message().is_err(),
+        "the old reader took a cell for a frame"
+    );
+}
+
+// The same over bytes that are not a cell: during this node's own
+// handshake they are the dialed peer's refusal too. A node on the framing
+// before the cell layer never sends them here: it reads this node's cells,
+// closes, and the dial ends as the peer's close. So what answers a dial
+// with bytes that are not a cell is judged, where the same bytes opening
+// an accepted connection are another framing and judge nobody.
+//
+// Red edit: in `route::refused_end`, answer `framing_mismatch()` whatever
+// the phase.
 session_test!(
     a_malformed_answer_to_an_outbound_handshake_is_the_peers_refusal,
     async {
@@ -255,63 +283,32 @@ session_test!(
     }
 );
 
-// A fragment-train refusal while this node's own dial waits for its
-// handshake response keeps what the form end is evidence of there, the
-// dialed peer's refusal, beside the refusal's own cause (PWD-B12).
-//
-// Red edit: build the end from `form_failure()` whatever the state (the
-// evidence turns local), or close with `form_end()` (the cause turns
-// `LevinHandshakeRejected`).
-session_test!(
-    a_fragment_train_refusal_during_an_outbound_handshake_is_the_peers_with_its_own_cause,
-    async {
-        let mut rig = Rig::new(Settings::default());
-        let layer = rig.layer.clone();
-        let dial =
-            tokio::spawn(async move { layer.dial(outbound_clearnet(9), DialAim::Keep).await });
-        let mut wire = within("the dialed wire", rig.dialed.recv())
-            .await
-            .expect("loopback");
-        let _ = wire.read().await;
-        let dummy = shekyl_levin::BucketHead::make(0, 0, shekyl_levin::Flags::END, false);
-        wire.inject(common::first_fragment(&dummy.write())).await;
-        let end = within("the outcome", dial)
-            .await
-            .expect("task")
-            .expect_err("a train is not a response");
-        assert_eq!(kind(end), CloseKind::InnerMessageNotDispatch);
-        assert!(matches!(end.failure().evidence(), Evidence::Destination(_)));
-        assert_eq!(end.failure().retry(), Retry::Final);
-    }
-);
-
-/// A 2002 carrying one blob, framed so the whole bucket is larger than
-/// the cap that holds every bucket before the session.
+/// A 2002 carrying one blob, larger than the cap that holds the one
+/// message admitted before the session.
 fn new_transactions_above_the_initial_limit() -> Vec<u8> {
     let blob = usize::try_from(CAP_BEFORE_SESSION).expect("fits usize") + 1024;
     let payload = NewTransactions {
         txs: vec![vec![7; blob]],
         padding: Vec::new(),
-        dandelionpp_fluff: true,
     }
     .store()
     .expect("batch stores");
-    let frame = notify(Command::NewTransactions.wire_id(), &payload);
     assert!(
-        u64::try_from(frame.len()).expect("fits u64") > CAP_BEFORE_SESSION,
-        "the frame is above the pre-handshake cap"
+        u64::try_from(payload.len()).expect("fits u64") > CAP_BEFORE_SESSION,
+        "the message is above the pre-handshake cap"
     );
-    frame
+    common::notice(Command::NewTransactions, &payload)
 }
 
-// **A session this node dialed reads frames above the pre-handshake
+// **A session this node dialed reads messages above the pre-handshake
 // limit once it is established.** The alpha.11 fleet binary stalled a
 // dial-only node at one height for ever: its C++ connection raised the
 // 256 KiB ceiling at three handshake sites, none on the path an outbound
 // handshake took, so every object response above that size was refused
-// (shekyl-dev `4fab39a`). Here the ceiling moves in `establish()`, the
-// one place either direction becomes `Established`; the dialed side is
-// the side to pin. The ceiling is now the handshake's own cap (`PWD-T6`).
+// (shekyl-dev `4fab39a`). Here the link admits every command from
+// `establish()`, the one place either direction becomes `Established`;
+// the dialed side is the side to pin. Before it the link admits the
+// handshake alone, at the handshake's own cap (`PWD-T6`).
 session_test!(
     a_dialed_session_reads_a_frame_above_the_pre_handshake_limit,
     async {
@@ -328,9 +325,8 @@ session_test!(
     }
 );
 
-// The same frame in place of the handshake response is refused at the
-// pre-handshake limit: the ceiling is lifted by the handshake, not by
-// the direction.
+// The same message in place of the handshake reply is refused: before
+// the handshake the link admits nothing else, whichever side dialed.
 session_test!(
     a_frame_above_the_pre_handshake_limit_before_the_response_ends_the_dial,
     async {
@@ -347,7 +343,7 @@ session_test!(
         let end = within("the outcome", dial)
             .await
             .expect("task")
-            .expect_err("a bucket above the limit is not a response");
+            .expect_err("another command is not the reply");
         assert_eq!(kind(end), CloseKind::LevinHandshakeRejected);
         let (facts, recorded) = rig.closed(wire.id).await;
         assert!(!facts.established);

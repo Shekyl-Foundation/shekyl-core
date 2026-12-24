@@ -20,7 +20,8 @@
 //! [`36-secret-locality`]: ../../../../../.cursor/rules/36-secret-locality.mdc
 
 use shekyl_curve_tree::{
-    AssembledPath, AssembledPaths, ClientError, TreeContext as CurveTreeContext, WidePath,
+    AssembleInput, AssembledPath, AssembledPaths, ClientError, CommitmentBytes, OneTimePubkey,
+    TreeContext as CurveTreeContext, WidePath,
 };
 use shekyl_engine_state::TransferDetails;
 use shekyl_tx_builder::{InternalSignFault, SignFault, TreeContext};
@@ -91,28 +92,114 @@ pub(crate) fn log_backing_path_fault(paths: &AssembledPaths) {
     }
 }
 
-/// Assemble a [`TxToSign`] from the selected transfers and the batch of
+/// One selected input's facts from the ledger, read by the owner for the
+/// input the batch's path was assembled for: everything
+/// [`TxInputSigningContext`] carries except the path. Public material and
+/// opaque handles only; the per-input secrets are derived later, in
+/// [`super::sign_bridge`].
+pub(crate) struct SpendInput {
+    /// The input the path was asked for: the identity this read matched.
+    asked: AssembleInput,
+    handle: shekyl_crypto_pq::handle::OutputHandle,
+    tx_hash: shekyl_types::TxHash,
+    internal_output_index: u64,
+    amount: shekyl_units::AtomicUnits,
+    key_image: shekyl_crypto_pq::key_image::KeyImage,
+    source_ciphertext: shekyl_crypto_pq::kem::HybridCiphertext,
+}
+
+// CLIPPY: the redaction renders the identity only, as
+// [`TxInputSigningContext`]'s does.
+#[allow(clippy::missing_fields_in_debug)]
+impl std::fmt::Debug for SpendInput {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SpendInput")
+            .field("gindex", &self.asked.gindex)
+            .field("handle", &self.handle)
+            .field("amount", &"[REDACTED]")
+            .finish()
+    }
+}
+
+/// Read the facts of the transfer `asked` names, matched by its whole
+/// identity: the global index, the output key and the commitment (X3). A
+/// reorg can give a global index to another output, so a match on the
+/// index alone could bind the wrong output to the path.
+///
+/// # Errors
+///
+/// [`SendError::BuildInvariant`] when no transfer has that identity (the
+/// output left the ledger under a reorg between selection and this read),
+/// or when the transfer lacks a field the scan and its post-pass fill.
+pub(crate) fn spend_input_of(
+    transfers: &[TransferDetails],
+    asked: &AssembleInput,
+) -> Result<SpendInput, SendError> {
+    let td = transfers
+        .iter()
+        .find(|td| td.global_output_index == asked.gindex)
+        .ok_or(SendError::BuildInvariant {
+            reason: "a selected input left the ledger during assembly",
+        })?;
+    if assemble_input(td) != *asked {
+        return Err(SendError::BuildInvariant {
+            reason: "selected transfer shifted under the transaction during assembly",
+        });
+    }
+    let key_image = td.key_image.ok_or(SendError::BuildInvariant {
+        reason: "transfer missing key_image (scanner/indexes not populated)",
+    })?;
+    let handle = td.output_handle.ok_or(SendError::BuildInvariant {
+        reason: "transfer missing output_handle (engine post-pass not run)",
+    })?;
+    let source_ciphertext = td
+        .source_ciphertext
+        .clone()
+        .ok_or(SendError::BuildInvariant {
+            reason: "transfer missing source_ciphertext",
+        })?;
+    Ok(SpendInput {
+        asked: *asked,
+        handle,
+        tx_hash: td.tx_hash,
+        internal_output_index: td.internal_output_index.to_raw(),
+        amount: td.amount(),
+        key_image,
+        source_ciphertext,
+    })
+}
+
+/// The public identity a membership path is assembled for: `gindex` is the
+/// resolution key, `(output_key, commitment)` the post-resolution
+/// consistency pair (X3). The commitment is a curve computation, so it is
+/// made for selected inputs only.
+pub(crate) fn assemble_input(td: &TransferDetails) -> AssembleInput {
+    AssembleInput {
+        gindex: td.global_output_index,
+        output_key: OneTimePubkey::from_bytes(td.key.compress().to_bytes()),
+        commitment: CommitmentBytes::from_bytes(td.commitment.calculate().compress().to_bytes()),
+    }
+}
+
+/// Assemble a [`TxToSign`] from the selected inputs' facts and the batch of
 /// their membership paths.
 ///
-/// Input `i` is the transfer at `transfers[selected_indices[i]]`, and the
-/// batch's `i`-th path is the one assembled for it (the batch keeps the
-/// order its inputs were asked for). [`TransferDetails`] is not `Clone` (it
-/// is secret-bearing), so the transfers are read here by index rather than
-/// captured at selection time; each re-read is guarded by a `gindex` check
-/// against the input the batch's path was assembled for, so an index shift
-/// under a reorg between selection and this fold is refused, not
-/// mis-signed. The batch is to one tree by construction (R-26), so the
-/// tx's `FcmpPlusPlusContext` takes the batch's tree context.
+/// Input `i` is `inputs[i]`, and the batch's `i`-th path is the one
+/// assembled for it (the batch keeps the order its inputs were asked for).
+/// Each input's facts were read for the identity the path was asked for
+/// ([`spend_input_of`]); the pairing is checked again here, so a read that
+/// answered another input is refused, not mis-signed. The batch is to one
+/// tree by construction (R-26), so the tx's `FcmpPlusPlusContext` takes the
+/// batch's tree context.
 pub(crate) fn assemble_tx_to_sign(
     network: Network,
     request: &TxRequest,
-    selected_indices: &[usize],
-    transfers: &[TransferDetails],
+    inputs: Vec<SpendInput>,
     paths: &AssembledPaths,
     fee_directive: FeeDirective,
 ) -> Result<TxToSign, SendError> {
     // The selection and the batch are built in lockstep (selection → one
-    // `AssembleInput` per index → one path per input), so a length mismatch
+    // `AssembleInput` per input → one path per input), so a length mismatch
     // is an internal plumbing bug, not a runtime condition. The
     // `debug_assert` surfaces the actual counts in dev/CI (where it would be
     // diagnosed); the release guard refuses gracefully rather than letting
@@ -120,32 +207,40 @@ pub(crate) fn assemble_tx_to_sign(
     // transaction. (`BuildInvariant`'s reason is `&'static str`, so the
     // counts ride the assert rather than the error.)
     debug_assert_eq!(
-        selected_indices.len(),
+        inputs.len(),
         paths.len(),
         "assembled path count must equal selected input count",
     );
-    if selected_indices.len() != paths.len() {
+    if inputs.len() != paths.len() {
         return Err(SendError::BuildInvariant {
             reason: "assembled path count does not match selected input count",
         });
     }
 
-    let mut inputs = Vec::with_capacity(selected_indices.len());
-    for (&index, (asked, path)) in selected_indices.iter().zip(paths.paths()) {
-        let td = transfers.get(index).ok_or(SendError::BuildInvariant {
-            reason: "selected transfer index out of range",
-        })?;
-        // Index-stability guard: the transfer at this index must still be the
-        // output its path was assembled for. A `gindex` mismatch means the
-        // transfer vector shifted under the tx between selection and fold (a
-        // reorg during the AssembleTx round-trip) — refuse rather than bind the
-        // wrong secrets to this path.
-        if td.global_output_index != asked.gindex {
+    let mut contexts = Vec::with_capacity(inputs.len());
+    for (input, (asked, path)) in inputs.into_iter().zip(paths.paths()) {
+        if input.asked != *asked {
             return Err(SendError::BuildInvariant {
                 reason: "selected transfer shifted under the transaction during assembly",
             });
         }
-        inputs.push(input_context_from_transfer(td, path)?);
+        contexts.push(TxInputSigningContext {
+            handle: input.handle,
+            tx_hash: input.tx_hash,
+            internal_output_index: input.internal_output_index,
+            amount: input.amount,
+            key_image: input.key_image,
+            source_ciphertext: input.source_ciphertext,
+            output_key: input.asked.output_key.to_bytes(),
+            commitment: input.asked.commitment.to_bytes(),
+            // The chunk carries the path node's full child set, including the
+            // spent output; the signer (tx-builder) re-derives this input's
+            // own PQC leaf commitment from its secrets and checks it against
+            // that entry before proving (`PL-D3`; a mismatch is the typed
+            // received-but-unspendable refusal), so nothing about the own
+            // leaf is read here.
+            path: membership_path_from(path),
+        });
     }
 
     let tree = tree_context_from(&paths.tree());
@@ -166,48 +261,10 @@ pub(crate) fn assemble_tx_to_sign(
 
     Ok(TxToSign {
         network,
-        inputs,
+        inputs: contexts,
         outputs,
         fcmp_plus_plus_context: FcmpPlusPlusContext { tree },
         fee: fee_directive,
-    })
-}
-
-fn input_context_from_transfer(
-    td: &TransferDetails,
-    path: &AssembledPath,
-) -> Result<TxInputSigningContext, SendError> {
-    let key_image = td.key_image.ok_or(SendError::BuildInvariant {
-        reason: "transfer missing key_image (scanner/indexes not populated)",
-    })?;
-    let handle = td.output_handle.ok_or(SendError::BuildInvariant {
-        reason: "transfer missing output_handle (engine post-pass not run)",
-    })?;
-    let source_ciphertext = td
-        .source_ciphertext
-        .clone()
-        .ok_or(SendError::BuildInvariant {
-            reason: "transfer missing source_ciphertext",
-        })?;
-    let output_key = td.key.compress().to_bytes();
-    let commitment = td.commitment.calculate().compress().to_bytes();
-
-    // The chunk carries the path node's full child set, including the spent
-    // output; the signer (tx-builder) re-derives this input's own PQC leaf
-    // commitment from its secrets and checks it against that entry before
-    // proving (`PL-D3`; a mismatch is the typed received-but-unspendable
-    // refusal), so nothing about the own leaf is read here.
-
-    Ok(TxInputSigningContext {
-        handle,
-        tx_hash: td.tx_hash,
-        internal_output_index: td.internal_output_index.to_raw(),
-        amount: td.amount(),
-        key_image,
-        source_ciphertext,
-        output_key,
-        commitment,
-        path: membership_path_from(path),
     })
 }
 

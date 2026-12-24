@@ -56,8 +56,11 @@ impl crate::engine::pscan::dispatch::BondPlanSigner for NoSigner {
     async fn funding_fates(
         &self,
         _txs: std::collections::BTreeSet<shekyl_types::TxHash>,
-    ) -> std::collections::BTreeMap<shekyl_types::TxHash, shekyl_engine_state::FundingFate> {
-        std::collections::BTreeMap::new()
+    ) -> Result<
+        std::collections::BTreeMap<shekyl_types::TxHash, shekyl_engine_state::FundingFate>,
+        crate::engine::ledger_owner::LedgerStopped,
+    > {
+        Ok(std::collections::BTreeMap::new())
     }
 
     async fn resend_funding(&self, _tx: shekyl_types::TxHash) {}
@@ -226,6 +229,7 @@ async fn a_wallet_with_nothing_in_progress_keeps_no_pending_file_and_opens_after
                 scanned_through: Some(BlockHeight::from_raw(1_100)),
                 funding: &BTreeMap::new(),
                 retired: &std::collections::BTreeSet::new(),
+                own_coin_slots: &std::collections::BTreeSet::new(),
             },
             &CancellationToken::new(),
         )
@@ -319,6 +323,7 @@ async fn a_stake_that_never_landed_keeps_the_pending_file_until_its_drain_is_rec
                     scanned_through: Some(BlockHeight::from_raw(1_100)),
                     funding: &BTreeMap::new(),
                     retired: &retired,
+                    own_coin_slots: &std::collections::BTreeSet::new(),
                 },
                 &CancellationToken::new(),
             )

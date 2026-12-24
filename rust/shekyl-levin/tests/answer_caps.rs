@@ -4,12 +4,10 @@
 // BSD-3-Clause
 
 //! The caps an established reader applies to answers and to the tip-capped
-//! commands (`ARCHIVAL_SETTLEMENT_WRITER.md` §18.5). A registration stays
-//! only for a request that was queued: dropping the hold undoes it.
+//! commands (`ARCHIVAL_SETTLEMENT_WRITER.md` §18.5).
 
 use shekyl_levin::{
-    notify, AnswerCommand, AnswerHold, BucketReader, Error, Flags, Received, CAP_BEFORE_SESSION,
-    HEADER_SIZE,
+    notify, AnswerCommand, BucketReader, Error, Flags, Received, CAP_BEFORE_SESSION, HEADER_SIZE,
 };
 
 #[path = "support/caps.rs"]
@@ -267,81 +265,5 @@ fn a_message_admitted_under_a_tip_cap_completes_after_the_cap_falls() {
             limit: low.compact_block,
         }),
         "the next header takes the lower cap"
-    );
-}
-
-/// A hold that is dropped puts back what it displaced. A body request
-/// restores the cap it replaced. A bundle-body cap is popped only while it
-/// is still the newest, so an older ask of the same size stays.
-///
-/// Red edit: leave `hold_answer`'s registration in place on drop. The
-/// previous body cap is gone, and the bundle queue has both caps.
-#[test]
-fn a_dropped_hold_restores_the_caps_it_displaced() {
-    let caps = caps::session();
-    let previous = 50_000;
-    caps.await_answer(AnswerCommand::Bodies, previous);
-    drop(caps.hold_answer(AnswerCommand::Bodies, previous + 1));
-    assert_eq!(caps.in_force().bodies, Some(previous));
-
-    let one = 80_000;
-    caps.await_answer(AnswerCommand::BundleBodies, one);
-    drop(caps.hold_answer(AnswerCommand::BundleBodies, one));
-    assert_eq!(
-        caps.in_force().bundle_bodies,
-        Some(one),
-        "the older cap of the same size stays"
-    );
-    drop(caps.hold_answer(AnswerCommand::BundleBodies, one + 1));
-    assert_eq!(caps.in_force().bundle_bodies, Some(one));
-}
-
-/// A hold that is kept is the registration. Dropping it afterwards changes
-/// nothing.
-///
-/// Red edit: undo from `keep` as well as from drop. The cap is then gone.
-#[test]
-fn a_kept_hold_is_the_registration() {
-    let caps = caps::session();
-    let cap = 60_000;
-    let hold: AnswerHold = caps.hold_answer(AnswerCommand::Bodies, cap);
-    hold.keep();
-    assert_eq!(caps.in_force().bodies, Some(cap));
-}
-
-/// An answer that spends the slot before the hold is dropped is not put
-/// back. The hold replaced an older cap; restoring it would arm a cap for
-/// an answer that already arrived.
-///
-/// Red edit: restore the displaced body cap whenever the hold drops, even
-/// after the slot was spent. The next answer is then read at the old cap.
-#[test]
-fn a_spent_body_slot_is_not_restored() {
-    let previous = 2 * CAP_BEFORE_SESSION;
-    let installed = shekyl_levin::response_bodies_cap(caps::section());
-    assert!(previous < installed);
-    let caps = caps::session();
-    let mut reader = BucketReader::new();
-    reader.complete_handshake(caps.clone());
-    caps.await_answer(AnswerCommand::Bodies, previous);
-    let hold = caps.hold_answer(AnswerCommand::Bodies, installed);
-    assert!(matches!(
-        read_whole(
-            &mut reader,
-            notify(2014, &vec![0u8; usize::try_from(previous).unwrap()])
-        ),
-        Received::Notification { command: 2014, .. }
-    ));
-    drop(hold);
-    assert_eq!(caps.in_force().bodies, None);
-    let again = shekyl_levin::BucketHead::make(2014, previous, Flags::REQUEST, false).write();
-    reader.feed(&again).unwrap();
-    assert_eq!(
-        reader.next_message(),
-        Err(Error::OversizePacket {
-            claimed: previous,
-            limit: CAP_BEFORE_SESSION,
-        }),
-        "the spent slot was not armed again"
     );
 }

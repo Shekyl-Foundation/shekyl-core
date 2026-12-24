@@ -77,7 +77,6 @@ use super::offer::SealedBroadcast;
 use super::pending_file::WalletFilePendingSealStore;
 use super::pending_store::OpenCover;
 use super::task::{run_pscan_task, PScanConfig, PScanStore};
-use crate::engine::dispatch_durability::EngineLedgerCommit;
 use crate::engine::pending_post_gate::PendingPostGate;
 use crate::engine::sealing_keys::StateWrapKey;
 use crate::engine::signer::EngineSignerKind;
@@ -166,6 +165,10 @@ pub enum PScanStartError {
         /// `PSCAN_STATE_VERSION` of this build.
         expected: u32,
     },
+    /// The wallet is closing: its ledger answers no more questions, so the
+    /// scan did not start.
+    #[error(transparent)]
+    LedgerStopped(crate::engine::ledger_owner::LedgerStopped),
 }
 
 /// A running P-scan task: the cancel token plus the spawned task's join handle.
@@ -247,6 +250,21 @@ pub(crate) struct SealedFiles {
 }
 
 impl SealedFiles {
+    /// The wallet file and its region-2 key, for the ledger owner's store.
+    pub(crate) fn new(file: Arc<WalletFile>, key: Arc<StateWrapKey>) -> Self {
+        Self { file, key }
+    }
+
+    /// The wallet file.
+    pub(crate) fn file(&self) -> &WalletFile {
+        &self.file
+    }
+
+    /// The region-2 key the state file is sealed under.
+    pub(crate) fn key(&self) -> &StateWrapKey {
+        &self.key
+    }
+
     /// The pending-post block behind the wallet's one write `gate`. Each call
     /// builds its own stateless store over the same file; the shared gate is
     /// what serializes the writers.
@@ -255,11 +273,6 @@ impl SealedFiles {
         gate: Arc<PendingPostGate>,
     ) -> PendingPostStore<WalletFilePendingSealStore> {
         PendingPostStore::new(WalletFilePendingSealStore::new(self.clone()), gate)
-    }
-
-    /// The ledger's save seam over this file.
-    pub(crate) fn ledger_commit(&self) -> EngineLedgerCommit<'_, WalletFile> {
-        EngineLedgerCommit::new(&self.file, &self.key)
     }
 
     /// Run `f`, synchronous file work, over the file and its key.
@@ -423,10 +436,7 @@ where
     /// The wallet file and its key, for a holder that seals the staking files
     /// without this engine's lock.
     pub(crate) fn sealed_files(&self) -> SealedFiles {
-        SealedFiles {
-            file: self.persistence.clone(),
-            key: self.state_wrap_key.clone(),
-        }
+        SealedFiles::new(self.persistence.clone(), self.state_wrap_key.clone())
     }
 
     /// The pending-post block behind the wallet's one write gate. Each call
@@ -594,7 +604,12 @@ where
                 // bond-watch recovery state (rule 82: name the reopen remedy,
                 // not a generic "not a staker" over a wallet that just
                 // recovered its staking history).
-                None if g.ledger.staking_enabled() => {
+                None if g
+                    .ledger
+                    .staking_enabled()
+                    .await
+                    .map_err(PScanStartError::LedgerStopped)? =>
+                {
                     return Err(PScanStartError::RecoveredPendingReopen);
                 }
                 None => return Err(PScanStartError::NoStakeEngine),

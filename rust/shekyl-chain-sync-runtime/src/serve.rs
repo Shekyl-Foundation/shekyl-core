@@ -30,7 +30,8 @@
 //! whole. The peer's own faults close its session, each with its cause
 //! ([`MissingTxsRefused`]). A block this node holds only as an alternative
 //! left the main chain after it was announced; that is not the peer's
-//! fault, and it is not answered.
+//! fault, and it is answered the same way, from the alternative store,
+//! which keeps the block, its references and its transactions whole.
 
 use shekyl_chain_rules::AtHeight;
 use shekyl_chain_store::store::{ArchivalGood, AtIndex, ChainStore, ReadSnapshot, StoreError};
@@ -41,7 +42,7 @@ use shekyl_levin::{
 };
 use shekyl_types::archival::BundleReferences;
 use shekyl_types::{BlockCount, BlockHash, BlockHeight, TxHash};
-use shekyl_wire::{BlockBody, TxBody};
+use shekyl_wire::{Block, BlockBody, Transaction, TxBody};
 
 /// Answer a header request from `store`.
 ///
@@ -287,9 +288,6 @@ pub enum MissingTxsServed {
     /// The block, its references and the transactions asked for, in the
     /// order asked, as one 2008.
     Answer(NewCompactBlock),
-    /// The block is held only as an alternative: it left the main chain
-    /// after it was announced. Not answered, and not the peer's fault.
-    LeftMain,
     /// The session closes.
     Refused(MissingTxsRefused),
 }
@@ -307,22 +305,41 @@ pub fn serve_missing_txs(
 ) -> Result<MissingTxsServed, StoreError> {
     let snap = store.begin_read()?;
     let hash = BlockHash::from_bytes(request.block_hash);
-    let Some(height) = snap.height_of(&hash)? else {
-        return Ok(if snap.has_alt_block(&hash)? {
-            MissingTxsServed::LeftMain
-        } else {
-            MissingTxsServed::Refused(MissingTxsRefused::UnknownBlock)
-        });
+    let held = match snap.height_of(&hash)? {
+        Some(height) => {
+            let AtHeight::Recorded(body) = snap.block(height)? else {
+                return Ok(MissingTxsServed::Refused(MissingTxsRefused::UnknownBlock));
+            };
+            Held::Main {
+                block: body.block,
+                references: references_at(&snap, height)?,
+            }
+        }
+        None => {
+            // An alternative block is stored with its bodies or not at
+            // all (`alt_block_bodies`); neither row is an unknown block.
+            let (Some(alt), Some(bodies)) = (snap.alt_block(&hash)?, snap.alt_block_bodies(&hash)?)
+            else {
+                return Ok(MissingTxsServed::Refused(MissingTxsRefused::UnknownBlock));
+            };
+            Held::Alternative {
+                references: alt
+                    .bundle_references()
+                    .cloned()
+                    .map(BundleReferences::into_inner)
+                    .unwrap_or_default(),
+                block: alt.block().clone(),
+                bodies: bodies.into_transactions(),
+            }
+        }
     };
-    let AtHeight::Recorded(body) = snap.block(height)? else {
-        return Ok(MissingTxsServed::Refused(MissingTxsRefused::UnknownBlock));
-    };
-    let listed = &body.block.transaction_hashes;
+    let listed = &held.block().transaction_hashes;
     let mut seen = vec![false; listed.len()];
     let mut wanted = Vec::with_capacity(request.missing_tx_indices.len());
     for &index in &request.missing_tx_indices {
         let at = usize::try_from(index).ok();
-        let (Some(slot), Some(txid)) = (
+        let (Some(at), Some(slot), Some(txid)) = (
+            at,
             at.and_then(|at| seen.get_mut(at)),
             at.and_then(|at| listed.get(at)),
         ) else {
@@ -339,11 +356,18 @@ pub fn serve_missing_txs(
             ));
         }
         *slot = true;
-        wanted.push((index, txid));
+        wanted.push((index, at, txid));
     }
     let mut txs = Vec::with_capacity(wanted.len());
-    for (index, txid) in wanted {
-        let Some(TxBody::Full(blob)) = tx_body(&snap, txid)? else {
+    for (index, at, txid) in wanted {
+        let blob = match &held {
+            Held::Main { .. } => match tx_body(&snap, txid)? {
+                Some(TxBody::Full(blob)) => Some(blob),
+                Some(TxBody::Skeleton(_)) | None => None,
+            },
+            Held::Alternative { bodies, .. } => bodies.get(at).map(Transaction::serialize),
+        };
+        let Some(blob) = blob else {
             return Ok(MissingTxsServed::Refused(MissingTxsRefused::TxNotHeld {
                 index,
             }));
@@ -353,16 +377,46 @@ pub fn serve_missing_txs(
             prunable_hash: [0; HASH_SIZE],
         });
     }
+    let (block, bundle_references) = match held {
+        Held::Main { block, references }
+        | Held::Alternative {
+            block, references, ..
+        } => (block, references),
+    };
     Ok(MissingTxsServed::Answer(NewCompactBlock {
         b: BlockCompleteEntry {
             pruned: false,
-            block: body.block.serialize(),
+            block: block.serialize(),
             block_weight: 0,
             txs,
-            bundle_references: references_at(&snap, height)?,
+            bundle_references,
         },
         current_blockchain_height: request.current_blockchain_height,
     }))
+}
+
+/// Where the store holds the block a 2009 names.
+enum Held {
+    /// On the main chain: its transactions are read from the store by id.
+    Main {
+        block: Block,
+        references: Vec<Vec<u8>>,
+    },
+    /// As an alternative: its transactions are stored beside it, whole, in
+    /// listed order.
+    Alternative {
+        block: Block,
+        references: Vec<Vec<u8>>,
+        bodies: Vec<Transaction>,
+    },
+}
+
+impl Held {
+    const fn block(&self) -> &Block {
+        match self {
+            Self::Main { block, .. } | Self::Alternative { block, .. } => block,
+        }
+    }
 }
 
 #[cfg(test)]

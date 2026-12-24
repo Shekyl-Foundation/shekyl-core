@@ -87,6 +87,7 @@ pub(crate) async fn create_payment_request(
             created_at,
             expiry,
         })
+        .await
         .map_err(WalletRpcError::from)?;
 
     let address = engine
@@ -98,6 +99,7 @@ pub(crate) async fn create_payment_request(
     // was just created under this same engine guard.
     let uri = engine
         .format_request_uri(&address, id)
+        .await?
         .ok_or_else(|| WalletRpcError::InternalError("created payment request not found".into()))?;
 
     let result = CreatePaymentRequestResult {
@@ -118,7 +120,7 @@ pub(crate) async fn list_payment_requests(
 
     let shared = require_open_engine(tenants).await?;
     let engine = shared.read().await;
-    let requests = engine.list_payment_requests(filter);
+    let requests = engine.list_payment_requests(filter).await?;
 
     let result = ListPaymentRequestsResult {
         payment_requests: requests.iter().map(payment_request_view).collect(),

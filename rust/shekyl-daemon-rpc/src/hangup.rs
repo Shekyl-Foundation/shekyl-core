@@ -37,6 +37,7 @@ use std::io::{self, IoSlice};
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::task::{ready, Context, Poll, Waker};
+use std::time::Duration;
 
 use shekyl_rpc_types::method::OnHangUp;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
@@ -50,10 +51,22 @@ pub struct CallWatch {
     stop: Arc<watch::Sender<bool>>,
 }
 
+/// What a connection's reader knows of the call its handler is running:
+/// the two columns of the method's row that are the connection's to act on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Running {
+    /// What a hang-up does to the call.
+    pub(crate) on_hang_up: OnHangUp,
+    /// The call's own limit (`RpcMethod::WITHIN`). The channel's reader
+    /// sends progress records for the call no longer than this
+    /// (`RPC_CHANNEL.md` `RT-O38`, `RT-O39`).
+    pub(crate) within: Duration,
+}
+
 #[derive(Debug, Default)]
 struct Watched {
-    /// The running call's kind; `None` while no method runs.
-    running: Option<OnHangUp>,
+    /// The running call; `None` while no method runs.
+    running: Option<Running>,
     /// A call has run and is done.
     done: bool,
     /// The reader's waker, for when the kind changes.
@@ -61,15 +74,15 @@ struct Watched {
 }
 
 impl CallWatch {
-    /// A call of this kind runs on the connection until the value returned
-    /// is dropped.
-    pub(crate) fn begin(&self, on_hang_up: OnHangUp) -> RunningCall {
-        self.update(|watched| watched.running = Some(on_hang_up));
+    /// A call of this kind, with this limit, runs on the connection until
+    /// the value returned is dropped.
+    pub(crate) fn begin(&self, on_hang_up: OnHangUp, within: Duration) -> RunningCall {
+        self.update(|watched| watched.running = Some(Running { on_hang_up, within }));
         RunningCall(self.clone())
     }
 
-    /// The running call's kind. The reader is woken when it changes.
-    pub(crate) fn running(&self, cx: &Context<'_>) -> Option<OnHangUp> {
+    /// The running call. The reader is woken when it changes.
+    pub(crate) fn running(&self, cx: &Context<'_>) -> Option<Running> {
         self.read(cx).running
     }
 
@@ -79,7 +92,7 @@ impl CallWatch {
     fn holds(&self, cx: &Context<'_>) -> bool {
         let watched = self.read(cx);
         match watched.running {
-            Some(on_hang_up) => on_hang_up == OnHangUp::Finishes,
+            Some(running) => running.on_hang_up == OnHangUp::Finishes,
             None => watched.done,
         }
     }

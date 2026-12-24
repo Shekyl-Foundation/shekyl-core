@@ -75,7 +75,6 @@ pub use lifecycle::{OpenError, PersistenceError};
 pub(crate) use pipeline_failure::{
     pipeline_detail, CarriedFailure, ClassifiedFailure, PipelineFailure,
 };
-pub(crate) use refresh::LedgerError;
 pub use refresh::{CurveTreeIngestFault, FinalityBreach, FinalityStop, RefreshError};
 pub use send::{PendingTxError, SendError};
 pub(crate) use submit::HeldProbe;

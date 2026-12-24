@@ -83,11 +83,11 @@ pub use payment_request::{
     PAYMENT_REQUEST_LABEL_MAX_CHARS,
 };
 pub use pending_post_block::{
-    DrainedEndedPlan, EndedPlan, EntryGap, FundingFate, PendingBondPlan, PendingBondPost,
-    PendingDrain, PendingEmissionClaim, PendingPostBlock, PendingPostState, PendingRelease,
-    PlanEnding, PlanWait, PlannedPosture, SignAdmission, StakeStage, StakingOutcomes,
-    UnfundedEnding, UnfundedStake, UnsentEnding, WaitingStake, Withdrawal, PENDING_POST_BLOCK,
-    PENDING_POST_VERSION, STAKING_OUTCOMES_VERSION,
+    DrainedEndedPlan, DrainedSlashedExit, EndedPlan, EntryGap, FundingFate, PendingBondPlan,
+    PendingBondPost, PendingDrain, PendingEmissionClaim, PendingPostBlock, PendingPostState,
+    PendingRelease, PlanEnding, PlanWait, PlannedPosture, SignAdmission, SlashedExit, StakeStage,
+    StakingOutcomes, UnfundedEnding, UnfundedStake, UnsentEnding, WaitingStake, Withdrawal,
+    PENDING_POST_BLOCK, PENDING_POST_VERSION, STAKING_OUTCOMES_VERSION,
 };
 pub use safety_constants::{
     ReorgDepthBelowLockWindow, ReorgDepthOverride, WalletSafetyConstants, MIN_REORG_DEPTH,
@@ -100,7 +100,8 @@ pub use send_journal_block::{
 pub use staking_block::{StakingBlock, STAKING_BLOCK_VERSION};
 pub use sync_state_block::{SyncStateBlock, SYNC_STATE_BLOCK_VERSION};
 pub use transfer::{
-    AwaitingConfirmation, FcmpPrecomputedPath, TransferDetails, UnspendableReason, SPENDABLE_AGE,
+    AwaitingConfirmation, FcmpPrecomputedPath, ReceivedOutput, TransferDetails, UnspendableReason,
+    SPENDABLE_AGE,
 };
 pub use tx_meta_block::{
     check_tx_note_len, PriorNote, ScannedPoolTx, SetTxNoteOutcome, TxMetaBlock, TxNoteTooLong,

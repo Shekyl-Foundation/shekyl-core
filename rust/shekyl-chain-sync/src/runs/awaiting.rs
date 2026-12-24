@@ -29,23 +29,30 @@
 //! Each waiting entry pins one bound block body, so the memory the set can
 //! hold is [`AWAITING_TOTAL`] block bodies.
 //!
-//! **A bound holds back the new block; it never evicts a wait.** The owner
-//! closes a session that has [`AWAITING_PER_SESSION`] asks unanswered when
-//! it is asked again, so this model counts a session's asks itself, on the
-//! session's [`crate::peer::Peer`], apart from the waits. An ask is
-//! counted from its 2016 until the owner matches its 2017, whether or not
-//! the block still waits: another sender may have completed it, or the
-//! wait may have expired while a later sender's ask was young. It stops
-//! being counted early only when the owner sent no 2016 for it (the store
-//! held every body, or the session was gone), and stops counting toward
-//! the bound at [`AWAITING_AGE`], after which the owner may close the
-//! session for it. A session at the bound, in waits or in asks younger
-//! than that, is not asked again, so one 2014 answer carrying five such
-//! blocks never closes an honest server. A span's lowest blocks, which
-//! connect first, keep their waits. A waiting block is not put in another
-//! body span while its bundle bodies are asked for, and a copy that
-//! carries them, announced while it waits, is held at once; the wait stays
-//! until its ask is answered, and its answer then offers nothing twice.
+//! **A bound holds back the new block; it never evicts a wait.** A session
+//! in [`AWAITING_PER_SESSION`] waits is not asked again, so one 2014
+//! answer carrying five such blocks costs an honest server nothing. A
+//! span's lowest blocks, which connect first, keep their waits. A waiting
+//! block is not put in another body span while its bundle bodies are asked
+//! for, and a copy that carries them, announced while it waits, is held at
+//! once; the wait stays until its ask is answered, and its answer then
+//! offers nothing twice.
+//!
+//! **How many 2016s a session may have unanswered is the link layer's
+//! bound, not this model's** (Rick, 2026-12-22). The session's command
+//! table gives 2016 its room, and the owner sends no 2016 past it: it
+//! reports the command as not asked
+//! ([`Event::HeldBundleBodies`](crate::protocol::Event::HeldBundleBodies)
+//! with `asked` false), and the session leaves the wait as it does when it
+//! is gone. This model counts no asks. It records, on the session's
+//! [`crate::peer::Peer`], which blocks a session has a 2016 out for and
+//! how the session came to send each, from the 2016 until its 2017,
+//! whether or not the block still waits: another sender may have completed
+//! it, or the wait may have run out first. A session is asked for a block
+//! once while that 2016 is out. When the block waits again in that time
+//! the session joins the wait on the 2016 it already has, so one
+//! (session, block) names one request and its answer needs no order to be
+//! told from another's.
 //!
 //! **The store's part is not an answer.** What this node's body store held
 //! completes a wait like any body, but it marks no sender as having sent
@@ -72,15 +79,23 @@
 //! **Withholding.** A relayer serves the bodies of the blocks it relays
 //! (`SCS-P27`). A session that announced a block and answers the 2016 for
 //! its bodies with nothing is closed
-//! ([`CloseCause::BundleBodiesWithheld`]). So is one that announced a
-//! block, was asked, and has sent no body [`AWAITING_AGE`] later (Rick,
-//! 2026-11-10): silence would otherwise keep a proven block out of the
-//! body planner for the whole wait at no cost. A session asked only
-//! because it served the block in a 2014 is not closed either way: it
-//! served what it held. A miner that
-//! withholds its own bundle's body therefore never has its block offered
-//! here, so its branch is never adopted, and the bounds keep the waiting
-//! from growing.
+//! ([`CloseCause::BundleBodiesWithheld`]), whenever that answer arrives:
+//! the block may have been completed by another sender, or its wait may
+//! have run out, and the empty answer withholds all the same. A session
+//! asked only because it served the block in a 2014 is not closed: it
+//! served what it held. A miner that withholds its own bundle's body
+//! therefore never has its block offered here, so its branch is never
+//! adopted, and the bounds keep the waiting from growing.
+//!
+//! **Silence** (Rick, 2026-11-10; amended 2026-12-22). One silent session
+//! cannot keep a proven block out of the body planner: the wait ends at
+//! [`AWAITING_AGE`] whoever was asked, and the block is planned again.
+//! That age closes nobody. The 2026-11-10 rule closed an announcer silent
+//! for it; it is amended because the link layer gives the 2017 a deadline
+//! sized by what the 2016 asked for, at the share of the link's floor rate
+//! one message is owed, and an honest peer on a slow link can need longer
+//! than this age for a large answer. The link layer's deadline is the one
+//! clock that closes a session for a reply that does not come.
 //!
 //! **Below `D_max`.** A block deep enough that every node has discarded its
 //! bodies is not this path's: §8 rules what a skeleton sync accepts (kept
@@ -125,21 +140,8 @@ pub(crate) struct Waiting<K> {
     pub(crate) arrival: BoundArrival<K>,
     /// When it started waiting.
     pub(crate) since: Instant,
-    /// The sessions asked for its bodies.
-    pub(crate) asked: BTreeMap<K, Ask>,
-}
-
-/// One session's ask for a waiting block's bodies.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct Ask {
-    /// Whether this node had asked the session for the block (a 2014
-    /// answer) or it announced the block.
-    pub(crate) sender: Sender,
-    /// When it was asked.
-    pub(crate) at: Instant,
-    /// It has sent a body since. An empty answer is not one: that sender
-    /// leaves the wait.
-    pub(crate) answered: bool,
+    /// The sessions asked for its bodies, and how each came to send it.
+    pub(crate) asked: BTreeMap<K, Sender>,
 }
 
 /// How a session came to send a waiting block.
@@ -165,15 +167,11 @@ impl Sender {
 /// The waiting blocks, by hash.
 pub(crate) type Awaiting<K> = BTreeMap<BlockHash, Waiting<K>>;
 
-/// One 2016 a session was sent and has not answered (module docs). Kept on
-/// the session's [`crate::peer::Peer`], so it goes when the session does.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct AskOut {
-    /// The block it asked for.
-    pub(crate) block: BlockHash,
-    /// When it was asked.
-    pub(crate) at: Instant,
-}
+/// The blocks a session has a 2016 out for, and how it came to send each
+/// (module docs). Kept on the session's [`crate::peer::Peer`], so it goes
+/// when the session does. One entry a block: a session is asked for a
+/// block once while its 2016 is out.
+pub(crate) type AsksOut = BTreeMap<BlockHash, Sender>;
 
 /// The references of `body`'s section that no carried body answers, in
 /// section order and undecoded. A body answers a reference when it hashes
@@ -226,74 +224,73 @@ where
         }
         let block = arrival.header.hash();
         let session = arrival.session;
-        if self.at_ask_bound(session, now) {
+        if self.at_wait_bound(session) {
             return;
         }
-        let ask = Ask {
-            sender: Sender::of(&arrival),
-            at: now,
-            answered: false,
-        };
+        // A 2016 this session already has out for the block is its ask in
+        // this wait too: its 2017 is still owed, and a second 2016 would
+        // make two requests one (session, block) cannot tell apart.
+        let out_already = self
+            .peers
+            .get(&session)
+            .and_then(|peer| peer.bundle_asks.get(&block).copied());
+        let sender = out_already.unwrap_or(Sender::of(&arrival));
         if let Some(waiting) = self.awaiting.get_mut(&block) {
-            // The wait may hold bodies this copy did not carry: ask for
-            // what the wait still lacks.
             if waiting.asked.contains_key(&session) {
                 return;
             }
-            waiting.asked.insert(session, ask);
-            let references = unanswered(&waiting.arrival.body);
-            self.ask(session, block, references, now, out);
+            waiting.asked.insert(session, sender);
+            if out_already.is_none() {
+                // The wait may hold bodies this copy did not carry: ask
+                // for what the wait still lacks.
+                let references = unanswered(&waiting.arrival.body);
+                self.ask(session, block, references, sender, out);
+            }
             return;
         }
         if self.awaiting.len() >= AWAITING_TOTAL {
             return;
         }
-        self.ask(session, block, missing, now, out);
+        if out_already.is_none() {
+            self.ask(session, block, missing, sender, out);
+        }
         self.awaiting.insert(
             block,
             Waiting {
                 arrival,
                 since: now,
-                asked: BTreeMap::from([(session, ask)]),
+                asked: BTreeMap::from([(session, sender)]),
             },
         );
     }
 
-    /// Whether `session` may not be asked for another block's bodies now:
-    /// it is in [`AWAITING_PER_SESSION`] waits, or has that many 2016s out
-    /// younger than [`AWAITING_AGE`]. An older ask stays until its answer
-    /// but no longer counts: the owner closes a session for an ask left
-    /// that long (module docs). A session this model does not hold is never
-    /// asked.
-    fn at_ask_bound(&self, session: K, now: Instant) -> bool {
-        let Some(peer) = self.peers.get(&session) else {
+    /// Whether `session` may not have another block wait on it now: it is
+    /// in [`AWAITING_PER_SESSION`] waits. A session this model does not
+    /// hold is never asked.
+    fn at_wait_bound(&self, session: K) -> bool {
+        if !self.peers.contains_key(&session) {
             return true;
-        };
+        }
         let waits = self
             .awaiting
             .values()
             .filter(|waiting| waiting.asked.contains_key(&session))
             .count();
-        let young = peer
-            .bundle_asks
-            .iter()
-            .filter(|ask| now.saturating_duration_since(ask.at) < AWAITING_AGE)
-            .count();
-        waits >= AWAITING_PER_SESSION || young >= AWAITING_PER_SESSION
+        waits >= AWAITING_PER_SESSION
     }
 
-    /// Ask `session` for `block`'s bodies, and count the ask until it is
-    /// answered.
+    /// Ask `session` for `block`'s bodies, and record the 2016 as out
+    /// until it is answered or the owner reports it not sent.
     fn ask(
         &mut self,
         session: K,
         block: BlockHash,
         references: Vec<Vec<u8>>,
-        now: Instant,
+        sender: Sender,
         out: &mut Vec<Command<K>>,
     ) {
         if let Some(peer) = self.peers.get_mut(&session) {
-            peer.bundle_asks.push(AskOut { block, at: now });
+            peer.bundle_asks.insert(block, sender);
         }
         out.push(Command::RequestBundleBodies {
             session,
@@ -302,23 +299,10 @@ where
         });
     }
 
-    /// `session`'s ask for `block` is settled: its oldest, when its 2017
-    /// answered (the owner answers asks in the order it sent them), or its
-    /// newest, when the owner sent no 2016 for the command just issued.
-    /// Nothing when no such ask is counted.
-    fn settle_ask(&mut self, session: K, block: BlockHash, oldest: bool) {
-        let Some(peer) = self.peers.get_mut(&session) else {
-            return;
-        };
-        let asks = &mut peer.bundle_asks;
-        let found = if oldest {
-            asks.iter().position(|ask| ask.block == block)
-        } else {
-            asks.iter().rposition(|ask| ask.block == block)
-        };
-        if let Some(index) = found {
-            asks.remove(index);
-        }
+    /// `session`'s 2016 for `block` is out no longer: how the session came
+    /// to send the block, or `None` when no 2016 was out.
+    fn ask_done(&mut self, session: K, block: BlockHash) -> Option<Sender> {
+        self.peers.get_mut(&session)?.bundle_asks.remove(&block)
     }
 
     /// What this node's body store held of a block's bodies, read when the
@@ -335,7 +319,7 @@ where
         out: &mut Vec<Command<K>>,
     ) {
         if !asked {
-            self.settle_ask(session, block, false);
+            self.ask_done(session, block);
         }
         let Some(mut waiting) = self.awaiting.remove(&block) else {
             return;
@@ -365,13 +349,17 @@ where
         self.flush_offers(out);
     }
 
-    /// A session's 2017 for a waiting block (module docs). It settles that
-    /// session's ask whether or not the block still waits: another sender
-    /// may have completed it, or it may have expired. Its bodies complete
-    /// the block, and it is held and offered; or they are part of what it
-    /// waits for, and it keeps waiting; or the session answered with
-    /// nothing, and it is closed when it announced the block. The wait is
-    /// then the other senders', and is dropped when there is none.
+    /// A session's 2017, for the 2016 it has out for `block` (module docs).
+    /// The owner matched it by the request's id. A 2017 for a 2016 this
+    /// model has no record of changes nothing.
+    ///
+    /// An announcer that answers with nothing is closed, whether or not
+    /// the block still waits. Otherwise the bodies complete the block, and
+    /// it is held and offered; or they are part of what it waits for, and
+    /// it keeps waiting; or the block waits no longer, and they are
+    /// dropped. A session that answered with nothing leaves the wait,
+    /// which is then the other senders', and is dropped when there is
+    /// none.
     pub(crate) fn on_bundle_bodies(
         &mut self,
         session: K,
@@ -379,28 +367,29 @@ where
         bodies: Vec<Vec<u8>>,
         out: &mut Vec<Command<K>>,
     ) {
-        self.settle_ask(session, block, true);
-        let Some(mut waiting) = self.awaiting.remove(&block) else {
-            return;
-        };
-        let Some(ask) = waiting.asked.get_mut(&session) else {
-            self.awaiting.insert(block, waiting);
+        let Some(sender) = self.ask_done(session, block) else {
             return;
         };
         let answered_nothing = bodies.is_empty();
-        ask.answered |= !answered_nothing;
+        if answered_nothing && sender == Sender::Announced {
+            // Closing takes the session out of every wait it is in.
+            self.close(session, CloseCause::BundleBodiesWithheld, out);
+            return;
+        }
+        let Some(mut waiting) = self.awaiting.remove(&block) else {
+            return;
+        };
+        if !waiting.asked.contains_key(&session) {
+            self.awaiting.insert(block, waiting);
+            return;
+        }
         waiting.arrival.body.bundle_bodies.extend(bodies);
         if unanswered(&waiting.arrival.body).is_empty() {
             self.complete(block, waiting, out);
             return;
         }
         if answered_nothing {
-            let ask = waiting.asked.remove(&session);
-            if ask.is_some_and(|ask| ask.sender == Sender::Announced)
-                && self.peers.contains_key(&session)
-            {
-                self.close(session, CloseCause::BundleBodiesWithheld, out);
-            }
+            waiting.asked.remove(&session);
             if !waiting.pass_to_another_sender(session) {
                 return;
             }
@@ -409,38 +398,13 @@ where
     }
 
     /// Drop every block that has waited [`AWAITING_AGE`] or longer. Not a
-    /// refusal: the block is asked for again like any body this node does
-    /// not hold.
-    ///
-    /// An announcer that was asked [`AWAITING_AGE`] ago and has sent no
-    /// body is closed, as one that answered with nothing is: silence
-    /// withholds as well as an empty answer does (module docs). A session
-    /// asked because it served the block in a 2014 is not closed, and
-    /// neither is an announcer asked more recently than that, whose answer
-    /// may still be on its way when the wait it joined runs out.
-    pub(crate) fn expire_waiting(&mut self, now: Instant, out: &mut Vec<Command<K>>) {
-        let aged = |since: Instant| now.saturating_duration_since(since) >= AWAITING_AGE;
-        let mut silent = std::collections::BTreeSet::new();
-        self.awaiting.retain(|_, waiting| {
-            if !aged(waiting.since) {
-                return true;
-            }
-            silent.extend(
-                waiting
-                    .asked
-                    .iter()
-                    .filter(|(_, ask)| {
-                        ask.sender == Sender::Announced && !ask.answered && aged(ask.at)
-                    })
-                    .map(|(session, _)| *session),
-            );
-            false
-        });
-        for session in silent {
-            if self.peers.contains_key(&session) {
-                self.close(session, CloseCause::BundleBodiesWithheld, out);
-            }
-        }
+    /// refusal, and nobody is closed for it (module docs): the block is
+    /// asked for again like any body this node does not hold. A 2016 still
+    /// out for it stays out, on its session, until its 2017 or the link
+    /// layer's deadline.
+    pub(crate) fn expire_waiting(&mut self, now: Instant) {
+        self.awaiting
+            .retain(|_, waiting| now.saturating_duration_since(waiting.since) < AWAITING_AGE);
     }
 
     /// The session is gone: a block it sent waits on for its other
@@ -458,12 +422,12 @@ impl<K: Copy + Ord> Waiting<K> {
     /// becomes another sender's, so nothing held or offered names a
     /// session that left. `false` when no sender is left.
     fn pass_to_another_sender(&mut self, gone: K) -> bool {
-        let Some((&next, ask)) = self.asked.iter().next() else {
+        let Some((&next, &sender)) = self.asked.iter().next() else {
             return false;
         };
         if self.arrival.session == gone {
             self.arrival.session = next;
-            self.arrival.solicited = ask.sender == Sender::Asked;
+            self.arrival.solicited = sender == Sender::Asked;
         }
         true
     }

@@ -106,7 +106,7 @@ use super::backing_set::{BackingSet, PersonaPairError};
 use super::bond_assembly::{BondAssemblyError, FundingInputContext, SpentRecordsDurablyPruned};
 use super::bond_orchestrator::anchored_reference_block;
 use super::curve_tree_actor::CurveTreeHandleError;
-use super::daemon::synced_chain_facts::TimelineBreak;
+use super::daemon::synced_chain_facts::{ChainAnchor, TimelineBreak};
 use super::emission_source::{fetch_claim_source_for, ClaimSourceFor, EmissionSourceError};
 use super::fee_policy::{FeeEstimatorError, ValidatedFeeEstimates};
 use super::fee_snapshot::map_daemon_engine_fee_error;
@@ -118,7 +118,7 @@ use super::pscan::seal_basis::{load_seal_basis, SealBasisError};
 use super::signer::EngineSignerKind;
 use super::signing_assembly::{membership_path_from, tree_context_from};
 use super::stake_engine::{
-    AssembleRelease, AssembledReleasePost, ReleaseRecordState, StakeEngineError,
+    AssembleRelease, AssembledReleasePost, ReleaseNotReady, ReleaseRecordState, StakeEngineError,
 };
 use super::traits::{DaemonEngine, EconomicsEngine, LedgerEngine, PendingTxEngine, RefreshEngine};
 use super::transaction_submitter::{BroadcastSubmitError, BroadcastSubmitter, SubmitSuccess};
@@ -223,6 +223,18 @@ pub(crate) enum ReleaseRequestError {
     /// this daemon does not have) is not the remedy for any refusal below.
     #[error("the daemon holds no bond record for this persona; there is nothing to release")]
     NoBondRecord,
+    /// The persona's whole bond was slashed: its record's bonded total is
+    /// zero, so it has no release (`NothingToRelease` at consensus) and owes
+    /// none (`MARKET_STAKE_ENTRY.md` SL-D13, "A fully slashed persona exits
+    /// with no release"). `at` is the block the record was read at. Not a
+    /// fault: the exit leg keeps the earliest such block still in the
+    /// wallet's chain, and once it is `max_reorg_depth` deep the slash is
+    /// final and the persona's coins are drained with no release.
+    #[error("the persona's whole bond was slashed; it has no release, and its exit is the drain")]
+    FullySlashed {
+        /// The block the zero record was read at.
+        at: ChainAnchor,
+    },
 
     /// The daemon reports it is still synchronizing (`WSS-Q14`), so its bond
     /// record is not a settled view and no exit verdict can rest on it.
@@ -284,6 +296,10 @@ pub(crate) enum ReleaseRequestError {
     /// passes (WR-Q3).
     #[error("release broadcast: {0}")]
     Submit(#[from] BroadcastSubmitError),
+    /// The wallet is closing: its ledger answers no more questions, so
+    /// nothing was sealed or sent.
+    #[error(transparent)]
+    LedgerStopped(#[from] super::ledger_owner::LedgerStopped),
 }
 
 /// Outcome of the locked seal attempt. Yielding to foreground is a
@@ -416,7 +432,7 @@ where
         // Brief read: clone the actor handles + the ledger snapshot the
         // assembly needs (same discipline as submit_drain). The exit anchors
         // off the wallet's own synced tip, like a bond post.
-        let (daemon, stake, curve_tree, pending_gate, store, chain_tip, snapshot) = {
+        let (daemon, stake, curve_tree, pending_gate, store, ledger) = {
             let g = self_arc.read().await;
             let stake = g.stake_handle().ok_or(ReleaseRequestError::NotStaker)?;
             (
@@ -425,10 +441,12 @@ where
                 g.curve_tree.clone(),
                 g.pending_gate.clone(),
                 g.pending_store(),
-                g.ledger.synced_height(),
-                g.ledger.snapshot(),
+                g.ledger.clone(),
             )
         };
+        // One question: the tip and the hashes below it are one ledger's.
+        let snapshot = ledger.snapshot().await?;
+        let chain_tip = snapshot.synced_height;
         let block_hash_at = move |h: BlockHeight| snapshot.block_hash_at(h);
 
         // The daemon's fee snapshot, validated here so the RPC layer keeps the
@@ -518,7 +536,7 @@ where
         // nothing staked" — which is the most damaging possible wording for
         // a wallet that does.
         let fetched = fetch_claim_source_for(release_rpc, p_canonical_id).await?;
-        admit_exit_record(&fetched)?;
+        let at = admit_exit_record(&fetched)?;
         let record = ReleaseRecordState::from_claim_source(&fetched)
             .ok_or(ReleaseRequestError::NoBondRecord)?;
 
@@ -528,7 +546,7 @@ where
         // shortfall three stages later. The actor re-runs the same function
         // on the same operands at assembly (`ensure_exit_ready` is called,
         // not restated, at both sites, so the two verdicts cannot drift).
-        record.ensure_exit_ready().map_err(StakeEngineError::from)?;
+        exit_readiness(&record, at)?;
 
         // Anchor, the persona's pair, then membership paths (the WI-2 shape).
         let chain_tip = chain_tip.ok_or_else(|| {
@@ -757,6 +775,23 @@ where
     }
 }
 
+/// Whether the record admits a full exit, with consensus's own predicates in
+/// consensus's own order ([`ReleaseRecordState::ensure_exit_ready`]).
+///
+/// A zero record is a fully slashed bond, the one refusal that is the
+/// persona's exit rather than a wait for it (`MARKET_STAKE_ENTRY.md` SL-D13,
+/// "A fully slashed persona exits with no release"). It is named with `at`,
+/// the block the record was read at, so the exit leg can judge the slash's
+/// depth. Whatever the bond held, the bonded total is the one operand: a
+/// demoted complete tree ends as an empty compact record at zero (ABS-D1),
+/// as a market bond slashed of every shard does.
+fn exit_readiness(record: &ReleaseRecordState, at: ChainAnchor) -> Result<(), ReleaseRequestError> {
+    record.ensure_exit_ready().map_err(|e| match e {
+        ReleaseNotReady::NothingToRelease => ReleaseRequestError::FullySlashed { at },
+        other => StakeEngineError::from(other).into(),
+    })
+}
+
 /// Admit a bond record to the exit path, or say why it may not be read.
 ///
 /// Extracted from `submit_release` so the decision can be driven directly:
@@ -770,9 +805,9 @@ where
 /// `bond: None` as *nothing to exit* (`NoBondRecord`), and a rolled-back or
 /// unvouched record answers `None` for a persona that does have a bond. Let
 /// it through and a staker is told they have nothing staked.
-fn admit_exit_record(fetched: &ClaimSourceFor) -> Result<(), ReleaseRequestError> {
+fn admit_exit_record(fetched: &ClaimSourceFor) -> Result<ChainAnchor, ReleaseRequestError> {
     match fetched.actionable() {
-        Ok(_) => Ok(()),
+        Ok(view) => Ok(view.anchor()),
         Err(TimelineBreak::DaemonSyncing) => Err(ReleaseRequestError::DaemonSyncing),
         Err(why) => Err(match why.own_remedy() {
             Some(fault) => ReleaseRequestError::Target(fault),
@@ -789,7 +824,9 @@ mod tests {
 
     use super::super::error::{AmbiguousErrorKind, RetryableRejectCause, TerminalErrorKind};
     use super::super::transaction_submitter::{BroadcastSubmitError, SubmitterError};
-    use super::{admit_exit_record, released_on_first_send_failure, ReleaseRequestError};
+    use super::{
+        admit_exit_record, exit_readiness, released_on_first_send_failure, ReleaseRequestError,
+    };
 
     /// The release predicate, outcome by outcome — the behavioral half of
     /// the seam's failure disposition (the tripwire below pins that the
@@ -981,6 +1018,51 @@ mod tests {
             bond: None,
             epochs: Vec::new(),
         }
+    }
+
+    /// A record whose whole bond was slashed refuses its exit as
+    /// [`ReleaseRequestError::FullySlashed`], naming the block it was read
+    /// at, and never as a fault: a complete tree demoted to zero (ABS-D1)
+    /// and a market bond slashed of every shard end as the same empty
+    /// compact record. A record with a bond left is not slashed. Red edit:
+    /// pass `NothingToRelease` through as a stake refusal, and the exit leg
+    /// faults on every advance with no depth to wait for.
+    #[test]
+    fn a_record_slashed_to_zero_is_the_personas_exit() {
+        use crate::engine::emission_source::{BondContext, ClaimSourceFor, ServeAnchor};
+        use crate::engine::stake_engine::ReleaseRecordState;
+        use shekyl_types::archival::{HoldingsDescriptor, HoldingsKind, ShardSet};
+
+        let p_id = shekyl_types::PCanonicalId::from_bytes([1; 32]);
+        let record = |kind, bonded| {
+            let mut source = bondless_source();
+            source.bond = Some(BondContext {
+                join_settlement_epoch: 0,
+                holdings: HoldingsDescriptor {
+                    kind,
+                    shard_ids: ShardSet::empty(),
+                },
+                claimed_settlement_epochs: Vec::new(),
+                bonded_total_atomic: bonded,
+                bad_interval_count: 1,
+                last_served: ServeAnchor::OutsideWindow,
+            });
+            let fetched = ClaimSourceFor::for_test(p_id, source);
+            ReleaseRecordState::from_claim_source(&fetched).expect("a bond record")
+        };
+        let at = bondless_source().anchor();
+
+        // The demoted tree and the fully slashed market bond: one record.
+        let slashed = record(HoldingsKind::ShardSetCompact, 0);
+        assert!(matches!(
+            exit_readiness(&slashed, at),
+            Err(ReleaseRequestError::FullySlashed { at: named }) if named == at
+        ));
+
+        // A bond left is never the slashed exit: with no pass in the
+        // cooldown's window it is ready to release.
+        let bonded = record(HoldingsKind::CompleteTree, 1);
+        assert!(matches!(exit_readiness(&bonded, at), Ok(())));
     }
 
     /// Every unvouchable state is refused **before** the record is read —

@@ -50,6 +50,7 @@ fn listen(target: &LocalTarget) -> Listener {
     std::fs::write(
         target.path().expect("a named directory"),
         shekyl_rpc_rendezvous::Record {
+            kind: shekyl_rpc_rendezvous::RecordKind::Owner,
             pipe: pipe.clone(),
             session: session.as_str().to_owned(),
         }

@@ -25,7 +25,7 @@ use shekyl_chain_sync::SyncState;
 use shekyl_levin::{Command, RequestBodies, ResponseBodies, ResponseHeaders};
 use shekyl_p2p_harness::sync::{
     announcement, fork_headers, frame, own_hasher, request_headers, Bodies, Corpus,
-    HeaderChainPeer, Node, ServingPeer, Silent, Step, SyncPeer,
+    HeaderChainPeer, Heard, Node, ServingPeer, Silent, Step, SyncPeer,
 };
 use shekyl_p2p_session::harness::new_transactions;
 use shekyl_transport_layer::CloseKind;
@@ -543,8 +543,10 @@ async fn a_forged_header_closes_on_its_first_real_hash() {
 /// ends an hour after the last refusal, with no session open and nobody
 /// connecting.
 ///
-/// Red edits: publish nothing; read the endpoint after the close; arm no
-/// wake for the warning.
+/// Red edits: publish nothing; arm no wake for the warning; leave the
+/// machine's sleep out of the figure. Sending the record after the close
+/// is not red here, since the session's endpoint is still held then;
+/// `clock_refusal_tests` pins that order.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn peers_a_day_ahead_name_the_clock_and_are_closed_as_before() {
     const DAY: u64 = 86_400;
@@ -857,10 +859,12 @@ async fn an_announce_flood_does_not_stall_a_solicited_sync() {
     held.stop().await;
 }
 
-/// A bucket whose header does not read is the session layer's refusal:
-/// its ingress refuses the bytes, and the session closes as refused.
+/// A cell whose header does not read is the session layer's refusal: its
+/// ingress refuses the bytes, and the session closes as refused. The cell
+/// here sets a flag bit the layout does not define, in the header's third
+/// byte, after the two of its length.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_malformed_bucket_is_refused_by_the_ingress() {
+async fn a_malformed_cell_is_refused_by_the_ingress() {
     logs();
     let (corpus, steps) = spend();
     let mut node = Node::start(
@@ -875,7 +879,7 @@ async fn a_malformed_bucket_is_refused_by_the_ingress() {
     let (peer, _) = HeaderChainPeer::new(Vec::new(), 0);
     let id = node.connect(Box::new(peer), None).await;
     let mut bad = request_headers(vec![[0; 32]]);
-    bad[0] ^= 0xFF;
+    bad[2] |= 0x80;
     assert!(node.inject(id, bad).await);
     assert!(
         node.wait(LIMIT, |node| node.closed(id).is_some()).await,
@@ -897,15 +901,15 @@ struct Answers {
 struct Asker(Arc<Mutex<Answers>>);
 
 impl SyncPeer for Asker {
-    fn on_message(&mut self, command: u32, payload: &[u8]) -> Vec<Vec<u8>> {
+    fn on_message(&mut self, heard: &Heard) -> Vec<Vec<u8>> {
         let mut answers = self.0.lock().expect("answers");
-        match Command::from_wire(command) {
-            Some(Command::ResponseHeaders) => answers
-                .headers
-                .push(ResponseHeaders::decode(payload).expect("the node's response decodes")),
-            Some(Command::ResponseBodies) => answers
+        match (heard.command, heard.reply) {
+            (Command::ResponseHeaders, true) => answers.headers.push(
+                ResponseHeaders::decode(&heard.payload).expect("the node's response decodes"),
+            ),
+            (Command::ResponseBodies, true) => answers
                 .bodies
-                .push(ResponseBodies::decode(payload).expect("the node's response decodes")),
+                .push(ResponseBodies::decode(&heard.payload).expect("the node's response decodes")),
             _ => {}
         }
         Vec::new()
@@ -1046,6 +1050,10 @@ async fn a_locator_hash_held_only_as_an_alternative_is_skipped() {
 /// once per request, the relay reaches its owner in its turn, and the
 /// session stays open. A last request for our tip (answered with no
 /// headers) marks the end of the flood's serving.
+///
+/// Red edit: in the sync owner's `serve`, let the lease go when serving
+/// starts. The next request is read while one is being served, and the
+/// session closes.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_request_flood_beside_a_relay_is_served_in_turn_under_the_permit() {
     logs();
@@ -1074,9 +1082,16 @@ async fn a_request_flood_beside_a_relay_is_served_in_turn_under_the_permit() {
     }
     assert!(node.inject(id, chunk).await);
     assert!(
-        node.wait(LIMIT, |node| node.record().transactions.contains(&id))
-            .await,
+        node.wait(LIMIT, |node| {
+            node.closed(id).is_some() || node.record().transactions.contains(&id)
+        })
+        .await,
         "the relay did not reach its owner"
+    );
+    assert_eq!(
+        node.closed(id),
+        None,
+        "a request was read while the one before it was being served"
     );
     assert!(
         node.inject(id, request_headers(vec![*tip.as_bytes()]))
@@ -1105,5 +1120,56 @@ async fn a_request_flood_beside_a_relay_is_served_in_turn_under_the_permit() {
         "a request the permit admitted went unanswered"
     );
     assert_eq!(node.closed(id), None);
+    node.stop().await;
+}
+
+/// **The owner rule for a notice the model handles**: a block announce
+/// (2008) is copied into the model's event and its lease dropped at once
+/// (the owner's `message`, the `NewCompactBlock` arm), because nothing
+/// the owner then waits on is local work for that message. The session's
+/// next message is therefore read whatever the model does with the
+/// announce. A peer sends, in one write, an announce of the node's own tip
+/// and a header request; the request is answered and the session stays
+/// open.
+///
+/// Red edit: in that arm, `std::mem::forget(taken)` in place of
+/// `drop(taken)`. The lease is never given back, the header request
+/// stays unread in the stream, and the wait for its answer runs out.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_announce_does_not_hold_its_sessions_next_message() {
+    logs();
+    let (corpus, steps) = spend();
+    let mut node = Node::start(
+        "announce-lease",
+        corpus.rules(),
+        &steps,
+        1,
+        rng(),
+        session_rng(),
+    )
+    .await;
+    let (count, _, tip) = node.chain.tip().expect("a chain");
+    let answers = Arc::new(Mutex::new(Answers::default()));
+    let id = node
+        .connect(Box::new(Asker(Arc::clone(&answers))), None)
+        .await;
+    let mut chunk = announcement(&node.chain.store, count - 1);
+    chunk.extend_from_slice(&request_headers(vec![*tip.as_bytes()]));
+    assert!(node.inject(id, chunk).await);
+    assert!(
+        node.wait(LIMIT, |node| {
+            node.closed(id).is_some() || !answers.lock().expect("answers").headers.is_empty()
+        })
+        .await,
+        "the request behind an announce was never read: the announce kept its lease"
+    );
+    assert_eq!(node.closed(id), None, "the announce closed its session");
+    let headers = answers.lock().expect("answers").headers.clone();
+    assert_eq!(headers.len(), 1, "one request, one answer");
+    assert!(
+        headers[0].blobs.is_empty(),
+        "the tip has no headers after it"
+    );
+    assert_eq!(node.count(), count, "an announce of the tip moves nothing");
     node.stop().await;
 }

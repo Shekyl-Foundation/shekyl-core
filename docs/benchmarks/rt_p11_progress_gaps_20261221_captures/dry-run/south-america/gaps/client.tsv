@@ -1,0 +1,10 @@
+# start	1797994360598622044
+sample	leg	kind	event	at_ns	bytes	note
+0	south-america	ordinary	connected	1797994364064354559		
+0	south-america	ordinary	handshaken	1797994365085319175		
+0	south-america	ordinary	sent	1797994365085521454		
+0	south-america	ordinary	read	1797994395885267243	529	
+0	south-america	ordinary	read	1797994425882039142	529	
+0	south-america	ordinary	read	1797994455906454606	529	
+0	south-america	ordinary	read	1797994485912608880	529	
+0	south-america	ordinary	answered	1797994485912665690	3	

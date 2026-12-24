@@ -17,9 +17,9 @@ use super::{
 };
 use crate::engine::diagnostics::TracingDiagnosticSink;
 use crate::engine::error::RefreshError;
-use crate::engine::local_ledger::LocalLedger;
+use crate::engine::ledger_owner::LedgerHandle;
 use crate::engine::signer::EngineSignerKind;
-use crate::engine::traits::{DaemonEngine, LedgerEngine, RefreshEngine};
+use crate::engine::traits::{DaemonEngine, RefreshEngine};
 use crate::engine::Engine;
 
 /// Best-effort `Cancelled` progress ping + oneshot delivery. Shared by
@@ -116,7 +116,7 @@ fn complete_cancelled(
 ///
 /// 0. **Pre-anchor** — before the birthday-anchor preflight. The
 ///    anchor fetches a block hash from the daemon and advances
-///    `LocalLedger` to `floor - 1`; both are refresh-side side
+///    `LedgerHandle` to `floor - 1`; both are refresh-side side
 ///    effects. A cancel observed here short-circuits to `Cancelled`
 ///    without committing them, so an already-cancelled task does not
 ///    mutate wallet state.
@@ -157,7 +157,7 @@ fn complete_cancelled(
 /// and reconcile against the next `progress().borrow()`.
 #[allow(clippy::type_complexity)]
 pub(crate) async fn run_refresh_task<S, D: DaemonEngine, E, R, P>(
-    engine_arc: std::sync::Arc<tokio::sync::RwLock<Engine<S, D, LocalLedger, E, R, P>>>,
+    engine_arc: std::sync::Arc<tokio::sync::RwLock<Engine<S, D, LedgerHandle, E, R, P>>>,
     opts: RefreshOptions,
     cancel: CancellationToken,
     progress: tokio::sync::watch::Sender<RefreshProgress>,
@@ -168,11 +168,11 @@ pub(crate) async fn run_refresh_task<S, D: DaemonEngine, E, R, P>(
     E: crate::engine::traits::EconomicsEngine,
     R: RefreshEngine + crate::engine::scan_floor::ScanStartFloorProvider + Send + Sync + 'static,
     P: crate::engine::traits::PendingTxEngine + Send + Sync + 'static,
-    Engine<S, D, LocalLedger, E, R, P>: Send + Sync,
+    Engine<S, D, LedgerHandle, E, R, P>: Send + Sync,
 {
     // Pre-anchor cancellation checkpoint (point 0 in the cancellation
     // contract above). The birthday anchor fetches a block hash from
-    // the daemon and advances `LocalLedger` to `floor - 1`; both are
+    // the daemon and advances `LedgerHandle` to `floor - 1`; both are
     // refresh-side side effects. A cancel observed before the anchor
     // must short-circuit to `Cancelled` without committing them, so a
     // handle dropped or cancelled before the task runs does not mutate
@@ -190,7 +190,7 @@ pub(crate) async fn run_refresh_task<S, D: DaemonEngine, E, R, P>(
         let (ledger, daemon, floor) = {
             let g = engine_arc.read().await;
             (
-                std::sync::Arc::clone(&g.ledger),
+                g.ledger.clone(),
                 g.daemon().clone(),
                 g.refresh.scan_start_floor(),
             )
@@ -245,15 +245,22 @@ pub(crate) async fn run_refresh_task<S, D: DaemonEngine, E, R, P>(
         // on the implementor field (the trait-dispatch path); the
         // implementor manages its own guard internally. Outer engine
         // borrow is shared (`read().await`) per the §5 commit-5
-        // relaxation: with mutation interior to `LocalLedger`, the
+        // relaxation: with mutation interior to `LedgerHandle`, the
         // refresh driver no longer needs an exclusive engine borrow.
-        let (snapshot, daemon, refresh) = {
+        let (ledger, daemon, refresh) = {
             let g = engine_arc.read().await;
             (
-                g.ledger.snapshot(),
+                g.ledger.clone(),
                 g.daemon().clone(),
                 std::sync::Arc::clone(&g.refresh),
             )
+        };
+        let snapshot = match ledger.snapshot().await {
+            Ok(snapshot) => snapshot,
+            Err(stopped) => {
+                _ = completion.send(Err(stopped.into()));
+                return;
+            }
         };
         let current_synced = snapshot.synced_height;
 
@@ -373,32 +380,14 @@ pub(crate) async fn run_refresh_task<S, D: DaemonEngine, E, R, P>(
             rebuilding_membership,
         });
 
-        // Merge under the **read** lock on the outer engine: per the
-        // §5 commit-5 outer-lock relaxation, the wallet-state mutation
-        // is interior to `LocalLedger`'s own write guard — the outer
-        // `Arc<RwLock<Engine<S, D, LocalLedger>>>` only needs a shared
-        // borrow for the merge call. The interior write guard
-        // serializes mutation against any concurrent reader on the
-        // same engine. On `ConcurrentMutation` we loop with a fresh
-        // snapshot.
-        //
-        // The merge goes through the LocalLedger-specialized
-        // [`Engine::apply_scan_result`] (in `engine/merge.rs`), **not**
-        // a `LedgerEngine` trait method (FOLLOWUPS P1). The trait
-        // implementor has no access to the engine's `view_secret`, so
-        // a trait-dispatched merge could only run the bookkeeping fold
-        // and would skip the M3b engine post-pass
-        // ([`populate_engine_handle_fields`]) that populates
-        // `source_ciphertext` / `output_handle` on freshly-merged
-        // transfers. `Engine::apply_scan_result` runs the fold and the
-        // post-pass under a single `LocalLedger` write guard, keeping
-        // the two atomic against external readers
-        // (`docs/design/STAGE_1_PR_3_M3B_PREFLIGHT.md` §3 rejected
-        // alternative (ζ): no non-atomic intermediate state). It is a
-        // synchronous call (the post-pass is a pure cryptographic
-        // primitive at M3b), so the outer engine read-guard `g` is
-        // held only for the bounded, compute-only merge — no `.await`
-        // runs while it is held.
+        // The merge is one message to the ledger owner
+        // ([`Engine::apply_scan_result`], `engine/merge.rs`): the engine
+        // derives each new output's handle first, so the owner holds no
+        // secret, and the owner runs the bookkeeping merge and the handle
+        // post-pass in one step, so no reader sees a merged transfer
+        // without its handle. The outer engine guard is a shared borrow
+        // held only to send the message. On `ConcurrentMutation` we loop
+        // with a fresh snapshot.
         // CT-5a §3.2 (R1-Q2): feed the curve tree this result's height
         // range (genesis/birthday catch-up + per-range ingest, cursor-
         // driven) BEFORE the ledger merge, so the ledger tip never
@@ -409,7 +398,7 @@ pub(crate) async fn run_refresh_task<S, D: DaemonEngine, E, R, P>(
         // curve-tree handle and daemon under a brief read guard, then
         // drop the guard before the long-running ingest `.await`s so
         // close / mutation paths are not blocked during backfill.
-        // The registration set is read under the same guard: everything the
+        // The registration set is read in the same guard: everything the
         // wallet will hold once this result merges, which the ingest offers
         // to the tree between its rollback and its first fold
         // (`engine/ownership.rs`). That read opens the persona's scan seal —
@@ -417,11 +406,15 @@ pub(crate) async fn run_refresh_task<S, D: DaemonEngine, E, R, P>(
         let ingest_started = std::time::Instant::now();
         let (curve_tree, daemon, owned) = {
             let g = engine_arc.read().await;
-            (
-                g.curve_tree.clone(),
-                g.daemon.clone(),
-                g.owned_outputs(&result),
-            )
+            let owned = g.owned_outputs(&result).await;
+            (g.curve_tree.clone(), g.daemon.clone(), owned)
+        };
+        let owned = match owned {
+            Ok(owned) => owned,
+            Err(stopped) => {
+                _ = completion.send(Err(stopped.into()));
+                return;
+            }
         };
         owned.report(&sink);
         let producer_leaves = match crate::engine::merge::index_block_leaves(std::mem::take(
@@ -450,12 +443,12 @@ pub(crate) async fn run_refresh_task<S, D: DaemonEngine, E, R, P>(
         let merge_started = std::time::Instant::now();
         let merge = {
             let g = engine_arc.read().await;
-            g.apply_scan_result(result)
+            g.apply_scan_result(result).await
         };
         let merged_in = merge_started.elapsed();
 
         match merge {
-            Ok(()) => {
+            Ok(seal) => {
                 // Final `Merging`-phase frame carrying the per-attempt
                 // pending-incoming summary with `rebuilding_membership:
                 // false` — the ingest pre-pass above acked the full range
@@ -476,13 +469,17 @@ pub(crate) async fn run_refresh_task<S, D: DaemonEngine, E, R, P>(
                     pending_incoming_atomic_units,
                     rebuilding_membership: false,
                 });
-                // One produce, one merge. The sync leg saves, decides whether
-                // another chunk runs, and logs the four stage times together.
+                // One produce, one merge, one save, whatever the merge
+                // found (`OW-R6`). The owner sealed; the write runs here,
+                // off its thread. The sync leg decides whether another
+                // chunk runs, and logs the four stage times together.
+                let save = super::ChunkSave::write(seal).await;
                 _ = completion.send(Ok(ScannedChunk {
                     summary,
                     scan: scanned_in,
                     ingest: ingested_in,
                     merge: merged_in,
+                    save,
                 }));
                 return;
             }

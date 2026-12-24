@@ -57,6 +57,9 @@ pub use saved_outcomes::{StakingOutcomes, STAKING_OUTCOMES_BLOCK, STAKING_OUTCOM
 mod unfunded;
 pub use unfunded::{UnfundedEnding, UnfundedStake};
 
+mod slashed_exit;
+pub use slashed_exit::{DrainedSlashedExit, SlashedExit};
+
 /// Schema version of the durable pending-post block. **v13** gives every
 /// record its end date and every ending a durable outcome
 /// (`WALLET_RPC_STAKING_OUTCOMES.md` WR-Q2, WR-Q3, WR-Q4; the amendment of
@@ -175,8 +178,13 @@ pub use unfunded::{UnfundedEnding, UnfundedStake};
 /// the block for their own file ([`StakingOutcomes`]), and the file exists
 /// only while it holds a live entry ([`PendingPostBlock::has_live_entry`]). A
 /// v23 file is refused.
+/// **v25** saves the finding that a stopped persona's bond was slashed to
+/// zero (`MARKET_STAKE_ENTRY.md` SL-D13, "A fully slashed persona exits with
+/// no release"): the block gains `slashed_exits`, each a [`SlashedExit`]
+/// kept until its persona's drain is done and its slot retired. A v24 file
+/// is refused.
 /// Pre-genesis: refuse, don't migrate.
-pub const PENDING_POST_VERSION: u32 = 24;
+pub const PENDING_POST_VERSION: u32 = 25;
 
 /// The block's name in a version refusal, which is how a caller tells the
 /// pending file from the wallet's other files.
@@ -620,6 +628,9 @@ pub struct PendingPostBlock {
     /// Plans that ended without a bond and whose persona's funding is still
     /// being drained (v15). Reserves nothing.
     ended_plans: Vec<EndedPlan>,
+    /// Stopped personas found slashed to zero whose drain or retirement is
+    /// still owed (v25). Reserves nothing.
+    slashed_exits: Vec<SlashedExit>,
     /// The live pending posts. At most one per persona at genesis
     /// (JoinMarket-only; the assemble path refuses a second — `ARCHIVAL_BOND_WI2_ASSEMBLY.md`
     /// §3.5 "one live post per persona").
@@ -649,6 +660,7 @@ pub(crate) struct PendingPostBody {
     unfunded: Option<UnfundedStake>,
     plans: Vec<PendingBondPlan>,
     ended_plans: Vec<EndedPlan>,
+    slashed_exits: Vec<SlashedExit>,
     posts: Vec<PendingBondPost>,
     claims: Vec<PendingEmissionClaim>,
     drains: Vec<PendingDrain>,
@@ -668,6 +680,7 @@ impl std::fmt::Debug for PendingPostBlock {
             .field("unfunded", &"<redacted unfunded-stake>")
             .field("plans", &"<redacted pending-plans>")
             .field("ended_plans", &"<redacted ended-plans>")
+            .field("slashed_exits", &"<redacted slashed-exits>")
             .field("posts", &"<redacted pending-posts>")
             .field("claims", &"<redacted pending-claims>")
             .field("drains", &"<redacted pending-drains>")
@@ -692,6 +705,7 @@ impl PendingPostBlock {
             unfunded: None,
             plans: Vec::new(),
             ended_plans: Vec::new(),
+            slashed_exits: Vec::new(),
             posts: Vec::new(),
             claims: Vec::new(),
             drains: Vec::new(),
@@ -1257,7 +1271,8 @@ impl PendingPostBlock {
 
     /// Whether the pending file is still needed: something in the block is
     /// unfinished. An ended plan counts, because its persona's funding is
-    /// still being drained; an ending does not.
+    /// still being drained, and so does a slashed exit, for its persona's two
+    /// coins; an ending does not.
     ///
     /// Destructured, so a field added to the block is decided here.
     #[must_use]
@@ -1268,6 +1283,7 @@ impl PendingPostBlock {
             unfunded,
             plans,
             ended_plans,
+            slashed_exits,
             posts,
             claims,
             drains,
@@ -1277,6 +1293,7 @@ impl PendingPostBlock {
         unfunded.is_some()
             || !plans.is_empty()
             || !ended_plans.is_empty()
+            || !slashed_exits.is_empty()
             || !posts.is_empty()
             || !claims.is_empty()
             || !drains.is_empty()
@@ -1329,6 +1346,7 @@ impl PendingPostBlock {
             unfunded,
             plans,
             ended_plans,
+            slashed_exits,
             posts,
             claims,
             drains,
@@ -1341,6 +1359,7 @@ impl PendingPostBlock {
             unfunded,
             plans,
             ended_plans,
+            slashed_exits,
             posts,
             claims,
             drains,
@@ -1364,6 +1383,7 @@ impl PendingPostBlock {
             unfunded,
             plans,
             ended_plans,
+            slashed_exits,
             posts,
             claims,
             drains,
@@ -1375,6 +1395,7 @@ impl PendingPostBlock {
             unfunded,
             plans,
             ended_plans,
+            slashed_exits,
             posts,
             claims,
             drains,
@@ -1856,6 +1877,7 @@ mod tests {
             unfunded: None,
             plans: Vec::new(),
             ended_plans: Vec::new(),
+            slashed_exits: Vec::new(),
             posts: Vec::new(),
             claims: Vec::new(),
             drains: Vec::new(),
@@ -1908,6 +1930,7 @@ mod tests {
             unfunded: None,
             plans: Vec::new(),
             ended_plans: Vec::new(),
+            slashed_exits: Vec::new(),
             posts: Vec::new(),
             claims: Vec::new(),
             drains: Vec::new(),

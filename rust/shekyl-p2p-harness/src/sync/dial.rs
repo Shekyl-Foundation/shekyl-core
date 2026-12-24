@@ -6,10 +6,11 @@
 //! The connectors the loopback harness hands the session layer: each
 //! channel's far end is a scripted peer.
 //!
-//! What the node sends on a channel is read as Levin buckets on the far
-//! side. The far side answers the node's handshake and timed sync itself,
-//! with the claim the test gave it, and hands every other bucket to that
-//! channel's [`SyncPeer`]. What the peer answers is pushed back into the
+//! What the node sends on a channel is read as the link layer's cells on
+//! the far side and put back together into whole messages
+//! ([`super::cells`]). The far side answers the node's handshake and timed
+//! sync itself, with the claim the test gave it, and hands every other
+//! message to that channel's [`SyncPeer`]. What the peer answers is pushed back into the
 //! channel the way a connector's reader would, so it reaches the node
 //! through the session layer and the owners exactly as a remote peer's
 //! bytes do. A test pushes frames of its own with [`PeerDial::inject`].
@@ -17,17 +18,18 @@
 use std::collections::HashMap;
 use std::net::IpAddr;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
 
+use super::cells::{answer, frame, Heard, Reassembly};
 use shekyl_capped_stream::{InboundEnd, QueueHold, StreamEnds};
 use shekyl_levin::{
-    invoke, response, AnswerCommand, BasicNodeData, BucketReader, CoreSyncData, HandshakeRequest,
-    HandshakeResponse, PortableMap, ReceiveCaps, Received, TimedSyncResponse,
+    BasicNodeData, CoreSyncData, HandshakeRequest, HandshakeResponse, TimedSyncResponse,
 };
-use shekyl_p2p_session::{AdvertisedTip, Channel, Command, ConnectFuture, Dial, Endpoint};
+use shekyl_p2p_session::{Channel, Command, ConnectFuture, Dial, Endpoint};
 use shekyl_peer_policy::InboundCeiling;
 use shekyl_timing_engine::Tick;
+
 use shekyl_transport_layer::{
     CloseCause, CloseKind, ConnectorId, DialEnd, DialFailure, Direction, OpenError, OpenSocket,
     Reached, Retry, SocketId, Sockets, StreamEnd,
@@ -68,35 +70,32 @@ fn admit(
 
 /// The far end of one channel.
 pub trait SyncPeer: Send {
-    /// One whole bucket the node sent, after the handshake and the timed
-    /// sync, which the far side answers itself. The frames returned are
-    /// pushed back to the node, in order.
-    fn on_message(&mut self, command: u32, payload: &[u8]) -> Vec<Vec<u8>>;
+    /// One whole message the node sent, after the handshake and the timed
+    /// sync, which the far side answers itself. A reply to a request this
+    /// side wrote comes here too, with [`Heard::reply`] set. The frames
+    /// returned are pushed back to the node, in order.
+    fn on_message(&mut self, heard: &Heard) -> Vec<Vec<u8>>;
 }
 
 /// A peer that never answers.
 pub struct Silent;
 
 impl SyncPeer for Silent {
-    fn on_message(&mut self, _command: u32, _payload: &[u8]) -> Vec<Vec<u8>> {
+    fn on_message(&mut self, _heard: &Heard) -> Vec<Vec<u8>> {
         Vec::new()
     }
 }
 
-/// The node's 1001, the frame `shekyl_p2p_session::harness::handshake_request`
-/// builds. It is written out here so this library does not enable that
-/// crate's `harness` feature: the feature is test-only, and a normal
-/// dependency edge would compile it into every build of this crate
-/// (`check_test_only_features.py`).
+/// A peer's 1001 request.
 fn handshake_request(network_id: [u8; 16], nonce: [u8; 32], tip: CoreSyncData) -> Vec<u8> {
-    let payload = HandshakeRequest {
-        node_data: BasicNodeData { network_id },
-        payload_data: tip,
-        nonce,
-    }
-    .store()
-    .expect("request stores");
-    invoke(Command::Handshake.wire_id(), &payload)
+    frame(
+        Command::Handshake,
+        &HandshakeRequest {
+            node_data: BasicNodeData { network_id },
+            payload_data: tip,
+            nonce,
+        },
+    )
 }
 
 /// The claim a peer with none makes: height zero, no work.
@@ -110,17 +109,8 @@ pub fn empty_claim() -> CoreSyncData {
     }
 }
 
-/// The cap a far side sets for the answer to a request frame it writes:
-/// `None` when the frame is not a request whose answer it caps (2013,
-/// 2016). The far side is a peer on the node's chain, so the node builds
-/// this over its own store, as its owner caps its own requests.
-pub type AnswerCap = Arc<dyn Fn(&[u8]) -> Option<(AnswerCommand, u64)> + Send + Sync>;
-
 struct Slot {
     inject: Option<InboundEnd>,
-    /// The far reader's caps: an injected request registers its answer's
-    /// cap here before it is sent.
-    caps: ReceiveCaps,
     hold: Option<QueueHold>,
     writer: Option<JoinHandle<()>>,
 }
@@ -139,25 +129,17 @@ pub struct PeerDial {
     expected: Mutex<HashMap<IpAddr, Expected>>,
     slots: Mutex<HashMap<SocketId, Slot>>,
     nonces: AtomicU32,
-    /// The node's advertised tip: a far side on the node's chain applies
-    /// the node's section caps to what the node relays it.
-    tip: tokio::sync::watch::Receiver<AdvertisedTip>,
-    answer_cap: AnswerCap,
 }
 
 impl PeerDial {
     /// Channels on `sockets` under `ceiling`, each with an outbound cap of
-    /// `send_cap`; the far sides name `network_id` in their handshakes and
-    /// read under the caps `tip` carries, the node's own, awaiting each
-    /// answer to a request they write under `answer_cap`.
+    /// `send_cap`; the far sides name `network_id` in their handshakes.
     #[must_use]
     pub fn new(
         sockets: Sockets,
         network_id: [u8; 16],
         ceiling: InboundCeiling,
         send_cap: usize,
-        tip: tokio::sync::watch::Receiver<AdvertisedTip>,
-        answer_cap: AnswerCap,
     ) -> Self {
         Self {
             sockets,
@@ -167,8 +149,6 @@ impl PeerDial {
             expected: Mutex::new(HashMap::new()),
             slots: Mutex::new(HashMap::new()),
             nonces: AtomicU32::new(1),
-            tip,
-            answer_cap,
         }
     }
 
@@ -210,21 +190,13 @@ impl PeerDial {
     /// Push `frame` into `id`'s channel as its peer. `false` when the
     /// channel is gone or the node stopped reading it.
     pub fn inject(&self, id: SocketId, frame: Vec<u8>) -> bool {
-        let (sender, caps) = match self.slots().get(&id) {
-            Some(slot) => (slot.inject.clone(), slot.caps.clone()),
+        let sender = match self.slots().get(&id) {
+            Some(slot) => slot.inject.clone(),
             None => return false,
         };
         let Some(sender) = sender else {
             return false;
         };
-        if let Some((answer, cap)) = (self.answer_cap)(&frame) {
-            let hold = caps.hold_answer(answer, cap);
-            let sent = sender.blocking_send(frame).is_ok();
-            if sent {
-                hold.keep();
-            }
-            return sent;
-        }
         sender.blocking_send(frame).is_ok()
     }
 
@@ -269,13 +241,8 @@ impl PeerDial {
             peer,
             claim,
             network_id: self.network_id,
-            reader: BucketReader::new(),
-            caps: ReceiveCaps::new(self.tip.borrow().caps),
-            tip: self.tip.clone(),
-            answer_cap: Arc::clone(&self.answer_cap),
+            reader: Reassembly::default(),
         };
-        far.reader.complete_handshake(far.caps.clone());
-        let caps = far.caps.clone();
         let writer = thread::spawn(move || {
             while let Ok(bytes) = writer_queue.pop_blocking() {
                 writer_queue.release(bytes.len());
@@ -293,7 +260,6 @@ impl PeerDial {
             id,
             Slot {
                 inject: Some(ends.inbound.clone()),
-                caps,
                 hold: Some(ends.hold),
                 writer: Some(writer),
             },
@@ -339,82 +305,53 @@ impl Drop for PeerDial {
     }
 }
 
-/// The far side of one channel: the node's bytes read as buckets, the
-/// handshake and the timed sync answered here, the rest the peer's.
+/// The far side of one channel: the node's cells read as whole messages,
+/// the handshake and the timed sync answered here, the rest the peer's.
 struct Far {
     peer: Box<dyn SyncPeer>,
     claim: CoreSyncData,
     network_id: [u8; 16],
-    reader: BucketReader,
-    /// The reader's caps, kept at the node's tip caps.
-    caps: ReceiveCaps,
-    tip: tokio::sync::watch::Receiver<AdvertisedTip>,
-    answer_cap: AnswerCap,
+    reader: Reassembly,
 }
 
 impl Far {
     /// The frames to push back for `bytes`. `None` once the node wrote
-    /// something that does not frame: a real peer would close.
+    /// something that is not a cell: a real peer would close.
     fn feed(&mut self, bytes: &[u8]) -> Option<Vec<Vec<u8>>> {
-        self.caps.set_tip(self.tip.borrow().caps);
-        if self.reader.feed(bytes).is_err() {
-            return None;
-        }
+        self.reader.feed(bytes);
         let mut out = Vec::new();
-        let mut holds = Vec::new();
         loop {
-            match self.reader.next_message() {
-                Ok(Some(received)) => {
-                    for frame in self.answer(received) {
-                        if let Some((answer, cap)) = (self.answer_cap)(&frame) {
-                            holds.push(self.caps.hold_answer(answer, cap));
-                        }
-                        out.push(frame);
-                    }
-                }
-                // The frames are returned to be written. A later bucket that
-                // does not frame drops them, and the caps with them: a cap
-                // stays only for a frame this side will send.
-                Ok(None) => {
-                    for hold in holds {
-                        hold.keep();
-                    }
-                    return Some(out);
-                }
-                Err(_) => return None,
+            match self.reader.next() {
+                Ok(Some(heard)) => out.extend(self.answer(&heard)),
+                Ok(None) => return Some(out),
+                Err(_not_cells) => return None,
             }
         }
     }
 
-    fn answer(&mut self, received: Received) -> Vec<Vec<u8>> {
-        match received {
-            Received::Request { command, .. } if command == Command::Handshake.wire_id() => {
+    fn answer(&mut self, heard: &Heard) -> Vec<Vec<u8>> {
+        match (heard.command, heard.reply) {
+            (Command::Handshake, false) => {
                 let reply = HandshakeResponse {
                     node_data: BasicNodeData {
                         network_id: self.network_id,
                     },
                     payload_data: self.claim.clone(),
                     local_peerlist_new: Vec::new(),
-                }
-                .store()
-                .expect("the response stores");
-                vec![response(command, &reply)]
+                };
+                vec![answer(heard, Command::Handshake, &reply)]
             }
-            Received::Request { command, .. } if command == Command::TimedSync.wire_id() => {
+            (Command::TimedSync, false) => {
                 let reply = TimedSyncResponse {
                     payload_data: self.claim.clone(),
                     local_peerlist_new: Vec::new(),
-                }
-                .store()
-                .expect("the response stores");
-                vec![response(command, &reply)]
+                };
+                vec![answer(heard, Command::TimedSync, &reply)]
             }
-            // The node's answer to this side's own handshake request.
-            Received::Response { .. } => Vec::new(),
-            Received::Request { command, payload }
-            | Received::Notification { command, payload } => {
-                self.peer.on_message(command, &payload)
-            }
+            // The node's answer to this side's own handshake request, or to
+            // a timed sync a test pushed.
+            (Command::Handshake | Command::TimedSync, true) => Vec::new(),
+            _ => self.peer.on_message(heard),
         }
     }
 }

@@ -645,9 +645,10 @@ impl Regtest {
                 .expect("the wallet reaches the tip");
             let engine = wallet.read().await;
             let hashes: Vec<String> = engine
-                .ledger()
-                .ledger
-                .transfers()
+                .transfer_records()
+                .await
+                .expect("the wallet is open")
+                .transfers
                 .iter()
                 .map(|row| row.tx_hash.to_string())
                 .collect();

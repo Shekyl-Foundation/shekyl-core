@@ -116,3 +116,22 @@ fn a_session_with_no_claim_is_not_relayed_to() {
     assert!(!Relayed::Block(h).reaches(Some(count(0)), &rules));
     assert!(Relayed::Block(BlockHeight::ZERO).reaches(Some(count(1)), &rules));
 }
+
+/// The count a 2008 and a 2009 state is how many blocks the chain holds:
+/// none for a chain with no tip, and one more than the tip's height
+/// otherwise. Zero is the empty chain's count, and a chain whose only block
+/// is genesis (height zero) holds one.
+///
+/// Red edit: in `chain_count`, replace `Tip::connecting_height(tip)` with
+/// `tip.map_or(BlockHeight::ZERO, |tip| tip.height)`. The second assertion
+/// fails: a chain holding genesis states the empty chain's count.
+#[test]
+fn the_stated_count_is_zero_only_for_the_empty_chain() {
+    assert_eq!(chain_count(None), ChainCount::ZERO);
+    let tip_at = |height: u64| Tip {
+        height: BlockHeight::from_raw(height),
+        hash: BlockHash::from_bytes([7; 32]),
+    };
+    assert_eq!(chain_count(Some(&tip_at(0))), count(1));
+    assert_eq!(chain_count(Some(&tip_at(41))), count(42));
+}

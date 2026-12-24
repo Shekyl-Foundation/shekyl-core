@@ -67,7 +67,21 @@ The RPC submit contract classifies its reply from facts read at one instant: the
 
 **The tip.** The attendant tells the owner when the tip moves and waits for the reconcile before it builds the template. The template's selection is asked of the owner and answered only if the pool was judged at that tip, which is today's rule (`pool.rs:207-210`).
 
-**Departures.** The owner emits them. No caller has to remember.
+**Departures.** The owner emits them. No caller has to remember. Each
+carries why it left (`shekyl_mempool::Departure`: mined, a consensus row,
+a policy row, refused against the template's parent, over the pool's
+weight, made room, or flushed). The node's `Departures` counts what was
+dropped from that one event, at `info`. A reference past CEN-I11's window
+is said "expired by reference age", an input a block spent (CEN-I7) "an
+input spent by a block", and a fee under the floor (CEN-M3) "below the
+fee floor". Every other row is said by its id. A mined transaction is
+not counted. The node logs no transaction hashes, at any level
+(`RPC_CHANNEL.md` §6.4, RT-O27): a log that named them would be a record
+of which transactions this node held, those in their stem phase included,
+and when each left. A send's fate is read from the wallet's send journal.
+The pool keeps no record of what it dropped, and the RPC says nothing
+more of a transaction it no longer holds: a send whose reference is too
+old is ended by the wallet itself (WR-Q3) (Rick, 2026-12-23; shekyl-dev #46).
 
 **Reads.** The pool's state is internal to the owner. A read is a message on the asker's lane, answered with shared immutable data. There is no published copy (RV-5).
 
@@ -341,8 +355,8 @@ Read at dev `376bc993e1` and #1581 `df1be20948`.
 
 ### As built (#1581)
 
-- The reply is `NOTIFY_RESPONSE_TXPOOL_COMPLEMENT` (2018), `{txs, more}`, capped at an answer of one `MAX_TX_SIZE` transaction (1,000,027 bytes, within one 2002's worth) and filled by exact encoded size (`shekyl-levin` `ResponseTxpoolComplementSize`). The relay owner holds the one open request (`shekyl-relay/src/owner/refill.rs`): drawn uniformly from the sessions, its deadline the session's connector transit and one reply at the sync rate floor, fixed at send.
-- A reply that is unasked, from another session, second or late closes the session with `RefillUnasked` (close kind 24, a session refusal).
+- The reply is `NOTIFY_RESPONSE_TXPOOL_COMPLEMENT` (2018), `{txs, more}`, capped at an answer of one `MAX_TX_SIZE` transaction (1,000,027 bytes, within one 2002's worth) and filled by exact encoded size (`shekyl-levin` `ResponseTxpoolComplementSize`). The relay owner holds the one open request (`shekyl-relay/src/owner/actor/refill.rs`): drawn uniformly from the sessions and matched to its reply by the session and the request's id. The owner keeps no deadline of its own; a reply that does not come closes the session by the link layer's reply deadline.
+- A reply nobody asked for, or a second one, is a reply to no open request: the link layer refuses it and the session closes with `SessionRefused`. A reply to a request the owner has given up is taken by its id and dropped, and nobody is closed. Close kind 24 (`RefillUnasked`) is retired (2026-12-22, link layer slice 3) and its number is not reused.
 - The pool admits a refill entry shown (`Arrival::Refill`) and the relay does not relay it again. A refill never makes an entry this node holds unshown public; only a block's carriage does.
 - A daemon starts with an empty pool. A `pool.db` an earlier release left is removed at start, unread, and the removal is logged.
 

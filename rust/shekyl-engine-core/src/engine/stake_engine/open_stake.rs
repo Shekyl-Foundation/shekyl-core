@@ -58,6 +58,7 @@ use super::types::{ScanSetupError, StakeEngineError};
 use crate::engine::bond_due::DueBlock;
 use crate::engine::bond_orchestrator::{funds_still_returning, StakeError};
 use crate::engine::error::{PersistenceError, SendError};
+use crate::engine::ledger_owner::LedgerStopped;
 use crate::engine::pending::PendingTx;
 use crate::engine::pscan::start::DEFAULT_PSCAN_CADENCE;
 use crate::engine::stake_services::{
@@ -379,8 +380,12 @@ impl StakeEngine {
             Ok(true) => return self.wait_on(GatherWait::FundsReturning),
             Err(e) => return self.wait_on_error("earlier stakes", &e),
         }
-        let Some(funded_through) = services.synced_height() else {
-            return self.wait_on(GatherWait::Blocked(PlanWait::WalletBehind));
+        let funded_through = match services.synced_height().await {
+            Ok(Some(height)) => height,
+            Ok(None) => return self.wait_on(GatherWait::Blocked(PlanWait::WalletBehind)),
+            // The wallet is closing. The stake stays saved, and the next
+            // open takes it up again.
+            Err(LedgerStopped) => return GatherNext::Done,
         };
         if !self.held.contains_key(&stake.p_slot) {
             let e = StakeEngineError::LookaheadExhausted {
@@ -454,7 +459,7 @@ impl StakeEngine {
         planned_at: ChainCount,
         funded_through: BlockHeight,
     ) -> Result<bool, StakeError> {
-        let ticket = services.record_bond(stake.p_slot)?;
+        let ticket = services.record_bond(stake.p_slot).await?;
         // The scan reads bonded holds only, so the funding is found this
         // session (SV-Q6).
         self.tag_bonded(stake.p_slot)
@@ -490,8 +495,12 @@ impl StakeEngine {
         persona: PCanonicalId,
         ending: UnfundedEnding,
     ) -> GatherNext {
-        let Some(at) = services.synced_height() else {
-            return self.wait_on(GatherWait::Blocked(PlanWait::WalletBehind));
+        let at = match services.synced_height().await {
+            Ok(Some(height)) => height,
+            Ok(None) => return self.wait_on(GatherWait::Blocked(PlanWait::WalletBehind)),
+            // The wallet is closing. The stake stays saved, and the next
+            // open takes it up again.
+            Err(LedgerStopped) => return GatherNext::Done,
         };
         match services.end_unfunded(persona, ending, at).await {
             Ok(_) => GatherNext::Done,
@@ -843,7 +852,12 @@ impl Message<CancelStake> for StakeEngine {
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
         let stake = msg.services.saved_stake().await?.unfunded()?;
-        let at = msg.services.synced_height().ok_or(StakeError::NotSynced)?;
+        let at = msg
+            .services
+            .synced_height()
+            .await
+            .map_err(|e| StakeError::Engine(e.to_string()))?
+            .ok_or(StakeError::NotSynced)?;
         match msg
             .services
             .end_unfunded(stake.persona, UnfundedEnding::Cancelled, at)
@@ -900,7 +914,7 @@ impl Message<StopPersona> for StakeEngine {
         msg: StopPersona,
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
-        msg.services.record_stop(msg.slot)?;
+        msg.services.record_stop(msg.slot).await?;
         self.end_persona(msg.slot);
         Ok(())
     }

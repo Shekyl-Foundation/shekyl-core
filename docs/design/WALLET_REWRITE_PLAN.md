@@ -346,7 +346,7 @@ If all five items pass without surfacing new questions, Phase 1 begins.
 > (2026-04-27, "Wallet<S> renamed to Engine<S>"); the crates are
 > `shekyl-engine-{core,file,state,rpc,prefs}`. The struct sketch below is
 > the pre-Stage-1 shape; the landed field set (trait-generic engines,
-> `KeyEngineHandle` key actor, `LocalLedger` RwLock state) is documented
+> `KeyEngineHandle` key actor, `LedgerHandle` ledger owner) is documented
 > in `rust/shekyl-engine-core/src/engine/mod.rs`. The deliverable-by-
 > deliverable done/blocked matrix is
 > [`PHASE_1_ORCHESTRATOR_STATUS.md`](../completed/PHASE_1_ORCHESTRATOR_STATUS.md).

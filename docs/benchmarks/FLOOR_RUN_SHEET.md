@@ -96,8 +96,6 @@ requires a matching admissible fixture before a durable-write row is available.
 | `block_weight_full_reward_zone_bytes` | the block verify at the zone's fill |
 | `fcmp_max_inputs_per_tx` | the verify cost by input count, through the derived cap |
 | `fcmp_max_tree_depth` | the verify cost past depth 7, through the derived maximum (14) |
-| `pi4_hybrid_sig_1in_ms` | the hybrid signature verify (`block_connect_terms/pqc_per_input`) at the 1-input shape, in the door's session with every embargo cell (`ICD-R5`) |
-| `pi4_hybrid_sig_22in_ms` | the same term at the 22-input shape |
 
 ## 2. The serve path (`BA-T5`)
 
@@ -412,4 +410,10 @@ and does not set them.
 | --- | --- |
 | `link_floor_rate` | bytes per second the link carries with N messages open, the slowest honest Tor peer |
 | `link_deadline_allowance_s` | the stalls and round trips a message's length does not count |
-| `link_request_table_capacity` | R as the session runs it: the most requests its owners keep awaiting replies on one session |
+| `link_request_table_capacity` | R as the session runs it: the sum of each request command's room on one session |
+| `link_requests_in_flight_timed_sync` | whether one timed sync (1002) at a time is all a session needs |
+| `link_requests_in_flight_txpool_complement` | whether one pool refill (2010) at a time is all a session needs |
+| `link_requests_in_flight_headers` | whether two header requests (2011) are all an honest sync has unanswered on one session |
+| `link_requests_in_flight_bodies` | whether a node syncing from one peer sits idle between body spans (2013) |
+| `link_requests_in_flight_bundle_bodies` | whether four bundle body requests (2016) cover the blocks that wait on one session |
+| `link_requests_in_flight_compact_missing_tx` | whether two missing-transaction requests (2009) cover an honest announce and a one-block reorg |

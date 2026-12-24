@@ -31,6 +31,8 @@ use super::super::Engine;
 use super::release::drain_owed;
 use super::{CadenceLeg, WeakEngine};
 use shekyl_engine_state::pending_post_block::RecordKind;
+use shekyl_engine_state::pscan_state::PScanState;
+use shekyl_engine_state::PendingPostBlock;
 use shekyl_types::PCanonicalId;
 
 /// Consecutive claim-leg faults before
@@ -103,7 +105,9 @@ pub(crate) struct ClaimLegState {
     pub(crate) forfeited_total: u64,
     /// The last fault logged for each claimant (`None`: a fault before any
     /// claimant was reached), so a refusal that repeats on every advance is
-    /// warned once and logged at debug after.
+    /// warned once and logged at debug after. Kept as [`refusal_key`]: a
+    /// refusal that names the height it was read at is the same refusal at
+    /// the next height.
     pub(crate) warned: BTreeMap<Option<PSlot>, String>,
 }
 
@@ -197,6 +201,22 @@ pub(crate) fn claimant_complete(
 /// ([`claim_step`]): a serving persona completes once the node has admitted
 /// the claim, including when that admission arrives on an offer after the
 /// one that was only queued.
+/// Whether the stopped persona `id` at `slot` still claims: it is bonded and
+/// was not found slashed to zero (SV-Q5), or it has exited, by its release or
+/// a final full slash, and its drain is still owed (`MARKET_STAKE_ENTRY.md`
+/// SL-D13, build condition 1). A persona found slashed has left as a released
+/// one has, though the scan still holds its bond post.
+pub(super) fn stopped_claimant(
+    live: &BTreeSet<PCanonicalId>,
+    pscan: &PScanState,
+    pending: Option<&PendingPostBlock>,
+    slot: PSlot,
+    id: &PCanonicalId,
+) -> bool {
+    let left = pending.is_some_and(|p| p.has_slashed_exit_for(id));
+    (live.contains(id) && !left) || drain_owed(pscan, pending, slot, id)
+}
+
 pub(crate) fn claim_completes(submit: &SubmitSuccess, stopped: bool) -> bool {
     matches!(
         claim_step(Some(OfferStanding::from_success(submit)), true, stopped),
@@ -344,6 +364,27 @@ pub(crate) fn claim_fault(
     }
 }
 
+/// A refusal's wording with each run of digits read as one: the heights,
+/// counts and amounts a refusal names move with the chain, and the leg
+/// retries on every advance, so the same refusal must not read as new at
+/// each block.
+fn refusal_key(rendering: &str) -> String {
+    let mut key = String::with_capacity(rendering.len());
+    let mut in_digits = false;
+    for c in rendering.chars() {
+        if c.is_ascii_digit() {
+            if !in_digits {
+                key.push('#');
+            }
+            in_digits = true;
+        } else {
+            key.push(c);
+            in_digits = false;
+        }
+    }
+    key
+}
+
 /// Log a claim refusal: at warn the first time its wording appears for this
 /// claimant, at debug while it repeats. Returns whether it warned.
 pub(crate) fn log_claim_fault(
@@ -352,12 +393,13 @@ pub(crate) fn log_claim_fault(
     detail: &dyn std::fmt::Display,
 ) -> bool {
     let rendering = detail.to_string();
+    let key = refusal_key(&rendering);
     let repeat = state
         .lock()
         .expect("claim leg state lock")
         .warned
-        .insert(p_slot, rendering.clone())
-        .is_some_and(|last| last == rendering);
+        .insert(p_slot, key.clone())
+        .is_some_and(|last| last == key);
     let p_slot = p_slot.map(PSlot::index);
     if repeat {
         tracing::debug!(?p_slot, error = %rendering, "epoch-claim leg: the claim was refused again");
@@ -412,7 +454,10 @@ where
                     // rendering).
                     return;
                 };
-                let stopped = g.ledger.stopped_slots();
+                // A closing wallet claims nothing more.
+                let Ok(stopped) = g.ledger.stopped_slots().await else {
+                    return;
+                };
                 {
                     let s = state.lock().expect("claim leg state lock");
                     // Once per close — unless a persona was stopped since, or
@@ -465,7 +510,7 @@ where
                     }
                     for (slot, id) in read.ids {
                         persona_ids.insert(slot, id);
-                        if live.contains(&id) || drain_owed(&pscan, pending.as_ref(), slot, &id) {
+                        if stopped_claimant(&live, &pscan, pending.as_ref(), slot, &id) {
                             claimants.insert(slot);
                         }
                     }

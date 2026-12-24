@@ -254,6 +254,7 @@ fn app_state(
         hash_budget: Arc::new(HashBudget::new(Instant::now())),
         coinbase_reads: Arc::new(Semaphore::new(1)),
         channel: Some(channel),
+        lanes: crate::lane::Lanes::start().expect("the lanes"),
     })
 }
 
@@ -1020,6 +1021,7 @@ mod handshake_close;
 mod handshake_log;
 mod hangup;
 mod pool;
+mod progress;
 mod shard_show;
 mod submit_behind;
 mod this_computer;

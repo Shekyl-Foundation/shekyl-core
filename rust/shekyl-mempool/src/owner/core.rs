@@ -58,6 +58,7 @@ use super::reading::{
     ShownAnswer, TipDone, Wall,
 };
 use super::relayed::InFlight;
+use crate::departure::Departure;
 use crate::door::{stateless, AtTip, DoorFault};
 use crate::pool::{Pool, ReadScope};
 use crate::relay::shown;
@@ -225,7 +226,7 @@ pub(super) struct Owner {
     pub(super) at_tip: Option<Arc<AtTip>>,
     /// Proof results of refused broadcasts (RV-8, A3).
     pub(super) kept: HashMap<TxHash, shekyl_chain_rules::StatelessPass>,
-    pub(super) carried: HashMap<u64, ProofBatch<Sender<CarriedAnswer>>>,
+    pub(super) carried: HashMap<u64, ProofBatch<futures_channel::oneshot::Sender<CarriedAnswer>>>,
     pub(super) next_round: u64,
     /// Bodies the next reconcile takes.
     pub(super) parked: Vec<Arc<Transaction>>,
@@ -491,7 +492,10 @@ impl Owner {
         if !evicted.is_empty() {
             self.touched();
             (self.events)(PoolEvent::Departed(
-                evicted.iter().map(|(id, _)| *id).collect(),
+                evicted
+                    .iter()
+                    .map(|(id, why)| (*id, Departure::of_evicted(*why)))
+                    .collect(),
             ));
         }
         EvictAnswer::Evicted(evicted)
@@ -499,17 +503,16 @@ impl Owner {
 
     fn flush(&mut self, ids: Option<Vec<TxHash>>) -> Vec<TxHash> {
         let ids = ids.unwrap_or_else(|| self.pool.held().keys().copied().collect());
-        let gone: Vec<TxHash> = self
-            .pool
-            .flush(&ids)
-            .into_iter()
-            .map(|(id, _)| id)
-            .collect();
+        let gone = self.pool.flush(&ids);
         if !gone.is_empty() {
             self.touched();
-            (self.events)(PoolEvent::Departed(gone.clone()));
+            (self.events)(PoolEvent::Departed(
+                gone.iter()
+                    .map(|(id, why)| (*id, Departure::of_evicted(*why)))
+                    .collect(),
+            ));
         }
-        gone
+        gone.into_iter().map(|(id, _)| id).collect()
     }
 
     /// Give free workers their next job ([`Self::serve_pass`]). A pass

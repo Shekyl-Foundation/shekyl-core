@@ -12,9 +12,9 @@
 //! annotates the *transaction*, not a single output row (a self-send's
 //! incoming-change and outgoing rows share the one note).
 //!
-//! The write is crash-atomic under a single ledger write guard, the same
-//! discipline as `abandon_tx_persisted` and through the same owner
-//! ([`Engine::save_or_rollback`]): mutate the map via
+//! The write is crash-atomic as one step of the ledger owner, the same
+//! discipline as `abandon_tx_persisted` and through the same helper
+//! ([`save_or_rollback`](super::save_or_rollback)): mutate the map via
 //! [`TxMetaBlock::set_note`](shekyl_engine_state::tx_meta_block::TxMetaBlock::set_note), save, and on save failure restore the prior
 //! entry (fail closed) so a retry starts from the pre-write state. An empty
 //! note **clears** the entry rather than storing an empty string, so there is
@@ -47,9 +47,11 @@
 use shekyl_engine_state::{SetNoteError, SetTxNoteOutcome};
 use shekyl_types::TxHash;
 
+use crate::engine::dispatch_durability::LedgerCommit;
 use crate::engine::error::PersistenceError;
+use crate::engine::local_ledger::LedgerState;
 use crate::engine::traits::{DaemonEngine, PendingTxEngine, PersistenceEngine, RefreshEngine};
-use crate::engine::{Engine, EngineSignerKind, LocalLedger};
+use crate::engine::{Engine, EngineSignerKind, LedgerHandle, LedgerStopped};
 
 /// Failures from [`Engine::set_tx_note`].
 #[derive(Debug, thiserror::Error)]
@@ -66,10 +68,8 @@ pub enum SetTxNoteError {
     Persistence(#[from] PersistenceError),
 }
 
-// Generic over `F: PersistenceEngine` so the durable save drives the normal
-// crash-atomic ledger path — the same widening `abandon_tx.rs` /
-// `payment_requests.rs` use. `WalletFile` satisfies the bound, so every
-// existing caller is unaffected.
+// `L = LedgerHandle`: the note is one step in the ledger owner
+// ([`LedgerHandle::set_tx_note`]), change, save and undo together.
 #[allow(private_bounds)]
 impl<
         S: EngineSignerKind,
@@ -78,7 +78,7 @@ impl<
         R: RefreshEngine,
         P: PendingTxEngine,
         F: PersistenceEngine,
-    > Engine<S, D, LocalLedger, E, R, P, F>
+    > Engine<S, D, LedgerHandle, E, R, P, F>
 {
     /// Set (or clear) the user's note for `txid` **and durably commit it**.
     ///
@@ -86,7 +86,7 @@ impl<
     /// inserts or replaces it (capped at
     /// [`shekyl_engine_state::TX_NOTE_MAX_BYTES`]). Returns the note as
     /// stored after the write (`None` when cleared). The mutation and the
-    /// crash-atomic save run under one ledger write guard so a concurrent
+    /// crash-atomic save are one step in the ledger owner, so a concurrent
     /// refresh/watchdog cannot interleave. Idempotent no-ops skip the
     /// durable save.
     ///
@@ -99,43 +99,45 @@ impl<
     /// - [`SetTxNoteError::Persistence`] — durable save failed; the
     ///   in-memory map entry is rolled back to its pre-write value (fail
     ///   closed), so a retry starts from the prior state.
-    pub fn set_tx_note(
+    pub async fn set_tx_note(
         &self,
         txid: TxHash,
         note: String,
     ) -> Result<Option<String>, SetTxNoteError> {
-        let key = txid.to_bytes();
-
-        // One write guard for the map mutation + save (+ optional rollback);
-        // `save_state` takes `&WalletLedger`, so no second lock is needed and
-        // concurrent merge/watchdog block until we finish.
-        let mut guard = self.ledger.write();
-        let outcome = guard.ledger.set_note(key, note)?;
-
-        match outcome {
-            SetTxNoteOutcome::Unchanged { stored } => Ok(stored),
-            SetTxNoteOutcome::Applied { previous, stored } => {
-                // Save under the guard we already hold; on failure the undo
-                // runs before we return, still exclusive.
-                let durability = self.save_or_rollback(&mut guard, |state| {
-                    state.ledger.tx_meta.restore_note(previous);
-                })?;
-                // A note does not broadcast. An applied write stands.
-                super::super::dispatch_durability::accept_applied(&durability);
-                Ok(stored)
-            }
-        }
+        self.ledger
+            .set_tx_note(txid, note)
+            .await
+            .map_err(|stopped| SetTxNoteError::Persistence(stopped.into()))?
     }
 
     /// Read the user's note for `txid`, if any. Pure read — no persistence.
-    #[must_use]
-    pub fn tx_note(&self, txid: TxHash) -> Option<String> {
-        self.ledger
-            .read()
-            .ledger
-            .tx_meta
-            .note(&txid.to_bytes())
-            .map(str::to_owned)
+    ///
+    /// # Errors
+    ///
+    /// [`LedgerStopped`] when the wallet is closing.
+    pub async fn tx_note(&self, txid: TxHash) -> Result<Option<String>, LedgerStopped> {
+        self.ledger.tx_note(txid).await
+    }
+}
+
+/// The note's change, save and undo, run by the ledger owner
+/// ([`LedgerHandle::set_tx_note`]).
+pub(crate) fn set_tx_note_in(
+    state: &mut LedgerState,
+    commit: &(impl LedgerCommit + ?Sized),
+    txid: TxHash,
+    note: String,
+) -> Result<Option<String>, SetTxNoteError> {
+    match state.ledger.set_note(txid.to_bytes(), note)? {
+        SetTxNoteOutcome::Unchanged { stored } => Ok(stored),
+        SetTxNoteOutcome::Applied { previous, stored } => {
+            let durability = super::save_or_rollback(state, commit, |state| {
+                state.ledger.tx_meta.restore_note(previous);
+            })?;
+            // A note does not broadcast. An applied write stands.
+            crate::engine::dispatch_durability::accept_applied(&durability);
+            Ok(stored)
+        }
     }
 }
 
@@ -156,10 +158,12 @@ mod tests {
     /// (`WalletLedger::knows_transaction`). Notes annotate the wallet's own
     /// transactions, so every set-path test seeds one first.
     fn mark_known(engine: &Engine<SoloSigner>, txid: TxHash) {
-        engine.ledger.write().ledger.record_retained_tx_key(
-            txid.to_bytes(),
-            TxSecretKey::new(shekyl_crypto_pq::TxKey::seeded([0xAB; 32]).store()),
-        );
+        engine.ledger.with_state(move |state| {
+            state.ledger.record_retained_tx_key(
+                txid.to_bytes(),
+                TxSecretKey::new(shekyl_crypto_pq::TxKey::seeded([0xAB; 32]).store()),
+            );
+        });
     }
 
     /// A `DaemonClient` over an unreachable URL — setting a note is a local,
@@ -191,37 +195,54 @@ mod tests {
         mark_known(&engine, txid);
 
         // Absent by default.
-        assert_eq!(engine.tx_note(txid), None);
+        assert_eq!(engine.tx_note(txid).await.expect("the owner runs"), None);
 
         // Set → readable, and the write echoes the stored value.
-        let stored = engine.set_tx_note(txid, "rent".to_owned()).expect("set");
+        let stored = engine
+            .set_tx_note(txid, "rent".to_owned())
+            .await
+            .expect("set");
         assert_eq!(stored.as_deref(), Some("rent"));
-        assert_eq!(engine.tx_note(txid).as_deref(), Some("rent"));
+        assert_eq!(
+            engine
+                .tx_note(txid)
+                .await
+                .expect("the owner runs")
+                .as_deref(),
+            Some("rent")
+        );
 
         // Overwrite replaces.
         let stored = engine
             .set_tx_note(txid, "rent — March".to_owned())
+            .await
             .expect("overwrite");
         assert_eq!(stored.as_deref(), Some("rent — March"));
 
         // Empty note clears (no separate delete method).
-        let cleared = engine.set_tx_note(txid, String::new()).expect("clear");
+        let cleared = engine
+            .set_tx_note(txid, String::new())
+            .await
+            .expect("clear");
         assert_eq!(cleared, None);
-        assert_eq!(engine.tx_note(txid), None);
+        assert_eq!(engine.tx_note(txid).await.expect("the owner runs"), None);
 
         // Clearing an already-absent note is a no-op that still succeeds
         // without requiring a dirty write (Unchanged short-circuit).
         let again = engine
             .set_tx_note(txid, String::new())
+            .await
             .expect("clear-absent");
         assert_eq!(again, None);
 
         // Identical re-set is a no-op.
         engine
             .set_tx_note(txid, "same".to_owned())
+            .await
             .expect("set same");
         let again = engine
             .set_tx_note(txid, "same".to_owned())
+            .await
             .expect("identical set");
         assert_eq!(again.as_deref(), Some("same"));
     }
@@ -240,6 +261,7 @@ mod tests {
         let over = format!("CANARY{}", "x".repeat(TX_NOTE_MAX_BYTES));
         match engine
             .set_tx_note(txid, over)
+            .await
             .expect_err("over-length must refuse")
         {
             SetTxNoteError::Note(SetNoteError::NoteTooLong(e)) => {
@@ -252,7 +274,7 @@ mod tests {
             }
             other => panic!("expected NoteTooLong, got {other:?}"),
         }
-        assert_eq!(engine.tx_note(txid), None);
+        assert_eq!(engine.tx_note(txid).await.expect("the owner runs"), None);
     }
 
     /// A note attaches to a specific transaction of *this* wallet. Setting a
@@ -272,18 +294,20 @@ mod tests {
         // and nothing is persisted.
         match engine
             .set_tx_note(unknown, "not mine".to_owned())
+            .await
             .expect_err("note on unknown tx must refuse")
         {
             SetTxNoteError::Note(SetNoteError::UnknownTransaction) => {}
             other => panic!("expected UnknownTransaction, got {other:?}"),
         }
-        assert_eq!(engine.tx_note(unknown), None);
+        assert_eq!(engine.tx_note(unknown).await.expect("the owner runs"), None);
 
         // Clearing an unknown txid is a no-op that still succeeds (removal is
         // never gated — it only ever cleans up).
         assert_eq!(
             engine
                 .set_tx_note(unknown, String::new())
+                .await
                 .expect("clear ok"),
             None
         );
@@ -293,6 +317,7 @@ mod tests {
         assert_eq!(
             engine
                 .set_tx_note(unknown, "now mine".to_owned())
+                .await
                 .expect("known set")
                 .as_deref(),
             Some("now mine")
@@ -311,7 +336,10 @@ mod tests {
         let network = params.network;
         let engine = Engine::<SoloSigner>::create(params, daemon()).expect("create");
         mark_known(&engine, txid);
-        engine.set_tx_note(txid, "keep me".to_owned()).expect("set");
+        engine
+            .set_tx_note(txid, "keep me".to_owned())
+            .await
+            .expect("set");
         // Release the advisory lock before reopening.
         engine.close(&creds).await.expect("close");
 
@@ -325,6 +353,13 @@ mod tests {
         )
         .expect("reopen FULL wallet");
         let reopened = opened.into_wallet();
-        assert_eq!(reopened.tx_note(txid).as_deref(), Some("keep me"));
+        assert_eq!(
+            reopened
+                .tx_note(txid)
+                .await
+                .expect("the owner runs")
+                .as_deref(),
+            Some("keep me")
+        );
     }
 }

@@ -47,7 +47,7 @@ pub(crate) trait FeeSnapshotSource: Send + Sync + Clone + 'static {
 /// Production source: delegates to [`DaemonEngine::get_fee_estimates`].
 ///
 /// `pub` because this type appears in the default for `Engine`'s pending-tx
-/// parameter (same discipline as [`super::LocalLedger`] and
+/// parameter (same discipline as [`super::LedgerHandle`] and
 /// [`super::DaemonClient`]); benches and external `Engine<SoloSigner>`
 /// defaults must resolve it.
 #[derive(Clone)]

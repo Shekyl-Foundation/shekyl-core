@@ -4,241 +4,471 @@
 // BSD-3-Clause
 
 //! The relay owner with the covert carrier on (`noise: true`): a stem
-//! rides fixed-size windows on its stem slot's channel instead of the
-//! ordinary wire, and the owner learns what became of it only from the
+//! notice goes one fixed-size window at a time on its successor's lane,
+//! never whole, and the owner learns only "sent" or "not sent" from the
 //! carrier's verdict (`DAEMON_RELAY_PRIVACY.md` §42, §92.5c; COVER §3.1).
+//! A stem that was not sent waits under its embargo, this node's own and
+//! a relayed one alike (Rick, 2026-12-23).
 //!
-//! These are the carrier cases `tests/unit_tests/levin.cpp` held before the
-//! C++ host was deleted, re-asserted against `owner::actor`'s dispatch and
-//! verdict paths through the owner's own surfaces: what the far side of
+//! The cases run through the owner's own surfaces: what the far side of
 //! each session reads, what the pool is told (`shown`), and the published
 //! stem observations (`stem_in_flight`).
 //!
 //! The rig's clock is manual. A carrier window goes out only when the
-//! clock moves (each channel every 3.3–6.7 s), so "the carrier took it" is
-//! recognised the way the C++ cases recognised it: nothing reaches any
-//! wire, nothing is shown, nothing is observed — until the clock moves.
+//! clock moves (each channel every 3.3–6.7 s), so "it waits for its lane"
+//! is recognised by this: nothing reaches any wire and nothing is shown
+//! until the clock moves, and one embargo is armed, the wait's own.
 
 mod support;
 
+use std::cell::{Cell, RefCell};
 use std::thread;
+use std::time::Duration;
 
-use shekyl_levin::NewTransactions;
 use shekyl_p2p_session::harness::Wire;
-use shekyl_relay_privacy::params::carrier::{MAX_FRAGMENTS, WINDOW_BYTES};
-use shekyl_transport_layer::{CloseCause, CloseKind, DialEnd, DialFailure, Reached, Retry};
+use shekyl_p2p_session::Command;
+use shekyl_relay::{embargo_fire_wait_secs, transit_ms, ConnectorId, WINDOW};
+use shekyl_relay_privacy::params::DandelionParams;
+use shekyl_relay_privacy::schedule::EmbargoTimer;
 use support::{
-    blob, carrier_rig, carrier_rig_from, discard_the_carrier, id_of, new_transactions, Build, Rig,
-    SEND_CAP, SETTLE, STEP,
+    blob, carrier_rig, carrier_rig_from, id_of, new_transactions, Batch, Build, Draws, FixedDraw,
+    Rig, SEND_CAP, SETTLE, STEP,
 };
 
-/// Every 2002 the wires read, in wire order.
-fn read_all(rig: &Rig, wires: &mut [&mut Wire]) -> Vec<NewTransactions> {
+/// Long enough for any one embargo drawn in these tests to have fired.
+fn one_embargo() -> Duration {
+    Duration::from_secs(u64::from(embargo_fire_wait_secs()))
+}
+
+/// Every relayed notice the wires read, in wire order.
+fn read_all(rig: &Rig, wires: &mut [&mut Wire]) -> Vec<Batch> {
     wires
         .iter_mut()
         .flat_map(|wire| rig.batches(wire))
         .collect()
 }
 
-/// A blob the carrier cannot take: its 2002 frames to more than
-/// [`MAX_FRAGMENTS`] windows of [`WINDOW_BYTES`], which the carrier refuses.
-fn oversize(tag: u8) -> Vec<u8> {
-    vec![tag; MAX_FRAGMENTS as usize * WINDOW_BYTES + WINDOW_BYTES / 2]
+/// A transaction whose stem notice takes `windows` of the carrier's
+/// windows: each carries a little under the window of it.
+fn spanning(tag: u8, windows: usize) -> Vec<u8> {
+    let blob = vec![tag; (windows - 1) * WINDOW.bytes() + WINDOW.bytes() / 2];
+    assert_eq!(
+        WINDOW.windows_for(blob.len() + 16),
+        windows,
+        "fixture: the notice takes {windows} windows"
+    );
+    blob
 }
 
 /// The batches that carry `blob`.
-fn carrying(batches: &[NewTransactions], blob: &[u8]) -> usize {
+fn carrying(batches: &[Batch], blob: &[u8]) -> usize {
     batches
         .iter()
         .filter(|batch| batch.txs.iter().any(|tx| tx == blob))
         .count()
 }
 
-/// The carrier took the stem: no wire read it, the pool was told nothing,
-/// and no stem observation is armed. An ordinary stem would have been on a
-/// successor's wire already, armed; a fluff would have been shown.
-fn assert_the_carrier_holds_it(rig: &Rig, wires: &mut [&mut Wire]) {
+/// The stems wait for their lanes: no wire read one, the pool was told
+/// nothing, and each is under an embargo of its own. A stem sent whole
+/// would have been on a successor's wire already; a fluff would have been
+/// shown.
+fn assert_they_wait_for_a_lane(rig: &Rig, wires: &mut [&mut Wire], stems: usize) {
     thread::sleep(SETTLE);
     let early = read_all(rig, wires);
     assert!(
         early.is_empty(),
-        "the stem went out before the clock moved, so it took the ordinary \
-         wire rather than the carrier: {early:?}"
+        "a stem went out before the clock moved, so it went whole and not \
+         by the carrier: {early:?}"
     );
     assert!(
         rig.pool.shown().is_empty(),
-        "an enqueue is not a send: the pool is told nothing yet"
+        "a stem that waits is not shown: the pool is told nothing yet"
     );
     assert_eq!(
         rig.relay.snapshot().stem_in_flight,
-        0,
-        "an enqueue arms no stem observation; the verdict does"
+        stems,
+        "every stem that waits is under one embargo"
     );
 }
 
-/// **A real transaction rides the carrier, and the stem is recorded only
-/// when its last window has gone out.** (Replaces the C++
-/// `a_real_transaction_rides_the_carrier_and_records_on_arrival`.)
+/// **A real transaction rides the carrier.**
 ///
-/// Before the clock moves nothing is on any wire and nothing is armed:
-/// the enqueue is not a send. Once the channel emits, exactly one 2002
-/// carrying the transaction reaches a successor, flagged stem, and the
-/// verdict's `record_stem` arms the observation. The pool is not told: a
-/// stem is shown only when its embargo resolves.
+/// Before the clock moves nothing is on any wire: the stem waits for its
+/// lane. Once the channel emits, exactly one stem notice (2019) carrying
+/// the transaction reaches a successor. The pool is not told: a stem is
+/// shown only when its embargo resolves. Everything the two covered
+/// sessions were sent is a window: the stem never went whole.
 ///
-/// What edit reds this: delete the `record_stem` call in `apply_verdict`'s
-/// sent arm (nothing is ever observed), or send the carrier's share on the
-/// ordinary wire (the first assertion sees it before the clock moves).
+/// What edit reds this: send a stem to a covered session whole in
+/// `write_stem` (the first assertion sees it before the clock moves, and
+/// the last sees a push that is not a window), or send it as a 2002 (the
+/// far side reads a fluff notice).
 #[test]
 fn a_real_transaction_rides_the_carrier_and_is_recorded_when_its_window_goes_out() {
     let rig = carrier_rig();
     let mut first = rig.outbound(1);
     let mut second = rig.outbound(2);
     let sender = rig.inbound(1);
+    let sent_before = [first.pushes().len(), second.pushes().len()];
     sender.inject_blocking(new_transactions(vec![blob(3)], false));
     support::wait_until("the blob was admitted", || rig.pool.admits().len() == 1);
-    assert_the_carrier_holds_it(&rig, &mut [&mut first, &mut second]);
+    assert_they_wait_for_a_lane(&rig, &mut [&mut first, &mut second], 1);
 
-    let recorded = rig.drive(STEP, 30, || rig.relay.snapshot().stem_in_flight == 1);
-    assert!(
-        recorded,
-        "the carrier never recorded the stem: either no window carrying it \
-         went out, or its verdict did not reach `record_stem`"
-    );
-    let carried = read_all(&rig, &mut [&mut first, &mut second]);
+    let mut carried = Vec::new();
+    let arrived = rig.drive(STEP, 30, || {
+        carried.extend(read_all(&rig, &mut [&mut first, &mut second]));
+        !carried.is_empty()
+    });
+    assert!(arrived, "no window carrying the stem went out");
+    rig.drive(STEP, 10, || false);
+    carried.extend(read_all(&rig, &mut [&mut first, &mut second]));
     assert_eq!(
         carrying(&carried, &blob(3)),
         1,
         "exactly one emission carries the transaction: zero means only cover \
-         went out while the stem was recorded, two means it was sent twice: \
+         went out, two means it was sent twice: \
          {carried:?}"
     );
     let batch = carried
         .iter()
         .find(|batch| batch.txs == vec![blob(3)])
-        .expect("the carried batch is the transaction alone");
-    assert!(!batch.dandelionpp_fluff, "a carried stem is flagged stem");
+        .expect("the carried notice is the transaction alone");
+    assert!(!batch.fluff, "a carried stem arrives as a stem notice");
     assert!(
         rig.pool.shown().is_empty(),
         "a carried stem is not shown until its embargo resolves"
     );
+    let mut emitted = 0;
+    for (wire, before) in [&first, &second].into_iter().zip(sent_before) {
+        let windows = &wire.pushes()[before..];
+        emitted += windows.len();
+        assert!(
+            windows.iter().all(|len| *len == WINDOW.bytes()),
+            "a covered session was sent something that is not a window: {windows:?}"
+        );
+    }
+    assert!(emitted > 0, "fixture: the carrier emitted");
     drop(sender);
 }
 
-/// **An originated transaction the carrier discards is held, not shown.**
-/// (Replaces the C++ `a_discarded_origin_is_left_unrelayed_for_the_short_grid`.)
+/// **A stem notice stays open across windows while a fluff notice to the
+/// same peer goes whole, and nobody is closed** (C.1). The stem notice is
+/// its own command, so the session's one unfinished stem does not hold a
+/// 2002 back, and the fluff is not a second unfinished message of the
+/// stem's command.
 ///
-/// An origin the carrier dropped was never sent. Showing or fluffing it
-/// would publish this node's own transaction from its own address, and
-/// recording it would arm an embargo for a send that never happened
-/// (§92.5c). It is held instead, and re-planned: the moment an
-/// outbound session appears it leaves on the ordinary wire as a stem,
-/// before the clock moves (the carrier would need the clock).
+/// A stem of seven windows is one window in on its successor when another
+/// peer's fluff is released to that same successor. The far side reads the
+/// fluff notice whole while the stem is still unfinished, the session
+/// stays, and the stem notice then finishes whole.
 ///
-/// What edit reds this: drop the `pending.local` arm of `apply_verdict`,
-/// so a discarded origin takes the forwarded stem's fluff fallback (it is
-/// shown); or drop the `hold_origin` call (the new session never gets it).
+/// What edit reds this: encode a stem as a 2002 in `stem_notice` (route a
+/// stem as a fluff notice). The far side then reads a fluff notice where
+/// the stem notice should be.
 #[test]
-fn a_discarded_origin_is_held_unshown_and_leaves_on_the_next_outbound_session() {
-    // The watch starts synchronised, with no change for the owner to see:
-    // the zone's planner of held origins must read it from the start, or
-    // the held origin waits at AwaitSync for good.
-    let rig = carrier_rig_from(Build::default());
+fn a_stem_notice_stays_open_while_a_fluff_notice_goes_whole() {
+    let rig = carrier_rig_from(Build {
+        send_cap: 1 << 20,
+        ..Build::default()
+    });
     let mut first = rig.outbound(1);
     let mut second = rig.outbound(2);
-    let tx = id_of(&blob(4));
-    assert!(rig.relay.relay_local(tx, blob(4)), "the owner took it");
-    assert_the_carrier_holds_it(&rig, &mut [&mut first, &mut second]);
+    let stems = rig.inbound(1);
+    let fluffs = rig.inbound(2);
+    let large = spanning(3, 7);
+    stems.inject_blocking(new_transactions(vec![large.clone()], false));
+    support::wait_until("the stem was admitted", || rig.pool.admits().len() == 1);
 
-    discard_the_carrier(&rig, vec![first, second]);
-    assert!(
-        rig.pool.shown().is_empty(),
-        "an originated transaction the carrier discarded was shown: the \
-         discard took the fluff fallback, which publishes this node's own \
-         transaction for a send that never happened"
-    );
-    assert_eq!(rig.relay.snapshot().stem_in_flight, 0);
+    // Until one successor has the stem open across windows.
+    let mut early = [Vec::new(), Vec::new()];
+    let opened = rig.drive(STEP, 30, || {
+        early[0].extend(rig.settled(&mut first));
+        early[1].extend(rig.settled(&mut second));
+        !first.unfinished().is_empty() || !second.unfinished().is_empty()
+    });
+    assert!(opened, "the carrier never opened the stem");
+    let [early_first, early_second] = early;
+    let (mut successor, mut heard) = if first.unfinished().is_empty() {
+        (second, early_second)
+    } else {
+        (first, early_first)
+    };
+    assert_eq!(successor.unfinished(), vec![Command::StemTransaction]);
+    assert!(heard.is_empty(), "nothing whole reached it yet: {heard:?}");
 
-    // Read without moving the clock: the carrier cannot have sent it.
-    let mut fresh = rig.outbound(3);
-    let batch = support::batch_of(rig.read_arrival(
-        &mut fresh,
-        "the discarded origin was not held: a new outbound session should \
-         take it at once as an ordinary stem, and nothing came",
-    ));
+    // A fluff for the same peer, released while the stem is open.
+    fluffs.inject_blocking(new_transactions(vec![blob(9)], true));
+    let fluffed = rig.drive(STEP, 12, || {
+        heard.extend(rig.settled(&mut successor));
+        !heard.is_empty()
+    });
+    assert!(fluffed, "the fluff never reached the stem's successor");
     assert_eq!(
-        batch.txs,
-        vec![blob(4)],
-        "the held origin leaves on the first outbound session it gets"
+        heard.len(),
+        1,
+        "one message is whole, and it is the fluff: {heard:?}"
     );
-    assert!(!batch.dandelionpp_fluff, "an origin stems");
-    assert!(rig.pool.shown().is_empty(), "a stem is not shown");
+    let fluff = support::batch_of(&heard.remove(0));
+    assert!(fluff.fluff, "it is a fluff notice");
+    assert_eq!(fluff.txs, vec![blob(9)]);
+    assert_eq!(
+        successor.unfinished(),
+        vec![Command::StemTransaction],
+        "the stem notice is still open: the fluff went whole beside it"
+    );
+
+    // The stem finishes on the same session, whole.
+    let finished = rig.drive(STEP, 60, || {
+        heard.extend(rig.settled(&mut successor));
+        !heard.is_empty()
+    });
+    assert!(finished, "the stem notice never finished");
+    let stem = support::batch_of(&heard.remove(0));
+    assert!(!stem.fluff);
+    assert_eq!(stem.txs, vec![large]);
+    assert!(
+        rig.layer.board().get(successor.id).is_some(),
+        "the session stays"
+    );
+    drop((stems, fluffs));
 }
 
-/// **A forwarded stem the carrier discards falls back to fluff.**
-/// (Replaces the C++ `a_discarded_forwarded_stem_falls_back_to_fluff`.)
+/// **A stem whose session closes under it waits, and moves to the other
+/// stem at its timer** (the carrier's discard). A stem of five windows is
+/// one window in when its successor's session closes. The lane reports it
+/// not sent and picks no successor for it: nothing of it reaches another
+/// peer, and it is not shown. When its embargo fires it is re-stemmed to
+/// the other stem, and reaches that peer whole, as a stem.
 ///
-/// A relayed transaction is not this node's, and the carrier's discard
-/// leaves nobody else to move it on: without the fallback it is stranded
-/// in this node's pool. It is shown, and the next fluff release carries it
-/// to the peers other than its source.
-///
-/// What edit reds this: drop `fluff_and_record` from `apply_verdict`'s
-/// discard arm (nothing is shown and nothing is fluffed).
+/// What edit reds this: fluff in `apply_verdict` when the lane reports a
+/// stem not sent (it is shown before its timer); or start the message
+/// again on the channel's next peer in `NoiseQueues::closed` (it reaches a
+/// peer before its timer).
 #[test]
-fn a_discarded_forwarded_stem_falls_back_to_fluff() {
+fn a_stem_whose_session_closes_waits_and_moves_to_the_other_stem_at_its_timer() {
+    let rig = carrier_rig_from(Build {
+        send_cap: 1 << 20,
+        ..Build::default()
+    });
+    let mut wires = vec![rig.outbound(1), rig.outbound(2)];
+    let sender = rig.inbound(1);
+    let large = spanning(4, 5);
+    sender.inject_blocking(new_transactions(vec![large.clone()], false));
+    support::wait_until("the stem was admitted", || rig.pool.admits().len() == 1);
+
+    let opened = rig.drive(STEP, 30, || {
+        wires.iter_mut().any(|wire| {
+            drop(rig.settled(wire));
+            !wire.unfinished().is_empty()
+        })
+    });
+    assert!(opened, "the carrier never opened the stem");
+    let at = wires
+        .iter()
+        .position(|wire| !wire.unfinished().is_empty())
+        .expect("one successor has it open");
+    let doors = rig.pool.doors_open();
+    let mut gone = wires.remove(at);
+    let id = gone.id;
+    gone.peer_closes();
+    rig.wait_closed(id);
+    drop(gone);
+    // The owner hears the close after the board does: the door going is
+    // the close on its way, and the settle covers the post that follows.
+    support::wait_until("the closed session's door was dropped", || {
+        rig.pool.doors_open() < doors
+    });
+    thread::sleep(SETTLE);
+    let mut other = wires.remove(0);
+
+    // Well inside the embargo's floor: the lanes tick, and nothing of the
+    // stem goes anywhere.
+    let mut carried: Vec<Batch> = Vec::new();
+    rig.drive(STEP, 20, || {
+        carried.extend(rig.settled(&mut other).iter().map(support::batch_of));
+        false
+    });
+    assert!(
+        carried.is_empty() && other.unfinished().is_empty(),
+        "the lane picked a successor for a stem it had dropped: {carried:?}"
+    );
+    assert!(
+        rig.pool.shown().is_empty(),
+        "a stem that waits is not shown"
+    );
+    assert_eq!(
+        rig.relay.snapshot().stem_in_flight,
+        1,
+        "it is under its embargo"
+    );
+
+    rig.advance(one_embargo());
+    let moved = rig.drive(STEP, 150, || {
+        carried.extend(rig.settled(&mut other).iter().map(support::batch_of));
+        !carried.is_empty()
+    });
+    assert!(
+        moved,
+        "the stem never reached the other stem after its timer"
+    );
+    assert_eq!(carried.len(), 1);
+    assert_eq!(carried[0].txs, vec![large], "whole");
+    assert!(!carried[0].fluff, "as a stem");
+    assert!(rig.pool.shown().is_empty(), "it was not fluffed");
+    drop(sender);
+}
+
+/// **Stems behind a busy lane wait, none goes whole, and one source's are
+/// sent in the order they arrived.** One source's stems all go to one successor,
+/// whose session holds one unfinished stem notice. Five arrive before the
+/// clock moves. None is on a wire and none is shown: each waits. As the
+/// lane's windows go out they reach the successor one at a time, in
+/// arrival order, each as a stem notice.
+///
+/// What edit reds this: send a stem whole in `write_stem` when the peer is
+/// covered (the first assertion); fluff in `not_sent` (they are shown); or
+/// take a source's newest first in `LaneQueue::next` (the order).
+#[test]
+fn stems_behind_a_busy_lane_wait_and_are_sent_in_arrival_order() {
+    let rig = carrier_rig();
+    let mut first = rig.outbound(1);
+    let mut second = rig.outbound(2);
+    let sender = rig.inbound(1);
+    let tags = [11u8, 12, 13, 14, 15];
+    for (sent, tag) in tags.iter().enumerate() {
+        sender.inject_blocking(new_transactions(vec![blob(*tag)], false));
+        support::wait_until("the stem was admitted", || {
+            rig.pool.admits().len() == sent + 1
+        });
+    }
+    assert_they_wait_for_a_lane(&rig, &mut [&mut first, &mut second], tags.len());
+
+    let mut carried = Vec::new();
+    let all = rig.drive(STEP, 90, || {
+        carried.extend(read_all(&rig, &mut [&mut first, &mut second]));
+        carried.len() == tags.len()
+    });
+    assert!(all, "the lane did not carry every stem: {carried:?}");
+    let order: Vec<Vec<u8>> = carried.iter().flat_map(|batch| batch.txs.clone()).collect();
+    let arrival: Vec<Vec<u8>> = tags.iter().map(|tag| blob(*tag)).collect();
+    assert_eq!(order, arrival, "within one source, first in, first out");
+    assert!(carried.iter().all(|batch| !batch.fluff), "each as a stem");
+    assert!(rig.pool.shown().is_empty(), "none was fluffed");
+    drop(sender);
+}
+
+/// What an observer of the node can tell of one transaction that was not
+/// sent: whether the pool was told and whether a bystander read it as a
+/// fluff, before its timers and after them.
+#[derive(Debug, PartialEq, Eq)]
+struct Told {
+    shown_while_it_waits: bool,
+    embargoes_while_it_waits: usize,
+    shown_after_its_timers: bool,
+    fluffed_to_a_bystander: bool,
+}
+
+/// One transaction, this node's own or a relayed one, whose two stem
+/// successors both go before any window carries it.
+fn with_no_stem_left(own: bool) -> Told {
     let rig = carrier_rig();
     let mut first = rig.outbound(1);
     let mut second = rig.outbound(2);
     let sender = rig.inbound(1);
     let mut bystander = rig.inbound(2);
-    sender.inject_blocking(new_transactions(vec![blob(6)], false));
-    support::wait_until("the blob was admitted", || rig.pool.admits().len() == 1);
-    assert_the_carrier_holds_it(&rig, &mut [&mut first, &mut second]);
+    if own {
+        assert!(rig.relay.relay_local(id_of(&blob(6)), blob(6)));
+    } else {
+        sender.inject_blocking(new_transactions(vec![blob(6)], false));
+        support::wait_until("the blob was admitted", || rig.pool.admits().len() == 1);
+    }
+    assert_they_wait_for_a_lane(&rig, &mut [&mut first, &mut second], 1);
 
-    discard_the_carrier(&rig, vec![first, second]);
-    assert_eq!(
-        rig.pool.shown(),
-        vec![id_of(&blob(6))],
-        "a forwarded stem the carrier discarded must be shown and fluffed; \
-         otherwise nothing ever moves it on and it is stranded until it \
-         expires from the pool"
-    );
-    let batch = rig.read_batch_within(&mut bystander, 10);
-    assert!(batch.dandelionpp_fluff, "the fallback is a fluff");
-    assert_eq!(batch.txs, vec![blob(6)]);
+    let doors = rig.pool.doors_open();
+    for mut wire in [first, second] {
+        let id = wire.id;
+        wire.peer_closes();
+        rig.wait_closed(id);
+    }
+    support::wait_until("the closed sessions' doors were dropped", || {
+        rig.pool.doors_open() + 2 <= doors
+    });
+    thread::sleep(SETTLE);
+    let shown_while_it_waits = !rig.pool.shown().is_empty();
+    let embargoes_while_it_waits = rig.relay.snapshot().stem_in_flight;
+
+    // Its first timer: no stem is left to move to.
+    rig.advance(one_embargo());
+    thread::sleep(SETTLE);
+    rig.advance(one_embargo());
+    support::wait_until("the transaction was shown", || {
+        rig.pool.shown() == vec![id_of(&blob(6))]
+    });
+    let batch = rig.read_batch_within(&mut bystander, 30);
     drop(sender);
+    Told {
+        shown_while_it_waits,
+        embargoes_while_it_waits,
+        shown_after_its_timers: rig.pool.shown() == vec![id_of(&blob(6))],
+        fluffed_to_a_bystander: batch.fluff && batch.txs == vec![blob(6)],
+    }
 }
 
-/// **A transaction the carrier already holds is not handed over twice.**
-/// (Replaces the C++ `a_transaction_already_in_the_carrier_is_not_enqueued_twice`.)
+/// **This node's own transaction and a relayed one are treated alike when
+/// they are not sent** (Rick, 2026-12-23). Each waits for its lane; both
+/// stem successors close before a window carries it. Neither is shown
+/// while it waits, each is under one embargo, and when its timers have run
+/// with no stem left each is shown and fluffed. An observer sees the same
+/// thing for both.
 ///
-/// The pool re-offers an origin on its own schedule, which is shorter
-/// than a channel's backlog may take to drain. A second offer while the
-/// first is still queued must neither take the ordinary wire nor ride the
-/// carrier a second time: two copies would be two stems, two successors
-/// charged, for one transaction.
+/// What edit reds this: branch on whose transaction it is on the path.
+/// Hold an own transaction unsent in `not_sent` or `wait_stem` (it is
+/// never shown and no embargo is armed), or fluff a relayed one at once
+/// (it is shown while it waits).
+#[test]
+fn own_and_relayed_are_treated_alike_when_no_stem_is_left() {
+    let expected = Told {
+        shown_while_it_waits: false,
+        embargoes_while_it_waits: 1,
+        shown_after_its_timers: true,
+        fluffed_to_a_bystander: true,
+    };
+    assert_eq!(with_no_stem_left(true), expected, "this node's own");
+    assert_eq!(with_no_stem_left(false), expected, "a relayed one");
+}
+
+/// **A transaction that already waits is not queued twice.**
+///
+/// The pool re-offers an origin on its own schedule. A second offer while
+/// the first still waits must neither go whole nor ride the carrier a
+/// second time: two copies would be two stems for one transaction.
 ///
 /// The carrier is drained for long enough that a second copy queued
 /// behind the first would have gone out too, before anything is counted.
 ///
-/// What edit reds this: drop the `carrier_pending` scan in `dispatch`.
+/// Three things keep the second copy off the wire, and each alone is
+/// enough here: `wait_stem` queues an id once, `lane_took` removes every
+/// copy, and `record_stem` clears the id from its lane when the first is
+/// sent. What edit reds this: undo all three (queue the id twice, take only
+/// the front, and leave the lane alone in `record_stem`). The first alone
+/// is pinned in the zone by
+/// `a_stem_that_already_waits_takes_one_place_in_its_queue`.
 #[test]
-fn a_transaction_already_in_the_carrier_is_not_enqueued_twice() {
+fn a_transaction_that_already_waits_is_not_queued_twice() {
     let rig = carrier_rig();
     let mut first = rig.outbound(1);
     let mut second = rig.outbound(2);
     let tx = id_of(&blob(5));
     assert!(rig.relay.relay_local(tx, blob(5)));
-    assert_the_carrier_holds_it(&rig, &mut [&mut first, &mut second]);
+    assert_they_wait_for_a_lane(&rig, &mut [&mut first, &mut second], 1);
 
     assert!(
         rig.relay.relay_local(tx, blob(5)),
         "the owner took the re-offer"
     );
-    assert_the_carrier_holds_it(&rig, &mut [&mut first, &mut second]);
+    assert_they_wait_for_a_lane(&rig, &mut [&mut first, &mut second], 1);
 
-    rig.drive(STEP, 40, || false);
+    rig.drive(STEP, 30, || false);
     let carried = read_all(&rig, &mut [&mut first, &mut second]);
     assert_eq!(
         carrying(&carried, &blob(5)),
@@ -250,23 +480,65 @@ fn a_transaction_already_in_the_carrier_is_not_enqueued_twice() {
     assert_eq!(rig.relay.snapshot().stem_in_flight, 1);
 }
 
-/// **A batch the carrier can only partly take splits: the refused half
-/// alone takes the ordinary stem, the taken half alone rides the carrier.**
-/// (Replaces the C++ `a_batch_the_carrier_partly_refuses_splits_without_double_counting`,
-/// its stem half.)
+/// **A transaction the pool drops while it waits is never sent, and the
+/// lane goes on to the next.** A block may take a transaction out of the
+/// pool while it waits for its lane. It leaves the queue: no window
+/// carries it, no embargo is left for it, and the stem that arrived after
+/// it is carried.
 ///
-/// The refusal is by size, the realistic one: a transaction over
-/// [`MAX_FRAGMENTS`] windows cannot be carried. The ordinary wire must carry only that one;
-/// sending the whole batch there would put the carried transaction on the
-/// clear wire as well, and record it before any window of it went out.
-///
-/// The rig's send cap is raised so the oversize stem is written rather
-/// than closing the session; the failed-write half is the next case.
-///
-/// What edit reds this: send the whole batch after the carrier loop in
-/// `dispatch` (replace `to_send = refused` with the original batch).
+/// What edit reds this: leave the id in its lane's queue in
+/// `Relay::release`. The lane then finds no held row for its oldest
+/// entry and takes nothing more.
 #[test]
-fn a_batch_the_carrier_partly_refuses_stems_only_the_refused_half() {
+fn a_transaction_the_pool_drops_while_it_waits_is_never_sent() {
+    let rig = carrier_rig();
+    let mut first = rig.outbound(1);
+    let mut second = rig.outbound(2);
+    let sender = rig.inbound(1);
+    for (sent, tag) in [7u8, 8].iter().enumerate() {
+        sender.inject_blocking(new_transactions(vec![blob(*tag)], false));
+        support::wait_until("the stem was admitted", || {
+            rig.pool.admits().len() == sent + 1
+        });
+    }
+    assert_they_wait_for_a_lane(&rig, &mut [&mut first, &mut second], 2);
+
+    // Mined while it waits.
+    rig.relay.departed(vec![id_of(&blob(7))]);
+
+    let mut carried = Vec::new();
+    let next = rig.drive(STEP, 30, || {
+        carried.extend(read_all(&rig, &mut [&mut first, &mut second]));
+        carrying(&carried, &blob(8)) != 0
+    });
+    assert!(next, "the lane never went on to the next stem");
+    rig.drive(STEP, 10, || false);
+    carried.extend(read_all(&rig, &mut [&mut first, &mut second]));
+    assert_eq!(carrying(&carried, &blob(7)), 0, "the dropped one was sent");
+    assert_eq!(
+        rig.relay.snapshot().stem_in_flight,
+        1,
+        "one embargo: the sent stem's. None is left for the dropped one"
+    );
+    assert!(rig.pool.shown().is_empty());
+    drop(sender);
+}
+
+/// **A verdict for a transaction the pool dropped while its lane carried
+/// it records nothing.**
+///
+/// A block may take the transaction out of the pool while its windows are
+/// going out. Arming an observation for it then charges the successor a
+/// silence when no re-arrival comes, which a mined transaction never
+/// produces: a wrong tally entry, not a missing one.
+///
+/// The windows still go out (a message finishes on its session), which is
+/// what proves the verdict arrived and was refused.
+///
+/// What edit reds this: keep a departed transaction's flight
+/// (`Cmd::Departed` no longer drops it).
+#[test]
+fn a_verdict_for_a_transaction_the_pool_dropped_records_nothing() {
     let rig = carrier_rig_from(Build {
         send_cap: 1 << 20,
         ..Build::default()
@@ -274,118 +546,29 @@ fn a_batch_the_carrier_partly_refuses_stems_only_the_refused_half() {
     let mut first = rig.outbound(1);
     let mut second = rig.outbound(2);
     let sender = rig.inbound(1);
-    let large = oversize(2);
-    sender.inject_blocking(new_transactions(vec![blob(1), large.clone()], false));
-    support::wait_until("both blobs were admitted", || rig.pool.admits().len() == 2);
-
-    let ordinary: Vec<NewTransactions> = rig
-        .batches_after_one(&mut [&mut first, &mut second], "the ordinary stem")
-        .into_iter()
-        .flatten()
-        .collect();
-    assert_eq!(
-        ordinary.len(),
-        1,
-        "one ordinary stem, for the refused half: {} batch(es)",
-        ordinary.len()
-    );
-    assert!(
-        ordinary[0].txs == vec![large.clone()],
-        "the ordinary stem carried {} transaction(s); the carrier took the \
-         small one, so only the oversize one belongs on the clear wire",
-        ordinary[0].txs.len()
-    );
-    assert!(!ordinary[0].dandelionpp_fluff);
-    assert_eq!(
-        rig.relay.snapshot().stem_in_flight,
-        1,
-        "only the ordinary stem is observed at send time"
-    );
-
-    let carried = rig.drive(STEP, 30, || rig.relay.snapshot().stem_in_flight == 2);
-    assert!(carried, "the carrier never completed the small transaction");
-    let late = read_all(&rig, &mut [&mut first, &mut second]);
-    assert_eq!(
-        carrying(&late, &blob(1)),
-        1,
-        "the small one rode the carrier once"
-    );
-    assert_eq!(carrying(&late, &large), 0, "the oversize one went out once");
-    assert!(rig.pool.shown().is_empty());
-    drop(sender);
-}
-
-/// **When the refused half's stem fails, the fluff fallback carries only
-/// the refused half.** (Replaces the C++
-/// `a_batch_the_carrier_partly_refuses_splits_without_double_counting`,
-/// its fluff half.)
-///
-/// At the harness's 64 KiB send cap the oversize stem's write is refused,
-/// every retry with it, and the batch falls through to fluff. The
-/// transaction the carrier holds must stay out of that fluff: its verdict
-/// is what resolves it, and fluffing it too would send it twice and
-/// publish it while it is still being carried.
-///
-/// What edit reds this: as for the stem half — the whole batch reaches the
-/// fallback and the carried transaction is shown.
-#[test]
-fn a_split_batch_whose_stem_fails_fluffs_only_the_refused_half() {
-    let rig = carrier_rig();
-    assert!(
-        oversize(2).len() > SEND_CAP,
-        "fixture: the write is refused"
-    );
-    let _first = rig.outbound(1);
-    let _second = rig.outbound(2);
-    let sender = rig.inbound(1);
-    sender.inject_blocking(new_transactions(vec![blob(1), oversize(2)], false));
-    support::wait_until("both blobs were admitted", || rig.pool.admits().len() == 2);
-    support::wait_until("the fallback showed what it fluffed", || {
-        !rig.pool.shown().is_empty()
-    });
-    thread::sleep(SETTLE);
-    assert_eq!(
-        rig.pool.shown(),
-        vec![id_of(&oversize(2))],
-        "the fluff fallback took the transaction the carrier holds as well \
-         as the one it refused"
-    );
-    drop(sender);
-}
-
-/// **A verdict for a transaction the pool has dropped records nothing.**
-/// (Replaces the C++ `a_verdict_for_a_transaction_the_pool_dropped_records_nothing`.)
-///
-/// The carrier can send a transaction up to an epoch after it took it,
-/// and a block may take the transaction out of the pool meanwhile. Arming
-/// an observation for it then charges the successor a silence when no
-/// re-arrival comes, which a mined transaction never produces: a wrong
-/// tally entry, not a missing one.
-///
-/// The window still goes out (the carrier cannot be recalled), which is
-/// what proves the verdict arrived and was refused.
-///
-/// What edit reds this: keep a departed transaction's carrier entry
-/// (`Cmd::Departed` no longer drops it).
-#[test]
-fn a_verdict_for_a_transaction_the_pool_dropped_records_nothing() {
-    let rig = carrier_rig();
-    let mut first = rig.outbound(1);
-    let mut second = rig.outbound(2);
-    let sender = rig.inbound(1);
-    sender.inject_blocking(new_transactions(vec![blob(7)], false));
+    let large = spanning(7, 4);
+    sender.inject_blocking(new_transactions(vec![large.clone()], false));
     support::wait_until("the blob was admitted", || rig.pool.admits().len() == 1);
-    assert_the_carrier_holds_it(&rig, &mut [&mut first, &mut second]);
+    let opened = rig.drive(STEP, 30, || {
+        drop(rig.settled(&mut first));
+        drop(rig.settled(&mut second));
+        !first.unfinished().is_empty() || !second.unfinished().is_empty()
+    });
+    assert!(opened, "the carrier never opened the stem");
 
-    // Mined while the carrier still holds it.
-    rig.relay.departed(vec![id_of(&blob(7))]);
+    // Mined while its lane carries it.
+    rig.relay.departed(vec![id_of(&large)]);
 
     let mut carried = Vec::new();
-    let sent = rig.drive(STEP, 30, || {
+    let sent = rig.drive(STEP, 60, || {
         carried.extend(read_all(&rig, &mut [&mut first, &mut second]));
-        carrying(&carried, &blob(7)) != 0
+        carrying(&carried, &large) != 0
     });
-    assert!(sent, "the carrier never sent it, so no verdict was reached");
+    assert!(
+        sent,
+        "the carrier never finished it, so no verdict was reached"
+    );
+    rig.drive(STEP, 2, || false);
     thread::sleep(SETTLE);
     assert_eq!(
         rig.relay.snapshot().stem_in_flight,
@@ -398,45 +581,257 @@ fn a_verdict_for_a_transaction_the_pool_dropped_records_nothing() {
     drop(sender);
 }
 
-/// **A stem whose write fails is not recorded as stemmed; it fluffs.**
-/// (Replaces the C++ `a_failed_stem_is_not_recorded_as_relayed`, which ran
-/// with the carrier off, as this does.)
+/// **A stem its session refuses is not sent whole elsewhere and is not
+/// fluffed: it waits, then takes the timer's path.** (The carrier is off
+/// here.) The stem notice is larger than its successor's send queue, so
+/// the session refuses it at the door. It is not shown and no other peer
+/// is tried: it is under one embargo. At that timer it goes to the other
+/// stem, which refuses it too; at the next it is shown and fluffed.
 ///
-/// First a stem goes out and is observed, so the failure below is known
-/// to be a stem epoch's, on a routed successor. Then the successor's
-/// writer fails: the stem's write is refused, the retry with it, and the
-/// transaction takes the fluff fallback. An observation armed for it would
-/// charge the successor for a send that never happened.
-///
-/// What edit reds this: record the stem in `dispatch` whatever `send_stem`
-/// returned.
+/// What edit reds this: fluff in `not_sent` (it is shown before its
+/// timer); or try the refreshed stem map's successor at the door in
+/// `dispatch` (the other peer's session is closed by the oversize send
+/// before the timer, and the second embargo is never drawn).
 #[test]
-fn a_failed_stem_is_not_recorded_and_falls_back_to_fluff() {
+fn a_stem_its_session_refuses_waits_and_takes_the_timers_path() {
     let rig = Rig::build(Build::default());
-    let mut successor = rig.outbound(1);
+    let first = rig.outbound(1);
+    let second = rig.outbound(2);
     let sender = rig.inbound(1);
-    sender.inject_blocking(new_transactions(vec![blob(1)], false));
-    let batch = rig.read_batch(&mut successor);
-    assert_eq!(batch.txs, vec![blob(1)]);
-    assert!(!batch.dandelionpp_fluff, "fixture: a stem epoch, routed");
-    support::wait_until("the stem is observed", || {
-        rig.relay.snapshot().stem_in_flight == 1
-    });
-
-    successor.writer_fails(DialEnd::new(
-        DialFailure::local(Retry::Again, Reached::StreamOpened),
-        CloseCause::new(CloseKind::IoError),
-    ));
-    sender.inject_blocking(new_transactions(vec![blob(2)], false));
-    support::wait_until("the fallback showed it", || {
-        rig.pool.shown().contains(&id_of(&blob(2)))
-    });
+    let oversize = vec![9u8; 2 * SEND_CAP];
+    let tx = id_of(&oversize);
+    sender.inject_blocking(new_transactions(vec![oversize], false));
+    support::wait_until("the blob was admitted", || rig.pool.admits().len() == 1);
     thread::sleep(SETTLE);
-    assert_eq!(
-        rig.relay.snapshot().stem_in_flight,
-        1,
-        "a stem that never reached the wire was observed as sent"
+    assert!(rig.pool.shown().is_empty(), "refused is not fluffed");
+    assert_eq!(rig.relay.snapshot().stem_in_flight, 1, "it waits");
+    let closed = [&first, &second]
+        .iter()
+        .filter(|wire| rig.layer.board().get(wire.id).is_none())
+        .count();
+    assert_eq!(closed, 1, "one successor was tried at the door, not two");
+
+    rig.advance(one_embargo());
+    thread::sleep(SETTLE);
+    assert!(
+        rig.pool.shown().is_empty(),
+        "the first timer moves it to the other stem; it is not fluffed yet"
     );
-    assert_eq!(rig.pool.shown(), vec![id_of(&blob(2))]);
+    assert_eq!(rig.relay.snapshot().stem_in_flight, 1, "it waits there");
+    rig.advance(one_embargo());
+    support::wait_until("the second timer fluffed it", || {
+        rig.pool.shown() == vec![tx]
+    });
+    assert_eq!(rig.relay.snapshot().stem_in_flight, 0);
+    drop((sender, first, second));
+}
+
+/// **Width two: two stems to two successors are open at once, one on each
+/// session, and both arrive whole** (D.2). Two sources are pinned to the
+/// two stems. Each sends a stem of several windows. Both sessions hold an
+/// unfinished stem notice at the same time, and each notice finishes on
+/// its own session.
+///
+/// What edit reds this: give the node one lane (have `NoiseQueues::due`
+/// open nothing while another channel has a flight). The two are then
+/// never open together.
+#[test]
+fn two_stems_to_two_successors_are_open_at_once_and_both_arrive_whole() {
+    let rig = carrier_rig_from(Build {
+        send_cap: 1 << 20,
+        ..Build::default()
+    });
+    let mut first = rig.outbound(1);
+    let mut second = rig.outbound(2);
+    // Sources until both stems have one: a source is pinned by a draw.
+    let mut senders = Vec::new();
+    let mut large = Vec::new();
+    let mut heard: [Vec<Batch>; 2] = [Vec::new(), Vec::new()];
+    let mut together = false;
+    for (n, last) in (1u8..=8).enumerate() {
+        let sender = rig.inbound(last);
+        let stem = spanning(0x20 + last, 6);
+        sender.inject_blocking(new_transactions(vec![stem.clone()], false));
+        support::wait_until("the stem was admitted", || rig.pool.admits().len() == n + 1);
+        senders.push(sender);
+        large.push(stem);
+        together = rig.drive(STEP, 12, || {
+            heard[0].extend(rig.settled(&mut first).iter().map(support::batch_of));
+            heard[1].extend(rig.settled(&mut second).iter().map(support::batch_of));
+            !first.unfinished().is_empty() && !second.unfinished().is_empty()
+        });
+        if together {
+            break;
+        }
+    }
+    assert!(
+        together,
+        "the two sessions never held an unfinished stem notice at once"
+    );
+    assert_eq!(first.unfinished(), vec![Command::StemTransaction]);
+    assert_eq!(second.unfinished(), vec![Command::StemTransaction]);
+
+    let sent = large.len();
+    let all = rig.drive(STEP, 400, || {
+        heard[0].extend(rig.settled(&mut first).iter().map(support::batch_of));
+        heard[1].extend(rig.settled(&mut second).iter().map(support::batch_of));
+        heard[0].len() + heard[1].len() == sent
+    });
+    assert!(all, "not every stem arrived whole");
+    assert!(
+        !heard[0].is_empty() && !heard[1].is_empty(),
+        "each session carried a stem to its end"
+    );
+    for stem in &large {
+        assert_eq!(
+            carrying(&heard[0], stem) + carrying(&heard[1], stem),
+            1,
+            "each stem arrived whole, once"
+        );
+    }
+    assert!(heard.iter().flatten().all(|batch| !batch.fluff));
+    assert!(rig.pool.shown().is_empty(), "none was fluffed");
+    drop(senders);
+}
+
+/// A notice read off a successor's wire, and the test clock's time when
+/// it was read.
+type Read = (Duration, Batch);
+
+/// The word every draw of the owner's is fixed at in the mid-send test: a
+/// quarter of the way up the range, and a stem epoch (its remainder by
+/// 100 is above the fluff percentage).
+const FIXED_WORD: u64 = (1 << 62) + 50;
+
+/// **A long stem whose timer comes round mid-send is not re-stemmed: it
+/// arrives whole at one successor and nowhere else** (Rick, 2026-12-23).
+///
+/// Every draw is fixed, so each embargo is the same known span and the
+/// lane's windows come at one interval. One source sends one-window
+/// stems enough to keep its lane busy until its timers are near, and
+/// behind them an eight-window stem, all at once. The lane takes the long
+/// one before its timer and sends its last window after it: the test
+/// checks both from the times the stems arrive. Its timer therefore comes round while its notice is in
+/// flight. The notice finishes on the session it started on, and the
+/// other successor never reads the transaction: a notice in flight is
+/// committed, and its embargo is drawn at its last window.
+///
+/// What edit reds this: arm at handover. Have the zone's `lane_took` not
+/// mark the notice as in flight; the timer then re-stems the transaction
+/// to the other stem while its first notice is still going out, and both
+/// successors read it. The mark is read in two places, the zone's `fire`
+/// and its `wait_stem`, and removing either check alone leaves this test
+/// green, since the other still stops the second copy: the zone's own
+/// test of a notice in flight holds each.
+#[test]
+fn a_long_stem_whose_timer_comes_round_mid_send_reaches_one_successor_only() {
+    const LONG: usize = 8;
+    /// Stems ahead of the long one: enough that the lane takes the long
+    /// one about four windows before its timer, and sends its last window
+    /// about three after. A slow host only makes a read later, so the
+    /// wider margin is the later one.
+    const FILLERS: u8 = 8;
+    /// One look at a wire between clock steps. A notice written late is
+    /// read at a later step.
+    const GLANCE: Duration = Duration::from_millis(10);
+    let rig = carrier_rig_from(Build {
+        draws: Draws::Fixed(FIXED_WORD),
+        ..Build::default()
+    });
+    let mut first = rig.outbound(1);
+    let mut second = rig.outbound(2);
+    let sender = rig.inbound(1);
+    let transit = transit_ms(ConnectorId::Clearnet).expect("clearnet is a stem path");
+    let timer = EmbargoTimer::adopted(&DandelionParams::adopted_for_transit_ms(transit));
+    let embargo = Duration::from_millis(timer.deadline(0, &mut FixedDraw(FIXED_WORD)));
+
+    // Fillers to hold the lane until the timer is near, and the long
+    // stem behind them, all from one source and all sent now.
+    // Just into its eighth window: [`spanning`]'s half window more is
+    // past the largest transaction.
+    let long = vec![0x77u8; (LONG - 1) * WINDOW.bytes() + 64];
+    assert_eq!(
+        WINDOW.windows_for(long.len() + 16),
+        LONG,
+        "fixture: the notice takes the longest run"
+    );
+    let fillers: Vec<Vec<u8>> = (0..FILLERS).map(|n| vec![n + 1; 16]).collect();
+    for (sent, one) in fillers.iter().chain([&long]).enumerate() {
+        sender.inject_blocking(new_transactions(vec![one.clone()], false));
+        support::wait_until("the stem was admitted", || {
+            rig.pool.admits().len() == sent + 1
+        });
+    }
+
+    // The clock as this test moves it, and every notice read, with the
+    // time it was read at.
+    let now = Cell::new(Duration::ZERO);
+    let read: RefCell<Vec<Read>> = RefCell::new(Vec::new());
+    let mut step = |until: &dyn Fn(&[Read]) -> bool, limit: Duration| {
+        let start = now.get();
+        while !until(&read.borrow()) && now.get().saturating_sub(start) < limit {
+            rig.advance(STEP);
+            now.set(now.get() + STEP);
+            thread::sleep(Duration::from_millis(25));
+            for wire in [&mut first, &mut second] {
+                while let Some(heard) = rig.read_within(wire, GLANCE) {
+                    read.borrow_mut()
+                        .push((now.get(), support::batch_of(&heard)));
+                }
+            }
+        }
+        until(&read.borrow())
+    };
+
+    let arrived = |read: &[Read]| read.iter().any(|(_, batch)| batch.txs.contains(&long));
+    assert!(step(&arrived, embargo * 3), "the long stem did not arrive");
+    // The fillers came one window apart, which measures the interval:
+    // over all of them, since a read is a clock step late at most.
+    let (cadence, done) = {
+        let read = read.borrow();
+        let at = |blob: &Vec<u8>| {
+            read.iter()
+                .find(|(_, batch)| batch.txs.contains(blob))
+                .map(|(at, _)| *at)
+                .expect("every stem ahead of the long one arrived first")
+        };
+        let (first, last) = (&fillers[0], &fillers[fillers.len() - 1]);
+        (
+            at(last).saturating_sub(at(first)) / (u32::from(FILLERS) - 1),
+            at(&long),
+        )
+    };
+    let long_run = cadence * u32::try_from(LONG).expect("fits");
+    assert!(
+        cadence > Duration::from_secs(3) && embargo > long_run + cadence * 3,
+        "fixture: the embargo, {embargo:?}, outlasts a long notice at {cadence:?} a window"
+    );
+    // Two windows clear on each side: the first window went out at
+    // `done` less seven windows.
+    assert!(
+        done > embargo + cadence * 2 && done + cadence * 3 < embargo + long_run,
+        "fixture: the timer, at {embargo:?}, comes round mid-send; the last window went at {done:?}, {cadence:?} a window"
+    );
+
+    // Long enough for a second copy, re-stemmed at the timer, to have
+    // gone out whole on the other lane; short of the embargo drawn at the
+    // last window.
+    let _quiet = step(&|_| false, long_run + cadence * 2);
+    let read = read.borrow();
+    let copies: Vec<_> = read
+        .iter()
+        .filter(|(_, batch)| batch.txs.contains(&long))
+        .collect();
+    assert_eq!(
+        copies.len(),
+        1,
+        "one transaction went down two stem paths: {:?}",
+        copies.iter().map(|(at, _)| at).collect::<Vec<_>>()
+    );
+    assert!(!copies[0].1.fluff, "as a stem notice");
+    assert!(
+        !rig.pool.shown().contains(&id_of(&long)),
+        "and it was not fluffed"
+    );
     drop(sender);
 }

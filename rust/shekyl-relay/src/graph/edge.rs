@@ -448,7 +448,7 @@ fn an_empty_hidden_pool_does_not_refresh_the_stem_map() {
         .into_iter()
         .find(|peer| *peer != slotted)
         .expect("two peers are unslotted");
-    z.on_connection_close(&slotted);
+    z.closes(&slotted);
     let before = z.stem_slots().to_vec();
     assert!(
         !before.contains(&Some(spare)),
