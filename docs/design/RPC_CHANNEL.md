@@ -1864,7 +1864,9 @@ full-access authority.
   service's console leg (§7) each hold `SESSIONS_PER_CLIENT` connections
   beyond `rpc-connections-max`, drawn only by their own listener once the
   shared pool is full, so the process's total is the operator's number
-  plus eight. The reason: under the ruled posture the RPC port is reachable
+  plus eight. The daemon's descriptor reservation counts that total
+  (`connections_held_max`, `shekyl-daemon-rpc`), so the peer network's
+  inbound bound leaves room for a full pool with both reserves drawn. The reason: under the ruled posture the RPC port is reachable
   only from the operator's controlled network, and the case this defends
   is a compromised enrolled host on that network, the internet-facing
   website tunnel the likeliest, filling the connection limit with silent
