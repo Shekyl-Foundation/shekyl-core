@@ -8,9 +8,9 @@ build order, is proposed and not ruled. Slice 1 of §8 is built: the
 derivations and the hash, in `shekyl-crypto-pq`. Nothing calls them yet,
 and nothing else is built.
 
-**Ground:** every code anchor below was verified at `dev` `69a77dece2`.
-Where a brief and the code disagree, the code wins, and §6 lists each
-place.
+**Ground:** every code anchor below was verified at `dev` `69a77dece2`,
+except in STS-F18 and STS-F21, which state their own. Where a brief and
+the code disagree, the code wins, and §6 lists each place.
 
 **Identifier families:** `STS-F1…STS-Fn` (findings) and `STS-Q1…STS-Qn`
 (questions), registered in [`IMPLEMENTATION_INDEX.md`](IMPLEMENTATION_INDEX.md)
@@ -19,8 +19,8 @@ from every registered family (`check_index_prefix_uniqueness.py`).
 
 **What this round replaces:** the wallet as staker. SWR-Q3's downgrade
 and SWR-Q5 in [`STAKING_WALLET_RESTART.md`](STAKING_WALLET_RESTART.md) are
-superseded (STS-Q1, STS-Q8), and the macOS and Windows per-user work of
-SWR-Q1 is held and then superseded (STS-Q2).
+superseded (STS-Q1, STS-Q8), and so is the macOS and Windows per-user
+work of SWR-Q1 (STS-Q2).
 
 ## 1. The problem
 
@@ -238,12 +238,22 @@ finding was read at the ground. Paths under `engine/` are in
   (`rust/shekyl-engine-state/src/ledger_indexes.rs:138`). The scanner
   leaves that check to its caller
   (`rust/shekyl-scanner/src/scan.rs:1145`), and the persona scan makes
-  none at its step (`engine/pscan/scan_step.rs:853`). UNVERIFIED for the
-  persona scan: it uses the scanner's guaranteed variant, described as
-  immune to a duplicated output (`rust/shekyl-scanner/src/view_pair.rs:113`),
-  and whether that variant refuses a copied output was not settled by
-  reading; the question is with the wallet lane, and is outside this
-  round. Consensus has no rule that an
+  none at its step (`engine/pscan/scan_step.rs:853`). The persona scan's
+  scanner is the guaranteed variant, described as immune to a duplicated
+  output (`rust/shekyl-scanner/src/view_pair.rs:113`), and it refuses no
+  copy (verified at `dev` `fcc50b51cb`, read and not run; the wallet lane
+  confirmed the reading): it is the
+  same scanner as the plain one (`rust/shekyl-scanner/src/scan.rs:1152`,
+  `:1277`), and nothing in it binds a recovered output to its
+  transaction. The step sums and records every output it recovers
+  (`engine/pscan/scan_step.rs:815`), and a second output under a watched
+  key image replaces the first in the watch set (`:389`), so the one
+  spend prunes one record and the other stays. Two limits: a copy
+  recovers only at the same output index in its own transaction, and the
+  doubled epoch sum has no production reader today
+  (`engine/pscan/accrual.rs:466`), so what a copy leaves is a record that
+  is never pruned, not a bond of the wrong size. The check is the wallet
+  lane's to add, outside this round. Consensus has no rule that an
   output key is unique; only a key image is. Output keys published at the
   bond post could therefore be copied, with their ciphertext, into a dust
   output long before the release, and a first-seen wallet would keep the
@@ -252,7 +262,8 @@ finding was read at the ground. Paths under `engine/` are in
   can still be mined ahead of it or beside it. The hash does not close
   that; the wallet does, by taking the returned bond from the release
   transaction itself, which it knows by its bond input, and never from
-  another output under those keys (§7).
+  another output under those keys (§7). (STS-F19 and STS-F20 are
+  verified at `dev` `69a77dece2`, the ground.)
 - **STS-F19 — the release's transaction key has to come from the seed.**
   The registered output keys follow from the release's transaction key
   (STS-F17), and a wallet's key is random today
@@ -282,20 +293,39 @@ finding was read at the ground. Paths under `engine/` are in
   (`rust/shekyl-engine-state/src/transfer.rs:33`). The stop itself is not
   a chain event: `unstake` "sends nothing"
   (`engine/unstake_facade.rs:74`). This is the reading behind STS-Q14.
-- **STS-F21 — UNVERIFIED: a release that connects before an epoch's slash
-  pass may lose that epoch's reward.** Read, not run. The cooldown's
+- **STS-F21 — a release that connects before a pass is recorded loses
+  that pass, and the producer waits it out.** This finding is
+  verified at `dev` `fcc50b51cb`. The cooldown's
   anchor counts only passes already recorded in a two-epoch window
   (`rust/shekyl-chain-rules/src/rules/tx_bond.rs:596`), and no pass in
   the window counts as elapsed
-  (`rust/shekyl-archival-retention/src/release_cooldown.rs:85`). A pass
-  may be recorded up to 500 blocks after its draw. A persona whose only
-  passes for L are still unrecorded could release early in L+1; L's slash
-  pass then finds emptied holdings and counts none of its draws
-  (`rust/shekyl-archival-retention/src/held_at_height.rs:58`). Whether a
-  real persona can reach that state is not shown. Sent to the
-  troubleshooting lane on 2026-12-23; it is not this round's to fix, and
-  STS-Q14 as ruled keeps the service clear of it: its release
-  waits for L's claim, and that claim needs L's pass.
+  (`rust/shekyl-archival-retention/src/release_cooldown.rs:115`). A pass
+  may be recorded up to 500 blocks after its draw, so a release can
+  connect while one is unrecorded. That pass is then recorded against
+  holdings the release emptied, and its epoch's slash pass counts none of
+  its draws (`rust/shekyl-archival-retention/src/held_at_height.rs:58`).
+  Consensus admits such a release, and that is accepted
+  (`rust/shekyl-archival-retention/src/release_cooldown.rs:48`): a rule
+  that refused a release over an open draw could hold a stopped
+  persona's bond for good, and the only thing lost is the releasing
+  persona's own settlement of that epoch. So there is no consensus
+  change, and the wait is the producer's. It is one predicate,
+  `shekyl_archival_retention::last_passes_recorded`
+  (`rust/shekyl-archival-retention/src/release_cooldown.rs:211`): no
+  release is posted until the bond record is read far enough past the
+  tip the persona stopped serving at for every pass it signed to be
+  recorded (`late_pass_reach`, `:147`). The wallet's exit check calls it
+  (`engine/stake_engine/release.rs:227`), and the service's release
+  calls the same function (§8, slice 6), beside the claims STS-Q14 puts
+  before the release. The predicate takes the tip of the persona's own
+  node, read after its host stopped answering reads and from a node that
+  reports itself synchronized. Today that is the wallet's saved stop; in
+  the service it is the service's own record, because the service is the
+  host that stops. Tested: the wallet's wait
+  (`engine/stake_engine/release_tests.rs:114`), and on a chain a release
+  that outruns its last pass and one held for it
+  (`rust/shekyl-chain-ingest/src/archival_slash_tests.rs:912`, `:979`).
+  (STS-F22 onward is verified at `dev` `69a77dece2`, the ground.)
 - **STS-F22 — what a registered hash touches.** The bond post's wire
   (`BondPost`, `rust/shekyl-wire/src/transaction.rs:689`), the bond record
   (`BondRecord`, `rust/shekyl-types/src/archival/bond.rs:339`) and its
@@ -491,6 +521,31 @@ The rulings, all Rick's, 2026-12-23; §5 has each in full:
   shard store, the gather and the plan (STS-Q9). The wallet keeps the
   slot mark, each handoff and the funding it sent (STS-Q9, STS-Q10).
 
+**Its runtime directory — PROPOSED, not ruled.**
+[`SERVE_TARGET_SOCKET.md`](SERVE_TARGET_SOCKET.md) §4.3 leaves the
+directory of the service's serve sockets to this document: one fixed
+path on each platform, owned by the service's account, mode 0700, not
+the daemon's and not under a data home. A path goes into Tor's port line
+unquoted, so each directory holds only the bytes `A-Z a-z 0-9 / . _ -`
+(§4.1 there), and with the separator and the 42-byte socket name it
+comes to 103 bytes or less. A constant assertion beside the constants
+holds both, so a directory that breaks either does not compile.
+
+| | Directory | Its length | The path | Created by |
+| --- | --- | --- | --- | --- |
+| Linux | `/run/shekyl-staking` | 19 | 62 | the unit's `RuntimeDirectory` |
+| macOS | `/var/db/shekyl-staking-run` | 26 | 69 | the installer, at a path that outlasts a reboot |
+| FreeBSD | `/var/run/shekyl-staking` | 23 | 66 | the rc.d script |
+
+The macOS directory is not cleared at boot, so a start can find a socket
+file a stopped service left; the stale-socket rule covers it
+(`SERVE_TARGET_SOCKET.md` §4.5). Windows has no directory to name: its
+serve target is not a Unix socket (`SERVE_TARGET_SOCKET.md` §4.2). Two things this table does not settle.
+The stem `shekyl-staking` stands for the service's name, which is
+STS-Q11's to rule, and the directories follow it. And STS-Q5 names
+Linux, macOS and Windows: the FreeBSD row is the path the service would
+take there, and no ruling says it ships there.
+
 **What the design amends.** Each is a ruled or stated text that changes:
 
 - The bond post's wire and the release's rule: a registered hash of the
@@ -512,7 +567,7 @@ The rulings, all Rick's, 2026-12-23; §5 has each in full:
 - SL-D19's approving session: any attended wallet session, since no
   unattended session holds the Principal's spend key.
 - SWR-Q1's macOS and Windows parts, SWR-Q2's password file for a staker,
-  SWR-Q3 and SWR-Q5: superseded or held (STS-Q1, STS-Q2, STS-Q8).
+  SWR-Q3 and SWR-Q5: superseded (STS-Q1, STS-Q2, STS-Q8).
 - The signer trait's "two well-defined signing paths" (STS-F5): the
   service's engine is a third.
 
@@ -605,7 +660,7 @@ and claims that age toward the 26-epoch floor (STS-F6).
 
 | Event | Built | Service |
 | --- | --- | --- |
-| Logout | Linux: keeps running, with lingering. macOS and Windows: stops; the per-user agent and task are held (STS-Q2). | Keeps running on all three. |
+| Logout | Linux: keeps running, with lingering. macOS and Windows: stops; no per-user agent or task is built (STS-Q2). | Keeps running on all three. |
 | Sleep | Stops on every platform. | Stops on every platform. No design here changes that. |
 | Reboot | Linux: the unit starts at boot. macOS and Windows: nothing runs until the person logs in. | Starts at boot. The keystore opens with nobody present, from the platform's store (STS-Q7). |
 | A failed exit | Linux: the unit restarts it. Windows: a task would not (STS-F15). | The service manager restarts it on all three (STS-Q5). |
@@ -649,13 +704,17 @@ its own status.
   **RULED (Rick, 2026-12-23):** in alpha.14, after the owners packages.
   The service is how staking is implemented. It replaces the wallet as
   staker and SWR-Q3's downgrade.
-- **STS-Q2 — RULED 2026-12-23 — the macOS and Windows per-user work.**
+- **STS-Q2 — RULED 2026-12-24 — the macOS and Windows per-user work.**
   The hidden-window stop, the task and agent recipes and the installer's
   handling of them served only the wallet as staker.
 
-  **RULED (Rick, 2026-12-23): hold.** They were not to be built until
-  STS-Q1 was ruled, and the Windows owner-only listener went ahead (built,
-  STS-F7). STS-Q1 is now ruled, and the service supersedes the held work.
+  **RULED (Rick, 2026-12-24): superseded, not held.** STS-Q1 and STS-Q5
+  make staking a system service under its own account on every platform,
+  so no per-user task or agent starts a staking wallet and none of this
+  work is owed. `STAKING_WALLET_RESTART.md` SWR-Q1 keeps the list, as
+  what a per-user task would need if a named need reopened a run-as-me
+  mode (STS-Q5). The Windows owner-only listener is built (STS-F7): a
+  standalone wallet server needs it whether or not it stakes.
 - **STS-Q3 — OPEN — a claim that is not a spend.** The service needs the
   payment keys only because the bond post and each claim spend persona
   coins (STS-F2). Consensus already recomputes the reward (STS-F6). Could
@@ -726,6 +785,16 @@ its own status.
   virtual service account, whether a macOS daemon that is not root can
   read its System keychain item, and what a service on Linux does when
   its credential cannot be unsealed after a hardware change.
+
+  The keystore carries two conditions (Rick, 2026-12-24;
+  [`ARCHIVAL_CHALLENGE_MECHANISM.md`](ARCHIVAL_CHALLENGE_MECHANISM.md)
+  §9.6.1, hard invariant 2): a test that after `ADD_ONION` with a
+  supplied key Tor's data directory holds no onion key, and, where the
+  platform allows, core dumps off for the service and decrypted key
+  memory locked. Both are the keystore slice's (§8, slice 4). The test
+  needs a Tor and no service: the Tor control client already has tests
+  that run a real Tor from a named binary
+  (`rust/shekyl-tor-control-client/src/control/actor.rs`).
 - **STS-Q8 — RULED 2026-12-23 — who reads staking state.**
 
   **RULED (Rick, 2026-12-23):** the service is the only source of staking
@@ -1004,8 +1073,8 @@ first three, which touch none of the wallet's owners.
 | 1. Exit and control derivations. Built first and handed to the DRS lane | The exit keys, the release's transaction key, the control key (STS-Q16), and the two output keys built ahead with their hash and its domain string, in `shekyl-crypto-pq`. Registry rows and pinned vectors | The crate's vectors on both architectures; the domain registry gate |
 | 2. Registered exit outputs. The DRS lane's; the chain forge lane forges Chain L after it | §7's consensus change, in its own PR after its own design round: wire, record, schema version, the release's rule, every producer, Chain L forged again | The consensus conformance suite, the forged chains, the schema snapshot gate |
 | 3. A channel server any program can take | The listener, the enrolment store and the session index out of the daemon's crate; grants as a vocabulary the server supplies. The daemon moves onto it with no change on the wire | The channel's tests and the daemon's RPC suite, unchanged |
-| 4. The keystore | One encrypted format, and a wrapping-key provider for each platform, after the three measurements of STS-Q7 | The format's vectors; a run on a host of each platform, with and without a TPM |
-| 5. The service's shell | The binary, its account, its install on three platforms, its stop, its own Tor (the wallet's Tor manager, moved here), its channel listener with three grants, the check of a signed stop (STS-Q16), and its words (STS-Q11) | The launch-recipe gate; an install, a reboot and a failed exit on a host of each platform |
+| 4. The keystore | One encrypted format, and a wrapping-key provider for each platform, after the three measurements of STS-Q7 | The format's vectors; a run on a host of each platform, with and without a TPM, that also shows core dumps off and decrypted key memory locked where the platform allows; a test that after `ADD_ONION` with a key from the keystore Tor's data directory holds no onion key (STS-Q7) |
+| 5. The service's shell | The binary, its account, its install on three platforms, its stop, its runtime directory (§3), its own Tor (the wallet's Tor manager, moved here), its channel listener with three grants, the check of a signed stop (STS-Q16), and its words (STS-Q11) | The launch-recipe gate; an install, a reboot and a failed exit on a host of each platform |
 | 6. Personas in the service | The stake engine, the persona scan, the body store, the gather, the plan, the post, the claims and the release, run from the keystore. Every owed claim before the release (STS-Q14). The no-bond transfer to the exit keys, and the stop and transfer of a fully slashed persona (STS-Q15) | The stake engine's suite moved with it; the local Chain L walk through the service; a regtest that slashes a real persona |
 | 7. The wallet's side | The handoff and its record, the signed stop, the funding from the service's shard list, the check of the posted hash, the exit-key scan and the drain from the exit keys. In the same change, the wallet's own staking paths, its unit and its two options go, and so does the wallet's Tor manager: it existed so that the wallet could serve shards, and it moves to the service (Rick, 2026-12-23) | The wallet's suite; the local walk end to end with no state made by hand |
 | 8. Reading staking state | `staking_info` and the alarms over the channel, for the CLI and, in a paired change, the graphical wallet | The wallet RPC contract's tests; the graphical wallet's |
