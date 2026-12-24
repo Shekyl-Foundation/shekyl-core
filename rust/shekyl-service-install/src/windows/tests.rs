@@ -288,6 +288,16 @@ fn an_executable_others_can_write_is_named_and_the_install_goes_on() {
             .all(|writable| exe.starts_with(&writable.path) && !writable.writers.is_empty()),
         "{report:?}"
     );
+    // Each account is told by name with its SID after it, not by SID
+    // alone: the account that built this binary owns it and has a name.
+    assert!(
+        report
+            .writable
+            .iter()
+            .flat_map(|writable| &writable.writers)
+            .any(|writer| !writer.starts_with("S-1-") && writer.contains(" (S-1-")),
+        "{report:?}"
+    );
     assert!(Manager::to_install()
         .unwrap()
         .open(&scratch.plan.name)
