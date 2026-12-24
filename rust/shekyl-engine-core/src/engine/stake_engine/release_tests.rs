@@ -11,7 +11,8 @@
 //! test suite (the `stake_engine_tests.rs` / `proofs_tests.rs` pattern).
 
 use shekyl_archival_retention::{
-    HoldingsDescriptor, HoldingsKind, ShardSet, RELEASE_COOLDOWN_EPOCHS,
+    effective_settlement_epoch_blocks, last_passes_recorded_from, HoldingsDescriptor, HoldingsKind,
+    SettlementSchedule, ShardSet, RELEASE_COOLDOWN_EPOCHS,
 };
 use shekyl_types::{BlockHash, ChainCount};
 
@@ -42,7 +43,216 @@ fn ready() -> ReleaseRecordState {
         // written out: a fixture that hardcodes the genesis value states the
         // cooldown a second time, and the copy is what goes stale.
         current_settlement_epoch: 4 + RELEASE_COOLDOWN_EPOCHS,
+        // Read at the first height the persona's last passes are all
+        // recorded by, derived as the predicate derives it.
+        read_at: passes_recorded_from(STOPPED_AT),
+        served_until: Some(STOPPED_AT),
     }
+}
+
+/// A stop so far below the height the actor tests' records are read at
+/// (30 000) that the wait for the last passes is long over.
+const LONG_STOPPED: Option<BlockHeight> = Some(BlockHeight::from_raw(1_000));
+
+/// The tip the fixture persona's serving ended at.
+const STOPPED_AT: BlockHeight = BlockHeight::from_raw(61_234);
+
+/// The first height a record may be read at with every pass of a persona
+/// that stopped at `stopped` recorded, from the one function that says so.
+fn passes_recorded_from(stopped: BlockHeight) -> BlockHeight {
+    last_passes_recorded_from(stopped, SettlementSchedule::effective())
+        .expect("the shipped reach fits")
+}
+
+/// A claim-source response for a bonded record of `kind`, read with `tip` as
+/// its newest block, with the cooldown anchor the node derived from its
+/// recorded passes.
+fn bonded_source(kind: HoldingsKind, tip: BlockHeight, last_served: ServeAnchor) -> ClaimSourceFor {
+    let count = tip.to_raw() + 1;
+    let shard_ids = match kind {
+        HoldingsKind::ShardSetCompact => ShardSet::new(vec![4]).expect("one shard"),
+        HoldingsKind::CompleteTree => ShardSet::empty(),
+    };
+    ClaimSourceFor::for_test(
+        PCanonicalId::from_bytes([7u8; 32]),
+        EmissionClaimSource {
+            chain_height: ChainCount::from_raw(count),
+            tip_hash: crate::engine::test_support::test_block_hash_at(tip.to_raw()),
+            // The settled epoch the node derives from that same count, as
+            // the decode holds it to.
+            current_settled_epoch: shekyl_archival_retention::settlement_epoch_at_height(count),
+            bond: Some(BondContext {
+                join_settlement_epoch: 1,
+                holdings: HoldingsDescriptor { kind, shard_ids },
+                claimed_settlement_epochs: vec![1],
+                bonded_total_atomic: BONDED_TOTAL,
+                bad_interval_count: 0,
+                last_served,
+            }),
+            epochs: vec![],
+        },
+    )
+}
+
+/// The ruled wait (2026-12-23), for a persona that served a read less than
+/// `W₂` before it stopped, as the wallet sees it block by block.
+///
+/// `served_in` is the epoch of that read's draw and `stopped` the tip the
+/// persona's serving ended at. Until the pass is recorded the node's cooldown
+/// anchor does not count it: with no other pass in the window the node
+/// answers `OutsideWindow`, which consensus reads as an elapsed cooldown, so
+/// consensus would admit the exit at once. The wallet posts none: every read
+/// from the stop to one block short of `L + W₂` past it is refused as
+/// `LastPassesInFlight`. At `L + W₂` past it the pass is on the chain, the
+/// node's anchor is the epoch it was earned in, and the exit is refused as
+/// `CooldownNotElapsed` on that anchor: the cooldown now counts the late
+/// pass.
+///
+/// Red edit: delete the `last_passes_recorded` check from
+/// `ensure_exit_ready`. The first read then comes back `Ok(())`, which is the
+/// `Release` that outruns the pass.
+fn assert_waits_out_its_last_pass(kind: HoldingsKind, stopped: BlockHeight) {
+    let ready_from = passes_recorded_from(stopped);
+    let served_in = shekyl_archival_retention::settlement_epoch_at_height(stopped.to_raw());
+
+    // The pass is still in flight: the node has recorded none.
+    for tip in [
+        stopped,
+        BlockHeight::from_raw(stopped.to_raw() + 1),
+        BlockHeight::from_raw(ready_from.to_raw() - 1),
+    ] {
+        let fetched = bonded_source(kind, tip, ServeAnchor::OutsideWindow);
+        let record =
+            ReleaseRecordState::from_claim_source(&fetched, Some(stopped)).expect("a bond record");
+        assert_eq!(
+            record.ensure_exit_ready(),
+            Err(ReleaseNotReady::LastPassesInFlight {
+                served_until: stopped,
+                read_at: tip,
+            }),
+            "{kind:?} stopped at {stopped:?}, read at {tip:?}: the exit must wait"
+        );
+    }
+
+    // The wait is over and the pass is recorded. The cooldown counts it.
+    let fetched = bonded_source(kind, ready_from, ServeAnchor::ServedAt(served_in));
+    let record =
+        ReleaseRecordState::from_claim_source(&fetched, Some(stopped)).expect("a bond record");
+    let settled = shekyl_archival_retention::settlement_epoch_at_height(ready_from.to_raw() + 1);
+    assert!(
+        settled < served_in + RELEASE_COOLDOWN_EPOCHS,
+        "premise: the wait ends inside the late pass's own cooldown"
+    );
+    assert_eq!(
+        record.ensure_exit_ready(),
+        Err(ReleaseNotReady::CooldownNotElapsed {
+            last_served: ServeAnchor::ServedAt(served_in),
+            current_settlement_epoch: settled,
+        }),
+        "{kind:?}: once recorded, the late pass is the cooldown's anchor"
+    );
+
+    // And had the persona truly served nothing, the same read is the exit:
+    // the wait ends, it does not turn into a refusal of its own.
+    let fetched = bonded_source(kind, ready_from, ServeAnchor::OutsideWindow);
+    ReleaseRecordState::from_claim_source(&fetched, Some(stopped))
+        .expect("a bond record")
+        .ensure_exit_ready()
+        .expect("with its last passes recorded and none in the window, the exit is ready");
+}
+
+/// A market persona that served a read in an epoch's last blocks and stopped
+/// as the epoch turned: the case the troubleshooting lane found.
+#[test]
+fn a_market_persona_stopped_at_an_epoch_turn_waits_out_its_last_pass() {
+    let seb = effective_settlement_epoch_blocks();
+    // The last block of epoch 6: the read it served was drawn inside the
+    // window before it, and its `Release` would be due in epoch 7's first.
+    assert_waits_out_its_last_pass(
+        HoldingsKind::ShardSetCompact,
+        BlockHeight::from_raw(7 * seb - 1),
+    );
+}
+
+/// The same persona stopped in the middle of an epoch, a hundred blocks
+/// after the read: no epoch turn is involved, and the wait is the same.
+#[test]
+fn a_market_persona_stopped_mid_epoch_waits_out_its_last_pass() {
+    let seb = effective_settlement_epoch_blocks();
+    assert_waits_out_its_last_pass(
+        HoldingsKind::ShardSetCompact,
+        BlockHeight::from_raw(6 * seb + 100),
+    );
+}
+
+/// A complete tree is exposed the same way: its anchor is read from recorded
+/// support passes, and a support pass is recorded as late as any other.
+#[test]
+fn a_complete_tree_stopped_mid_epoch_waits_out_its_last_pass() {
+    let seb = effective_settlement_epoch_blocks();
+    assert_waits_out_its_last_pass(
+        HoldingsKind::CompleteTree,
+        BlockHeight::from_raw(6 * seb + seb / 2),
+    );
+}
+
+/// A persona with no recorded end to its serving posts no exit, however
+/// ready the chain's record reads: not stopped, or stopped and its node's tip
+/// not read yet, there is no height to measure the wait from (rule 43: no
+/// reading is not a reading of zero).
+#[test]
+fn a_persona_with_no_recorded_serving_end_is_not_ready() {
+    let mut r = ready();
+    r.served_until = None;
+    assert_eq!(
+        r.ensure_exit_ready(),
+        Err(ReleaseNotReady::ServingEndNotRecorded)
+    );
+    // The same through the constructor every production caller uses.
+    let fetched = bonded_source(
+        HoldingsKind::ShardSetCompact,
+        BlockHeight::from_raw(900_000),
+        ServeAnchor::OutsideWindow,
+    );
+    assert_eq!(
+        ReleaseRecordState::from_claim_source(&fetched, None)
+            .expect("a bond record")
+            .ensure_exit_ready(),
+        Err(ReleaseNotReady::ServingEndNotRecorded)
+    );
+}
+
+/// The wait is the wallet's, and consensus's refusals keep their order in
+/// front of it: a record inside its cooldown names the cooldown, and a
+/// fully slashed record is the slashed exit, whatever is known of the stop.
+#[test]
+fn consensus_refusals_come_before_the_wait_for_the_last_passes() {
+    let mut cooling = ready();
+    cooling.read_at = STOPPED_AT;
+    cooling.current_settlement_epoch = 4;
+    assert!(matches!(
+        cooling.ensure_exit_ready(),
+        Err(ReleaseNotReady::CooldownNotElapsed { .. })
+    ));
+    let mut slashed = ready();
+    slashed.bonded_total_atomic = 0;
+    slashed.served_until = None;
+    assert_eq!(
+        slashed.ensure_exit_ready(),
+        Err(ReleaseNotReady::NothingToRelease)
+    );
+}
+
+/// The refusal says the exit waits and keeps the heights out of its text: a
+/// slot beside the height its serving ended at is persona history.
+#[test]
+fn the_wait_for_the_last_passes_renders_no_height() {
+    let err = ReleaseNotReady::LastPassesInFlight {
+        served_until: STOPPED_AT,
+        read_at: BlockHeight::from_raw(STOPPED_AT.to_raw() + 3),
+    };
+    let rendered = err.to_string();
+    assert!(!rendered.contains("61"), "{rendered}");
 }
 
 #[test]
@@ -224,7 +434,8 @@ async fn a_record_read_for_another_persona_is_refused_at_the_actor() {
     let err = stake
         .assemble_release(AssembleRelease {
             handle,
-            record: ReleaseRecordState::from_claim_source(&theirs).expect("bond record"),
+            record: ReleaseRecordState::from_claim_source(&theirs, LONG_STOPPED)
+                .expect("bond record"),
             funding,
             tree_ctx: tree_ctx.clone(),
             exit: exit_at_test_fee(),
@@ -248,7 +459,8 @@ async fn a_record_read_for_another_persona_is_refused_at_the_actor() {
     let post = stake
         .assemble_release(AssembleRelease {
             handle,
-            record: ReleaseRecordState::from_claim_source(&ours).expect("bond record"),
+            record: ReleaseRecordState::from_claim_source(&ours, LONG_STOPPED)
+                .expect("bond record"),
             funding,
             tree_ctx,
             exit: exit_at_test_fee(),
@@ -318,7 +530,8 @@ async fn the_exit_authorizes_under_bond_spend_pk_never_the_identity_key() {
     let post = stake
         .assemble_release(AssembleRelease {
             handle,
-            record: ReleaseRecordState::from_claim_source(&ours).expect("bond record"),
+            record: ReleaseRecordState::from_claim_source(&ours, LONG_STOPPED)
+                .expect("bond record"),
             funding,
             tree_ctx,
             exit: exit_at_test_fee(),
@@ -468,7 +681,7 @@ fn the_record_carries_the_persona_it_was_read_for() {
         epochs: vec![],
     };
     let fetched = ClaimSourceFor::for_test(want, source);
-    let state = ReleaseRecordState::from_claim_source(&fetched)
+    let state = ReleaseRecordState::from_claim_source(&fetched, LONG_STOPPED)
         .expect("the response carries a bond record");
     assert_eq!(state.p_id(), want);
     assert_ne!(state.p_id(), PCanonicalId::from_bytes([0x5A; 32]));
@@ -477,6 +690,10 @@ fn the_record_carries_the_persona_it_was_read_for() {
     assert_eq!(state.bonded_total_atomic(), 2_250_000_000);
     assert_eq!(state.bad_interval_count, 1);
     assert_eq!(state.current_settlement_epoch, 3);
+    // The height it was read at is the response's own tip, one below its
+    // count, so the wait for the last passes is judged on this same view.
+    assert_eq!(state.read_at, BlockHeight::from_raw(30_000));
+    assert_eq!(state.served_until, LONG_STOPPED);
 }
 
 /// No bond record is "nothing to assess", not an error: the caller reports
@@ -491,7 +708,7 @@ fn a_response_without_a_bond_record_yields_no_state() {
         epochs: vec![],
     };
     let fetched = ClaimSourceFor::for_test(PCanonicalId::from_bytes([1; 32]), source);
-    assert!(ReleaseRecordState::from_claim_source(&fetched).is_none());
+    assert!(ReleaseRecordState::from_claim_source(&fetched, LONG_STOPPED).is_none());
 }
 
 /// Epoch 0 is a real settlement epoch, and this is the refusal that proves
@@ -566,6 +783,7 @@ fn a_record_outside_the_window_is_ready_at_any_epoch() {
     let mut r = ready();
     r.last_served = ServeAnchor::OutsideWindow;
     r.current_settlement_epoch = 0;
-    r.ensure_exit_ready()
-        .expect("no pass in the window means nothing whose settlement an exit could outrun");
+    r.ensure_exit_ready().expect(
+        "no recorded pass in the window, and the last passes all recorded, leaves no anchor to wait for",
+    );
 }

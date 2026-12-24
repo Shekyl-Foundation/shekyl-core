@@ -40,8 +40,10 @@ use std::future::Future;
 use shekyl_engine_state::FundingFate;
 use shekyl_types::{BlockHeight, TxHash};
 
+use crate::engine::error::PersistenceError;
 use crate::engine::ledger_owner::{LedgerHandle, LedgerStopped};
 use crate::engine::refresh::LedgerSnapshot;
+use crate::engine::stake_engine::PSlot;
 
 /// Engine-side view of the confirmed-chain ledger surface (§2.2).
 ///
@@ -71,6 +73,25 @@ pub(crate) trait LedgerEngine: Clone + Send + Sync + 'static {
     /// The bonded slots the user stopped (`SINGLE_STAKE_ENTRY.md` SV-Q5). A
     /// stopped slot never begins serving, this session or any later one.
     fn stopped_slots(&self) -> impl Future<Output = Result<BTreeSet<u32>, LedgerStopped>> + Send;
+
+    /// The stopped slots, each with the tip its serving ended at: the height
+    /// of the newest block of the wallet's node, read once the persona's host
+    /// had stopped answering reads. `None` until that reading is made. The
+    /// stopped persona's exit waits `L + W₂` blocks past it
+    /// (`shekyl_archival_retention::last_passes_recorded`).
+    fn serving_ends(
+        &self,
+    ) -> impl Future<Output = Result<BTreeMap<u32, Option<BlockHeight>>, LedgerStopped>> + Send;
+
+    /// Durably record `tip` as the height the stopped persona at `slot`
+    /// ended its serving at. Written once: `Ok(false)` for a slot that is not
+    /// stopped or that already carries a tip. The caller read `tip` from a
+    /// synchronized node, after the persona's host stopped answering.
+    fn record_serving_end(
+        &self,
+        slot: PSlot,
+        tip: BlockHeight,
+    ) -> impl Future<Output = Result<Result<bool, PersistenceError>, LedgerStopped>> + Send;
 
     /// Retire `slot` from the live staking record this session, the way the
     /// open-time reconcile does for a durably retired persona (SP-R0 arm #2):
@@ -116,6 +137,21 @@ impl LedgerEngine for LedgerHandle {
 
     fn stopped_slots(&self) -> impl Future<Output = Result<BTreeSet<u32>, LedgerStopped>> + Send {
         LedgerHandle::stopped_slots(self)
+    }
+
+    fn serving_ends(
+        &self,
+    ) -> impl Future<Output = Result<BTreeMap<u32, Option<BlockHeight>>, LedgerStopped>> + Send
+    {
+        LedgerHandle::serving_ends(self)
+    }
+
+    fn record_serving_end(
+        &self,
+        slot: PSlot,
+        tip: BlockHeight,
+    ) -> impl Future<Output = Result<Result<bool, PersistenceError>, LedgerStopped>> + Send {
+        LedgerHandle::record_serving_end(self, slot, tip)
     }
 
     fn retire_bonded_slot(

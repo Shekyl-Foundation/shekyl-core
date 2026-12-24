@@ -17,7 +17,7 @@ use shekyl_crypto_pq::signature::HybridPublicKey;
 use shekyl_scanner::GuaranteedScanner;
 #[cfg(feature = "gf7-hooks")]
 use shekyl_standoff::gf7::BroadcastTimelineObserver;
-use shekyl_types::{PCanonicalId, SettlementEpoch};
+use shekyl_types::{BlockHeight, PCanonicalId, SettlementEpoch};
 
 use crate::engine::bond_assembly::BondAssemblyError;
 use crate::engine::drain_assembly::DrainAssemblyError;
@@ -627,6 +627,33 @@ pub(crate) enum ReleaseNotReady {
         last_served: ServeAnchor,
         /// The daemon's settled epoch at the read view.
         current_settlement_epoch: u64,
+    },
+
+    /// The persona's serving has no recorded end: it is not stopped, or its
+    /// node's tip has not been read since its host stopped answering. An
+    /// exit measures its last wait from that tip, so without it there is
+    /// nothing to measure from.
+    ///
+    /// Not a consensus cause: the chain would admit the exit. It is the
+    /// producer's wait (`shekyl_archival_retention::last_passes_recorded`,
+    /// ruled 2026-12-23).
+    #[error("the persona's serving has no recorded end yet, so its release waits")]
+    ServingEndNotRecorded,
+
+    /// A pass the persona signed before it stopped can still be recorded, so
+    /// the cooldown anchor read now may not count it. The exit waits until
+    /// every such pass is on the chain; consensus would admit it earlier and
+    /// the unrecorded pass would then settle nothing.
+    ///
+    /// The heights are carried for the caller and kept out of the message: a
+    /// slot beside the height its serving ended at is persona history, the
+    /// same class the staking block keeps out of `Debug`.
+    #[error("the persona's last passes can still be recorded, so its release waits for them")]
+    LastPassesInFlight {
+        /// The tip the persona's serving ended at.
+        served_until: BlockHeight,
+        /// The block the bond record was read at.
+        read_at: BlockHeight,
     },
 }
 
