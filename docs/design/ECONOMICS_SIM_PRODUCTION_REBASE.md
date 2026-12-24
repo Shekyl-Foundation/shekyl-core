@@ -6463,6 +6463,14 @@ Time the fold and the direct pricing of every year separately in release
 mode. This control neither starts the assessment nor feeds holders back
 into supply.
 
+**Timing check, 2026-12-24, before the parallel run.** The first
+control prices years in sequence. Once the fold is complete each year
+has its own fixed purse, closure history and seeds. Using the simulator's
+ordered worker pool should shorten pricing and preserve the full
+sequence of readings exactly. Compare every original output field.
+Record supply and archival bytes at year end alongside the readings
+so that both fee arms have them.
+
 ## 6. The staking sim — the plan for staking, checked against what is built (a separate PR)
 
 **The check half landed 2026-11-08** (EUP-3, branch
