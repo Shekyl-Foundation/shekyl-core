@@ -3,8 +3,11 @@
 **Status:** OPEN, Round 0 (rule 126) — PROPOSED 2026-12-24. Rick ruled
 the round's frame on 2026-12-23 (§0.2) and its five questions on
 2026-12-23, on the pull request (§8): `SH-Q1`(a), `SH-Q3`, `SH-Q4` and
-`SH-Q5` are RULED; `SH-Q2` and `SH-Q1`(b) wait on the Windows
-measurements, which the pre-flight runs first (§10). `SH-4` to `SH-13`
+`SH-Q5` are RULED. `SH-Q2`'s four Windows measurements are in
+(2026-12-24, §4.2): the two on room hold, and the pinned Windows Tor
+does not connect to a Unix socket, so no fetch arrives. Under the ruling
+that result goes back to Rick before anything is chosen for Windows;
+`SH-Q2`'s outcome and `SH-Q1`(b) are OPEN. `SH-4` to `SH-13`
 are proposed and not ruled. Nothing is built, and nothing is built until
 the pre-flight's results are in (Rick, 2026-12-23).
 
@@ -101,7 +104,7 @@ its proposals:
 | Item | Proposal | Where |
 | --- | --- | --- |
 | `SH-4` — PROPOSED | On Linux, macOS and FreeBSD the serve target is a Unix stream socket, and the onion's port line names it | §4.1 |
-| `SH-5` — PROPOSED, and in question | Windows keeps TCP loopback as ruled; measured after the ruling, it has the fault too (`SH-Q2`) | §4.2 |
+| `SH-5` — PROPOSED, and in question | Windows keeps TCP loopback as ruled; measured after the ruling, it has the fault too, and the pinned Windows Tor does not connect to a Unix socket (`SH-Q2`, back with Rick) | §4.2 |
 | `SH-6` — PROPOSED | The socket lives in the host account's runtime directory, never under a data directory, and its path is bounded | §4.3 |
 | `SH-7` — PROPOSED; its input RULED (`SH-Q3`) | The socket's name is a hash of the network and the persona's onion address, and exists only in a directory the host has verified | §4.4 |
 | `SH-8` — PROPOSED | A stale socket is replaced; a live one refuses the start; nothing else in the directory is touched | §4.5 |
@@ -193,12 +196,14 @@ The pinned Tor, 0.4.9.18, answered `250` to
 `ADD_ONION … Port=80,unix:<path>` on Linux and on macOS, and a fetch
 through the onion returned the socket's bytes on both.
 
-The pinned Windows Tor also answered `250` to the Unix-socket port line;
-it was not asked to connect to one.
+The pinned Windows Tor also answers `250`, with a `ServiceID`, to the
+Unix-socket port line, and uploads the onion's descriptor. It does not
+connect to the socket. At each rendezvous it logs "Saw AF_UNIX virtual
+port mapping for port 80 which is unsupported on this platform. Ignoring
+it.", the listener sees no connection, and the fetch fails (§4.2). On
+that build the `250` means the line parsed, and nothing more.
 
-Not measured: Tor connecting to a Unix socket on Windows and a fetch
-through it (`SH-Q2`); FreeBSD; and a real Tor as the slow peer on any
-system.
+Not measured: FreeBSD; and a real Tor as the slow peer on any system.
 
 ---
 
@@ -286,22 +291,11 @@ What the round can say without a ruling:
 
 - **Keeping TCP loopback on Windows keeps both faults there**: the stall
   rule cuts a slow requester, and any local process can reach the port.
-- **Windows may have the same target.** Windows has had Unix sockets
-  since 2018, and the pinned Windows Tor, 0.4.9.18, answered `250` with
-  a `ServiceID` to `ADD_ONION … Port=80,unix:<path>`, in both path
-  spellings, with its network off and nothing listening. That shows Tor
-  takes the line on Windows. It does not show Tor connecting to such a
-  socket, a fetch arriving through it, or how a Windows Unix socket
-  reports room to its sender. Those three are the pre-flight's first
-  item (§10).
-
-**The room is in, and holds** (2026-12-24, the same Windows machine,
-.NET's Unix-socket endpoint): with `SO_SNDBUF` 65,536 set on the accepted
-socket and the peer reading 5,000 bytes a second for 240 s, the sender's
-longest wait for room was 13.2 s, against 213.8 s over TCP there. The
-fill took 131,072 bytes and every later refill exactly 65,536, so the
-kernel's accepted bytes stayed bounded where TCP's reached 2 MB. Tor's
-connect and the fetch are not run yet.
+- **Windows has Unix sockets, and the pinned Windows Tor does not use
+  them.** Windows has had Unix sockets since 2018, and their room holds
+  (below). The pinned Windows Tor, 0.4.9.18, answers `250` with a
+  `ServiceID` to `ADD_ONION … Port=80,unix:<path>`, in both path
+  spellings, and does not connect to the socket (below).
 
 **RULED (Rick, 2026-12-23, `SH-Q2`):** the pre-flight runs Windows first:
 Tor connects to a Unix socket, a fetch arrives through it, room is
@@ -310,10 +304,37 @@ bounded on that socket. If all hold, Windows takes §4.1 and the frame's
 item 3 is re-ruled. If any fails, the results come back before anything
 is chosen.
 
-If all hold, the proposal is that Windows takes §4.1, with a
-directory under the account's local application data folder guarded by
-its access list as the Windows rendezvous is, and one transport on every
-system.
+**The four results** (2026-12-24, one Windows 11 machine, the pinned
+`tor.exe`, .NET's Unix-socket endpoint):
+
+| `SH-Q2`'s condition | Result |
+| --- | --- |
+| Tor connects to a Unix socket | **Fails.** The listener was bound and listening before Tor started and saw no connection. At each rendezvous Tor logged "Saw AF_UNIX virtual port mapping for port 80 which is unsupported on this platform. Ignoring it.", seven times in the ten warnings printed |
+| A fetch arrives through it | **Fails.** The descriptor was uploaded; the fetch through the same Tor's SOCKS port ended in SOCKS reply 5, connection refused, through its 240 s of retries |
+| Room is bounded by the sender's buffer | **Holds.** With `SO_SNDBUF` 65,536 set on the accepted socket and the peer reading 5,000 bytes a second for 240 s, the sender's longest wait for room was 13.2 s, against 213.8 s over TCP there |
+| The kernel's accepted bytes stay bounded | **Holds.** The fill took 131,072 bytes and every later refill exactly 65,536, where TCP's refills reached 2 MB |
+
+So the condition "all hold" is not met. Windows does not take §4.1 on
+the strength of these results, the frame's item 3 stands as ruled, and
+nothing is chosen for Windows in this document until Rick rules on the
+results.
+
+What the results fix, whatever is chosen:
+
+- **The socket is not what is missing on Windows; the pinned Tor's
+  connect to it is.** The run shows it for the pinned build, 0.4.9.18 as
+  the pinned bundle ships it. Whether any Windows build of Tor connects
+  to a Unix socket was not checked.
+- **`250` to the port line is not evidence that a Tor reaches the
+  target**, on any system. Only a connection arriving at the endpoint
+  is. The persona's reachability check (§4.1) is that evidence at run
+  time, and the pre-flight's FreeBSD item is a fetch, not a reply.
+- **While Windows binds TCP loopback, a Windows serving host cuts a
+  requester reading at 5,000 bytes a second** (213.8 s without room
+  against the 30 s stall bound), and any local process can reach its
+  serve port. The frame's item 7 asks for a test on each system that
+  such a reader is never cut; over TCP loopback against a peer that sets
+  nothing, as Tor sets nothing, that test cannot pass on Windows (§5.4).
 
 ### 4.3 `SH-6` — PROPOSED: where the socket lives, and its length
 
@@ -574,7 +595,10 @@ applies where the target is a Unix socket and is deleted there.
   after each. On Unix it connects through the Unix socket and sets
   nothing on the requester's end, because there is nothing there to set.
   Its red edit is dropping the per-connection send buffer.
-- **Where each runs.** Linux and Windows run it in CI. No CI job runs
+- **Where each runs.** Linux and Windows run it in CI. On Windows the
+  target is TCP loopback, and a requester that sets nothing on its end,
+  as the Unix test's does and as Tor does, is cut there (§4.2); what the
+  Windows test asserts waits on `SH-Q2`'s outcome. No CI job runs
   tests on a Mac. The round proposes that the macOS run of
   `shekyl-p-serve`'s tests is made on the estate's Mac, by hand, for the
   build's pull request and for every later change to the endpoint's
@@ -640,9 +664,10 @@ All ruled by Rick on 2026-12-23, on the pull request.
 - **`SH-Q2` — RULED as a procedure, its outcome OPEN — Windows.** The
   pre-flight runs Windows first, four measurements (§4.2). All hold:
   Windows takes §4.1 and the frame's item 3 is re-ruled. Any fails: the
-  results come back before anything is chosen. As of 2026-12-24 the room
-  and the bounded accepted bytes hold; Tor's connect and the fetch are
-  not run.
+  results come back before anything is chosen. Measured 2026-12-24: the
+  room and the bounded accepted bytes hold; Tor's connect and the fetch
+  fail, because the pinned Windows Tor ignores a Unix-socket port
+  mapping (§4.2). The results are with Rick and nothing is chosen.
 - **`SH-Q3` — RULED — what the socket's name hashes.** As proposed, on
   the condition that the name exists only in a directory the host has
   verified owner-only and unlistable by others, with no bind anywhere
@@ -677,9 +702,10 @@ All ruled by Rick on 2026-12-23, on the pull request.
    the first production commit:
    - **Windows, first** (`SH-Q2`): the pinned Tor connects to a Unix
      socket; a fetch arrives through it; room is bounded by the sender's
-     buffer (in: 13.2 s); the kernel's accepted bytes stay bounded on
-     that socket (in: 131,072 at the fill, 65,536 after). Then Windows
-     takes §4.1, or the results go back to Rick;
+     buffer; the kernel's accepted bytes stay bounded on that socket.
+     Run 2026-12-24: the two on room hold and the two on Tor fail
+     (§4.2), so the results are with Rick, and what follows for Windows
+     is his ruling;
    - FreeBSD: the room probe over a Unix socket, and the pinned Tor
      carrying a fetch to a Unix-socket target. `SH-4` names FreeBSD on
      the strength of Linux and macOS alone until then;

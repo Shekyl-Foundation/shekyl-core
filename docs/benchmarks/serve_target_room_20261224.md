@@ -1,7 +1,7 @@
 # The serve target's room: a Unix socket against TCP loopback. Run of 2026-12-24
 
-**State of this record: run 2026-12-24 on Linux, macOS and Windows
-(Windows: TCP loopback alone).** It is the measurement
+**State of this record: run 2026-12-24 on Linux, macOS and Windows.**
+It is the measurement
 [`SERVE_TARGET_SOCKET.md`](../design/SERVE_TARGET_SOCKET.md) was ruled to
 take before the round was written (Rick, 2026-12-23: "yes to the design
 round. Measure first"). It was not registered before the run: it is a
@@ -59,7 +59,7 @@ with their outputs and a `SHA256SUMS`:
 | --- | --- | --- | --- |
 | Host | a build VM, x86_64, kernel 6.12 (the Tor run), and the development box, x86_64, kernel 6.12 (the socket run) | the estate's Mac, arm64, macOS 27.0.1 | a Windows 11 development machine, x86_64, build 22631 |
 | Python | 3.13.5 | 3.9.6 | 3.15.0, which has no Unix socket family: the TCP half alone |
-| Tor | 0.4.9.18, the pinned bundle 16.0.4 | 0.4.9.18, the same build | 0.4.9.18, the pinned bundle's `tor.exe`, for its reply to the port line alone |
+| Tor | 0.4.9.18, the pinned bundle 16.0.4 | 0.4.9.18, the same build | 0.4.9.18, the pinned bundle's `tor.exe` |
 
 ## Results
 
@@ -130,16 +130,44 @@ between wakes were 100,000 to 170,000, 110,000 to 280,000 and 90,000 to
 
 ### Tor and a Unix-socket target
 
-| | Linux | macOS |
-| --- | --- | --- |
-| `ADD_ONION … Port=80,unix:<path>` | `250`, with a `ServiceID` | `250`, with a `ServiceID` |
-| Descriptor upload | seen | seen |
-| Fetch through the onion | 1,120 bytes, equal to what the socket's server sent | 1,120 bytes, equal |
-| Socket path | 67 bytes | 67 bytes |
-| Run | 03:37:04Z to 03:37:19Z | 03:38:56Z to 03:39:09Z |
+| | Linux | macOS | Windows |
+| --- | --- | --- | --- |
+| `ADD_ONION … Port=80,unix:<path>` | `250`, with a `ServiceID` | `250`, with a `ServiceID` | `250`, with a `ServiceID` |
+| Descriptor upload | seen | seen | seen |
+| Fetch through the onion | 1,120 bytes, equal to what the socket's server sent | 1,120 bytes, equal | **failed**: SOCKS reply 5 (connection refused) through 240 s of retries; the socket's server saw no connection |
+| Socket path | 67 bytes | 67 bytes | 85 bytes |
+| Run | 03:37:04Z to 03:37:19Z | 03:38:56Z to 03:39:09Z | 13:49:49Z to 13:54:07Z |
 
-Tor ran as the same account as the socket's owner, and reached a socket
-of mode 0600 in a directory of mode 0700.
+On Linux and macOS Tor ran as the same account as the socket's owner, and
+reached a socket of mode 0600 in a directory of mode 0700.
+
+**Windows: the pinned Tor does not connect to a Unix socket**
+(`onion-windows.txt`). Python on Windows has no Unix socket family, so
+the socket's server is .NET's, in a child PowerShell 7.6.11
+(`unix_listener.ps1`), and the probe is `onion_unix_target_win.py`, which
+differs from `onion_unix_target.py` in that server and in where it makes
+its directory. The server was listening before Tor started, and a local
+client had read its 1,120 bytes from it earlier. Tor answered `250` with
+a `ServiceID` and uploaded the descriptor. Then, at each rendezvous, it
+logged
+
+```text
+[warn] Saw AF_UNIX virtual port mapping for port 80 which is unsupported on this platform. Ignoring it.
+```
+
+seven times among the ten warnings the script prints (Tor wrote eleven),
+and the server reported no connection. The claim rests on those two: Tor
+says it ignores the mapping, and nothing arrived. The run made no fetch
+through a TCP-target onion on that machine, so the failed fetch alone
+would not show it. The earlier `250` replies with the network off
+(`onion-reply-windows.txt`) are the same acceptance of the line and
+nothing more.
+
+The probe is the file that ran, byte for byte. The listener as committed
+carries the Foundation's header, which the file that ran did not, and is
+otherwise the same. The output is the saved one with its line endings
+made LF, the probe's working directory written `<cwd>` in two lines, and
+the launcher's closing "exit 1" line left out.
 
 **A first attempt on the Mac failed before Tor started.** The script made
 its directory under the account's default temporary directory, 48 bytes
@@ -151,11 +179,9 @@ reason (`SERVE_TARGET_SOCKET.md` §4.3).
 
 ## What the record does not show
 
-- **Tor connecting to a Unix socket on Windows.** The pinned Windows
-  Tor, 0.4.9.18, with its network off and nothing listening, answered
-  `250` with a `ServiceID` to `Port=80,unix:<path>` in both path
-  spellings (`onion-reply-windows.txt`). Tor connecting to such a socket
-  and a fetch through it were not run.
+- **Whether any Windows build of Tor connects to a Unix socket.** The
+  run shows that the pinned one, 0.4.9.18 as the pinned bundle ships it,
+  does not. Tor's source and other builds were not read or run.
 - **A real Tor as the peer.** The peer is a script that reads evenly. Tor
   reads as its circuit's windows open. The round's per-system test checks
   the endpoint itself, by bytes read and not by a clock.
