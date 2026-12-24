@@ -132,18 +132,22 @@ Ruled beside it with the send scheduler (Rick, 2026-12-24; `WSZ-7`, amended 2026
 - **What the run judges.** The scheduler's three provisional figures: the cell length (`SEND_CELL_LEN`), the starting rate (`START_RATE`) and the doubling time (`DOUBLING`). Every cell a node sends is one length, a message's last included, so no short cell marks where a message ends.
 - **Jitter: none, with a reopening criterion.** Rick: "I'd like to avoid jitter by having a natural cadence that does the job, so agree, add jitter only if necessary AND it actually provides value." Every message on a session is a train of equal pieces, blocks and sync included, so a train by itself is not a transaction's mark. Jitter is reopened only when both hold: this test still separates sends from other traffic on spacing, and a measured trial shows jitter removes that separation.
 - **The carrier: kept, marked for revisit.** Rick: "For now, I'm likely to say keep it but mark it as something we need to revisit if it is no longer providing value." The stem carrier of the volume build keeps its timing and its length on covered links; its window is 20 cells of the send length in one piece ([`DAEMON_RELAY_PRIVACY.md`](DAEMON_RELAY_PRIVACY.md) §42). The "after" run includes a reading on encrypted clearnet with the carrier off. If shaped traffic passes this test without it, the carrier and its lane code are removed whole: `noise_queue`, the lane, the waiting queue, turns by source and the rebind grace. If it fails, the carrier stays, and the failure is read before anything is added.
-- **Block propagation time.** Blocks have no exemption from the pace: an unpaced class would mark itself, and blocks would stop covering transactions. A block announcement on an idle link starts at the starting rate, and more orphaned blocks help a miner who withholds, so the delay is a security question. The per-hop delay from an announcement's hand-over to its delivery at the next node, for a typical compact block and for the largest the caps allow, on an idle link and on a busy one, is measured on the multi-node rig and reported with link layer slice 4, beside the same reading before the scheduler. If it is material, `START_RATE` or `DOUBLING` moves before the fleet run, by Rick's ruling on those figures. Block propagation time is on the "after" run's list, with a pass mark Rick sets when he has the rig's figures.
+- **Block propagation time, and what the pace is for.** Rick, 2026-12-24: "it's not a pass mark, it's a goal. And you mentioned that slowing down was the goal - but it isn't, it's SHAPE, not speed or volume." The scheduler is for shape: every message leaves as same-size cells taking turns, so a transaction's pieces look like the link's other traffic. Delay is a cost of the pace and never its purpose; slowing the network makes each movement more distinct (`CBS-R4`). Blocks have no exemption from the pace: an unpaced class would mark itself, and blocks would stop covering transactions. More orphaned blocks help a miner who withholds, so a block's delay is a security question. **The goal:** pacing adds as little as it can to a block's propagation, aiming for no more than about 2 % of the block time across the network for a full block's announcement. `START_RATE` is the first build's provisional figure, not a setting to defend. The "after" run looks for the fastest pace that keeps the shape: it reads this section's watcher's test at several starting rates, one of them no pace at all (same-size cells and turns only), and each reading reports block propagation beside the watcher's figures. If shape holds with no pace, the pace is removed. Otherwise the fastest rate at which a send no longer stands out is taken. Each rate is its own build of the measuring nodes; no production setting is added for a test. The per-hop delay, from an announcement's hand-over to the next node holding it whole, is read on the session harness, which counts as the rig for it.
 
   Read 2026-12-24 on the session harness, two nodes joined in memory on one machine, so the figure is the pace alone with no network in it (`a_block_announcement_crosses_a_hop_in_these_times` in `rust/shekyl-p2p-session/tests/sessions/send.rs`, which prints them). A link is idle when nothing has been sent on it for two seconds; busy when a 900 kB fluff notice and a 2 MB header reply were handed over one second before the block and are still leaving. The largest block is one at the compact-block cap of a tip with empty sections.
 
   | Block | Link | Before the scheduler | With it |
   | --- | --- | --- | --- |
-  | 4,000 B | idle | 0.2 ms | 181 ms |
+  | 4,000 B | idle | 0.2 ms | 182 ms |
+  | 9,834 B | idle | 0.1 ms | 485 ms |
   | 100,000 B | idle | 0.2 ms | 2,403 ms |
-  | 4,027,573 B | idle | 7.6 ms | 7,437 ms |
-  | 4,000 B | busy | 1.0 ms | 316 ms |
-  | 100,000 B | busy | 1.0 ms | 2,896 ms |
-  | 4,027,573 B | busy | 6.3 ms | 7,210 ms |
+  | 4,027,573 B | idle | 7.6 ms | 7,436 ms |
+  | 4,000 B | busy | 1.0 ms | 317 ms |
+  | 9,834 B | busy | 1.9 ms | 712 ms |
+  | 100,000 B | busy | 1.0 ms | 2,894 ms |
+  | 4,027,573 B | busy | 6.3 ms | 7,209 ms |
+
+  The 9,834 B row is a full block's announcement with no transactions attached: 138 B of header and count and 303 transaction ids of 32 B. Against the goal, 2 % of the 120 s block time is 2.4 s, which at 485 ms a hop on idle links is five hops.
 
   The largest block is no slower on the busy link because that link's backlog was a second old when the block joined it, and the rate had doubled. Before the scheduler a message left in one write, so the first column is the harness's own time.
 
@@ -155,7 +159,7 @@ Ruled beside it with the send scheduler (Rick, 2026-12-24; `WSZ-7`, amended 2026
 
 - **Closed.** Both options are built, in the link layer. Every cell carries its message's id, so messages interleave on a session: open messages take turns, a cell each, one unfinished message a command ([`LINK_LAYER_LAYOUT.md`](LINK_LAYER_LAYOUT.md) §5 and §8). The pace rises with the age of the link's own backlog ([`WIRE_SIZE_SYSTEM.md`](WIRE_SIZE_SYSTEM.md), `WSZ-7`, amended 2026-12-24). A link is not held to one transaction a spread. Whether the dependence of the pace on load is readable is `CBS-E5`'s to judge. What was weighed:
 
-- **Problem.** Two fragmented messages cannot interleave on a session (§3 item 12). If every transaction is spread over about a second, a link carries about one transaction a second each way. That is about five times the design load, but it is a ceiling, and `CBS-R4` rules against slowing the network.
+- **Problem.** Two fragmented messages cannot interleave on a session (§3 item 12). If every transaction is spread over about a second (a provisional consequence of the first figures, not an aim), a link carries about one transaction a second each way. That is about five times the design load, but it is a ceiling, and `CBS-R4` rules against slowing the network.
 - **Options.** (a) Fragments carry a message identifier, so trains interleave. (b) The pace shortens as the queue grows: a busy link does not need the spread, because its own traffic is the cover.
 - **Not yet recommended.** (a) changes the fragment header and the reader's one buffer, and makes the bound on incomplete messages per peer a count as well as a size. (b) changes no wire format, but makes the spread depend on load; whether that dependence is itself readable is a `CBS-E1` question.
 

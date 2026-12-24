@@ -23,7 +23,9 @@ use std::collections::BTreeMap;
 use shekyl_levin::{
     Command, CoreSyncData, PortableMap, ResponseTxpoolComplement, TimedSyncResponse,
 };
-use shekyl_link::{decode, CellBody, Decoded, Flags, MessageHeader, MessageId, Outgoing};
+use shekyl_link::{
+    decode, CellBody, CellHeader, Declared, Decoded, Flags, MessageHeader, MessageId, Outgoing,
+};
 
 /// The cells of one whole message, as a peer's scheduler cuts them.
 fn cells(id: u32, reply: bool, command: Command, payload: &[u8]) -> Vec<u8> {
@@ -128,6 +130,32 @@ impl FarSide {
         self.last_id += 1;
         let cells = cells(self.last_id, false, command, payload);
         (self.last_id, cells)
+    }
+
+    /// One whole message of this peer's in one cell with no padding, and
+    /// the id it goes under. A receiver takes any cell the header can
+    /// describe (`WSZ-1`): a cell of the send length is this node's
+    /// policy as a sender, and a peer need not keep it.
+    ///
+    /// # Panics
+    /// The payload does not fit one cell.
+    pub fn short_message(&mut self, command: Command, payload: &[u8]) -> (u32, Vec<u8>) {
+        self.last_id += 1;
+        let message = MessageHeader {
+            command: command.link(),
+            declared: Declared::new(u32::try_from(payload.len()).expect("one cell")),
+        }
+        .encode();
+        let header = CellHeader::for_body(
+            Flags::OPEN | Flags::LAST,
+            MessageId::new(self.last_id),
+            message.len() + payload.len(),
+        )
+        .expect("one cell");
+        let mut cell = header.encode().to_vec();
+        cell.extend_from_slice(&message);
+        cell.extend_from_slice(payload);
+        (self.last_id, cell)
     }
 
     /// The reply this peer owes `heard`, whole, when `heard` is a request
