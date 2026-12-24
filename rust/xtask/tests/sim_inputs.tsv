@@ -109,7 +109,7 @@ mechanics	E/economy.rs::TemplateRule::ALL	2
 mechanics	E/economy.rs::TemplateRule::offered_fee	sigma.-:1 b.-:1
 mechanics	E/economy.rs::fee_units_scaled	==:0 0
 mechanics	E/engine.rs::PPM	1_000_000
-mechanics	E/engine.rs::run_scenario	total_burned:0 staker_emission_earned_year:0 staker_fee_earned_year:0 year_start_circulating:0 0 ==:0 staker_emission_earned_year:0 staker_fee_earned_year:0 -:1 -:1 supply_emitted_pct.*:100.0 miner_pct.>:0.0 miner_pct.*:100.0 miner_pct:100.0 net_inflation.>:0.0 net_inflation.*:100.0 effective_burn_rate_pct.*:100.0 net_inflation_pct.-:1.0 final_supply_emitted_pct.*:100.0
+mechanics	E/engine.rs::run_scenario	total_burned:0 staker_emission_earned_year:0 staker_fee_earned_year:0 year_start_circulating:0 0 ==:0 staker_emission_earned_year:0 staker_fee_earned_year:0 -:1 -:1 supply_emitted_pct.*:100.0 miner_pct.>:0.0 miner_pct.*:100.0 miner_pct:100.0 net_inflation.>:0.0 net_inflation.*:100.0 year.+:1 effective_burn_rate_pct.*:100.0 net_inflation_pct.-:1.0 final_supply_emitted_pct.*:100.0
 pins	E/engine.rs::tests::tiny_config	sim_years:1 volume.get_volume:50 initial_emitted_ppm:0 genesis_height_offset:0
 assessment	E/escalation.rs::ASYMPTOTE_BAND	3 500_000 750_000 900_000
 assessment	E/escalation.rs::KNEE_ARCHIVAL_LEN_BYTES	6_750_000_000_000
@@ -286,8 +286,7 @@ mechanics	E/main.rs::overrides_from_args	i:1 text.+:1 +=:2 +=:1
 mechanics	E/main.rs::refuse	2
 purse	E/market_year.rs::History	3
 purse	E/market_year.rs::History<'a>::new	annual:0 annual:3
-purse	E/market_year.rs::History<'a>::observe	0 1 2 year_end.+:1 assert_eq!:1 prior:0 year.+:1 closures_per_epoch:1 ==:0
-purse	E/market_year.rs::MarketYear	3
+purse	E/market_year.rs::History<'a>::observe	0 1 2 year_end.+:1 assert_eq!:1 prior:0 snapshot.year.+:1 snapshot.closures_per_epoch:1 ==:0
 mechanics	E/median_window.rs::Multiset::insert	0 +=:1 +=:1
 mechanics	E/median_window.rs::Multiset::remove	-=:1 ==:0 -=:1
 mechanics	E/median_window.rs::RollingMedian::median	0
@@ -699,12 +698,10 @@ entry	S/coupled/fees/free_entry.rs::Point::traffic	total:0
 goal	S/coupled/fees/free_entry.rs::SMALL	10
 entry	S/coupled/fees/free_entry.rs::measure	exits:1 json!:1
 entry	S/coupled/fees/free_entry.rs::run	years:1 reservation:0. years:1 years:2 years:5 shards:2 arm.offline_pct:0
-purse	S/coupled/fees/free_entry/annual.rs::Input::validate	end:1 fee_weight:1 fee_weight.+:4 fee_weight.*:2 +:1 2 0 1 2 ==:0 <:0. *:8.
+purse	S/coupled/fees/free_entry/annual.rs::MarketYear::validate	end:1 fee_weight:1 fee_weight.+:4 fee_weight.*:2 +:1 2 0 1 2 ==:0 <:0. *:8.
 pricing	S/coupled/fees/free_entry/annual.rs::locks	multiples:10_000 multiples:1 multiples:100 multiples:10_000
-entry	S/coupled/fees/free_entry/annual.rs::measure_year	shards:2 exp.arm.offline_pct:0 exp.life:1 exp.reservation:0. responses.json!:2
-work	S/coupled/fees/free_entry/annual.rs::response	retained.+:1 retained.+:2
-mechanics	S/coupled/fees/free_entry/annual.rs::run	+:1 +:1 ==:0
-mechanics	S/coupled/fees/free_entry/annual.rs::run::MAX_EXPORT_BYTES	64 *:1024 *:1024
+entry	S/coupled/fees/free_entry/annual.rs::price_year	shards:2 exp.arm.offline_pct:0 exp.life:1 exp.reservation:0.
+work	S/coupled/fees/free_entry/annual.rs::response	assert!:0 retained.+:1 retained.+:2
 entry	S/coupled/fees/free_entry/lifetime.rs::Trace	2
 entry	S/coupled/fees/free_entry/lifetime.rs::Trace::break_even	cost.+:1 +:1
 entry	S/coupled/fees/free_entry/lifetime.rs::Trace::margin	-:1
@@ -854,7 +851,7 @@ pins	S/l11_l13_pin.rs::SEEDS	5 0x5EED_1234 0x1111_1111 0x2222_2222 0xA5A5_A5A5 0
 pins	S/l11_l13_pin.rs::_	assert!:0
 pins	S/l11_l13_pin.rs::check_vector	3 11 5 assert_eq!:0 assert_eq!:0.0
 legacy	S/main.rs::apply_reservation	config.reservation_lo:0. config.reservation_hi:0. config.shortfall_coupling:0.
-actors	S/main.rs::main	args:1 carry:2 2 2 2 1 2 1 2 >:1 0 ==:2 1 2 ==:1 ==:2 0. 2 artifact.+:1 artifact:2 reward_arm:2 2 curve_impl:2 1
+actors	S/main.rs::main	args:1 carry:2 2 1 2 1 2 >:1 0 ==:2 1 2 ==:1 ==:2 0. 2 artifact.+:1 artifact:2 2 reward_arm:2 2 curve_impl:2 1
 actors	S/main.rs::print_clustering_report	eprintln!:1.5
 actors	S/main.rs::print_failure_confirmation_report	1
 actors	S/main.rs::print_gf7_seal_report	eprintln!:1.0 eprintln!:-1 1

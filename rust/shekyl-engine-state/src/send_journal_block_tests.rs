@@ -12,6 +12,10 @@
 use super::*;
 use crate::group_payee::tests::group;
 
+fn unseen(origin: WatchOrigin) -> SendState {
+    SendState::OutOfView { origin }
+}
+
 fn sample_record(state: SendState, lock_baseline: Option<u64>) -> SendRecord {
     SendRecord {
         dispatched_at_height: BlockHeight::from_raw(42),
@@ -42,6 +46,11 @@ fn send_state_set_predicates() {
     assert!(SendState::Dispatched.holds_tx_key_retention());
     assert!(SendState::PresumedDead.holds_tx_key_retention());
     assert!(SendState::Abandoned.holds_tx_key_retention());
+    assert!(
+        unseen(WatchOrigin::Dispatched).holds_tx_key_retention(),
+        "a send that may have confirmed keeps its key for the proof"
+    );
+    assert!(unseen(WatchOrigin::Abandoned).holds_tx_key_retention());
     assert!(!SendState::Confirmed {
         height: BlockHeight::from_raw(1)
     }
@@ -54,6 +63,11 @@ fn send_state_set_predicates() {
         !SendState::PresumedDead.locks_carried_inputs(),
         "PresumedDead holds retention but never re-places locks"
     );
+    assert!(
+        !unseen(WatchOrigin::Dispatched).locks_carried_inputs(),
+        "inputs the wallet cannot see cannot be selected, so nothing is held"
+    );
+    assert!(!unseen(WatchOrigin::Abandoned).locks_carried_inputs());
     assert!(!SendState::Confirmed {
         height: BlockHeight::from_raw(1)
     }
@@ -61,6 +75,11 @@ fn send_state_set_predicates() {
 
     assert!(SendState::Dispatched.is_abandonable());
     assert!(SendState::PresumedDead.is_abandonable());
+    assert!(unseen(WatchOrigin::Dispatched).is_abandonable());
+    assert!(
+        !unseen(WatchOrigin::Abandoned).is_abandonable(),
+        "the user's decision is already the origin"
+    );
     assert!(!SendState::Abandoned.is_abandonable());
     assert!(!SendState::Confirmed {
         height: BlockHeight::from_raw(1)
@@ -80,11 +99,13 @@ fn postcard_round_trips_all_states() {
         SendState::TerminalRejected,
         SendState::PresumedDead,
         SendState::Abandoned,
+        unseen(WatchOrigin::Dispatched),
+        unseen(WatchOrigin::Abandoned),
     ]
     .into_iter()
     .enumerate()
     {
-        let key = u8::try_from(i).expect("five variants fit in u8");
+        let key = u8::try_from(i).expect("seven states fit in u8");
         let mut block = SendJournalBlock::empty();
         block.rows.insert([key; 32], sample_record(state, Some(43)));
         let bytes = postcard::to_allocvec(&block).expect("serialize");
@@ -102,7 +123,7 @@ fn postcard_round_trips_all_states() {
 /// to refresh.
 #[test]
 fn send_state_discriminants_are_pinned() {
-    let pins: [(SendState, &[u8]); 5] = [
+    let pins: [(SendState, &[u8]); 7] = [
         (SendState::Dispatched, &[0]),
         // variant index 1, then height 99 as a varint
         (
@@ -117,6 +138,10 @@ fn send_state_discriminants_are_pinned() {
         // are byte-identical to their v1 encodings, which is the
         // append-only promise this KAT exists to keep.
         (SendState::Abandoned, &[4]),
+        // The second append, version 10: discriminant 5, then the origin.
+        // The five pins above did not move.
+        (unseen(WatchOrigin::Dispatched), &[5, 0]),
+        (unseen(WatchOrigin::Abandoned), &[5, 1]),
     ];
     for (state, expected) in pins {
         let bytes = postcard::to_allocvec(&state).expect("serialize");
@@ -251,11 +276,69 @@ fn record_dispatched_computes_change_and_starts_unlocked() {
     assert!(!block.stamp_lock_baseline(&txid, 1));
 }
 
+/// The out-of-view edge moves a `Dispatched` row and an `Abandoned` row,
+/// and releases the lock. The user's word becomes the origin. A row that
+/// already has evidence keeps it, and a row already out of view is left
+/// as it is. Red edit: let the edge move `PresumedDead`, and a send the
+/// wallet saw superseded reads as "may have paid".
+#[test]
+fn mark_out_of_view_records_where_the_send_left_from() {
+    let mut block = SendJournalBlock::empty();
+    let confirmed = SendState::Confirmed {
+        height: BlockHeight::from_raw(50),
+    };
+    for (key, state, baseline) in [
+        (1u8, SendState::Dispatched, Some(43)),
+        (2, SendState::Abandoned, Some(43)),
+        (3, SendState::PresumedDead, None),
+        (4, SendState::TerminalRejected, None),
+        (5, confirmed, Some(43)),
+        (6, unseen(WatchOrigin::Dispatched), None),
+        (7, unseen(WatchOrigin::Abandoned), None),
+    ] {
+        block.rows.insert([key; 32], sample_record(state, baseline));
+        block.mark_out_of_view(&[key; 32]);
+    }
+    assert_eq!(block.rows[&[1; 32]].state, unseen(WatchOrigin::Dispatched));
+    assert_eq!(block.rows[&[1; 32]].lock_baseline, None);
+    assert_eq!(block.rows[&[2; 32]].state, unseen(WatchOrigin::Abandoned));
+    assert_eq!(
+        block.rows[&[2; 32]].lock_baseline, None,
+        "an abandoned send whose inputs left view holds nothing"
+    );
+    assert_eq!(block.rows[&[3; 32]].state, SendState::PresumedDead);
+    assert_eq!(block.rows[&[4; 32]].state, SendState::TerminalRejected);
+    assert_eq!(block.rows[&[5; 32]].state, confirmed);
+    assert_eq!(block.rows[&[5; 32]].lock_baseline, Some(43));
+    assert_eq!(block.rows[&[6; 32]].state, unseen(WatchOrigin::Dispatched));
+    assert_eq!(block.rows[&[7; 32]].state, unseen(WatchOrigin::Abandoned));
+    assert!(block.spend_locks().is_empty(), "no row here holds a coin");
+    // An unknown txid is a no-op.
+    block.mark_out_of_view(&[9; 32]);
+    assert!(!block.rows.contains_key(&[9; 32]));
+}
+
+/// The evidence edge does not rename an out-of-view row either: the
+/// wallet has no evidence about it. Red edit: add `OutOfView` to the
+/// `Dispatched` arm of `mark_presumed_dead`.
+#[test]
+fn mark_presumed_dead_leaves_an_out_of_view_row() {
+    let mut block = SendJournalBlock::empty();
+    for (key, origin) in [(1u8, WatchOrigin::Dispatched), (2, WatchOrigin::Abandoned)] {
+        block
+            .rows
+            .insert([key; 32], sample_record(unseen(origin), None));
+        block.mark_presumed_dead(&[key; 32]);
+        assert_eq!(block.rows[&[key; 32]].state, unseen(origin));
+    }
+}
+
 /// The P3-4 abandon edge: applies from `Dispatched` and
-/// `PresumedDead`, is idempotent on `Abandoned`, refuses terminal
-/// states, and **retains** the lock baseline (the carried-input
-/// locks outlive the user's abandon until confirmed-absent evidence
-/// releases them).
+/// `PresumedDead`, records an out-of-view send's decision as its
+/// origin, is idempotent once that decision is recorded, refuses
+/// terminal states, and **retains** the lock baseline of a send the
+/// wallet can still see (the carried-input locks outlive the user's
+/// abandon until confirmed-absent evidence releases them).
 #[test]
 fn mark_abandoned_edges_and_idempotency() {
     let mut block = SendJournalBlock::empty();
@@ -326,6 +409,29 @@ fn mark_abandoned_edges_and_idempotency() {
         "locked at its own dispatch height"
     );
 
+    // Out of view: the decision is the origin, and the wire stays
+    // unwatched. A second abandon is the same no-op as a bare one.
+    let unseen_row = [6u8; 32];
+    block.rows.insert(
+        unseen_row,
+        sample_record(unseen(WatchOrigin::Dispatched), None),
+    );
+    assert_eq!(
+        block.mark_abandoned(&unseen_row),
+        AbandonEdge::Applied {
+            previous: unseen(WatchOrigin::Dispatched),
+            locked: false,
+        }
+    );
+    assert_eq!(
+        block.rows[&unseen_row].state,
+        unseen(WatchOrigin::Abandoned)
+    );
+    assert_eq!(
+        block.mark_abandoned(&unseen_row),
+        AbandonEdge::AlreadyAbandoned
+    );
+
     // Terminal states refuse.
     let confirmed = [3u8; 32];
     block.rows.insert(
@@ -372,6 +478,7 @@ fn derive_in_flight_spend_locks_covers_exactly_the_locking_set() {
         (dispatched, SendState::Dispatched, Some(25), 100),
         (abandoned, SendState::Abandoned, Some(30), 101),
         ([3u8; 32], SendState::PresumedDead, Some(35), 102),
+        ([7u8; 32], unseen(WatchOrigin::Dispatched), Some(35), 106),
         (
             [4u8; 32],
             SendState::Confirmed {
@@ -536,8 +643,10 @@ fn lock_unverdicted_dispatches_locks_only_baseline_less_dispatches() {
 }
 
 /// Pruning reads the row's state. A dispatched row with no baseline
-/// (verdict pending) keeps its bytes, as does an abandoned one and a
-/// confirmation shallower than the reorg margin.
+/// (verdict pending) keeps its bytes, as does an abandoned one, an
+/// out-of-view one (the coins can return, and the bytes are what the
+/// machine offers then), and a confirmation shallower than the reorg
+/// margin.
 #[test]
 fn prune_settled_tx_bytes_follows_row_state() {
     let with_bytes = |state, baseline| {
@@ -579,15 +688,60 @@ fn prune_settled_tx_bytes_follows_row_state() {
     block
         .rows
         .insert([7; 32], with_bytes(SendState::TerminalRejected, None));
+    block
+        .rows
+        .insert([8; 32], with_bytes(unseen(WatchOrigin::Dispatched), None));
 
     // Synced at 100, margin 10: the row confirmed at 90 is 10 deep
     // (settled), the one at 95 is 5 deep (a reorg can still undo it).
     let dropped = block.prune_settled_tx_bytes(BlockHeight::from_raw(100), 10);
     assert_eq!(dropped, 3);
-    for kept in [[1; 32], [2; 32], [3; 32], [4; 32]] {
+    for kept in [[1; 32], [2; 32], [3; 32], [4; 32], [8; 32]] {
         assert!(block.tx_bytes(&kept).is_some(), "{:?} kept", kept[0]);
     }
     for gone in [[5; 32], [6; 32], [7; 32]] {
         assert!(block.tx_bytes(&gone).is_none(), "{:?} dropped", gone[0]);
     }
+}
+
+/// The return edge restores the origin, and only an out-of-view row.
+/// Present coins lock at the dispatch height. A foreign spend is
+/// evidence for a dispatched origin and only clears the lock of an
+/// abandoned one. Red edit: ignore `origin` and always restore
+/// `Dispatched`, and a send the user gave up comes back in flight.
+#[test]
+fn note_inputs_visible_restores_the_origin() {
+    let mut block = SendJournalBlock::empty();
+    let plant = |block: &mut SendJournalBlock, key: u8, origin| {
+        block
+            .rows
+            .insert([key; 32], sample_record(unseen(origin), None));
+    };
+    plant(&mut block, 1, WatchOrigin::Dispatched);
+    plant(&mut block, 2, WatchOrigin::Dispatched);
+    plant(&mut block, 3, WatchOrigin::Abandoned);
+    plant(&mut block, 4, WatchOrigin::Abandoned);
+    block
+        .rows
+        .insert([5; 32], sample_record(SendState::Dispatched, Some(43)));
+
+    block.note_inputs_visible(&[1; 32], CoinsReturn::Present);
+    block.note_inputs_visible(&[2; 32], CoinsReturn::SpentElsewhere);
+    block.note_inputs_visible(&[3; 32], CoinsReturn::Present);
+    block.note_inputs_visible(&[4; 32], CoinsReturn::SpentElsewhere);
+    block.note_inputs_visible(&[5; 32], CoinsReturn::Present);
+    block.note_inputs_visible(&[9; 32], CoinsReturn::SpentElsewhere);
+
+    let dispatch_height = block.rows[&[1; 32]].dispatched_at_height.to_raw();
+    assert_eq!(block.rows[&[1; 32]].state, SendState::Dispatched);
+    assert_eq!(block.rows[&[1; 32]].lock_baseline, Some(dispatch_height));
+    assert_eq!(block.rows[&[2; 32]].state, SendState::PresumedDead);
+    assert_eq!(block.rows[&[2; 32]].lock_baseline, None);
+    assert_eq!(block.rows[&[3; 32]].state, SendState::Abandoned);
+    assert_eq!(block.rows[&[3; 32]].lock_baseline, Some(dispatch_height));
+    assert_eq!(block.rows[&[4; 32]].state, SendState::Abandoned);
+    assert_eq!(block.rows[&[4; 32]].lock_baseline, None);
+    assert_eq!(block.rows[&[5; 32]].state, SendState::Dispatched);
+    assert_eq!(block.rows[&[5; 32]].lock_baseline, Some(43));
+    assert!(!block.rows.contains_key(&[9; 32]));
 }

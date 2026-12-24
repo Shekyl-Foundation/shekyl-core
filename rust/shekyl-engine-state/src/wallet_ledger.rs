@@ -17,13 +17,13 @@
 //! on separate schedules:
 //!
 //! 1. **Bundle `format_version`**, defined here as
-//!    [`WALLET_LEDGER_FORMAT_VERSION`]. Bumps only when the aggregator
-//!    layout itself changes — a new top-level block added, removed, or
-//!    reordered. All other bundle-wide metadata (if any) is pinned here.
+//!    [`WALLET_LEDGER_FORMAT_VERSION`]. Bumps when the aggregator layout
+//!    changes, and when an inner block's schema changes. Pre-genesis the
+//!    load refuses the whole file, and this constant is the refusal the
+//!    file orchestrator names. The history under the constant is the list.
 //! 2. **Per-block `block_version`**, defined in each block module. Bumps
-//!    when a single block's schema evolves without touching the others.
-//!    Each block's load path enforces its own version independently; a
-//!    mismatch on any block aborts the whole load.
+//!    when that block's schema changes. The load checks it after the
+//!    bundle version; a mismatch on any block aborts the whole load.
 //!
 //! The load path checks both tiers:
 //!
@@ -58,7 +58,7 @@ use crate::{
     ledger_block::LedgerBlock,
     send_journal_block::{
         AbandonEdge, DispatchHeights, JournalRecipient, SendEndRule, SendInputRef,
-        SendJournalBlock, SendRecord, SendState,
+        SendJournalBlock, SendRecord, SendState, WatchOrigin,
     },
     staking_block::StakingBlock,
     sync_state_block::SyncStateBlock,
@@ -180,7 +180,14 @@ use crate::{
 /// (`LEDGER_BLOCK_VERSION` 16), so a fresh wallet scans genesis. A
 /// version-29 wallet file is refused and restored from its seed;
 /// pre-genesis does not migrate it.
-pub const WALLET_LEDGER_FORMAT_VERSION: u32 = 30;
+///
+/// `31` (2026-12-23): a send whose coins a raised scan height put out of
+/// view had its own unit state (`SEND_JOURNAL_BLOCK_VERSION` 9). Replaced
+/// before any release by `32`; this build does not read a version-31 file.
+/// `32` (2026-12-23): that state carries where the send returns
+/// (`SEND_JOURNAL_BLOCK_VERSION` 10). A version-30 wallet file is refused
+/// and restored from its seed; pre-genesis does not migrate it.
+pub const WALLET_LEDGER_FORMAT_VERSION: u32 = 32;
 
 /// The `.wallet`-side ledger bundle: the six typed blocks + a
 /// bundle-level `format_version`.
@@ -517,7 +524,8 @@ impl WalletLedger {
 
     /// The user-authored abandon operation (`WALLET_SEND_RECORD.md`
     /// P3-4 / SJ-DQ-8): the journal edge
-    /// `Dispatched | PresumedDead → Abandoned` **plus** the I-2
+    /// `Dispatched | PresumedDead → Abandoned`, and
+    /// `OutOfView { Dispatched } → OutOfView { Abandoned }`, **plus** the I-2
     /// reference migration — the txid leaves
     /// `sync_state.pending_tx_hashes` (the pending set stays a true
     /// live-work set) and the journal row itself becomes the retained
@@ -611,8 +619,11 @@ impl WalletLedger {
     ///
     /// **Exclusive-guard contract:** must run under the same write guard
     /// that applied `abandon_send` and attempted the save. A row is
-    /// restored only while it is still `Abandoned` or `PresumedDead`, the
-    /// two states this write leaves. A confirm that arrived because the
+    /// restored only while it is still a state this write leaves:
+    /// `Abandoned`, `PresumedDead` (the end step released a sibling), or
+    /// `OutOfView { Abandoned }` (the user abandoned a send the wallet
+    /// cannot see). `OutOfView { Dispatched }` is not this write. A confirm
+    /// that arrived because the
     /// guard was released is left as it is, and its pending reference is
     /// not put back.
     pub fn undo_abandon(&mut self, abandon: AbandonSend) {
@@ -629,7 +640,7 @@ impl WalletLedger {
             let Some(slot) = self.send_journal.rows.get_mut(&key) else {
                 continue;
             };
-            if !matches!(slot.state, SendState::Abandoned | SendState::PresumedDead) {
+            if !abandon_write_left(slot.state) {
                 continue;
             }
             *slot = previous;
@@ -675,7 +686,10 @@ impl WalletLedger {
     /// height. In-flight rows only ([`SendRecord::is_in_flight`](crate::SendRecord::is_in_flight)): a
     /// `Dispatched` or `Abandoned` row with a baseline. A `Dispatched` row
     /// without one is a submit still running in this session, which the
-    /// submit settles.
+    /// submit settles. A row step 3 restored to a locking state in this
+    /// same call is in flight here, so an end date that is already final
+    /// releases it. A row that is still out of view is not in flight, and
+    /// the end date is not evidence about a send the scan could not see.
     ///
     /// The scan is read first. The caller runs this after
     /// [`Self::reconcile_send_journal`], whose confirm edge moves a send the
@@ -722,38 +736,26 @@ impl WalletLedger {
     ///    confirmation (`PresumedDead` was only ever display). First
     ///    observed height wins; baseline is retained for a later reorg
     ///    re-derivation.
-    /// 3. **Evidence-bound release** (refresh-authoritative, C3): a
-    ///    lock-bearing row the ledger says can *never* confirm is
-    ///    released — [`SendJournalBlock::mark_presumed_dead`], so the
-    ///    row drops out of `spend_locks` and out of the watchdog's
-    ///    held projection. Two evidence shapes, both read off the same
-    ///    scan-derived facts:
-    ///    - **Superseded**: a carried input is observed spent by a
-    ///      *different* txid (a same-seed sibling instance spent it, or
-    ///      the user's other device did). This send's key image is
-    ///      already consumed, so it can never be mined.
-    ///    - **Unwitnessable**: the scan has re-reached the row's
-    ///      `dispatched_at_height` — every carried input was funded at
-    ///      or below it, so all of them must have replayed by now — and
-    ///      not one input is in the ledger. A rescan floor raised above
-    ///      the funding blocks put those outputs permanently out of
-    ///      view: their key images can never be re-derived, so the
-    ///      confirm edge in step 2 can never fire.
+    /// 3. **Carried inputs** ([`crate::send_reconcile`]), read once.
+    ///    A lock-bearing row the confirm edge can never reach leaves the
+    ///    held projection. A carried input spent by a *different* txid is
+    ///    evidence ([`SendJournalBlock::mark_presumed_dead`]): this send's
+    ///    key image is consumed, so it can never be mined. No carried
+    ///    input in the ledger, once the scan has passed
+    ///    `dispatched_at_height`, is no evidence
+    ///    ([`SendJournalBlock::mark_out_of_view`]): a rescan floor or a
+    ///    reorg put the coins out of view, and calling the send dead is
+    ///    how its user pays twice. The height guard keeps a
+    ///    wiped-but-still-replaying ledger from reading as "gone."
+    ///    An out-of-view row whose coins the ledger holds again returns
+    ///    to the state it left ([`SendJournalBlock::note_inputs_visible`]).
+    ///    Absence keeps it out of view, with no height guard and no reading
+    ///    of the end date. The forward edge under-fires: a row it cannot
+    ///    refute keeps its lock, because over-firing would drop a live
+    ///    §7.1 self-link defence. A late confirmation still flips the row
+    ///    to `Confirmed` loudly through step 2.
     ///
-    /// Step 3 exists because step 2 is the *only* other exit, and both
-    /// shapes starve it forever (PR-SJ-1b review). It restores the
-    /// ledger-evidence bound the retired per-transfer lock field used to
-    /// carry — `mark_spent` cleared the field, and the old re-derivation
-    /// skipped inputs absent from the ledger — without giving back the
-    /// mid-rescan blindness that motivated the retirement: the height
-    /// guard keeps a wiped-but-still-replaying ledger from reading as
-    /// "gone." Deliberately one-directional and conservative: it
-    /// under-fires (a row it cannot refute keeps its lock and its
-    /// watchdog tracking) because over-firing would drop a live §7.1
-    /// self-link defence. A late confirmation still flips the row to
-    /// `Confirmed` loudly through step 2.
-    ///
-    /// The former step 3 — per-row lock re-derivation *writes* — retired
+    /// A former step — per-row lock re-derivation *writes* — retired
     /// with the `awaiting_confirmation` field at PR-SJ-1b: consumers
     /// derive the lock set on demand from exactly the facts this
     /// reconciler maintains (`SendJournalBlock::spend_locks`), so
@@ -788,9 +790,7 @@ impl WalletLedger {
             }
         }
 
-        for txid in refuted_sends(ledger, send_journal) {
-            send_journal.mark_presumed_dead(&txid);
-        }
+        crate::send_reconcile::apply(ledger, send_journal);
     }
 
     /// Retire the retention record for a tx the daemon *definitely
@@ -919,83 +919,17 @@ impl WalletLedger {
     }
 }
 
-/// The lock-bearing journal rows the scan-derived ledger *refutes* —
-/// step 3 of [`WalletLedger::reconcile_send_journal`], where the two
-/// evidence shapes and the conservatism argument are documented.
-///
-/// A free function rather than a method because it reads the two blocks
-/// under one destructured borrow: the caller already holds
-/// `&LedgerBlock` and `&mut SendJournalBlock` split out of `self`.
-///
-/// One pass over `ledger.transfers` resolves every carried input of
-/// every candidate row, so cost is `O(transfers + live sends × their
-/// inputs)` — the confirm-edge loop above already pays the linear leg.
-fn refuted_sends(ledger: &LedgerBlock, send_journal: &SendJournalBlock) -> Vec<[u8; 32]> {
-    use std::collections::{BTreeMap, BTreeSet};
-
-    let candidates: Vec<(&[u8; 32], &crate::send_journal_block::SendRecord)> = send_journal
-        .rows
-        .iter()
-        .filter(|(_, row)| row.state.locks_carried_inputs() && row.lock_baseline.is_some())
-        .collect();
-    if candidates.is_empty() {
-        return Vec::new();
-    }
-
-    // `gindex → the txid that spent it` for the carried inputs the
-    // candidates care about. Key presence *is* the "input is in the
-    // ledger" fact; the value distinguishes unspent from spent-by-whom.
-    let wanted: BTreeSet<u64> = candidates
-        .iter()
-        .flat_map(|(_, row)| row.inputs.iter().map(|i| i.gindex))
-        .collect();
-    let mut evidence: BTreeMap<u64, Option<[u8; 32]>> = BTreeMap::new();
-    for td in &ledger.transfers {
-        if wanted.contains(&td.global_output_index.to_raw()) {
-            evidence.insert(
-                td.global_output_index.to_raw(),
-                td.spending_tx_hash.as_ref().map(|h| h.to_bytes()),
-            );
-        }
-    }
-
-    candidates
-        .into_iter()
-        .filter(|(txid, row)| {
-            let mut any_input_present = false;
-            for inp in &row.inputs {
-                let Some(spender) = evidence.get(&inp.gindex) else {
-                    continue;
-                };
-                any_input_present = true;
-                if spender.is_some_and(|s| s != **txid) {
-                    return true; // superseded
-                }
+/// States [`WalletLedger::abandon_send`] writes onto a journal row.
+/// A failed save restores a row only while it is still one of these.
+fn abandon_write_left(state: SendState) -> bool {
+    matches!(
+        state,
+        SendState::Abandoned
+            | SendState::PresumedDead
+            | SendState::OutOfView {
+                origin: WatchOrigin::Abandoned,
             }
-            // Unwitnessable. The height guard is what keeps a rescan
-            // that is still replaying from reading as "gone."
-            //
-            // `!any_input_present` is deliberately all-or-nothing, not
-            // per-input. Spend detection is per key image
-            // (`LedgerIndexes::mark_spent`), and step 2's confirm edge
-            // accepts *any* transfer whose `spending_tx_hash` matches
-            // the row — so one surviving input is a complete witness,
-            // and releasing on "some input is gone" would drop a live
-            // §7.1 defence. With one input still present the row always
-            // resolves: our tx confirms and that key image matches; or
-            // it never confirms and the watchdog horizon releases it;
-            // or a foreign tx takes the input and the superseded leg
-            // above fires. The "confirmed below the scan floor" hole
-            // does not exist — a replayed input was funded at or above
-            // the floor, and its spend is necessarily later still, so
-            // the spending block is always inside the scanned range.
-            !any_input_present
-                && ledger
-                    .height()
-                    .is_some_and(|synced| synced >= row.dispatched_at_height)
-        })
-        .map(|(txid, _)| *txid)
-        .collect()
+    )
 }
 
 // ---------------------------------------------------------------------------
@@ -1485,6 +1419,17 @@ mod tests {
         );
     }
 
+    fn at_height(w: &mut WalletLedger, height: u64) {
+        w.ledger.tip = Some(crate::BlockchainTip::new(
+            BlockHeight::from_raw(height),
+            shekyl_types::BlockHash::from_bytes([0x7E; 32]),
+        ));
+    }
+
+    fn out_of_view(origin: WatchOrigin) -> SendState {
+        SendState::OutOfView { origin }
+    }
+
     /// Superseded: a same-seed sibling instance (or the user's other
     /// device) spent a carried input under a *different* txid. This
     /// send's key image is consumed, so no block can ever contain it —
@@ -1523,11 +1468,11 @@ mod tests {
         assert!(w.spend_locks().is_empty(), "the lock is released with it");
     }
 
-    /// Unwitnessable: a rescan floor raised above the funding blocks put
-    /// every carried input permanently out of view. The wallet can no
-    /// longer derive their key images, so it can never observe the
-    /// spend — and it can never re-select them either, so releasing the
-    /// lock gives nothing away.
+    /// Unwitnessable for this scan: a rescan floor raised above the
+    /// funding blocks put every carried input out of view. The wallet
+    /// cannot derive their key images, so it cannot observe the spend,
+    /// and it cannot re-select them, so releasing the lock gives nothing
+    /// away. The coins can come back; the return tests pin that edge.
     #[test]
     fn reconcile_releases_a_send_the_scan_floor_put_out_of_view() {
         let txid = [0x78; 32];
@@ -1551,14 +1496,246 @@ mod tests {
             .spend_locks()
             .contains(shekyl_types::GlobalOutputIndex::from_raw(0x11)));
 
-        // Past it, with nothing replayed: the inputs are not coming back.
+        // Past it, with nothing replayed: the wallet cannot see the coins.
         w.ledger.tip = Some(crate::BlockchainTip::new(
             shekyl_types::BlockHeight::from_raw(30),
             shekyl_types::BlockHash::from_bytes([0x7E; 32]),
         ));
         w.reconcile_send_journal(None);
-        assert_eq!(w.send_journal.rows[&txid].state, SendState::PresumedDead);
+        assert_eq!(
+            w.send_journal.rows[&txid].state,
+            out_of_view(WatchOrigin::Dispatched),
+            "no evidence the send failed: it is unwatched, not presumed dead"
+        );
+        assert_eq!(w.send_journal.rows[&txid].lock_baseline, None);
         assert!(w.spend_locks().is_empty());
+
+        // The end date does not turn "cannot see" into "did not happen".
+        let rule = SendEndRule {
+            max_age: BlockCount::from_raw(1),
+            max_reorg_depth: BlockCount::from_raw(1),
+        };
+        w.ledger.tip = Some(crate::BlockchainTip::new(
+            shekyl_types::BlockHeight::from_raw(500),
+            shekyl_types::BlockHash::from_bytes([0x7E; 32]),
+        ));
+        w.reconcile_after_scan_merge(None, rule);
+        assert_eq!(
+            w.send_journal.rows[&txid].state,
+            out_of_view(WatchOrigin::Dispatched)
+        );
+    }
+
+    /// An unwatched send the scan later sees spent by its own transaction
+    /// is confirmed: `OutOfView` was never an answer. Red edit: have the
+    /// confirm edge skip `OutOfView` rows, and a payment the chain holds
+    /// reads as unknown for good.
+    #[test]
+    fn an_unwatched_send_the_scan_sees_spent_is_confirmed() {
+        let txid = [0x7C; 32];
+        let mut w = WalletLedger::empty();
+        dispatched_row(&mut w, txid, 0x11);
+        w.ledger.tip = Some(crate::BlockchainTip::new(
+            shekyl_types::BlockHeight::from_raw(30),
+            shekyl_types::BlockHash::from_bytes([0x7E; 32]),
+        ));
+        w.reconcile_send_journal(None);
+        assert_eq!(
+            w.send_journal.rows[&txid].state,
+            out_of_view(WatchOrigin::Dispatched)
+        );
+
+        // A rescan from below the funding block brings the coin back,
+        // with the spend the chain holds.
+        let mut coin = mk_transfer(0x11, 10);
+        coin.spent = true;
+        coin.spent_height = Some(shekyl_types::BlockHeight::from_raw(28));
+        coin.spending_tx_hash = Some(shekyl_types::TxHash::from_bytes(txid));
+        w.ledger.transfers.push(coin);
+        w.reconcile_send_journal(None);
+        assert_eq!(
+            w.send_journal.rows[&txid].state,
+            SendState::Confirmed {
+                height: shekyl_types::BlockHeight::from_raw(28)
+            }
+        );
+    }
+
+    /// A send that is both past its end date and out of view is unwatched:
+    /// the journal's step 3 runs before the end step, and the end step
+    /// reads in-flight rows only. Red edit: call `end_final_sends` before
+    /// `reconcile_send_journal` in `reconcile_after_scan_merge`, and the
+    /// row is `PresumedDead`.
+    #[test]
+    fn a_send_out_of_view_and_past_its_end_is_unwatched() {
+        let txid = [0x7A; 32];
+        let mut w = WalletLedger::empty();
+        dispatched_row(&mut w, txid, 0x11);
+        w.ledger.tip = Some(crate::BlockchainTip::new(
+            shekyl_types::BlockHeight::from_raw(500),
+            shekyl_types::BlockHash::from_bytes([0x7E; 32]),
+        ));
+        let rule = SendEndRule {
+            max_age: BlockCount::from_raw(1),
+            max_reorg_depth: BlockCount::from_raw(1),
+        };
+        assert!(w.send_journal.rows[&txid].end_is_final(BlockHeight::from_raw(500), rule));
+        w.reconcile_after_scan_merge(None, rule);
+        assert_eq!(
+            w.send_journal.rows[&txid].state,
+            out_of_view(WatchOrigin::Dispatched)
+        );
+    }
+
+    /// Coins that return unspent, before the end date, put the send back
+    /// in flight. The accepting baseline was cleared with the view and is
+    /// not stored anywhere else, so the lock is the dispatch height. Red
+    /// edit: leave the row out of view, and a payment the wallet can see
+    /// again stays "ask the recipient".
+    #[test]
+    fn coins_that_return_unspent_reenter_the_send() {
+        let txid = [0x81; 32];
+        let mut w = WalletLedger::empty();
+        dispatched_row(&mut w, txid, 0x11);
+        at_height(&mut w, 30);
+        w.reconcile_send_journal(None);
+        assert_eq!(
+            w.send_journal.rows[&txid].state,
+            out_of_view(WatchOrigin::Dispatched)
+        );
+
+        w.ledger.transfers.push(mk_transfer(0x11, 10));
+        w.reconcile_send_journal(None);
+        assert_eq!(w.send_journal.rows[&txid].state, SendState::Dispatched);
+        assert_eq!(
+            w.send_journal.rows[&txid].lock_baseline,
+            Some(w.send_journal.rows[&txid].dispatched_at_height.to_raw()),
+            "restamped at dispatch height"
+        );
+        assert!(w
+            .spend_locks()
+            .contains(shekyl_types::GlobalOutputIndex::from_raw(0x11)));
+    }
+
+    /// The same return after the end date is evidence: the coins are
+    /// visible and unspent, and no block can include the bytes. The end
+    /// step runs after the return. Red edit: skip the end step for a row
+    /// this pass restored, and the send sits in flight past its end.
+    #[test]
+    fn coins_that_return_after_the_end_date_are_presumed_dead() {
+        let txid = [0x82; 32];
+        let mut w = WalletLedger::empty();
+        dispatched_row(&mut w, txid, 0x11);
+        at_height(&mut w, 30);
+        w.reconcile_send_journal(None);
+        w.ledger.transfers.push(mk_transfer(0x11, 10));
+        at_height(&mut w, 500);
+        let rule = SendEndRule {
+            max_age: BlockCount::from_raw(1),
+            max_reorg_depth: BlockCount::from_raw(1),
+        };
+        w.reconcile_after_scan_merge(None, rule);
+        assert_eq!(w.send_journal.rows[&txid].state, SendState::PresumedDead);
+        assert_eq!(w.send_journal.rows[&txid].lock_baseline, None);
+    }
+
+    /// Coins that return already spent by another transaction are evidence.
+    /// The confirm edge does not match the foreign id. Red edit: restore
+    /// `Dispatched`, and the wallet waits on a key image already consumed.
+    #[test]
+    fn coins_that_return_spent_by_another_send_are_presumed_dead() {
+        let txid = [0x83; 32];
+        let mut w = WalletLedger::empty();
+        dispatched_row(&mut w, txid, 0x11);
+        at_height(&mut w, 30);
+        w.reconcile_send_journal(None);
+
+        let mut coin = mk_transfer(0x11, 10);
+        coin.spent = true;
+        coin.spent_height = Some(BlockHeight::from_raw(28));
+        coin.spending_tx_hash = Some(shekyl_types::TxHash::from_bytes([0xAB; 32]));
+        w.ledger.transfers.push(coin);
+        w.reconcile_send_journal(None);
+        assert_eq!(w.send_journal.rows[&txid].state, SendState::PresumedDead);
+        assert_eq!(w.send_journal.rows[&txid].lock_baseline, None);
+    }
+
+    /// Abandon, then the coins leave: the user's decision is the origin,
+    /// and the wire is unwatched until the coins return. Unspent coins
+    /// restore `Abandoned` and the lock. Past the end date the lock
+    /// releases and the state stays the user's. Red edit: store bare
+    /// `Abandoned` when the coins leave, and the list says the user gave
+    /// up a send the wallet can no longer judge.
+    #[test]
+    fn an_abandoned_send_leaves_view_and_returns() {
+        let txid = [0x84; 32];
+        let mut w = WalletLedger::empty();
+        dispatched_row(&mut w, txid, 0x11);
+        at_height(&mut w, 30);
+        let abandoned = w.abandon_send(&txid, holding_rule());
+        assert!(matches!(abandoned.edge, AbandonEdge::Applied { .. }));
+        assert_eq!(w.send_journal.rows[&txid].state, SendState::Abandoned);
+        assert_eq!(w.send_journal.rows[&txid].lock_baseline, Some(25));
+
+        w.reconcile_send_journal(None);
+        assert_eq!(
+            w.send_journal.rows[&txid].state,
+            out_of_view(WatchOrigin::Abandoned)
+        );
+        assert_eq!(w.send_journal.rows[&txid].lock_baseline, None);
+
+        let ended = SendEndRule {
+            max_age: BlockCount::from_raw(1),
+            max_reorg_depth: BlockCount::from_raw(1),
+        };
+        at_height(&mut w, 500);
+        w.reconcile_after_scan_merge(None, ended);
+        assert_eq!(
+            w.send_journal.rows[&txid].state,
+            out_of_view(WatchOrigin::Abandoned),
+            "the end date is not evidence while the coins are unseen"
+        );
+
+        w.ledger.transfers.push(mk_transfer(0x11, 10));
+        at_height(&mut w, 30);
+        w.reconcile_send_journal(None);
+        assert_eq!(w.send_journal.rows[&txid].state, SendState::Abandoned);
+        assert_eq!(w.send_journal.rows[&txid].lock_baseline, Some(20));
+
+        at_height(&mut w, 500);
+        w.reconcile_after_scan_merge(None, ended);
+        assert_eq!(w.send_journal.rows[&txid].state, SendState::Abandoned);
+        assert_eq!(
+            w.send_journal.rows[&txid].lock_baseline, None,
+            "the end date releases the lock and keeps the user's word"
+        );
+    }
+
+    /// An out-of-view row that carries no inputs claims nothing a later
+    /// scan can return.
+    #[test]
+    fn an_unwatched_send_with_no_inputs_stays_unwatched() {
+        let txid = [0x85; 32];
+        let mut w = WalletLedger::empty();
+        dispatched_row(&mut w, txid, 0x11);
+        w.send_journal
+            .rows
+            .get_mut(&txid)
+            .expect("planted")
+            .inputs
+            .clear();
+        at_height(&mut w, 30);
+        w.reconcile_send_journal(None);
+        assert_eq!(
+            w.send_journal.rows[&txid].state,
+            out_of_view(WatchOrigin::Dispatched)
+        );
+        w.ledger.transfers.push(mk_transfer(0x11, 10));
+        w.reconcile_send_journal(None);
+        assert_eq!(
+            w.send_journal.rows[&txid].state,
+            out_of_view(WatchOrigin::Dispatched)
+        );
     }
 
     /// A live in-flight send is untouched: its input is present and
@@ -1587,7 +1764,7 @@ mod tests {
 
     /// One surviving carried input is a complete witness, so a
     /// partially-replayed row is **not** released — even though some of
-    /// its inputs are permanently out of view.
+    /// its inputs are not in this ledger.
     ///
     /// This is the control for the tempting per-input rewrite of the
     /// unwitnessable predicate ("some input is gone ⇒ release"). Spend
@@ -1642,17 +1819,21 @@ mod tests {
         );
     }
 
-    /// An `Abandoned` row loses its lock to the same evidence but keeps
+    /// An `Abandoned` row loses its lock to a foreign spend but keeps
     /// its user-authored state — the user said "give up on this," not
-    /// "presume it dead."
+    /// "presume it dead." Coins the ledger does not hold are the other
+    /// edge: the decision becomes the origin
+    /// (`an_abandoned_send_leaves_view_and_returns`).
     #[test]
     fn reconcile_release_preserves_the_user_authored_abandon() {
         let txid = [0x7A; 32];
         let mut w = WalletLedger::empty();
-        w.ledger.tip = Some(crate::BlockchainTip::new(
-            shekyl_types::BlockHeight::from_raw(30),
-            shekyl_types::BlockHash::from_bytes([0x7E; 32]),
-        ));
+        let mut coin = mk_transfer(0x11, 10);
+        coin.spent = true;
+        coin.spent_height = Some(BlockHeight::from_raw(28));
+        coin.spending_tx_hash = Some(shekyl_types::TxHash::from_bytes([0xAB; 32]));
+        w.ledger.transfers.push(coin);
+        at_height(&mut w, 30);
         dispatched_row(&mut w, txid, 0x11);
         w.send_journal.rows.get_mut(&txid).unwrap().state = SendState::Abandoned;
 
