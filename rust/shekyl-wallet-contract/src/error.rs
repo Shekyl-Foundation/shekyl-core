@@ -2058,8 +2058,10 @@ impl WalletRpcError {
     #[must_use]
     pub fn from_rescan_failure_after_reset(err: &RefreshError) -> Self {
         match err {
-            // The wallet's ledger owner stopped: its session ended (`-29006`).
-            RefreshError::LedgerStopped(_) => Self::WalletSessionEnded,
+            // The ledger owner or the key owner stopped: the session ended (`-29006`).
+            RefreshError::LedgerStopped(_) | RefreshError::KeyOwnerStopped(_) => {
+                Self::WalletSessionEnded
+            }
             // Start-only refusals — unreachable on the join path. Preserve
             // their codes if they appear rather than inventing a third story.
             // And a tree built on another chain, which finishing the rescan
@@ -2162,8 +2164,10 @@ impl WalletRpcError {
     #[must_use]
     pub fn from_refresh_failure(err: &RefreshError) -> Self {
         match err {
-            // The wallet's ledger owner stopped: its session ended (`-29006`).
-            RefreshError::LedgerStopped(_) => Self::WalletSessionEnded,
+            // The ledger owner or the key owner stopped: the session ended (`-29006`).
+            RefreshError::LedgerStopped(_) | RefreshError::KeyOwnerStopped(_) => {
+                Self::WalletSessionEnded
+            }
             // The sync leg is the only scanner, so a second claim of its slot
             // is an embedder's defect, not a state a client can remedy
             // (`-29200` is retired).
@@ -3908,6 +3912,32 @@ mod tests {
         let data = err.data().expect("structured depth");
         assert_eq!(data["breach"], "record_ended");
         assert_eq!(data["history_cleared"], true);
+    }
+
+    /// A scan whose merge found the key owner stopped ended with the
+    /// session, as one that found the ledger owner stopped did: both are
+    /// `-29006`, on the refresh path and after a rescan's reset.
+    #[test]
+    fn a_stopped_owner_during_a_merge_ends_the_session() {
+        let stopped = || {
+            [
+                RefreshError::KeyOwnerStopped(shekyl_engine_core::KeyOwnerStopped),
+                RefreshError::LedgerStopped(shekyl_engine_core::LedgerStopped),
+            ]
+        };
+        for err in stopped() {
+            let shown = format!("{err}");
+            assert_eq!(
+                WalletRpcError::from_rescan_failure_after_reset(&err).code(),
+                WalletRpcErrorCode::WalletSessionEnded,
+                "after a reset: {shown}"
+            );
+            assert_eq!(
+                WalletRpcError::from(err).code(),
+                WalletRpcErrorCode::WalletSessionEnded,
+                "{shown}"
+            );
+        }
     }
 
     /// Durability is the axis, not the failure subclass: ConcurrentMutation

@@ -236,7 +236,7 @@ n/a = lens does not apply (documented exemption); — = not yet audited
 | `RefreshEngine` | ✓ | ✓ | ✓ | ✓ (trait-level 5-checkpoint + per-method I/P) | ✓ | ✓ | ✓ (unit-variant pin) | **conformant / exceeds** |
 | `PendingTxEngine` | ✓ | ✓ | ✓ (documented absence) | ✓ 5/5² | ✓ | ✓ | —³ | **conformant** |
 | `PersistenceEngine` | ✓⁴ | ✓⁴ | ✓ | ✓ 6/6 | ✓⁵ | ✓⁶ | —³ | **conformant** |
-| `KeyEngine` | ✓ | ✓ | ✓ | ✓ 4/4⁷ | ✓ | ✓ | — | **conformant** |
+| `KeyEngine` | ✓ | ✓ | ✓ | ✓ 2/2⁷ | ✓ | ✓ | — | **conformant** |
 | `EconomicsEngine` | — | — | — | — | — | — | — | **not yet extracted⁸** |
 
 1. `LedgerEngine` returns pre-existing aggregates (`BalanceSummary`,
@@ -281,16 +281,15 @@ n/a = lens does not apply (documented exemption); — = not yet audited
    poisoning, since the implementor routes through
    `shekyl_engine_prefs::save_prefs` and never acquires the
    `WalletFile` mutex.
-7. `KeyEngine` is declared (`traits/mod.rs`) but **still not
-   re-exported**, pending its M3c+ consumers — the conformance flip is
-   to the documentation surface, not the visibility. Its four methods
-   now carry `# Panics`: `account_public_address` does not panic
-   (lockless cached borrow); `derive_subaddress` / `try_claim_output`
-   panic on `RwLock` poisoning (sync-infallible-on-poison by design);
-   `sign_transaction` is the M3a stub (returns
-   `SignTransactionTraitSurfaceIncomplete`, does not panic), with its
-   cancellation class reconciled to **a** to match §4 plus a PR-5
-   reversion-clause forward note.
+7. `KeyEngine` has two methods (`traits/key.rs`).
+   `account_public_address` does not panic: it returns the address
+   cached at construction. `sign_transaction` recomputes each input's
+   handle from the view secret and the output's position, refuses a
+   mismatch, and rebuilds spend material from the ciphertext. It does
+   not resolve a handle table. `derive_subaddress` is not on the trait
+   (end-state 1, `SUBADDRESS_UNDER_PQC.md`). `try_claim_output` is not
+   on it either (`OW-F6`). Signing's cancellation class is **a**: the
+   body returns signature material and changes no wallet state.
 8. The `EconomicsEngine` *trait surface* is not yet a file under
    `traits/` on `dev`. PR7 landed the C2c `get_block_reward` consensus
    cutover (C++ ESF → Rust FFI), not the trait extraction. Audit
