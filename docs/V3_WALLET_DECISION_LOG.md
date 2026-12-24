@@ -97,6 +97,13 @@ A link at one of the wallet's file names is refused, not followed. A
 wallet whose `.curvetree` or `.pstore` was moved elsewhere and linked back
 no longer opens until the file is put in the wallet's folder.
 
+The keys file is first. An open makes it private, and refuses a link at
+its name, before the keys-file lock opens it, and the lock's own open
+refuses a link put there since. So a keys file its owner cannot write and
+others can read (mode `0444`, as a copy from read-only media arrives) is
+tightened and opens, and a link at the keys file's name is never
+followed, locked or read. The other files are tightened under that lock.
+
 ---
 
 ## 2026-12-09 — Staking is one verb; `stake_in` is REJECTED

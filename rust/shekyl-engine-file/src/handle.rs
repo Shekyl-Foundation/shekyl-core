@@ -550,6 +550,9 @@ impl WalletFile {
         let pending_path = pending_post_path_from(base_path);
         let outcomes_path = staking_outcomes_path_from(base_path);
 
+        // Before the lock opens the keys file: it is this account's alone,
+        // and a link at its name is refused, not followed.
+        crate::family::keep_keys_file_private(base_path)?;
         // One handle: the read goes through the handle that holds the lock.
         // On Windows the lock is mandatory for the locked byte, so a
         // `std::fs::read(&keys_path)` here — a second handle — failed every
@@ -1676,6 +1679,78 @@ mod tests {
         std::fs::remove_file(&link).expect("remove the link");
         WalletFile::open(&base, b"pw", TEST_NETWORK, SafetyOverrides::none())
             .expect("the refusal held no lock");
+    }
+
+    /// A keys file other accounts can read and its owner cannot write (a
+    /// copy from read-only media arrives so) is made private before the
+    /// lock opens it for writing, and the wallet opens. Red edit: drop the
+    /// `keep_keys_file_private` call from `open`, and the open fails at the
+    /// lock with the file still mode `0444`.
+    #[cfg(unix)]
+    #[test]
+    fn an_open_tightens_a_keys_file_its_owner_cannot_write() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().join("x.wallet");
+        let fx = Fixture::new();
+        let cap = fx.capability();
+        let ledger = WalletLedger::empty();
+        let params = make_params(&fx, &base, b"pw", &ledger, &cap);
+        drop(WalletFile::create(&params).expect("create"));
+        let keys = keys_path_from(&base);
+        std::fs::set_permissions(&keys, std::fs::Permissions::from_mode(0o444)).expect("chmod");
+
+        WalletFile::open(&base, b"pw", TEST_NETWORK, SafetyOverrides::none()).expect("open");
+
+        assert_eq!(mode_of(&keys), 0o600);
+    }
+
+    /// A link at the keys file's name is refused as the keys file before
+    /// anything opens it. The file it points to is held locked here, as a
+    /// wallet open elsewhere holds its keys file: an open that followed the
+    /// link would answer that the wallet is open already. A link that
+    /// points nowhere is the same refusal, not a missing file. Red edit:
+    /// drop the `keep_keys_file_private` call from `open` and the
+    /// `refuse_link` from the lock's open, and the first open answers
+    /// `AlreadyLocked` and the second an I/O error.
+    #[cfg(unix)]
+    #[test]
+    fn an_open_refuses_a_link_at_the_keys_name_and_never_follows_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().join("x.wallet");
+        let fx = Fixture::new();
+        let cap = fx.capability();
+        let ledger = WalletLedger::empty();
+        let params = make_params(&fx, &base, b"pw", &ledger, &cap);
+        drop(WalletFile::create(&params).expect("create"));
+        let keys = keys_path_from(&base);
+        let elsewhere = dir.path().join("elsewhere.keys");
+        // A copy, so no rename is needed: the name then becomes the link.
+        std::fs::copy(&keys, &elsewhere).expect("copy");
+        std::fs::remove_file(&keys).expect("remove");
+        std::os::unix::fs::symlink(&elsewhere, &keys).expect("a link");
+        let held = KeysFileLock::acquire(&elsewhere).expect("the target, locked");
+
+        for target in ["a locked file", "nothing"] {
+            let refused = WalletFile::open(&base, b"pw", TEST_NETWORK, SafetyOverrides::none())
+                .map(drop)
+                .expect_err("a link is refused");
+            assert!(
+                matches!(
+                    refused,
+                    WalletFileError::NotPrivate {
+                        file: crate::FamilyFile::Keys,
+                        cause: shekyl_os_account::private_file::KeepError::NotPlain,
+                    }
+                ),
+                "a link to {target}: {refused:?}"
+            );
+            // The second pass: the same link, now pointing nowhere.
+            if elsewhere.exists() {
+                std::fs::remove_file(&elsewhere).expect("remove the target");
+            }
+        }
+        drop(held);
     }
 
     /// A new wallet's name can have files under it already, an earlier

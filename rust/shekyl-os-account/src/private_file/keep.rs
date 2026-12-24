@@ -189,6 +189,25 @@ fn judge(was: u32, mine: bool, changed: std::io::Result<u32>) -> Result<Kept, Ke
     }
 }
 
+/// Make an open refuse a link at its name.
+///
+/// On Unix the open gets `O_NOFOLLOW`, so a name that is a link fails at
+/// the open and what it points to is never opened, locked or read. It is
+/// for an open made after [`keep_private`] has passed the name: a link put
+/// there in between is refused as the first look would have refused it.
+/// The flag replaces any custom flags the options already carry.
+///
+/// On other systems the options are unchanged: a private file's protection
+/// there is its folder's.
+pub fn refuse_link(options: &mut std::fs::OpenOptions) -> &mut std::fs::OpenOptions {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW);
+    }
+    options
+}
+
 /// On this system a private file's protection is its folder's, so there is
 /// no mode to tighten.
 ///
@@ -246,6 +265,25 @@ mod tests {
             assert_eq!(keep_private(&path).expect("kept"), Kept::AlreadyPrivate);
             assert_eq!(mode(&path), private);
         }
+    }
+
+    /// An open made through [`refuse_link`] fails on a link and opens the
+    /// file itself. Red edit: leave the options as they came, and the link
+    /// is followed.
+    #[test]
+    fn an_open_that_refuses_a_link_opens_only_the_file_itself() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let target = file_with_mode(dir.path(), "target", 0o600);
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink(&target, &link).expect("a link");
+        let open = |path: &Path| {
+            let mut options = std::fs::OpenOptions::new();
+            options.read(true).write(true);
+            refuse_link(&mut options).open(path)
+        };
+
+        assert!(open(&target).is_ok());
+        assert!(open(&link).is_err(), "a link is not followed");
     }
 
     /// A directory is refused and keeps its mode: a directory another

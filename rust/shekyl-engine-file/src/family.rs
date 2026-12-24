@@ -38,6 +38,15 @@
 //! the wallet's name, is tightened the same way; one that cannot be is
 //! logged and left, because the wallet never reads it.
 //!
+//! # The keys file first
+//!
+//! An open locks the keys file before it reads anything, and the lock
+//! opens that file for reading and writing. So the keys file is made
+//! private on its own, before the lock ([`keep_keys_file_private`]), and
+//! the lock's open refuses a link: a keys file its owner cannot write is
+//! tightened and then opens, and a link at its name is never followed.
+//! Every other file is tightened under the lock.
+//!
 //! # A volume that keeps no modes
 //!
 //! A FAT or exFAT drive, and some network mounts, give every file the mode
@@ -158,6 +167,52 @@ fn member(base_name: &OsStr, name: &OsStr) -> Option<Member> {
     Some(FamilyFile::of_suffix(rest).map_or(Member::Beside, Member::Known))
 }
 
+/// Say that a file other accounts could read was tightened. Tightening
+/// does not undo an earlier read, so it is never silent.
+fn say_tightened(kind: &str, was: u32) {
+    tracing::warn!(
+        file = kind,
+        was = format_args!("{was:04o}"),
+        "a wallet file other accounts on this computer could read is now this \
+         account's alone; what it held may already have been read"
+    );
+}
+
+/// Make the keys file of the wallet at `base` its owner's alone, before
+/// anything opens it.
+///
+/// An open calls it first, ahead of the keys-file lock. The lock opens the
+/// keys file for reading and writing, so without this a keys file its
+/// owner cannot write but others can read (mode `0444`, as a copy from
+/// read-only media is) would fail at the lock and stay readable, and a
+/// link at the keys file's name would be followed, locked and read before
+/// [`keep_family_private`] refused it. Two opens racing here make the same
+/// change, so it needs no lock.
+///
+/// A keys file that is not there is not this function's to report: the
+/// lock's open says so.
+///
+/// # Errors
+///
+/// [`WalletFileError::NotPrivate`] naming [`FamilyFile::Keys`] when the
+/// keys file cannot be made private.
+pub(crate) fn keep_keys_file_private(base: &Path) -> Result<(), WalletFileError> {
+    match keep_private(&crate::paths::keys_path_from(base)) {
+        Ok(Kept::Tightened { was }) => say_tightened(FamilyFile::Keys.name(), was),
+        // A mode that did not take is said once for the wallet, by the
+        // sweep that follows.
+        Ok(Kept::AlreadyPrivate | Kept::FolderProtected | Kept::ModeNotTaken { .. }) => {}
+        Err(KeepError::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(cause) => {
+            return Err(WalletFileError::NotPrivate {
+                file: FamilyFile::Keys,
+                cause,
+            })
+        }
+    }
+    Ok(())
+}
+
 /// Make every file of the wallet at `base` its owner's alone.
 ///
 /// An open calls it with the keys-file lock held, so no other process is
@@ -196,12 +251,7 @@ pub(crate) fn keep_family_private(base: &Path) -> Result<(), WalletFileError> {
         };
         match keep_private(&entry.path()) {
             Ok(Kept::AlreadyPrivate | Kept::FolderProtected) => {}
-            Ok(Kept::Tightened { was }) => tracing::warn!(
-                file = kind,
-                was = format_args!("{was:04o}"),
-                "a wallet file other accounts on this computer could read is now this \
-                 account's alone; what it held may already have been read"
-            ),
+            Ok(Kept::Tightened { was }) => say_tightened(kind, was),
             Ok(Kept::ModeNotTaken { .. }) => not_taken += 1,
             // A staged file its writer removed since the listing.
             Err(KeepError::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => {}
