@@ -102,6 +102,8 @@ Rust
 - [`47-gate-subject-assertion`](.cursor/rules/47-gate-subject-assertion.mdc) — a gate must assert its own subject exists; absence of signal is first evidence the subject is absent
 - [`43-absence-is-not-a-value`](.cursor/rules/43-absence-is-not-a-value.mdc) — zero is a value; "no result" is `None` / `null`, never an in-band sentinel
   - core part: [`143-absence-is-not-a-value-core`](.cursor/rules/143-absence-is-not-a-value-core.mdc) — the required-nullable reply wrapper and the sentinel record
+- [`48-one-owner-per-fact`](.cursor/rules/48-one-owner-per-fact.mdc) — every persisted field is the chain, a view of it, a record of the program's own, or a secret, and has one owner; programs follow the daemon and do not sync with each other
+  - core part: [`148-one-owner-per-fact-core`](.cursor/rules/148-one-owner-per-fact-core.mdc) — the inventory of every persisted block, its gate, and the tests that rebuild each view
 - [`93-legacy-symbol-migration`](.cursor/rules/93-legacy-symbol-migration.mdc) — never introduce a `MONERO_*` identifier; frozen domain separators stay
 
 Cryptography & secrets
