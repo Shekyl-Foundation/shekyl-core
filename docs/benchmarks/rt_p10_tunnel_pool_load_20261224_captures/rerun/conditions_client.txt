@@ -1,0 +1,80 @@
+== begin_dry1 2026-12-24T10:25:17.958220604Z epoch_ns 1798107917961012511
+loadavg 0.00 2.13 3.26 1/273 2794413
+nproc 16
+descriptor_limit_hard 524288 driver 65536
+clk_tck 100
+chrony
+~/rt-p10/scripts/client.sh: line 287: chronyc: command not found
+       Server: 24.63.87.46 (3.debian.pool.ntp.org)
+Poll interval: 34min 8s (min: 32s; max 34min 8s)
+         Leap: normal
+      Version: 4
+      Stratum: 2
+    Reference: A0A4D10
+    Precision: 1us (-22)
+Root distance: 289us (max: 5s)
+       Offset: +2.760ms
+        Delay: 31.888ms
+       Jitter: 4.340ms
+ Packet count: 1610
+    Frequency: +5.710ppm
+== end_dry1 2026-12-24T10:35:31.204090526Z epoch_ns 1798108531206654485
+loadavg 0.52 3.77 4.37 1/275 2794919
+nproc 16
+descriptor_limit_hard 524288 driver 65536
+clk_tck 100
+chrony
+~/rt-p10/scripts/client.sh: line 287: chronyc: command not found
+       Server: 24.63.87.46 (3.debian.pool.ntp.org)
+Poll interval: 34min 8s (min: 32s; max 34min 8s)
+         Leap: normal
+      Version: 4
+      Stratum: 2
+    Reference: A0A4D10
+    Precision: 1us (-22)
+Root distance: 289us (max: 5s)
+       Offset: +2.760ms
+        Delay: 31.888ms
+       Jitter: 4.340ms
+ Packet count: 1610
+    Frequency: +5.710ppm
+== begin_1 2026-12-24T10:35:44.521639994Z epoch_ns 1798108544524604264
+loadavg 0.62 3.63 4.32 1/277 2794983
+nproc 16
+descriptor_limit_hard 524288 driver 65536
+clk_tck 100
+chrony
+~/rt-p10/scripts/client.sh: line 287: chronyc: command not found
+       Server: 24.63.87.46 (3.debian.pool.ntp.org)
+Poll interval: 34min 8s (min: 32s; max 34min 8s)
+         Leap: normal
+      Version: 4
+      Stratum: 2
+    Reference: A0A4D10
+    Precision: 1us (-22)
+Root distance: 289us (max: 5s)
+       Offset: +2.760ms
+        Delay: 31.888ms
+       Jitter: 4.340ms
+ Packet count: 1610
+    Frequency: +5.710ppm
+== end_1 2026-12-24T11:54:11.327755849Z epoch_ns 1798113251330292464
+loadavg 0.72 0.61 0.50 1/278 2798204
+nproc 16
+descriptor_limit_hard 524288 driver 65536
+clk_tck 100
+chrony
+~/rt-p10/scripts/client.sh: line 287: chronyc: command not found
+       Server: 24.63.87.46 (3.debian.pool.ntp.org)
+Poll interval: 34min 8s (min: 32s; max 34min 8s)
+         Leap: normal
+      Version: 4
+      Stratum: 2
+    Reference: A0A4D10
+    Precision: 1us (-22)
+Root distance: 213us (max: 5s)
+       Offset: -1.628ms
+        Delay: 37.603ms
+       Jitter: 2.859ms
+ Packet count: 1613
+    Frequency: +4.052ppm

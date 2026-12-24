@@ -1,9 +1,10 @@
 # `RT-P10`: the tunnel's pool under load, against the floor device. Registration of 2026-12-11
 
-**State of this record: the handshake cell's result is entered (2026-12-24,
-at `531dbe7b40`). The load series run with it is set aside for a fault in
-the load driver, and the run registered after it, at the end of this
-record, has no result entered yet.** Results are added
+**State of this record: run 2026-12-24, and the results are entered.** The
+handshake cell was read at `531dbe7b40`. The load series was read at
+`21a3e847e5`, after a fault in the load driver set the first two attempts
+aside; that fault and the amendment that followed are at the end of this
+record. Results are added
 under "Results"; "Registered before the run" is not edited afterwards. An
 amendment made before any registered result is read is dated and says
 what changed.
@@ -483,33 +484,41 @@ its cause, the cause is fixed, and the second runs under the same lines.
 
 ## Results (2026-12-24)
 
-**Subject and hosts.** `531dbe7b40`, the commit carrying the 2026-12-24
-amendment, on the v2 channel. The floor device is a Raspberry Pi 4
+**What was run.** The handshake cell, once, at `531dbe7b40`. Two attempts
+at the load series at the same commit, both set aside for a fault in the
+load driver ("The first two attempts, and the driver's fault", below). The
+load series again at `21a3e847e5`, the commit carrying the amendment that
+fixed the driver: one dry run and one registered attempt, 10:42Z to
+11:54Z. That attempt is the one read here. No gate voided any of its
+steps, so no second attempt was made.
+
+**Subject and hosts.** Both commits are on the v2 channel. Between them
+the daemon's handshake charge went from 2,163.8 to 2,418.3 µs, which is
+the cell's result below, and the driver was fixed; nothing else the daemon
+or the tunnel is built from differs. The floor
+device is a Raspberry Pi 4
 Model B Rev 1.4 (8 GB, kernel 6.8.0-1068-raspi, rustc 1.97.1), with no
 other work on it. The client host is a 16-core build VM (Xeon E5-4650 v4,
-32 GB, kernel 6.12.117). The daemon and the load driver for the floor
+32 GB, kernel 6.12.117), with no other work on it during the attempt read
+here. The daemon and the load driver for the floor
 device were cross-built on the client host from a clone of the subject;
 the handshake harness was built on the floor device.
 Captures: [`rt_p10_tunnel_pool_load_20261224_captures/`](rt_p10_tunnel_pool_load_20261224_captures/),
-each attempt's directory as `run.tar.xz` beside its summary, and
+where `rerun/` is the attempt read here (`run.tar.xz`, its summary, both
+hosts' conditions and step logs) and `rerun_dry/` its dry run, and
 [`rt_p6_mac1_stranger_20261224_captures/`](rt_p6_mac1_stranger_20261224_captures/).
 
 **Conditions.** The under-voltage alarm read 0 at every sample of every
-step: no step is void, in the dry run or in either attempt. The floor
-device's temperature was 66 to 75 °C at each attempt's start and end, its
-load average under 0.2 at each start, its governor `ondemand`. The
-forwarders' median connect to the daemon, the line's round trip, was
-0.464 ms in attempt 1 and 0.493 ms in attempt 2.
+step. The floor device's temperature was 67 °C at the attempt's start and
+75 °C at its end, its load average 0.13 at the start, its governor
+`ondemand`, its testnet daemon not running. The client host's busiest
+second was 20.8 % of its cores. The forwarders' median connect to the
+daemon, the line's round trip, was 0.536 ms.
 
-**Two registered attempts were made, and the second is the one read.**
-Attempt 1 (05:27Z to 06:38Z) was not void by any gate, but the client
-host was not quiet: another lane's test run was on it through the dry run
-and the whole attempt, by mistake. Its busy share reached 97 % of the
-cores in single seconds, and the load driver fell up to 122 ms behind its
-schedule. Line 1 in arm L could not be counted for that reason. The cause
-was removed and attempt 2 (07:44Z to 08:56Z) ran on a client host whose
-busiest second was 17 %. Both attempts are in the captures, and both
-read the same on every line that counted in both.
+**The driver held its schedule.** In the read windows of all 26 load
+steps, 340,560 requests, the driver called `connect` at most 6.6 ms after
+a request's scheduled time, against the gate's 20 ms. No request waited
+one second in `connect`, at any rate.
 
 ### The handshake cell
 
@@ -537,7 +546,7 @@ then admits 103 handshakes a second and 103 at once, where it admitted
 `handshake_daemon_cpu_ns` is current on this capture.
 
 **A diagnostic, not a registered cell, says the rise is the device and
-not the compiler.** After the load series, on the same device and core,
+not the compiler.** After the first two load attempts, on the same device and core,
 each run 10,000 handshakes at 99.9 % of the top clock
 (`rt_p6_mac1_stranger_20261224_captures/diagnostic/`):
 
@@ -555,32 +564,36 @@ expectation, that an idle device reads no higher than a busy one, did not
 hold across two devices. The constant takes the higher reading, which
 admits fewer handshakes.
 
-### The load series, attempt 2
+### The load series
 
 Neither arm reached a knee: both served every rate offered, up to
-1,000 requests a second (999.97/s in arm S, 999.93/s in arm L), with no
-request ending other than `ok` at any rate. So the steps the lines name
-"at the knee" are read at 500/s and "half the knee" at 250/s, as
-registered for a series with no knee.
+1,000 requests a second (999.95/s in each arm), with no request ending
+other than `ok` at any rate. So the steps the lines name "at the knee"
+are read at 500/s and "half the knee" at 250/s, as registered for a
+series with no knee.
 
 | Step | Served /s | Exchange p99 ms | Opens in read | Daemon CPU ‰ | Tunnel CPU ‰ | Client busy max ‰ |
 |---|---:|---:|---:|---:|---:|---:|
-| S 1/s | 1.00 | 5.204 | 0 | 2 | 2 | 6 |
-| S 10/s | 10.00 | 3.082 | 0 | 13 | 12 | 6 |
-| S 50/s | 50.00 | 2.624 | 1 | 55 | 46 | 11 |
-| S 100/s | 100.00 | 3.686 | 2 | 101 | 93 | 35 |
-| S 250/s | 250.00 | 6.154 | 0 | 218 | 252 | 113 |
-| S 500/s | 499.98 | 3.439 | 0 | 375 | 435 | 103 |
-| S 1000/s | 999.97 | 5.203 | 0 | 606 | 694 | 131 |
-| L 1/s | 1.00 | 5.361 | 0 | 4 | 2 | 4 |
-| L 10/s | 10.00 | 4.252 | 0 | 24 | 12 | 6 |
-| L 50/s | 50.00 | 3.739 | 0 | 103 | 52 | 12 |
-| L 100/s | 100.00 | 8.781 | 2 | 192 | 115 | 53 |
-| L 250/s | 249.98 | 4.628 | 0 | 402 | 257 | 60 |
-| L 500/s | 499.98 | 9.340 | 0 | 682 | 502 | 170 |
-| L 1000/s | 999.93 | 20.491 | 0 | 1152 | 830 | 152 |
-| S two keys 500/s | 499.98 | 3.308 | 0 | 382 | 226 / 223 | 110 |
-| L two keys 500/s | 499.97 | 5.811 | 0 | 683 | 283 / 284 | 139 |
+| S 1/s | 1.00 | 4.609 | 0 | 2 | 1 | 3 |
+| S 10/s | 10.00 | 2.872 | 0 | 13 | 10 | 4 |
+| S 50/s | 50.00 | 2.478 | 0 | 55 | 47 | 15 |
+| S 100/s | 100.00 | 2.353 | 0 | 102 | 91 | 11 |
+| S 200/s | 200.00 | 6.325 | 1 | 186 | 310 | 86 |
+| S 250/s | 250.00 | 5.189 | 0 | 220 | 297 | 84 |
+| S 500/s | 499.98 | 4.940 | 2 | 382 | 746 | 143 |
+| S 1000/s | 999.95 | 4.237 | 0 | 601 | 838 | 208 |
+| L 1/s | 1.00 | 6.034 | 0 | 3 | 2 | 3 |
+| L 10/s | 10.00 | 4.225 | 0 | 24 | 12 | 6 |
+| L 50/s | 50.00 | 3.675 | 0 | 102 | 52 | 11 |
+| L 100/s | 100.00 | 5.813 | 0 | 190 | 103 | 32 |
+| L 200/s | 200.00 | 6.915 | 0 | 337 | 267 | 83 |
+| L 250/s | 249.98 | 6.458 | 0 | 402 | 329 | 134 |
+| L 500/s | 499.95 | 6.067 | 0 | 688 | 768 | 140 |
+| L 1000/s | 999.95 | 4.501 | 0 | 1151 | 918 | 177 |
+| S two keys 200/s | 199.98 | 6.514 | 0 | 187 | 143 / 139 | 95 |
+| S two keys 500/s | 499.98 | 4.492 | 1 | 384 | 272 / 269 | 143 |
+| L two keys 200/s | 200.00 | 7.465 | 0 | 338 | 141 / 142 | 108 |
+| L two keys 500/s | 499.95 | 5.515 | 0 | 682 | 310 / 307 | 142 |
 
 CPU is in thousandths of one core over the read window; the whole table
 is in the attempt's `summary.md`. At 1,000 large requests a second the
@@ -588,111 +601,138 @@ daemon uses 1.15 of the floor device's four cores.
 
 ### Pass lines
 
-One session open is 3.404 ms in attempt 2: the handshake cell's
-2,418.3 µs plus two round trips of 0.493 ms.
+One session open is 3.491 ms: the handshake cell's 2,418.3 µs plus two
+round trips of 0.536 ms.
 
-| Line | Arm | Attempt 2 | Attempt 1 (client host disturbed) |
-|---|---|---|---|
-| 1 Capacity | S | **PASS**: at 500/s two keys serve 499.98/s, one key 499.98/s; client busy at most 11.0 % | PASS: 499.98/s and 499.98/s; client busy at most 21.8 % |
-| 1 Capacity | L | **PASS**: two keys 499.97/s, one key 499.98/s; client busy at most 17.0 % | NOT COUNTED: client busy reached 97.1 % |
-| 2 Wait | S | **PASS**: at 250/s the wait's p99 is 3.185 ms, under 3.404 ms | PASS: −0.528 ms against 3.346 ms |
-| 2 Wait | L | **PASS**: −0.005 ms | PASS: 1.752 ms |
-| 3 Churn, steady steps | S | **FAIL**: 1 session opened at 50/s and 2 at 100/s; 0 in the other ten steps | FAIL: 3 opened at 50/s |
-| 3 Churn, steady steps | L | **FAIL**: 2 sessions opened at 100/s; 0 in the other eleven | FAIL: 2 opened at 50/s |
-| 3 Churn (a) | series | **PASS**: 35 closes at 30.005 to 30.999 s of their own idle, none under 30 s | PASS: 30 closes, 30.044 to 30.985 s |
-| 3 Churn (b) | series | **PASS**: none over 31.003 s; at most one silent past it at once; one session open at each of the 10 checks | PASS, the same |
-| 3 Churn cost | series | **PASS**: at most 3 sessions opened in a cycle, 0.0119 % of a daemon core against 1 % | PASS: 0.0119 % |
-| 4 Failures | S, L, churn | **PASS**: no request other than `ok` in any step or cycle | PASS |
-| 4 `session_cap` | any | **PASS**: 0 at any rate | PASS: 0 |
-| 5 Resets | bursts | **PASS**: 0 `reset` and 0 `eof` in all 18 bursts of 5, 8 and 16 | PASS |
+| Line | Arm | Verdict and reading |
+|---|---|---|
+| 1 Capacity | S | **PASS**: at 500/s two keys serve 499.98/s, one key 499.98/s; client busy at most 14.3 % |
+| 1 Capacity | L | **PASS**: two keys 499.95/s, one key 499.95/s; client busy at most 14.2 % |
+| 2 Wait | S | **PASS**: at 250/s the wait's p99 is 2.225 ms, under 3.491 ms |
+| 2 Wait | L | **PASS**: 2.276 ms |
+| 3 Churn, steady steps | S | **FAIL**: 1 session opened at 200/s, 2 at 500/s and 1 at two keys 500/s; 0 in the other nine steps |
+| 3 Churn, steady steps | L | **PASS**: 0 sessions opened in all twelve steps |
+| 3 Churn (a) | series | **PASS**: 18 closes at 30.018 to 30.882 s of their own idle, none under 30 s |
+| 3 Churn (b) | series | **PASS**: none over 31.003 s; at most one silent past it at once; one session open at each of the 10 checks |
+| 3 Churn cost | series | **PASS**: at most 3 sessions opened in a cycle, 0.0097 % of a daemon core against 1 % |
+| 4 Failures | S, L, churn | **PASS**: no request other than `ok` in any step or cycle |
+| 4 `session_cap` | any | **PASS**: 0 at any rate |
+| 5 Resets | bursts | **PASS**: 0 `reset` and 0 `eof` in all 18 bursts of 5, 8 and 16 |
 
-**Line 3's first part fails as registered, in both attempts.** It says
-the steady steps open no session beyond the pool's first fill. Five
-sessions were opened in attempt 2's steady read windows, in three of 24
-steps. Each open follows the load driver itself: in the capture's request
-rows, the requests just before each open left the driver 23 to 241 ms
-after their scheduled time and then went out together, so several were
-in flight at once where the schedule spaces them 10 or 20 ms apart. The
-pool met that with an extra session, which is what it is built to do,
-and the extra closed after 30 s of its own idle. The steps that opened
-none are those too slow for a late batch to overlap (20/s and below) and
-those fast enough that the extras never idle out (200/s and above). The
-cost is the line's own third part: two sessions in a 60 s window are
-0.008 % of a daemon core. The verdict stays FAIL here. Whether the
-first part is to be read against a driver that cannot hold an even
-schedule on a VM is for the ruling; nothing in either attempt argues for
-a different `EXTRA_SESSION_IDLE`.
+**Line 3's first part fails in arm S, with a driver that held its
+schedule.** It says the steady steps open no session beyond the pool's
+first fill. Four sessions were opened in read windows, in three of the
+arm's twelve steps. What the capture shows of them:
 
-**Lines 1 and 2: `SESSIONS_PER_CLIENT` stands.** A second key adds no
-throughput at 500/s in either arm, and at 250/s the wait's 99th
-percentile is under one session open.
+- *The pool had not filled.* The forwarder's rows give the sessions each
+  tunnel held. Tunnel 0 held one session through every S step up to
+  100/s, warm-ups included: at those rates no request found that session
+  in use. The opens are the pool's growth from there, one session at a
+  time: its second at 200/s, 19.9 s into the step; its third and fourth at
+  500/s, 7 ms apart; and tunnel 1's second in the two-key step at 500/s.
+  A request that finds no session parked opens one while the pool is
+  under `SESSIONS_PER_CLIENT`, which is the pool's rule
+  (`channel/pool.rs`, `lend_session`).
+- *Each open sits on one slow exchange.* The requests beside the four
+  opens took 15.7, 16.2, 13.4 and 13.5 ms, and they are the only requests
+  of their steps' read windows over 10 ms; the steps' 99th percentiles are
+  4.5 to 6.3 ms. The driver was at most 4.0 ms behind its schedule in
+  those steps. The capture cannot say whether the pool opened a session
+  because an exchange was slow, or the exchange was slow because it
+  waited for the session to open, nor how those milliseconds divide
+  between the tunnel and the daemon.
+- *Where nothing opened.* Arm L began with two sessions left from arm S
+  and opened two more in the warm-up at 500/s, which is not read. The
+  exchanges over 10 ms in L 100/s, L 250/s, L 1000/s, S 1000/s and the
+  two-key L step at 200/s met a pool that already held two or more
+  sessions.
+- *No session was closed and opened again inside a step.* The four closes
+  inside steady steps (two at S 250/s, one at L 250/s, one at two keys
+  S 200/s) are sessions left from a faster step, closed 30 s into the
+  slower one.
+- *The cost*, by the line's own third part: two sessions in a 60 s window
+  are 0.008 % of a daemon core.
+
+So the first part reads growth on demand as churn: a warm-up at these
+rates leaves the pool at one session, and the next session it needs opens
+whenever a request first finds that one in use. The verdict is FAIL as
+registered. The churn series' three parts, which measure
+`EXTRA_SESSION_IDLE` directly, passed.
+
+**Lines 1 and 2.** A second key adds no throughput at 500/s in either
+arm, and at 250/s the wait's 99th percentile is under one session open.
 
 ### The stranger step
 
 No pass line. The daemon's memory is `VmRSS`; "before" is the second
-before the strangers' ramp. The enrolled probe was answered every second
-of every step, 60 of 60, under both caps.
+before the strangers' ramp. The raised pass ran N = 25, 50, 100 and 200
+in that order on one daemon, and the default pass 25 and 50 on a fresh
+one. "Held" is the driver's count of its open connections, read each
+second.
 
-| Cap | N | Held, median | RSS before kB | RSS max kB | Growth kB | Descriptors max | Probe ok |
-|---|---:|---:|---:|---:|---:|---:|---|
-| 256 | 25 | 24 | 278,892 | 280,580 | 1,688 | 59 | 60 of 60 |
-| 256 | 50 | 48 | 280,384 | 281,240 | 856 | 84 | 60 of 60 |
-| 256 | 100 | 98 | 280,888 | 282,360 | 1,472 | 132 | 60 of 60 |
-| 256 | 200 | 198 | 281,484 | 286,312 | 4,828 | 209 | 60 of 60 |
-| 25 (default) | 25 | 24 | 278,904 | 280,568 | 1,664 | 59 | 60 of 60 |
-| 25 (default) | 50 | 48 | 280,444 | 280,608 | 164 | 61 | 60 of 60 |
+| Cap | N | Held, least | Held, median | RSS before kB | RSS max kB | Growth kB | Descriptors max | Probe ok |
+|---|---:|---:|---:|---:|---:|---:|---:|---|
+| 256 | 25 | 20 | 24 | 279,016 | 280,472 | 1,456 | 59 | 60 of 60 |
+| 256 | 50 | 44 | 47 | 280,456 | 281,340 | 884 | 85 | 60 of 60 |
+| 256 | 100 | 92 | 97 | 280,892 | 283,068 | 2,176 | 125 | 60 of 60 |
+| 256 | 200 | 177 | 192 | 281,828 | 285,384 | 3,556 | 235 | 60 of 60 |
+| 25 (default) | 25 | 21 | 24 | 279,532 | 280,512 | 980 | 61 | 60 of 60 |
+| 25 (default) | 50 | 45 | 47 | 280,384 | 280,804 | 420 | 61 | 60 of 60 |
 
-Attempt 1 read the same shape: growth of 1,700, 792, 1,992 and 2,944 kB
-at 25, 50, 100 and 200 under the raised cap, descriptors at most 59, 84,
-135 and 222, and 1,556 and 276 kB with at most 60 and 61 descriptors
-under the default cap; every probe answered.
-
-- **Memory.** The raised pass runs N = 25, 50, 100 and 200 one after
-  another on one daemon, and the daemon does not give the memory back
-  between them: the size before each step is higher than before the last.
-  So the cost of 200 strangers is read from the first step's "before" to
-  the last step's maximum: 7,420 kB in attempt 2 (278,892 to 286,312) and
-  6,332 kB in attempt 1, which is 32 to 37 kB for each stranger held. A
-  single step's own growth reads lower at large N (24 kB each at 200) and
-  higher at small N (70 kB each at 25, where the first strangers also
-  pay for what the daemon allocates once). The daemon's resident size is
-  about 280 MB throughout.
-- **Descriptors.** The daemon holds about 35 with no stranger, and the
-  most it held was 209 (attempt 2) and 222 (attempt 1) at N = 200. That
-  is fewer than 35 plus the strangers the driver held, so not every
-  held connection was open at the daemon at once: a stranger that sends
-  nothing whole is closed at `MESSAGE1_DEADLINE` and dials again. One
-  descriptor for each connection the daemon has accepted is the bound.
+- **Memory.** The daemon does not give the memory back between the
+  raised pass's steps: its size before each step is higher than before
+  the last, and five seconds after the 200 strangers had gone it was
+  284,720 kB. So the cost of 200 strangers is read from the first step's
+  "before" to the last step's maximum: 6,368 kB, which is 32 kB for each
+  stranger. A single step's own growth reads lower at large N (18 kB each
+  at 200) and higher at small N (58 kB each at 25 under the raised cap,
+  39 kB each under the default, where the first strangers also pay for
+  what the daemon allocates once). The daemon's resident size is about
+  280 MB throughout.
+- **Descriptors.** The daemon holds 36 with no stranger. The most it held
+  was 235 at N = 200, which is 36 and 199: all but one of the 200 were
+  open at the daemon in one sample. One descriptor for each connection
+  the daemon has accepted is the bound.
 - **The shipped cap.** At the default 25 the daemon's descriptors stop at
-  61 with 50 strangers dialing.
+  61, which is 36 and 25, with 25 strangers dialing and with 50.
 - **What the probe shows.** The enrolled client held its session before
-  the strangers came and was answered throughout, 60 of 60, at every N
-  under both caps. The step does not show a new enrolled client
-  connecting while strangers fill the cap: the probe rides the session
-  the tunnel already holds.
+  the strangers came and was answered every second, 60 of 60, at every N
+  under both caps. Its slowest answer was 48 ms, at N = 200; at every
+  other N the slowest was 11 ms or less. The step does not show a new
+  enrolled client connecting while strangers fill the cap: the probe
+  rides the session the tunnel already holds.
 
 ### Beyond the lines
 
-- **One-second connects above 250 requests a second.** A few requests
-  waited one second in `connect` to the tunnel and were then answered in
-  the usual few milliseconds: 27 of 60,000 at S 1000/s and 16 of 30,000
-  at L 500/s in attempt 2, none at 250/s or below. One second is the
-  kernel's retry of a connection its listen queue did not take. Each
-  such group follows a batch the load driver sent late (below), so it
-  measures the driver's burst against the tunnel's listen queue, not a
-  steady 500 requests a second.
+- **What a request pays when the pool grows.** The four exchanges beside
+  the read windows' opens took 13.4 to 16.2 ms. Line 2 takes one session
+  open as 3.491 ms, the handshake's daemon time and two round trips. If
+  those exchanges are the ones that waited for the new session, a session
+  opened under load costs its request about four times that figure. The
+  run was not built to separate the two readings.
+- **A client holds up to `SESSIONS_PER_CLIENT` sessions at ordinary
+  rates.** One tunnel held four sessions from 500 small requests a second
+  up, and two at 200. A count of connections for each enrolled client
+  starts from four, not one.
 
 ### What follows
 
-- `SESSIONS_PER_CLIENT` and `EXTRA_SESSION_IDLE` are not changed by this
-  run.
+- This run changes neither `SESSIONS_PER_CLIENT` nor
+  `EXTRA_SESSION_IDLE`. Line 3's first part failed as registered, and
+  what is done about it is not decided in this record.
 - `rpc-connections-max` (`RT-O9.4`, `INPUT_GRAMMAR.md` IG-Q12) is derived
   from the stranger step's figures in its own change, once the memory
   share is ruled.
 
-## The driver's fault, and the run registered after it (2026-12-24)
+## The first two attempts, and the driver's fault (2026-12-24)
 
-**The load series above was not a steady load, in either attempt.** The
+**Two attempts at the load series were made at `531dbe7b40` and are set
+aside.** Attempt 1 ran 05:27Z to 06:38Z, with another lane's test run on
+the client host by mistake; attempt 2 ran 07:44Z to 08:56Z on a quiet
+client host. Their captures are `attempt1/`, `attempt2/` and `dry/`, with
+the conditions and step logs beside them.
+
+**Neither was a steady load.** The
 load driver wrote each request's row to its file from a thread of the
 runtime it runs its timers and sockets on. A write to the disk stops that
 thread for as long as the disk takes, and the schedule waits with it; the
@@ -708,14 +748,16 @@ at 100 requests a second the driver was up to 122 ms late in each of four
 trials with its rows on the disk, and never more than 4.1 ms late in four
 trials with its rows in memory.
 
-So the sessions line 3 counted were opened for the driver's own bursts,
-and the one-second connects are those bursts against the tunnel's listen
-queue. The lines that passed were read from the same load and are not a
-result either: the load series of both attempts is set aside, with the
-stranger step that ran on the same driver. The handshake cell does not
-use the driver and stands.
+Those attempts counted sessions opened at 50 and 100 requests a second,
+each after a late batch, and a few requests that waited one second in
+`connect`, each in a batch the tunnel's listen queue did not take whole.
+The run read above has neither. The lines that passed in those attempts
+were read from the same load and are not a result either: the load series
+of both is set aside, with the stranger step that ran on the same driver.
+The handshake cell does not use the driver and stands.
 
-**Amended 2026-12-24, after the results above were read.** What changes:
+**Amended 2026-12-24, after those attempts were read and before the run
+read above.** What changed:
 - *The instrument.* A row is queued to a thread that does nothing but
   write rows; the driver and the forwarder, which is the same program,
   both use it. With it the driver's most was 4.8 ms behind its schedule
@@ -723,7 +765,7 @@ use the driver and stands.
 - *A gate.* A one-key or two-key step at or below 500 requests a second
   is void if the driver called `connect` for any request of its read
   window more than 20 ms after its scheduled time. The summary checks it,
-  and read by the amended summary both attempts above are void at every
+  and read by the amended summary both attempts are void at every
   such step from 50 a second up.
 - *The subject* is the commit carrying this amendment. The handshake cell
   is not run again: no file its harness builds has changed, and one
