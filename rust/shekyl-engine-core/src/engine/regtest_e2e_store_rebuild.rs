@@ -40,9 +40,9 @@ const PAYEE_SEED: u8 = 0x65;
 const PAID: u64 = 4_000_000_000;
 /// `CURVE_TREE_STORE_UNUSABLE` on the wire.
 const CURVE_TREE_STORE_UNUSABLE: i64 = -29016;
-/// `WALLET_FILE_EXPOSED` on the wire.
+/// `WALLET_FILE_UNUSABLE` on the wire.
 #[cfg(unix)]
-const WALLET_FILE_EXPOSED: i64 = -29023;
+const WALLET_FILE_UNUSABLE: i64 = -29023;
 
 /// The owner-only rule through the server: the closed payee's store and
 /// wallet file are made readable by everyone, and an open leaves both mode
@@ -79,7 +79,7 @@ fn the_payees_files_are_its_accounts_alone(server: &WalletServer, wallet_dir: &P
     std::os::unix::fs::symlink(&moved, &tree).expect("link it back");
     match server.call("open_wallet", json!({"name": PAYEE, "password": PASSWORD})) {
         Err(RpcRefusal {
-            code: WALLET_FILE_EXPOSED,
+            code: WALLET_FILE_UNUSABLE,
             message,
             data,
         }) => {

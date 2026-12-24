@@ -912,6 +912,21 @@ The wallet RPC and the console publish the names they carry, as `shekyl-rpc-type
 - **The console.** Every command that runs, and each flag it takes, from `shekyl-cli`'s catalog: [`shekyl-cli_commands.tsv`](../generated/shekyl-cli_commands.tsv). The options are walked by each binary's own test (§12).
 - **Names from before the rename.** The wallet keeps its names until its own rename (§16.1). Those that are not glossary paths are listed in `scripts/ci/wallet_names_before_rename.tsv`, by surface, holder and name. The list only shrinks: the gate holds its length, and refuses a row whose name is gone or has become a path. A new name is never added to it; its terms get their §19 rows first.
 
+### 16.12 The wallet file that cannot be made private
+
+Every open and create makes each of a wallet's files mode `0600` (decision log, 2026-12-23), and says nothing when it can. One of the wallet's own files it cannot make private refuses. Wallet RPC 0.56.0, under the same rules as §16.1:
+
+| Method | Field or parameter | Change | Notes |
+|---|---|---|---|
+| `open_wallet`, `create_wallet`, `restore_wallet` | — | refusal `-29023 WALLET_FILE_UNUSABLE` | the file is a link, belongs to another account, or would not take the change. Unix only. No message carries a path |
+| the same | `data.file` | value: one of `wallet`, `keys`, `curvetree`, `pstore`, `pscan`, `pending`, `outcomes`, `multisig` | which file: the suffix it has beside the wallet file, and `wallet` for the wallet file itself |
+
+**IG-Q128 — the refusal's name and `data.file`'s values — RECOMMENDED 2026-12-23; the names are Rick's to rule.** `WALLET_FILE_UNUSABLE`.
+
+- **The same key for the same fault (IG-5).** The daemon refuses a data directory that is a symbolic link, not a directory, or another account's as `config.data-dir.unusable`, and one other accounts can enter as `config.data-dir.exposed` (§5). This refusal is the first class. The second never refuses here: a wallet file other accounts can read is tightened. `-29016 CURVE_TREE_STORE_UNUSABLE` and the persona Tor's `unusable` cause (§23) use the word the same way: the thing is there and this program cannot use it as it is.
+- **`exposed` is not the name.** It would say other accounts can read the file, which is the case that is repaired without a word, and it is false for a link to a private file.
+- **`data.file`'s values are the files' own suffixes**, which a person sees in the folder, so no second vocabulary names them. `wallet` is the wallet file, whose default extension it is.
+
 ## 17. The method census
 
 Every method served at `2470176c1`: 68 served names (43 JSON-RPC names and 25 REST paths, aliases counted) over 54 methods, which become 42; RT-W10 step 4 adds IG-Q87's five (§25.3), and SL-D18 adds `shard_show`, 48 in all. The grant is `RPC_CHANNEL.md` §6.1's. A parameter's kind is IG-6's or RW-Q4's.

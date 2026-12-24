@@ -976,7 +976,7 @@ info:
   # code changes. api_version stays 1.
   #
   # 0.56.0 (follows 0.55.1): open, create and restore answer the new -29023
-  # WALLET_FILE_EXPOSED when the wallet could not make one of its own files
+  # WALLET_FILE_UNUSABLE when the wallet could not make one of its own files
   # its account's alone (a link, another account's file, a file that would
   # not take the change); data.file says which. A wallet file other accounts
   # can read is otherwise made mode 0600 at every open, with no refusal (a
@@ -1309,7 +1309,7 @@ components:
         - -29020   # WALLET_IN_USE
         - -29021   # WALLET_CHANGED
         - -29022   # BODY_STORE_NOT_A_STORE
-        - -29023   # WALLET_FILE_EXPOSED
+        - -29023   # WALLET_FILE_UNUSABLE
         - -29100   # INVALID_RECIPIENT
         - -29101   # INSUFFICIENT_FUNDS
         - -29102   # FEE_ESTIMATION_FAILED
@@ -1611,7 +1611,7 @@ components:
                                           leave one, and it holds nothing.
                                           Delete it and open again; the
                                           wallet makes a new one
-          -29023 WALLET_FILE_EXPOSED      open, create, restore: one of the
+          -29023 WALLET_FILE_UNUSABLE     open, create, restore: one of the
                                           wallet's own files is a link,
                                           belongs to another account, or
                                           would not take the change, so the

@@ -59,7 +59,7 @@ open (`shekyl_os_account::private_file::keep_private`), so a store opened
 by any path is covered. A file that was tightened is logged by its kind and
 old mode. One of the wallet's own files that cannot be made private, a link
 or a file another account owns, refuses the open with `-29023
-WALLET_FILE_EXPOSED` and `data.file`. No message and no log line carries a
+WALLET_FILE_UNUSABLE` and `data.file`. No message and no log line carries a
 path.
 
 **Rationale.** New files have been `0600` from their first byte since the

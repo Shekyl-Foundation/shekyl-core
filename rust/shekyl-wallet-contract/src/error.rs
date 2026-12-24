@@ -249,7 +249,7 @@ wallet_rpc_error_codes! {
     /// Open, create: the wallet could not make one of its own files this
     /// account's alone (a link, another account's file, a file that would
     /// not take the change), and did not open. `data.file` says which file.
-    WalletFileExposed = -29023 => "WALLET_FILE_EXPOSED",
+    WalletFileUnusable = -29023 => "WALLET_FILE_UNUSABLE",
     /// Build: address parse / network check failed.
     InvalidRecipient = -29100 => "INVALID_RECIPIENT",
     /// Build: spendable balance too low.
@@ -872,8 +872,8 @@ pub enum WalletRpcError {
     /// account's alone. A file other accounts can read is tightened at every
     /// open without a word; this is the file that cannot be: a link, or a
     /// file another account owns. The path stays in nobody's message.
-    #[error("{}", wallet_file_exposed_message(*file))]
-    WalletFileExposed {
+    #[error("{}", wallet_file_unusable_message(*file))]
+    WalletFileUnusable {
         /// Which of the wallet's files.
         file: FamilyFile,
     },
@@ -1708,7 +1708,7 @@ impl WalletRpcError {
             Self::WalletInUse => WalletRpcErrorCode::WalletInUse,
             Self::WalletChanged => WalletRpcErrorCode::WalletChanged,
             Self::BodyStoreNotAStore => WalletRpcErrorCode::BodyStoreNotAStore,
-            Self::WalletFileExposed { .. } => WalletRpcErrorCode::WalletFileExposed,
+            Self::WalletFileUnusable { .. } => WalletRpcErrorCode::WalletFileUnusable,
             Self::DaemonUnreachable => WalletRpcErrorCode::DaemonUnreachable,
             Self::WalletBehind { .. } => WalletRpcErrorCode::WalletBehind,
             Self::DaemonSyncing => WalletRpcErrorCode::DaemonSyncing,
@@ -1927,7 +1927,7 @@ impl WalletRpcError {
             })),
             Self::DerivationSelfCheckFailed { platform } => Some(json!({ "platform": platform })),
             Self::CurveTreeStoreUnusable { cause } => Some(json!({ "cause": cause.as_str() })),
-            Self::WalletFileExposed { file } => Some(json!({ "file": file.name() })),
+            Self::WalletFileUnusable { file } => Some(json!({ "file": file.name() })),
             Self::DaemonVersionMismatch {
                 wallet_version,
                 daemon_version,
@@ -2710,7 +2710,7 @@ fn from_wallet_file_error(err: &WalletFileError) -> WalletRpcError {
         F::SaveStep { source, .. } => from_io_kind(source.kind()),
         F::ReadOnly { .. } => WalletRpcError::WalletFileAccessDenied,
         // Its `Display` names the file's kind and the cause, never a path.
-        F::NotPrivate { file, .. } => WalletRpcError::WalletFileExposed { file: *file },
+        F::NotPrivate { file, .. } => WalletRpcError::WalletFileUnusable { file: *file },
         F::HeldOpen(_) => WalletRpcError::WalletFileIoFailed,
         F::NetworkMismatch { expected, found } => WalletRpcError::WalletNetworkMismatch {
             wallet: found.to_string(),
@@ -3056,7 +3056,7 @@ impl CurveTreeStoreCause {
 /// `-29023`'s message: which file, by what it is and the name it has beside
 /// the wallet file, and what to make of it. A file that is only loose never
 /// reaches here; the wallet tightens it.
-fn wallet_file_exposed_message(file: FamilyFile) -> String {
+fn wallet_file_unusable_message(file: FamilyFile) -> String {
     let what = match file {
         FamilyFile::Wallet => "the wallet file".to_owned(),
         other => format!("its .{other} file (beside the wallet file)"),
@@ -3101,7 +3101,7 @@ fn from_store_open_fault(fault: StoreOpenFault, detail: &str) -> WalletRpcError 
             cause: CurveTreeStoreCause::NotAStore,
         },
         StoreOpenFault::Io => WalletRpcError::WalletFileIoFailed,
-        StoreOpenFault::NotPrivate => WalletRpcError::WalletFileExposed {
+        StoreOpenFault::NotPrivate => WalletRpcError::WalletFileUnusable {
             file: FamilyFile::CurveTree,
         },
         StoreOpenFault::Internal => WalletRpcError::InternalError("curve-tree store open".into()),
@@ -4646,7 +4646,7 @@ mod tests {
             ),
             (
                 StoreOpenFault::NotPrivate,
-                WalletRpcErrorCode::WalletFileExposed,
+                WalletRpcErrorCode::WalletFileUnusable,
                 Some(json!({ "file": "curvetree" })),
             ),
             (
