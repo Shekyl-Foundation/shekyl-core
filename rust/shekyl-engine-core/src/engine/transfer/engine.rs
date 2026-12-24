@@ -13,7 +13,6 @@ use shekyl_curve_tree::{
     should_reanchor, two_sided_reference_height, AssembleInput, BlockHash, BlockHeight,
     CurveTreeRoot, ReferenceBlock, TwoSidedRefusal, REF_ANCHOR_AGE,
 };
-use shekyl_engine_state::{LedgerBlock, SpendHorizon};
 use shekyl_units::AtomicUnits;
 
 use super::super::curve_tree_actor::{CurveTreeHandle, CurveTreeHandleError};
@@ -21,16 +20,15 @@ use super::super::diagnostics::{
     emit_pending_tx_diagnostic, BuildErrorKind, BuildRequestSummary, DiagnosticSink, DiscardReason,
     PendingTxDiagnostic,
 };
-use super::super::dispatch_durability::{commit_verdict, LedgerCommit};
 use super::super::error::{
     OutputSelectorError, PendingTxError, SendError, SignerError, SubmitError,
 };
 use super::super::fee_estimator::{FeeEstimationContext, FeeEstimator};
 use super::super::fee_snapshot::FeeSnapshotSource;
+use super::super::ledger_owner::{LedgerHandle, LedgerStopped};
+use super::super::ledger_spend::SpendView;
 use super::super::network::Network;
-use super::super::output_selector::{
-    transfer_input_limit, OutputSelector, SelectedInputs, SelectedOutputs,
-};
+use super::super::output_selector::{transfer_input_limit, OutputSelector, SelectedOutputs};
 use super::super::pending::{
     InFlightSubmit, PendingTx, ReservationId, ReservationTTLConfig, SubmitReceipt, TxHash,
     TxRecipient, TxRecipientSummary, TxRequest,
@@ -38,7 +36,6 @@ use super::super::pending::{
 use super::super::refresh::{derive_snapshot_id, LedgerSnapshot};
 use super::super::signer::{SignedTransfer, Signer, TransferSigningContext};
 use super::super::signing_assembly::assemble_tx_to_sign;
-use super::super::traits::LedgerEngine;
 use super::super::transaction_submitter::{canonical_tx_id, wire_fee};
 use super::super::transaction_submitter::{SubmitSuccess, SubmitterError, TransactionSubmitter};
 use super::super::tx_counts::{InputCount, OutputCount};
@@ -50,14 +47,13 @@ use super::candidates::{CandidatePartition, SelectionFunds};
 use super::dispatch::DispatchFacts;
 use super::reservation_cleanup::UnverdictedDispatchGuard;
 use super::support::{
-    assemble_input, build_error_kind, fail_build_after_attempted, map_fee_estimator_error,
+    build_error_kind, fail_build_after_attempted, map_fee_estimator_error,
     map_handle_err_to_reanchor, map_signer_error, release_output_locks_for,
     selector_subset_violation, sign_fault_of, with_pending_tx_state_mut, TreeSpendGate,
 };
 use super::types::{
-    ConsumerHeldEntry, ContentFingerprint, OutputId, PendingTxState, ReanchorError,
-    ReanchorOutcome, RescanRequest, Stage1LedgerSpendableAccess, SubmitLoopBreaker,
-    REANCHOR_MAX_RETRIES,
+    ConsumerHeldEntry, ContentFingerprint, HeldInput, OutputId, PendingTxState, ReanchorError,
+    ReanchorOutcome, RescanRequest, SubmitLoopBreaker, REANCHOR_MAX_RETRIES,
 };
 
 // ============================================================================
@@ -78,10 +74,9 @@ use super::types::{
 /// `LocalPendingTx` delegates all spend-secret access through the
 /// `Signer` trait surface and never holds spend material directly),
 /// owns the `O: OutputSelector` and `F: FeeEstimator` aggregates by
-/// value, and takes the `L: LedgerEngine` handle by value (matches
-/// the workspace pattern of holding `LedgerEngine` implementors by
-/// concrete value rather than by `Arc<dyn>` — `LedgerEngine` is not
-/// object-safe because of its `impl Future + Send` method).
+/// value, and takes the ledger owner's [`LedgerHandle`] by value.
+/// Every ledger read and edit is a question to that owner, asked
+/// while this engine's lock is not held.
 ///
 /// # `#[non_exhaustive]` not used
 ///
@@ -116,21 +111,19 @@ use super::types::{
 /// reach its trait surface directly — only through the inherent
 /// methods on `Engine` that the C6 dispatch lands.
 //
-// `private_bounds` allow: `LocalPendingTx`'s `L: LedgerEngine` bound
-// references a `pub(crate)` trait. The same `#[allow]` lives on
-// `Engine<S, D, L, R, …>` per `engine/mod.rs` for the same reason —
-// external callers name the type slot but cannot reach the trait
-// surface directly. Stage 4's trait promotion deletes this allow.
+// `private_bounds` allow: the constructor bounds (`Signer`,
+// `OutputSelector`, and the rest) are `pub(crate)` traits. External
+// callers name `LocalPendingTx` in `Engine`'s default and cannot reach
+// those traits. The same allow lives on `Engine` for the same reason.
 //
 #[allow(private_bounds)]
-pub struct LocalPendingTx<S, O, F, FS, TS, L>
+pub struct LocalPendingTx<S, O, F, FS, TS>
 where
     S: Signer,
     O: OutputSelector,
     F: FeeEstimator,
     FS: FeeSnapshotSource,
     TS: TransactionSubmitter,
-    L: LedgerEngine + Stage1LedgerSpendableAccess,
 {
     /// Spend-secret holder. `Arc<S>` because the constructor takes
     /// a pre-`Arc`'d signer (the default
@@ -151,9 +144,10 @@ where
     pub(crate) fee_snapshot_source: FS,
     /// Daemon (or test) transaction broadcaster.
     pub(crate) submitter: Arc<TS>,
-    /// Shared `LedgerEngine` handle (same `Arc` as [`Engine`](super::super::Engine)'s
-    /// `ledger` field at C6 assembly).
-    pub(crate) ledger: Arc<L>,
+    /// The ledger owner's handle (a clone of [`Engine`](super::super::Engine)'s).
+    /// Every ledger read and edit is a question to the owner, asked while
+    /// this engine's lock is not held ([`super::super::ledger_spend`]).
+    pub(crate) ledger: LedgerHandle,
     /// Clone of [`Engine`](super::super::Engine)'s FCMP++ curve-tree actor handle, used
     /// to read the tree's `ingested_tip_height` at build time and gate the
     /// spendable set on `min(synced_height, tree_cursor)` (CT-5 §3.2.1 D1/D3,
@@ -173,7 +167,10 @@ where
     pub(crate) network: Network,
     /// Engine state guarded by [`Mutex`] for interior mutability;
     /// see [`PendingTxState`] rustdoc.
-    pub(crate) state: Mutex<PendingTxState>,
+    pub(crate) state: Arc<Mutex<PendingTxState>>,
+    /// Woken when a rescan's wipe mark drops: a build that found the mark
+    /// set waits here ([`PendingTxState::wiping`]).
+    pub(crate) wipe_done: tokio::sync::Notify,
     /// Build-serialization permit (W-B step 1, `docs/FOLLOWUPS.md`
     /// "build concurrency permit stays 1"): exactly one `build` runs at
     /// a time, **engine-owned** so every embedder — wallet-rpc under a
@@ -201,17 +198,16 @@ pub(super) struct BuiltPendingMeta {
     pub(super) reservation_id: ReservationId,
 }
 
-/// The output of the synchronous selection phase (CT-5c): the per-input
-/// `AssembleInput`s and the fee directive, captured under the state lock so the
-/// `AssembleTx` round-trip + fold can run lock-free. The selected output indices
-/// ride `meta.selected.indices`; the fold re-reads the transfers by those
-/// indices (`TransferDetails` is not `Clone`) and guards the re-read with a
-/// `gindex` check against these `AssembleInput`s.
+/// The output of the synchronous selection phase (CT-5c): the reserved inputs
+/// and the fee directive, decided under the state lock so the re-check, the
+/// `AssembleTx` round-trip and the fold run without it. The inputs are named
+/// by global index; the owner answers their identities (the re-check,
+/// [`LedgerHandle::hold_inputs`]) before the paths are asked for.
 #[allow(private_bounds)]
 pub(super) struct BuildSelected {
-    /// One assemble request per selected input, in transaction input order —
-    /// `gindex` resolution key + `(O, C)` consistency pair (X3). Public material.
-    pub(super) assemble_inputs: Vec<AssembleInput>,
+    /// One `(global index, amount)` per selected input, in transaction input
+    /// order: the inputs the reservation's `output_locks` hold.
+    pub(super) picks: Vec<(OutputId, AtomicUnits)>,
     /// The fee directive sized against the real tree depth.
     pub(super) fee_directive: super::super::traits::key::FeeDirective,
     pub(super) meta: BuiltPendingMeta,
@@ -222,39 +218,32 @@ pub(super) struct BuildSelected {
 }
 
 #[allow(private_bounds)]
-impl<S, O, F, FS, TS, L> LocalPendingTx<S, O, F, FS, TS, L>
+impl<S, O, F, FS, TS> LocalPendingTx<S, O, F, FS, TS>
 where
     S: Signer,
     O: OutputSelector,
     F: FeeEstimator,
     FS: FeeSnapshotSource,
     TS: TransactionSubmitter,
-    L: LedgerEngine + Stage1LedgerSpendableAccess,
 {
-    pub(super) fn refresh_current_snapshot(&self, state: &mut PendingTxState) {
-        state.current_snapshot = derive_snapshot_id(&self.ledger.snapshot());
-    }
-
-    /// CT-5d (`docs/design/CT5D_REANCHOR.md` §5): the wallet's tip, while
-    /// `reference` still anchors a submittable proof; `None` once it is stale.
-    /// Stale is any of: no tip (a rollback past every kept block took the
-    /// reference with the rest of the scanned chain), a reference due for
-    /// re-anchor at this tip ([`should_reanchor`]), or an orphaned one — the
-    /// canonical block at its height is no longer the one the proof was
-    /// anchored against. Sync ledger reads only (F-J); comparing against the
-    /// *current* canonical hash handles any number of intervening reorgs
-    /// without a retained fork history.
-    pub(super) fn fresh_tip_for(&self, reference: &ReferenceBlock) -> Option<BlockHeight> {
-        let tip = self.ledger.with_ledger_block(LedgerBlock::height)?;
-        let canonical = self.ledger_block_hash(reference.height) == Some(reference.block_hash);
-        (canonical && !should_reanchor(tip, reference.height)).then_some(tip)
-    }
-
-    /// Hash at an inclusive ordinal, if the reorg window still holds it.
-    /// One sync ledger read (F-J).
-    fn ledger_block_hash(&self, height: BlockHeight) -> Option<BlockHash> {
-        self.ledger
-            .with_ledger_block(|ledger| ledger.block_hash_at(height).copied())
+    /// Wait until no rescan's wipe is under way, and answer how many wipes
+    /// had started: the build checks it again when it reserves
+    /// ([`PendingTxState::wipe_epoch`]).
+    pub(super) async fn wait_out_wipe(&self) -> Result<u64, SendError> {
+        loop {
+            let notified = self.wipe_done.notified();
+            {
+                let state = self.state.lock().map_err(|_| SendError::BuildInvariant {
+                    reason: "pending-tx state lock poisoned",
+                })?;
+                if !state.wiping {
+                    return Ok(state.wipe_epoch);
+                }
+            }
+            // `notified` was made before the mark was read, so a drop
+            // between the read and this wait still wakes it.
+            notified.await;
+        }
     }
 
     #[allow(clippy::unused_self)] // `self` is used only under `test` / `test-helpers` cfgs.
@@ -287,14 +276,16 @@ where
         )
     }
 
+    #[allow(clippy::too_many_arguments)] // one build's inputs, each read before the lock.
     pub(super) fn build_select_sync(
         &self,
         request: &TxRequest,
         fee_snapshot: super::super::fee_policy::ValidatedFeeEstimates,
         tree_gate: &TreeSpendGate,
-        horizon: SpendHorizon,
+        view: &SpendView,
         reference: Option<ReferenceBlock>,
         layers: Option<shekyl_tx_weight::SpendLayers>,
+        wipe_epoch: u64,
     ) -> Result<BuildSelected, SendError> {
         if let Err(err) = request.check_recipients(self.network) {
             emit_pending_tx_diagnostic(
@@ -332,13 +323,22 @@ where
                 },
             )
         })?;
-        self.refresh_current_snapshot(&mut state);
+        // A rescan's wipe started after the owner answered `view`: the
+        // outputs it named are gone, and the wallet is resyncing.
+        if state.wiping || state.wipe_epoch != wipe_epoch {
+            return Err(fail_build_after_attempted(
+                self.sink.as_ref(),
+                SendError::NotSynced,
+            ));
+        }
+        refresh_current_snapshot(&mut state, &view.snapshot);
 
         // C2 (2A §3.7.5): when a curve tree is enforced the build anchors to
-        // the horizon's reference block, the one it was bound from, and every
-        // output is classified at that horizon (A17): the balance and the
-        // build decide spendability by one predicate at one tip. Without a
-        // tree there is no FCMP reference, so C2 does not apply.
+        // the view's horizon, the tip the owner classified at, and every
+        // output was classified there (A17): the balance and the build
+        // decide spendability by one predicate at one tip. Without a tree
+        // there is no FCMP reference, so C2 does not apply.
+        let horizon = view.horizon;
         let c2_active = matches!(tree_gate, TreeSpendGate::Enforced(_));
         let reference_height = if c2_active { horizon.reference() } else { None };
         debug_assert!(
@@ -348,13 +348,11 @@ where
             "the bound reference comes from the build's horizon"
         );
         let synced = horizon.tip();
-        let (tip_hash, partition) = self.ledger.with_wallet_ledger(|wallet| {
+        let tip_hash = view.snapshot.block_hash_at(synced);
+        let partition = {
             let reserved: HashSet<OutputId> = state.output_locks.keys().copied().collect();
-            (
-                wallet.ledger.block_hash_at(synced).copied(),
-                CandidatePartition::of(wallet, horizon, tree_gate, &reserved),
-            )
-        });
+            CandidatePartition::of(&view.outputs, &reserved)
+        };
         let candidates = &partition.candidates;
 
         let Some(tip_hash) = tip_hash else {
@@ -433,7 +431,7 @@ where
                 })?;
         }
 
-        let ledger_snapshot = self.ledger.with_ledger_block(LedgerSnapshot::from_ledger);
+        let ledger_snapshot = &view.snapshot;
         let payment_count = request.recipients.len();
         let rate = fee_snapshot.rate(request.priority);
 
@@ -447,7 +445,7 @@ where
                 .estimate_fee(
                     request.priority,
                     &FeeEstimationContext {
-                        ledger: &ledger_snapshot,
+                        ledger: ledger_snapshot,
                         recipient_count: payment_count,
                         input_count: InputCount::clamped(input_count),
                         output_count: OutputCount::clamped(output_count),
@@ -524,9 +522,16 @@ where
             reason: "the fee does not fit in u64",
         })?;
 
-        let candidate_indices: HashSet<OutputId> = candidates.iter().map(|c| c.index).collect();
-        for index in &selected.indices {
-            if !candidate_indices.contains(index) {
+        // A candidate's index is its place in `view.outputs`; a returned
+        // index outside the candidate set is a selector-contract violation.
+        let candidate_indices: HashSet<usize> = candidates.iter().map(|c| c.index).collect();
+        let mut picks = Vec::with_capacity(selected.indices.len());
+        for &index in &selected.indices {
+            let fact = view
+                .outputs
+                .get(index)
+                .filter(|_| candidate_indices.contains(&index));
+            let Some(fact) = fact else {
                 let err = selector_subset_violation();
                 emit_pending_tx_diagnostic(
                     self.sink.as_ref(),
@@ -535,37 +540,13 @@ where
                     },
                 );
                 return Err(err);
-            }
+            };
+            picks.push((fact.gindex, fact.amount));
         }
-
-        // CT-5c: the reference-height block hash is no longer threaded as a raw
-        // `[u8; 32]` here — it rides the `ReferenceBlock` into the real
-        // `assemble_tx` (T1), and the resulting `AssembledPath.tree` carries it
-        // into the signing context. `fee_layers` is the depth the fee was sized
-        // at: the reference tree's spend depth, or one layer when there is none.
-        //
-        // Build one `AssembleInput` per selected input: `gindex`
-        // (= `global_output_index`) is the resolution key, and
-        // `(output_key, commitment)` the post-resolution consistency pair (X3).
-        // Public material only. `TransferDetails` is not `Clone` (it is
-        // secret-bearing), so the secret-pathway fields are not captured here;
-        // the fold re-reads the transfers by index after the assemble await and
-        // guards against an index shift by checking each transfer's `gindex`
-        // against the matching `AssembleInput`.
-        let (assemble_inputs, selected_amounts) = self.ledger.with_ledger_block(|ledger| {
-            let transfers = ledger.transfers();
-            let mut assemble_inputs = Vec::with_capacity(selected.indices.len());
-            let mut amounts = Vec::with_capacity(selected.indices.len());
-            for &index in &selected.indices {
-                let td = transfers.get(index).ok_or(SendError::BuildInvariant {
-                    reason: "selected transfer index out of range",
-                })?;
-                let input = assemble_input(td);
-                amounts.push((input.gindex, td.amount().to_raw()));
-                assemble_inputs.push(input);
-            }
-            Ok::<_, SendError>((assemble_inputs, amounts))
-        })?;
+        let selected_amounts = picks
+            .iter()
+            .map(|(gindex, amount)| (*gindex, amount.to_raw()))
+            .collect();
         let funds = SelectionFunds {
             needed: selection_target(total_amount, fee)?.to_raw(),
             spendable_now: partition.spendable_now,
@@ -578,14 +559,14 @@ where
             .next_id
             .checked_add(1)
             .expect("ReservationId u64 counter overflowed within a single engine handle");
-        for index in &selected.indices {
-            state.output_locks.insert(*index, reservation_id);
+        for (gindex, _) in &picks {
+            state.output_locks.insert(*gindex, reservation_id);
         }
 
         drop(state);
 
         Ok(BuildSelected {
-            assemble_inputs,
+            picks,
             fee_directive,
             meta: BuiltPendingMeta {
                 fee,
@@ -604,81 +585,36 @@ where
         });
     }
 
-    /// Re-validate the selected inputs at build's commit boundary.
+    /// Re-validate the selected inputs at build's commit boundary, then
+    /// commit the built transaction to `consumer_held`.
     ///
     /// Selection is separated from commit by the lock-free prover window
-    /// (`AssembleTx` + signing). `refresh` merges scan results under a
-    /// *shared* engine borrow (`refresh.rs` — `apply_scan_result` behind
-    /// `read().await`), so no embedder lock serializes that merge against
-    /// this window; it can land inside it. Two things it does invalidate a
-    /// build in flight:
+    /// (`AssembleTx` + signing), and a refresh can merge inside it. Two
+    /// things a merge does invalidate a build in flight:
     ///
-    /// - **the transfer vector shifted** (a reorg rolled back and replayed
-    ///   blocks), so `indices` no longer address the outputs the paths were
-    ///   assembled for — committing would bind the reservation to the wrong
-    ///   outputs. Detected as a `gindex` mismatch, the same identity check
-    ///   the pre-sign fold uses ([`assemble_tx_to_sign`]);
+    /// - **an input left or changed** (a reorg rolled back and replayed
+    ///   blocks), so the outputs the paths were assembled for are not the
+    ///   ledger's any more — committing would bind the reservation to the
+    ///   wrong outputs. Detected by the whole identity, global index, output
+    ///   key and commitment ([`LedgerHandle::inputs_unspent`]);
     /// - **an input was observed spent**, i.e. a co-spend from another copy
     ///   of the seed landed on chain. The signed transaction is already
     ///   dead — the daemon will reject it as a double spend.
     ///
     /// Either way, refuse. The user gets a clean build failure and the
     /// reservation cleanup releases the output locks, instead of a
-    /// `PendingTx` we already know cannot be submitted. This does not make
-    /// the merge atomic with the build — nothing can, because the spend
-    /// happened outside this wallet — it bounds the build to what was still
-    /// true at commit, which is the whole window this method closes.
-    ///
-    /// A pure check against a **caller-held** ledger guard: taking (and
-    /// releasing) the guard in here would re-open a check→insert gap for
-    /// refresh's write-guarded merge to land in — the caller holds one
-    /// read guard across this check *and* the `consumer_held` insert, so
-    /// a merge lands strictly before (detected here) or strictly after
-    /// (indistinguishable from any post-return spend).
-    fn revalidate_selected_inputs(
-        ledger: &LedgerBlock,
-        indices: &SelectedInputs,
-        assemble_inputs: &[AssembleInput],
-    ) -> Result<(), SendError> {
-        // Parallel arrays in transaction-input order, built in lockstep by
-        // `build_select_sync`; a length mismatch is internal plumbing, not a
-        // runtime condition.
-        debug_assert_eq!(
-            indices.len(),
-            assemble_inputs.len(),
-            "assemble-input count must equal selected input count",
-        );
-        if indices.len() != assemble_inputs.len() {
-            return Err(SendError::BuildInvariant {
-                reason: "assemble-input count does not match selected input count",
-            });
-        }
-        let transfers = ledger.transfers();
-        for (&index, ai) in indices.iter().zip(assemble_inputs) {
-            let Some(td) = transfers.get(index) else {
-                return Err(SendError::BuildInvariant {
-                    reason: "selected transfer index out of range at commit",
-                });
-            };
-            if td.global_output_index != ai.gindex {
-                return Err(SendError::BuildInvariant {
-                    reason: "selected transfer shifted under the transaction before commit",
-                });
-            }
-            if td.spent {
-                return Err(SendError::BuildInvariant {
-                    reason: "a selected input was spent elsewhere during assembly",
-                });
-            }
-        }
-        Ok(())
-    }
-
-    pub(super) fn commit_built_sync(
+    /// `PendingTx` we already know cannot be submitted. This bounds the
+    /// build to what was still true at commit: a merge the owner applies
+    /// after it answers the re-check is indistinguishable from a spend
+    /// confirming after build returns, which the daemon's terminal
+    /// double-spend reject handles, as it must. The re-check and the
+    /// snapshot are asked before this engine's lock is taken, never under
+    /// it.
+    pub(super) async fn commit_built(
         &self,
         request: &TxRequest,
         meta: &BuiltPendingMeta,
-        assemble_inputs: &[AssembleInput],
+        inputs: Vec<HeldInput>,
         reference: ReferenceBlock,
         signed: SignedTransfer,
     ) -> Result<PendingTx, SendError> {
@@ -687,19 +623,25 @@ where
         // (persisted at submit-ACCEPTED, wiped with the entry on
         // discard). Destructure once; the secret moves, never copies.
         let SignedTransfer { tx_bytes, tx_key } = signed;
+        let fail = |err: SendError| fail_build_after_attempted(self.sink.as_ref(), err);
+        self.ledger
+            .inputs_unspent(inputs.iter().map(|held| held.input).collect())
+            .await
+            .map_err(|stopped| fail(stopped.into()))?
+            .map_err(fail)?;
+        // Snapshot freshness is diagnostics, not the staleness authority
+        // (that is the reference block).
+        let snapshot = self
+            .ledger
+            .snapshot()
+            .await
+            .map_err(|stopped| fail(stopped.into()))?;
         let mut state = self.state.lock().map_err(|_| {
-            fail_build_after_attempted(
-                self.sink.as_ref(),
-                SendError::BuildInvariant {
-                    reason: "pending-tx state lock poisoned",
-                },
-            )
+            fail(SendError::BuildInvariant {
+                reason: "pending-tx state lock poisoned",
+            })
         })?;
-        // `refresh_current_snapshot` re-enters the ledger lock, so it runs
-        // before the guarded section below (a re-entrant read while a
-        // writer queues can deadlock); snapshot freshness is diagnostics,
-        // not the staleness authority (that is the reference block).
-        self.refresh_current_snapshot(&mut state);
+        refresh_current_snapshot(&mut state, &snapshot);
 
         let id = meta.reservation_id;
         let snapshot_id = state.current_snapshot;
@@ -724,48 +666,24 @@ where
         )
         .map_err(|err| fail_build_after_attempted(self.sink.as_ref(), err))?;
 
-        // Build's lock₂ — the same discipline the re-anchor's lock₂
-        // applies to its reference (`CT5D_REANCHOR.md` §5), on the axis
-        // build actually depends on: its inputs. Selection ran *before*
-        // the lock-free window (the `AssembleTx` round-trip and the
-        // signer), and refresh's ledger merge takes a **shared** engine
-        // borrow — no embedder lock excludes it from that window, so
-        // both of its effects have to be re-checked here rather than
-        // assumed away. The fold's `gindex` guard covers the pre-sign
-        // half only; this is the post-sign re-check.
-        //
-        // One ledger read guard spans the re-check AND the
-        // `consumer_held` insert (nesting order state → ledger, the same
-        // direction the submit finalizers use): refresh's merge needs the
-        // write guard, so it lands strictly before this section (the
-        // re-check refuses) or strictly after (indistinguishable from a
-        // spend confirming after build returns — the daemon's terminal
-        // double-spend reject handles it, as it must). Without the held
-        // guard there is a check→insert gap the merge can land in, and
-        // the commit could hand back a `PendingTx` the ledger already
-        // invalidated.
-        self.ledger
-            .with_ledger_block(|ledger| {
-                Self::revalidate_selected_inputs(ledger, &meta.selected.indices, assemble_inputs)?;
-                state.consumer_held.insert(
-                    id,
-                    ConsumerHeldEntry {
-                        created_at,
-                        snapshot_id,
-                        built_at_height: meta.synced,
-                        built_at_tip_hash: meta.tip_hash,
-                        tx_bytes: tx_bytes.clone(),
-                        request: request.clone(),
-                        reference,
-                        // A fresh build is generation 0; re-anchor bumps it (§4).
-                        content_gen: 0,
-                        fingerprint,
-                        tx_key,
-                    },
-                );
-                Ok(())
-            })
-            .map_err(|reason: SendError| fail_build_after_attempted(self.sink.as_ref(), reason))?;
+        state.consumer_held.insert(
+            id,
+            ConsumerHeldEntry {
+                created_at,
+                snapshot_id,
+                built_at_height: meta.synced,
+                built_at_tip_hash: meta.tip_hash,
+                tx_bytes: tx_bytes.clone(),
+                request: request.clone(),
+                reference,
+                // A fresh build is generation 0; re-anchor bumps it (§4).
+                content_gen: 0,
+                fingerprint,
+                tx_key,
+                inputs,
+            },
+        );
+        drop(state);
 
         let pending = PendingTx {
             id,
@@ -804,7 +722,7 @@ where
     ///    at the fresh depth.
     /// 2. **prover** (lock-free) — `assemble_tx` + fold + sign.
     /// 3. **lock₂** (sync) — re-validate the reference is still canonical (the
-    ///    TOCTOU the lock-drop opens, §5, all sync `with_ledger_block` reads —
+    ///    TOCTOU the lock-drop opens, §5, against a snapshot the owner answers —
     ///    F-J) and swap `tx_bytes` / `reference` / `fingerprint` / `content_gen`
     ///    in place. `content_gen` advances iff the realized content changed (§4).
     ///
@@ -846,7 +764,7 @@ where
             // captured at lock₀: a concurrent re-anchor can advance it while the
             // prover runs, so it is re-read authoritatively at lock₂ (§4 F-G) to
             // keep content_gen monotonic.
-            let (request, selected_indices) = {
+            let (request, held_inputs) = {
                 let state = self.state.lock().map_err(|_| {
                     ReanchorError::Failed(SendError::BuildInvariant {
                         reason: "pending-tx state lock poisoned",
@@ -857,16 +775,11 @@ where
                         reason: "reservation is no longer consumer_held",
                     },
                 ))?;
-                // Reprove keeps the same inputs: recover them from `output_locks`
-                // (the same shape `finalize_submit_accept` uses).
-                let mut selected: Vec<OutputId> = state
-                    .output_locks
-                    .iter()
-                    .filter_map(|(o, owner)| (*owner == id).then_some(*o))
-                    .collect();
-                selected.sort_unstable();
-                (held.request.clone(), selected)
+                // Reprove keeps the same inputs, in the same order: the ones
+                // the entry was built and signed over.
+                (held.request.clone(), held.inputs.clone())
             };
+            let stopped = |stopped: LedgerStopped| ReanchorError::Failed(stopped.into());
 
             // --- phase 0 (async, no state lock): fresh reference + fixed-input fee ---
             let fee_snapshot = self
@@ -881,11 +794,13 @@ where
             let ingested = covered_through.ok_or(ReanchorError::ReferenceResyncing {
                 detail: "curve tree has not ingested any block yet",
             })?;
-            let chain_tip = self.ledger.with_ledger_block(LedgerBlock::height).ok_or(
-                ReanchorError::ReferenceResyncing {
-                    detail: "wallet has not scanned any block yet",
-                },
-            )?;
+            let ledger_snapshot = self.ledger.snapshot().await.map_err(stopped)?;
+            let chain_tip =
+                ledger_snapshot
+                    .synced_height
+                    .ok_or(ReanchorError::ReferenceResyncing {
+                        detail: "wallet has not scanned any block yet",
+                    })?;
             // Two-sided ingested-tip gate (§3b, F-C) — the shared
             // [`two_sided_reference_height`] definition (also the emission
             // claim orchestrator's): the lower arm anchors at or below the
@@ -913,7 +828,7 @@ where
                 .reference_root_and_depth(reference_ordinal)
                 .await
                 .map_err(|err| map_handle_err_to_reanchor(&err))?;
-            let reference = match self.ledger_block_hash(reference_ordinal) {
+            let reference = match ledger_snapshot.block_hash_at(reference_ordinal) {
                 Some(block_hash) => ReferenceBlock {
                     height: reference_ordinal,
                     curve_tree_root: CurveTreeRoot::from_bytes(curve_tree_root),
@@ -929,7 +844,6 @@ where
             // Fixed-input fee at the fresh depth (F-I). The inputs do not change
             // on the reprove path, so `input_count` is the already-selected set;
             // a fee the current inputs cannot cover escalates to reselection.
-            let ledger_snapshot = self.ledger.with_ledger_block(LedgerSnapshot::from_ledger);
             let payment_count = request.recipients.len();
             let group_payees = request.group_payee_sizes();
             let rate = fee_snapshot.rate(request.priority);
@@ -945,7 +859,7 @@ where
                     &FeeEstimationContext {
                         ledger: &ledger_snapshot,
                         recipient_count: payment_count,
-                        input_count: InputCount::clamped(selected_indices.len()),
+                        input_count: InputCount::clamped(held_inputs.len()),
                         output_count: OutputCount::clamped(payment_count.saturating_add(1)),
                         fee_snapshot,
                         layers: fee_layers,
@@ -964,29 +878,16 @@ where
             }
             let required = selection_target(total_amount, fee).map_err(ReanchorError::Failed)?;
 
-            // Re-read the selected inputs for `total_covered` and the assemble
-            // inputs (public material only; the fold re-reads the secret pathway
-            // by index after the assemble, guarding an index shift via `gindex`).
-            let (assemble_inputs, total_covered) =
-                self.ledger
-                    .with_ledger_block(|ledger| {
-                        let transfers = ledger.transfers();
-                        let mut assemble_inputs = Vec::with_capacity(selected_indices.len());
-                        let mut covered = AtomicUnits::ZERO;
-                        for &index in &selected_indices {
-                            let td = transfers.get(index).ok_or(SendError::BuildInvariant {
-                                reason: "selected transfer index out of range during re-anchor",
-                            })?;
-                            covered = covered.checked_add(td.amount()).ok_or(
-                                SendError::BuildInvariant {
-                                    reason: "selected-input sum overflowed during re-anchor",
-                                },
-                            )?;
-                            assemble_inputs.push(assemble_input(td));
-                        }
-                        Ok::<_, SendError>((assemble_inputs, covered))
-                    })
-                    .map_err(ReanchorError::Failed)?;
+            // The selected inputs' coverage and identities, as the entry
+            // holds them.
+            let total_covered = AtomicUnits::checked_sum(
+                held_inputs.iter().map(|held| held.amount),
+            )
+            .ok_or(ReanchorError::Failed(SendError::BuildInvariant {
+                reason: "selected-input sum overflowed during re-anchor",
+            }))?;
+            let assemble_inputs: Vec<AssembleInput> =
+                held_inputs.iter().map(|held| held.input).collect();
 
             if total_covered < required {
                 return Err(ReanchorError::ReselectionRequired {
@@ -996,7 +897,7 @@ where
             }
             let fee_directive = build_fee_directive(
                 &rate,
-                InputCount::clamped(selected_indices.len()),
+                InputCount::clamped(held_inputs.len()),
                 OutputCount::clamped(payment_count),
                 fee_layers,
                 &group_payees,
@@ -1022,19 +923,18 @@ where
                 });
                 continue;
             }
-            let tx_to_sign = self
+            // Each input's facts, read by the identity its path was
+            // assembled for: an input a reorg took or changed is refused,
+            // never mis-signed.
+            let spend_inputs = self
                 .ledger
-                .with_ledger_block(|ledger| {
-                    assemble_tx_to_sign(
-                        self.network,
-                        &request,
-                        &selected_indices,
-                        ledger.transfers(),
-                        &paths,
-                        fee_directive,
-                    )
-                })
+                .spend_inputs(assemble_inputs)
+                .await
+                .map_err(stopped)?
                 .map_err(ReanchorError::Failed)?;
+            let tx_to_sign =
+                assemble_tx_to_sign(self.network, &request, spend_inputs, &paths, fee_directive)
+                    .map_err(ReanchorError::Failed)?;
             let signed = self
                 .signer
                 .sign_transfer(TransferSigningContext::from_tx(tx_to_sign))
@@ -1061,6 +961,8 @@ where
                     .map_err(ReanchorError::Failed)?;
 
             // --- lock₂ (sync): authoritative re-validation + commit the swap ---
+            // The snapshot is the owner's answer, asked before the lock.
+            let current = self.ledger.snapshot().await.map_err(stopped)?;
             let mut state = self.state.lock().map_err(|_| {
                 ReanchorError::Failed(SendError::BuildInvariant {
                     reason: "pending-tx state lock poisoned",
@@ -1075,19 +977,19 @@ where
             }
             // Authoritative staleness re-derivation at commit (the lock₂ TOCTOU,
             // §3a/§5): the fresh reference must still be canonical and not itself
-            // already due for re-anchor. All sync ledger reads (F-J).
-            let Some(current_tip) = self.fresh_tip_for(&reference) else {
+            // already due for re-anchor, in the snapshot answered just before.
+            let Some(current_tip) = fresh_tip_for(&current, &reference) else {
                 last_resync = Some(ReanchorError::ReferenceResyncing {
                     detail: "reference re-staled during the prover run",
                 });
                 continue;
             };
-            let Some(current_tip_hash) = self.ledger_block_hash(current_tip) else {
+            let Some(current_tip_hash) = current.block_hash_at(current_tip) else {
                 return Err(ReanchorError::Failed(SendError::BuildInvariant {
                     reason: "current tip block hash missing from ledger",
                 }));
             };
-            self.refresh_current_snapshot(&mut state);
+            refresh_current_snapshot(&mut state, &current);
             let snapshot_id = state.current_snapshot;
 
             let entry = state
@@ -1141,13 +1043,15 @@ where
         }))
     }
 
-    pub(super) async fn submit_async<C: LedgerCommit>(
+    pub(super) async fn submit_async(
         &self,
         id: ReservationId,
         seen_gen: u64,
         bound: Option<TxHash>,
-        commit: &C,
     ) -> Result<SubmitReceipt, SubmitError> {
+        let stopped = |_: LedgerStopped| SubmitError::LedgerStopped { reservation_id: id };
+        // The owner's snapshot, asked before the lock is taken.
+        let snapshot = self.ledger.snapshot().await.map_err(stopped)?;
         // --- pre-flight: membership under the state lock, staleness outside it
         // (CT-5d §5). The reference is the staleness authority — it *replaces* the
         // SnapshotId / built_at_tip_hash checks, so a benign tip advance no longer
@@ -1162,7 +1066,7 @@ where
                 .state
                 .lock()
                 .map_err(|_| SubmitError::ReservationNotFound { reservation_id: id })?;
-            self.refresh_current_snapshot(&mut state);
+            refresh_current_snapshot(&mut state, &snapshot);
 
             let in_consumer = state.consumer_held.contains_key(&id);
             let in_flight = state.in_flight.contains_key(&id);
@@ -1188,8 +1092,8 @@ where
                 .reference
         };
 
-        // Staleness decision — ledger reads only, no pending-tx lock held (F-J).
-        let stale = self.fresh_tip_for(&reference).is_none();
+        // Staleness decision — the owner's snapshot, no pending-tx lock held (F-J).
+        let stale = fresh_tip_for(&snapshot, &reference).is_none();
 
         // --- re-anchor if stale (three-phase, lock-free prover) ---
         if stale {
@@ -1214,6 +1118,9 @@ where
                     ReanchorError::ReselectionRequired { .. } => {
                         SubmitError::ReselectionRequired { reservation_id: id }
                     }
+                    ReanchorError::Failed(SendError::LedgerStopped(_)) => {
+                        SubmitError::LedgerStopped { reservation_id: id }
+                    }
                     ReanchorError::ReferenceResyncing { .. } | ReanchorError::Failed(_) => {
                         SubmitError::ReanchorUnavailable { reservation_id: id }
                     }
@@ -1222,12 +1129,13 @@ where
         }
 
         // --- broadcast gate (sync): content_gen consent + atomic flip ---
+        let snapshot = self.ledger.snapshot().await.map_err(stopped)?;
         let dispatch = {
             let mut state = self
                 .state
                 .lock()
                 .map_err(|_| SubmitError::ReservationNotFound { reservation_id: id })?;
-            self.refresh_current_snapshot(&mut state);
+            refresh_current_snapshot(&mut state, &snapshot);
 
             // The entry can leave `consumer_held` between the pre-flight read and
             // here: the lock is released across the (possible) re-anchor, and the
@@ -1291,10 +1199,15 @@ where
                 .consumer_held
                 .remove(&id)
                 .expect("consumer_held membership established above, lock held throughout");
-            let selected: Vec<OutputId> = state
-                .output_locks
+            // The inputs the bytes spend, as the build selected and signed
+            // them: the row records exactly what was signed.
+            let inputs = held
+                .inputs
                 .iter()
-                .filter_map(|(output_id, owner)| (*owner == id).then_some(*output_id))
+                .map(|held| shekyl_engine_state::SendInputRef {
+                    gindex: held.input.gindex.to_raw(),
+                    amount: held.amount.to_raw(),
+                })
                 .collect();
             let dispatch = DispatchFacts {
                 txid: canonical_tx_id(&held.tx_bytes),
@@ -1305,7 +1218,7 @@ where
                 // contract).
                 fee: wire_fee(&held.tx_bytes),
                 tx_bytes: held.tx_bytes.clone(),
-                selected,
+                inputs,
                 retained: shekyl_engine_state::TxSecretKey::new(held.tx_key.store()),
                 recipients: held.request.journal_recipients(),
                 reference_height: held.reference.height,
@@ -1322,7 +1235,7 @@ where
 
         // --- save before send: only a saved dispatch can be handed over ---
         let dispatch_txid = dispatch.txid;
-        let durable = self.save_dispatch(id, dispatch, commit)?;
+        let durable = self.save_dispatch(id, dispatch).await?;
         // From here the bytes may be out. If this submit ends before a
         // verdict is named (its future dropped at the round trip, or the
         // state lock poisoned), the guard locks the inputs at the dispatch
@@ -1368,15 +1281,22 @@ where
                 }
             }
         };
-        // A verdict is named; the commit below applies it. Nothing between
-        // here and there awaits.
-        unverdicted.disarm();
-
+        // A verdict is named; the owner applies and saves it below. The
+        // guard stays armed until the owner has answered: a submit dropped
+        // while it waits still locks the send. The owner leaves a row that
+        // has its verdict as it is, so a lock after the verdict changes
+        // nothing.
         let applied = if let Some(edit) = edit {
-            let send_end = self.ledger.send_end_rule();
-            let applied = self
-                .ledger
-                .with_wallet_ledger_mut(|wallet| commit_verdict(wallet, commit, edit, send_end));
+            let applied = match self.ledger.commit_verdict(edit).await {
+                Ok(applied) => applied,
+                // The wallet closed before the verdict was applied; the next
+                // open locks the row as an unverdicted dispatch.
+                Err(LedgerStopped) => super::super::dispatch_durability::AppliedVerdict {
+                    saved: false,
+                    rescan: None,
+                },
+            };
+            unverdicted.disarm();
             // The journal holds the inputs now (the edit stays in memory
             // even when its save failed), so the reservation lets them go.
             if edit.places_lock() {
@@ -1384,6 +1304,7 @@ where
             }
             applied
         } else {
+            unverdicted.disarm();
             super::super::dispatch_durability::AppliedVerdict {
                 saved: true,
                 rescan: None,
@@ -1496,14 +1417,15 @@ where
         fee_estimator: F,
         fee_snapshot_source: FS,
         submitter: Arc<TS>,
-        ledger: Arc<L>,
+        ledger: LedgerHandle,
+        opened: &LedgerSnapshot,
         curve_tree: Option<CurveTreeHandle>,
         sink: Arc<dyn DiagnosticSink>,
         ttl: ReservationTTLConfig,
         network: Network,
     ) -> Self {
-        let current_snapshot = super::super::refresh::derive_snapshot_id(&ledger.snapshot());
-        let state = Mutex::new(PendingTxState {
+        let current_snapshot = derive_snapshot_id(opened);
+        let state = Arc::new(Mutex::new(PendingTxState {
             current_snapshot,
             output_locks: HashMap::new(),
             consumer_held: HashMap::new(),
@@ -1514,7 +1436,9 @@ where
             raised_alarms: HashMap::new(),
             resubmits_stopped: HashSet::new(),
             rescan_queue: Vec::new(),
-        });
+            wiping: false,
+            wipe_epoch: 0,
+        }));
         Self {
             signer,
             output_selector,
@@ -1527,6 +1451,7 @@ where
             ttl,
             network,
             state,
+            wipe_done: tokio::sync::Notify::new(),
             build_permit: tokio::sync::Semaphore::new(1),
             #[cfg(any(test, feature = "test-helpers"))]
             submit_daemon_outcome: Mutex::new(None),
@@ -1563,4 +1488,27 @@ fn left_consumer_held(state: &PendingTxState, id: ReservationId) -> Option<Submi
     } else {
         SubmitError::ReservationNotFound { reservation_id: id }
     })
+}
+
+/// Refresh the engine's view of the latest [`SnapshotId`](super::super::pending::SnapshotId)
+/// from a snapshot the owner answered before the lock was taken.
+pub(super) fn refresh_current_snapshot(state: &mut PendingTxState, snapshot: &LedgerSnapshot) {
+    state.current_snapshot = derive_snapshot_id(snapshot);
+}
+
+/// CT-5d (`docs/design/CT5D_REANCHOR.md` §5): the wallet's tip in
+/// `snapshot`, while `reference` still anchors a submittable proof; `None`
+/// once it is stale. Stale is any of: no tip (a rollback past every kept
+/// block took the reference with the rest of the scanned chain), a reference
+/// due for re-anchor at this tip ([`should_reanchor`]), or an orphaned one —
+/// the canonical block at its height is no longer the one the proof was
+/// anchored against. Comparing against the *current* canonical hash handles
+/// any number of intervening reorgs without a retained fork history.
+pub(super) fn fresh_tip_for(
+    snapshot: &LedgerSnapshot,
+    reference: &ReferenceBlock,
+) -> Option<BlockHeight> {
+    let tip = snapshot.synced_height?;
+    let canonical = snapshot.block_hash_at(reference.height) == Some(reference.block_hash);
+    (canonical && !should_reanchor(tip, reference.height)).then_some(tip)
 }

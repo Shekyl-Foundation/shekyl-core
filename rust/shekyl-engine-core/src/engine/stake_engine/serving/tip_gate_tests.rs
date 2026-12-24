@@ -52,7 +52,11 @@ fn rig() -> Rig {
             feed,
             wakes: wakes_rx,
             owes: owes.clone(),
-            synced_height: Arc::new(|| Some(synced_height())),
+            synced_height: Arc::new(|| {
+                let height = synced_height();
+                Box::pin(async move { Some(height) })
+                    as std::pin::Pin<Box<dyn std::future::Future<Output = _> + Send>>
+            }),
         },
         Arc::clone(&alarms),
         cancel.clone(),

@@ -316,7 +316,7 @@ impl Engine<SoloSigner> {
         // ARCHIVAL_BOND_CONSTRUCTION.md §10.2 (Model D): for a staker, derive the
         // derive-forward set from the still-borrowed `master_seed` and open the
         // body store. Read `&ledger.staking` *before* `ledger` is moved
-        // into the `LocalLedger` aggregate below. Non-stakers (the common case)
+        // into the `LedgerHandle` aggregate below. Non-stakers (the common case)
         // get `None` — no derivation, no resident personas, no actor, no
         // `.pstore`. A failure here drops the curve-tree client above and the
         // body store, both values, so both files are closed.
@@ -349,9 +349,18 @@ impl Engine<SoloSigner> {
             }
         };
 
-        let ledger = std::sync::Arc::new(crate::engine::local_ledger::LocalLedger::new(
-            ledger, indexes, send_end,
-        ));
+        let persistence = std::sync::Arc::new(file);
+        let state_wrap_key = std::sync::Arc::new(state_wrap_key);
+        // The ledger as opened, for the pending-tx engine's first snapshot
+        // id; every later one is the owner's answer.
+        let opened = crate::engine::refresh::LedgerSnapshot::from_ledger(&ledger.ledger);
+        let ledger = crate::engine::ledger_owner::LedgerHandle::spawn(
+            crate::engine::local_ledger::LedgerState::new(ledger, indexes, send_end),
+            Box::new(crate::engine::pscan::start::SealedFiles::new(
+                std::sync::Arc::clone(&persistence),
+                std::sync::Arc::clone(&state_wrap_key),
+            )),
+        );
         let fee_snapshot_source =
             crate::engine::fee_snapshot::DaemonFeeSnapshotSource::new(daemon.clone());
         let submitter = std::sync::Arc::new(
@@ -368,7 +377,8 @@ impl Engine<SoloSigner> {
             crate::engine::DaemonFeeEstimator,
             fee_snapshot_source,
             submitter,
-            std::sync::Arc::clone(&ledger),
+            ledger.clone(),
+            &opened,
             // CT-5 §3.2.1 D1/D3 (commit 4b): share the curve-tree actor handle so
             // the spend path gates selection on `min(synced_height, tree_cursor)`.
             Some(curve_tree.clone()),
@@ -394,8 +404,8 @@ impl Engine<SoloSigner> {
             tokio::sync::Mutex::new(crate::engine::submit_lifecycle::SubmitLifecycleDriver::new());
 
         Ok(Self {
-            persistence: std::sync::Arc::new(file),
-            state_wrap_key: std::sync::Arc::new(state_wrap_key),
+            persistence,
+            state_wrap_key,
             key,
             curve_tree,
             merge_view_secret,

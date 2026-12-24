@@ -376,6 +376,15 @@ pub enum SubmitError {
         /// The reservation that must be discarded and rebuilt.
         reservation_id: ReservationId,
     },
+
+    /// The ledger's owner stopped before the bytes left: the wallet closed
+    /// while the submit ran. Nothing was sent; the reservation is still
+    /// held, for as long as the closing wallet holds anything.
+    #[error("reservation {reservation_id:?} was not submitted: the wallet closed")]
+    LedgerStopped {
+        /// The reservation that was not submitted.
+        reservation_id: ReservationId,
+    },
 }
 
 /// Where a reservation stands after a failed submit, as the engine holds
@@ -422,7 +431,9 @@ impl SubmitError {
             // Preserved for a retry.
             | Self::ReanchorUnavailable { .. }
             // Preserved for review before the consumer discards it.
-            | Self::ReselectionRequired { .. } => ReservationAfterSubmit::Held,
+            | Self::ReselectionRequired { .. }
+            // The wallet closed before anything left.
+            | Self::LedgerStopped { .. } => ReservationAfterSubmit::Held,
             // Ambiguous: the send journal holds it until a verdict.
             Self::DaemonAmbiguous { .. }
             // The first submit is still `in_flight`.

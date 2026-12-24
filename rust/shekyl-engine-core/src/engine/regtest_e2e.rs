@@ -2544,7 +2544,7 @@ impl MidScan {
         let seed = [seed_byte; shekyl_crypto_pq::account::SEED_BYTES];
         let daemon = RegtestDaemon::start_for_seed(&seed).await;
         let (wallet, tmp) = create_wallet(daemon.wallet_rpc(), &seed, password);
-        let before = wallet.ledger().ledger.synced_count();
+        let before = wallet.ledger_copy().ledger.synced_count();
         let mined = daemon.generate_blocks(Self::CHAIN).await;
         assert!(
             mined.height > Self::CHAIN,
@@ -2603,7 +2603,7 @@ impl MidScan {
         .expect("the wallet reopens")
         .into_wallet();
         assert_eq!(
-            reopened.ledger().ledger.synced_count(),
+            reopened.ledger_copy().ledger.synced_count(),
             before,
             "a scan that did not finish merges nothing: the wallet is where it was"
         );
@@ -2947,7 +2947,7 @@ async fn e2e_refresh_scans_coinbase_balance() {
             .expect("refresh joins");
         {
             let g = arc.read().await;
-            let ledger = g.ledger();
+            let ledger = g.ledger_copy();
             total_height = ledger
                 .ledger
                 .height()
@@ -3042,7 +3042,7 @@ async fn e2e_fcmp_spend_accepted_by_daemon() {
             .expect("refresh joins");
         unlocked = {
             let g = arc.read().await;
-            let ledger = g.ledger();
+            let ledger = g.ledger_copy();
             ledger.balance().spendable
         };
         if unlocked > AtomicUnits::ZERO {
@@ -3203,7 +3203,7 @@ async fn e2e_fcmp_spend_reorg_restores_pool_and_fee() {
             .expect("refresh joins");
         unlocked = {
             let g = arc.read().await;
-            let ledger = g.ledger();
+            let ledger = g.ledger_copy();
             ledger.balance().spendable
         };
         if unlocked > AtomicUnits::ZERO {
@@ -3450,7 +3450,7 @@ async fn spend_over_the_tree(
         .expect("refresh joins");
     let unlocked = {
         let g = arc.read().await;
-        let ledger = g.ledger();
+        let ledger = g.ledger_copy();
         ledger.balance().spendable
     };
     assert!(
@@ -4634,7 +4634,7 @@ async fn spendable_balance(
 ) -> shekyl_units::AtomicUnits {
     use shekyl_scanner::WalletLedgerExt;
     let g = arc.read().await;
-    let ledger = g.ledger();
+    let ledger = g.ledger_copy();
     ledger.balance().spendable
 }
 
@@ -4675,6 +4675,7 @@ pub(super) async fn staker_wallet(
     let base_path = tmp.path().join("wallet");
     engine
         .persist_bond_record(slot)
+        .await
         .expect("persist bond record");
     engine.close(&creds).await.expect("close created wallet");
 
@@ -5599,8 +5600,15 @@ async fn plan_persona_stake(
         let (stake, ticket, client, funded_through, store) = {
             let g = arc.read().await;
             let stake = g.stake_handle().expect("staker wallet has a stake engine");
-            let ticket = g.persist_bond_record(slot).expect("persist bond record");
-            let tip = g.synced_height().expect("the wallet has scanned");
+            let ticket = g
+                .persist_bond_record(slot)
+                .await
+                .expect("persist bond record");
+            let tip = g
+                .synced_height()
+                .await
+                .expect("the owner runs")
+                .expect("the wallet has scanned");
             (stake, ticket, g.daemon().clone(), tip, g.pending_store())
         };
         let handle = stake.mint_handle(slot).await.expect("mint handle");
@@ -6424,7 +6432,7 @@ async fn e2e_a_withdrawn_plan_is_drained_to_the_principal_and_retired() {
     // them, for an amount that cannot bond. Nothing is built.
     let next = {
         let g = arc.read().await;
-        let staking = g.ledger.read().ledger.staking.clone();
+        let staking = g.ledger.state_copy().ledger.staking.clone();
         assert!(
             !staking.bonded_slots.contains(&SLOT),
             "the retired slot left the record"
@@ -6451,7 +6459,7 @@ async fn e2e_a_withdrawn_plan_is_drained_to_the_principal_and_retired() {
     {
         let g = arc.read().await;
         assert!(
-            !g.ledger.read().ledger.staking.staking_enabled && !g.has_stake_engine(),
+            !g.ledger.state_copy().ledger.staking.staking_enabled && !g.has_stake_engine(),
             "the retired persona leaves a non-staker wallet"
         );
     }
@@ -6585,7 +6593,7 @@ async fn e2e_a_stake_refused_after_its_funding_is_built_releases_the_funding() {
             0,
             "the built funding is discarded and its inputs released"
         );
-        let staking = g.ledger.read().ledger.staking.clone();
+        let staking = g.ledger.state_copy().ledger.staking.clone();
         assert!(staking.bonded_slots.is_empty(), "no slot was recorded");
         assert_eq!(
             staking.monotone_current_slot_from_record(),
@@ -7752,7 +7760,7 @@ async fn e2e_release_accepted_and_connected() {
 async fn e2e_unstake_collect_retire_composed_arc() {
     use super::emission_source::fetch_claim_source_for;
     use super::stake_engine::PSlot;
-    use super::traits::{DaemonEngine, LedgerEngine};
+    use super::traits::DaemonEngine;
     use super::unstake_facade::{
         CollectOutcome, CollectUnstakedError, SweepPass, UnstakeError, UnstakeOutcome,
     };
@@ -7910,6 +7918,8 @@ async fn e2e_unstake_collect_retire_composed_arc() {
             .await
             .ledger
             .stopped_slots()
+            .await
+            .expect("the owner runs")
             .contains(&SLOT),
         "the stop is saved"
     );
@@ -8210,7 +8220,7 @@ async fn e2e_arm3_phantom_slot_collected_at_open() {
     let (arc, tmp, _) = staker_wallet(daemon.wallet_rpc(), &seed, slot).await;
     {
         let g = arc.read().await;
-        assert!(g.ledger().staking.staking_enabled);
+        assert!(g.ledger_copy().staking.staking_enabled);
         assert!(g.has_stake_engine(), "the phantom staker derives + spawns");
     }
 
@@ -8262,11 +8272,11 @@ async fn e2e_arm3_phantom_slot_collected_at_open() {
     .expect("reopen after the scan sealed confirmed absence")
     .into_wallet();
     assert!(
-        !reopened.ledger().staking.staking_enabled,
+        !reopened.ledger_copy().staking.staking_enabled,
         "arm #3 (production discharge): the phantom slot is collected and the \
          wallet reverts to a non-staker"
     );
-    assert!(reopened.ledger().staking.bonded_slots.is_empty());
+    assert!(reopened.ledger_copy().staking.bonded_slots.is_empty());
     assert!(
         !reopened.has_stake_engine(),
         "no actor spawns for the collected phantom"

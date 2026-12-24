@@ -50,14 +50,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use shekyl_archival_retention::bond_floor;
 use shekyl_engine_file::WalletFileError;
 use shekyl_engine_state::pscan_state::{MintLineageOutput, PScanState};
-use shekyl_engine_state::{PendingPostBlock, PlannedPosture, WalletLedger, WalletLedgerError};
+use shekyl_engine_state::{PendingPostBlock, PlannedPosture, WalletLedgerError};
 #[cfg(test)]
 use shekyl_types::ChainCount;
 use shekyl_types::{BlockHeight, GlobalOutputIndex, PCanonicalId, PSlot};
 use shekyl_units::AtomicUnits;
 
 use super::bond_orchestrator::planned_holdings;
-use super::local_ledger::LocalLedger;
+use super::ledger_owner::{LedgerHandle, LedgerStopped, StakingFacts};
 use super::pscan::pending_file::{open_pending_records, PendingFileError};
 use super::signer::EngineSignerKind;
 use super::staking_outcomes::{self, InFlightRecord, ReportedOutcome};
@@ -172,22 +172,6 @@ impl std::fmt::Debug for StakingReadView {
     }
 }
 
-/// The ledger facts a staking read takes under the ledger guard, so a caller
-/// that already holds the guard can snapshot them, drop it, and read the
-/// seals without nesting a second `ledger.read()`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct StakingLedgerSnapshot {
-    /// `StakingBlock::staking_enabled`.
-    pub staking_enabled: bool,
-    /// Whether bond watch adopted a slot this session
-    /// ([`StakingReadView::recovery_pending_reopen`]).
-    pub recovery_pending_reopen: bool,
-    /// The wallet ledger's synced tip, inclusive: the clock `in_flight`'s
-    /// `Expired` is judged by (WR-Q1). `None` before the first block is
-    /// scanned.
-    pub ledger_tip: Option<BlockHeight>,
-}
-
 /// Why the staking read view could not be produced. Fail-closed by design:
 /// a bad seal surfaces here rather than reading as "nothing staked."
 #[derive(Debug, thiserror::Error)]
@@ -207,6 +191,10 @@ pub enum StakingReadError {
     /// will lock cannot be priced: a corrupt record.
     #[error("staking read: a stake in flight names no valid set of shards")]
     InvalidHoldings,
+    /// The wallet is closing: its ledger answers no more questions, so
+    /// nothing was read.
+    #[error("staking read: {0}")]
+    LedgerStopped(#[from] LedgerStopped),
 }
 
 impl From<PendingFileError> for StakingReadError {
@@ -397,7 +385,7 @@ impl<
 
 // `F = WalletFile` specialization: the sealed `.wallet.pscan` /
 // `.wallet.pending` files are a concrete `WalletFile` concern (the same seam-b
-// rationale as `start_pscan`, `pscan/start.rs`); `L = LocalLedger` for the
+// rationale as `start_pscan`, `pscan/start.rs`); `L = LedgerHandle` for the
 // `staking_enabled` read (same specialization as `Engine::ledger`).
 #[allow(private_bounds)]
 impl<
@@ -406,62 +394,28 @@ impl<
         E: EconomicsEngine,
         R: RefreshEngine,
         P: PendingTxEngine,
-    > Engine<S, D, LocalLedger, E, R, P, shekyl_engine_file::WalletFile>
+    > Engine<S, D, LedgerHandle, E, R, P, shekyl_engine_file::WalletFile>
 {
     /// Whether bond-watch adopted a recovered staked slot this session
-    /// (see [`StakingReadView::recovery_pending_reopen`]). Takes a brief
-    /// ledger read guard — callers already holding a
-    /// [`crate::engine::LedgerReadGuard`] must drop it first (non-reentrant
-    /// lock).
-    pub fn staking_recovery_pending_reopen(&self) -> bool {
-        self.ledger.read().recovery_pending_reopen()
-    }
-
-    /// Ledger facts under one read guard, then the sealed staking read.
+    /// (see [`StakingReadView::recovery_pending_reopen`]): a question to the
+    /// ledger owner.
     ///
-    /// `under_guard` runs while the guard is held, so its result is coherent
-    /// with `staking_enabled` and [`StakingReadView::recovery_pending_reopen`].
-    /// The guard drops before the seals open. The closure's value comes back
-    /// even when the seal read fails, so a caller can still serve the ledger
-    /// half (the balance view's degrade arm).
+    /// # Errors
     ///
-    /// The closure must not take the ledger lock: `std::sync::RwLock` is not
-    /// re-entrant.
-    pub(super) fn staking_read_with_ledger<T>(
-        &self,
-        under_guard: impl FnOnce(&WalletLedger) -> T,
-    ) -> (T, Result<StakingReadView, StakingReadError>) {
-        let (snapshot, extra) = {
-            let guard = self.ledger.read();
-            (
-                StakingLedgerSnapshot {
-                    staking_enabled: guard.ledger.staking.staking_enabled,
-                    recovery_pending_reopen: guard.recovery_pending_reopen(),
-                    ledger_tip: guard.ledger.ledger.height(),
-                },
-                under_guard(&guard.ledger),
-            )
-        };
-        let view = self.staking_read_view_with_snapshot(snapshot);
-        (extra, view)
+    /// [`LedgerStopped`] when the wallet is closing.
+    pub async fn staking_recovery_pending_reopen(&self) -> Result<bool, LedgerStopped> {
+        Ok(self.ledger.staking_facts().await?.recovery_pending_reopen)
     }
 
     /// Compute the authoritative [`StakingReadView`] — staked balance,
     /// unspent staked outputs, staking-enabled flag, and P-scan frontier.
     ///
-    /// **Read-only**: one brief ledger read guard for the staking flags, then
-    /// the two sealed sibling files (`.wallet.pscan`, `.wallet.pending`).
-    /// An absent seal is the ordinary non-staker / never-scanned case and
-    /// reads as empty; a corrupt or version-mismatched seal **fails closed**
-    /// as [`StakingReadError`] — the caller must not render "nothing staked"
-    /// over a bad seal.
-    ///
-    /// Callers that already hold a [`crate::engine::LedgerReadGuard`] must
-    /// **not** call this method while that guard is live: `std::sync::RwLock`
-    /// is not re-entrant. Snapshot the flags, drop the guard, then call
-    /// [`Self::staking_read_view_with_snapshot`]. A caller in this crate who
-    /// also needs its own read under that same guard uses
-    /// `staking_read_with_ledger`.
+    /// **Read-only**: one question to the ledger owner for the staking
+    /// facts, then the two sealed sibling files (`.wallet.pscan`,
+    /// `.wallet.pending`). An absent seal is the ordinary non-staker /
+    /// never-scanned case and reads as empty; a corrupt or version-mismatched
+    /// seal **fails closed** as [`StakingReadError`] — the caller must not
+    /// render "nothing staked" over a bad seal.
     ///
     /// Small synchronous file I/O (the same class as
     /// [`WalletFile::open_pscan_state`](shekyl_engine_file::WalletFile::open_pscan_state)'s other callers); async callers on a
@@ -471,34 +425,29 @@ impl<
     /// # Errors
     ///
     /// [`StakingReadError`] on seal-open failure, codec/version refusal, or
-    /// money-sum overflow.
-    pub fn staking_read_view(&self) -> Result<StakingReadView, StakingReadError> {
-        let ((), view) = self.staking_read_with_ledger(|_| ());
-        view
+    /// money-sum overflow; [`StakingReadError::LedgerStopped`] when the
+    /// wallet is closing.
+    pub async fn staking_read_view(&self) -> Result<StakingReadView, StakingReadError> {
+        let facts = self.ledger.staking_facts().await?;
+        self.staking_read_view_with_facts(&facts)
     }
 
-    /// Like [`Self::staking_read_view`], but uses a caller-supplied
-    /// ledger snapshot (`staking_enabled` + the session-adoption flag)
-    /// instead of taking the ledger lock.
-    ///
-    /// Use this when the caller already observed the flags under a
-    /// [`crate::engine::LedgerReadGuard`] and has dropped that guard —
-    /// the sealed-file opens do not need the ledger lock, and nesting a
-    /// second `ledger.read()` under a live guard deadlocks.
+    /// Like [`Self::staking_read_view`], but over ledger facts the caller
+    /// already read (`staking_enabled`, the session-adoption flag, the
+    /// ledger's tip), so a read that also needs the balance asks the ledger
+    /// owner once and both halves agree.
     ///
     /// # Errors
     ///
     /// [`StakingReadError`] on seal-open failure, codec/version refusal, or
     /// money-sum overflow.
-    pub fn staking_read_view_with_snapshot(
+    pub(crate) fn staking_read_view_with_facts(
         &self,
-        snapshot: StakingLedgerSnapshot,
+        facts: &StakingFacts,
     ) -> Result<StakingReadView, StakingReadError> {
-        let StakingLedgerSnapshot {
-            staking_enabled,
-            recovery_pending_reopen,
-            ledger_tip,
-        } = snapshot;
+        let staking_enabled = facts.staking_enabled;
+        let recovery_pending_reopen = facts.recovery_pending_reopen;
+        let ledger_tip = facts.ledger_tip;
         // No key copy: the region-2 wrap key is borrowed straight from its
         // owner for the two seal opens.
         let wrap_key = self.state_wrap_key().as_bytes();

@@ -332,15 +332,13 @@ pub(crate) struct KeyPublicProjection {
     account_public_address: AccountPublicAddress,
 }
 
-/// Construction-time view-secret projection for the **merge post-pass**
-/// (§6 option 6-i). `Engine::apply_scan_result` (`merge.rs`) must derive the
-/// deterministic per-output `OutputHandle` from the wallet's view secret, but
-/// after Stage 2 the full [`AllKeysBlob`] lives only in the [`KeyActor`] task —
-/// no `&AllKeysBlob` is reachable from the synchronous, `RwLock`-write-guarded
-/// merge path. Routing the post-pass through the actor (6-ii) would await an
-/// `ask` inside that guard (the forbidden pattern, §6); it is foreclosed until
-/// the Ledger actor lands (§8.1). So the merge owner holds this narrow
-/// projection instead.
+/// View secret the merge derives output handles from, before the merge
+/// message (§6 option 6-i). The full [`AllKeysBlob`] lives only in the
+/// [`KeyActor`] task. The ledger owner holds no secret and waits on no
+/// other owner (`OWNERSHIP_ROUND.md` `OW-R4`), so it does not ask
+/// `KeyActor` for the handles: they are derived from this projection and
+/// ride the message. Routing them through `KeyActor` is the open half of
+/// `OW-R5` package 1 (`OW-F6`).
 ///
 /// **Distinct type by intent.** It carries *only* the view-secret canonical
 /// bytes the handle-derivation needs — narrower than

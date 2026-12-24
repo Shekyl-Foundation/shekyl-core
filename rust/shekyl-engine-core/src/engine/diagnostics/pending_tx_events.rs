@@ -83,6 +83,10 @@ pub enum BuildErrorKind {
     /// RPC, etc.). Mirrors [`SendError::Io`](crate::engine::error::SendError::Io).
     DaemonUnavailable,
 
+    /// The ledger's owner stopped: the wallet closed while the build ran.
+    /// Mirrors [`SendError::LedgerStopped`](crate::engine::error::SendError::LedgerStopped).
+    WalletClosed,
+
     /// The configured `OutputSelector` returned a set whose
     /// indices were not a subset of the candidate set the engine
     /// supplied — the F4 caller-side subset re-verification

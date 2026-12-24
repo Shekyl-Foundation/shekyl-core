@@ -11,8 +11,8 @@ use shekyl_engine_core::PendingTx;
 use shekyl_engine_core::RefreshSummary;
 use shekyl_engine_core::{SubmitOutcome, SubmitReceipt};
 use shekyl_engine_state::{
-    DisputeReason, InFlightSpendLocks, OutputStanding, ReceiveAttribution, SendRecord, SendState,
-    TransferDetails,
+    DisputeReason, InFlightSpendLocks, OutputStanding, ReceiveAttribution, ReceivedOutput,
+    SendRecord, SendState,
 };
 use shekyl_types::{ChainCount, TxHash};
 use shekyl_units::AtomicUnits;
@@ -51,7 +51,7 @@ pub fn get_balance_result(view: &BalanceView) -> GetBalanceResult {
 /// The grammar's parser lives in `shekyl-wallet-contract` (re-exported
 /// below) so the RPC server and the desktop wallet accept the same
 /// strings. This function is what that parser accepts.
-pub fn transfer_id(td: &TransferDetails) -> String {
+pub fn transfer_id(td: &ReceivedOutput) -> String {
     format!("{}:{}", td.tx_hash, td.internal_output_index)
 }
 
@@ -65,7 +65,7 @@ pub use shekyl_wallet_contract::transfer_id::{
 /// how a row maps to [`TransferState`] without re-projecting the whole row.
 /// `spend_locks` is the journal-derived lock map (PR-SJ-1b): a locked,
 /// unspent receive row is a spend in flight, so it reads `PENDING`.
-pub fn transfer_state(td: &TransferDetails, spend_locks: &InFlightSpendLocks) -> TransferState {
+pub fn transfer_state(td: &ReceivedOutput, spend_locks: &InFlightSpendLocks) -> TransferState {
     // The list has no horizon: confirmed is on chain, spendable or not.
     // The standing's precedence is the classifier's, so an unspendable row
     // is never CONFIRMED (PL-D3 §6.2).
@@ -79,7 +79,7 @@ pub fn transfer_state(td: &TransferDetails, spend_locks: &InFlightSpendLocks) ->
 
 /// Wire string for a row's received-but-unspendable reason
 /// (`TransferView::unspendable_reason`); `None` for a spendable row.
-pub fn unspendable_reason_string(td: &TransferDetails) -> Option<String> {
+pub fn unspendable_reason_string(td: &ReceivedOutput) -> Option<String> {
     td.unspendable.map(|reason| reason.rpc_name().to_owned())
 }
 
@@ -148,7 +148,7 @@ pub fn attribution_matches(
 /// `tx_notes` is the per-txid annotation map (SJ-DQ-7); looked up here so
 /// every call site shares the same projection.
 pub fn transfer_view(
-    td: &TransferDetails,
+    td: &ReceivedOutput,
     spend_locks: &InFlightSpendLocks,
     tx_notes: &std::collections::BTreeMap<[u8; 32], String>,
 ) -> TransferView {
@@ -159,7 +159,7 @@ pub fn transfer_view(
         // journal (`outgoing_transfer_view`).
         direction: TransferDirection::Incoming,
         tx_hash: td.tx_hash.to_string(),
-        amount: td.amount().into(),
+        amount: td.amount.into(),
         fee: AtomicUnits::ZERO.into(),
         // Ledger rows are scanner-observed, so they are always mined.
         block_height: Some(i64::try_from(td.block_height.to_raw()).unwrap_or(i64::MAX)),
@@ -695,7 +695,7 @@ mod tests {
     fn unspendable_row_projects_state_reason_and_sender() {
         use curve25519_dalek::{constants::ED25519_BASEPOINT_POINT, Scalar};
         use shekyl_curve_primitives::Commitment;
-        use shekyl_engine_state::{SendJournalBlock, UnspendableReason};
+        use shekyl_engine_state::{SendJournalBlock, TransferDetails, UnspendableReason};
         use shekyl_scanner::{TransferDetailsExt, WalletOutput};
 
         let sender_tx = [0x5au8; 32];
@@ -707,8 +707,10 @@ mod tests {
             Scalar::ZERO,
             Commitment::new(Scalar::ONE, 1_000),
         );
+        // The copy the ledger owner hands a reader, as `get_transfers` sees it.
         let mut td =
-            TransferDetails::from_wallet_output(&out, shekyl_types::BlockHeight::from_raw(5));
+            TransferDetails::from_wallet_output(&out, shekyl_types::BlockHeight::from_raw(5))
+                .received();
         let no_locks = SendJournalBlock::empty().spend_locks();
         assert_eq!(transfer_state(&td, &no_locks), TransferState::Confirmed);
         assert_eq!(unspendable_reason_string(&td), None);

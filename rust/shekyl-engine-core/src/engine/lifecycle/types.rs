@@ -12,7 +12,7 @@ use shekyl_crypto_pq::account::SEED_BYTES;
 use shekyl_crypto_pq::wallet_envelope::KdfParams;
 use shekyl_engine_file::SafetyOverrides;
 
-use crate::engine::local_ledger::LocalLedger;
+use crate::engine::ledger_owner::LedgerHandle;
 use crate::engine::local_refresh::LocalRefresh;
 use crate::engine::stake_engine::PSlot;
 use crate::engine::traits::{DaemonEngine, LedgerEngine, RefreshEngine};
@@ -76,7 +76,7 @@ impl<'a> Credentials<'a> {
 pub enum OpenedEngine<
     S: EngineSignerKind,
     D: DaemonEngine = DaemonClient,
-    L: LedgerEngine = LocalLedger,
+    L: LedgerEngine = LedgerHandle,
     E: crate::engine::traits::EconomicsEngine = crate::engine::local_economics::LocalEconomics,
     R: RefreshEngine = LocalRefresh,
     P: crate::engine::traits::PendingTxEngine = crate::engine::LocalPendingTx<
@@ -85,7 +85,6 @@ pub enum OpenedEngine<
         crate::engine::DaemonFeeEstimator,
         crate::engine::fee_snapshot::DaemonFeeSnapshotSource<DaemonClient>,
         crate::engine::transaction_submitter::DaemonTransactionSubmitter<DaemonClient>,
-        crate::engine::LocalLedger,
     >,
 > {
     /// `.wallet` was present and decoded successfully. The wallet is

@@ -211,7 +211,7 @@ async fn a_market_stake_the_node_never_answers_writes_nothing() {
     // monotone cursor did not move. A refusal that had written any of
     // these would have left a phantom the reconcile must later clean up.
     let g = arc.read().await;
-    let staking = &g.ledger.read().ledger.staking;
+    let staking = &g.ledger.state_copy().ledger.staking;
     assert!(
         !staking.staking_enabled,
         "a refused posture must not enable staking"
@@ -240,6 +240,7 @@ async fn staker_first_stake_takes_only_the_cursor_past_its_bonded_slots() {
     let engine = Engine::<SoloSigner>::create(params, dummy_daemon()).expect("create FULL wallet");
     engine
         .persist_bond_record(PSlot::from_raw(3))
+        .await
         .expect("persist bond record");
     engine.close(&creds).await.expect("close");
 
@@ -362,14 +363,15 @@ async fn probe_adopted_slot_refuses_first_stake_before_pscan_corroboration() {
     // an on-chain bond post for slot 0 (fresh-restore shape — no pscan
     // seal exists, so the reopen reconcile has nothing to drop).
     {
-        let mut g = engine.ledger.write();
-        crate::engine::bond_watch::adopt_bond_sightings(
-            &mut g.ledger.staking,
-            &[crate::scan::BondSightingObserved {
-                block_height: shekyl_types::BlockHeight::from_raw(10),
-                slot: 0,
-            }],
-        );
+        engine.ledger.with_state(move |g| {
+            crate::engine::bond_watch::adopt_bond_sightings(
+                &mut g.ledger.staking,
+                &[crate::scan::BondSightingObserved {
+                    block_height: shekyl_types::BlockHeight::from_raw(10),
+                    slot: 0,
+                }],
+            );
+        });
     }
     engine
         .close(&creds)
@@ -386,7 +388,7 @@ async fn probe_adopted_slot_refuses_first_stake_before_pscan_corroboration() {
     .expect("reopen the adopted staker")
     .into_wallet();
     assert!(
-        opened.ledger().staking.bond_sightings.contains_key(&0),
+        opened.ledger_copy().staking.bond_sightings.contains_key(&0),
         "the sighting bridge survives the reopen (no seal to refute it)"
     );
     let arc = StdArc::new(TokioRwLock::new(opened));
@@ -446,34 +448,39 @@ async fn apply_scan_result_refuses_an_uncached_sighting_without_advancing_the_ti
     let params = EngineCreateParams::for_test_full(&base_path, &creds, &seed);
     let engine = Engine::<SoloSigner>::create(params, dummy_daemon()).expect("create FULL wallet");
     assert!(
-        !engine.ledger().staking.persona_id_cache.contains_key(&999),
+        !engine
+            .ledger_copy()
+            .staking
+            .persona_id_cache
+            .contains_key(&999),
         "fixture: slot 999 is outside the 0..=W create window"
     );
-    let tip_before = engine.synced_height();
-    let cursor_before = engine.ledger().staking.p_slot;
+    let tip_before = engine.synced_height().await.expect("the owner runs");
+    let cursor_before = engine.ledger_copy().staking.p_slot;
 
     let err = engine
         .apply_scan_result(first_scan_result(vec![crate::scan::BondSightingObserved {
             block_height: shekyl_types::BlockHeight::from_raw(1),
             slot: 999,
         }]))
+        .await
         .expect_err("uncached slot is malformed");
     assert!(
         matches!(err, crate::engine::RefreshError::MalformedScanResult { .. }),
         "got {err:?}"
     );
     assert_eq!(
-        engine.synced_height(),
+        engine.synced_height().await.expect("the owner runs"),
         tip_before,
         "a refused sighting must not advance the tip"
     );
     assert_eq!(
-        engine.ledger().staking.p_slot,
+        engine.ledger_copy().staking.p_slot,
         cursor_before,
         "a refused sighting must not burn the cursor"
     );
     assert!(
-        engine.ledger().staking.bonded_slots.is_empty(),
+        engine.ledger_copy().staking.bonded_slots.is_empty(),
         "a refused sighting must not adopt"
     );
 }
@@ -497,7 +504,10 @@ async fn recovered_mid_session_first_stake_names_the_reopen_remedy() {
         "fixture: a fresh non-staker session has no actor"
     );
     assert!(
-        !engine.staking_recovery_pending_reopen(),
+        !engine
+            .staking_recovery_pending_reopen()
+            .await
+            .expect("the owner runs"),
         "fixture: nothing recovered yet"
     );
 
@@ -506,16 +516,24 @@ async fn recovered_mid_session_first_stake_names_the_reopen_remedy() {
             block_height: shekyl_types::BlockHeight::from_raw(1),
             slot: 0,
         }]))
-        .expect("adoption merge");
+        .await
+        .expect("adoption merge")
+        .expect("the merge seals")
+        .write()
+        .expect("the seal writes");
     assert!(
-        engine.staking_recovery_pending_reopen(),
+        engine
+            .staking_recovery_pending_reopen()
+            .await
+            .expect("the owner runs"),
         "adoption must surface the pending-reopen state"
     );
-    let view = engine.staking_read_view().expect("staking read view");
+    let view = engine.staking_read_view().await.expect("staking read view");
     assert!(view.recovery_pending_reopen);
     let snap = engine
         .stake()
-        .balance_snapshot_with(|_| ())
+        .balance_snapshot()
+        .await
         .expect("balance snapshot shares the staking read's guard");
     assert_eq!(
         snap.staking.as_ref().map(|s| s.recovery_pending_reopen),
@@ -596,7 +614,11 @@ async fn apply_scan_result_reorg_replaces_orphaned_sighting_rows() {
                 },
             ],
         })
-        .expect("first merge");
+        .await
+        .expect("first merge")
+        .expect("the merge seals")
+        .write()
+        .expect("the seal writes");
 
     // Reorg forking at 2: slot 1's post re-mines at 3; slot 2's does not.
     engine
@@ -626,9 +648,13 @@ async fn apply_scan_result_reorg_replaces_orphaned_sighting_rows() {
                 slot: 1,
             }],
         })
-        .expect("reorg merge");
+        .await
+        .expect("reorg merge")
+        .expect("the merge seals")
+        .write()
+        .expect("the seal writes");
 
-    let staking = engine.ledger().staking.clone();
+    let staking = engine.ledger_copy().staking.clone();
     assert_eq!(
         staking
             .bond_sightings
@@ -672,7 +698,11 @@ async fn apply_scan_result_adopts_a_cached_slot_and_advances_the_tip() {
     let params = EngineCreateParams::for_test_full(&base_path, &creds, &seed);
     let engine = Engine::<SoloSigner>::create(params, dummy_daemon()).expect("create FULL wallet");
     assert!(
-        engine.ledger().staking.persona_id_cache.contains_key(&0),
+        engine
+            .ledger_copy()
+            .staking
+            .persona_id_cache
+            .contains_key(&0),
         "create derives the 0..=W probe window"
     );
 
@@ -681,18 +711,30 @@ async fn apply_scan_result_adopts_a_cached_slot_and_advances_the_tip() {
             block_height: shekyl_types::BlockHeight::from_raw(1),
             slot: 0,
         }]))
-        .expect("cached slot is adopted");
+        .await
+        .expect("cached slot is adopted")
+        .expect("the merge seals")
+        .write()
+        .expect("the seal writes");
     assert_eq!(
-        engine.synced_height(),
+        engine.synced_height().await.expect("the owner runs"),
         Some(shekyl_types::BlockHeight::from_raw(1)),
         "tip advanced"
     );
-    assert_eq!(engine.ledger().staking.bonded_slots, vec![0], "adopted");
-    assert_eq!(engine.ledger().staking.p_slot, 1, "cursor raised past 0");
-    assert!(engine.ledger().staking.staking_enabled);
+    assert_eq!(
+        engine.ledger_copy().staking.bonded_slots,
+        vec![0],
+        "adopted"
+    );
+    assert_eq!(
+        engine.ledger_copy().staking.p_slot,
+        1,
+        "cursor raised past 0"
+    );
+    assert!(engine.ledger_copy().staking.staking_enabled);
     assert_eq!(
         engine
-            .ledger()
+            .ledger_copy()
             .staking
             .bond_sightings
             .get(&0)

@@ -7,27 +7,13 @@
 //! [`shekyl_engine_file::WalletFile`].
 
 use shekyl_engine_file::WalletFile;
-use shekyl_engine_state::WalletLedger;
 
 use super::error::PersistenceError;
 use super::lifecycle::Credentials;
-use super::sealing_keys::StateWrapKey;
 use super::traits::PersistenceEngine;
 
 impl PersistenceEngine for WalletFile {
     type Error = PersistenceError;
-
-    fn save_state(
-        &self,
-        state_key: &StateWrapKey,
-        ledger: &WalletLedger,
-    ) -> impl std::future::Future<Output = Result<shekyl_engine_file::Durability, Self::Error>> + Send
-    {
-        std::future::ready(
-            self.save_state(state_key.as_bytes(), ledger)
-                .map_err(PersistenceError::WalletFile),
-        )
-    }
 
     /// Password-handling moment: rewraps the `file_kek` wrap layer in `.wallet.keys`.
     ///

@@ -246,6 +246,9 @@ pub(crate) enum ReconcileError {
     /// The body store could not be read.
     #[error("{0}")]
     Store(String),
+    /// The wallet is closing: its ledger answers no more questions.
+    #[error(transparent)]
+    LedgerStopped(#[from] super::ledger_owner::LedgerStopped),
 }
 
 #[allow(private_bounds)] // same Engine-trait privacy posture as start_pscan_with
@@ -278,10 +281,11 @@ where
         alarms: &ShardAlarms,
     ) -> Result<(), ReconcileError> {
         let epoch = shekyl_archival_retention::settlement_epoch_at_height(tip);
-        let (stake, bonded) = {
+        let (stake, ledger) = {
             let g = self_arc.read().await;
-            (g.stake_handle(), g.ledger.bonded_slots())
+            (g.stake_handle(), g.ledger.clone())
         };
+        let bonded = ledger.bonded_slots().await?;
         let stake = match stake {
             Some(stake) if !bonded.is_empty() => stake,
             // No persona, or none bonded: nothing is owed, and that is the

@@ -9,13 +9,13 @@
 //! [`Engine::apply_scan_result`] is the only audited code path that
 //! mutates `WalletLedger`'s scanner-derived slice and the runtime
 //! `LedgerIndexes` during refresh. As of Stage 1 PR 2, it takes
-//! `&self` and the interior [`super::LocalLedger`] `RwLock` provides
+//! `&self` and the interior [`super::LedgerHandle`] `RwLock` provides
 //! the audited single-flight enforcement: each merge call acquires
-//! the LocalLedger write guard for the duration of the merge, then
+//! the LedgerHandle write guard for the duration of the merge, then
 //! drops it before returning. The JSON-RPC binary wraps `Engine<S>`
 //! in `Arc<RwLock<…>>` for cross-thread access; the outer borrow is
 //! shared (`read`) for the merge call because mutation is now
-//! interior to `LocalLedger`.
+//! interior to `LedgerHandle`.
 //!
 //! # Three-stage merge
 //!
@@ -71,7 +71,7 @@
 //! `(LedgerBlock, LedgerIndexes)` pair without standing up a full
 //! `Engine<S>` (whose lifecycle methods land in a later commit).
 //! `Engine::apply_scan_result` is a one-line wrapper that acquires
-//! the [`super::LocalLedger`] write guard and calls the helper
+//! the [`super::LedgerHandle`] write guard and calls the helper
 //! against the guarded `(LedgerBlock, LedgerIndexes)` pair.
 
 use std::collections::{BTreeMap, HashMap};
@@ -88,8 +88,9 @@ use crate::{
         rewind_matched_payment_requests_after_reorg,
     },
     engine::{
-        local_ledger::LocalLedger,
-        traits::{DaemonEngine, LedgerEngine},
+        ledger_owner::{LedgerHandle, LedgerStopped, MergeSeal},
+        local_ledger::LedgerState,
+        traits::DaemonEngine,
         Engine, EngineSignerKind, RefreshError,
     },
     scan::ScanResult,
@@ -104,24 +105,10 @@ pub(super) use tree_ingest::{
 
 // `D: DaemonEngine` private-bound: see the rationale on the
 // `pub struct Engine` definition in `engine/mod.rs`. The
-// `L = LocalLedger` specialization remains because
-// [`Engine::apply_scan_result`] drives the merge body via
-// `self.ledger.write()` — a `LocalLedger` inherent method — to
-// acquire the synchronous write guard, and then runs the M3b
-// engine post-pass ([`populate_engine_handle_fields`]) under that
-// same guard using the engine's `view_secret`. As of PR 2 commit 5,
-// [`Engine::synced_height`] reads through the
-// [`LedgerEngine::synced_height`] trait method (no longer a direct
-// inherent call), and `apply_scan_result` flipped from `&mut self`
-// to `&self` (the interior `LocalLedger` `RwLock` provides the
-// audited mutation point). The `LedgerEngine` trait is read-only
-// (no mutator method) as of the FOLLOWUPS P1 async-post-pass fix:
-// the merge-plus-post-pass cannot be a trait method because the
-// post-pass needs key material the implementor does not hold, and
-// must share one write guard with the merge. Full generalization of
-// this block to `impl<S, D, L: LedgerEngine>` is therefore deferred
-// to the Stage 4 actor that owns key material and can run the
-// post-pass internally.
+// `L = LedgerHandle` specialization remains because the merge is a message
+// to the ledger owner ([`LedgerHandle::merge`]) that carries each new
+// output's handle, derived here with the engine's view secret: the owner
+// holds no secret.
 #[allow(private_bounds)]
 impl<
         S: EngineSignerKind,
@@ -129,35 +116,37 @@ impl<
         E: super::traits::EconomicsEngine,
         R: super::traits::RefreshEngine,
         P: super::traits::PendingTxEngine,
-    > Engine<S, D, LocalLedger, E, R, P>
+    > Engine<S, D, LedgerHandle, E, R, P>
 {
     /// Current scanned-chain height: the highest block height the
     /// wallet's persisted ledger has fully ingested. `None` for a
     /// freshly-created wallet that has never refreshed; `Some(0)` once
-    /// it has scanned genesis.
-    ///
-    /// Delegates to [`LedgerEngine::synced_height`] on the
-    /// implementor field; the implementor manages its own guard
-    /// acquisition and projection.
+    /// it has scanned genesis. A question to the ledger owner.
     ///
     /// ```
-    /// fn assert_ordinal(engine: &shekyl_engine_core::Engine<shekyl_engine_core::SoloSigner>) {
-    ///     let _: Option<shekyl_types::BlockHeight> = engine.synced_height();
+    /// async fn assert_ordinal(engine: &shekyl_engine_core::Engine<shekyl_engine_core::SoloSigner>) {
+    ///     let _: Option<shekyl_types::BlockHeight> = engine.synced_height().await.unwrap();
     /// }
     /// ```
     /// ```compile_fail
     /// // HEIGHT_SEMANTICS.md C9: wallet-ledger tip is ordinal, not a count.
     /// fn needs_count(_: shekyl_types::ChainCount) {}
-    /// fn check(engine: &shekyl_engine_core::Engine<shekyl_engine_core::SoloSigner>) {
-    ///     needs_count(engine.synced_height().unwrap());
+    /// async fn check(engine: &shekyl_engine_core::Engine<shekyl_engine_core::SoloSigner>) {
+    ///     needs_count(engine.synced_height().await.unwrap().unwrap());
     /// }
     /// ```
-    pub fn synced_height(&self) -> Option<BlockHeight> {
-        self.ledger.synced_height()
+    ///
+    /// # Errors
+    ///
+    /// [`LedgerStopped`] when the wallet is closing.
+    pub async fn synced_height(&self) -> Result<Option<BlockHeight>, LedgerStopped> {
+        self.ledger.synced_height().await
     }
 
     /// Apply a scanner-produced [`ScanResult`] to the wallet's
-    /// persisted ledger and runtime indexes.
+    /// persisted ledger and runtime indexes, as one message to the ledger
+    /// owner, and return the ledger the owner sealed after it (`OW-R6`: a
+    /// merge always saves; the caller writes the seal).
     ///
     /// This is the single audited mutation point for the
     /// scanner-derived slice of [`WalletLedger`](shekyl_engine_state::WalletLedger)
@@ -178,137 +167,25 @@ impl<
     /// per-height entries after the apply loop). This is a
     /// scanner-bug signal; the caller should **not** retry the
     /// refresh, because re-running the scan against the same daemon
-    /// will produce the same contract violation. [`super::Engine::refresh`]'s
-    /// retry loop honours this distinction.
+    /// will produce the same contract violation.
     ///
-    /// # Atomicity
+    /// Returns [`RefreshError::LedgerStopped`] when the wallet is closing.
     ///
-    /// The merge is all-or-nothing only against the invariant
-    /// gates: if both gates pass, the merge proceeds and applies
-    /// every event. Per-event errors do not currently exist —
-    /// every `LedgerIndexes` mutator the merge calls is infallible
-    /// once both invariants have been verified.
+    /// # Handles before the message
     ///
-    /// # M3b engine post-pass
-    ///
-    /// Per `docs/design/STAGE_1_PR_3_M3B_PREFLIGHT.md` §3 (disposition
-    /// (δ), permanent sync/async split), the body is two stages
-    /// inside one critical section:
-    ///
-    /// 1. **Sync bookkeeping merge** — the existing
-    ///    [`apply_scan_result_to_state`] body, unchanged. Maintains
-    ///    the in-crate tests / `LocalLedger::apply_scan_result`
-    ///    callers that exercise the bookkeeping pipeline without
-    ///    engine context.
-    /// 2. **Engine handle population** — [`populate_engine_handle_fields`]
-    ///    walks the freshly-merged transfers and fills
-    ///    `td.source_ciphertext` / `td.output_handle` from the
-    ///    `RecoveredWalletOutput` residue (collected before the
-    ///    merge consumes the [`ScanResult`]). This is the audit's
-    ///    "engine post-pass" — the orchestrator-side equivalent of
-    ///    the migration plan's "scanner emits `OutputClaim` to
-    ///    `KeyEngine::try_claim_output`" framing.
-    ///
-    /// The two stages are atomic against external readers because
-    /// they share the same [`super::LocalLedger`] write guard — a
-    /// concurrent reader either sees the pre-merge ledger or the
-    /// post-population ledger, never an intermediate state with
-    /// freshly-merged transfers whose `output_handle` field is
-    /// transiently `None`.
-    pub fn apply_scan_result(&self, mut result: ScanResult) -> Result<(), RefreshError> {
-        // §3 reroute (M3b): pre-collect the public on-chain residue
-        // from the scan result *before* `apply_scan_result_to_state`
-        // consumes it. The post-pass below uses this map to bind
-        // each freshly-merged `TransferDetails` to its source
-        // ciphertext and to populate the deterministic
-        // `OutputHandle`. The map is `Hash`-keyed because lookup
-        // ordering is not required.
-        let detection_residue = collect_detection_residue(&result);
-        let label_residue = collect_label_residue(&result.new_transfers);
-        let reorg_fork_height = result.reorg_rewind.as_ref().map(|r| r.fork_height);
-
-        // Bond-watch sightings ride the same result but mutate the STAKING
-        // block, which `apply_scan_result_to_state` (LedgerBlock-scoped)
-        // cannot reach — validated here (cache membership needs the staking
-        // block) under the write guard *before* the ledger apply, so a
-        // malformed slot cannot advance the tip.
-        let mut guard = self.ledger.write();
-        let state = &mut *guard;
-        super::bond_watch::validate_bond_sightings(&result, &state.ledger.staking)?;
-        let bond_sightings = std::mem::take(&mut result.bond_sightings);
-        // Capture the inserted-index list under the same write guard
-        // so it remains valid for the post-pass. No external mutation
-        // can shrink `ledger.transfers` between the merge body's
-        // return and the post-pass's read — both run with `state` as
-        // a borrow of the guarded inner.
-        let inserted =
-            apply_scan_result_to_state(&mut state.ledger.ledger, &mut state.indexes, result)?;
-        if reorg_fork_height.is_some() {
-            rewind_matched_payment_requests_after_reorg(
-                &mut state.ledger.bookkeeping.payment_requests,
-                &state.ledger.ledger,
-                crate::attribution::unix_now(),
-            );
-        }
-
-        // Engine post-pass: idempotent population of the
-        // engine-derived fields on the freshly-merged transfers.
-        // Sync (handle derivation is a pure cryptographic primitive);
-        // becomes async if the reroute through
-        // `KeyEngine::try_claim_output` lands (docs/FOLLOWUPS.md, "The
-        // claim reroute through the key owner has no production
-        // caller"). Walks only the inserted
-        // indices in O(k) per
-        // PERF_MERGE_INSERTION_INDICES_PREFLIGHT.md §1.
-        populate_engine_handle_fields(
-            &mut state.ledger.ledger,
-            self.merge_view_secret.as_canonical_bytes(),
-            &detection_residue,
-            &inserted,
-        );
-        apply_receive_attributions(
-            &mut state.ledger.bookkeeping.payment_requests,
-            &mut state.ledger.ledger,
-            &label_residue,
-            &inserted,
-        );
-        // Bond watch (SA-R-6): reorg hygiene, then adopt + raise, under the
-        // same write guard — the whole `WalletLedger` serializes atomically
-        // at every save site, so no save can persist a synced tip past a
-        // sighted block without its adoption.
-        //
-        // A rewind first invalidates every stored sighting at/above the fork:
-        // those rows name orphaned blocks, and a stale height would poison
-        // arm #3's height-gated verdict (a re-mined post sits elsewhere).
-        // The re-scan's own sightings — adopted
-        // next — re-insert every surviving post at its canonical height.
-        if let Some(fork) = reorg_fork_height {
-            let dropped = state.ledger.staking.discard_sightings_at_or_above(fork);
-            if !dropped.is_empty() {
-                tracing::info!(
-                    dropped = dropped.len(),
-                    fork_height = fork.to_raw(),
-                    "bond watch: reorg orphaned sighting rows discarded at merge"
-                );
-            }
-        }
-        let newly_adopted =
-            super::bond_watch::adopt_bond_sightings(&mut state.ledger.staking, &bond_sightings);
-        // Session record for the status surface: an adopted persona cannot
-        // become operational this session (Model D — no seed, no actor
-        // respawn), so the wallet reports staking recovery as pending until
-        // the next open re-derives and spawns over the updated record.
-        state.slots_adopted_this_session.extend(newly_adopted);
-        // WI-RPC-3 retention reconciler (`docs/api/wallet_rpc.yaml`
-        // OUTBOUND PREREQUISITE pins 2–3 + PR-SJ-1 P3-1: after the merge
-        // and the post-passes, retire retention orphans the chain now
-        // references and run the send-journal reorg / confirm /
-        // evidence-bound-release edges, then end every send whose end date
-        // is final on this chain. Same write guard so I-2 and the
-        // journal's lifecycle states hold atomically with the scan merge
-        // (see `WalletLedger::reconcile_after_scan_merge`).
-        state.reconcile_after_scan_merge(reorg_fork_height);
-        Ok(())
+    /// Each new output's [`shekyl_crypto_pq::handle::OutputHandle`] is
+    /// derived here, before the message, into the [`DetectionResidue`]
+    /// the owner applies ([`collect_detection_residue`]). The owner's one
+    /// step then runs the bookkeeping merge and the handle population
+    /// together, so no reader sees a freshly-merged transfer whose handle
+    /// is still `None`.
+    pub(crate) async fn apply_scan_result(
+        &self,
+        result: ScanResult,
+    ) -> Result<MergeSeal, RefreshError> {
+        let residue =
+            collect_detection_residue(&result, self.merge_view_secret.as_canonical_bytes());
+        self.ledger.merge(result, residue).await?
     }
 
     /// Feed the curve tree the heights carried by `result` **before** the
@@ -363,7 +240,7 @@ impl<
         result: &mut ScanResult,
     ) -> Result<OwnershipSync, RefreshError> {
         let producer_leaves = index_block_leaves(std::mem::take(&mut result.block_leaves))?;
-        let owned = self.owned_outputs(result);
+        let owned = self.owned_outputs(result).await?;
         curve_tree_ingest_scan_result(
             &self.curve_tree,
             &self.daemon,
@@ -412,7 +289,7 @@ impl<
         result: &mut ScanResult,
     ) -> Result<OwnershipSync, RefreshError> {
         let producer_leaves = index_block_leaves(std::mem::take(&mut result.block_leaves))?;
-        let owned = self.owned_outputs(result);
+        let owned = self.owned_outputs(result).await?;
         curve_tree_ingest_scan_result_with_recovery(
             &self.curve_tree,
             &self.daemon,
@@ -422,6 +299,89 @@ impl<
         )
         .await
     }
+}
+
+/// The merge the ledger owner runs for [`LedgerHandle::merge`]: the
+/// bookkeeping merge ([`apply_scan_result_to_state`]), the handle and
+/// attribution post-passes, bond watch and the send journal's reconcile, in
+/// one step on the owner's state.
+///
+/// # Errors
+///
+/// As [`Engine::apply_scan_result`]; a refused result changes nothing.
+pub(crate) fn merge_scan_result(
+    state: &mut LedgerState,
+    mut result: ScanResult,
+    residue: &DetectionResidue,
+) -> Result<(), RefreshError> {
+    let label_residue = collect_label_residue(&result.new_transfers);
+    let reorg_fork_height = result.reorg_rewind.as_ref().map(|r| r.fork_height);
+
+    // Bond-watch sightings ride the same result but mutate the STAKING
+    // block, which `apply_scan_result_to_state` (LedgerBlock-scoped)
+    // cannot reach — validated here (cache membership needs the staking
+    // block) *before* the ledger apply, so a malformed slot cannot advance
+    // the tip.
+    super::bond_watch::validate_bond_sightings(&result, &state.ledger.staking)?;
+    let bond_sightings = std::mem::take(&mut result.bond_sightings);
+    let inserted =
+        apply_scan_result_to_state(&mut state.ledger.ledger, &mut state.indexes, result)?;
+    if reorg_fork_height.is_some() {
+        rewind_matched_payment_requests_after_reorg(
+            &mut state.ledger.bookkeeping.payment_requests,
+            &state.ledger.ledger,
+            crate::attribution::unix_now(),
+        );
+    }
+
+    // Engine post-pass: idempotent population of the engine-derived
+    // fields on the freshly-merged transfers, from the handles derived
+    // before the message. Walks only the inserted indices in O(k) per
+    // PERF_MERGE_INSERTION_INDICES_PREFLIGHT.md §1.
+    populate_engine_handle_fields(&mut state.ledger.ledger, residue, &inserted);
+    apply_receive_attributions(
+        &mut state.ledger.bookkeeping.payment_requests,
+        &mut state.ledger.ledger,
+        &label_residue,
+        &inserted,
+    );
+    // Bond watch (SA-R-6): reorg hygiene, then adopt + raise, in the same
+    // step — the whole `WalletLedger` serializes atomically at every save
+    // site, so no save can persist a synced tip past a sighted block
+    // without its adoption.
+    //
+    // A rewind first invalidates every stored sighting at/above the fork:
+    // those rows name orphaned blocks, and a stale height would poison
+    // arm #3's height-gated verdict (a re-mined post sits elsewhere).
+    // The re-scan's own sightings — adopted
+    // next — re-insert every surviving post at its canonical height.
+    if let Some(fork) = reorg_fork_height {
+        let dropped = state.ledger.staking.discard_sightings_at_or_above(fork);
+        if !dropped.is_empty() {
+            tracing::info!(
+                dropped = dropped.len(),
+                fork_height = fork.to_raw(),
+                "bond watch: reorg orphaned sighting rows discarded at merge"
+            );
+        }
+    }
+    let newly_adopted =
+        super::bond_watch::adopt_bond_sightings(&mut state.ledger.staking, &bond_sightings);
+    // Session record for the status surface: an adopted persona cannot
+    // become operational this session (Model D — no seed, no actor
+    // respawn), so the wallet reports staking recovery as pending until
+    // the next open re-derives and spawns over the updated record.
+    state.slots_adopted_this_session.extend(newly_adopted);
+    // WI-RPC-3 retention reconciler (`docs/api/wallet_rpc.yaml`
+    // OUTBOUND PREREQUISITE pins 2–3 + PR-SJ-1 P3-1: after the merge
+    // and the post-passes, retire retention orphans the chain now
+    // references and run the send-journal reorg / confirm /
+    // evidence-bound-release edges, then end every send whose end date
+    // is final on this chain. Same step so I-2 and the journal's
+    // lifecycle states hold atomically with the scan merge
+    // (see `WalletLedger::reconcile_after_scan_merge`).
+    state.reconcile_after_scan_merge(reorg_fork_height);
+    Ok(())
 }
 
 /// Merge body shared between [`Engine::apply_scan_result`] and the
@@ -711,16 +671,27 @@ pub(crate) fn apply_scan_result_to_state(
     Ok(inserted)
 }
 
-/// Pre-collected public on-chain residue from a [`ScanResult`]'s
-/// detected transfers, keyed by `(tx_hash, internal_output_index)`.
+/// Each detected output's on-chain ciphertext and its handle, keyed by
+/// `(tx_hash, internal_output_index)`, collected before the merge.
 ///
 /// This is the side-channel the engine post-pass
 /// ([`populate_engine_handle_fields`]) consumes after
 /// [`apply_scan_result_to_state`] has destructured the
 /// [`ScanResult`]. The key matches the corresponding fields on
-/// [`shekyl_engine_state::TransferDetails`] post-merge.
-type DetectionResidue =
-    HashMap<(shekyl_types::TxHash, shekyl_types::OutputIndexInTx), HybridCiphertext>;
+/// [`shekyl_engine_state::TransferDetails`] post-merge. Both values are
+/// public: the ciphertext is on chain, and a handle names an output
+/// without revealing the key it was derived under.
+pub(crate) type DetectionResidue =
+    HashMap<(shekyl_types::TxHash, shekyl_types::OutputIndexInTx), DetectedOutput>;
+
+/// One detected output's residue ([`DetectionResidue`]).
+#[derive(Clone, Debug)]
+pub(crate) struct DetectedOutput {
+    /// The output's on-chain hybrid ciphertext.
+    pub(crate) ciphertext: HybridCiphertext,
+    /// The output's handle ([`derive_output_handle`]).
+    pub(crate) handle: shekyl_crypto_pq::handle::OutputHandle,
+}
 
 /// Build a [`DetectionResidue`] map from a [`ScanResult`]'s detected
 /// transfers before they are consumed by
@@ -728,19 +699,24 @@ type DetectionResidue =
 ///
 /// The on-chain hybrid ciphertext is preserved on each
 /// [`shekyl_scanner::RecoveredWalletOutput`] per the M3b scanner
-/// residue plumbing; this helper just lifts it into a lookup table
-/// keyed by `(tx_hash, internal_output_index)`. Both fields are
-/// public on-chain values.
-fn collect_detection_residue(result: &ScanResult) -> DetectionResidue {
+/// residue plumbing; the handle is derived from `view_secret` and the
+/// output's `(tx_hash, index)`. Runs on the caller's side of the merge
+/// message, so the ledger owner never holds the view secret.
+pub(crate) fn collect_detection_residue(
+    result: &ScanResult,
+    view_secret: &[u8; 32],
+) -> DetectionResidue {
     let mut map = HashMap::with_capacity(result.new_transfers.len());
     for dt in &result.new_transfers {
         let wo = dt.output.wallet_output();
+        let tx_hash = wo.transaction();
+        let index = wo.index_in_transaction();
         map.insert(
-            (
-                wo.transaction(),
-                shekyl_types::OutputIndexInTx::from_raw(wo.index_in_transaction()),
-            ),
-            dt.output.source_ciphertext().clone(),
+            (tx_hash, shekyl_types::OutputIndexInTx::from_raw(index)),
+            DetectedOutput {
+                ciphertext: dt.output.source_ciphertext().clone(),
+                handle: derive_output_handle(view_secret, &tx_hash, index),
+            },
         );
     }
     map
@@ -758,28 +734,17 @@ fn collect_detection_residue(result: &ScanResult) -> DetectionResidue {
 /// fallback path before legacy fields are dropped) are left
 /// untouched.
 ///
-/// # Synchronous body, async-ready surface
+/// # Where the handle comes from
 ///
-/// At M3b the post-pass derives the [`shekyl_crypto_pq::handle::OutputHandle`]
-/// directly via the public cryptographic primitive
-/// [`derive_output_handle`] — a stateless pure function that requires
-/// only `(view_secret, tx_hash, output_index)`. No
-/// [`super::traits::key::KeyEngine`] instance is needed; no `.await` chain
-/// is introduced. The orchestrator-side handle population property
-/// M3b ships (every output the scanner ingests has a deterministic
-/// handle on its `TransferDetails`) is delivered by the cryptographic
-/// primitive directly.
-///
-/// The reroute wires `LocalKeys` onto `Engine` and routes this helper
-/// through [`super::traits::key::KeyEngine::try_claim_output`]; it is
-/// carried by docs/FOLLOWUPS.md, "The claim reroute through the key owner
-/// has no production caller", which wires it in or deletes it. At that
-/// point the helper signature becomes `async fn` and
-/// [`Engine::apply_scan_result`] takes the corresponding `.await`.
-/// The two-step trajectory is intentional: M3b's architectural
-/// property (the orchestrator persists handles) does not require the
-/// audit's "engine sole authority on handles" framing to activate,
-/// which lands at M3d. See `STAGE_1_PR_3_MIGRATION_PLAN.md` §3.4.
+/// The handle is derived before the merge message, on the caller's side
+/// ([`collect_detection_residue`]), from the view secret, the transaction
+/// hash and the output's index. This post-pass only copies it onto the
+/// matching row, inside the ledger owner's merge step: the owner never
+/// holds the view secret, and no reader sees a row without its handle.
+/// Whether the derivation moves onto the key owner
+/// ([`super::traits::key::KeyEngine::try_claim_output`]) is carried by
+/// docs/FOLLOWUPS.md, "The claim reroute through the key owner has no
+/// production caller".
 ///
 /// # Permanent sync/async split
 ///
@@ -787,9 +752,8 @@ fn collect_detection_residue(result: &ScanResult) -> DetectionResidue {
 /// engine post-pass is layered atop the existing sync
 /// [`apply_scan_result_to_state`] body rather than absorbed into it.
 /// Both halves have legitimate consumers: the sync substrate serves
-/// the bookkeeping pipeline (in-crate tests,
-/// [`LocalLedger::apply_scan_result`](super::local_ledger::LocalLedger)
-/// where engine integration is not in scope); the engine post-pass
+/// the bookkeeping pipeline (in-crate tests where engine integration is
+/// not in scope); the engine post-pass
 /// layers handle population on top. The split is **load-bearing and
 /// intentional**, not a transitional shape pending convergence — a
 /// future maintainer reading "why two helpers?" finds the
@@ -804,7 +768,6 @@ fn collect_detection_residue(result: &ScanResult) -> DetectionResidue {
 /// [`Engine::apply_scan_result`].
 pub(crate) fn populate_engine_handle_fields(
     ledger: &mut LedgerBlock,
-    view_secret: &[u8; 32],
     residue: &DetectionResidue,
     inserted: &[usize],
 ) {
@@ -841,7 +804,7 @@ pub(crate) fn populate_engine_handle_fields(
         let td = &mut ledger.transfers[i];
         // `residue` is keyed by the scanner's raw `[u8; 32]` txid; convert.
         let key = (td.tx_hash, td.internal_output_index);
-        let Some(ciphertext) = residue.get(&key) else {
+        let Some(detected) = residue.get(&key) else {
             continue;
         };
         // Per-field idempotency: respect already-populated values
@@ -853,14 +816,10 @@ pub(crate) fn populate_engine_handle_fields(
         // secret + tx_hash + index), so partial-population is
         // possible if a future caller writes one without the other.
         if td.source_ciphertext.is_none() {
-            td.source_ciphertext = Some(ciphertext.clone());
+            td.source_ciphertext = Some(detected.ciphertext.clone());
         }
         if td.output_handle.is_none() {
-            td.output_handle = Some(derive_output_handle(
-                view_secret,
-                &td.tx_hash,
-                td.internal_output_index.to_raw(),
-            ));
+            td.output_handle = Some(detected.handle);
         }
     }
 }

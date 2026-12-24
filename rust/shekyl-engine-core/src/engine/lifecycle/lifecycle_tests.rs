@@ -381,8 +381,8 @@ async fn create_and_open_build_the_bond_watch_probe_cache_unconditionally() {
     let network = params.network;
     let created = Engine::<SoloSigner>::create(params, dummy_daemon()).expect("create");
     let w = super::super::stake_engine::ARCHIVAL_PERSONA_PROBE_WINDOW;
-    let at_create = created.ledger().staking.persona_id_cache.clone();
-    assert!(!created.ledger().staking.staking_enabled, "non-staker");
+    let at_create = created.ledger_copy().staking.persona_id_cache.clone();
+    assert!(!created.ledger_copy().staking.staking_enabled, "non-staker");
     assert_eq!(
         at_create.len(),
         (w + 1) as usize,
@@ -401,7 +401,7 @@ async fn create_and_open_build_the_bond_watch_probe_cache_unconditionally() {
     .expect("reopen")
     .into_wallet();
     assert_eq!(
-        reopened.ledger().staking.persona_id_cache,
+        reopened.ledger_copy().staking.persona_id_cache,
         at_create,
         "the persisted cache reloads identically (derive-once semantics)"
     );
@@ -526,7 +526,7 @@ async fn stake_intent_spawns_transiently_and_aborts_clean() {
     .expect("plain open")
     .into_wallet();
     assert!(!plain.has_stake_engine(), "non-staker: no actor");
-    assert!(!plain.ledger().staking.staking_enabled);
+    assert!(!plain.ledger_copy().staking.staking_enabled);
     plain.close(&creds).await.expect("close plain");
 
     // Intent open: the actor spawns pre-persist (SA-R1-a), while the
@@ -543,7 +543,7 @@ async fn stake_intent_spawns_transiently_and_aborts_clean() {
     .into_wallet();
     assert!(intent.has_stake_engine(), "intent open spawns the actor");
     assert!(
-        !intent.ledger().staking.staking_enabled,
+        !intent.ledger_copy().staking.staking_enabled,
         "the intent flips nothing durable"
     );
     // Abort: close without persisting a bond record.
@@ -566,8 +566,8 @@ async fn stake_intent_spawns_transiently_and_aborts_clean() {
         !after.has_stake_engine(),
         "aborted intent must not stick (SA-R1-a pin: transient, never persisted)"
     );
-    assert!(!after.ledger().staking.staking_enabled);
-    assert!(after.ledger().staking.bonded_slots.is_empty());
+    assert!(!after.ledger_copy().staking.staking_enabled);
+    assert!(after.ledger_copy().staking.bonded_slots.is_empty());
 }
 
 /// Integrated refusal paths of `Engine::stake_entry` (rule 82 taxonomy),
@@ -610,8 +610,8 @@ async fn first_stake_refuses_cleanly_before_the_durable_point() {
     assert!(matches!(err, StakeError::NoStakeEngine), "got {err:?}");
     {
         let g = arc.read().await;
-        assert!(!g.ledger().staking.staking_enabled);
-        assert!(g.ledger().staking.bonded_slots.is_empty());
+        assert!(!g.ledger_copy().staking.staking_enabled);
+        assert!(g.ledger_copy().staking.bonded_slots.is_empty());
     }
     let plain = std::sync::Arc::try_unwrap(arc)
         .unwrap_or_else(|_| panic!("sole owner"))
@@ -642,10 +642,10 @@ async fn first_stake_refuses_cleanly_before_the_durable_point() {
     {
         let g = arc.read().await;
         assert!(
-            !g.ledger().staking.staking_enabled,
+            !g.ledger_copy().staking.staking_enabled,
             "W1: a pre-persist refusal writes nothing durable"
         );
-        assert!(g.ledger().staking.bonded_slots.is_empty());
+        assert!(g.ledger_copy().staking.bonded_slots.is_empty());
     }
     let intent = std::sync::Arc::try_unwrap(arc)
         .unwrap_or_else(|_| panic!("sole owner"))
@@ -685,6 +685,7 @@ async fn retired_records_clean_the_live_hint_at_open() {
     let engine = Engine::<SoloSigner>::create(params, dummy_daemon()).expect("create");
     engine
         .persist_bond_record(PSlot::from_raw(0))
+        .await
         .expect("persist");
     engine.close(&creds).await.expect("close");
 
@@ -731,8 +732,8 @@ async fn retired_records_clean_the_live_hint_at_open() {
     )
     .expect("open")
     .into_wallet();
-    assert!(opened.ledger().staking.staking_enabled);
-    assert!(opened.ledger().staking.bonded_slots.contains(&0));
+    assert!(opened.ledger_copy().staking.staking_enabled);
+    assert!(opened.ledger_copy().staking.bonded_slots.contains(&0));
     assert!(opened.has_stake_engine());
     opened.close(&creds).await.expect("close");
 
@@ -748,10 +749,10 @@ async fn retired_records_clean_the_live_hint_at_open() {
     .expect("open")
     .into_wallet();
     assert!(
-        !opened.ledger().staking.staking_enabled,
+        !opened.ledger_copy().staking.staking_enabled,
         "an emptied hint reverts the wallet to a non-staker"
     );
-    assert!(opened.ledger().staking.bonded_slots.is_empty());
+    assert!(opened.ledger_copy().staking.bonded_slots.is_empty());
     assert!(
         !opened.has_stake_engine(),
         "no actor for a fully-retired wallet"
@@ -793,6 +794,7 @@ async fn a_stale_pscan_seal_refuses_the_staker_start_naming_the_file_and_version
     let engine = Engine::<SoloSigner>::create(params, dummy_daemon()).expect("create");
     engine
         .persist_bond_record(PSlot::from_raw(0))
+        .await
         .expect("persist");
     engine.close(&creds).await.expect("close");
 
@@ -1179,6 +1181,7 @@ async fn persist_for_close_keeps_engine_on_outstanding_reservation() {
     // Non-consuming flush must leave `wallet` usable (RPC restore path).
     let err = wallet
         .persist_for_close()
+        .await
         .expect_err("persist_for_close must refuse with outstanding reservation");
     match err {
         OpenError::OutstandingPendingTx { outstanding } => assert_eq!(
@@ -1277,13 +1280,11 @@ async fn an_old_prefs_pair_beside_a_wallet_is_left_untouched_and_unread() {
     );
 }
 
-use super::super::traits::PersistenceEngine;
-use super::drive_persistence;
 use shekyl_crypto_pq::wallet_envelope::WalletEnvelopeError;
 use shekyl_engine_file::WalletFileError;
 
 #[tokio::test(flavor = "multi_thread")]
-async fn persistence_trait_save_state_round_trip() {
+async fn wallet_file_save_state_round_trip() {
     let fix = make_create_fixture();
     let password: &[u8] = b"correct horse battery staple";
     let creds = Credentials::password_only(password);
@@ -1293,13 +1294,12 @@ async fn persistence_trait_save_state_round_trip() {
     let network = params.network;
     let wallet = Engine::<SoloSigner>::create(params, dummy_daemon()).expect("create FULL wallet");
     {
-        let ledger_guard = wallet.ledger.read();
-        drive_persistence(PersistenceEngine::save_state(
-            wallet.persistence(),
-            wallet.state_wrap_key(),
-            &ledger_guard.ledger,
-        ))
-        .expect("trait save_state");
+        let ledger_guard = wallet.ledger.state_copy();
+        wallet
+            .file()
+            .save_state(wallet.state_wrap_key().as_bytes(), &ledger_guard.ledger)
+            .map_err(crate::engine::error::PersistenceError::WalletFile)
+            .expect("save_state");
     }
     wallet.close(&creds).await.expect("close");
 
@@ -1358,13 +1358,12 @@ async fn stale_state_wrap_key_fails_after_rotate_without_rederive() {
     let mut wallet =
         Engine::<SoloSigner>::create(params_a, dummy_daemon()).expect("create wallet A");
     {
-        let ledger_guard = wallet.ledger.read();
-        drive_persistence(PersistenceEngine::save_state(
-            wallet.persistence(),
-            wallet.state_wrap_key(),
-            &ledger_guard.ledger,
-        ))
-        .expect("save before rotate");
+        let ledger_guard = wallet.ledger.state_copy();
+        wallet
+            .file()
+            .save_state(wallet.state_wrap_key().as_bytes(), &ledger_guard.ledger)
+            .map_err(crate::engine::error::PersistenceError::WalletFile)
+            .expect("save before rotate");
     }
 
     let k_stale = state_wrap_key_from_bytes(wallet.state_wrap_key().as_bytes());
@@ -1387,13 +1386,12 @@ async fn stale_state_wrap_key_fails_after_rotate_without_rederive() {
         .file()
         .replace_keys_file_bytes_in_memory_for_tests(foreign_keys);
 
-    let ledger_guard = wallet.ledger.read();
-    drive_persistence(PersistenceEngine::save_state(
-        wallet.persistence(),
-        &k_stale,
-        &ledger_guard.ledger,
-    ))
-    .expect("save seals with stale key + mismatched keys-file AAD");
+    let ledger_guard = wallet.ledger.state_copy();
+    wallet
+        .file()
+        .save_state(k_stale.as_bytes(), &ledger_guard.ledger)
+        .map_err(crate::engine::error::PersistenceError::WalletFile)
+        .expect("save seals with stale key + mismatched keys-file AAD");
     drop(ledger_guard);
     drop(wallet);
 
@@ -1418,26 +1416,24 @@ async fn wrong_state_wrap_key_sealed_state_fails_on_reopen() {
     let params = EngineCreateParams::for_test_full(&fix.base_path, &creds, &seed);
     let network = params.network;
     let wallet = Engine::<SoloSigner>::create(params, dummy_daemon()).expect("create FULL wallet");
-    let ledger_guard = wallet.ledger.read();
-    drive_persistence(PersistenceEngine::save_state(
-        wallet.persistence(),
-        wallet.state_wrap_key(),
-        &ledger_guard.ledger,
-    ))
-    .expect("save baseline");
+    let ledger_guard = wallet.ledger.state_copy();
+    wallet
+        .file()
+        .save_state(wallet.state_wrap_key().as_bytes(), &ledger_guard.ledger)
+        .map_err(crate::engine::error::PersistenceError::WalletFile)
+        .expect("save baseline");
     drop(ledger_guard);
 
     let mut wrong_bytes = *wallet.state_wrap_key().as_bytes();
     wrong_bytes[0] ^= 0xFF;
     let wrong_key = state_wrap_key_from_bytes(&wrong_bytes);
 
-    let ledger_guard = wallet.ledger.read();
-    drive_persistence(PersistenceEngine::save_state(
-        wallet.persistence(),
-        &wrong_key,
-        &ledger_guard.ledger,
-    ))
-    .expect("save with wrong wrap key still seals");
+    let ledger_guard = wallet.ledger.state_copy();
+    wallet
+        .file()
+        .save_state(wrong_key.as_bytes(), &ledger_guard.ledger)
+        .map_err(crate::engine::error::PersistenceError::WalletFile)
+        .expect("save with wrong wrap key still seals");
     drop(ledger_guard);
     drop(wallet);
 
@@ -1479,13 +1475,12 @@ async fn rederived_state_wrap_key_succeeds_after_rotate() {
     )
     .expect("reopen after rotate")
     .into_wallet();
-    let ledger_guard = wallet.ledger.read();
-    drive_persistence(PersistenceEngine::save_state(
-        wallet.persistence(),
-        wallet.state_wrap_key(),
-        &ledger_guard.ledger,
-    ))
-    .expect("save with re-derived wrap key");
+    let ledger_guard = wallet.ledger.state_copy();
+    wallet
+        .file()
+        .save_state(wallet.state_wrap_key().as_bytes(), &ledger_guard.ledger)
+        .map_err(crate::engine::error::PersistenceError::WalletFile)
+        .expect("save with re-derived wrap key");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1636,7 +1631,7 @@ async fn an_unfunded_stake_is_taken_up_at_the_next_open() {
     .expect("the first stake's open")
     .into_wallet();
     let slot = shekyl_types::PSlot::from_raw(0);
-    let (stake, services) = first.stake_parts().expect("a stake engine");
+    let (stake, services) = first.stake_parts().await.expect("a stake engine");
     let persona = stake.persona_canonical_id(slot).await.expect("held");
     services
         .save_unfunded(UnfundedStake {
@@ -1652,8 +1647,11 @@ async fn an_unfunded_stake_is_taken_up_at_the_next_open() {
     first.close(&creds).await.expect("close with a stake open");
 
     let next = open();
-    assert!(!next.ledger().staking.staking_enabled, "not a staker yet");
-    let (stake, services) = next.stake_parts().expect("the stake is taken up");
+    assert!(
+        !next.ledger_copy().staking.staking_enabled,
+        "not a staker yet"
+    );
+    let (stake, services) = next.stake_parts().await.expect("the stake is taken up");
     assert_eq!(
         stake.persona_canonical_id(slot).await.expect("held"),
         persona
