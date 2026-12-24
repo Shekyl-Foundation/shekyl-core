@@ -27,8 +27,8 @@
 # `--check` (ignored_set_mode.sh) stops after this judgement. The per-PR
 # Rust job uses it; the run below is the nightly lane.
 #
-# The crate is a binary with no library target: the tests are in
-# `--bin shekyl-staking-sim`.
+# Inventory both targets so a new ignored binary test also fails the gate.
+# The two pins themselves live in the library.
 set -euo pipefail
 . "$(dirname "$0")/ignored_set_mode.sh"
 ignored_set_mode "$@"
@@ -49,7 +49,7 @@ if [ "$want" -eq 0 ]; then
   exit 1
 fi
 
-listing=$(cargo test --locked "${ignored_set_profile[@]}" -p shekyl-staking-sim --bin shekyl-staking-sim -- --list --ignored)
+listing=$(cargo test --locked "${ignored_set_profile[@]}" -p shekyl-staking-sim --lib --bins -- --list --ignored)
 found=$(printf '%s\n' "$listing" | sed -n 's/: test$//p' | LC_ALL=C sort)
 expected=$(printf '%s\n' "$run_tests" "$on_demand" | LC_ALL=C sort)
 if [ "$found" != "$expected" ]; then
@@ -67,7 +67,7 @@ ignored_set_stop_after_judgement
 START=$(date +%s)
 status=0
 # shellcheck disable=SC2086 # one test name per word, by design
-cargo test --locked --release -p shekyl-staking-sim --bin shekyl-staking-sim -- \
+cargo test --locked --release -p shekyl-staking-sim --lib -- \
   --ignored --exact --nocapture $run_tests > staking-sim-ignored.log 2>&1 || status=$?
 cat staking-sim-ignored.log
 if [ "$status" -ne 0 ]; then

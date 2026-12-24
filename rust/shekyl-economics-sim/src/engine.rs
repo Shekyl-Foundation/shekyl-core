@@ -13,7 +13,7 @@ use crate::fee_model::FeeModel;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct YearSnapshot {
-    /// Legacy zero-based index. The market quotes completed years starting at one.
+    /// Number of completed years.
     pub year: u64,
     pub supply_emitted_pct: f64,
     pub block_reward_total: f64,
@@ -27,7 +27,7 @@ pub struct YearSnapshot {
     pub net_inflation_pct: f64,
     pub closed_shards: u64,
     pub archival_bytes: u64,
-    pub market: Option<crate::market_year::MarketYear>,
+    pub market: Option<crate::market_year::AnnualMarket>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -297,7 +297,6 @@ pub fn run_scenario(params: &SimParams, config: &ScenarioConfig) -> ScenarioResu
 
     let mut chain = ChainCursor::default();
     for block in 0..total_blocks {
-        let year = block / params.blocks_per_year();
         let block_in_year = block % params.blocks_per_year();
 
         if block_in_year == 0 {
@@ -371,7 +370,7 @@ pub fn run_scenario(params: &SimParams, config: &ScenarioConfig) -> ScenarioResu
             };
 
             snapshots.push(YearSnapshot {
-                year,
+                year: (block + 1) / params.blocks_per_year(),
                 supply_emitted_pct,
                 block_reward_total: avg_block_reward,
                 block_reward_miner: miner_emission as f64 / COIN,
@@ -388,7 +387,11 @@ pub fn run_scenario(params: &SimParams, config: &ScenarioConfig) -> ScenarioResu
                 },
                 closed_shards: fold.closed_shard_count(),
                 archival_bytes: fold.archival_bytes(),
-                market: history.years.last().cloned(),
+                market: history
+                    .years
+                    .last()
+                    .cloned()
+                    .map(crate::market_year::AnnualMarket::new),
             });
         }
     }
@@ -449,14 +452,15 @@ mod tests {
             last.closed_shards,
             crate::burden::closed_shards(last.archival_bytes)
         );
-        let market = last.market.as_ref().unwrap();
-        assert_eq!(market.year, last.year + 1);
+        let input = &last.market.as_ref().unwrap().input;
+        let market = &input.snapshot;
+        assert_eq!(market.year, last.year);
         assert_eq!(
             market.circulating_atomic as f64 / COIN,
             last.circulating_supply
         );
         assert_eq!(market.closed_at_least_epochs_ago[0], last.closed_shards);
-        assert_eq!(market.purse_atomic as f64 / COIN, last.staker_income_skl);
+        assert_eq!(input.purse_atomic as f64 / COIN, last.staker_income_skl);
     }
 
     fn cfg_u64(cfg: &Value, key: &str) -> u64 {

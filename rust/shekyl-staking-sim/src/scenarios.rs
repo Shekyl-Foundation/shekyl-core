@@ -589,7 +589,7 @@ pub struct ScenarioResult {
 /// Imputed yield on locked SKL. Production has no such charge. The
 /// 2026-12-19 sensitivity preserves the earlier A6 calibration.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) enum CapitalCarry {
+pub enum CapitalCarry {
     #[default]
     Off,
     Baseline,
@@ -3795,4 +3795,47 @@ pub fn build_scenarios() -> Vec<SimConfig> {
     }
 
     out
+}
+
+#[cfg(test)]
+mod exit_tests {
+    #[test]
+    fn voluntary_exits_reach_the_market_coverage_mean() {
+        let mut cfg = crate::scenarios::baseline();
+        cfg.n_shard = 16;
+        cfg.epochs = 1;
+        cfg.churn_window = 1;
+        cfg.endogenous = true;
+        cfg.init_active_frac = 1.;
+        cfg.reservation_lo = 1e6;
+        cfg.reservation_hi = 1e6;
+        cfg.participation_patience = 1;
+        let result = crate::scenarios::run_sim(&cfg);
+        assert!(result.pre_exit_deep_under < 1.);
+        assert_eq!(result.bonded_active, 0.);
+        assert_eq!(result.committed_deep_under, 1.);
+        assert_eq!(result.pre_exit_oldest_under_max, 0.);
+        assert_eq!(result.oldest_under_max, 1.);
+    }
+
+    #[test]
+    fn forced_exit_is_sampled_before_same_epoch_reentry() {
+        let mut cfg = crate::scenarios::baseline();
+        cfg.n_shard = 16;
+        cfg.epochs = 3;
+        cfg.churn_window = 1;
+        cfg.endogenous = true;
+        cfg.init_active_frac = 1.;
+        cfg.entry_per_epoch = cfg.n_actors;
+        cfg.shock_at = 2;
+        cfg.shock_exit_frac = 1.;
+        let result = crate::scenarios::run_sim(&cfg);
+        assert!(result.slash_exits > 0);
+        assert!(result.bonded_active > 0.);
+        assert!(result.serving_deep_under < 0.10);
+        assert_eq!(result.shock_recovery_epochs, 1.);
+        assert_eq!(result.shock_deep_under_peak, 1.);
+        assert_eq!(result.shock_bonded_trough, 0.);
+        assert_eq!(result.oldest_min_committed_r, 0.);
+    }
 }

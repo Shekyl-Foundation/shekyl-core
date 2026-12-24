@@ -159,9 +159,6 @@ There is no V3.1 / V3.2 / V3.x release train.
 - **The wallet's remaining Part B names (`INPUT_GRAMMAR.md` §12.3 and §14.2, ruled 2026-10-14).** The option tables are in place; the command words are not. `wallet status`, `wallet password set`, `wallet rescan --hard`, `fee --input-count`/`--output-count`, `address --file`, `tx list --direction`, `tx note set`, `request create`, `shard list held`, `shard fetch --png-file`/`--png-pixels`, `stake status` and the end of `quit` take their §12.3 forms; `tx decode` lands and `shekyl-utils-deserialize` is deleted with its consumer comments (`check_log_blob_dumps.py`, `mlog.cpp`); `geblock` takes §14.2's names with no path defaults; the development binaries the gate enumerates (IG-Q27) get their tables. Open while `rg -n '"--out"|"--inputs"' rust/shekyl-cli/src/catalog.rs` still matches.
   - Owner: [`INPUT_GRAMMAR.md`](design/INPUT_GRAMMAR.md) §12
   - Target: pre-genesis
-- **Serve the wallet RPC over the authenticated channel.** RT-W12 D13 restricts its current listener to local connections. Native remote service needs a wallet responder key, enrollment and grants. Until then operators forward the local listener over their own encrypted transport.
-  - Owner: `RT-W10` — [`RPC_CHANNEL.md`](design/RPC_CHANNEL.md) §13; the names are [`INPUT_GRAMMAR.md`](design/INPUT_GRAMMAR.md) §12.4
-  - Target: pre-genesis
 
 - **`a_never_settling_workload_is_reported_unconverged_not_looped_forever` fails under a loaded machine.** The test (`rust/shekyl-wss-q1b-bench/src/timing_tests.rs`) sleeps a workload that grows 6 % a step from 5 ms and asserts the harness reports it unconverged at the 5 % grading tolerance. Sleep overshoot is additive, so when the machine is busy it flattens the ratio between the two disjoint windows' medians below 5 %, and the run is honestly `converged`. On 2026-10-17 it failed 2 of 2 full-workspace runs on the dev host while passing 3 of 3 alone, and it passes in CI. The fix keeps the overshoot small against the step: a larger base, or a workload that does not sleep. Falsify by: ten consecutive full-workspace `cargo test` runs on a loaded host with the test green.
   - Owner: [`WSS_Q1B_BENCH_SPEC.md`](design/WSS_Q1B_BENCH_SPEC.md)
@@ -537,9 +534,6 @@ Default. Lands before genesis if it should exist at launch.
 
 
 
-- **On Linux, FreeBSD and macOS one `shekyl` account runs every network's node (RT-W14 D3).** So a compromised testnet daemon can write mainnet's rendezvous record and data. Windows has one service, account, directory and registry subkey per network (ruled 2026-12-10); the Unix half is not in RT-W14. Falsify by a testnet daemon whose account cannot write mainnet's record or data directory.
-  - Owner: [`RPC_CHANNEL_RT_W14_PREFLIGHT.md`](design/RPC_CHANNEL_RT_W14_PREFLIGHT.md) D3
-  - Target: pre-genesis
 
 - **A writable install path names its writers by SID (`S-1-5-11`), not by account name.** `shekyl-win-sec` `foreign_writers` returns SID strings, and `shekyl-cli service daemon install` and the Windows installer's details show them as they are, where an operator reads "Authenticated Users" (`LookupAccountSidW`, localized). Raised by a Windows host's run of #1869. Falsify by an install to `C:\Shekyl` whose words name "Authenticated Users".
   - Owner: [`RPC_CHANNEL_RT_W14_PREFLIGHT.md`](design/RPC_CHANNEL_RT_W14_PREFLIGHT.md) D2 step 2

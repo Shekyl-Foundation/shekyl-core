@@ -90,10 +90,14 @@ never was. A launch staked; it did not reopen the stake it had made.
   on this account's pipe for the network (§2.3): a standalone wallet
   server needs it whether or not it stakes (STS-F7). The stop without a
   console, the macOS agent, the Windows task, their install words and
-  the upgrade are held.
+  the upgrade were held that day and are now superseded.
 
-  **RULED AND HELD (Rick, 2026-12-23).** Nothing below is built. Each
-  stands if the per-user task goes ahead:
+  **SUPERSEDED (Rick, 2026-12-24), not held.** STS-Q1 and STS-Q5, both
+  ruled 2026-12-23, make staking a system service under its own account
+  on every platform, so no per-user task or agent starts a staking
+  wallet and nothing below is owed. It was ruled and held on 2026-12-23,
+  and is kept as what a per-user task would need if a named need
+  reopened a run-as-me mode (STS-Q5):
   - The task has one action. Its start runs every check
     `--config-verify` runs before it binds, with a test for each
     refusal. Two actions, a verify and then a start, cannot hold that
@@ -173,12 +177,15 @@ never was. A launch staked; it did not reopen the stake it had made.
   up after N" (`KeepAlive` restarts forever, throttled), so the signal
   there is the exit code and its log line.
 
-  **RULED AND HELD (Rick, 2026-12-23).** Not built; it stands if the
-  per-user task goes ahead (SWR-Q1, 2026-12-23). The task repeats every
-  minute with `IgnoreNew`, so a wallet that exited is started again
-  within a minute and a running one is left alone, and a stop disables
-  the task before it stops the wallet, so the repetition does not start
-  it again. The task's last result and the log file are the signal.
+  **SUPERSEDED (Rick, 2026-12-24), not held.** Not built and not owed:
+  the staking service's manager restarts it on every platform (STS-Q1,
+  STS-Q5). Ruled and held on 2026-12-23, and kept as what a per-user task
+  would need (SWR-Q1). The task would repeat every
+  minute with `IgnoreNew`, so a wallet that exited would be started
+  again within a minute and a running one left alone, and a stop would
+  disable the task before it stops the wallet, so the repetition would
+  not start it again. The task's last result and the log file would be
+  the signal.
 - **SWR-Q5 — what the user is told.** A staking wallet that is closed
   says nothing, because nothing of it runs. How the user learns that
   their stake is not being served (rule 82): at the next open, from the
