@@ -1164,6 +1164,7 @@ stale_through = [
   { through = "7271b3636fd65c2c3ef28252ef1ff2e06d2e5a3e", note = "shekyl-p2p-transport takes the workspace's lints. The Noise responder drops its ephemeral X25519 secret right after the Diffie-Hellman that is its last use, so the same zeroize runs a few statements earlier; no I/O or computation is added. The other changes are in noise.rs's unit tests and the c5_iai bench, which the spans do not run. Dial, handshake and gap waits are unchanged. Not re-measured." },
   { through = "85e9d21f42a4c1ca7952f9fb487d35a79aee3a2f", note = "In these paths the item-2 change (Rick, 2026-12-11) adds one variant, NetworkDown, to the link's inbound cause enum in link.rs, with its comment: a value the node layer carries when the managed Tor says its network is down. No dial, handshake, gap or shutdown code changes and no I/O is added; no cost moved." },
   { through = "bfe604d2b2491d3d9d09cf9f7f75ac1df7083b6d", note = "In these paths the commit adds one match in Links::publish_down, under the lock it already holds: a Reachable inbound facet becomes Publishing when its route goes down. It runs when a route falls, never on a dial, handshake, gap or shutdown wait; no I/O is added; no cost moved." },
+  { through = "545b34db761b3f14001be363e7987b4a88065d9f", note = "A test only: on macOS the refused-dial test closes its bound socket before the dial, since macOS does not answer a dial to a socket that is bound and not listening. No production code changed in these paths. Not re-measured." },
 ]
 
 [[constant]]
