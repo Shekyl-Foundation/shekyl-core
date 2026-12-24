@@ -1,9 +1,9 @@
 # The serve target: a close with unread bytes, and the room probe on FreeBSD. Runs of 2026-12-24
 
 **State of this record: run 2026-12-24 on Linux (both parts, three
-probes) and on FreeBSD (the two ends alone). The macOS run is not in yet. No Tor was
-run on FreeBSD: none is pinned for it and none is installed on the
-host.** These are items of the serve target build's pre-flight
+probes), on macOS (both parts, the first probe) and on FreeBSD (the two
+ends alone). No Tor was run on FreeBSD: none is pinned for it and none
+is installed on the host.** These are items of the serve target build's pre-flight
 ([`SERVE_TARGET_SOCKET.md`](../design/SERVE_TARGET_SOCKET.md) §10). They
 were not registered before the run: they are design probes with no gate
 of their own, and no constant is derived from them.
@@ -75,15 +75,21 @@ record published (SHA-256 `31ff342e…a65523`).
 
 ## Environment
 
-| | Linux | FreeBSD |
-| --- | --- | --- |
-| Machine | a build VM, x86_64 | the estate's FreeBSD host, amd64 |
-| Kernel | Linux 6.12.117 | FreeBSD 15.1-RELEASE-p6 |
-| Python | 3.13.5 | 3.12.15 |
-| Tor | 0.4.9.18, the pinned Expert Bundle 16.0.4, fetched on the machine and checked against `config/tor_pins.json` | none: no bundle is pinned for FreeBSD (`TOR_BUNDLE_DISTRIBUTION.md`, `TB-5`), and the host has no Tor installed |
-| `unix_close.py` | 20:51:41Z to 21:20:20Z, both parts | 21:21:40Z to 21:27:54Z, part 1 |
-| `unix_close_wait.py` | 21:33:02Z to 21:51:35Z, both parts | not run |
-| `unix_close_hold.py` | 21:54:29Z to 22:23:52Z, both parts | not run |
+| | Linux | macOS | FreeBSD |
+| --- | --- | --- | --- |
+| Machine | a build VM, x86_64 | the estate's Mac, arm64 | the estate's FreeBSD host, amd64 |
+| Kernel | Linux 6.12.117 | macOS 27.0.1 | FreeBSD 15.1-RELEASE-p6 |
+| Python | 3.13.5 | 3.9.6 | 3.12.15 |
+| Tor | 0.4.9.18, the pinned Expert Bundle 16.0.4, fetched on the machine and checked against `config/tor_pins.json` | 0.4.9.18, a copy of the pinned `macos-aarch64` binary (its SHA-256 is the pin's, `67fa5f82…eb8733`), run as its own process | none: no bundle is pinned for FreeBSD (`TOR_BUNDLE_DISTRIBUTION.md`, `TB-5`), and the host has no Tor installed |
+| `unix_close.py` | 20:51:41Z to 21:20:20Z, both parts | 22:35:05Z to 23:11:53Z, both parts | 21:21:40Z to 21:27:54Z, part 1 |
+| `unix_close_wait.py` | 21:33:02Z to 21:51:35Z, both parts | not run | not run |
+| `unix_close_hold.py` | 21:54:29Z to 22:23:52Z, both parts | not run | not run |
+
+The Mac ran inside another lane's long measurement, by that lane's
+leave and on its terms, with `TMPDIR=/tmp`: the default temporary
+directory on macOS makes the socket's path longer than the 104 bytes a
+Unix socket allows, and the first attempt stopped there before any Tor
+ran.
 | `sndroom3.py` | in the earlier record | 20:48:37Z to 20:56:51Z |
 
 ## Results
@@ -93,28 +99,34 @@ request of the row got.
 
 ### The two ends alone (part 1)
 
-| Unread bytes | Close | Linux, TCP, 1 MiB | Linux, Unix, 1 MiB | FreeBSD, TCP, 1 MiB | FreeBSD, Unix, 1 MiB |
-| --- | --- | --- | --- | --- | --- |
-| none | any | 20/20 | 20/20 | 20/20 | 20/20 |
-| before | plain | 0/20, least 127,104, read ends in a reset | 20/20, read ends in a reset after the body | 20/20 | 20/20 |
-| before | shut | 0/20, least 127,104 | 20/20, reset after the body | 20/20 | 20/20 |
-| before | drain | 20/20 | 20/20 | 20/20 | 20/20 |
-| after, 4,096 unread | plain, shut | 20/20 | 20/20, the late write fails (`EPIPE`) | 20/20, reset after the body | 20/20, the late write fails |
-| after, 4,096 unread | drain | 20/20 | 20/20 | 20/20 | 20/20 |
+| Unread bytes | Close | Linux, TCP | Linux, Unix | macOS, TCP | macOS, Unix | FreeBSD, TCP | FreeBSD, Unix |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| none | any | 20/20 | 20/20 | 20/20 | 20/20 | 20/20 | 20/20 |
+| before | plain | 0/20, least 127,104, read ends in a reset | 20/20, read ends in a reset after the body | 5/20, least 923,252 | 20/20, plain end | 20/20 | 20/20, plain end |
+| before | shut | 0/20, least 127,104 | 20/20, reset after the body | 4/20, least 923,252 | 20/20, plain end | 20/20 | 20/20, plain end |
+| before | drain | 20/20 | 20/20 | 20/20 | 20/20 | 20/20 | 20/20 |
+| after, 4,096 unread | plain, shut | 20/20 | 20/20, the late write fails (`EPIPE`) | 20/20 | 20/20, the late write fails | 20/20, reset after the body | 20/20, the late write fails |
+| after, 4,096 unread | drain | 20/20 | 20/20 | 20/20 | 20/20 | 20/20 | 20/20 |
 
-The 1,120-byte body was whole in every arm on both systems.
+1 MiB body. The 1,120-byte body was whole in every arm on all three
+systems.
 
 - **On Linux the Unix socket loses nothing.** The far end reads every
   byte and then gets a reset where TCP's far end loses most of the body.
   Shutting the write half first changes nothing on the Unix socket: the
   reset still follows the body.
-- **On FreeBSD nothing is lost over either transport, and the far end
-  of a close with unread bytes reads to a plain end.** So the TCP
+- **On macOS and FreeBSD the far end of a Unix socket closed with
+  unread bytes reads to a plain end, not a reset.** On FreeBSD nothing
+  is lost over either transport; on macOS TCP loses as on Linux, if
+  less.
+- **On FreeBSD the TCP control shows no loss with the two ends alone.** So the TCP
   control shows no loss there with the two ends alone. That is
   FreeBSD's close, not a fault of the probe: the same file shows the
   loss on Linux.
 
 ### Through the pinned Tor, Linux (part 2)
+
+macOS is in the next section.
 
 | Unread bytes | Close | TCP target, 1,120 | TCP target, 1 MiB | Unix target, 1,120 | Unix target, 1 MiB |
 | --- | --- | --- | --- | --- | --- |
@@ -146,6 +158,28 @@ Tor printed one warning, about its open control port.
   With 262,144 bytes unread the requester got about 905,000 to 916,000
   of 1,048,576 in the short requests, and its read mostly ended in a
   reset. With only 4,096 bytes unread, every body was whole.
+
+### Through the pinned Tor, macOS (part 2)
+
+| Unread bytes | Close | TCP target, 1,120 | TCP target, 1 MiB | Unix target, 1,120 | Unix target, 1 MiB |
+| --- | --- | --- | --- | --- | --- |
+| none | any | 10/10 | 10/10 | 10/10 | 10/10 |
+| before | plain | 0/10, 996 each | 0/10, least 279,378 | 10/10 | 10/10 |
+| before | shut | 0/10, 996 each | 0/10, least 302,784 | 10/10 | 10/10 |
+| before | drain | 10/10 | 10/10 | 10/10 | 10/10 |
+| after, 4,096 unread | any | | 10/10 | | 10/10 |
+| after, 262,144 unread | any | | 10/10 | | 10/10 |
+
+The run moved 241,851,292 body bytes through Tor. In every `after` row
+the requester's read ended in a reset after the whole body.
+
+- **On macOS the Unix target loses nothing**, under any close: its
+  socket gives Tor a plain end, so Tor's read does not fail.
+- **On macOS the late bytes cost nothing either**, over either
+  transport, where on Linux they cost the end of the body. So both
+  losses are Linux's: a Unix socket closed with unread bytes resets its
+  far end there, and a requester's socket closed by its Tor with the
+  requester's bytes unread loses what the kernel still held for it.
 
 ### Where the late bytes do their damage, Linux, through the pinned Tor
 
@@ -217,7 +251,8 @@ bounded by the sender's buffer.
 ## What this decides
 
 1. **The drain goes on the Unix path.** §5.3's condition is met on
-   Linux: a Unix peer, Tor, loses the response. "Shut the write half
+   Linux: a Unix peer, Tor, loses the response. macOS and FreeBSD do not
+   need it, and one endpoint serves all three. "Shut the write half
    down and drop" is the case measured to lose it, 0 in 10 and 3 in 10.
 2. **A requester that sends nothing after its request loses nothing**,
    over either transport and with any close: every `none` row is whole.
@@ -228,7 +263,8 @@ bounded by the sender's buffer.
    reads. One sent after the holder has ended the stream costs the
    requester the end of the body; reading on after the end does not
    help (`wait`); keeping the stream open until the acknowledgements are
-   read does (`hold`). `REQUESTER_PROGRESS.md` §3.10 (`RQP-10`) proposes
+   read does (`hold`). It is measured on Linux and not on macOS, where
+   no loss was seen; a requester on Linux is enough to need the rule. `REQUESTER_PROGRESS.md` §3.10 (`RQP-10`) proposes
    the rule: the holder ends the stream only after it has read every
    acknowledgement the response owes. The same rows say that a client
    that acknowledges, against a holder that does not wait for it, loses
@@ -236,8 +272,9 @@ bounded by the sender's buffer.
 
 ## Not run
 
-- **macOS:** asked of the lane whose soak holds the estate's Mac, and
-  agreed; the run is added here when it is in.
+- **macOS, the later probes:** `unix_close_wait.py` and
+  `unix_close_hold.py` ran on Linux only. On macOS the first probe saw
+  no loss to separate.
 - **Tor on FreeBSD:** there is no pinned Tor to run. Whether FreeBSD's
   package Tor connects to a Unix-socket target, and what it does on the
   close, is not known. On FreeBSD the far end of a close with unread
@@ -258,4 +295,4 @@ bounded by the sender's buffer.
 their Linux outputs `unix-close-linux.txt`, `unix-close-wait-linux.txt`
 and `unix-close-hold-linux.txt` (the first three lines of each are the
 launcher's hash checks of the bundle, the Tor binary and the probe);
-`unix-close-freebsd.txt`; `sndroom3-freebsd.txt`; and `SHA256SUMS`.
+`unix-close-mac.txt`; `unix-close-freebsd.txt`; `sndroom3-freebsd.txt`; and `SHA256SUMS`.

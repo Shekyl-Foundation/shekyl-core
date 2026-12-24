@@ -684,9 +684,10 @@ applies where the target is a Unix socket and is deleted there.
   With the drain every body was whole, 10 of 10 in each case. So
   `close_gracefully` is written over the connection's type and runs on
   both. A requester that sends nothing after its request, as the fetch
-  client does, lost nothing under any close. On FreeBSD, with the two
-  ends alone, the far end of such a close reads to a plain end and
-  nothing is lost; macOS is not measured yet.
+  client does, lost nothing under any close. On macOS, through the
+  pinned Tor, and on FreeBSD with the two ends alone, the far end of
+  such a close reads to a plain end and nothing was lost: the loss is
+  Linux's, and one endpoint serves all three, so it drains on all.
 - **"Closed with no HTTP bytes."** An incomplete head and an arrival
   over capacity are closed with nothing written. Unchanged: it is the
   endpoint's own behaviour and uses no TCP call.
@@ -829,9 +830,9 @@ All ruled by Rick on 2026-12-23, on the pull request.
      `SH-10`, which admits only the Tor the host launched, has no
      FreeBSD form. Both go to Rick before FreeBSD serves;
    - what a Unix socket's peer sees on a close with unread bytes, on
-     Linux, macOS and FreeBSD (§5.3). Run 2026-12-24 on Linux, through
-     the pinned Tor, and on FreeBSD with the two ends alone; the drain
-     is owed on the Unix path. macOS is owed;
+     Linux, macOS and FreeBSD (§5.3). Run 2026-12-24 on Linux and macOS
+     through the pinned Tor, and on FreeBSD with the two ends alone; the
+     drain is owed on the Unix path, for Linux;
    - the wallet-contract codes for §4.6. Read 2026-12-24: no start
      failure has a wallet code. The wallet's serving task turns a
      refused bind into the operator alarm for a failing serve-set

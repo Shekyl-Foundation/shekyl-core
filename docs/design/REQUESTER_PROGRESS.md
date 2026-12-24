@@ -157,7 +157,9 @@ Measured, and recorded elsewhere:
   the end of it in 10 requests of 10, over TCP and over the Unix socket,
   even with the holder reading on; with the stream kept open until the
   holder had read that byte, it lost nothing, 10 of 10. With 4,096
-  bytes unread nothing was lost either way. §3.10 is built on it.
+  bytes unread nothing was lost either way. On macOS, through the
+  pinned Tor, nothing was lost in any case. §3.10 is built on the
+  Linux rows: a requester on Linux is enough to need it.
 
 Not measured, and owed before this round's figures can be trusted (§8):
 
@@ -560,9 +562,10 @@ Each item is run and recorded before the first production commit
    the end of the response, from the close probe's late-byte rows, which
    used a Python server and client. Run the two programs against each
    other and confirm it, at the floor pace and at full speed.
-7. **The end of a response, on macOS.** The close probe's runs through
-   Tor are on Linux only; the macOS run is being made. Windows, where a
-   reset may also drop bytes Tor delivered to the requester, comes with
+7. **The end of a response, on Windows.** The close probe ran through
+   Tor on Linux, where the late byte costs the requester its unread
+   tail, and on macOS, where it costs nothing. Windows, where a reset
+   may also drop bytes Tor delivered to the requester, comes with
    Windows serving.
 8. **The self-probe.** The persona's own reachability probe is a
    request on this route; confirm its response is shorter than one step,
