@@ -168,7 +168,7 @@ its row here.
 | The persona scan halts on a block-hash mismatch and does not rewind, where rule 48 has a view rewind and scan again | wallet lane, then the staking service lane |
 | Three paths cross between the two views: the ledger's refresh reads the persona scan's file, the persona scan writes the ledger when it retires a slot, and the open heals the ledger's bonded slots from the persona scan's evidence | wallet lane, then the staking service lane |
 | A slot's life is spread over three files saved separately: `.wallet`, `.wallet.pscan` and `.wallet.pending` | wallet lane |
-| A reply about the chain does not carry the height and block hash it was read at. Of the reads the wallet and the persona scan make, one reply is stamped from the snapshot it was answered from; the others carry no hash, or a height alone, and where the wire does carry the hash the client drops it | DRS lane for the daemon's replies, wallet lane for keeping the stamp and using it |
+| A reply about the chain does not carry the height and block hash it was read at. Of the reads the wallet and the persona scan make, one reply is stamped from the snapshot it was answered from; the others carry no hash, or a height alone, and where the wire does carry the hash the client drops it. Keeping the height read's hash also closes the caught-up ledger's breach in `engine-state/ledger_block`: a ledger at the tip compares that hash with its own stamp | DRS lane for the daemon's replies, wallet lane for keeping the stamp and using it |
 | Heights saved inside records with no block hash: the stop tip, plan and admission heights, a send's lock baseline, bond sightings | wallet lane |
 
 ## The gate
