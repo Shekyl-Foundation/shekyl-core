@@ -61,7 +61,9 @@ dependency, not by topic:
 - `rust_tests`: `all`, `none`, or the changed workspace packages. The job
   runs every test of the named packages and of every package that depends
   on them, through nextest's `rdeps()`, so a changed fixture or helper runs
-  its consumers' tests too: a change to `shekyl-economics` runs the
+  its consumers' tests too. For staking-only changes the economics
+  consumer runs just its annual pricing test (see nextest_filter).
+  A change to `shekyl-economics` runs the
   economics sim's tests, which pin the shipped constants, and a change to
   either simulator's sources also runs the xtask input census, which walks
   both source trees at runtime. A file's readers count beside its owner: a
@@ -180,6 +182,8 @@ SIM_CENSUS = "rust/xtask/tests/sim_inputs.rs"
 SIM_SOURCES = ("rust/shekyl-economics-sim/src/", "rust/shekyl-staking-sim/src/")
 # The economics sim and the job that runs its narration pins.
 SIM = "shekyl-economics-sim"
+STAKING_SIM = "shekyl-staking-sim"
+PRICE_YEAR_TEST = "market_year::tests::joint_year_keeps_zero_seats_distinct_from_an_unavailable_portfolio"
 SIM_NARRATIONS_JOB = "rust-audit-test:economics-sim-narrations"
 # What a narration is made of (ruled 2026-11-16): the consensus
 # configuration the sim and the economics crate read, the economics crates,
@@ -445,6 +449,7 @@ def emit(docs_only, rust_job="run", rust_tests="all", rust_doc_pkgs="", bench_ro
         f"build_jobs={build_jobs}",
         f"rust_job={rust_job}",
         f"rust_tests={rust_tests}",
+        f"rust_nextest_filter={nextest_filter(rust_tests)}",
         f"rust_doc_pkgs={rust_doc_pkgs}",
         f"bench_rows={bench_rows}",
         f"sim_narrations={sim_narrations}",
@@ -1194,6 +1199,30 @@ def sim_narrations_scope(files):
     return "skip", "no narration input changed"
 
 
+def staking_only(rust_tests):
+    # Simulator sources also select xtask for the input census.
+    return set(rust_tests.split()) in ({STAKING_SIM}, {STAKING_SIM, "xtask"})
+
+
+def nextest_filter(rust_tests):
+    """Select reverse dependencies, keeping the census in a staking-only run.
+
+    Only the annual pricing test in the economics binary calls the staking
+    library. A second changed package other than xtask may independently
+    reach economics, so mixed scopes keep the complete reverse closure.
+    """
+    if rust_tests in ("all", "none"):
+        return ""
+    narrow = staking_only(rust_tests)
+    terms = []
+    for pkg in rust_tests.split():
+        term = f"rdeps({pkg})"
+        if narrow and pkg == STAKING_SIM:
+            term = f"({term} & (!package(={SIM}) + test(={PRICE_YEAR_TEST})))"
+        terms.append(term)
+    return " + ".join(terms)
+
+
 def rust_tests_value(tests):
     return tests if isinstance(tests, str) else " ".join(sorted(tests))
 
@@ -1562,9 +1591,24 @@ def rust_selftest(inputs, trees):
     if len(units) < 50:
         print(f"WRONG: rdeps(shekyl-units) is {len(units)} members; the graph is missing edges")
         bad += 1
-    # The economics binary prices its years through the staking library.
-    if SIM not in workspace.rdeps({"shekyl-staking-sim"}):
-        print("WRONG: a staking change would skip the economics simulator")
+    # Assert the expression sent to nextest, including the census and a
+    # mixed change that must restore the full economics suite.
+    staking = "rust/shekyl-staking-sim/src/coupled/fees/free_entry/annual.rs"
+    economy = "rust/shekyl-economics-sim/src/market_year.rs"
+    pricing = f"(rdeps({STAKING_SIM}) & (!package(={SIM}) + test(={PRICE_YEAR_TEST})))"
+    for files, want in [
+        (["rust/shekyl-staking-sim/Cargo.toml"], pricing),
+        ([staking], f"{pricing} + rdeps(xtask)"),
+        ([staking, economy], f"rdeps({SIM}) + rdeps({STAKING_SIM}) + rdeps(xtask)"),
+        ([economy], f"rdeps({SIM}) + rdeps(xtask)"),
+    ]:
+        _, roots, _ = rust_scope(files, inputs, trees, workspace, owners, workflows)
+        actual = nextest_filter(rust_tests_value(roots))
+        if actual != want:
+            print(f"WRONG: {files} selected {actual!r}, expected {want!r}")
+            bad += 1
+    if SIM not in workspace.rdeps({STAKING_SIM}) or SIM in workspace.rdeps({"xtask"}):
+        print("WRONG: the pricing test must be reached through staking alone in its scoped run")
         bad += 1
     # A dev-dependency is an edge: a fixture's change runs its consumers' tests.
     if "shekyl-mempool" not in workspace.rdeps({"shekyl-store-codec"}):
