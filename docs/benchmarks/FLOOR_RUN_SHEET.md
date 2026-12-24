@@ -319,9 +319,10 @@ percentile, built on the device.
 
 **Preconditions.** None beyond the device.
 
-| Constant | What the session reads |
-| --- | --- |
-| `handshake_daemon_cpu_ns` | the daemon's CPU per handshake with mac1, at the 99th percentile, at the pinned compiler |
+No constant waits on this section: `handshake_daemon_cpu_ns` is current
+from the cell run on 2026-12-24 at the pinned compiler
+([`rt_p10_tunnel_pool_load_20261211.md`](rt_p10_tunnel_pool_load_20261211.md),
+Results), 2,418.3 µs.
 
 ## 14. The floor link (`BA-T49`)
 

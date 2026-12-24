@@ -31,7 +31,7 @@ use rand_core::RngCore;
 use crate::deadline::HANDSHAKE_DEADLINE;
 
 /// The first wait after a busy reply. The budget earns one handshake every
-/// 8.7 ms at its ruled 115 a second and holds a second's worth, so a short
+/// 9.7 ms at its ruled 103 a second and holds a second's worth, so a short
 /// wait usually finds room; a quarter of a second spreads out the clients
 /// that a restart sends back together.
 pub const BUSY_BACKOFF_INITIAL: Duration = Duration::from_millis(250);

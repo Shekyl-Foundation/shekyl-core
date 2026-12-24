@@ -1933,6 +1933,7 @@ cleared = [
   { through = "f87a529df6726ba79b8e89aea8e2a7210db357bf", reason = "The rendezvous name, the instance rule and the rendezvous module move out of shekyl-rpc-channel into shekyl-rpc-rendezvous (Rick, 2026-11-14), and the channel's docs say where; prologue, the static fingerprint, mac1, the budget and the handshake are not touched. No step RT-P6 or RT-P9 timed changes. The budget still charges 2,163,800 ns, and the RT-P9 deadlines are unchanged." },
   { through = "05f86b0a825057f8dce3d328affcdc19f591c1c9", reason = "RT-W11 step 3 adds SESSIONS_PER_CLIENT, a constant, to shekyl-rpc-channel's lib.rs; the daemon's session index reads it after the handshake, when the first record has opened. Prologue, the static fingerprint, mac1, the budget and the handshake are not touched. No step RT-P6 or RT-P9 timed changes. The budget still charges 2,163,800 ns, and the RT-P9 deadlines are unchanged." },
   { through = "1cdcb8498dde3a199fad9a54190f2ada6e0dc016", reason = "enrol is spelled enroll: in shekyl-rpc-channel's handshake.rs and lib.rs only doc comments change, and no code. No step RT-P6 or RT-P9 timed changes. The budget still charges 2,163,800 ns, and the RT-P9 deadlines are unchanged." },
+  { through = "6d822930dc05ab925af214c0d1544020156c6853", reason = "RT-P10's results commit: HANDSHAKE_DAEMON_CPU_NANOS takes the value this row's capture measured, 2,418,300 ns, with the counts derived from it in the budget's test and two comments (103 handshakes a second, one every 9.7 ms). The budget charges more per admission and admits fewer; no handshake step RT-P6 or RT-P9 timed changes, and the RT-P9 deadlines are unchanged." },
 ]
 stale_through = [
   { through = "239b2fae01b2b5376224b40a8275a98b46659f8e", note = "RT-W16 step 4, a fix: initial_state is again the one call it was before step 4, and a test file gains a test. The daemon's per-handshake CPU is unchanged by it; the row stays stale for the reason it was." },
@@ -1945,17 +1946,14 @@ stale_through = [
 [[constant]]
 name = "handshake_daemon_cpu_ns"
 defined_in = "rust/shekyl-rpc-channel/src/budget.rs"
-needle = "pub const HANDSHAKE_DAEMON_CPU_NANOS: u64 = 2_163_800;"
+needle = "pub const HANDSHAKE_DAEMON_CPU_NANOS: u64 = 2_418_300;"
 measured_by = ["BA-T36"]
-status = "stale"
+status = "current"
 compiler_built = true
-stale_since = "71b51abfaaac90578712ebccbaab1362ecad412c"
-carrier = "BA-T36 (shekyl-rpc-channel's rt_p6_handshake_cost example). Compiler-built: the daemon's per-handshake CPU this row prices is Rust this tree compiles, captured at rustc 1.94.0; a channel move stales a compiler-built row (Rick, 2026-12-05). The floor session re-reads it at the pinned compiler."
-capture = "docs/benchmarks/rt_p6_mac1_stranger_20261020_captures/summary_registered.md"
-capture_rev = "5db6eeda8f7e38d79628fb167d0aee24865f46d8"
-rev_source = "the record's results name the build: 5db6eeda8f on the floor device, checked by its hash before building, the registered cell of 2026-10-20 (docs/benchmarks/rt_p6_mac1_stranger_20261020.md, Conditions). The constant is the daemon's per-handshake CPU at the 99th percentile with mac1, 2,163.8 us, the cost the handshake budget charges each admission. It replaces RT-P6's 2,136.1 us by that record's registered rule: the p99 rose."
+capture = "docs/benchmarks/rt_p6_mac1_stranger_20261224_captures/summary_registered.md"
+capture_rev = "531dbe7b40fbc3086258f1d162acf8658dd7637a"
+rev_source = "the record's results name the build: 531dbe7b40 on a floor device, a clone checked out by its hash before building with rustc 1.97.1, the registered cell of 2026-12-24 run on RT-P10's claim (docs/benchmarks/rt_p10_tunnel_pool_load_20261211.md, Results, The handshake cell). The constant is the daemon's per-handshake CPU at the 99th percentile with mac1, 2,418.3 us, the cost the handshake budget charges each admission. It replaces 2,163.8 us by the registered rule: the p99 rose. The record's diagnostic puts the rise on the device and not the compiler: the 2026-10-20 commit built with 1.94.0 on this device reads 2,310.7 and 2,413.9 us."
 path_set = "rpc-handshake"
-disposition = "floor"
 
 [[constant]]
 name = "handshake_message1_deadline_s"
