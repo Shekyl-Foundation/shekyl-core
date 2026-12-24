@@ -33,12 +33,9 @@ KNEE_SHARE = 0.95
 CAPACITY_MARGIN = 0.10
 # Line 1 counts only below this busy share of the client host, per second.
 SATURATION_PERMILLE = 800
-# A step the lines read is void if the driver called `connect` for a request
-# of its read window more than this long after the request's scheduled time
-# (the amendment of 2026-12-24 after the results). A driver that falls behind
-# sends what it owes together, and the pool then meets a burst the step did
-# not offer. With its rows written off the runtime the driver's most was
-# 4.8 ms over 342,000 requests at 50 to 1,000 a second.
+# A steady step is void when one read-window `connect` is later than this
+# (`driver_behind_schedule`). A driver that has fallen behind sends what it
+# owes together, and the pool then meets a burst the step did not offer.
 LATE_NS = 20_000_000
 # Line 3: a churn cycle's reopen cost, as a share of one daemon core.
 CHURN_COST_SHARE = 0.01
@@ -526,13 +523,9 @@ def gate(run, step):
         void.append("the driver ran out of descriptors")
     if step.rate == 1 and any(r.outcome != "ok" for r in step.read()):
         void.append("a request at 1/s did not end ok")
-    if step.rate <= NO_KNEE:
-        late = [r.connect_call - r.scheduled for r in step.read()
-                if r.connect_call - r.scheduled > LATE_NS]
-        if late:
-            void.append(f"the driver sent {len(late)} of its read window's requests more "
-                        f"than {ms(LATE_NS)} ms behind their schedule, the most "
-                        f"{ms(max(late))} ms")
+    late = driver_behind_schedule(step)
+    if late is not None:
+        void.append(late)
     end = step.start + (step.shape.warmup_s + step.shape.read_s) * NS_PER_S
     for tunnel in sorted({r.tunnel for r in step.requests if r.outcome == "ok"}):
         if not opens_between(run.forwarders[tunnel].opens, 0, end):
@@ -541,11 +534,43 @@ def gate(run, step):
     return void
 
 
+def below_knee_share(step):
+    """Whether `step` served less than [`KNEE_SHARE`] of the rate it offered.
+
+    The capture's knee check (`client.sh`) and [`knee`] both read this.
+    """
+    return step.served_rate() < KNEE_SHARE * step.rate
+
+
 def knee(steps):
     for rate in sorted(r for r in steps if r in RATES):
-        if steps[rate].served_rate() < KNEE_SHARE * rate:
+        if below_knee_share(steps[rate]):
             return rate
     return None
+
+
+def driver_behind_schedule(step):
+    """Why `step` is void for a driver behind its schedule, or `None`.
+
+    An open-loop step at or below the stand-in knee ([`NO_KNEE`]), the
+    highest rate a line reads. One request of its read window later than
+    [`LATE_NS`] is enough: on those steps a driver that has fallen behind
+    sends a batch past the bound. A step above [`NO_KNEE`] is past every
+    steady reading.
+
+    Churn is not this check. It is a load after a sleep, and line 3 reads
+    the sessions it opens rather than a steady rate. The bound was drawn
+    for the steady steps; a churn window crosses it without being that batch.
+    """
+    if step.rate > NO_KNEE:
+        return None
+    late = [r.connect_call - r.scheduled for r in step.read()
+            if r.connect_call - r.scheduled > LATE_NS]
+    if not late:
+        return None
+    return (f"the driver sent {len(late)} of its read window's requests more "
+            f"than {ms(LATE_NS)} ms behind their schedule, the most "
+            f"{ms(max(late))} ms")
 
 
 def exchange_ns(request):

@@ -122,8 +122,9 @@ import sys
 sys.path.insert(0, sys.argv[1])
 import rt_p10_summary as s
 rate = int(sys.argv[3])
-step = s.load_step(sys.argv[2], "step", rate, 1, s.REGISTERED)
-sys.exit(0 if step.served_rate() < s.KNEE_SHARE * rate else 1)
+step = s.load_step(sys.argv[2], "step", rate, 1, s.REGISTERED,
+                   s.rate_counts(rate, s.REGISTERED))
+sys.exit(0 if s.below_knee_share(step) else 1)
 EOF
 }
 

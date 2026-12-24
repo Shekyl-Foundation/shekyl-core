@@ -570,7 +570,11 @@ Neither arm reached a knee: both served every rate offered, up to
 1,000 requests a second (999.95/s in each arm), with no request ending
 other than `ok` at any rate. So the steps the lines name "at the knee"
 are read at 500/s and "half the knee" at 250/s, as registered for a
-series with no knee.
+series with no knee. The copy of `client.sh` that ran this capture called
+`load_step` without the step's counts, so that check exited and `arm`
+logged no knee on the failure. The served rates are the reading the log
+names: every step, including 1,000 a second, served at least 95 % of its
+rate. The committed script passes the counts and reads `below_knee_share`.
 
 | Step | Served /s | Exchange p99 ms | Opens in read | Daemon CPU ‰ | Tunnel CPU ‰ | Client busy max ‰ |
 |---|---:|---:|---:|---:|---:|---:|
