@@ -19,7 +19,7 @@ There is no V3.1 / V3.2 / V3.x release train.
   - Owner: economics sim lane with Rick, [input decisions](design/ECONOMICS_SIM_INPUTS.md#input-rulings)
   - Target: pre-genesis
 
-- **Build the annual goal 6 readings before EUP-4.** Match yearly offered and carried demand and the ordinary Standard send against its limit with income, market coverage, recovery and incentives. Include growth to the last valid year, recording each early stop and leaving later years ungraded. Both budget targets remain unset.
+- **Measure entry policy on free entry before grading Goal 6.** The [yearly readings](design/ECONOMICS_SIM_PRODUCTION_REBASE.md#546-goal-6-yearly-readings) now join capacity, usability, income, recovery and incentives. At fixed pair count the minimum and margin remain upper bounds under balanced placement. Measure the market count by shard age under the entry policy, then include it in assessment preparation through each history's last valid year. Both budget targets remain unset.
   - Owner: economics sim lane, assessment-run preparation, [umbrella §4](design/ECONOMY_UMBRELLA_PLAN.md#4-the-assessment-set-written-before-eup-4-runs)
   - Target: pre-genesis
 
