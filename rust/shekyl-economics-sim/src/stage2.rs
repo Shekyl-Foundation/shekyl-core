@@ -434,8 +434,8 @@ pub(crate) trait FoldProbe {
     fn seen(&mut self, _seen: &BlockSeen<'_, '_>) {}
 
     /// Whether the fold stops, instead of refusing, at a [`FoldEdge`]. The
-    /// fold ends at the last whole year before it. Every fold but the
-    /// whole-economy table refuses.
+    /// fold ends at the last whole year before it. The whole-economy table and Goal 6
+    /// report these stops.
     fn stops_at_edges(&self) -> bool {
         false
     }
@@ -506,19 +506,10 @@ pub(crate) fn a1_year_aggs_probed(
             total_burned,
             closed_shards: ClosedShardCount::new(closed_before),
         };
-        if probe.stops_at_edges() {
-            let edge = if total_burned > already_generated {
-                Some(FoldEdge::SupplyBreak)
-            } else if !chain.penalty_zone_prices(&step, params, economic) {
-                Some(FoldEdge::RewardDomain)
-            } else {
-                None
-            };
-            if let Some(edge) = edge {
-                let median = chain.medians(economic).effective_median.to_raw();
-                probe.stopped(edge, block, median);
-                break;
-            }
+        if probe.stops_at_edges() && !chain.penalty_zone_prices(&step, params, economic) {
+            let median = chain.medians(economic).effective_median.to_raw();
+            probe.stopped(FoldEdge::RewardDomain, block, median);
+            break;
         }
         let own = probe.own_bodies(block);
         let priced = chain.price_with_extras(step, own, probe.broadcast(), params, economic);
@@ -559,6 +550,16 @@ pub(crate) fn a1_year_aggs_probed(
         // Production defers the penalty, so the cursor advances by the reward.
         already_generated += u128::from(priced.minted());
         let burned = total_burned + u128::from(priced.paid.burned().to_raw());
+        // Check the closing balance before a reader spends it. Waiting
+        // for the next iteration could publish an insolvent last year.
+        if burned > already_generated && probe.stops_at_edges() {
+            probe.stopped(
+                FoldEdge::SupplyBreak,
+                block,
+                priced.medians.effective_median.to_raw(),
+            );
+            break;
+        }
         probe.seen(&BlockSeen {
             block,
             priced: &priced,

@@ -123,6 +123,7 @@ pricing	E/esr10.rs::SHARD_SAMPLE_YEAR	10
 pricing	E/esr10.rs::SWEPT_MULTIPLIERS	5 1_250 1_500 2_000 3_000
 pricing	E/esr10.rs::ZONE_OVER_W_REF	100
 pricing	E/esr10.rs::arms	2
+pricing	E/esr10.rs::carried_standard_fee	>:0
 pricing	E/esr10.rs::economy_served	0u128 0u128 >:0
 pricing	E/esr10.rs::fold_every_cell	jobs:0
 pricing	E/esr10.rs::genesis_standard_tx	demand:0 leaves:0 total_burned:0
@@ -132,7 +133,6 @@ pricing	E/esr10.rs::rederived_pair	depth:0 w_ref:0 w_ref:0 1
 pricing	E/esr10.rs::write_headline	0.0f64
 pricing	E/esr10.rs::write_summary	writeln!:20 writeln!:100.0
 pricing	E/esr10.rs::write_year	writeln!:5 writeln!:1 writeln!:5 writeln!:1 writeln!:5 writeln!:1 writeln!:5 writeln!:1 writeln!:50 writeln!:95 writeln!:8 writeln!:3 writeln!:0 writeln!:100.0
-pricing	E/esr10.rs::year_one_standard_fee	>:0
 assessment	E/eup4.rs::FeeArm::ALL	2
 tiers	E/eup4.rs::HIGH_CELLS	5 25 10
 assessment	E/eup4.rs::Instrument::ALL	7
@@ -226,6 +226,10 @@ tables	E/fixed_fees.rs::allocate	pool:0 0 1 *slot./:100
 tables	E/fixed_fees.rs::fee_path	==:0 0 0 2 -:1 /:6 -:1 %:6 destroy:2 floor./:2
 tables	E/fixed_fees.rs::flat_rate	target:40_000_000 rate:1 >:1 -:1 -:1
 tables	E/fixed_fees.rs::margin	split:0 plus.+:1
+assessment	E/goal6.rs::Probe<'_>::seen	+:1 +:1
+assessment	E/goal6.rs::Probe<'p>::new	boundaries:1 edges.before.-:1
+assessment	E/goal6.rs::Probe<'p>::trace	+:1
+assessment	E/goal6.rs::fold	last_valid_year:0 assert_eq!:0 opening:0 share.>:0
 diagnostics	E/growth_gate.rs::BASELINE_TABLE_YEARS	25
 diagnostics	E/growth_gate.rs::ONE_TRANSACTION_PER_BLOCK	1
 diagnostics	E/growth_gate.rs::admits_one_more	==:0

@@ -6471,6 +6471,111 @@ sequence of readings exactly. Compare every original output field.
 Record supply and archival bytes at year end alongside the readings
 so that both fee arms have them.
 
+**Reproduction.** From `rust/`, run the following command manually.
+The report goes to stdout as JSON. Input digests and timing go to
+stderr. There is no full-horizon invocation in PR CI.
+
+```sh
+cargo run --locked --release -p shekyl-economics-sim -- --goal6
+```
+
+One invocation runs one history. The default is the production
+baseline at the shipped zone and the standard traffic seed. Select
+`--scenario=NAME` from the nine Stage 2 schedules, `slow_adoption` or
+`step_50_200_50`. The optional `--control-steady-traffic`,
+`--control-flat-fee` and `--miner-net` select the steady arrivals, flat
+fee and miner's net template independently. Names identify demand
+schedules. A concentration or exit label alone imposes no change in
+holder behaviour. Years count from the start of each scenario. The
+report records its genesis height offset.
+
+- **Service.** Count actual arrivals across all rungs, including refusals.
+  Reconcile the opening queue, carried transactions, expiries, evictions,
+  refusals and closing queue. Compare the mean paid Standard fee, rounded
+  down in atomic units as in ESR-10, with the fixed year-one ceiling.
+  No listings give no mean. A separate closing quote uses the one-input,
+  two-output weight and fee at the last block, even if nobody paid it.
+- **Income.** The miner receives the paid miner emission and retained fees.
+  The staker purse receives its emission, pool fees and any redirected
+  penalty. Report each as a fraction of their sum. Both annual budget
+  targets are null. No example from the budget study enters the run.
+- **Market.** Price every completed production-fee year through §5.45.
+  Print realised earnings after fees per held GB-year, with no rate for
+  an empty market. At fixed market pair count, the minimum and signed
+  margin are **upper bounds under balanced placement**. The number
+  below three describes only that placement. Complete trees do not
+  count. The flat ordinary fee gives no Standard rate for a persona,
+  so that arm reports an absent market with its reason.
+- **Recovery.** At each change in scheduled demand, including the end of
+  the padding run, read the release multiplier over the preceding volume
+  window and the last of the next three windows. Report elapsed blocks
+  until the rolling mean covers 95% of the signed move, using the same
+  reader as the honest step. Equal endpoints give no time. This measures
+  release response only. Each year's service and income remain visible.
+- **Incentives.** Apply §5.37's quarter-over-median pricing at each year's
+  first block and its shard-advance cost and gain to that year's archival
+  bytes. Ratchet entries use miner stake shares of 0, 5, 20 and 33%.
+  Inducer entries use 5, 50 and 200 per mille. A block beyond the weight
+  limit has no quarter-over reading. The flat control's admission rate
+  prices shard advance independently of its ordinary send fee.
+- **Horizon.** A supply break or reward-domain edge leaves a stop reason,
+  the first invalid block counting from zero and the last whole valid
+  year. The supply check precedes observation of the closing balance,
+  including on the final block. No partial year enters market pricing.
+
+**Measured control, 2026-12-24.** The [yearly table](data/goal6/baseline.tsv)
+covers years 1 through 135 on the shipped baseline, production fees,
+gross template and standard traffic at seed 1. Monetary amounts in the
+file are atomic units. The low and high columns give extrema over the
+three market seeds at zero operating cost, separately for each portfolio
+size. All floor readings are **upper bounds on the minimum under balanced
+placement**. Counts below three describe the same placement. The full
+JSON has all 11 cost fractions and all 8,910 portfolio readings.
+
+| Year | Miner SKL | Staker SKL | Offered | Carried | Dropped | Mean Standard SKL |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 186,873,334 | 29,949,214 | 13,163,939 | 5,791,771 | 7,368,334 | 1.188835133 |
+| 10 | 131,017,861 | 7,553,617 | 13,143,166 | 5,781,600 | 7,361,438 | 0.922794064 |
+| 30 | 53,479,993 | 432,314 | 13,149,129 | 13,148,959 | 210 | 0.056215127 |
+| 60 | 8,226,537 | 18,235 | 13,170,648 | 13,170,537 | 196 | 0.010004746 |
+| 135 | 158,859 | 296 | 13,121,191 | 13,121,394 | 0 | 0.000181381 |
+
+The horizon, queue and payout predictions in `b179f3e37d` held. The
+mean carried Standard fee first fell below 0.496289839 SKL in year 19
+and stayed below it. Year 21 first recorded no drops, but 304 sends
+expired in year 23. Year 111 still lost 290 sends. Year 135 carried
+203 more than arrived because it started with 203 waiting.
+
+**Coverage prediction missed.** With zero operating cost the balanced
+placement upper bound on the minimum for ten shards was 25–28 holders
+in year 10 and still five in year 30. It first fell below three in year
+33 for one seed (one shard below three) and year 35 for the other two.
+At year 35 the bound was two on all three seeds, yet the number below
+three ranged from 3 to 1,329,303. This is why both measures matter.
+
+For 4,096 shards at zero operating cost, all three seeds hit the supply
+ceiling in year 1. The balanced placement upper bound on the minimum
+was 17–19 in year 52. The search returned zero pairs from year 53.
+The ten-shard arm still had pairs in year 135 despite a minimum of
+zero even under balanced placement. One sampled bracket was nonmonotone
+(year 19, ten shards, cost fraction 1/16, seed 286331153). Keep that
+observation conditional. No holder count feeds the economy. Both budget
+targets remain unset and this single control does not grade Goal 6.
+
+**Runner time.** On a Linux build VM with 16 logical CPUs, pricing all
+135 years took **53.112 s** with the ordered worker pool. The fold and
+other measures took 273.148 s. The release command, excluding compilation
+and including JSON output, took 326.379 s. Serial pricing took 800.866 s
+in a 1,068.917 s command. The prediction in `9c494de092` held. Every
+original field matched in year order after accounting for the two added
+year-end fields. PR checks use short folds and a single synthetic
+pricing snapshot. The full control stays manual.
+
+SHA-256 of the final JSON is
+`6cc491e6562c9243a79650ae726ffc411f7f79f42e49e212f57f3e176b333d4d`.
+The derived table has SHA-256
+`c4a85ddf805396bf331c1ac990abac7e73c0bddd29b82052cd21441d9092e237`.
+
 ## 6. The staking sim — the plan for staking, checked against what is built (a separate PR)
 
 **The check half landed 2026-11-08** (EUP-3, branch
