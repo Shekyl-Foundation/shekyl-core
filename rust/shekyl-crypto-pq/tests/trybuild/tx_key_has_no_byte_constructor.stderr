@@ -8,8 +8,8 @@ note: if you're trying to build a new `TxKey` consider using one of the followin
       TxKey::random
       TxKey::from_genesis_seed
       TxKey::from_intent_seed
-      TxKey::seeded
-      TxKey::open
+      TxKey::from_release_seed
+      and $N others
   --> src/tx_key.rs
    |
    |     pub fn random() -> Result<Self, RandomnessUnavailable> {
@@ -21,8 +21,5 @@ note: if you're trying to build a new `TxKey` consider using one of the followin
    |     pub fn from_intent_seed(seed: &IntentSeed) -> Self {
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 ...
-   |     pub fn seeded(bytes: [u8; TX_KEY_LEN]) -> Self {
-   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-...
-   |     pub fn open(stored: &StoredTxKey) -> Self {
-   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |     pub fn from_release_seed(seed: &ReleaseTxKeySeed) -> Self {
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
