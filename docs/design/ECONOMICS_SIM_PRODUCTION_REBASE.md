@@ -6321,22 +6321,19 @@ burn allocations. ESR-10 and EI-6 retain the ordinary fee and income
 readings. The old yield, clearance, onset and funded-horizon comparisons
 are superseded.
 
-**How to reproduce the handoff.** From the Rust workspace, save one
-economics export and give the file to the staking simulator. Each output
-line carries the SHA-256 of its source file and the measured purse when
-available. The commands below use the production fee arm.
+**Reproduction after §5.45.** From the Rust workspace, run
+`cargo run --release -p shekyl-economics-sim -- --gate7` for both
+population controls. Each completed year contains the observed market
+and its `market.readings`. The default scenario set uses the same layout.
+For the attack comparison run
+`cargo run --release -p shekyl-economics-sim -- --stage2`. Each A4
+scenario carries its response years and each of those markets contains
+its own readings. An empty set has an explicit reason. Both commands
+use the production fee arm. The separate historical snapshot control
+remains `cargo run --release -p shekyl-staking-sim -- --free-entry`.
 
-```sh
-cargo run --release -p shekyl-economics-sim -- --gate7 > gate7.json
-cargo run --release -p shekyl-staking-sim -- --market-years gate7.json
-cargo run --release -p shekyl-economics-sim -- --stage2 > stage2.json
-cargo run --release -p shekyl-staking-sim -- --market-years stage2.json
-cargo run --release -p shekyl-staking-sim -- --free-entry
-```
-
-- The default economics export and Gate 7 use the original zero-based
-  scenario index. The nested market and staking output count completed
-  years from one. Freeze closures at year end and age them at the first
+- The economy numbers completed years from one. Freeze closures at
+  year end and age them at the first
   settlement close at or after that block. Use the final block's Standard
   rate and spend depth, and circulating supply after that block.
   The legacy ordinary flat fee provides no Standard persona quote.
@@ -6353,7 +6350,7 @@ cargo run --release -p shekyl-staking-sim -- --free-entry
   This is a conditional dilution calculation. Repricing the entire
   trajectory under each escalation curve remains outside this comparison.
 - The two sizes, three seeds and eleven operating costs use the same
-  free-entry search. The annual handoff uses one year of service in
+  free-entry search. The annual comparison uses one year of service in
   whole epochs, the keyed claim schedule and zero carry and reservation.
   Report realised receipts less claim and fixed transaction fees, divided
   by held decimal GB and actual service years. Operating costs affect
@@ -6411,6 +6408,38 @@ These are conditional checks. Assessment-run preparation owns sustained
 capacity, annual send usability and their joint reading with the rest of
 [goal 6](ECONOMY_UMBRELLA_PLAN.md#4-the-assessment-set-written-before-eup-4-runs).
 Neither annual budget target has been set. No assessment was run.
+
+### 5.45 One annual reading
+
+**Prediction, 2026-12-23, before the comparison.** With the corrected
+dilution in `84001054a2`, passing each year's market directly to the
+same free-entry search will change no reading. Compare every field of
+the production-fee Gate 7 and standard Stage 2 controls in §5.44 while
+both routes exist, including missing observations, locks and responses.
+Check the old file digest against each export separately. Stop on any
+difference in the readings. The economy still sets the purse without
+feedback from the market. Both annual budget targets remain open.
+
+**Result, 2026-12-23.** The prediction in `a79f38acef` held. Before
+retiring the file reader, we compared the full economy records and every
+market reading with the corrected §5.44 runs. We checked each legacy
+digest against its export, aligned the old zero-based outer year with
+the completed year and read the shared scenario, purse, supply and carry
+from their enclosing records. The comparison used exact decimal values
+and checked field names, types, array order and missing observations.
+
+| Production control | Market years | Reading rows | Scalar fields compared | Differences |
+| --- | ---: | ---: | ---: | ---: |
+| Gate 7 | 60 | 3,960 | 141,178 | 0 |
+| Stage 2, standard traffic | 28 | 1,850 | 133,938 | 0 |
+
+The Stage 2 rows include two scenarios without a priced response and
+9,108 candidate responses across the priced rows. The direct call
+supersedes the intermediate file and its per-row digest. The staking
+library owns `MarketYear` and `price_year`. The economy supplies the
+observed year and uses its prices only when reporting. The 108 cached
+EUP-3 snapshots and their digest remain the inputs to historical runs.
+The balanced-placement limit in §5.44 still applies.
 
 ## 6. The staking sim — the plan for staking, checked against what is built (a separate PR)
 

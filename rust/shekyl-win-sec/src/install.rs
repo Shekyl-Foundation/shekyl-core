@@ -530,6 +530,9 @@ pub fn rewrite_key_dacl(subkey: &str, sddl: &str) -> io::Result<()> {
     Ok(())
 }
 
+/// Everyone, the group a path with no access-control list admits.
+const EVERYONE_SID: &str = "S-1-1-0";
+
 /// Which rights a path's writers are judged on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Entry {
@@ -548,7 +551,9 @@ pub enum Entry {
 
 /// Who besides SYSTEM, Administrators and TrustedInstaller may write `path`
 /// as `entry` says: its owner, and each allow entry that applies to it and
-/// carries such a right, by SID. Unlike [`crate::dacl::write_grantees`], the
+/// carries such a right, each by its account's name with its SID
+/// ([`crate::sid::named`]), so an operator reads "Authenticated Users" and
+/// not `S-1-5-11` alone. Unlike [`crate::dacl::write_grantees`], the
 /// calling account is not exempt: an administrator's own account can write
 /// a file it owns without elevation.
 ///
@@ -580,18 +585,21 @@ pub fn foreign_writers(path: &Path, entry: Entry) -> Result<Vec<String>, DaclErr
         Entry::Above => above,
     };
     let view = read_descriptor(&wide_path(path), SE_FILE_OBJECT)?;
-    let mut writers: Vec<String> = Vec::new();
+    // Collected by SID, so an account that is both the owner and an entry
+    // is named once, and named for the operator only at the end.
+    let mut sids: Vec<SidString> = Vec::new();
     {
         let mut note = |sid: &SidString| {
-            if !is_platform_principal(sid) && !writers.iter().any(|w| w == sid.as_str()) {
-                writers.push(sid.as_str().to_owned());
+            if !is_platform_principal(sid) && !sids.contains(sid) {
+                sids.push(sid.clone());
             }
         };
         if let Some(owner) = &view.owner {
             note(owner);
         }
         match &view.allowed {
-            None => writers.push("S-1-1-0".to_owned()),
+            // No access-control list at all admits everyone.
+            None => note(&SidString::from_raw(EVERYONE_SID.to_owned())),
             Some(allowed) => {
                 for (sid, granted) in allowed {
                     if granted & mask != 0 {
@@ -601,6 +609,7 @@ pub fn foreign_writers(path: &Path, entry: Entry) -> Result<Vec<String>, DaclErr
             }
         }
     }
+    let mut writers: Vec<String> = sids.iter().map(crate::sid::named).collect();
     // A conditional or object entry can grant a write the plain entries
     // do not show. The path is then not one this install can judge.
     if view.opaque {

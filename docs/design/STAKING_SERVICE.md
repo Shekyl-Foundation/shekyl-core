@@ -917,18 +917,33 @@ post, and Chain L.
 Nothing binds the hash to the wallet before the post, and that is ruled
 accepted (§3, STS-F26).
 
+**The service can derive the exit outputs' post-quantum keys.** It
+holds the release's transaction key, so it can derive each exit
+output's shared secret, and an output's per-output signing key derives
+from that secret alone
+([`PQ_OUTPUT_KEY_CUSTODY.md`](PQ_OUTPUT_KEY_CUSTODY.md) `OKC-F2`). The
+hash stops the service publishing a different entry. It does not stop
+the service knowing the honest entry's key. Two rulings of that round
+(Rick, 2026-12-23) touch this design, and its Round 1 writes out the
+first:
+
+- `OKC-Q1`: an output's record binds a 32-byte anchor of claim keys
+  that only the recipient holds. The exit keys gain such an anchor, and
+  the handoff carries the anchor, never the claim keys. The `0x07`
+  entry stays 64 bytes. What the hash covers of it once the record
+  binds the amount is open (below). The anchor closes
+  the gap where it matters: a claim on an exit output must also sign
+  under a claim key, and the service never holds one. It closes nothing
+  for a live v3 spend, which the exit keys' spend key guards as before.
+- `OKC-Q2`: a transaction key is built from a 32-byte seed. What the
+  wallet hands the service for the release is that key's stored form,
+  whatever it holds.
+
 **What the hash does not close**, read while slice 1 was built:
 
 - *The amount-dependent fields are the builder's.* A release whose
   commitment or encrypted amount is wrong is refused by the recipient's
   scan. That burns the returned bond and takes none of it.
-- *The leaf binding does not keep the service out under a lattice-only
-  spend rule.* An output's PQC key is derived from the shared secret its
-  transaction key gives, as for any sender, and the service holds the
-  release's transaction key. Today a spend also takes the recipient's
-  classical spend key, which the service does not have. A rule that
-  dropped the classical half would leave the service able to sign for the
-  honest leaf. OPEN, with Rick.
 - *One transaction key, more than one transaction.* No consensus, pool or
   scanner state is keyed on a transaction's public key. The release is
   never rebuilt today: a retry sends the same bytes, and the lane reopens
@@ -956,10 +971,13 @@ accepted (§3, STS-F26).
   change that let a persona bond again would need something per bond in
   them.
 - *A leaf record that binds the amount.* The hash covers the whole leaf
-  entry, which today does not depend on the amount. If the record half
-  comes to bind it, that half cannot be built at the post, and the hash
-  would cover the commitment point alone. OPEN, with the crypto lane's
-  output key custody round.
+  entry, which the code builds without the amount. The `-v2` record
+  binds the amount
+  ([`PQ_OUTPUT_KEY_CUSTODY.md`](PQ_OUTPUT_KEY_CUSTODY.md) `OKC-F6`,
+  ruled 2026-12-23), so once it is built the record half cannot be made
+  at the post, and the hash can cover the commitment point alone. A
+  wrong record would then be the builder's, like a wrong commitment.
+  OPEN, with that round's Round 1.
 
 **Open inside this design**, to settle in its own PR's round: whether a
 release may be rebuilt at all under one key, and if so what hides its
