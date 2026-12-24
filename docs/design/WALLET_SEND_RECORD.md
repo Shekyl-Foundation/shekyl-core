@@ -333,7 +333,18 @@ only, never the read path.
   release paths.
 - **SJ-DQ-3 — state machine and per-edge authority.**
   `Dispatched → Confirmed{height} | TerminalRejected | PresumedDead |
-  Abandoned`, plus reorg back-edges (`Confirmed → Dispatched`-class).
+  Abandoned | OutOfView { origin }`, plus reorg back-edges (`Confirmed →
+  Dispatched`-class) and the return (`OutOfView { origin }` back to that
+  origin, or to `PresumedDead` when a dispatched origin's coins come back
+  spent by another transaction). `OutOfView` (Rick, 2026-12-23) carries
+  `WatchOrigin`: `Dispatched` when the wallet stopped watching a send
+  still in flight, `Abandoned` when the user had already given it up.
+  Either origin holds no lock, keeps the tx key and the saved bytes, and
+  is `UNWATCHED` on the wire, whose words tell the user to ask the
+  recipient before paying again. A later scan that holds a carried input
+  again restores the origin. Until that scan the end date is not
+  evidence, and the bytes stay, because the return re-enters the
+  watchdog or restores the abandon.
   Produce the per-edge authority table (refresh / watchdog / submit
   verdict / user) and audit each edge against C3. **Pass-3 gate
   (added 2026-08-06, roadmap review R-2):** ratifying this machine is
@@ -692,17 +703,35 @@ reopen criteria at ratification. Then:
      became journal-only, and the merge reconciler's confirm edge is
      its only other exit — so a send the ledger can never witness sat
      in the held set forever (a permanent escape-horizon alarm plus a
-     permanently pinned copy of the network-exposed tx bytes). Two
-     shapes reach that state: a carried input observed spent by a
+     copy of the network-exposed tx bytes that nothing would release).
+     Two shapes reach that state: a carried input observed spent by a
      *foreign* txid (a same-seed sibling instance), and a rescan floor
      raised above the funding blocks, which puts every carried input
-     permanently out of view. `reconcile_send_journal` gained a
-     numbered **step 3, evidence-bound release**, covering both: it
-     `mark_presumed_dead`s a row the ledger refutes. Conservative by
-     construction — the unwitnessable leg is gated on
+     out of view. `reconcile_send_journal` gained a numbered **step 3**
+     (`send_reconcile`), covering both and the return when a later scan
+     holds the coins again. A row the ledger refutes (the foreign spend)
+     is `mark_presumed_dead`. A row the ledger can no longer see is
+     `mark_out_of_view`, which stores where the send left
+     (`WatchOrigin::Dispatched`, or `Abandoned` when the user had already
+     given it up). The wire of either is `UNWATCHED` (Rick, 2026-12-23):
+     nothing shows that send failed, and it may have been mined, so it
+     is never reported as `DROPPED`. The saved bytes stay. A return
+     re-enters the watchdog, or restores the abandon. Conservative by
+     construction — the out-of-view leg is gated on
      `ledger.height() >= dispatched_at_height`, so a wiped-but-still-
-     replaying ledger never reads as "gone," and a row it cannot
-     refute keeps both its lock and its watchdog tracking.
+     replaying ledger never reads as "gone," and a row with one input
+     still in view keeps both its lock and its watchdog tracking. While
+     the coins stay absent the row does not return, and an empty input
+     list never does. When a carried input is present again and none was
+     spent by another transaction, the row re-enters its origin and locks
+     at its dispatch height: the accepting baseline was cleared on the
+     way out, and dispatch height is the stamp a verdict-less row already
+     uses. When another transaction spent one, a dispatched origin is
+     `PresumedDead` and an abandoned origin returns to `Abandoned` with
+     nothing locked. Step 3 runs before the end step, so a send still out
+     of view is not ended by its end date: the end date is evidence only
+     for a send the scan could have seen spent. A row step 3 restored to
+     a locking state in the same pass is in flight for that end step.
    - *The §7.1 self-link defence became opt-in.* A `BTreeMap` type
      alias let any caller satisfy the parameter with
      `&Default::default()`. `InFlightSpendLocks` is now a newtype with

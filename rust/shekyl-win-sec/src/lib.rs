@@ -131,7 +131,7 @@ pub use pipe::{
 #[cfg(windows)]
 pub use sddl::{OwnerOnlyDescriptor, SddlError};
 #[cfg(windows)]
-pub use sid::{current_logon_sid, current_user_sid, SidError, SidString};
+pub use sid::{account_name, current_logon_sid, current_user_sid, named, SidError, SidString};
 #[cfg(windows)]
 pub use syn::cap_syn_retransmissions;
 

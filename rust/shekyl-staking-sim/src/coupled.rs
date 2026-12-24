@@ -20,7 +20,7 @@ use std::sync::OnceLock;
 
 #[path = "coupled_domains.rs"]
 mod domains;
-pub(crate) mod fees;
+pub mod fees;
 mod serving;
 
 const TABLE: &[u8] = include_bytes!("../../shekyl-economics-sim/tests/fixtures/eup3_purse.json");
@@ -61,27 +61,27 @@ enum FullStart {
     Policy,
 }
 
-#[derive(Deserialize, Serialize)]
-pub(crate) struct Snapshot {
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct Snapshot {
     pub year: u64,
     #[serde(skip_serializing)]
-    standard_rate_atomic: u64,
+    pub standard_rate_atomic: u64,
     #[serde(skip_serializing)]
-    spend_layers: u8,
-    emission_skl_per_epoch: f64,
-    fee_pool_skl_per_epoch: f64,
-    penalty_skl_per_epoch: f64,
-    circulating_atomic: u64,
-    closed_shards: u64,
-    closed_shards_by_age: [u64; 3],
-    reward_close_height: u64,
+    pub spend_layers: u8,
+    pub emission_skl_per_epoch: f64,
+    pub fee_pool_skl_per_epoch: f64,
+    pub penalty_skl_per_epoch: f64,
+    pub circulating_atomic: u64,
+    pub closed_shards: u64,
+    pub closed_shards_by_age: [u64; 3],
+    pub reward_close_height: u64,
     #[serde(skip_serializing)]
-    closed_at_least_epochs_ago: Vec<u64>,
-    closures_per_epoch: f64,
+    pub closed_at_least_epochs_ago: Vec<u64>,
+    pub closures_per_epoch: f64,
 }
 
 impl Snapshot {
-    fn purse(&self) -> f64 {
+    pub fn purse(&self) -> f64 {
         self.emission_skl_per_epoch + self.fee_pool_skl_per_epoch + self.penalty_skl_per_epoch
     }
     fn per_shard(&self) -> f64 {
@@ -893,10 +893,10 @@ fn report_row(s: &Series, y: &Snapshot, k: usize, fractions: &[f64], market: Mar
     serde_json::to_string(&row).expect("serialize coupled snapshot")
 }
 
-pub(crate) const CELL_USAGE: &str =
+pub const CELL_USAGE: &str =
     "--coupled ECONOMY ZONE EMISSION-SHARE YEAR BOND-FLOORS [COST-FRACTION] [--bond=flat|indexed:K|floor-plus-index:K] [--entry=value-ranked|named-list|wallet|wallet-squared|served-plus-new|shortfall-first|top-band] [--timing=sequential|concurrent|staggered] [--full-start=policy|random] [--serving=issued|counted] [--organic=0|1|3|10] [--capital-carry=off|baseline] [--reservation=baseline]";
 
-pub(crate) fn selected_report(args: &[String], carry: CapitalCarry) -> Result<String, String> {
+pub fn selected_report(args: &[String], carry: CapitalCarry) -> Result<String, String> {
     let [economy, zone, share, year, floors, extra @ ..] = args else {
         return Err(CELL_USAGE.into());
     };
@@ -1016,11 +1016,8 @@ pub(crate) fn selected_report(args: &[String], carry: CapitalCarry) -> Result<St
     Ok(report_row(s, y, floors.get() as usize, costs, market))
 }
 
-pub(crate) const HISTORICAL_RESERVATION: f64 = 0.02;
-pub(crate) fn report(
-    carry: CapitalCarry,
-    reservation_per_epoch: f64,
-) -> impl Iterator<Item = String> {
+pub const HISTORICAL_RESERVATION: f64 = 0.02;
+pub fn report(carry: CapitalCarry, reservation_per_epoch: f64) -> impl Iterator<Item = String> {
     let market = Market {
         carry,
         reservation_per_epoch,

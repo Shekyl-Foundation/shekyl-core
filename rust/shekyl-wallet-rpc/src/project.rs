@@ -12,9 +12,9 @@ use shekyl_engine_core::RefreshSummary;
 use shekyl_engine_core::{SubmitOutcome, SubmitReceipt};
 use shekyl_engine_state::{
     DisputeReason, InFlightSpendLocks, OutputStanding, ReceiveAttribution, ReceivedOutput,
-    SendRecord, SendState,
+    SendRecord,
 };
-use shekyl_types::{ChainCount, TxHash};
+use shekyl_types::{BlockHeight, ChainCount, TxHash};
 use shekyl_units::AtomicUnits;
 
 use crate::error::WalletRpcError;
@@ -180,22 +180,15 @@ pub fn outgoing_transfer_id(txid: &TxHash) -> String {
     txid.to_string()
 }
 
-/// Inclusion height of a send, or `None` when it is not on chain.
+/// Inclusion height of a send, as the raw count the wire encodes, or
+/// `None` when the send is not on chain.
 ///
-/// Only a refresh-observed `Confirmed { height }` yields a height. The
-/// journal also records `dispatched_at_height`, but that is a local
-/// sync counter, not an inclusion height: projecting it would put a
-/// plausible block number beside a send that was never mined, and would
-/// make the projected height move *backwards* when a reorg flips a
-/// confirmed row back to `Dispatched` (rule 82).
+/// Which states have a height is
+/// [`shekyl_wallet_contract::outgoing_block_height`]. This is that height
+/// as the `u64` OpenAPI encodes as int64.
+#[must_use]
 pub fn outgoing_block_height(row: &SendRecord) -> Option<u64> {
-    match row.state {
-        SendState::Confirmed { height } => Some(height.to_raw()),
-        SendState::Dispatched
-        | SendState::TerminalRejected
-        | SendState::PresumedDead
-        | SendState::Abandoned => None,
-    }
+    shekyl_wallet_contract::outgoing_block_height(row.state).map(BlockHeight::to_raw)
 }
 
 /// The journal → wire state map, single-owned by the contract crate.
@@ -280,12 +273,12 @@ pub fn rescan_result(summary: &RefreshSummary, synced_height: i64) -> RescanBloc
 
 /// Project the Engine's identity-bearing [`SubmitOutcome`] to OpenAPI
 /// `SubmitPendingTxResult` — the projection that makes the contract's
-/// `ALREADY_IN_POOL` / `ALREADY_IN_CHAIN` verdicts reachable
+/// `already-in-pool` / `already-in-chain` verdicts reachable
 /// (`docs/FOLLOWUPS.md` "Phase 4b: `submit_pending_tx` verdict is
-/// flattened to `ACCEPTED`", closed with this projection).
+/// flattened to `accepted`", closed with this projection).
 ///
 /// `confirmed_height` is **verdict-scoped**: present iff
-/// `ALREADY_IN_CHAIN`, carrying the daemon-claimed confirming height.
+/// `already-in-chain`, carrying the daemon-claimed confirming height.
 /// The claim is untrusted display metadata (`DAEMON_SUBMIT_VERDICT.md`
 /// §7.2 rider) — refresh remains the settlement authority, and the
 /// field exists only on `SubmitPendingTxResult` (structurally — no
@@ -391,6 +384,7 @@ pub fn pending_tx_result(tx: &PendingTx) -> BuildPendingTxResult {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use shekyl_engine_state::SendState;
     use shekyl_units::AtomicUnits;
 
     #[test]
@@ -503,9 +497,9 @@ mod tests {
 
     /// The three Engine verdicts project 1:1 onto the OpenAPI verdict
     /// strings, with `confirmed_height` verdict-scoped: absent on
-    /// `ACCEPTED` / `ALREADY_IN_POOL` (the negative control — nothing
+    /// `accepted` / `already-in-pool` (the negative control — nothing
     /// but an already-in-chain claim may populate the field), present
-    /// with the claimed height on `ALREADY_IN_CHAIN`. Expected wire
+    /// with the claimed height on `already-in-chain`. Expected wire
     /// strings come from the OpenAPI contract (`wallet_rpc.yaml`
     /// `SubmitPendingTxResult.verdict` enum), not from the projection
     /// code under test.
@@ -527,7 +521,7 @@ mod tests {
         });
         let json = serde_json::to_value(&unsaved).expect("serialize");
         assert_eq!(json["verdict_saved"], false);
-        assert_eq!(json["verdict"], "ACCEPTED");
+        assert_eq!(json["verdict"], "accepted");
         let saved = serde_json::to_value(submit_pending_tx_result(&receipt(
             SubmitOutcome::Accepted { hash },
         )))
@@ -655,23 +649,23 @@ mod tests {
         assert_eq!(in_chain.verdict, SubmitVerdictView::AlreadyInChain);
         assert_eq!(in_chain.confirmed_height, Some(4242));
 
-        // Wire pins, derived from the contract: the SCREAMING_SNAKE_CASE
-        // verdict strings, and `confirmed_height` present as a JSON key
-        // iff ALREADY_IN_CHAIN ("Present iff verdict is ALREADY_IN_CHAIN").
+        // Wire pins, derived from the contract: the lower-case,
+        // hyphenated verdict strings (IG-Q86), and `confirmed_height` present as a JSON key
+        // iff already-in-chain ("Present iff verdict is already-in-chain").
         let accepted_json = serde_json::to_value(&accepted).expect("serialize");
-        assert_eq!(accepted_json["verdict"], "ACCEPTED");
+        assert_eq!(accepted_json["verdict"], "accepted");
         assert!(
             accepted_json.get("confirmed_height").is_none(),
-            "ACCEPTED must not serialize a confirmed_height key: {accepted_json}"
+            "accepted must not serialize a confirmed_height key: {accepted_json}"
         );
         let in_pool_json = serde_json::to_value(&in_pool).expect("serialize");
-        assert_eq!(in_pool_json["verdict"], "ALREADY_IN_POOL");
+        assert_eq!(in_pool_json["verdict"], "already-in-pool");
         assert!(
             in_pool_json.get("confirmed_height").is_none(),
-            "ALREADY_IN_POOL must not serialize a confirmed_height key: {in_pool_json}"
+            "already-in-pool must not serialize a confirmed_height key: {in_pool_json}"
         );
         let in_chain_json = serde_json::to_value(&in_chain).expect("serialize");
-        assert_eq!(in_chain_json["verdict"], "ALREADY_IN_CHAIN");
+        assert_eq!(in_chain_json["verdict"], "already-in-chain");
         assert_eq!(in_chain_json["confirmed_height"], 4242);
     }
 
@@ -872,6 +866,19 @@ mod tests {
         );
         assert_eq!(TransferState::Abandoned.as_str(), "ABANDONED");
         assert_eq!(TransferState::Dropped.as_str(), "DROPPED");
+        // UNWATCHED is its own value: read as DROPPED it would say a
+        // payment was not made that may have been.
+        assert_eq!(
+            outgoing_transfer_state(&sample_send_record(SendState::OutOfView {
+                origin: shekyl_engine_state::WatchOrigin::Dispatched,
+            })),
+            TransferState::Unwatched
+        );
+        assert_eq!(
+            serde_json::to_value(TransferState::Unwatched).expect("serialize"),
+            serde_json::json!("UNWATCHED")
+        );
+        assert_eq!(TransferState::Unwatched.as_str(), "UNWATCHED");
     }
 
     /// Only a refresh-observed confirmation yields a height. The
@@ -892,6 +899,9 @@ mod tests {
             SendState::TerminalRejected,
             SendState::PresumedDead,
             SendState::Abandoned,
+            SendState::OutOfView {
+                origin: shekyl_engine_state::WatchOrigin::Abandoned,
+            },
         ] {
             assert_eq!(
                 outgoing_block_height(&sample_send_record(unmined)),
@@ -952,6 +962,20 @@ mod tests {
                 .expect("project");
         let json = serde_json::to_value(&dropped).expect("serialize");
         assert_eq!(json["state"], "DROPPED");
+
+        // A send the wallet stopped watching may be in a block, but the
+        // wallet holds no height for it, so it reports none.
+        let unwatched = outgoing_transfer_view(
+            &txid,
+            &sample_send_record(SendState::OutOfView {
+                origin: shekyl_engine_state::WatchOrigin::Dispatched,
+            }),
+            &empty,
+        )
+        .expect("project");
+        let json = serde_json::to_value(&unwatched).expect("serialize");
+        assert_eq!(json["state"], "UNWATCHED");
+        assert!(json.get("block_height").is_none(), "{json}");
     }
 
     /// A row whose recipient amounts do not sum cannot have come from

@@ -320,6 +320,56 @@ fn print_transfer_row(t: &Value) {
             unspendable_reason_text(reason)
         );
     }
+    // An outgoing send whose state word does not say what the user should
+    // do prints that beside the row: a send that ended unpaid, and a send
+    // the wallet can no longer judge (rule 82).
+    if direction == "OUTGOING" {
+        if let Some(text) = outgoing_outcome_text(state) {
+            crate::out_line!("{:<10} {text}", "");
+        }
+    }
+}
+
+/// What an outgoing send's state means for its user when the word alone
+/// does not say it: a send that is over without reaching the chain, and a
+/// send the wallet can no longer judge. The wallet's row is the only place
+/// a user learns it; a node keeps no record of a send it dropped
+/// (shekyl-dev #46; Rick, 2026-12-23).
+///
+/// A `DROPPED` send ended one of three ways (the network refused its bytes
+/// when they were offered again, another send spent one of its coins, or
+/// its end date passed). In each, nothing the wallet held for it is held
+/// any more, which is not the same as every coin it named being back: one
+/// may have gone in the other send. So the text says none of the user's
+/// balance is held for it, and leaves the balance to say what can be spent
+/// (a coin the other send took is already gone from it). "Holds" alone
+/// could be read as the coins, a reservation or a record.
+///
+/// An `UNWATCHED` send is not known to have ended. The wallet's ledger
+/// holds none of the coins it spent, so the wallet cannot see whether it
+/// was mined. The text gives no cause, because there are two (a rescan
+/// from above those coins, a reorg that removed them). It never says the
+/// recipient was not paid or to send again: a user told that may pay
+/// twice.
+pub(crate) fn outgoing_outcome_text(state: &str) -> Option<&'static str> {
+    match state {
+        "DROPPED" => Some(
+            "this send never reached the chain and now never will. The recipient was not \
+             paid by it, and none of your balance is held for it any more. Send it again if \
+             you still mean to pay",
+        ),
+        "FAILED" => Some(
+            "the network refused this send, so it never reached the chain. The recipient was \
+             not paid by it, and none of your balance is held for it. Send it again if you \
+             still mean to pay",
+        ),
+        "UNWATCHED" => Some(
+            "this wallet can no longer see the coins this send spent, so it cannot tell whether \
+             the send reached the chain. It may have paid the recipient. Ask the recipient \
+             before you pay again. None of your balance is held for it",
+        ),
+        _ => None,
+    }
 }
 
 /// Plain-language rendering of `unspendable_reason` (`PL-D3` §6.2). The
@@ -370,8 +420,9 @@ pub(crate) fn unspendable_reason_text(reason: &str) -> String {
 /// Inclusion height, or `—` when the transaction is not on chain.
 ///
 /// `block_height` is absent for a send that was never mined (PENDING /
-/// FAILED / DROPPED). Printing `0` there would render a plausible block
-/// number beside a send that does not exist on chain.
+/// FAILED / DROPPED / ABANDONED) and for one whose block the wallet does
+/// not know (UNWATCHED). Printing `0` there would render a plausible block
+/// number beside a send the wallet has not seen on chain.
 pub(crate) fn format_height(t: &Value) -> String {
     t.get("block_height")
         .and_then(serde_json::Value::as_i64)
@@ -752,5 +803,50 @@ mod tests {
             unspendable_reason_text("NOT_A_REASON"),
             "unspendable (NOT_A_REASON)"
         );
+    }
+
+    /// A send that ended without reaching the chain says so in the user's
+    /// terms: it is over, the recipient was not paid, and sending it again
+    /// is the user's to do. Every other state's word says enough on its own.
+    /// Red edit: return `None` for `DROPPED`, the bare word the stressnet's
+    /// four lost sends showed (shekyl-dev #46).
+    #[test]
+    fn a_send_that_ended_unmined_says_it_is_over_and_unpaid() {
+        use super::outgoing_outcome_text;
+        for state in ["DROPPED", "FAILED"] {
+            let text =
+                outgoing_outcome_text(state).unwrap_or_else(|| panic!("{state} says nothing"));
+            for part in [
+                "never reached the chain",
+                "recipient was not paid",
+                "none of your balance is held for it",
+                "Send it again",
+            ] {
+                assert!(text.contains(part), "{state}: {part}: {text}");
+            }
+        }
+        for state in ["PENDING", "CONFIRMED", "SPENT", "UNSPENDABLE", "ABANDONED"] {
+            assert_eq!(outgoing_outcome_text(state), None, "{state}");
+        }
+    }
+
+    /// A send the wallet can no longer judge never tells its user to pay
+    /// again: it may have been mined. Red edit: give `UNWATCHED` the
+    /// `DROPPED` text, and a user who follows it pays twice.
+    #[test]
+    fn a_send_out_of_view_says_to_ask_the_recipient_first() {
+        use super::outgoing_outcome_text;
+        let text = outgoing_outcome_text("UNWATCHED").expect("UNWATCHED says");
+        for part in [
+            "cannot tell whether the send reached the chain",
+            "may have paid the recipient",
+            "Ask the recipient before you pay again",
+            "None of your balance is held for it",
+        ] {
+            assert!(text.contains(part), "{part}: {text}");
+        }
+        for refuted in ["never reached the chain", "was not paid", "Send it again"] {
+            assert!(!text.contains(refuted), "{refuted}: {text}");
+        }
     }
 }

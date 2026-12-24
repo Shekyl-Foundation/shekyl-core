@@ -37,7 +37,9 @@
 //!   already-staked witness. See the field docs.
 //! * `stopped_slots` — the bonded slots the user unstaked: each one's
 //!   onion stays down from the save on, across every reopen, while its
-//!   cooldown, Release and drain run (`SINGLE_STAKE_ENTRY.md` SV-Q5).
+//!   cooldown, Release and drain run (`SINGLE_STAKE_ENTRY.md` SV-Q5). Each
+//!   carries the node's tip read once its host had stopped answering, which
+//!   is what its Release waits `L + W₂` blocks past (ruled 2026-12-23).
 //!
 //! # Why this lives in `WalletLedger`
 //!
@@ -110,12 +112,14 @@ use shekyl_types::{BlockHeight, PCanonicalId};
 
 use crate::error::WalletLedgerError;
 
-/// Schema version of the staking block: `3`, which is `2` (the bond-watch
-/// probe-id cache and sighting rows) plus the stopped slots (2026-12-10,
-/// `SINGLE_STAKE_ENTRY.md` SV-Q5). Any field addition / removal / renaming
-/// bumps this; loads that see a different version refuse rather than
-/// migrate, so a version-2 wallet file is restored from its seed.
-pub const STAKING_BLOCK_VERSION: u32 = 3;
+/// Schema version of the staking block: `4`, which is `3` (the bond-watch
+/// probe-id cache, the sighting rows and the stopped slots of 2026-12-10,
+/// `SINGLE_STAKE_ENTRY.md` SV-Q5) with each stopped slot carrying the tip
+/// its serving ended at (2026-12-23). Any field addition / removal /
+/// renaming / retyping bumps this; loads that see a different version
+/// refuse rather than migrate, so a version-3 wallet file is restored from
+/// its seed.
+pub const STAKING_BLOCK_VERSION: u32 = 4;
 
 /// Archival-firewall persona bookkeeping. See module docs for scope,
 /// versioning, the hint-not-truth `bonded_slots` semantics, and the
@@ -186,8 +190,19 @@ pub struct StakingBlock {
     /// down, so a crash between the two leaves the onion down at the next
     /// open. A slot leaves this set when it leaves [`Self::bonded_slots`]
     /// (retired or phantom), since a slot that is not bonded never serves.
+    ///
+    /// The value is the tip **the persona's serving ended at**: the height of
+    /// the newest block of the wallet's node, read once the persona's host
+    /// had stopped answering reads, from a node that reported itself
+    /// synchronized. `None` until that reading is made (rule 43: not read is
+    /// not height zero), and a slot with `None` posts no `Release`. The exit
+    /// waits `L + W₂` blocks past it, so every pass the persona signed is
+    /// recorded before its cooldown is read
+    /// (`shekyl_archival_retention::last_passes_recorded`, ruled 2026-12-23).
+    /// Written once: a recorded tip is never replaced, since the persona
+    /// never serves again.
     #[serde(default)]
-    pub stopped_slots: BTreeSet<u32>,
+    pub stopped_slots: BTreeMap<u32, Option<BlockHeight>>,
 }
 
 impl std::fmt::Debug for StakingBlock {
@@ -195,7 +210,8 @@ impl std::fmt::Debug for StakingBlock {
     /// slot↔height rows are `P`'s history, kept off any log / error /
     /// `{:?}` path (the `BondPostRecord` discipline). The scalar fields
     /// stay rendered: they are the same slot ordinals the reconcile arms
-    /// already log.
+    /// already log. `stopped_slots` renders its slots and not the heights
+    /// their serving ended at, which are slot↔height rows too.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("StakingBlock")
             .field("block_version", &self.block_version)
@@ -204,7 +220,10 @@ impl std::fmt::Debug for StakingBlock {
             .field("bonded_slots", &self.bonded_slots)
             .field("persona_id_cache", &"<redacted persona-history>")
             .field("bond_sightings", &"<redacted persona-history>")
-            .field("stopped_slots", &self.stopped_slots)
+            .field(
+                "stopped_slots",
+                &self.stopped_slots.keys().collect::<Vec<_>>(),
+            )
             .finish()
     }
 }
@@ -227,7 +246,7 @@ impl StakingBlock {
             bonded_slots: Vec::new(),
             persona_id_cache: BTreeMap::new(),
             bond_sightings: BTreeMap::new(),
-            stopped_slots: BTreeSet::new(),
+            stopped_slots: BTreeMap::new(),
         }
     }
 
@@ -242,7 +261,7 @@ impl StakingBlock {
             bonded_slots,
             persona_id_cache: BTreeMap::new(),
             bond_sightings: BTreeMap::new(),
-            stopped_slots: BTreeSet::new(),
+            stopped_slots: BTreeMap::new(),
         }
     }
 
@@ -289,6 +308,38 @@ impl StakingBlock {
             self.bond_sightings.remove(slot);
         }
         dropped
+    }
+
+    /// Mark `slot` stopped, with no serving-end tip yet. A slot already
+    /// stopped keeps the tip it has. Returns `true` if this call added it.
+    pub fn record_stop(&mut self, slot: u32) -> bool {
+        match self.stopped_slots.entry(slot) {
+            std::collections::btree_map::Entry::Vacant(entry) => {
+                entry.insert(None);
+                true
+            }
+            std::collections::btree_map::Entry::Occupied(_) => false,
+        }
+    }
+
+    /// The stopped slots, without their tips: the form every reader that
+    /// only asks "is this persona stopped" takes.
+    pub fn stopped(&self) -> BTreeSet<u32> {
+        self.stopped_slots.keys().copied().collect()
+    }
+
+    /// Record the tip the stopped persona at `slot` ended its serving at
+    /// (field docs). Written once: a slot that is not stopped, or that
+    /// already carries a tip, is left as it is. Returns `true` if this call
+    /// wrote the tip.
+    pub fn record_serving_end(&mut self, slot: u32, tip: BlockHeight) -> bool {
+        match self.stopped_slots.get_mut(&slot) {
+            Some(end @ None) => {
+                *end = Some(tip);
+                true
+            }
+            Some(Some(_)) | None => false,
+        }
     }
 
     /// The reconciled active slot: `max(p_slot, highest_bonded_slot_seen + 1)`.
@@ -410,8 +461,37 @@ mod tests {
                 (5, PCanonicalId::from_bytes([0x55; 32])),
             ]),
             bond_sightings: BTreeMap::from([(3, BlockHeight::from_raw(987_654_321))]),
-            stopped_slots: BTreeSet::from([2]),
+            stopped_slots: BTreeMap::from([(2, Some(BlockHeight::from_raw(123_456)))]),
         }
+    }
+
+    /// A stop starts with no tip, takes one tip, and keeps it: a second
+    /// reading, a second stop of the same slot, and a tip for a slot that is
+    /// not stopped all change nothing.
+    #[test]
+    fn a_stop_takes_its_serving_end_tip_once() {
+        let mut b = StakingBlock::empty();
+        assert!(!b.record_serving_end(4, BlockHeight::from_raw(10)));
+        assert!(b.stopped_slots.is_empty());
+        assert!(b.record_stop(4));
+        assert_eq!(b.stopped_slots.get(&4), Some(&None));
+        assert!(b.record_serving_end(4, BlockHeight::from_raw(10)));
+        assert!(!b.record_serving_end(4, BlockHeight::from_raw(99)));
+        assert!(!b.record_stop(4));
+        assert_eq!(
+            b.stopped_slots.get(&4),
+            Some(&Some(BlockHeight::from_raw(10)))
+        );
+        assert_eq!(b.stopped(), BTreeSet::from([4]));
+    }
+
+    /// The heights a stopped slot's serving ended at are slot↔height rows
+    /// and stay out of `Debug`; the slots themselves render.
+    #[test]
+    fn debug_renders_stopped_slots_without_their_tips() {
+        let rendered = format!("{:?}", populated());
+        assert!(rendered.contains("stopped_slots: [2]"), "{rendered}");
+        assert!(!rendered.contains("123456"), "{rendered}");
     }
 
     #[test]
@@ -662,7 +742,11 @@ mod tests {
             bonded in proptest::collection::vec(any::<u32>(), 0..8),
             cache in proptest::collection::btree_map(any::<u32>(), any::<[u8; 32]>(), 0..8),
             sightings in proptest::collection::btree_map(any::<u32>(), any::<u64>(), 0..8),
-            stopped in proptest::collection::btree_set(any::<u32>(), 0..8),
+            stopped in proptest::collection::btree_map(
+                any::<u32>(),
+                proptest::option::of(any::<u64>()),
+                0..8,
+            ),
         ) {
             let b = StakingBlock {
                 block_version: STAKING_BLOCK_VERSION,
@@ -677,7 +761,10 @@ mod tests {
                     .into_iter()
                     .map(|(k, v)| (k, BlockHeight::from_raw(v)))
                     .collect(),
-                stopped_slots: stopped,
+                stopped_slots: stopped
+                    .into_iter()
+                    .map(|(k, v)| (k, v.map(BlockHeight::from_raw)))
+                    .collect(),
             };
             let bytes = b.to_postcard_bytes().expect("serialize");
             let back = StakingBlock::from_postcard_bytes(&bytes).expect("deserialize");

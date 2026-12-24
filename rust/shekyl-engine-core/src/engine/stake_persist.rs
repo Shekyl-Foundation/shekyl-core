@@ -43,7 +43,7 @@
 //! consumer; the producer itself carries no dead-code suppression.
 
 use shekyl_engine_state::StakingBlock;
-use shekyl_types::PCanonicalId;
+use shekyl_types::{BlockHeight, PCanonicalId};
 
 use super::pscan::reconcile::{PReconcileSet, ReconcileVerdict};
 
@@ -244,7 +244,7 @@ pub(crate) fn record_stop_in<C: LedgerCommit + ?Sized>(
     slot: PSlot,
 ) -> Result<(), PersistenceError> {
     let index = slot.index();
-    let added = wallet.staking.stopped_slots.insert(index);
+    let added = wallet.staking.record_stop(index);
     let saved = commit.commit(wallet);
     let durability = restore_unless_saved(saved, || {
         if added {
@@ -252,6 +252,42 @@ pub(crate) fn record_stop_in<C: LedgerCommit + ?Sized>(
         }
     })?;
     require_confirmed(durability)
+}
+
+/// Durably record the tip the stopped persona at `slot` ended its serving at
+/// (`StakingBlock::stopped_slots`, ruled 2026-12-23): the height its exit
+/// waits `L + W₂` blocks past.
+///
+/// The caller's two obligations are the reading's, not the save's: `tip` was
+/// read from a node that reported itself synchronized, and it was read after
+/// the persona's host stopped answering reads. Written once, so `Ok(false)`
+/// for a slot that is not stopped or that already carries a tip, and nothing
+/// is saved for it.
+///
+/// # Errors
+///
+/// [`PersistenceError`] if the save fails or is not confirmed. A failed save
+/// takes the tip out of memory again, so the next reading records a tip that
+/// is on disk; an unconfirmed one keeps it, as a later, higher tip would only
+/// lengthen the wait.
+pub(crate) fn record_serving_end_in<C: LedgerCommit + ?Sized>(
+    wallet: &mut shekyl_engine_state::WalletLedger,
+    commit: &C,
+    slot: PSlot,
+    tip: BlockHeight,
+) -> Result<bool, PersistenceError> {
+    let index = slot.index();
+    if !wallet.staking.record_serving_end(index, tip) {
+        return Ok(false);
+    }
+    let saved = commit.commit(wallet);
+    let durability = restore_unless_saved(saved, || {
+        if let Some(end) = wallet.staking.stopped_slots.get_mut(&index) {
+            *end = None;
+        }
+    })?;
+    require_confirmed(durability)?;
+    Ok(true)
 }
 
 /// What one open-time phantom sweep did (SP-R0 **arm #3**).
@@ -368,7 +404,7 @@ pub(crate) fn reconcile_phantom_bonded_slots<E>(
     }
     if !dropped.is_empty() {
         staking.bonded_slots.retain(|s| !dropped.contains(s));
-        staking.stopped_slots.retain(|s| !dropped.contains(s));
+        staking.stopped_slots.retain(|s, _| !dropped.contains(s));
     }
     for slot in pruned_sightings {
         staking.bond_sightings.remove(&slot);
@@ -575,7 +611,9 @@ pub(crate) fn reconcile_staking_at_open<E>(
         staking
             .bond_sightings
             .retain(|s, _| !retired_slots.contains(s));
-        staking.stopped_slots.retain(|s| !retired_slots.contains(s));
+        staking
+            .stopped_slots
+            .retain(|s, _| !retired_slots.contains(s));
         let dropped = before - staking.bonded_slots.len();
         if dropped > 0 {
             if staking.bonded_slots.is_empty() {

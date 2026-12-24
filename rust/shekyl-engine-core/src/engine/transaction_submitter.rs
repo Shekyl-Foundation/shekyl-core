@@ -67,7 +67,7 @@ pub(crate) enum SubmitterError {
 /// takeover), and nothing dispatches on this field internally. It exists
 /// so the orchestrator can project the Engine-public
 /// [`SubmitOutcome`](super::pending::SubmitOutcome) (and the wallet-RPC
-/// `ALREADY_IN_POOL` verdict) without re-partitioning the disposition
+/// `already-in-pool` verdict) without re-partitioning the disposition
 /// enum — the variant set stays the §2.5 lock-lifecycle partition, so
 /// the two kinds' dispositions cannot diverge by accident.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -980,7 +980,33 @@ info:
   # slash burns the whole tree bond and leaves no holdings, which nothing
   # reinstates (ABS-D1); serving again is a fresh bond under a new
   # persona. Text only; no field or code changes. api_version stays 1.
-  version: 0.55.2
+  #
+  # 0.56.0 (follows 0.55.2): Transfer.state and get_transfers' state
+  # filter gain UNWATCHED: an OUTGOING send the wallet stopped watching
+  # with no evidence whether it was mined, because its ledger holds none
+  # of the coins the send spent (a rescan that began above their blocks,
+  # or a reorg that removed them). A send the user had abandoned is the
+  # same value while those coins stay out of view; a later scan that
+  # holds a carried input again returns the row to ABANDONED or to in
+  # flight. It was DROPPED, whose words say the send never reached the
+  # chain. DROPPED now always has evidence. A client that matched the
+  # states exhaustively must add the arm, and must not tell its user to
+  # send an UNWATCHED payment again. tx_resend's -29121 message for such
+  # a send says to ask the recipient first. api_version stays 1.
+  #
+  # 0.57.0 (follows 0.56.0): the verdict keywords are lower-case and
+  # hyphenated, as every keyword on the wire is (INPUT_GRAMMAR.md IG-Q86;
+  # Rick, 2026-12-24), and as the node's tx_submit already spells them.
+  # submit_pending_tx and tx_resend, verdict: accepted, already-in-pool,
+  # already-in-chain, queued (were ACCEPTED, ALREADY_IN_POOL,
+  # ALREADY_IN_CHAIN, QUEUED). unstake, verdict: stopped, withdrawn (were
+  # STOPPED, WITHDRAWN). collect_unstaked, status: swept, queued,
+  # nothing-left (were SWEPT, QUEUED, NOTHING_LEFT). No old spelling is
+  # accepted or sent. A client that matches these strings changes with
+  # this version; the fields and their meanings are unchanged. The notes
+  # above spell each keyword as it was at their version. api_version
+  # stays 1.
+  version: 0.57.0
   description: >
     JSON-RPC 2.0 interface served by `shekyl-wallet-rpc` (Phase 4 of the
     wallet rewrite; replaces the C++ `wallet_rpc_server`). One wallet-bearing
@@ -1791,7 +1817,9 @@ components:
                                           held sends), confirmed, released
                                           (the wait ended and the funds are
                                           free), abandoned (given up, funds
-                                          free), or still being submitted.
+                                          free), unwatched (ask the
+                                          recipient before paying again),
+                                          or still being submitted.
           -29122 TX_BYTES_MISSING         tx_resend: the held send's record
                                           holds no bytes to resend; abandon
                                           it, or wait for refresh to settle
@@ -3217,20 +3245,20 @@ components:
             reopens (cause earlier-session).
         verdict:
           type: string
-          enum: [ACCEPTED, ALREADY_IN_POOL, ALREADY_IN_CHAIN, QUEUED]
+          enum: [accepted, already-in-pool, already-in-chain, queued]
           description: >
             Success projection of the wire `SubmitVerdict`
             (`shekyl_rpc_types::SubmitVerdict`; DAEMON_SUBMIT_VERDICT.md
-            §2.5). QUEUED is delivered with the verdict pending: the daemon
+            §2.5). `queued` is delivered with the verdict pending: the daemon
             is behind the chain or busy, holds the bytes, and judges them in
-            their turn. The send is held as an ACCEPTED one is, and the
+            their turn. The send is held as an accepted one is, and the
             wallet collects the verdict by offering the same bytes again.
             Rejections surface as error -29106 with the verdict detail in
             `error.data`; transport ambiguity as -29107.
         confirmed_height:
           type: integer
           format: int64
-          description: Present iff verdict is ALREADY_IN_CHAIN.
+          description: Present iff verdict is `already-in-chain`.
 
     DiscardPendingTxParams:
       type: object
@@ -3678,7 +3706,12 @@ components:
         reorg depth past it, whatever any daemon says. A resend of that
         id is -29121. The message says the funds are free when those
         outputs are still unspent, and that they are not available when
-        the ledger shows them spent or gone. No verdict
+        the ledger shows them spent or gone. A resend of an UNWATCHED
+        send is -29121 too, and the message says to ask the recipient
+        before paying again. That covers a send the user abandoned whose
+        coins have since left view: the wire stays UNWATCHED until a
+        later scan holds those coins again, and then the abandon is what
+        the list shows. No verdict
         is -29107. -29121 TX_NOT_HELD, -29122 TX_BYTES_MISSING.
       properties:
         id:
@@ -3823,30 +3856,55 @@ components:
           format: int64
           description: >
             Inclusion height — the height the transaction was mined at.
-            **Absent** exactly when the transaction is not on chain: an
-            OUTGOING row in `PENDING`, `FAILED`, `DROPPED` or
-            `ABANDONED`. The wallet
+            **Absent** exactly when the wallet has not seen the
+            transaction on chain: an OUTGOING row in `PENDING`, `FAILED`,
+            `DROPPED`, `ABANDONED` or `UNWATCHED`. The wallet
             knows the height it dispatched at, but that is a local sync
             counter, not an inclusion height; emitting it here would put
-            a plausible block number beside a send that was never mined.
+            a plausible block number beside a send the wallet never saw
+            mined.
             INCOMING rows are scanner-observed and always carry it.
         state:
           type: string
-          enum: [PENDING, CONFIRMED, SPENT, UNSPENDABLE, FAILED, DROPPED, ABANDONED]
+          enum: [PENDING, CONFIRMED, SPENT, UNSPENDABLE, FAILED, DROPPED, ABANDONED, UNWATCHED]
           description: >
             PENDING = unsettled (receive awaiting confirmation, or send
             still in flight). CONFIRMED = on-chain. SPENT = receive
             output consumed. FAILED = OUTGOING only: the daemon refused
             dispatch (`TerminalRejected`); never mined. DROPPED =
-            OUTGOING only: the confirmed-absent watchdog concluded the
-            network no longer holds the send and released its input
-            locks (`PresumedDead`), so the funds are spendable again and
-            the send can be re-made — a late confirmation still flips
-            such a row to CONFIRMED. ABANDONED = OUTGOING only: the user
+            OUTGOING only: the wallet ended the send without it reaching
+            the chain (`PresumedDead`): a daemon refused its bytes for
+            good when they were offered again, another send spent one of
+            its inputs, or its end date (its reference height plus the
+            maximum reference age) became final on the wallet's own chain.
+            Its input locks are released; an input another send spent
+            stays spent. The recipient was not paid by it, and a payment
+            still meant must be sent again. A node keeps no record of a
+            send it dropped, so this row is where the user learns it. A
+            late confirmation still flips such a row to CONFIRMED.
+            ABANDONED = OUTGOING only: the user
             gave up on the send (`abandon_tx`); unlike DROPPED the
             release claim is intent, not evidence, so the input locks
             may still be held until the watchdog resolves — and a late
-            confirmation still flips such a row to CONFIRMED. UNSPENDABLE =
+            confirmation still flips such a row to CONFIRMED. UNWATCHED =
+            OUTGOING only: the wallet stopped watching the send and holds
+            no evidence whether it was mined (`OutOfView`, carrying the
+            state the row returns to). The wallet's ledger holds none of
+            the coins the send spent (a rescan began above their blocks,
+            or a reorg removed them), so the wallet cannot see them
+            spent. A send the user had abandoned is this value too while
+            those coins stay out of view; the abandon is the origin, and
+            the list shows it again once the coins return. The send may
+            have paid the recipient: a client must not tell its user to
+            send it again, and says to ask the recipient first. No input
+            lock is held for it, and its saved bytes stay until the
+            wallet can judge the send. A confirmation the scan later sees
+            flips such a row to CONFIRMED. A later scan that holds a
+            carried input again, unspent by any other send, returns the
+            row to PENDING or to ABANDONED, whichever it left. A carried
+            input spent by another send returns a row that left from in
+            flight to DROPPED, and a row that left from an abandon back
+            to ABANDONED with nothing held. UNSPENDABLE =
             INCOMING only: received but unspendable — the sender's
             transaction (`tx_hash`) published a `tx_extra` `0x07` leaf entry
             that does not open to this wallet's derivation for the output
@@ -3861,7 +3919,9 @@ components:
             another: a DROPPED send reported as PENDING would say the
             wallet is still waiting while the same wallet reports those
             funds available; an ABANDONED send reported as DROPPED would
-            claim evidence the wallet never observed.
+            claim evidence the wallet never observed; an UNWATCHED send
+            reported as DROPPED would say a payment was not made that may
+            have been.
         spent_height:
           type: integer
           format: int64
@@ -3914,7 +3974,7 @@ components:
           enum: [INCOMING, OUTGOING]
         state:
           type: string
-          enum: [PENDING, CONFIRMED, SPENT, UNSPENDABLE, FAILED, DROPPED, ABANDONED]
+          enum: [PENDING, CONFIRMED, SPENT, UNSPENDABLE, FAILED, DROPPED, ABANDONED, UNWATCHED]
         since_height:
           type: integer
           format: int64
@@ -3932,8 +3992,8 @@ components:
 
 
             Bounds *inclusion* height only: a row with no `block_height`
-            (an OUTGOING send in `PENDING`, `FAILED`, `DROPPED` or
-            `ABANDONED`) has
+            (an OUTGOING send in `PENDING`, `FAILED`, `DROPPED`,
+            `ABANDONED` or `UNWATCHED`) has
             nothing to compare against and is **always** returned. This
             is what makes the filter usable as a polling watermark —
             a never-mined row could never rise above a rising bound, so
@@ -4842,7 +4902,7 @@ components:
       required: [verdict]
       description: >
         Either the stop of a bonded persona or the withdrawal of a stake
-        that was still a plan; neither sends a transaction. STOPPED: the
+        that was still a plan; neither sends a transaction. `stopped`: the
         stop is saved and the persona is not served again; the wallet sends
         its exit once consensus admits it, and collect_unstaked completes
         the arc once that exit confirms (staking_info shows it in_flight).
@@ -4851,7 +4911,7 @@ components:
         A stop whose save was not confirmed on disk did not stop the
         persona, which still serves: the save's own code answers by cause
         (-29120, -29128..-29134), after which a retry stops it. A stake not
-        yet sent is withdrawn instead (verdict WITHDRAWN): nothing is
+        yet sent is withdrawn instead (verdict `withdrawn`): nothing is
         posted, the stake's outcome is `withdrawn`, and its funds return to
         the principal balance by a drain the wallet sends; a stake already
         signed is not withdrawn and answers -29515. A withdrawal while the
@@ -4866,7 +4926,7 @@ components:
           properties:
             verdict:
               type: string
-              const: STOPPED
+              const: stopped
             onion_down:
               type: boolean
               description: >
@@ -4879,7 +4939,7 @@ components:
           properties:
             verdict:
               type: string
-              const: WITHDRAWN
+              const: withdrawn
 
     CollectUnstakedParams:
       type: object
@@ -4901,8 +4961,8 @@ components:
 
     CollectUnstakedResult:
       description: >
-        Internally tagged (status). SWEPT is a pass the daemon admitted.
-        QUEUED is a pass the daemon holds and has not judged yet; it carries
+        Internally tagged (status). `swept` is a pass the daemon admitted.
+        `queued` is a pass the daemon holds and has not judged yet; it carries
         the same fields, and the wallet, while it stays open, offers the same
         bytes again until the daemon has judged them. A pass spends every
         coin that persona holds, or it refuses, so the persona is empty
@@ -4911,7 +4971,7 @@ components:
         slot included) still holds an uncollected pool — call
         collect_unstaked again. The caller cannot infer it from the
         payment (normally false: one persona stakes at a time, and true
-        only as rotation residue). NOTHING_LEFT means no exited pool holds
+        only as rotation residue). `nothing-left` means no exited pool holds
         anything: the collection is complete and the funded-gated
         retirement proceeds engine-side on its own (an active persona
         retires after its next rotation).
@@ -4922,7 +4982,7 @@ components:
           properties:
             status:
               type: string
-              enum: [SWEPT, QUEUED]
+              enum: [swept, queued]
             tx_hash:
               $ref: "#/components/schemas/Hex32"
               description: The pass's transaction hash.
@@ -4942,7 +5002,7 @@ components:
           properties:
             status:
               type: string
-              const: NOTHING_LEFT
+              const: nothing-left
 
     # ── Proofs — WI-RPC-3 (Phase 2c) ─────────────────────────────────
     # DLEQ-based payment and reserve proofs over rust/shekyl-proofs. Two
@@ -5104,7 +5164,7 @@ components:
         retention commit every OUTBOUND request truthfully answers
         -29301. The retention write's lifecycle pins: (1) WRITE at
         DISPATCH, not at build and not at the accept verdict
-        (review-hardened 2026-07-24 from the original submit-ACCEPTED
+        (review-hardened 2026-07-24 from the original submit-accepted
         form): the record — secret plus its pending-record reference —
         is persisted atomically immediately before the bytes can leave
         for the daemon, because the verdict is an observation about

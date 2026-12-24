@@ -14,6 +14,18 @@ description = "Agent-based staker-archival coverage simulation (docs/design/STAK
 # is excluded from the consensus-critical lint surface by the same reasoning
 # the economics sim is.
 
+# The standalone modes record the GF-7 timeline and read historical
+# decimal purses bit for bit. Keep both features off the economics
+# simulator's dependency path (rebase record §5.37.1).
+[features]
+default = ["standalone"]
+standalone = ["shekyl-standoff/gf7-hooks", "serde_json/float_roundtrip"]
+
+[[bin]]
+name = "shekyl-staking-sim"
+path = "src/main.rs"
+required-features = ["standalone"]
+
 [dependencies]
 shekyl-archival-bond-builder = { path = "../shekyl-archival-bond-builder" }
 shekyl-fcmp-proofs = { path = "../shekyl-fcmp-proofs" }
@@ -21,9 +33,7 @@ shekyl-tx-weight = { path = "../shekyl-tx-weight" }
 shekyl-wire = { path = "../shekyl-wire" }
 sha2.workspace = true
 serde = { workspace = true }
-# The handoff is a decimal rendering of the writer's f64 epoch means.
-# Preserve each source bit before the population makes a price comparison.
-serde_json = { version = "1", features = ["float_roundtrip"] }
+serde_json = "1"
 # `--budget-throttle` (F-B1c-c2 reopen evidence, budget_throttle.rs): the
 # release-multiplier floor is read from `EconomicParams::default()` — the
 # build-generated view of `config/economics_params.json` — instead of
@@ -48,7 +58,7 @@ shekyl-types = { path = "../shekyl-types" }
 # joint three-axis scenario through the recorded timeline (§6.3). The sim also
 # imports the single-sourced `draw_entry_gap`, so it records the same draw the
 # wallet runs.
-shekyl-standoff = { path = "../shekyl-standoff", features = ["gf7-hooks"] }
+shekyl-standoff = { path = "../shekyl-standoff" }
 
 # The `conformance` feature (float grading + self-cert harness) stays dev-only:
 # it backs the smoke test that the sim's `SplitMix64` conforms through the

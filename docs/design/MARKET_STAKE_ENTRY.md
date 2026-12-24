@@ -276,7 +276,7 @@ fill reads a shard only if the store lost its body after the gather.
 ### 3.12 One verb withdraws a plan today
 
 `unstake` withdraws a stake that is still a plan and answers the verdict
-`WITHDRAWN` (`docs/api/wallet_rpc.yaml`). There is no `cancel` method.
+`withdrawn` (`docs/api/wallet_rpc.yaml`). There is no `cancel` method.
 
 ### 3.13 What the handoff has to build on
 

@@ -43,11 +43,18 @@
 //! cleartext varints, and the recipient addresses are published
 //! (`docs/GENESIS_TRANSPARENCY.md`). The tx key's only jobs — amount privacy
 //! and recipient unlinkability — are deliberately absent at height 0, and the
-//! key cannot spend: spending needs the recipients' secret spend keys and
-//! FCMP++ membership proofs, and later spends of these outputs are protected
-//! by the same membership-proof privacy as any other output. Publishing the
-//! derivation therefore reveals nothing beyond what is already published, and
-//! buys full reproducibility of the pinned genesis bytes.
+//! key cannot make a v3 spend: that needs the recipients' secret spend keys
+//! and FCMP++ membership proofs, and later spends of these outputs are
+//! protected by the same membership-proof privacy as any other output.
+//! Publishing the derivation buys full reproducibility of the pinned genesis
+//! bytes.
+//!
+//! It does reveal one thing an ordinary transaction keeps: every genesis
+//! output's shared secret, and so its per-output post-quantum signing key,
+//! which derives from that secret alone. The spend key guards a v3 spend. A
+//! rule that let the per-output key decide by itself would let anyone take a
+//! genesis output, so no such rule may exist without a key only the recipient
+//! holds (`docs/design/PQ_OUTPUT_KEY_CUSTODY.md`, `OKC-F2` and `OKC-Q1`).
 
 use shekyl_address::Network;
 use shekyl_crypto_pq::TxKey;
