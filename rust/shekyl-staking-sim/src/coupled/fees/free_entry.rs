@@ -29,7 +29,8 @@ use shekyl_types::MAX_HOLDINGS_SHARDS;
 use std::collections::HashMap;
 
 const SMALL: usize = 10;
-// Comparison only. Neither entry nor a population search reads this threshold.
+// Coverage measure and shortfall-first comparison. The free-entry search
+// never uses the goal as a lower bound on the population.
 const HOLDER_FLOOR: u64 = 3;
 
 #[derive(Clone, Copy)]

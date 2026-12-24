@@ -704,8 +704,20 @@ entry	S/coupled/fees/free_entry.rs::measure	exits:1 json!:1
 entry	S/coupled/fees/free_entry.rs::run	years:1 reservation:0. years:1 years:2 years:5 shards:2 arm.offline_pct:0
 purse	S/coupled/fees/free_entry/annual.rs::MarketYear::validate	end:1 fee_weight:1 fee_weight.+:4 fee_weight.*:2 +:1 2 0 1 2 ==:0 <:0. *:8.
 pricing	S/coupled/fees/free_entry/annual.rs::locks	multiples:10_000 multiples:1 multiples:100 multiples:10_000
-entry	S/coupled/fees/free_entry/annual.rs::price_year	shards:2 exp.arm.offline_pct:0 exp.life:1 exp.reservation:0.
+entry	S/coupled/fees/free_entry/annual.rs::experiment	arm.offline_pct:0 life:1 reservation:0.
+entry	S/coupled/fees/free_entry/annual.rs::price_year	shards:2
 work	S/coupled/fees/free_entry/annual.rs::response	assert!:0 retained.+:1 retained.+:2
+selection	S/coupled/fees/free_entry/annual/placement.rs::Band::new	shards:0 pairs:0
+selection	S/coupled/fees/free_entry/annual/placement.rs::cohorts	start:0 2 band:0 span.+:1
+selection	S/coupled/fees/free_entry/annual/placement.rs::mask	total:0 short:0 0 n:0 probability.>:0 next_pick_probability:0 before_close:1
+selection	S/coupled/fees/free_entry/annual/placement.rs::measure	witness:0 ==:0 band:0 band:0 0 0 +=:1 +=:1 +=:1
+assessment	S/coupled/fees/free_entry/annual/placement.rs::place_year	shards:2 add.milestone.matches!:1 add.milestone.matches!:10 add.milestone.matches!:30 0
+selection	S/coupled/fees/free_entry/annual/placement/draw.rs::Pool::new	weight:0 visible:0 minimum:0 zero_weight:0 oldest:0
+selection	S/coupled/fees/free_entry/annual/placement/draw.rs::Pool::publish	-=:1 positive.>:0 ==:0 0 +=:1 ==:0 +=:1
+selection	S/coupled/fees/free_entry/annual/placement/draw.rs::Pool::request	t.-:1
+selection	S/coupled/fees/free_entry/annual/placement/draw.rs::Shard::publish	+=:1
+selection	S/coupled/fees/free_entry/annual/placement/draw.rs::place	==:0 held.vec!:0 pending.vec!:1 next:0 picks.vec!:0 0 +=:1 +=:1
+pins	S/coupled/fees/free_entry/annual/placement/tests.rs::direct	held.vec!:0 0 counts.vec!:0 +=:1 0 ticket.-:1 weights[id]:0 +=:1
 entry	S/coupled/fees/free_entry/lifetime.rs::Trace	2
 entry	S/coupled/fees/free_entry/lifetime.rs::Trace::break_even	cost.+:1 +:1
 entry	S/coupled/fees/free_entry/lifetime.rs::Trace::margin	-:1
@@ -721,7 +733,7 @@ entry	S/coupled/fees/free_entry/position.rs::Position::exit	release_fee:0 availa
 entry	S/coupled/fees/free_entry/position.rs::Position::spends	-:1
 pins	S/coupled/fees/free_entry/tests.rs::market	y:0 y:0 shards:2 seed:0 arm.offline_pct:0 life:1 reservation:0.
 tables	S/coupled/fees/free_entry/zone.rs::books	linked./:2 exp.shards:2 exp.seed:0 exp.arm.offline_pct:0 exp.life:1 exp.reservation:0. 2 3 assert!:1 1
-tables	S/coupled/fees/free_entry/zone.rs::capacity	0 >:1 mid./:2 assert!:0 assert!:1
+tables	S/coupled/fees/free_entry/zone.rs::capacity	==:0 0 >:1 mid./:2 ==:0 assert!:1
 tables	S/coupled/fees/free_entry/zone.rs::decision_book	48
 tables	S/coupled/fees/free_entry/zone.rs::quote	0
 tables	S/coupled/fees/free_entry/zone.rs::volume_book	15

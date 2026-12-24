@@ -6602,6 +6602,109 @@ leaving newly pruned shards with fewer opportunities to attract holders.
 A wave of exits as fees overtake rewards could remove that protection.
 Every year here starts fresh. No persistence or economic feedback.
 
+**Method.** The manual command in §5.46 adds one top-level
+`placement` object. The economic history finishes first. For each
+completed year use the same free-entry search, three seeds and eleven
+operating costs. A cell fixes the number of personas and the number
+of shards each holds before anyone picks. The purse, admission basis
+and fee model stay fixed. The search still prices its midpoint basket
+under balanced placement. Nobody reprices their decision after seeing
+the allocation. The experiment measures **fresh entry every year**,
+including at the end of mining and in the tail. It models neither
+churn nor a change in the cryptography or transaction format.
+
+The roles are ten shards, the year's scheduled claim capacity and
+4,096 as the wire-maximum control. The middle one reuses
+`zone::capacity` with the shipped transaction limit and the wallet's
+reserved backing for a fully credited 12-epoch claim at the floor.
+This is the capacity of the year's midpoint basket, subject to the
+number eligible. It does not guarantee the same size fits every list
+of shard identifiers. Track the role across years as its size moves.
+A role with no available portfolio has no minimum. A priced market
+supporting zero personas has zero holders on every eligible shard.
+The legacy flat fee has no persona quote and no placement object.
+
+**Visibility.** Use the pruned prefix at the last close from §5.46.
+All these shards are priced and final. At the empty start even one
+shard at zero served holders earns enough work for admission. A fixed
+flat price makes every remaining shard affordable. Only the weights
+change when new bonds become visible. For each of the three timings,
+use the request schedule and independent delay and selection streams
+from `market_entry`. A wallet fixes its distinct list when it asks.
+
+- Staggered requests span one production entry window. A post becomes
+  visible on the next tip after the request plus its production gap.
+  All posts count in the final distribution, even those published
+  after the last request.
+- In the same-block stress, nobody sees an earlier choice.
+- In the sequential control, each request sees every earlier post.
+  This is an ordering control within one pricing snapshot.
+
+**Exact sampling.** Use production `join_scarcity_micro` with the
+published count and the shard's age at the close. The count can only
+rise. The weight increases with age and decreases with count. Calling
+the same function at the oldest age and smallest visible count gives
+an integer upper bound H for the request. Draw uniformly with
+`bounded_uniform` over N × H tickets for N shards. Each shard owns a
+block of H tickets. Accept its first weight tickets unless this
+persona already selected it. Repeat on rejection. Conditional on
+acceptance the chance of picking shard i is exactly its weight divided
+by the remaining total. Recompute the bound between requests. This
+preserves the direct draw's distribution without a scan per pick.
+Rejections consume random words, so equal seeds alone do not pair
+this stream with historical 80-actor lists.
+
+**Age distribution.** Recover each whole epoch of age by differencing
+the cumulative counts of closures, including repeated counts. Use
+`Snapshot::ordinal_age` for production weights. Split the observed
+eligible epoch span into the simulator's five reporting bands with
+integer division, youngest first. Keep ties together and omit empty
+bands. Record their actual age limits, shards, pairs, extremes and
+counts at zero, one and two. The global minimum reports the oldest
+age attaining it. Complete trees never enter these counts.
+
+The unchanged `book` is the **balanced-placement upper bound on the
+global minimum and margin** at fixed pair count. The balanced counts
+within bands follow the original extra-holder prefix. They describe
+that allocation only. The minimum loss is balanced minus placed.
+Deltas in the counts at zero, one and two and in backstop reliance
+are placed minus balanced and can be negative. For each role, seed,
+cost and wallet timing, record the first year below three anywhere
+and separately in the oldest occupied age band. A null first year
+means no such observation through the last completed year.
+
+**Selection comparisons.** Repeat staggered entry in years 1, 10, 30
+and each cell's first staggered wallet crossing. Served plus new counts
+only successful holders at the last close and visible posts since then.
+All honest posts are new in this window. Shortfall first uses that
+same count and draws in proportion to the positive deficit from
+**three at every age**. Once a request has picked every short shard,
+it draws the remaining slots by scarcity without replacement. The
+historical fixed-market control retains its original three-to-six
+target and pins.
+
+**Masking.** For each staggered allocation, put one idle bond on the
+first shard attaining its minimum, oldest first. Hold honest entry
+fixed and let all honest holders serve. Compute the probability that
+the next wallet's first pick selects that shard with no idle bond,
+then with it just before and just after the first close. Only the
+count changes. This isolates diversion from ageing, movement between
+shards and lost service. The ratios use exact integer ticket totals
+rounded to floating point for display. They measure one pick, not an
+entire portfolio.
+
+**Check against small exact cases.** The ticket test enumerates every
+ticket for each of seven non-full subsets of a three-shard portfolio
+before and after publication. All 14 weight vectors equal direct
+production weights, with selected shards removed. A separate linear
+walk replays all past posts on every request for 29 entrants on 13
+eligible shards. At sizes 1, 10 and 13, three seeds and three timings,
+all 27 final holder vectors agree shard for shard. The shortfall test
+also exhausts the remaining deficit tickets and checks the fallback.
+There is zero sampling approximation in the placement of a given
+book. Seed variation, snapshot pricing and the closure history's
+epoch resolution still limit inference about a live market.
+
 ## 6. The staking sim — the plan for staking, checked against what is built (a separate PR)
 
 **The check half landed 2026-11-08** (EUP-3, branch
