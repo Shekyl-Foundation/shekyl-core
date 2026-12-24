@@ -163,7 +163,7 @@ written list is the unnumbered "Privacy invariants" in
 
 **The socket helpers.** Every Shekyl listener that binds a Unix socket
 does it through `bind_owner_only_socket`
-(`shekyl-rpc-transport/src/listen/socket.rs:295`): the directory is
+(`shekyl-owner-socket/src/socket.rs:295`): the directory is
 checked to be this account's alone, what is at the path is replaced only
 when `may_replace_socket` allows it (`socket.rs:93`), the socket is bound
 in the held directory and narrowed to mode 0600 before it listens. The
@@ -602,21 +602,21 @@ does to invariant 4.
 ### 4.8 `SH-13` — PROPOSED; its crate RULED: where the socket helpers live
 
 `shekyl-p-serve` needs `bind_owner_only_socket`, `may_replace_socket`
-and the socket-mode constant. They live in `shekyl-rpc-transport`, whose
-other contents are the RPC client's transport. Making the serving
-endpoint depend on the RPC transport to bind a socket would put a
-network client in the serving crate's graph for no reason.
+and the socket-mode constant. They are in `shekyl-owner-socket`, a crate
+that holds the Unix socket's directory check, stale-socket check and
+bind and nothing else, so the serving endpoint takes them without a
+network client in its graph.
 
 **RULED (Rick, 2026-12-23, `SH-Q5`):** a new small crate for the
 owner-only socket and pipe: the directory check, the stale-socket check
 and the bind. `shekyl-rpc-transport`'s copy moves into it.
 `shekyl-os-account` stays as ruled, a leaf with no network stack.
 
-The crate is its own pull request (rule 126: a new crate is its own
-change), with no change of behaviour, before the build.
-`shekyl-rpc-transport`'s four callers import from it. Its name and the
-pipe's half are settled in that pull request's own pre-flight, with the
-RPC lane, whose Windows pipe listener is the pipe's first user.
+The Unix half is built: the wallet RPC, the daemon's owner socket and
+console leg, and the tunnel bind through `shekyl-owner-socket`, with no
+change of behaviour. The Windows pipe's helpers are in `shekyl-win-sec`,
+where the RPC lane's pipe listener uses them; the pipe's half of the
+ruling is not built.
 
 The helpers use blocking calls with a bounded probe, as every listener
 that uses them today does. The endpoint binds once at start.

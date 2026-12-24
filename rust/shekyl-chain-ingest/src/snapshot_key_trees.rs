@@ -198,6 +198,8 @@ pub const SNAPSHOT_KEY_TREES: &[&str] = &[
     "rust/shekyl-options/src",
     "rust/shekyl-os-account/Cargo.toml",
     "rust/shekyl-os-account/src",
+    "rust/shekyl-owner-socket/Cargo.toml",
+    "rust/shekyl-owner-socket/src",
     "rust/shekyl-p-fetch/Cargo.toml",
     "rust/shekyl-p-fetch/src",
     "rust/shekyl-peer-bounds/Cargo.toml",
