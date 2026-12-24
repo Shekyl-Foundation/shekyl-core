@@ -54,8 +54,10 @@ pub mod budget;
 pub mod cell;
 pub mod clock;
 pub mod message;
+pub mod pace;
 pub mod receive;
 pub mod send;
+pub mod sender;
 pub mod table;
 
 pub use budget::{Cap, Charge, Share};
