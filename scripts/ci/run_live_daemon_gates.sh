@@ -488,7 +488,10 @@ ARMED_SLOW=(
   # 243 s and 258 s, on a build VM, 2026-12-24, debug test binary,
   # release-profile daemons from cargo xtask build. Observed red the same
   # day with the tightening removed from the wallet file's open and the
-  # store's open: "the wallet file after an open", 0664 for 0600.
+  # store's open: "the wallet file after an open", 0664 for 0600. Observed
+  # red a second way, with the store's open no longer naming a file that is
+  # not a store: the open answers -29013 where the walk expects -29016
+  # ("the half-made store is not a store").
   engine::regtest_e2e::store_rebuild::a_curve_tree_file_that_is_not_a_store_is_refused_and_rebuilt_once_deleted
 )
 
