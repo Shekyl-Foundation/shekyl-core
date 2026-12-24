@@ -3,9 +3,10 @@
 **Status:** OPEN — Round 0 **RULED by Rick, 2026-12-23** (§9); Round 1
 is next. `OKC-Q1`: direction (a), with the record binding the amount
 and the anchor committing to two dedicated claim keys. `OKC-Q2`: yes,
-in its own pull request, landing first. Nothing of (a) is built. Both
-land before genesis: neither reaches an output that already exists
-(`OKC-F7`).
+and built: a transaction draws a seed, and the encapsulation no longer
+takes the transaction key's scalar (§8.4), which closes `OKC-F5`.
+Nothing of (a) is built. Both land before genesis: neither reaches an
+output that already exists (`OKC-F7`).
 
 **Ground:** every code anchor below was read at `dev` `27eca1d13c`.
 Where the brief that opened this round and the code disagree, the code
@@ -117,7 +118,11 @@ sender-known-seed round in core" as its blocker. This is that round.
 ### `OKC-F5` — after a classical break, the transaction key is public, and with it the shared secret of every output paid to a known address
 
 This is a separate finding with its own fix (§8.4). It is not in the
-brief.
+brief. **Closed by `OKC-Q2`:** the encapsulation's seed now comes from
+the transaction seed's KEM root, which `r` does not yield, so the
+adversary below reads `r` and stops there. What follows is the finding
+as it stood in the code this round read, kept because every "after a
+break, knowing the address" row in this document refers to it.
 
 The transaction key `r` is a scalar whose public key `R = r·G` is on
 chain in every transaction's `0x01` field (`tx_key.rs:6-10`, `:83-91`).
@@ -135,13 +140,13 @@ paid to that address, without touching ML-KEM's hardness. That gives it:
 - the output's post-quantum secret key and record blind, so by `OKC-F4`
   the power to claim it.
 
-**It can also make a live v3 spend (Rick, 2026-12-23).** Until
+**It can also make a live v3 spend (Rick, 2026-12-23).** Without
 `OKC-Q2`'s fix, a quantum adversary who knows an address can spend any
 output paid to it, through the v3 rules as they stand and with no
 forged proof: `b` from the address's spend key `B`, `r` from `R`, then
 `combined_ss`, `ho` and the per-output ML-DSA key. It holds everything
 the owner holds. So for an address that is public, the hybrid adds no
-post-quantum protection until that fix lands.
+post-quantum protection without that fix.
 
 The address is needed, and many are public: a merchant's, an exchange's,
 a donation page's, and every genesis recipient's.
@@ -242,14 +247,14 @@ every cell as it is here.
 | A holder of `combined_ss` (`OKC-F2`), before a classical break | Recognise the spend of the output. It cannot spend: it lacks `b` (`OKC-F3`) | The privacy half, already recorded |
 | The same holder, if a claim is switched on before a break | Claim the output at once | The output. A bridge before V4 hands every received output to its payer |
 | The same holder, after a classical break | Claim the output, in a race with its owner; or, while the chain accepts v3 spends, read `b` from `B` and spend it live | The output, if first |
-| A third party after a break, knowing the recipient's address | Read `r` from `R`, rebuild `combined_ss` (`OKC-F5`); claim, or spend live with `b` from `B` | Every unspent output paid to that address, and its amount |
+| A third party after a break, knowing the recipient's address | Without §8.4's fix: read `r` from `R`, rebuild `combined_ss` (`OKC-F5`); claim, or spend live with `b` from `B`. With it: read `r`, and nothing follows from `r` | Without the fix, every unspent output paid to that address, and its amount. With it, nothing from the claim |
 | A third party after a break, not knowing the address | It cannot rebuild `combined_ss`: the encapsulation takes the recipient's public keys | Nothing from the claim. Live v3 spends are forgeable by then in any case (`PL-D2`), so the chain must already have stopped taking them |
 | An observer of claims | See the claimed output and its per-output key | Which output was claimed. Not whose it was |
 
 An owner's change and self-payments are no safer. The owner is their
-creator, so no payer holds their secret, but after a break a third
-party who knows the owner's address rebuilds it all the same
-(`OKC-F5`).
+creator, so no payer holds their secret, and without §8.4's fix a
+third party who knows the owner's address rebuilds it after a break all
+the same (`OKC-F5`).
 
 ---
 
@@ -312,7 +317,7 @@ claims alone. V4 designs that switch (`docs/FOLLOWUPS.md`, V4).
 | A holder of `combined_ss`, before a break | Recognise the spend, as today | The privacy half. (a) does not close it |
 | The same holder, after a break, while the chain still accepts v3 spends | Read `b` from `B` and spend the output live | The output. (a) does not reach this; the break switch does |
 | The same holder, at a claim, before or after a break | Open the record. It cannot sign under a claim key | Nothing |
-| A third party after a break, knowing the address | Rebuild `combined_ss` (`OKC-F5`); it lacks the claim keys, so it cannot claim | Nothing at a claim. Until §8.4's fix it reads amounts and who was paid, and while v3 spends are accepted it can spend live (`OKC-F5`) |
+| A third party after a break, knowing the address | With §8.4's fix it cannot rebuild `combined_ss` (`OKC-F5`), and it lacks the claim keys | Nothing |
 | A creator who writes its own anchor into the record | Claim that output later | Nothing the recipient counted: the wallet marked it `UNSPENDABLE` at scan |
 | An observer of claims | See the claim keys at each claim | Every claim by one account links to the others and to the account's address |
 
@@ -450,7 +455,7 @@ commitment that hides which output a revealed key belongs to.
 | --- | --- | --- |
 | A holder of `combined_ss`, before a break | Recognise the spend: it knows the key the spend will reveal | The privacy half. (b) does not close it by itself; that needs the key, or the commitment's blind, to be the recipient's alone |
 | The same holder, with claims on, or after a break | It cannot compute the one-time secret key | Nothing |
-| A third party after a break, knowing the address | Rebuild `combined_ss` (`OKC-F5`); no secret key | No funds; amounts and who was paid |
+| A third party after a break, knowing the address | With §8.4's fix it cannot rebuild `combined_ss` (`OKC-F5`); no secret key | Nothing |
 | An observer of claims | See a one-time key | Which output was claimed. No link between an owner's claims, which is (b)'s gain over (a) |
 
 **Cost and frozen formats, on the nearest scheme's figures.** A new
@@ -485,8 +490,8 @@ genesis, and it still describes any output created before (a) is
 built:
 
 1. **The post-quantum key proves no ownership.** Every holder in
-   `OKC-F2` can open the record and sign. After a classical break, so
-   can anyone who knows the recipient's address (`OKC-F5`).
+   `OKC-F2` can open the record and sign. A third party who knows the
+   recipient's address cannot, since §8.4's fix (`OKC-F5`).
 2. **A claim is a race.** No rule can tell the owner from another
    holder. A window, a bond or a challenge period only moves the race:
    both sides hold the same evidence.
@@ -512,7 +517,7 @@ path for the owner. Commitment 1 is what (c) trades, and commitment 3
 with it: the holder who cannot act in time is the one the system is
 meant to outlast its team for.
 
-`OKC-Q2`'s fix (§8.4) narrows (c): it removes the third party who
+`OKC-Q2`'s fix (§8.4) narrows (c): it has removed the third party who
 knows an address. The holders in `OKC-F2` remain.
 
 ---
@@ -562,10 +567,9 @@ assumption to hang ownership on. Not taken.
 A wallet could re-send every received output to itself, so that it is
 the creator. This is (c) with a habit. It costs a transaction per
 receipt, it ties the timing of the sweep to the receipt, and it does
-nothing for the wallet that is closed (§7, item 7) or against a third
-party who knows the address (`OKC-F5`). Not taken.
+nothing for the wallet that is closed (§7, item 7). Not taken.
 
-### 8.4 `OKC-Q2` — `OKC-F5`'s fix (RULED 2026-12-23: yes, its own pull request, landing first)
+### 8.4 `OKC-Q2` — `OKC-F5`'s fix (RULED 2026-12-23: yes, its own pull request, landing first; BUILT)
 
 **Should the encapsulation stop taking the transaction key's scalar?**
 
@@ -596,11 +600,23 @@ against `R` and re-derives as now. The KEM derivation gets new vectors.
 When it lands, [`CRYPTOGRAPHIC_INVENTORY.md`](../CRYPTOGRAPHIC_INVENTORY.md)
 §4's "does not fall with DL" is corrected.
 
+**Built.** `TxKey` holds the seed
+(`rust/shekyl-crypto-pq/src/tx_key.rs`): `r` is its
+`shekyl/tx-seed-key-v1` output and the KEM root its
+`shekyl/tx-seed-kem-root-v1` output. The genesis seed's frame is
+`shekyl/genesis-tx-seed-v1` and the multisig intent's
+`shekyl/multisig-intent-tx-seed-v1`. The outbound proof signs under
+`shekyl-outbound-tx-proof-v2`, and its verifier refuses a seed whose
+scalar does not make the transaction's `R`. The record is
+[`V3_WALLET_DECISION_LOG.md`](../V3_WALLET_DECISION_LOG.md), 2026-12-23;
+the inventory's §4 states the corrected claim.
+
 ---
 
 ## 9. Rulings (Rick, 2026-12-23), and what Round 1 settles
 
-**`OKC-Q2`: yes, now, in its own pull request, landing first** (§8.4).
+**`OKC-Q2`: yes, now, in its own pull request, landing first** (§8.4;
+built).
 
 **`OKC-Q1`: direction (a).** Two questions are decided with it:
 
@@ -641,8 +657,8 @@ rulings; then Round 1; then the build. All before genesis.
 ## 10. Forward actions
 
 Statements elsewhere that this round's findings touch, and whether
-this document's pull request edits them. The inventory's "does not
-fall with DL" is corrected by `OKC-Q2`'s pull request.
+this document's pull request edits them. `OKC-Q2`'s pull request
+corrected the inventory's "does not fall with DL".
 
 | Where | What it says | What it owes | In this change |
 | --- | --- | --- | --- |
