@@ -819,7 +819,7 @@ impl axum::serve::Listener for PipeListener {
 }
 
 /// Bind the wallet RPC's socket at `path` through the listeners' shared
-/// bind (`shekyl_rpc_transport::listen::bind_owner_only_socket`): its
+/// bind (`shekyl_owner_socket::bind_owner_only_socket`): its
 /// directory this account's alone, a socket a stopped server left replaced,
 /// then the socket bound, 0600, and only then listening. The UDS deployments
 /// run with HTTP auth disabled ("auth rides the transport",
@@ -833,8 +833,8 @@ impl axum::serve::Listener for PipeListener {
 /// Unix only, with no Windows counterpart: `CreateNamedPipe` takes the
 /// descriptor at creation (`WINDOWS_WALLET_SUPPORT.md` §8.1).
 #[cfg(unix)]
-fn bind_uds(path: &Path) -> Result<shekyl_rpc_transport::listen::OwnerOnlyListener, BoxErr> {
-    use shekyl_rpc_transport::listen::{bind_owner_only_socket, ListenerLine};
+fn bind_uds(path: &Path) -> Result<shekyl_owner_socket::OwnerOnlyListener, BoxErr> {
+    use shekyl_owner_socket::{bind_owner_only_socket, ListenerLine};
     let dir = path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())

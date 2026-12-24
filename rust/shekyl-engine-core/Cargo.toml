@@ -534,6 +534,8 @@ gungraun = { version = "0.19", features = ["client_requests"] }
 # WaitIdOptions::{EXITED, NOWAIT}}`; `waitid` exists on Linux, macOS and
 # FreeBSD (excluded only on cygwin, horizon, OpenBSD, redox and WASI).
 [target.'cfg(unix)'.dev-dependencies]
+# The RT-P5 trace binds a stand-in owner socket the way a daemon does.
+shekyl-owner-socket = { path = "../shekyl-owner-socket" }
 rustix = { version = "1", features = ["process"] }
 
 [[bench]]

@@ -62,6 +62,7 @@ struct Response {
 }
 
 pub(crate) enum Purpose<'a> {
+    Yearly,
     Population { growth: bool },
     Attack(&'a [crate::stage2::A4CandidateResult]),
 }
@@ -75,9 +76,24 @@ impl AnnualMarket {
     }
 
     pub fn price(&mut self, purpose: Purpose<'_>) -> Result<(), String> {
+        self.readings = self.observations(purpose)?;
+        Ok(())
+    }
+
+    /// Each snapshot already contains its own purse and age history.
+    /// Keep output and errors in year order even when years finish out of order.
+    pub fn price_history(markets: Vec<&mut Self>) -> Result<(), String> {
+        let results = crate::parallel::map(&markets, |m| m.observations(Purpose::Yearly));
+        for (market, result) in markets.into_iter().zip(results) {
+            market.readings = result?;
+        }
+        Ok(())
+    }
+
+    fn observations(&self, purpose: Purpose<'_>) -> Result<Vec<Observation>, String> {
         let input = &self.input;
         let y = &input.snapshot;
-        self.readings = price_year(input)?
+        Ok(price_year(input)?
             .into_iter()
             .map(|reading| {
                 let details = match &reading {
@@ -85,6 +101,7 @@ impl AnnualMarket {
                     Reading::Priced(price) => {
                         let mut responses_at_base_purse = Vec::new();
                         let gate7 = match purpose {
+                            Purpose::Yearly => None,
                             Purpose::Population { growth } => {
                                 Some(price.locks(input.bond_floor_atomic, growth))
                             }
@@ -122,8 +139,7 @@ impl AnnualMarket {
                 };
                 Observation { reading, details }
             })
-            .collect();
-        Ok(())
+            .collect())
     }
 }
 
@@ -254,6 +270,10 @@ mod tests {
                 closures_per_epoch: 10. * epoch_blocks as f64 / blocks_per_year as f64,
             },
         });
+        // Keep the staking-only CI selection on this small pricing test.
+        // The 135-year Goal 6 measurement runs only by explicit request.
+        let mut yearly = market.clone();
+        AnnualMarket::price_history(vec![&mut yearly]).unwrap();
         market.price(Purpose::Population { growth: false }).unwrap();
         let report = serde_json::to_value(&market).unwrap();
         assert_eq!(report["year"], 1);
@@ -267,6 +287,13 @@ mod tests {
             assert_eq!(row["eligible_pruned"], 10);
             assert!(row.get("unavailable").is_none());
         }
+        let mut expected = report["readings"].clone();
+        for row in expected.as_array_mut().unwrap() {
+            if let Some(locks) = row.get_mut("gate7") {
+                *locks = serde_json::Value::Null;
+            }
+        }
+        assert_eq!(serde_json::to_value(yearly).unwrap()["readings"], expected);
         let last = rows.last().unwrap();
         assert!(last["unavailable"].is_string());
         assert!(last.get("book").is_none());

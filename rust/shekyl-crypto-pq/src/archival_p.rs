@@ -11,7 +11,10 @@
 //! (`docs/design/ARCHIVAL_BOND_CONSTRUCTION.md`) and the firewall gate-6 design
 //! (`docs/design/ARCHIVAL_FIREWALL_GATE6.md` §§9.3–9.6). The derivation is
 //! frozen and pinned in CI by the `ARCHIVAL_P_DERIVE_V2` KAT suite
-//! (`docs/test_vectors/ARCHIVAL_P_DERIVE_V2/`).
+//! (`docs/test_vectors/ARCHIVAL_P_DERIVE_V2/`). A slot's exit keys, control
+//! key and release transaction key use the same label family and are not
+//! part of the persona bundle ([`ExitKeys`], [`ControlPublicKey`],
+//! [`ReleaseTxKeySeed`]).
 //!
 //! # Why this is genesis-frozen
 //!
@@ -130,13 +133,9 @@
 use curve25519_dalek::constants::ED25519_BASEPOINT_TABLE;
 use ed25519_dalek::SigningKey;
 use fips204::traits::SerDes as _;
-use hkdf::Hkdf;
-use sha2::Sha512;
 use zeroize::Zeroizing;
 
-use crate::account::{
-    ml_kem_keypair_from_d_z, salt_for, wide_reduce_to_scalar, Network, MASTER_SEED_BYTES,
-};
+use crate::account::{ml_kem_keypair_from_d_z, wide_reduce_to_scalar, Network, MASTER_SEED_BYTES};
 use crate::derivation::keygen_from_seed;
 use crate::fn_dsa_hybrid::{FnDsaHybridPublicKey, FnDsaHybridSecretKey, HybridEd25519FnDsa};
 use crate::kem::ML_KEM_768_EK_LEN;
@@ -146,122 +145,37 @@ use crate::signature::{HybridPublicKey, HybridSecretKey, ML_DSA_65_SECRET_KEY_LE
 use crate::CryptoError;
 use shekyl_onion_key::OnionKeypair;
 
-// --- frozen info labels ------------------------------------------------------
-//
-// Every label is versioned `-v1` and bumps only on a documented hard-fork /
-// identity redesign. The forbidden principal-path labels (`shekyl-ed25519-spend`,
-// `shekyl-ed25519-view`, `shekyl-ml-kem-768`, the `shekyl-output-derive-v1` /
-// `shekyl-pqc-output` tree) must never appear on the `P` path
-// (`ARCHIVAL_FIREWALL_GATE6.md` §9.3).
+// The slot-label family is `label`: one macro, every row, the prefix check.
+#[path = "archival_p_label.rs"]
+mod label;
+// CLIPPY: the macro is the only definition of the family. A named re-export
+// list would be a second copy a new row can miss.
+#[allow(clippy::wildcard_imports)]
+pub use label::*;
 
-/// HKDF info-label for `P`'s Ed25519 **payment** spend scalar (`L=64`, wide-reduce).
-pub const ARCHIVAL_P_SPEND_INFO: &[u8] = b"shekyl-archival-p-ed25519-spend-v1";
+// The info string and the expansion are `label`'s: a row is expanded where
+// it is declared, under `salt_for`.
+use label::p_expand;
+#[cfg(test)]
+use label::{expand_info, p_info};
 
-/// HKDF info-label for `P`'s Ed25519 **payment** view scalar (`L=64`, wide-reduce).
-pub const ARCHIVAL_P_VIEW_INFO: &[u8] = b"shekyl-archival-p-ed25519-view-v1";
-
-/// HKDF info-label for `P`'s ML-KEM-768 `d_z` (`L=64`, SHA3-ChaCha intermediary).
-pub const ARCHIVAL_P_KEM_INFO: &[u8] = b"shekyl-archival-p-ml-kem-768-v1";
-
-/// HKDF info-label for `P`'s **identity** Ed25519 hybrid half (`L=32`, RFC 8032 seed).
-/// Dedicated seed — *not* the payment spend scalar (see module doc / §9.3).
-pub const ARCHIVAL_P_ACCOUNT_SIGN_INFO: &[u8] = b"shekyl-archival-p-ed25519-account-sign-v1";
-
-/// HKDF info-label for `P`'s **identity** ML-DSA-65 hybrid half (`L=32`, keygen seed).
-pub const ARCHIVAL_P_ML_DSA_INFO: &[u8] = b"shekyl-archival-p-ml-dsa-65-v1";
-
-/// HKDF info-label for the GF-1 `bond_spend` Ed25519 hybrid half (`L=32`, RFC 8032 seed).
-pub const ARCHIVAL_P_BOND_SPEND_ED_INFO: &[u8] = b"shekyl-archival-p-bond-spend-ed25519-v1";
-
-/// HKDF info-label for the GF-1 `bond_spend` ML-DSA-65 hybrid half (`L=32`, keygen seed).
-pub const ARCHIVAL_P_BOND_SPEND_ML_DSA_INFO: &[u8] = b"shekyl-archival-p-bond-spend-ml-dsa-65-v1";
-
-/// HKDF info-label for `P`'s **serving-side v3 onion (HS) identity** Ed25519 half
-/// (`L=32`, RFC 8032 seed) — GF-9 (`ARCHIVAL_FIREWALL_GATE6.md` §10.7 / §10.13).
-///
-/// The `.onion` is `p_slot`-bound and seed-derived, so it rotates with the persona
-/// and never bridges a rotation. Like every sibling label it is **network-scoped**
-/// (`salt = salt_for(net)`): the same wallet serves at *different* `.onion`s on
-/// mainnet vs testnet/stagenet, so a persona's serving identity never links across
-/// networks. That is a deliberate, frozen choice — not incidental — and the KAT's
-/// `hs_id_network_separation` vector pins it un-regenerate-around-ably. **Hyphen-
-/// normalized** from §10.7's proposed `shekyl.archival.p.hs_id.v1` (dots) per the
-/// §10.13 carry — the dotted form is outside §9.3's hyphen-convention
-/// non-prefix-free safety family. Consumer: the serving path expands this seed to
-/// tor's `ED25519-V3` expanded-private key and hands it to tor via `ADD_ONION`
-/// (`shekyl-tor-control-client`'s `control::onion`); `crypto-pq` owns only the seed. That
-/// production path is **forthcoming** (2d-2 SP-T3); today only the disposable
-/// SP-T3 spike exercises it.
-pub const ARCHIVAL_P_HS_ID_INFO: &[u8] = b"shekyl-archival-p-hs-id-ed25519-v1";
-
-/// HKDF info-label for the Ed25519 half of `P`'s **receipt** key (`L=32`,
-/// RFC 8032 seed) — `ARCHIVAL_SERVE_CREDIT_SPEC.md` §6.3.
-///
-/// The receipt key is Ed25519 + FN-DSA-1024 (hybrid scheme 3) and signs
-/// serve-credit receipts and nothing else. It is a second key beside the
-/// identity key so that persona identity stays on a finalized standard while
-/// the pre-standard scheme touches only signatures whose value expires within
-/// an epoch. Its seeds therefore share no label with the identity key's: a
-/// break of scheme 3, or a change to how it generates keys, moves no identity
-/// byte. Per-slot and network-scoped like every sibling label.
-pub const ARCHIVAL_P_RECEIPT_ED_INFO: &[u8] = b"shekyl-archival-p-receipt-ed25519-v1";
-
-/// HKDF info-label for the FN-DSA-1024 half of `P`'s **receipt** key (`L=32`,
-/// the seed [`HybridEd25519FnDsa::keypair_from_seeds`] expands for key
-/// generation).
-pub const ARCHIVAL_P_RECEIPT_FN_DSA_INFO: &[u8] = b"shekyl-archival-p-receipt-fn-dsa-1024-v1";
-
-/// Single-byte separator between the info label and the little-endian `p_slot`.
-/// Frozen into the wire from genesis (`ARCHIVAL_FIREWALL_GATE6.md` §9.3).
-pub const ARCHIVAL_P_INFO_SEPARATOR: u8 = 0x00;
-
-// --- info-string + HKDF helpers ---------------------------------------------
-
-/// Build the frozen HKDF `info` string: `LABEL ‖ 0x00 ‖ p_slot.to_le_bytes()`.
-fn p_info(label: &[u8], p_slot: u32) -> Vec<u8> {
-    let mut out = Vec::with_capacity(label.len() + 1 + 4);
-    out.extend_from_slice(label);
-    out.push(ARCHIVAL_P_INFO_SEPARATOR);
-    out.extend_from_slice(&p_slot.to_le_bytes());
-    out
-}
-
-/// HKDF-Expand `master_seed` to `N` bytes under `(net)` salt and the
-/// `(label, p_slot)` info. The output is written into the `Zeroizing` it is
-/// returned in. A bare array filled and then wrapped would be `Copy`, so the
-/// wrap would leave the first copy on the stack.
-fn p_expand<const N: usize>(
-    master_seed: &[u8; MASTER_SEED_BYTES],
-    net: Network,
-    label: &[u8],
-    p_slot: u32,
-) -> Zeroizing<[u8; N]> {
-    let salt = salt_for(net);
-    let info = p_info(label, p_slot);
-    let hk = Hkdf::<Sha512>::new(Some(&salt), master_seed);
-    let mut out = Zeroizing::new([0u8; N]);
-    hk.expand(&info, out.as_mut())
-        .expect("output length is within HKDF-SHA-512's maximum");
-    out
-}
-
-/// HKDF-Expand to the 64-byte form scalar consumers wide-reduce.
+/// HKDF-Expand to the wide form scalar consumers wide-reduce.
 fn p_expand_64(
     master_seed: &[u8; MASTER_SEED_BYTES],
     net: Network,
-    label: &[u8],
+    label: ArchivalPLabel<WIDE_LABEL_BYTES>,
     p_slot: u32,
-) -> Zeroizing<[u8; 64]> {
+) -> Zeroizing<[u8; WIDE_LABEL_BYTES]> {
     p_expand(master_seed, net, label, p_slot)
 }
 
-/// HKDF-Expand to the 32-byte form an RFC 8032 or ML-DSA keygen seed takes.
+/// HKDF-Expand to the seed form an RFC 8032 or ML-DSA keygen seed takes.
 fn p_expand_32(
     master_seed: &[u8; MASTER_SEED_BYTES],
     net: Network,
-    label: &[u8],
+    label: ArchivalPLabel<SEED_LABEL_BYTES>,
     p_slot: u32,
-) -> Zeroizing<[u8; 32]> {
+) -> Zeroizing<[u8; SEED_LABEL_BYTES]> {
     p_expand(master_seed, net, label, p_slot)
 }
 
@@ -476,6 +390,55 @@ fn build_hybrid(
     public.validate()?;
     secret.validate()?;
     Ok((public, secret))
+}
+
+// --- payment-key assembly ----------------------------------------------------
+
+/// A spend key, a view key and an ML-KEM-768 key, with the X25519 image of
+/// the view key: what an output is paid to and scanned with.
+struct PaymentKeys {
+    spend_pk: SpendPublicKey,
+    spend_sk: SpendSecret,
+    view_pk: ViewPublicKey,
+    view_sk: ViewSecret,
+    ml_kem_ek: [u8; ML_KEM_768_EK_LEN],
+    ml_kem_dk: MlKem768DecapKey,
+    x25519_pk: [u8; 32],
+}
+
+/// Build payment keys from their three 64-byte intermediates. The one body:
+/// a persona's payment keys and a slot's exit keys are built here, so the
+/// two cannot come to differ in construction, only in label.
+fn payment_keys_from(
+    spend_wide: &Zeroizing<[u8; 64]>,
+    view_wide: &Zeroizing<[u8; 64]>,
+    kem_d_z: &Zeroizing<[u8; 64]>,
+) -> Result<PaymentKeys, CryptoError> {
+    // --- Ed25519 spend (scalar consumer) ---
+    let spend_scalar = Zeroizing::new(wide_reduce_to_scalar(spend_wide));
+    let spend_sk = SpendSecret::from_bytes(*spend_scalar.as_bytes());
+    let spend_pub = ED25519_BASEPOINT_TABLE * &*spend_scalar;
+    let spend_pk = SpendPublicKey::from_canonical_bytes(*spend_pub.compress().as_bytes());
+
+    // --- Ed25519 view (scalar consumer) ---
+    let view_scalar = Zeroizing::new(wide_reduce_to_scalar(view_wide));
+    let view_sk = ViewSecret::from_bytes(*view_scalar.as_bytes());
+    let view_pub = ED25519_BASEPOINT_TABLE * &*view_scalar;
+    let view_pk = ViewPublicKey::from_canonical_bytes(*view_pub.compress().as_bytes());
+    let x25519_pk = montgomery::ed25519_pk_to_x25519_pk(view_pk.as_canonical_bytes())?;
+
+    // --- ML-KEM-768 (SHA3-ChaCha intermediary) ---
+    let (ml_kem_ek, ml_kem_dk) = ml_kem_keypair_from_d_z(kem_d_z)?;
+
+    Ok(PaymentKeys {
+        spend_pk,
+        spend_sk,
+        view_pk,
+        view_sk,
+        ml_kem_ek,
+        ml_kem_dk,
+        x25519_pk,
+    })
 }
 
 // --- ArchivalPKeys -----------------------------------------------------------
@@ -709,24 +672,20 @@ pub fn derive_archival_p_keys(
     net: Network,
     p_slot: u32,
 ) -> Result<ArchivalPKeys, CryptoError> {
-    // --- Payment keys: Ed25519 spend (scalar consumer) ---
-    let spend_wide = derive_p_spend_wide(master_seed, net, p_slot);
-    let spend_scalar = wide_reduce_to_scalar(&spend_wide);
-    let spend_sk = SpendSecret::from_bytes(*spend_scalar.as_bytes());
-    let spend_pub = ED25519_BASEPOINT_TABLE * &spend_scalar;
-    let spend_pk = SpendPublicKey::from_canonical_bytes(*spend_pub.compress().as_bytes());
-
-    // --- Payment keys: Ed25519 view (scalar consumer) ---
-    let view_wide = derive_p_view_wide(master_seed, net, p_slot);
-    let view_scalar = wide_reduce_to_scalar(&view_wide);
-    let view_sk = ViewSecret::from_bytes(*view_scalar.as_bytes());
-    let view_pub = ED25519_BASEPOINT_TABLE * &view_scalar;
-    let view_pk = ViewPublicKey::from_canonical_bytes(*view_pub.compress().as_bytes());
-    let x25519_pk = montgomery::ed25519_pk_to_x25519_pk(view_pk.as_canonical_bytes())?;
-
-    // --- Payment keys: ML-KEM-768 (SHA3-ChaCha intermediary) ---
-    let d_z = derive_p_kem_d_z(master_seed, net, p_slot);
-    let (ml_kem_ek, ml_kem_dk) = ml_kem_keypair_from_d_z(&d_z)?;
+    // --- Payment keys (scalar consumers; ML-KEM-768) ---
+    let PaymentKeys {
+        spend_pk,
+        spend_sk,
+        view_pk,
+        view_sk,
+        ml_kem_ek,
+        ml_kem_dk,
+        x25519_pk,
+    } = payment_keys_from(
+        &derive_p_spend_wide(master_seed, net, p_slot),
+        &derive_p_view_wide(master_seed, net, p_slot),
+        &derive_p_kem_d_z(master_seed, net, p_slot),
+    )?;
 
     // --- Public identity hybrid (seed consumers) ---
     let account_sign_seed = derive_p_account_sign_seed(master_seed, net, p_slot);
@@ -792,6 +751,31 @@ pub fn derive_archival_p_identity_pk(
     let (hybrid_sign_pk, _hybrid_sign_sk) = build_hybrid(&account_sign_seed, &ml_dsa_seed)?;
     Ok(hybrid_sign_pk)
 }
+
+/// Derive a slot's intermediate under a row of [`ARCHIVAL_P_LABELS`], for the
+/// known-answer tests that pin the exit, control and release-key
+/// intermediates. Compiled only for this crate's tests and under the
+/// test-only `test-utils` feature, which no shipped binary enables:
+/// production takes the keys, never their seeds. The label is a family row,
+/// so a test cannot expand bytes that are not one.
+#[cfg(any(test, feature = "test-utils"))]
+#[must_use]
+pub fn derive_slot_intermediate_for_tests<const N: usize>(
+    master_seed: &[u8; MASTER_SEED_BYTES],
+    net: Network,
+    label: ArchivalPLabel<N>,
+    p_slot: u32,
+) -> Zeroizing<[u8; N]> {
+    p_expand(master_seed, net, label, p_slot)
+}
+
+#[path = "archival_p_slot.rs"]
+mod slot;
+
+pub use slot::{
+    derive_control_key, derive_exit_keys, derive_release_tx_key_seed, ControlPublicKey,
+    ControlSecretKey, ExitDestination, ExitKeys, ReleaseTxKeySeed,
+};
 
 #[cfg(test)]
 #[path = "archival_p_tests.rs"]

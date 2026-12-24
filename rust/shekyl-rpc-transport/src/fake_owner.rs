@@ -7,7 +7,7 @@
 //!
 //! A test that needs a daemon to answer with canned replies serves them on
 //! the owner's leg, the door a wallet on this computer uses (RT-15): a Unix
-//! socket bound through [`crate::listen::bind_owner_only_socket`], or on
+//! socket bound through [`shekyl_owner_socket::bind_owner_only_socket`], or on
 //! Windows the owner's pipe ([`shekyl_win_sec::OwnerOnlyPipeListener`]) and
 //! the rendezvous record that names it, as the daemon publishes them. The
 //! client dials it through [`LocalTarget::test_override`] and its own peer
@@ -477,7 +477,8 @@ fn detach(
 
 #[cfg(unix)]
 fn serve_at(socket: &Path, handler: Arc<Handler>) {
-    let bound = crate::listen::bind_owner_only_socket(socket).expect("the owner socket binds");
+    let bound =
+        shekyl_owner_socket::bind_owner_only_socket(socket).expect("the owner socket binds");
     let runtime = serving_runtime();
     // The bind is a non-blocking listener with no runtime of its own. It
     // registers with the reactor that serves it, the hand-off the daemon's

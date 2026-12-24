@@ -780,6 +780,18 @@ hash32! {
 }
 
 hash32! {
+    /// The hash a persona's bond post registers for its release's two
+    /// outputs (`STAKING_SERVICE.md` §7): a release is the registered one
+    /// when the hash of its outputs' amount-free parts equals this.
+    ///
+    /// A *name* for a value `shekyl-crypto-pq` computes
+    /// (`exit_outputs::exit_outputs_hash`); this crate holds the word,
+    /// because the bond record and the bond post carry it and neither can
+    /// take the crypto crate's graph. Public; full-hex `Debug`.
+    ExitOutputsHash
+}
+
+hash32! {
     /// The **view hash** of a closed archival shard — the visualization's
     /// seed (`V3_SHARD_VISUALIZATION.md`), ruled `SV-D1`
     /// (`SHARD_VIEW_FETCH.md`): a cSHAKE256 fold over the shard's archival

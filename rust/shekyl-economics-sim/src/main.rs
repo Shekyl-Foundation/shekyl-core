@@ -23,6 +23,7 @@ mod fee_horizon;
 mod fee_ladder;
 mod fee_model;
 mod fee_signal;
+mod goal6;
 mod growth_gate;
 mod growth_trace;
 mod honest_step;
@@ -69,6 +70,10 @@ use std::io::Write;
 /// Human-readable progress and summaries go to **stderr** via `eprintln!`.
 /// This lets callers do `cargo run -p shekyl-economics-sim > results.json`
 /// while still seeing progress on the terminal.
+///
+/// `--goal6` reads one full history. Select it with `--scenario=NAME`
+/// (baseline by default). `--miner-net` tests the alternative template.
+/// The long run is manual only.
 ///
 /// `--gate7` runs the gate-7 locked-supply re-pricing set
 /// (`STAKER_ARCHIVAL_SIM.md` §Iteration-5 scope) for the staking simulator to price.
@@ -132,6 +137,8 @@ const NAMED_RUNS: &[&str] = &[
     "--secret-draw-production",
     "--draw-capacity",
     "--gate7",
+    "--goal6",
+    "--miner-net",
     "--seed-spread",
     "--control-flat-fee",
     "--control-steady-traffic",
@@ -220,6 +227,23 @@ fn main() {
     // four runs (both zones, on standard traffic and on steady), so it
     // takes no other mode, no control flag and no spread.
     let argv: Vec<String> = std::env::args().skip(1).collect();
+    if argv.iter().any(|arg| arg == "--goal6") {
+        let (params, scenario) =
+            goal6::select(params, &argv).unwrap_or_else(|reason| refuse(&reason));
+        let (report, timing) = goal6::run(&params, &scenario, goal6::BudgetTargets::default())
+            .unwrap_or_else(|reason| refuse(&reason));
+        eprintln!("--goal6 {timing}");
+        let mut out = std::io::stdout().lock();
+        serde_json::to_writer(&mut out, &report).expect("write Goal 6 readings");
+        writeln!(out).expect("write failed");
+        return;
+    }
+    if argv
+        .iter()
+        .any(|arg| arg.starts_with("--scenario=") || arg == "--miner-net")
+    {
+        refuse("--scenario=NAME and --miner-net require --goal6");
+    }
     if argv.iter().any(|arg| arg == "--draw-capacity") {
         let report = draw_capacity::report(&params, &argv).unwrap_or_else(|reason| refuse(reason));
         println!("{report}");
@@ -717,6 +741,8 @@ mod tests {
                 "--secret-draw-production",
                 "--draw-capacity",
                 "--gate7",
+                "--goal6",
+                "--miner-net",
                 "--seed-spread",
                 "--control-flat-fee",
                 "--control-steady-traffic",
