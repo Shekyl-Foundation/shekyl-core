@@ -1,6 +1,6 @@
 # Link layer: cell layout and receive-state table (draft 4, 2026-12-22)
 
-**Status: OPEN — draft 4 (2026-12-22): the share is every startable command's cap and no longer a check, K counts every startable command, the deadlines are read at an N-th of the link's rate, and the lease (Rick, 2026-12-22). Amended 2026-12-24: a message's last cell may carry padding, which the receiver drops (§5, transition 12).** The cell codec (slice 1, as of 2026-12-07, #1654; [`LINK_LAYER_SLICE_1_BRIEF.md`](LINK_LAYER_SLICE_1_BRIEF.md)) and the receive side of §4 and §5 (slice 2, as of 2026-12-21) are built in `rust/shekyl-link`. The session reads and sends through both (slice 3, as of 2026-12-23). Every measured figure is provisional. It implements rulings `WSZ-0` to `WSZ-7` of [`WIRE_SIZE_SYSTEM.md`](WIRE_SIZE_SYSTEM.md) with their amendments and adds nothing to them. Draft 1 (2026-11-21) left eight points open; Rick ruled them on 2026-12-06 (§6). Read at dev `736a8eacc3`; the file and line citations are at that commit.
+**Status: OPEN — draft 4 (2026-12-22): the share is every startable command's cap and no longer a check, K counts every startable command, the deadlines are read at an N-th of the link's rate, and the lease (Rick, 2026-12-22). Amended 2026-12-24: a message's last cell may carry padding, which the receiver drops (§5, transition 12).** The cell codec (slice 1, as of 2026-12-07, #1654; [`LINK_LAYER_SLICE_1_BRIEF.md`](LINK_LAYER_SLICE_1_BRIEF.md)) and the receive side of §4 and §5 (slice 2, as of 2026-12-21) are built in `rust/shekyl-link`. The session reads and sends through both (slice 3, as of 2026-12-23). The send scheduler of §8 is built there too (slice 4, as of 2026-12-24). Every measured figure is provisional. It implements rulings `WSZ-0` to `WSZ-7` of [`WIRE_SIZE_SYSTEM.md`](WIRE_SIZE_SYSTEM.md) with their amendments and adds nothing to them. Draft 1 (2026-11-21) left eight points open; Rick ruled them on 2026-12-06 (§6). Read at dev `736a8eacc3`; the file and line citations are at that commit.
 
 Order of work is ruled (`WSZ-8`, Rick, 2026-11-21): #1489 lands as the interim bound; this design goes to the repo as a draft PR; the build follows in slices with provisional figures; the texture run on alpha.12 is the "before" reading; CPU and platform tests set the measured figures; the texture run is repeated on the new wire; the Noise flip follows on the final wire.
 
@@ -8,7 +8,7 @@ Order of work is ruled (`WSZ-8`, Rick, 2026-11-21): #1489 lands as the interim b
 
 - Levin's 29-byte header on every frame: an 8-byte signature, an 8-byte length, a response flag, command, return code, flag word and version (`rust/shekyl-levin/src/header.rs:92-105`, `BucketHead`).
 - The fragment mechanism: one buffer per session, no id (`rust/shekyl-levin/src/reader.rs`, `fragment.rs`).
-- Both packet limits and `SEND_QUEUE_BYTES`.
+- Both packet limits, and `SEND_QUEUE_BYTES`, which the send side's derived bound has replaced (§8).
 
 ## 2. The cell
 
@@ -133,9 +133,31 @@ Levin's caps are bare `u64` values compared with `min`, with `u64::MAX` standing
 - No value means "unlimited". Every command has a `Cap`; a chain-state cap is supplied, never defaulted.
 - A delivered message owns its `Charge`, and dropping it is the release (rule 118), so a charge cannot be leaked or released twice. `Charge` is not `Clone`, and only admission makes one.
 
-## 8. What is not here
+## 8. The send side
+
+Built in `rust/shekyl-link` (`sender.rs`, `pace.rs`) and driven by the session (`rust/shekyl-p2p-session/src/link.rs`), as of 2026-12-24. It implements `WSZ-7` with its 2026-12-24 amendment. Everything here is this node's policy as a sender; none of it is a wire rule, and §4 and §5 hold a peer to none of it.
+
+**What the scheduler is given.** A message reaches the `Sender` as an `Outgoing`: an id, whether it is a reply, the six header bytes and the payload. The scheduler writes the header and never reads it, so what a message is cannot move when its cells leave. It does no I/O and reads no clock; the session passes it the time.
+
+**One cell size.** Every cell is `SEND_CELL_LEN` bytes with its header (1,024, provisional). The opening cell carries the message header inside that length. A message's last cell is padded up to it with bytes the receiver drops (§5, transition 12). A dummy cell is the same length.
+
+**Turns.** Open messages take turns, one cell each, and a new message joins the round at its end. Cells are one size, so the turns are byte-fair.
+
+**Pace.** The next paced cell is due one cell's time after the last, at `START_RATE` × 2^(age ÷ `DOUBLING`) bytes a second on the wire (16 KiB a second and 1 s, both provisional). The age is the one state variable of a session and direction: it rises with the clock while a paced cell is held unsent, falls at the same speed while none is, and stops at `A_MAX`, which is derived (17 s at these figures). A scheduler that holds nothing keeps one cell's credit and no more, so a first cell leaves at once. There is no jitter.
+
+**Places.** The peer admits one unfinished message a command (transition 6), so the session gives each command this node may start `PLACES_A_COMMAND` (2) places: one message open, and one waiting, which joins the round when the first has left. Each reply command has as many places as a peer may have requests awaiting it. `SEND_ROOM` is their sum, counted from `LINK_COMMANDS`, and is all the scheduler holds.
+
+**A refusal.** A message with no place is refused to its caller, naming the command, and nothing closes. The owner holds it back or drops it; none treats the refusal as a closed session. Two sends are never refused for room: the session's own timed sync, whose place is a constant assertion, and a reply this node owes, because a request whose reply would have no place is not delivered to its owner until one has left. While it waits the session reads nothing more, as under the lease, and the receive clocks do not run.
+
+**Deadlines.** Each message has the total deadline a receiver would hold it to (§5, "Clocks"; `total_deadline`), from the instant it can first send: hand-over, or the instant the message it waited behind has left. A message has left when this node's transport has taken its last cell. One that has not left by its deadline closes the session as `SendStalled` (close kind 26). The clock stops while the connector's writer waits on this node's own upload limiter, and for nothing else.
+
+**Windows.** The stem carrier sends by windows. A window is `WINDOW_CELLS` (20) cells in one piece, `WINDOW_LEN` bytes: the next cells of the carried stem notice and dummy cells for the rest, or all dummies. It leaves at the carrier's tick, outside the turns and the pace, and does not count toward the age. A carried message holds its command's open place, and its deadline runs like any other's; a window of dummies has none. The carrier's own window length is checked against `WINDOW_LEN` at compile time (`Window::new`), and a stem notice at its cap takes 8 windows, which is the carrier's `MAX_FRAGMENTS`, also by constant assertion.
+
+**The connector's queue.** Behind the scheduler the connector holds one paced cell and one window for a session (`CONNECTOR_QUEUE`), the same on every session whether or not a carrier runs on it. The scheduler gives a cell only when the queue has room for it. A push that does not fit is refused and closes nothing.
+
+## 9. What is not here
 
 - Levin's deletion (the bucket reader and the seam harness on it), after the session on cells.
-- The send scheduler and its speed-up curve.
+- Filler on a quiet link (`CBS-E3`), and the measured confirmation of the scheduler's three figures (§8).
 - The measured figures: F, the piece size, and the link's floor rate and allowance the deadlines are read at. The share and N are not among them (§5, "Clocks"; §6, item 3).
 - The memory multiple of decoding, one per command (§6, item 4).

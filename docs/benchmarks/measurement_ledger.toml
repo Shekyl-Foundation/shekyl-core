@@ -2648,3 +2648,51 @@ compiler_independent_reason = "How many requests of one command this node keeps 
 carrier = "BA-T52. PROVISIONAL (Rick, 2026-12-22): one round for an honest announce (2009) and a one-block reorg announced beside the new tip. Past that the announced block is dropped and a body request fetches it. It counts in N, so a larger figure lengthens every deadline on the link, and BA-T52 runs with N = K + R messages open. Owner: the link layer."
 path_set = "link-deadlines"
 disposition = "floor"
+
+# The link layer's send scheduler (`LINK_LAYER_LAYOUT.md` §8; `WSZ-7`,
+# amended 2026-12-24): the length of every cell a node sends and the pace
+# they leave at. What a watcher reads on the wire sets these figures, not
+# this tree's code.
+
+[[path_set]]
+id = "link-send-pace"
+spec = [
+  "rust/shekyl-link/src/pace.rs",
+  "rust/shekyl-link/src/sender.rs",
+]
+
+[[constant]]
+name = "link_send_cell_len"
+defined_in = "rust/shekyl-link/src/pace.rs"
+needle = "pub const SEND_CELL_LEN: usize = 1024;"
+measured_by = ["BA-T56"]
+status = "unmeasured"
+compiler_built = false
+compiler_independent_reason = "The one length of every cell a node sends: chosen for what a watcher's window holds at the starting rate, which the texture run on the new wire reads. Not a time codegen sets."
+carrier = "BA-T56. PROVISIONAL (Rick, 2026-12-24, S1): 1,024 bytes with the header, a message's last cell padded up to it. At the starting rate a cell leaves every 62.5 ms, so a 0.1 s window holds one or two cells; the header is 0.7 % of it; it is twice the receiver's floor (NON_FINAL_BODY_FLOOR). The CPU and platform tests on the built layer confirm or move it (WSZ-8 step 5), and the after texture run judges it against the pass mark (CBS-E5). The carrier's window is 20 of these by a compile-time check, so the two move together. Owner: the link layer."
+path_set = "link-send-pace"
+disposition = "floor"
+
+[[constant]]
+name = "link_send_start_rate"
+defined_in = "rust/shekyl-link/src/pace.rs"
+needle = "pub const START_RATE: u64 = 16 * 1024;"
+measured_by = ["BA-T56"]
+status = "unmeasured"
+compiler_built = false
+compiler_independent_reason = "The bytes a second a link with no backlog sends at: chosen for the spread of a transaction a watcher sees and for how long a block takes a hop. Not a time codegen sets."
+carrier = "BA-T56. PROVISIONAL (Rick, 2026-12-24, S2): 16 KiB a second on the wire, twice LINK_FLOOR_RATE, which a constant assertion holds it at or above in wire bytes and in the declared bytes a receiver's deadlines count. A typical transaction of about 17 kB leaves in about a second. The after texture run and CBS-E5 judge it. The per-hop delay of a block announcement on the multi-node rig (Rick, 2026-12-24, T.3) can move it before the fleet run, by ruling on those figures. Owner: the link layer."
+path_set = "link-send-pace"
+disposition = "floor"
+
+[[constant]]
+name = "link_send_doubling_s"
+defined_in = "rust/shekyl-link/src/pace.rs"
+needle = "pub const DOUBLING: Duration = Duration::from_secs(1);"
+measured_by = ["BA-T56"]
+status = "unmeasured"
+compiler_built = false
+compiler_independent_reason = "How long a backlog takes to double the send rate: chosen for how fast a block or a sync reply leaves and what the rise looks like to a watcher. Not a time codegen sets."
+carrier = "BA-T56. PROVISIONAL (Rick, 2026-12-24, S2): 1 s. The rate is START_RATE doubled each second of the backlog's age, to A_MAX, which is derived from these two figures (17 s, where the rate passes 10 Gbit/s). The after texture run and CBS-E5 judge it, and the block announcement's per-hop delay (T.3) can move it before the fleet run. Owner: the link layer."
+path_set = "link-send-pace"
+disposition = "floor"

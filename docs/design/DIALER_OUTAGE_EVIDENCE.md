@@ -63,7 +63,7 @@ enum Retry { Final, Again, AgainInsideWindow }
 enum Reached { NoStream, StreamOpened }
 
 struct DialEnd { failure: DialFailure, cause: CloseCause }
-enum StreamEnd { PeerClosed, IoError, SendQueueFull }
+enum StreamEnd { PeerClosed, IoError }
 ```
 
 - **Misbehaviour** is built only by `DialFailure::refused_by_peer(connector, reached)`, which reads the connector's `destination_authenticated` declaration and is always `Final`. On a connector that does not authenticate the destination it cannot return it, so clearnet can never prove misbehaviour by type.

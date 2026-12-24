@@ -1,8 +1,8 @@
 # Round 0: cover by shape — 2026-11-19
 
-**Status: OPEN — Round 0 (Rick). The direction in §2 was ruled on 2026-11-19, and `CBS-E1` and `CBS-E4` on 2026-11-20; `CBS-E2`, `CBS-E3` and `CBS-E5`–`CBS-E7` in §6 are open. Last ruling recorded: 2026-11-20.** Nothing here is built. Read at two commits of this repository: `88864d06`, the head of PR #1431's branch on 2026-11-19, and `d86ef32f` on `dev`; the file and line citations in §3 are at those commits unless an item names another. This is a second approach to wire-observer cover, beside the volume build of #1431, which is held and then closed unmerged, its branch kept (`CBS-E4`).
+**Status: OPEN — Round 0 (Rick). The direction in §2 was ruled on 2026-11-19, and `CBS-E1` and `CBS-E4` on 2026-11-20; `CBS-E7` was closed on 2026-12-24; `CBS-E2`, `CBS-E3`, `CBS-E5` and `CBS-E6` in §6 are open. Last ruling recorded: 2026-12-24 (the send scheduler's rulings beside `CBS-E5`).** The pieces and the pace of §4 are built as the link layer's send scheduler ([`WIRE_SIZE_SYSTEM.md`](WIRE_SIZE_SYSTEM.md), `WSZ-7`, amended 2026-12-24); the carrier of the volume build is still in the tree (`CBS-E5`, the carrier's revisit). Read at two commits of this repository: `88864d06`, the head of PR #1431's branch on 2026-11-19, and `d86ef32f` on `dev`; the file and line citations in §3 are at those commits unless an item names another. This is a second approach to wire-observer cover, beside the volume build of #1431, which is held and then closed unmerged, its branch kept (`CBS-E4`).
 
-**Identifier family:** `CBS-`, registered at birth (rule 194) in [`IMPLEMENTATION_INDEX.md`](IMPLEMENTATION_INDEX.md) §2. `CBS-R1`–`CBS-R6` are the rulings of §2; `CBS-E1`–`CBS-E7` are the decisions of §6, of which `CBS-E1` and `CBS-E4` are ruled and `CBS-E2`, `CBS-E3` and `CBS-E5`–`CBS-E7` are open.
+**Identifier family:** `CBS-`, registered at birth (rule 194) in [`IMPLEMENTATION_INDEX.md`](IMPLEMENTATION_INDEX.md) §2. `CBS-R1`–`CBS-R6` are the rulings of §2; `CBS-E1`–`CBS-E7` are the decisions of §6, of which `CBS-E1` and `CBS-E4` are ruled, `CBS-E7` is closed, and `CBS-E2`, `CBS-E3`, `CBS-E5` and `CBS-E6` are open.
 
 ## 1. The idea (Rick)
 
@@ -53,7 +53,7 @@ Rick: "If a transaction (or part of one) is indistinguishable from the rest of t
 - Its cost was fixed and its benefit unmeasured.
 - It coupled cover rate to stem delay, and stem delay to the embargo.
 
-## 6. Decisions — `CBS-E1` and `CBS-E4` RULED 2026-11-20; `CBS-E2`, `CBS-E3`, `CBS-E5`–`CBS-E7` OPEN
+## 6. Decisions — `CBS-E1` and `CBS-E4` RULED 2026-11-20; `CBS-E7` CLOSED 2026-12-24; `CBS-E2`, `CBS-E3`, `CBS-E5`, `CBS-E6` OPEN
 
 ### `CBS-E1` — measure the texture first — RULED 2026-11-20 (Rick): from outside the daemon
 
@@ -127,11 +127,20 @@ What was read for it stands as fact (dev `ac63d95d`):
 
 - **Recommendation.** TRC-1's own-against-other test, per connector, at 0.1 s, 1 s and 10 s, on a node with no Tor relay. Thresholds to be ruled. The keep-or-drop draft is revised to match.
 
+Ruled beside it with the send scheduler (Rick, 2026-12-24; `WSZ-7`, amended 2026-12-24). Each is judged by the "after" texture run, on the new wire:
+
+- **What the run judges.** The scheduler's three provisional figures: the cell length (`SEND_CELL_LEN`), the starting rate (`START_RATE`) and the doubling time (`DOUBLING`). Every cell a node sends is one length, a message's last included, so no short cell marks where a message ends.
+- **Jitter: none, with a reopening criterion.** Rick: "I'd like to avoid jitter by having a natural cadence that does the job, so agree, add jitter only if necessary AND it actually provides value." Every message on a session is a train of equal pieces, blocks and sync included, so a train by itself is not a transaction's mark. Jitter is reopened only when both hold: this test still separates sends from other traffic on spacing, and a measured trial shows jitter removes that separation.
+- **The carrier: kept, marked for revisit.** Rick: "For now, I'm likely to say keep it but mark it as something we need to revisit if it is no longer providing value." The stem carrier of the volume build keeps its timing and its length on covered links; its window is 20 cells of the send length in one piece ([`DAEMON_RELAY_PRIVACY.md`](DAEMON_RELAY_PRIVACY.md) §42). The "after" run includes a reading on encrypted clearnet with the carrier off. If shaped traffic passes this test without it, the carrier and its lane code are removed whole: `noise_queue`, the lane, the waiting queue, turns by source and the rebind grace. If it fails, the carrier stays, and the failure is read before anything is added.
+- **Block propagation time.** Blocks have no exemption from the pace: an unpaced class would mark itself, and blocks would stop covering transactions. A block announcement on an idle link starts at the starting rate, and more orphaned blocks help a miner who withholds, so the delay is a security question. The per-hop delay from an announcement's hand-over to its delivery at the next node, for a typical compact block and for the largest the caps allow, on an idle link and on a busy one, is measured on the multi-node rig and reported with link layer slice 4, beside the same reading before the scheduler. If it is material, `START_RATE` or `DOUBLING` moves before the fleet run, by Rick's ruling on those figures. Block propagation time is on the "after" run's list, with a pass mark Rick sets when he has the rig's figures.
+
 ### `CBS-E6` — large transactions — OPEN
 
 - A 97 KB transaction is about six times the modal one. Under this design it is simply more pieces over a longer spread. Whether that spread is itself a mark depends on `CBS-E1`'s numbers.
 
-### `CBS-E7` — one fragmented message at a time per session — OPEN
+### `CBS-E7` — one fragmented message at a time per session — CLOSED 2026-12-24, by cells and turns
+
+- **Closed.** Both options are built, in the link layer. Every cell carries its message's id, so messages interleave on a session: open messages take turns, a cell each, one unfinished message a command ([`LINK_LAYER_LAYOUT.md`](LINK_LAYER_LAYOUT.md) §5 and §8). The pace rises with the age of the link's own backlog ([`WIRE_SIZE_SYSTEM.md`](WIRE_SIZE_SYSTEM.md), `WSZ-7`, amended 2026-12-24). A link is not held to one transaction a spread. Whether the dependence of the pace on load is readable is `CBS-E5`'s to judge. What was weighed:
 
 - **Problem.** Two fragmented messages cannot interleave on a session (§3 item 12). If every transaction is spread over about a second, a link carries about one transaction a second each way. That is about five times the design load, but it is a ceiling, and `CBS-R4` rules against slowing the network.
 - **Options.** (a) Fragments carry a message identifier, so trains interleave. (b) The pace shortens as the queue grows: a busy link does not need the spread, because its own traffic is the cover.
@@ -144,7 +153,7 @@ What was read for it stands as fact (dev `ac63d95d`):
 | Lump size at 100 ms (TRC-1) | 14 KB in one slot | Closed if no slot holds more than an ordinary message. To be measured. |
 | Busier second | More bytes in a second than usual | Reduced: over 1 % of ordinary seconds already carry as much. Open on quiet links (`CBS-E3`). |
 | Swell out of silence | The originator sends before it receives | Reduced to the "busier second" case. |
-| Train of pieces | Regular spacing of equal pieces | Open: the pace must be irregular and the sizes ordinary, or the train is the new lump (`CBS-E1`). |
+| Train of pieces | Regular spacing of equal pieces | Open, for `CBS-E5` to judge: every message is a train of equal cells at one pace, blocks and sync included, and there is no jitter unless the test shows it is needed and that it works. |
 | Stem link marked | Steady traffic on two links | Closed: nothing is steady. |
 | Successor learns its role | Dummy windows arriving | Closed: nothing is sent unless a stem is. |
 | Watcher on two nodes | Compares both ends of a link | Unchanged. Stated limit; Dandelion++ does not claim it either. |

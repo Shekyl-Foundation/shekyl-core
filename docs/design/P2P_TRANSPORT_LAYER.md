@@ -2022,6 +2022,22 @@ exception to the other (Rick, 2026-12-23); `route::refused_end`
 (`rust/shekyl-p2p-session/src/route.rs`) chooses between them.
 `SessionRefused` is again the one kind in the session-refusal class.
 
+**Amended 2026-12-24 (the send scheduler, `WIRE_SIZE_SYSTEM.md` `WSZ-7`,
+amended that day).** Kind 13 (`SendQueueFull`) is retired and its number is
+not given out again. A send that does not fit is refused to its caller and
+closes nothing: a session's room in the connector's queue is one paced cell
+and one carrier window (`shekyl-capped-stream`, `QueueRoom`), the link
+layer's send scheduler gives the queue a cell only when it has room, and a
+push that does not fit returns `PushError::Full` with the connection open.
+`StreamEnd` is `PeerClosed` and `IoError`. Every sentence of this document
+that has a full queue close the connection with `SendQueueFull` (D4, D12,
+and the table above) reads with this amendment. `SendStalled` (26) is
+added, in the third row: a message this node was sending had not fully
+left within the total deadline a receiver would hold it to (`WSZ-5`), so
+the peer takes bytes more slowly than the slowest honest link. It is how a
+peer that stops reading is now cut. Its dial failure is uncertain, to be
+tried again inside the window, with the stream opened.
+
 This table is a requirement of the transport layer. It is not implemented
 on the pipe. A failure an operator can act on is one of these values
 (rule 82), not a generic drop. On the overlays that is

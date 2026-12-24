@@ -9318,6 +9318,56 @@ holding one unfinished stem notice at most.
 The code and its tests are `rust/shekyl-relay/src/noise_queue/` (the
 lanes) and `rust/shekyl-relay/src/graph/embargo.rs` (the wait).
 
+### 42.8 A window is twenty cells in one piece, and the carrier is marked for revisit (Rick, 2026-12-24)
+
+Link layer slice 4 sends everything through one send scheduler
+([`WIRE_SIZE_SYSTEM.md`](WIRE_SIZE_SYSTEM.md), `WSZ-7`, amended
+2026-12-24). Rick, on the carrier: "For now, I'm likely to say keep it
+but mark it as something we need to revisit if it is no longer providing
+value."
+
+1. **Kept, with its timing and its length.** The cadence and
+   `carrier::WINDOW_BYTES` (20,480 B) stand.
+2. **A window is 20 cells of the send length.** Every cell a node sends
+   is `SEND_CELL_LEN` (1,024 B, provisional), so a window is exactly
+   `WINDOW_CELLS` of them: the next cells of the stem notice, its last
+   cell padded, and dummy cells for the rest. A window of dummies and a
+   window that carries a stem are the same length and the same count of
+   cells.
+3. **One indivisible emission at the carrier's tick.** The scheduler
+   hands a window to the connector in one piece, ahead of paced cells and
+   outside the turns. It does not count toward the age the pace reads:
+   the carrier's pacer and the scheduler's are independent. The
+   connector holds room for one window beside one paced cell on every
+   session, covered or not.
+4. **No gap a dummy cannot fill.** With one cell length a window is
+   always a whole number of cells, so the two cutting rules that dealt
+   with a remainder too short for a dummy, and the extra window it could
+   cost, are gone with the module that held them. A stem notice of any
+   length within its cap takes the windows its cells need and no more: 8
+   at the cap (`LONGEST_RUN`, which is `carrier::MAX_FRAGMENTS`).
+5. **Held at compile time.** The carrier's window is built from
+   `carrier::WINDOW_BYTES` through `shekyl_link::Window::new`, which
+   takes only a length of exactly `WINDOW_CELLS` send cells, so a change
+   to the cell's length or the window's does not build until both agree.
+6. **A window the session refuses** is sent again at the next tick, as in
+   §42.6. A refusal closes nothing.
+7. **The stem notice has a send deadline.** It is the deadline a receiver
+   would hold the message to, and the notice's windows are pieces of it.
+   A session whose notice has not left by then closes, and the stem
+   waits in the zone like any stem that was not sent (§12.12). A window
+   of dummies is not a message and has no deadline.
+8. **Marked for revisit.** The "after" texture run reads encrypted
+   clearnet with the carrier off. If shaped traffic passes `CBS-E5`'s
+   test without it, the carrier and its lane code are removed whole:
+   `noise_queue`, the lane, the waiting queue, turns by source and the
+   rebind grace. If it fails, the carrier stays, and the failure is read
+   before anything is added. The record is
+   [`COVER_BY_SHAPE.md`](COVER_BY_SHAPE.md), `CBS-E5`.
+
+The code and its tests are `rust/shekyl-link/src/sender.rs` (the window)
+and `rust/shekyl-relay/src/noise_queue/` (the lanes).
+
 ## 43. Three corrections the configuration-B deletion forces on the F-7 unit
 
 **2026-08-01, maintainer review of the deletion.**

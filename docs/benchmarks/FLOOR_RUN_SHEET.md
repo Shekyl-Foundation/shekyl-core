@@ -418,3 +418,20 @@ and does not set them.
 | `link_requests_in_flight_bodies` | whether a node syncing from one peer sits idle between body spans (2013) |
 | `link_requests_in_flight_bundle_bodies` | whether four bundle body requests (2016) cover the blocks that wait on one session |
 | `link_requests_in_flight_compact_missing_tx` | whether two missing-transaction requests (2009) cover an honest announce and a one-block reorg |
+
+## 17. The send scheduler's figures (`BA-T56`)
+
+**Instrument.** Not built. It is the texture run repeated on the new wire
+(`WSZ-8` step 6): a watcher's own-against-other test on each connector at
+0.1 s, 1 s and 10 s (`CBS-E5`), with the CPU and platform tests of one
+cell length on the built layer (`WSZ-8` step 5). The scheduler is
+`LINK_LAYER_LAYOUT.md` §8.
+
+**Preconditions.** Every node of the run sends through the send scheduler
+(`WSZ-7`, amended 2026-12-24).
+
+| Constant | What the session reads |
+| --- | --- |
+| `link_send_cell_len` | what a watcher's window holds at one cell length, and what a cell of that length costs to send and read |
+| `link_send_start_rate` | whether a send on a link with no backlog stands out, and how long a block announcement takes a hop |
+| `link_send_doubling_s` | whether the rise of the rate with a backlog is readable, and how long a block or a sync reply takes to leave |

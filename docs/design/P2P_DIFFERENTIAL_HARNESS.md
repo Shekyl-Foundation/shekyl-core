@@ -27,8 +27,10 @@ request is the named consumer.
 
 Seed 32 is the one divergence the transcript can see. After the
 handshake response the host queues one byte past the seam send
-queue (64 KiB). The seam refuses that buffer (`SendQueueFull`) and
-the epee host accepts it. `compare` names that `host-sent` /
+queue (64 KiB). The seam's queue refuses that buffer
+(`PushError::Full`) and closes nothing; the seam host then discards
+what it holds and closes, which is the script's end for the peer. The
+epee host accepts it. `compare` names that `host-sent` /
 `peer-recv` suffix `byte-bounds` only when both sides still start
 with the script's handshake response. A difference inside that
 prefix is a parity finding. The handshake the peer wrote still has
