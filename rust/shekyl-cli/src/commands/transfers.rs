@@ -320,11 +320,11 @@ fn print_transfer_row(t: &Value) {
             unspendable_reason_text(reason)
         );
     }
-    // A send that ended without reaching the chain says so beside its row:
-    // the state word alone does not tell the user that the payment is over
-    // and was not made (rule 82).
+    // An outgoing send whose state word does not say what the user should
+    // do prints that beside the row: a send that ended unpaid, and a send
+    // the wallet can no longer judge (rule 82).
     if direction == "OUTGOING" {
-        if let Some(text) = ended_send_text(state) {
+        if let Some(text) = outgoing_outcome_text(state) {
             crate::out_line!("{:<10} {text}", "");
         }
     }
@@ -351,7 +351,7 @@ fn print_transfer_row(t: &Value) {
 /// from above those coins, a reorg that removed them). It never says the
 /// recipient was not paid or to send again: a user told that may pay
 /// twice.
-pub(crate) fn ended_send_text(state: &str) -> Option<&'static str> {
+pub(crate) fn outgoing_outcome_text(state: &str) -> Option<&'static str> {
     match state {
         "DROPPED" => Some(
             "this send never reached the chain and now never will. The recipient was not \
@@ -812,9 +812,10 @@ mod tests {
     /// four lost sends showed (shekyl-dev #46).
     #[test]
     fn a_send_that_ended_unmined_says_it_is_over_and_unpaid() {
-        use super::ended_send_text;
+        use super::outgoing_outcome_text;
         for state in ["DROPPED", "FAILED"] {
-            let text = ended_send_text(state).unwrap_or_else(|| panic!("{state} says nothing"));
+            let text =
+                outgoing_outcome_text(state).unwrap_or_else(|| panic!("{state} says nothing"));
             for part in [
                 "never reached the chain",
                 "recipient was not paid",
@@ -825,7 +826,7 @@ mod tests {
             }
         }
         for state in ["PENDING", "CONFIRMED", "SPENT", "UNSPENDABLE", "ABANDONED"] {
-            assert_eq!(ended_send_text(state), None, "{state}");
+            assert_eq!(outgoing_outcome_text(state), None, "{state}");
         }
     }
 
@@ -834,8 +835,8 @@ mod tests {
     /// `DROPPED` text, and a user who follows it pays twice.
     #[test]
     fn a_send_out_of_view_says_to_ask_the_recipient_first() {
-        use super::ended_send_text;
-        let text = ended_send_text("UNWATCHED").expect("UNWATCHED says");
+        use super::outgoing_outcome_text;
+        let text = outgoing_outcome_text("UNWATCHED").expect("UNWATCHED says");
         for part in [
             "cannot tell whether the send reached the chain",
             "may have paid the recipient",

@@ -30,10 +30,12 @@
 //! [`SendState`] is **append-only**: variants are never removed, renamed,
 //! or reordered — new states (the A4 clause-(2) `ExportedUnsigned`) are
 //! appended after the last variant, so old files read forward with no
-//! encoding migration. The discriminant-stability KAT below pins this;
-//! treat a KAT failure as a broken promise, not a snapshot to refresh.
-//! (`Abandoned` was the first such append, PR-SJ-3; `OutOfView` the
-//! second.)
+//! encoding migration. The discriminant-stability KAT in the tests pins
+//! this; treat a KAT failure as a broken promise, not a snapshot to
+//! refresh. (`Abandoned` was the first such append, PR-SJ-3; `OutOfView`
+//! the second. Version 10 gave `OutOfView` its [`WatchOrigin`] rather
+//! than appending a seventh state: the wire of either origin is the same,
+//! and the origin is where the row returns.)
 
 use std::collections::BTreeMap;
 
@@ -43,6 +45,12 @@ use shekyl_types::{BlockCount, BlockHeight};
 
 use crate::group_payee::{GroupFingerprint, StoredGroupAddress};
 use crate::pending_post_block::end_date;
+
+#[path = "send_state.rs"]
+mod send_state;
+
+pub(crate) use send_state::CoinsReturn;
+pub use send_state::{AbandonEdge, SendState, WatchOrigin};
 
 /// Current send-journal block schema version.
 ///
@@ -81,12 +89,15 @@ use crate::pending_post_block::end_date;
 /// own chain ([`SendEndRule`]), and that date is keyed on this height,
 /// never on the dispatch height. Strict-equality gating, pre-genesis, no
 /// migration: a version-7 wallet is restored from its seed.
-/// Version `9` (2026-12-23): appends [`SendState::OutOfView`], the state
-/// of a send none of whose coins the wallet's ledger holds any more. The
-/// append is encoding-additive (the discriminant KAT pins every
-/// earlier encoding). Strict-equality gating, pre-genesis, no migration:
-/// a version-8 wallet is restored from its seed.
-pub const SEND_JOURNAL_BLOCK_VERSION: u32 = 9;
+/// Version `9` (2026-12-23): appended unit `OutOfView`. That encoding
+/// (`&[5]`) was replaced before any release by version `10` and is not a
+/// file this build reads.
+/// Version `10` (2026-12-23): [`SendState::OutOfView`] carries a
+/// [`WatchOrigin`], so a send whose coins left view returns to the state
+/// it left when a later scan sees them. Discriminant 5 is unchanged; the
+/// origin byte follows it. Strict-equality gating, pre-genesis, no
+/// migration: a version-8 wallet is restored from its seed.
+pub const SEND_JOURNAL_BLOCK_VERSION: u32 = 10;
 
 /// The wallet's own outputs that must not be spent again yet, keyed by
 /// `global_output_index`: for each, a transaction spending it is already
@@ -264,147 +275,6 @@ pub struct SendInputRef {
     pub amount: u64,
 }
 
-/// Lifecycle state of a recorded send.
-///
-/// **Append-only** (see module docs): `ExportedUnsigned` (A4 reopen)
-/// appends after the current tail.
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, postcard_schema::Schema)]
-pub enum SendState {
-    /// Dispatched to the daemon; not yet observed on chain. The F14
-    /// lock exists iff [`SendRecord::lock_baseline`] is `Some`.
-    Dispatched,
-    /// Refresh observed the spend on chain at `height`
-    /// (refresh-authoritative — never set from a daemon verdict, C3).
-    Confirmed {
-        /// Height the spend was observed at.
-        height: BlockHeight,
-    },
-    /// The daemon definitively refused the dispatch (terminal verdict);
-    /// the tx never relayed (single-egress). Kept as failed-send
-    /// history (rule 82).
-    TerminalRejected,
-    /// The F14 locks were released without a confirmation, on evidence
-    /// that the send cannot confirm: the tx is presumed dead. Every entry
-    /// is [`SendJournalBlock::mark_presumed_dead`]: the watchdog's
-    /// terminal refusal of the bytes offered again, the reconciler's
-    /// release when another transaction spent a carried input
-    /// ([`crate::WalletLedger::reconcile_send_journal`] step 3), and the
-    /// end step once the send's end date is final. A send the wallet has
-    /// no evidence about is [`Self::OutOfView`], never this.
-    /// **Display state** (P3-1/P3-4): keys and the I-2 reference are
-    /// retained; a late confirmation flips this to [`Self::Confirmed`]
-    /// loudly.
-    PresumedDead,
-    /// The user abandoned the send (`abandon_tx`, P3-4). Terminal for
-    /// the display machine, with two deliberate non-terminal edges:
-    /// a late confirmation still flips this to [`Self::Confirmed`]
-    /// loudly (the reconciler's confirm edge — un-abandoned rather
-    /// than staying wrong), and carried input locks stay re-derivable
-    /// across a rescan wipe while [`SendRecord::lock_baseline`] is
-    /// `Some` (P3-1: an abandoned-but-still-landable send keeps its
-    /// self-link defence). Keys are retained (C2); after
-    /// [`crate::WalletLedger::abandon_send`] migrates the
-    /// `pending_tx_hashes` entry, this row **is** the I-2 live
-    /// reference for the retained tx secret.
-    Abandoned,
-    /// The wallet stopped watching the send with no evidence either way
-    /// (Rick, 2026-12-23). The ledger holds none of the coins the send
-    /// carried: a rescan began above the blocks that funded them, or a
-    /// reorg removed those blocks and the chain since has not returned
-    /// them. The wallet cannot match their key images, so it cannot see
-    /// whether the send was mined. One entry,
-    /// [`SendJournalBlock::mark_out_of_view`], from the reconciler's
-    /// step 3 ([`crate::WalletLedger::reconcile_send_journal`]).
-    ///
-    /// Not [`Self::PresumedDead`]: that state is evidence the send cannot
-    /// confirm, and this one is the absence of evidence. A user told such
-    /// a send never reached the chain may pay the recipient twice.
-    ///
-    /// The row locks nothing (the coins are not in the ledger) and keeps
-    /// its keys and I-2 reference. A confirmation the scan later sees
-    /// still flips it to [`Self::Confirmed`].
-    OutOfView,
-}
-
-impl SendState {
-    /// Whether a journal row in this state is itself an I-2 live
-    /// reference for a retained `tx_keys` entry (P3-4): after
-    /// `abandon_send` migrates the pending set, the journal row is what
-    /// keeps the secret from being collected as an orphan.
-    ///
-    /// Distinct from [`Self::locks_carried_inputs`]: `PresumedDead` and
-    /// `OutOfView` still hold retention (keys / I-2) but never lock
-    /// inputs — their baseline was cleared by the release.
-    #[must_use]
-    pub const fn holds_tx_key_retention(self) -> bool {
-        match self {
-            Self::Dispatched | Self::PresumedDead | Self::Abandoned | Self::OutOfView => true,
-            Self::Confirmed { .. } | Self::TerminalRejected => false,
-        }
-    }
-
-    /// Whether a row in this state locks the inputs it carried, given a
-    /// stamped `lock_baseline` — i.e. whether its spend is still on the
-    /// wire and unsettled, so re-selecting those inputs would build a
-    /// same-key-image second transaction
-    /// ([`InFlightSpendLocks`]). P3-1's set: non-terminal-or-abandoned,
-    /// minus states that have deliberately released.
-    #[must_use]
-    pub const fn locks_carried_inputs(self) -> bool {
-        match self {
-            Self::Dispatched | Self::Abandoned => true,
-            Self::Confirmed { .. }
-            | Self::TerminalRejected
-            | Self::PresumedDead
-            | Self::OutOfView => false,
-        }
-    }
-
-    /// Whether the user-authored abandon edge may fire from this state
-    /// (`Dispatched | PresumedDead | OutOfView → Abandoned`).
-    #[must_use]
-    pub const fn is_abandonable(self) -> bool {
-        match self {
-            Self::Dispatched | Self::PresumedDead | Self::OutOfView => true,
-            Self::Confirmed { .. } | Self::TerminalRejected | Self::Abandoned => false,
-        }
-    }
-}
-
-/// Result of the user-authored abandon edge (`WALLET_SEND_RECORD.md`
-/// P3-4 / SJ-DQ-8) on one journal row.
-///
-/// The edge is `Dispatched | PresumedDead → Abandoned`; everything else
-/// is named rather than collapsed, because each shape is a different
-/// user-facing answer (rule 82).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AbandonEdge {
-    /// The edge applied. `previous` is the state before the edge. `locked`
-    /// reports whether the edge placed a baseline on a send still in its
-    /// round trip. The fail-closed undo is the pre-image
-    /// [`crate::AbandonSend`] carries: the end step may also have released
-    /// this row and every other send whose end date is already final, and
-    /// this pair does not name those rows.
-    Applied {
-        /// State the row held before the edge.
-        previous: SendState,
-        /// Whether the edge locked a send still in its round trip at its
-        /// dispatch height ([`SendJournalBlock::mark_abandoned`]).
-        locked: bool,
-    },
-    /// The row is already `Abandoned` — idempotent no-op (SJ-DQ-8).
-    AlreadyAbandoned,
-    /// No journal row exists for this txid.
-    NotFound,
-    /// The row's state forbids abandoning: `Confirmed` is on chain and
-    /// `TerminalRejected` was never relayed — neither has anything left
-    /// to give up on.
-    Forbidden {
-        /// The state that refused the edge.
-        state: SendState,
-    },
-}
-
 /// One recorded send, keyed by canonical txid in
 /// [`SendJournalBlock::rows`].
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, postcard_schema::Schema)]
@@ -549,6 +419,51 @@ impl SendEndRule {
     #[must_use]
     pub const fn ends_at(self, reference_height: BlockHeight) -> BlockHeight {
         end_date(reference_height, self.max_age).saturating_add(self.max_reorg_depth)
+    }
+}
+
+/// Why a locking row is leaving the held projection. One transition,
+/// [`release_row`], so the two public names cannot drift.
+enum Release {
+    /// Evidence the send cannot confirm.
+    PresumedDead,
+    /// The ledger holds none of the carried inputs.
+    OutOfView,
+}
+
+/// Leave the locking set. `Abandoned` plus evidence keeps the user's
+/// state and only clears the baseline. `Abandoned` plus no evidence
+/// stores the decision as [`WatchOrigin::Abandoned`]. A row that already
+/// has an answer, including one already out of view, does not move:
+/// evidence about unseen coins is applied when they are visible again.
+fn release_row(row: &mut SendRecord, release: Release) {
+    match (row.state, release) {
+        (SendState::Dispatched, Release::PresumedDead) => {
+            row.state = SendState::PresumedDead;
+            row.lock_baseline = None;
+        }
+        (SendState::Dispatched, Release::OutOfView) => {
+            row.state = SendState::OutOfView {
+                origin: WatchOrigin::Dispatched,
+            };
+            row.lock_baseline = None;
+        }
+        (SendState::Abandoned, Release::PresumedDead) => {
+            row.lock_baseline = None;
+        }
+        (SendState::Abandoned, Release::OutOfView) => {
+            row.state = SendState::OutOfView {
+                origin: WatchOrigin::Abandoned,
+            };
+            row.lock_baseline = None;
+        }
+        (
+            SendState::Confirmed { .. }
+            | SendState::TerminalRejected
+            | SendState::PresumedDead
+            | SendState::OutOfView { .. },
+            Release::PresumedDead | Release::OutOfView,
+        ) => {}
     }
 }
 
@@ -794,9 +709,8 @@ impl SendJournalBlock {
     /// confirmed less than `reorg_margin` blocks deep, since a reorg past
     /// its block returns it to `Dispatched` ([`crate::WalletLedger::reconcile_send_journal`]).
     /// `TerminalRejected` and `PresumedDead` rows have a definite answer
-    /// and drop them. An `OutOfView` row has no answer, and drops them
-    /// because nothing offers its bytes again: it is out of the held
-    /// projection, and a resend refuses a send that is not held.
+    /// and drop them. An `OutOfView` row keeps them: the coins can return,
+    /// and the row then re-enters the machine that offers those bytes.
     ///
     /// The rule reads the row's state, never membership of a projection:
     /// a dispatched row has no baseline until its verdict lands, and a
@@ -809,13 +723,11 @@ impl SendJournalBlock {
                 continue;
             }
             let settled = match row.state {
-                SendState::Dispatched | SendState::Abandoned => false,
+                SendState::Dispatched | SendState::Abandoned | SendState::OutOfView { .. } => false,
                 SendState::Confirmed { height } => {
                     synced.to_raw().saturating_sub(height.to_raw()) >= reorg_margin
                 }
-                SendState::TerminalRejected | SendState::PresumedDead | SendState::OutOfView => {
-                    true
-                }
+                SendState::TerminalRejected | SendState::PresumedDead => true,
             };
             if settled {
                 row.tx_bytes = None;
@@ -878,56 +790,73 @@ impl SendJournalBlock {
     /// abandoned-from-`Dispatched` row's carried input locks, and
     /// without this arm the derivation (P3-1's
     /// non-terminal-or-abandoned set) would keep re-placing locks the
-    /// release just cleared. No-op for every other state.
+    /// release just cleared. No-op for every other state, including
+    /// `OutOfView`: evidence about coins the wallet cannot see is
+    /// [`Self::note_inputs_visible`]'s, on the scan that sees them.
     pub fn mark_presumed_dead(&mut self, txid: &[u8; 32]) {
         if let Some(row) = self.rows.get_mut(txid) {
-            match row.state {
-                SendState::Dispatched => {
-                    row.state = SendState::PresumedDead;
-                    row.lock_baseline = None;
-                }
-                SendState::Abandoned => {
-                    row.lock_baseline = None;
-                }
-                SendState::Confirmed { .. }
-                | SendState::TerminalRejected
-                | SendState::PresumedDead
-                | SendState::OutOfView => {}
-            }
+            release_row(row, Release::PresumedDead);
         }
     }
 
     /// Stop watching a send whose carried inputs are all out of the
-    /// wallet's view: `Dispatched → OutOfView`, and the baseline clears,
-    /// since the ledger holds no coin to lock. One caller, the
+    /// wallet's view. `Dispatched` becomes `OutOfView { Dispatched }` and
+    /// `Abandoned` becomes `OutOfView { Abandoned }`: the user's decision
+    /// is the origin, and the wire of either is unwatched. The baseline
+    /// clears, since the ledger holds no coin to lock. One caller, the
     /// reconciler's step 3 ([`crate::WalletLedger::reconcile_send_journal`]).
     /// It is not evidence about the send, so the row never becomes
-    /// [`SendState::PresumedDead`] here.
-    ///
-    /// An `Abandoned` row keeps its user-authored state and loses its
-    /// baseline, as in [`Self::mark_presumed_dead`]. No-op for every
-    /// other state.
+    /// [`SendState::PresumedDead`] here. No-op for every other state,
+    /// including a row already out of view.
     pub fn mark_out_of_view(&mut self, txid: &[u8; 32]) {
         if let Some(row) = self.rows.get_mut(txid) {
-            match row.state {
-                SendState::Dispatched => {
-                    row.state = SendState::OutOfView;
-                    row.lock_baseline = None;
-                }
-                SendState::Abandoned => {
-                    row.lock_baseline = None;
-                }
-                SendState::Confirmed { .. }
-                | SendState::TerminalRejected
-                | SendState::PresumedDead
-                | SendState::OutOfView => {}
+            release_row(row, Release::OutOfView);
+        }
+    }
+
+    /// The coins of an out-of-view send are in the ledger again.
+    ///
+    /// Only a [`SendState::OutOfView`] row moves. [`CoinsReturn::Present`]
+    /// restores `origin` and locks at the row's dispatch height, so the
+    /// confirm edge, the end step and the held projection see the send
+    /// again. [`CoinsReturn::SpentElsewhere`] is evidence the send cannot
+    /// be mined: a dispatched origin becomes `PresumedDead`, and an
+    /// abandoned origin stays `Abandoned` with no lock, because the user
+    /// already gave the send up. A row in any other state, and an unknown
+    /// txid, are left as they are.
+    pub(crate) fn note_inputs_visible(&mut self, txid: &[u8; 32], found: CoinsReturn) {
+        let Some(row) = self.rows.get_mut(txid) else {
+            return;
+        };
+        let SendState::OutOfView { origin } = row.state else {
+            return;
+        };
+        let dispatch_height = row.dispatched_at_height.to_raw();
+        match (origin, found) {
+            (WatchOrigin::Dispatched, CoinsReturn::Present) => {
+                row.state = SendState::Dispatched;
+                row.lock_baseline = Some(dispatch_height);
+            }
+            (WatchOrigin::Dispatched, CoinsReturn::SpentElsewhere) => {
+                row.state = SendState::PresumedDead;
+                row.lock_baseline = None;
+            }
+            (WatchOrigin::Abandoned, CoinsReturn::Present) => {
+                row.state = SendState::Abandoned;
+                row.lock_baseline = Some(dispatch_height);
+            }
+            (WatchOrigin::Abandoned, CoinsReturn::SpentElsewhere) => {
+                row.state = SendState::Abandoned;
+                row.lock_baseline = None;
             }
         }
     }
 
     /// The user-authored abandon edge (`abandon_tx`, P3-4):
-    /// `Dispatched | PresumedDead | OutOfView → Abandoned`, idempotent on an
-    /// already-`Abandoned` row, refused from terminal states.
+    /// `Dispatched | PresumedDead → Abandoned`, and
+    /// `OutOfView { Dispatched } → OutOfView { Abandoned }`. Idempotent
+    /// when the row already records the abandon, refused from terminal
+    /// states.
     ///
     /// State-edge only — the I-2 reference migration that pairs with it
     /// lives in [`crate::WalletLedger::abandon_send`], which is the
@@ -952,6 +881,25 @@ impl SendJournalBlock {
         let Some(row) = self.rows.get_mut(txid) else {
             return AbandonEdge::NotFound;
         };
+        // Before the generic edge. `OutOfView { Dispatched }` is
+        // abandonable, and that edge would store bare `Abandoned`, which
+        // drops the fact the wallet cannot see the coins. The decision is
+        // the origin; the wire stays unwatched until the coins return.
+        if let SendState::OutOfView { origin } = row.state {
+            return match origin {
+                WatchOrigin::Dispatched => {
+                    let previous = row.state;
+                    row.state = SendState::OutOfView {
+                        origin: WatchOrigin::Abandoned,
+                    };
+                    AbandonEdge::Applied {
+                        previous,
+                        locked: false,
+                    }
+                }
+                WatchOrigin::Abandoned => AbandonEdge::AlreadyAbandoned,
+            };
+        }
         if row.state.is_abandonable() {
             let previous = row.state;
             let locked = lock_unverdicted(row);

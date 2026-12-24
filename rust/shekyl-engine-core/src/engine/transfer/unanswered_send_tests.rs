@@ -263,14 +263,14 @@ async fn a_send_no_daemon_answered_ends_at_the_same_height() {
 /// is evidence only for a send the scan could have seen spent. Red edits:
 /// drop the height guard from the out-of-view leg, and the replaying wallet
 /// stops watching at once; route the out-of-view
-/// leg of `unwatchable_sends` to `mark_presumed_dead`, and the row reads as
+/// leg of the reconciler to `mark_presumed_dead`, and the row reads as
 /// released with "build a new payment"; run the end step before the
 /// journal's step 3, and a send past its end date reads as ended.
 #[tokio::test]
 async fn a_send_whose_coins_left_view_is_unwatched_not_ended() {
     use crate::engine::held_sends::UnheldSend;
     use crate::engine::submit_lifecycle::WatchdogHost;
-    use shekyl_engine_state::SendState;
+    use shekyl_engine_state::{SendState, WatchOrigin};
 
     let state_of = |ledger: &LedgerHandle, txid: &shekyl_types::TxHash| {
         ledger.state_copy().ledger.send_journal.rows[&txid.to_bytes()].state
@@ -293,7 +293,12 @@ async fn a_send_whose_coins_left_view_is_unwatched_not_ended() {
     );
 
     merge_blocks_to(&ledger, dispatched, Vec::new());
-    assert_eq!(state_of(&ledger, &txid), SendState::OutOfView);
+    assert_eq!(
+        state_of(&ledger, &txid),
+        SendState::OutOfView {
+            origin: WatchOrigin::Dispatched
+        }
+    );
     assert_eq!(
         held_and_locked(&ledger, &txid),
         (false, false),
@@ -310,7 +315,9 @@ async fn a_send_whose_coins_left_view_is_unwatched_not_ended() {
     merge_blocks_to(&ledger, the_ruled_end(&row) + 1, Vec::new());
     assert_eq!(
         state_of(&ledger, &txid),
-        SendState::OutOfView,
+        SendState::OutOfView {
+            origin: WatchOrigin::Dispatched
+        },
         "the end date is not evidence about a send the scan could not see"
     );
     assert_eq!(

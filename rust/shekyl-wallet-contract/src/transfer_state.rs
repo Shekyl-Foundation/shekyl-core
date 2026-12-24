@@ -3,11 +3,12 @@
 // All rights reserved.
 // BSD-3-Clause
 
-//! The contract's transfer state, and the one map from the send journal's
-//! lifecycle onto it.
+//! The contract's transfer state, the one map from the send journal's
+//! lifecycle onto it, and the inclusion height its confirmed arm carries.
 
 use serde::{Deserialize, Serialize};
 use shekyl_engine_state::SendState;
+use shekyl_types::BlockHeight;
 
 /// Transfer confirmation state (OpenAPI `Transfer.state`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -104,9 +105,11 @@ impl std::fmt::Display for TransferState {
 /// - `Abandoned` → `ABANDONED` (user-authored give-up, P3-4 — never
 ///   collapse into `DROPPED`, whose release claim is evidence-backed;
 ///   an abandoned send's input locks may still be held).
-/// - `OutOfView` → `UNWATCHED` (the wallet cannot see the send's coins —
-///   never collapse into `DROPPED`, which says the send did not reach
-///   the chain; this one may have).
+/// - `OutOfView { .. }` → `UNWATCHED`, whichever state the send returns
+///   to (the wallet cannot see the send's coins — never collapse into
+///   `DROPPED`, which says the send did not reach the chain; this one
+///   may have, and an abandoned origin is the same situation until the
+///   coins return).
 ///
 /// This is the **single owner** of the journal → wire state map: the error
 /// mapping and the RPC server's history filters call here rather than
@@ -119,6 +122,60 @@ pub fn outgoing_transfer_state_of(state: SendState) -> TransferState {
         SendState::TerminalRejected => TransferState::Failed,
         SendState::PresumedDead => TransferState::Dropped,
         SendState::Abandoned => TransferState::Abandoned,
-        SendState::OutOfView => TransferState::Unwatched,
+        SendState::OutOfView { .. } => TransferState::Unwatched,
+    }
+}
+
+/// Inclusion height of a send, or `None` when it is not on chain.
+///
+/// Only a refresh-observed [`SendState::Confirmed`] yields a height. The
+/// journal also records the height the wallet had synced to when it
+/// dispatched, and that is a local counter, not an inclusion height:
+/// projecting it would put a plausible block number beside a send that
+/// was never mined, and would make the projected height move backwards
+/// when a reorg flips a confirmed row back to [`SendState::Dispatched`].
+///
+/// This is the single owner of that fact, beside
+/// [`outgoing_transfer_state_of`]. A surface that shows a send's height
+/// calls here rather than matching [`SendState`] again.
+#[must_use]
+pub fn outgoing_block_height(state: SendState) -> Option<BlockHeight> {
+    match state {
+        SendState::Confirmed { height } => Some(height),
+        SendState::Dispatched
+        | SendState::TerminalRejected
+        | SendState::PresumedDead
+        | SendState::Abandoned
+        | SendState::OutOfView { .. } => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use shekyl_engine_state::WatchOrigin;
+
+    use super::*;
+
+    #[test]
+    fn inclusion_height_is_only_a_confirmed_send() {
+        let height = BlockHeight::from_raw(99);
+        assert_eq!(
+            outgoing_block_height(SendState::Confirmed { height }),
+            Some(height)
+        );
+        for state in [
+            SendState::Dispatched,
+            SendState::TerminalRejected,
+            SendState::PresumedDead,
+            SendState::Abandoned,
+            SendState::OutOfView {
+                origin: WatchOrigin::Dispatched,
+            },
+            SendState::OutOfView {
+                origin: WatchOrigin::Abandoned,
+            },
+        ] {
+            assert_eq!(outgoing_block_height(state), None, "{state:?}");
+        }
     }
 }

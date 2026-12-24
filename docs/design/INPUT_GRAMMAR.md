@@ -914,18 +914,18 @@ The wallet RPC and the console publish the names they carry, as `shekyl-rpc-type
 
 ### 16.12 The send the wallet stopped watching
 
-A send none of whose spent coins the wallet's ledger holds (a rescan began above their blocks, or a reorg removed them) can no longer be seen to confirm, and nothing shows it failed (Rick, 2026-12-23). It has its own value, so no client words it as a payment that was not made. Wallet RPC 0.56.0, under the same rules as §16.1:
+A send none of whose spent coins the wallet's ledger holds (a rescan began above their blocks, or a reorg removed them) can no longer be seen to confirm, and nothing shows it failed (Rick, 2026-12-23). It has its own value, so no client words it as a payment that was not made. The journal stores where the send left (`Dispatched`, or `Abandoned` when the user had given it up). While the coins stay out of view the wire is `UNWATCHED` either way, so the list and a resend agree. A later scan that holds a carried input again, unspent by another send, returns the row to in flight or to `ABANDONED`. Wallet RPC 0.56.0, under the same rules as §16.1:
 
 | Method | Field or parameter | Change | Notes |
 |---|---|---|---|
-| `get_transfers`, `get_transfer` | `state`, and `get_transfers`' `state` filter | value: `UNWATCHED` | an OUTGOING send only. It carries no `block_height`. A client's words say to ask the recipient before paying again, and never that the send failed or should be sent again |
-| `tx_resend` | — | refusal `-29121 TX_NOT_HELD`'s message gains one sentence | the same refusal, for a send in this state, and for a send the user gave up whose coins the wallet can no longer see |
+| `get_transfers`, `get_transfer` | `state`, and `get_transfers`' `state` filter | value: `UNWATCHED` | an OUTGOING send only, including one the user abandoned whose coins then left view. It carries no `block_height`. A client's words say to ask the recipient before paying again, and never that the send failed or should be sent again. Coins visible again, and unspent by another send, return the row to `PENDING` or `ABANDONED` |
+| `tx_resend` | — | refusal `-29121 TX_NOT_HELD`'s message gains one sentence | the same refusal for every `UNWATCHED` send. An abandoned send whose coins have left view is this value until they return |
 
 **IG-Q127 — the state's name — RECOMMENDED 2026-12-23; the name is Rick's to rule.** `UNWATCHED`, in the form of the field's other values, which keep their names until the wallet's rename (§16.11); the keyword then is `unwatched`.
 
 - **One meaning (IG-2).** `untracked` is taken: a transaction the node holds with no record of publishing it (§19, `publication`). This state is about the wallet's scan, not the relay.
 - **No negation (IG-4).** `un-` forms a keyword of its own, as `unheld`, `unfinal` and `unspent` do. `not`, `no` and `non` are refused.
-- **It says what the wallet does, not what happened to the send.** The wallet does not know what happened. `DROPPED` and `FAILED` say the send ended, and `ABANDONED` that the user ended it.
+- **It says what the wallet does, not what happened to the send.** The wallet does not know what happened. `DROPPED` and `FAILED` say the send ended, and `ABANDONED` that the user ended it. An abandoned send whose coins then leave view is `UNWATCHED` until they return: the wallet cannot judge it, and the abandon is stored with the row so it comes back with the coins.
 
 ## 17. The method census
 

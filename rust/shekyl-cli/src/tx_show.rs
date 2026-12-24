@@ -11,7 +11,9 @@
 
 use serde_json::Value;
 
-use crate::commands::{ended_send_text, format_amount_str, format_height, unspendable_reason_text};
+use crate::commands::{
+    format_amount_str, format_height, outgoing_outcome_text, unspendable_reason_text,
+};
 use crate::console::{self, TxAnswer};
 use crate::daemon::{DaemonClient, DaemonError};
 use crate::outcome::{failed, refusal, CommandResult};
@@ -142,8 +144,8 @@ fn format_record(row: &Value) -> String {
         ));
     }
     if text("direction") == "OUTGOING" {
-        if let Some(ended) = ended_send_text(&text("state")) {
-            lines.push(format!("  Outcome:    {ended}"));
+        if let Some(outcome) = outgoing_outcome_text(&text("state")) {
+            lines.push(format!("  Outcome:    {outcome}"));
         }
     }
     if let Some(kind) = row
@@ -334,8 +336,8 @@ mod tests {
             "fee": "1"
         }]);
         let text = format_records(rows.as_array().expect("rows"), &id);
-        let ended = ended_send_text("DROPPED").expect("DROPPED says");
-        assert!(text.contains(&format!("  Outcome:    {ended}")), "{text}");
+        let outcome = outgoing_outcome_text("DROPPED").expect("DROPPED says");
+        assert!(text.contains(&format!("  Outcome:    {outcome}")), "{text}");
     }
 
     /// The id `tx list` prints is the id `tx show` takes.

@@ -413,7 +413,9 @@ pub(crate) async fn get_height(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use shekyl_engine_state::{SendJournalBlock, SendRecipient, SendRecord, SendState};
+    use shekyl_engine_state::{
+        SendJournalBlock, SendRecipient, SendRecord, SendState, WatchOrigin,
+    };
 
     /// What the ledger owner answers for a wallet with no received outputs,
     /// these sends and these notes.
@@ -529,7 +531,12 @@ mod tests {
             (0x03, SendState::TerminalRejected),
             (0x04, SendState::PresumedDead),
             (0x05, SendState::Abandoned),
-            (0x06, SendState::OutOfView),
+            (
+                0x06,
+                SendState::OutOfView {
+                    origin: WatchOrigin::Dispatched,
+                },
+            ),
         ]);
 
         for (state, expected_seed) in [
@@ -628,7 +635,12 @@ mod tests {
             (0x03, SendState::TerminalRejected),
             (0x04, SendState::PresumedDead),
             (0x05, SendState::Abandoned),
-            (0x06, SendState::OutOfView),
+            (
+                0x06,
+                SendState::OutOfView {
+                    origin: WatchOrigin::Dispatched,
+                },
+            ),
         ]);
 
         // Watermark far above the dispatch height: the confirmed row is

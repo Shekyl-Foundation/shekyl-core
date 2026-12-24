@@ -111,14 +111,17 @@ pub(crate) enum CarriedInputs {
 /// release whose outputs the scan has spent, are
 /// [`UnheldSend::Unavailable`]. That sentence also says the send can no
 /// longer confirm. A release and a refusal are evidence of that whatever
-/// the ledger holds now; an abandon is not, so an abandoned send whose
-/// inputs are out of view reads as [`UnheldSend::OutOfView`].
+/// the ledger holds now. An abandon is not evidence either. The
+/// reconciler writes `OutOfView { Abandoned }` when an abandoned send's
+/// coins leave view, and the `OutOfView` arm reports that. The
+/// `(Abandoned, OutOfView)` arm is that same transition read before the
+/// write: a torn read must not say the send can no longer confirm.
 pub(crate) fn unheld_standing(state: SendState, inputs: CarriedInputs) -> UnheldSend {
     match (state, inputs) {
         (SendState::Confirmed { .. }, _) => UnheldSend::Confirmed,
         (SendState::Dispatched, _) => UnheldSend::Pending,
         // Whatever its inputs: "can no longer confirm" is not known of it.
-        (SendState::OutOfView, _) | (SendState::Abandoned, CarriedInputs::OutOfView) => {
+        (SendState::OutOfView { .. }, _) | (SendState::Abandoned, CarriedInputs::OutOfView) => {
             UnheldSend::OutOfView
         }
         (SendState::PresumedDead | SendState::TerminalRejected, CarriedInputs::Free) => {
@@ -134,10 +137,7 @@ pub(crate) fn unheld_standing(state: SendState, inputs: CarriedInputs) -> Unheld
 }
 
 /// What the ledger holds of the inputs `row` carries.
-pub(crate) fn carried_inputs_free(
-    row: &SendRecord,
-    transfers: &[TransferDetails],
-) -> CarriedInputs {
+pub(crate) fn carried_inputs(row: &SendRecord, transfers: &[TransferDetails]) -> CarriedInputs {
     let held = |gindex: u64| {
         transfers
             .iter()
@@ -543,21 +543,23 @@ mod tests {
     /// again.
     #[test]
     fn a_send_out_of_view_says_to_ask_the_recipient() {
-        use shekyl_engine_state::SendState;
-        for inputs in [
-            CarriedInputs::Free,
-            CarriedInputs::Taken,
-            CarriedInputs::OutOfView,
-        ] {
-            let standing = unheld_standing(SendState::OutOfView, inputs);
-            assert_eq!(standing, UnheldSend::OutOfView);
-            let words = standing.words();
-            assert!(words.contains("ask the recipient before you pay again"));
-            assert!(!words.contains("funds are free"));
-            assert!(!words.contains("can no longer confirm"));
+        use shekyl_engine_state::{SendState, WatchOrigin};
+        for origin in [WatchOrigin::Dispatched, WatchOrigin::Abandoned] {
+            for inputs in [
+                CarriedInputs::Free,
+                CarriedInputs::Taken,
+                CarriedInputs::OutOfView,
+            ] {
+                let standing = unheld_standing(SendState::OutOfView { origin }, inputs);
+                assert_eq!(standing, UnheldSend::OutOfView);
+                let words = standing.words();
+                assert!(words.contains("ask the recipient before you pay again"));
+                assert!(!words.contains("funds are free"));
+                assert!(!words.contains("can no longer confirm"));
+            }
         }
-        // The user's abandon is not evidence either. With the inputs out
-        // of view, "can no longer confirm" would be a guess.
+        // The same transition, read before the reconciler writes
+        // `OutOfView { Abandoned }`. "can no longer confirm" would be a guess.
         assert_eq!(
             unheld_standing(SendState::Abandoned, CarriedInputs::OutOfView),
             UnheldSend::OutOfView

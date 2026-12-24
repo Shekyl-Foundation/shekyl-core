@@ -3530,7 +3530,28 @@
                                     },
                                     {
                                       "name": "OutOfView",
-                                      "ty": "UnitVariant"
+                                      "ty": {
+                                        "StructVariant": [
+                                          {
+                                            "name": "origin",
+                                            "ty": {
+                                              "name": "WatchOrigin",
+                                              "ty": {
+                                                "Enum": [
+                                                  {
+                                                    "name": "Dispatched",
+                                                    "ty": "UnitVariant"
+                                                  },
+                                                  {
+                                                    "name": "Abandoned",
+                                                    "ty": "UnitVariant"
+                                                  }
+                                                ]
+                                              }
+                                            }
+                                          }
+                                        ]
+                                      }
                                     }
                                   ]
                                 }
