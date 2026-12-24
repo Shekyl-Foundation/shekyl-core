@@ -18,6 +18,7 @@ use std::net::SocketAddr;
 use std::path::Path;
 
 use shekyl_daemon_config::sections::{Ban, Clearnet, DaemonConfig, Socks, Tor};
+use shekyl_daemon_rpc::conn_limit::connections_held_max;
 use shekyl_node::{BanTarget, ClearnetPlan, LinkLimits, NetworkPlan, PeerPlan, TorPlan};
 use shekyl_options::kind::PeerEndpoint;
 use shekyl_p2p::{
@@ -43,7 +44,9 @@ pub fn connectors(config: &DaemonConfig) -> Vec<ConnectorId> {
 }
 
 /// The descriptors the daemon reserves beyond the p2p's own inbound: the
-/// RPC connection cap, and for each configured connector its outbound
+/// most connections the RPC listeners hold at once, which is the
+/// connection cap and the reserves beyond it
+/// ([`connections_held_max`]), and for each configured connector its outbound
 /// target plus its in-flight dial bound. A pending `Keep` counts toward the
 /// target, but a `Confirm` dial does not: at the target a connector can
 /// still hold its bound in `Confirm` dials, each one descriptor.
@@ -76,7 +79,7 @@ pub fn reserved_descriptors(config: &DaemonConfig) -> u64 {
 
 /// [`reserved_descriptors`] with the clearnet linger cap given.
 fn reservation(config: &DaemonConfig, clearnet_linger: u64) -> u64 {
-    let rpc = u64::from(config.rpc.connections_max.get());
+    let rpc = connections_held_max(u64::from(config.rpc.connections_max.get()));
     let linger = if config.clearnet == Clearnet::Off {
         0
     } else {
@@ -305,7 +308,8 @@ mod tests {
         assert!(views > 0, "a Tor node holds the view lane");
         assert_eq!(
             reserved_descriptors(&both),
-            25 + held(ConnectorId::Clearnet)
+            connections_held_max(25)
+                + held(ConnectorId::Clearnet)
                 + linger
                 + held(ConnectorId::Tor)
                 + PROBE_DESCRIPTORS
@@ -323,7 +327,11 @@ mod tests {
         assert_eq!(shekyl_node::fetch_descriptors(&operator), views);
         assert_eq!(
             reserved_descriptors(&operator),
-            25 + held(ConnectorId::Clearnet) + linger + held(ConnectorId::Tor) + views,
+            connections_held_max(25)
+                + held(ConnectorId::Clearnet)
+                + linger
+                + held(ConnectorId::Tor)
+                + views,
             "an operator's Tor is not probed"
         );
         let offline = config(&[
@@ -334,7 +342,9 @@ mod tests {
             "--rpc-connections-max",
             "7",
         ]);
-        assert_eq!(reserved_descriptors(&offline), 7);
+        // The cap of 7 and the two reserves' four each (RT-O37).
+        assert_eq!(reserved_descriptors(&offline), connections_held_max(7));
+        assert_eq!(connections_held_max(7), 15);
         assert!(connectors(&offline).is_empty());
     }
 

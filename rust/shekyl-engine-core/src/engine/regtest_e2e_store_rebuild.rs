@@ -9,6 +9,11 @@
 //! the store from the chain and spends an output it received before the
 //! deletion (shekyl-dev #59).
 //!
+//! On the way, with the same daemon and server, the owner-only rule for a
+//! wallet's files (decision log, 2026-12-23): a store and a wallet file
+//! other accounts can read are mode `0600` after an open, and a link at
+//! the store's name refuses the open with `-29023` and `data.file`.
+//!
 //! The payee is a second wallet, funded once by the payer: the daemon mines
 //! to the payer, so a spend by the payer could pass on a coinbase the
 //! rebuilt store took in after the deletion. The payee has no other coin.
@@ -35,6 +40,60 @@ const PAYEE_SEED: u8 = 0x65;
 const PAID: u64 = 4_000_000_000;
 /// `CURVE_TREE_STORE_UNUSABLE` on the wire.
 const CURVE_TREE_STORE_UNUSABLE: i64 = -29016;
+/// `WALLET_FILE_UNUSABLE` on the wire.
+#[cfg(unix)]
+const WALLET_FILE_UNUSABLE: i64 = -29023;
+
+/// The owner-only rule through the server: the closed payee's store and
+/// wallet file are made readable by everyone, and an open leaves both mode
+/// `0600`; then the store is put elsewhere and linked back, and the open is
+/// refused by the file's kind with the linked file's mode unchanged. The wallet is
+/// left closed with its store back in place.
+#[cfg(unix)]
+fn the_payees_files_are_its_accounts_alone(server: &WalletServer, wallet_dir: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = |path: &Path| {
+        std::fs::symlink_metadata(path)
+            .expect("the file")
+            .permissions()
+            .mode()
+            & 0o7777
+    };
+    let loosen = |path: &Path| {
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o664)).expect("chmod");
+    };
+    let wallet = wallet_dir.join(format!("{PAYEE}.wallet"));
+    let tree = wallet_dir.join(format!("{PAYEE}.wallet.curvetree"));
+
+    loosen(&wallet);
+    loosen(&tree);
+    open(server, PAYEE);
+    assert_eq!(mode(&wallet), 0o600, "the wallet file after an open");
+    assert_eq!(mode(&tree), 0o600, "the curve-tree store after an open");
+    server.ok("close_wallet", json!({}));
+
+    let moved = wallet_dir.join("moved-elsewhere");
+    std::fs::copy(&tree, &moved).expect("copy the store");
+    std::fs::remove_file(&tree).expect("remove the store");
+    loosen(&moved);
+    std::os::unix::fs::symlink(&moved, &tree).expect("link it back");
+    match server.call("open_wallet", json!({"name": PAYEE, "password": PASSWORD})) {
+        Err(RpcRefusal {
+            code: WALLET_FILE_UNUSABLE,
+            message,
+            data,
+        }) => {
+            assert_eq!(data, Some(json!({"file": "curvetree"})), "{message}");
+            let folder = wallet_dir.to_string_lossy();
+            assert!(!message.contains(folder.as_ref()), "{message}");
+        }
+        other => panic!("a link at the store's name is refused: {other:?}"),
+    }
+    assert_eq!(mode(&moved), 0o664, "the linked file was changed");
+    std::fs::remove_file(&tree).expect("remove the link");
+    std::fs::copy(&moved, &tree).expect("put the store back");
+    std::fs::remove_file(&moved).expect("remove the copy");
+}
 
 /// The state of `txid`'s outgoing row, if the wallet lists one.
 fn outgoing_state(server: &WalletServer, txid: &str) -> Option<String> {
@@ -82,6 +141,9 @@ async fn a_curve_tree_file_that_is_not_a_store_is_refused_and_rebuilt_once_delet
     open(&server, PAYEE);
     spendable(&daemon, &server, PAID).await;
     server.ok("close_wallet", json!({}));
+
+    #[cfg(unix)]
+    the_payees_files_are_its_accounts_alone(&server, wallet_dir.path());
 
     // What a wallet stopped while it was being created left: zeros, then
     // redb's header without its magic number.

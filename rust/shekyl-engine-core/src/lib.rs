@@ -27,18 +27,18 @@ pub use engine::{
     Credentials, CurveTreeIngestFault, DaemonClient, DaemonExpectation, DaemonOp, DiagnosticSink,
     Engine, EngineCreateParams, EngineSignerKind, FeePriority, FeeTierQuote, GatherWait,
     GroupDestination, InFlightRecord, InFlightState, InputCount, InvalidShardChoice, IoError,
-    KeyError, LedgerStopped, LocalRefresh, MalformedKind, Network, NoopDiagnosticSink,
-    NothingToBond, OpenError, OpenStakeError, OpenedEngine, OutputCount, OutstandingReservations,
-    PScanHandle, PScanStartError, PendingTx, PendingTxError, PersistenceError, ProtocolErrorKind,
-    RefreshDiagnostic, RefreshError, RefreshHandle, RefreshOptions, RefreshPhase, RefreshProgress,
-    RefreshReorgEvent, RefreshSummary, ReportedOutcome, ReservationId, ScannableBlock, SendError,
-    ShardAlarm, ShardAlarmCause, ShardAlarmReport, ShardCheck, ShardChoice, ShardNotReady,
-    ShardProgress, ShardRefill, SignerFault, SoloSigner, StageMismatch, StageNow, StageVerb,
-    StakeError, StakeOutcome, StakeQuote, StakeRequest, StakedBalance, StakedOutput, StakingFacts,
-    StakingReadError, StakingReadView, StateWrapKey, SubmitOutcome, SubmitReceipt, SuppressedClass,
-    SweepPass, TracingDiagnosticSink, TransferRecords, TxDestination, TxHash, TxRecipient,
-    TxRecipientSummary, TxRequest, TxShapeEstimate, UnstakeError, UnstakeOutcome, ViewMaterial,
-    DAEMON_METHODS,
+    KeyError, KeyOwnerStopped, LedgerStopped, LocalRefresh, MalformedKind, Network,
+    NoopDiagnosticSink, NothingToBond, OpenError, OpenStakeError, OpenedEngine, OutputCount,
+    OutstandingReservations, PScanHandle, PScanStartError, PendingTx, PendingTxError,
+    PersistenceError, ProtocolErrorKind, RefreshDiagnostic, RefreshError, RefreshHandle,
+    RefreshOptions, RefreshPhase, RefreshProgress, RefreshReorgEvent, RefreshSummary,
+    ReportedOutcome, ReservationId, ScannableBlock, SendError, ShardAlarm, ShardAlarmCause,
+    ShardAlarmReport, ShardCheck, ShardChoice, ShardNotReady, ShardProgress, ShardRefill,
+    SignerFault, SoloSigner, StageMismatch, StageNow, StageVerb, StakeError, StakeOutcome,
+    StakeQuote, StakeRequest, StakedBalance, StakedOutput, StakingFacts, StakingReadError,
+    StakingReadView, StateWrapKey, SubmitOutcome, SubmitReceipt, SuppressedClass, SweepPass,
+    TracingDiagnosticSink, TransferRecords, TxDestination, TxHash, TxRecipient, TxRecipientSummary,
+    TxRequest, TxShapeEstimate, UnstakeError, UnstakeOutcome, ViewMaterial, DAEMON_METHODS,
 };
 /// The MS-5 multisig signer marker — only present under `--features multisig`.
 #[cfg(feature = "multisig")]
@@ -136,11 +136,10 @@ pub mod __bench_internals {
         engine_account_public_address_for_bench, engine_economics_base_emission_at_for_bench,
         engine_economics_parameters_snapshot_for_bench, ledger_balance_for_bench,
     };
-    // §5.3 B9 dispatch-overhead + merge-path bench support.
-    pub use crate::engine::key_dispatch_bench::{
-        build_key_baseline_fixture, build_merge_projection_fixture, drop_key_baseline_fixture,
-        drop_merge_projection_fixture, KeyBaselineBenchFixture, KeyDispatchBenchHarness,
-        MergeProjectionBenchFixture, MERGE_BENCH_OUTPUT_COUNT,
+    // Merge-path handle bench support.
+    pub use crate::engine::merge_projection_bench::{
+        build_merge_projection_fixture, drop_merge_projection_fixture, MergeProjectionBenchFixture,
+        MERGE_BENCH_OUTPUT_COUNT,
     };
 }
 

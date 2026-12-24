@@ -1,0 +1,37 @@
+{
+  "_comment": [
+    "Vectors for a persona slot's exit keys, control key and release",
+    "transaction key (STAKING_SERVICE.md STS-Q12, STS-Q16, STS-F19), the",
+    "release's two outputs built ahead of their amounts, and the hash a",
+    "bond post registers for them. Info strings are LABEL || 0x00 ||",
+    "p_slot_le32 under the salt salt_for(net) = name_id(net) ||",
+    "'shekyl-master-derive-v3', as the persona's are. Tier-1 pins the six",
+    "per-label HKDF outputs; Tier-2 pins the keys, each output's",
+    "amount-free encoding (key, view tag, amount tag, encrypted label,",
+    "KEM ciphertext, 0x07 leaf point) and the hash, on all four networks.",
+    "vectors_sha256_hex covers the exact on-disk bytes of vectors.json.",
+    "Runs on the aarch64 lane: a divergent bit means a restored wallet",
+    "cannot spend a returned bond, or a posted bond cannot be released."
+  ],
+  "derivation_version": "v1 (salt name_id(net) || shekyl-master-derive-v3)",
+  "fips203_pin": "=0.5.0",
+  "fips204_pin": "=0.5.2",
+  "oracle_independent": [
+    "tier1 every out_hex (HKDF-SHA-512 per label)",
+    "tier2 exit_spend_sk_hex, exit_view_sk_hex (HKDF then reduction mod l)",
+    "tier2 exit_spend_pk_hex, exit_view_pk_hex (Ed25519 base-point multiplication)",
+    "tier2 exit_x25519_pk_hex (Edwards-to-Montgomery map of the view key)",
+    "tier2 release_tx_public_key_hex (HKDF, reduction mod l, base-point multiplication)",
+    "tier2 network_id_hex, exit_outputs_hash_hex (the signing envelope over the two pinned output encodings)"
+  ],
+  "oracle_self_pinned": [
+    "tier2 exit_ml_kem_ek_hex, exit_ml_kem_dk_hex (fips203 keygen)",
+    "tier2 control_pk_hex, control_sk_hex (Ed25519 + ML-DSA-65)",
+    "tier2 release_output_0_hex, release_output_1_hex (the output constructor's amount-free part)"
+  ],
+  "regeneration_command": "SHEKYL_PINNED_REGEN_DECISION=\"YYYY-MM-DD <rationale>\" cargo test -p shekyl-crypto-pq --test kat_archival_exit_derive_v1 kat_regenerate_archival_exit_derive_v1 -- --ignored --nocapture",
+  "regeneration_decision": "2026-12-24 The hash covers the leaf point and not the leaf record (REGISTERED_EXIT_OUTPUTS REO-Q3, Rick 2026-12-24): each output's encoding loses 32 bytes and every hash moves; the derivations are unchanged",
+  "tier1_count": 30,
+  "tier2_count": 5,
+  "vectors_sha256_hex": "fff4f4d0411ff648993d200d1616ca8a65fcb163af32cefb6bf08456a98a7f6e"
+}

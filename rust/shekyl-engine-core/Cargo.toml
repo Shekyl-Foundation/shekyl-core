@@ -62,7 +62,7 @@ blake2 = { workspace = true }
 shekyl-address = { path = "../shekyl-address" }
 # `AtomicUnits` amount-newtype (`docs/completed/ATOMIC_UNITS_NEWTYPE.md`).
 # Replaces raw `u64` on the engine's amount-bearing surfaces
-# (`TxRecipient`/`PendingTx` fees, `OutputClaim` secret amount,
+# (`TxRecipient`/`PendingTx` fees,
 # `OutputSelector`/`FeeEstimator` targets, claim/multisig-intent amounts).
 shekyl-units = { path = "../shekyl-units" }
 # Canonical state-shaped newtypes; `TxHash` is re-exported from
@@ -534,6 +534,8 @@ gungraun = { version = "0.19", features = ["client_requests"] }
 # WaitIdOptions::{EXITED, NOWAIT}}`; `waitid` exists on Linux, macOS and
 # FreeBSD (excluded only on cygwin, horizon, OpenBSD, redox and WASI).
 [target.'cfg(unix)'.dev-dependencies]
+# The RT-P5 trace binds a stand-in owner socket the way a daemon does.
+shekyl-owner-socket = { path = "../shekyl-owner-socket" }
 rustix = { version = "1", features = ["process"] }
 
 [[bench]]
@@ -614,31 +616,11 @@ name = "engine_trait_bench_economics_parameters_snapshot_iai"
 harness = false
 required-features = ["bench-internals"]
 
-# Stage 2 (KeyEngine actor) §5.3 B9 dispatch-overhead bench. Measures the
-# actor `ask` round-trip (`KeyEngineHandle::try_claim_output`) against the
-# in-process composition baseline (`LocalKeys::try_claim_output`) for a
-# `Mine` output, plus the cheap `NotMine` case. B9 is a bench-vs-bench
-# ratio (actor ≤ 1.05 × baseline), not an absolute gate. The actor paths
-# are criterion-(wall-clock)-only: the `ask` is a cross-thread async
-# round-trip whose Callgrind instruction count folds in nondeterministic
-# runtime-scheduling machinery, so there is no `_iai` actor sibling (a
-# reasoned, reversion-claused deviation from the criterion+iai pairing
-# discipline). Only the deterministic-crypto baseline gets an iai sibling.
-[[bench]]
-name = "engine_trait_bench_key_dispatch"
-harness = false
-required-features = ["bench-internals"]
-
-[[bench]]
-name = "engine_trait_bench_key_dispatch_baseline_iai"
-harness = false
-required-features = ["bench-internals"]
-
-# Stage 2 §5.3 / §8.1 merge-path bench: the 6-i construction-time
-# view-secret projection (`populate_engine_handle_fields`) over a batch of
-# 256 freshly-merged outputs. Evidence for (not a gate on) the §8.1 6-ii
-# deferral decision. Synchronous + runtime-free, so it gets a full
-# criterion + gungraun pair (unlike the actor dispatch paths).
+# Merge-path handle bench: the handles of one scan batch of 256 detected
+# outputs, derived by the key owner's loop (`output_handles_under`) and
+# written onto the merged rows by the ledger owner's post-pass
+# (`populate_engine_handle_fields`). Synchronous + runtime-free, so it gets
+# a full criterion + gungraun pair; the mailbox round-trip is not in it.
 [[bench]]
 name = "engine_trait_bench_key_merge_projection"
 harness = false

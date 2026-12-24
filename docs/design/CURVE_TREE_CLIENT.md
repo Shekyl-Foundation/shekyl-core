@@ -545,10 +545,9 @@ secret set is:
 - `SourceSecretsBundle` (engine-internal; post-M3b never crosses the trait
   boundary): `spend_key_x`, `spend_key_y`, `commitment_mask`, `combined_ss` —
   all `Zeroizing` — plus `output_index` (the lone non-secret).
-- `OutputClaim` reply (`ZeroizeOnDrop`): `amount_atomic_units` (secret),
-  `handle` (`OutputHandle`, opaque + privacy-linkable), `key_image`
-  (privacy-linkable / public after spend).
-- Stack-frame-only intermediates inside `try_claim_output` / `sign_transaction`
+- `OutputHandle` (the key owner's `DeriveOutputHandles` reply): opaque and
+  privacy-linkable, not secret.
+- Stack-frame-only intermediates inside the scanner's claim / `sign_transaction`
   (per the trait's "no secret material crosses the boundary" docstring): the
   X25519 raw shared secret, the 64-byte hybrid shared secret, HKDF intermediate
   keying material, the per-output secret-key derivative, and the amount-blinding

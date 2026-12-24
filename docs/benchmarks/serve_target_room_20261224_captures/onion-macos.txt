@@ -1,0 +1,15 @@
+macOS-27.0.1-arm64-arm-64bit arm64 3.9.6
+Tor version 0.4.9.18 (git-5c3821948ec0b73c).
+start 2026-12-24T03:38:56Z
+socket path is 67 bytes; directory mode 700, socket mode 600
+AUTHENTICATE -> 250 OK
+bootstrap: done
+ADD_ONION with a TCP target -> 250 OK
+ADD_ONION with unix:<path> -> 250-ServiceID=<56 characters> | 250 OK
+descriptor upload: seen
+fetch through the onion: 1120 bytes, equal to what the socket's server sent; the socket's server read b'hello\n'
+DEL_ONION -> 250 OK
+tor warnings: 1
+  Dec 23 22:38:56.233 [warn] ControlPort is open, but no authentication method has been configured.  This means that any program on your computer can reconfigure your Tor.  That's bad!  You should upgrade your Tor controller as soon as possible.
+end 2026-12-24T03:39:09Z
+RESULT: tor carried a fetch to the Unix-socket target

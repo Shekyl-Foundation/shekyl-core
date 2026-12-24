@@ -155,7 +155,9 @@ const LABEL_OUTPUT_VIEW_TAG_COMBINED: &[u8] = b"shekyl-output-view-tag-combined"
 const LABEL_OUTPUT_AMOUNT_TAG: &[u8] = b"shekyl-output-amount-tag";
 const LABEL_OUTPUT_LABEL_KEY: &[u8] = b"shekyl-output-label-key";
 const LABEL_OUTPUT_LABEL_TAG: &[u8] = b"shekyl-output-label-tag";
-const LABEL_OUTPUT_PQC: &[u8] = b"shekyl-pqc-output";
+/// Root of the per-output PQC HKDF labels. `pub(crate)` so the archival-persona
+/// label family can refuse this spelling; the bytes stay this const's.
+pub(crate) const LABEL_OUTPUT_PQC: &[u8] = b"shekyl-pqc-output";
 const LABEL_OUTPUT_PQC_ED25519: &[u8] = b"shekyl-pqc-ed25519";
 const LABEL_VIEW_TAG_PREFILTER: &[u8] = b"shekyl-view-tag-prefilter";
 /// The key that encrypts a multisig output's member key hashes (`0x0D`;

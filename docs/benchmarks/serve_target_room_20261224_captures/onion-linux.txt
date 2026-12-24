@@ -1,0 +1,15 @@
+Linux-6.12.117+deb13-amd64-x86_64-with-glibc2.41 x86_64 3.13.5
+Tor version 0.4.9.18 (git-5c3821948ec0b73c).
+start 2026-12-24T03:37:04Z
+socket path is 67 bytes; directory mode 700, socket mode 600
+AUTHENTICATE -> 250 OK
+bootstrap: done
+ADD_ONION with a TCP target -> 250 OK
+ADD_ONION with unix:<path> -> 250-ServiceID=<56 characters> | 250 OK
+descriptor upload: seen
+fetch through the onion: 1120 bytes, equal to what the socket's server sent; the socket's server read b'hello\n'
+DEL_ONION -> 250 OK
+tor warnings: 1
+  Dec 23 22:37:04.307 [warn] ControlPort is open, but no authentication method has been configured.  This means that any program on your computer can reconfigure your Tor.  That's bad!  You should upgrade your Tor controller as soon as possible.
+end 2026-12-24T03:37:19Z
+RESULT: tor carried a fetch to the Unix-socket target
