@@ -2265,12 +2265,7 @@ spec = [
   "rust/shekyl-engine-core/src",
   "rust/shekyl-engine-core/benches",
 ]
-crypto_exempt = { class = "shared-types", reason = "The wallet engine trait benches (ledger height, balance, key dispatch, merge projection): the measured path proves and verifies nothing." }
-
-[[gated_row]]
-bench = "shekyl-engine-core::engine_trait_bench_ledger_synced_height_iai"
-measured_by = ["BA-T28"]
-path_set = "bench-engine-core"
+crypto_exempt = { class = "shared-types", reason = "The wallet engine trait benches (balance, key dispatch, merge projection): the measured path proves and verifies nothing." }
 
 [[gated_row]]
 bench = "shekyl-engine-core::engine_trait_bench_ledger_balance_iai"

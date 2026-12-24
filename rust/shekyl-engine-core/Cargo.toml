@@ -538,19 +538,15 @@ name = "refresh_snapshot"
 harness = false
 required-features = ["bench-internals"]
 
-# `engine_trait_bench_*` benches: the synced-height pair. The criterion
-# half measures the round trip to the ledger owner; the iai half counts
-# the owner's step alone (a message across threads has no deterministic
-# instruction count). See `docs/design/STAGE_0_HARNESS.md` §4.2.
-# Both benches share `benches/common/engine_fixture.rs`, which is a
+# `engine_trait_bench_*` benches. The synced-height bench is criterion
+# only: it times the round trip to the ledger owner, which crosses
+# threads and has no deterministic instruction count, and the owner's
+# step is a field read that gates nothing. CI does not capture it.
+# The benches share `benches/common/engine_fixture.rs`, which is a
 # helper module (not a bench target — cargo does not auto-discover
 # subdirectories of `benches/`).
 [[bench]]
 name = "engine_trait_bench_ledger_synced_height"
-harness = false
-
-[[bench]]
-name = "engine_trait_bench_ledger_synced_height_iai"
 harness = false
 
 # The ledger owner's balance step, over a 1024-transfer ledger.

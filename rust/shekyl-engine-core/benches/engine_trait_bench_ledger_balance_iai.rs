@@ -21,8 +21,7 @@
 //! # Workload class
 //!
 //! **State-dependent compute.** Unlike the owner's synced-height step
-//! (`engine_trait_bench_ledger_synced_height_iai`, a field read),
-//! `balance` walks the transfer slice on every call:
+//! (a field read, which has no row), `balance` walks the transfer slice on every call:
 //! [`shekyl_scanner::BalanceSummary::compute`] iterates `transfers`
 //! summing per-output amounts subject to spend / maturity filters.
 //! Optimizer amortization does not apply meaningfully because each

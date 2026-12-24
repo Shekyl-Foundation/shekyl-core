@@ -16,14 +16,13 @@
 //! The workload does not scale with the wallet's transfer count, so the
 //! figure is the cost of asking the owner anything.
 //!
-//! # Pair
+//! # No instruction count
 //!
-//! - This file is the wall-clock half. A message that crosses threads
-//!   has no deterministic instruction count, so the round trip is
-//!   measured here only, as the key-dispatch bench's actor paths are
-//!   (`PERFORMANCE_BASELINE.md`, key dispatch).
-//! - `engine_trait_bench_ledger_synced_height_iai.rs` counts the
-//!   owner's step alone; that count is the one the CI gate reads.
+//! A message that crosses threads has no deterministic instruction
+//! count, so the round trip is wall clock only, as the key-dispatch
+//! bench's actor paths are (`PERFORMANCE_BASELINE.md`, key dispatch).
+//! The owner's step is a field read and gates nothing, so it has no
+//! gungraun row and CI does not capture this bench. Run it by hand.
 //!
 //! # Measurement-region discipline
 //!

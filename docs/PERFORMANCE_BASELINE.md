@@ -92,7 +92,7 @@ Per [`V3_ENGINE_TRAIT_BOUNDARIES.md`](V3_ENGINE_TRAIT_BOUNDARIES.md)
 
 | Trait | Method | Bench name | Frozen at |
 |---|---|---|---|
-| `LedgerEngine` | `synced_height` | `engine_trait_bench_ledger_synced_height` | Stage 0 PR-2 |
+| `LedgerEngine` | `synced_height` | `engine_trait_bench_ledger_synced_height` | Stage 0 PR-2; the gungraun row is retired (`OW-R5` package 1) |
 | `LedgerEngine` | `balance` | `engine_trait_bench_ledger_balance` | Stage 1 PR 2 |
 | `EconomicsEngine` | `base_emission_at` | `engine_trait_bench_economics_base_emission_at` | Stage 1 PR 7 (numbers via CI) |
 | `EconomicsEngine` | `parameters_snapshot` | `engine_trait_bench_economics_parameters_snapshot` | Stage 1 PR 7 (numbers via CI) |
@@ -114,7 +114,9 @@ discipline.
 
 ## Bench: `engine_trait_bench_ledger_synced_height`
 
-**Status:** Frozen at Stage 0 PR-2.
+**Status:** The gungraun row is retired (`OW-R5` package 1, 2026-12-23).
+The criterion bench stays and is run by hand; CI does not capture it. The
+tables below are the row's record up to its retirement.
 
 **Frozen-baseline source.**
 
@@ -128,16 +130,14 @@ discipline.
 
 The ledger has one owner (`OW-R5` package 1 in
 [`design/OWNERSHIP_ROUND.md`](design/OWNERSHIP_ROUND.md)), so the
-read is a message, and the two halves measure two things. The
-criterion half measures `Engine::synced_height()` whole: the ask to
-the ledger owner, the owner's step and the answer, over a freshly
-constructed `Engine<SoloSigner>` fixture. The iai half measures the
-owner's step alone, the field read of a `u64` over a `WalletLedger`
-(`build_synced_ledger_fixture`); a message that crosses threads has
-no deterministic instruction count, the rule the key-dispatch pair
-already follows. The step has no state-dependent compute; the
-optimizer can hoist it across the iteration loop (per §4.2 hoisting
-rule).
+read is a message. The criterion bench measures
+`Engine::synced_height()` whole: the ask to the ledger owner, the
+owner's step and the answer, over a freshly constructed
+`Engine<SoloSigner>` fixture. A message that crosses threads has no
+deterministic instruction count, the rule the key-dispatch pair
+already follows, so the round trip has no gungraun row. The owner's
+step is the field read of a `u64`; it has no state-dependent compute
+and gates nothing, so it has no row either.
 
 **iai-callgrind gate metric.**
 
@@ -189,18 +189,22 @@ not directly compare to iai's per-call cost for this workload class.*
 | Stage 0 PR-2 | `0276d210e` | `10` | `0.6221` | baseline | baseline |
 | Stage 1 PR 1 | `6c6ecbd67` | `10` | `0.6224` | `0%` (no change) | `+0.05%` |
 | Stage 1 PR 2 | `8efae3a40` | `49` | `5.5117` | `+390%` | `+786%` |
-| OW-R5 package 1 | `f839a6f04` | `10` | not captured | `0%` | — |
+| OW-R5 package 1 | `f839a6f04` | `10`, then retired | not captured | `0%` | — |
 
 OW-R5 package 1 (the ledger owner, `design/OWNERSHIP_ROUND.md`) took
-the lock away: the ledger has one owner and the read is a message. The
-iai half now counts the owner's step alone, so it is back at the
-field read's 10 instructions. The run id changed with the workload, from
-`fresh_engine` to `owner_step`. On the same host and toolchain
-(a build VM, Intel Xeon E5-4650 v4; rustc 1.97.1, valgrind 3.24.0,
-gungraun-runner 0.19.4; 2026-12-23), `dev` at `233b476ec1` counted 56
-for the old row, the lock included. The round trip to the owner is
-criterion's to time and has no instruction count; it was not captured on
-that host, which is not quiet enough for a wall-clock figure.
+the lock away: the ledger has one owner and the read is a message.
+Counted alone, the owner's step is back at the field read's 10
+instructions: on one host and toolchain (a build VM, Intel Xeon E5-4650
+v4; rustc 1.97.1, valgrind 3.24.0, gungraun-runner 0.19.4; 2026-12-23),
+`f839a6f04` counted 10 for the step and `dev` at `233b476ec1` counted 56
+for the old row, the lock included. A field read gates nothing, and the
+work a merge's seal does is gated where it is done, by engine-state's
+`hot_path_bench_ledger_postcard_serialize`. So the row is retired
+(Rick, 2026-12-23), and the pull request that retires it shows the
+baseline's `fresh_engine` row as missing. The round trip to the owner
+is criterion's to time and has no instruction count; the benchmark job
+at `d1ae7b10dd` timed it at 15.5 µs on a CI runner, which is an order
+of magnitude and not a floor figure.
 
 Stage 1 PR 2 (`LedgerEngine` extraction; `Engine<S, D, L: LedgerEngine
 = LocalLedger>` parameterization with `LocalLedger` wrapping

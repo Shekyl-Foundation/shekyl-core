@@ -181,8 +181,8 @@ use tempfile::TempDir;
 // `engine_trait_bench_ledger_balance{,_iai}.rs` require the
 // `bench-internals` feature for the ledger owner's balance step;
 // the imports below stay feature-gated so the targets that do *not*
-// require `bench-internals` (the synced-height and economics pairs)
-// compile cleanly when this shared module is included from them.
+// require `bench-internals` (the synced-height bench and the economics
+// pair) compile cleanly when this shared module is included from them.
 //
 // `derive_output_handle` and `HybridCiphertext` are M3d-additions
 // (per `STAGE_1_PR_3_M3D_PREFLIGHT.md` §3.2 carve-out: bench
@@ -461,28 +461,6 @@ pub fn build_ledger_fixture_with_balance(n: usize) -> Box<WalletLedger> {
 pub fn build_ledger_fixture_with_default_balance() -> Box<WalletLedger> {
     build_ledger_fixture_with_balance(BENCH_BALANCE_TRANSFER_COUNT)
 }
-
-/// A wallet ledger synced to a tip, holding no transfers: the state the
-/// ledger owner answers a synced-height read from. The read is one field
-/// of the tip, so the transfers would only lengthen the setup. Built
-/// without `bench-internals`, so the synced-height row needs no feature.
-#[allow(dead_code)]
-pub fn build_synced_ledger_fixture() -> Box<shekyl_engine_state::WalletLedger> {
-    use shekyl_engine_state::{BlockchainTip, LedgerBlock, ReorgBlocks, WalletLedger};
-    use shekyl_types::{BlockHash, BlockHeight};
-
-    let tip = BlockchainTip::new(
-        BlockHeight::from_raw(1_000_000),
-        BlockHash::from_bytes([0xAA; 32]),
-    );
-    let mut wallet = WalletLedger::empty();
-    wallet.ledger = LedgerBlock::new(Vec::new(), Some(tip), ReorgBlocks::default());
-    Box::new(wallet)
-}
-
-/// Teardown for [`build_synced_ledger_fixture`].
-#[allow(dead_code)]
-pub fn drop_synced_ledger_fixture(_fixture: Box<shekyl_engine_state::WalletLedger>) {}
 
 /// Teardown for the balance fixture; mirrors [`drop_fixture`].
 /// gungraun requires a concrete `teardown =` symbol per fixture shape.

@@ -549,86 +549,55 @@ wiring lands in commit 3.
 ## 6. `engine_trait_bench_ledger_synced_height`
 
 **Crate.** `shekyl-engine-core`.
-**Binaries.** `benches/engine_trait_bench_ledger_synced_height.rs`
-(criterion), `benches/engine_trait_bench_ledger_synced_height_iai.rs`
-(iai-callgrind). Shared fixture in `benches/common/engine_fixture.rs`.
+**Binary.** `benches/engine_trait_bench_ledger_synced_height.rs`
+(criterion). Shared fixture in `benches/common/engine_fixture.rs`.
 
-**Class.** `engine_trait_bench_*` — bidirectional ±10% warn /
-±25% fail (per the naming-convention list above and
-`STAGE_0_HARNESS.md` §4.3).
+**Class.** None. The bench has no gungraun row, so nothing routes it
+to a threshold, and `capture_rust_baseline.sh` does not run it. It is
+run by hand.
 
-**Threshold disposition.** **Per-bench frozen baseline.** The
-baseline is captured at the merge SHA of the introducing PR
-(Stage 0 PR-2) and is **not** refreshed by the rolling
-`bench-baseline` branch. The captured numbers live in
-`docs/PERFORMANCE_BASELINE.md` along with the host manifest. See
-`STAGE_0_HARNESS.md` §3 for the freeze-vs-rolling reconciliation.
+**Threshold disposition.** **Retired from the gate** (`OW-R5`
+package 1, 2026-12-23). The row counted the owner's step alone, a
+field read, which gates nothing; the round trip around it crosses
+threads and has no deterministic instruction count. The row's record
+up to its retirement is in `docs/PERFORMANCE_BASELINE.md`.
 
 **What it measures.** The ledger has one owner, reached by
-message (`OW-R5` package 1, `docs/design/OWNERSHIP_ROUND.md`), so
-the two binaries measure two things.
-
-- criterion: one call to `Engine::synced_height()` whole, on an
-  `Engine<SoloSigner>` constructed via `Engine::create` (Path A of
-  `STAGE_0_HARNESS.md` §4.2): the ask to the ledger owner, the
-  owner's step on its own thread, and the answer.
-- iai-callgrind: the owner's step alone, `ledger.height()` over a
-  `WalletLedger`. A message that crosses threads has no
-  deterministic instruction count, so the gate counts the step;
-  the key-dispatch pair (§8) follows the same rule.
+message (`OW-R5` package 1, `docs/design/OWNERSHIP_ROUND.md`). The
+bench times one call to `Engine::synced_height()` whole, on an
+`Engine<SoloSigner>` constructed via `Engine::create` (Path A of
+`STAGE_0_HARNESS.md` §4.2): the ask to the ledger owner, the
+owner's step on its own thread, and the answer.
 
 **Operation list — every step exercised in the measured region.**
+The caller sends `SyncedHeight` to the owner's bounded inbox and
+waits for the answer; the owner reads `self.ledger.ledger.height()`,
+a `u64` field of the tip, and answers.
 
-- criterion: the caller sends `SyncedHeight` to the owner's
-  bounded inbox and waits for the answer; the owner reads
-  `self.ledger.ledger.height()`, a `u64` field of the tip, and
-  answers.
-- iai-callgrind: the field read alone. The measured region is
-  on the order of single-digit instructions; see
-  `STAGE_0_HARNESS.md` §4.4 for the sanity-check expectation.
-
-**Fixture shape.**
-
-- criterion: a real `Engine<SoloSigner>` constructed via
-  `Engine::create`, using `EngineCreateParams::for_test_full`'s
-  body **intentionally duplicated** in
-  `benches/common/engine_fixture.rs` (`build_engine_fixture`)
-  rather than widening `#[cfg(test)]` visibility (Path A's
-  visibility-expansion principle, `STAGE_0_HARNESS.md` §4.2).
-  The fixture allocates a `tempfile::TempDir` for filesystem
-  state (returned as a guard so it lives through the bench),
-  constructs a `DaemonClient` against an unreachable URL
-  (`http://127.0.0.1:1`) so no network egress occurs, generates
-  a `SoloSigner` from a deterministic test seed (KDF and keygen
-  are setup, outside the measured region), and calls
-  `Engine::create`, which starts the ledger owner. A
-  current-thread runtime drives the caller's side of the ask.
-- iai-callgrind: `build_synced_ledger_fixture`, a `Box<WalletLedger>`
-  synced to a tip at height 1,000,000 with no transfers. It needs
-  no `bench-internals` feature.
+**Fixture shape.** A real `Engine<SoloSigner>` constructed via
+`Engine::create`, using `EngineCreateParams::for_test_full`'s
+body **intentionally duplicated** in
+`benches/common/engine_fixture.rs` (`build_engine_fixture`)
+rather than widening `#[cfg(test)]` visibility (Path A's
+visibility-expansion principle, `STAGE_0_HARNESS.md` §4.2).
+The fixture allocates a `tempfile::TempDir` for filesystem
+state (returned as a guard so it lives through the bench),
+constructs a `DaemonClient` against an unreachable URL
+(`http://127.0.0.1:1`) so no network egress occurs, generates
+a `SoloSigner` from a deterministic test seed (KDF and keygen
+are setup, outside the measured region), and calls
+`Engine::create`, which starts the ledger owner. A
+current-thread runtime drives the caller's side of the ask.
 
 **Measurement boundary.** The criterion inner closure blocks on
 `engine.synced_height().await` and wraps the answer in
-`black_box(...)`. The iai-callgrind sibling annotates the
-`#[library_benchmark]` with `#[bench::owner_step(setup =
-build_synced_ledger_fixture, teardown = drop_synced_ledger_fixture)]`;
-setup and teardown are **explicitly excluded** from the measured
-region per the `setup =` / `teardown =` semantics and
-`STAGE_0_HARNESS.md` §4.2's measurement-region discipline.
+`black_box(...)`.
 
-**Counters.**
+**Counters.** ns/op (single call; no `Throughput::Elements`
+scaling because the workload is constant-size).
 
-- criterion: ns/op (single call; no `Throughput::Elements`
-  scaling because the workload is constant-size).
-- iai-callgrind: `instructions`, `l1_hits`, `ll_hits`,
-  `ram_hits`, `total_read+write`, `estimated_cycles`. The
-  Stage 0 frozen baseline pins `instructions`; the others are
-  retained for human triage of a tripped gate.
-
-**Known gaps.** The gate does not count the round trip to the
-ledger owner; criterion times it and does not gate. The step is
-state-size-insensitive (one field read), so a ledger with no
-transfers is a representative fixture.
+**Known gaps.** Nothing gates the round trip to the ledger owner.
+It is wall clock, and a wall-clock gate needs a quiet host.
 
 **Apples-to-oranges against C++.** N/A. The V3 engine trait
 spec (`V3_ENGINE_TRAIT_BOUNDARIES.md` §3.3.1) is a Rust-only
@@ -663,7 +632,13 @@ the transfers.
 the fixture from `setup =` and drops it in `teardown =`, both
 outside the measured region.
 
-**Counters.** As §6.
+**Counters.**
+
+- criterion: ns/op (single call; no `Throughput::Elements` scaling).
+- iai-callgrind: `instructions`, `l1_hits`, `ll_hits`, `ram_hits`,
+  `total_read+write`, `estimated_cycles`. The frozen baseline pins
+  `instructions`; the others are retained for human triage of a
+  tripped gate.
 
 **Known gaps.** The gate does not count the round trip to the
 ledger owner or the curve-tree serve check the owner adds to a
@@ -687,7 +662,7 @@ the per-trait PR introduces both the trait method and this bench,
 freezing the baseline at that PR's merge SHA.
 
 **Section status.** Placeholder. The introducing PR replaces
-this section's body with the populated content following the §6
+this section's body with the populated content following the §7
 template above.
 
 ## 9. `engine_trait_bench_economics_current_emission` *(deferred to Stage 1 EconomicsEngine PR)*
@@ -710,7 +685,7 @@ the per-trait PR introduces both the trait method and this bench,
 freezing the baseline at that PR's merge SHA.
 
 **Section status.** Placeholder. The introducing PR replaces
-this section's body with the populated content following the §6
+this section's body with the populated content following the §7
 template above.
 
 ## 10. `engine_trait_bench_economics_parameters_snapshot` *(deferred to Stage 1 EconomicsEngine PR)*
@@ -733,7 +708,7 @@ both their benches together, freezing each bench's baseline at
 that PR's merge SHA.
 
 **Section status.** Placeholder. The introducing PR replaces
-this section's body with the populated content following the §6
+this section's body with the populated content following the §7
 template above.
 
 ## 11. `crypto_bench_relay_admission_verify`
