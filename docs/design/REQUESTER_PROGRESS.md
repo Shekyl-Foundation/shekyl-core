@@ -72,7 +72,7 @@ mechanism, so a holder cannot tell which it is answering.
 | `RQP-1` — PROPOSED | An acknowledgement is one fixed byte the client writes on the same connection, after the request head, for each step of the response it has read | §3.1 |
 | `RQP-2` — PROPOSED | The step is 64 KiB of response body, counted where the client reads its socket | §3.2 |
 | `RQP-3` — PROPOSED | The holder never has more than the window, 512 KiB, sent and not acknowledged | §3.3 |
-| `RQP-4` — PROPOSED | The stall rule: 30 s in which an acknowledgement is owed and none arrives ends the connection. The 600 s bound on the whole response stays | §3.4 |
+| `RQP-4` — PROPOSED | The stall rule: 30 s in which an acknowledgement is owed and none arrives ends the connection, and so does 30 s without room when none is owed. The 600 s bound on the whole response stays | §3.4 |
 | `RQP-5` — PROPOSED | The acknowledgement stream is untrusted input: one byte value, a checked count, and a close with nothing said for anything else | §3.5 |
 | `RQP-6` — PROPOSED | No caller and no persona can acknowledge differently: the step, the window and the clock are constants, and the client's callers cannot reach them | §3.6 |
 | `RQP-7` — PROPOSED | No negotiation. The route's contract changes on one release for every node (`RQP-Q1`) | §3.7 |
@@ -190,9 +190,16 @@ wire.
 The client counts where it reads its socket (`BodyReader`'s `received`,
 `rust/shekyl-p-fetch/src/body.rs`), not where a transaction is checked
 or handed to the caller's sink. So an acknowledgement says "these bytes
-left the network", and a slow hash or a slow sink does not delay it. A
-client that stops reading its socket stops acknowledging, which is the
-fact the holder wants.
+left the network". A client that stops reading its socket stops
+acknowledging, which is the fact the holder wants.
+
+The client does not read its socket while it checks a transaction: the
+reader hashes each entry and hands it to the sink on a blocking task and
+waits for it. So that work sits between reads, and it paces the
+acknowledgements. Today it is the same work for every caller: the hash
+is over the same bytes, and every production caller passes the one sink
+that discards (`DiscardTxs`). §3.6 makes that a condition and not a
+coincidence.
 
 The last step is never completed unless the body's length is a multiple
 of the step. No acknowledgement is sent for a part step, and nothing
@@ -233,10 +240,19 @@ stops it if none is.
 - **The tail.** After the last whole step is acknowledged, less than a
   step remains, nothing is owed, and the clock does not run. The
   endpoint finishes writing and closes as it does today.
-- **A write that finds no room is not a stall by itself.** Inside the
-  window the endpoint may wait for room; that wait is bounded by the
-  same clock, because bytes that do not move are bytes not acknowledged.
-  `WRITE_STALL_TIMEOUT` keeps its value and changes what it times.
+- **A write that finds no room, while an acknowledgement is owed,** is
+  covered by the rule above: bytes that do not move are bytes not
+  acknowledged.
+- **A write that finds no room for 30 s while no acknowledgement is
+  owed also ends the connection.** This is today's rule, kept for the
+  one case the new one does not reach: a requester that acknowledges
+  everything it is sent and reads none of it. Nothing is owed, so the
+  first clock is off, and without this arm it would hold a slot until
+  the 600 s bound for the price of a few bytes. An honest reader cannot
+  meet this arm if the claim in §8 item 5 holds: with less than a step
+  unread anywhere between the two ends, the endpoint's socket has room.
+  That claim is not measured, and the arm is not built until it is.
+  `WRITE_STALL_TIMEOUT` keeps its value and times both arms.
 - **The whole response keeps its bound.** `WRITE_TIMEOUT`, 600 s, stays.
   It is what bounds a requester that acknowledges just often enough,
   as it bounds one that reads just fast enough today.
@@ -272,21 +288,34 @@ Rule 44 applies: these are a peer's bytes.
 - **Responses with no body.** A 400, 404 or 503 has no body, so no
   acknowledgement is owed or sent, and one received is not owed.
 
-A client that acknowledges without reading gains nothing the rule was
-keeping from it: the holder then writes up to a window more, the bytes
-do not move, and the holder waits for room until the 600 s bound. That
-is the slot a dripping reader can hold today.
+A client that acknowledges without reading is the case to look at
+hardest, because the acknowledgement is its word and nothing checks it.
+The holder writes on, the bytes pile up between the two ends, and a
+write finds no room. If the client acknowledged everything, nothing is
+owed and §3.4's second arm ends the connection 30 s later. If it
+acknowledged less, an acknowledgement is owed and the first arm does.
+Either way it is cut about 30 s after bytes stop moving, as a requester
+that stops reading is today. Without the second arm this client would
+be a regression: 600 s of a slot for a few bytes, where a dripping
+reader has to take the whole response to hold one that long.
 
 ### 3.6 `RQP-6` — PROPOSED: nobody acknowledges differently
 
 - **Callers (`SF-D1`).** The acknowledgement is written inside the
   client's body reader, at the socket read. No caller passes a
   parameter that reaches it, as no caller chooses the SOCKS credentials
-  today. Challenge and view callers already share one timeouts value
-  and one sink for discarded bytes. The existing wire-tap test, which
-  compares a challenge read and an organic read end to end, is extended
-  to the client's bytes after the head and to when they are written
-  relative to bytes read.
+  today. Every production caller already shares one timeouts value and
+  the one discarding sink. The existing wire-tap test, which compares a
+  challenge read and an organic read end to end, is extended to the
+  client's bytes after the head and to when they are written relative
+  to bytes read.
+- **The sink is on the read path, so it is part of the pattern.** A
+  caller whose sink did real work between reads would acknowledge at a
+  different rhythm, and a holder could learn the caller from it. The
+  condition this round adds: a sink that does more than discard does not
+  run between socket reads. If a caller ever needs one, the reader hands
+  it the bytes and reads on. The test above fails on a sink that delays
+  an acknowledgement.
 - **Personas (invariant 7).** The step, the window and the bound are
   constants of the endpoint, not settings. A persona cannot be told from
   another by how far it sends ahead or by when it cuts.
@@ -380,7 +409,7 @@ measurements: it would cut honest slow holders. That stands.
 | Attacker | Today | With the round |
 | --- | --- | --- |
 | **A requester that stops reading** | holds a slot until the kernel reports no room for 30 s, which on Windows and macOS over TCP can be minutes late | holds a slot for 30 s after the last step it acknowledged, on every system |
-| **A requester that acknowledges without reading** | not applicable | gets up to a window more written toward it, then holds the slot until the 600 s bound; the same slot time as a dripping reader today |
+| **A requester that acknowledges without reading** | not applicable | the holder writes until a write finds no room, and ends the connection 30 s later (§3.4's second arm). Without that arm: a slot for 600 s for a few bytes, which is worse than today |
 | **A requester that acknowledges ahead, or sends other bytes** | bytes after the head are ignored | ended at the first byte not owed or not the acknowledgement byte |
 | **A requester that reads at just the floor** | served, bounded by 600 s | the same |
 | **A holder that wants to tell a challenge from a view** | cannot, by `SF-D1` | cannot: one client, one reader, constants no caller reaches (§3.6) |
@@ -420,7 +449,8 @@ measurements: it would cut honest slow holders. That stands.
 | Alternative | Status | Why | Reopens if |
 | --- | --- | --- | --- |
 | A cumulative byte count in each acknowledgement | NOT PROPOSED (`RQP-Q2`) | the same fact with a field to bound, a direction to check and a width to choose | the step needs to vary within one response |
-| Acknowledging at the transaction, where the client has checked the bytes | NOT PROPOSED | a slow hash or sink would then slow acknowledgements, and a view and a challenge differ exactly there | callers come to share one sink path by construction |
+| Acknowledging at the transaction, where the client has checked the bytes | NOT PROPOSED | the acknowledgement would then wait on the check and on the sink by design, and a transaction can be larger than a step, so the step would no longer bound the wait | the frame is changed to acknowledge verified bytes |
+| Clients acknowledge one release before holders enforce | NOT PROPOSED (`RQP-Q1`) | it works on the table in §3.7, since a holder that does not read acknowledgements discards them; it costs a release in which the fault this round fixes is still there, and Windows serving stays held through it | a single release every node takes is not acceptable |
 | A response header that announces the window | REJECTED | the client refuses unknown response headers, and the header set is a fingerprint | never, while the header set is closed |
 | A request header that asks for the new contract | REJECTED | the endpoint ignores unknown request headers, so an old holder would not refuse it; and it marks the request | `RQP-Q1` chooses a second contract by another means |
 | A deadline fixed at admission, as the link layer's | REJECTED (`SV-D11`) | cuts honest slow holders on the measurements kept there | the slowest honest fetch is shown to be far above the floor |
@@ -446,16 +476,26 @@ Each item is run and recorded before the first production commit
 3. **A single byte is not held back.** That the client's byte leaves at
    once (no coalescing delay at the socket or in Tor's cell packing that
    approaches the bound).
-4. **The stream can be written while it is read.** The client holds one
+4. **Both ends can read and write at once.** The client holds one
    unsplit stream; confirm the shape that writes the acknowledgement
-   between reads without a second task.
-5. **The self-probe.** The persona's own reachability probe is a
+   between reads without a second task. The endpoint must read
+   acknowledgements while a write is waiting for room, over TCP and
+   over the Unix socket.
+5. **No room means unread bytes.** With a requester that reads and
+   acknowledges honestly at 5,000 bytes a second and at full speed, on
+   each system and each local transport: the longest time a write finds
+   no room while less than a step is unacknowledged. §3.4's second arm
+   needs it to stay far under 30 s.
+6. **A new client against today's endpoint.** §3.7 says it works. That
+   is read from the code, not run: run it, the response's last bytes and
+   the 600 s path included.
+7. **The self-probe.** The persona's own reachability probe is a
    request on this route; confirm its response is shorter than one step,
    so it owes no acknowledgement.
-6. **The route's freeze.** `ARCHIVAL_SERVING_ROUTE.md`'s freeze clock is
+8. **The route's freeze.** `ARCHIVAL_SERVING_ROUTE.md`'s freeze clock is
    read against the tree as it stands, and the reopening is written
    there.
-7. **The tests that pin today's bytes.** The list of tests that fix the
+9. **The tests that pin today's bytes.** The list of tests that fix the
    client's bytes and the endpoint's reading, each marked as kept,
    extended or replaced.
 
