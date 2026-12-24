@@ -14,39 +14,24 @@ use super::*;
 // ── Bench-internals helpers (gated; see `lib.rs`'s `__bench_internals`)
 //
 // These free functions live in this module so they can name the
-// otherwise-private `Engine.ledger` field; they are re-exported through
-// `crate::__bench_internals` for `engine_trait_bench_ledger_balance{,_iai}.rs`
-// without widening the field's production visibility. The pattern is
+// otherwise-private `Engine` fields; they are re-exported through
+// `crate::__bench_internals` for the benches without widening the
+// fields' production visibility. The pattern is
 // the same one PR 1 uses for `LedgerSnapshot::from_ledger_for_bench`:
 // the hot-path code stays in its production module while the bench
 // surface is unlocked with a focused feature flag.
 
-/// Borrow the engine's [`LocalLedger`] field directly. See
-/// [`crate::__bench_internals::engine_local_ledger_for_bench`] for the
-/// public-facing wrapper and the use-site rationale.
+/// The ledger owner's balance step: the wallet's balance over its ledger,
+/// every spendable output counted as served. The owner answers a balance
+/// question (`LedgerHandle::balance_read`) with this walk plus the
+/// curve-tree serve check, so the bench measures the work the owner's
+/// thread does per question, without the message round trip.
 #[cfg(feature = "bench-internals")]
-pub fn engine_local_ledger_for_bench(
-    engine: &Engine<SoloSigner, DaemonClient, LocalLedger>,
-) -> &LocalLedger {
-    &engine.ledger
-}
-
-/// Project the wallet's balance through the
-/// [`LedgerEngine::balance`](traits::LedgerEngine::balance) trait
-/// method, dispatched on `engine.ledger`. See
-/// [`crate::__bench_internals::engine_balance_for_bench`] for the
-/// public-facing wrapper and the use-site rationale.
-///
-/// The trait surface is `pub(crate)`, so this thin wrapper performs
-/// the trait call inside the crate (where the trait is visible) and
-/// surfaces the [`shekyl_scanner::BalanceSummary`] result across the
-/// bench-target boundary.
-#[cfg(feature = "bench-internals")]
-pub fn engine_balance_for_bench(
-    engine: &Engine<SoloSigner, DaemonClient, LocalLedger>,
+pub fn ledger_balance_for_bench(
+    ledger: &shekyl_engine_state::WalletLedger,
 ) -> shekyl_scanner::BalanceSummary {
-    use crate::engine::traits::LedgerEngine;
-    engine.ledger.balance()
+    use shekyl_scanner::WalletLedgerExt;
+    ledger.balance()
 }
 
 /// Project a wallet's account public address through the
@@ -76,7 +61,7 @@ pub fn engine_balance_for_bench(
 ///
 /// Given the substrate, the bench fixture is a standalone
 /// `Box<LocalKeys>` rather than the unified
-/// `(Box<Engine<SoloSigner, DaemonClient, LocalLedger>>, TempDir)`
+/// `(Box<Engine<SoloSigner, DaemonClient, LedgerHandle>>, TempDir)`
 /// shape the LedgerEngine bench uses. This divergence from the
 /// canonical `engine_trait_bench_*` fixture shape is forced by the
 /// substrate, not chosen for convenience; it is documented in the
@@ -134,7 +119,7 @@ pub fn engine_account_public_address_for_bench(keys: &local_keys::LocalKeys) -> 
 /// `expect` is unreachable in practice.
 #[cfg(feature = "bench-internals")]
 pub fn engine_economics_base_emission_at_for_bench(
-    engine: &Engine<SoloSigner, DaemonClient, LocalLedger>,
+    engine: &Engine<SoloSigner, DaemonClient, LedgerHandle>,
     height: u64,
 ) -> u64 {
     use crate::engine::traits::EconomicsEngine;
@@ -169,7 +154,7 @@ pub fn engine_economics_base_emission_at_for_bench(
 /// cost. `parameters_snapshot` does not read `ChainEconomicsSource`.
 #[cfg(feature = "bench-internals")]
 pub fn engine_economics_parameters_snapshot_for_bench(
-    engine: &Engine<SoloSigner, DaemonClient, LocalLedger>,
+    engine: &Engine<SoloSigner, DaemonClient, LedgerHandle>,
 ) -> u64 {
     use crate::engine::traits::EconomicsEngine;
     let snapshot = std::hint::black_box(engine.economics.parameters_snapshot());

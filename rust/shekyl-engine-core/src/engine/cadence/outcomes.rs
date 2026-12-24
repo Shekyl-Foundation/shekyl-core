@@ -129,7 +129,10 @@ where
             // staking_info judges the end date on the wallet ledger, and
             // the alarm has to name the same stakes that read reports held.
             let guard = engine.read().await;
-            let ledger_tip = guard.ledger.synced_height();
+            // A closing wallet raises no alarm.
+            let Ok(ledger_tip) = guard.ledger.synced_height().await else {
+                return;
+            };
             let read = guard.sealed_staking_records();
             match read {
                 Ok((_, None)) if guard.stake_handle().is_none() => {}
@@ -403,11 +406,12 @@ mod tests {
         };
         // The alarm's end-date clock is the wallet ledger. A fresh
         // staker engine is still at genesis, and this stake's end date is 194.
-        arc.read().await.ledger.write().ledger.ledger.tip =
-            Some(shekyl_engine_state::BlockchainTip::new(
+        arc.read().await.ledger.with_state(|state| {
+            state.ledger.ledger.tip = Some(shekyl_engine_state::BlockchainTip::new(
                 BlockHeight::from_raw(194),
                 shekyl_types::BlockHash::from_bytes([0x7E; 32]),
             ));
+        });
         seal_scan(Vec::new()).await;
         let held = Arc::new(OperatorAlarms::new());
         leg_on(&held).fire(5).await;

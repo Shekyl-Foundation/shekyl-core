@@ -50,8 +50,8 @@
 //! cells). Each row's length *is* its depth's legal count, so a count past it
 //! is refused by name ([`VerifyCostRefusal::NoLegalShapeAtDepth`]), never
 //! answered. All 128 were measured on the floor device in one session on one
-//! binary (`CEN_I4_INPUT_CAP_DERIVATION.md` `ICD-R5`, 2026-12-14;
-//! `docs/benchmarks/relay_admission_verify_pi4_rust_20261214T032049Z.txt`).
+//! binary (`CEN_I4_INPUT_CAP_DERIVATION.md` `ICD-R5`, 2026-12-23;
+//! `docs/benchmarks/relay_admission_verify_pi4_rust_20261223T071341Z.txt`).
 //! `tests/spec_decision_matrix.rs` pins each row's length to the wire's
 //! legal-shape function and each operand to that capture.
 
@@ -348,9 +348,9 @@ const _: () = {
 /// Each cell is [`door::DoorOperands::millis`] over the floor session's operands:
 /// the masks-and-proof term at that shape, `n_in` hybrid
 /// signature verifications and the lone range proof, all from one session on
-/// one binary (`ICD-R5`, 2026-11-27). The session ran with the node stopped
-/// and no login during the bench; the core temperature stayed between 49.7
-/// and 58.9 °C against the 80 °C soft-throttle. Every fixture verified before
+/// one binary (`ICD-R5`, 2026-12-23). The session ran on a device with no
+/// node and no login during the bench; the core temperature stayed between
+/// 58.9 and 68.2 °C against the 80 °C soft-throttle. Every fixture verified before
 /// it was timed, so no cell times a reject path. Depths 3 to 7 are
 /// synthesized-tree projections per §81.2 and labelled so.
 /// `tests/spec_decision_matrix.rs` recomputes every cell from the committed
@@ -769,10 +769,10 @@ mod tests {
     }
 
     /// The adopted modal hop is the priced value: the modal cell's door
-    /// sequence (141.08 ms: 121.12 membership proof and masks, 1.00 one hybrid
-    /// signature, 18.96 the lone range proof), plus 0.96 ms of node crypto
+    /// sequence (141.00 ms: 121.02 membership proof and masks, 1.04 one hybrid
+    /// signature, 18.94 the lone range proof), plus 0.96 ms of node crypto
     /// over its 13,311 B message, plus the 50 ms transit assumption, is
-    /// 192.04 ms, 192. If a table cell or the transit assumption moves, this
+    /// 191.96 ms, 192. If a table cell or the transit assumption moves, this
     /// pin moves with the §80.2 price list, deliberately.
     ///
     /// The inherited `175` it replaced was ~80 ms of Monero-era verification
@@ -785,12 +785,12 @@ mod tests {
             adopted_hop_ms(1, GENESIS_TREE_DEPTH).map(DerivationMs::ms),
             Ok(192)
         );
-        // And the consensus tail at genesis, 22 inputs: 1 264.06 ms door
-        // sequence (1 223.2 + 22 × 0.99527 + 18.964) + 10.26 ms node crypto
-        // over that shape's 142,642 B message + 50 ms transit = 1 324.32.
+        // And the consensus tail at genesis, 22 inputs: 1 266.36 ms door
+        // sequence (1 224.6 + 22 × 1.0371 + 18.94) + 10.26 ms node crypto
+        // over that shape's 142,642 B message + 50 ms transit = 1 326.62.
         assert_eq!(
             adopted_hop_ms(MAX_TABLE_INPUTS, GENESIS_TREE_DEPTH).map(DerivationMs::ms),
-            Ok(1324)
+            Ok(1327)
         );
     }
 

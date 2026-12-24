@@ -37,7 +37,7 @@
 //!
 //! Per the §6.4 no-Mock test-substrate decision, the trait
 //! implementors used in tests are the production types
-//! (`LocalLedger`, `LocalKeys`, etc.) configured through their
+//! (`LedgerHandle`, `LocalKeys`, etc.) configured through their
 //! `from_test_seed` / fixture constructors — **not** generated
 //! `Mock*` shims. The surfaces colocate to make the shared trait
 //! contract one read away from each test, not to support a
@@ -60,7 +60,7 @@ pub(crate) use daemon::{
 };
 pub(crate) use economics::EconomicsEngine;
 pub(crate) use ledger::LedgerEngine;
-pub(crate) use pending_tx::PendingTxEngine;
+pub(crate) use pending_tx::{PendingTxEngine, WipeMark};
 pub(crate) use persistence::PersistenceEngine;
 // C5 (`7140f726a`) lands the first orchestrator-side consumer of
 // `RefreshEngine` per the `Engine<S, D, L, R>` parameterization in

@@ -258,6 +258,32 @@ impl UnspendableReason {
     }
 }
 
+/// The public facts of one received output, copied out of its
+/// [`TransferDetails`] for a reader outside the ledger (a transaction
+/// history, a transfer lookup). It carries none of the row's key material,
+/// so unlike the row it is `Clone` and needs no wiping.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReceivedOutput {
+    /// The transaction that paid it.
+    pub tx_hash: TxHash,
+    /// Its index among that transaction's outputs.
+    pub internal_output_index: OutputIndexInTx,
+    /// Its index in the chain's output set.
+    pub global_output_index: GlobalOutputIndex,
+    /// The block it was mined in.
+    pub block_height: BlockHeight,
+    /// What it pays.
+    pub amount: AtomicUnits,
+    /// Whether the wallet has seen it spent.
+    pub spent: bool,
+    /// The block its spend was mined in, once seen.
+    pub spent_height: Option<BlockHeight>,
+    /// Why it cannot be spent, when it cannot.
+    pub unspendable: Option<UnspendableReason>,
+    /// Which payment request it answered, if any.
+    pub receive_attribution: ReceiveAttribution,
+}
+
 #[derive(Serialize, Deserialize)]
 pub struct TransferDetails {
     // ── Base output data (from scanner) ──
@@ -408,6 +434,22 @@ impl TransferDetails {
     /// the typed [`AtomicUnits`] domain (`ATOMIC_UNITS_NEWTYPE.md` §4.1).
     pub fn amount(&self) -> AtomicUnits {
         AtomicUnits::from_raw(self.commitment.amount)
+    }
+
+    /// This row's public facts ([`ReceivedOutput`]).
+    #[must_use]
+    pub fn received(&self) -> ReceivedOutput {
+        ReceivedOutput {
+            tx_hash: self.tx_hash,
+            internal_output_index: self.internal_output_index,
+            global_output_index: self.global_output_index,
+            block_height: self.block_height,
+            amount: self.amount(),
+            spent: self.spent,
+            spent_height: self.spent_height,
+            unspendable: self.unspendable,
+            receive_attribution: self.receive_attribution.clone(),
+        }
     }
 }
 

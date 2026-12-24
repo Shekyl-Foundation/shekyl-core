@@ -18,7 +18,7 @@
 /// full failure surface of the trait at V3.0.
 ///
 /// `#[non_exhaustive]` per the Stage 1 trait-error convention
-/// (`LedgerError`, `KeyEngineError`): variants accrete additively as
+/// (`KeyEngineError`): variants accrete additively as
 /// V3.x consumers reveal new failure modes without re-opening the §2.7
 /// trait surface.
 ///

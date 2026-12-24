@@ -80,7 +80,7 @@ use super::pscan::pending_file::open_pending_records;
 use crate::engine::{
     curve_tree_actor::{CurveTreeHandle, OfferOwned, OfferReply},
     diagnostics::{DiagnosticSink, RefreshDiagnostic},
-    local_ledger::LocalLedger,
+    ledger_owner::{LedgerHandle, LedgerStopped},
     merge::map_curve_tree_handle_error,
     sealing_keys::StateWrapKey,
     traits::DaemonEngine,
@@ -322,7 +322,7 @@ pub(crate) async fn curve_tree_sync_owned(
 /// A ledger row as the offer reads it: its pair, its key image, and
 /// `Some(final)` once it is spent (a spend in flight has no height and is
 /// not final).
-type LedgerRow = (OwnedOutput, Option<KeyImage>, Option<bool>);
+pub(crate) type LedgerRow = (OwnedOutput, Option<KeyImage>, Option<bool>);
 
 /// Whether a spend seen at `spent_at` is final for an offer made at
 /// `held_at`, one past the last block the offer has seen (`synced + 1` at
@@ -351,7 +351,7 @@ fn spend_is_final(held_at: BlockHeight, spent_at: BlockHeight) -> bool {
 /// result's own observation to judge ([`Engine::owned_outputs`]'s
 /// `finished_here`). At load `below` is `held_at`, past every recorded
 /// spend.
-fn ledger_rows(
+pub(crate) fn ledger_rows(
     transfers: &[shekyl_engine_state::TransferDetails],
     below: BlockHeight,
     held_at: BlockHeight,
@@ -598,7 +598,7 @@ impl<
         E: super::traits::EconomicsEngine,
         R: super::traits::RefreshEngine,
         P: super::traits::PendingTxEngine,
-    > Engine<S, D, LocalLedger, E, R, P>
+    > Engine<S, D, LedgerHandle, E, R, P>
 {
     /// Every output the wallet will hold once `result` has merged, as
     /// registration pairs, for the ingest of that same result; and every
@@ -649,17 +649,20 @@ impl<
     /// ([`shekyl_curve_tree::CurveTreeClient::sweep_captures`]), which is
     /// how a spent output's captures go (Rick, 2026-12-05).
     ///
-    /// The ledger is read under a brief guard that is released before the
-    /// seal is opened: the lock is not re-entrant, and nothing here needs
-    /// the two reads to be one instant — a pair missed by a moment is
-    /// offered by the next refresh.
-    pub(crate) fn owned_outputs(&self, result: &ScanResult) -> OwnedSet {
+    /// The ledger's rows come from one question to the ledger owner, before
+    /// the seal is opened: nothing here needs the two reads to be one
+    /// instant — a pair missed by a moment is offered by the next refresh.
+    ///
+    /// # Errors
+    ///
+    /// [`LedgerStopped`] when the wallet is closing.
+    pub(crate) async fn owned_outputs(
+        &self,
+        result: &ScanResult,
+    ) -> Result<OwnedSet, LedgerStopped> {
         let range_start = result.processed_height_range.start;
         let held_at = result.processed_height_range.end;
-        let rows = {
-            let guard = self.ledger.read();
-            ledger_rows(guard.ledger.ledger.transfers(), range_start, held_at)
-        };
+        let rows = self.ledger.ownership_rows(range_start, held_at).await?;
         // The spends this result observed of what is being offered, with the
         // height each was seen at.
         let own: BTreeSet<KeyImage> = rows
@@ -691,7 +694,7 @@ impl<
                 .filter(|detected| !finished_here(detected.output.key_image()))
                 .map(detected_output),
         );
-        set
+        Ok(set)
     }
 }
 

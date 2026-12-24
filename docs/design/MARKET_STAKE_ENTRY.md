@@ -261,8 +261,9 @@ fill reads a shard only if the store lost its body after the gather.
   it.
 - **No drain while a persona serves.** `submit_drain`
   (`engine/drain_dispatch.rs`) takes a witness that the persona owes no exit
-  (`NoExitOwed`, `engine/drain_orchestrator.rs`), and its two constructors
-  are a confirmed release and an ended plan. `drain` and `get_drain_balance`
+  (`NoExitOwed`, `engine/drain_orchestrator.rs`), and its three
+  constructors are a confirmed release, an ended plan and a slash to zero
+  as deep as the wallet's `max_reorg_depth`. `drain` and `get_drain_balance`
   are REJECTED method names (`docs/api/wallet_rpc.yaml`). The exit's drain is
   automatic (SV-Q5), and `collect_unstaked` asks for the same one.
 - **`staking_info`** carries the posture, the balance, the records in
@@ -555,6 +556,18 @@ set.
 
 ### SL-D13 — RULED 2026-12-13, release AMENDED 2026-12-18 — the claim, the release and the drain
 
+A further amendment is ruled and not built (Rick, 2026-12-23;
+[`STAKING_SERVICE.md`](STAKING_SERVICE.md) STS-Q12): the bond post
+registers a hash of the release's two output keys, the release pays
+those keys and no others, and the exit drain is sent by the wallet from
+them. Its design is proposed and not ruled (§7 there), and it is a
+consensus change with its own PR. The first build condition below, a
+claim after the release that spends the release's outputs, leaves the
+code: the service makes every owed claim before the release, and the
+consensus rule that admits a backlog claim is unchanged (STS-Q14). A
+fully slashed persona is stopped by the service, and its pair goes to
+the exit keys (STS-Q15).
+
 **One funding and one drain per persona.** The only drain is the
 automatic one at exit, because repeated drains form a cluster. The build
 deletes:
@@ -665,6 +678,24 @@ exit drain spends exactly two.
 **A fully slashed persona exits with no release** (§3.11). It stops its
 service and then makes the exit drain. Slashes are public, so an exit
 without a release reveals nothing new.
+
+Ruled 2026-12-23: a slash as deep as the wallet's `max_reorg_depth`, the
+depth at which it treats a transfer as final, is the third way to build
+the drain's witness.
+
+Built (`feat/fully-slashed-exit-drain`): the evidence is the node's bond
+record at a bonded total of zero, which the node keeps and serves after
+the slash, read at a block the reply names by height and hash. The
+wallet keeps the earliest such reading its own chain still holds, and
+the slash is final once that block is `max_reorg_depth` deep there. A
+reorg that replaces the block voids the reading, and the persona
+releases as usual if its bond comes back. Nothing else voids it: no post
+raises a zero bond again (a reinstatement moves no money and needs
+holdings at the floor; re-entry is a new persona). The finding is saved
+(`SlashedExit`, pending-post v25), so a restart does not wait again,
+and it is dropped when the persona retires after its drain. The drain
+spends the persona's change and last reward and pays the principal,
+like every exit drain.
 
 **Backing and spending the same coin in one claim** (Q11,
 [`REWARD_EMISSION_E3_GATING_ROUND.md`](../completed/REWARD_EMISSION_E3_GATING_ROUND.md)

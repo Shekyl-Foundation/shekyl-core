@@ -55,9 +55,8 @@ pub enum KeyError {
 ///
 /// # Variant accretion
 ///
-/// Per §7.2 of `STAGE_1_PR_3_KEY_ENGINE.md`, this mirrors PR 2's
-/// `LedgerError` introduction: variants land at implementation
-/// time, not speculatively in the spec round. The variants below
+/// Per §7.2 of `STAGE_1_PR_3_KEY_ENGINE.md`, variants land at
+/// implementation time, not speculatively in the spec round. The variants below
 /// were surfaced by M3a Commit 4b's `LocalKeys` impl; further
 /// variants accrete as later trait surfaces (M3b–M3e, PR 5+) reveal
 /// additional failure modes.

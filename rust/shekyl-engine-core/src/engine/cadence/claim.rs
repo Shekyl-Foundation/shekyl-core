@@ -31,6 +31,8 @@ use super::super::Engine;
 use super::release::drain_owed;
 use super::{CadenceLeg, WeakEngine};
 use shekyl_engine_state::pending_post_block::RecordKind;
+use shekyl_engine_state::pscan_state::PScanState;
+use shekyl_engine_state::PendingPostBlock;
 use shekyl_types::PCanonicalId;
 
 /// Consecutive claim-leg faults before
@@ -199,6 +201,22 @@ pub(crate) fn claimant_complete(
 /// ([`claim_step`]): a serving persona completes once the node has admitted
 /// the claim, including when that admission arrives on an offer after the
 /// one that was only queued.
+/// Whether the stopped persona `id` at `slot` still claims: it is bonded and
+/// was not found slashed to zero (SV-Q5), or it has exited, by its release or
+/// a final full slash, and its drain is still owed (`MARKET_STAKE_ENTRY.md`
+/// SL-D13, build condition 1). A persona found slashed has left as a released
+/// one has, though the scan still holds its bond post.
+pub(super) fn stopped_claimant(
+    live: &BTreeSet<PCanonicalId>,
+    pscan: &PScanState,
+    pending: Option<&PendingPostBlock>,
+    slot: PSlot,
+    id: &PCanonicalId,
+) -> bool {
+    let left = pending.is_some_and(|p| p.has_slashed_exit_for(id));
+    (live.contains(id) && !left) || drain_owed(pscan, pending, slot, id)
+}
+
 pub(crate) fn claim_completes(submit: &SubmitSuccess, stopped: bool) -> bool {
     matches!(
         claim_step(Some(OfferStanding::from_success(submit)), true, stopped),
@@ -436,7 +454,10 @@ where
                     // rendering).
                     return;
                 };
-                let stopped = g.ledger.stopped_slots();
+                // A closing wallet claims nothing more.
+                let Ok(stopped) = g.ledger.stopped_slots().await else {
+                    return;
+                };
                 {
                     let s = state.lock().expect("claim leg state lock");
                     // Once per close — unless a persona was stopped since, or
@@ -489,7 +510,7 @@ where
                     }
                     for (slot, id) in read.ids {
                         persona_ids.insert(slot, id);
-                        if live.contains(&id) || drain_owed(&pscan, pending.as_ref(), slot, &id) {
+                        if stopped_claimant(&live, &pscan, pending.as_ref(), slot, &id) {
                             claimants.insert(slot);
                         }
                     }

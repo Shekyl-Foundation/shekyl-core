@@ -188,11 +188,13 @@ pub(crate) async fn abandon_tx(
     })?;
 
     let shared = require_open_engine(tenants).await?;
-    // Abandon mutates under the engine's interior ledger lock and drives
-    // its own crash-atomic save; exclusive Engine borrow is not required
-    // (same shape as discard).
+    // Abandon is a message to the ledger owner, which drives its own
+    // crash-atomic save; exclusive Engine borrow is not required (same
+    // shape as discard).
     let engine = shared.read().await;
-    engine.abandon_tx_persisted(TxHash::from_bytes(txid))?;
+    engine
+        .abandon_tx_persisted(TxHash::from_bytes(txid))
+        .await?;
     // Both outcomes (fresh abandon, idempotent re-abandon) answer with
     // the row's resulting state — the same vocabulary `get_transfers`
     // speaks.
@@ -217,6 +219,7 @@ pub(crate) async fn tx_alarm(
     let sends: Vec<_> = engine
         .held_sends()
         .list()
+        .await?
         .iter()
         .map(tx_alarm_view)
         .collect();

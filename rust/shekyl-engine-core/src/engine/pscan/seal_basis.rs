@@ -39,9 +39,10 @@ pub(crate) struct SealBasis {
     reserved: BTreeSet<GlobalOutputIndex>,
     /// The sealed pscan state, or `None` for a wallet that never scanned.
     pscan: Option<PScanState>,
-    /// Personas whose planned stake ended without a bond (read with the
-    /// reservation set, in the same locked read).
-    ended_plans: BTreeSet<PCanonicalId>,
+    /// Personas whose planned stake ended without a bond, or whose whole
+    /// bond was found slashed (read with the reservation set, in the same
+    /// locked read). Neither has a release to owe.
+    no_release_owed: BTreeSet<PCanonicalId>,
 }
 
 impl SealBasis {
@@ -60,11 +61,13 @@ impl SealBasis {
         self.pscan.as_ref()
     }
 
-    /// Whether `persona` owes no exit, so its drain may empty it: its terminal `Release` is confirmed in the pscan
-    /// seal, or its planned stake ended without a bond. The dispatch seam's
-    /// authoritative re-resolution of [`NoExitOwed`](crate::engine::drain_orchestrator::NoExitOwed).
+    /// Whether `persona` owes no exit, so its drain may empty it: its
+    /// terminal `Release` is confirmed in the pscan seal, its whole bond was
+    /// found slashed at the wallet's reorg depth, or its planned stake ended
+    /// without a bond. The dispatch seam's authoritative re-resolution of
+    /// [`NoExitOwed`](crate::engine::drain_orchestrator::NoExitOwed).
     pub(crate) fn owes_no_exit(&self, persona: &PCanonicalId) -> bool {
-        self.ended_plans.contains(persona)
+        self.no_release_owed.contains(persona)
             || self
                 .pscan
                 .as_ref()
@@ -140,12 +143,17 @@ where
     // 1. Pending block, to completion. Generation and reservation set come from
     //    ONE locked read: the counter is only meaningful paired with the set it
     //    describes.
-    let (generation, reserved, ended_plans) = store
+    let (generation, reserved, no_release_owed) = store
         .read(|block| {
             (
                 block.generation(),
                 block.reserved_gindexes(),
-                block.ended_plans().iter().map(|e| e.persona).collect(),
+                block
+                    .ended_plans()
+                    .iter()
+                    .map(|e| e.persona)
+                    .chain(block.slashed_exits().iter().map(|e| e.persona))
+                    .collect(),
             )
         })
         .await
@@ -160,6 +168,6 @@ where
         generation,
         reserved,
         pscan,
-        ended_plans,
+        no_release_owed,
     })
 }

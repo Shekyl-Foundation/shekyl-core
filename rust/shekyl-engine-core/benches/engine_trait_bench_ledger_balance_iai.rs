@@ -5,14 +5,9 @@
 //! gungraun companion to
 //! `engine_trait_bench_ledger_balance.rs`.
 //!
-//! `LedgerEngine` is `pub(crate)` in `shekyl-engine-core`, so the
-//! type is not in scope from a bench-target compilation unit and
-//! cannot be referenced via rustdoc intra-doc links here. References
-//! to `LedgerEngine` and `LedgerEngine::balance` render as plain
-//! backticked code throughout this file by design.
-//!
-//! Same workload (a single `LedgerEngine::balance` call against a
-//! 1024-transfer state-populated fixture) measured via
+//! Same workload (one call of the ledger owner's balance step,
+//! `__bench_internals::ledger_balance_for_bench`, over a
+//! 1024-transfer ledger) measured via
 //! Valgrind's Callgrind for deterministic instruction-count metrics.
 //! This is the bench whose `instructions` value the CI gate
 //! (`ci/benchmarks` workflow) uses for the pass/fail signal under the
@@ -25,11 +20,8 @@
 //!
 //! # Workload class
 //!
-//! **State-dependent compute.** Unlike
-//! `engine_trait_bench_ledger_synced_height` (a `u64` field-access
-//! chain whose criterion `median_ns` reflects optimizer amortization
-//! across the iteration loop), `balance` walks the transfer slice on
-//! every call:
+//! **State-dependent compute.** Unlike the owner's synced-height step
+//! (a field read, which has no row), `balance` walks the transfer slice on every call:
 //! [`shekyl_scanner::BalanceSummary::compute`] iterates `transfers`
 //! summing per-output amounts subject to spend / maturity filters.
 //! Optimizer amortization does not apply meaningfully because each
@@ -43,9 +35,7 @@
 //! bench is expected to be in the **2,000–10,000 range** —
 //! `BalanceSummary::compute` over 1024 transfers performs ~1024
 //! iterations of a small inner loop (per-transfer spend / maturity /
-//! amount checks) plus the per-call trait-dispatch ceremony shared
-//! with the synced_height bench (~10 instructions; see
-//! `engine_trait_bench_ledger_synced_height_iai.rs`'s expected range).
+//! amount checks) plus the call itself (~10 instructions).
 //!
 //! Numbers below the lower bound (<1,000 instructions) suggest the
 //! transfer slice was not actually populated (state-injection
@@ -54,16 +44,14 @@
 //! instructions) suggest:
 //!
 //! 1. **Setup leakage** — the `#[bench::balance(setup =
-//!    build_engine_fixture_with_balance, ...)]` attribute did not
-//!    keep the fixture build (Argon2id KDF + ML-KEM keygen + envelope
-//!    encryption + 1024-transfer construction) outside the measured
-//!    function body. Setup leakage manifests as billions of
-//!    instructions for this workload class.
+//!    build_ledger_fixture_with_default_balance, ...)]` attribute did
+//!    not keep the fixture build (1024-transfer construction) outside
+//!    the measured function body.
 //! 2. **Teardown leakage (symmetry-rule violation)** — the bench
 //!    function returns the fixture and `teardown =
 //!    drop_balance_fixture` lifts `Drop` outside the measured region.
-//!    Without that explicit teardown, the engine teardown + temp-dir
-//!    `unlink` would dominate the count.
+//!    Without that explicit teardown, freeing the 1024 transfers
+//!    would dominate the count.
 //! 3. **Workload genuinely larger than the model assumed** — e.g.,
 //!    `BalanceSummary::compute` grew per-transfer work (additional
 //!    filter passes, derivation, etc.). Tighten the model with the
@@ -72,17 +60,14 @@
 //!
 //! # Boundary rule (unified fixture shape)
 //!
-//! The fixture shape `(Box<Engine<SoloSigner, DaemonClient,
-//! LocalLedger>>, TempDir)` is the canonical
-//! `engine_trait_bench_*` shape per
-//! `docs/design/STAGE_0_HARNESS.md` §4.2: any fixture field exceeding
-//! 64 bytes goes behind `Box<T>` so the bench-function boundary moves
-//! only pointer-sized data, keeping gungraun's residual boundary
-//! cost at ~5–10 instructions instead of ~600 (the
-//! `Engine<SoloSigner, ...>` is 6,296 bytes; passing it by value
-//! would dominate the measurement). The `LedgerBlock` populated with
-//! 1024 transfers stays inside the engine; the boundary moves only
-//! the engine pointer.
+//! The fixture is a `Box<WalletLedger>`, per the
+//! `engine_trait_bench_*` rule of `docs/design/STAGE_0_HARNESS.md`
+//! §4.2: any fixture field exceeding 64 bytes goes behind `Box<T>` so
+//! the bench-function boundary moves only pointer-sized data, keeping
+//! gungraun's residual boundary cost at ~5–10 instructions. The
+//! ledger populated with 1024 transfers stays behind the box; the
+//! boundary moves only the pointer. No engine: the ledger lives in
+//! its owner, and the bench measures the owner's step over it.
 //!
 //! # Naming alignment
 //!
@@ -98,25 +83,21 @@
 use std::hint::black_box;
 
 use gungraun::{library_benchmark, library_benchmark_group, main};
-use shekyl_engine_core::__bench_internals::{engine_balance_for_bench, LocalLedger};
-use shekyl_engine_core::{DaemonClient, Engine, SoloSigner};
-use tempfile::TempDir;
+use shekyl_engine_core::__bench_internals::ledger_balance_for_bench;
+use shekyl_engine_state::WalletLedger;
 
 mod common;
 
-use common::engine_fixture::{build_engine_fixture_with_default_balance, drop_balance_fixture};
+use common::engine_fixture::{build_ledger_fixture_with_default_balance, drop_balance_fixture};
 
 #[library_benchmark]
 #[bench::balance(
-    setup = build_engine_fixture_with_default_balance,
+    setup = build_ledger_fixture_with_default_balance,
     teardown = drop_balance_fixture
 )]
-fn engine_trait_bench_ledger_balance(
-    fixture: (Box<Engine<SoloSigner, DaemonClient, LocalLedger>>, TempDir),
-) -> (Box<Engine<SoloSigner, DaemonClient, LocalLedger>>, TempDir) {
-    let (engine, tmp) = fixture;
-    let _ = black_box(engine_balance_for_bench(&engine));
-    (engine, tmp)
+fn engine_trait_bench_ledger_balance(ledger: Box<WalletLedger>) -> Box<WalletLedger> {
+    let _ = black_box(ledger_balance_for_bench(&ledger));
+    ledger
 }
 
 library_benchmark_group!(

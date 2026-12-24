@@ -968,7 +968,13 @@ info:
   # exhaustively must add the arm. The channel's version changes with it:
   # a wallet and the node it reaches update together, and one that has not
   # answers -29217 CHANNEL_NOT_RECOGNISED. api_version stays 1.
-  version: 0.55.0
+  #
+  # 0.55.1 (follows 0.55.0): a persona slashed to zero has no release; its
+  # exit is the slash, once the slash is as deep as the wallet's
+  # max_reorg_depth (SL-D13). collect_unstaked collects that persona from
+  # then on, where it answered -29523 COLLECT_NO_EXIT before. No field or
+  # code changes. api_version stays 1.
+  version: 0.55.1
   description: >
     JSON-RPC 2.0 interface served by `shekyl-wallet-rpc` (Phase 4 of the
     wallet rewrite; replaces the C++ `wallet_rpc_server`). One wallet-bearing
@@ -1466,14 +1472,15 @@ components:
                                           refusal is unreachable; the
                                           number is retired, not freed
           -29006 WALLET_SESSION_ENDED     the open wallet's session ended
-                                          (key actor stopped, key material
-                                          wiped): terminal for the session —
-                                          close and reopen the wallet, then
-                                          retry. Emitted by sign_message;
-                                          any future key-actor method maps
-                                          its stopped-actor failure here —
-                                          so does a build whose signer holds
-                                          no spend-key material
+                                          (its key actor or its ledger owner
+                                          stopped, key material wiped):
+                                          terminal for the session — close
+                                          and reopen the wallet, then retry.
+                                          Every method that asks the key
+                                          actor or the ledger owner maps a
+                                          stopped owner here, and so does a
+                                          build whose signer holds no
+                                          spend-key material
           -29007 WALLET_NETWORK_MISMATCH  open: the wallet file belongs to a
                                           different network than this server
                                           runs (data: {"wallet", "expected"},
@@ -2210,7 +2217,10 @@ components:
                                           exit awaits collection — unstake
                                           first, or wait for the exit to
                                           confirm and the wallet's own scan
-                                          to observe it
+                                          to observe it (for a persona
+                                          slashed to zero, for the slash to
+                                          reach the wallet's
+                                          max_reorg_depth)
           -29524 COLLECT_NOT_SPENDABLE_YET collect_unstaked: the exit is
                                           observed but the persona's coins
                                           are not spendable yet (not in the
@@ -4830,6 +4840,8 @@ components:
         stop is saved and the persona is not served again; the wallet sends
         its exit once consensus admits it, and collect_unstaked completes
         the arc once that exit confirms (staking_info shows it in_flight).
+        A persona slashed to zero has no exit to send: its exit is the
+        slash, once the slash is as deep as the wallet's max_reorg_depth.
         A stop whose save was not confirmed on disk did not stop the
         persona, which still serves: the save's own code answers by cause
         (-29120, -29128..-29134), after which a retry stops it. A stake not
@@ -4869,8 +4881,9 @@ components:
       description: >
         Sweep one pass of the released exit collateral to this wallet's
         own principal balance. NO parameters: the persona is
-        engine-resolved (first slot with an observed confirmed exit and a
-        nonempty pool), and the pass's payment is what its two coins hold
+        engine-resolved (first slot with an observed confirmed exit, or a
+        slash to zero at the wallet's max_reorg_depth, and a nonempty
+        pool), and the pass's payment is what its two coins hold
         less the fee, with no change, because the funded
         retirement gate needs the slot at zero and no caller-supplied
         amount can express that (the fee is an internal quote; this is

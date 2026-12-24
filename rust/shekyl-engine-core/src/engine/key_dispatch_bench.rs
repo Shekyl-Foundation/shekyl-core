@@ -57,6 +57,7 @@ use std::collections::HashMap;
 
 use curve25519_dalek::{constants::ED25519_BASEPOINT_POINT, Scalar};
 use shekyl_crypto_pq::account::{account_from_seed, AllKeysBlob, Network};
+use shekyl_crypto_pq::handle::derive_output_handle;
 use shekyl_crypto_pq::kem::HybridCiphertext;
 use shekyl_crypto_pq::output::construct_output;
 use shekyl_curve_primitives::Commitment;
@@ -69,7 +70,7 @@ use shekyl_types::{BlockHash, BlockHeight, TxHash};
 
 use crate::engine::key_actor::KeyEngineHandle;
 use crate::engine::local_keys::LocalKeys;
-use crate::engine::merge::populate_engine_handle_fields;
+use crate::engine::merge::{populate_engine_handle_fields, DetectedOutput, DetectionResidue};
 use crate::engine::traits::key::{KeyEngine, OutputClaimResult, OutputDetectionInput, ViewTag};
 
 /// Deterministic seed for the wallet under measurement. Distinct from
@@ -348,7 +349,7 @@ pub const MERGE_BENCH_OUTPUT_COUNT: usize = 256;
 pub struct MergeProjectionBenchFixture {
     ledger: LedgerBlock,
     view_secret: [u8; 32],
-    residue: HashMap<(TxHash, shekyl_types::OutputIndexInTx), HybridCiphertext>,
+    residue: DetectionResidue,
     inserted: Vec<usize>,
 }
 
@@ -399,9 +400,17 @@ impl MergeProjectionBenchFixture {
             // post-pass reflects production memcpy cost.
             residue.insert(
                 key,
-                HybridCiphertext {
-                    x25519: [(seed & 0xff) as u8; 32],
-                    ml_kem: vec![(seed.wrapping_add(1) & 0xff) as u8; 1088],
+                DetectedOutput {
+                    ciphertext: HybridCiphertext {
+                        x25519: [(seed & 0xff) as u8; 32],
+                        ml_kem: vec![(seed.wrapping_add(1) & 0xff) as u8; 1088],
+                    },
+                    // Re-derived in the measured region (`run_projection`).
+                    handle: derive_output_handle(
+                        &MERGE_BENCH_VIEW_SECRET,
+                        &td.tx_hash,
+                        td.internal_output_index.to_raw(),
+                    ),
                 },
             );
             transfers.push(td);
@@ -432,15 +441,16 @@ impl MergeProjectionBenchFixture {
         }
     }
 
-    /// The measured 6-i projection over the batch: the real merge
-    /// post-pass at `merge.rs:218`.
+    /// The measured 6-i projection over the batch, both halves: each
+    /// detected output's handle derived from the view secret (the
+    /// caller's side of the merge message, `collect_detection_residue`),
+    /// then the ledger owner's post-pass that writes the handles and
+    /// ciphertexts onto the merged rows.
     pub fn run_projection(&mut self) {
-        populate_engine_handle_fields(
-            &mut self.ledger,
-            &self.view_secret,
-            &self.residue,
-            &self.inserted,
-        );
+        for ((tx_hash, index), detected) in &mut self.residue {
+            detected.handle = derive_output_handle(&self.view_secret, tx_hash, index.to_raw());
+        }
+        populate_engine_handle_fields(&mut self.ledger, &self.residue, &self.inserted);
     }
 
     /// Number of transfers whose `output_handle` is populated — a

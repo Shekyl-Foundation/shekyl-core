@@ -92,7 +92,7 @@ Per [`V3_ENGINE_TRAIT_BOUNDARIES.md`](V3_ENGINE_TRAIT_BOUNDARIES.md)
 
 | Trait | Method | Bench name | Frozen at |
 |---|---|---|---|
-| `LedgerEngine` | `synced_height` | `engine_trait_bench_ledger_synced_height` | Stage 0 PR-2 |
+| `LedgerEngine` | `synced_height` | `engine_trait_bench_ledger_synced_height` | Stage 0 PR-2; the gungraun row is retired (`OW-R5` package 1) |
 | `LedgerEngine` | `balance` | `engine_trait_bench_ledger_balance` | Stage 1 PR 2 |
 | `EconomicsEngine` | `base_emission_at` | `engine_trait_bench_economics_base_emission_at` | Stage 1 PR 7 (numbers via CI) |
 | `EconomicsEngine` | `parameters_snapshot` | `engine_trait_bench_economics_parameters_snapshot` | Stage 1 PR 7 (numbers via CI) |
@@ -114,7 +114,9 @@ discipline.
 
 ## Bench: `engine_trait_bench_ledger_synced_height`
 
-**Status:** Frozen at Stage 0 PR-2.
+**Status:** The gungraun row is retired (`OW-R5` package 1, 2026-12-23).
+The criterion bench stays and is run by hand; CI does not capture it. The
+tables below are the row's record up to its retirement.
 
 **Frozen-baseline source.**
 
@@ -126,12 +128,16 @@ discipline.
 
 **Workload class:** Trivial pure-read.
 
-The bench measures `Engine::synced_height()` — a deref-chain field
-read of a `u64` through the `LedgerState` chain — over a freshly
-constructed `Engine<SoloSigner>` fixture. The call body is a
-short field-access chain with no state-dependent compute; the
-optimizer can hoist the call across criterion's iteration loop
-(per §4.2 hoisting rule).
+The ledger has one owner (`OW-R5` package 1 in
+[`design/OWNERSHIP_ROUND.md`](design/OWNERSHIP_ROUND.md)), so the
+read is a message. The criterion bench measures
+`Engine::synced_height()` whole: the ask to the ledger owner, the
+owner's step and the answer, over a freshly constructed
+`Engine<SoloSigner>` fixture. A message that crosses threads has no
+deterministic instruction count, the rule the key-dispatch pair
+already follows, so the round trip has no gungraun row. The owner's
+step is the field read of a `u64`; it has no state-dependent compute
+and gates nothing, so it has no row either.
 
 **iai-callgrind gate metric.**
 
@@ -183,6 +189,22 @@ not directly compare to iai's per-call cost for this workload class.*
 | Stage 0 PR-2 | `0276d210e` | `10` | `0.6221` | baseline | baseline |
 | Stage 1 PR 1 | `6c6ecbd67` | `10` | `0.6224` | `0%` (no change) | `+0.05%` |
 | Stage 1 PR 2 | `8efae3a40` | `49` | `5.5117` | `+390%` | `+786%` |
+| OW-R5 package 1 | `f839a6f04` | `10`, then retired | not captured | `0%` | — |
+
+OW-R5 package 1 (the ledger owner, `design/OWNERSHIP_ROUND.md`) took
+the lock away: the ledger has one owner and the read is a message.
+Counted alone, the owner's step is back at the field read's 10
+instructions: on one host and toolchain (a build VM, Intel Xeon E5-4650
+v4; rustc 1.97.1, valgrind 3.24.0, gungraun-runner 0.19.4; 2026-12-23),
+`f839a6f04` counted 10 for the step and `dev` at `233b476ec1` counted 56
+for the old row, the lock included. A field read gates nothing, and the
+work a merge's seal does is gated where it is done, by engine-state's
+`hot_path_bench_ledger_postcard_serialize`. So the row is retired
+(Rick, 2026-12-23), and the pull request that retires it shows the
+baseline's `fresh_engine` row as missing. The round trip to the owner
+is criterion's to time and has no instruction count; the benchmark job
+at `d1ae7b10dd` timed it at 15.5 µs on a CI runner, which is an order
+of magnitude and not a floor figure.
 
 Stage 1 PR 2 (`LedgerEngine` extraction; `Engine<S, D, L: LedgerEngine
 = LocalLedger>` parameterization with `LocalLedger` wrapping
@@ -282,17 +304,12 @@ applies to the running `Δ vs frozen (iai)` column.
 
 Per §4.6's per-bench deferred assignment, this bench is introduced
 alongside the `LedgerEngine::balance` trait method's first measurable
-surface on a state-populated fixture. The bench fixture builds the
-engine through the production `Engine::create` lifecycle — the same
-path `engine_trait_bench_ledger_synced_height`'s fixture uses
-(`benches/common/engine_fixture.rs::build_engine_fixture`) — and then
-injects 1024 `TransferDetails` entries into the engine's
-`WalletLedger` directly via the `bench-internals`-gated
-`LocalLedger::populate_for_bench` helper. The measured region
-exercises `LedgerEngine::balance` (trait dispatch on
-`engine.ledger.balance()`, post-commit-5 production call shape)
-against the pre-populated state without running a full
-producer/scanner ceremony. The per-iteration body walks the transfer
+surface on a state-populated fixture. The fixture is a standalone
+`WalletLedger` holding 1024 synthetic `TransferDetails`
+(`benches/common/engine_fixture.rs::build_ledger_fixture_with_balance`).
+The measured region is the ledger owner's balance step
+(`ledger_balance_for_bench`), without the round trip to the owner and
+without a producer/scanner ceremony. The per-iteration body walks the transfer
 slice via `BalanceSummary::compute` and is non-hoistable, so
 criterion's `median_ns` approximates per-call cost rather than
 amortized cost (in contrast to `synced_height`'s trivial-pure-read
@@ -355,6 +372,18 @@ metric.
 | PR | SHA | iai instructions | criterion median_ns | Δ vs frozen (iai) | Δ vs frozen (criterion) |
 |---|---|---|---|---|---|
 | Stage 1 PR 2 | `8efae3a40` | `20580` | `2394.6` | baseline | baseline |
+| OW-R5 package 1 | `e645a1e55` | `13533` | not captured | `-34.2%` | — |
+
+The rows between Stage 1 PR 2 and OW-R5 package 1 were not recorded;
+the walk got cheaper in between, and on the same host and toolchain as
+the synced-height row above, `dev` at `233b476ec1` counted 13,562. OW-R5
+package 1 counts the owner's balance step over a standalone
+`WalletLedger` instead of through the engine's lock: 13,533. Its first
+capture read 28,888, because a classifier this change split out of
+`TransferDetails::standing` was not `#[inline]` and the walk paid a call
+per output across crates; `e645a1e55` restores it. The engine-state
+crate's `hot_path_bench_balance_compute` agrees with `dev` within 11
+instructions at 100, 1,000 and 10,000 transfers.
 
 Stage 1 PR 2 freezes this bench's baseline; subsequent Stage 1 PRs
 append one row per merge, computed against the frozen-baseline row.

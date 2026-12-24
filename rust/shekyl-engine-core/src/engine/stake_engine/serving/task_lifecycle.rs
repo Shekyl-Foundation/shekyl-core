@@ -251,7 +251,10 @@ fn site_fed(
 ) -> ServingSite {
     ServingSite {
         store_fs_path,
-        synced_height: Arc::new(|| Some(shekyl_types::BlockHeight::ZERO)),
+        synced_height: Arc::new(|| {
+            Box::pin(async { Some(shekyl_types::BlockHeight::ZERO) })
+                as std::pin::Pin<Box<dyn std::future::Future<Output = _> + Send>>
+        }),
         admission,
         tip_feed,
     }

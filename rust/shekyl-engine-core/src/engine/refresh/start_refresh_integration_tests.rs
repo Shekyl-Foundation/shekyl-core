@@ -58,7 +58,7 @@ use crate::engine::fault_injecting_refresh::FaultInjecting as FaultInjectingRefr
 use crate::engine::lifecycle::EngineCreateParams;
 use crate::engine::local_refresh::LocalRefresh;
 use crate::engine::test_support::{derive_seed, test_block_hash_at, TestDaemon, ROLE_DAEMON};
-use crate::engine::traits::{DaemonEngine, LedgerEngine, RefreshEngine};
+use crate::engine::traits::{DaemonEngine, RefreshEngine};
 use crate::engine::view_material::ViewMaterial;
 use crate::engine::{
     Credentials, CurveTreeIngestFault, DaemonClient, Engine, IoError, RefreshError, RefreshOptions,
@@ -368,7 +368,7 @@ const STALE_PARENT: BlockHash = BlockHash::from_bytes([0x5a; 32]);
 ///
 /// This drives the §5.2 retry contract through the **real merge
 /// entry point**. It replaces the prior ledger-side
-/// `FaultInjecting<LocalLedger>` injection, which was removed with
+/// `FaultInjecting<LedgerHandle>` injection, which was removed with
 /// the `LedgerEngine::apply_scan_result` trait method (FOLLOWUPS
 /// P1): the async merge no longer crosses a `LedgerEngine` seam,
 /// so the retry signal must originate where it does in production
@@ -500,7 +500,7 @@ async fn hybrid_linear_scan_6_blocks_advances_synced_height() {
     {
         let g = arc.read().await;
         assert_eq!(
-            g.synced_height(),
+            g.synced_height().await.expect("the ledger owner runs"),
             None,
             "fresh hybrid engine starts with nothing scanned"
         );
@@ -525,7 +525,7 @@ async fn hybrid_linear_scan_6_blocks_advances_synced_height() {
     {
         let g = arc.read().await;
         assert_eq!(
-            g.synced_height(),
+            g.synced_height().await.expect("the ledger owner runs"),
             Some(shekyl_types::BlockHeight::from_raw(5)),
             "post-refresh synced_height matches the producer's range upper bound"
         );
@@ -613,7 +613,7 @@ async fn hybrid_refresh_feeds_curve_tree_from_genesis() {
     {
         let g = arc.read().await;
         assert_eq!(
-            g.synced_height(),
+            g.synced_height().await.expect("the ledger owner runs"),
             Some(shekyl_types::BlockHeight::from_raw(5)),
             "post-refresh ledger tip matches the producer range upper bound"
         );
@@ -1093,7 +1093,7 @@ async fn ingest_rejects_header_root_mismatch() {
 /// rejects attempt 1 with [`RefreshError::ConcurrentMutation`]; the
 /// orchestrator retries with a fresh snapshot and the second
 /// attempt runs the canonical merge body against the inner
-/// production [`LocalLedger`], advancing `synced_height` to 5.
+/// production [`LedgerHandle`], advancing `synced_height` to 5.
 ///
 /// What this pins (Stage 1 PR 2 + the FOLLOWUPS P1 async post-pass
 /// fix):
@@ -1105,7 +1105,7 @@ async fn ingest_rejects_header_root_mismatch() {
 ///   the **real merge entry point** (`Engine::apply_scan_result`'s
 ///   start-height invariant) rather than a ledger-trait seam: the
 ///   async merge no longer crosses a `LedgerEngine` method, so the
-///   prior `FaultInjecting<LocalLedger>` injection is replaced by a
+///   prior `FaultInjecting<LedgerHandle>` injection is replaced by a
 ///   producer that emits a genuinely-stale result.
 /// - On the success path (attempt 2) the merge runs the *real*
 ///   production body
@@ -1126,7 +1126,7 @@ async fn ingest_rejects_header_root_mismatch() {
 /// for `TestDaemon`. The `derive_seed_pinned_fixture_*` tests in
 /// `test_support` lock down that derivation against upstream
 /// library drift. The producer wrapper does not consume a seed —
-/// the inner [`LocalRefresh`] / [`LocalLedger`] are deterministic
+/// the inner [`LocalRefresh`] / [`LedgerHandle`] are deterministic
 /// by construction, and the stale-then-real toggle is the only
 /// behavioural deviation the test introduces.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1140,7 +1140,7 @@ async fn hybrid_apply_scan_result_retries_on_concurrent_mutation() {
     let daemon_seed = derive_seed(&MASTER_SEED, ROLE_DAEMON);
 
     // 6-block linear chain; producer scans heights 1..=5 starting
-    // from a fresh `LocalLedger` at `synced_height = 0`.
+    // from a fresh `LedgerHandle` at `synced_height = 0`.
     let mock_daemon = TestDaemon::with_seed_and_chain(daemon_seed, linear_chain(6));
     let (arc, _tmp) = make_hybrid_engine_arc(mock_daemon);
 
@@ -1167,9 +1167,12 @@ async fn hybrid_apply_scan_result_retries_on_concurrent_mutation() {
     {
         let g = arc.read().await;
         assert_eq!(
-            g.ledger.synced_height(),
+            g.ledger
+                .synced_height()
+                .await
+                .expect("the ledger owner runs"),
             None,
-            "fresh hybrid engine starts with nothing scanned in LocalLedger"
+            "fresh hybrid engine starts with nothing scanned in LedgerHandle"
         );
     }
 
@@ -1192,14 +1195,14 @@ async fn hybrid_apply_scan_result_retries_on_concurrent_mutation() {
     assert_eq!(summary.blocks_processed, 6);
 
     // Post-merge state is authoritative: the canonical merge body
-    // ran on attempt 2 and advanced the inner `LocalLedger`'s
+    // ran on attempt 2 and advanced the inner `LedgerHandle`'s
     // `synced_height` to the chain tip.
     {
         let g = arc.read().await;
         assert_eq!(
-            g.synced_height(),
+            g.synced_height().await.expect("the ledger owner runs"),
             Some(shekyl_types::BlockHeight::from_raw(5)),
-            "post-retry LocalLedger synced_height matches the producer's range upper bound"
+            "post-retry LedgerHandle synced_height matches the producer's range upper bound"
         );
     }
 
@@ -1221,15 +1224,15 @@ async fn hybrid_apply_scan_result_retries_on_concurrent_mutation() {
 /// **Hybrid retry test pinning the §6 trait/orchestrator
 /// cancellation-checkpoint split end-to-end against a fully-
 /// composed four-slot engine
-/// `Engine<SoloSigner, TestDaemon, LocalLedger,
+/// `Engine<SoloSigner, TestDaemon, LedgerHandle,
 /// StaleThenRealRefresh<FaultInjectingRefresh<LocalRefresh>>>`.**
 ///
 /// Composition:
 ///
 /// - Daemon slot: [`TestDaemon`] driving a 6-block linear chain
 ///   (heights 0..=5).
-/// - Ledger slot: the production [`LocalLedger`] (no wrapper). The
-///   ledger-side `FaultInjecting<LocalLedger>` injection was
+/// - Ledger slot: the production [`LedgerHandle`] (no wrapper). The
+///   ledger-side `FaultInjecting<LedgerHandle>` injection was
 ///   removed with the `LedgerEngine::apply_scan_result` trait
 ///   method (FOLLOWUPS P1); the merge no longer crosses a
 ///   `LedgerEngine` seam, so the retry is driven from the producer
@@ -1256,7 +1259,7 @@ async fn hybrid_apply_scan_result_retries_on_concurrent_mutation() {
 ///   parameter from its default to the swapped-in implementor.
 ///   The nested-wrapper `R` position proves the `R: RefreshEngine`
 ///   parameter composes with `D: DaemonEngine` (PR 1) and the
-///   `LocalLedger` `L` slot at the orchestrator call sites in
+///   `LedgerHandle` `L` slot at the orchestrator call sites in
 ///   [`run_refresh_task`].
 /// - **Cancellation-checkpoint split exercised end-to-end.** The
 ///   orchestrator runs through checkpoint 1 (top-of-attempt) and
@@ -1278,7 +1281,7 @@ async fn hybrid_apply_scan_result_retries_on_concurrent_mutation() {
 ///   the second call delegates through `FaultInjectingRefresh` to
 ///   `LocalRefresh`), and the second attempt's merge runs the
 ///   canonical [`apply_scan_result_to_state`](super::merge::apply_scan_result_to_state)
-///   body plus the M3b post-pass against the inner `LocalLedger`.
+///   body plus the M3b post-pass against the inner `LedgerHandle`.
 ///   `summary.merge_attempts == 2`.
 /// - **Wrapper drain contract.** The inner `FaultInjectingRefresh`
 ///   queue is empty throughout, so its [`Drop`] `debug_assert!`
@@ -1301,7 +1304,7 @@ async fn hybrid_refresh_engine_orchestrator_cancellation_retries() {
     let daemon_seed = derive_seed(&MASTER_SEED, ROLE_DAEMON);
 
     // 6-block linear chain (heights 0..=5); the producer scans
-    // heights 1..=5 from a fresh `LocalLedger` at
+    // heights 1..=5 from a fresh `LedgerHandle` at
     // `synced_height = 0`. The wallet's own master seed (driven by
     // `make_hybrid_engine_arc`'s internal deterministic-seed loop)
     // is independent of `MASTER_SEED` here, which only seeds the
@@ -1342,9 +1345,12 @@ async fn hybrid_refresh_engine_orchestrator_cancellation_retries() {
     {
         let g = arc.read().await;
         assert_eq!(
-            g.ledger.synced_height(),
+            g.ledger
+                .synced_height()
+                .await
+                .expect("the ledger owner runs"),
             None,
-            "fresh hybrid engine starts with nothing scanned in LocalLedger"
+            "fresh hybrid engine starts with nothing scanned in LedgerHandle"
         );
     }
 
@@ -1360,7 +1366,7 @@ async fn hybrid_refresh_engine_orchestrator_cancellation_retries() {
     assert_eq!(
         summary.merge_attempts, 2,
         "attempt 1's stale producer result is rejected with ConcurrentMutation; \
-         attempt 2's merge succeeds against the inner LocalLedger"
+         attempt 2's merge succeeds against the inner LedgerHandle"
     );
     assert_eq!(
         summary.processed_height_range,
@@ -1368,15 +1374,15 @@ async fn hybrid_refresh_engine_orchestrator_cancellation_retries() {
     );
     assert_eq!(summary.blocks_processed, 6);
 
-    // Post-merge state is authoritative: the inner `LocalLedger`
+    // Post-merge state is authoritative: the inner `LedgerHandle`
     // synced_height matches the producer's range upper bound after
     // the canonical merge ran on attempt 2.
     {
         let g = arc.read().await;
         assert_eq!(
-            g.synced_height(),
+            g.synced_height().await.expect("the ledger owner runs"),
             Some(shekyl_types::BlockHeight::from_raw(5)),
-            "post-retry LocalLedger synced_height matches the producer's range upper bound"
+            "post-retry LedgerHandle synced_height matches the producer's range upper bound"
         );
     }
 
@@ -1912,7 +1918,7 @@ async fn refresh_registers_a_found_output_before_the_fold_reaches_it() {
 
     let g = arc.read().await;
     assert_eq!(
-        g.ledger.read().ledger.ledger.transfers().len(),
+        g.ledger.state_copy().ledger.ledger.transfers().len(),
         1,
         "and the merge kept it"
     );
@@ -2030,7 +2036,10 @@ async fn a_rescan_after_a_reorg_below_the_birthday_walks_the_daemon_to_the_fork(
     }
     let g = arc.read().await;
     assert_eq!(
-        g.ledger.synced_height(),
+        g.ledger
+            .synced_height()
+            .await
+            .expect("the ledger owner runs"),
         Some(shekyl_types::BlockHeight::from_raw(TIP + 1)),
         "the merge followed chain B to its tip"
     );

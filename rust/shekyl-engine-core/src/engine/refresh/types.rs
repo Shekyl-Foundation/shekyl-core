@@ -220,9 +220,9 @@ impl Default for RefreshOptions {
     }
 }
 
-/// One produce-and-merge, and what its three stages cost.
+/// One produce-and-merge-and-save, and what its stages cost.
 ///
-/// The sync leg adds the save and logs the four times as one line.
+/// The sync leg logs the four times as one line.
 /// [`RefreshHandle::join`](super::RefreshHandle::join) gives only the
 /// [`RefreshSummary`].
 #[derive(Debug, Clone)]
@@ -233,17 +233,43 @@ pub(crate) struct ScannedChunk {
     pub scan: std::time::Duration,
     /// Curve-tree ingest of that result.
     pub ingest: std::time::Duration,
-    /// The ledger merge.
+    /// The ledger merge, with the owner's seal after it.
     pub merge: std::time::Duration,
+    /// What became of the save that followed the merge (`OW-R6`).
+    pub save: ChunkSave,
 }
 
-impl From<RefreshSummary> for ScannedChunk {
-    fn from(summary: RefreshSummary) -> Self {
-        Self {
-            summary,
-            scan: std::time::Duration::ZERO,
-            ingest: std::time::Duration::ZERO,
-            merge: std::time::Duration::ZERO,
+/// What became of a merged chunk's save.
+#[derive(Debug, Clone)]
+pub(crate) enum ChunkSave {
+    /// This save wrote it, in this long.
+    Written(std::time::Duration),
+    /// A save made after this one was sealed is already on disk, and holds
+    /// the chunk with whatever that save added.
+    Superseded,
+    /// Not on disk, for this reason. What a chunk adds is re-derivable from
+    /// the chain, so it stays in memory and the next save (the next chunk's,
+    /// or the close's, which reports its own failure) writes it.
+    Failed(String),
+}
+
+impl ChunkSave {
+    /// Write the ledger the owner sealed after the merge, on the blocking
+    /// pool: off the owner's thread, so the owner answers the next question
+    /// while the bytes go to the disk. The wallet file keeps the later of
+    /// two seals ([`StateWrite::Superseded`](shekyl_engine_file::StateWrite::Superseded)).
+    pub(crate) async fn write(seal: crate::engine::ledger_owner::MergeSeal) -> Self {
+        use shekyl_engine_file::StateWrite;
+        let sealed = match seal {
+            Ok(sealed) => sealed,
+            Err(error) => return Self::Failed(error.to_string()),
+        };
+        let started = std::time::Instant::now();
+        match tokio::task::spawn_blocking(move || sealed.write()).await {
+            Ok(Ok(StateWrite::Written(_))) => Self::Written(started.elapsed()),
+            Ok(Ok(StateWrite::Superseded)) => Self::Superseded,
+            Ok(Err(error)) => Self::Failed(error.to_string()),
+            Err(error) => Self::Failed(error.to_string()),
         }
     }
 }

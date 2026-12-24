@@ -476,7 +476,7 @@ async fn take_and_close_tenant(
         }
     };
     let engine = lock.into_inner();
-    if let Err(e) = tokio::task::block_in_place(|| engine.persist_for_close()) {
+    if let Err(e) = engine.persist_for_close().await {
         // A raw wrap rather than `into_shared`: `restart_tasks` below arms
         // the cadence driver (via `Engine::start_cadence`) for both restore
         // call sites uniformly, so wrapping through `into_shared` here would
@@ -514,7 +514,7 @@ pub(crate) async fn close_for_shutdown(tenants: &tokio::sync::Mutex<TenantState>
     match Arc::try_unwrap(shared) {
         Ok(lock) => {
             let engine = lock.into_inner();
-            match tokio::task::block_in_place(|| engine.persist_for_shutdown()) {
+            match engine.persist_for_shutdown().await {
                 Ok(()) => {
                     tracing::info!(wallet = %name, "stopping: the wallet is saved and closed")
                 }
@@ -528,7 +528,7 @@ pub(crate) async fn close_for_shutdown(tenants: &tokio::sync::Mutex<TenantState>
         }
         Err(shared) => {
             let engine = shared.read().await;
-            match tokio::task::block_in_place(|| engine.persist_for_shutdown()) {
+            match engine.persist_for_shutdown().await {
                 Ok(()) => tracing::warn!(
                     wallet = %name,
                     "stopping: the wallet is saved; a task still held it, so its stores \
@@ -922,7 +922,7 @@ pub(crate) async fn stake(
         let g = shared.read().await;
         // No capability gate: every wallet is FULL (rule 23); the
         // envelope refuses any other capability byte at open.
-        let slot = g.ledger().staking.monotone_current_slot_from_record();
+        let slot = g.staking_facts().await?.cursor;
         // A resident actor with NO parked scan (a start failure on an
         // earlier intent reopen, or a scan lost to a failed-close restore)
         // also takes the reopen: retrying into a dark scan would spin on a
@@ -1547,7 +1547,9 @@ mod tests {
                 .engine()
                 .expect("engine open after create");
             let engine = shared.read().await;
-            make_staker_for_test(&engine, 3).expect("persist bond record → staking_enabled");
+            make_staker_for_test(&engine, 3)
+                .await
+                .expect("persist bond record → staking_enabled");
         }
 
         close_wallet(&tenants, &json!({}))
@@ -1604,7 +1606,7 @@ mod tests {
                         .await
                         .expect("open after create");
                     let engine = shared.read().await;
-                    make_staker_for_test(&engine, 3).expect("a staker");
+                    make_staker_for_test(&engine, 3).await.expect("a staker");
                 }
                 close_wallet(&tenants, &json!({})).await.expect("close");
             });
@@ -1733,7 +1735,7 @@ mod tests {
             let g = shared.read().await;
             assert!(g.has_stake_engine(), "intent open spawned the actor");
             assert!(
-                !g.ledger().staking.staking_enabled,
+                !g.staking_facts().await.expect("open").staking_enabled,
                 "W1: refusal wrote nothing durable"
             );
         }
@@ -1806,7 +1808,7 @@ mod tests {
                  terms must not close and respawn the wallet"
             );
             assert!(
-                !g.ledger().staking.staking_enabled,
+                !g.staking_facts().await.expect("open").staking_enabled,
                 "and nothing durable was written"
             );
         }
@@ -1857,7 +1859,7 @@ mod tests {
                 "the acknowledged call ran the intent dance"
             );
             assert!(
-                !g.ledger().staking.staking_enabled,
+                !g.staking_facts().await.expect("open").staking_enabled,
                 "W1-clean: nothing durable was written"
             );
         }

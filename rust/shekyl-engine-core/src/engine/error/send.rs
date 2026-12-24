@@ -149,6 +149,11 @@ pub enum SendError {
         detail: String,
     },
 
+    /// The ledger's owner has stopped: the wallet closed while the build
+    /// ran. Nothing was reserved or sent.
+    #[error(transparent)]
+    LedgerStopped(#[from] crate::engine::ledger_owner::LedgerStopped),
+
     /// An output the wallet would otherwise spend is **not yet spendable at the
     /// reference block** (C2; 2A §3.7.5, CT-5 §3.2): its `eligible_height` lands
     /// *after* the reference height (`tip − REF_ANCHOR_AGE`), so although the

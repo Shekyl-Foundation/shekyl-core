@@ -14,12 +14,11 @@
 //! (unstake, claim) are out of scope: they land on
 //! [`shekyl_engine_core::StakeFacade`] when reachable.
 //!
-//! `get_balance` / `get_wallet_info` snapshot-then-read through the engine's
-//! own `StakeFacade::balance_snapshot_with` — nested `ledger.read()` under a
-//! live [`shekyl_engine_core::engine::LedgerReadGuard`] deadlocks, so the
-//! guard-drop choreography and the degrade/loud split live in engine-core,
-//! once, for this server and the desktop wallet alike; [`map_balance_view`] is
-//! the only balance-side mapping left here.
+//! `get_balance` / `get_wallet_info` read through the engine's own
+//! `StakeFacade::balance_snapshot` / `balance_view`: one message to the
+//! ledger owner each, so the degrade/loud split lives in engine-core, once,
+//! for this server and the desktop wallet alike; [`map_balance_view`] is the
+//! only balance-side mapping left here.
 
 use std::sync::Arc;
 
@@ -174,23 +173,14 @@ pub(crate) async fn staking_info(
 /// off-the-worker discipline and the error mapping below have one home
 /// rather than a copy per caller.
 ///
-/// **Do not call this while a [`shekyl_engine_core::engine::LedgerReadGuard`]
-/// is live.** `staking_read_view` takes its own brief `ledger.read()` for
-/// `staking_enabled`; nesting that under a held guard deadlocks on
-/// non-reentrant `std::sync::RwLock`. Callers that already observed the flag
-/// under a ledger guard must drop that guard and use
-/// `StakeFacade::balance_snapshot_with` instead (`get_wallet_info` is the exemplar).
+/// A reply that also needs the balance asks
+/// `StakeFacade::balance_snapshot` instead, so both come from one question
+/// to the ledger owner (`get_wallet_info` is the exemplar).
 ///
-/// `staking_read_view` opens and decrypts the sealed `.wallet.pscan` /
-/// `.wallet.pending` files inline (envelope KDF + AEAD + postcard decode), so
-/// it is run through [`tokio::task::block_in_place`] — the same off-the-worker
-/// discipline `lifecycle.rs` uses for its synchronous engine calls, so a large
-/// seal cannot stall the tokio worker (and any tenant scheduled on it) for the
-/// decrypt. Every runtime that hosts this server is multi-threaded — the
-/// `#[tokio::main]` binary and the CLI's in-process
-/// `Builder::new_multi_thread` spawn — so `block_in_place` never hits its
-/// `current_thread` panic. A future single-threaded host would have to move
-/// this to `spawn_blocking`, which is why the call is not scattered.
+/// `staking_read_view` asks the ledger owner for the staking facts, then
+/// opens and decrypts the sealed `.wallet.pscan` / `.wallet.pending` files
+/// inline (envelope KDF + AEAD + postcard decode), so it runs through
+/// [`off_the_worker`].
 ///
 /// A corrupt or version-mismatched seal fails closed as `InternalError` with
 /// a stable, detail-free client message (the cause can carry filesystem
@@ -199,29 +189,55 @@ pub(crate) async fn staking_info(
 pub(crate) fn read_view_under_guard(
     engine: &Engine<SoloSigner>,
 ) -> Result<StakingReadView, WalletRpcError> {
-    map_staking_read(tokio::task::block_in_place(|| {
-        engine.stake().staking_read_view()
-    }))
+    map_staking_read(off_the_worker(engine.stake().staking_read_view()))
 }
 
+/// Run an engine read that opens sealed files inline, off the tokio worker:
+/// [`tokio::task::block_in_place`] around the read, so a large seal cannot
+/// stall the worker (and any tenant scheduled on it) for the decrypt. The
+/// read's question to the ledger owner is answered on the owner's own
+/// thread meanwhile. Every runtime that hosts this server is multi-threaded
+/// — the `#[tokio::main]` binary and the CLI's in-process
+/// `Builder::new_multi_thread` spawn — so `block_in_place` never hits its
+/// `current_thread` panic. A future single-threaded host would have to move
+/// this to `spawn_blocking`, which is why the call has one home.
+pub(crate) fn off_the_worker<T>(read: impl std::future::Future<Output = T>) -> T {
+    let runtime = tokio::runtime::Handle::current();
+    tokio::task::block_in_place(|| runtime.block_on(read))
+}
+
+/// Map a staking read's refusal. A stopped ledger owner is the wallet
+/// closing under the read: its session ended (`-29006`), the code every
+/// method that asks the owner answers. Every other refusal is unreadable
+/// staking state (`-32603`), logged here.
 fn map_staking_read(
     result: Result<StakingReadView, shekyl_engine_core::StakingReadError>,
 ) -> Result<StakingReadView, WalletRpcError> {
-    result.map_err(|e| {
-        tracing::warn!(error = %e, "staking read view failed");
-        WalletRpcError::InternalError("staking state failed to load".into())
+    use shekyl_engine_core::StakingReadError;
+    result.map_err(|e| match e {
+        StakingReadError::LedgerStopped(_) => WalletRpcError::WalletSessionEnded,
+        e => {
+            tracing::warn!(error = %e, "staking read view failed");
+            WalletRpcError::InternalError("staking state failed to load".into())
+        }
     })
 }
 
-/// Map a loud [`shekyl_engine_core::BalanceViewError`] to `-32603`.
-///
-/// The client message is the error's own text, so
-/// [`shekyl_engine_core::BalanceViewError::BondedLegs`] and
+/// Map a [`shekyl_engine_core::BalanceViewError`]. A stopped ledger owner
+/// is the wallet closing under the read: its session ended (`-29006`).
+/// The loud arms are `-32603`, and the client message is the error's own
+/// text, so [`shekyl_engine_core::BalanceViewError::BondedLegs`] and
 /// [`shekyl_engine_core::BalanceViewError::SealedTotals`] stay distinct.
 /// An unreadable seal never reaches here: the engine degrades it to absent
 /// staking fields, and the engine is the one that logs the loud arm.
 pub(crate) fn map_balance_view(e: shekyl_engine_core::BalanceViewError) -> WalletRpcError {
-    WalletRpcError::InternalError(e.to_string())
+    use shekyl_engine_core::BalanceViewError;
+    match e {
+        BalanceViewError::LedgerStopped(_) => WalletRpcError::WalletSessionEnded,
+        e @ (BalanceViewError::BondedLegs | BalanceViewError::SealedTotals) => {
+            WalletRpcError::InternalError(e.to_string())
+        }
+    }
 }
 
 /// Acquire the engine read guard and compute the authoritative view.
@@ -438,6 +454,26 @@ mod tests {
         let planned = entry(InFlightState::Planned { wait: None });
         assert_eq!(planned["state"], "pending");
         assert_eq!(planned["funds_return_at"], Value::Null);
+    }
+
+    /// A read that meets a closing wallet answers that its session ended,
+    /// as every method that asks the ledger owner does, not an internal
+    /// error. Red edit: drop either `LedgerStopped` arm.
+    #[test]
+    fn a_stopped_ledger_owner_ends_the_session_on_both_reads() {
+        use shekyl_engine_core::{BalanceViewError, LedgerStopped, StakingReadError};
+        assert!(matches!(
+            map_balance_view(BalanceViewError::LedgerStopped(LedgerStopped)),
+            WalletRpcError::WalletSessionEnded
+        ));
+        assert!(matches!(
+            map_staking_read(Err(StakingReadError::LedgerStopped(LedgerStopped))),
+            Err(WalletRpcError::WalletSessionEnded)
+        ));
+        assert!(matches!(
+            map_staking_read(Err(StakingReadError::Overflow)),
+            Err(WalletRpcError::InternalError(_))
+        ));
     }
 
     #[test]
