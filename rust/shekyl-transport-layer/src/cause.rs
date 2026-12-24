@@ -93,7 +93,11 @@ close_kinds! {
     (10, RecordRejected, ChannelExists),
     (11, SessionRefused, ChannelExists),
     (12, IoError, ChannelExists),
-    (13, SendQueueFull, ChannelExists),
+    // 13 is retired and not reused. It was the close of a session whose
+    // send queue passed its byte cap. The send scheduler holds a derived
+    // number of messages and refuses one more without closing
+    // (`LINK_LAYER_LAYOUT.md`, "The send side"); a peer that does not take
+    // what it is sent is closed under 26.
     (14, LocalClose, Every),
     (15, InboundNotAccepted, BeforeChannel),
     (16, ProxyUnavailable, BeforeChannel),
@@ -121,6 +125,10 @@ close_kinds! {
     // (`LINK_LAYER_LAYOUT.md`). This node's own close, judged against
     // nobody: the peer is not banned and not scored for it.
     (25, FramingMismatch, ChannelExists),
+    // A message this node was sending had not fully left within the total
+    // deadline a receiver would hold it to (`WSZ-5`; Rick, 2026-12-24):
+    // the peer takes bytes slower than the slowest honest link.
+    (26, SendStalled, ChannelExists),
 }
 
 impl CloseKind {
@@ -209,21 +217,21 @@ mod tests {
             CloseKind::RecordRejected,
             CloseKind::SessionRefused,
             CloseKind::IoError,
-            CloseKind::SendQueueFull,
             CloseKind::LocalClose,
             CloseKind::NetworkMismatch,
             CloseKind::InvokeTimeout,
             CloseKind::FramingMismatch,
+            CloseKind::SendStalled,
         ];
         let after = [
             CloseKind::PeerClosed,
             CloseKind::RecordRejected,
             CloseKind::SessionRefused,
             CloseKind::IoError,
-            CloseKind::SendQueueFull,
             CloseKind::LocalClose,
             CloseKind::InvokeTimeout,
             CloseKind::FramingMismatch,
+            CloseKind::SendStalled,
         ];
         assert_eq!(kinds_in(Phase::BeforeChannel), before);
         assert_eq!(kinds_in(Phase::Gap), gap);
@@ -278,7 +286,6 @@ mod tests {
             (10, CloseKind::RecordRejected),
             (11, CloseKind::SessionRefused),
             (12, CloseKind::IoError),
-            (13, CloseKind::SendQueueFull),
             (14, CloseKind::LocalClose),
             (15, CloseKind::InboundNotAccepted),
             (16, CloseKind::ProxyUnavailable),
@@ -286,12 +293,13 @@ mod tests {
             (18, CloseKind::NetworkMismatch),
             (19, CloseKind::InvokeTimeout),
             (25, CloseKind::FramingMismatch),
+            (26, CloseKind::SendStalled),
         ];
         assert_eq!(CloseKind::ALL.len(), numbers.len());
         for (code, kind) in numbers {
             assert_eq!(kind.code(), code, "{kind:?}");
         }
-        for retired in 20..=24 {
+        for retired in [13, 20, 21, 22, 23, 24] {
             assert_eq!(CloseKind::from_code(retired), None, "{retired}");
         }
         for kind in CloseKind::ALL {
