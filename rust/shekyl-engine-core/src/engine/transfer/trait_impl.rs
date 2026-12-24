@@ -12,16 +12,14 @@ use std::num::NonZeroUsize;
 use shekyl_curve_tree::{BlockHash, BlockHeight, CurveTreeRoot, ReferenceBlock};
 
 use super::super::curve_tree_actor::CurveTreeHandleError;
-use shekyl_engine_state::LedgerBlock;
 
 use super::super::diagnostics::{
     emit_pending_tx_diagnostic, DiscardReason, PendingTxDiagnostic, WatchdogAlarmReason,
 };
-use super::super::dispatch_durability::{commit_release, LedgerCommit};
 use super::super::error::{PendingTxError, SendError, SignerError, SubmitError};
 use super::super::fee_estimator::FeeEstimator;
 use super::super::fee_snapshot::FeeSnapshotSource;
-use super::super::held_sends::{carried_inputs_free, unheld_standing, UnheldSend};
+use super::super::held_sends::UnheldSend;
 use super::super::output_selector::OutputSelector;
 use super::super::pending::{
     OutstandingReservations, PendingTx, ReservationId, SubmitReceipt, TxHash, TxRequest,
@@ -29,9 +27,9 @@ use super::super::pending::{
 use super::super::signer::{Signer, TransferSigningContext};
 use super::super::signing_assembly::assemble_tx_to_sign;
 use super::super::spend_readiness::{unserved, Unserved};
-use super::super::submit_lifecycle::{HeldSendFact, ReleasePersistence, WatchdogHost};
-use super::super::submit_watchdog::{self, HeldSubmit};
-use super::super::traits::{LedgerEngine, PendingTxEngine};
+use super::super::submit_lifecycle::{HeldSendFact, HostAnswer, ReleasePersistence, WatchdogHost};
+use super::super::submit_watchdog::HeldSubmit;
+use super::super::traits::{PendingTxEngine, WipeMark};
 use super::super::transaction_submitter::TransactionSubmitter;
 use super::engine::{BuildSelected, LocalPendingTx};
 use super::reservation_cleanup::BuildReservationCleanup;
@@ -40,64 +38,45 @@ use super::support::{
     map_curve_tree_handle_error_for_send, map_fee_estimator_error, map_signer_error, sign_fault_of,
     TreeSpendGate,
 };
-use super::types::{RescanRequest, Stage1LedgerSpendableAccess};
+use super::types::{HeldInput, RescanRequest};
 
 // ============================================================================
 // PendingTxEngine impl
 // ============================================================================
 
 /// The §5.3 submit-lifecycle driver reaches the wallet through this
-/// narrow object-safe surface rather than the six-parameter
+/// narrow object-safe surface rather than the five-parameter
 /// `LocalPendingTx` generic (`DAEMON_SUBMIT_VERDICT.md` §5.3). The ledger
-/// reads bridge the driver's `synced_height` / `block_hash_at` /
-/// `held_submits` / `release_awaiting_confirmation` to the guarded
-/// [`WalletLedger`](shekyl_engine_state::WalletLedger) via the same
-/// [`Stage1LedgerSpendableAccess`] path the build path uses; the byte /
-/// queue accessors delegate to the inherent methods; `emit` routes
-/// through the diagnostic sink.
-///
-/// `#[allow(private_bounds)]`: [`Stage1LedgerSpendableAccess`] is a
-/// private trait (crate-internal ledger-access seam); the public
-/// `WatchdogHost` impl carries it as a where-bound exactly as the
-/// inherent impl and the `PendingTxEngine` impl do.
+/// reads and the release are questions to the ledger owner
+/// ([`super::super::ledger_spend`]); the session's sets live under this
+/// engine's lock; `emit` routes through the diagnostic sink.
 #[allow(private_bounds)]
-impl<S, O, F, FS, TS, L> WatchdogHost for LocalPendingTx<S, O, F, FS, TS, L>
+impl<S, O, F, FS, TS> WatchdogHost for LocalPendingTx<S, O, F, FS, TS>
 where
     S: Signer,
     O: OutputSelector,
     F: FeeEstimator,
     FS: FeeSnapshotSource,
     TS: TransactionSubmitter,
-    L: LedgerEngine + Stage1LedgerSpendableAccess,
 {
-    fn held_submits(&self) -> Vec<HeldSubmit> {
-        self.ledger
-            .with_wallet_ledger(submit_watchdog::held_submits)
+    fn held_submits(&self) -> HostAnswer<'_, Vec<HeldSubmit>> {
+        Box::pin(self.ledger.held_submits())
     }
 
-    fn synced_height(&self) -> Option<BlockHeight> {
-        self.ledger.with_ledger_block(LedgerBlock::height)
+    fn synced_height(&self) -> HostAnswer<'_, Option<BlockHeight>> {
+        Box::pin(self.ledger.synced_height())
     }
 
-    fn block_hash_at(&self, height: BlockHeight) -> Option<BlockHash> {
-        self.ledger
-            .with_ledger_block(|ledger| ledger.block_hash_at(height).copied())
+    fn block_hash_at(&self, height: BlockHeight) -> HostAnswer<'_, Option<BlockHash>> {
+        Box::pin(async move { Ok(self.ledger.snapshot().await?.block_hash_at(height)) })
     }
 
-    fn held_bytes_for(&self, tx_hash: &TxHash) -> Option<Vec<u8>> {
-        LocalPendingTx::held_bytes_for(self, tx_hash)
+    fn held_bytes_for(&self, tx_hash: &TxHash) -> HostAnswer<'_, Option<Vec<u8>>> {
+        Box::pin(self.ledger.held_bytes(*tx_hash))
     }
 
-    fn unheld_send(&self, tx_hash: &TxHash) -> UnheldSend {
-        self.ledger.with_wallet_ledger(|wallet| {
-            match wallet.send_journal.rows.get(&tx_hash.to_bytes()) {
-                None => UnheldSend::Unknown,
-                Some(row) => unheld_standing(
-                    row.state,
-                    carried_inputs_free(row, &wallet.ledger.transfers),
-                ),
-            }
-        })
+    fn unheld_send(&self, tx_hash: &TxHash) -> HostAnswer<'_, UnheldSend> {
+        Box::pin(self.ledger.unheld_send(*tx_hash))
     }
 
     fn stop_resubmits(&self, tx_hash: TxHash) -> bool {
@@ -116,8 +95,8 @@ where
             .contains(tx_hash)
     }
 
-    fn prune_settled_send_bytes(&self) {
-        LocalPendingTx::prune_settled_send_bytes(self);
+    fn prune_settled_send_bytes(&self) -> HostAnswer<'_, ()> {
+        Box::pin(self.ledger.prune_settled_send_bytes())
     }
 
     fn dispatched_this_session(&self, tx_hash: &TxHash) -> bool {
@@ -160,8 +139,7 @@ where
     fn release_awaiting_confirmation(
         &self,
         tx_hashes: &HashSet<TxHash>,
-        commit: &dyn LedgerCommit,
-    ) -> ReleasePersistence {
+    ) -> HostAnswer<'_, ReleasePersistence> {
         // The confirmed-absent verdict releases the F14 locks ONLY. It
         // deliberately does NOT touch the WI-RPC-3 retention record:
         // the release trigger — a terminal reject when the held bytes
@@ -177,43 +155,29 @@ where
         // trade (`docs/api/wallet_rpc.yaml` OUTBOUND PREREQUISITE
         // death rule).
         //
-        // The release frees inputs a new send can select, so it is saved
-        // under the same guard. [`commit_release`] restores the whole row
-        // when the rename does not land.
-        self.ledger
-            .with_wallet_ledger_mut(|wallet| commit_release(wallet, commit, tx_hashes))
+        // The release frees inputs a new send can select, so the owner
+        // saves it in the same step. [`commit_release`] restores the whole
+        // row when the rename does not land.
+        Box::pin(self.ledger.release_awaiting(tx_hashes.clone()))
     }
 
-    fn held_send_facts(&self) -> Vec<HeldSendFact> {
-        // State first, then the ledger. A build holds the state lock
-        // across a ledger read, so the reverse order deadlocks behind a
-        // writer waiting on that read.
-        let (session, alarms, stopped) = {
+    fn held_send_facts(&self) -> HostAnswer<'_, Vec<HeldSendFact>> {
+        Box::pin(async move {
+            // The journal's rows from the owner, then this session's half
+            // under this engine's lock: no lock is held across the question.
+            let rows = self.ledger.held_rows().await?;
             let state = self.state.lock().expect("pending-tx state lock poisoned");
-            (
-                state.dispatched_this_session.clone(),
-                state.raised_alarms.clone(),
-                state.resubmits_stopped.clone(),
-            )
-        };
-        self.ledger.with_wallet_ledger(|wallet| {
-            wallet
-                .send_journal
-                .rows
-                .iter()
-                .filter(|(_, row)| row.lock_baseline.is_some() && row.state.locks_carried_inputs())
-                .map(|(txid, row)| {
-                    let tx_hash = TxHash::from_bytes(*txid);
-                    HeldSendFact {
-                        tx_hash,
-                        sent_height: row.dispatched_at_height,
-                        has_bytes: row.tx_bytes.is_some(),
-                        dispatched_this_session: session.contains(&tx_hash),
-                        resubmits_stopped: stopped.contains(&tx_hash),
-                        latched: alarms.get(&tx_hash).copied(),
-                    }
+            Ok(rows
+                .into_iter()
+                .map(|row| HeldSendFact {
+                    tx_hash: row.tx_hash,
+                    sent_height: row.sent_height,
+                    has_bytes: row.has_bytes,
+                    dispatched_this_session: state.dispatched_this_session.contains(&row.tx_hash),
+                    resubmits_stopped: state.resubmits_stopped.contains(&row.tx_hash),
+                    latched: state.raised_alarms.get(&row.tx_hash).copied(),
                 })
-                .collect()
+                .collect())
         })
     }
 
@@ -232,14 +196,13 @@ where
     }
 }
 
-impl<S, O, F, FS, TS, L> PendingTxEngine for LocalPendingTx<S, O, F, FS, TS, L>
+impl<S, O, F, FS, TS> PendingTxEngine for LocalPendingTx<S, O, F, FS, TS>
 where
     S: Signer,
     O: OutputSelector,
     F: FeeEstimator,
     FS: FeeSnapshotSource,
     TS: TransactionSubmitter,
-    L: LedgerEngine + Stage1LedgerSpendableAccess,
 {
     async fn build(&self, request: TxRequest) -> Result<PendingTx, SendError> {
         // Refusals that need the wallet's network but no daemon and no
@@ -345,13 +308,22 @@ where
         // classifier that picks its candidates both come from this tip.
         // Nothing scanned holds nothing to spend: the build is refused
         // before it binds a reference.
-        let horizon = shekyl_engine_state::SpendHorizon::at_tip(
-            self.ledger
-                .with_ledger_block(LedgerBlock::height)
-                .ok_or_else(|| {
-                    fail_build_after_attempted(self.sink.as_ref(), SendError::NotSynced)
-                })?,
-        );
+        //
+        // A rescan's wipe under way is waited out first. The owner then
+        // classifies at its own tip and returns that horizon with the
+        // outputs, in one question, before this engine's lock is taken.
+        // The selection checks that no wipe started in between.
+        let wipe_epoch = self
+            .wait_out_wipe()
+            .await
+            .map_err(|err| fail_build_after_attempted(self.sink.as_ref(), err))?;
+        let view = self
+            .ledger
+            .spend_view(tree_gate.clone())
+            .await
+            .map_err(|stopped| fail_build_after_attempted(self.sink.as_ref(), stopped.into()))?
+            .ok_or_else(|| fail_build_after_attempted(self.sink.as_ref(), SendError::NotSynced))?;
+        let horizon = view.horizon;
         let (reference, layers) = match &self.curve_tree {
             Some(handle) => match horizon.reference() {
                 Some(rh) if tree_gate.covers(rh) => {
@@ -362,17 +334,14 @@ where
                                 map_curve_tree_handle_error_for_send(&err),
                             )
                         })?;
-                    let block_hash = self
-                        .ledger
-                        .with_ledger_block(|ledger| ledger.block_hash_at(rh).copied())
-                        .ok_or_else(|| {
-                            fail_build_after_attempted(
-                                self.sink.as_ref(),
-                                SendError::BuildInvariant {
-                                    reason: "reference-height block hash missing from ledger",
-                                },
-                            )
-                        })?;
+                    let block_hash = view.snapshot.block_hash_at(rh).ok_or_else(|| {
+                        fail_build_after_attempted(
+                            self.sink.as_ref(),
+                            SendError::BuildInvariant {
+                                reason: "reference-height block hash missing from ledger",
+                            },
+                        )
+                    })?;
                     (
                         Some(ReferenceBlock {
                             height: rh,
@@ -387,7 +356,7 @@ where
             None => (None, None),
         };
         let BuildSelected {
-            assemble_inputs,
+            picks,
             fee_directive,
             meta,
             funds,
@@ -395,11 +364,31 @@ where
             &request,
             fee_snapshot,
             &tree_gate,
-            horizon,
+            &view,
             reference,
             layers,
+            wipe_epoch,
         )?;
         let mut reservation_cleanup = BuildReservationCleanup::new(self, meta.reservation_id);
+
+        // Reserved, then re-checked: the owner answers whether each pick is
+        // still the output the selection counted, spendable at the horizon,
+        // on the chain the selection read, and gives each one's identity for
+        // its path. A refusal drops the cleanup, which releases the locks.
+        let assemble_inputs = self
+            .ledger
+            .hold_inputs(picks.clone(), horizon, tree_gate, meta.tip_hash)
+            .await
+            .map_err(|stopped| fail_build_after_attempted(self.sink.as_ref(), stopped.into()))?
+            .map_err(|err| fail_build_after_attempted(self.sink.as_ref(), err))?;
+        let held_inputs: Vec<HeldInput> = assemble_inputs
+            .iter()
+            .zip(&picks)
+            .map(|(input, (_, amount))| HeldInput {
+                input: *input,
+                amount: *amount,
+            })
+            .collect();
 
         // CT-5c: assemble the real FCMP++ membership paths for the whole tx in
         // one actor round-trip (`AssembleTx`, T3), then fold them into the
@@ -454,22 +443,19 @@ where
                 },
             ));
         }
-        // Fold the real paths into the signing context, re-reading the selected
-        // transfers by index for their secret-pathway fields (`TransferDetails`
-        // is not `Clone`). `assemble_tx_to_sign` guards each re-read with a
-        // `gindex` check against the input each path was assembled for, so an
-        // index shift under a reorg during the assemble round-trip is refused,
-        // not mis-signed.
-        let tx_to_sign = self.ledger.with_ledger_block(|ledger| {
-            assemble_tx_to_sign(
-                self.network,
-                &request,
-                meta.selected.indices.as_slice(),
-                ledger.transfers(),
-                &paths,
-                fee_directive,
-            )
-        })?;
+        // Fold the real paths into the signing context. The owner reads each
+        // input's facts by the identity its path was assembled for, so an
+        // input a reorg took or changed during the assemble round-trip is
+        // refused, not mis-signed; the paths never enter the question.
+        let spend_inputs = self
+            .ledger
+            .spend_inputs(assemble_inputs)
+            .await
+            .map_err(|stopped| fail_build_after_attempted(self.sink.as_ref(), stopped.into()))?
+            .map_err(|err| fail_build_after_attempted(self.sink.as_ref(), err))?;
+        let tx_to_sign =
+            assemble_tx_to_sign(self.network, &request, spend_inputs, &paths, fee_directive)
+                .map_err(|err| fail_build_after_attempted(self.sink.as_ref(), err))?;
         let signed = self
             .signer
             .sign_transfer(TransferSigningContext::from_tx(tx_to_sign))
@@ -486,31 +472,28 @@ where
                 );
                 fail_build_after_attempted(self.sink.as_ref(), send_err)
             })?;
-        let pending =
-            self.commit_built_sync(&request, &meta, &assemble_inputs, reference, signed)?;
+        let pending = self
+            .commit_built(&request, &meta, held_inputs, reference, signed)
+            .await?;
         reservation_cleanup.disarm();
         Ok(pending)
     }
 
-    fn submit<C: LedgerCommit>(
+    fn submit(
         &self,
         id: ReservationId,
         seen_gen: u64,
-        commit: &C,
     ) -> impl Future<Output = Result<SubmitReceipt, SubmitError>> + Send {
-        let this = self;
-        async move { this.submit_async(id, seen_gen, None, commit).await }
+        self.submit_async(id, seen_gen, None)
     }
 
-    fn submit_bound<C: LedgerCommit>(
+    fn submit_bound(
         &self,
         id: ReservationId,
         seen_gen: u64,
         bound: TxHash,
-        commit: &C,
     ) -> impl Future<Output = Result<SubmitReceipt, SubmitError>> + Send {
-        let this = self;
-        async move { this.submit_async(id, seen_gen, Some(bound), commit).await }
+        self.submit_async(id, seen_gen, Some(bound))
     }
 
     fn discard(&self, id: ReservationId, reason: DiscardReason) -> Result<(), PendingTxError> {
@@ -531,14 +514,23 @@ where
         }
     }
 
-    fn when_idle<T>(&self, act: impl FnOnce() -> T) -> Result<T, NonZeroUsize> {
-        let state = self.state.lock().expect("pending-tx state lock poisoned");
+    fn wipe_mark(&self) -> Result<WipeMark<'_>, NonZeroUsize> {
+        let mut state = self.state.lock().expect("pending-tx state lock poisoned");
         if let Some(reservations) = NonZeroUsize::new(state.reservations()) {
             return Err(reservations);
         }
-        let done = act();
+        state.wiping = true;
+        // Only inequality is read, so the count may wrap.
+        state.wipe_epoch = state.wipe_epoch.wrapping_add(1);
         drop(state);
-        Ok(done)
+        Ok(WipeMark::new(move || {
+            // A poisoned lock still wakes the builds: they then fail on the
+            // lock themselves, instead of waiting for ever.
+            if let Ok(mut state) = self.state.lock() {
+                state.wiping = false;
+            }
+            self.wipe_done.notify_waiters();
+        }))
     }
 
     #[cfg(test)]
@@ -579,6 +571,7 @@ where
                 )
                 .expect("empty fingerprint is constructible"),
                 tx_key: shekyl_crypto_pq::TxKey::random().expect("the OS draws a key"),
+                inputs: Vec::new(),
             },
         );
     }

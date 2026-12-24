@@ -12,10 +12,11 @@ use shekyl_engine_state::{
 };
 use shekyl_units::AtomicUnits;
 
+use super::dispatch_durability::LedgerCommit;
 use super::error::PersistenceError;
-use super::lifecycle::drive_persistence;
+use super::local_ledger::LedgerState;
 use super::traits::{DaemonEngine, PendingTxEngine, PersistenceEngine, RefreshEngine};
-use super::{Engine, EngineSignerKind, LocalLedger};
+use super::{Engine, EngineSignerKind, LedgerHandle, LedgerStopped};
 use crate::wallet_rpc_limits::{json_request_len, WALLET_RPC_BODY_LIMIT};
 
 /// The longest link this wallet writes: the longest address, a label of
@@ -61,11 +62,9 @@ pub enum PaymentRequestFilter {
     Matched,
 }
 
-// Generic over `F: PersistenceEngine` (rather than the `F = WalletFile`
-// default) so `create_payment_request_persisted` can drive the normal
-// crash-atomic ledger save path — the same widening `stake_persist.rs` uses
-// for `record_bond`. `WalletFile` satisfies the bound, so every
-// existing caller is unaffected.
+// `L = LedgerHandle`: the requests live in the ledger, so creating one is
+// one step in the ledger owner (record, save, take back on a failed save),
+// and listing one is a question to it.
 #[allow(private_bounds)]
 impl<
         S: EngineSignerKind,
@@ -74,91 +73,37 @@ impl<
         R: RefreshEngine,
         P: PendingTxEngine,
         F: PersistenceEngine,
-    > Engine<S, D, LocalLedger, E, R, P, F>
+    > Engine<S, D, LedgerHandle, E, R, P, F>
 {
-    /// Add a new pending payment request **in memory only** and return its
-    /// opaque id. Private: the one entry point is
-    /// [`Self::create_payment_request_persisted`], which saves it before the
-    /// id can leave (A19 audit: this was `pub` and named "persist" while
-    /// saving nothing, so a caller could hand out a `rid` a restart lost).
-    fn record_payment_request(&self, req: NewPaymentRequest) -> PaymentRequestId {
-        const MAX_ID_COLLISION_RETRIES: u32 = 64;
-        let mut guard = self.ledger.write();
-        let requests = &guard.ledger.bookkeeping.payment_requests;
-        let mut collisions = 0u32;
-        let id = loop {
-            let candidate = PaymentRequestId::new_random();
-            if requests.iter().all(|r| r.id != candidate) {
-                break candidate;
-            }
-            collisions += 1;
-            if collisions >= MAX_ID_COLLISION_RETRIES {
-                panic!("PaymentRequestId: exhausted collision retries");
-            }
-        };
-        let pr = PaymentRequest {
-            id,
-            label: LocalLabel::from_owned(req.label),
-            amount_atomic: req.amount_atomic,
-            created_at: req.created_at,
-            expiry: req.expiry,
-            state: PaymentRequestState::Pending,
-            matched_tx_hash: None,
-            matched_output_index: None,
-        };
-        guard.ledger.bookkeeping.payment_requests.push(pr);
-        id
-    }
-
     /// Create a payment request **and durably commit it** via the normal
-    /// crash-atomic ledger save path ([`PersistenceEngine::save_state`] →
-    /// `atomic_write_file`), so the request survives a restart.
+    /// crash-atomic ledger save path, so the request survives a restart.
     ///
     /// This is the RPC-facing entry point: a merchant handing out a URI must
     /// be able to match the payment after a wallet restart, so the bookkeeping
     /// write is not left to ride the next incidental save. There is **no
-    /// second writer path** — this is the same `save_state` every other ledger
-    /// commit uses (mirrors `stake_persist::record_bond`).
-    ///
-    /// The in-memory mutation happens first under a scoped write guard (via
-    /// [`Self::record_payment_request`]), which is dropped before the
-    /// read-guarded save (same `RwLock`; overlapping would deadlock).
+    /// second writer path** — this is the same save every other ledger
+    /// commit uses (mirrors `stake_persist::record_bond_in`). The record and
+    /// the save are one step in the ledger owner
+    /// ([`create_payment_request_in`]).
     ///
     /// # Errors
     ///
     /// [`CreatePaymentRequestError::LabelTooLong`] before anything is
     /// recorded. [`CreatePaymentRequestError::Persistence`] if the durable
-    /// save fails. The in-memory request is rolled back in that case, so a failed create leaves no phantom
-    /// request that would silently vanish at the next restart (fail closed).
-    pub fn create_payment_request_persisted(
+    /// save fails, or the wallet is closing. The in-memory request is rolled
+    /// back in that case, so a failed create leaves no phantom request that
+    /// would silently vanish at the next restart (fail closed).
+    pub async fn create_payment_request_persisted(
         &self,
         req: NewPaymentRequest,
     ) -> Result<PaymentRequestId, CreatePaymentRequestError> {
         check_payment_request_label(&req.label)?;
-        let id = self.record_payment_request(req);
-
-        let save_result = {
-            let ledger_guard = self.ledger.read();
-            drive_persistence(
-                self.persistence
-                    .save_state(self.state_wrap_key(), &ledger_guard.ledger),
-            )
-        };
-
-        if let Err(e) = save_result {
-            // Fail closed: remove the in-memory request so the caller never
-            // hands out a `rid` that would not survive a restart.
-            let mut guard = self.ledger.write();
-            guard
-                .ledger
-                .bookkeeping
-                .payment_requests
-                .retain(|r| r.id != id);
-            let e: PersistenceError = e.into();
-            return Err(e.into());
-        }
-
-        Ok(id)
+        let saved = self
+            .ledger
+            .create_payment_request(req)
+            .await
+            .map_err(PersistenceError::from)?;
+        Ok(saved?)
     }
 
     /// List payment requests matching `filter`.
@@ -168,51 +113,120 @@ impl<
     /// pending list cannot keep a dead invoice (`SUBADDRESS_UNDER_PQC.md`
     /// §5.7.9). The on-disk row stays `Pending` until a write path persists
     /// the transition; every read of this list goes through the same clock.
-    pub fn list_payment_requests(&self, filter: PaymentRequestFilter) -> Vec<PaymentRequest> {
+    ///
+    /// # Errors
+    ///
+    /// [`LedgerStopped`] when the wallet is closing.
+    pub async fn list_payment_requests(
+        &self,
+        filter: PaymentRequestFilter,
+    ) -> Result<Vec<PaymentRequest>, LedgerStopped> {
         let now = crate::attribution::unix_now();
-        self.ledger
-            .read()
+        Ok(self
             .ledger
-            .bookkeeping
-            .payment_requests
-            .iter()
+            .payment_requests()
+            .await?
+            .into_iter()
             .filter(|r| match filter {
                 PaymentRequestFilter::All => true,
                 PaymentRequestFilter::Pending => r.state_at(now) == PaymentRequestState::Pending,
                 PaymentRequestFilter::Matched => r.state == PaymentRequestState::Matched,
             })
-            .map(|r| {
-                let mut clone = r.clone();
-                clone.state = clone.state_at(now);
-                clone
+            .map(|mut r| {
+                r.state = r.state_at(now);
+                r
             })
-            .collect()
+            .collect())
     }
 
     /// Build a `shekyl:…` URI for a persisted request (`address` is the payee).
     ///
     /// Amount, label, and expiry are taken from bookkeeping so the on-wire `rid`
     /// cannot drift from the stored request. Returns `None` when `id` is unknown.
-    pub fn format_request_uri(&self, address: &str, id: PaymentRequestId) -> Option<String> {
-        let guard = self.ledger.read();
-        let req = guard
+    ///
+    /// # Errors
+    ///
+    /// [`LedgerStopped`] when the wallet is closing.
+    pub async fn format_request_uri(
+        &self,
+        address: &str,
+        id: PaymentRequestId,
+    ) -> Result<Option<String>, LedgerStopped> {
+        Ok(self
             .ledger
-            .bookkeeping
-            .payment_requests
+            .payment_requests()
+            .await?
             .iter()
-            .find(|r| r.id == id)?;
-        let label = (!req.label.is_empty()).then(|| req.label.expose().as_str());
-        Some(format_payment_uri(
-            address,
-            Some(req.amount_atomic.to_raw()),
-            label,
-            Some(req.id.as_u64()),
-            req.expiry.map(shekyl_types::Timestamp::to_raw),
-        ))
+            .find(|r| r.id == id)
+            .map(|req| request_uri(address, req)))
     }
 
     /// Parse a cooperative payment URI from user input.
     pub fn parse_request_uri(uri: &str) -> Result<PaymentUri, shekyl_address::PaymentUriError> {
         parse_payment_uri(uri)
     }
+}
+
+/// The `shekyl:…` URI for a stored request (`address` is the payee): amount,
+/// label and expiry come from the request, so the on-wire `rid` cannot drift
+/// from it. A caller that has listed the requests formats each with this,
+/// without asking the ledger again.
+#[must_use]
+pub fn request_uri(address: &str, req: &PaymentRequest) -> String {
+    let label = (!req.label.is_empty()).then(|| req.label.expose().as_str());
+    format_payment_uri(
+        address,
+        Some(req.amount_atomic.to_raw()),
+        label,
+        Some(req.id.as_u64()),
+        req.expiry.map(shekyl_types::Timestamp::to_raw),
+    )
+}
+
+/// Record a new pending payment request and save it, in one step of the
+/// ledger owner ([`Engine::create_payment_request_persisted`]). A failed save
+/// takes the request back out, so no `rid` leaves that a restart would lose
+/// (A19).
+pub(crate) fn create_payment_request_in(
+    state: &mut LedgerState,
+    commit: &(impl LedgerCommit + ?Sized),
+    req: NewPaymentRequest,
+) -> Result<PaymentRequestId, PersistenceError> {
+    const MAX_ID_COLLISION_RETRIES: u32 = 64;
+    let requests = &state.ledger.bookkeeping.payment_requests;
+    let mut collisions = 0u32;
+    let id = loop {
+        let candidate = PaymentRequestId::new_random();
+        if requests.iter().all(|r| r.id != candidate) {
+            break candidate;
+        }
+        collisions += 1;
+        if collisions >= MAX_ID_COLLISION_RETRIES {
+            panic!("PaymentRequestId: exhausted collision retries");
+        }
+    };
+    state
+        .ledger
+        .bookkeeping
+        .payment_requests
+        .push(PaymentRequest {
+            id,
+            label: LocalLabel::from_owned(req.label),
+            amount_atomic: req.amount_atomic,
+            created_at: req.created_at,
+            expiry: req.expiry,
+            state: PaymentRequestState::Pending,
+            matched_tx_hash: None,
+            matched_output_index: None,
+        });
+    let durability = super::local_ledger_ops::save_or_rollback(state, commit, |state| {
+        state
+            .ledger
+            .bookkeeping
+            .payment_requests
+            .retain(|r| r.id != id);
+    })?;
+    // A request does not broadcast. An applied write stands.
+    super::dispatch_durability::accept_applied(&durability);
+    Ok(id)
 }

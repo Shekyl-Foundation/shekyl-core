@@ -30,7 +30,7 @@ use shekyl_types::{BlockCount, BlockHeight, ChainCount, GlobalOutputIndex, PCano
 use shekyl_units::AtomicUnits;
 use tokio::sync::RwLock;
 
-use super::local_ledger::LocalLedger;
+use super::ledger_owner::LedgerHandle;
 use super::pscan::end_date::REFERENCE_MAX_AGE;
 use super::signer::EngineSignerKind;
 use super::stake_engine::{GatherWait, OpenStakePhase, StakeProgress};
@@ -860,14 +860,14 @@ pub enum AcknowledgeOutcomeError {
 }
 
 #[allow(private_bounds, clippy::type_complexity)]
-impl<S, D, E, R, P> StakeFacade<'_, S, D, LocalLedger, E, R, P, WalletFile>
+impl<S, D, E, R, P> StakeFacade<'_, S, D, LedgerHandle, E, R, P, WalletFile>
 where
     S: EngineSignerKind + Send + Sync + 'static,
     D: DaemonEngine,
     E: EconomicsEngine,
     R: RefreshEngine,
     P: PendingTxEngine,
-    Engine<S, D, LocalLedger, E, R, P, WalletFile>: Send + Sync,
+    Engine<S, D, LedgerHandle, E, R, P, WalletFile>: Send + Sync,
 {
     /// Clear every outcome of `kind`, for every persona, written at or
     /// below `through_height` (WR-Q2, ruled 2026-10-17), so `staking_info`
@@ -885,7 +885,7 @@ where
     /// [`AcknowledgeOutcomeError::State`] when the pending seal cannot be
     /// read or rewritten.
     pub async fn acknowledge_staking_outcome(
-        engine: Arc<RwLock<Engine<S, D, LocalLedger, E, R, P, WalletFile>>>,
+        engine: Arc<RwLock<Engine<S, D, LedgerHandle, E, R, P, WalletFile>>>,
         kind: RecordKind,
         through_height: BlockHeight,
     ) -> Result<usize, AcknowledgeOutcomeError> {

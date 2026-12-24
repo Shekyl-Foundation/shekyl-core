@@ -149,7 +149,10 @@ async fn a_pending_transactions_outputs_are_registered_as_its_block_folds() {
     let engine = shared.read().await;
 
     let mut result = result_carrying(&tx).await;
-    let set = engine.owned_outputs(&result);
+    let set = engine
+        .owned_outputs(&result)
+        .await
+        .expect("the ledger owner runs");
     assert_eq!(
         set.expected,
         expected_outputs_of(&crate::engine::test_support::whole_tx_wire_bytes(&tx)),
@@ -193,6 +196,8 @@ async fn a_retired_pending_record_withdraws_its_expectations() {
             .read()
             .await
             .owned_outputs(&nothing_new())
+            .await
+            .expect("the ledger owner runs")
             .expected
             .len(),
         2
@@ -204,7 +209,10 @@ async fn a_retired_pending_record_withdraws_its_expectations() {
     .await;
 
     let engine = shared.read().await;
-    let set = engine.owned_outputs(&nothing_new());
+    let set = engine
+        .owned_outputs(&nothing_new())
+        .await
+        .expect("the ledger owner runs");
     assert!(set.expected.is_empty());
     assert!(!set.persona_seal_unreadable);
 }

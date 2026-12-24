@@ -5,7 +5,7 @@
 
 //! The engine's submit.
 //!
-//! Specialized to [`LocalLedger`], like `abandon_tx_persisted` and
+//! Specialized to [`LedgerHandle`], like `abandon_tx_persisted` and
 //! `record_bond`: both saves write the whole `WalletLedger`,
 //! which only the local ledger hands out. The dispatch record is saved
 //! before the bytes leave, and the verdict's journal edit is saved with
@@ -15,11 +15,10 @@
 
 pub use super::pending::SubmitReceipt;
 
-use super::dispatch_durability::EngineLedgerCommit;
 use super::error::SubmitError;
 use super::pending::{ReservationId, TxHash};
 use super::traits::{DaemonEngine, PendingTxEngine, RefreshEngine};
-use super::{Engine, EngineSignerKind, LocalLedger};
+use super::{Engine, EngineSignerKind, LedgerHandle};
 
 #[allow(private_bounds)]
 impl<
@@ -29,7 +28,7 @@ impl<
         R: RefreshEngine,
         P: PendingTxEngine,
         F: super::traits::PersistenceEngine,
-    > Engine<S, D, LocalLedger, E, R, P, F>
+    > Engine<S, D, LedgerHandle, E, R, P, F>
 {
     /// Submit a [`PendingTx`](super::pending::PendingTx) handle via [`PendingTxEngine::submit`].
     ///
@@ -62,8 +61,7 @@ impl<
         id: ReservationId,
         seen_gen: u64,
     ) -> Result<SubmitReceipt, SubmitError> {
-        let commit = EngineLedgerCommit::new(self.persistence(), self.state_wrap_key());
-        self.pending.submit(id, seen_gen, &commit).await
+        self.pending.submit(id, seen_gen).await
     }
 
     /// [`Self::submit_pending_tx`], broadcasting only bytes whose id is
@@ -79,9 +77,6 @@ impl<
         seen_gen: u64,
         bound: TxHash,
     ) -> Result<SubmitReceipt, SubmitError> {
-        let commit = EngineLedgerCommit::new(self.persistence(), self.state_wrap_key());
-        self.pending
-            .submit_bound(id, seen_gen, bound, &commit)
-            .await
+        self.pending.submit_bound(id, seen_gen, bound).await
     }
 }

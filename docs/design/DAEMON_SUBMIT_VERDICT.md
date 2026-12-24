@@ -1031,10 +1031,12 @@ de-risking the multi-daemon reopen in advance.
    fluffs to every session but the source and marks the transaction
    shown. Every sent stem draws its connector's memoryless embargo, this
    node's own included: once sent, an own transaction is treated as a
-   relayed one (Rick, 2026-11-18). An origin that never sent
-   is held unsent and re-planned every 300 s (`NEVER_SENT_RETRY_MS`),
-   and at once when the node turns synchronised or a session is
-   established. There is no periodic re-broadcast after publication, and
+   relayed one (Rick, 2026-11-18). A stem that was planned and not
+   sent waits under the same embargo and takes the same two steps (Rick,
+   2026-12-23). An origin with no safe route, or on a node not yet
+   synchronised, is held unsent and re-planned every 300 s
+   (`NEVER_SENT_RETRY_MS`), and at once when the node turns synchronised
+   or a session is established. There is no periodic re-broadcast after publication, and
    the pool does not re-relay: residence ends when the reference leaves
    the window (item 1). No shipped configuration leaves the embargo
    unarmed. Under an anonymity-network eclipse the fluff still lands in

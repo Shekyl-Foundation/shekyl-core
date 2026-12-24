@@ -71,7 +71,7 @@ impl Node {
     pub(crate) fn step(&mut self, event: Event<u8>) -> Vec<Command<u8>> {
         let mut out = Vec::new();
         self.sync
-            .handle(
+            .step(
                 event,
                 &Prefix(&self.main),
                 Instant::now(),

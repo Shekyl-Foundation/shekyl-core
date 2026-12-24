@@ -135,45 +135,31 @@ where
     (cause, seen)
 }
 
-/// A Levin frame of `command` with `flags` and a `body`-byte body.
-fn frame(command: u32, flags: shekyl_levin::Flags, body: usize) -> Vec<u8> {
-    let head = shekyl_levin::BucketHead {
-        payload_len: u64::try_from(body).expect("small"),
-        expect_response: u8::from(flags.contains(shekyl_levin::Flags::REQUEST)),
-        command,
-        flags,
-        protocol_version: shekyl_levin::PROTOCOL_VERSION_1,
-    };
-    let mut out = head.write().to_vec();
-    out.extend(std::iter::repeat_n(7u8, body));
-    out
+/// A whole message of `command`, a reply or not, with a `body`-byte
+/// payload, as the link layer cuts it.
+fn frame(command: shekyl_levin::Command, reply: bool, body: usize) -> Vec<u8> {
+    shekyl_link::whole(
+        shekyl_link::MessageId::new(1),
+        reply,
+        command.link(),
+        &vec![7u8; body],
+    )
+    .expect("a message")
 }
 
 /// The handshake response a dialed peer answers with.
-fn levin_frame(body: usize) -> Vec<u8> {
-    frame(
-        shekyl_levin::COMMAND_HANDSHAKE,
-        shekyl_levin::Flags::RESPONSE,
-        body,
-    )
+fn handshake_reply(body: usize) -> Vec<u8> {
+    frame(shekyl_levin::Command::Handshake, true, body)
 }
 
 /// The handshake request an inbound peer opens with.
 fn handshake_request(body: usize) -> Vec<u8> {
-    frame(
-        shekyl_levin::COMMAND_HANDSHAKE,
-        shekyl_levin::Flags::REQUEST,
-        body,
-    )
+    frame(shekyl_levin::Command::Handshake, false, body)
 }
 
 /// A timed-sync request: a complete frame that is not a handshake.
 fn timed_sync_frame() -> Vec<u8> {
-    frame(
-        shekyl_levin::COMMAND_TIMED_SYNC,
-        shekyl_levin::Flags::REQUEST,
-        10,
-    )
+    frame(shekyl_levin::Command::TimedSync, false, 10)
 }
 
 /// One plain inbound connection under a `gap`: the accept loop, and a
@@ -263,7 +249,7 @@ fn read_bytes(
 /// *Records-was:* the strand's verdict ended the gap.
 #[test]
 fn a_complete_frame_ends_the_gap_while_the_verdict_is_slow() {
-    let frame = levin_frame(40);
+    let frame = handshake_reply(40);
     let sent = frame.clone();
     let mut dialled = dial_session(Tick::new(300_000_000), move |mut sock| {
         sock.write_all(&sent).expect("frame");
@@ -353,7 +339,7 @@ fn an_inbound_peer_that_sends_a_timed_sync_and_stops_is_timed_out() {
 /// peer is still silent, and the gap times it out.
 #[test]
 fn a_partial_frame_still_times_out() {
-    let frame = levin_frame(40);
+    let frame = handshake_reply(40);
     let (cause, seen) = dial_against(Tick::new(200_000_000), move |mut sock| {
         sock.write_all(&frame[..frame.len() - 1]).expect("partial");
         std::thread::sleep(Duration::from_secs(2));
@@ -371,7 +357,7 @@ fn a_partial_frame_still_times_out() {
 #[test]
 fn a_frame_that_arrived_before_the_deadline_wins_when_the_driver_resumes_after_it() {
     use std::sync::atomic::{AtomicUsize, Ordering};
-    let frame = levin_frame(40);
+    let frame = handshake_reply(40);
     let sent = frame.clone();
     let (go_tx, go_rx) = std::sync::mpsc::channel::<()>();
     let mut dialled = dial_session(Tick::new(300_000_000), move |mut sock| {
@@ -452,11 +438,10 @@ fn sealed_reply(frame: Vec<u8>, hold: Duration) -> impl FnOnce(StdStream) + Send
 
 /// A Noise record whose plaintext is the handshake response ends the gap.
 /// The gap watches the seam's plaintext, after the channel is up.
-/// Red edit: feed `HandshakeFrame` the ciphertext, or arm the gap before
-/// the channel opens.
+/// Red edit: feed `HandshakeMessage` the ciphertext.
 #[test]
 fn a_sealed_handshake_response_ends_the_gap() {
-    let frame = levin_frame(40);
+    let frame = handshake_reply(40);
     let mut dialled = dial_kind(
         Tick::new(300_000_000),
         ChannelChoice::Noise,

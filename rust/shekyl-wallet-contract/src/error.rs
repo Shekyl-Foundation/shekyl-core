@@ -128,7 +128,7 @@ Foundation CompleteTree posture — read before confirming.
 This bond declares your node a whole-corpus archival backstop. It is not a staking product:
 1. It never earns. CompleteTree holdings are excluded from the reward market by holdings shape, permanently. This is not a phase or a promotion path.
 2. The obligation grows forever. You commit to storing and serving every frozen shard the chain ever produces. Disk consumption is unbounded and monotone. Your drive space is your commitment.
-3. The penalty side is fully live. You are challenged like any archiver, over the entire frozen corpus. Missed service inside the tolerance window is absorbed; crossing it slashes your collateral, clears your holdings, and demotes this record to an ordinary market position. Reinstatement from there is as a market participant. Returning to CompleteTree posture requires a fresh CompleteTree bond under a new persona.
+3. The penalty side is fully live. You are challenged like any archiver, over the entire frozen corpus. Missed service inside the tolerance window is absorbed; crossing it burns your whole bond and clears your holdings, and nothing reinstates this record. Serving again, as a CompleteTree or in the market, requires a fresh bond under a new persona.
 4. Capital is locked at zero yield. The bond floor is nominal, but it is collateral against the largest possible obligation.
 To proceed, confirm that you are choosing a non-earning, unbounded-storage service posture.
 CLI: type exactly: `serve without reward` — RPC: set `acknowledge_non_earning_unbounded: true`.";
@@ -193,8 +193,9 @@ wallet_rpc_error_codes! {
     // only capability (rule 23), so no operation can be refused on
     // capability grounds. The number stays recorded in wallet_rpc.yaml
     // so it is never reallocated with a new meaning.
-    /// The open wallet's session has ended (its key actor stopped and the
-    /// key material is wiped); close and reopen the wallet, then retry.
+    /// The open wallet's session has ended (its key actor or its ledger
+    /// owner stopped; the key material is wiped); close and reopen the
+    /// wallet, then retry.
     WalletSessionEnded = -29006 => "WALLET_SESSION_ENDED",
     /// Open: the wallet file belongs to a different network than this
     /// server runs (`data`: `wallet`, `expected`).
@@ -736,8 +737,8 @@ pub enum WalletRpcError {
     /// because the user action differs from every other internal failure —
     /// close and reopen the wallet, then retry (rule 82; the same ruling
     /// that gives the stake path's pending-reopen state `-29504`).
-    /// Currently emitted by `sign_message`; any future method that needs
-    /// the live key actor maps its stopped-actor failure here too.
+    /// Every method that asks the key actor or the wallet's ledger owner
+    /// maps a stopped owner here.
     #[error("wallet session ended — close and reopen the wallet, then retry")]
     WalletSessionEnded,
     /// `-29007`: the wallet file was made for another network. Network names
@@ -2057,6 +2058,8 @@ impl WalletRpcError {
     #[must_use]
     pub fn from_rescan_failure_after_reset(err: &RefreshError) -> Self {
         match err {
+            // The wallet's ledger owner stopped: its session ended (`-29006`).
+            RefreshError::LedgerStopped(_) => Self::WalletSessionEnded,
             // Start-only refusals — unreachable on the join path. Preserve
             // their codes if they appear rather than inventing a third story.
             // And a tree built on another chain, which finishing the rescan
@@ -2159,6 +2162,8 @@ impl WalletRpcError {
     #[must_use]
     pub fn from_refresh_failure(err: &RefreshError) -> Self {
         match err {
+            // The wallet's ledger owner stopped: its session ended (`-29006`).
+            RefreshError::LedgerStopped(_) => Self::WalletSessionEnded,
             // The sync leg is the only scanner, so a second claim of its slot
             // is an embedder's defect, not a state a client can remedy
             // (`-29200` is retired).
@@ -2223,6 +2228,8 @@ impl From<TipRefusal> for WalletRpcError {
             // The wallet is closing or its host is stopping: the wait ended
             // without the pass.
             TipRefusal::Stopped => Self::RefreshCancelled,
+            // The wallet's ledger owner stopped: its session ended (`-29006`).
+            TipRefusal::LedgerStopped => Self::WalletSessionEnded,
             TipRefusal::NotFollowing => {
                 internal_detail("sync", "the engine was shared without its cadence driver")
             }
@@ -2245,6 +2252,8 @@ impl From<RescanFailure> for WalletRpcError {
 impl From<PScanStartError> for WalletRpcError {
     fn from(err: PScanStartError) -> Self {
         match err {
+            // The wallet's ledger owner stopped: its session ended (`-29006`).
+            PScanStartError::LedgerStopped(_) => Self::WalletSessionEnded,
             // The auto-start (`start_pscan_if_staker`) guards on the stake
             // engine before spawning, and a fresh open holds a fresh
             // single-flight slot, so neither is reachable on the lifecycle
@@ -2292,6 +2301,8 @@ fn wallet_file_name(path: &std::path::Path) -> Option<String> {
 impl From<ServingStartError> for WalletRpcError {
     fn from(err: ServingStartError) -> Self {
         match err {
+            // The wallet's ledger owner stopped: its session ended (`-29006`).
+            ServingStartError::LedgerStopped => Self::WalletSessionEnded,
             ServingStartError::NoStakeEngine => internal_detail("serving start", "no stake engine"),
             ServingStartError::AlreadyRunning => {
                 internal_detail("serving start", "task already running")
@@ -2353,9 +2364,10 @@ impl From<SendError> for WalletRpcError {
             SendError::Io(io) => from_io_error(&io),
             SendError::Sign(fault) => fault.into(),
             SendError::NotSynced => Self::WalletNotSynced,
-            // No spend-key material in scope: the session's signer is gone,
-            // which is what `-29006` names — reopen the wallet.
-            SendError::SignerUnavailable => Self::WalletSessionEnded,
+            // The session ended: its signer is gone (no spend-key material
+            // in scope) or its ledger owner stopped. `-29006` names that —
+            // reopen the wallet.
+            SendError::SignerUnavailable | SendError::LedgerStopped(_) => Self::WalletSessionEnded,
             SendError::SignerFailed { fault } => Self::SignerFailed {
                 fault: fault.keyword(),
             },
@@ -2762,6 +2774,8 @@ fn from_io_kind(kind: std::io::ErrorKind) -> WalletRpcError {
 impl From<PersistenceError> for WalletRpcError {
     fn from(err: PersistenceError) -> Self {
         match err {
+            // The wallet's ledger owner stopped: its session ended (`-29006`).
+            PersistenceError::LedgerStopped => Self::WalletSessionEnded,
             PersistenceError::WalletFile(e) => from_wallet_file_error(&e),
             // A dispatch whose rename landed but whose durability was not
             // confirmed. Nothing was sent. The submit path reports this as
@@ -2922,6 +2936,8 @@ pub fn from_unsaved_send(err: &PersistenceError, of: SaveOf) -> WalletRpcError {
     use WalletFileError as F;
     tracing::error!(error = %err, ?of, "the record could not be saved; nothing was sent");
     match err {
+        // The wallet's ledger owner stopped: its session ended (`-29006`).
+        PersistenceError::LedgerStopped => WalletRpcError::WalletSessionEnded,
         PersistenceError::WalletFile(file) => match file {
             F::SaveStep { step, source, .. } => from_save_io((*step).into(), source, of),
             F::ReadOnly { .. } => WalletRpcError::SaveNotWritable {
@@ -3117,6 +3133,8 @@ impl From<shekyl_engine_core::UnstakeError> for WalletRpcError {
     fn from(err: shekyl_engine_core::UnstakeError) -> Self {
         use shekyl_engine_core::UnstakeError as E;
         match err {
+            // The wallet's ledger owner stopped: its session ended (`-29006`).
+            E::LedgerStopped(_) => Self::WalletSessionEnded,
             E::NotStaker => Self::UnstakeNotStaker,
             E::NothingStaked => Self::UnstakeNothingStaked,
             E::BondConfirming => Self::UnstakeBondConfirming,
@@ -3143,6 +3161,8 @@ impl From<shekyl_engine_core::CollectUnstakedError> for WalletRpcError {
     fn from(err: shekyl_engine_core::CollectUnstakedError) -> Self {
         use shekyl_engine_core::CollectUnstakedError as E;
         match err {
+            // The wallet's ledger owner stopped: its session ended (`-29006`).
+            E::LedgerStopped(_) => Self::WalletSessionEnded,
             E::NotStaker => Self::UnstakeNotStaker,
             E::NoExitToCollect => Self::CollectNoExit,
             E::NothingSpendableYet => Self::CollectNotSpendableYet,
@@ -3202,6 +3222,8 @@ impl From<SubmitError> for WalletRpcError {
             SubmitError::SubmitAlreadyPending { .. } => Self::SubmitAlreadyPending,
             SubmitError::ReanchorUnavailable { .. } => Self::ReanchorUnavailable,
             SubmitError::ReselectionRequired { .. } => Self::ReselectionRequired,
+            // The wallet's ledger owner stopped: its session ended (`-29006`).
+            SubmitError::LedgerStopped { .. } => Self::WalletSessionEnded,
             SubmitError::DispatchNotSaved { source, .. } => {
                 from_unsaved_send(&source, SaveOf::Send)
             }
@@ -3230,6 +3252,8 @@ impl From<ResendError> for WalletRpcError {
     /// unspent.
     fn from(err: ResendError) -> Self {
         match err {
+            // The wallet's ledger owner stopped: its session ended (`-29006`).
+            ResendError::LedgerStopped(_) => Self::WalletSessionEnded,
             ResendError::NotHeld(standing) => Self::TxNotHeld {
                 words: standing.words(),
             },
@@ -3293,6 +3317,15 @@ impl From<shekyl_engine_core::AbandonTxError> for WalletRpcError {
             // failure, named by its cause (paths stay in the log).
             E::Persistence(e) => e.into(),
         }
+    }
+}
+
+impl From<shekyl_engine_core::LedgerStopped> for WalletRpcError {
+    /// A read the wallet's ledger owner could not answer because it stopped:
+    /// the session ended (`-29006`), the same answer as each operation's own
+    /// stopped variant.
+    fn from(_: shekyl_engine_core::LedgerStopped) -> Self {
+        Self::WalletSessionEnded
     }
 }
 
@@ -3407,6 +3440,8 @@ impl From<StakeError> for WalletRpcError {
     fn from(error: StakeError) -> Self {
         use StakeError as E;
         match error {
+            // The wallet's ledger owner stopped: its session ended (`-29006`).
+            E::LedgerStopped(_) => WalletRpcError::WalletSessionEnded,
             E::BondInFlight => WalletRpcError::StakeInFlight,
             E::EndedStakeReturning => WalletRpcError::StakeFundsReturning,
             // The amount cannot pay the cheapest bond and its three fees:

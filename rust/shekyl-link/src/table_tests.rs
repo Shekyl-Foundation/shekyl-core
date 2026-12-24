@@ -33,6 +33,7 @@ const TABLE: CommandTable<()> = CommandTable::new(
             Kind::Request {
                 cap: CapRule::Fixed(cap(10)),
                 answer: ANSWER,
+                in_flight: 1,
             },
         ),
         row(ONE_CELL, Kind::Notice(CapRule::Fixed(cap(CELL)))),
@@ -71,15 +72,15 @@ fn the_share_is_every_startable_cap_and_before_the_handshake_its_own() {
     assert_eq!(large.before_handshake(), small.before_handshake());
 }
 
-/// N is K and the request table's capacity.
+/// N is K and R. This table's one request is its handshake, which is
+/// outside R: before the handshake completes its request is all there is.
 ///
-/// Red edit: leave R out of `CapsInForce::turns`.
+/// Red edit: count the handshake's request in `CommandTable::r`.
 #[test]
-fn a_link_carries_k_and_r_at_once() {
-    assert_eq!(
-        TABLE.in_force(|()| cap(7)).turns(),
-        3 + crate::REQUEST_TABLE_CAPACITY
-    );
+fn the_handshake_is_outside_r() {
+    const R: usize = TABLE.r();
+    assert_eq!(R, 0);
+    assert_eq!(TABLE.in_force(|()| cap(7)).turns(), 3);
 }
 
 #[test]
@@ -110,6 +111,7 @@ const REPLY_NOBODY_ASKED_FOR: &[CommandRow<()>] = &[
         Kind::Request {
             cap: CapRule::Fixed(cap(1)),
             answer: ASK,
+            in_flight: 1,
         },
     ),
     row(ANSWER, Kind::Reply),
@@ -120,6 +122,7 @@ const MISSING_ANSWER: &[CommandRow<()>] = &[row(
     Kind::Request {
         cap: CapRule::Fixed(cap(1)),
         answer: ANSWER,
+        in_flight: 1,
     },
 )];
 
@@ -133,6 +136,7 @@ const LONG_HANDSHAKE: &[CommandRow<()>] = &[row(
     Kind::Request {
         cap: CapRule::Fixed(cap(CELL + 1)),
         answer: ASK,
+        in_flight: 1,
     },
 )];
 
@@ -158,4 +162,34 @@ fn a_command_listed_twice_is_not_a_table() {
 #[should_panic(expected = "the handshake is a request with a fixed one-cell cap")]
 fn a_handshake_over_one_cell_is_not_a_table() {
     let _table = CommandTable::new(LONG_HANDSHAKE, ASK);
+}
+
+const NO_ROOM: &[CommandRow<()>] = &[row(
+    ASK,
+    Kind::Request {
+        cap: CapRule::Fixed(cap(1)),
+        answer: ASK,
+        in_flight: 0,
+    },
+)];
+
+const TWO_HANDSHAKES: &[CommandRow<()>] = &[row(
+    ASK,
+    Kind::Request {
+        cap: CapRule::Fixed(cap(1)),
+        answer: ASK,
+        in_flight: 2,
+    },
+)];
+
+#[test]
+#[should_panic(expected = "a request no session may send")]
+fn a_request_with_room_for_none_is_not_a_table() {
+    let _table = CommandTable::new(NO_ROOM, ASK);
+}
+
+#[test]
+#[should_panic(expected = "the handshake is a request with a fixed one-cell cap and room for one")]
+fn a_handshake_sent_twice_is_not_a_table() {
+    let _table = CommandTable::new(TWO_HANDSHAKES, ASK);
 }

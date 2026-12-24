@@ -21,6 +21,13 @@
 //! it in that direction is recorded, and the record counts those sessions
 //! rather than reading their silence as no traffic.
 //!
+//! **On cells.** The walker reads Levin headers. A session on the link
+//! layer's cells (`WIRE_SIZE_SYSTEM.md`, `WSZ-8` step 3) sends none, so each
+//! direction's walk ends at its first bytes and the record holds only the
+//! `levin walk ended` lines. The record on cells is the texture run's
+//! "after" reading (`WSZ-8` step 6), which brings its own walker; until
+//! then a measurement build of this tap measures nothing.
+//!
 //! The tap reads session plaintext, beneath the seam's record layer, so
 //! the same lines come from a plain channel and a Noise channel: the
 //! plaintext control (item 10) reads them too.
@@ -114,6 +121,7 @@ mod present {
                 Some(Command::Handshake | Command::TimedSync) => Self::Control,
                 Some(
                     Command::NewTransactions
+                    | Command::StemTransaction
                     | Command::GetTxpoolComplement
                     | Command::ResponseTxpoolComplement,
                 ) => Self::TxRelay,

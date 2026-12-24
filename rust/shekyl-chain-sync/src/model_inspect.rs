@@ -9,15 +9,125 @@
 use shekyl_chain_rules::{HeaderRecord, RuleSet};
 use shekyl_types::{BlockHash, BlockHeight};
 
+use std::collections::BTreeMap;
+use std::time::Instant;
+
+use shekyl_chain_rules::HeaderView;
+use shekyl_draw_rng::RelayRng;
+use shekyl_levin::REQUESTS_IN_FLIGHT_BODIES;
+
 use crate::branch::BranchView;
-use crate::model::Sync;
+use crate::claim::PeerClaim;
+use crate::model::{ClaimError, Command, CommandTables, Event, Sync};
 use crate::tree::Star;
+
+/// The command tables of sessions whose every body request was sent when
+/// the model asked for it: the places taken on each, as an event leaves
+/// them. A place is taken while a request is out, and is free once its
+/// answer has arrived or the owner has said it was never sent. A session
+/// has room below its table's figure ([`REQUESTS_IN_FLIGHT_BODIES`]).
+///
+/// For the tests that are not about the table. A test about it passes its
+/// own to [`Sync::handle`].
+pub(crate) struct SpansOut<K>(BTreeMap<K, usize>);
+
+impl<K: Ord> CommandTables<K> for SpansOut<K> {
+    fn has_room_for_bodies(&self, session: K) -> bool {
+        self.0.get(&session).copied().unwrap_or_default() < REQUESTS_IN_FLIGHT_BODIES
+    }
+}
+
+impl<K: Copy + Ord + std::hash::Hash + std::fmt::Debug> SpansOut<K> {
+    /// `request`'s place on `session` is free, when `sync` has it out.
+    fn freed<R: Fn(BlockHeight) -> RuleSet>(
+        &mut self,
+        session: K,
+        request: u64,
+        sync: &Sync<K, R>,
+    ) {
+        let out = sync
+            .peers
+            .get(&session)
+            .is_some_and(|peer| peer.spans.get(request).is_some());
+        if let (true, Some(taken)) = (out, self.0.get_mut(&session)) {
+            *taken = taken.saturating_sub(1);
+        }
+    }
+}
 
 impl<K, R> Sync<K, R>
 where
     K: Copy + Ord + std::hash::Hash + std::fmt::Debug,
     R: Fn(BlockHeight) -> RuleSet,
 {
+    /// [`Self::handle`] under [`SpansOut`].
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::handle`].
+    pub(crate) fn step<'id, H: HeaderView<'id>>(
+        &mut self,
+        event: Event<K>,
+        main: &H,
+        now: Instant,
+        rng: &mut impl RelayRng,
+        out: &mut Vec<Command<K>>,
+    ) -> Result<(), H::Fault> {
+        let mut tables = self.spans_out();
+        match &event {
+            Event::Bodies {
+                session, request, ..
+            }
+            | Event::Unsent {
+                session, request, ..
+            }
+            | Event::ClaimRefused {
+                session, request, ..
+            } => tables.freed(*session, *request, self),
+            _ => {}
+        }
+        self.handle(event, main, &tables, now, rng, out)
+    }
+
+    /// [`Self::claim`] under [`SpansOut`].
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::claim`].
+    pub(crate) fn step_claim<'id, H: HeaderView<'id>>(
+        &mut self,
+        session: K,
+        claim: PeerClaim,
+        main: &H,
+        now: Instant,
+        rng: &mut impl RelayRng,
+        out: &mut Vec<Command<K>>,
+    ) -> Result<(), ClaimError<H::Fault>> {
+        let tables = self.spans_out();
+        self.claim(session, claim, main, &tables, now, rng, out)
+    }
+
+    fn spans_out(&self) -> SpansOut<K> {
+        SpansOut(
+            self.peers
+                .iter()
+                .map(|(session, peer)| (*session, peer.spans.len()))
+                .collect(),
+        )
+    }
+
+    /// The id of the one body span out on `session`.
+    ///
+    /// # Panics
+    ///
+    /// When none is out, or more than one.
+    #[must_use]
+    pub(crate) fn span_out(&self, session: K) -> u64 {
+        let spans = &self.peers.get(&session).expect("the session is open").spans;
+        assert_eq!(spans.len(), 1, "one span is out on the session");
+        spans.iter().next().expect("one span").id
+    }
+
     /// `H*`: the hash and the work selection last chose.
     #[must_use]
     pub(crate) fn selected(&self) -> Star {

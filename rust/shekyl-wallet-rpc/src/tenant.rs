@@ -396,7 +396,7 @@ impl Gated {
     ) -> Result<tokio::sync::RwLockReadGuard<'_, Engine<SoloSigner>>, WalletRpcError> {
         let engine = self.engine.read().await;
         if let Some(pass) = &self.pass {
-            pass.check(&engine)?;
+            pass.check(&engine).await?;
         }
         Ok(engine)
     }

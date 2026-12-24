@@ -67,6 +67,8 @@ pub enum Event<K> {
     Bodies {
         /// The session.
         session: K,
+        /// The id of the [`Command::RequestBodies`] it answers.
+        request: u64,
         /// The payload bytes.
         bytes: Vec<u8>,
     },
@@ -88,6 +90,15 @@ pub enum Event<K> {
         /// The session the request was drawn for.
         session: K,
         /// The request id.
+        request: u64,
+    },
+    /// The link released a header request, or its answer arrived for a
+    /// place this model is not judging. The place is free. The next
+    /// request for it is built from here.
+    HeaderPlaceFreed {
+        /// The session.
+        session: K,
+        /// The request id the link released.
         request: u64,
     },
     /// A body request the owner did not send: its answer's cap did not
@@ -127,6 +138,27 @@ pub enum Event<K> {
         session: K,
         /// The block, its transactions, and its bundle references.
         body: BlockBody,
+    },
+    /// A session's reply to a 2009 ([`Command::RequestMissingTxs`]): the
+    /// transactions asked for, in the order asked. The owner matched it to
+    /// its request by id.
+    MissingTxs {
+        /// The session that answered.
+        session: K,
+        /// The block the request named.
+        block: BlockHash,
+        /// The transactions, in the order their indices were asked.
+        txs: Vec<TxBody>,
+    },
+    /// A [`Command::RequestMissingTxs`] the owner did not send: the
+    /// session's command table had no room for another 2009, or the
+    /// session was gone. The announce is dropped, not refused: the body
+    /// planner fetches the block like any body this node does not hold.
+    MissingTxsUnasked {
+        /// The session the command named.
+        session: K,
+        /// The block.
+        block: BlockHash,
     },
     /// A session's 2017: its answer to a 2016 the owner sent it for a block
     /// awaiting bundle bodies ([`Command::RequestBundleBodies`]). Each body
@@ -381,7 +413,9 @@ pub enum Command<K> {
         /// The references whose bodies were not sent, undecoded.
         references: Vec<Vec<u8>>,
     },
-    /// An announce is missing transactions.
+    /// An announce is missing transactions (2009). The reply is
+    /// [`Event::MissingTxs`]; a request the owner does not send is
+    /// [`Event::MissingTxsUnasked`].
     RequestMissingTxs {
         /// The session.
         session: K,

@@ -23,7 +23,6 @@ use std::time::Duration;
 
 use rig::{wait_until, Rig};
 use shekyl_draw_rng::SplitMix64;
-use shekyl_levin::Received;
 use shekyl_p2p_session::Command;
 use shekyl_peerlist::{ConnectorId, NetworkAddress, Tick};
 use shekyl_timing_engine::{Clock, ManualClock, OwnerClass};
@@ -88,7 +87,7 @@ fn the_owner_dials_only_after_the_engine_wakes_it_and_once_per_wake() {
     let mut wire = rig.dialed();
     let received = wire.read_blocking();
     assert!(
-        matches!(received, Received::Request { command, .. } if command == Command::Handshake.wire_id()),
+        received.command == Command::Handshake && !received.reply,
         "the dial wrote its handshake request, not {received:?}"
     );
     clock.set(Tick::new(
@@ -105,7 +104,10 @@ fn the_owner_dials_only_after_the_engine_wakes_it_and_once_per_wake() {
 
     // End the dial in flight: a frame that is not the handshake response
     // is a rejected handshake, so the owner returns to the engine.
-    wire.inject_blocking(shekyl_levin::notify(2002, b"not a handshake response"));
+    wire.inject_blocking(shekyl_p2p_session::harness::notice(
+        Command::NewTransactions,
+        b"not a handshake response",
+    ));
     rig.wait_closed(wire.id);
     dialer.stop();
     rig.close_engine();

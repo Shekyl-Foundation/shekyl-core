@@ -62,7 +62,7 @@ pub use types::{
     RefreshSummary,
 };
 
-pub(crate) use types::ScannedChunk;
+pub(crate) use types::{ChunkSave, ScannedChunk};
 
 pub(crate) use types::{derive_snapshot_id, membership_rebuilding, summarize, MergeRetry};
 

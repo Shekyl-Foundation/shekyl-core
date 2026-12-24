@@ -859,7 +859,28 @@ use std::collections::HashMap;
 
 use shekyl_crypto_pq::{handle::derive_output_handle, kem::HybridCiphertext};
 
-use super::populate_engine_handle_fields;
+use super::{populate_engine_handle_fields, DetectedOutput, DetectionResidue};
+
+/// The residue the caller hands the merge for these ciphertexts: each
+/// output's handle derived from `view_secret`, as
+/// `collect_detection_residue` derives it before the merge message.
+fn detected_residue(
+    view_secret: &[u8; 32],
+    ciphertexts: &HashMap<(TxHash, shekyl_types::OutputIndexInTx), HybridCiphertext>,
+) -> DetectionResidue {
+    ciphertexts
+        .iter()
+        .map(|(&(tx_hash, index), ciphertext)| {
+            (
+                (tx_hash, index),
+                DetectedOutput {
+                    ciphertext: ciphertext.clone(),
+                    handle: derive_output_handle(view_secret, &tx_hash, index.to_raw()),
+                },
+            )
+        })
+        .collect()
+}
 use shekyl_types::{BlockHash, TxHash};
 
 fn ciphertext_for_seed(seed: u8) -> HybridCiphertext {
@@ -929,7 +950,11 @@ fn populate_engine_handle_fields_sets_both_fields_on_match() {
         ct.clone(),
     );
 
-    populate_engine_handle_fields(&mut ledger, &view_secret, &residue, &inserted);
+    populate_engine_handle_fields(
+        &mut ledger,
+        &detected_residue(&view_secret, &residue),
+        &inserted,
+    );
 
     let td = ledger
         .transfers()
@@ -998,7 +1023,11 @@ fn populate_engine_handle_fields_skips_unmatched_transfers() {
         ),
         ciphertext_for_seed(0x01),
     );
-    populate_engine_handle_fields(&mut ledger, &view_secret, &residue, &inserted);
+    populate_engine_handle_fields(
+        &mut ledger,
+        &detected_residue(&view_secret, &residue),
+        &inserted,
+    );
 
     let m = ledger
         .transfers()
@@ -1061,7 +1090,11 @@ fn populate_engine_handle_fields_is_idempotent() {
         ),
         ct1.clone(),
     );
-    populate_engine_handle_fields(&mut ledger, &view_secret, &residue, &inserted);
+    populate_engine_handle_fields(
+        &mut ledger,
+        &detected_residue(&view_secret, &residue),
+        &inserted,
+    );
 
     // Second call with a different ciphertext for the same key
     // must not overwrite — the helper's idempotency contract is
@@ -1076,7 +1109,11 @@ fn populate_engine_handle_fields_is_idempotent() {
         ),
         ct2,
     );
-    populate_engine_handle_fields(&mut ledger, &view_secret, &residue2, &inserted);
+    populate_engine_handle_fields(
+        &mut ledger,
+        &detected_residue(&view_secret, &residue2),
+        &inserted,
+    );
 
     let td = ledger
         .transfers()
@@ -1179,7 +1216,11 @@ fn populate_engine_handle_fields_respects_partial_population() {
         ),
         real_ct_b.clone(),
     );
-    populate_engine_handle_fields(&mut ledger, &view_secret, &residue, &inserted);
+    populate_engine_handle_fields(
+        &mut ledger,
+        &detected_residue(&view_secret, &residue),
+        &inserted,
+    );
 
     let td_a = ledger
         .transfers()
@@ -1355,7 +1396,11 @@ fn populate_engine_handle_fields_visits_only_inserted_indices() {
     for (i, key) in prior_keys.iter().enumerate() {
         residue.insert(*key, ciphertext_for_seed(u8::try_from(i & 0xFF).unwrap()));
     }
-    populate_engine_handle_fields(&mut ledger, &view_secret, &residue, &inserted);
+    populate_engine_handle_fields(
+        &mut ledger,
+        &detected_residue(&view_secret, &residue),
+        &inserted,
+    );
 
     // Iteration-domain assertion: every prior transfer's
     // engine-derived fields stay `None` despite the residue
@@ -1422,7 +1467,11 @@ fn populate_engine_handle_fields_no_op_on_empty_residue() {
     let view_secret = [0u8; 32];
     let residue: HashMap<(shekyl_types::TxHash, shekyl_types::OutputIndexInTx), HybridCiphertext> =
         HashMap::new();
-    populate_engine_handle_fields(&mut ledger, &view_secret, &residue, &inserted);
+    populate_engine_handle_fields(
+        &mut ledger,
+        &detected_residue(&view_secret, &residue),
+        &inserted,
+    );
 
     let td = ledger
         .transfers()

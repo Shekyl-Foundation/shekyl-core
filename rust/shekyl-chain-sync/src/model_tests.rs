@@ -73,7 +73,7 @@ fn fire_opening<R: Fn(BlockHeight) -> RuleSet>(sync: &mut Sync<u8, R>) -> Vec<Co
         panic!("no opening is unresolved: {:?}", sync.opening);
     };
     let mut out = Vec::new();
-    sync.handle(
+    sync.step(
         Event::Deadline {
             session: 1,
             request: id,
@@ -89,7 +89,7 @@ fn fire_opening<R: Fn(BlockHeight) -> RuleSet>(sync: &mut Sync<u8, R>) -> Vec<Co
 
 fn open<R: Fn(BlockHeight) -> RuleSet>(sync: &mut Sync<u8, R>, session: u8) -> Vec<Command<u8>> {
     let mut out = Vec::new();
-    sync.handle(
+    sync.step(
         Event::SessionOpened {
             session,
             transit: Duration::from_secs(30),
@@ -108,7 +108,7 @@ fn hint<R: Fn(BlockHeight) -> RuleSet>(
     peer: PeerClaim,
 ) -> Result<(), ClaimError<Infallible>> {
     let mut out = Vec::new();
-    sync.claim(
+    sync.step_claim(
         1,
         peer,
         &Empty,
@@ -241,7 +241,7 @@ fn a_declared_node_with_no_session_is_synced() {
         fire_opening(&mut sync);
         assert_eq!(sync.state(), SyncState::Synced, "{declaration:?}");
         let mut out = Vec::new();
-        sync.handle(
+        sync.step(
             Event::SessionClosed { session: 1 },
             &Empty,
             std::time::Instant::now(),
@@ -264,7 +264,7 @@ fn the_last_session_closing_returns_to_no_view() {
     fire_opening(&mut sync);
     assert_eq!(sync.state(), SyncState::Synced);
     let mut out = Vec::new();
-    sync.handle(
+    sync.step(
         Event::SessionClosed { session: 1 },
         &Empty,
         std::time::Instant::now(),
@@ -273,7 +273,7 @@ fn the_last_session_closing_returns_to_no_view() {
     )
     .expect("the view answers");
     assert!(out.is_empty(), "one session still has a view");
-    sync.handle(
+    sync.step(
         Event::SessionClosed { session: 2 },
         &Empty,
         std::time::Instant::now(),
@@ -295,7 +295,7 @@ fn a_short_fill_is_following_and_the_latch_does_not_withhold_synced() {
     open(&mut sync, 1);
     fire_opening(&mut sync);
     let mut out = Vec::new();
-    sync.handle(
+    sync.step(
         Event::Fill {
             frontier: BlockHeight::from_raw(4),
         },
@@ -312,7 +312,7 @@ fn a_short_fill_is_following_and_the_latch_does_not_withhold_synced() {
         }
     );
     let published = out.len();
-    sync.handle(
+    sync.step(
         Event::Latch { set: true },
         &Empty,
         std::time::Instant::now(),
@@ -328,7 +328,7 @@ fn a_short_fill_is_following_and_the_latch_does_not_withhold_synced() {
             verified_to: BlockHeight::from_raw(4),
         }
     );
-    sync.handle(
+    sync.step(
         Event::Fill {
             frontier: BlockHeight::ZERO,
         },
@@ -346,7 +346,7 @@ fn a_store_fault_reaches_the_caller() {
     let mut sync = Sync::new(Trust::UNPINNED, issued);
     let mut out = Vec::new();
     let fault = sync
-        .handle(
+        .step(
             Event::SessionOpened {
                 session: 1,
                 transit: Duration::from_secs(1),
@@ -380,7 +380,7 @@ fn a_store_fault_reaches_the_caller() {
         }
     }
     let fault = sync
-        .handle(
+        .step(
             Event::Tip {
                 tip: Tip {
                     height: BlockHeight::from_raw(0),
@@ -437,7 +437,7 @@ fn a_tip_is_read_from_the_chain() {
     open(&mut sync, 1);
     fire_opening(&mut sync);
     let mut out = Vec::new();
-    sync.handle(
+    sync.step(
         Event::Tip {
             tip: Tip {
                 height: BlockHeight::from_raw(3),
@@ -473,7 +473,7 @@ fn one_header_request_extends_the_frontier() {
     open(&mut sync, 2);
     let mut out = Vec::new();
     let mut rng = Words(vec![0, 0, 0]);
-    sync.claim(
+    sync.step_claim(
         1,
         claim(2, 2),
         &Empty,
@@ -484,7 +484,7 @@ fn one_header_request_extends_the_frontier() {
     .unwrap();
     assert_eq!(requests(&out), vec![1]);
     out.clear();
-    sync.claim(
+    sync.step_claim(
         2,
         claim(2, 3),
         &Empty,
@@ -494,7 +494,7 @@ fn one_header_request_extends_the_frontier() {
     )
     .unwrap();
     assert!(requests(&out).is_empty(), "a request is already out");
-    sync.handle(
+    sync.step(
         Event::SessionClosed { session: 1 },
         &Empty,
         std::time::Instant::now(),
@@ -551,7 +551,7 @@ fn a_refused_latch_write_is_retried_until_the_latch_is_set() {
     let now = Instant::now();
     let step = |sync: &mut Sync<u8, _>, event: Event<u8>| {
         let mut out = Vec::new();
-        sync.handle(event, &Empty, now, &mut NoDraw, &mut out)
+        sync.step(event, &Empty, now, &mut NoDraw, &mut out)
             .expect("the view answers");
         out
     };

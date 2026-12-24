@@ -9,12 +9,14 @@
 //! **Each session offers through a pool door of its own** ([`SessionPool`]),
 //! made when the session is established and dropped when it closes, so what
 //! a session sends is charged to that session alone and its waiting offers
-//! leave with it. A 2002 batch is offered blob by blob; the pool answers
-//! each later, on its own thread, and the batch's arrival goes to the task
-//! once every answer is in. While the node is synchronised the session's
-//! `Taken` is held until then: one batch per session with the pool, the
-//! backpressure the brief names (§2 rule 6). A blob that is not a
-//! transaction closes the session.
+//! leave with it. A fluff notice (2002) is offered blob by blob and a stem
+//! notice (2019) is its one transaction; which it was comes from the
+//! command, and neither carries a flag. The pool answers each later, on
+//! its own thread, and the batch's arrival goes to the task once every
+//! answer is in. While the node is synchronised the session's `Taken` is
+//! held until then: one batch per session with the pool, the backpressure
+//! the brief names (§2 rule 6). A blob that is not a transaction closes
+//! the session.
 //!
 //! **The pool, not the relay, holds what arrives while the node is behind**:
 //! its relayed lane waits while the node is not synchronised, each session
@@ -24,22 +26,27 @@
 //! that could not read it would never let the node catch up. A batch that
 //! arrives while the node is behind gives its permit back at once, and the
 //! task gives back every held permit when the node falls behind ([`Held`]).
+//! Whether the node is behind is read under that list's lock
+//! ([`hold_unless_behind`]), so a batch is never left holding a permit
+//! the task has already swept for.
 //!
-//! A 2010 is answered here with one 2018: the transactions the pool shows
-//! that the asker lacks, as many as one answer carries, and whether more
-//! remain. A 2018 goes to the task, which decides whether this node asked
-//! this session for it ([`Cmd::Refill`]). Everything that touches relay
-//! state goes to the task as a [`Cmd`].
+//! A 2010 is answered here with one 2018, as the reply to that request:
+//! the transactions the pool shows that the asker lacks, as many as one
+//! answer carries, and whether more remain. Its `Taken` is held until the
+//! answer is queued. A 2018 goes to the task with the id of the request
+//! it answers ([`Cmd::Refill`]). Everything that touches relay state goes
+//! to the task as a [`Cmd`].
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use shekyl_levin::{
     GetTxpoolComplement, NewTransactions, ResponseTxpoolComplement, ResponseTxpoolComplementSize,
-    CAP_RESPONSE_TXPOOL_COMPLEMENT,
+    StemTransaction, CAP_RESPONSE_TXPOOL_COMPLEMENT,
 };
 use shekyl_p2p_session::{
-    CloseCause, CloseKind, DialEnd, Established, Message, RelayOwner, SessionFacts, Taken,
+    Asked, CloseCause, CloseKind, DialEnd, Established, RelayOwner, Reply, RequestId, SessionFacts,
+    Taken,
 };
 use tokio::sync::{mpsc, watch};
 
@@ -70,10 +77,40 @@ pub(super) fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// One 2002 batch with the pool: what its answers have said so far.
+/// Decide whether a batch holds its session's permit, and list it if it
+/// does. `make` builds the batch from the permit it keeps: the one given
+/// while the node is synchronised, none while it is behind.
+///
+/// **`behind` is read under the list's lock.** The task sweeps the list
+/// when the node falls behind ([`release_held`]), after the sync watch has
+/// turned. Read outside the lock, a batch could see "synchronised", lose
+/// the race to that sweep, and then list itself holding a permit nothing
+/// sweeps again: its session would not read the block the node waits for.
+/// Under the lock, either the sweep comes after the batch is listed and
+/// takes its permit, or it came before and the watch already reads behind.
+fn hold_unless_behind<T, P>(
+    held: &Mutex<Vec<Weak<Mutex<T>>>>,
+    behind: impl FnOnce() -> bool,
+    taken: P,
+    make: impl FnOnce(Option<P>) -> T,
+) -> Arc<Mutex<T>> {
+    let mut held = lock(held);
+    if behind() {
+        // Behind, the permit goes back at once: the block the node waits
+        // for may be this session's next frame.
+        drop(taken);
+        return Arc::new(Mutex::new(make(None)));
+    }
+    let state = Arc::new(Mutex::new(make(Some(taken))));
+    held.retain(|batch| batch.strong_count() > 0);
+    held.push(Arc::downgrade(&state));
+    state
+}
+
+/// One batch with the pool: what its answers have said so far.
 pub(super) struct Batch {
     session: Established,
-    fluff: bool,
+    arrival: Arrival,
     remaining: usize,
     parsed: Vec<TxId>,
     stem: Vec<(TxId, TxBlob)>,
@@ -91,10 +128,9 @@ impl Batch {
         match admit {
             Admit::Admitted(tx) => {
                 self.parsed.push(tx);
-                if self.fluff {
-                    self.fluffed.push((tx, blob));
-                } else {
-                    self.stem.push((tx, blob));
+                match self.arrival {
+                    Arrival::Stem => self.stem.push((tx, blob)),
+                    Arrival::Fluff | Arrival::Refill => self.fluffed.push((tx, blob)),
                 }
             }
             Admit::Held(tx) | Admit::RefusedState(tx) => self.parsed.push(tx),
@@ -135,7 +171,7 @@ impl Batch {
         let admitted = self.stem.len() + self.fluffed.len();
         tracing::debug!(
             ?id,
-            fluff = self.fluff,
+            arrival = ?self.arrival,
             admitted,
             known = self.parsed.len() - admitted,
             txs = TxId::measured_list(&self.parsed).as_deref(),
@@ -190,6 +226,45 @@ impl Port {
         // session layer closes with it.
         let _gone = self.inbox.send(cmd);
     }
+
+    /// Offer what one notice carried to the pool through its session's
+    /// door: a fluff notice's batch, or a stem notice's one transaction.
+    fn admit(&self, session: &Established, blobs: Vec<Vec<u8>>, arrival: Arrival, taken: Taken) {
+        let id = session.id();
+        if blobs.is_empty() {
+            return;
+        }
+        let Some(door) = lock(&self.doors).get(&id.get()).cloned() else {
+            // Established before any of its frames reach this owner.
+            tracing::debug!(?id, "a batch from a session with no pool door");
+            return;
+        };
+        let state = hold_unless_behind(
+            &self.held,
+            || *self.node_sync.borrow() == NodeSync::Unsynchronised,
+            taken,
+            |taken| Batch {
+                session: session.clone(),
+                arrival,
+                remaining: blobs.len(),
+                parsed: Vec::new(),
+                stem: Vec::new(),
+                fluffed: Vec::new(),
+                severs: false,
+                taken,
+                inbox: self.inbox.clone(),
+            },
+        );
+        for blob in blobs {
+            let relayed: TxBlob = blob.clone().into();
+            let state = Arc::clone(&state);
+            door.offer(
+                blob,
+                arrival,
+                Box::new(move |admit| lock(&state).answered(admit, relayed)),
+            );
+        }
+    }
 }
 
 /// One answer's worth of `txs`, in order, whose encoded answer is within
@@ -237,68 +312,52 @@ impl RelayOwner for Port {
             return;
         }
         drop(seen);
-        if batch.txs.is_empty() {
-            return;
-        }
-        let Some(door) = lock(&self.doors).get(&id.get()).cloned() else {
-            // Established before any of its frames reach this owner.
-            tracing::debug!(?id, "a batch from a session with no pool door");
-            return;
-        };
-        let arrival = if batch.dandelionpp_fluff {
-            Arrival::Fluff
-        } else {
-            Arrival::Stem
-        };
-        // Behind, the permit goes back at once: the block the node waits
-        // for may be this session's next frame.
-        let behind = *self.node_sync.borrow() == NodeSync::Unsynchronised;
-        let state = Arc::new(Mutex::new(Batch {
-            session: session.clone(),
-            fluff: batch.dandelionpp_fluff,
-            remaining: batch.txs.len(),
-            parsed: Vec::new(),
-            stem: Vec::new(),
-            fluffed: Vec::new(),
-            severs: false,
-            taken: (!behind).then_some(taken),
-            inbox: self.inbox.clone(),
-        }));
-        if !behind {
-            let mut held = lock(&self.held);
-            held.retain(|batch| batch.strong_count() > 0);
-            held.push(Arc::downgrade(&state));
-        }
-        for blob in batch.txs {
-            let relayed: TxBlob = blob.clone().into();
-            let state = Arc::clone(&state);
-            door.offer(
-                blob,
-                arrival,
-                Box::new(move |admit| lock(&state).answered(admit, relayed)),
-            );
-        }
+        self.admit(session, batch.txs, Arrival::Fluff, taken);
+    }
+
+    fn stem_transaction(&self, session: &Established, stem: StemTransaction, taken: Taken) {
+        self.admit(session, vec![stem.tx], Arrival::Stem, taken);
     }
 
     fn txpool_complement(
         &self,
         session: &Established,
         request: GetTxpoolComplement,
-        _taken: Taken,
+        asked: Asked,
+        taken: Taken,
     ) {
         let known: Vec<TxId> = request.hashes.into_iter().map(TxId::from_bytes).collect();
         let (txs, more) = first_batch(self.pool.complement(&known), CAP_RESPONSE_TXPOOL_COMPLEMENT);
         // One request, one answer: the asker asks again, naming what it now
         // holds, for the next batch.
-        let reply = Message::ResponseTxpoolComplement(ResponseTxpoolComplement { txs, more });
-        if let Err(refused) = session.send(&reply) {
-            tracing::debug!(id = ?session.id(), %refused, "the pool complement was not sent");
+        let reply = Reply::TxpoolComplement(ResponseTxpoolComplement { txs, more });
+        // A reply that does not go closes the session: the asker's
+        // request can no longer be answered.
+        match reply.encode() {
+            Ok(encoded) => {
+                if let Err(refused) = session.reply(asked, &encoded) {
+                    tracing::debug!(id = ?session.id(), %refused, "the pool complement was not sent");
+                }
+            }
+            Err(err) => {
+                tracing::error!(id = ?session.id(), %err, "the pool complement did not encode; closing the session");
+                session.close(CloseCause::new(CloseKind::LocalClose));
+            }
         }
+        // Held until the answer is queued.
+        drop(taken);
     }
 
-    fn txpool_refill(&self, session: &Established, reply: ResponseTxpoolComplement, taken: Taken) {
+    fn txpool_refill(
+        &self,
+        session: &Established,
+        request: RequestId,
+        reply: ResponseTxpoolComplement,
+        taken: Taken,
+    ) {
         self.post(Cmd::Refill {
             session: session.clone(),
+            request,
             reply,
             taken,
         });
@@ -325,7 +384,36 @@ mod tests {
     };
     use shekyl_wire::transaction::MAX_TX_SIZE;
 
-    use super::first_batch;
+    use std::sync::{Mutex, Weak};
+
+    use super::{first_batch, hold_unless_behind, lock};
+
+    /// The hold race. Whether the node is behind is read while the hold
+    /// list is locked, so the task's sweep of that list cannot fall
+    /// between the read and the batch listing itself. A batch that reads
+    /// "synchronised" keeps its permit and is listed; one that reads
+    /// "behind" gives the permit back and is not.
+    ///
+    /// Red edit: call `behind()` before `lock(held)` in
+    /// `hold_unless_behind`. The list is then free when the flag is read.
+    #[test]
+    fn whether_the_node_is_behind_is_read_under_the_hold_lists_lock() {
+        let held: Mutex<Vec<Weak<Mutex<Option<u8>>>>> = Mutex::new(Vec::new());
+        let synchronised = || {
+            assert!(
+                held.try_lock().is_err(),
+                "the flag is read with the hold list locked"
+            );
+            false
+        };
+        let kept = hold_unless_behind(&held, synchronised, 7u8, |permit| permit);
+        assert_eq!(*lock(&kept), Some(7), "synchronised: the permit is kept");
+        assert_eq!(lock(&held).len(), 1, "and the batch is listed");
+
+        let given_back = hold_unless_behind(&held, || true, 8u8, |permit| permit);
+        assert_eq!(*lock(&given_back), None, "behind: the permit goes back");
+        assert_eq!(lock(&held).len(), 1, "and the batch is not listed");
+    }
 
     fn stored_len(txs: &[Vec<u8>], more: bool) -> u64 {
         let answer = ResponseTxpoolComplement {

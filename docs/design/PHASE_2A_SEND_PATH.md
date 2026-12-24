@@ -127,7 +127,7 @@ sequenceDiagram
     participant PT as LocalPendingTx
     participant Fee as DaemonFeeEstimator
     participant Sel as OutputSelector
-    participant Led as LocalLedger
+    participant Led as LedgerActor (via LedgerHandle)
     participant Sig as LocalSigner
     participant Key as KeyActor
     participant TB as shekyl-tx-builder
@@ -138,8 +138,11 @@ sequenceDiagram
     PT->>PT: project tx weight (inputs/outputs estimate)
     PT->>Fee: estimate_fee(priority, context)
     Fee-->>PT: fee_atomic_units
-    PT->>Led: spendable_outputs + locks
+    PT->>Led: spend_view (outputs, tip, reorg window)
     PT->>Sel: select_outputs(needed)
+    PT->>PT: reserve picks (own lock, not across a question)
+    PT->>Led: hold_inputs (re-check, identities)
+    PT->>Led: spend_inputs (signing facts)
     PT->>PT: assemble TransferSigningContext
     PT->>Sig: sign_transfer(context)
     Sig->>Key: sign_transaction(TxToSign)

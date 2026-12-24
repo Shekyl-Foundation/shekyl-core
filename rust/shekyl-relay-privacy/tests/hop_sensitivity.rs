@@ -126,12 +126,11 @@ fn hop_sensitivity() {
 /// input, on the precise axis its comment advertised as guarded (§89.4).
 ///
 /// **The posture cannot be pinned from this crate**, and pretending otherwise
-/// is how the last one went wrong. The fact lives in C++ dispatch — whether
-/// `dandelionpp_notify` runs for a non-public zone — and the oracle for it is
-/// `tests/unit_tests/levin.cpp`'s six `private_*` cases, which assert a stem
-/// send on Tor reaches one successor with `dandelionpp_fluff == false`. If the
-/// transport gate came back, those fail. This test names them rather than
-/// faking a local copy of what they check.
+/// is how the last one went wrong. The fact lives in the relay owner, in
+/// whether a stem goes to one successor as a stem notice, and the oracle for
+/// it is `shekyl-relay`'s `a_stem_batch_goes_to_an_outbound_successor_as_a_stem`
+/// (`tests/owner.rs`). This test names it rather than faking a local copy of
+/// what it checks.
 ///
 /// What *is* checkable here is that the two zones' embargoes are separately
 /// derived and ordered — which is what §89.2 decided, and what a "simplifying"

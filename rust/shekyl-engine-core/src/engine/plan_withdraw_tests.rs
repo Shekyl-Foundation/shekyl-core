@@ -35,10 +35,12 @@ use tokio::sync::RwLock as TokioRwLock;
 /// `unstake`'s withdraw arm, ask the node its height first.
 /// Record the wallet as having scanned through `height`.
 fn scanned_through(engine: &Engine<SoloSigner>, height: u64) {
-    engine.ledger.write().ledger.ledger.tip = Some(BlockchainTip::new(
-        BlockHeight::from_raw(height),
-        BlockHash::from_bytes([0x5A; 32]),
-    ));
+    engine.ledger.with_state(move |state| {
+        state.ledger.ledger.tip = Some(BlockchainTip::new(
+            BlockHeight::from_raw(height),
+            BlockHash::from_bytes([0x5A; 32]),
+        ));
+    });
 }
 
 /// Seal a market plan for `persona` at slot 4.
@@ -92,6 +94,7 @@ async fn a_planned_stake_with_nothing_scanned_is_refused_until_the_wallet_syncs(
     let engine = Engine::<SoloSigner>::create(params, dummy_daemon()).expect("create FULL wallet");
     engine
         .persist_bond_record(PSlot::from_raw(4))
+        .await
         .expect("persist bond record");
     engine.close(&creds).await.expect("close");
     // Reopened, the wallet is a staker: it holds a bond record.
@@ -104,7 +107,11 @@ async fn a_planned_stake_with_nothing_scanned_is_refused_until_the_wallet_syncs(
     )
     .expect("staker reopen")
     .into_wallet();
-    assert_eq!(engine.synced_height(), None, "fixture: nothing scanned");
+    assert_eq!(
+        engine.synced_height().await.expect("the owner runs"),
+        None,
+        "fixture: nothing scanned"
+    );
     let arc = StdArc::new(TokioRwLock::new(engine));
     seal_plan(&arc, PCanonicalId::from_bytes([0x61; 32])).await;
 
@@ -131,6 +138,7 @@ async fn a_planned_stake_is_withdrawn_behind_a_latched_refusal_without_a_dial() 
     let engine = Engine::<SoloSigner>::create(params, dummy_daemon()).expect("create FULL wallet");
     engine
         .persist_bond_record(PSlot::from_raw(4))
+        .await
         .expect("persist bond record");
     engine.close(&creds).await.expect("close");
 

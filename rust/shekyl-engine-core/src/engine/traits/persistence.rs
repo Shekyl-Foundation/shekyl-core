@@ -30,7 +30,8 @@
 //!
 //! # Durability and nonces
 //!
-//! `save_state` returns [`shekyl_engine_file::Durability`] once the rename has
+//! `WalletFile::save_state` (the ledger owner's save) returns
+//! [`shekyl_engine_file::Durability`] once the rename has
 //! landed. [`shekyl_engine_file::Durability::Confirmed`] means the rename was
 //! confirmed durable too: the parent directory fsynced on Unix; on Windows an
 //! NTFS volume and the write-through handle's rename.
@@ -46,8 +47,9 @@
 //! [`shekyl_engine_file::WalletFile`] wrapping the on-disk artifact under a
 //! `Mutex`. Trait method signatures do not change; only the implementor type
 //! does. Callers that bind against `P: PersistenceEngine` get the swap-in for
-//! free. The `impl Future + Send` returns on `save_state` /
-//! `rotate_password` already match the actor model: at Stage 1 the future is
+//! free. The ledger's save is not on this trait: it is a step of the ledger
+//! owner (`OWNERSHIP_ROUND.md`, OW-R5 package 1). The `impl Future + Send`
+//! return on `rotate_password` already matches the actor model: at Stage 1 the future is
 //! eager (`std::future::ready` wrapping a synchronous body); at Stage 4 the
 //! same signature carries a mailbox round-trip.
 //!
@@ -55,11 +57,9 @@
 //! [`docs/design/STAGE_1_PR_6_PERSISTENCE_ENGINE.md`]: ../../../../../docs/design/STAGE_1_PR_6_PERSISTENCE_ENGINE.md
 
 use shekyl_crypto_pq::wallet_envelope::KdfParams;
-use shekyl_engine_state::WalletLedger;
 
 use crate::engine::error::PersistenceError;
 use crate::engine::lifecycle::Credentials;
-use crate::engine::sealing_keys::StateWrapKey;
 
 /// On-disk wallet persistence: state flush and password rotation (§2.6).
 ///
@@ -79,9 +79,9 @@ use crate::engine::sealing_keys::StateWrapKey;
 ///
 /// - `Send + Sync + 'static` — `PersistenceEngine` instances are
 ///   shared across the orchestration future and the sync lifecycle
-///   path that drives a flush from a Tokio worker via
-///   [`drive_persistence`](crate::engine::lifecycle::drive_persistence)
-///   (`block_in_place` + `block_on`), typically as `Arc<P>`.
+///   path that drives a password rotation from a Tokio worker
+///   (`drive_persistence` in `engine::lifecycle::support`:
+///   `block_in_place` + `block_on`), typically as `Arc<P>`.
 ///   [`WalletFile`](shekyl_engine_file::WalletFile) (Stage 1) and
 ///   `ActorRef<PersistenceActor>` (Stage 4) both satisfy these bounds.
 /// - **Not** `Clone` — the on-disk wallet artifact and the advisory
@@ -107,59 +107,6 @@ use crate::engine::sealing_keys::StateWrapKey;
 pub(crate) trait PersistenceEngine: Send + Sync + 'static {
     /// Save/rotate vocabulary — not [`OpenError`](super::super::OpenError).
     type Error: Into<PersistenceError> + Send;
-
-    /// Seal and atomically write `.wallet` for `ledger`.
-    ///
-    /// `state_key` is `wrap_key_region_2` for this session.
-    ///
-    /// V3.0 password rotation rewraps the wrap layer only; `file_kek` plaintext is
-    /// unchanged, so the same `wrap_key_region_2` bytes remain valid across
-    /// [`rotate_password`](Self::rotate_password). A cached orchestrator key becomes
-    /// **stale** when it no longer matches the keys-file bytes used for region-2 AAD
-    /// (for example after external keys-file replacement without re-derive). Saving
-    /// with a stale key seals state that fails authentication on the next open
-    /// (Poly1305 MAC failure).
-    /// Returns a [`Send`] future so sync lifecycle code can drive persistence
-    /// from a Tokio worker via
-    /// [`drive_persistence`](crate::engine::lifecycle::drive_persistence)
-    /// (`block_in_place` + `block_on`). Matches [`RefreshEngine`](super::refresh::RefreshEngine)
-    /// precedent (`impl Future + Send`, not `async fn` on the trait).
-    ///
-    /// # Cancellation
-    ///
-    /// Class **b** per §4: a state-flush side effect. The Stage 1
-    /// implementor wraps a synchronous body in [`std::future::ready`],
-    /// so the seal-and-write runs at call time with no interior
-    /// `await` — there is no mid-write cancellation point.
-    /// `atomic_write_file` is all-or-nothing (tmp → fsync → rename →
-    /// fsync parent), so a dropped future or a crash leaves either the
-    /// prior `.wallet` fully intact or the new one fully in place,
-    /// never torn. At Stage 4 a drop after the message reaches the
-    /// actor's mailbox is observation-only — the write may still
-    /// complete.
-    ///
-    /// # Idempotency
-    ///
-    /// **Yes** per §4 at the wallet-state level: last-write-wins. The
-    /// on-disk ciphertext differs per call (a fresh 24-byte region-2
-    /// nonce from the OS CSPRNG) but decrypts to equivalent state;
-    /// repeated saves of the same `ledger` converge.
-    ///
-    /// # Panics
-    ///
-    /// The Stage 1 [`WalletFile`](shekyl_engine_file::WalletFile)
-    /// implementor panics on mutex poisoning
-    /// (`.expect("wallet file mutex poisoned")` in
-    /// `WalletFile::save_state`). Sync infallible-on-poison is the
-    /// same disposition [`LedgerEngine`](super::ledger::LedgerEngine)
-    /// documents for its `RwLock`: poisoning indicates an upstream
-    /// invariant violation (a panic while a guard was held), not a
-    /// recoverable error worth threading through every call site.
-    fn save_state(
-        &self,
-        state_key: &StateWrapKey,
-        ledger: &WalletLedger,
-    ) -> impl std::future::Future<Output = Result<shekyl_engine_file::Durability, Self::Error>> + Send;
 
     /// Password-handling moment: Argon2 rewrap of the keys file. Does not
     /// rewrite region-2 ciphertext on success (spec §4.2).
@@ -189,7 +136,7 @@ pub(crate) trait PersistenceEngine: Send + Sync + 'static {
     /// implementor panics on mutex poisoning
     /// (`.expect("wallet file mutex poisoned")` in
     /// `WalletFile::rotate_password`). Sync infallible-on-poison by
-    /// design, matching [`save_state`](Self::save_state).
+    /// design.
     fn rotate_password(
         &self,
         old: &Credentials<'_>,

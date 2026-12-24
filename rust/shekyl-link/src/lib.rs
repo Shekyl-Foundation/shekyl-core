@@ -44,16 +44,18 @@
 //! (`shekyl-p2p-session`) and above the connector's channel
 //! (`shekyl-p2p-transport`), and depends on neither.
 //!
-//! No session sends or receives a cell yet: it moves onto this crate with
-//! request ids (`WSZ-8` step 3, slice 3). `shekyl-levin` holds the one
-//! command table, whose caps it derives, and reads
-//! [`MAX_ONE_CELL_PAYLOAD`], which sizes the requests that must fit one cell.
+//! The session (`shekyl-p2p-session`) reads and sends through this crate:
+//! [`Receiver`] admits and assembles, [`whole`] and [`Paced`] cut what a
+//! session sends (`WSZ-8` step 3). `shekyl-levin` holds the one command
+//! table, whose caps it derives, and reads [`MAX_ONE_CELL_PAYLOAD`], which
+//! sizes the requests that must fit one cell.
 
 pub mod budget;
 pub mod cell;
 pub mod clock;
 pub mod message;
 pub mod receive;
+pub mod send;
 pub mod table;
 
 pub use budget::{Cap, Charge, Share};
@@ -68,6 +70,6 @@ pub use clock::{
 pub use message::{Command, Declared, MessageHeader, MESSAGE_HEADER_LEN};
 pub use receive::{
     Charged, Close, Entitlement, Event, Message, Received, Receiver, RequestRefused,
-    REQUEST_TABLE_CAPACITY,
 };
+pub use send::{whole, CutError, Paced, Piece, Window, MIN_DUMMY_LEN, MIN_WINDOW_LEN};
 pub use table::{CapRule, CapsInForce, CommandRow, CommandTable, Kind};

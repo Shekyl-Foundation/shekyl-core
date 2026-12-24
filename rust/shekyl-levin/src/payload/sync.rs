@@ -136,8 +136,10 @@ pub const CAP_RESPONSE_HEADERS: u64 = HEADERS_RESPONSE_BYTES + RESPONSE_HEADERS_
 const ONE_CELL: u64 = MAX_ONE_CELL_PAYLOAD as u64;
 
 /// The most blocks one body request may name (2013): as many hashes as fit
-/// one cell (Rick, 2026-12-21). So the request is always one cell, and it
-/// is outside K and the session's share (`WSZ-6`).
+/// one cell (Rick, 2026-12-21). One cell because the cell is the protocol's
+/// own unit, so the bound moves with nothing a node configures. The
+/// request counts in K and in the session's share like every command a
+/// peer may start (`WSZ-6`, amended 2026-12-22).
 ///
 /// This is what any peer may ask of a node, the same on every node. It is
 /// not how many blocks a node asks for: chain sync names at most the seats

@@ -122,7 +122,7 @@ fn close_removes_the_peer_and_its_queue() {
         ConnectorId::Clearnet,
         &mut rng,
     );
-    z.on_connection_close(&id(1));
+    z.closes(&id(1));
     assert_eq!(z.peer_count(), 1);
     assert!(z.peer(&id(1)).is_none());
     assert!(z.peer(&id(2)).is_some());
@@ -359,7 +359,6 @@ fn fluff_notice_len(blobs: &[TxBlob]) -> u64 {
     let notice = shekyl_levin::NewTransactions {
         txs: blobs.iter().map(|blob| blob.to_vec()).collect(),
         padding: Vec::new(),
-        dandelionpp_fluff: true,
     };
     u64::try_from(notice.store().expect("stores").len()).expect("fits")
 }
@@ -1122,14 +1121,15 @@ fn a_noise_carrier_needs_an_open_link() {
     let mut rng = SplitMix64::new(0x0820);
     let per_send_ms = carrier::NOISE_MIN_DELAY_MS + carrier::NOISE_DELAY_JITTER_MS;
     let mut short = DandelionParams::inherited();
-    // One millisecond short of the epoch that would afford the full cap,
-    // floored to whole seconds because the field is seconds. The assertion
-    // below re-derives `affords` rather than trusting this arithmetic.
-    short.min_epoch_secs = (carrier::MAX_FRAGMENTS * per_send_ms - 1) / 1_000;
+    // One millisecond short of the epoch that would afford a rebind's grace
+    // and a longest run, floored to whole seconds because the field is
+    // seconds. The assertion below re-derives `affords` rather than
+    // trusting this arithmetic.
+    short.min_epoch_secs = (crate::NOISE_EPOCH_WINDOWS * per_send_ms - 1) / 1_000;
     match Relay::new(short, CHANNELS, true, &[ConnectorId::Clearnet], 0, &mut rng) {
         Err(RelayNewError::NoiseCannotCrossOneEpoch { needs, affords }) => {
-            assert_eq!(needs, carrier::MAX_FRAGMENTS);
-            assert_eq!(affords, carrier::MAX_FRAGMENTS - 1);
+            assert_eq!(needs, crate::NOISE_EPOCH_WINDOWS);
+            assert_eq!(affords, crate::NOISE_EPOCH_WINDOWS - 1);
         }
         other => panic!("expected a one-epoch refusal, got {other:?}"),
     }

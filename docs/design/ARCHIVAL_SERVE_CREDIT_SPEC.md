@@ -728,6 +728,22 @@ A block carries **references**, never bundle bodies.
   alternative chain whose bodies cannot be fetched is never switched to.
 - **A node that relays a block must serve its bodies.** Refusing is
   attributable misbehaviour.
+  - **Refusing is an answer with nothing in it.** A session that
+    announced the block and answers a body request (2016) with an empty
+    2017 is closed (`CloseCause::BundleBodiesWithheld`).
+  - **Silence is not refusing** (Rick, 2026-11-10; amended 2026-12-22).
+    A block's wait on one session ends after `AWAITING_AGE` (30 s) and
+    other senders are asked, so one silent session cannot hold a proven
+    block out of the body planner. That age closes nobody. The
+    2026-11-10 rule closed an announcer silent for it; it is amended
+    because the link layer gives each 2017 a deadline sized by what its
+    2016 asked for (`bundle_bodies_answer_cap`), and an honest peer on a
+    slow link can need longer than 30 s for a large answer. The link
+    layer's deadline is the one clock that closes a session for a reply
+    that does not come.
+  - **A 2017 is matched to its 2016 by request id.** A 2016 past the
+    command's capacity on a session is not sent, and nothing is closed
+    for it (`LINK_LAYER_LAYOUT.md` §5, the request table).
 - **A body is stored only if** a block with valid proof of work references
   it, or the queue admitted it.
 - **The reference's bitmap length fixes the body's maximum size**, so an
@@ -1717,7 +1733,7 @@ under rule 21 as a re-alignment.
 | `SCS-P24` | The C++ side | **None.** Bundles exist only in Rust and go live with the Rust daemon. The C++ sidecar path is a `DEL-008` deletion: no reuse and no FFI (§11.1) |
 | `SCS-P25` | Dandelion++ for bundles | **WITHDRAWN.** Authorship is public through `0x0C`, and block `h` was broadcast with no origin protection. Reopen: block-origination privacy is designed |
 | `SCS-P26` | Who builds FN-DSA increments 3 and 4 | **This slice.** Increment 3 first: `receipt_sign_pk` in the bond record, Rust only. Then the snapshot read and the bundle rule. Increment 4's signing capability, with `FND-4`'s one decoded key, is built in this slice; `P` switches from the identity key to the receipt key in the same change as `SO-D12`'s cutover, because no verifier accepts an FN-DSA receipt before it. The FN-DSA lane closes at increment 2 (§11) |
-| `SCS-P27` | How a bundle reaches a block and a node | **By reference.** Blocks carry references; bodies live in one store keyed by hash and are fetched when needed. A relayer must serve the bodies of the blocks it relays. An alternative chain whose bodies cannot be fetched is never switched to (§7.5) |
+| `SCS-P27` | How a bundle reaches a block and a node | **By reference.** Blocks carry references; bodies live in one store keyed by hash and are fetched when needed. A relayer must serve the bodies of the blocks it relays. An alternative chain whose bodies cannot be fetched is never switched to (§7.5). **Amended 2026-12-22:** an announcer's empty answer closes it; its silence ends the block's wait on that session and closes only by the link layer's reply deadline, because that deadline is sized by the request and a fixed 30 s would close honest peers on slow links (§7.5) |
 | `SCS-P28` | Where a bundle waits for inclusion | **A separate bundle queue in the pool**, not a transaction record: keyed by `h`, one per `h`, bounded at `W₂`, admitted by the bundle rule against the tip, re-checked after a reorg, persisted (§7.5) |
 | `SCS-P29` | The pool's fee floor for a transaction returned from a popped block | **No bypass based on how a transaction arrived.** "`kept_by_block` skips `policy_form`" is deleted in DRS-E5 (`E5-Q1`, partly reopened). The ruling of 2026-10-02 applied |
 | `SCS-P30` | Housekeeping | **`SCV-Q5`'s gate accepts `ByConstruction`** for a rule the bundle cannot express: `SO-D9` (i) and membership. §2 is re-pinned whole. The proposal's §2.2 is restated as referential integrity only, and its evidence item 11 is marked as not yet true. The sim calls the production draw functions (`SCS-F15`) |

@@ -5,7 +5,7 @@
 
 //! Persist-before-use for archival bond records — the [`PersistedBondTicket`]
 //! typestate (typed contract #1, `ARCHIVAL_BOND_CONSTRUCTION.md` §10.2) and its
-//! sole producer [`record_bond`].
+//! sole producer [`record_bond_in`].
 //!
 //! # Why a typestate, not a discipline
 //!
@@ -21,7 +21,7 @@
 //!
 //! A two-line sign/persist reordering is invisible in review and catastrophic
 //! in effect, so the ordering is lifted into the type system rather than left as
-//! a comment: [`record_bond`] returns a [`PersistedBondTicket`],
+//! a comment: [`record_bond_in`] returns a [`PersistedBondTicket`],
 //! and 2c-2b's `plan_bond_post(ticket: PersistedBondTicket, ..)` *consumes* it. With
 //! no other constructor, "sign before persist" has no expressible form — there
 //! is no ticket to pass.
@@ -29,8 +29,8 @@
 //! # Why the ticket witnesses durability
 //!
 //! The only way to obtain a [`PersistedBondTicket`] is to call
-//! [`record_bond`], whose body goes through
-//! [`PersistenceEngine::save_state`](super::traits::PersistenceEngine::save_state) → `shekyl-engine-file`'s `atomic_write_file`
+//! [`record_bond_in`], whose body goes through the ledger owner's save
+//! ([`LedgerCommit`]) → `shekyl-engine-file`'s `atomic_write_file`
 //! (`tmp → fsync → rename → fsync(parent)`). The ticket therefore witnesses a
 //! **durable, crash-atomic** commit, not merely an in-memory mutation — the
 //! persist-before-use guarantee is downstream of that write atomicity.
@@ -50,16 +50,13 @@ use super::pscan::reconcile::{PReconcileSet, ReconcileVerdict};
 use super::dispatch_durability::{require_confirmed, restore_unless_saved, LedgerCommit};
 use super::error::PersistenceError;
 use super::stake_engine::PSlot;
-use super::LocalLedger;
 #[cfg(any(test, feature = "test-helpers"))]
-use super::{
-    dispatch_durability::EngineLedgerCommit, traits::PersistenceEngine, Engine, EngineSignerKind,
-};
+use super::{traits::PersistenceEngine, Engine, EngineSignerKind};
 
 /// Proof that an archival bond's per-persona live-bond record was **durably
 /// persisted** for a specific persona slot (typed contract #1).
 ///
-/// Minted only by [`record_bond`] after a successful
+/// Minted only by [`record_bond_in`] after a successful
 /// crash-atomic `save_state`; the field is module-private and there is no other
 /// constructor, so a ticket cannot exist without the durable commit having
 /// happened. Consumed **by value** by 2c-2b's `plan_bond_post`, so one persist
@@ -93,7 +90,7 @@ impl PersistedBondTicket {
 
     /// The ticket for signing a plan at its due block
     /// (`ARCHIVAL_BOND_POST_DELAY.md` BD-Q3): the request's
-    /// [`record_bond`] already committed `p_slot` durably and
+    /// [`record_bond_in`] already committed `p_slot` durably and
     /// consumed its ticket to plan, so the witness at due is that durable
     /// record itself. `bonded` is the ledger's `bonded_slots`; `None` when
     /// `p_slot` is not in it, so a ticket still cannot exist without the
@@ -109,7 +106,7 @@ impl PersistedBondTicket {
     }
 
     /// Test-only ticket constructor for negative-control tests that need a
-    /// ticket without going through the real [`record_bond`]
+    /// ticket without going through the real [`record_bond_in`]
     /// path (e.g. slot-mismatch tests that need a ticket for a specific slot
     /// that was never actually persisted).
     ///
@@ -122,7 +119,7 @@ impl PersistedBondTicket {
     }
 }
 
-/// [`record_bond`] for a test or a test harness that holds an engine.
+/// [`record_bond_in`] for a test or a test harness that holds an engine.
 #[cfg(any(test, feature = "test-helpers"))]
 #[allow(private_bounds)]
 impl<
@@ -131,14 +128,16 @@ impl<
         E: super::traits::EconomicsEngine,
         P: super::traits::PendingTxEngine,
         F: PersistenceEngine,
-    > Engine<S, D, LocalLedger, E, super::LocalRefresh, P, F>
+    > Engine<S, D, super::LedgerHandle, E, super::LocalRefresh, P, F>
 {
-    pub(crate) fn persist_bond_record(
+    pub(crate) async fn persist_bond_record(
         &self,
         slot: PSlot,
     ) -> Result<PersistedBondTicket, PersistenceError> {
-        let commit = EngineLedgerCommit::new(self.persistence(), self.state_wrap_key());
-        record_bond(&self.ledger, &commit, slot)
+        self.ledger
+            .record_bond(slot)
+            .await
+            .expect("the ledger owner runs while its engine is open")
     }
 }
 
@@ -154,33 +153,25 @@ impl<
 /// cursor never sits at or below a bonded slot — the privacy guard against
 /// re-activating a rotated-past persona.
 ///
-/// The mutation and the save run under one write guard
-/// (the save borrows the guarded `WalletLedger`, so no second lock is
-/// taken). On `Ok`, the record is
+/// The change and the save are one step of the ledger owner
+/// ([`LedgerHandle::record_bond`](super::LedgerHandle::record_bond), which runs this). On `Ok`, the record is
 /// durably on disk (`atomic_write_file`), so the returned ticket
 /// witnesses a crash-atomic commit.
-///
-/// It takes the ledger and the save seam, not the engine: the stake engine's
-/// handler records the bond without the engine's lock
-/// (`MARKET_STAKE_ENTRY.md` SL-D11).
 ///
 /// # Errors
 ///
 /// [`PersistenceError`] if the durable `save_state` fails; in that case **no
 /// ticket is produced**, so the caller cannot proceed to sign, and the
-/// in-memory record is restored under the same guard, so no later save
+/// in-memory record is restored in the same step, so no later save
 /// writes it — persist failure fails the operation closed, never open.
-pub(crate) fn record_bond<C: LedgerCommit>(
-    ledger: &LocalLedger,
+pub(crate) fn record_bond_in<C: LedgerCommit + ?Sized>(
+    wallet: &mut shekyl_engine_state::WalletLedger,
     commit: &C,
     slot: PSlot,
 ) -> Result<PersistedBondTicket, PersistenceError> {
-    // Mutate the staking block and save under one write guard
-    // (the `save_or_rollback` shape): the save takes `&WalletLedger`, so no
-    // second lock is taken, and no refresh merge can interleave between the
-    // record and its save.
-    let mut guard = ledger.write();
-    let staking: &mut StakingBlock = &mut guard.ledger.staking;
+    // Change the staking block and save in one step of the ledger owner:
+    // no refresh merge can come between the record and its save.
+    let staking: &mut StakingBlock = &mut wallet.staking;
     let before = (
         staking.staking_enabled,
         staking.bonded_slots.clone(),
@@ -195,20 +186,18 @@ pub(crate) fn record_bond<C: LedgerCommit>(
     staking.p_slot = staking.monotone_current_slot_from_record();
 
     // Durable, crash-atomic write — the property the ticket witnesses.
-    // A failed save restores the record under the same guard (A19
-    // audit): without the undo the unsaved slot stayed in memory and
-    // the next unrelated save wrote a bond record no bond was signed
-    // for.
-    let saved = commit.commit(&guard.ledger);
+    // A failed save restores the record in the same step (A19 audit):
+    // without the undo the unsaved slot stayed in memory and the next
+    // unrelated save wrote a bond record no bond was signed for.
+    let saved = commit.commit(wallet);
     let durability = restore_unless_saved(saved, || {
-        let staking = &mut guard.ledger.staking;
+        let staking = &mut wallet.staking;
         (
             staking.staking_enabled,
             staking.bonded_slots,
             staking.p_slot,
         ) = before;
     })?;
-    drop(guard);
     // The ticket authorizes signing, and the signed post is broadcast.
     // An unconfirmed save keeps the applied record and mints
     // nothing; a retry saves again.
@@ -217,7 +206,7 @@ pub(crate) fn record_bond<C: LedgerCommit>(
     Ok(PersistedBondTicket { p_slot: slot })
 }
 
-/// [`record_stop`] for a test that holds an engine.
+/// [`record_stop_in`] for a test that holds an engine.
 #[cfg(test)]
 #[allow(private_bounds)]
 impl<
@@ -227,11 +216,13 @@ impl<
         R: super::traits::RefreshEngine,
         P: super::traits::PendingTxEngine,
         F: PersistenceEngine,
-    > Engine<S, D, LocalLedger, E, R, P, F>
+    > Engine<S, D, super::LedgerHandle, E, R, P, F>
 {
-    pub(crate) fn persist_stop(&self, slot: PSlot) -> Result<(), PersistenceError> {
-        let commit = EngineLedgerCommit::new(self.persistence(), self.state_wrap_key());
-        record_stop(&self.ledger, &commit, slot)
+    pub(crate) async fn persist_stop(&self, slot: PSlot) -> Result<(), PersistenceError> {
+        self.ledger
+            .record_stop(slot)
+            .await
+            .expect("the ledger owner runs while its engine is open")
     }
 }
 
@@ -247,21 +238,19 @@ impl<
 /// [`PersistenceError`] if the save fails or is not confirmed, and the
 /// caller does not shut the host down: a stop that is not on disk is not
 /// a stop. A failed save removes a new stop from memory again.
-pub(crate) fn record_stop<C: LedgerCommit>(
-    ledger: &LocalLedger,
+pub(crate) fn record_stop_in<C: LedgerCommit + ?Sized>(
+    wallet: &mut shekyl_engine_state::WalletLedger,
     commit: &C,
     slot: PSlot,
 ) -> Result<(), PersistenceError> {
-    let mut guard = ledger.write();
     let index = slot.index();
-    let added = guard.ledger.staking.stopped_slots.insert(index);
-    let saved = commit.commit(&guard.ledger);
+    let added = wallet.staking.stopped_slots.insert(index);
+    let saved = commit.commit(wallet);
     let durability = restore_unless_saved(saved, || {
         if added {
-            guard.ledger.staking.stopped_slots.remove(&index);
+            wallet.staking.stopped_slots.remove(&index);
         }
     })?;
-    drop(guard);
     require_confirmed(durability)
 }
 

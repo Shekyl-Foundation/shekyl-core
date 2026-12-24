@@ -190,6 +190,10 @@ pub(crate) enum DrainRequestError {
     /// name.
     #[error("drain broadcast: {0}")]
     Submit(#[from] BroadcastSubmitError),
+    /// The wallet is closing: its ledger answers no more questions, so
+    /// nothing was sealed or sent.
+    #[error(transparent)]
+    LedgerStopped(#[from] super::ledger_owner::LedgerStopped),
 }
 
 impl DrainRequestError {
@@ -271,7 +275,7 @@ where
         // needs, and capture the wallet's own primary address (the drain
         // destination is engine-resolved, T-DS-3). A drain anchors off the
         // wallet's own synced tip (self-initiated, like a bond post).
-        let (daemon, stake, curve_tree, store, chain_tip, snapshot, primary) = {
+        let (daemon, stake, curve_tree, store, ledger, primary) = {
             let g = self_arc.read().await;
             let stake = g.stake_handle().ok_or(DrainRequestError::NotStaker)?;
             (
@@ -279,11 +283,13 @@ where
                 stake,
                 g.curve_tree.clone(),
                 g.pending_store(),
-                g.ledger.synced_height(),
-                g.ledger.snapshot(),
+                g.ledger.clone(),
                 g.primary_address(),
             )
         };
+        // One question: the tip and the hashes below it are one ledger's.
+        let snapshot = ledger.snapshot().await?;
+        let chain_tip = snapshot.synced_height;
         let block_hash_at = move |h: BlockHeight| snapshot.block_hash_at(h);
 
         // Resolve the principal destination triple with the SAME birational map

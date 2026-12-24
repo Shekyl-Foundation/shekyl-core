@@ -17,10 +17,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use shekyl_levin::{
-    invoke, BasicNodeData, BucketReader, CoreSyncData, HandshakeRequest, PortableMap, Received,
-    COMMAND_HANDSHAKE,
-};
+use shekyl_levin::{BasicNodeData, Command as Wire, CoreSyncData, HandshakeRequest, PortableMap};
+
+#[path = "../support/cells.rs"]
+pub mod cells;
 
 #[path = "../support/owner_rpc.rs"]
 mod owner_rpc;
@@ -342,8 +342,9 @@ pub enum PeerOutcome {
 
 /// Completes a handshake, then services the socket until told to stop.
 ///
-/// The servicing thread is not incidental: an unanswered `COMMAND_TIMED_SYNC`
-/// gets the peer dropped, and a dropped peer costs nothing — it would measure
+/// The servicing thread is not incidental: it answers the requests the
+/// daemon makes of every peer (`cells::FarSide::owed`). An unanswered one
+/// gets the peer dropped, and a dropped peer costs nothing: it would measure
 /// as a free connection and understate every figure in the table.
 ///
 /// `shook` is set the moment the handshake is answered, so a caller can
@@ -372,7 +373,7 @@ pub fn spawn_peer(
         let Ok(mut s) = SealedStream::open(stream, &regtest_network_id()) else {
             return PeerOutcome::Closed;
         };
-        let mut reader = BucketReader::new();
+        let mut far = cells::FarSide::default();
         let req = HandshakeRequest {
             node_data: BasicNodeData {
                 network_id: regtest_network_id(),
@@ -391,11 +392,11 @@ pub fn spawn_peer(
         let Ok(payload) = req.store() else {
             return PeerOutcome::Failed;
         };
-        if s.write_all(&invoke(COMMAND_HANDSHAKE, &payload)).is_err() {
+        let (asked, cells) = far.message(Wire::Handshake, &payload);
+        if s.write_all(&cells).is_err() {
             return PeerOutcome::Failed;
         }
         let mut buf = [0u8; 8192];
-        let mut pending = Vec::new();
         let outcome = |shaken: bool| {
             if shaken {
                 PeerOutcome::Admitted
@@ -405,29 +406,30 @@ pub fn spawn_peer(
         };
         while !stop.load(Ordering::Relaxed) {
             loop {
-                match reader.next_message() {
-                    Ok(Some(Received::Response { command, .. }))
-                        if command == COMMAND_HANDSHAKE =>
+                match far.next() {
+                    Ok(Some(heard))
+                        if heard.command == Wire::Handshake && heard.reply && heard.id == asked =>
                     {
                         shook.store(true, Ordering::SeqCst);
                     }
-                    Ok(Some(_)) => {}
+                    Ok(Some(heard)) => {
+                        if let Some(reply) = cells::FarSide::owed(&heard, &req.payload_data) {
+                            if s.write_all(&reply).is_err() {
+                                return outcome(shook.load(Ordering::SeqCst));
+                            }
+                        }
+                    }
                     Ok(None) => break,
                     Err(_) => return outcome(shook.load(Ordering::SeqCst)),
                 }
             }
-            if pending.is_empty() {
-                match s.read(&mut buf) {
-                    Ok(0) => return outcome(shook.load(Ordering::SeqCst)),
-                    Ok(n) => pending.extend_from_slice(&buf[..n]),
-                    Err(ref e)
-                        if e.kind() == std::io::ErrorKind::WouldBlock
-                            || e.kind() == std::io::ErrorKind::TimedOut => {}
-                    Err(_) => return outcome(shook.load(Ordering::SeqCst)),
-                }
-            }
-            if !pending.is_empty() && reader.feed_pending(&mut pending).is_err() {
-                return outcome(shook.load(Ordering::SeqCst));
+            match s.read(&mut buf) {
+                Ok(0) => return outcome(shook.load(Ordering::SeqCst)),
+                Ok(n) => far.feed(&buf[..n]),
+                Err(ref e)
+                    if e.kind() == std::io::ErrorKind::WouldBlock
+                        || e.kind() == std::io::ErrorKind::TimedOut => {}
+                Err(_) => return outcome(shook.load(Ordering::SeqCst)),
             }
         }
         outcome(shook.load(Ordering::SeqCst))

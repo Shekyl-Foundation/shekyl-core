@@ -29,6 +29,9 @@ shekyl-p2p-session = { path = "../shekyl-p2p-session" }
 # The relay's messages and the carrier's windows are built here and
 # nowhere else (brief §2.1, "Relay dispatch").
 shekyl-levin = { path = "../shekyl-levin" }
+# The carrier's window and its longest run are the link layer's cutting
+# rule applied to the stem notice's cap (`noise_queue`).
+shekyl-link = { path = "../shekyl-link" }
 # Every wake is a timing-engine owner (brief §2 rule 7): the zone's
 # `next_wake` is armed on an `OwnerClass::Relay` handle.
 shekyl-timing-engine = { path = "../shekyl-timing-engine" }
