@@ -294,3 +294,97 @@ session_test!(
         assert_eq!(rig.layer.len(), 1);
     }
 );
+
+/// A block announcement whose block blob is `bytes` long.
+fn block(bytes: usize) -> Notice {
+    Notice::NewCompactBlock(NewCompactBlock {
+        b: BlockCompleteEntry {
+            pruned: false,
+            block: vec![7; bytes],
+            block_weight: 0,
+            txs: Vec::new(),
+            bundle_references: Vec::new(),
+        },
+        current_blockchain_height: 1,
+    })
+}
+
+/// How long a block announcement of `bytes` takes from its hand-over to
+/// the far side holding it whole, on a fresh session. With `busy`, a
+/// fluff notice of 900 kB and a header reply of 2 MB were handed over a
+/// second earlier and are still leaving.
+async fn hop(bytes: usize, busy: bool, port: u8) -> Duration {
+    let mut rig = Rig::new(no_sync());
+    let (mut wire, _gap) = rig.accept(inbound_clearnet(port));
+    let session = rig.establish_inbound(&mut wire).await;
+    // The handshake reply's cells have left and the link is idle again.
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    if busy {
+        session.send(&notice(900_000, 1)).expect("taken");
+        let (_, cells) = request_headers();
+        wire.inject(cells).await;
+        let Event::Sync(_, _, taken, SyncInbound::RequestHeaders(asked, _)) = rig.event().await
+        else {
+            panic!("2011 to the sync owner");
+        };
+        let answer = Reply::Headers(shekyl_levin::ResponseHeaders {
+            blobs: vec![vec![9; 2_000_000]],
+            tip_work: 0,
+            more: false,
+        })
+        .encode()
+        .expect("encodes");
+        session.reply(asked, &answer).expect("taken");
+        drop(taken);
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+    let block = block(bytes);
+    let from = std::time::Instant::now();
+    session.send(&block).expect("taken");
+    loop {
+        if wire
+            .read_now()
+            .iter()
+            .any(|heard| heard.command == Command::NewCompactBlock)
+        {
+            return from.elapsed();
+        }
+        assert!(from.elapsed() < Duration::from_secs(120), "never arrived");
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
+}
+
+// One hop of a block announcement, from its hand-over to the next node
+// holding it whole (Rick, 2026-12-24: no exemption for blocks, and the
+// delay is measured). A typical compact block is a few kilobytes; the
+// largest is one at the tip's cap. The figures are printed; what is
+// asserted is the ruling's own reading of them: a typical block crosses
+// an idle link in well under a second, and the largest crosses a busy
+// one long before its send deadline.
+//
+// Red edit: in `pace::cell_interval`, ignore the age (send at
+// `START_RATE` whatever the backlog). The largest block takes over four
+// minutes and fails its bound.
+session_test!(a_block_announcement_crosses_a_hop_in_these_times, async {
+    let largest = usize::try_from(shekyl_levin::TipCaps::of_empty_sections().compact_block)
+        .expect("fits")
+        - 256;
+    let mut port = 60;
+    for busy in [false, true] {
+        for bytes in [4_000, 100_000, largest] {
+            port += 1;
+            let took = hop(bytes, busy, port).await;
+            println!(
+                "hop: block of {bytes} B, {} link: {} ms",
+                if busy { "busy" } else { "idle" },
+                took.as_millis()
+            );
+            if bytes == 4_000 && !busy {
+                assert!(took < Duration::from_millis(500), "{took:?}");
+            }
+            if bytes == largest {
+                assert!(took < Duration::from_secs(30), "{took:?}");
+            }
+        }
+    }
+});

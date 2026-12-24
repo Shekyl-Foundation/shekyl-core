@@ -293,8 +293,13 @@ pub(super) struct Embargoes {
     /// for a successor that has a lane, so there are at most as many as
     /// the zone has stem slots, each within [`Relay::source_bound`] a
     /// source and [`Relay::lane_total`] in all. The entries are ids: the
-    /// bytes are the held rows', the relay's own copy, which the pool's
-    /// limit bounds (§12.12).
+    /// bytes are the held rows', the relay's own copy, one allocation a
+    /// transaction, which the pool's limit bounds (§12.12). A row exists
+    /// only for a transaction the pool admitted and goes when the pool
+    /// drops it, and a transaction's bytes are within its weight, so the
+    /// rows hold at most the pool's weight limit: the reference-block
+    /// window of blocks at the block weight limit, 400 MB at the largest
+    /// block weight there is, on the floor device as on any other.
     pub(super) lanes: HashMap<ConnectionId, LaneQueue>,
 }
 

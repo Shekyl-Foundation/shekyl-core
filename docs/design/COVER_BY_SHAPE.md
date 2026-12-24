@@ -134,6 +134,19 @@ Ruled beside it with the send scheduler (Rick, 2026-12-24; `WSZ-7`, amended 2026
 - **The carrier: kept, marked for revisit.** Rick: "For now, I'm likely to say keep it but mark it as something we need to revisit if it is no longer providing value." The stem carrier of the volume build keeps its timing and its length on covered links; its window is 20 cells of the send length in one piece ([`DAEMON_RELAY_PRIVACY.md`](DAEMON_RELAY_PRIVACY.md) §42). The "after" run includes a reading on encrypted clearnet with the carrier off. If shaped traffic passes this test without it, the carrier and its lane code are removed whole: `noise_queue`, the lane, the waiting queue, turns by source and the rebind grace. If it fails, the carrier stays, and the failure is read before anything is added.
 - **Block propagation time.** Blocks have no exemption from the pace: an unpaced class would mark itself, and blocks would stop covering transactions. A block announcement on an idle link starts at the starting rate, and more orphaned blocks help a miner who withholds, so the delay is a security question. The per-hop delay from an announcement's hand-over to its delivery at the next node, for a typical compact block and for the largest the caps allow, on an idle link and on a busy one, is measured on the multi-node rig and reported with link layer slice 4, beside the same reading before the scheduler. If it is material, `START_RATE` or `DOUBLING` moves before the fleet run, by Rick's ruling on those figures. Block propagation time is on the "after" run's list, with a pass mark Rick sets when he has the rig's figures.
 
+  Read 2026-12-24 on the session harness, two nodes joined in memory on one machine, so the figure is the pace alone with no network in it (`a_block_announcement_crosses_a_hop_in_these_times` in `rust/shekyl-p2p-session/tests/sessions/send.rs`, which prints them). A link is idle when nothing has been sent on it for two seconds; busy when a 900 kB fluff notice and a 2 MB header reply were handed over one second before the block and are still leaving. The largest block is one at the compact-block cap of a tip with empty sections.
+
+  | Block | Link | Before the scheduler | With it |
+  | --- | --- | --- | --- |
+  | 4,000 B | idle | 0.2 ms | 181 ms |
+  | 100,000 B | idle | 0.2 ms | 2,403 ms |
+  | 4,027,573 B | idle | 7.6 ms | 7,437 ms |
+  | 4,000 B | busy | 1.0 ms | 316 ms |
+  | 100,000 B | busy | 1.0 ms | 2,896 ms |
+  | 4,027,573 B | busy | 6.3 ms | 7,210 ms |
+
+  The largest block is no slower on the busy link because that link's backlog was a second old when the block joined it, and the rate had doubled. Before the scheduler a message left in one write, so the first column is the harness's own time.
+
 ### `CBS-E6` — large transactions — OPEN
 
 - A 97 KB transaction is about six times the modal one. Under this design it is simply more pieces over a longer spread. Whether that spread is itself a mark depends on `CBS-E1`'s numbers.
