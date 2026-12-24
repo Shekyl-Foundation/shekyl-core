@@ -1100,7 +1100,10 @@ key. **Reopener:** `OKC-Q1`'s ruling. If it binds a recipient-held key
 into the record, this half closes for outputs created after that lands
 and the privacy half above stays. If it accepts the residual, the V4
 transition's design round reopens it, and that round may not let a v3
-output's per-output key decide by itself.
+output's per-output key decide by itself. That round also found that
+the privacy half's reopener above does not close it alone: a sender
+who derives the one-time public key still knows the key the spend
+reveals (`PQ_OUTPUT_KEY_CUSTODY.md` §6).
 
 **Not examined:** the wallet-side scan/store of the leaf value
 for *timing* side channels (which output a wallet re-derives when) — named

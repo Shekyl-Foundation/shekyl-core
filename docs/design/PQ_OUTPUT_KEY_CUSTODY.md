@@ -1,8 +1,10 @@
 # Post-quantum output keys: who else can derive them
 
 **Status:** OPEN, Round 0 (posed 2026-12-24). A design round with one
-question for Rick, `OKC-Q1` (§3). Nothing is ruled and nothing is built.
-§9 is this round's recommendation, not a ruling.
+question for Rick, `OKC-Q1` (§3), and a second that the round found,
+`OKC-Q2` (§8.4). Nothing is ruled and nothing is built. §9 is this
+round's recommendation, not a ruling. Both rulings are owed before
+genesis: neither reaches an output that already exists (`OKC-F7`).
 
 **Ground:** every code anchor below was read at `dev` `27eca1d13c`.
 Where the brief that opened this round and the code disagree, the code
@@ -43,24 +45,33 @@ the output's `0x07` entry, `r` and `r_h`, come from the same PRK
 function that signs a spend's `pqc_auth` takes `combined_ss` and the
 output index and needs no other secret
 (`rust/shekyl-crypto-pq/src/output.rs:1204`).
+Below, `output.rs`, `tx_key.rs`, `derivation.rs` and `leaf_commitment.rs`
+are that crate's files.
 
 So whoever holds an output's `combined_ss` holds its post-quantum secret
 key and can open its record.
 
 ### `OKC-F2` — who holds `combined_ss`
 
-The recipient decapsulates it. Every party below gets it without any
-secret of the recipient's:
+The recipient decapsulates it. The transaction key `r` and the
+recipient's public keys (the X25519 view key and the ML-KEM key, both
+in the address) rebuild it without any secret of the recipient's
+(`output.rs:372-415`). So every party below holds it:
 
 | Holder | How | Anchor |
 | --- | --- | --- |
-| The output's creator | Encapsulation is deterministic from the transaction key `r`, the recipient's public keys and the output index; the wallet stores `r` to re-derive it later | `output.rs:372-415`, `tx_key.rs:193-202` |
-| Anyone shown an outbound payment proof | The proof's wire format carries `r`, and `r` re-derives the encapsulation of every output of the transaction, the prover's change included | `tx_key.rs:171-176`, `rust/shekyl-proofs/src/tx_proof.rs:21` |
-| Everyone, for genesis outputs | The genesis transaction key is a public function of the network's name and the recipients file | `tx_key.rs:110-118` |
-| Every member holding a multisig intent, and whoever built a multisig output | The spend's transaction key comes from the intent's seed; each member's per-output key comes from that member's shared secret, which the builder computes | `tx_key.rs:120-128`, `rust/shekyl-crypto-pq/src/multisig_output.rs:92-100`, `:257-258` |
-| Whoever builds a block template or an emission transaction | It draws the coinbase's transaction key | `rust/shekyl-chain-ingest/src/template.rs:388` |
+| The output's creator | It drew `r` and holds the address it paid; the wallet stores `r` to re-derive the secret later | `tx_key.rs:193-202` |
+| Anyone shown an outbound payment proof | The proof's wire format carries `r`. Its reader holds the payee's address, so it rebuilds the payee's output; it rebuilds the prover's change too if it knows the prover's address | `tx_key.rs:171-176`, `rust/shekyl-proofs/src/tx_proof.rs:21` |
+| Everyone, for genesis outputs | The genesis transaction key is a public function of the network's name and the recipients file, and that file is published | `tx_key.rs:110-118` |
+| Every member holding a multisig intent, and whoever built a multisig output | The spend's transaction key comes from the intent's seed; each member's per-output key comes from that member's shared secret, which the builder computes | `tx_key.rs:120-128`, `rust/shekyl-crypto-pq/src/multisig_output.rs:92-100`, `:257-259` |
+| Whoever builds a block template | It draws the coinbase's transaction key and pays the miner's address | `rust/shekyl-chain-ingest/src/template.rs:388` |
 | A holder of the view secrets | Scanning takes the X25519 view secret and the ML-KEM decapsulation key, and returns the output's ML-DSA secret key | `output.rs:1070-1170` |
 | After a classical break, anyone who knows the recipient's address | `OKC-F5` | |
+
+An emission claim is built by the persona's own holder and pays the
+persona, so its creator is its recipient. Where a staking service
+builds it, the service is the creator
+([`STAKING_SERVICE.md`](STAKING_SERVICE.md) §7).
 
 ### `OKC-F3` — the v3 spend is safe, because it needs the spend key
 
@@ -68,7 +79,11 @@ A v3 spend presents the FCMP++ proof, which shows knowledge of
 `x = ho + b` for `O = x·G + y·T`. `b` is the recipient's spend key, and
 no holder in `OKC-F2` has it (`output.rs:1559-1564`; the SAL rows of
 [`FCMP_PLUS_PLUS.md`](../FCMP_PLUS_PLUS.md)). The emission's
-backing leg proves the same opening. Bond posts, releases and emission
+backing leg carries no key image and still proves knowledge of the
+`(x, y~)` opening of its rerandomised output key
+(`rust/shekyl-fcmp-proofs/src/sal/membership_only.rs:1-7`), so it needs
+`b` as well; its second signature, under the backing output's
+per-output key, is not what guards it. Bond posts, releases and emission
 claims sign with a persona's own long-term keys, which come from the
 seed and not from any shared secret.
 
@@ -107,7 +122,7 @@ The transaction key `r` is a scalar whose public key `R = r·G` is on
 chain in every transaction's `0x01` field (`tx_key.rs:6-10`, `:83-91`).
 The ML-KEM encapsulation's seed is an HKDF of `r`'s bytes and of public
 data only: the recipient's X25519 key, its ML-KEM key and the output
-index (`derivation.rs:394-417`; `output.rs:383`, `:407-410`).
+index (`derivation.rs:394-417`; `output.rs:383`, `:402-410`).
 
 An adversary who can take discrete logarithms on Ed25519 reads `r` from
 `R`. With a recipient's address it then recomputes the ML-KEM
@@ -126,6 +141,15 @@ a donation page's, and every genesis recipient's.
 the scanning layer "does not fall with DL", because the key derivation
 is hybrid-KEM. That holds against an adversary who does not know the
 address. It does not hold against one who does.
+
+**Whether this was weighed before.** Encapsulation was made
+deterministic so that a sender could re-derive each shared secret from
+the transaction key at proof time and not cache it
+([`POST_QUANTUM_CRYPTOGRAPHY.md`](../POST_QUANTUM_CRYPTOGRAPHY.md)
+§"Per-Output PQC Key Derivation"). No text was found that weighs `R`
+being on chain against that. Searched for the derivation's label and
+function name: that document, the decision log, `AUDIT_SCOPE.md`,
+`PQC_MULTISIG.md` and the changelog.
 
 ### `OKC-F6` — the record binds no amount
 
@@ -225,11 +249,11 @@ party who knows the owner's address rebuilds it all the same
   (`rust/shekyl-crypto-pq/src/message_signing.rs:278-308`). It belongs
   to the spend tier: scanning never needs it, and no view-secret holder
   or staking service is handed it.
-- **The anchor.** `a = cSHAKE256(<anchor domain>, account_pk)`, 32
-  bytes. The address carries `a`.
+- **The anchor.** `a = cSHAKE256("shekyl/claim-anchor-v1", account_pk)`,
+  32 bytes. The address carries `a`.
 - **The record.** The creator reads `a` from the address and writes
 
-      record = cSHAKE256(<record domain, -v2>, pk ‖ a ‖ r_h)
+      record = cSHAKE256("shekyl/pqc-leaf-record-v2", pk ‖ a ‖ r_h)
 
   in place of today's hash over `pk ‖ r_h`. The entry stays 64 bytes.
   A changed preimage is a new domain string (rule 30).
@@ -243,9 +267,14 @@ party who knows the owner's address rebuilds it all the same
   key; check the key against `a` and the record against all three;
   require a signature under `pk` and one under the account key.
 
-Labels and domain strings are named in Round 1 and registered when the
-code that uses them exists. The registry lists strings that exist in
-code.
+**Proposed strings, not registered.** The registry lists strings that
+exist in code, so these enter it with the code that uses them:
+
+| String | Job |
+| --- | --- |
+| `shekyl/claim-key-ml-dsa-65-v1` | HKDF info for the account key's 32-byte seed, under the master-derive salt the message-signing key uses |
+| `shekyl/claim-anchor-v1` | cSHAKE256 customization of the anchor |
+| `shekyl/pqc-leaf-record-v2` | cSHAKE256 customization of the record over `pk ‖ a ‖ r_h`, replacing `-v1` |
 
 ### 5.2 Wargame
 
@@ -322,7 +351,7 @@ The standing rulings it meets:
 ### 5.6 A variant: what the 32 bytes commit to
 
 The anchor is a hash, so it can commit to more than one key at no cost
-on the wire: `a = cSHAKE256(<domain>, ml_dsa_pk ‖ slh_dsa_pk)`, with a
+on the wire: `a = cSHAKE256(…, ml_dsa_pk ‖ slh_dsa_pk)`, with a
 hash-based claim key beside the lattice one. V4 would then choose which
 must sign. That keeps a claim possible if ML-DSA is the thing that
 fails. Its cost is a second derivation with vectors now, and a 16,224-byte
@@ -382,6 +411,25 @@ says "It is difficult to envision a hash-based key blinding scheme"
 2026-05-14, *read*) has no candidate that specifies key blinding. The
 IETF's key-blinding draft covers EdDSA and ECDSA only (*read*).
 
+**Wargame, if such a scheme existed.** The sender still computes the
+one-time public key, and it still derives the blind of the leaf
+commitment that hides which output a revealed key belongs to.
+
+| Adversary | What it can do | What it gets |
+| --- | --- | --- |
+| A holder of `combined_ss`, before a break | Recognise the spend: it knows the key the spend will reveal | The privacy half. (b) does not close it by itself; that needs the key, or the commitment's blind, to be the recipient's alone |
+| The same holder, with claims on, or after a break | It cannot compute the one-time secret key | Nothing |
+| A third party after a break, knowing the address | Rebuild `combined_ss` (`OKC-F5`); no secret key | No funds; amounts and who was paid |
+| An observer of claims | See a one-time key | Which output was claimed. No link between an owner's claims, which is (b)'s gain over (a) |
+
+**Cost and frozen formats, on the nearest scheme's figures.** A new
+signature scheme in consensus from genesis, outside FIPS 204, with
+proofs in the random-oracle model only and no audited implementation.
+The address carries that scheme's long-term key, in kilobytes. Each
+spend carries a 2.08 kB one-time key and a 2.54 to 6.40 kB signature.
+The address, the `pqc_auth` scheme, the leaf's key scalar and every
+vector that pins them would freeze on it.
+
 **Disposition proposed: REJECTED for v3 (rule 21).** *Reopening
 criteria:* a signature scheme with recipient-side key derivation,
 proved against a sender who chooses the one-time key, is standardised
@@ -406,8 +454,8 @@ every v3 output, in full:
    spend still works, a claim is a second door that the payer can open
    and the spend key does not guard.
 4. **Outbound proofs become dangerous to give.** Each one hands its
-   reader the keys of every output of that transaction, the prover's
-   change included.
+   reader the key of the output it proves, and of the prover's change
+   if the reader knows the prover's address.
 5. **Genesis outputs are claimable by anyone.**
 6. **A multisig threshold does not survive.** Whoever built the output
    holds every member's per-output key.
@@ -424,7 +472,7 @@ path for the owner. Commitment 1 is what (c) trades, and commitment 3
 with it: the holder who cannot act in time is the one the system is
 meant to outlast its team for.
 
-`OKC-F5`'s fix (§8.4) narrows (c): it removes the third party who
+`OKC-Q2`'s fix (§8.4) narrows (c): it removes the third party who
 knows an address. The holders in `OKC-F2` remain.
 
 ---
@@ -476,7 +524,9 @@ receipt, it ties the timing of the sweep to the receipt, and it does
 nothing for the wallet that is closed (§7, item 7) or against a third
 party who knows the address (`OKC-F5`). Not recommended.
 
-### 8.4 `OKC-F5`'s fix, whatever `OKC-Q1` rules
+### 8.4 `OKC-Q2` — `OKC-F5`'s fix, whatever `OKC-Q1` rules
+
+**Should the encapsulation stop taking the transaction key's scalar?**
 
 The encapsulation seed should come from a secret that is not the
 discrete logarithm of a point on chain. A transaction would draw a
@@ -496,14 +546,16 @@ seed is behind a hash.
 - Like the record, it reaches only outputs created after it lands.
 
 This is a change to a pinned derivation and belongs in its own pull
-request with its own vectors. It is proposed here and is not ruled.
+request with its own vectors. It is proposed here and is not ruled. It
+is a separate ruling from `OKC-Q1`: a ruling on one does not close the
+other.
 
 ---
 
 ## 9. Recommendation
 
-**Yes to `OKC-Q1`, by direction (a), and §8.4's fix in its own change
-before genesis.**
+**Yes to `OKC-Q1`, by direction (a). Yes to `OKC-Q2`, in its own
+change before genesis.**
 
 - (b) has nothing to build with.
 - (c) leaves the one post-quantum path a v3 output has open to its
@@ -516,8 +568,10 @@ before genesis.**
   at a claim and that V4 can remove.
 - (a) does not close the privacy half. A holder of `combined_ss` still
   recognises the spend. That stays in
-  [`FCMP_SPEND_LINKABILITY.md`](FCMP_SPEND_LINKABILITY.md) §13 with its
-  own reopener, which is (b)'s.
+  [`FCMP_SPEND_LINKABILITY.md`](FCMP_SPEND_LINKABILITY.md) §13. Its
+  reopener there names (b)'s kind of scheme, and §6's wargame shows
+  that such a scheme does not close it alone: the sender would still
+  know the key the spend reveals.
 
 If (a) is ruled, Round 1 settles: the version byte (§5.4); whether the
 anchor commits to one key or two (§5.6); the multisig group anchor
@@ -547,7 +601,8 @@ here except where the last column says so.
 
 Examined and clean: every live v3 authorisation that uses a per-output
 key (the per-input `pqc_auth`, the emission's backing leg) also needs
-the spend key; bond posts, releases and emission claims sign with
+the spend key, read at the proof's own source for both; an emission
+claim's outputs are built by the persona's holder and pay the persona; bond posts, releases and emission claims sign with
 seed-derived persona keys that no shared secret yields; the scan-time
 check covers both halves of the entry and is tested for a tampered
 record, a tampered point and an absent entry
