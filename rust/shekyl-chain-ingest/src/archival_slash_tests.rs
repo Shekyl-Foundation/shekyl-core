@@ -42,14 +42,15 @@ use shekyl_archival_retention::{
     verify_reinstate_bond_post, HoldingsKind, ARCHIVAL_BOND_FLOOR_ATOMIC, RELEASE_COOLDOWN_EPOCHS,
 };
 use shekyl_bundle_producer::DrawTarget;
-use shekyl_chain_rules::{CenRow, RecordWriteKind, SettlementSchedule};
+use shekyl_chain_rules::{CenRow, EpochFloor, RecordWriteKind, SettlementSchedule};
 use shekyl_types::archival::{BadInterval, BondRecord, HeldShard, Holdings, SettlementOutcome};
 use shekyl_types::{BlockCount, BlockHeight, SettlementEpoch, ShardId};
 use shekyl_units::AtomicUnits;
 
-use crate::admitted_draws::{serve_to, DriverWitness};
+use crate::admitted_draws::{bundle_for, serve_to, DriverWitness};
 use crate::archival_driver::{at_post, at_release, record_of, refused_at, ENDPOINT, FEE};
 use crate::chain_drive::{failure_window_epochs, Driven};
+use crate::connector::{BundleOffered, OfferBundle};
 use crate::forged_fill::{self, FIRST_POST_COINBASE};
 use crate::scenario::{FreeHash, Mined, Scenario};
 use crate::scenario_archival::{shard_set, Persona};
@@ -627,6 +628,132 @@ impl SlashChain {
             "the store holds the post-image"
         );
     }
+
+    /// A Release judged while the persona's last passes are still in
+    /// flight. Every draw is withheld until the last `W₂` blocks of an
+    /// epoch `L`; those blocks are mined with their bundles held back, a
+    /// draw on the served shard passing. The first block of `L + 1` carries
+    /// the Release and admits the held bundles. J16 judges the Release
+    /// against the parent, which has no pass of `L` yet, so the cooldown
+    /// reads no anchor and admits it. An epoch whose late window draws
+    /// nothing on the served shard is admitted as it stands and the next
+    /// one is tried.
+    ///
+    /// Returns `L`.
+    async fn release_over_a_pass_in_flight(&mut self, join: &Joined) -> u64 {
+        let served = ShardId::from_raw(join.served);
+        let window = self
+            .schedule
+            .challenge_response_blocks()
+            .expect("the settled epoch has a response window")
+            .get();
+        let passes_on_served = move |_: BlockHeight, target: &DrawTarget| target.shard == served;
+        let signers: [&shekyl_harness_spender::Persona; 1] = [&join.persona];
+        let full_release = join.persona.release(
+            record_of(&self.drive.scenario, &join.persona)
+                .await
+                .bonded_total
+                .to_raw(),
+        );
+        // Fewer epochs than the failure window: the withheld draws never
+        // reach a slash before the Release.
+        let last_try = join.join_epoch + failure_window_epochs() / 2;
+        let mut epoch = join.join_epoch;
+        loop {
+            epoch += 1;
+            assert!(
+                epoch <= last_try,
+                "no epoch through {last_try} drew on the served shard in its last {window} blocks"
+            );
+            let next_open = self.schedule.open_height(epoch + 1);
+            // Withhold everything before the late window.
+            self.serve(join, 0, BlockHeight::from_raw(next_open - window))
+                .await;
+            let mut held = Vec::new();
+            while self.height().to_raw() < next_open {
+                let h = self.height();
+                self.drive.scenario.commit_next(self.witness.commitment(h));
+                let (block, admitted) = self
+                    .drive
+                    .connect_admitting(Vec::new())
+                    .await
+                    .unwrap_or_else(|outcome| panic!("block {h} lands: {outcome}"));
+                assert!(admitted.is_empty(), "block {h} admits nothing held back");
+                let parent = crate::chain_drive::block_at(
+                    &self.drive.chain,
+                    h.checked_sub_count(BlockCount::ONE).expect("a parent"),
+                )
+                .hash;
+                if let Some(drawn) = bundle_for(
+                    &self.drive.scenario,
+                    parent,
+                    &self.witness,
+                    &signers,
+                    &passes_on_served,
+                    h,
+                    block.hash,
+                )
+                .await
+                {
+                    held.push(drawn);
+                }
+            }
+            let in_flight = held.iter().any(|drawn| !drawn.records.is_empty());
+            for drawn in &held {
+                let (reference, body) = self
+                    .witness
+                    .assemble(&self.drive.scenario.network_id(), drawn);
+                let offered = self
+                    .drive
+                    .scenario
+                    .connector()
+                    .ask(OfferBundle { reference, body })
+                    .await
+                    .expect("the connector answers");
+                assert!(
+                    matches!(offered, BundleOffered::Queued { h, .. } if h == drawn.kept.h),
+                    "the held bundle for block {} is queued: {offered:?}",
+                    drawn.kept.h
+                );
+            }
+            let opening = self.height();
+            assert_eq!(opening.to_raw(), next_open);
+            if !in_flight {
+                let (_, admitted) = self
+                    .drive
+                    .connect_admitting(Vec::new())
+                    .await
+                    .expect("the admitting block lands");
+                assert_eq!(admitted.len(), held.len(), "every held bundle is admitted");
+                continue;
+            }
+            let release = Spender::on(self.drive.scenario.network_id(), &self.drive.chain)
+                .spend_coinbases_posting(
+                    self.drive.scenario.wallet(),
+                    &RELEASE_COINBASES,
+                    opening,
+                    FEE,
+                    &full_release,
+                );
+            let (released, admitted) = self
+                .drive
+                .connect_admitting(vec![release])
+                .await
+                .unwrap_or_else(|outcome| {
+                    panic!("the release connects over a pass still in flight: {outcome}")
+                });
+            assert_eq!(
+                admitted.len(),
+                held.len(),
+                "the release's block admits every held bundle"
+            );
+            assert!(released.judged_by.contains(&CenRow::J16), "J16 judged it");
+            let write = &released.archival.records()[0];
+            assert_eq!(write.persona(), &join.persona.id());
+            assert_eq!(write.record().bonded_total, AtomicUnits::ZERO);
+            return epoch;
+        }
+    }
 }
 
 /// How the slash chain's connects are judged.
@@ -704,5 +831,62 @@ async fn a_slash_waits_out_an_epoch_with_no_observation() {
         slashed.slash_epoch,
         join.join_epoch
     );
+    chain.drive.close().await;
+}
+
+/// A Release that connects before its persona's last passes of the
+/// previous epoch are admitted. The cooldown's anchor is read from the
+/// issued-draw index (`release_last_served`), and a pass is in that index
+/// only once a block admits its bundle, up to `W₂` blocks after its draw.
+/// So in the first `W₂` blocks of `L + 1` a persona whose every pass of
+/// `L` is still in flight reads no anchor, and J16 admits its Release.
+///
+/// The pass is admitted, in the Release's own block, and is in the index:
+/// the persona served in `L`. The fold of `L` then counts none of its
+/// draws (`holds_shard_at` answers not-held for a released record at
+/// every height) and writes no settlement row for it, so the pass earns
+/// nothing. `release_cooldown_elapsed`'s doc says a persona with no anchor
+/// "has earned nothing whose settlement the exit could outrun"; this chain
+/// is the case where it has.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "fills two shards with real proofs; minutes; run by nightly.yml's chain-ingest-ignored job"]
+async fn a_release_before_its_last_passes_land_outruns_them() {
+    let _lane = crate::test_support::lane_time!();
+    let mut chain = SlashChain::open("release-over-a-pass-in-flight").await;
+    let join = chain.join_two_shards().await;
+    let late = chain.release_over_a_pass_in_flight(&join).await;
+
+    let issued = chain
+        .drive
+        .scenario
+        .store()
+        .begin_read()
+        .expect("snapshot")
+        .issued_draws(SettlementEpoch::from_raw(late), EpochFloor::NONE)
+        .expect("the index reads");
+    assert!(
+        issued.iter().any(|draw| draw.persona == join.persona.id()
+            && draw.shard.to_raw() == join.served
+            && draw.state.passed),
+        "epoch {late}'s index holds the persona's pass, admitted after the parent the Release was judged on"
+    );
+
+    let deadline = chain.schedule.slash_deadline_height(late);
+    chain
+        .drive
+        .advance_to(BlockHeight::from_raw(deadline + 1))
+        .await;
+    let pass = &chain.drive.chain[usize::try_from(deadline).expect("small")].archival;
+    let rows: Vec<_> = pass
+        .settlements()
+        .iter()
+        .filter(|s| s.persona == join.persona.id() && s.epoch.to_raw() == late)
+        .map(|s| (s.shard.to_raw(), s.row.outcome()))
+        .collect();
+    assert!(
+        rows.is_empty(),
+        "the fold of epoch {late} settles nothing for the released persona, its pass included: {rows:?}"
+    );
+    assert!(pass.slashes().is_empty(), "and slashes nothing");
     chain.drive.close().await;
 }
