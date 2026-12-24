@@ -131,7 +131,11 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
                         "a fluff batch was written"
                     );
                 } else {
-                    tracing::debug!(?peer, "a fluff batch was not written; the session is gone");
+                    // The transactions are shown already. A peer whose
+                    // session is gone or has no place for the notice hears
+                    // of them from its other peers or by a pool refill;
+                    // nothing is kept for it and nothing closes.
+                    tracing::debug!(?peer, "a fluff batch was not taken by the session");
                 }
             }
             // The log never names a stem's successor or its transactions
@@ -382,7 +386,8 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
     }
 
     /// One fluff notice (2002) to `peer`. `false` when the session is not
-    /// held or the send was refused.
+    /// held or did not take the notice: a refusal leaves the session
+    /// open.
     fn send_fluff(&self, peer: ConnectionId, blobs: &[TxBlob]) -> bool {
         let Some(session): Option<&Established> = self.sessions.get(&peer) else {
             return false;

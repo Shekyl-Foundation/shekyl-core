@@ -660,6 +660,80 @@ fn a_stem_its_session_refuses_waits_and_takes_the_timers_path() {
     drop((sender, successor, other));
 }
 
+/// **A stem in flight on a session that closes as a stalled send returns
+/// to waiting** (Rick, 2026-12-24). The successor takes no bytes, so the
+/// stem notice is never taken from this node's connector. At the notice's
+/// send deadline the session closes as `SendStalled`. The stem is still
+/// in flight and still unseen: nothing fluffs it at the close. It takes
+/// the timer's path like any stem that was not sent, and the other stem
+/// reads it at its timer.
+///
+/// What edit reds this: fluff a stem whose session closed (it is shown at
+/// the close); or drop it with the session (nothing reaches the other
+/// stem).
+#[test]
+fn a_stem_on_a_session_closed_as_stalled_returns_to_waiting() {
+    let rig = Rig::build(Build::default());
+    let mut first = rig.outbound(1);
+    let mut second = rig.outbound(2);
+    let sender = rig.inbound(1);
+    // One stem finds the source's successor.
+    sender.inject_blocking(new_transactions(vec![blob(1)], false));
+    let mut read = rig.batches_after_one(&mut [&mut first, &mut second], "the first stem");
+    let (to_second, to_first) = (read.pop().expect("two"), read.pop().expect("two"));
+    let (successor, mut other) = match (to_first.len(), to_second.len()) {
+        (1, 0) => (first, second),
+        (0, 1) => (second, first),
+        other => panic!("one stem to one successor, read {other:?}"),
+    };
+
+    successor.stall(true);
+    let stalled = blob(2);
+    let tx = id_of(&stalled);
+    sender.inject_blocking(new_transactions(vec![stalled.clone()], false));
+    support::wait_until("the stem was taken", || {
+        rig.relay.snapshot().stem_in_flight == 2
+    });
+    // Second by second to the close, so no embargo is stepped over.
+    let closed = rig.drive(Duration::from_secs(1), 120, || {
+        rig.layer.board().get(successor.id).is_none()
+    });
+    assert!(closed, "the stalled session never closed");
+    let told = rig
+        .others
+        .told
+        .lock()
+        .expect("told")
+        .iter()
+        .find_map(|told| match told {
+            support::Told::Closed(id, end) if *id == successor.id => Some(end.cause().kind()),
+            _ => None,
+        });
+    assert_eq!(told, Some(shekyl_p2p_session::CloseKind::SendStalled));
+    assert!(
+        !rig.pool.shown().contains(&tx),
+        "a stem whose session closed is not fluffed at the close"
+    );
+
+    // Its timer, if it has not fired on the way, moves it to the other
+    // stem, as a stem.
+    let mut moved = rig.batches(&mut other);
+    if !moved.iter().any(|batch| batch.txs == vec![stalled.clone()]) {
+        rig.advance(one_embargo());
+        moved.extend(
+            rig.batches_after_one(&mut [&mut other], "the stem at its timer")
+                .remove(0),
+        );
+    }
+    assert!(
+        moved
+            .iter()
+            .any(|batch| !batch.fluff && batch.txs == vec![stalled.clone()]),
+        "the other stem reads it as a stem: {moved:?}"
+    );
+    drop((sender, successor, other));
+}
+
 /// **Width two: two stems to two successors are open at once, one on each
 /// session, and both arrive whole** (D.2). Two sources are pinned to the
 /// two stems. Each sends a stem of several windows. Both sessions hold an

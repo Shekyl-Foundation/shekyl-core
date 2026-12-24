@@ -684,12 +684,32 @@ impl CommandTables<Session> for Tables<'_> {
 }
 
 /// Why a request was not sent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Unasked {
-    /// The command has no room on the session.
+    /// The session did not take it and is still open: the command has no
+    /// room in its table or no place in its send scheduler. The request
+    /// is held back or dropped, and the session keeps its standing.
     NoRoom,
-    /// The session is gone, or its queue refused the bytes: the
-    /// transport's close.
+    /// The session is closed.
     Gone,
+}
+
+impl Unasked {
+    /// What a session's refusal of a request is to sync. Only a closed
+    /// session is gone: any other refusal leaves the session open, and
+    /// the request is one it did not take.
+    fn of(refused: &SendRefused) -> Self {
+        match refused {
+            SendRefused::Closed => Self::Gone,
+            // No room, a refusal that is not a request's, or a payload
+            // that did not encode: nothing was sent, and nothing closed.
+            SendRefused::Full { .. }
+            | SendRefused::Encoding(_)
+            | SendRefused::Open { .. }
+            | SendRefused::Busy
+            | SendRefused::NotTheAnswer { .. } => Self::NoRoom,
+        }
+    }
 }
 
 /// What the owner keeps beside the model.
@@ -1581,9 +1601,10 @@ where
                 self.asks.entry(session).or_default().out.insert(id, out);
                 Ok(())
             }
-            Err(SendRefused::Full { .. }) => Err(Unasked::NoRoom),
-            // A refused send is the transport's close, not sync's.
-            Err(_) => Err(Unasked::Gone),
+            Err(refused) => {
+                tracing::debug!(%session, %refused, "a request was not taken");
+                Err(Unasked::of(&refused))
+            }
         }
     }
 
@@ -1780,8 +1801,10 @@ where
                     return ControlFlow::Continue(());
                 };
                 match served {
-                    // The answer goes under the request's own id. A
-                    // refused send closes the session where it is refused.
+                    // The answer goes under the request's own id. The
+                    // session gave the request out once its reply had a
+                    // place; a reply that is not the request's answer
+                    // closes the session where it is refused.
                     Served::Reply(encoded) => {
                         if let Some(handle) = self.sessions.get(&session) {
                             let _sent = handle.reply(asked, &encoded);
