@@ -25,8 +25,10 @@ workspace = true
 # a test node's own directories in place of "this computer"'s. Enabled on
 # dev-dependency edges alone, so no production client can name a directory.
 # It forwards the rendezvous crate's, whose stand-in is a test service's
-# presence.
-test-override = ["shekyl-rpc-rendezvous/test-override"]
+# presence. It also links the owner-socket bind the stand-in owner uses
+# (`dep:` names the crate, so the name is not a feature). A production
+# build of this crate dials and does not bind.
+test-override = ["shekyl-rpc-rendezvous/test-override", "dep:shekyl-owner-socket"]
 
 [dependencies]
 # Publish complete owner-only client keys without replacing another wallet's key.
@@ -88,19 +90,15 @@ tracing = "0.1"
 
 # A channel's TCP connection's dead-path settings (`channel::leg`), on every
 # platform: `all` is the feature of the probe count and of Linux's bound on
-# unacknowledged data. On Unix also the shared socket bind (`listen::bind_owner_only_socket`): bind,
-# narrow to 0600, then listen, which tokio's and std's one-call bind cannot
-# order, and the replace decision's bounded probe, without unsafe code.
-# Close-on-exec before the bind (atomic at creation on Linux and FreeBSD,
-# just after it on macOS). Already in the workspace lockfile (through
-# tokio), and a direct dependency of shekyl-levin.
+# unacknowledged data. Already in the workspace lockfile (through tokio), and
+# a direct dependency of shekyl-levin.
 socket2 = { version = "0.6", features = ["all"] }
 
+# The stand-in owner's bind (`fake_owner`). Off until `test-override`.
+# This crate's own unit tests link the same crate again below: they
+# compile `fake_owner` through `cfg(test)` without turning the feature on.
 [target.'cfg(unix)'.dependencies]
-# The bind holds the socket directory and works from that descriptor:
-# `statat` and `unlinkat` for the replace decision, `fchmod` for the mode.
-# Already in the workspace lockfile (through shekyl-daemon-config).
-rustix = { version = "1", features = ["fs"] }
+shekyl-owner-socket = { path = "../shekyl-owner-socket", optional = true }
 
 [target.'cfg(windows)'.dependencies]
 # The logon session, the pipe's open with its peer check (`open_verified`),
@@ -116,6 +114,12 @@ shekyl-rpc-transport = { path = ".", features = ["test-override"] }
 tokio = { version = "1", default-features = false, features = ["macros", "rt", "io-util"] }
 # Integration tests decode Bech32m addresses for generate_blocks (see tests/tests.rs).
 shekyl-address = { path = "../shekyl-address" }
+
+# `fake_owner`'s bind, for this crate's own `cfg(test)` build. A unit test
+# does not turn `test-override` on, and that feature is what links the
+# crate for every other crate's tests.
+[target.'cfg(unix)'.dev-dependencies]
+shekyl-owner-socket = { path = "../shekyl-owner-socket" }
 
 [target.'cfg(windows)'.dev-dependencies]
 # tests/local_peer_check.rs: a pipe with a Low integrity label behind a

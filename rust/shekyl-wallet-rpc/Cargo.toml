@@ -70,6 +70,10 @@ shekyl-os-account = { path = "../shekyl-os-account" }
 # for a node's onion. Types only.
 shekyl-tor-status = { path = "../shekyl-tor-status" }
 
+# The socket only this account can reach (`bind_owner_only_socket`).
+[target.'cfg(unix)'.dependencies]
+shekyl-owner-socket = { path = "../shekyl-owner-socket" }
+
 # WP-W2: the in-process host's named-pipe listener. The `unsafe`
 # `create_with_security_attributes_raw` call and the owner-only descriptor
 # live there (WP-D2 — this crate is `deny(unsafe_code)`); what is here is one
