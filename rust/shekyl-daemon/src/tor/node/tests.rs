@@ -665,6 +665,31 @@ fn the_line_stands_on_an_impaired_reading_with_peers_and_a_failed_dial() {
     );
 }
 
+/// **The line is said once when it ends** (Rick, 2026-12-23: every
+/// standing warning on the one type). A working reading takes it down, and
+/// the node asks for the progress line once, which is the same status
+/// without the quiet sentence. Another working reading says nothing.
+///
+/// Red edit: say the line only when it begins, as before, and the end is
+/// never said.
+#[test]
+fn the_line_is_said_once_when_it_ends() {
+    let (mut node, verdict_at) = impaired();
+    let failed = verdict_at + secs(5);
+    let began = node.on(held_failing(Some(failed)), failed);
+    assert_eq!(says_progress(&began), 1, "said when it begins");
+    let worked = failed + secs(20);
+    let ended = node.on(NodeFact::PathWorked { at: worked }, worked);
+    assert_eq!(node.tor_quiet(), None, "a working reading takes it down");
+    assert_eq!(says_progress(&ended), 1, "said when it ends");
+    let at = worked + secs(1);
+    let text = render(&node.status(Some(usable_tor(at)), at), Some("/data"));
+    assert!(!text.contains("Peers are known"), "{text}");
+    let later = worked + secs(30);
+    let again = node.on(NodeFact::PathWorked { at: later }, later);
+    assert_eq!(says_progress(&again), 0, "not said again");
+}
+
 /// **Failed dials alone never stand the line** (`TSR-Q14`, Rick
 /// 2026-10-25): with no impaired reading, failures with peers known say
 /// nothing, ask the instance nothing and so respawn nothing. A planted

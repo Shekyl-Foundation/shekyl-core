@@ -35,8 +35,8 @@ fn amount(raw: u64) -> AtomicUnitsString {
     AtomicUnitsString::from(AtomicUnits::from_raw(raw))
 }
 
-fn listed(pool: &dyn PoolFacts, scope: PoolScope) -> Result<Vec<PoolEntryFacts>, RpcError> {
-    let mut entries = pool.entries(scope)?;
+async fn listed(pool: &dyn PoolFacts, scope: PoolScope) -> Result<Vec<PoolEntryFacts>, RpcError> {
+    let mut entries = pool.entries(scope).await?;
     entries.sort_by_key(|entry| entry.id.to_bytes());
     Ok(entries)
 }
@@ -47,8 +47,12 @@ fn listed(pool: &dyn PoolFacts, scope: PoolScope) -> Result<Vec<PoolEntryFacts>,
 /// # Errors
 ///
 /// The handle's fault.
-pub fn txpool_list(pool: &dyn PoolFacts, scope: PoolScope) -> Result<Vec<tx::PoolEntry>, RpcError> {
-    Ok(listed(pool, scope)?
+pub async fn txpool_list(
+    pool: &dyn PoolFacts,
+    scope: PoolScope,
+) -> Result<Vec<tx::PoolEntry>, RpcError> {
+    Ok(listed(pool, scope)
+        .await?
         .iter()
         .map(|entry| tx::PoolEntry {
             id: hex_of(entry.id),
@@ -64,8 +68,11 @@ pub fn txpool_list(pool: &dyn PoolFacts, scope: PoolScope) -> Result<Vec<tx::Poo
 /// # Errors
 ///
 /// The handle's fault.
-pub fn txpool_stats(pool: &dyn PoolFacts, scope: PoolScope) -> Result<tx::TxpoolStats, RpcError> {
-    let entries = listed(pool, scope)?;
+pub async fn txpool_stats(
+    pool: &dyn PoolFacts,
+    scope: PoolScope,
+) -> Result<tx::TxpoolStats, RpcError> {
+    let entries = listed(pool, scope).await?;
     let mut weights: Vec<u64> = entries.iter().map(|entry| entry.weight).collect();
     weights.sort_unstable();
     Ok(tx::TxpoolStats {
@@ -92,13 +99,14 @@ pub fn txpool_stats(pool: &dyn PoolFacts, scope: PoolScope) -> Result<tx::Txpool
 
 /// The named ids the caller's pool holds, and every id's slot to come: the
 /// id once acted on, `{"missing": null}` otherwise.
-fn visible(
+async fn visible(
     pool: &dyn PoolFacts,
     scope: PoolScope,
     named: Option<&[HashHex]>,
 ) -> Result<(Vec<TxHash>, Vec<TxHash>), RpcError> {
     let seen: BTreeSet<[u8; 32]> = pool
-        .entries(scope)?
+        .entries(scope)
+        .await?
         .iter()
         .map(|entry| entry.id.to_bytes())
         .collect();
@@ -143,7 +151,7 @@ pub async fn txpool_flush(
     request: &tx::FlushIds,
     scope: PoolScope,
 ) -> Result<tx::Acted, RpcError> {
-    let (asked, held) = visible(pool, scope, request.id.as_deref())?;
+    let (asked, held) = visible(pool, scope, request.id.as_deref()).await?;
     let removed = if held.is_empty() {
         Vec::new()
     } else {
@@ -160,16 +168,16 @@ pub async fn txpool_flush(
 /// # Errors
 ///
 /// The handle's fault.
-pub fn tx_relay(
+pub async fn tx_relay(
     pool: &dyn PoolFacts,
     request: &tx::RelayIds,
     scope: PoolScope,
 ) -> Result<tx::Acted, RpcError> {
-    let (asked, held) = visible(pool, scope, Some(&request.id))?;
+    let (asked, held) = visible(pool, scope, Some(&request.id)).await?;
     let offered = if held.is_empty() {
         Vec::new()
     } else {
-        pool.relay(&held)?
+        pool.relay(held).await?
     };
     Ok(slots(&asked, &offered))
 }
@@ -182,6 +190,8 @@ mod tests {
 
     use super::*;
     use crate::chain_facts::FactsFault;
+    use crate::info_facts::PoolCounts;
+    use crate::mining_facts::Pending;
 
     /// A pool of one shown entry and one stem entry spending the same key
     /// image, filtered as the node's pool filters.
@@ -209,27 +219,43 @@ mod tests {
     }
 
     impl PoolFacts for Pool {
-        fn broadcast_count(&self) -> Result<u64, FactsFault> {
-            Ok(1)
-        }
-
-        fn entries(&self, scope: PoolScope) -> Result<Vec<PoolEntryFacts>, FactsFault> {
-            Ok(self
+        fn entries(&self, scope: PoolScope) -> Pending<'_, Vec<PoolEntryFacts>> {
+            let seen: Vec<PoolEntryFacts> = self
                 .entries
                 .iter()
                 .filter(|entry| entry.shown || scope == PoolScope::WithUnbroadcast)
                 .cloned()
-                .collect())
+                .collect();
+            Box::pin(async move { Ok(seen) })
         }
 
-        fn flush(&self, ids: Vec<TxHash>) -> crate::mining_facts::Pending<'_, Vec<TxHash>> {
+        fn counts(&self, _scope: PoolScope) -> Pending<'_, PoolCounts> {
+            Box::pin(async { Err(FactsFault::NotReady) })
+        }
+
+        fn spends(
+            &self,
+            _key_images: Vec<KeyImage>,
+        ) -> Pending<'_, crate::read_facts::ShownSpends> {
+            Box::pin(async { Err(FactsFault::NotReady) })
+        }
+
+        fn bodies(
+            &self,
+            _ids: Vec<TxHash>,
+            _scope: PoolScope,
+        ) -> Pending<'_, crate::read_facts::PoolBodies> {
+            Box::pin(async { Err(FactsFault::NotReady) })
+        }
+
+        fn flush(&self, ids: Vec<TxHash>) -> Pending<'_, Vec<TxHash>> {
             self.flushed.lock().expect("lock").extend_from_slice(&ids);
             Box::pin(async move { Ok(ids) })
         }
 
-        fn relay(&self, ids: &[TxHash]) -> Result<Vec<TxHash>, FactsFault> {
-            self.offered.lock().expect("lock").extend_from_slice(ids);
-            Ok(ids.to_vec())
+        fn relay(&self, ids: Vec<TxHash>) -> Pending<'_, Vec<TxHash>> {
+            self.offered.lock().expect("lock").extend_from_slice(&ids);
+            Box::pin(async move { Ok(ids) })
         }
     }
 
@@ -244,12 +270,12 @@ mod tests {
     /// A caller who is not the host is never shown the stem entry; the host
     /// is (RT-O9.3). Each entry is its id, weight and fee, never a receive
     /// time (IG-Q57).
-    #[test]
-    fn a_stem_entry_reaches_the_host_and_no_one_else() {
+    #[tokio::test]
+    async fn a_stem_entry_reaches_the_host_and_no_one_else() {
         assert_eq!(scope_for(false), PoolScope::Broadcast);
         assert_eq!(scope_for(true), PoolScope::WithUnbroadcast);
         let pool = pool();
-        let anyone = txpool_list(&pool, scope_for(false)).expect("listing");
+        let anyone = txpool_list(&pool, scope_for(false)).await.expect("listing");
         assert_eq!(
             anyone,
             vec![tx::PoolEntry {
@@ -258,21 +284,25 @@ mod tests {
                 fee: amount(10),
             }]
         );
-        let host = txpool_list(&pool, scope_for(true)).expect("listing");
+        let host = txpool_list(&pool, scope_for(true)).await.expect("listing");
         assert_eq!(host.len(), 2);
     }
 
     /// The stats are over what the caller may see; the count not yet public
     /// is the host's alone, withheld from anyone else.
-    #[test]
-    fn the_stats_are_over_what_the_caller_may_see() {
+    #[tokio::test]
+    async fn the_stats_are_over_what_the_caller_may_see() {
         let pool = pool();
-        let anyone = txpool_stats(&pool, PoolScope::Broadcast).expect("stats");
+        let anyone = txpool_stats(&pool, PoolScope::Broadcast)
+            .await
+            .expect("stats");
         assert_eq!(anyone.count, Count(1));
         assert_eq!(anyone.weight_total, Size(100));
         assert_eq!(anyone.fee_total, amount(10));
         assert!(anyone.private_count.is_withheld());
-        let host = txpool_stats(&pool, PoolScope::WithUnbroadcast).expect("stats");
+        let host = txpool_stats(&pool, PoolScope::WithUnbroadcast)
+            .await
+            .expect("stats");
         assert_eq!(
             (host.count, host.weight_total, host.weight_max),
             (Count(2), Size(300), Size(200))
@@ -315,8 +345,8 @@ mod tests {
     /// is `{"missing": null}` and reaches no relay (IG-Q89). The host sees
     /// and offers every entry; each slot is the id offered, in the order
     /// asked. Red edit: offer `held` before `visible` filters it.
-    #[test]
-    fn relay_offers_the_visible_set_and_nothing_else() {
+    #[tokio::test]
+    async fn relay_offers_the_visible_set_and_nothing_else() {
         let pool = pool();
         let unseen = tx_relay(
             &pool,
@@ -325,6 +355,7 @@ mod tests {
             },
             PoolScope::Broadcast,
         )
+        .await
         .expect("nothing to offer");
         assert_eq!(unseen, vec![missing(), missing()]);
         assert!(
@@ -338,6 +369,7 @@ mod tests {
             },
             PoolScope::WithUnbroadcast,
         )
+        .await
         .expect("offered");
         assert_eq!(
             host,

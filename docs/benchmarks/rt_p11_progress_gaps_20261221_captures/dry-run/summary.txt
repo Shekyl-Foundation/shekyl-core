@@ -1,0 +1,54 @@
+arm gaps, leg asia, ordinary: 1 samples, 1 answered
+  first silence: count 1, min 30.885 s, median 30.885 s, p99 30.885 s, max 30.885 s
+  later gaps: count 2, min 29.996 s, median 29.996 s, p99 30.011 s, max 30.011 s
+  progress records made whole by the same read as the one before: 0
+arm gaps, leg oceania, ordinary: 1 samples, 1 answered
+  first silence: count 1, min 30.887 s, median 30.887 s, p99 30.887 s, max 30.887 s
+  later gaps: count 2, min 30.005 s, median 30.005 s, p99 30.031 s, max 30.031 s
+  progress records made whole by the same read as the one before: 0
+arm gaps, leg south-america, ordinary: 1 samples, 1 answered
+  first silence: count 1, min 30.800 s, median 30.800 s, p99 30.800 s, max 30.800 s
+  later gaps: count 2, min 29.997 s, median 29.997 s, p99 30.024 s, max 30.024 s
+  progress records made whole by the same read as the one before: 0
+arm gaps, leg uplink, ordinary: 1 samples, 1 answered
+  first silence: count 1, min 30.538 s, median 30.538 s, p99 30.538 s, max 30.538 s
+  later gaps: count 2, min 29.995 s, median 29.995 s, p99 30.004 s, max 30.004 s
+  progress records made whole by the same read as the one before: 0
+arm largest, leg asia, ordinary: 1 samples, 1 answered
+  first silence: count 1, min 32.612 s, median 32.612 s, p99 32.612 s, max 32.612 s
+  later gaps: count 2, min 29.996 s, median 29.996 s, p99 29.999 s, max 29.999 s
+  progress records made whole by the same read as the one before: 0
+arm largest, leg oceania, ordinary: 1 samples, 1 answered
+  first silence: count 1, min 33.075 s, median 33.075 s, p99 33.075 s, max 33.075 s
+  later gaps: count 2, min 29.885 s, median 29.885 s, p99 30.032 s, max 30.032 s
+  progress records made whole by the same read as the one before: 0
+arm largest, leg south-america, ordinary: 1 samples, 1 answered
+  first silence: count 1, min 32.583 s, median 32.583 s, p99 32.583 s, max 32.583 s
+  later gaps: count 2, min 29.873 s, median 29.873 s, p99 29.996 s, max 29.996 s
+  progress records made whole by the same read as the one before: 0
+arm largest, leg uplink, ordinary: 1 samples, 1 answered
+  first silence: count 1, min 31.813 s, median 31.813 s, p99 31.813 s, max 31.813 s
+  later gaps: count 2, min 29.999 s, median 29.999 s, p99 30.012 s, max 30.012 s
+  progress records made whole by the same read as the one before: 0
+arm submission, leg asia, submission: 1 samples, 1 answered
+  first silence: count 1, min 32.595 s, median 32.595 s, p99 32.595 s, max 32.595 s
+  later gaps: count 2, min 29.992 s, median 29.992 s, p99 29.996 s, max 29.996 s
+  progress records made whole by the same read as the one before: 0
+arm submission, leg oceania, submission: 1 samples, 1 answered
+  first silence: count 1, min 32.345 s, median 32.345 s, p99 32.345 s, max 32.345 s
+  later gaps: count 2, min 29.992 s, median 29.992 s, p99 29.995 s, max 29.995 s
+  progress records made whole by the same read as the one before: 0
+arm submission, leg south-america, submission: 1 samples, 1 answered
+  first silence: count 1, min 32.949 s, median 32.949 s, p99 32.949 s, max 32.949 s
+  later gaps: count 2, min 29.887 s, median 29.887 s, p99 30.101 s, max 30.101 s
+  progress records made whole by the same read as the one before: 0
+arm submission, leg uplink, submission: 1 samples, 1 answered
+  first silence: count 1, min 31.381 s, median 31.381 s, p99 31.381 s, max 31.381 s
+  later gaps: count 2, min 29.992 s, median 29.992 s, p99 29.992 s, max 29.992 s
+  progress records made whole by the same read as the one before: 0
+arm gaps: 4 samples, 4 answered, over every leg
+arm largest: 4 samples, 4 answered, over every leg
+arm submission: 4 samples, 4 answered, over every leg
+node: 36 progress records sent
+  process CPU from the first record sent to the last: 25 ticks, 0.6944 a record
+PROGRESS_MISSED by the rule = max(longest first silence, longest later gap) + PROGRESS_INTERVAL = ceil(33.075 s) + 30 s = 64 s

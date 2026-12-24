@@ -28,6 +28,8 @@ mod http_client;
 pub mod listen;
 pub mod local;
 pub mod network_posture;
+#[cfg(windows)]
+pub mod pipe_rendezvous;
 mod target;
 pub mod wallet_http;
 

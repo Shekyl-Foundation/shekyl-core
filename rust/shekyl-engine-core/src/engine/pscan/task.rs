@@ -31,7 +31,7 @@ use super::dispatch::{DispatchError, DispatchTick, TickEvidence};
 use super::exhaustiveness::{verify_exhaustive, ExhaustivenessError};
 use super::scan_step::{BlockRange, BondPostMatch, FundingOutputMatch, MAX_SCAN_STEP_BLOCKS};
 use crate::engine::stake_engine::{
-    FundedSlots, RetireOutcome, RetirementWitness, StakeEngineError, StakeEngineHandle,
+    FundedSlots, PSlot, RetireOutcome, RetirementWitness, StakeEngineError, StakeEngineHandle,
 };
 
 /// The wire post-kind byte of a `Release` bond-post — the terminal post that makes
@@ -455,6 +455,12 @@ where
         .iter()
         .map(|r| r.p_canonical_id)
         .collect();
+    let own_coin_slots: BTreeSet<PSlot> = accrual
+        .funding_outputs()
+        .iter()
+        .filter(|f| f.lineage.is_personas_own())
+        .map(|f| f.p_slot)
+        .collect();
     let outcome = dispatch
         .on_tick(
             claimed,
@@ -466,11 +472,13 @@ where
                 scanned_through: accrual.next_height().checked_sub_count(BlockCount::ONE),
                 funding: &funding_places,
                 retired: &retired,
+                own_coin_slots: &own_coin_slots,
             },
             cancel,
         )
         .await?;
     retire_ended_personas(stake, store, accrual, &outcome.retire).await?;
+    retire_slashed_personas(stake, store, accrual, &outcome.retire_slashed).await?;
     Ok(())
 }
 
@@ -527,6 +535,64 @@ async fn retire_ended_personas<S: PScanStore>(
             // open and the retirement re-fires through the arm above.
             // `Skipped*`: not safe yet (still funded, or active); the next tick
             // re-offers it.
+            RetireOutcome::NotHeld
+            | RetireOutcome::SkippedActive { .. }
+            | RetireOutcome::SkippedFunded { .. } => {}
+        }
+    }
+    if retired_any {
+        store
+            .save(&accrual.to_state())
+            .await
+            .map_err(|e| PScanTaskError::Store(Box::new(e)))?;
+    }
+    Ok(())
+}
+
+/// Retire every stopped persona whose whole bond was slashed and whose own
+/// coins are drained (`MARKET_STAKE_ENTRY.md` SL-D13, "A fully slashed
+/// persona exits with no release"): the same two steps as an ended plan, the
+/// actor wipe behind the funded gate, then the durable retired record,
+/// sealed. The next tick drops the pending finding once the retired set
+/// shows it.
+///
+/// Its record's `release_epoch` and `retired_epoch` are both the finalized
+/// epoch at retirement: it never released, and no claim can follow a drain
+/// that spent the two coins every claim spends.
+async fn retire_slashed_personas<S: PScanStore>(
+    stake: &StakeEngineHandle,
+    store: &S,
+    accrual: &mut PScanAccrual,
+    drained: &[shekyl_engine_state::DrainedSlashedExit],
+) -> Result<(), PScanTaskError> {
+    if drained.is_empty() {
+        return Ok(());
+    }
+    // The funded gate over the persona's own coins, as for a released
+    // persona: a coin anyone else sent holds no slot.
+    let funded_slots = std::sync::Arc::new(FundedSlots::from_slots(
+        accrual
+            .funding_outputs()
+            .iter()
+            .filter(|f| f.lineage.is_personas_own())
+            .map(|f| f.p_slot),
+    ));
+    let epoch = accrual
+        .settled_epoch()
+        .unwrap_or(SettlementEpoch::from_raw(0));
+    let mut retired_any = false;
+    for exit in drained {
+        match stake
+            .retire_bonded_persona(
+                RetirementWitness::from_drained_slashed(exit),
+                std::sync::Arc::clone(&funded_slots),
+            )
+            .await?
+        {
+            RetireOutcome::Retired { slot } => {
+                retired_any |= accrual.retire_persona(exit.persona(), slot, epoch, epoch);
+            }
+            // As for an ended plan: re-offered by the next tick.
             RetireOutcome::NotHeld
             | RetireOutcome::SkippedActive { .. }
             | RetireOutcome::SkippedFunded { .. } => {}

@@ -307,6 +307,40 @@ fn a_strangers_coin_does_not_hold_the_collection_open() {
     assert!(!other_exited_pools_remain(&ev, PSlot::from_raw(2)));
 }
 
+/// A persona found slashed to zero has exited for `collect_unstaked` as a
+/// released one has: its coins are the sweep's target though the scan still
+/// holds its bond post and no release. With no finding saved it has not
+/// exited. Red edit: read only the scan's releases in `exited_personas`, and
+/// a fully slashed persona's coins can never be collected.
+#[test]
+fn a_persona_found_slashed_is_collected() {
+    let state = || {
+        pscan(
+            vec![bond_match(1, JOIN)],
+            BTreeMap::new(),
+            Vec::new(),
+            vec![funding(1, 7, 500)],
+        )
+    };
+    let mut block = PendingPostBlock::empty();
+    assert!(block.note_slashed_exit(shekyl_engine_state::SlashedExit {
+        p_slot: PSlot::from_raw(1),
+        persona: persona(1),
+        noted_at: BlockHeight::from_raw(4_000),
+    }));
+    let ev = evidence(Some(state()), Some(block), &[(1, 1)]);
+    assert_eq!(
+        resolve_collect_target(&ev, &BTreeSet::new()).expect("resolvable"),
+        CollectTarget::Sweep(PSlot::from_raw(1), persona(1)),
+    );
+
+    let ev = evidence(Some(state()), Some(PendingPostBlock::empty()), &[(1, 1)]);
+    assert_eq!(
+        resolve_collect_target(&ev, &BTreeSet::new()).expect("resolvable"),
+        CollectTarget::NoExit,
+    );
+}
+
 /// The façade's structural pins, tripwire style (comment
 /// lines stripped; the test module excluded from the scan):
 ///
@@ -318,8 +352,9 @@ fn a_strangers_coin_does_not_hold_the_collection_open() {
 ///    personas).
 /// 2. **Production witness mints:** the SP-R0 witness is
 ///    `arm1_watch_pruning_live` (never `for_test`), and the sweep's
-///    witness is minted ONLY from `NoExitOwed::for_released` on
-///    the same evidence the resolution read.
+///    witness is minted ONLY from `NoExitOwed::for_released` or
+///    `NoExitOwed::for_slashed` on the same evidence the resolution read,
+///    never from an ended plan, whose drain is the plan tick's.
 /// 3. **The sweep rides the drain seam** (`submit_drain`), and the façade
 ///    sends no exit: `unstake` stops the persona, and the exit is the
 ///    cadence release leg's (`SINGLE_STAKE_ENTRY.md` SV-Q5).
@@ -349,8 +384,12 @@ fn facade_cannot_steer_slot_or_mint_test_witnesses() {
         "production mints the live SP-R0 witness only"
     );
     assert!(
-        code.contains("NoExitOwed::for_released"),
-        "the sweep's witness is only the observed-exit mint"
+        code.contains("NoExitOwed::for_released") && code.contains("NoExitOwed::for_slashed"),
+        "the sweep's witness is the observed exit's or the saved full slash's"
+    );
+    assert!(
+        !code.contains("NoExitOwed::for_ended_plan"),
+        "an ended plan's drain is the plan tick's, not collect's"
     );
     assert!(
         code.contains("Engine::submit_drain("),

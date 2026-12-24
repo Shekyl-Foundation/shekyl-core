@@ -194,13 +194,16 @@ impl ChainL {
     }
 }
 
+/// How long a test waits for the pool's owner to answer a read.
+const HELD_READ: Duration = Duration::from_secs(60);
+
 /// Everything `doors`' pool holds.
 fn held(doors: &shekyl_mempool::owner::DoorMaker) -> shekyl_mempool::owner::PoolRead {
     doors
         .operator()
         .read_held()
         .expect("the owner runs")
-        .recv()
+        .recv_timeout(HELD_READ)
         .expect("read")
 }
 
@@ -283,10 +286,14 @@ fn a_leftover_pool_file_is_removed_and_never_parsed() {
         "a file that only shares the prefix stays"
     );
     assert_eq!(
-        node.handles()
-            .pool
-            .broadcast_count()
-            .expect("the pool answers"),
+        a_runtime()
+            .block_on(
+                node.handles()
+                    .pool
+                    .entries(shekyl_daemon_rpc::info_facts::PoolScope::Broadcast)
+            )
+            .expect("the pool answers")
+            .len(),
         0
     );
     node.stop();
@@ -323,23 +330,24 @@ fn a_reoffer_enters_the_stem_entry_a_submission_takes() {
     let handles = node.handles();
     let id = HashHex::from_bytes(planted.to_bytes());
     let public = |handles: &shekyl_daemon_rpc::handles::Handles| {
-        txpool_list(&*handles.pool, PoolScope::Broadcast)
+        a_runtime()
+            .block_on(txpool_list(&*handles.pool, PoolScope::Broadcast))
             .unwrap_or_else(|_| panic!("a listing"))
             .iter()
             .any(|entry| entry.id == id)
     };
     let before = public(&handles);
-    let stranger = tx_relay(
+    let stranger = a_runtime().block_on(tx_relay(
         &*handles.pool,
         &RelayIds { id: vec![id] },
         PoolScope::Broadcast,
-    );
+    ));
     let after_stranger = public(&handles);
-    let host = tx_relay(
+    let host = a_runtime().block_on(tx_relay(
         &*handles.pool,
         &RelayIds { id: vec![id] },
         PoolScope::WithUnbroadcast,
-    );
+    ));
     // The stem entry's showing reaches the owner before this read: one
     // inbox, in order.
     let after_host = held(&doors)
@@ -418,17 +426,18 @@ fn a_reoffer_through_the_offline_stem_entry_shows_the_entry() {
     );
     let id = HashHex::from_bytes(planted.to_bytes());
     let public = || {
-        txpool_list(&bridge, PoolScope::Broadcast)
+        a_runtime()
+            .block_on(txpool_list(&bridge, PoolScope::Broadcast))
             .unwrap_or_else(|_| panic!("a listing"))
             .iter()
             .any(|entry| entry.id == id)
     };
     let before = public();
-    let host = tx_relay(
+    let host = a_runtime().block_on(tx_relay(
         &bridge,
         &RelayIds { id: vec![id] },
         PoolScope::WithUnbroadcast,
-    );
+    ));
     let after = public();
     drop(bridge);
     drop(doors);

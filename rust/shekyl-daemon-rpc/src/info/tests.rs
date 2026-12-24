@@ -146,12 +146,9 @@ pub(crate) fn synced_facts() -> FakeInfoFacts {
     }
 }
 
-impl InfoFacts for FakeInfoFacts {
-    fn chain(&self) -> Result<InfoChainFacts, FactsFault> {
-        self.chain_fault.map_or_else(|| Ok(self.chain.clone()), Err)
-    }
-
-    fn pool_counts(&self, scope: PoolScope) -> Result<PoolCounts, FactsFault> {
+impl FakeInfoFacts {
+    /// The pool's counts, as the handler awaits them before the chain.
+    pub(super) fn pool_counts(&self, scope: PoolScope) -> Result<PoolCounts, FactsFault> {
         self.pool_scopes.lock().expect("scopes").push(scope);
         if let Some(fault) = self.pool_fault {
             return Err(fault);
@@ -162,6 +159,12 @@ impl InfoFacts for FakeInfoFacts {
             unbroadcast: (scope == PoolScope::WithUnbroadcast && !self.pool_drops_unbroadcast)
                 .then_some(self.pool_unbroadcast),
         })
+    }
+}
+
+impl InfoFacts for FakeInfoFacts {
+    fn chain(&self) -> Result<InfoChainFacts, FactsFault> {
+        self.chain_fault.map_or_else(|| Ok(self.chain.clone()), Err)
     }
 
     fn store_size(&self) -> Result<u64, FactsFault> {
@@ -193,12 +196,16 @@ pub(super) fn status(
     disclosure: Disclosure,
     rpc_connections: u64,
 ) -> Result<DaemonStatus, RpcFault> {
+    let pool = facts
+        .pool_counts(crate::info::pool_scope(disclosure))
+        .map_err(RpcFault::Facts)?;
     daemon_status(
         facts,
         &crate::methods::tests::facts(true, 0),
         disclosure,
         rpc_connections,
         tor_read(disclosure),
+        pool,
     )
 }
 
@@ -360,12 +367,17 @@ fn a_syncing_degraded_node_says_so() {
 fn a_halted_writer_is_told_to_every_caller() {
     let mut chain = crate::methods::tests::facts(true, 0);
     chain.tip.as_mut().expect("a tip").halt = Some((shekyl_types::BlockHeight::from_raw(5), 3));
+    let facts = synced_facts();
+    let pool = facts
+        .pool_counts(crate::info::pool_scope(Disclosure::VIEW))
+        .expect("the pool answers");
     let reply = daemon_status(
-        &synced_facts(),
+        &facts,
         &chain,
         Disclosure::VIEW,
         0,
         tor_read(Disclosure::VIEW),
+        pool,
     )
     .expect("answered");
     assert_eq!(

@@ -509,10 +509,31 @@ enum CollectTarget {
     NoExit,
 }
 
+/// The personas that have exited: an observed on-chain exit
+/// ([`PScanState::pending_releases`]), or a whole bond found slashed at the
+/// wallet's reorg depth ([`PendingPostBlock::slashed_exits`];
+/// `MARKET_STAKE_ENTRY.md` SL-D13, "A fully slashed persona exits with no
+/// release").
+fn exited_personas(
+    pscan: &PScanState,
+    pending: Option<&PendingPostBlock>,
+) -> BTreeSet<PCanonicalId> {
+    pscan
+        .pending_releases()
+        .keys()
+        .copied()
+        .chain(
+            pending
+                .into_iter()
+                .flat_map(|p| p.slashed_exits().iter().map(|e| e.persona)),
+        )
+        .collect()
+}
+
 /// Resolve what `collect_unstaked` should do from the sealed evidence.
 ///
-/// Exited personas come from [`PScanState::pending_releases`] (the observed
-/// on-chain exits); the same fail-closed index rule as
+/// Exited personas come from [`exited_personas`] (the observed on-chain
+/// exits and the final full slashes); the same fail-closed index rule as
 /// [`resolve_unstake_target`] applies. "Pool is nonempty" reads the
 /// persisted coins the persona's own transactions paid it — a coin anyone
 /// else sent there is never returned (`MARKET_STAKE_ENTRY.md` SL-D13,
@@ -525,14 +546,14 @@ fn resolve_collect_target(
     let Some(pscan) = evidence.pscan.as_ref() else {
         return Ok(CollectTarget::NoExit);
     };
-    let exited = pscan.pending_releases();
+    let exited = exited_personas(pscan, evidence.pending.as_ref());
     if exited.is_empty() {
         return Ok(CollectTarget::NoExit);
     }
 
     let exited_slots = address_personas(
         &evidence.id_by_slot,
-        |id| exited.contains_key(id),
+        |id| exited.contains(id),
         exited.len(),
         "an exited persona is missing from the slot index; refusing to \
          resolve a collection over an incomplete index",
@@ -564,11 +585,11 @@ fn other_exited_pools_remain(evidence: &ExitEvidence, swept: PSlot) -> bool {
     let Some(pscan) = evidence.pscan.as_ref() else {
         return false;
     };
-    let exited = pscan.pending_releases();
+    let exited = exited_personas(pscan, evidence.pending.as_ref());
     evidence
         .id_by_slot
         .iter()
-        .filter(|(&slot, id)| slot != swept && exited.contains_key(id))
+        .filter(|(&slot, id)| slot != swept && exited.contains(id))
         .any(|(&slot, _)| pscan.own_coins(slot).next().is_some())
 }
 
@@ -850,14 +871,19 @@ where
             // resolution read. The seam re-resolves exited-ness from its own
             // basis load and refuses a divergence — the witness proposes, the
             // seam disposes.
-            let witness = evidence
-                .pscan
+            let slashed = evidence
+                .pending
                 .as_ref()
-                .and_then(|s| NoExitOwed::for_released(s, p_id, claims))
-                .ok_or(CollectUnstakedError::Engine {
-                    context: "sweep witness",
-                    detail: "the resolved persona lost its observed exit between reads".to_owned(),
-                })?;
+                .is_some_and(|b| b.has_slashed_exit_for(&p_id));
+            let witness = match (evidence.pending.as_ref(), evidence.pscan.as_ref()) {
+                (Some(b), _) if slashed => NoExitOwed::for_slashed(b, p_id, claims),
+                (_, Some(s)) => NoExitOwed::for_released(s, p_id, claims),
+                (_, None) => None,
+            }
+            .ok_or(CollectUnstakedError::Engine {
+                context: "sweep witness",
+                detail: "the resolved persona lost its observed exit between reads".to_owned(),
+            })?;
 
             // The daemon's fee snapshot — fetched and validated once,
             // memoised, no override. It is the rate every slot's sweep is

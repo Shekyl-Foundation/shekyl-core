@@ -34,6 +34,9 @@ pub enum WalletServer {
     Endpoint(String),
     /// `wallet-rpc-socket-file`.
     SocketFile(PathBuf),
+    /// `wallet-rpc-pipe`: this account's server for the run's network
+    /// (Windows). A switch: the network names the server.
+    Pipe,
 }
 
 /// Where a run's wallet password came from.
@@ -91,6 +94,8 @@ pub const WALLET_DIR: &str = "wallet-dir";
 pub const WALLET_RPC_ENDPOINT: &str = "wallet-rpc-endpoint";
 /// The `wallet-rpc-socket-file` row's name.
 pub const WALLET_RPC_SOCKET_FILE: &str = "wallet-rpc-socket-file";
+/// The `wallet-rpc-pipe` row's name.
+pub const WALLET_RPC_PIPE: &str = "wallet-rpc-pipe";
 /// The `daemon-endpoint` row's name.
 pub const DAEMON_ENDPOINT: &str = "daemon-endpoint";
 /// The `daemon-socks` row's name.
@@ -105,13 +110,14 @@ pub const WALLET_PASSWORD_FILE: &str = "wallet-password-file";
 /// Every option a [`RunTarget`] can carry. The CLI holds the names to its
 /// table, so a row that holds a secret never becomes one, and
 /// [`RunTarget::options`] emits this set and nothing else.
-pub const RUN_TARGET_OPTIONS: [&str; 11] = [
+pub const RUN_TARGET_OPTIONS: [&str; 12] = [
     NETWORK,
     CONFIG_FILE,
     WALLET_FILE,
     WALLET_DIR,
     WALLET_RPC_ENDPOINT,
     WALLET_RPC_SOCKET_FILE,
+    WALLET_RPC_PIPE,
     DAEMON_ENDPOINT,
     DAEMON_SOCKS,
     DAEMON_BUNDLE_FILE,
@@ -134,49 +140,51 @@ impl RunTarget {
         }
     }
 
-    /// The target's options, in the order a line gives them. A wallet file
-    /// and a wallet folder are one option, as are the two ways of naming a
-    /// wallet server: the target holds one of each.
-    pub(crate) fn options(&self) -> Vec<(&'static str, Cow<'_, str>)> {
+    /// The target's options, in the order a line gives them, each with its
+    /// value; a switch has none. A wallet file and a wallet folder are one
+    /// option, as are the three ways of naming a wallet server: the target
+    /// holds one of each.
+    pub(crate) fn options(&self) -> Vec<(&'static str, Option<Cow<'_, str>>)> {
         let mut options = Vec::new();
         if self.network != crate::operator::DEFAULT_NETWORK {
-            options.push((NETWORK, Cow::Borrowed(self.network.name())));
+            options.push((NETWORK, Some(Cow::Borrowed(self.network.name()))));
         }
         if let Some(path) = &self.config_file {
-            options.push((CONFIG_FILE, path_text(path)));
+            options.push((CONFIG_FILE, Some(path_text(path))));
         }
         match &self.wallet {
-            Some(WalletPlace::File(path)) => options.push((WALLET_FILE, path_text(path))),
-            Some(WalletPlace::Dir(path)) => options.push((WALLET_DIR, path_text(path))),
+            Some(WalletPlace::File(path)) => options.push((WALLET_FILE, Some(path_text(path)))),
+            Some(WalletPlace::Dir(path)) => options.push((WALLET_DIR, Some(path_text(path)))),
             None => {}
         }
         match &self.wallet_server {
             Some(WalletServer::Endpoint(endpoint)) => {
-                options.push((WALLET_RPC_ENDPOINT, Cow::Borrowed(endpoint)));
+                options.push((WALLET_RPC_ENDPOINT, Some(Cow::Borrowed(endpoint))));
             }
             Some(WalletServer::SocketFile(path)) => {
-                options.push((WALLET_RPC_SOCKET_FILE, path_text(path)));
+                options.push((WALLET_RPC_SOCKET_FILE, Some(path_text(path))));
             }
+            Some(WalletServer::Pipe) => options.push((WALLET_RPC_PIPE, None)),
             None => {}
         }
         if let Some(endpoint) = &self.daemon.endpoint {
-            options.push((DAEMON_ENDPOINT, Cow::Borrowed(endpoint)));
+            options.push((DAEMON_ENDPOINT, Some(Cow::Borrowed(endpoint))));
         }
         if let Some(socks) = &self.daemon.socks {
-            options.push((DAEMON_SOCKS, Cow::Borrowed(socks)));
+            options.push((DAEMON_SOCKS, Some(Cow::Borrowed(socks))));
         }
         if let Some(path) = &self.daemon.bundle_file {
-            options.push((DAEMON_BUNDLE_FILE, path_text(path)));
+            options.push((DAEMON_BUNDLE_FILE, Some(path_text(path))));
         }
         if let Some(path) = &self.daemon.key_file {
-            options.push((RPC_KEY_FILE, path_text(path)));
+            options.push((RPC_KEY_FILE, Some(path_text(path))));
         }
         match &self.password {
             Some(PasswordPlace::File(path)) => {
-                options.push((WALLET_PASSWORD_FILE, path_text(path)));
+                options.push((WALLET_PASSWORD_FILE, Some(path_text(path))));
             }
             Some(PasswordPlace::Stdin(word)) => {
-                options.push((WALLET_PASSWORD_FILE, Cow::Borrowed(word)));
+                options.push((WALLET_PASSWORD_FILE, Some(Cow::Borrowed(word))));
             }
             None => {}
         }
@@ -268,9 +276,9 @@ mod tests {
     }
 
     /// [`RunTarget::options`] emits [`RUN_TARGET_OPTIONS`] and nothing
-    /// else. A file and a folder are one wallet option, and an endpoint
-    /// and a socket file are one server option, so the two targets cover
-    /// the set between them. Red edit: push an option under a name the
+    /// else. A file and a folder are one wallet option, and an endpoint, a
+    /// socket file and the pipe are one server option, so the three targets
+    /// cover the set between them. Red edit: push an option under a name the
     /// constant does not list, and the unexpected name fails; drop a push,
     /// and a listed name is missing.
     #[test]
@@ -295,14 +303,23 @@ mod tests {
             password: Some(PasswordPlace::Stdin("stdin".to_owned())),
             ..by_file.clone()
         };
+        let by_pipe = RunTarget {
+            wallet_server: Some(WalletServer::Pipe),
+            ..by_dir.clone()
+        };
         let mut seen: Vec<&str> = names(&by_file);
         seen.extend(names(&by_dir));
+        seen.extend(names(&by_pipe));
         seen.sort_unstable();
         seen.dedup();
         let mut rows = RUN_TARGET_OPTIONS.to_vec();
         rows.sort_unstable();
         assert_eq!(seen, rows);
-        for name in names(&by_file).into_iter().chain(names(&by_dir)) {
+        for name in names(&by_file)
+            .into_iter()
+            .chain(names(&by_dir))
+            .chain(names(&by_pipe))
+        {
             assert!(
                 RUN_TARGET_OPTIONS.contains(&name),
                 "{name} is not a run-target option"

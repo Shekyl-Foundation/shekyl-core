@@ -3,7 +3,7 @@
 // All rights reserved.
 // BSD-3-Clause
 
-//! Price the honest zone snapshots at the provisional three-holder goal.
+//! Price the honest zone snapshots at the three-holder floor.
 
 #![cfg(test)]
 
@@ -13,7 +13,7 @@ use shekyl_wire::transaction::{COINBASE_RESERVE, TX_WEIGHT_LIMIT};
 
 fn quote(exp: Experiment<'_>, size: usize, n: usize, actual: bool) -> Option<(Tx, u64)> {
     let m = Market::new(exp, size);
-    let b = m.goal_book();
+    let b = m.floor_probe();
     let sigma = m.basket.classes(exp.shards, b).sigma;
     let p = m
         .basket

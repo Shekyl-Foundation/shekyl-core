@@ -121,10 +121,12 @@ STS-F16 are measurements, dated in their own lines. Paths under `engine/` are in
   Consensus recomputes the work and the three-channel reward from its own
   state and compares them with the claim
   ([`REWARD_EMISSION_LEG.md`](REWARD_EMISSION_LEG.md) §7.1 steps 4 and 5).
-- **STS-F7 — on Windows `shekyl-wallet-rpc` has no owner-only listener.**
-  `rpc-socket-file` is refused there ("a Unix socket has no Windows form",
-  `rust/shekyl-wallet-rpc/src/config.rs:324`), which leaves the loopback
-  port, open to every account on the host.
+- **STS-F7 — on Windows `shekyl-wallet-rpc` had no owner-only listener.**
+  `rpc-socket-file` is refused there (a Unix socket has no Windows form),
+  which left the loopback port, open to every account on the host.
+  **Closed (2026-12-23):** `rpc-pipe` listens on this account's pipe for
+  the network, and `shekyl-cli --wallet-rpc-pipe` reaches it
+  ([`STAKING_WALLET_RESTART.md`](STAKING_WALLET_RESTART.md) §2.3).
 - **STS-F8 — the endpoint update does not exist, and reinstatement signs
   with the identity key.** `EndpointUpdate` was rejected on 2026-09-13: a
   bonded persona's endpoint never changes
@@ -319,7 +321,7 @@ to any loopback port and read any file it has permission for.
 
 | Design | What it reaches |
 | --- | --- |
-| Built | On Linux the server listens only on a socket in a 0700 directory (`STAKING_WALLET_RESTART.md` §2.1). On Windows only a loopback port exists (STS-F7), and the wallet behind it is open. |
+| Built | On Linux the server listens only on a socket in a 0700 directory (`STAKING_WALLET_RESTART.md` §2.1). On Windows it can listen on this account's pipe alone (`rpc-pipe`, STS-F7), and no Windows recipe exists yet to require that; a server started on `rpc-listen` still has a loopback port open to every account. |
 | Downgrade | The same listener. What it guards is smaller once the spend key is out of memory. |
 | Service | The service still has a listener: the handoff, the stop and the status reads arrive on it. An unauthenticated stop is a forced slash, and an unauthenticated handoff plants a persona. The keystore is a file under the service's account. STS-Q6 and STS-Q7 own both. |
 

@@ -24,6 +24,7 @@ use super::open::{with_chain, ChainUnreadable};
 use super::proof::{Awaiting, Proved, ViewFault};
 use super::reading::{CarriedAnswer, NotReconciled, PoolEvent, TipDone};
 use crate::block::Offers;
+use crate::departure::Departure;
 use crate::pool::{Admission, PoolFault as Fault};
 
 /// Which proof in a batch came back.
@@ -75,7 +76,11 @@ struct Placed {
 impl Owner {
     /// Bodies a block returned or listed. Their proofs go to the workers on
     /// the chain's lane, and the pool offers them when all are back.
-    pub(super) fn start_carried(&mut self, bodies: Vec<Transaction>, reply: Sender<CarriedAnswer>) {
+    pub(super) fn start_carried(
+        &mut self,
+        bodies: Vec<Transaction>,
+        reply: futures_channel::oneshot::Sender<CarriedAnswer>,
+    ) {
         if bodies.is_empty() {
             let _gone = reply.send(CarriedAnswer {
                 offers: Offers {
@@ -127,7 +132,10 @@ impl Owner {
     /// The round's proofs are back. A body the chain could not be read for
     /// is parked and named. The rest are offered, and a tip that moved
     /// under one parks that one too.
-    fn finish_carried(&mut self, batch: ProofBatch<Sender<CarriedAnswer>>) {
+    fn finish_carried(
+        &mut self,
+        batch: ProofBatch<futures_channel::oneshot::Sender<CarriedAnswer>>,
+    ) {
         let ProofBatch { bodies, finish, .. } = batch;
         let mut prepared = Vec::new();
         let mut parked = Vec::new();
@@ -283,7 +291,11 @@ impl Owner {
         };
         self.touched();
         if let Ok(reconciled) = &done {
-            let left: Vec<TxHash> = reconciled.removed.iter().map(|(id, _)| *id).collect();
+            let left: Vec<(TxHash, Departure)> = reconciled
+                .removed
+                .iter()
+                .map(|(id, removed)| (*id, Departure::of_removed(removed)))
+                .collect();
             if !left.is_empty() {
                 (self.events)(PoolEvent::Departed(left));
             }
@@ -326,7 +338,7 @@ impl Owner {
             for (_, admission) in &offers.admissions {
                 match admission {
                     Admission::Admitted { evicted } => {
-                        left.extend(evicted.iter().copied());
+                        left.extend(evicted.iter().map(|id| (*id, Departure::MadeRoom)));
                         shown_changed = true;
                     }
                     Admission::Duplicate(crate::pool::Duplicate::InPool) => shown_changed = true,

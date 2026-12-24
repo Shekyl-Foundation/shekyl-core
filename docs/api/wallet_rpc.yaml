@@ -957,7 +957,24 @@ info:
   # wallet stopped while it was being created could leave such a
   # .curvetree; a wallet now makes both stores whole, in one step, so it no
   # longer can. Delete the file and open again. api_version stays 1.
-  version: 0.54.0
+  #
+  # 0.55.0 (follows 0.54.0):
+  # any daemon operation can answer -29230 CHANNEL_SILENT. The node sends a
+  # progress record every 30 seconds while a call runs (RPC_CHANNEL.md
+  # RT-O38), and a wallet that hears nothing at all for 90 seconds while it
+  # waits for an answer ends the connection and says so. It was
+  # -29223 CHANNEL_CLOSED, after an hour, though the node had closed
+  # nothing. An earlier client that matched the channel codes
+  # exhaustively must add the arm. The channel's version changes with it:
+  # a wallet and the node it reaches update together, and one that has not
+  # answers -29217 CHANNEL_NOT_RECOGNISED. api_version stays 1.
+  #
+  # 0.55.1 (follows 0.55.0): a persona slashed to zero has no release; its
+  # exit is the slash, once the slash is as deep as the wallet's
+  # max_reorg_depth (SL-D13). collect_unstaked collects that persona from
+  # then on, where it answered -29523 COLLECT_NO_EXIT before. No field or
+  # code changes. api_version stays 1.
+  version: 0.55.1
   description: >
     JSON-RPC 2.0 interface served by `shekyl-wallet-rpc` (Phase 4 of the
     wallet rewrite; replaces the C++ `wallet_rpc_server`). One wallet-bearing
@@ -969,10 +986,15 @@ info:
 servers:
   - url: "uds:///run/user/{uid}/shekyl.sock"
     description: >-
-      Recommended — Unix domain socket, filesystem-permission auth. Unix only:
-      on Windows the wallet RPC is self-hosted in-process by shekyl-cli over an
-      owner-only named pipe that no URL names, and uds:// is refused at parse
-      (docs/design/WINDOWS_WALLET_SUPPORT.md §8.1).
+      Recommended — Unix domain socket, filesystem-permission auth. Unix only;
+      uds:// is refused at parse on Windows. On Windows the server listens on
+      an owner-only named pipe that no URL names: shekyl-cli's in-process
+      server's, or this account's for the network (--rpc-pipe), whose name a
+      record in the account's rendezvous directory gives. A client of that
+      pipe reads the record, refuses another sign-in session's without
+      dialling, and checks the pipe's owner and integrity level before it
+      writes a byte, as shekyl_rpc_transport::pipe_rendezvous::dial does
+      (docs/design/WINDOWS_WALLET_SUPPORT.md §8.1, §9.2).
   - url: "http://127.0.0.1:29500"
     description: >-
       Loopback HTTP with basic auth, for tooling compatibility. The server
@@ -1349,6 +1371,7 @@ components:
         - -29227   # CHANNEL_RUNTIME_GONE
         - -29228   # WALLET_BEHIND
         - -29229   # DAEMON_SYNCING
+        - -29230   # CHANNEL_SILENT
         - -29300   # PROOF_MALFORMED
         - -29301   # PROOF_TX_SECRET_UNAVAILABLE
         - -29302   # PROOF_NO_PROVABLE_OUTPUTS
@@ -2016,6 +2039,7 @@ components:
           -29227 CHANNEL_RUNTIME_GONE  This program's connection to the node has stopped working and cannot be opened again. Restart the program.
           -29228 WALLET_BEHIND  any gate: AT_TIP method: the wallet is further behind the daemon than it waits for, and is catching up. Ask again when it has; get_height shows its progress, and refresh waits for it. A wallet whose scans are failing answers the scan's failure instead. data: {"wallet_height", "daemon_height", "blocks_behind"}
           -29229 DAEMON_SYNCING  any gate: AT_TIP method, refresh and rescan_blockchain: the daemon is still synchronizing, so the wallet has no tip to catch up to. get_shard_view and a stake's handoff: the daemon is too far behind the chain for any holder to accept its request, so it asked none. Ask again when the daemon has synchronized. Nothing was read or changed.
+          -29230 CHANNEL_SILENT  The node sent nothing while the call waited for its answer, and the wallet ended the connection. The node may have stopped, or the connection to it may have failed. Check its status before repeating a submission.
           -29214 DAEMON_IS_A_SERVICE      any daemon operation: this
                                           computer's node runs as a
                                           service. data: {"view": address
@@ -2192,7 +2216,10 @@ components:
                                           exit awaits collection — unstake
                                           first, or wait for the exit to
                                           confirm and the wallet's own scan
-                                          to observe it
+                                          to observe it (for a persona
+                                          slashed to zero, for the slash to
+                                          reach the wallet's
+                                          max_reorg_depth)
           -29524 COLLECT_NOT_SPENDABLE_YET collect_unstaked: the exit is
                                           observed but the persona's coins
                                           are not spendable yet (not in the
@@ -4818,6 +4845,8 @@ components:
         stop is saved and the persona is not served again; the wallet sends
         its exit once consensus admits it, and collect_unstaked completes
         the arc once that exit confirms (staking_info shows it in_flight).
+        A persona slashed to zero has no exit to send: its exit is the
+        slash, once the slash is as deep as the wallet's max_reorg_depth.
         A stop whose save was not confirmed on disk did not stop the
         persona, which still serves: the save's own code answers by cause
         (-29120, -29128..-29134), after which a retry stops it. A stake not
@@ -4857,8 +4886,9 @@ components:
       description: >
         Sweep one pass of the released exit collateral to this wallet's
         own principal balance. NO parameters: the persona is
-        engine-resolved (first slot with an observed confirmed exit and a
-        nonempty pool), and the pass's payment is what its two coins hold
+        engine-resolved (first slot with an observed confirmed exit, or a
+        slash to zero at the wallet's max_reorg_depth, and a nonempty
+        pool), and the pass's payment is what its two coins hold
         less the fee, with no change, because the funded
         retirement gate needs the slot at zero and no caller-supplied
         amount can express that (the fee is an internal quote; this is

@@ -25,6 +25,7 @@ use shekyl_wire::Transaction;
 
 use super::lanes::{Charge, Source};
 use crate::block::Offers;
+use crate::departure::Departure;
 use crate::evict::Evicted;
 use crate::pool::{Admission, ReadScope};
 use crate::reconcile::Reconciled;
@@ -345,8 +346,8 @@ pub enum PoolEvent {
         /// How it arrived.
         carriage: Carriage,
     },
-    /// These left the pool.
-    Departed(Vec<TxHash>),
+    /// These left the pool, each with why ([`Departure`]).
+    Departed(Vec<(TxHash, Departure)>),
     /// The set of shown transactions changed.
     ShownChanged,
 }

@@ -19,19 +19,32 @@
 //! - the next message is not read until this side writes a response, so
 //!   the handler observes the claim for the body it just finished.
 //!
-//! While the handler runs, this wrapper watches for one thing: the client
-//! ending the session, and only for a call that ends with its caller
-//! ([`CallWatch`]). hyper is then told the stream has ended, and drops the
-//! call. For any other call the session, and its place among its key's, are
-//! held until the call is done.
+//! While the handler runs, this wrapper does two things.
+//!
+//! It watches for the client ending the session, and only for a call that
+//! ends with its caller ([`CallWatch`]). hyper is then told the stream has
+//! ended, and drops the call. For any other call the session, and its place
+//! among its key's, are held until the call is done.
+//!
+//! And it is the node's progress sender (`RPC_CHANNEL.md` `RT-O38`): from
+//! the request's last byte until the first byte of the answer it sends one
+//! progress record every
+//! [`PROGRESS_INTERVAL`](shekyl_rpc_stream::PROGRESS_INTERVAL), for as long
+//! as the running call's own limit allows and no longer. It sits below HTTP, so no method
+//! sends a record or knows of one. A record whose write fails ends the
+//! stream: a call that ends with its caller is dropped as at a hang-up, and
+//! a call that finishes runs on, its session counted, until its answer's
+//! write meets the same failure.
 
+use std::future::Future;
 use std::io;
 use std::pin::Pin;
 use std::task::{ready, Context, Poll, Waker};
 
-use shekyl_rpc_stream::{InboundShape, PeerEnd, RecordStream, MAX_PAYLOAD};
+use shekyl_rpc_stream::{progress_at, InboundShape, PeerEnd, RecordStream, MAX_PAYLOAD};
 use shekyl_rpc_types::method::OnHangUp;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+use tokio::time::{sleep_until, Instant, Sleep};
 
 use crate::hangup::CallWatch;
 
@@ -148,6 +161,43 @@ fn trim_ascii(bytes: &[u8]) -> &[u8] {
     &bytes[start..end]
 }
 
+/// The progress records of the call now running: when the next is due, and
+/// the one that is leaving.
+#[derive(Debug, Default)]
+struct Progress {
+    /// When the request's last byte was forwarded. `None` outside a call.
+    since: Option<Instant>,
+    /// Records due so far for this call, sent or not.
+    due: u32,
+    /// The wait for the next one.
+    tick: Option<Pin<Box<Sleep>>>,
+    /// A sealed record has not finished leaving.
+    leaving: bool,
+    /// A record's write failed. The stream is over, and no more are sent.
+    failed: bool,
+}
+
+impl Progress {
+    /// The request is whole: the first interval starts now.
+    ///
+    /// `since` is that instant for the whole call. Arming the sleep needs a
+    /// runtime, and a poll that has none leaves `since` set, so the next
+    /// poll inside one still measures from here.
+    fn start(&mut self) {
+        self.since = Some(Instant::now());
+        self.due = 0;
+        self.tick = None;
+    }
+
+    /// The answer has begun. A record still leaving goes out ahead of it,
+    /// in the stream's own order.
+    fn stop(&mut self) {
+        self.since = None;
+        self.tick = None;
+        self.leaving = false;
+    }
+}
+
 /// The record stream hyper reads, one HTTP message at a time.
 pub(crate) struct OneMessage<T> {
     inner: RecordStream<T>,
@@ -170,6 +220,9 @@ pub(crate) struct OneMessage<T> {
     /// the session under a call that ends with it.
     hold: bool,
     read_waker: Option<Waker>,
+    progress: Progress,
+    /// hyper has written nothing since its last flush that completed.
+    flushed: bool,
 }
 
 impl<T: AsyncRead + AsyncWrite + Unpin> OneMessage<T> {
@@ -186,6 +239,63 @@ impl<T: AsyncRead + AsyncWrite + Unpin> OneMessage<T> {
             started: false,
             hold: false,
             read_waker: None,
+            progress: Progress::default(),
+            flushed: true,
+        }
+    }
+
+    /// Send the progress records that are due, for a call whose limit is
+    /// `within`. `None` is no call running: the request is still on its way
+    /// to a method, or was for none, and nothing is sent for it.
+    ///
+    /// The `n`th record is due `n` intervals after the request's last byte,
+    /// and is sent only if that is inside the call's limit. A call that
+    /// has the limit a caller gets by naming none (`CALL_WITHIN`, one
+    /// interval) therefore sends none.
+    ///
+    /// A failure is not returned. It has ended the stream, and what the
+    /// reader does next is the running call's mark: see `poll_read`.
+    fn poll_progress(&mut self, cx: &mut Context<'_>, within: Option<std::time::Duration>) {
+        loop {
+            if self.progress.failed {
+                return;
+            }
+            if self.progress.leaving {
+                match Pin::new(&mut self.inner).poll_flush(cx) {
+                    Poll::Pending => return,
+                    Poll::Ready(Ok(())) => self.progress.leaving = false,
+                    Poll::Ready(Err(_)) => {
+                        self.progress.failed = true;
+                        return;
+                    }
+                }
+            }
+            let (Some(since), Some(within)) = (self.progress.since, within) else {
+                return;
+            };
+            // Record `due + 1`. Past the call's limit, or an interval count
+            // a `Duration` cannot hold, nothing further is sent.
+            let Some(after) = progress_at(self.progress.due.saturating_add(1), within) else {
+                return;
+            };
+            // A caller polling by hand has no timer. The call's start stays
+            // `since`, so a later poll inside a runtime still sends.
+            if tokio::runtime::Handle::try_current().is_err() {
+                return;
+            }
+            let tick = self
+                .progress
+                .tick
+                .get_or_insert_with(|| Box::pin(sleep_until(since + after)));
+            if tick.as_mut().poll(cx).is_pending() {
+                return;
+            }
+            self.progress.tick = None;
+            self.progress.due = self.progress.due.saturating_add(1);
+            match self.inner.begin_progress() {
+                Ok(sealed) => self.progress.leaving = sealed,
+                Err(_) => self.progress.failed = true,
+            }
         }
     }
 
@@ -200,6 +310,7 @@ impl<T: AsyncRead + AsyncWrite + Unpin> OneMessage<T> {
         self.scan = Scan::head();
         self.hold = true;
         self.started = false;
+        self.progress.start();
     }
 }
 
@@ -212,7 +323,14 @@ impl<T: AsyncRead + AsyncWrite + Unpin> AsyncRead for OneMessage<T> {
         let this = self.get_mut();
         if this.hold {
             this.read_waker = Some(cx.waker().clone());
-            if this.watch.running(cx) == Some(OnHangUp::Ends) {
+            let running = this.watch.running(cx);
+            this.poll_progress(cx, running.map(|running| running.within));
+            // After a progress record's write has failed the stream is
+            // over. The watch below then reports that failure for a call
+            // that ends with its caller, and hyper drops the call. A call
+            // that finishes is not told: it runs on, and its answer's
+            // write is what fails.
+            if running.map(|running| running.on_hang_up) == Some(OnHangUp::Ends) {
                 // `Ended` puts nothing in `buf`: the stream has ended, and
                 // hyper drops the call. `Ahead` is not an end. The waker
                 // stored above is the response write's, and that read takes
@@ -270,8 +388,12 @@ impl<T: AsyncRead + AsyncWrite + Unpin> AsyncWrite for OneMessage<T> {
         let this = self.get_mut();
         let result = Pin::new(&mut this.inner).poll_write(cx, buf);
         if let Poll::Ready(Ok(n)) = result {
+            if n > 0 {
+                this.flushed = false;
+            }
             if n > 0 && this.hold {
                 this.hold = false;
+                this.progress.stop();
                 this.message_start = this.copied;
                 if let Some(waker) = this.read_waker.take() {
                     waker.wake();
@@ -282,7 +404,20 @@ impl<T: AsyncRead + AsyncWrite + Unpin> AsyncWrite for OneMessage<T> {
     }
 
     fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        Pin::new(&mut self.get_mut().inner).poll_flush(cx)
+        let this = self.get_mut();
+        // hyper asks on every turn of its loop. While a call runs, and
+        // everything hyper wrote before it has been flushed, what the
+        // stream holds is a progress record, which the reader flushes. A
+        // failure of that record must not reach hyper here: it would drop
+        // a call that finishes.
+        if this.hold && this.flushed {
+            return Poll::Ready(Ok(()));
+        }
+        let result = Pin::new(&mut this.inner).poll_flush(cx);
+        if matches!(result, Poll::Ready(Ok(()))) {
+            this.flushed = true;
+        }
+        result
     }
 
     fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {

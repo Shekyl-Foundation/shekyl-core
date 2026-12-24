@@ -1,0 +1,8 @@
+# start	1797994847721004394
+sample	leg	kind	event	at_ns	bytes	note
+0	oceania	submission	connected	1797994849662039158		
+0	oceania	submission	error	1797994850224000354		message 2: early eof
+1	oceania	submission	connected	1797994852855427846		
+1	oceania	submission	error	1797994853675954027		message 2: early eof
+2	oceania	submission	connected	1797994855945741928		
+2	oceania	submission	error	1797994856561228836		message 2: early eof

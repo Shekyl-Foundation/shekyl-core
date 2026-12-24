@@ -13,7 +13,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use shekyl_engine_state::pending_post_block::{EndedPlan, PlanWait, UnsentEnding};
-use shekyl_engine_state::{DrainedEndedPlan, FundingFate, PendingPostBlock, WaitingStake};
+use shekyl_engine_state::{
+    DrainedEndedPlan, DrainedSlashedExit, FundingFate, PendingPostBlock, WaitingStake,
+};
 use shekyl_types::{
     BlockCount, BlockHeight, ChainCount, GlobalOutputIndex, PCanonicalId, PSlot, TxHash,
 };
@@ -308,6 +310,9 @@ pub(crate) struct TickOutcome {
     /// Ended plans to retire, in record order. Each value is the drain
     /// predicate, so the task's witness does not re-derive it.
     pub(crate) retire: Vec<DrainedEndedPlan>,
+    /// Stopped personas found slashed to zero whose own coins are drained, in
+    /// record order: retired the same way.
+    pub(crate) retire_slashed: Vec<DrainedSlashedExit>,
 }
 
 /// What the plan half of phase 1 decided, under the pending lock.
@@ -321,6 +326,9 @@ pub(super) struct PlanPass {
     /// Ended plans whose persona's funding is drained: the task retires them.
     /// A [`DrainedEndedPlan`] is this predicate's proof.
     pub(super) drained: Vec<DrainedEndedPlan>,
+    /// Slashed exits whose persona's own coins are drained: the task retires
+    /// them. A [`DrainedSlashedExit`] is that predicate's proof.
+    pub(super) drained_slashed: Vec<DrainedSlashedExit>,
     /// The stake to sign this tick, chosen from a covered seal.
     pub(super) sign: Option<SignSubject>,
     /// The one ended persona whose drain is owed this tick, if any.
@@ -356,8 +364,16 @@ pub(super) fn plan_pass(
         block.resolve_funding(&landed_funding(evidence.funding), fates, at);
     let spent_elsewhere = end_spent_elsewhere(block, evidence, at);
     let dropped = block.drop_retired_plans(evidence.retired);
-    let changed = funding_changed || !spent_elsewhere.is_empty() || !dropped.is_empty();
-    let retired_slots = dropped.iter().map(|e| e.p_slot).collect();
+    let dropped_slashed = block.drop_retired_slashed_exits(evidence.retired);
+    let changed = funding_changed
+        || !spent_elsewhere.is_empty()
+        || !dropped.is_empty()
+        || !dropped_slashed.is_empty();
+    let retired_slots = dropped
+        .iter()
+        .map(|e| e.p_slot)
+        .chain(dropped_slashed.iter().map(|e| e.p_slot))
+        .collect();
     let ended_slots = block
         .ended_plans()
         .iter()
@@ -371,6 +387,9 @@ pub(super) fn plan_pass(
         .collect();
     let drained: Vec<DrainedEndedPlan> = block
         .drained_plans(evidence.live_funding, evidence.scanned_through)
+        .collect();
+    let drained_slashed: Vec<DrainedSlashedExit> = block
+        .drained_slashed_exits(evidence.own_coin_slots, evidence.scanned_through)
         .collect();
     let drain_owed = block
         .ended_plans()
@@ -386,6 +405,7 @@ pub(super) fn plan_pass(
             unfunded,
             spent_elsewhere,
             drained,
+            drained_slashed,
             sign,
             drain_owed,
             retired_slots,

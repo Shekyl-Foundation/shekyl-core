@@ -1,0 +1,17 @@
+# Copyright (c) 2026, The Shekyl Foundation
+#
+# All rights reserved.
+# BSD-3-Clause
+
+[package]
+name = "shekyl-warning"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "A node's standing warning: what it says now, when it begins, changes and ends, and how it can stop being true (docs/design/STANDING_WARNINGS.md). No I/O, no clock, no dependencies."
+publish = false
+
+[lints]
+workspace = true

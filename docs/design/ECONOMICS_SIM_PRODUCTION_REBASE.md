@@ -6270,6 +6270,148 @@ milli respectively. Larger groups discard fewer fractions of a milli.
 The two ROIs round to 0.0076 here. On the flat control they print as
 0.0347 and 0.0346.
 
+### 5.44 Outside values and the market-holder floor (2026-12-23)
+
+**Predictions before regeneration.** At `ed1d6b83d4`, the audit in
+[the census](ECONOMICS_SIM_INPUTS.md#outside-value-audit-before-removal)
+identifies both removed measures and independent measures in the same
+reports. Compare the latter before and after the change.
+
+- The differential's 11 records will change principal and weighted stake.
+  I expect no change to the volume windows, emission, split, burn, supply
+  or neutral milestones. The fixture still exercises a nonzero principal.
+- I expect unchanged final output, archive size and closed-shard counts for
+  all nine traffic histories in each of four stage-2 fixtures. I expect
+  the 12 A2 classes per fixture to retain their work, shares and rewards.
+  The A5 slash probabilities and waiting times should also hold.
+- With all other inputs fixed, removing the attacker's carry can only
+  raise or preserve the return on positive spending. The 2% annual
+  sensitivity should reproduce the old sole-server return. A response
+  conditional on free entry can move separately.
+- Removing onset should leave all 208 ESR-10 summary rows' fees and
+  traffic measures unchanged across the full and two nightly fixtures.
+  The ten EI-6 fixed-year miner series per fixture should hold as well.
+- I expect the registered L11 and L13 pins to hold. The coupled 2%
+  reservation sensitivity should reproduce the old exit condition.
+  Lowering it to zero can only weaken the exit condition for a fixed
+  portfolio and revenue. Competition makes later holdings ambiguous.
+- For balanced entry, one missing seat from three complete copies leaves
+  one shard below the floor and a minimum of two. Exactly three copies
+  gives zero margin and no reliance. One extra seat gives no minimum
+  margin on a multi-shard archive until every shard gains another copy.
+  Without entrants every eligible shard is below the floor and earnings
+  per held GB-year are undefined.
+
+**What supersedes the old readings.** Rick accepted the audit after
+#1995 landed at `9fd96c6813`. The table stays at its audit revision so
+each old reader remains traceable. The cuts replace the assumed stake
+schedules in scenarios 1–9, the asserted Gate 7 comparators, fixed market
+replication and the outside-price, cost-decline and required-return
+comparisons. All nine traffic histories survive. The concentration and
+mass-exit labels identify their original traffic histories only. The live
+engine differential uses one nominal market bond as its test principal.
+
+A1 prints annual outputs, bytes, closures and budget legs. A2 keeps
+credited work, share, reward and dilution. A4 prints zero annual carry and
+the historical 2% sensitivity separately. A5 reports first-slash
+probability, time where the distribution has enough mass, and conditional
+loss in SKL. Its JSON includes the old low-miss samples and the full
+portfolio exposure. The fee-era control retains the transaction fee and
+burn allocations. ESR-10 and EI-6 retain the ordinary fee and income
+readings. The old yield, clearance, onset and funded-horizon comparisons
+are superseded.
+
+**How to reproduce the handoff.** From the Rust workspace, save one
+economics export and give the file to the staking simulator. Each output
+line carries the SHA-256 of its source file and the measured purse when
+available. The commands below use the production fee arm.
+
+```sh
+cargo run --release -p shekyl-economics-sim -- --gate7 > gate7.json
+cargo run --release -p shekyl-staking-sim -- --market-years gate7.json
+cargo run --release -p shekyl-economics-sim -- --stage2 > stage2.json
+cargo run --release -p shekyl-staking-sim -- --market-years stage2.json
+cargo run --release -p shekyl-staking-sim -- --free-entry
+```
+
+- The default economics export and Gate 7 use the original zero-based
+  scenario index. The nested market and staking output count completed
+  years from one. Freeze closures at year end and age them at the first
+  settlement close at or after that block. Use the final block's Standard
+  rate and spend depth, and circulating supply after that block.
+  The legacy ordinary flat fee provides no Standard persona quote.
+- Gate 7 carries the baseline and growth histories once each. Compute
+  bonds from supported pairs and apply the former admission multiples
+  separately to the resulting persona count. An overlay can exceed
+  supply. Its atomic total is a decimal string to preserve the full
+  integer. Overlays do not change who enters.
+- For A4, apply balanced occupancy from the base purse at each
+  candidate's worst year after the response lag. Weight each replication
+  class by its share of shards. Add the attacker's own copy to the
+  honest entrants on each shard. With one honest entrant the attacker
+  retains half the return after the lag.
+  This is a conditional dilution calculation. Repricing the entire
+  trajectory under each escalation curve remains outside this comparison.
+- The two sizes, three seeds and eleven operating costs use the same
+  free-entry search. The annual handoff uses one year of service in
+  whole epochs, the keyed claim schedule and zero carry and reservation.
+  Report realised receipts less claim and fixed transaction fees, divided
+  by held decimal GB and actual service years. Operating costs affect
+  entry. An empty market has no earnings per held GB-year.
+- At a fixed pair count, balanced placement gives an **upper bound**
+  on the minimum across eligible ages (`book.min`) and its margin
+  (`margin_holders`, the minimum less three). Actual placement can leave
+  gaps even at a positive balanced margin. Zero leaves no buffer.
+  `backstop_reliance_shards` sums the bins for zero, one and two market
+  holders under that placement only. Foundation archives never enter the count. The separate
+  inverse cost probes at three cannot set entry. Actual selection and
+  clustering still need the entry-policy comparison.
+- Coupled and standalone populations use zero reservation in the base.
+  `--reservation=baseline` restores the historical 2% per epoch in
+  coupled and free-entry runs, or the original scenario rates and
+  shortfall response for standalone controls. Reservation remains
+  distinct from `--capital-carry=baseline`. Historical controls are
+  conditional. Price-only shocks now bracket orderly departures at
+  0%, 50% and 100% of bonded holders. Forced exits, cooldown, recovery,
+  the budget servo and reseeding remain separate mechanisms.
+
+**Regression checks.** The four stage-2 fixtures preserve the final
+outputs, archive size and closures of 36 trajectories and the work,
+shares and rewards of 48 A2 classes. All 36 rows of the 2% A4 sensitivity
+match the old return tables. Zero carry never reduced the reported
+return. For instance the production growth scenario at four holdings
+rose from 0.3837 to 0.4403. The full and two nightly reports preserve
+all 208 ESR-10 fee and traffic rows and 30 EI-6 fixed-year miner series.
+These comparisons cover both standard and steady traffic where pinned.
+
+The 11 differential records retain all non-stake
+fields and the neutral milestones. The original L11 and L13 pins and the
+purse digest are unchanged. The partial-round test reproduces the
+predicted edge and backstop counts. Across nine published snapshots of
+both zones, all 1,188 size observations from 594 free-entry rows
+reconciled to their pair counts. Thirty-one have exactly zero margin.
+
+Both 30-year Gate 7 histories reconciled to the underlying purse,
+supply and closure counts at all 3,960 size, cost and seed combinations.
+Of the hypothetical admission totals, 108 exceeded the unsigned 64-bit
+range. The first was in growth year 19. A numeric JSON export failed
+there on the first full comparison. Exact decimal output preserved all
+108. None of these totals enters the coverage calculation.
+
+Stage 2 on production fees and standard traffic priced 138 scenario,
+carry and escalation combinations with positive increments. The response
+comparison returned all 9,108 corresponding observations. Each retained
+its source year, and none exceeded the sole-holder return. That inequality alone missed
+the attacker's own copy in the first calculation. The corrected test
+pins the exact share with zero, one and mixed honest occupancy. The all-miss
+A5 control first slashed at epoch 11. Its zero-miss counterpart had no
+slash and no time estimate.
+
+These are conditional checks. Assessment-run preparation owns sustained
+capacity, annual send usability and their joint reading with the rest of
+[goal 6](ECONOMY_UMBRELLA_PLAN.md#4-the-assessment-set-written-before-eup-4-runs).
+Neither annual budget target has been set. No assessment was run.
+
 ## 6. The staking sim — the plan for staking, checked against what is built (a separate PR)
 
 **The check half landed 2026-11-08** (EUP-3, branch

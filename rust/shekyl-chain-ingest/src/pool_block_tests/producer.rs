@@ -119,6 +119,9 @@ async fn the_producer_prices_its_listing_at_the_built_coinbase_and_the_block_con
             (produced, facts, target)
         }
     };
+    // Nothing the parent refuses: the pool still shows both, as before the
+    // build. The owner reports any eviction itself (`Departure`).
+    let still_shown = pool.held().iter().filter(|row| row.shown).count();
     drop(pool);
     let listed: Vec<_> = produced
         .transactions
@@ -148,7 +151,7 @@ async fn the_producer_prices_its_listing_at_the_built_coinbase_and_the_block_con
     .expect("priced");
     assert_eq!(produced.block_weight, fill.block_weight(), "the weight");
     assert_eq!(produced.block_reward.to_raw(), fill.reward(), "the reward");
-    assert!(produced.evicted.is_empty(), "nothing the parent refuses");
+    assert_eq!(still_shown, 2, "nothing the parent refuses is evicted");
     let height = produced.job.height;
     let next = crate::scenario::NextBlock {
         height,
@@ -222,7 +225,7 @@ async fn a_template_on_an_older_tip_than_the_pools_posts_and_evicts_nothing() {
             #[cfg(test)]
             between_locks: None,
         };
-        produce(&snap, &producer, Some(&node), |_| true).map(|produced| produced.evicted)
+        produce(&snap, &producer, Some(&node), |_| true).map(|produced| produced.transactions.len())
     };
     let held = pool.held().iter().any(|row| row.id == txid && row.shown);
     drop(pool);

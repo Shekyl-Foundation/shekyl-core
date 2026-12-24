@@ -398,6 +398,22 @@ impl RetirementWitness {
             p_canonical_id: drained.persona(),
         }
     }
+
+    /// Build a witness for a stopped persona whose whole bond was slashed and
+    /// whose own coins are drained (`MARKET_STAKE_ENTRY.md` SL-D13, "A fully
+    /// slashed persona exits with no release"). `drained` is produced only by
+    /// [`PendingPostBlock::drained_slashed_exits`](shekyl_engine_state::PendingPostBlock::drained_slashed_exits),
+    /// so the value is the predicate: the scan covers the finding, the slot
+    /// holds none of its own coins, and no drain is in flight. No claim can
+    /// follow: a claim spends the persona's two coins, and the drain spent
+    /// them after every claim owed it (build condition 1). The actor's
+    /// funded-gate still refuses a slot that gained a coin of its own after
+    /// that read.
+    pub(crate) fn from_drained_slashed(drained: &shekyl_engine_state::DrainedSlashedExit) -> Self {
+        Self {
+            p_canonical_id: drained.persona(),
+        }
+    }
 }
 
 /// What the witness-gated retire ([`RetireBondedPersona`](crate::engine::stake_engine::retire::RetireBondedPersona)) did. All outcomes are

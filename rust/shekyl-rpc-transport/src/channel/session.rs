@@ -13,7 +13,7 @@ use http_body_util::{BodyExt, Full};
 use hyper::body::Bytes;
 use hyper_util::rt::TokioIo;
 use shekyl_rpc_grants::GrantSet;
-use shekyl_rpc_stream::{RecordStream, SubmissionMark};
+use shekyl_rpc_stream::{RecordStream, SilenceMark, SubmissionMark};
 use shekyl_rpc_types::method::RpcMethod;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::sync::{oneshot, watch};
@@ -38,6 +38,8 @@ pub struct Session {
     /// ([`unless_ended`]).
     connection_end: ConnectionEnd,
     mark: SubmissionMark,
+    /// Whether the stream ended this session at its limit on silence.
+    silence: SilenceMark,
     ceiling: GrantSet,
     granted: GrantSet,
     /// The daemon has opened this session's first record. A session that
@@ -233,6 +235,7 @@ impl Session {
             stream.set_idle(idle);
         }
         let mark = stream.submission_mark();
+        let silence = stream.silence_mark();
         let (sender, http) = hyper::client::conn::http1::handshake(TokioIo::new(stream))
             .await
             .map_err(|_| ChannelFault::Closed)?;
@@ -244,6 +247,7 @@ impl Session {
                 _close: close,
                 connection_end,
                 mark,
+                silence,
                 ceiling,
                 granted,
                 confirmed: false,
@@ -339,6 +343,8 @@ impl Session {
     /// # Errors
     ///
     /// [`ChannelFault::Closed`] when the session ends under the request.
+    /// [`ChannelFault::Silent`] when this side ended it because the node
+    /// sent nothing for `PROGRESS_MISSED`.
     /// [`ChannelFault::Budget`] when the response is not whole inside
     /// `within`.
     pub async fn send(
@@ -351,16 +357,24 @@ impl Session {
             .unwrap_or(Err(ChannelFault::Budget))
     }
 
+    /// How a session that ended under a request ended. hyper reports every
+    /// end as a closed connection; the stream says whether it was this
+    /// side's own limit on silence.
+    fn ended(&self) -> ChannelFault {
+        if self.silence.fell_silent() {
+            ChannelFault::Silent
+        } else {
+            ChannelFault::Closed
+        }
+    }
+
     /// [`Self::send`]'s exchange, which only it may call: the one place a
     /// request is written.
     async fn exchange(
         &mut self,
         request: hyper::Request<Bytes>,
     ) -> Result<hyper::Response<Bytes>, ChannelFault> {
-        self.sender
-            .ready()
-            .await
-            .map_err(|_| ChannelFault::Closed)?;
+        self.sender.ready().await.map_err(|_| self.ended())?;
         if request.method() == hyper::Method::POST && is_submission(request.body()) {
             self.mark.arm();
         }
@@ -369,14 +383,10 @@ impl Session {
             &self.connection_end,
         )
         .await
-        .ok_or(ChannelFault::Closed)?
-        .map_err(|_| ChannelFault::Closed)?;
+        .ok_or_else(|| self.ended())?
+        .map_err(|_| self.ended())?;
         let (parts, body) = response.into_parts();
-        let body = body
-            .collect()
-            .await
-            .map_err(|_| ChannelFault::Closed)?
-            .to_bytes();
+        let body = body.collect().await.map_err(|_| self.ended())?.to_bytes();
         // The first record has been opened. A session-cap refusal is not
         // admission: the node closed this connection, and a later confirm
         // must not treat the session as established.

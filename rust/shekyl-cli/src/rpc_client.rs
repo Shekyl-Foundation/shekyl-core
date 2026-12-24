@@ -22,9 +22,12 @@
 //!   containment has no pipe analogue, so the check is load-bearing here).
 //!   One-shot commands and the REPL both use this mode.
 //! - **Remote (`wallet-rpc-endpoint`):** the CLI connects to an externally managed
-//!   `shekyl-wallet-rpc` **server** over HTTP (or, on Unix, a `uds://` socket
-//!   path; Windows ships no local external form, and `uds://` is refused at
-//!   parse there, naming the platform).
+//!   `shekyl-wallet-rpc` **server** over HTTP, or on Unix a `uds://` socket
+//!   path (`wallet-rpc-socket-file`; refused at parse on Windows, naming the
+//!   platform), or on Windows this account's server for the network
+//!   (`wallet-rpc-pipe`): its record is read at each call and its pipe
+//!   opened through `shekyl_win_sec::open_verified`
+//!   (`shekyl_rpc_transport::pipe_rendezvous::dial`, on Windows only).
 //!   "Server" throughout, never "daemon" — in this codebase the daemon is the
 //!   *node* (`daemon::DaemonClient`), and the CLI talks to both at once.
 //!
@@ -35,9 +38,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::io::{Read, Write};
-#[cfg(unix)]
-use std::path::Path;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 #[cfg(unix)]
 use std::time::Duration;
 
@@ -114,6 +115,12 @@ enum Transport {
     /// `shekyl_win_sec::open_verified`; the name is the only state held.
     #[cfg(windows)]
     NamedPipe(String),
+    /// HTTP/1.1 over this account's wallet server's pipe (Windows,
+    /// `wallet-rpc-pipe`). The record at the path is read and its pipe
+    /// opened through the peer check on every call; the path is the only
+    /// state held, so a server restarted on a new pipe is reached.
+    #[cfg(windows)]
+    AccountPipe(PathBuf),
     /// An externally hosted wallet. A proxy resolves the target at its far end.
     Http(Box<HttpTransport>),
 }
@@ -143,6 +150,8 @@ enum Dial {
     Uds(PathBuf),
     #[cfg(windows)]
     NamedPipe(String),
+    #[cfg(windows)]
+    AccountPipe(PathBuf),
     Http {
         endpoint: String,
         proxy: Option<String>,
@@ -158,6 +167,8 @@ impl Dial {
             Self::Uds(path) => Transport::Uds(path),
             #[cfg(windows)]
             Self::NamedPipe(name) => Transport::NamedPipe(name),
+            #[cfg(windows)]
+            Self::AccountPipe(record) => Transport::AccountPipe(record),
             Self::Http { endpoint, proxy } => {
                 Transport::Http(Box::new(HttpTransport::new(&endpoint, proxy.as_deref())?))
             }
@@ -438,6 +449,8 @@ impl RpcSession {
         let transport = match parse_rpc_url(rpc_url)? {
             #[cfg(unix)]
             RpcUrlForm::Uds(path) => Transport::Uds(path),
+            #[cfg(windows)]
+            RpcUrlForm::PipeRecord(record) => Transport::AccountPipe(record),
             // `wallet-rpc-endpoint` names the server; the call goes to the one path
             // both RPC servers take JSON-RPC at.
             RpcUrlForm::Http => Transport::Http(Box::new(HttpTransport::new(rpc_url, proxy)?)),
@@ -481,7 +494,7 @@ impl RpcSession {
     pub fn pipe_name(&self) -> Option<&str> {
         match &self.transport {
             Transport::NamedPipe(name) => Some(name),
-            Transport::Http(_) => None,
+            Transport::AccountPipe(_) | Transport::Http(_) => None,
         }
     }
 
@@ -627,6 +640,8 @@ impl RpcSession {
             Transport::Uds(path) => Dial::Uds(path.clone()),
             #[cfg(windows)]
             Transport::NamedPipe(name) => Dial::NamedPipe(name.clone()),
+            #[cfg(windows)]
+            Transport::AccountPipe(record) => Dial::AccountPipe(record.clone()),
             Transport::Http(http) => Dial::Http {
                 endpoint: http.endpoint.clone(),
                 proxy: http.proxy.clone(),
@@ -789,6 +804,12 @@ fn exchange_over<P: Serialize>(
             let _ = wait;
             http_post_pipe(name, &payload)?
         }
+        #[cfg(windows)]
+        Transport::AccountPipe(record) => {
+            // As the self-hosted pipe: no read timeout for either wait.
+            let _ = wait;
+            http_post_account_pipe(record, &payload)?
+        }
         Transport::Http(http) => {
             // An external HTTP server's client has no read timeout for
             // either wait.
@@ -862,6 +883,49 @@ fn http_post_pipe(name: &str, payload: &[u8]) -> Result<Zeroizing<Vec<u8>>, RpcE
     http_post_over(&mut pipe, payload)
 }
 
+/// POST the JSON-RPC body to this account's wallet server for the network
+/// (`wallet-rpc-pipe`): read its record, refuse another sign-in session's
+/// without dialling, and open the pipe through the peer check, as the
+/// daemon's client reaches the owner's leg. No timeout, for the reason at
+/// [`UDS_IO_TIMEOUT`].
+#[cfg(windows)]
+fn http_post_account_pipe(record: &Path, payload: &[u8]) -> Result<Zeroizing<Vec<u8>>, RpcError> {
+    use shekyl_rpc_transport::pipe_rendezvous::{dial, DialFault};
+
+    let mut pipe = dial(
+        shekyl_rpc_rendezvous::RecordKind::WalletServer,
+        record,
+        None,
+    )
+    .map_err(|fault| {
+        RpcError::Transport(match fault {
+            DialFault::NotRunning => format!(
+                "no shekyl-wallet-rpc of this account serves this network on its pipe \
+                     (there is no record at {}); start one with rpc-pipe",
+                record.display()
+            ),
+            DialFault::Stale => format!(
+                "the wallet server's record {} names a pipe nothing listens on: the \
+                     server stopped without removing it; start it again",
+                record.display()
+            ),
+            DialFault::OtherSession => "this account's wallet server runs in another \
+                     sign-in session, and only that session can reach it"
+                .to_owned(),
+            DialFault::NotARecord => {
+                format!("{} is not a wallet server record", record.display())
+            }
+            DialFault::Refused(why) => {
+                format!("the wallet server's pipe failed the owner check: {why}")
+            }
+            DialFault::Unreadable(why) | DialFault::Unreachable(why) => {
+                format!("cannot connect to the wallet server's pipe: {why}")
+            }
+        })
+    })?;
+    http_post_over(&mut pipe, payload)
+}
+
 /// The `Connection: close` HTTP/1.1 exchange both local transports speak,
 /// the one the daemon's owner's leg speaks too
 /// ([`shekyl_rpc_transport::local::post_over`]): write the request, read to
@@ -888,9 +952,18 @@ enum RpcUrlForm {
     /// A `uds://` socket path, guaranteed non-empty.
     #[cfg(unix)]
     Uds(PathBuf),
+    /// This account's wallet server's record (`wallet-rpc-pipe`), at a
+    /// path the configuration made: never a form anyone types.
+    #[cfg(windows)]
+    PipeRecord(PathBuf),
     /// An `http(s)://` URL with a non-empty host.
     Http,
 }
+
+/// The internal form `wallet-rpc-pipe` resolves to: the scheme, then the
+/// record's path. Made by the configuration alone; no row takes a URL.
+#[cfg(windows)]
+pub const PIPE_RECORD_SCHEME: &str = "pipe-record://";
 
 /// Parse `wallet-rpc-endpoint` into an accepted form, or explain why it is rejected.
 ///
@@ -911,6 +984,13 @@ fn parse_rpc_url(rpc_url: &str) -> Result<RpcUrlForm, String> {
     if let Some(path) = rpc_url.strip_prefix("uds://") {
         return uds_form(path);
     }
+    #[cfg(windows)]
+    if let Some(record) = rpc_url.strip_prefix(PIPE_RECORD_SCHEME) {
+        if record.is_empty() {
+            return Err("the wallet server's record path must not be empty".into());
+        }
+        return Ok(RpcUrlForm::PipeRecord(PathBuf::from(record)));
+    }
     if rpc_url.starts_with("http://") {
         if shekyl_rpc_transport::network_posture::host_of(rpc_url).is_empty() {
             return Err(format!(
@@ -930,8 +1010,8 @@ fn parse_rpc_url(rpc_url: &str) -> Result<RpcUrlForm, String> {
 const ACCEPTED_RPC_URL_FORMS: &str = "http://host:port, or uds:///path/to.sock";
 /// What the rejection message offers, per platform.
 #[cfg(windows)]
-const ACCEPTED_RPC_URL_FORMS: &str =
-    "http://host:port (uds:// is Unix-only; leave wallet-rpc-endpoint unset to self-host)";
+const ACCEPTED_RPC_URL_FORMS: &str = "http://host:port (uds:// is Unix-only; use wallet-rpc-pipe \
+     for this account's server, or leave wallet-rpc-endpoint unset to self-host)";
 
 /// The `uds://` form on Unix: a non-empty socket path.
 #[cfg(unix)]
@@ -948,14 +1028,14 @@ fn uds_form(path: &str) -> Result<RpcUrlForm, String> {
 /// transport the platform lacks — the parse surface that
 /// `WINDOWS_WALLET_SUPPORT.md` §8.1 found invisible to the compiler is now a
 /// compile error for anyone who adds one. The message says what works
-/// instead (rule 82): there is no `npipe://`, by ruling, and self-hosting
-/// needs no URL at all.
+/// instead (rule 82): this account's server on its pipe, self-hosting, or
+/// an address.
 #[cfg(windows)]
 fn uds_form(_path: &str) -> Result<RpcUrlForm, String> {
     Err(
         "wallet-rpc-socket-file is not available on Windows: a Unix domain socket has \
-         no Windows form, and Shekyl ships no other local external form there. Leave it \
-         unset to self-host the wallet RPC in-process, or name wallet-rpc-endpoint for an \
+         no Windows form. Use wallet-rpc-pipe for this account's server, leave it unset \
+         to self-host the wallet RPC in-process, or name wallet-rpc-endpoint for an \
          external server."
             .into(),
     )
@@ -1070,10 +1150,12 @@ mod tests {
                 .err()
                 .expect("uds:// must be rejected on Windows");
             assert!(err.contains("Windows"), "{err}");
-            assert!(
-                err.contains("Leave it"),
-                "the rejection must say what works: {err}"
-            );
+            for works in ["wallet-rpc-pipe", "leave it unset", "wallet-rpc-endpoint"] {
+                assert!(
+                    err.contains(works),
+                    "the rejection must say what works ({works}): {err}"
+                );
+            }
         }
         // A well-formed SOCKS proxy builds the agent (reachability is not
         // checked at connect time — the open-state probe is best-effort).

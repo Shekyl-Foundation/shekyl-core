@@ -114,6 +114,7 @@ fn with_no_address_the_template_reads_say_why() {
     let refused = a_runtime()
         .block_on(mine_start(
             &handles.mining,
+            &rpc_lanes().mining,
             wnode::MineStart {
                 threads: wnode::Threads::Auto(wnode::AutoWord::Auto),
             },
@@ -135,7 +136,7 @@ fn the_miner_starts_reports_and_stops_through_the_handlers() {
     let one = wnode::MineStart {
         threads: wnode::Threads::Count(Count(1)),
     };
-    match a_runtime().block_on(mine_start(&handles.mining, one)) {
+    match a_runtime().block_on(mine_start(&handles.mining, &rpc_lanes().mining, one)) {
         Ok(_) => {}
         Err(refused) if refused.diagnostic.code == codes::ONE_PERMIT => {
             node.stop();
@@ -152,10 +153,10 @@ fn the_miner_starts_reports_and_stops_through_the_handlers() {
     );
     assert!(status.cause.0.is_none());
     a_runtime()
-        .block_on(mine_stop(&handles.mining))
+        .block_on(mine_stop(&handles.mining, &rpc_lanes().mining))
         .expect("it stops");
     let again = a_runtime()
-        .block_on(mine_stop(&handles.mining))
+        .block_on(mine_stop(&handles.mining, &rpc_lanes().mining))
         .expect_err("not running");
     assert_eq!(again.diagnostic.code, codes::STOPPED);
     node.stop();
@@ -181,6 +182,7 @@ fn dev_block_generate_reaches_three_more_and_is_refused_unarmed() {
     let handles = node.handles();
     let generated = a_runtime().block_on(dev_block_generate(
         &handles.mining,
+        &rpc_lanes().mining,
         &*handles.door,
         &*handles.chain,
         armed,
@@ -218,7 +220,7 @@ fn a_thread_count_past_the_hosts_parallelism_starts_nothing() {
     let past = wnode::MineStart {
         threads: wnode::Threads::Count(Count(u64::try_from(host + 1).expect("fits"))),
     };
-    let refused = a_runtime().block_on(mine_start(&handles.mining, past));
+    let refused = a_runtime().block_on(mine_start(&handles.mining, &rpc_lanes().mining, past));
     let running = node.mining().running();
     node.stop();
     let refused = refused.expect_err("past the parallelism");
@@ -314,7 +316,7 @@ fn mine_off_with_an_address_mines_nothing_until_mine_start() {
     let auto = wnode::MineStart {
         threads: wnode::Threads::Auto(wnode::AutoWord::Auto),
     };
-    match a_runtime().block_on(mine_start(&handles.mining, auto)) {
+    match a_runtime().block_on(mine_start(&handles.mining, &rpc_lanes().mining, auto)) {
         Ok(_) => {}
         Err(refused) if refused.diagnostic.code == codes::ONE_PERMIT => {
             node.stop();
@@ -380,6 +382,7 @@ fn dev_block_generate_on_a_node_that_is_not_synced_is_refused_at_once() {
             Duration::from_secs(10),
             dev_block_generate(
                 &handles.mining,
+                &rpc_lanes().mining,
                 &*handles.door,
                 &*handles.chain,
                 admit_armed(row, true).expect("armed"),
@@ -418,10 +421,12 @@ fn a_job_withdrawn_mid_wait_ends_dev_block_generate() {
             node.publish_sync_for_test(SyncState::NoView);
             std::future::pending::<()>().await;
         };
+        let lanes = rpc_lanes();
         tokio::time::timeout(Duration::from_secs(30), async {
             tokio::select! {
                 answered = dev_block_generate(
                     &handles.mining,
+                    &lanes.mining,
                     &*handles.door,
                     &*handles.chain,
                     admit_armed(row, true).expect("armed"),
@@ -455,8 +460,10 @@ fn dropping_dev_block_generate_stops_the_miner_it_started() {
     let mining = node.mining();
     let saw_running = a_runtime().block_on(async {
         let watch = CallWatch::default();
+        let lanes = rpc_lanes();
         let call = dev_block_generate(
             &handles.mining,
+            &lanes.mining,
             &*handles.door,
             &*handles.chain,
             admit_armed(row, true).expect("armed"),
@@ -710,6 +717,7 @@ fn dev_block_generate_after_dev_chain_pop_completes_on_a_lone_node() {
                 Duration::from_secs(120),
                 dev_block_generate(
                     &handles.mining,
+                    &rpc_lanes().mining,
                     &*handles.door,
                     &*handles.chain,
                     admit_armed(generate, true).expect("armed"),
@@ -746,4 +754,9 @@ fn dev_block_generate_after_dev_chain_pop_completes_on_a_lone_node() {
         .expect("dev_block_generate after a pop answered within its deadline")
         .expect("one block");
     assert_eq!(height.expect("tip"), 3);
+}
+
+/// Lanes of the test's own, as the RPC server starts them.
+fn rpc_lanes() -> shekyl_daemon_rpc::lane::Lanes {
+    shekyl_daemon_rpc::lane::Lanes::start().expect("the lanes")
 }
