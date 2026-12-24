@@ -241,22 +241,22 @@
 2	shekyl-v31-hybrid-sign	rust/shekyl-crypto-pq/src/multisig_output.rs	LABEL_MULTISIG_MEMBER_SIGN	shekyl-live	local:per-output-secret	-	plain		info; a multisig member's per-output hybrid signing seed from its own KEM secret ss_i (Option E′, the 0x0D ciphertext to that member)
 2	shekyl-view-tag-prefilter	rust/shekyl-crypto-pq/src/derivation.rs	LABEL_VIEW_TAG_PREFILTER	shekyl-live	local:per-output-secret	-	plain	shekyl-view-tag-prefilter-v1|shekyl-view-tag-prefilter	info
 2	shekyl-view-tag-x25519	rust/shekyl-crypto-pq/src/derivation.rs	LABEL	shekyl-live	local:per-output-secret	-	plain	shekyl-view-tag-x25519-v1|shekyl-view-tag-x25519	info
-2	shekyl-archival-p-ed25519-spend-v1	rust/shekyl-crypto-pq/src/archival_p.rs	ARCHIVAL_P_SPEND_INFO	shekyl-live	name	-	plain		info
-2	shekyl-archival-p-ed25519-view-v1	rust/shekyl-crypto-pq/src/archival_p.rs	ARCHIVAL_P_VIEW_INFO	shekyl-live	name	-	plain		info
-2	shekyl-archival-p-ml-kem-768-v1	rust/shekyl-crypto-pq/src/archival_p.rs	ARCHIVAL_P_KEM_INFO	shekyl-live	name	-	plain		info
-2	shekyl-archival-p-ed25519-account-sign-v1	rust/shekyl-crypto-pq/src/archival_p.rs	ARCHIVAL_P_ACCOUNT_SIGN_INFO	shekyl-live	name	-	plain		info
-2	shekyl-archival-p-ml-dsa-65-v1	rust/shekyl-crypto-pq/src/archival_p.rs	ARCHIVAL_P_ML_DSA_INFO	shekyl-live	name	-	plain		info
-2	shekyl-archival-p-bond-spend-ed25519-v1	rust/shekyl-crypto-pq/src/archival_p.rs	ARCHIVAL_P_BOND_SPEND_ED_INFO	shekyl-live	name	-	plain		info
-2	shekyl-archival-p-bond-spend-ml-dsa-65-v1	rust/shekyl-crypto-pq/src/archival_p.rs	ARCHIVAL_P_BOND_SPEND_ML_DSA_INFO	shekyl-live	name	-	plain		info
-2	shekyl-archival-p-hs-id-ed25519-v1	rust/shekyl-crypto-pq/src/archival_p.rs	ARCHIVAL_P_HS_ID_INFO	shekyl-live	name	-	plain		info
-2	shekyl-archival-p-receipt-ed25519-v1	rust/shekyl-crypto-pq/src/archival_p.rs	ARCHIVAL_P_RECEIPT_ED_INFO	shekyl-live	name	-	plain		info
-2	shekyl-archival-p-receipt-fn-dsa-1024-v1	rust/shekyl-crypto-pq/src/archival_p.rs	ARCHIVAL_P_RECEIPT_FN_DSA_INFO	shekyl-live	name	-	plain		info
-2	shekyl-archival-p-exit-ed25519-spend-v1	rust/shekyl-crypto-pq/src/archival_p.rs	ARCHIVAL_P_EXIT_SPEND_INFO	shekyl-live	name	-	plain		info; a slot's exit spend scalar (STAKING_SERVICE.md STS-Q12)
-2	shekyl-archival-p-exit-ed25519-view-v1	rust/shekyl-crypto-pq/src/archival_p.rs	ARCHIVAL_P_EXIT_VIEW_INFO	shekyl-live	name	-	plain		info; a slot's exit view scalar
-2	shekyl-archival-p-exit-ml-kem-768-v1	rust/shekyl-crypto-pq/src/archival_p.rs	ARCHIVAL_P_EXIT_KEM_INFO	shekyl-live	name	-	plain		info; a slot's exit ML-KEM-768 d_z
-2	shekyl-archival-p-control-ed25519-v1	rust/shekyl-crypto-pq/src/archival_p.rs	ARCHIVAL_P_CONTROL_ED_INFO	shekyl-live	name	-	plain		info; the Ed25519 half of a slot's control key (STAKING_SERVICE.md STS-Q16)
-2	shekyl-archival-p-control-ml-dsa-65-v1	rust/shekyl-crypto-pq/src/archival_p.rs	ARCHIVAL_P_CONTROL_ML_DSA_INFO	shekyl-live	name	-	plain		info; the ML-DSA-65 half of a slot's control key
-2	shekyl-archival-p-release-tx-key-v1	rust/shekyl-crypto-pq/src/archival_p.rs	ARCHIVAL_P_RELEASE_TX_KEY_INFO	shekyl-live	name	-	plain		info; the seed of a slot's release transaction key, 64 bytes wide-reduced by TxKey::from_release_seed (STAKING_SERVICE.md STS-F19)
+2	shekyl-archival-p-ed25519-spend-v1	rust/shekyl-crypto-pq/src/archival_p_label.rs	ARCHIVAL_P_SPEND_INFO	shekyl-live	name	-	plain		info
+2	shekyl-archival-p-ed25519-view-v1	rust/shekyl-crypto-pq/src/archival_p_label.rs	ARCHIVAL_P_VIEW_INFO	shekyl-live	name	-	plain		info
+2	shekyl-archival-p-ml-kem-768-v1	rust/shekyl-crypto-pq/src/archival_p_label.rs	ARCHIVAL_P_KEM_INFO	shekyl-live	name	-	plain		info
+2	shekyl-archival-p-ed25519-account-sign-v1	rust/shekyl-crypto-pq/src/archival_p_label.rs	ARCHIVAL_P_ACCOUNT_SIGN_INFO	shekyl-live	name	-	plain		info
+2	shekyl-archival-p-ml-dsa-65-v1	rust/shekyl-crypto-pq/src/archival_p_label.rs	ARCHIVAL_P_ML_DSA_INFO	shekyl-live	name	-	plain		info
+2	shekyl-archival-p-bond-spend-ed25519-v1	rust/shekyl-crypto-pq/src/archival_p_label.rs	ARCHIVAL_P_BOND_SPEND_ED_INFO	shekyl-live	name	-	plain		info
+2	shekyl-archival-p-bond-spend-ml-dsa-65-v1	rust/shekyl-crypto-pq/src/archival_p_label.rs	ARCHIVAL_P_BOND_SPEND_ML_DSA_INFO	shekyl-live	name	-	plain		info
+2	shekyl-archival-p-hs-id-ed25519-v1	rust/shekyl-crypto-pq/src/archival_p_label.rs	ARCHIVAL_P_HS_ID_INFO	shekyl-live	name	-	plain		info
+2	shekyl-archival-p-receipt-ed25519-v1	rust/shekyl-crypto-pq/src/archival_p_label.rs	ARCHIVAL_P_RECEIPT_ED_INFO	shekyl-live	name	-	plain		info
+2	shekyl-archival-p-receipt-fn-dsa-1024-v1	rust/shekyl-crypto-pq/src/archival_p_label.rs	ARCHIVAL_P_RECEIPT_FN_DSA_INFO	shekyl-live	name	-	plain		info
+2	shekyl-archival-p-exit-ed25519-spend-v1	rust/shekyl-crypto-pq/src/archival_p_label.rs	ARCHIVAL_P_EXIT_SPEND_INFO	shekyl-live	name	-	plain		info; a slot's exit spend scalar (STAKING_SERVICE.md STS-Q12)
+2	shekyl-archival-p-exit-ed25519-view-v1	rust/shekyl-crypto-pq/src/archival_p_label.rs	ARCHIVAL_P_EXIT_VIEW_INFO	shekyl-live	name	-	plain		info; a slot's exit view scalar
+2	shekyl-archival-p-exit-ml-kem-768-v1	rust/shekyl-crypto-pq/src/archival_p_label.rs	ARCHIVAL_P_EXIT_KEM_INFO	shekyl-live	name	-	plain		info; a slot's exit ML-KEM-768 d_z
+2	shekyl-archival-p-control-ed25519-v1	rust/shekyl-crypto-pq/src/archival_p_label.rs	ARCHIVAL_P_CONTROL_ED_INFO	shekyl-live	name	-	plain		info; the Ed25519 half of a slot's control key (STAKING_SERVICE.md STS-Q16)
+2	shekyl-archival-p-control-ml-dsa-65-v1	rust/shekyl-crypto-pq/src/archival_p_label.rs	ARCHIVAL_P_CONTROL_ML_DSA_INFO	shekyl-live	name	-	plain		info; the ML-DSA-65 half of a slot's control key
+2	shekyl-archival-p-release-tx-key-v1	rust/shekyl-crypto-pq/src/archival_p_label.rs	ARCHIVAL_P_RELEASE_TX_KEY_INFO	shekyl-live	name	-	plain		info; the seed of a slot's release transaction key, 64 bytes wide-reduced by TxKey::from_release_seed (STAKING_SERVICE.md STS-F19)
 2	shekyl/msg-sign-seed-slh-dsa-192s-v1	rust/shekyl-crypto-pq/src/message_signing.rs	MSG_SIGN_SEED_DOMAIN	shekyl-live	name	-	plain		info (HKDF expand)
 2	shekyl-region1-aead-v2	rust/shekyl-crypto-pq/src/wallet_envelope.rs	HKDF_INFO_REGION1_AEAD_V2	shekyl-live	local:wallet-file-key	-	plain		info
 2	shekyl-region2-aead-v2	rust/shekyl-crypto-pq/src/wallet_envelope.rs	HKDF_INFO_REGION2_AEAD_V2	shekyl-live	local:wallet-file-key	-	plain		info

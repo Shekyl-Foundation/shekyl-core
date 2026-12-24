@@ -857,7 +857,8 @@ hands it over, since the release's check depends on it. The chain forge
 lane forges Chain L again after the DRS lane's PR.
 
 **Keys and labels.** Three new derivations for each slot, beside the
-persona's in `archival_p.rs`, each HKDF output under its own label
+persona's in `shekyl-crypto-pq` (rows of the one label family in
+`archival_p_label.rs`), each HKDF output under its own label
 (STS-F1): the exit keys (a spend key, a view key and an ML-KEM-768 key,
 the shape of a persona's payment keys), and the release's transaction
 key, through a new constructor in `tx_key.rs`, the one place a
