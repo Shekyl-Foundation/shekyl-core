@@ -6441,6 +6441,28 @@ observed year and uses its prices only when reporting. The 108 cached
 EUP-3 snapshots and their digest remain the inputs to historical runs.
 The balanced-placement limit in §5.44 still applies.
 
+### 5.46 Goal 6 yearly readings
+
+**Predictions, 2026-12-24, before the first run.** Take the shipped
+parameters at `05efc00af8`, standard traffic and production fees on
+`baseline_steady_state`. Run this control through year 135 separately
+from PR checks. I expect 135 complete years, with a positive demand
+shortfall and a mean carried Standard fee above the ESR-10 ceiling in
+year 1. I expect the fee to fall below that ceiling by year 30. Across
+the run, starting queue plus offers should equal carried, dropped and
+still waiting, with every year counted once. Miner and staker income
+should add to all paid emission and fees less actual destruction,
+including any penalty redirected to the stakers.
+
+I expect the small portfolio at zero operating cost to lose coverage
+between years 10 and 30 on at least one paired seed. Compare the
+**upper bound on the minimum under balanced placement** at fixed
+market pair count, excluding complete trees. A missing portfolio gives
+no minimum. Keep the security and storage budget targets unset.
+Time the fold and the direct pricing of every year separately in release
+mode. This control neither starts the assessment nor feeds holders back
+into supply.
+
 ## 6. The staking sim — the plan for staking, checked against what is built (a separate PR)
 
 **The check half landed 2026-11-08** (EUP-3, branch
