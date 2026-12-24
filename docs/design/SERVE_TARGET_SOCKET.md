@@ -108,8 +108,8 @@ its proposals:
 | `SH-6` — PROPOSED | The socket lives in the host account's runtime directory, never under a data directory, and its path is bounded | §4.3 |
 | `SH-7` — PROPOSED; its input RULED (`SH-Q3`) | The socket's name is a hash of the network and the persona's onion address, and exists only in a directory the host has verified | §4.4 |
 | `SH-8` — PROPOSED | A stale socket is replaced; a live one refuses the start; nothing else in the directory is touched | §4.5 |
-| `SH-9` — PROPOSED | No fallback: each way the socket cannot be made is its own start failure | §4.6 |
-| `SH-10` — PROPOSED | The host publishes through the Tor it launched, and the type says so | §4.7 |
+| `SH-9` — PROPOSED | No fallback. A start carries the refusal its layer already has: no runtime directory, `PortLinePath`'s constructor, or `OwnerSocketRefusal`. Tor's reply stays a publish error | §4.6 |
+| `SH-10` — PROPOSED | The host publishes through the Tor it launched: the driver's `Forward`, sent on that incarnation's asker | §4.7 |
 | `SH-11` — PROPOSED; its buffer RULED (`SH-Q4`) | The stall rule is unchanged; `SEND_BUFFER_BYTES` is the effective buffer; the assertion and the tests are restated | §5 |
 | `SH-12` — RULED (`SH-Q1`(a)) and recorded | The hard invariants are one numbered list in `ARCHIVAL_CHALLENGE_MECHANISM.md` §9.6.1 | §6 |
 | `SH-13` — PROPOSED; its crate RULED (`SH-Q5`) | The socket helpers move to a new small crate for the owner-only socket and pipe | §4.8 |
@@ -233,17 +233,25 @@ On Linux, macOS and FreeBSD, `shekyl-p-serve` listens on a Unix stream
 socket and on nothing else. The onion's port line is
 `Port=<virtual port>,unix:<path>`.
 
-**The type.** The endpoint publishes a `ServeTarget`. On a Unix system
-its only form is a socket path that the bind returned; on Windows its
-only form is a loopback address. No Unix build can name a TCP serve
-target, so there is nothing to check at start and nothing to fall back
-to. `OnionPort` gains a second constructor that takes a `ServeTarget`;
-its loopback constructor stays for the daemon's P2P onion, which this
-round does not touch. The three loopback checks on the serve path
-(`shekyl-p-host/src/host.rs:540`, `control/onion.rs:211`,
-`ephemeral/asker.rs:145`) are replaced by the type on Unix and stay as
-they are on Windows. The supervisor's not-loopback error variant keeps
-its producer on the daemon's path and stays.
+**The type.** The endpoint publishes a `ServeTarget`, and the bind is
+its only constructor. On a Unix system its only form is the socket path
+the bind returned. On Windows its only form is the loopback address the
+bind returned. A Unix build has no TCP serve target, so the start has
+nothing to check and nothing to fall back to.
+`HostError::NonLoopbackTarget` (`shekyl-p-host/src/host.rs`) leaves with
+that check: the serve path no longer holds an address it could test.
+
+`OnionPort` does not grow a constructor. It stays the renderer inside
+`shekyl-tor-control-client`. Its one public constructor, `loopback`,
+keeps every TCP onion: the daemon's P2P onion, which this round does not
+touch, and Windows serve while `SH-Q2` is open.
+`DaemonTorPublishError::TargetNotLoopback` stays on
+`ControlAsker::add_onion`'s `SocketAddr` argument, which is that TCP
+path. A serve target on Unix is a `PortLinePath`. The host builds it
+before the bind, passes its path to the bind, and passes the same value
+to the supervisor. `shekyl-p-serve` does not depend on the control
+client. The host already depends on both, and that is where the two
+meet.
 
 **The reachability check carries over.** The persona's check counts
 probe arrivals by nonce and not by peer address, and the endpoint reads
@@ -251,17 +259,26 @@ only its own local address (`shekyl-p-serve/src/serve.rs:370`), so the
 silence wait and the check need no peer address from the socket.
 
 **The path in the port line.** The renderer writes the line unquoted
-(`control/onion.rs:223`), and `Port=` splits the virtual port from the
-target at a comma. So the constructor takes a path only when every byte
-of it is one of `A-Z a-z 0-9 / . _ -`, and refuses any other, so the line
-cannot be rendered wrong. That set covers `/run/user/<uid>`, the macOS
-user temporary directory as measured, and the name (§4.4). Whether the
-pinned Tor accepts a quoted target was not tested, and nothing here
-depends on it.
+(`control/onion.rs`, `OnionPort::to_arg`), and `Port=` splits the
+virtual port from the target at a comma. `PortLinePath`'s constructor
+is the one check. It takes a path only when every byte is one of
+`A-Z a-z 0-9 / . _ -`, and only when the byte length fits
+`sockaddr_un.sun_path` on the target, the terminating NUL subtracted.
+That capacity is 108 on Linux and 104 on macOS and FreeBSD; the
+constant sits beside the constructor and the caller does not pass it
+in. The allowed set covers `/run/user/<uid>`, the macOS user temporary
+directory as measured, and the name (§4.4). A path that fails is the
+start failure in §4.6, before anything is bound. Whether the pinned Tor
+accepts a quoted target was not tested, and nothing here depends on it.
 
-**The endpoint's handlers** become generic over the stream, as
-`write_bounded` already is. `read_head` and `close_gracefully` use no TCP
-call. `close_gracefully`'s reasoning is restated in §5.3.
+**The endpoint's handlers.** `read_head` becomes generic over
+`AsyncRead`, as `write_bounded` already is over `AsyncWrite`.
+`close_gracefully` stays on `TcpStream`: its drain exists for a TCP
+reset (§5.3), and the Unix connection shuts its write half down and
+drops until the pre-flight says the drain is owed there too.
+`shekyl-p-serve/src/serve.rs` is 1,230 lines. The bind, `ServeTarget`,
+and the send buffer set on each accepted socket (§5.2) go in a new
+`listen` module beside it. The HTTP exchange stays in `serve.rs`.
 
 **What a requester sees does not change.** The requester's end is a Tor
 stream. Which local transport Tor used to reach the endpoint is not
@@ -450,28 +467,25 @@ The host removes its socket when it stops. It never lists the directory
 and never removes a name it did not derive: the directory is shared with
 the account's other sockets.
 
-### 4.6 `SH-9` — PROPOSED: no fallback, and each failure named
+### 4.6 `SH-9` — PROPOSED: no fallback, and each failure keeps its layer
 
 A persona whose socket cannot be made does not start. There is no TCP
 attempt after a failed socket and no second directory tried.
 
-Each cause is its own variant of the host's start error, never folded
-into an existing one:
+The start does not mint a second refusal enum. Each layer already has
+one, and the host carries that one:
 
-| Cause | What the operator is told |
-| --- | --- |
-| The account has no runtime directory (FreeBSD run as a person; Linux with no session) | that there is none, and the ways forward the platform has, as `RT-O10` words them |
-| The directory is not this account's alone | which condition failed |
-| The path is past the system's limit | the path's length and the limit |
-| The directory's path holds a byte outside §4.1's set | which byte, and that the directory must be one without it |
-| A live socket answers at the path | that another host serves this persona |
-| Something that is not a stale socket is at the path | what it is |
-| The bind or the mode change failed | the system's error |
-| Tor refused the port line | Tor's reply |
+| When | The type the host carries | What the operator is told |
+| --- | --- | --- |
+| The account has no runtime directory (FreeBSD run as a person; Linux with no session) | one new `HostError` variant. Nothing has been built yet, so no existing refusal names it | that there is none, and the ways forward the platform has, as `RT-O10` words them |
+| The path does not fit the port line: too long for `sun_path`, or a byte outside §4.1's set | `PortLinePath`'s constructor error, one `HostError` variant. Length and character are the same decision | the constructor's reason: the length and the limit, or the byte |
+| The directory is not this account's alone; a live socket answers; something else is at the path; the bind or the mode change failed | one `HostError` variant carrying the socket crate's `OwnerSocketRefusal` (`Directory`, `Path(SocketRefusal)`, `Socket`). Those arms already exist and move with the helpers (§4.8) | the refusal's own text |
+| Tor refuses the port line | `DaemonTorPublishError`, which the supervisor already says on a failed `ADD_ONION` (`Said::NotPublished`). The socket is up; this is not a bind failure and not a `HostError` | Tor's status, as a publish failure |
 
-Whether any of these reaches a wallet code, and under which number, is
-settled in the build's pre-flight against the wallet contract as it then
-stands. Each that does gets its own code.
+Whether any start failure reaches a wallet code, and under which
+number, is settled in the build's pre-flight against the wallet
+contract as it then stands. A code reads the variant above, or the
+`OwnerSocketRefusal` arm inside it. It does not grow a parallel list.
 
 ### 4.7 `SH-10` — PROPOSED: only the host's own Tor, and how it gets in
 
@@ -481,25 +495,37 @@ that account, are all it needs: no group, no access list, no second
 account. This is what the measurement ran: Tor as the same account
 reached a 0600 socket in a 0700 directory on both systems.
 
-**Only that Tor.** The guarantee sits on the port line itself.
-`OnionPort`'s serve-target constructor takes a proof that only the
-managed arm of the control client's launch can mint, inside
-`shekyl-tor-control-client`, where both live. The existing witnesses do
-not give this: the supervisor's asker is built from a witness that any
-control actor can mint, an attached one included, and it hands out the
-raw actor (`shekyl-tor-supervisor/src/ephemeral/asker.rs:60`, `:67`), so
-anyone holding that actor could send a port line built from a public
-`OnionPort`. With the proof on the constructor, the raw actor cannot
-carry a serve target, and the loopback constructor stays open for the
-daemon's P2P onion. The attached variant, which only tests construct
-today, is not given a production caller here.
+**Only that Tor.** The publish already has one sender. The persona's
+`send_add` (`shekyl-tor-supervisor`, `driver/requests.rs`) asks on the
+incarnation's `ControlAsker`. The driver holds the target in `forward`.
+`Drive` starts with none; `Owner::forward` sets it when the host binds;
+every later publish of that driver reads it back. The slot's type is
+`Forward`: `Loopback(SocketAddr)` or `Unix(PortLinePath)`. `send_add`
+matches it. The loopback arm calls `add_onion` as a TCP onion does
+today, and `TargetNotLoopback` stays there. The unix arm is a send on
+the same asker, and the line is rendered in the control client from
+the path. `OnionPort` never carries that path. It is `Copy`, so a token
+checked while building one is gone once the value exists, and the value
+has nowhere to remember which actor it belongs to. A dead incarnation
+already fails the send: the actor answers `Unanswered::Gone`, and the
+new asker reads the same `forward`.
 
-**The proof is per incarnation.** A respawned Tor mints a new one, and
-one from a dead incarnation cannot publish. The host keeps holding its
-`ServeTarget` across a respawn and presents it again with the new
-incarnation's proof. **A respawn of Tor neither rebinds nor unlinks the
-socket**: the host owns the socket, not Tor, and what the supervisor
-keeps across a respawn is Tor's own (`ephemeral/spawn.rs:106`).
+The host keeps the `PortLinePath` for as long as it keeps the socket,
+which is what a new driver can be told. A respawn of the Tor the
+driver already has does not ask the host again. **A respawn neither
+rebinds nor unlinks the socket.** The host owns the socket, not Tor.
+What a spawn keeps across a respawn is Tor's directory and its guards
+(`RespawnKept`). The socket is not among them. The driver already
+holds the path.
+
+`ControlAsker::ask` still takes any `Command`, and `actor` still hands
+out the raw actor. That surface is how a refetch is asked, and this
+round does not seal it. It also cannot name this socket by itself: no
+public `OnionPort` is a Unix path, so a command built from the loopback
+constructor cannot carry the serve target. The attached launch, which
+only tests construct today, is not given a `forward`. Sealing `ask`
+against every `ADD_ONION` is a different change. A proof minted beside
+`OnionPort` would not have done it either (§9).
 
 A Tor under another account could not enter the directory, and widening
 the directory for it would reopen the local port §0.1 closes.
@@ -577,11 +603,15 @@ applies where the target is a Unix socket and is deleted there.
   it are restated with two terms on Unix.
 - **`close_gracefully`'s drain.** It exists because a TCP socket dropped
   with unread bytes sends a reset that discards the response still
-  queued. What a Unix stream socket's peer sees when the socket is
-  closed with unread bytes has not been measured here on any system, and
-  it decides how Tor ends the requester's stream. The drain stays as it
-  is. The build's pre-flight measures it on Linux, macOS and FreeBSD and
-  records the result beside the constant.
+  queued, and it stays a function of `TcpStream`. What a Unix stream
+  socket's peer sees when the socket is closed with unread bytes has
+  not been measured here on any system, and it decides how Tor ends the
+  requester's stream. Until that measurement, the Unix connection shuts
+  its write half down and drops: the TCP drain is not parameterized
+  onto a socket it was not written for. The build's pre-flight measures
+  the close on Linux, macOS and FreeBSD and records the result beside
+  the constant. A Unix peer that loses the response is what would put
+  the drain on that path too.
 - **"Closed with no HTTP bytes."** An incomplete head and an arrival
   over capacity are closed with nothing written. Unchanged: it is the
   endpoint's own behaviour and uses no TCP call.
@@ -692,6 +722,7 @@ All ruled by Rick on 2026-12-23, on the pull request.
 | TCP as a fallback when the socket cannot be made | REJECTED (ruled, §0.2 item 4) | a host that silently serves over the faulty and open transport is worse than one that says why it did not start | not reopened by this round |
 | A Tor the host did not launch | REJECTED (ruled, §0.2 item 9) | §4.7 | §4.7's criterion |
 | The socket under the data home | REJECTED | §4.3: the path's length is then the operator's | a system's socket path limit is lifted on every supported system |
+| An incarnation proof on `OnionPort`'s constructor | REJECTED | a `Copy` line has nowhere to keep the token, and the incarnation is already the asker `send_add` holds (§4.7) | a production caller other than that asker can ask `ADD_ONION` for this socket |
 
 ---
 
@@ -716,12 +747,14 @@ All ruled by Rick on 2026-12-23, on the pull request.
    - the service directories named in `STAKING_SERVICE.md` and held to
      §4.3's bound and its characters.
 3. One pull request for the cutover, because the producer and its callers
-   move together: `ServeTarget` and the endpoint's Unix listener in
-   `shekyl-p-serve`; `OnionPort`'s second constructor and the registry
-   row; the supervisor's and `shekyl-p-host`'s start path and failures;
-   the launched-Tor value; every caller of the endpoint's address
-   (below); the tests of §5.4; invariant 4's comments reworded for the
-   new target.
+   move together: `ServeTarget` and the Unix listener in `shekyl-p-serve`'s
+   new `listen` module; `PortLinePath` beside the renderer; `Owner::forward`
+   and `send_add`; `read_head` over `AsyncRead`; the host's three start
+   variants (§4.6); every caller of the endpoint's address (below); the
+   tests of §5.4; invariant 4's comments reworded for the new target.
+   `close_gracefully` stays on `TcpStream` unless step 2's close
+   measurement puts the drain on the Unix path. `OnionPort::loopback` and
+   `TargetNotLoopback` stay for a TCP onion.
 
 **Callers of the endpoint's address**, all of which change in step 3:
 `shekyl-p-host/src/host.rs` (the one production use) and its `serve_addr`
