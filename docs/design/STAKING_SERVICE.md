@@ -764,8 +764,9 @@ its own status.
   to the exit keys, as STS-Q4 rules for a plan with no bond; the wallet
   rederives the persona's keys and drains the pair itself, as built,
   which keeps a second way to spend persona coins in the wallet. No walk
-  slashes a real persona today; a regtest that does belongs with slice 6
-  of §8.
+  slashes a real persona today. A regtest that does is the staking
+  service lane's to write (Rick, 2026-12-23: the persona serve lane is
+  this lane), with slice 6 of §8.
 
 ## 6. Where the Round 1 brief and the code disagree
 
