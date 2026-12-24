@@ -66,6 +66,45 @@ fn three_lines_and_three_relays_name_the_clock_and_hold_it() {
     );
 }
 
+/// **Said when it clears** (Rick, 2026-12-24: the clock is one cause in
+/// the slot, and the posture says when the cause ends). The certificates'
+/// clock stands until Tor runs. Reaching Running clears it, and the route
+/// install the driver answers that publish with, in the same turn
+/// (`publish_route`; `HostAbsent` has no producer), says the posture
+/// without it: one announcement at once, and the line no longer names the
+/// clock. Leaving the clock named past Running, or a route install that
+/// does not speak, fails this.
+#[test]
+fn the_certificates_clock_is_said_when_tor_runs() {
+    let (mut core, _) = Core::start(policy(), 0);
+    core.on(Input::accepted(), 0);
+    core.on(Input::Spawned, 0);
+    super::replied(&mut core, 0);
+    super::replied(&mut core, 0);
+    for _ in 0..3 {
+        core.on(Input::CertificateOutOfDate, secs(1));
+    }
+    for n in 1..=3 {
+        closed(&mut core, n, secs(2));
+    }
+    assert_eq!(core.status().cause, Cause::CertificatesOutOfDate);
+    core.on(
+        Input::DirectorySample {
+            progress: Some(100),
+            socks: Some(super::socks()),
+            read: None,
+        },
+        secs(3),
+    );
+    super::replied(&mut core, secs(3));
+    core.on(Input::BootstrapComplete, secs(4));
+    assert_eq!(core.status().cause, Cause::None, "Running clears the cause");
+    let installed = core.on(Input::RouteInstalled, secs(4));
+    assert_eq!(super::announces(&installed), 1, "the clear is said at once");
+    let text = said(&core);
+    assert!(!text.contains("date or time"), "{text}");
+}
+
 /// One hostile relay presenting an expired certificate is one relay,
 /// however often it repeats; two lines are not three. Either leaves the
 /// blocked link's wording, which names the clock first. Counting lines

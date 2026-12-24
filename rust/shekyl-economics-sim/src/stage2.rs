@@ -954,8 +954,11 @@ pub struct A4CandidateResult {
 /// A4 measurements for one scenario.
 #[derive(Debug, Clone, Serialize)]
 pub struct A4ScenarioResult {
+    /// Preserve an explicit missing response for an unpriced scenario.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unavailable: Option<&'static str>,
     /// One priced history per distinct worst year across the candidate grid.
-    pub response_markets: Vec<crate::market_year::MarketYear>,
+    pub response_markets: Vec<crate::market_year::AnnualMarket>,
     pub annual_carry_sensitivity: Option<f64>,
     pub scenario: String,
     pub flat25: A4CandidateResult,
@@ -1114,22 +1117,26 @@ fn a4_stuffing_report(
             wd,
             whz,
         )?;
-        let response_markets = scenario
+        let response_markets: Vec<_> = scenario
             .markets
             .iter()
             .filter(|market| {
                 candidates.iter().any(|c| {
                     c.worst_decomp
                         .as_ref()
-                        .is_some_and(|d| d.response_year == market.year)
+                        .is_some_and(|d| d.response_year == market.snapshot.year)
                 })
             })
             .cloned()
+            .map(crate::market_year::AnnualMarket::new)
             .collect();
         if let Some(d) = worst_real.worst_decomp {
             decomp_rows.push((scenario.name.clone(), d));
         }
         results.push(A4ScenarioResult {
+            unavailable: response_markets
+                .is_empty()
+                .then_some("no priced response market or positive increment"),
             response_markets,
             annual_carry_sensitivity: sensitivity,
             scenario: scenario.name.clone(),

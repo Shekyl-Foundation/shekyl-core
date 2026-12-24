@@ -485,6 +485,12 @@ fn a_refused_direct_connect_names_the_address() {
         .bind(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)))
         .expect("bind");
     let port = refusing.local_addr().expect("addr").port();
+    // macOS answers a dial to a bound socket that is not listening with
+    // nothing at all, and the dial times out (measured on macOS 27: no
+    // answer in 6 s). It refuses a port nothing holds at once, so there
+    // the socket is closed before the dial, and a parallel test could take
+    // the port in between. Linux and Windows keep the port held.
+    let held = (!cfg!(target_os = "macos")).then_some(refusing);
     listener.dial(
         NetworkAddress::Ipv4 {
             ip: Ipv4Addr::LOCALHOST,
@@ -504,7 +510,7 @@ fn a_refused_direct_connect_names_the_address() {
         );
         std::thread::sleep(Duration::from_millis(5));
     }
-    drop(refusing);
+    drop(held);
     listener.shutdown();
     drop(engine);
 }
