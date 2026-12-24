@@ -418,6 +418,25 @@ class Gates(Base):
         fx.tunnel_missing.add((second, 1))
         self.assertTrue(any("tunnel 1's CPU" in why for why in self.void_of(fx)))
 
+    def test_a_driver_behind_its_schedule_voids_the_step(self):
+        """One request of a read window called `connect` 21 ms after its
+        scheduled time; 20 ms is not late."""
+        for behind_ms, void in ((20, False), (21, True)):
+            with self.subTest(behind_ms=behind_ms):
+                fx = complete(self.root)
+                path = os.path.join(self.root, "S", "50.tsv")
+                with open(path, encoding="utf-8") as f:
+                    rows = f.read().split("\n")
+                at = next(i for i, row in enumerate(rows) if "\tread\t" in row)
+                cells = rows[at].split("\t")
+                cells[4] = str(int(cells[3]) + behind_ms * MS)
+                rows[at] = "\t".join(cells)
+                with open(path, "w", encoding="utf-8") as f:
+                    f.write("\n".join(rows))
+                fx.finish()
+                found, _, _ = self.judged()
+                self.assertEqual(any("behind their schedule" in why for why in found), void)
+
     def test_the_driver_out_of_descriptors_voids_the_run(self):
         fx = complete(self.root)
         path = os.path.join(self.root, "burst", "warm_16_3.tsv")

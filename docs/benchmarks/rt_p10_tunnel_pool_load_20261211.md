@@ -1,9 +1,9 @@
 # `RT-P10`: the tunnel's pool under load, against the floor device. Registration of 2026-12-11
 
-**State of this record: run on 2026-12-24 at `531dbe7b40`, the commit
-carrying the 2026-12-24 amendment; results are entered below. Two earlier
-floor runs were read, at `31270a1f6f` and `d5dcc8923a`, each before an
-amendment below, and are not attempts of this run.** Results are added
+**State of this record: the handshake cell's result is entered (2026-12-24,
+at `531dbe7b40`). The load series run with it is set aside for a fault in
+the load driver, and the run registered after it, at the end of this
+record, has no result entered yet.** Results are added
 under "Results"; "Registered before the run" is not edited afterwards. An
 amendment made before any registered result is read is dated and says
 what changed.
@@ -647,13 +647,40 @@ at 25, 50, 100 and 200 under the raised cap, descriptors at most 59, 84,
 135 and 222, and 1,556 and 276 kB with at most 60 and 61 descriptors
 under the default cap; every probe answered.
 
-- **Memory.** 200 held strangers cost the daemon at most 4.8 MB, about
-  24 kB each, on a resident size of 281 MB.
-- **Descriptors.** The daemon holds about 35 with no stranger, and one
-  more for each connection it has accepted: 209 to 222 at N = 200.
+- **Memory.** The raised pass runs N = 25, 50, 100 and 200 one after
+  another on one daemon, and the daemon does not give the memory back
+  between them: the size before each step is higher than before the last.
+  So the cost of 200 strangers is read from the first step's "before" to
+  the last step's maximum: 7,420 kB in attempt 2 (278,892 to 286,312) and
+  6,332 kB in attempt 1, which is 32 to 37 kB for each stranger held. A
+  single step's own growth reads lower at large N (24 kB each at 200) and
+  higher at small N (70 kB each at 25, where the first strangers also
+  pay for what the daemon allocates once). The daemon's resident size is
+  about 280 MB throughout.
+- **Descriptors.** The daemon holds about 35 with no stranger, and the
+  most it held was 209 (attempt 2) and 222 (attempt 1) at N = 200. That
+  is fewer than 35 plus the strangers the driver held, so not every
+  held connection was open at the daemon at once: a stranger that sends
+  nothing whole is closed at `MESSAGE1_DEADLINE` and dials again. One
+  descriptor for each connection the daemon has accepted is the bound.
 - **The shipped cap.** At the default 25 the daemon's descriptors stop at
-  61 with 50 strangers dialing, and the enrolled client, which held its
-  session before they came, is answered throughout.
+  61 with 50 strangers dialing.
+- **What the probe shows.** The enrolled client held its session before
+  the strangers came and was answered throughout, 60 of 60, at every N
+  under both caps. The step does not show a new enrolled client
+  connecting while strangers fill the cap: the probe rides the session
+  the tunnel already holds.
+
+### Beyond the lines
+
+- **One-second connects above 250 requests a second.** A few requests
+  waited one second in `connect` to the tunnel and were then answered in
+  the usual few milliseconds: 27 of 60,000 at S 1000/s and 16 of 30,000
+  at L 500/s in attempt 2, none at 250/s or below. One second is the
+  kernel's retry of a connection its listen queue did not take. Each
+  such group follows a batch the load driver sent late (below), so it
+  measures the driver's burst against the tunnel's listen queue, not a
+  steady 500 requests a second.
 
 ### What follows
 
@@ -662,3 +689,45 @@ under the default cap; every probe answered.
 - `rpc-connections-max` (`RT-O9.4`, `INPUT_GRAMMAR.md` IG-Q12) is derived
   from the stranger step's figures in its own change, once the memory
   share is ruled.
+
+## The driver's fault, and the run registered after it (2026-12-24)
+
+**The load series above was not a steady load, in either attempt.** The
+load driver wrote each request's row to its file from a thread of the
+runtime it runs its timers and sockets on. A write to the disk stops that
+thread for as long as the disk takes, and the schedule waits with it; the
+requests then owed go out together. In every step from 50 requests a
+second up, in both attempts, the driver called `connect` for some
+requests more than 20 ms after their scheduled time, the most 300 ms at a
+one-key step and one second at a two-key step. The steps at 20 a second
+and below were never more than 5.1 ms late.
+
+Shown on the client host against a stub that answers at once
+([`driver_schedule/summary.md`](rt_p10_tunnel_pool_load_20261224_captures/driver_schedule/summary.md)):
+at 100 requests a second the driver was up to 122 ms late in each of four
+trials with its rows on the disk, and never more than 4.1 ms late in four
+trials with its rows in memory.
+
+So the sessions line 3 counted were opened for the driver's own bursts,
+and the one-second connects are those bursts against the tunnel's listen
+queue. The lines that passed were read from the same load and are not a
+result either: the load series of both attempts is set aside, with the
+stranger step that ran on the same driver. The handshake cell does not
+use the driver and stands.
+
+**Amended 2026-12-24, after the results above were read.** What changes:
+- *The instrument.* A row is queued to a thread that does nothing but
+  write rows; the driver and the forwarder, which is the same program,
+  both use it. With it the driver's most was 4.8 ms behind its schedule
+  over 342,000 requests at 50 to 1,000 a second, rows on the disk.
+- *A gate.* A one-key or two-key step at or below 500 requests a second
+  is void if the driver called `connect` for any request of its read
+  window more than 20 ms after its scheduled time. The summary checks it,
+  and read by the amended summary both attempts above are void at every
+  such step from 50 a second up.
+- *The subject* is the commit carrying this amendment. The handshake cell
+  is not run again: no file its harness builds has changed, and one
+  session open is read from its 2,418.3 µs.
+- *The run.* A dry run, then at most two registered attempts, on the same
+  floor device and client host, under the lines, statistics, gates and
+  layout registered above, unchanged but for the gate.

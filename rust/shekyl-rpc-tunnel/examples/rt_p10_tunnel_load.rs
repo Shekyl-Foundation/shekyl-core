@@ -204,26 +204,75 @@ impl Options {
 }
 
 /// A file of rows, each flushed as it is written, so a killed command
-/// keeps every row it wrote.
+/// keeps every row its writer reached.
+///
+/// A thread of its own does the writing. A row written on a runtime
+/// thread stops that thread for as long as the disk takes, and with it the
+/// timers and sockets the thread was driving: on a build VM that held the
+/// load's schedule for up to 0.3 s at a time, and the requests it then
+/// sent together opened sessions a steady load would not have
+/// (`rt_p10_tunnel_pool_load_20261211.md`, the results of 2026-12-24).
+/// [`Rows::line`] only queues the row.
 #[derive(Clone)]
-struct Rows(Arc<Mutex<BufWriter<File>>>);
+struct Rows {
+    lines: std::sync::mpsc::Sender<String>,
+    writer: Arc<Mutex<Option<Writer>>>,
+}
+
+/// The thread that writes a file's rows, and what it ends with.
+type Writer = std::thread::JoinHandle<Result<(), String>>;
 
 impl Rows {
     fn create(path: &str) -> Result<Self, String> {
         let file = File::create(path).map_err(|e| format!("{path}: {e}"))?;
-        Ok(Self(Arc::new(Mutex::new(BufWriter::new(file)))))
+        let (lines, queued) = std::sync::mpsc::channel::<String>();
+        let writer = std::thread::spawn(move || {
+            let mut out = BufWriter::new(file);
+            for line in queued {
+                writeln!(out, "{line}")
+                    .and_then(|()| out.flush())
+                    .map_err(|e| format!("a row: {e}"))?;
+            }
+            Ok(())
+        });
+        Ok(Self {
+            lines,
+            writer: Arc::new(Mutex::new(Some(writer))),
+        })
     }
 
+    /// Queues one row. It fails once the writer has: with the writer's
+    /// error the first time, and as a closed file after that.
     fn line(&self, line: &str) -> Result<(), String> {
-        let mut out = self
-            .0
+        if self.lines.send(line.to_owned()).is_ok() {
+            return Ok(());
+        }
+        Self::ended(&self.writer).and(Err(CLOSED.to_owned()))
+    }
+
+    /// Waits until every queued row is in the file. Called when every other
+    /// handle has gone: the writer ends when the last sender does.
+    fn finish(self) -> Result<(), String> {
+        let Self { lines, writer } = self;
+        drop(lines);
+        Self::ended(&writer)
+    }
+
+    /// The writer's own result, once it has ended. It is given once.
+    fn ended(writer: &Mutex<Option<Writer>>) -> Result<(), String> {
+        let handle = writer
             .lock()
-            .map_err(|_| "a writer panicked holding the rows".to_owned())?;
-        writeln!(out, "{line}")
-            .and_then(|()| out.flush())
-            .map_err(|e| format!("a row: {e}"))
+            .map_err(|_| "a thread panicked holding the rows' writer".to_owned())?
+            .take()
+            .ok_or(CLOSED)?;
+        handle
+            .join()
+            .map_err(|_| "the rows' writer panicked".to_owned())?
     }
 }
+
+/// What a row is told once its file's writer has ended.
+const CLOSED: &str = "the rows' file is closed";
 
 /// Nanoseconds on the Unix epoch.
 fn epoch_ns() -> u128 {
@@ -848,7 +897,7 @@ async fn load(options: &Options) -> Result<(), String> {
     for task in tasks {
         task.await.map_err(|e| format!("a request's task: {e}"))??;
     }
-    Ok(())
+    rows.finish()
 }
 
 // ---------------------------------------------------------------- burst
@@ -885,7 +934,7 @@ async fn burst(options: &Options) -> Result<(), String> {
     for task in tasks {
         task.await.map_err(|e| format!("a request's task: {e}"))??;
     }
-    Ok(())
+    rows.finish()
 }
 
 // ---------------------------------------------------------------- strangers
@@ -992,7 +1041,7 @@ async fn strangers(options: &Options) -> Result<(), String> {
     for holder in holders {
         holder.abort();
     }
-    Ok(())
+    rows.finish()
 }
 
 #[cfg(test)]

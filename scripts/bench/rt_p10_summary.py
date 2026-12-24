@@ -33,6 +33,13 @@ KNEE_SHARE = 0.95
 CAPACITY_MARGIN = 0.10
 # Line 1 counts only below this busy share of the client host, per second.
 SATURATION_PERMILLE = 800
+# A step the lines read is void if the driver called `connect` for a request
+# of its read window more than this long after the request's scheduled time
+# (the amendment of 2026-12-24 after the results). A driver that falls behind
+# sends what it owes together, and the pool then meets a burst the step did
+# not offer. With its rows written off the runtime the driver's most was
+# 4.8 ms over 342,000 requests at 50 to 1,000 a second.
+LATE_NS = 20_000_000
 # Line 3: a churn cycle's reopen cost, as a share of one daemon core.
 CHURN_COST_SHARE = 0.01
 # The rate a series reads as its knee when no step reaches one: the two-key
@@ -163,6 +170,7 @@ def read_tsv(path, columns, stamps=("start",)):
 class Request:
     phase: str
     tunnel: int
+    scheduled: int
     connect_call: int
     last_byte: int | None  # None when no byte of an answer came
     outcome: str
@@ -182,6 +190,7 @@ def load_requests(path, counts):
         request = Request(
             phase=row["phase"],
             tunnel=parse_int(row["tunnel"], where),
+            scheduled=parse_int(row["scheduled_ns"], where),
             connect_call=parse_int(row["connect_call_ns"], where),
             last_byte=None if last == "-" else parse_int(last, where),
             outcome=row["outcome"],
@@ -517,6 +526,13 @@ def gate(run, step):
         void.append("the driver ran out of descriptors")
     if step.rate == 1 and any(r.outcome != "ok" for r in step.read()):
         void.append("a request at 1/s did not end ok")
+    if step.rate <= NO_KNEE:
+        late = [r.connect_call - r.scheduled for r in step.read()
+                if r.connect_call - r.scheduled > LATE_NS]
+        if late:
+            void.append(f"the driver sent {len(late)} of its read window's requests more "
+                        f"than {ms(LATE_NS)} ms behind their schedule, the most "
+                        f"{ms(max(late))} ms")
     end = step.start + (step.shape.warmup_s + step.shape.read_s) * NS_PER_S
     for tunnel in sorted({r.tunnel for r in step.requests if r.outcome == "ok"}):
         if not opens_between(run.forwarders[tunnel].opens, 0, end):
