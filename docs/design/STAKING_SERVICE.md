@@ -537,8 +537,10 @@ holds both, so a directory that breaks either does not compile.
 | macOS | `/var/db/shekyl-staking-run` | 26 | 69 | the installer, at a path that outlasts a reboot |
 | FreeBSD | `/var/run/shekyl-staking` | 23 | 66 | the rc.d script |
 
-Windows has no directory to name: its serve target is not a Unix socket
-(`SERVE_TARGET_SOCKET.md` §4.2). Two things this table does not settle.
+The macOS directory is not cleared at boot, so a start can find a socket
+file a stopped service left; the stale-socket rule covers it
+(`SERVE_TARGET_SOCKET.md` §4.5). Windows has no directory to name: its
+serve target is not a Unix socket (`SERVE_TARGET_SOCKET.md` §4.2). Two things this table does not settle.
 The stem `shekyl-staking` stands for the service's name, which is
 STS-Q11's to rule, and the directories follow it. And STS-Q5 names
 Linux, macOS and Windows: the FreeBSD row is the path the service would
