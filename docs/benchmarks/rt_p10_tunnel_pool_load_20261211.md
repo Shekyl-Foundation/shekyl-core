@@ -1,8 +1,9 @@
 # `RT-P10`: the tunnel's pool under load, against the floor device. Registration of 2026-12-11
 
 **State of this record: registered; two floor runs were read, at
-`31270a1f6f` and `d5dcc8923a`, each before an amendment below; no result
-is entered.** Results are added
+`31270a1f6f` and `d5dcc8923a`, each before an amendment below; a fresh run
+at the commit carrying the 2026-12-24 amendment is the registered one; no
+result is entered.** Results are added
 under "Results"; "Registered before the run" is not edited afterwards. An
 amendment made before any registered result is read is dated and says
 what changed.
@@ -77,6 +78,34 @@ verdict on every line. Neither of its arms reached a knee, so its lines 3
 and 4 now leave out the 1000/s step, which opened no session and failed no
 request. That run wrote no `# ramp`, so for that reading one
 was placed 10 s before each stranger step's start (5 s in the dry run).*
+
+*Amended 2026-12-24, before any result is entered (Rick, 2026-12-24: run
+it fresh at current `dev`, on the v2 channel). What changes:*
+- *The subject is the commit carrying this amendment. Since the
+  registration the channel's prologue became `shekyl/rpc-channel-v2`, and
+  a node sends a progress record once a call has run `PROGRESS_INTERVAL`
+  (30 s) with no answer begun (`RPC_CHANNEL.md` `RT-O38`). The instrument
+  and the summary are unchanged. A progress record is a third thing the
+  node writes, beside an answer and a close. It comes after the tunnel's
+  record is whole, so no stamp the forwarder takes moves. The consumer's
+  timeout is also 30 s, counted from its connect, so a request whose call
+  lasts that long ends `timeout`, and line 4 allows none at or below the
+  knee.*
+- *The earlier two floor runs are not attempts of this run. At most two
+  registered attempts are made from here, after a dry run.*
+- *The floor device is a fleet Raspberry Pi 4 Model B (8 GB), which runs
+  no standing testnet daemon. Every Pi 4 in the fleet is a floor device
+  (Rick, 2026-12-23), and the results name which one by its model, memory
+  and kernel. So steps 2 and 4 of the order on the claim fall away, and
+  the handshake cell runs on a device that is otherwise idle. The
+  2026-10-20 capture ran beside a testnet daemon. An idle device reads no
+  higher than a busy one, so a figure at or below the constant here shows
+  the pinned compiler did not raise the cost, and does not repeat the
+  2026-10-20 reading beside a running node. The results say so beside the
+  figure.*
+- *The floor device has no `chronyc`; its clock offset is read with
+  `timedatectl timesync-status`, which the run script already falls back
+  to.*
 
 **Subject.** `shekyl-rpc-tunnel` and `shekyld` at the commit carrying this
 registration, which includes #1800 (the tunnel takes a place before it
