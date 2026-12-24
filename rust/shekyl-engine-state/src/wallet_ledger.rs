@@ -187,7 +187,12 @@ use crate::{
 /// `32` (2026-12-23): that state carries where the send returns
 /// (`SEND_JOURNAL_BLOCK_VERSION` 10). A version-30 wallet file is refused
 /// and restored from its seed; pre-genesis does not migrate it.
-pub const WALLET_LEDGER_FORMAT_VERSION: u32 = 32;
+///
+/// `33` (2026-12-24): each stopped slot of the staking block carries the
+/// tip its serving ended at (`STAKING_BLOCK_VERSION` 4), which the exit
+/// waits `L + W₂` blocks past. A version-32 wallet file is refused and
+/// restored from its seed; pre-genesis does not migrate it.
+pub const WALLET_LEDGER_FORMAT_VERSION: u32 = 33;
 
 /// The `.wallet`-side ledger bundle: the six typed blocks + a
 /// bundle-level `format_version`.

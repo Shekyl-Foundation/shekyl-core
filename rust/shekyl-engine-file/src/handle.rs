@@ -1568,7 +1568,7 @@ mod tests {
     /// slot, to tell two saves apart on disk.
     fn ledger_with_stopped_slot(slot: u32) -> WalletLedger {
         let mut ledger = WalletLedger::empty();
-        ledger.staking.stopped_slots.insert(slot);
+        ledger.staking.record_stop(slot);
         ledger
     }
 
