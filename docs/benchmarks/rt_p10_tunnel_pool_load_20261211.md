@@ -679,15 +679,32 @@ second.
 | 25 (default) | 25 | 21 | 24 | 279,532 | 280,512 | 980 | 61 | 60 of 60 |
 | 25 (default) | 50 | 45 | 47 | 280,384 | 280,804 | 420 | 61 | 60 of 60 |
 
+- **What the daemon held.** A stranger the daemon closes is dialed again
+  at once, as registered, and the driver counted 4,000 to 9,000 redials a
+  second in every step (262,981 by the end of the raised N = 25 step,
+  442,912 at N = 200, 583,741 at the default cap's N = 50). The silent
+  half and the partial quarter cannot account for that, since the daemon
+  gives each up to `MESSAGE1_DEADLINE` (4 s); it is the quarter that send
+  a whole message 1 of garbage, refused as soon as it is read. So the
+  figures below are the cost of N connections open at once with a quarter
+  of them turning over at that rate, not of N quiet ones.
 - **Memory.** The daemon does not give the memory back between the
   raised pass's steps: its size before each step is higher than before
   the last, and five seconds after the 200 strangers had gone it was
   284,720 kB. So the cost of 200 strangers is read from the first step's
   "before" to the last step's maximum: 6,368 kB, which is 32 kB for each
-  stranger. A single step's own growth reads lower at large N (18 kB each
-  at 200) and higher at small N (58 kB each at 25 under the raised cap,
-  39 kB each under the default, where the first strangers also pay for
-  what the daemon allocates once). The daemon's resident size is about
+  stranger. That is an upper reading, because each pass's first "before"
+  is a daemon two seconds old. The run starts the pass's daemon and its
+  strangers back to back, and the sampler shows that daemon still filling
+  (279,016 kB in the second before the ramp, 279,528 kB in the ramp's
+  first second); the load series' daemon grew 750 kB in its first two
+  minutes on one request a second. So a first step's growth, 1,456 kB
+  under the raised cap and 980 kB under the default, is the daemon's own
+  start and its 25 strangers together, and the run does not separate
+  them. Read from baselines that had settled, the later steps give
+  18 to 22 kB each (884 kB for 50, 2,176 kB for 100, 3,556 kB for 200),
+  and N = 25 to N = 200 together give 4,928 kB. The cost of a held
+  stranger is between 18 and 32 kB. The daemon's resident size is about
   280 MB throughout.
 - **Descriptors.** The daemon holds 36 with no stranger. The most it held
   was 235 at N = 200, which is 36 and 199: all but one of the 200 were
