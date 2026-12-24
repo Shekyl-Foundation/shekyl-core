@@ -20,7 +20,7 @@ use tokio::io::{AsyncWrite, AsyncWriteExt};
 
 use crate::gate::{HeldGrant, LinkGate};
 use crate::queue::ByteQueue;
-use crate::read::{read_granted, ReadStop, ReadyRead};
+use crate::read::{read_socket, ReadyRead, SocketStop};
 use crate::session::InboundEnd;
 use crate::stall::WriteStall;
 
@@ -291,21 +291,10 @@ where
     let mut buf = [0u8; READ_CHUNK_BYTES];
     let stamp = gate.byte_stamp(LinkDirection::Down, conn);
     loop {
-        let mut cancel = std::pin::pin!(std::future::pending::<()>());
-        let n = match read_granted(
-            read,
-            &mut buf,
-            gate,
-            conn,
-            MessageClass::Session,
-            &mut cancel,
-        )
-        .await
-        {
+        let n = match read_socket(read, &mut buf, gate, conn, MessageClass::Session).await {
             Ok(n) => n,
-            Err(ReadStop::Cancel(())) => return CloseCause::new(CloseKind::LocalClose),
-            Err(ReadStop::Eof) => return CloseCause::new(CloseKind::PeerClosed),
-            Err(ReadStop::Failed) => return CloseCause::new(CloseKind::IoError),
+            Err(SocketStop::Eof) => return CloseCause::new(CloseKind::PeerClosed),
+            Err(SocketStop::Failed) => return CloseCause::new(CloseKind::IoError),
         };
         stamp.store();
         gate.record_message(LinkDirection::Down, conn);
