@@ -5,7 +5,8 @@
 
 //! The release's registered exit outputs (`STAKING_SERVICE.md` STS-Q12, §7).
 //!
-//! A persona's bond post registers one 32-byte hash, [`ExitOutputsHash`], and
+//! A persona's bond post registers one 32-byte hash, [`ExitOutputsHash`] (the
+//! word is `shekyl-types`', so the record and the post can carry it), and
 //! the release that returns the bond must carry two outputs that hash to it.
 //! The wallet computes the hash ahead, from the slot's exit keys and the
 //! release's transaction key ([`release_outputs_ahead`]); a verifier computes
@@ -37,6 +38,7 @@
 
 use shekyl_network::envelope::IdDomain;
 use shekyl_network::NetworkId;
+use shekyl_types::ExitOutputsHash;
 
 use crate::archival_p::ExitDestination;
 use crate::kem::ML_KEM_768_CT_LEN;
@@ -119,28 +121,6 @@ impl std::fmt::Debug for AmountFreeOutput {
     }
 }
 
-/// The hash a bond post registers for its release's two outputs
-/// ([`exit_outputs_hash`]). Public data.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub struct ExitOutputsHash([u8; 32]);
-
-impl ExitOutputsHash {
-    /// The length of the hash.
-    pub const LEN: usize = 32;
-
-    /// The hash a record or a bond post carries.
-    #[must_use]
-    pub const fn from_bytes(bytes: [u8; Self::LEN]) -> Self {
-        Self(bytes)
-    }
-
-    /// The hash's bytes.
-    #[must_use]
-    pub const fn as_bytes(&self) -> &[u8; Self::LEN] {
-        &self.0
-    }
-}
-
 /// The hash of a release's two outputs, in the order the transaction carries
 /// them. The one function: the wallet hashes what it built ahead, a verifier
 /// what the release carries, and a release is the registered one when the
@@ -151,7 +131,7 @@ pub fn exit_outputs_hash(
     outputs: &[AmountFreeOutput; RELEASE_OUTPUTS],
 ) -> ExitOutputsHash {
     let [first, second] = outputs;
-    ExitOutputsHash(
+    ExitOutputsHash::from_bytes(
         RELEASE_EXIT_OUTPUTS
             .frame(network, [&first.encode(), &second.encode()])
             .into_bytes(),

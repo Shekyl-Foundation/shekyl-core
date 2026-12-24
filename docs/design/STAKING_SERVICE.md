@@ -884,7 +884,9 @@ published another leaf would return the bond to outputs the exit keys
 cannot spend; the wallet's scan marks such an output received and
 unspendable. The hash is `exit_outputs_hash` in `shekyl-crypto-pq`, one
 function over public bytes, bound to the chain's network id because the
-consensus crate holds that and never the network's name id.
+consensus crate holds that and never the network's name id. Its
+32-byte type, `ExitOutputsHash`, is `shekyl-types`', so that the bond
+record and the bond post can carry it.
 
 **At the handoff** the wallet derives the exit keys and the release's
 transaction key, builds the release's two outputs ahead of their amounts
