@@ -38,6 +38,14 @@
 //! the wallet's name, is tightened the same way; one that cannot be is
 //! logged and left, because the wallet never reads it.
 //!
+//! # A volume that keeps no modes
+//!
+//! A FAT or exFAT drive, and some network mounts, give every file the mode
+//! the mount chose and accept a change without making it. The wallet opens
+//! there, and says once an open that its files can be read as the volume is
+//! mounted. Refusing would keep a person with a wallet on a memory stick
+//! from their money for something no change to the file can fix.
+//!
 //! # What is never said
 //!
 //! A path. The error and the log name the file by its kind.
@@ -170,6 +178,8 @@ pub(crate) fn keep_family_private(base: &Path) -> Result<(), WalletFileError> {
         Some(parent) if !parent.as_os_str().is_empty() => parent,
         _ => Path::new("."),
     };
+    // Files whose volume keeps no modes: said once, not once a file.
+    let mut not_taken = 0_usize;
     for entry in std::fs::read_dir(folder)? {
         let entry = entry?;
         let Some(member) = member(base_name, &entry.file_name()) else {
@@ -192,6 +202,7 @@ pub(crate) fn keep_family_private(base: &Path) -> Result<(), WalletFileError> {
                 "a wallet file other accounts on this computer could read is now this \
                  account's alone; what it held may already have been read"
             ),
+            Ok(Kept::ModeNotTaken { .. }) => not_taken += 1,
             // A staged file its writer removed since the listing.
             Err(KeepError::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(cause) => match member {
@@ -204,6 +215,15 @@ pub(crate) fn keep_family_private(base: &Path) -> Result<(), WalletFileError> {
                 ),
             },
         }
+    }
+    if not_taken > 0 {
+        tracing::warn!(
+            files = not_taken,
+            "the wallet's files can be read by other accounts on this computer and would \
+             not take a change of mode: their volume keeps no file modes (a FAT or exFAT \
+             drive, some network drives), or they are marked unchangeable. Who can read \
+             them is set where the volume is mounted"
+        );
     }
     Ok(())
 }

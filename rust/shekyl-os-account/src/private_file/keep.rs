@@ -40,6 +40,16 @@ pub enum Kept {
         /// The permission bits it had.
         was: u32,
     },
+    /// Another account can still read it, and its mode is `mode`: the change
+    /// was accepted and did nothing, or was refused for a file this account
+    /// owns. The file's volume keeps no modes (FAT, exFAT, some network
+    /// mounts), where a file's mode is the mount's, or the file is marked
+    /// unchangeable. Nothing this account can do through the file changes
+    /// who reads it.
+    ModeNotTaken {
+        /// The permission bits it has.
+        mode: u32,
+    },
     /// This system keeps no mode on a file. Its protection is its folder's
     /// ([`Access::Private`](super::Access::Private) on Windows), and
     /// nothing was read or changed.
@@ -76,13 +86,18 @@ const PRIVATE_FILE: u32 = 0o600;
 /// The bits that let anyone but the owner in.
 #[cfg(unix)]
 const OTHERS: u32 = 0o077;
+/// A mode's permission bits.
+#[cfg(unix)]
+const PERMISSION_BITS: u32 = 0o7777;
 
 /// Make the file at `path` readable and writable by its owner alone, if it
 /// is not already.
 ///
 /// A file becomes mode `0600`. One that already gives no bit to its group
 /// or to others is left exactly as it is, a read-only `0400` included, and
-/// is not opened.
+/// is not opened. A file whose volume keeps no modes stays as the mount
+/// gives it, and the answer says so ([`Kept::ModeNotTaken`]): the mode is
+/// read back after the change, never assumed.
 ///
 /// A directory is refused, not changed: whether a directory another
 /// account could write is still to be trusted is its owner's rule to make,
@@ -131,19 +146,47 @@ pub fn keep_private(path: &Path) -> Result<Kept, KeepError> {
     if !meta.file_type().is_file() {
         return Err(KeepError::NotPlain);
     }
-    let was = meta.permissions().mode() & 0o7777;
+    let was = meta.permissions().mode() & PERMISSION_BITS;
     if was & OTHERS == 0 {
         return Ok(Kept::AlreadyPrivate);
     }
-    file.set_permissions(std::fs::Permissions::from_mode(PRIVATE_FILE))
-        .map_err(|error| {
-            if error.kind() == std::io::ErrorKind::PermissionDenied {
-                KeepError::OtherOwner
-            } else {
-                KeepError::Io(error)
-            }
-        })?;
-    Ok(Kept::Tightened { was })
+    // The mode is read again after the change: a volume that keeps no modes
+    // accepts the change and does nothing.
+    let changed = file
+        .set_permissions(std::fs::Permissions::from_mode(PRIVATE_FILE))
+        .and_then(|()| file.metadata())
+        .map(|after| after.permissions().mode() & PERMISSION_BITS);
+    let mine = std::os::unix::fs::MetadataExt::uid(&meta) == crate::effective_uid();
+    judge(was, mine, changed)
+}
+
+/// What a change of mode came to. `changed` is the mode read back after
+/// the change, or the error of the change or of that read; `mine` is
+/// whether this account owns the file.
+///
+/// Another account's file is named as that only when this account does not
+/// own it: a refusal for a file this account owns is the volume's or the
+/// file's own, and says nothing about an owner.
+#[cfg(unix)]
+fn judge(was: u32, mine: bool, changed: std::io::Result<u32>) -> Result<Kept, KeepError> {
+    use std::io::ErrorKind;
+    match changed {
+        Ok(now) if now & OTHERS == 0 => Ok(Kept::Tightened { was }),
+        Ok(now) => Ok(Kept::ModeNotTaken { mode: now }),
+        Err(error) if !mine && error.kind() == ErrorKind::PermissionDenied => {
+            Err(KeepError::OtherOwner)
+        }
+        Err(error)
+            if mine
+                && matches!(
+                    error.kind(),
+                    ErrorKind::PermissionDenied | ErrorKind::Unsupported
+                ) =>
+        {
+            Ok(Kept::ModeNotTaken { mode: was })
+        }
+        Err(error) => Err(KeepError::Io(error)),
+    }
 }
 
 /// On this system a private file's protection is its folder's, so there is
@@ -243,6 +286,46 @@ mod tests {
             .expect("mkfifo runs");
         assert!(made.success());
         assert!(matches!(keep_private(&pipe), Err(KeepError::NotPlain)));
+    }
+
+    /// The change's outcome, case by case. A volume that keeps no modes
+    /// accepts the change and does nothing (FAT, exFAT), so the mode read
+    /// back decides, never the change's own success. Red edit: answer
+    /// `Tightened` whenever the change succeeds, and the second case fails.
+    #[test]
+    fn the_mode_read_back_decides_what_the_change_came_to() {
+        use std::io::{Error, ErrorKind};
+        let denied = || Error::from(ErrorKind::PermissionDenied);
+        assert_eq!(
+            judge(0o664, true, Ok(0o600)).expect("kept"),
+            Kept::Tightened { was: 0o664 }
+        );
+        assert_eq!(
+            judge(0o755, true, Ok(0o755)).expect("kept"),
+            Kept::ModeNotTaken { mode: 0o755 }
+        );
+        // Refused for a file this account owns: the volume's refusal, or a
+        // file marked unchangeable. No other account is blamed.
+        assert_eq!(
+            judge(0o644, true, Err(denied())).expect("kept"),
+            Kept::ModeNotTaken { mode: 0o644 }
+        );
+        assert_eq!(
+            judge(0o644, true, Err(Error::from(ErrorKind::Unsupported))).expect("kept"),
+            Kept::ModeNotTaken { mode: 0o644 }
+        );
+        // Refused for a file another account owns.
+        assert!(matches!(
+            judge(0o644, false, Err(denied())),
+            Err(KeepError::OtherOwner)
+        ));
+        // Any other failure is the disk's, whoever owns the file.
+        for mine in [true, false] {
+            assert!(matches!(
+                judge(0o644, mine, Err(Error::other("the disk"))),
+                Err(KeepError::Io(_))
+            ));
+        }
     }
 
     /// A name with nothing under it is an I/O refusal, and no refusal's

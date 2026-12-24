@@ -87,6 +87,12 @@ and the sweep skips directories so it cannot hide that. On Windows nothing
 is changed: a wallet file's protection is its folder's inherited access
 list (Rick, 2026-11-18).
 
+A volume that keeps no modes (a FAT or exFAT drive, some network mounts)
+accepts a change of mode and does nothing. The mode is read back after the
+change, and where it did not take, the wallet opens and logs once that its
+files can be read as the volume is mounted: no change to the file can fix
+that, and refusing would lock a wallet on a memory stick.
+
 A link at one of the wallet's file names is refused, not followed. A
 wallet whose `.curvetree` or `.pstore` was moved elsewhere and linked back
 no longer opens until the file is put in the wallet's folder.
