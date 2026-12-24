@@ -3,7 +3,7 @@
 // All rights reserved.
 // BSD-3-Clause
 
-//! The established handle: an owner sends and closes, and a full queue ends the session.
+//! The established handle: an owner sends and closes, and a refusal closes nothing.
 
 use crate::common::{
     inbound_clearnet, kind, outbound_clearnet, reply, request_headers, txpool_complement, Event,

@@ -167,8 +167,11 @@ pub struct Wire {
     out: mpsc::UnboundedReceiver<Vec<u8>>,
     hold: Option<QueueHold>,
     writer: Option<JoinHandle<()>>,
-    /// Whether the far side takes no bytes ([`Self::stall`]).
-    stalled: Arc<(Mutex<bool>, Condvar)>,
+    /// How many more pieces the far side takes; `None` for all of them
+    /// ([`Self::stall`], [`Self::let_through`]).
+    credits: Arc<(Mutex<Option<usize>>, Condvar)>,
+    /// The session's queue, as its writer holds it.
+    queue: ByteQueue,
     reader: Reassembly,
     /// Each piece the session queued, by its length, in order: one push of
     /// the session is one entry.
@@ -214,15 +217,20 @@ impl Wire {
     pub fn open(id: SocketId, drain: bool) -> (Self, Session) {
         let ends = StreamEnds::open(crate::CONNECTOR_QUEUE);
         let (tx, out) = mpsc::unbounded_channel();
-        let stalled = Arc::new((Mutex::new(false), Condvar::new()));
+        let credits = Arc::new((Mutex::new(None), Condvar::new()));
         let writer = drain.then(|| {
             let queue: ByteQueue = ends.writer_queue.clone();
-            let stalled = Arc::clone(&stalled);
+            let credits = Arc::clone(&credits);
             thread::spawn(move || {
                 let flowing = || {
-                    let (stalled, moved) = &*stalled;
-                    let held = stalled.lock().expect("the stall");
-                    drop(moved.wait_while(held, |stalled| *stalled));
+                    let (credits, moved) = &*credits;
+                    let held = credits.lock().expect("the stall");
+                    let mut left = moved
+                        .wait_while(held, |left| *left == Some(0))
+                        .expect("the stall");
+                    if let Some(left) = left.as_mut() {
+                        *left -= 1;
+                    }
                 };
                 while let Ok(taken) = queue.pop_blocking() {
                     // A stalled far side holds the piece it was given: the
@@ -241,7 +249,8 @@ impl Wire {
                 out,
                 hold: Some(ends.hold),
                 writer,
-                stalled,
+                credits,
+                queue: ends.writer_queue.clone(),
                 reader: Reassembly::default(),
                 pushes: Vec::new(),
             },
@@ -256,9 +265,45 @@ impl Wire {
     /// # Panics
     /// The writer thread panicked.
     pub fn stall(&self, stalled: bool) {
-        let (held, moved) = &*self.stalled;
-        *held.lock().expect("the stall") = stalled;
+        let (left, moved) = &*self.credits;
+        *left.lock().expect("the stall") = stalled.then_some(0);
         moved.notify_all();
+    }
+
+    /// A stalled far side takes `pieces` more, then none: a link slower
+    /// than the session's pace, a piece at a time.
+    ///
+    /// # Panics
+    /// The writer thread panicked.
+    pub fn let_through(&self, pieces: usize) {
+        let (left, moved) = &*self.credits;
+        let mut left = left.lock().expect("the stall");
+        *left = Some(left.unwrap_or(0) + pieces);
+        drop(left);
+        moved.notify_all();
+    }
+
+    /// The far side's writer waits, or no longer waits, on this node's own
+    /// upload limiter, as a connector's writer says it does.
+    pub fn limit(&self, limited: bool) {
+        self.queue.set_limited(limited);
+    }
+
+    /// Every whole message in what the session has written so far,
+    /// without waiting.
+    ///
+    /// # Panics
+    /// The session wrote a cell a reader refuses.
+    pub fn read_now(&mut self) -> Vec<Heard> {
+        while let Ok(bytes) = self.out.try_recv() {
+            self.pushes.push(bytes.len());
+            self.reader.feed(&bytes);
+        }
+        let mut heard = Vec::new();
+        while let Some(message) = self.reader.next() {
+            heard.push(message);
+        }
+        heard
     }
 
     /// Push raw bytes toward the session, as a connector's reader would.

@@ -158,8 +158,10 @@ impl ByteQueue {
         self.inner.lock().expect("outbound").limited
     }
 
-    /// The writer began, or ended, a wait on the upload limiter.
-    pub(crate) fn set_limited(&self, limited: bool) {
+    /// The writer began, or ended, a wait on the upload limiter. The
+    /// writer's own call; a harness that stands in for a writer makes it
+    /// too.
+    pub fn set_limited(&self, limited: bool) {
         let mut inner = self.inner.lock().expect("outbound");
         if inner.limited != limited {
             inner.limited = limited;
