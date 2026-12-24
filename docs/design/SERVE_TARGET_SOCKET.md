@@ -3,13 +3,13 @@
 **Status:** OPEN, Round 0 (rule 126) — PROPOSED 2026-12-24. Rick ruled
 the round's frame on 2026-12-23 (§0.2) and its five questions on
 2026-12-23, on the pull request (§8): `SH-Q1`(a), `SH-Q3`, `SH-Q4` and
-`SH-Q5` are RULED. `SH-Q2`'s four Windows measurements are in
-(2026-12-24, §4.2): the two on room hold, and the pinned Windows Tor
-does not connect to a Unix socket, so no fetch arrives. Under the ruling
-that result goes back to Rick before anything is chosen for Windows;
-`SH-Q2`'s outcome and `SH-Q1`(b) are OPEN. `SH-4` to `SH-13`
-are proposed and not ruled. Nothing is built, and nothing is built until
-the pre-flight's results are in (Rick, 2026-12-23).
+`SH-Q5` are RULED. `SH-Q2` and `SH-Q1`(b) are RULED on the Windows
+measurements (Rick, 2026-12-24, §4.2): Windows stays on TCP loopback,
+its host serves only the Tor it launched (`SH-14`), and Windows serving
+is held until requester progress is built, which is a round of its own.
+The Unix-side build is authorized (Rick, 2026-12-24): the new socket
+crate, then the rest of the pre-flight, as `SH-4` to `SH-13` propose
+it. It does not wait for Windows. Nothing is built yet.
 
 **Decision authority:** this document proposes; Rick rules.
 
@@ -47,8 +47,8 @@ a second.
 
 **Windows measured worse, after the frame was ruled.** The same probe on
 Windows 11 went 213.8 seconds without room, and once found none after
-the peer had read 1,500,000 bytes. §4.2 and `SH-Q2` carry what that does
-to "Windows stays on TCP loopback".
+the peer had read 1,500,000 bytes. §4.2 and `SH-Q2` carry what follows
+from that for Windows.
 
 The fault is not macOS's alone. The endpoint's own comment records the
 same limit on Linux for a peer whose receive buffer has grown
@@ -104,7 +104,7 @@ its proposals:
 | Item | Proposal | Where |
 | --- | --- | --- |
 | `SH-4` — PROPOSED | On Linux, macOS and FreeBSD the serve target is a Unix stream socket, and the onion's port line names it | §4.1 |
-| `SH-5` — PROPOSED, and in question | Windows keeps TCP loopback as ruled; measured after the ruling, it has the fault too, and the pinned Windows Tor does not connect to a Unix socket (`SH-Q2`, back with Rick) | §4.2 |
+| `SH-5` — RULED (`SH-Q2`) | Windows stays on TCP loopback, because the pinned Windows Tor does not connect to a Unix socket. Windows serving is held until requester progress is built | §4.2 |
 | `SH-6` — PROPOSED | The socket lives in the host account's runtime directory, never under a data directory, and its path is bounded | §4.3 |
 | `SH-7` — PROPOSED; its input RULED (`SH-Q3`) | The socket's name is a hash of the network and the persona's onion address, and exists only in a directory the host has verified | §4.4 |
 | `SH-8` — PROPOSED | A stale socket is replaced; a live one refuses the start; nothing else in the directory is touched | §4.5 |
@@ -113,6 +113,7 @@ its proposals:
 | `SH-11` — PROPOSED; its buffer RULED (`SH-Q4`) | The stall rule is unchanged; `SEND_BUFFER_BYTES` is the effective buffer; the assertion and the tests are restated | §5 |
 | `SH-12` — RULED (`SH-Q1`(a)) and recorded | The hard invariants are one numbered list in `ARCHIVAL_CHALLENGE_MECHANISM.md` §9.6.1 | §6 |
 | `SH-13` — PROPOSED; its crate RULED (`SH-Q5`) | The socket helpers move to a new small crate for the owner-only socket and pipe | §4.8 |
+| `SH-14` — RULED (`SH-Q2`); to be verified on Windows | On Windows the host accepts a connection only when its other end belongs to the Tor the host launched, and closes any other before reading | §4.2 |
 
 ---
 
@@ -244,7 +245,8 @@ that check: the serve path no longer holds an address it could test.
 `OnionPort` does not grow a constructor. It stays the renderer inside
 `shekyl-tor-control-client`. Its one public constructor, `loopback`,
 keeps every TCP onion: the daemon's P2P onion, which this round does not
-touch, and Windows serve while `SH-Q2` is open.
+touch, and the Windows serve target once Windows serves (§4.2: it is
+held until requester progress is built).
 `DaemonTorPublishError::TargetNotLoopback` stays on
 `ControlAsker::add_onion`'s `SocketAddr` argument, which is that TCP
 path. A serve target on Unix is a `PortLinePath`. The host builds it
@@ -284,12 +286,11 @@ and the send buffer set on each accepted socket (§5.2) go in a new
 stream. Which local transport Tor used to reach the endpoint is not
 visible on it. §7 names the test that holds this.
 
-### 4.2 `SH-5` — PROPOSED, and in question: Windows
+### 4.2 `SH-5`, `SH-14` — RULED: Windows
 
-The frame says Windows stays on TCP loopback (§0.2 item 3). It was ruled
-before Windows was measured. Measured on 2026-12-24, TCP loopback on
-Windows has the fault this round exists to remove, and has it worse than
-macOS:
+The frame says Windows stays on TCP loopback (§0.2 item 3). Measured on
+2026-12-24, TCP loopback on Windows has the fault this round exists to
+remove, and has it worse than macOS:
 
 - with the peer reading 5,000 bytes a second for 240 s, the sender was
   given room twice and went 213.8 s without it;
@@ -304,7 +305,7 @@ The probe's peer set nothing, as Tor does. The endpoint's own test, whose
 requester fixes its receive buffer, passes on Windows in CI. That test
 does not stand in for a Tor.
 
-What the round can say without a ruling:
+What the measurements show:
 
 - **Keeping TCP loopback on Windows keeps both faults there**: the stall
   rule cuts a slow requester, and any local process can reach the port.
@@ -331,12 +332,63 @@ is chosen.
 | Room is bounded by the sender's buffer | **Holds.** With `SO_SNDBUF` 65,536 set on the accepted socket and the peer reading 5,000 bytes a second for 240 s, the sender's longest wait for room was 13.2 s, against 213.8 s over TCP there |
 | The kernel's accepted bytes stay bounded | **Holds.** The fill took 131,072 bytes and every later refill exactly 65,536, where TCP's refills reached 2 MB |
 
-So the condition "all hold" is not met. Windows does not take §4.1 on
-the strength of these results, the frame's item 3 stands as ruled, and
-nothing is chosen for Windows in this document until Rick rules on the
-results.
+So the condition "all hold" is not met, and the results went back to
+Rick.
 
-What the results fix, whatever is chosen:
+**RULED (Rick, 2026-12-24, `SH-Q2`):**
+
+1. **Windows stays on TCP loopback**, because the Windows Tor ignores
+   Unix-socket targets. The frame's item 3 stands.
+2. **`SH-14`: on Windows the host serves only its own Tor.** The host
+   accepts a connection only when the other end belongs to the managed
+   Tor it launched, found by the owning process of the connection's
+   other end (`GetExtendedTcpTable`), and closes any other before
+   reading. This is verified on Windows before it is relied on.
+3. **`SH-Q1`(b) follows:** on Windows, invariant 4 holds in the form
+   "only the owner's Tor is served".
+4. **The Unix-side build starts**, the new socket crate and then the
+   rest of the pre-flight. It does not wait for Windows.
+5. **Requester progress is a new round, PROPOSED, for every platform:**
+   the fetch client acknowledges bytes read; the holder never sends more
+   than a fixed window past the last acknowledgement, starting at
+   512 KiB; the stall rule becomes 30 s with no new acknowledgement; and
+   views and challenges acknowledge identically (invariant 7). This
+   round's stall rule (`SH-11`) is what the Unix build ships until that
+   one is ruled and built.
+6. **Windows serving is held until requester progress is built**,
+   because over TCP it cuts readers below about 70,000 bytes a second,
+   challenges included. Whether requester progress makes alpha.14 comes
+   to Rick with its round.
+
+The 70,000 is derived from the measurement, not measured as a pace: one
+refill took 2,097,152 bytes, and a peer must read that inside the 30 s
+stall bound, which is 69,905 bytes a second. The pace actually cut was
+measured at 5,000 bytes a second alone.
+
+**`SH-14`, what the build owes — PROPOSED.** The ruling names the
+mechanism; these are its conditions as this round reads them:
+
+- The Tor's process ID is the incarnation's: a respawned Tor has a new
+  one, and the host checks against the Tor it holds now. The supervisor
+  gives it with the launch.
+- The check runs on accept, before the first byte is read, and a
+  connection that fails it is closed with nothing read and nothing
+  written.
+- The lookup is a Win32 call, so it is `unsafe` code of the kind rule
+  145 lists, in the crate that already carries the Windows account and
+  process calls, not in `shekyl-p-serve`.
+- **To verify on Windows before relying on it:** that the lookup names
+  the other end's process for a loopback connection, without elevation,
+  under the account the host runs as, the service account included;
+  that a connection from a process that is not the Tor is closed before
+  any read; and what the table says when the other end has already
+  closed. A process ID is reused after its process exits, so the check
+  is against a Tor the host holds a handle to, alive.
+
+How the hold is built (what a Windows host does when asked to serve,
+and what the operator is told) is not ruled here.
+
+What the results fix:
 
 - **The socket is not what is missing on Windows; the pinned Tor's
   connect to it is.** The run shows it for the pinned build, 0.4.9.18 as
@@ -346,12 +398,13 @@ What the results fix, whatever is chosen:
   target**, on any system. Only a connection arriving at the endpoint
   is. The persona's reachability check (§4.1) is that evidence at run
   time, and the pre-flight's FreeBSD item is a fetch, not a reply.
-- **While Windows binds TCP loopback, a Windows serving host cuts a
-  requester reading at 5,000 bytes a second** (213.8 s without room
-  against the 30 s stall bound), and any local process can reach its
-  serve port. The frame's item 7 asks for a test on each system that
-  such a reader is never cut; over TCP loopback against a peer that sets
+- **Over TCP loopback a Windows serving host cuts a requester reading
+  at 5,000 bytes a second** (213.8 s without room against the 30 s stall
+  bound). The frame's item 7 asks for a test on each system that such a
+  reader is never cut; over TCP loopback against a peer that sets
   nothing, as Tor sets nothing, that test cannot pass on Windows (§5.4).
+  That is why Windows serving is held, and requester progress is what
+  lets the test be written there.
 
 ### 4.3 `SH-6` — PROPOSED: where the socket lives, and its length
 
@@ -625,10 +678,11 @@ applies where the target is a Unix socket and is deleted there.
   after each. On Unix it connects through the Unix socket and sets
   nothing on the requester's end, because there is nothing there to set.
   Its red edit is dropping the per-connection send buffer.
-- **Where each runs.** Linux and Windows run it in CI. On Windows the
-  target is TCP loopback, and a requester that sets nothing on its end,
-  as the Unix test's does and as Tor does, is cut there (§4.2); what the
-  Windows test asserts waits on `SH-Q2`'s outcome. No CI job runs
+- **Where each runs.** Linux runs it in CI. On Windows the target is
+  TCP loopback, and a requester that sets nothing on its end, as the
+  Unix test's does and as Tor does, is cut there, so Windows serving is
+  held (§4.2) and the Windows form of this test comes with requester
+  progress. No CI job runs
   tests on a Mac. The round proposes that the macOS run of
   `shekyl-p-serve`'s tests is made on the estate's Mac, by hand, for the
   build's pull request and for every later change to the endpoint's
@@ -673,13 +727,13 @@ on this round's design.
 
 | Attacker | Before | After |
 | --- | --- | --- |
-| **A process under another account on the host** | connects to the loopback port, fetches a shard, learns a persona runs here and what it holds | cannot enter the directory. On Windows: unchanged while Windows binds loopback (§4.2) |
+| **A process under another account on the host** | connects to the loopback port, fetches a shard, learns a persona runs here and what it holds | cannot enter the directory. On Windows: connects, and is closed before anything is read, because it is not the host's Tor (`SH-14`, §4.2) |
 | **The same, placing an object at the socket's path first** | not applicable | cannot write in the directory; the host asserts that before it binds |
 | **A process under the host's own account** | everything the account has | the same. Not defended: the account is the custody boundary |
 | **Someone who can choose the host's data directory** | nothing | nothing: the socket is not under it (§4.3) |
 | **A stale-file removal turned on another file** | not applicable | the host removes one derived name, only when it is a socket this account owns that refuses a connection, through the held directory |
 | **A requester through the onion** | sees the endpoint's responses | sees the same bytes; the local transport is not visible to it (§5.4, "through a real Tor") |
-| **A requester reading at 5,000 bytes a second** | cut on macOS and on Windows; cut on Linux if the Tor's buffer has grown | served on Unix systems (§5.4's test, on each). On Windows: cut, while Windows binds loopback (§4.2) |
+| **A requester reading at 5,000 bytes a second** | cut on macOS and on Windows; cut on Linux if the Tor's buffer has grown | served on Unix systems (§5.4's test, on each). On Windows: not served at all, because Windows serving is held until requester progress is built (§4.2) |
 
 ---
 
@@ -690,15 +744,17 @@ All ruled by Rick on 2026-12-23, on the pull request.
 - **`SH-Q1`(a) — RULED — the invariants list.** The SP-T3 spike brief's
   eight, under their original numbers, 1, 6 and 8 RETIRED, in
   `ARCHIVAL_CHALLENGE_MECHANISM.md` §9.6; code comments cite it (§6).
-- **`SH-Q1`(b) — WAITS ON `SH-Q2` — invariant 4 on Windows.** No Windows
-  exception is written in advance; it follows `SH-Q2`.
-- **`SH-Q2` — RULED as a procedure, its outcome OPEN — Windows.** The
-  pre-flight runs Windows first, four measurements (§4.2). All hold:
-  Windows takes §4.1 and the frame's item 3 is re-ruled. Any fails: the
-  results come back before anything is chosen. Measured 2026-12-24: the
-  room and the bounded accepted bytes hold; Tor's connect and the fetch
-  fail, because the pinned Windows Tor ignores a Unix-socket port
-  mapping (§4.2). The results are with Rick and nothing is chosen.
+- **`SH-Q1`(b) — RULED (Rick, 2026-12-24) — invariant 4 on Windows.** On
+  Windows, invariant 4 holds in the form "only the owner's Tor is
+  served" (`SH-14`, §4.2).
+- **`SH-Q2` — RULED (Rick, 2026-12-24) — Windows.** The pre-flight ran
+  Windows first, four measurements: the room and the bounded accepted
+  bytes hold; Tor's connect and the fetch fail, because the pinned
+  Windows Tor ignores a Unix-socket port mapping. On those results:
+  Windows stays on TCP loopback; its host serves only the Tor it
+  launched (`SH-14`); Windows serving is held until requester progress,
+  a round of its own, is built; and the Unix-side build starts without
+  waiting for Windows (§4.2).
 - **`SH-Q3` — RULED — what the socket's name hashes.** As proposed, on
   the condition that the name exists only in a directory the host has
   verified owner-only and unlistable by others, with no bind anywhere
@@ -726,7 +782,7 @@ All ruled by Rick on 2026-12-23, on the pull request.
 
 ---
 
-## 10. The build, in order — PROPOSED, not authorized
+## 10. The build, in order — the Unix side AUTHORIZED (Rick, 2026-12-24)
 
 1. The new crate for the owner-only socket and pipe, and the helpers'
    move into it (§4.8). No behaviour changes.
@@ -735,9 +791,11 @@ All ruled by Rick on 2026-12-23, on the pull request.
    - **Windows, first** (`SH-Q2`): the pinned Tor connects to a Unix
      socket; a fetch arrives through it; room is bounded by the sender's
      buffer; the kernel's accepted bytes stay bounded on that socket.
-     Run 2026-12-24: the two on room hold and the two on Tor fail
-     (§4.2), so the results are with Rick, and what follows for Windows
-     is his ruling;
+     Run 2026-12-24: the two on room hold and the two on Tor fail, and
+     Rick ruled on them (§4.2);
+   - Windows, `SH-14`: the owning process of a loopback connection's
+     other end, read without elevation under the host's account, and a
+     connection from another process closed before any read (§4.2);
    - FreeBSD: the room probe over a Unix socket, and the pinned Tor
      carrying a fetch to a Unix-socket target. `SH-4` names FreeBSD on
      the strength of Linux and macOS alone until then;
