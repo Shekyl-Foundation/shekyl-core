@@ -573,22 +573,15 @@ fn transition_11_a_cell_continues_only_what_is_open() {
     );
 }
 
-/// Transition 12. A message is exactly its declared length: one byte past closes at
-/// once, one byte short closes at `LAST`, in one cell or several. Its bytes
-/// come out in order.
+/// Transition 12. A message is exactly its declared length. A cell that is not the
+/// last closes at one byte past it, and the last cell closes one byte short
+/// of it, in one cell or several. Its bytes come out in order.
 ///
 /// Red edit: drop either length check from `Open::take`.
 #[test]
 fn transition_12_a_message_is_its_declared_length() {
     let id = MessageId::new(1);
     let declared = Declared::new(1_024);
-    for flags in [NONE, LAST] {
-        let mut peer = Peer::established();
-        admitted(&peer.open(NONE, 1, BULK, 1_024, 512));
-        let event = peer.more(flags, 1, 513);
-        let cause = closed(&mut peer, event, 12);
-        assert_eq!(cause, Close::PastDeclared { id, declared });
-    }
     let mut peer = Peer::established();
     admitted(&peer.open(NONE, 1, BULK, 1_024, 512));
     let event = peer.more(LAST, 1, 511);
@@ -601,11 +594,9 @@ fn transition_12_a_message_is_its_declared_length() {
             received: 1_023
         }
     );
-    for payload in [9, 11] {
-        let mut peer = Peer::established();
-        let event = peer.open(LAST, 1, ASK, 10, payload);
-        closed(&mut peer, event, 12);
-    }
+    let mut peer = Peer::established();
+    let event = peer.open(LAST, 1, ASK, 10, 9);
+    closed(&mut peer, event, 12);
 
     let mut peer = Peer::established();
     admitted(&peer.open(NONE, 1, BULK, 1_024, 512));
@@ -614,6 +605,138 @@ fn transition_12_a_message_is_its_declared_length() {
     assert_eq!(message.payload[..512], [0xA5; 512]);
     assert_eq!(message.payload[512..], [0x5A; 512]);
     assert_eq!(charge.declared(), declared);
+}
+
+/// A last cell whose body is `owed` bytes of 0x11 and then `padding` bytes
+/// of 0xEE, behind `head`.
+fn padded(flags: Flags, id: u32, head: &[u8], owed: usize, padding: usize) -> Vec<u8> {
+    let mut body = head.to_vec();
+    body.resize(head.len() + owed, 0x11);
+    body.resize(head.len() + owed + padding, 0xEE);
+    cell_bytes(flags | LAST, id, &body)
+}
+
+/// Transition 12, the padding rule (Rick, 2026-12-24). On a message's last cell,
+/// the bytes after what the message still owes are padding: the message
+/// is delivered at exactly its declared length, and none of the padding is
+/// in it. That holds for a cell that continues a message and for a message
+/// of one cell, for one byte of padding and for a cell filled to the
+/// header's limit.
+///
+/// Red edit: append the last cell's whole body in `Open::take`.
+#[test]
+fn transition_12_padding_in_a_last_cell_is_dropped() {
+    for padding in [1, 512, MAX_CELL_BODY - 512] {
+        let mut peer = Peer::established();
+        admitted(&peer.open(NONE, 1, BULK, 1_024, 512));
+        let cell = padded(NONE, 1, &[], 512, padding);
+        let (message, charge) = delivered(peer.raw(&cell));
+        assert_eq!(message.payload.len(), 1_024);
+        assert_eq!(message.payload[..512], [0xA5; 512]);
+        assert_eq!(message.payload[512..], [0x11; 512]);
+        assert_eq!(charge.declared(), Declared::new(1_024));
+    }
+    for padding in [1, 1_014, MAX_CELL_BODY - MESSAGE_HEADER_LEN - 10] {
+        let mut peer = Peer::established();
+        let header = MessageHeader {
+            command: ASK,
+            declared: Declared::new(10),
+        };
+        let cell = padded(OPEN, 1, &header.encode(), 10, padding);
+        let (message, _charge) = delivered(peer.raw(&cell));
+        assert_eq!(message.payload, [0x11; 10]);
+    }
+    // A message that owes nothing more is ended by a cell of padding alone.
+    let mut peer = Peer::established();
+    admitted(&peer.open(NONE, 1, BULK, 512, 512));
+    let (message, _charge) = delivered(peer.raw(&padded(NONE, 1, &[], 0, 1_018)));
+    assert_eq!(message.payload, [0xA5; 512]);
+}
+
+/// Transition 12. Padding is not charged: a message whose last cell is filled to the
+/// header's limit charges its declared length while its owner holds it and
+/// nothing once it is dropped, as an unpadded one does.
+///
+/// Red edit: charge one byte more than `declared` in `Session::admit`.
+#[test]
+fn transition_12_padding_is_not_charged() {
+    let mut peer = Peer::established();
+    admitted(&peer.open(NONE, 1, BULK, 1_024, 512));
+    assert_eq!(peer.started(), 1_024);
+    let cell = padded(NONE, 1, &[], 512, MAX_CELL_BODY - 512);
+    let (message, charge) = delivered(peer.raw(&cell));
+    assert_eq!(peer.started(), 1_024);
+    assert_eq!(charge.declared(), Declared::new(1_024));
+    assert_eq!(message.payload.len(), 1_024);
+    drop(charge);
+    assert_eq!(peer.started(), 0);
+
+    let mut peer = Peer::established();
+    let header = MessageHeader {
+        command: ASK,
+        declared: Declared::new(10),
+    };
+    let cell = padded(OPEN, 1, &header.encode(), 10, 1_000);
+    let (_message, charge) = delivered(peer.raw(&cell));
+    assert_eq!(peer.started(), 10);
+    drop(charge);
+    assert_eq!(peer.started(), 0);
+}
+
+/// Transition 12. A message's end is always marked: a cell without `LAST` that carries
+/// one byte more than the message still owes closes, whether it opens the
+/// message or continues it, and so does one that follows a message whose
+/// bytes have all arrived.
+///
+/// Red edit: drop the surplus of a cell that is not the last, as padding.
+#[test]
+fn transition_12_a_cell_that_is_not_the_last_carries_no_padding() {
+    let id = MessageId::new(1);
+    let mut peer = Peer::established();
+    admitted(&peer.open(NONE, 1, BULK, 1_024, 512));
+    let event = peer.more(NONE, 1, 513);
+    let cause = closed(&mut peer, event, 12);
+    assert_eq!(
+        cause,
+        Close::PastDeclared {
+            id,
+            declared: Declared::new(1_024)
+        }
+    );
+
+    let mut peer = Peer::established();
+    let event = peer.open(NONE, 1, BULK, 512, 513);
+    closed(&mut peer, event, 12);
+
+    let mut peer = Peer::established();
+    admitted(&peer.open(NONE, 1, BULK, 512, 512));
+    let event = peer.more(NONE, 1, 512);
+    closed(&mut peer, event, 12);
+}
+
+/// Transition 12. Padding does not stand in for a message's bytes: a last cell with
+/// fewer bytes than the message still owes closes as short, and what it
+/// carried is counted as the message's.
+///
+/// Red edit: deliver a last cell's message at the bytes that arrived.
+#[test]
+fn transition_12_a_short_last_cell_closes() {
+    let mut peer = Peer::established();
+    admitted(&peer.open(NONE, 1, BULK, 2_048, 512));
+    let event = peer.more(LAST, 1, 1_535);
+    let cause = closed(&mut peer, event, 12);
+    assert_eq!(
+        cause,
+        Close::Short {
+            id: MessageId::new(1),
+            declared: Declared::new(2_048),
+            received: 2_047
+        }
+    );
+
+    let mut peer = Peer::established();
+    let event = peer.open(LAST, 1, ASK, 10, 0);
+    closed(&mut peer, event, 12);
 }
 
 /// Transition 13. A peer-started message's two deadlines. The second cell's ends once
