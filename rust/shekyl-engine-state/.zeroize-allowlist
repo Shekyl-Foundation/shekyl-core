@@ -260,3 +260,11 @@ rust/shekyl-engine-state/src/send_journal_block.rs|pub rows: BTreeMap<[u8; 32], 
 # public by construction. It carries no secret (the per-tx secret is
 # `tx_meta.tx_keys`, which stays wrapped), so it is not wiped on drop.
 rust/shekyl-engine-state/src/send_journal_block.rs|pub tx_bytes: Option<Vec<u8>>
+
+# ── send_reconcile.rs ─────────────────────────────────────────────────
+#
+# `Candidate::txid` is a copy of a journal row's key, the public 32-byte
+# transaction hash (same class as `SendJournalBlock::rows`' keys above).
+# It lives for one reconcile pass, so the pass can change rows after
+# reading them, and is never saved.
+rust/shekyl-engine-state/src/send_reconcile.rs|txid: [u8; 32]

@@ -30,34 +30,18 @@
 //! a dispersal-regression tripwire).
 #![deny(unsafe_code)]
 
-mod agent;
-mod audit;
-mod budget_throttle;
-mod clustering;
-mod coupled;
-mod curve;
-mod failure_confirmation;
-mod fingerprint;
 mod gf7_seal;
 mod gf7_timeline;
-mod market_bond;
-mod market_entry;
-mod metrics;
-mod model;
-mod participation;
-mod retrieval;
-mod reward;
-mod rng;
-use reward::{CurveImpl, RewardArm};
-#[cfg(test)]
-mod l11_l13_pin;
-mod scenarios;
-mod standoff;
-mod timing_cluster;
-mod transport;
 mod wallclock_leg;
 
 use scenarios::{build_scenarios, run_sim, CapitalCarry, ScenarioResult};
+use shekyl_staking_sim::reward::{CurveImpl, RewardArm};
+use shekyl_staking_sim::{
+    budget_throttle, clustering, coupled, failure_confirmation, rng, scenarios, standoff,
+    timing_cluster,
+};
+#[cfg(test)]
+use shekyl_staking_sim::{curve, metrics, model, reward};
 
 fn yn(b: bool) -> &'static str {
     if b {
@@ -974,12 +958,6 @@ fn main() {
         eprintln!("{message}");
         std::process::exit(2);
     });
-    if args.iter().any(|a| a.starts_with("--market-years"))
-        && !matches!(args.as_slice(), [mode,path] if mode == "--market-years" && !path.starts_with("--"))
-    {
-        eprintln!("expected --market-years FILE");
-        std::process::exit(2);
-    }
     let mut flags = args.iter().filter(|a| a.starts_with("--reservation"));
     let historical = flags.next().is_some();
     if historical
@@ -997,15 +975,6 @@ fn main() {
     {
         eprintln!("use --reservation=baseline once on a population run");
         std::process::exit(2);
-    }
-    if let [mode, path] = args.as_slice() {
-        if mode == "--market-years" {
-            if let Err(error) = coupled::fees::free_entry::annual::run(path, print_row) {
-                eprintln!("{error}");
-                std::process::exit(2);
-            }
-            return;
-        }
     }
     if args.is_empty() || args.first().is_some_and(|s| s == "--free-entry") {
         if let Err(message) =
@@ -1056,17 +1025,17 @@ fn main() {
         std::process::exit(2);
     }
 
-    if std::env::args().any(|a| a == "--timing-cluster") {
+    if args.iter().any(|a| a == "--timing-cluster") {
         print_timing_cluster_report();
         return;
     }
 
-    if std::env::args().any(|a| a == "--standoff") {
+    if args.iter().any(|a| a == "--standoff") {
         print_standoff_report();
         return;
     }
 
-    if std::env::args().any(|a| a == "--gf7-timeline") {
+    if args.iter().any(|a| a == "--gf7-timeline") {
         print_gf7_timeline_report();
         return;
     }
@@ -1075,7 +1044,6 @@ fn main() {
     // A bare `--gf7-seal` with no path fails loudly — main() otherwise falls
     // through to the default simulation, and a silently-wrong report from the
     // dispersal tripwire is exactly what this mode must never produce.
-    let args: Vec<String> = std::env::args().collect();
     if let Some(i) = args
         .iter()
         .position(|a| a == "--gf7-seal" || a.starts_with("--gf7-seal="))
@@ -1096,21 +1064,34 @@ fn main() {
         return;
     }
 
-    if std::env::args().any(|a| a == "--clustering") {
+    if args.iter().any(|a| a == "--clustering") {
         print_clustering_report();
         return;
     }
 
-    if std::env::args().any(|a| a == "--budget-throttle") {
+    if args.iter().any(|a| a == "--budget-throttle") {
         print_budget_throttle_report(carry, historical);
         return;
     }
 
-    let axis_filter = std::env::args().find_map(|a| a.strip_prefix("--axis=").map(str::to_string));
+    let axis_filter = args
+        .iter()
+        .find_map(|a| a.strip_prefix("--axis=").map(str::to_string));
 
-    if std::env::args().any(|a| a == "--failure-confirmation") {
+    if args.iter().any(|a| a == "--failure-confirmation") {
         print_failure_confirmation_report(axis_filter.as_deref());
         return;
+    }
+
+    // A retired or misspelled mode must never silently run the historical sweep.
+    if let Some(arg) = args.iter().find(|arg| {
+        !arg.starts_with("--axis=")
+            && !arg.starts_with("--reward-arm=")
+            && !arg.starts_with("--curve-impl=")
+            && arg.as_str() != "--reservation=baseline"
+    }) {
+        eprintln!("unknown scenario argument {arg:?}");
+        std::process::exit(2);
     }
 
     // The reward arm. Production pays linear credited work on its integer
@@ -1119,27 +1100,30 @@ fn main() {
     // published on (plateau, deep-only bonds, flat carry; `arm_defaults`),
     // reproduces their pins, and is on the retirement list (Appendix B, D1).
     // An unrecognized value fails loudly.
-    let reward_arm =
-        match std::env::args().find_map(|a| a.strip_prefix("--reward-arm=").map(str::to_string)) {
-            None => RewardArm::Production,
-            Some(v) => match v.as_str() {
-                "production" => RewardArm::Production,
-                "registered-plateau" => RewardArm::RegisteredPlateau,
-                other => {
-                    eprintln!(
-                        "shekyl-staking-sim: unknown --reward-arm={other:?} \
+    let reward_arm = match args
+        .iter()
+        .find_map(|a| a.strip_prefix("--reward-arm=").map(str::to_string))
+    {
+        None => RewardArm::Production,
+        Some(v) => match v.as_str() {
+            "production" => RewardArm::Production,
+            "registered-plateau" => RewardArm::RegisteredPlateau,
+            other => {
+                eprintln!(
+                    "shekyl-staking-sim: unknown --reward-arm={other:?} \
                      (expected `production` (default) or `registered-plateau`)"
-                    );
-                    std::process::exit(2);
-                }
-            },
-        };
+                );
+                std::process::exit(2);
+            }
+        },
+    };
     // The registered arm's plateau backend. Integer evaluates the banded curve
     // with `curve_milli`; PR 1.5 (ARCHIVAL_SIM_ECONOMICS_VERDICT.md) showed the
     // float mirror over-reads worst-shard redundancy by up to one replica, so
     // float is opt-in. Production applies no plateau.
-    let curve_flag =
-        std::env::args().find_map(|a| a.strip_prefix("--curve-impl=").map(str::to_string));
+    let curve_flag = args
+        .iter()
+        .find_map(|a| a.strip_prefix("--curve-impl=").map(str::to_string));
     // The backend selects nothing on the production arm, so a run that names
     // one there would print production output under a backend's label. Refuse it.
     if curve_flag.is_some() && reward_arm != RewardArm::RegisteredPlateau {
@@ -1288,46 +1272,6 @@ mod tests {
             );
         }
         assert!(take_capital_carry(&mut vec!["--capital-carry=1".into()]).is_err());
-    }
-
-    #[test]
-    fn voluntary_exits_reach_the_market_coverage_mean() {
-        let mut cfg = crate::scenarios::baseline();
-        cfg.n_shard = 16;
-        cfg.epochs = 1;
-        cfg.churn_window = 1;
-        cfg.endogenous = true;
-        cfg.init_active_frac = 1.;
-        cfg.reservation_lo = 1e6;
-        cfg.reservation_hi = 1e6;
-        cfg.participation_patience = 1;
-        let result = crate::scenarios::run_sim(&cfg);
-        assert!(result.pre_exit_deep_under < 1.);
-        assert_eq!(result.bonded_active, 0.);
-        assert_eq!(result.committed_deep_under, 1.);
-        assert_eq!(result.pre_exit_oldest_under_max, 0.);
-        assert_eq!(result.oldest_under_max, 1.);
-    }
-
-    #[test]
-    fn forced_exit_is_sampled_before_same_epoch_reentry() {
-        let mut cfg = crate::scenarios::baseline();
-        cfg.n_shard = 16;
-        cfg.epochs = 3;
-        cfg.churn_window = 1;
-        cfg.endogenous = true;
-        cfg.init_active_frac = 1.;
-        cfg.entry_per_epoch = cfg.n_actors;
-        cfg.shock_at = 2;
-        cfg.shock_exit_frac = 1.;
-        let result = crate::scenarios::run_sim(&cfg);
-        assert!(result.slash_exits > 0);
-        assert!(result.bonded_active > 0.);
-        assert!(result.serving_deep_under < 0.10);
-        assert_eq!(result.shock_recovery_epochs, 1.);
-        assert_eq!(result.shock_deep_under_peak, 1.);
-        assert_eq!(result.shock_bonded_trough, 0.);
-        assert_eq!(result.oldest_min_committed_r, 0.);
     }
 
     #[test]

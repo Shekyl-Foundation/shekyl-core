@@ -520,12 +520,13 @@ pub struct TransferView {
     pub fee: AtomicUnitsString,
     /// Inclusion height — the height the transaction was mined at.
     ///
-    /// Absent exactly when the transaction is not on chain: an OUTGOING
-    /// row in `PENDING`, `FAILED` or `DROPPED`. The wallet knows the
-    /// height it dispatched at, but that is not an inclusion height and
-    /// emitting it here would render a plausible block number beside a
-    /// send that was never mined (rule 82). INCOMING rows are always
-    /// mined, so the field is always present for them.
+    /// Absent exactly when the wallet has not seen the transaction on
+    /// chain: an OUTGOING row in `PENDING`, `FAILED`, `DROPPED`,
+    /// `ABANDONED` or `UNWATCHED`. The wallet knows the height it
+    /// dispatched at, but that is not an inclusion height and emitting it
+    /// here would render a plausible block number beside a send the wallet
+    /// never saw mined (rule 82). INCOMING rows are always mined, so the
+    /// field is always present for them.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub block_height: Option<i64>,
     /// Confirmation / spend / failure state.

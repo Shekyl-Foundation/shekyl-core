@@ -492,6 +492,37 @@ CRQC-credibility reassessment moves the harvest-now horizon inside the
 chain's expected privacy lifetime, which would make the retroactive
 linkability row above the binding constraint rather than a residual.
 
+**The per-output key is not the recipient's alone (found 2026-12-23;
+[`PQ_OUTPUT_KEY_CUSTODY.md`](design/PQ_OUTPUT_KEY_CUSTODY.md); `OKC-Q1`
+ruled 2026-12-23 for a recipient-held anchor in the record, not yet
+built).** Each output's hybrid signing key (`ml_dsa_seed` and
+`ed25519_pqc_seed`) and the blinds of its `0x07` entry are HKDF outputs
+of the KEM shared secret `combined_ss` and of nothing else. Whoever
+holds `combined_ss` holds the key: the recipient, the output's creator,
+anyone shown an outbound proof of the transaction, every holder of a
+multisig intent, everyone for a genesis output, a holder of the view
+secrets, and the builder of a block template, which draws the coinbase's
+transaction key and so holds the shared secrets of the miners it pays
+(`OKC-F2`). Two consequences:
+
+- **The hybrid co-signature guards a spend against a forger who holds
+  no shared secret.** It does not tell the recipient from the creator.
+  In v3 the spend key does that, through the FCMP++ proof. A rule that
+  lets the per-output key decide by itself, the `PL-D5` claim or a
+  lattice-only spend, gives every holder of `combined_ss` the output
+  (`OKC-F4`).
+- **The transaction key does not bound the hybrid KEM (`OKC-F5`,
+  closed by `OKC-Q2`).** A transaction draws a 32-byte seed. The scalar
+  `r` and the KEM root are separately labelled HKDF outputs of it
+  (§3, the transaction seed), and the ML-KEM encapsulation's seed is
+  derived from the KEM root. `R = r·G` is on chain, so an adversary who
+  breaks discrete log reads `r`, and `r` yields neither the seed nor the
+  KEM root. Knowing a recipient's address as well, it still cannot
+  rebuild `combined_ss` without breaking ML-KEM-768. Had the
+  encapsulation taken `r`, the hybrid would have added no post-quantum
+  protection for an address that is public; the KEM derivation vectors
+  pin that the two differ.
+
 ---
 
 ## § 5 — Persona PQ posture: the no-classical-backstop survey (SA-5)

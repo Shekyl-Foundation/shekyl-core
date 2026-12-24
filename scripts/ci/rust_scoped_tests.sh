@@ -11,8 +11,8 @@
 #   rust_scoped_tests.sh install-nextest
 #                                  the pinned cargo-nextest (idempotent on a
 #                                  cache hit: the binary is already there)
-#   rust_scoped_tests.sh nextest   every test of the scope's packages and of
-#                                  every package that depends on them
+#   rust_scoped_tests.sh nextest   the workspace or the reverse dependencies
+#                                  selected by change_scope.py
 #   rust_scoped_tests.sh doctests  the doctests of the scope's packages that
 #                                  have a library target
 #
@@ -23,6 +23,7 @@
 # Run from `rust/` (install-nextest from anywhere). RUST_TESTS is
 # change_scope.py's `rust_tests` (`all` or
 # package names; `none` never reaches here: the steps are skipped).
+# RUST_NEXTEST_FILTER is the filter for a named package scope.
 # RUST_DOC_PKGS is its `rust_doc_pkgs`, the `-p` arguments for doctests.
 #
 # `shekyl-randomx-differential` is excluded: it links the C reference's
@@ -59,11 +60,10 @@ case "${1:-}" in
       echo "scope: every workspace test"
       cargo nextest run --locked --profile ci --workspace --exclude shekyl-randomx-differential
     else
-      expr=""
-      for pkg in $RUST_TESTS; do expr="${expr:+$expr + }rdeps($pkg)"; done
-      echo "scope: $expr"
+      : "${RUST_NEXTEST_FILTER:?missing filter for scoped nextest run}"
+      echo "scope: $RUST_NEXTEST_FILTER"
       cargo nextest run --locked --profile ci --workspace --exclude shekyl-randomx-differential \
-        --no-tests=pass -E "$expr"
+        --no-tests=pass -E "$RUST_NEXTEST_FILTER"
     fi
     ;;
   doctests)
