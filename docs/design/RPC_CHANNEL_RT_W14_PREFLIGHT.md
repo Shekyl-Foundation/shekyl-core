@@ -245,7 +245,8 @@ each network gets its own (ruled 2026-12-10):
 
 On Linux and macOS one `shekyl` account runs every network, so the same
 cross-network reach exists there. Splitting the Unix accounts is not in
-this slice; FOLLOWUPS records it.
+this slice. It was rejected on 2026-12-24 (Rick), with its reopening
+criterion in [`RPC_CHANNEL.md`](RPC_CHANNEL.md) §12.
 
 ### D4. Enroll at install: whose key
 
