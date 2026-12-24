@@ -3,13 +3,15 @@
 **Status:** OPEN, Round 0 (posed 2026-12-24). The design round for
 [`STAKING_SERVICE.md`](STAKING_SERVICE.md) §7, which Rick gave the DRS
 lane on 2026-12-23. STS-Q12 rules *what* this does; this document
-proposes *how*, and nothing here is ruled. REO-Q1 is open. Nothing is
-built.
+proposes *how*, and nothing here is ruled. REO-Q1 and REO-Q3 are open.
+Nothing is built.
 
 **Ground:** every code anchor was read at `dev` `27eca1d13c`. Anchors in
 `shekyl-crypto-pq`'s `exit_outputs` and `archival_p` additions are read
 at #2032's heads `e4201fb019` and `877255f004`, which are not merged. Where §7 and the code
-disagree, the code wins, and §6 lists each place.
+disagree, the code wins, and §6 lists each place. Crypto Audit's read of
+#2032 (2026-12-24) holds the hash's label and vectors provisional until
+REO-Q3 and #2031's order settle; this document cites neither as final.
 
 **Identifier family:** `REO-` (registered here and in
 [`IMPLEMENTATION_INDEX.md`](IMPLEMENTATION_INDEX.md) §2 at birth, rule
@@ -35,6 +37,7 @@ keys. It can no longer pay anyone else.
 | The post's second codec | `ArchivalBondPostVin`, `rust/shekyl-archival-retention/src/bond_wire.rs:199-211`, `join_market :354`, `write :461-485`, `read_payload :493-538`; joined to the wire post by `retention_vin`, `rust/shekyl-chain-rules/src/rules/tx_bond.rs:625-681`, and `bond_post_input`, `rust/shekyl-archival-bond-builder/src/wire_input.rs:24-65` | REO-D1 |
 | Length formulas | `release_input_len`, `rust/shekyl-wire/src/transaction/weight.rs:690-713`; `join_market_input_len`, `rust/shekyl-engine-core/src/engine/p_lane_fee.rs:356-378`; `PERSONA_POST_WEIGHT`, `rust/shekyl-chain-forge/executor/posts.rs:39-41` | REO-D1 |
 | The record | `BondRecord`, `rust/shekyl-types/src/archival/bond.rs:321-387`; codec `rust/shekyl-store-codec/src/archival.rs:27-230`; `SCHEMA_VERSION = 36`, `rust/shekyl-chain-store/src/codec/schema_version.rs:428`; snapshot `rust/shekyl-chain-store/schemas/bond_record.snap` | REO-D2 |
+| The persona's id | CEN-J11 refuses a post whose `p_canonical_id` is not the hash of its `hybrid_public_key`, `rust/shekyl-chain-rules/src/rules/tx_inputs.rs:340-369`; J13 holds that key to the input's signature, `tx_bond.rs:481-485`. The wallet derives the key from the slot alone, `derive_archival_p_identity_pk(master_seed, net, p_slot)`, `rust/shekyl-crypto-pq/src/archival_p.rs:785-794` | REO-D6 |
 | Who writes the record | Only `join` inserts it, `rust/shekyl-chain-rules/src/archival/inputs.rs:62-122`, and refuses a persona that already has one (SI-19, `:79-82`). `release` `:126-177` and `reinstate` `:179-` update it in place. `RecordWriteKind` has Insert and Update and no delete, `archival/delta.rs:254-263` | REO-D2, REO-T2, REO-T5 |
 | The release's judge | `judge_release(view, rule_set, arm, pqc_auths, input, locus)`, `tx_bond.rs:417-452`, reads the record, the cold-authority pin (J13) and the release terms (J16), and not the transaction. `judge_bond_post` holds `cx.tx`, `tx_bond.rs:275-318`. `judge_against` has the network, `rust/shekyl-chain-rules/src/lone.rs:273-291`, `validate.rs:794-875` | REO-D3 |
 | What the judge may assume | `tx_form` runs before `tx_against`, `validate.rs:691-741`: H21 holds a release to two spends and two outputs, `rules/tx.rs:801-809`; I19 holds `extra` to one `0x06` field of `1120·n` bytes and one `0x07` field of `64·n`, every leaf point canonical, `rules/tx_extra.rs:52-89` | REO-D3 |
@@ -79,7 +82,10 @@ the exit keys and the release key (`derive_exit_keys`,
 hash with `release_outputs_ahead` before the join, and puts it in the
 post. The release is built under that same transaction key, so its
 outputs are the registered ones. The harness, the rules fixture and the
-forge do the same.
+forge do the same. #2031 makes a transaction key a 32-byte seed, so
+whichever of #2031 and #2032 merges second turns
+`TxKey::from_release_seed` into the seed constructor, and the registered
+bytes move with it.
 
 **REO-D5: the chains are forged again inside this PR.** A join is 32
 bytes longer, so Chain L and Chain M no longer parse under the new code.
@@ -95,12 +101,19 @@ every chain too, so the two PRs agree an order with that lane and the
 chain forge lane, and the chains are forged at most twice, once if a
 branch holds both.
 
-**REO-D6: a release key is used once.** The release key is per slot
-(`derive_release_tx_key_seed(master_seed, net, p_slot)`). Consensus
-already holds a persona to one join (SI-19) and one release (the debit
-must equal the record's total, and a released record's total is zero,
-`release_connect`'s `DebitZero`), and keeps the record for good. So the
-same outputs, R and key images cannot reach the chain twice.
+**REO-D6: a release key is used once.** The release key and the exit
+destination are per slot (`derive_release_tx_key_seed(master_seed, net,
+p_slot)`), so two releases from one slot would carry the same output keys
+and one key image. Consensus already makes a second bond under one slot
+impossible. A slot has one identity key, CEN-J11 makes the persona's id
+the hash of that key, and J13 makes that key sign the post, so a slot has
+one id. SI-19 lets an id join once and the record is never deleted. One
+release per record follows: the debit must equal the record's total, and a
+released record's total is zero (`release_connect`'s `DebitZero`). So the
+same outputs, R and key images cannot reach the chain twice, and the
+derivation needs nothing per bond. The wallet also never reuses a slot
+(SA-R-6's monotone cursor), so an honest wallet does not reach the
+refusal.
 
 **REO-D7: the hash covers the amount-free fields.** It covers each
 output's key, view tag, amount tag byte, encrypted label, KEM ciphertext
@@ -108,9 +121,10 @@ and whole `0x07` entry, because a release that keeps the keys and
 publishes another leaf would leave the exit keys unable to spend (the
 spend opens the leaf, not the key). It does not cover R, the commitments
 or the eight encrypted amount bytes: they take the amount, which the fee
-sets (STS-F17). OKC-Q1 keeps the `0x07` entry at 64 bytes, so the
-claim-key anchor changes what the entry commits to and not what this
-hash binds.
+sets (STS-F17). That holds only while the `0x07` record leaves out the
+amount. Rick's OKC-Q1 ruling (2026-12-23, #2027) makes the record bind
+the amount, so the record can no longer be built ahead, and what the
+hash covers of the `0x07` entry is open (REO-Q3).
 
 ## 4. Attacker objectives (rule 126 A3)
 
@@ -125,6 +139,8 @@ hash binds.
   Closed by REO-D7.
 - **REO-T4, the service burns the bond.** Open: REO-Q1.
 - **REO-T5, one release key twice.** Closed by REO-D6.
+- **REO-T7, a release with the registered leaf point and another
+  record.** Open: REO-Q3.
 - **REO-T6, a malformed release reaches the new rule.** It is refused,
   never indexed or unwrapped (REO-D3, rule 44).
 
@@ -140,6 +156,24 @@ hash binds.
 - **REO-Q2, a release rebuilt under the same key.** Open with Rick from
   the staking service lane. Two commitments under one mask disclose the
   difference of the amounts.
+- **REO-Q3, the `0x07` record under OKC-Q1.** Raised by Crypto Audit on
+  #2032 and carried into its direction-(a) Round 1 for #2027. The record
+  becomes `cSHAKE256("shekyl/pqc-leaf-record-v2", pk ‖ a ‖ amount ‖ r_h)`,
+  a function of the amount, so the wallet cannot build it ahead and the
+  hash cannot cover the whole entry. Two ways out, each changing the
+  registered value:
+  - Cover the leaf point `CM` and not the record. Each output's
+    hashed bytes drop the 32-byte record. A release may then carry the
+    registered point with a wrong record: it spends today and fails its
+    claim after a break. That burns the claim and takes nothing, so it is
+    the same class as REO-Q1.
+  - Keep the record covered, by fixing ahead of the amount what it binds.
+    The ruled record has no such part, so this changes #2027's record and
+    not only this hash.
+
+  Under direction (a) an address also carries a claim-key anchor, so the
+  exit destination and what `release_outputs_ahead` takes change there
+  too.
 
 ## 6. Where §7 and the code disagree
 
