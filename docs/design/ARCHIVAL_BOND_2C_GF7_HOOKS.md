@@ -143,8 +143,9 @@ sufficient, none relying on reviewer vigilance:
    A no-op impl is the production default. Even a maliciously-wired observer
    cannot exfiltrate through the seam without also landing a sink — which is
    layer 2's job to keep out.
-2. **The only recording impl lives in `shekyl-staking-sim`** — a standalone
-   binary crate that no production crate depends on. CI gains a
+2. **Only the staking simulator binary records the timeline.** The economics
+   simulator imports its market library with default features off. The
+   binary requires the standalone feature. CI enforces a
    dependency-graph assertion (the no-import guard, sibling of the DQ6
    injectable-cadence discipline): `cargo tree` over every production crate
    must not contain `shekyl-staking-sim`; the check is a grep-mechanical CI

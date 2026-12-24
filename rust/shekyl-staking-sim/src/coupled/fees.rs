@@ -8,7 +8,7 @@
 //! masquerade as a gain from timing. This is offered load before inclusion.
 mod claims;
 mod cohort;
-pub(crate) mod free_entry;
+pub mod free_entry;
 mod price;
 #[cfg(test)]
 mod tests;
@@ -331,7 +331,7 @@ fn snapshot(
     }
 }
 
-pub(crate) fn run(
+pub fn run(
     args: &[String],
     carry: CapitalCarry,
     mut emit: impl FnMut(serde_json::Value),
