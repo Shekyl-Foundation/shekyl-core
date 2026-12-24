@@ -416,7 +416,12 @@ fn ratio(fee: u64, ceiling: u64) -> f64 {
 /// The Standard fees carried in year 1 over the Standard transactions
 /// carried, atomic units.
 pub(crate) fn year_one_standard_fee(aggs: &[A1YearAgg]) -> Option<u64> {
-    let year = &aggs.first()?.rungs[FeePriority::Standard];
+    carried_standard_fee(aggs.first()?)
+}
+
+/// The same observation at any year, including a year with no Standard listings.
+pub(crate) fn carried_standard_fee(agg: &A1YearAgg) -> Option<u64> {
+    let year = &agg.rungs[FeePriority::Standard];
     (year.carried_txs > 0)
         .then(|| u64::try_from(year.fees_atomic / year.carried_txs).expect("one fee fits"))
 }
