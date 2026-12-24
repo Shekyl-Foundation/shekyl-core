@@ -1,6 +1,9 @@
 # RT-W16 — the node's progress record: rule-126 pre-flight
 
-**Status:** Round 0 pre-flight — **OPEN 2026-12-21.** `RT-W16` is
+**Status:** **CLOSED 2026-12-23: built.** `RT-W16` landed in #1965
+(step 1), #1969 (step 2), #1970 (step 3) and #1973 (step 4, with step 5's
+`RT-P11` on its branch); the series was closed on 2026-12-24 (Rick). It
+was a Round 0 pre-flight, opened 2026-12-21 when `RT-W16` was
 authorized (Rick, 2026-12-21, with the ruling of `RT-O38`). The one
 question minted here, `RT-O39`, the limit a forwarded request takes, is
 **RULED 2026-12-21** (Rick) as proposed (§4).
