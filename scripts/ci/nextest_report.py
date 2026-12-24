@@ -40,7 +40,8 @@ are commands; a local run gets the markdown alone, flaky tests included.
 Exit 0 when the report was written, flaky tests or not; this report is not
 the job's verdict, nextest's exit status is. Exit 2 when the file is
 missing, does not parse, or holds no test outside that scoped empty
-selection: a report over nothing would read as a clean run (rule 47).
+selection, or when a staking-only run missed its pricing scope. A report
+over nothing would read as a clean run (rule 47).
 """
 
 from __future__ import annotations
@@ -50,6 +51,8 @@ import sys
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+
+from change_scope import PRICE_YEAR_TEST, SIM, STAKING_SIM, staking_only
 
 SLOWEST_TESTS = 20
 SLOWEST_BINARIES = 5
@@ -121,6 +124,14 @@ def parse(xml_text: str, scoped: bool = False) -> Run:
     if not cases and not (scoped and root.get("tests") == "0"):
         raise NoSubject("the JUnit file holds no test")
     return Run(cases=cases, wall_seconds=wall_seconds)
+
+
+def check_pricing_scope(run: Run, scope: str) -> None:
+    """The other staking and census tests can hide an empty pricing filter."""
+    if staking_only(scope):
+        actual = [c.name for c in run.cases if c.binary.split("::")[0] == SIM]
+        if actual != [PRICE_YEAR_TEST]:
+            raise NoSubject(f"expected only {PRICE_YEAR_TEST} in {SIM}, got {len(actual)} tests: {actual[:3]}")
 
 
 def fmt_secs(s: float) -> str:
@@ -213,6 +224,15 @@ def selftest() -> int:
     (0.9.138, `retries = 1`)."""
     problems = []
     run = parse(SELFTEST_XML)
+    priced = parse(SELFTEST_XML.replace("crate-b", SIM).replace("slow_one", PRICE_YEAR_TEST))
+    check_pricing_scope(priced, f"{STAKING_SIM} xtask")
+    check_pricing_scope(run, f"{STAKING_SIM} {SIM} xtask")
+    for cases in (run.cases, priced.cases * 2):
+        try:
+            check_pricing_scope(Run(cases, run.wall_seconds), STAKING_SIM)
+            problems.append("a missing or duplicate pricing test passed a staking-only scope")
+        except NoSubject:
+            pass
     md, ann = report(run)
     if len(ann) != 1 or "t::flaky_once" not in ann[0]:
         problems.append(f"expected one flaky annotation for t::flaky_once, got {ann}")
@@ -263,7 +283,8 @@ def selftest() -> int:
         "SELFTEST PASS: a flaky test is listed and annotated, a test failed on "
         "every try is not flaky, the slow tables lead with the slowest, a scoped "
         "run that selected no test says so, and an empty, unparseable or foreign "
-        "file, or one missing a test's timestamp or time, is refused"
+        "file, or one missing a test's timestamp or time, is refused. A staking-only "
+        "run must include the annual pricing test exactly once."
     )
     return 0
 
@@ -281,6 +302,8 @@ def main(argv: list[str]) -> int:
     try:
         with open(path, encoding="utf-8") as f:
             run = parse(f.read(), scoped)
+        if scoped:
+            check_pricing_scope(run, argv[2])
     except (OSError, NoSubject) as e:
         print(f"nextest report: {path}: {e}", file=sys.stderr)
         return 2

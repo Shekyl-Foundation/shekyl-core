@@ -34,14 +34,14 @@ const STAFFORD_MIX_2: u64 = 0x94D0_49BB_1331_11EB;
 
 /// SplitMix64 over a `u64` state.
 #[derive(Clone)]
-pub(crate) struct SplitMix64(u64);
+pub struct SplitMix64(u64);
 
 impl SplitMix64 {
-    pub(crate) fn new(seed: u64) -> Self {
+    pub fn new(seed: u64) -> Self {
         Self(seed)
     }
 
-    pub(crate) fn next_u64(&mut self) -> u64 {
+    pub fn next_u64(&mut self) -> u64 {
         self.0 = self.0.wrapping_add(GOLDEN_INCREMENT);
         let mut z = self.0;
         z = (z ^ (z >> 30)).wrapping_mul(STAFFORD_MIX_1);

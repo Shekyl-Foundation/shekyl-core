@@ -3559,6 +3559,7 @@ dependencies = [
  "shekyl-fcmp",
  "shekyl-mempool",
  "shekyl-rpc-types",
+ "shekyl-staking-sim",
  "shekyl-tx-weight",
  "shekyl-types",
  "shekyl-units",
