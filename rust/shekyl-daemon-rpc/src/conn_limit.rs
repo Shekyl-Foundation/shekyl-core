@@ -276,6 +276,23 @@ pub enum Reserve {
     Console,
 }
 
+impl Reserve {
+    /// Every reserve. A leg that gains one joins here, and
+    /// [`connections_held_max`] counts it.
+    pub const ALL: [Self; 2] = [Self::Owner, Self::Console];
+}
+
+/// The most connections the RPC listeners hold at once under a cap of
+/// `max`: the shared pool and every reserve beyond it, each one
+/// descriptor. The daemon's descriptor reservation reads this, so a full
+/// pool with both reserves drawn is inside what the process set aside.
+/// A node that serves no console leg reserves that leg's slots and does
+/// not use them.
+#[must_use]
+pub const fn connections_held_max(max: u64) -> u64 {
+    max.saturating_add(RESERVED_SLOTS.saturating_mul(Reserve::ALL.len() as u64))
+}
+
 impl ConnTracker {
     fn slots(&self, reserve: Reserve) -> &AtomicU64 {
         match reserve {
@@ -285,8 +302,10 @@ impl ConnTracker {
     }
 
     fn reserved_total(&self) -> u64 {
-        self.slots(Reserve::Owner).load(Ordering::Relaxed)
-            + self.slots(Reserve::Console).load(Ordering::Relaxed)
+        Reserve::ALL
+            .iter()
+            .map(|&reserve| self.slots(reserve).load(Ordering::Relaxed))
+            .sum()
     }
 }
 
@@ -566,6 +585,34 @@ mod tests {
         );
         drop((shared, console));
         assert_eq!(t.active_total(), 1);
+    }
+
+    /// With the pool and every reserve full, the tracker holds exactly
+    /// [`connections_held_max`] connections and admits no other on any leg.
+    /// The daemon reserves that many descriptors. Red edit: return `max`
+    /// from `connections_held_max`, and the count is the reserves short.
+    #[test]
+    fn the_held_maximum_is_the_pool_and_every_reserve() {
+        let cap = 3;
+        let t = ConnTracker::new(ConnLimits::checked(cap, 0, 0).unwrap());
+        let local = ip("127.0.0.1");
+        let mut held: Vec<ConnGuard> = (0..cap)
+            .map(|_| t.try_acquire(local).expect("the pool"))
+            .collect();
+        for reserve in Reserve::ALL {
+            held.extend(
+                (0..RESERVED_SLOTS)
+                    .map(|_| t.try_acquire_reserved(local, reserve).expect("a reserve")),
+            );
+        }
+        assert_eq!(t.active_total(), connections_held_max(cap));
+        assert_eq!(connections_held_max(cap), cap + 2 * RESERVED_SLOTS);
+        assert!(t.try_acquire(local).is_none());
+        for reserve in Reserve::ALL {
+            assert!(t.try_acquire_reserved(local, reserve).is_none());
+        }
+        drop(held);
+        assert_eq!(t.active_total(), 0);
     }
 
     #[test]
