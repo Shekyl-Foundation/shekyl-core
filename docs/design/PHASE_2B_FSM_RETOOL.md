@@ -775,7 +775,7 @@ horizons; nothing is added now. On the production path an add-epoch equals its
 deletion: the type does not enforce the equality, and the slash log still reads
 the stored field.
 
-### Pin 8 — kind: `ShardSetCompact` only; a demoted foundation record does not reinstate
+### Pin 8 — kind: `ShardSetCompact` only; a demoted foundation record does not reinstate (ABS-D1, 2026-12-16)
 
 The vin's holdings kind must be `ShardSetCompact`; a `CompleteTree` record at `Reinstate` verify
 is unrepresentable (demotion flips the kind atomically with the interval append) — belt-reject

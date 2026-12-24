@@ -386,7 +386,7 @@ reply over one unrecognized display value, and rendering an unknown value as
 "not serving" would be a false negative about a node that is serving.
 
 **F-2 — Degradation ladder: coded posture is correct; doc line was drift.**
-*(Ruled 2026-08-15; corrected in slice 5.)* Uniform for any P: misses absorb
+*(Ruled 2026-08-15; corrected in slice 5; the slash's outcome amended by ABS-D1, 2026-12-16.)* Uniform for any P: misses absorb
 inside the m-of-n window (nothing to reinstate — the node just resumes serving);
 crossing the window slashes; for a CompleteTree record the slash **demotes**
 it to an empty compact record and burns the whole tree bond
