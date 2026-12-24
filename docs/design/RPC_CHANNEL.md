@@ -1893,11 +1893,11 @@ full-access authority.
     at four because the same run showed one tunnel holding four sessions
     from 500 small requests a second up.
   - **What 25 costs.** 800 kB, 0.3 % of the daemon's resident size of
-    about 280 MB, and 25 descriptors. The daemon takes the cap out of the
-    peer network's inbound bound before a listener binds
-    (`reserved_descriptors`,
-    [`network.rs`](../../rust/shekyl-daemon/src/network.rs)): 25 of the
-    default reservation's 92.
+    about 280 MB, and 25 descriptors. The daemon takes the cap, and the
+    eight reserved connections beyond it, out of the peer network's
+    inbound bound before a listener binds (`reserved_descriptors`,
+    [`network.rs`](../../rust/shekyl-daemon/src/network.rs)): 33 of the
+    default reservation's 100.
   - **Neither cost binds on the floor device, so the number is what the
     cap serves.** The run held up to 200 strangers, connections that
     never complete a handshake: 6.4 MB, 200 descriptors, and an enrolled
