@@ -1843,7 +1843,11 @@ loopback, which keeps it off every routable interface and does not keep
 other local accounts out. [`SERVE_TARGET_SOCKET.md`](SERVE_TARGET_SOCKET.md)
 (`SH-4`, PROPOSED) is the change that makes the invariant true as
 worded; until it is built the code comments say "for a TCP target,
-loopback".
+loopback". On Windows, where the target stays a TCP port on loopback,
+the invariant holds in the form "only the owner's Tor is served" (Rick,
+2026-12-24, `SH-Q1`(b)): the host closes any connection whose other end
+is not the Tor it launched, before reading (`SH-14`, RULED and not
+built).
 
 **Invariant 2, its wording and the service keystore (Rick,
 2026-12-24).** The row's wording is Rick's, and it covers both hosts.
