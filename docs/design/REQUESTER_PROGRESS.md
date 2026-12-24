@@ -276,6 +276,13 @@ Rule 44 applies: these are a peer's bytes.
 - **Bounded reading.** The holder reads acknowledgements into a small
   fixed buffer and never holds more than it has counted. A client that
   floods bytes is ended by the rule above on the first one not owed.
+- **Reading does not wait on writing.** The holder reads
+  acknowledgements whether or not a write is in progress. If it read
+  them only between writes, a write waiting for room, which is the slow
+  reader's case, would keep it from counting acknowledgements that had
+  arrived, and it would cut a requester that was acknowledging on time.
+  A test holds it: the holder's write is blocked, acknowledgements
+  arrive, and they are counted.
 - **What a refusal looks like.** The connection is closed and nothing
   more is written: the same thing a requester sees from the stall rule
   today. No new status, no new response byte.
@@ -474,8 +481,12 @@ Each item is run and recorded before the first production commit
    without a 512 KiB window, to see what the window does to an honest
    fast fetch.
 3. **A single byte is not held back.** That the client's byte leaves at
-   once (no coalescing delay at the socket or in Tor's cell packing that
-   approaches the bound).
+   once. The Tor lane's reading, not checked against the pinned source:
+   Tor packages a lone byte as its own cell within milliseconds, and the
+   delay to look for is the client's own socket holding a small write
+   back (Nagle's algorithm, tens to hundreds of milliseconds). The
+   client's SOCKS socket does not set no-delay today; the build sets it,
+   and this item measures with and without.
 4. **Both ends can read and write at once.** The client holds one
    unsplit stream; confirm the shape that writes the acknowledgement
    between reads without a second task. The endpoint must read
@@ -485,7 +496,11 @@ Each item is run and recorded before the first production commit
    acknowledges honestly at 5,000 bytes a second and at full speed, on
    each system and each local transport: the longest time a write finds
    no room while less than a step is unacknowledged. §3.4's second arm
-   needs it to stay far under 30 s.
+   needs it to stay far under 30 s. The same runs record the bytes
+   written and not acknowledged at each moment the rule would cut, so
+   the record shows whether the window or Tor's own flow control is the
+   bound at each pace. The Tor lane expects the window to bind at slow
+   paces.
 6. **A new client against today's endpoint.** §3.7 says it works. That
    is read from the code, not run: run it, the response's last bytes and
    the 600 s path included.
