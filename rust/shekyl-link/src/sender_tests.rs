@@ -641,6 +641,44 @@ fn a_window_is_one_length_whatever_it_carries() {
     }
 }
 
+/// The stem notice's cap in bytes, the longest message a carrier takes
+/// (`shekyl-levin`'s `CAP_STEM_TRANSACTION`, which this crate cannot name;
+/// the relay holds its window count to the carrier's by a constant
+/// assertion).
+const LONGEST_CARRIED: usize = 148_632;
+
+/// The windows a carried message of `len` bytes takes, by this test's own
+/// count: the opening cell, one for each body the rest fills or starts,
+/// and a window for each [`WINDOW_CELLS`] of them or part.
+fn windows_by_count(len: usize) -> usize {
+    let rest = len.saturating_sub(SEND_OPENING_ROOM);
+    let cells = 1 + rest / SEND_CELL_BODY + usize::from(!rest.is_multiple_of(SEND_CELL_BODY));
+    cells / WINDOW_CELLS + usize::from(!cells.is_multiple_of(WINDOW_CELLS))
+}
+
+/// A carried message of every length from one byte to the stem notice's
+/// cap takes the windows its cells need and no window more, and arrives
+/// whole in them. The count is checked at every length. The carry is run
+/// where a length's cells change, the last byte a cell count holds, the
+/// first of the next and the one after, so every cell count to the cap is
+/// carried with its last cell full, one byte long and two.
+///
+/// Red edit: in `windows_for`, count a window for every [`WINDOW_CELLS`]
+/// cells and one more (`cells_for(payload) / WINDOW_CELLS + 1`): a message
+/// that fills its last window is then owed a window it never sends.
+#[test]
+fn a_carried_message_of_every_length_takes_its_windows_and_no_more() {
+    for len in 1..=LONGEST_CARRIED {
+        assert_eq!(windows_for(len), windows_by_count(len), "{len} bytes");
+    }
+    let edges = (SEND_OPENING_ROOM..LONGEST_CARRIED)
+        .step_by(SEND_CELL_BODY)
+        .flat_map(|full| [full, full + 1, full + 2]);
+    for len in [1, 2].into_iter().chain(edges).chain([LONGEST_CARRIED]) {
+        assert_eq!(carried_whole(len), windows_by_count(len), "{len} bytes");
+    }
+}
+
 /// The carried message's cells are the window's first; the rest is dummy
 /// cells.
 #[test]

@@ -361,7 +361,7 @@ fn full_block_ids_only() -> usize {
     const HEADER: usize = 128;
     const COUNT: usize = 10;
     const AN_ID: usize = 32;
-    HEADER + COUNT + AN_ID * usize::try_from(shekyl_levin::MAX_BLOCK_TXS).expect("small")
+    HEADER + COUNT + AN_ID * shekyl_levin::MAX_BLOCK_TXS
 }
 
 // One hop of a block announcement, from its hand-over to the next node
