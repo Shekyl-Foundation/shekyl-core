@@ -20,9 +20,10 @@ use std::ffi::c_void;
 use std::fmt;
 
 use windows_sys::Win32::Foundation::{CloseHandle, LocalFree, HANDLE};
-use windows_sys::Win32::Security::Authorization::ConvertSidToStringSidW;
+use windows_sys::Win32::Security::Authorization::{ConvertSidToStringSidW, ConvertStringSidToSidW};
 use windows_sys::Win32::Security::{
-    GetTokenInformation, TokenGroups, TokenUser, TOKEN_GROUPS, TOKEN_QUERY, TOKEN_USER,
+    GetTokenInformation, LookupAccountSidW, TokenGroups, TokenUser, SID_NAME_USE, TOKEN_GROUPS,
+    TOKEN_QUERY, TOKEN_USER,
 };
 use windows_sys::Win32::System::SystemServices::SE_GROUP_LOGON_ID;
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
@@ -316,6 +317,95 @@ pub(crate) fn sid_to_string(sid: *mut c_void) -> Result<SidString, SidError> {
     Ok(SidString(unsafe { wide_to_string(guard.0) }))
 }
 
+/// The account `sid` names on this computer, as Windows spells it
+/// (`NT AUTHORITY\Authenticated Users`, `MACHINE\user`), or `None` when
+/// Windows has no name for it: a deleted account, a capability, or a domain
+/// whose controller did not answer.
+///
+/// The name is for a person to read and nothing compares it: Windows
+/// translates the well-known names, and two accounts can share a name
+/// across domains. The SID stays the identity.
+///
+/// For a domain account the lookup asks that domain's controller, so it
+/// can wait on the network. It is called where a person is told who an
+/// access list admits, never on a path that serves a request.
+#[allow(unsafe_code)]
+#[must_use]
+pub fn account_name(sid: &SidString) -> Option<String> {
+    use windows_sys::Win32::Foundation::ERROR_INSUFFICIENT_BUFFER;
+    let text: Vec<u16> = sid
+        .as_str()
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+    let mut binary: *mut c_void = std::ptr::null_mut();
+    // SAFETY: `text` is NUL-terminated and outlives the call; `binary`
+    // receives a `LocalAlloc` pointer the guard below frees.
+    if unsafe { ConvertStringSidToSidW(text.as_ptr(), &raw mut binary) } == 0 {
+        return None;
+    }
+    let _guard = LocalFreeGuard(binary.cast());
+    let mut name_len: u32 = 0;
+    let mut domain_len: u32 = 0;
+    let mut kind: SID_NAME_USE = 0;
+    // SAFETY: a size query: null buffers with zero lengths, and `binary`
+    // is the SID converted above.
+    unsafe {
+        LookupAccountSidW(
+            std::ptr::null(),
+            binary,
+            std::ptr::null_mut(),
+            &raw mut name_len,
+            std::ptr::null_mut(),
+            &raw mut domain_len,
+            &raw mut kind,
+        )
+    };
+    if last_error() != ERROR_INSUFFICIENT_BUFFER {
+        return None;
+    }
+    let mut name = vec![0u16; name_len as usize];
+    let mut domain = vec![0u16; domain_len as usize];
+    // SAFETY: both buffers are the sizes the query reported, in characters
+    // with the terminator.
+    let found = unsafe {
+        LookupAccountSidW(
+            std::ptr::null(),
+            binary,
+            name.as_mut_ptr(),
+            &raw mut name_len,
+            domain.as_mut_ptr(),
+            &raw mut domain_len,
+            &raw mut kind,
+        )
+    };
+    if found == 0 {
+        return None;
+    }
+    // On success each length is the characters written, without the
+    // terminator. `get` keeps a length Windows misreported from panicking.
+    let name = String::from_utf16_lossy(name.get(..name_len as usize)?);
+    let domain = String::from_utf16_lossy(domain.get(..domain_len as usize)?);
+    if name.is_empty() {
+        return None;
+    }
+    Some(if domain.is_empty() {
+        name
+    } else {
+        format!("{domain}\\{name}")
+    })
+}
+
+/// `sid` as a person is told it: the account's name with the SID after it,
+/// or the SID alone when Windows has no name for it ([`account_name`]).
+#[must_use]
+pub fn named(sid: &SidString) -> String {
+    match account_name(sid) {
+        Some(name) => format!("{name} ({})", sid.as_str()),
+        None => sid.as_str().to_owned(),
+    }
+}
+
 /// Closes a token handle on every exit path.
 struct TokenGuard(HANDLE);
 
@@ -362,4 +452,49 @@ pub(crate) unsafe fn wide_to_string(p: *const u16) -> String {
 pub(crate) fn last_error() -> u32 {
     // SAFETY: no preconditions; reads a thread-local.
     unsafe { windows_sys::Win32::Foundation::GetLastError() }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The account running the test has a name, and it is told with its
+    /// SID after it. Red edit: return `None` from `account_name`, and the
+    /// name is missing.
+    #[test]
+    fn the_account_running_this_test_is_told_by_name_and_sid() {
+        let me = current_user_sid().expect("this process has a user");
+        let name = account_name(&me).expect("the running account has a name");
+        assert!(!name.is_empty() && !name.starts_with("S-1-"), "{name}");
+        assert_eq!(named(&me), format!("{name} ({})", me.as_str()));
+    }
+
+    /// A well-known group resolves on every Windows, whatever its
+    /// language: Everyone. The name is translated, so only its presence is
+    /// checked.
+    #[test]
+    fn everyone_has_a_name() {
+        let everyone = SidString::from_raw("S-1-1-0".to_owned());
+        let told = named(&everyone);
+        assert!(
+            told.ends_with(" (S-1-1-0)") && told.len() > " (S-1-1-0)".len(),
+            "{told}"
+        );
+    }
+
+    /// A SID no account has is told as the SID alone, never as an empty
+    /// name. Red edit: format the name without the `None` arm.
+    #[test]
+    fn a_sid_with_no_account_is_told_as_the_sid() {
+        let nobody = SidString::from_raw("S-1-5-21-1-2-3-4999999".to_owned());
+        assert_eq!(account_name(&nobody), None);
+        assert_eq!(named(&nobody), "S-1-5-21-1-2-3-4999999");
+    }
+
+    /// Text that is not a SID has no name and does not fault.
+    #[test]
+    fn text_that_is_not_a_sid_has_no_name() {
+        let text = SidString::from_raw("a conditional access entry".to_owned());
+        assert_eq!(account_name(&text), None);
+    }
 }
