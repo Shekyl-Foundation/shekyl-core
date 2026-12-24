@@ -754,9 +754,9 @@ the public on-chain forms). This lands in the 2a-3 reshape regardless of the
 
 #### 3.7.4 C7 — key image: single computation site (source-verified)
 
-The `KeyImage` is computed **once at claim time** — `try_claim_output` →
-`OutputClaim.key_image`, via the `shekyl-crypto-pq` derivation (`KI = x·Hp(O)`,
-`ki_result.key_image` in `local_keys.rs` / `key_actor.rs` / `scan.rs`).
+The `KeyImage` is computed **once at claim time**, by the scanner, via the
+`shekyl-crypto-pq` derivation (`KI = x·Hp(O)`, `ki_result.key_image` in
+`shekyl-scanner`'s `scan.rs`).
 `KeyImage::from_canonical_bytes` is an explicitly **non-normalizing** wrapper
 ("caller's responsibility to ensure canonical"), so the canonicalization owner
 is the crypto-pq derivation, **not** the wrapper. `verify()` takes `key_images`

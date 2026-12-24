@@ -147,6 +147,19 @@ pub enum WalletFileError {
     #[error("{target} is read-only, so it could not be replaced")]
     ReadOnly { target: PathBuf },
 
+    /// One of the wallet's own files can be read by other accounts on this
+    /// computer and could not be made this account's alone: it is a link,
+    /// or another account's ([`crate::family`]). Nothing of the wallet was
+    /// read past its keys file. The file is named by its kind; no path is
+    /// carried.
+    #[error("the wallet's {file} file is not this account's alone: {cause}")]
+    NotPrivate {
+        /// Which of the wallet's files.
+        file: crate::family::FamilyFile,
+        /// Why it could not be made private.
+        cause: shekyl_os_account::private_file::KeepError,
+    },
+
     /// The keys file decoded cleanly but declared a `network` byte that
     /// does not map to any known [`Network`]. Envelope-level validation
     /// does not currently vet this field, so the orchestrator is the

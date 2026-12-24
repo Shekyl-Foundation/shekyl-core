@@ -484,6 +484,158 @@ async fn a_detection_spent_within_the_same_result_is_held_until_the_spend_is_fin
     assert_eq!(after.already_held, 1, "the ingest registered it");
 }
 
+/// One detection of block 1, as a scan result that merges onto a fresh
+/// wallet.
+fn one_detection_result(detected: DetectedTransfer) -> ScanResult {
+    let mut merged = ScanResult::empty_at(BlockHeight::ZERO, None);
+    merged.processed_height_range = BlockHeight::ZERO..BlockHeight::from_raw(2);
+    merged.block_hashes = vec![
+        (BlockHeight::ZERO, fork_hash(CHAIN, 0)),
+        (
+            BlockHeight::from_raw(1),
+            shekyl_types::BlockHash::from_bytes([0x11; 32]),
+        ),
+    ];
+    merged.new_transfers = vec![detected];
+    merged
+}
+
+/// A merged row carries its handle, and the handle is the key owner's:
+/// the derivation under this wallet's view secret for the row's
+/// transaction and index. The engine holds no view secret to derive it
+/// from; the expected value here comes from the seed.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_merged_row_carries_the_key_owners_handle() {
+    let multiplier = SEED_MULT.wrapping_add(11);
+    let (_tmp, engine) = non_staker_engine(multiplier);
+    let detected = detection(CHAIN, 5);
+    let (tx_hash, index) = {
+        let output = detected.output.wallet_output();
+        (output.transaction(), output.index_in_transaction())
+    };
+    engine
+        .apply_scan_result(one_detection_result(detected))
+        .await
+        .expect("the row merges")
+        .expect("the merge seals")
+        .write()
+        .expect("the seal writes");
+
+    let (_master, keys) = shekyl_crypto_pq::account::account_from_seed(
+        &crate::engine::test_support::fixed_seed(multiplier),
+        shekyl_crypto_pq::account::Network::Stagenet,
+    )
+    .expect("the test seed derives an account");
+    let expected = shekyl_crypto_pq::handle::derive_output_handle(
+        keys.view_sk.as_canonical_bytes(),
+        &tx_hash,
+        index,
+    );
+    let state = engine.ledger.state_copy();
+    let row = state
+        .ledger
+        .ledger
+        .transfers
+        .first()
+        .expect("the merged row");
+    assert_eq!(row.output_handle, Some(expected));
+    assert!(row.source_ciphertext.is_some(), "and its ciphertext");
+}
+
+/// A merge that finds the key owner stopped says so and merges nothing:
+/// no row without its handle, and the wallet's position where it was.
+/// A merge that detected nothing asks the key owner nothing, so it still
+/// merges: the control.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_merge_with_the_key_owner_stopped_merges_nothing() {
+    let (_tmp, engine) = non_staker_engine(SEED_MULT.wrapping_add(12));
+    engine.key.stop_for_test().await;
+
+    let refused = engine
+        .apply_scan_result(one_detection_result(detection(CHAIN, 5)))
+        .await;
+    assert!(
+        matches!(refused, Err(RefreshError::KeyOwnerStopped(_))),
+        "{:?}",
+        refused.map(|_seal| ())
+    );
+    let state = engine.ledger.state_copy();
+    assert!(state.ledger.ledger.transfers.is_empty(), "no row merged");
+    assert_eq!(state.ledger.ledger.tip, None, "the position did not move");
+
+    let mut empty = ScanResult::empty_at(BlockHeight::ZERO, None);
+    empty.processed_height_range = BlockHeight::ZERO..BlockHeight::from_raw(1);
+    empty.block_hashes = vec![(BlockHeight::ZERO, fork_hash(CHAIN, 0))];
+    engine
+        .apply_scan_result(empty)
+        .await
+        .expect("a batch with no detection asks the key owner nothing")
+        .expect("the merge seals");
+}
+
+/// A batch that detected one more output than the key owner takes in a
+/// message is asked in two parts, and every output still gets its own
+/// handle: one residue entry per position, each the derivation for that
+/// position, the one past the bound included.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_batch_over_the_bound_gets_every_outputs_own_handle() {
+    use crate::engine::merge::detected_positions;
+    use crate::engine::traits::key::MAX_OUTPUT_POSITIONS;
+
+    let multiplier = SEED_MULT.wrapping_add(13);
+    let (_tmp, engine) = non_staker_engine(multiplier);
+    let last = u64::try_from(MAX_OUTPUT_POSITIONS).expect("the bound fits");
+    let mut result = one_detection_result(detection(CHAIN, 0));
+    result.new_transfers = (0..=last).map(|index| detection(CHAIN, index)).collect();
+
+    let residue = engine
+        .detection_residue(&result)
+        .await
+        .expect("the key owner runs");
+    assert_eq!(residue.len(), MAX_OUTPUT_POSITIONS + 1);
+
+    let (_master, keys) = shekyl_crypto_pq::account::account_from_seed(
+        &crate::engine::test_support::fixed_seed(multiplier),
+        shekyl_crypto_pq::account::Network::Stagenet,
+    )
+    .expect("the test seed derives an account");
+    for position in detected_positions(&result) {
+        let expected = shekyl_crypto_pq::handle::derive_output_handle(
+            keys.view_sk.as_canonical_bytes(),
+            &position.0,
+            position.1.to_raw(),
+        );
+        assert_eq!(residue[&position].handle, expected, "{position:?}");
+    }
+}
+
+/// The residue takes one handle per detected output. Another number is
+/// refused, so no row merges without its handle or with another row's.
+#[test]
+fn a_residue_with_another_number_of_handles_is_refused() {
+    use crate::engine::merge::{collect_detection_residue, detected_positions};
+
+    let result = one_detection_result(detection(CHAIN, 5));
+    let positions = detected_positions(&result);
+    assert_eq!(positions.len(), 1);
+    let handle = shekyl_crypto_pq::handle::derive_output_handle(
+        &[7u8; 32],
+        &positions[0].0,
+        positions[0].1.to_raw(),
+    );
+    let residue = collect_detection_residue(&result, &[handle]).expect("one each");
+    assert_eq!(residue[&positions[0]].handle, handle);
+
+    let refused = |handles: &[_]| {
+        matches!(
+            collect_detection_residue(&result, handles),
+            Err(RefreshError::InternalInvariantViolation { .. })
+        )
+    };
+    assert!(refused(&[]), "a handle short");
+    assert!(refused(&[handle, handle]), "a handle over");
+}
+
 /// A ledger row at or above the result's range is one the result
 /// re-derives, so it is left to the result's own detections: offered
 /// from the ledger it would be a pair the merge is about to rewind.

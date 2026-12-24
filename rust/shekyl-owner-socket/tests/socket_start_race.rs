@@ -17,9 +17,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use shekyl_rpc_transport::listen::{
-    bind_owner_only_socket, OwnerSocketRefusal, SOCKET_PROBE_BOUND,
-};
+use shekyl_owner_socket::{bind_owner_only_socket, OwnerSocketRefusal, SOCKET_PROBE_BOUND};
 
 /// How often the parent looks for the other process's hold.
 const READY_POLL: Duration = Duration::from_millis(10);

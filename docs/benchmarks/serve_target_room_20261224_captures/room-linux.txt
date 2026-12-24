@@ -1,0 +1,38 @@
+Linux-6.12.122+deb13-amd64-x86_64-with-glibc2.41 x86_64 3.13.5 select
+start 2026-12-24T03:07:06Z
+unix, 10000-byte reads:
+  sender SO_SNDBUF=131072; peer SO_RCVBUF=212992
+  cycle 0: refill took 131072; room after the peer read 110000 more (0.00 s after its last read)
+  cycle 1: refill took 102080; room after the peer read 123152 more (0.00 s after its last read)
+  cycle 2: refill took 131072; room after the peer read 110000 more (0.00 s after its last read)
+  cycle 3: refill took 102080; room after the peer read 123152 more (0.00 s after its last read)
+  cycle 4: refill took 131072; room after the peer read 110000 more (0.00 s after its last read)
+  cycle 5: refill took 102080; room after the peer read 123152 more (0.00 s after its last read)
+unix, 150000-byte reads, up to 45 s:
+  sender SO_SNDBUF=131072; peer SO_RCVBUF=212992
+  cycle 0: refill took 131072; room after the peer read 131072 more (0.00 s after its last read)
+  cycle 1: refill took 131072; room after the peer read 131072 more (0.00 s after its last read)
+  cycle 2: refill took 131072; room after the peer read 131072 more (0.00 s after its last read)
+  cycle 3: refill took 131072; room after the peer read 131072 more (0.00 s after its last read)
+unix, a peer reading at the slowest pace served:
+  sender SO_SNDBUF=131072; peer SO_RCVBUF=212992
+  240 s at 5,000 B/s: the peer read 1198260; the sender was given room 10 times and sent 1165760; longest stretch with no room 26.2 s (the stall bound is 30 s)
+tcp, 10000-byte reads:
+  sender SO_SNDBUF=131072; peer SO_RCVBUF=131072
+  cycle 0: refill took 254208; room after the peer read 70000 more (0.05 s after its last read)
+  cycle 1: refill took 94336; room after the peer read 130000 more (0.00 s after its last read)
+  cycle 2: refill took 94336; room after the peer read 90000 more (0.00 s after its last read)
+  cycle 3: refill took 94336; room after the peer read 100000 more (0.00 s after its last read)
+  cycle 4: refill took 94336; room after the peer read 90000 more (0.00 s after its last read)
+  cycle 5: refill took 94336; room after the peer read 100000 more (0.00 s after its last read)
+tcp, 150000-byte reads, up to 45 s:
+  sender SO_SNDBUF=131072; peer SO_RCVBUF=131072
+  cycle 0: refill took 254208; room after the peer read 150000 more (0.00 s after its last read)
+  cycle 1: refill took 94336; room after the peer read 150000 more (0.00 s after its last read)
+  cycle 2: refill took 2293018; NO room 45 s after the peer read 150000 more
+  cycle 2: refill took 2293018; room after the peer read 300000 more (0.05 s after its last read)
+  cycle 3: refill took 196502; room after the peer read 150000 more (0.04 s after its last read)
+tcp, a peer reading at the slowest pace served:
+  sender SO_SNDBUF=131072; peer SO_RCVBUF=131072
+  240 s at 5,000 B/s: the peer read 1197972; the sender was given room 12 times and sent 1132032; longest stretch with no room 25.7 s (the stall bound is 30 s)
+end 2026-12-24T03:16:37Z

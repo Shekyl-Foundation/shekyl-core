@@ -1,0 +1,25 @@
+Windows-11-10.0.22631-SP0 AMD64 3.15.0
+Tor version 0.4.9.18 (git-5c3821948ec0b73c).
+start 2026-12-24T13:49:49Z
+listener: ready 1120
+socket path is 85 bytes; socket exists: True
+AUTHENTICATE -> 250 OK
+bootstrap: done
+ADD_ONION with a TCP target -> 250 OK
+ADD_ONION with unix:<path> -> 250-ServiceID=<56 characters> | 250 OK
+descriptor upload: seen
+  fetch failed: socks reply b'\x05\x05'
+DEL_ONION -> 250 OK
+tor warnings: 11
+  Dec 24 08:49:49.725 [warn] Path for GeoIPFile (<default>) is relative and will resolve to <cwd>\<default>. Is this what you wanted?
+  Dec 24 08:49:49.725 [warn] Path for GeoIPv6File (<default>) is relative and will resolve to <cwd>\<default>. Is this what you wanted?
+  Dec 24 08:49:49.725 [warn] ControlPort is open, but no authentication method has been configured.  This means that any program on your computer can reconfigure your Tor.  That's bad!  You should upgrade your Tor controller as soon as possible.
+  Dec 24 08:50:04.000 [warn] Saw AF_UNIX virtual port mapping for port 80 which is unsupported on this platform. Ignoring it.
+  Dec 24 08:50:13.000 [warn] Saw AF_UNIX virtual port mapping for port 80 which is unsupported on this platform. Ignoring it.
+  Dec 24 08:50:22.000 [warn] Saw AF_UNIX virtual port mapping for port 80 which is unsupported on this platform. Ignoring it.
+  Dec 24 08:50:30.000 [warn] Saw AF_UNIX virtual port mapping for port 80 which is unsupported on this platform. Ignoring it.
+  Dec 24 08:53:40.000 [warn] Saw AF_UNIX virtual port mapping for port 80 which is unsupported on this platform. Ignoring it.
+  Dec 24 08:53:46.000 [warn] Saw AF_UNIX virtual port mapping for port 80 which is unsupported on this platform. Ignoring it.
+  Dec 24 08:53:53.000 [warn] Saw AF_UNIX virtual port mapping for port 80 which is unsupported on this platform. Ignoring it.
+end 2026-12-24T13:54:07Z
+RESULT: NOT shown

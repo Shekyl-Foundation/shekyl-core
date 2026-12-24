@@ -293,11 +293,6 @@ pub(crate) mod group_destination;
 #[cfg(feature = "multisig")]
 mod group_wallet;
 pub(crate) mod key_actor;
-/// §5.3 B9 dispatch-overhead bench support. Gated behind
-/// `bench-internals`; re-exported through [`crate::__bench_internals`]
-/// for the external Criterion / gungraun targets.
-#[cfg(feature = "bench-internals")]
-pub(crate) mod key_dispatch_bench;
 pub mod ledger_owner;
 pub(crate) mod ledger_spend;
 pub mod lifecycle;
@@ -310,6 +305,11 @@ pub(crate) mod local_refresh;
 /// What a user asks for when they stake, and what that comes to.
 pub(crate) mod market_stake;
 pub mod merge;
+/// Merge-path handle bench support. Gated behind `bench-internals`;
+/// re-exported through [`crate::__bench_internals`] for the external
+/// Criterion / gungraun targets.
+#[cfg(feature = "bench-internals")]
+pub(crate) mod merge_projection_bench;
 pub mod message_signing;
 pub mod network;
 pub mod output_selector;
@@ -429,8 +429,8 @@ pub use diagnostics::{
     TracingDiagnosticSink, WatchdogAlarmReason, WatchdogProbeOutcome,
 };
 pub use error::{
-    CurveTreeIngestFault, IoError, KeyError, OpenError, PendingTxError, PersistenceError,
-    RefreshError, ReservationAfterSubmit, SendError, SignerFault, SubmitError,
+    CurveTreeIngestFault, IoError, KeyError, KeyOwnerStopped, OpenError, PendingTxError,
+    PersistenceError, RefreshError, ReservationAfterSubmit, SendError, SignerFault, SubmitError,
 };
 pub use fee_estimator::{DaemonFeeEstimator, FeeEstimationContext, FeeEstimator};
 // `ValidatedFeeEstimates` is the type of `FeeEstimationContext`'s public
@@ -509,7 +509,7 @@ use std::sync::Arc;
 use shekyl_engine_file::WalletFile;
 
 use crate::engine::curve_tree_actor::CurveTreeHandle;
-use crate::engine::key_actor::{HandleDerivationViewSecret, KeyEngineHandle};
+use crate::engine::key_actor::KeyEngineHandle;
 use crate::engine::stake_engine::StakeEngineHandle;
 use crate::engine::traits::{
     DaemonEngine, EconomicsEngine, LedgerEngine, PendingTxEngine, PersistenceEngine, RefreshEngine,
@@ -641,14 +641,6 @@ pub struct Engine<
     // deleted now that its read sites landed, per
     // `21-reversion-clause-discipline.mdc`.
     curve_tree: CurveTreeHandle,
-
-    /// View secret the merge derives output handles from, before the
-    /// merge message ([`HandleDerivationViewSecret`]). The ledger owner
-    /// holds no secret and waits on no other owner, so the handles ride
-    /// the message. Routing them through
-    /// [`KeyActor`](crate::engine::key_actor::KeyActor) is the open half
-    /// of `OW-R5` package 1.
-    merge_view_secret: HandleDerivationViewSecret,
 
     /// The ledger owner. The default `L` is [`LedgerHandle`]: one owner
     /// for the wallet ledger and its runtime indexes, reached by
@@ -886,8 +878,6 @@ impl<
     ///   reaches the [`AllKeysBlob`](shekyl_crypto_pq::account::AllKeysBlob) (in the actor) and a view-secret
     ///   projection; neither implements `Debug` and we do not want a
     ///   stringly-typed leak path here.
-    /// - `merge_view_secret` — never printed. Carries a raw view scalar
-    ///   ([`HandleDerivationViewSecret`]); redacted for the same reason.
     /// - `ledger` — printed as an opaque `<…>` marker. The
     ///   `ledger` field is the [`LedgerHandle`] aggregate (the
     ///   [`shekyl_engine_state::WalletLedger`] plus the rebuilt-on-open
@@ -918,7 +908,6 @@ impl<
             .field("state_wrap_key", &self.state_wrap_key)
             .field("key", &"<redacted: KeyEngineHandle>")
             .field("curve_tree", &"<opaque: CurveTreeHandle>")
-            .field("merge_view_secret", &"<redacted: view secret>")
             .field("ledger", &"<…>")
             .field("outstanding_pending_txs", &self.pending.outstanding())
             .field("daemon", &self.daemon)
@@ -1110,7 +1099,6 @@ impl<
             state_wrap_key,
             key,
             curve_tree,
-            merge_view_secret,
             ledger,
             pending,
             submit_driver,
@@ -1131,7 +1119,6 @@ impl<
             state_wrap_key,
             key,
             curve_tree,
-            merge_view_secret,
             ledger,
             pending,
             submit_driver,
@@ -1167,7 +1154,6 @@ impl<
             state_wrap_key,
             key,
             curve_tree,
-            merge_view_secret,
             ledger,
             pending: _old,
             submit_driver,
@@ -1188,7 +1174,6 @@ impl<
             state_wrap_key,
             key,
             curve_tree,
-            merge_view_secret,
             ledger,
             pending: Arc::new(pending),
             submit_driver,

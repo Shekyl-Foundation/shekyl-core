@@ -203,6 +203,11 @@ SITES: dict[tuple[str, str], tuple[str, int, str]] = {
         "shekyl/multisig-intent-tx-seed-v1 from the intent's group-secret seed "
         "(IntentSeed::tx_seed, PQC_MULTISIG.md §9.5), so every member builds the same "
         "outputs; no caller passes one in"),
+    ("shekyl-crypto-pq/src/tx_key.rs", "from_release_seed"): (
+        "G1", 1, "a persona's release transaction seed: HKDF under "
+        "shekyl-archival-p-release-tx-seed-v1 from the master seed and the slot "
+        "(derive_release_tx_key_seed, STAKING_SERVICE.md STS-F19), so any restore rebuilds "
+        "the two outputs the bond post registered; no caller passes one in"),
     ("shekyl-crypto-pq/src/tx_key.rs", "open"): (
         "G1", 1, "the seed the wallet stored for this transaction (StoredTxKey, written only "
         "by TxKey::store): the one `random` drew or `from_intent_seed` derived, read back to "
@@ -211,7 +216,7 @@ SITES: dict[tuple[str, str], tuple[str, int, str]] = {
     ("shekyl-crypto-pq/src/tx_key.rs", "random"): (
         "G0", 1, "32 bytes from OsRng on the spot: every transaction a wallet builds and "
         "the coinbase template"),
-    ("shekyl-crypto-pq/src/output.rs", "construct_output_with_label_plaintext"): (
+    ("shekyl-crypto-pq/src/output.rs", "solo_output_ahead"): (
         "G1", 1, "the output's ML-DSA seed, derived from the transaction secret's shared secret"),
     ("shekyl-crypto-pq/src/output.rs", "keygen_from_seed_bytes"): (
         "G1", 1, "ML-DSA keygen from an output's derived seed"),

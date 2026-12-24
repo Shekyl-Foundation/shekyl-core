@@ -91,14 +91,9 @@ BENCHES=(
   "shekyl-scanner:scan_block:scan_block_iai"
   "shekyl-tx-builder:transfer_e2e:transfer_e2e_iai"
   "shekyl-engine-core:engine_trait_bench_ledger_balance:engine_trait_bench_ledger_balance_iai:bench-internals"
-  # Stage 2 §5.3 B9. The dispatch row's criterion target carries all
-  # three IDs (baseline_claim_mine / actor_claim_mine /
-  # actor_claim_not_mine); its iai sibling measures the deterministic
-  # crypto baseline only (the actor `ask` paths are criterion-only by
-  # design — a cross-thread async round-trip has no deterministic
-  # Callgrind signal). The merge-path row is a full criterion+iai pair
-  # (the 6-i projection is synchronous + runtime-free).
-  "shekyl-engine-core:engine_trait_bench_key_dispatch:engine_trait_bench_key_dispatch_baseline_iai:bench-internals"
+  # The merge-path row: the handles of one scan batch, derived by the key
+  # owner's loop and written by the ledger owner's post-pass. A full
+  # criterion+iai pair (both halves are synchronous + runtime-free).
   "shekyl-engine-core:engine_trait_bench_key_merge_projection:engine_trait_bench_key_merge_projection_iai:bench-internals"
   # §72.6's drift gate (BA-T1): what pool admission costs, at the modal
   # 1-in/2-out shape: the door's masks, signature, proof and range proof.
@@ -186,7 +181,10 @@ NIGHTLY_BENCHES=(
 #             `[[gated_row]]` spells it. A pull request's capture passes
 #             the rows whose path sets its change can reach
 #             (`scripts/ci/change_scope.py`, `bench_rows`); the push to
-#             `dev` captures all.
+#             `dev` passes `all`, and the envelope then names every row of
+#             the set. A row that is no longer in the set is not in that
+#             list, so compare treats it as out of scope rather than as a
+#             measurement the run dropped.
 #
 # A name that is not a row of the set is an error, not a row skipped: a
 # typo would otherwise capture nothing and compare clean. So is a
@@ -210,7 +208,13 @@ row_id() {
 SELECTED=()
 if [[ "${BENCH_ROWS}" == "all" ]]; then
   SELECTED=("${SET_ROWS[@]}")
-  CAPTURED_ROWS="all"
+  # Name the rows this run selected. The token `all` would tell compare
+  # that every baseline row was attempted, so retiring a row from the set
+  # would read as a dropped measurement.
+  CAPTURED_ROWS=""
+  for row in "${SELECTED[@]}"; do
+    CAPTURED_ROWS="${CAPTURED_ROWS:+${CAPTURED_ROWS} }$(row_id "${row}")"
+  done
 else
   CAPTURED_ROWS=""
   for want in ${BENCH_ROWS}; do
@@ -529,11 +533,9 @@ if zero_entries and not allow_zero:
     flake_path = pathlib.Path(str(out_json) + ".flake.json")
     flake_envelope = {
         "schema_version": "shekyl_rust_v0",
-    # `all`, or the `<crate>::<gungraun-target>` rows this run captured.
-    # `compare.py` reads it: a baseline row outside a scoped capture is
-    # out of scope, not deleted.
-    "bench_set": os.environ["BENCH_SET"],
-    "captured_rows": captured_rows,
+        # The `<crate>::<gungraun-target>` rows this run selected.
+        # `compare.py` reads it: a baseline row outside that list is out of
+        # scope, not a measurement the run dropped.
         "bench_set": os.environ["BENCH_SET"],
         "captured_rows": captured_rows,
         "captured_on": {
@@ -604,9 +606,9 @@ if zero_entries and allow_zero:
 
 envelope = {
     "schema_version": "shekyl_rust_v0",
-    # `all`, or the `<crate>::<gungraun-target>` rows this run captured.
-    # `compare.py` reads it: a baseline row outside a scoped capture is
-    # out of scope, not deleted.
+    # The `<crate>::<gungraun-target>` rows this run selected.
+    # `compare.py` reads it: a baseline row outside that list is out of
+    # scope, not a measurement the run dropped.
     "bench_set": os.environ["BENCH_SET"],
     "captured_rows": captured_rows,
     "captured_on": {

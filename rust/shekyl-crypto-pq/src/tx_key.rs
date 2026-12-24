@@ -30,6 +30,9 @@
 //! - [`TxKey::from_intent_seed`] — a multisig spend, from its intent's seed,
 //!   so every member builds the same outputs
 //!   ([`crate::multisig_intent::LABEL_INTENT_TX_SEED`]).
+//! - [`TxKey::from_release_seed`] — a persona's release, from its slot's
+//!   seed, so the outputs a bond post registers can be rebuilt by any
+//!   restore ([`crate::archival_p::ARCHIVAL_P_RELEASE_TX_SEED_INFO`]).
 //! - `TxKey::seeded` — only under the TEST_ONLY `seeded-rng` feature, so a
 //!   fixture can pin a key.
 //!
@@ -68,6 +71,7 @@ use shekyl_network::NameId;
 use subtle::ConstantTimeEq;
 use zeroize::{Zeroize, Zeroizing};
 
+use crate::archival_p::ReleaseTxKeySeed;
 use crate::derivation::expand_wide_scalar;
 use crate::error::CryptoError;
 use crate::kem::SharedSecret;
@@ -180,6 +184,17 @@ impl TxKey {
     #[must_use]
     pub fn from_intent_seed(seed: &IntentSeed) -> Self {
         Self::from_seed(&seed.tx_seed())
+    }
+
+    /// A persona's release key, its seed derived from the slot's under
+    /// [`crate::archival_p::ARCHIVAL_P_RELEASE_TX_SEED_INFO`]
+    /// ([`crate::archival_p::derive_release_tx_key_seed`], `STAKING_SERVICE.md`
+    /// STS-F19): the wallet that holds the seed and the service it hands
+    /// the key to build the same two outputs, the ones the bond post
+    /// registered.
+    #[must_use]
+    pub fn from_release_seed(seed: &ReleaseTxKeySeed) -> Self {
+        Self::from_seed(seed.tx_seed())
     }
 
     /// The key whose seed is `bytes`, so a fixture can pin its transaction

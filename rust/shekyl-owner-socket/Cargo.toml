@@ -1,0 +1,37 @@
+# Copyright (c) 2026, The Shekyl Foundation
+#
+# All rights reserved.
+# BSD-3-Clause
+
+[package]
+name = "shekyl-owner-socket"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "The Unix socket only its account can reach: the directory check, the stale-socket check and the bind every Shekyl listener shares"
+publish = false
+
+# Small on purpose: a listener that is not an RPC binds here. The serving
+# host is that listener. Its bind is not built yet. When it lands, it binds
+# here, and the RPC transport's client stack stays out of its graph.
+[target.'cfg(unix)'.dependencies]
+# The directory's fact (`account_alone`) and this account's id.
+shekyl-os-account = { path = "../shekyl-os-account" }
+# The bind holds the socket directory and works from that descriptor:
+# `statat` and `unlinkat` for the replace decision, `chmodat` for the mode
+# on the directory entry a connect checks.
+rustix = { version = "1", features = ["fs"] }
+# The bind's order, which tokio's and std's one-call bind cannot give:
+# create (close-on-exec from `Socket::new`), bind, then listen, and the
+# replace decision's bounded connect.
+socket2 = { version = "0.6" }
+# `OwnerOnlyListener::into_tokio`.
+tokio = { version = "1", default-features = false, features = ["net"] }
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true

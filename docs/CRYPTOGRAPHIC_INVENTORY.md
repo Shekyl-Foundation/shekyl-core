@@ -347,6 +347,20 @@ not a security one: the proof inside is verified. Each kind has its own
 domain so a proof of one kind never checks as the other. Mechanism 1 is
 60, and the five mechanisms total 136 (141 with the two micro-buckets).
 
+The 2026-12-23 refresh (the staking service's exit and control
+derivations, `STAKING_SERVICE.md` STS-Q12, STS-Q16 and STS-F19) adds six
+mechanism-2 infos and one mechanism-1 customization. The infos are per-slot
+labels beside the persona's, under the same salt and info form:
+`shekyl-archival-p-exit-ed25519-spend-v1`,
+`shekyl-archival-p-exit-ed25519-view-v1` and
+`shekyl-archival-p-exit-ml-kem-768-v1`, a slot's exit keys;
+`shekyl-archival-p-control-ed25519-v1` and
+`shekyl-archival-p-control-ml-dsa-65-v1`, its control key; and
+`shekyl-archival-p-release-tx-seed-v1`, the seed of its release
+transaction. The customization is `shekyl/release-exit-outputs-v1`, the hash a bond
+post registers for its release's two outputs. Mechanism 1 is 61, mechanism
+2 is 52, and the five mechanisms total 143 (148 with the two micro-buckets).
+
 The 2026-12-23 refresh (the transaction seed) adds two mechanism-2 info
 labels and changes what three others expand from. A transaction draws a
 32-byte seed, and one HKDF-SHA-512 instance over it, with no salt, gives
@@ -369,14 +383,16 @@ outbound payment proof discloses it under `-v2` domains
 seed's scalar against the transaction's `R`. The genesis seed's frame is
 `shekyl/genesis-tx-seed-v1` (was `genesis-txkey-v3`). The vectors
 (`docs/test_vectors/TX_SEED_V1.json`) are written and checked by an
-independent stdlib oracle (`scripts/kat/tx_seed_oracle.py`). Mechanism 2 is
-7 salts and 41 infos, and the five mechanisms total 138 (143 with the two
-micro-buckets).
+independent stdlib oracle (`scripts/kat/tx_seed_oracle.py`). A persona's
+release goes through the same split: its slot's label,
+`shekyl-archival-p-release-tx-seed-v1`, gives a 32-byte transaction seed.
+Mechanism 1 is 61, mechanism 2 is 7 salts and 47 infos, and the
+five mechanisms total 145 (150 with the two micro-buckets).
 
 | Mechanism | Entry point | Count | Frozen-inherited |
 |---|---|---|---|
-| 1 — cSHAKE256 customization | `cshake256_*`, `CShake256Core::new` | 60 | 0 |
-| 2 — HKDF salt + info | `Hkdf::new(Some(salt))`, `.expand(info)` | 7 salts + 41 infos | 0 |
+| 1 — cSHAKE256 customization | `cshake256_*`, `CShake256Core::new` | 61 | 0 |
+| 2 — HKDF salt + info | `Hkdf::new(Some(salt))`, `.expand(info)` | 7 salts + 47 infos | 0 |
 | 3 — FROST transcript label | `RecommendedTranscript::new`, `.domain_separate`, `Curve::CONTEXT/ID` | 8 | 7 |
 | 4 — Blake2b DST | first `Blake2b512::update`; `sal_dst` tags | 8 | 0 |
 | 5 — keccak / schnorr challenge DST | schnorr domain; `keccak256(..)` hash-to-point/scalar prefix | 14 | 8 |
