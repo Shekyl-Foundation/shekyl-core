@@ -196,11 +196,10 @@ prefix in the close-mid-header seed, and nothing in the other four.
 
 After cutover, in CI, the same peer runs every seed against the Rust
 transport. Each run checks the goldens (the peer still sees the same
-Levin bytes and gets the same session outcome) and the
-`DeferredInvariant` checks that need no epee reference: whole messages
-only, stopping reading rather than closing under backpressure, one
-cause with the first recorded winning, FIN after zero bytes, and the
-byte bounds. The epee host is gone; the peer and the script stay.
+Levin bytes and gets the same session outcome). The six
+`DeferredInvariant` names above are the checks that need no epee
+reference; they are not transcript fields. The epee host is gone; the
+peer and the script stay.
 
 A golden changes only on purpose. When a ruled change alters the wire
 — the flip adding Noise, or fixed-window framing — the goldens are
