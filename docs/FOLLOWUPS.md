@@ -150,9 +150,6 @@ There is no V3.1 / V3.2 / V3.x release train.
 - **`rpc-connections-max` ships the inherited 25 until the RPC lane derives it under the resource policy (IG-Q12).** Today three options set one effective cap, the per-private-IP 25 (`INPUT_GRAMMAR.md` IG-F1), which nobody derived; the cutover collapses them into one option carrying that value. Blocked on RT-O9.4's resource policy assigning a cost to a connection — falsify by a ruled default derived in `RPC_CHANNEL.md`.
   - Owner: `RT-O9.4` — [`RPC_CHANNEL.md`](design/RPC_CHANNEL.md)
   - Target: pre-genesis
-- **Windows service mode has no stderr, so the IG-14 announcements need a home there (Rick's review of #1069, 2026-10-14).** A service under a dedicated account (RT-16) starts with invalid stdio handles, and Rust's standard error discards writes to an invalid handle without an error. The stderr sink then reports nothing lost and shows nothing: the effective-configuration line and the posture warnings that IG-14 sends to the log and standard error reach only the log. Falsify by: a daemon started as a Windows service shows its IG-14 lines somewhere other than the log file, named in the service round.
-  - Owner: the Windows-service round, through [`RPC_CHANNEL.md`](design/RPC_CHANNEL.md) (RT-16, the service run mode) and [`INPUT_GRAMMAR.md`](design/INPUT_GRAMMAR.md) (IG-14)
-  - Target: pre-genesis
 - **Windows log rotation: a rename refused by another process's open handle is retried on every write, and said nowhere (Rick's review of #1069, 2026-10-14).** On Windows a file another process holds open without delete sharing cannot be renamed, so `SizeRollingWriter::rollover` fails, the byte count stays over the bound and the next write tries again. The rolling writer swallows the failure itself, so the queue's write-error report (#1069) does not see it. Make the failure reach that report, and decide whether a refused rename backs off instead of retrying per write. Falsify by: a test whose rename is refused shows the failure in the sink's report, and the retry policy it rules.
   - Owner: the logging owner, through [`INPUT_GRAMMAR.md`](design/INPUT_GRAMMAR.md) (IG-Q19: rotation inside `log-size-max` is the logging owner's)
   - Target: pre-genesis
@@ -538,9 +535,6 @@ Default. Lands before genesis if it should exist at launch.
 
 
 
-- **A writable install path names its writers by SID (`S-1-5-11`), not by account name.** `shekyl-win-sec` `foreign_writers` returns SID strings, and `shekyl-cli service daemon install` and the Windows installer's details show them as they are, where an operator reads "Authenticated Users" (`LookupAccountSidW`, localized). Raised by a Windows host's run of #1869. Falsify by an install to `C:\Shekyl` whose words name "Authenticated Users".
-  - Owner: [`RPC_CHANNEL_RT_W14_PREFLIGHT.md`](design/RPC_CHANNEL_RT_W14_PREFLIGHT.md) D2 step 2
-  - Target: pre-genesis
 
 - **Phase 4c: no way to abandon an unconfirmed submitted transaction, so a never-mined tx can wedge `rescan`**
   - Target: pre-genesis
