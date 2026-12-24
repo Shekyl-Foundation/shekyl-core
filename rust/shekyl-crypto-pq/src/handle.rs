@@ -121,12 +121,10 @@ pub const OUTPUT_HANDLE_LEN: usize = 16;
 /// types like `shekyl_engine_state::TransferDetails` reference
 /// `OutputHandle` directly rather than a mirror struct.
 // `Zeroize` (not `ZeroizeOnDrop`: the type is `Copy`, so it cannot carry a
-// `Drop`) lets containers that move a handle across a non-zeroizing boundary —
-// notably the `OutputClaim` actor reply traversing kameo's mailbox/oneshot
-// channel — wipe the handle bytes on their own `ZeroizeOnDrop`. The handle is a
-// per-output capability reference; a copy lingering in a freed channel buffer
-// is a wallet fingerprint even though the bytes are a deterministic cSHAKE256
-// derivation.
+// `Drop`) lets a container that holds a handle beside a secret wipe the handle
+// bytes on its own `ZeroizeOnDrop`. The handle is a per-output capability
+// reference and not a secret: it is privacy-linkable, as the wallet's ledger
+// rows that carry it are.
 #[derive(
     Clone,
     Copy,

@@ -51,6 +51,7 @@
 mod atomic;
 pub mod capability;
 pub mod error;
+pub mod family;
 mod handle;
 mod lock;
 pub mod overrides;
@@ -61,6 +62,7 @@ pub mod secrets_transitional;
 pub use atomic::{Durability, Unconfirmed};
 pub use capability::Capability;
 pub use error::WalletFileError;
+pub use family::FamilyFile;
 pub use handle::{
     CreateParams, GroupCreateParams, GroupOpenOutcome, GroupWalletFile, OpenOutcome,
     SealedKeysEnvelope, SealedStateFile, StateWrite, WalletFile,
@@ -81,4 +83,4 @@ pub use shekyl_crypto_pq::wallet_envelope::WalletEnvelopeError;
 // Re-export what [`WalletFileError::HeldOpen`] and
 // [`WalletFileError::SaveStep`] carry, so a consumer can read them without
 // depending on `shekyl-os-account`.
-pub use shekyl_os_account::private_file::{HeldOpen, Step};
+pub use shekyl_os_account::private_file::{HeldOpen, KeepError, Step};

@@ -862,8 +862,8 @@ use shekyl_crypto_pq::{handle::derive_output_handle, kem::HybridCiphertext};
 use super::{populate_engine_handle_fields, DetectedOutput, DetectionResidue};
 
 /// The residue the caller hands the merge for these ciphertexts: each
-/// output's handle derived from `view_secret`, as
-/// `collect_detection_residue` derives it before the merge message.
+/// output's handle derived from `view_secret`, as the key owner derives
+/// it before the merge message.
 fn detected_residue(
     view_secret: &[u8; 32],
     ciphertexts: &HashMap<(TxHash, shekyl_types::OutputIndexInTx), HybridCiphertext>,

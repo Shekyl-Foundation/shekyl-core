@@ -205,7 +205,8 @@ impl OnionPort {
     /// Map `virtual_port` on the onion to a **loopback** target.
     ///
     /// Returns `None` if `target` is not a loopback address — the structural
-    /// enforcement of hard invariant 4 (loopback-only bind), checked where the
+    /// enforcement of hard invariant 4 (`ARCHIVAL_CHALLENGE_MECHANISM.md` §9.6.1:
+    /// for a TCP target, a loopback-only bind), checked where the
     /// mapping is *created* rather than trusted at the bind site.
     #[must_use]
     pub fn loopback(virtual_port: u16, target: SocketAddr) -> Option<Self> {
@@ -655,7 +656,8 @@ mod tests {
 
     #[test]
     fn onion_line_never_detaches() {
-        // Hard invariant 3, asserted over *every* representable flag combination —
+        // Hard invariant 3 (`ARCHIVAL_CHALLENGE_MECHANISM.md` §9.6.1), asserted over
+        // *every* representable flag combination —
         // which is the whole point of `Detach` being absent from `OnionFlags`
         // rather than merely unset at the call sites. If someone adds a `Detach`
         // member, this test starts failing for the combination that sets it.
@@ -692,7 +694,8 @@ mod tests {
 
     #[test]
     fn onion_port_refuses_a_routable_target() {
-        // Hard invariant 4: the serve endpoint is loopback-only, enforced where
+        // Hard invariant 4 (`ARCHIVAL_CHALLENGE_MECHANISM.md` §9.6.1): a TCP serve
+        // target is loopback-only, enforced where
         // the mapping is built. A routable target would make the endpoint
         // reachable *without* the rendezvous and attributable to the host's IP.
         assert!(
