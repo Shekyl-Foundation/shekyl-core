@@ -370,6 +370,9 @@ const ROWS: &[Row] = &[
     rejected("rpc-admin-listen", Takes::Value, "the plaintext full-access listener is deleted: an enrolled client reaches the node on rpc-listen (the channel), the owner on its socket, and a reader on rpc-view-listen (RT-W12)"),
     public("rpc-view-listen", Kind::List(&LOOPBACK_LISTEN), Default::Value("none"), Surface::Both, "The plaintext view listeners, loopback only; an address with no port takes the network's view port."),
     public("rpc-cors-origin", Kind::List(&ORIGIN), Default::Value("none"), Surface::Both, "Web origins allowed to call the RPC; `none` denies all. `*` is refused."),
+    // The decimal spelling of `default_connection_cap`
+    // (`shekyl-daemon-rpc`). `the_table_spells_the_default_cap` fails
+    // when this text and the function disagree.
     public("rpc-connections-max", COUNT, Default::Value("25"), Surface::Both, "The RPC connection cap."),
     rejected("rpc-login", Takes::Value, NO_TLS),
     rejected("rpc-ssl", Takes::Value, NO_TLS),
