@@ -13,8 +13,8 @@
 #
 #   layer 2 (dependency graph): the ONLY recording
 #     `BroadcastTimelineObserver` impl lives in `shekyl-staking-sim`, a
-#     standalone binary crate. Assert nothing in the workspace depends on
-#     it (the no-import guard, sibling of the DQ6 injectable-cadence
+#     standalone binary. Only the economics sim may use its market
+#     library (the no-import guard, sibling of the DQ6 injectable-cadence
 #     discipline).
 #
 #   layer 3 (feature containment): the `gf7-hooks` feature is non-default
@@ -72,42 +72,44 @@ jobs:
       - name: Install Rust toolchain
         uses: ./.github/actions/install-rust
 
-      - name: "Layer 2: no crate depends on shekyl-staking-sim"
+      - name: "Layer 2: only the economics simulator imports the staking library"
         working-directory: rust
         run: |
           set -euo pipefail
-          # Inverse tree over ALL edge kinds (normal, build, dev): the sim
-          # must have no dependents at all — the only line cargo prints is
-          # the package itself.
-          INVERSE=$(cargo tree -q -i shekyl-staking-sim -e normal,build,dev)
-          echo "${INVERSE}"
-          COUNT=$(echo "${INVERSE}" | grep -c .)
-          if [ "${COUNT}" -ne 1 ]; then
-            echo "::error::shekyl-staking-sim has dependents — the GF-7 recording observer must stay in a crate no production code can reach (hooks-spec §4 layer 2)."
+          # All edges, including transitive, build and test consumers.
+          inverse=$(cargo tree --locked -q -i shekyl-staking-sim -e normal,build,dev --prefix none)
+          echo "$inverse"
+          packages=$(awk '{print $1}' <<< "$inverse" | LC_ALL=C sort -u)
+          if [[ "$packages" != $'shekyl-economics-sim\nshekyl-staking-sim' ]]; then
+            echo "::error::unexpected simulator dependency graph (hooks-spec §4 layer 2)"
             exit 1
           fi
-          echo "OK: shekyl-staking-sim has no dependents."
 
       - name: "Layer 3: gf7-hooks never resolves outside the sim (normal+build edges)"
         working-directory: rust
         run: |
           set -euo pipefail
           FAIL=0
-          for member in $(cargo metadata --no-deps --format-version 1 | jq -r '.packages[].name'); do
-            if [ "${member}" = "shekyl-staking-sim" ]; then
+          # Read resolved features. Forwarded features can be absent from the feature-edge display.
+          metadata=$(cargo metadata --locked --no-deps --format-version 1)
+          members=$(jq -er '.packages[].name' <<< "$metadata")
+          for member in $members; do
+            if [ "$member" = "shekyl-staking-sim" ]; then
               continue
             fi
-            if cargo tree -q -p "${member}" -e normal,build,features | grep -q 'gf7-hooks'; then
+            tree=$(cargo tree --locked -q -p "$member" -e normal,build -f '{p} [{f}]')
+            if [[ "$tree" == *gf7-hooks* ]]; then
               echo "::error::${member} resolves the gf7-hooks feature on its production (normal/build) edges — release artifacts must compile the GF-7 emit path out (hooks-spec §4 layer 3)."
               FAIL=1
             fi
           done
 
           # Positive control: the sim itself MUST resolve the feature. This
-          # guards the guard — if the feature is renamed, the greps above go
+          # guards the guard — if the feature is renamed, the checks above go
           # silently vacuous unless this line fails loudly.
-          if ! cargo tree -q -p shekyl-staking-sim -e normal,build,features | grep -q 'gf7-hooks'; then
-            echo "::error::positive control failed — shekyl-staking-sim no longer resolves gf7-hooks; the containment greps above are checking a stale feature name."
+          tree=$(cargo tree --locked -q -p shekyl-staking-sim -e normal,build -f '{p} [{f}]')
+          if [[ "$tree" != *gf7-hooks* ]]; then
+            echo "::error::positive control failed — shekyl-staking-sim no longer resolves gf7-hooks; the containment checks above are checking a stale feature name."
             FAIL=1
           fi
 

@@ -39,7 +39,7 @@ use super::dispatch_durability::{
     DispatchRecord, DurableTxBytes, VerdictEdit,
 };
 use super::error::{PersistenceError, SendError};
-use super::held_sends::{carried_inputs_free, unheld_standing, UnheldSend};
+use super::held_sends::{carried_inputs, unheld_standing, UnheldSend};
 use super::ledger_owner::{Answer, LedgerActor, LedgerHandle, LedgerStopped};
 use super::pending::TxHash;
 use super::refresh::LedgerSnapshot;
@@ -643,10 +643,7 @@ impl Message<UnheldSendOf> for LedgerActor {
         let wallet = &self.state.ledger;
         Ok(match wallet.send_journal.rows.get(&msg.txid.to_bytes()) {
             None => UnheldSend::Unknown,
-            Some(row) => unheld_standing(
-                row.state,
-                carried_inputs_free(row, &wallet.ledger.transfers),
-            ),
+            Some(row) => unheld_standing(row.state, carried_inputs(row, &wallet.ledger.transfers)),
         })
     }
 }

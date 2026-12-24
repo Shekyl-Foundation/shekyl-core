@@ -413,7 +413,9 @@ pub(crate) async fn get_height(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use shekyl_engine_state::{SendJournalBlock, SendRecipient, SendRecord, SendState};
+    use shekyl_engine_state::{
+        SendJournalBlock, SendRecipient, SendRecord, SendState, WatchOrigin,
+    };
 
     /// What the ledger owner answers for a wallet with no received outputs,
     /// these sends and these notes.
@@ -515,7 +517,7 @@ mod tests {
     }
 
     /// The `state` filter runs against the journal projection, so the
-    /// five send lifecycle states are each independently selectable.
+    /// six send lifecycle states are each independently selectable.
     #[test]
     fn state_filter_applies_to_journal_rows() {
         let block = journal(&[
@@ -529,6 +531,12 @@ mod tests {
             (0x03, SendState::TerminalRejected),
             (0x04, SendState::PresumedDead),
             (0x05, SendState::Abandoned),
+            (
+                0x06,
+                SendState::OutOfView {
+                    origin: WatchOrigin::Dispatched,
+                },
+            ),
         ]);
 
         for (state, expected_seed) in [
@@ -537,6 +545,7 @@ mod tests {
             (TransferState::Failed, "03"),
             (TransferState::Dropped, "04"),
             (TransferState::Abandoned, "05"),
+            (TransferState::Unwatched, "06"),
         ] {
             let got = collect_transfers(
                 &records(&block, &no_notes()),
@@ -626,10 +635,16 @@ mod tests {
             (0x03, SendState::TerminalRejected),
             (0x04, SendState::PresumedDead),
             (0x05, SendState::Abandoned),
+            (
+                0x06,
+                SendState::OutOfView {
+                    origin: WatchOrigin::Dispatched,
+                },
+            ),
         ]);
 
         // Watermark far above the dispatch height: the confirmed row is
-        // below it and drops out; the four unmined rows stay.
+        // below it and drops out; the five rows with no height stay.
         let got = collect_transfers(
             &records(&block, &no_notes()),
             &filters(None, None),
@@ -642,7 +657,8 @@ mod tests {
                 "01".repeat(32),
                 "03".repeat(32),
                 "04".repeat(32),
-                "05".repeat(32)
+                "05".repeat(32),
+                "06".repeat(32)
             ]
         );
 

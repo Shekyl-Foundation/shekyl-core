@@ -963,7 +963,11 @@ MET_TRIGGER_UNGOVERNED_AT_REGISTRATION: dict[str, tuple[str, frozenset[Hit]]] = 
             ("conformance", "shekyl-engine-core", "normal"),
             ("conformance", "shekyl-staking-sim", "dev"),
             ("gf7-hooks", "shekyl-engine-core", "normal"),
+            # The standalone feature forwards gf7-hooks to this
+            # alias on both edges. The economics library consumer disables
+            # defaults, checked by gf7-no-emit-guard on the resolved graph.
             ("gf7-hooks", "shekyl-staking-sim", "normal"),
+            ("gf7-hooks", "shekyl-staking-sim", "dev"),
         }),
     ),
     "shekyl-types": (

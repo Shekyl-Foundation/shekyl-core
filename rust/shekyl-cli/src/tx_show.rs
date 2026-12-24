@@ -11,7 +11,9 @@
 
 use serde_json::Value;
 
-use crate::commands::{format_amount_str, format_height, unspendable_reason_text};
+use crate::commands::{
+    format_amount_str, format_height, outgoing_outcome_text, unspendable_reason_text,
+};
 use crate::console::{self, TxAnswer};
 use crate::daemon::{DaemonClient, DaemonError};
 use crate::outcome::{failed, refusal, CommandResult};
@@ -140,6 +142,11 @@ fn format_record(row: &Value) -> String {
             "  Unspendable: {}",
             unspendable_reason_text(reason)
         ));
+    }
+    if text("direction") == "OUTGOING" {
+        if let Some(outcome) = outgoing_outcome_text(&text("state")) {
+            lines.push(format!("  Outcome:    {outcome}"));
+        }
     }
     if let Some(kind) = row
         .get("attribution")
@@ -312,6 +319,25 @@ mod tests {
         assert!(!text.contains(&format!("{id}:0")), "no transfer id: {text}");
         assert!(!text.contains(&format!("{id}:1")), "no transfer id: {text}");
         assert!(!text.contains(&other), "another transaction: {text}");
+    }
+
+    /// A dropped send's record says the send is over and unpaid, in the
+    /// words `tx list` prints beside its row. Red edit: drop the outcome
+    /// line from `format_record`.
+    #[test]
+    fn a_dropped_send_says_it_is_over() {
+        let id = id();
+        let rows = serde_json::json!([{
+            "id": &id,
+            "tx_hash": &id,
+            "direction": "OUTGOING",
+            "state": "DROPPED",
+            "amount": "9",
+            "fee": "1"
+        }]);
+        let text = format_records(rows.as_array().expect("rows"), &id);
+        let outcome = outgoing_outcome_text("DROPPED").expect("DROPPED says");
+        assert!(text.contains(&format!("  Outcome:    {outcome}")), "{text}");
     }
 
     /// The id `tx list` prints is the id `tx show` takes.

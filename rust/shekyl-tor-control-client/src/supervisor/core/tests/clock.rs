@@ -199,6 +199,23 @@ fn the_clock_is_named_while_running_and_clears() {
     assert!(!said_of(&cleared).contains("clock"));
 }
 
+/// **Said when it clears** (Rick, 2026-12-24: the clock stays in the
+/// posture, and the posture says when it ends). The sample that takes the
+/// clock back is the step that says so: one announcement at once, inside
+/// the cap the naming opened, and the line it says no longer names the
+/// clock. Clearing `clock_behind` without saying it, or waiting for the
+/// cap to say it, fails this.
+#[test]
+fn the_clock_line_is_said_when_it_clears() {
+    let mut core = published();
+    let named = core.on(clock(VALID_AFTER, VALID_AFTER - DAY), secs(5));
+    assert_eq!(super::announces(&named), 1, "the clock is said");
+    let cleared = core.on(clock(VALID_AFTER, VALID_AFTER - 200), secs(6));
+    assert_eq!(core.status().clock_behind, None);
+    assert_eq!(super::announces(&cleared), 1, "the clear is said at once");
+    assert!(!said(&core).contains("clock"), "{}", said(&core));
+}
+
 /// **Named while Bootstrapping too**; before Tor runs, the reading is
 /// ignored. Fails if `consensus_clock` reads only Running.
 #[test]

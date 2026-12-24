@@ -63,12 +63,19 @@ moved onto `WithTime` joins the wake by that read.
 | the daemon's Tor node layer | the quiet line (`Warning<TorQuiet, WithAnEvent>`) | with an event: a reading, a census, a restart | begins and over as the progress line, while no cause is named. A restart ends it with the start's or the wake's own line |
 | the side-by-side watch | a service beside this node cannot be confirmed (`Warning<&'static str, WithAnEvent>`, its code) | with an event: the watch's own check | begins and a changed code at `warn`. "Gone" at `info` only when the check finds no service. A known state, a shutdown, or a fault stops the watch and does not say the service has gone |
 
-The managed Tor's clock warning is the fifth. It is one cause in the
-supervisor's single cause slot, which carries its own precedence, cadence
-and wire snapshot. It moves after the Tor lane's #1993 and #1994 merge,
-since those rewrite the same files. The slot would be weighed as one
-`Warning<Cause>` after the hold logic has run, and its sentences and wire
-snapshot stay byte for byte as they are.
+The managed Tor's clock warning does not use this type (Rick,
+2026-12-24). It is one cause in the supervisor's single cause slot, and
+the consensus check's clock is the inbound facet's cause beside it. Both
+are part of the posture the Tor driver announces, which is said again
+when it changes (`TSR-F11`). The slot carries its own precedence, and a
+standing clock is said once (Rick, 2026-11-10). A `Warning<Cause>` around
+it would give Tor's status a second voice. What moved the other warnings
+was that they never said when they ended. The clock's end is pinned by
+`the_clock_line_is_said_when_it_clears` (the consensus check's clock,
+cleared by a sample inside the tolerance) and
+`the_certificates_clock_is_said_when_tor_runs` (the certificates' clock,
+cleared when Tor reaches Running and said at the route install that
+follows).
 
 ## 4. What it is not
 
@@ -89,4 +96,5 @@ ending: `warning_tests` (the wake), `the_line_is_said_once_when_it_ends`
 with `a_stop_does_not_say_the_service_is_gone` (side-by-side). The loopback
 test
 `peers_a_day_ahead_name_the_clock_and_are_closed_as_before` pins the clock
-warning ending on a node no peer talks to.
+warning ending on a node no peer talks to. The managed Tor's clock, which does not
+use the type, has its end pinned by the two supervisor tests §3 names.

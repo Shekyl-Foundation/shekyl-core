@@ -549,7 +549,7 @@ fn main() {
         // intent (no ad-hoc printing in non-binary source) is satisfied by
         // construction rather than by exemption.
         let mut narration = String::new();
-        let report =
+        let mut report =
             stage2::run_stage2(&mut narration, &params).expect("String sink is infallible");
         if params.overrides().is_empty() {
             eprint!("{narration}");
@@ -564,6 +564,12 @@ fn main() {
         }
         // One JSON document, the run's own: the baseline beside it is
         // narration only.
+        for a in &mut report.a4_stuffing {
+            for y in &mut a.response_markets {
+                y.price(market_year::Purpose::Attack(&a.candidates))
+                    .unwrap_or_else(|e| refuse(&e));
+            }
+        }
         let json = serde_json::to_string_pretty(&report).expect("JSON serialization failed");
         let mut stdout = std::io::stdout().lock();
         stdout.write_all(json.as_bytes()).expect("write failed");
@@ -583,7 +589,16 @@ fn main() {
     eprintln!("{}", params.fee.label());
     for config in configs {
         eprintln!("Running scenario: {} ...", config.name);
-        let result = run_scenario(&params, &config);
+        let mut result = run_scenario(&params, &config);
+        for y in &mut result.years {
+            if let Some(market) = &mut y.market {
+                market
+                    .price(market_year::Purpose::Population {
+                        growth: result.name == "gate7_growth",
+                    })
+                    .unwrap_or_else(|e| refuse(&e));
+            }
+        }
 
         eprintln!(
             "  -> {} years, final emitted: {:.2}%, total burned: {:.2} SHEKYL",
