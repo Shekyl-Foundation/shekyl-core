@@ -120,6 +120,17 @@ if ! python3 "$REPO_ROOT/scripts/ci/strip_c_comments.py" --self-test; then
   exit 1
 fi
 
+# Where a registered name is declared. Two forms bind a name to its literal:
+# `const NAME:`, and a row of a label table, `<kind> NAME = b"...";`, which a
+# macro turns into the const (the archival-p family in archival_p_label.rs:
+# `wide NAME = ...;`, `seed NAME = ...;`). The row form is anchored to the
+# start of a line and to one lowercase word before the name, so an assignment
+# or a `let` cannot stand in for it. The trailing `:` or `=` anchors the exact
+# name either way. POSIX classes only: rg and awk both read this.
+decl_pattern() {
+  printf '(const[[:space:]]+%s[[:space:]]*:)|(^[[:space:]]*(wide|seed)[[:space:]]+%s[[:space:]]*=)' "$1" "$1"
+}
+
 # ── Tripwire 1: row-presence + const binding + frozen-doc cross-check ───────
 # Tab is IFS whitespace, so a plain IFS=$'\t' read COLLAPSES adjacent tabs and
 # shifts empty middle columns left (diverging from the Rust test's split('\t')).
@@ -182,8 +193,8 @@ while IFS=$'\x1f' read -r mech literal file const status _binding _width _role _
     if [[ -z "$leaf" ]]; then
       echo "BAD CONST: empty leaf from '$const' for b\"$literal\" in $file" >&2
       fail=1
-    elif ! rg -q -- "const ${leaf}[[:space:]]*:" <<<"$code"; then
-      echo "CONST MISSING: 'const $leaf:' not found in the code of $file (row b\"$literal\" [mech $mech])" >&2
+    elif ! rg -q -- "$(decl_pattern "$leaf")" <<<"$code"; then
+      echo "CONST MISSING: neither 'const $leaf:' nor a label-table row '<kind> $leaf =' found in the code of $file (row b\"$literal\" [mech $mech])" >&2
       fail=1
     else
       # The literal and the const must be the SAME declaration, not merely both
@@ -201,8 +212,8 @@ while IFS=$'\x1f' read -r mech literal file const status _binding _width _role _
       # declaration like `const X: [u8; 64] =` carries a semicolon inside its
       # array type, and stopping there would truncate the declaration one line
       # above its literal — reporting a mismatch for a row that is correct.
-      decl=$(awk -v name="$leaf" '
-        $0 ~ ("const[[:space:]]+" name "[[:space:]]*:") { cap = 1 }
+      decl=$(awk -v pat="$(decl_pattern "$leaf")" '
+        $0 ~ pat { cap = 1 }
         cap {
           buf = buf $0 "\n"
           line = $0

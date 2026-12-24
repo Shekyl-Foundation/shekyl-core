@@ -842,10 +842,10 @@ jobs:
         run: python3 docs/test_vectors/RPC_CHANNEL_NAMES_V1/generate.py --check
 
       - name: Run key-derivation vector independent oracle
-        # ADDRESS_DERIVATION_V3 and ARCHIVAL_P_DERIVE_V2 are written by the
-        # Rust they test, so the Rust KAT alone proves determinism, not
+        # ADDRESS_DERIVATION_V3, ARCHIVAL_P_DERIVE_V2 and ARCHIVAL_EXIT_DERIVE_V1
+        # are written by the Rust they test, so the Rust KAT alone proves determinism, not
         # correctness (50-testing.mdc, oracle tiers). This recomputes every
-        # HKDF / hash / mod-l / Ed25519 value in both corpora from the
+        # HKDF / hash / mod-l / Ed25519 value in the corpora from the
         # vectors' inputs, with RFC 5869 HKDF written over hmac and the
         # derivation constants written from the design, and anchors its own
         # primitives on RFC 5869, RFC 8032 and the base point first. Fails on
