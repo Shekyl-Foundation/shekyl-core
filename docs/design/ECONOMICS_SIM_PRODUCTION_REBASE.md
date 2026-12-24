@@ -6576,6 +6576,32 @@ SHA-256 of the final JSON is
 The derived table has SHA-256
 `c4a85ddf805396bf331c1ac990abac7e73c0bddd29b82052cd21441d9092e237`.
 
+### 5.47 Entry on the yearly free-entry population
+
+**Predictions, 2026-12-24, before the first placement run.** Retain
+§5.46's production baseline, seed and fees. Hold the free-entry pair
+count fixed within each comparison. For the ten-shard portfolio at
+zero operating cost I expect staggered wallet entry to put a market
+shard below three for the first time around year 22, roughly eleven
+years before the first balanced-placement upper bound on the minimum
+fell below three. I expect the youngest closure band to cross first.
+The age term favours old shards at the same count. In year 30 I expect
+the median excess count below three for simultaneous over staggered
+requests to exceed the range across the three staggered seeds.
+
+I expect exact rejection sampling to match direct enumeration of the
+accepted tickets on small sets, including after a pick removes a shard
+and when a delayed post becomes visible. No approximation of a minimum
+from a sample. With fresh honest holdings, served plus new should match
+the wallet before any close. An extra idle bond should stop diverting
+its next pick after the close under served plus new.
+
+**Prediction only, outside this run.** Keeping live portfolios across
+years could protect older shards from the drop in new entry while
+leaving newly pruned shards with fewer opportunities to attract holders.
+A wave of exits as fees overtake rewards could remove that protection.
+Every year here starts fresh. No persistence or economic feedback.
+
 ## 6. The staking sim — the plan for staking, checked against what is built (a separate PR)
 
 **The check half landed 2026-11-08** (EUP-3, branch
