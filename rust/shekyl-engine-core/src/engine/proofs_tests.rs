@@ -618,7 +618,10 @@ mod check_workflows {
             kem_blob.extend_from_slice(&od.kem_ciphertext_ml_kem);
             leaf_blob.extend_from_slice(&od.pqc_leaf.entry_bytes());
         }
-        let mut extra = ExtraField::PqcKemCiphertext(kem_blob).serialize();
+        // `R` first, as the builder writes it: an OUTBOUND proof's seed is
+        // checked against it.
+        let mut extra = ExtraField::PublicKey(tx_key.public()).serialize();
+        extra.extend_from_slice(&ExtraField::PqcKemCiphertext(kem_blob).serialize());
         extra.extend_from_slice(&ExtraField::PqcLeafEntries(leaf_blob).serialize());
 
         let tx = Transaction {
