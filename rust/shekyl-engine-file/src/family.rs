@@ -50,10 +50,17 @@
 //! # A volume that keeps no modes
 //!
 //! A FAT or exFAT drive, and some network mounts, give every file the mode
-//! the mount chose and accept a change without making it. The wallet opens
-//! there, and says once an open that its files can be read as the volume is
-//! mounted. Refusing would keep a person with a wallet on a memory stick
-//! from their money for something no change to the file can fix.
+//! and the owner the mount chose, and accept a change without making it or
+//! refuse it. Mounted as the wallet's account, which is what a desktop does
+//! with a drive its user plugs in, the wallet opens there, and says once an
+//! open that its files can be read as the volume is mounted. Refusing would
+//! keep a person with a wallet on a memory stick from their money for
+//! something no change to the file can fix.
+//!
+//! Mounted as another account's, every file there is reported as that
+//! account's, and the wallet refuses as it refuses another account's file
+//! anywhere: it cannot tell such a file from one that account put there.
+//! The remedy is to mount the volume as the wallet's account.
 //!
 //! # What is never said
 //!

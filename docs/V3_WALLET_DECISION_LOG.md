@@ -88,10 +88,19 @@ is changed: a wallet file's protection is its folder's inherited access
 list (Rick, 2026-11-18).
 
 A volume that keeps no modes (a FAT or exFAT drive, some network mounts)
-accepts a change of mode and does nothing. The mode is read back after the
-change, and where it did not take, the wallet opens and logs once that its
-files can be read as the volume is mounted: no change to the file can fix
-that, and refusing would lock a wallet on a memory stick.
+gives every file the mode and the owner its mount chose, and accepts a
+change of mode without making it, or refuses it. The mode is read back
+after the change. Where it did not take and the file is the wallet's
+account's, which is how a desktop mounts a drive its user plugs in, the
+wallet opens and logs once that its files can be read as the volume is
+mounted: no change to the file can fix that, and refusing would lock a
+wallet on a memory stick. Where the volume is mounted as another
+account's, each file is reported as that account's and the open refuses
+with `-29023`, as for another account's file on any volume: the wallet
+cannot tell the two apart, and the remedy is to mount the volume as the
+wallet's account. Whose file it is decides, not whether the mount
+answered the change with an error (FAT's `quiet` option is the only
+difference).
 
 A link at one of the wallet's file names is refused, not followed. A
 wallet whose `.curvetree` or `.pstore` was moved elsewhere and linked back

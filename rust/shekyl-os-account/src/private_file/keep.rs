@@ -40,9 +40,9 @@ pub enum Kept {
         /// The permission bits it had.
         was: u32,
     },
-    /// Another account can still read it, and its mode is `mode`: the change
-    /// was accepted and did nothing, or was refused for a file this account
-    /// owns. The file's volume keeps no modes (FAT, exFAT, some network
+    /// This account owns it, another account can still read it, and its
+    /// mode is `mode`: the change was accepted and did nothing, or was
+    /// refused. The file's volume keeps no modes (FAT, exFAT, some network
     /// mounts), where a file's mode is the mount's, or the file is marked
     /// unchangeable. Nothing this account can do through the file changes
     /// who reads it.
@@ -63,7 +63,10 @@ pub enum KeepError {
     Io(std::io::Error),
     /// It is a link, a directory, or something else that is not a file.
     NotPlain,
-    /// Another account owns it, so this one cannot change who reads it.
+    /// Another account owns it and others can still read it: the system
+    /// refused the change, or the volume kept no mode. A volume mounted as
+    /// another account's gives every file on it to that account, and a file
+    /// there is this case.
     OtherOwner,
 }
 
@@ -106,9 +109,9 @@ const PERMISSION_BITS: u32 = 0o7777;
 /// # Errors
 ///
 /// [`KeepError::NotPlain`] for a link, a directory, a pipe, a socket or a
-/// device; [`KeepError::OtherOwner`] when the system refuses the change
-/// because the file is another account's; [`KeepError::Io`] when it cannot
-/// be opened, read or changed.
+/// device; [`KeepError::OtherOwner`] when the file is another account's
+/// and stays readable by others; [`KeepError::Io`] when it cannot be
+/// opened, read or changed.
 #[cfg(unix)]
 pub fn keep_private(path: &Path) -> Result<Kept, KeepError> {
     use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
@@ -164,14 +167,18 @@ pub fn keep_private(path: &Path) -> Result<Kept, KeepError> {
 /// the change, or the error of the change or of that read; `mine` is
 /// whether this account owns the file.
 ///
-/// Another account's file is named as that only when this account does not
-/// own it: a refusal for a file this account owns is the volume's or the
-/// file's own, and says nothing about an owner.
+/// Whose file it is decides what a file that stays readable comes to, not
+/// how the volume answered the change. This account's own file is the
+/// volume's doing or the file's own ([`Kept::ModeNotTaken`]). Another
+/// account's is [`KeepError::OtherOwner`], whether the system refused the
+/// change or a volume that keeps no modes accepted it and did nothing: one
+/// mount option (FAT's `quiet`) is all that separates those two answers.
 #[cfg(unix)]
 fn judge(was: u32, mine: bool, changed: std::io::Result<u32>) -> Result<Kept, KeepError> {
     use std::io::ErrorKind;
     match changed {
         Ok(now) if now & OTHERS == 0 => Ok(Kept::Tightened { was }),
+        Ok(_) if !mine => Err(KeepError::OtherOwner),
         Ok(now) => Ok(Kept::ModeNotTaken { mode: now }),
         Err(error) if !mine && error.kind() == ErrorKind::PermissionDenied => {
             Err(KeepError::OtherOwner)
@@ -328,8 +335,11 @@ mod tests {
 
     /// The change's outcome, case by case. A volume that keeps no modes
     /// accepts the change and does nothing (FAT, exFAT), so the mode read
-    /// back decides, never the change's own success. Red edit: answer
-    /// `Tightened` whenever the change succeeds, and the second case fails.
+    /// back decides, never the change's own success, and whose file it is
+    /// decides what a file left readable comes to. Red edits: answer
+    /// `Tightened` whenever the change succeeds, and the second case fails;
+    /// drop the arm for another account's file whose change did nothing,
+    /// and that case answers `ModeNotTaken`.
     #[test]
     fn the_mode_read_back_decides_what_the_change_came_to() {
         use std::io::{Error, ErrorKind};
@@ -357,6 +367,18 @@ mod tests {
             judge(0o644, false, Err(denied())),
             Err(KeepError::OtherOwner)
         ));
+        // Accepted and not made, for a file another account owns: the same
+        // answer. A volume mounted as another account's gives it one way or
+        // the other by a mount option.
+        assert!(matches!(
+            judge(0o755, false, Ok(0o755)),
+            Err(KeepError::OtherOwner)
+        ));
+        // Another account's file this process could make private is private.
+        assert_eq!(
+            judge(0o644, false, Ok(0o600)).expect("kept"),
+            Kept::Tightened { was: 0o644 }
+        );
         // Any other failure is the disk's, whoever owns the file.
         for mine in [true, false] {
             assert!(matches!(
