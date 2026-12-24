@@ -232,13 +232,22 @@ its loopback constructor stays for the daemon's P2P onion, which this
 round does not touch. The three loopback checks on the serve path
 (`shekyl-p-host/src/host.rs:540`, `control/onion.rs:211`,
 `ephemeral/asker.rs:145`) are replaced by the type on Unix and stay as
-they are on Windows.
+they are on Windows. The supervisor's not-loopback error variant keeps
+its producer on the daemon's path and stays.
 
-**The path in the port line.** Tor's control protocol takes the target as
-one token. The path is built from a directory this round fixes (§4.3) and
-a name of hexadecimal digits (§4.4), so it holds no space, quote or
-control character. The constructor refuses any other path, so the line
-cannot be rendered wrong.
+**The reachability check carries over.** The persona's check counts
+probe arrivals by nonce and not by peer address, and the endpoint reads
+only its own local address (`shekyl-p-serve/src/serve.rs:370`), so the
+silence wait and the check need no peer address from the socket.
+
+**The path in the port line.** The renderer writes the line unquoted
+(`control/onion.rs:223`), and `Port=` splits the virtual port from the
+target at a comma. So the constructor takes a path only when every byte
+of it is one of `A-Z a-z 0-9 / . _ -`, and refuses any other, so the line
+cannot be rendered wrong. That set covers `/run/user/<uid>`, the macOS
+user temporary directory as measured, and the name (§4.4). Whether the
+pinned Tor accepts a quoted target was not tested, and nothing here
+depends on it.
 
 **The endpoint's handlers** become generic over the stream, as
 `write_bounded` already is. `read_head` and `close_gracefully` use no TCP
@@ -346,12 +355,12 @@ are known only at run time; the host measures the path before the bind
 and a path past the limit is its own start failure, never a truncated
 bind.
 
-**Characters.** The port line carries the path as one token (§4.1). The
-fixed service directories hold no space, quote or control character, by
-the same constant assertion; the daemon's macOS service directory has a
-space in it and is not a pattern to follow here. A per-user or
-operator-named directory that holds one is its own start failure
-(§4.6).
+**Characters.** The port line carries the path unquoted (§4.1). The
+fixed service directories hold only the bytes §4.1 allows, by the same
+constant assertion; the daemon's macOS service directory has a space in
+it and is not a pattern to follow here. A per-user or operator-named
+directory that holds any other byte, a comma or a space among them, is
+its own start failure (§4.6).
 
 ### 4.4 `SH-7` — PROPOSED: the socket's name
 
@@ -410,7 +419,7 @@ into an existing one:
 | The account has no runtime directory (FreeBSD run as a person; Linux with no session) | that there is none, and the ways forward the platform has, as `RT-O10` words them |
 | The directory is not this account's alone | which condition failed |
 | The path is past the system's limit | the path's length and the limit |
-| The directory's path holds a character the port line cannot carry | which character, and that the directory must be one without it |
+| The directory's path holds a byte outside §4.1's set | which byte, and that the directory must be one without it |
 | A live socket answers at the path | that another host serves this persona |
 | Something that is not a stale socket is at the path | what it is |
 | The bind or the mode change failed | the system's error |
@@ -428,11 +437,25 @@ that account, are all it needs: no group, no access list, no second
 account. This is what the measurement ran: Tor as the same account
 reached a 0600 socket in a 0700 directory on both systems.
 
-**Only that Tor.** The serve target is handed to a Tor through a value
-that only a managed launch by this host can produce. A supervisor
-attached to a Tor the host did not launch cannot produce it, so the
-publish does not compile against one. The attached variant that exists
-today with no production caller is not given one here.
+**Only that Tor.** The guarantee sits on the port line itself.
+`OnionPort`'s serve-target constructor takes a proof that only the
+managed arm of the control client's launch can mint, inside
+`shekyl-tor-control-client`, where both live. The existing witnesses do
+not give this: the supervisor's asker is built from a witness that any
+control actor can mint, an attached one included, and it hands out the
+raw actor (`shekyl-tor-supervisor/src/ephemeral/asker.rs:60`, `:67`), so
+anyone holding that actor could send a port line built from a public
+`OnionPort`. With the proof on the constructor, the raw actor cannot
+carry a serve target, and the loopback constructor stays open for the
+daemon's P2P onion. The attached variant, which only tests construct
+today, is not given a production caller here.
+
+**The proof is per incarnation.** A respawned Tor mints a new one, and
+one from a dead incarnation cannot publish. The host keeps holding its
+`ServeTarget` across a respawn and presents it again with the new
+incarnation's proof. **A respawn of Tor neither rebinds nor unlinks the
+socket**: the host owns the socket, not Tor, and what the supervisor
+keeps across a respawn is Tor's own (`ephemeral/spawn.rs:106`).
 
 A Tor under another account could not enter the directory, and widening
 the directory for it would reopen the local port §0.1 closes.
