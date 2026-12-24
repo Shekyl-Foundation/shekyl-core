@@ -104,7 +104,7 @@ what peers sent and no block has yet settled.
 | `chain-store/table/output_amounts` | chain | daemon | The chain, or an index the block connect derives from it | |
 | `chain-store/table/output_to_leaf` | chain | daemon | The chain, or an index the block connect derives from it | |
 | `chain-store/table/output_txs` | chain | daemon | The chain, or an index the block connect derives from it | |
-| `chain-store/table/properties` | chain | daemon | The chain, or an index the block connect derives from it | |
+| `chain-store/table/properties` | mixed | daemon | The table that holds the property cells. Each cell has its own row in the next section: two are folded from the chain and six are the store's own records | No breach: one program holds both kinds, and each cell is classified below. DRS lane |
 | `chain-store/table/rule_set_in_force` | chain | daemon | The chain, or an index the block connect derives from it | |
 | `chain-store/table/spent_keys` | chain | daemon | The chain, or an index the block connect derives from it | |
 | `chain-store/table/tx_indices` | chain | daemon | The chain, or an index the block connect derives from it | |
@@ -154,7 +154,9 @@ its row here.
 | `file/wallet/rpc-client-key` | secret | wallet | The wallet side's channel key, one per network, shared by the CLI, the wallet server and the graphical wallet |  |
 | `file/daemon/network-marker` | record | daemon | Which network this data directory was created for. Lost: nothing on disk says which network the directory was made for |  |
 | `file/daemon/rpc-channel-key` | secret | daemon | The daemon's channel key; its public bundle is derived from it |  |
-| `file/daemon/rpc-enrollments` | record | daemon | Which client keys are enrolled, with what grants, when and by whom. The chain holds none of it. Lost: every client enrols again |  |
+| `file/daemon/rpc-console-key` | secret | daemon | The console's channel key, kept only where the daemon runs as a service |  |
+| `file/daemon/rpc-enrollments` | record | daemon | Which client keys are enrolled, with what grants, when and by whom, and a mark the console key's reset leaves for the next start to log. The chain holds none of it. Lost: every client enrols again. It also holds the console key's fingerprint, which the key file holds too; the daemon brings the two into agreement at every start. That is one fact in two places inside one program, which rule 48 as worded does not reach |  |
+| `file/daemon/rpc-service-record` | record | daemon | Where a local client finds the daemon's channel: the bound address and the public bundle. Written at every start and removed at a clean stop. Lost: nothing, the next start writes it again |  |
 | `file/daemon/tor` | unclassified | daemon | Tor's own state: the directory cache and, for a persistent onion, guard state | Another program's state kept on its behalf. Rick's ruling, then the DRS lane |
 | `file/tunnel/key` | secret | tunnel | The tunnel's channel key |  |
 
@@ -166,6 +168,7 @@ its row here.
 | The persona scan halts on a block-hash mismatch and does not rewind, where rule 48 has a view rewind and scan again | wallet lane, then the staking service lane |
 | Three paths cross between the two views: the ledger's refresh reads the persona scan's file, the persona scan writes the ledger when it retires a slot, and the open heals the ledger's bonded slots from the persona scan's evidence | wallet lane, then the staking service lane |
 | A slot's life is spread over three files saved separately: `.wallet`, `.wallet.pscan` and `.wallet.pending` | wallet lane |
+| A reply about the chain does not carry the height and block hash it was read at. Of the reads the wallet and the persona scan make, one reply is stamped from the snapshot it was answered from; the others carry no hash, or a height alone, and where the wire does carry the hash the client drops it | DRS lane for the daemon's replies, wallet lane for keeping the stamp and using it |
 | Heights saved inside records with no block hash: the stop tip, plan and admission heights, a send's lock baseline, bond sightings | wallet lane |
 
 ## The gate
