@@ -95,9 +95,7 @@ use super::ledger_owner::LedgerHandle;
 use super::proof_bridge::{
     InboundProofOutput, InboundProofRequest, ReserveProofOutput, ReserveProofRequest,
 };
-use super::proofs_chain_facts::{
-    confirmations_of, fetch_proof_tx, on_chain_outputs_of, tx_public_key_of, ProofChainView,
-};
+use super::proofs_chain_facts::{chain_tx_of, confirmations_of, fetch_proof_tx, ProofChainView};
 use super::signer::EngineSignerKind;
 use super::traits::{DaemonEngine, EconomicsEngine, PendingTxEngine, RefreshEngine};
 use super::Engine;
@@ -495,12 +493,13 @@ async fn generate_outbound<D: Rpc>(
     };
 
     let fetched = fetch_proof_tx(ctx.daemon, txid.to_bytes()).await?;
-    // Any 32 bytes open as a key, so the record is this transaction's only
-    // if its key makes the transaction's `R`: what a verifier checks first.
-    if tx_public_key_of(&fetched.tx)? != Some(tx_key.public_bytes()) {
+    // Any 32 bytes open as a key. The record is this transaction's when
+    // its key makes the bytes of the extra's one `0x01` field.
+    let chain = chain_tx_of(&fetched.tx)?;
+    if !chain.tx_public_key.is(tx_key.public_bytes()) {
         return Err(ProofsError::TxSecretMismatch);
     }
-    let on_chain = on_chain_outputs_of(&fetched.tx)?;
+    let on_chain = chain.outputs;
 
     let recipient_x25519 = address_x25519_pk(counterparty)?;
     let recipient_outputs = discover_recipient_outputs(
@@ -789,15 +788,18 @@ pub async fn check_tx_proof<R: Rpc>(
 
     let chain = ProofChainView::open(rpc).await?;
     let fetched = chain.tx(rpc, txid).await?;
-    let on_chain = on_chain_outputs_of(&fetched.tx)?;
+    let facts = chain_tx_of(&fetched.tx)?;
+    let on_chain = &facts.outputs;
     let address_bytes = canonical_address_bytes(address);
     let network_id = address.network.network_id();
 
     let verify_result = match direction {
         TxProofDirection::Outbound => {
             let recipient_x25519 = address_x25519_pk(address)?;
-            // A transaction without a public key has no key to disclose.
-            let Some(tx_public_key) = tx_public_key_of(&fetched.tx)? else {
+            // Exactly one `0x01` field has bytes to disclose. None, and
+            // more than one, leave no single `R`, so the proof does not
+            // check out.
+            let Some(tx_public_key) = facts.tx_public_key.sole() else {
                 return Ok(CheckedTxProof::Invalid);
             };
             verify_outbound_proof(
@@ -810,7 +812,7 @@ pub async fn check_tx_proof<R: Rpc>(
                 &address.spend_key,
                 &recipient_x25519,
                 &address.ml_kem_encap_key,
-                &on_chain,
+                on_chain,
             )
         }
         TxProofDirection::Inbound => verify_inbound_proof(
@@ -821,7 +823,7 @@ pub async fn check_tx_proof<R: Rpc>(
             message.as_bytes(),
             &address.view_key,
             &address.spend_key,
-            &on_chain,
+            on_chain,
         ),
     };
     let verified = match verify_result {
@@ -906,7 +908,7 @@ pub async fn check_reserve_proof<R: Rpc>(
     let bodies = chain.txs(rpc, &unique_txids).await?;
     let mut tx_outputs: BTreeMap<[u8; 32], Vec<OnChainOutput>> = BTreeMap::new();
     for (txid, tx) in unique_txids.iter().zip(&bodies) {
-        tx_outputs.insert(*txid, on_chain_outputs_of(tx)?);
+        tx_outputs.insert(*txid, chain_tx_of(tx)?.outputs);
     }
 
     let mut on_chain = Vec::with_capacity(locators.len());

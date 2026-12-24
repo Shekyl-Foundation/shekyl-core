@@ -605,7 +605,7 @@ mod check_workflows {
 
         // One concatenated hybrid KEM blob (x25519 ‖ ml_kem per
         // output, vout order) in a single 0x06 extra field — the
-        // layout `on_chain_outputs_of` slices at the scanner's
+        // layout `chain_tx_of` slices at the wire `0x06` field's
         // offsets — plus the 0x07 leaf entries the same transaction must
         // carry (CEN-I19: one field of each, 1120·n and 64·n). The KEM
         // payloads are the real per-output ciphertexts this test needs;
@@ -1317,7 +1317,7 @@ mod check_workflows {
         let fetched = fetch_proof_tx(&fx.rpc, fx.txid)
             .await
             .expect("fixture tx fetches");
-        let on_chain = on_chain_outputs_of(&fetched.tx).expect("outputs project");
+        let on_chain = chain_tx_of(&fetched.tx).expect("outputs project").outputs;
 
         let discovered = discover_recipient_outputs(
             &shekyl_crypto_pq::TxKey::seeded(TX_KEY_SECRET),

@@ -324,9 +324,9 @@ pub struct OnChainOutput {
 /// # Arguments
 /// - `proof_bytes`: the serialized proof blob
 /// - `txid`: transaction hash (32 bytes)
-/// - `tx_public_key`: the transaction's public key `R`, its `0x01` extra
-///   field; the disclosed seed's scalar must make it
-///   ([`ProofError::TxKeyMismatch`])
+/// - `tx_public_key`: the bytes of the transaction's one `0x01` extra
+///   field, unread as a point. The disclosed seed's scalar must make
+///   them ([`ProofError::TxKeyMismatch`])
 /// - `address_bytes`: canonical encoding of the recipient address
 /// - `user_message`: arbitrary user-supplied message string
 /// - `recipient_spend_pubkey`: B (32 bytes)

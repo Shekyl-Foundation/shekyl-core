@@ -12,17 +12,14 @@
 //!
 //! Wire format size assertions are inline.
 
-use curve25519_dalek::{constants::ED25519_BASEPOINT_POINT as G, scalar::Scalar};
-use rand_core::OsRng;
-use shekyl_network::{Network, NetworkId};
+mod common;
 
-use shekyl_crypto_pq::{
-    kem::{HybridX25519MlKem, KeyEncapsulation},
-    output::{
-        compute_output_key_image, construct_output, derive_proof_secrets, scan_output_recover,
-        OutputData,
-    },
-    TxKey,
+use curve25519_dalek::scalar::Scalar;
+use rand_core::OsRng;
+use shekyl_network::Network;
+
+use shekyl_crypto_pq::output::{
+    compute_output_key_image, derive_proof_secrets, scan_output_recover,
 };
 use shekyl_proofs::{
     reserve_proof::{
@@ -31,96 +28,17 @@ use shekyl_proofs::{
     },
     tx_proof::{
         self, generate_inbound_proof, generate_outbound_proof,
-        generate_outbound_proof_with_secrets, verify_inbound_proof, verify_outbound_proof,
-        OnChainOutput,
+        generate_outbound_proof_with_secrets, verify_inbound_proof,
     },
 };
 
-struct TestContext {
-    spend_secret: [u8; 32],
-    spend_pubkey: [u8; 32],
-    view_secret: [u8; 32],
-    view_pubkey: [u8; 32],
-    tx_key: TxKey,
-    kem_pk_x25519: [u8; 32],
-    kem_pk_ml_kem: Vec<u8>,
-    kem_sk_x25519: [u8; 32],
-    kem_sk_ml_kem: Vec<u8>,
-    txid: [u8; 32],
-    address_bytes: Vec<u8>,
-    user_message: Vec<u8>,
-    outputs: Vec<OutputData>,
-    on_chain: Vec<OnChainOutput>,
-}
+use common::{net, setup, verify_outbound_on, TestContext};
 
-/// The network every proof here is made on; the binding the envelope frames
-/// at position 0 (the signing envelope §2.3).
-fn net() -> NetworkId {
-    Network::Testnet.network_id()
-}
-
-fn setup(num_outputs: usize, amount_base: u64) -> TestContext {
-    let b = Scalar::random(&mut OsRng);
-    let b_point = b * G;
-    let spend_secret = b.to_bytes();
-    let spend_pubkey = b_point.compress().to_bytes();
-
-    let v = Scalar::random(&mut OsRng);
-    let v_point = v * G;
-    let view_secret = v.to_bytes();
-    let view_pubkey = v_point.compress().to_bytes();
-
-    let tx_key = TxKey::random().expect("the OS draws a key");
-
-    let kem = HybridX25519MlKem;
-    let (pk, sk) = kem.keypair_generate().expect("KEM keygen");
-
-    let mut txid = [0u8; 32];
-    rand::Rng::fill(&mut rand::thread_rng(), &mut txid[..]);
-    let address_bytes = b"shekyl1qtest_address_placeholder".to_vec();
-    let user_message = b"proof-test-message".to_vec();
-
-    let mut outputs = Vec::with_capacity(num_outputs);
-    let mut on_chain = Vec::with_capacity(num_outputs);
-
-    let positions = tx_key.output_positions(num_outputs);
-    for i in 0..num_outputs {
-        let amount = amount_base + i as u64;
-        let od = construct_output(
-            positions.at(i as u64).unwrap(),
-            &pk.x25519,
-            &pk.ml_kem,
-            &spend_pubkey,
-            amount,
-        )
-        .expect("construct_output");
-
-        on_chain.push(OnChainOutput {
-            output_key: od.output_key,
-            commitment: od.commitment,
-            enc_amount: od.enc_amount_bytes(),
-            x25519_eph_pk: od.kem_ciphertext_x25519,
-            ml_kem_ct: od.kem_ciphertext_ml_kem.clone(),
-        });
-        outputs.push(od);
-    }
-
-    TestContext {
-        spend_secret,
-        spend_pubkey,
-        view_secret,
-        view_pubkey,
-        tx_key,
-        kem_pk_x25519: pk.x25519,
-        kem_pk_ml_kem: pk.ml_kem.clone(),
-        kem_sk_x25519: sk.x25519,
-        kem_sk_ml_kem: sk.ml_kem.clone(),
-        txid,
-        address_bytes,
-        user_message,
-        outputs,
-        on_chain,
-    }
+fn verify_outbound(
+    ctx: &TestContext,
+    proof: &[u8],
+) -> Result<Vec<shekyl_proofs::tx_proof::VerifiedOutput>, shekyl_proofs::error::ProofError> {
+    verify_outbound_on(ctx, proof, &net(), &ctx.txid, &ctx.tx_key.public_bytes())
 }
 
 // --------------------------------------------------------------------------
@@ -151,36 +69,19 @@ fn test_01_outbound_proof_round_trip() {
     );
     assert_eq!(expected_size, 101 + 132, "wire format: 101 + 132*N");
 
-    let verified = verify_outbound_proof(
-        &net(),
-        &proof,
-        &ctx.txid,
-        &ctx.tx_key.public_bytes(),
-        &ctx.address_bytes,
-        &ctx.user_message,
-        &ctx.spend_pubkey,
-        &ctx.kem_pk_x25519,
-        &ctx.kem_pk_ml_kem,
-        &ctx.on_chain,
-    )
-    .expect("verify outbound proof");
+    let verified = verify_outbound(&ctx, &proof).expect("verify outbound proof");
 
     assert_eq!(verified.len(), 1);
     assert_eq!(verified[0].output_index, 0);
     assert_eq!(verified[0].amount, 1_000_000);
     // The network is the envelope's binding (the signing envelope §2.3).
     for other in Network::ALL.into_iter().filter(|n| n.network_id() != net()) {
-        verify_outbound_proof(
-            &other.network_id(),
+        verify_outbound_on(
+            &ctx,
             &proof,
+            &other.network_id(),
             &ctx.txid,
             &ctx.tx_key.public_bytes(),
-            &ctx.address_bytes,
-            &ctx.user_message,
-            &ctx.spend_pubkey,
-            &ctx.kem_pk_x25519,
-            &ctx.kem_pk_ml_kem,
-            &ctx.on_chain,
         )
         .expect_err("an outbound proof verified on another network");
     }
@@ -282,19 +183,7 @@ fn test_03_outbound_inbound_consistency() {
     )
     .expect("outbound");
 
-    let outbound_verified = verify_outbound_proof(
-        &net(),
-        &outbound,
-        &ctx.txid,
-        &ctx.tx_key.public_bytes(),
-        &ctx.address_bytes,
-        &ctx.user_message,
-        &ctx.spend_pubkey,
-        &ctx.kem_pk_x25519,
-        &ctx.kem_pk_ml_kem,
-        &ctx.on_chain,
-    )
-    .expect("verify outbound");
+    let outbound_verified = verify_outbound(&ctx, &outbound).expect("verify outbound");
 
     let mut per_output_secrets = Vec::new();
     for i in 0..2usize {
@@ -488,18 +377,7 @@ fn test_05_tampered_proof_secrets_rejected() {
     // offset 101; the first 4 bytes are the carried vout index, ho follows)
     proof[105] ^= 0x01;
 
-    let result = verify_outbound_proof(
-        &net(),
-        &proof,
-        &ctx.txid,
-        &ctx.tx_key.public_bytes(),
-        &ctx.address_bytes,
-        &ctx.user_message,
-        &ctx.spend_pubkey,
-        &ctx.kem_pk_x25519,
-        &ctx.kem_pk_ml_kem,
-        &ctx.on_chain,
-    );
+    let result = verify_outbound(&ctx, &proof);
 
     assert!(result.is_err(), "tampered ho must be rejected");
     eprintln!(
@@ -539,18 +417,7 @@ fn test_06_swapped_proof_secrets_rejected() {
     proof[header..header + entry_size].copy_from_slice(&entry1);
     proof[header + entry_size..header + 2 * entry_size].copy_from_slice(&entry0);
 
-    let result = verify_outbound_proof(
-        &net(),
-        &proof,
-        &ctx.txid,
-        &ctx.tx_key.public_bytes(),
-        &ctx.address_bytes,
-        &ctx.user_message,
-        &ctx.spend_pubkey,
-        &ctx.kem_pk_x25519,
-        &ctx.kem_pk_ml_kem,
-        &ctx.on_chain,
-    );
+    let result = verify_outbound(&ctx, &proof);
 
     assert!(result.is_err(), "swapped ProofSecrets must be rejected");
     eprintln!(
@@ -582,17 +449,12 @@ fn test_07_cross_tx_replay_rejected() {
     let mut wrong_txid = ctx.txid;
     wrong_txid[0] ^= 0xFF;
 
-    let result = verify_outbound_proof(
-        &net(),
+    let result = verify_outbound_on(
+        &ctx,
         &proof,
+        &net(),
         &wrong_txid,
         &ctx.tx_key.public_bytes(),
-        &ctx.address_bytes,
-        &ctx.user_message,
-        &ctx.spend_pubkey,
-        &ctx.kem_pk_x25519,
-        &ctx.kem_pk_ml_kem,
-        &ctx.on_chain,
     );
 
     assert!(
@@ -712,19 +574,7 @@ fn test_multi_output_outbound() {
 
     assert_eq!(proof.len(), tx_proof::outbound_proof_size(5));
 
-    let verified = verify_outbound_proof(
-        &net(),
-        &proof,
-        &ctx.txid,
-        &ctx.tx_key.public_bytes(),
-        &ctx.address_bytes,
-        &ctx.user_message,
-        &ctx.spend_pubkey,
-        &ctx.kem_pk_x25519,
-        &ctx.kem_pk_ml_kem,
-        &ctx.on_chain,
-    )
-    .expect("verify multi-output");
+    let verified = verify_outbound(&ctx, &proof).expect("verify multi-output");
 
     assert_eq!(verified.len(), 5);
     for (i, v) in verified.iter().enumerate() {
@@ -759,19 +609,7 @@ fn test_non_prefix_subset_round_trip() {
     )
     .expect("outbound over vout 1");
 
-    let verified = verify_outbound_proof(
-        &net(),
-        &proof,
-        &ctx.txid,
-        &ctx.tx_key.public_bytes(),
-        &ctx.address_bytes,
-        &ctx.user_message,
-        &ctx.spend_pubkey,
-        &ctx.kem_pk_x25519,
-        &ctx.kem_pk_ml_kem,
-        &ctx.on_chain,
-    )
-    .expect("verify outbound over vout 1");
+    let verified = verify_outbound(&ctx, &proof).expect("verify outbound over vout 1");
 
     assert_eq!(verified.len(), 1);
     assert_eq!(verified[0].output_index, 1);
@@ -874,19 +712,8 @@ fn test_gate4_signing_round_trip_100() {
         )
         .unwrap_or_else(|e| panic!("iteration {iteration}: generate failed: {e}"));
 
-        let verified = verify_outbound_proof(
-            &net(),
-            &proof,
-            &ctx.txid,
-            &ctx.tx_key.public_bytes(),
-            &ctx.address_bytes,
-            &ctx.user_message,
-            &ctx.spend_pubkey,
-            &ctx.kem_pk_x25519,
-            &ctx.kem_pk_ml_kem,
-            &ctx.on_chain,
-        )
-        .unwrap_or_else(|e| panic!("iteration {iteration}: verify failed: {e}"));
+        let verified = verify_outbound(&ctx, &proof)
+            .unwrap_or_else(|e| panic!("iteration {iteration}: verify failed: {e}"));
 
         assert_eq!(
             verified.len(),
@@ -954,19 +781,7 @@ fn test_outbound_with_secrets_matches_rederiving_path() {
     // And both entry points produce proofs that verify against the same
     // on-chain outputs.
     for proof in [&rederived, &with_secrets] {
-        let verified = verify_outbound_proof(
-            &net(),
-            proof,
-            &ctx.txid,
-            &ctx.tx_key.public_bytes(),
-            &ctx.address_bytes,
-            &ctx.user_message,
-            &ctx.spend_pubkey,
-            &ctx.kem_pk_x25519,
-            &ctx.kem_pk_ml_kem,
-            &ctx.on_chain,
-        )
-        .expect("proof verifies");
+        let verified = verify_outbound(&ctx, proof).expect("proof verifies");
         assert_eq!(verified.len(), 2);
         assert_eq!(verified[0].output_index, 1);
         assert_eq!(verified[1].output_index, 2);
@@ -989,89 +804,4 @@ fn test_outbound_with_secrets_refuses_empty_set() {
         err,
         shekyl_proofs::error::ProofError::InvalidFormat(_)
     ));
-}
-
-// --------------------------------------------------------------------------
-// The disclosed seed is checked against the transaction's own public key.
-// --------------------------------------------------------------------------
-
-fn outbound_for(ctx: &TestContext) -> Vec<u8> {
-    generate_outbound_proof(
-        &net(),
-        &ctx.tx_key,
-        &ctx.txid,
-        &ctx.address_bytes,
-        &ctx.user_message,
-        &ctx.kem_pk_x25519,
-        &ctx.kem_pk_ml_kem,
-        &[0],
-    )
-    .expect("generate outbound proof")
-}
-
-fn verify_against(
-    ctx: &TestContext,
-    proof: &[u8],
-    tx_public_key: &[u8; 32],
-) -> Result<Vec<tx_proof::VerifiedOutput>, shekyl_proofs::error::ProofError> {
-    verify_outbound_proof(
-        &net(),
-        proof,
-        &ctx.txid,
-        tx_public_key,
-        &ctx.address_bytes,
-        &ctx.user_message,
-        &ctx.spend_pubkey,
-        &ctx.kem_pk_x25519,
-        &ctx.kem_pk_ml_kem,
-        &ctx.on_chain,
-    )
-}
-
-/// A proof whose seed does not make the transaction's `R` is refused before
-/// anything else is read from it.
-#[test]
-fn an_outbound_proof_against_another_tx_public_key_is_refused() {
-    let ctx = setup(1, 1_000_000);
-    let proof = outbound_for(&ctx);
-    let other = TxKey::random().expect("the OS draws a key").public_bytes();
-    assert!(matches!(
-        verify_against(&ctx, &proof, &other),
-        Err(shekyl_proofs::error::ProofError::TxKeyMismatch)
-    ));
-    verify_against(&ctx, &proof, &ctx.tx_key.public_bytes()).expect("the transaction's own R");
-}
-
-/// Changing any byte of the disclosed seed changes the scalar it gives, so
-/// the proof no longer names the transaction's key.
-#[test]
-fn an_outbound_proof_with_an_altered_seed_is_refused() {
-    let ctx = setup(1, 1_000_000);
-    let proof = outbound_for(&ctx);
-    for at in [1usize, 16, 32] {
-        let mut altered = proof.clone();
-        altered[at] ^= 0x01;
-        assert!(
-            matches!(
-                verify_against(&ctx, &altered, &ctx.tx_key.public_bytes()),
-                Err(shekyl_proofs::error::ProofError::TxKeyMismatch)
-            ),
-            "byte {at}"
-        );
-    }
-}
-
-/// The proof carries the seed and not the scalar: the 32 bytes after the
-/// version are not a discrete logarithm of `R`.
-#[test]
-fn an_outbound_proof_carries_the_seed_and_not_the_scalar() {
-    use curve25519_dalek::{constants::ED25519_BASEPOINT_TABLE, scalar::Scalar};
-    let ctx = setup(1, 1_000_000);
-    let proof = outbound_for(&ctx);
-    let carried: [u8; 32] = proof[1..33].try_into().expect("32 bytes");
-    let as_scalar = Scalar::from_bytes_mod_order(carried);
-    assert_ne!(
-        (&as_scalar * ED25519_BASEPOINT_TABLE).compress().to_bytes(),
-        ctx.tx_key.public_bytes()
-    );
 }

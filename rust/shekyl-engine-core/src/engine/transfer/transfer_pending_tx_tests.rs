@@ -1970,8 +1970,12 @@ async fn submit_persists_tx_key_and_pending_hash() {
     let tx = shekyl_wire::transaction::Transaction::from_bytes(&built.tx_bytes)
         .expect("the built transaction decodes");
     assert_eq!(
-        crate::engine::proofs_chain_facts::tx_public_key_of(&tx).expect("the extra parses"),
-        Some(shekyl_crypto_pq::TxKey::open(stored.primary.stored()).public_bytes()),
+        crate::engine::proofs_chain_facts::chain_tx_of(&tx)
+            .expect("the extra parses")
+            .tx_public_key,
+        crate::engine::proofs_chain_facts::TxPublicKey::Sole(
+            shekyl_crypto_pq::TxKey::open(stored.primary.stored()).public_bytes(),
+        ),
         "the persisted secret makes the transaction's public key"
     );
     assert!(
