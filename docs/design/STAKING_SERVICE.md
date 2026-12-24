@@ -559,7 +559,7 @@ slash caused by stopping.
 - **A release rebuilt under the same key.** Two commitments under one
   mask disclose the difference of the amounts. The eight encrypted
   amount bytes are an XOR under the same key stream in both versions
-  (`rust/shekyl-crypto-pq/src/output.rs:492`), so an observer of both
+  (`rust/shekyl-crypto-pq/src/output.rs:619`), so an observer of both
   also learns the XOR of the two amounts: a few low bits of the change
   output's amount. That is harmless: both versions spend the same
   inputs, so only one reaches the chain; the bond total and the fees are
