@@ -276,7 +276,7 @@ session_test!(
             cells_for(LARGE)
         );
 
-        let mut rest = vec![wire.read().await, wire.read().await];
+        let mut rest = [wire.read().await, wire.read().await];
         rest.sort_by_key(|heard| heard.reply);
         assert_eq!(
             (rest[0].command, rest[0].payload.len() >= LARGE),

@@ -37,7 +37,7 @@ use std::time::Duration;
 use shekyl_capped_stream::{Lane, PushError, QueueRoom, SendHalf};
 use shekyl_levin::{
     Command, PayloadCap, TipCaps, TipCommand, LEVIN_SIGNATURE, LINK_COMMANDS,
-    REQUESTS_IN_FLIGHT_TIMED_SYNC,
+    MAX_UNFINISHED_MESSAGES, REQUESTS_IN_FLIGHT_TIMED_SYNC, REQUEST_TABLE_CAPACITY,
 };
 use shekyl_link::{
     Cap, Charge, Close, Entitlement, Event, Late, Message, MessageId, Name, Outgoing, Poll,
@@ -73,6 +73,12 @@ pub const CONNECTOR_QUEUE: QueueRoom = QueueRoom {
 /// command this node may start and one for each reply it may owe
 /// (`shekyl_link::CommandTable::send_room`).
 pub const SEND_ROOM: usize = LINK_COMMANDS.send_room();
+// Counted a second way: the K commands a peer may start and the
+// handshake, two places each, and a reply for each of the R requests a
+// peer may have awaiting one and for its handshake.
+const _: () = assert!(
+    SEND_ROOM == PLACES_A_COMMAND * (MAX_UNFINISHED_MESSAGES + 1) + REQUEST_TABLE_CAPACITY + 1
+);
 
 // The session's own 1002 always has its place (Rick, 2026-12-24): one is
 // outstanding at most, so no second waits behind it, and a command's
