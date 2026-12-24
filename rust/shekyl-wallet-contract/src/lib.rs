@@ -35,4 +35,4 @@ pub use staking_wire::{
     StakeStageWord, StakeVerbWord, StakingOutcome, StakingOutcomeFunds, StakingRecordKind,
     StakingRecordState,
 };
-pub use transfer_state::{outgoing_transfer_state_of, TransferState};
+pub use transfer_state::{outgoing_block_height, outgoing_transfer_state_of, TransferState};

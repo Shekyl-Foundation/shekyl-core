@@ -254,6 +254,80 @@ async fn a_send_no_daemon_answered_ends_at_the_same_height() {
     );
 }
 
+/// A send whose coins left the wallet's view (a rescan that replays from
+/// above their blocks) is no longer watched, and nothing says it ended: the
+/// wallet could not have seen it confirm. While the replay is below the
+/// dispatch height the send stays held. Past it the journal row is
+/// `OutOfView`, nothing is held for it, and a resend is told to ask the
+/// recipient. Passing the end date changes none of that, since the end date
+/// is evidence only for a send the scan could have seen spent. Red edits:
+/// drop the height guard from the out-of-view leg, and the replaying wallet
+/// stops watching at once; route the out-of-view
+/// leg of the reconciler to `mark_presumed_dead`, and the row reads as
+/// released with "build a new payment"; run the end step before the
+/// journal's step 3, and a send past its end date reads as ended.
+#[tokio::test]
+async fn a_send_whose_coins_left_view_is_unwatched_not_ended() {
+    use crate::engine::held_sends::UnheldSend;
+    use crate::engine::submit_lifecycle::WatchdogHost;
+    use shekyl_engine_state::{SendState, WatchOrigin};
+
+    let state_of = |ledger: &LedgerHandle, txid: &shekyl_types::TxHash| {
+        ledger.state_copy().ledger.send_journal.rows[&txid.to_bytes()].state
+    };
+    let (pending, ledger, _tree_dir, txid, row) = an_unanswered_send().await;
+    assert_eq!(held_and_locked(&ledger, &txid), (true, true));
+
+    // What a rescan does to the ledger, by the function it does it with.
+    // The replay below carries no output of ours: it starts above them.
+    ledger.with_state(|state| {
+        crate::engine::rescan::reset_scan_derived_state(&mut state.ledger, &mut state.indexes);
+    });
+    let dispatched = row.dispatched_at_height.to_raw();
+    merge_blocks_to(&ledger, dispatched - 1, Vec::new());
+    assert_eq!(state_of(&ledger, &txid), SendState::Dispatched);
+    assert_eq!(
+        held_and_locked(&ledger, &txid),
+        (true, true),
+        "a ledger still replaying is not one that cannot see the coins"
+    );
+
+    merge_blocks_to(&ledger, dispatched, Vec::new());
+    assert_eq!(
+        state_of(&ledger, &txid),
+        SendState::OutOfView {
+            origin: WatchOrigin::Dispatched
+        }
+    );
+    assert_eq!(
+        held_and_locked(&ledger, &txid),
+        (false, false),
+        "nothing is held for coins the wallet cannot see"
+    );
+    assert_eq!(
+        WatchdogHost::unheld_send(&pending, &txid)
+            .await
+            .expect("the ledger owner runs"),
+        UnheldSend::OutOfView,
+        "a resend is told to ask the recipient, not to pay again"
+    );
+
+    merge_blocks_to(&ledger, the_ruled_end(&row) + 1, Vec::new());
+    assert_eq!(
+        state_of(&ledger, &txid),
+        SendState::OutOfView {
+            origin: WatchOrigin::Dispatched
+        },
+        "the end date is not evidence about a send the scan could not see"
+    );
+    assert_eq!(
+        WatchdogHost::unheld_send(&pending, &txid)
+            .await
+            .expect("the ledger owner runs"),
+        UnheldSend::OutOfView
+    );
+}
+
 /// A send whose key image lands before its end date is spent, not ended,
 /// even when the scan that sees the spend also passes the end (a wallet
 /// catching up in one batch). The scan is read first: the confirm edge
