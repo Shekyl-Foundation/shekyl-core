@@ -15,7 +15,7 @@
 //! - **Unix:** a socket at [`CONSOLE_SOCKET_FILE`] in the network's data
 //!   directory, which must be the service account's alone, bound through
 //!   the listeners' shared bind
-//!   (`shekyl_rpc_transport::listen::bind_owner_only_socket`): `0600` from
+//!   (`shekyl_owner_socket::bind_owner_only_socket`): `0600` from
 //!   before it listens. A socket left by a previous start is replaced: the
 //!   data directory's exclusive lock is held, so nothing else serves it,
 //!   and its connection is refused.
@@ -60,7 +60,7 @@ pub fn bind(dir: &Path) -> Result<ConsoleListener, crate::run::StartFault> {
 
 #[cfg(unix)]
 fn bind_socket(dir: &Path) -> Result<ConsoleListener, String> {
-    use shekyl_rpc_transport::listen::{bind_owner_only_socket, ListenerLine};
+    use shekyl_owner_socket::{bind_owner_only_socket, ListenerLine};
     let path = place(dir);
     match bind_owner_only_socket(&path) {
         Ok(bound) => bound

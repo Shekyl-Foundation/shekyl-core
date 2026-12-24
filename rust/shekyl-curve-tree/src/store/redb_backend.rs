@@ -576,6 +576,10 @@ pub enum StoreError {
     /// The store's file could not be made, or what a stopped create left
     /// beside it could not be removed.
     Create(private_file::CommitError),
+    /// The store's file can be read by another account and could not be
+    /// made this account's alone. It says which outputs are the wallet's,
+    /// so it is not opened while anyone else can read it.
+    NotPrivate(private_file::KeepError),
 }
 
 impl StoreError {
@@ -621,6 +625,7 @@ impl StoreError {
             | StoreError::HeldCapturesPoisoned => StoreOpenFault::Internal,
             StoreError::NotAStore { .. } => StoreOpenFault::NotAStore,
             StoreError::Create(_) => StoreOpenFault::Io,
+            StoreError::NotPrivate(_) => StoreOpenFault::NotPrivate,
         }
     }
 }
@@ -647,6 +652,10 @@ pub enum StoreOpenFault {
     NotAStore,
     /// The filesystem failed underneath the store.
     Io,
+    /// Another account can read the store's file, and it could not be made
+    /// this account's alone ([`StoreError::NotPrivate`]). Remedy: make the
+    /// file this account's.
+    NotPrivate,
     /// Not an open-time outcome: only a programming error reaches it here.
     Internal,
 }
@@ -807,6 +816,10 @@ impl LeafStore {
                 Err(CreateError::Commit(e)) => return Err(StoreError::Create(e)),
             }
         }
+        // Every open, the file's own first one included: a store made by a
+        // build that let the umask choose, or copied here, is tightened
+        // before it is read.
+        private_file::keep_private(path).map_err(StoreError::NotPrivate)?;
         let store = Self::over(open_file(path)?);
         if store.holds_a_table()? {
             store.check_schema_version()?;
@@ -6190,6 +6203,51 @@ mod tests {
         drop(LeafStore::open(&path).expect("made"));
         let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o600);
+    }
+
+    /// A store other accounts can read (a build that let the umask choose
+    /// made it, or it was copied here) is the account's alone after any
+    /// open, and still opens. Red edit: drop the `keep_private` call from
+    /// `open`, and the file keeps mode `0664`.
+    #[cfg(unix)]
+    #[test]
+    fn a_store_others_can_read_is_the_accounts_alone_after_an_open() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("tree.redb");
+        drop(LeafStore::open(&path).expect("made"));
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o664)).expect("chmod");
+        drop(LeafStore::open(&path).expect("a loose store still opens"));
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+    }
+
+    /// A link at the store's name is refused as not private, and the file
+    /// it points to keeps its mode.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_at_the_stores_name_is_refused() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().expect("tempdir");
+        let elsewhere = dir.path().join("elsewhere.redb");
+        drop(LeafStore::open(&elsewhere).expect("made"));
+        std::fs::set_permissions(&elsewhere, std::fs::Permissions::from_mode(0o644))
+            .expect("chmod");
+        let path = dir.path().join("tree.redb");
+        std::os::unix::fs::symlink(&elsewhere, &path).expect("a link");
+        let refused = LeafStore::open(&path)
+            .map(drop)
+            .expect_err("a link is refused");
+        assert!(
+            matches!(
+                refused,
+                StoreError::NotPrivate(private_file::KeepError::NotPlain)
+            ),
+            "{refused:?}"
+        );
+        assert_eq!(refused.open_fault(), StoreOpenFault::NotPrivate);
+        let mode = std::fs::metadata(&elsewhere).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o644);
     }
 
     /// redb's in-memory storage, keeping after every write and resize the

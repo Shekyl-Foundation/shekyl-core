@@ -21,22 +21,31 @@
 //! - [`LocalKeys::account_public_address`]: cached at construction;
 //!   trait-method [`KeyEngine::account_public_address`] returns a borrow.
 //!
-//! The claim path compares `spend_pk` bytes. Change is paid those bytes.
-//! The decompressed spend point is held on [`CheckedKeys`] and copied into
-//! `ViewMaterial` once, at assembly. Signing does not decompress it.
-//! Neither path stores a second view scalar on this type.
+//! Change is paid the `spend_pk` bytes. The decompressed spend point is
+//! held on [`CheckedKeys`] and copied into `ViewMaterial` once, at
+//! assembly. Signing does not decompress it, and this type stores no
+//! second view scalar.
 //!
-//! # Primary-account claim contract (FA-2)
+//! # Primary-account spend contract (FA-2)
 //!
-//! `try_claim_output` claims outputs when the recovered spend key
+//! The scanner claims an output when the recovered spend key
 //! `B' = O - ho*G - y*T` equals the wallet's primary spend public key
 //! `D = b*G` (`AllKeysBlob::spend_pk`). Signing uses the matching witness
 //! `x = ho + b` — the **base** spend key, **no claim offset** — via
-//! [`LocalKeys::derive_primary_source_secrets_bundle`]. (The earlier
-//! `x = ho + b + m₀` was wrong: it had no matching `m₀·G` in the on-chain
-//! output key and broke the SAL open; see `output_claim` module docs. The
-//! `m₀` derivation is retained genesis-locked only as the future
-//! multi-account substrate, with no V3.0 production caller.)
+//! [`LocalKeys::derive_primary_source_secrets_bundle`]. (A witness of
+//! `x = ho + b + m₀` has no matching `m₀·G` in the on-chain output key and
+//! breaks the SAL open; see `output_claim` module docs. The `m₀`
+//! derivation is retained genesis-locked only as the future multi-account
+//! substrate, with no V3.0 production caller.)
+//!
+//! # Output handles
+//!
+//! [`LocalKeys::output_handles`] derives the handles of one bounded batch
+//! of detected outputs ([`OutputPositions`]) from the view secret. It is
+//! the body of the key owner's handle step
+//! ([`DeriveOutputHandles`](super::key_actor::DeriveOutputHandles)); the
+//! merge writes the handles on the outputs' rows and signing names an
+//! input by its handle.
 //!
 //! # Stage-4 swap-in
 //!
@@ -49,9 +58,8 @@
 //!
 //! [`KeyEngine::sign_transaction`] delegates to
 //! [`sign_tx`](super::sign_bridge::sign_tx), which signs through
-//! `shekyl_tx_builder::sign_transaction`. The rest of the trait surface
-//! (`account_public_address`, `try_claim_output`) is exercised
-//! end-to-end against `construct_output`-produced ciphertexts.
+//! `shekyl_tx_builder::sign_transaction`, exercised end-to-end against
+//! `construct_output`-produced ciphertexts.
 //!
 //! [`docs/design/STAGE_1_PR_3_KEY_ENGINE.md`]: ../../../../../docs/design/STAGE_1_PR_3_KEY_ENGINE.md
 //! [`KeyEngine`]: super::traits::key::KeyEngine
@@ -60,20 +68,15 @@ use curve25519_dalek::edwards::EdwardsPoint;
 use curve25519_dalek::Scalar;
 use shekyl_crypto_pq::account::AllKeysBlob;
 use shekyl_crypto_pq::derivation::derive_output_secrets;
-use shekyl_crypto_pq::handle::derive_output_handle;
+use shekyl_crypto_pq::handle::{derive_output_handle, OutputHandle};
 use shekyl_crypto_pq::kem::HybridCiphertext;
-use shekyl_crypto_pq::keys::SpendPublicKey;
-use shekyl_crypto_pq::output::{
-    compute_output_key_image, recover_combined_ss, scan_output_recover,
-};
-use shekyl_curve_generators::biased_hash_to_point;
-use shekyl_units::AtomicUnits;
+use shekyl_crypto_pq::output::recover_combined_ss;
 use zeroize::Zeroizing;
 
 use super::error::{KeyEngineError, KeyError};
 use super::traits::key::{
-    AccountPublicAddress, KeyEngine, OutputClaim, OutputClaimResult, OutputDetectionInput,
-    SourceSecretsBundle, TxSignatures, TxToSign,
+    AccountPublicAddress, KeyEngine, OutputPosition, OutputPositions, SourceSecretsBundle,
+    TxSignatures, TxToSign,
 };
 
 /// The M3a in-process `KeyEngine` implementor.
@@ -176,6 +179,12 @@ impl LocalKeys {
         zeroize::Zeroize::zeroize(&mut self.keys);
     }
 
+    /// The handle of each output in `positions`, in order: one per
+    /// position ([`output_handles_under`]).
+    pub(crate) fn output_handles(&self, positions: &OutputPositions) -> Vec<OutputHandle> {
+        output_handles_under(self.keys.view_sk.as_canonical_bytes(), positions.as_slice())
+    }
+
     /// Construct a [`LocalKeys`] from fully-derived, checked key material
     /// ([`CheckedKeys`]).
     ///
@@ -187,8 +196,8 @@ impl LocalKeys {
     /// Caches the account-public-address aggregate and returns. The spend
     /// point was taken when the blob became [`CheckedKeys`] and copied into
     /// `ViewMaterial` before this call, so construction does not decompress
-    /// it again and holds no second copy of the view secret. The claim path
-    /// and the signing path read the bytes.
+    /// it again and holds no second copy of the view secret. The signing
+    /// path reads the bytes.
     pub(crate) fn from_keys_blob(keys: CheckedKeys) -> Self {
         let CheckedKeys { keys, .. } = keys;
         let account_public_address = AccountPublicAddress {
@@ -354,83 +363,27 @@ impl LocalKeys {
     }
 }
 
+/// The handle of each position under `view_secret`, in order: one
+/// [`derive_output_handle`] per position, and a reply exactly as long as
+/// its input.
+///
+/// A function of its own so the merge-projection bench
+/// (`merge_projection_bench`) counts the same loop the key owner runs.
+pub(crate) fn output_handles_under(
+    view_secret: &[u8; 32],
+    positions: &[OutputPosition],
+) -> Vec<OutputHandle> {
+    positions
+        .iter()
+        .map(|(tx_hash, index)| derive_output_handle(view_secret, tx_hash, index.to_raw()))
+        .collect()
+}
+
 impl KeyEngine for LocalKeys {
     type Error = KeyEngineError;
 
     fn account_public_address(&self) -> &AccountPublicAddress {
         &self.account_public_address
-    }
-
-    async fn try_claim_output(
-        &self,
-        input: &OutputDetectionInput,
-    ) -> Result<OutputClaimResult, Self::Error> {
-        // Stage 1: hybrid decap + amount recovery + B' computation.
-        // `scan_output_recover` returns `Err` for any rejection
-        // (low-order point, view-tag mismatch, decap failure, commitment
-        // mismatch); per the trait contract, every cryptographic-level
-        // rejection maps to `NotMine` rather than a structural error.
-        let Ok(recovered) = scan_output_recover(
-            self.keys.view_sk.as_canonical_bytes(),
-            self.keys.ml_kem_dk.as_canonical_bytes(),
-            &input.ciphertext.x25519,
-            &input.ciphertext.ml_kem,
-            &input.output_key,
-            &input.commitment,
-            &input.enc_amount,
-            input.amount_tag_on_chain,
-            &input.enc_label,
-            input.label_tag_on_chain,
-            input.view_tag.0[0],
-            input.output_index,
-        ) else {
-            return Ok(OutputClaimResult::NotMine);
-        };
-
-        // Stage 2: primary-account check via recovered spend key `B'`.
-        // FA-2: claim only when `B'` matches the wallet's primary spend
-        // public key (`AllKeysBlob::spend_pk`).
-        let recovered_spend_pk =
-            SpendPublicKey::from_canonical_bytes(recovered.recovered_spend_key);
-        if recovered_spend_pk != self.keys.spend_pk {
-            return Ok(OutputClaimResult::NotMine);
-        }
-
-        // Stage 3: key image. `KI = x * Hp(O)` where `x = ho + b` and `Hp` is the
-        // *biased* hash-to-point — the canonical FCMP++ key-image generator
-        // (`shekyl_fcmp::tree::key_image_generator`). `compute_output_key_image`
-        // validates `Hp(O)` (must be torsion-free, non-identity); a failure here
-        // is a malformed output_key, surfaced as `NotMine`.
-        let hp_of_o = biased_hash_to_point(input.output_key);
-        let hp_bytes = hp_of_o.compress().to_bytes();
-
-        let Ok(ki_result) = compute_output_key_image(
-            &recovered.combined_ss,
-            input.output_index,
-            self.keys.spend_sk.as_canonical_bytes(),
-            &hp_bytes,
-        ) else {
-            return Ok(OutputClaimResult::NotMine);
-        };
-        let key_image = ki_result.key_image;
-
-        // Stage 4: deterministic OutputHandle derivation. cSHAKE256
-        // keyed by the view secret; same `(view_secret, tx_hash,
-        // output_index)` always produces the same handle (per §7.12 /
-        // M3a Commit 2's reference vectors).
-        let handle = derive_output_handle(
-            self.keys.view_sk.as_canonical_bytes(),
-            &input.tx_hash,
-            input.output_index,
-        );
-
-        Ok(OutputClaimResult::Mine(OutputClaim {
-            handle,
-            key_image,
-            // `recovered.amount` is the cleartext amount off the crypto-pq
-            // decryption edge (raw `u64`); wrap it at the boundary.
-            amount_atomic_units: AtomicUnits::from_raw(recovered.amount),
-        }))
     }
 
     async fn sign_transaction(&self, tx: TxToSign) -> Result<TxSignatures, Self::Error> {

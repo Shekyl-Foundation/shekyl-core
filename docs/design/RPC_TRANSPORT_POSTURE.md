@@ -61,7 +61,7 @@ HTTP Basic until the channel's client slice lands
    we're about to dial, and BSD-derived systems may not enforce a socket's
    mode on connect. The socket is `0600` from before it listens: every
    socket listener binds, narrows, then listens through one function
-   (`listen::bind_owner_only_socket`; Rick, 2026-11-22). That containment is why `AuthConfig::Disabled` is
+   (`shekyl_owner_socket::bind_owner_only_socket`; Rick, 2026-11-22). That containment is why `AuthConfig::Disabled` is
    sound here; auth rides the transport.
 2. **Windows — named pipe.** Per-user SID-derived random name, owner-only
    DACL set atomically at `CreateNamedPipe`, NETWORK (`S-1-5-2`) denied,

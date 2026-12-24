@@ -364,20 +364,28 @@ struct Open {
 impl Open {
     /// Take one cell's `bytes`; `last` when the cell ends the message.
     /// `Ok(true)` when the message is whole (transition 12).
+    ///
+    /// A message's end is always marked. On the last cell, whatever
+    /// follows the bytes the message still owes is padding: it is dropped
+    /// here, unread, and the message is delivered at its declared length.
+    /// A cell that is not the last carries no padding, so one byte past
+    /// what the message owes closes.
     fn take(&mut self, id: MessageId, bytes: &[u8], last: bool) -> Result<bool, Close> {
         let declared = self.header.declared;
         let whole = declared.bytes();
-        let received = self.payload.len() + bytes.len();
-        if received > whole {
-            return Err(Close::PastDeclared { id, declared });
-        }
-        if last && received < whole {
-            return Err(Close::Short {
+        let owed = whole - self.payload.len();
+        let bytes = if last {
+            bytes.get(..owed).ok_or(Close::Short {
                 id,
                 declared,
-                received,
-            });
-        }
+                received: self.payload.len() + bytes.len(),
+            })?
+        } else if bytes.len() > owed {
+            return Err(Close::PastDeclared { id, declared });
+        } else {
+            bytes
+        };
+        let received = self.payload.len() + bytes.len();
         if received > self.payload.capacity() {
             // Double, as a `Vec` does, and never past the declared length.
             let room = received.max(self.payload.capacity() * 2).min(whole);

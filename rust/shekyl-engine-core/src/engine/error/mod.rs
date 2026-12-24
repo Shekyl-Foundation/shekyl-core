@@ -70,7 +70,7 @@ mod submit;
 pub(crate) use economics::EconomicsError;
 pub use io::IoError;
 pub(crate) use key::KeyEngineError;
-pub use key::KeyError;
+pub use key::{KeyError, KeyOwnerStopped};
 pub use lifecycle::{OpenError, PersistenceError};
 pub(crate) use pipeline_failure::{
     pipeline_detail, CarriedFailure, ClassifiedFailure, PipelineFailure,

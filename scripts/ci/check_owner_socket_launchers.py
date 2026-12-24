@@ -73,6 +73,7 @@ NOT_A_SPAWN = {
     "rust/shekyl-daemon-config/src/owner_socket.rs": "the plan's own tests; start nothing",
     "rust/shekyl-daemon-config/src/sections/tests.rs": "builds configurations in-process; starts nothing",
     "rust/shekyl-daemon/tests/config_file.rs": "calls the configuration loader in-process on a named file; starts nothing",
+    "docs/benchmarks/rt_p10_tunnel_pool_load_20261224_captures/scripts/client.sh": "RT-P10's captured client script: starts the tunnel on regtest, and builds, links and hashes the daemon's binary; the daemon is started by pi.sh beside it, which names the directory",
 }
 
 NAMED = ("--rpc-socket-dir", "owner_socket.argv(")

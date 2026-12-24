@@ -77,9 +77,12 @@ A pull request's capture is scoped this way. Every row has a
 `[[gated_row]]` in `measurement_ledger.toml` with a path set, the code
 whose change can move its counts; `scripts/ci/change_scope.py` names the
 rows the pull request's change can reach (`bench_rows`), and the capture
-runs those. The envelope records what was captured (`captured_rows`), and
-`compare.py` reads a baseline row outside it as out of scope, not deleted.
-The push to `dev` captures every row.
+runs those. The envelope records the rows the capture selected
+(`captured_rows`), and `compare.py` reads a baseline row outside that list
+as out of scope, not deleted. The push to `dev` captures every row of the
+set and names each one, so a row retired from the set (taken out of this
+script's list) is outside that list too: its baseline entries are counted
+as out of scope, not as a measurement the run dropped.
 
 This script:
 
@@ -169,9 +172,11 @@ bench's cost depends on crates other than its own):
 - `hot_path_bench_*` is slowdown-only because faster postcard
   serde, balance compute, or scanner bookkeeping is unambiguously
   better; speed-ups refresh the baseline without commentary.
-- An iai-callgrind entry **missing** from the PR's envelope is
-  treated as `fail` (a deleted bench is the most dangerous
-  regression — a "regression" that no longer exists to be caught).
+- An iai-callgrind entry **missing** from the PR's envelope, in a row
+  the capture ran, is treated as `fail` (a deleted bench is the most
+  dangerous regression — a "regression" that no longer exists to be
+  caught). A row the capture did not select is out of scope: a scoped
+  run's other rows, and a row retired from the set in the same change.
 - A bench that **moved crate** (the same bench target, group,
   function and run id under another crate, matched one to one) is
   not missing: it is compared across the move under the same

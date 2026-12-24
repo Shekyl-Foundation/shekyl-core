@@ -1006,7 +1006,16 @@ info:
   # this version; the fields and their meanings are unchanged. The notes
   # above spell each keyword as it was at their version. api_version
   # stays 1.
-  version: 0.57.0
+  #
+  # 0.58.0 (follows 0.57.0): open, create and restore answer the new -29023
+  # WALLET_FILE_UNUSABLE when the wallet could not make one of its own files
+  # its account's alone (a link, another account's file, a file that would
+  # not take the change); data.file says which. A wallet file other accounts
+  # can read is otherwise made mode 0600 at every open, with no refusal (a
+  # build before 0.54.0 made .curvetree and .pstore at the umask's mode).
+  # An earlier client that matched the wallet-file codes exhaustively must
+  # add the arm. api_version stays 1.
+  version: 0.58.0
   description: >
     JSON-RPC 2.0 interface served by `shekyl-wallet-rpc` (Phase 4 of the
     wallet rewrite; replaces the C++ `wallet_rpc_server`). One wallet-bearing
@@ -1332,6 +1341,7 @@ components:
         - -29020   # WALLET_IN_USE
         - -29021   # WALLET_CHANGED
         - -29022   # BODY_STORE_NOT_A_STORE
+        - -29023   # WALLET_FILE_UNUSABLE
         - -29100   # INVALID_RECIPIENT
         - -29101   # INSUFFICIENT_FUNDS
         - -29102   # FEE_ESTIMATION_FAILED
@@ -1634,6 +1644,23 @@ components:
                                           leave one, and it holds nothing.
                                           Delete it and open again; the
                                           wallet makes a new one
+          -29023 WALLET_FILE_UNUSABLE     open, create, restore: one of the
+                                          wallet's own files is a link,
+                                          belongs to another account, or
+                                          would not take the change, so the
+                                          wallet could not make it readable
+                                          by its account alone and did not
+                                          open. data: {"file": "..."}, one
+                                          of wallet (the wallet file), keys,
+                                          curvetree, pstore, pscan, pending,
+                                          outcomes, multisig: the file with
+                                          that suffix beside the wallet
+                                          file. Make it a plain file only
+                                          the wallet's account can read and
+                                          write, then open again. A file
+                                          that other accounts can merely
+                                          read is not refused: every open
+                                          makes it mode 0600. Unix only
 
           -29100 INVALID_RECIPIENT        build/proofs: the address is not
                                           one this wallet can pay, including
