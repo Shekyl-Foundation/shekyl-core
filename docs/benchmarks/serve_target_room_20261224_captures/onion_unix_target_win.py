@@ -3,17 +3,18 @@
 #
 # All rights reserved.
 # BSD-3-Clause
-"""Does tor take a Unix-socket target on ADD_ONION, and carry a fetch to it?
+"""Does the pinned Windows Tor take a Unix-socket target, and carry a fetch?
 
-usage: onion_unix_target.py /path/to/tor
+usage: onion_unix_target_win.py /path/to/tor
 
-Starts that tor as a child with a fresh data directory and blank torrc files,
-binds a Unix stream socket (mode 0600) in a fresh 0700 directory, publishes a
-new ephemeral v3 onion with `Port=80,unix:<path>`, waits for a descriptor
-upload, then fetches from the onion through the same tor's SOCKS port and
-checks the bytes the socket's server sent. It also sends the TCP form
-(`Port=80,127.0.0.1:<port>`) so the two replies can be read side by side.
-Removes the onions, stops tor and deletes its directories.
+Starts that tor as a child with a fresh data directory and blank torrc files.
+Windows Python has no AF_UNIX, so the listener is unix_listener.ps1, a .NET
+Unix socket in a child pwsh. Publishes a new ephemeral v3 onion with
+`Port=80,unix:<path>`, waits for a descriptor upload, then fetches from the
+onion through the same tor's SOCKS port and checks the bytes that listener
+sent. It also sends the TCP form (`Port=80,127.0.0.1:<port>`) so the two
+replies can be read side by side. Removes the onions, stops tor and deletes
+its directories.
 Python 3.6+, standard library only. Uses the Tor network: a few minutes.
 """
 import os, platform, select, shutil, socket, subprocess, sys, tempfile, threading, time
@@ -68,21 +69,6 @@ class Control:
                 if row.startswith("650"):
                     self.events.append(row)
         return None
-
-
-def serve(lst, seen):
-    while True:
-        try:
-            c, _ = lst.accept()
-        except OSError:
-            return
-        c.settimeout(10)
-        try:
-            seen.append(c.recv(4096))
-            c.sendall(BODY)
-        except OSError:
-            pass
-        c.close()
 
 
 def fetch(socks_port, host, seconds):
