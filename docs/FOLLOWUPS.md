@@ -11,10 +11,6 @@ There is no V3.1 / V3.2 / V3.x release train.
 
 ## Pre-genesis
 
-- **Re-run CA-3's ML-DSA timing and the door's floor session on fips204 0.5.2 (2026-12-22).** #1980 moved the pin to 0.5.2 (RUSTSEC-2026-0707) without the registered timing run a pin move owes (`CRYPTO_AUDIT.md`, the standing checks; Rick, 2026-12-22): the floor device was under a quiet claim until about 2026-12-30. 0.5.2 puts the sign masks behind `core::hint::black_box`, so `pi4_hybrid_sig_1in_ms` and `pi4_hybrid_sig_22in_ms` are stale at 0.5.2 (`docs/benchmarks/measurement_ledger.toml`). Run CA-3's registered ML-DSA timing (§3.2) on the floor device and on x86, and the door's floor session (ICD-R5) for the two rows, at 0.5.2. Falsify by both runs passing at 0.5.2 and the two rows current again.
-  - Owner: [`BENCHMARK_ALIGNMENT.md`](design/BENCHMARK_ALIGNMENT.md) BA-T10, with [`CRYPTO_AUDIT.md`](design/CRYPTO_AUDIT.md) CA-3
-  - Target: pre-genesis (when the floor device is free, about 2026-12-30)
-
 - **Bound unpaid organic service (2026-12-19).** Anyone can raise a holder's costs with repeated fetches that look like market challenges. Bound sustained load without requiring holders to identify challenges, and test whether challenges still complete under load.
   - Owner: serving lane with settlement, [serve-credit wargames](design/ARCHIVAL_SERVE_CREDIT_SPEC.md) §17 and request rule §5.1
   - Target: pre-genesis

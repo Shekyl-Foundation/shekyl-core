@@ -116,12 +116,18 @@ const SLH_DSA_CLASS_SIZE: f64 = 1_000.0;
 const KEEP_EVERY: usize = 64;
 /// The input seed of SLH-DSA's registered runs (registered 2026-11-22).
 const SLH_DSA_REGISTERED_SEED: u64 = 0x4341_335f_4d4c_534c;
-/// The fresh input seed of ML-DSA's registered runs on fips204 0.5.1
-/// (revision 4, registered 2026-12-14 when the pin moved from the retired
-/// fork to the crates.io release). No run before this registration drew from
-/// it; the matched pair is drawn first. Revision 3's seed was
-/// `0x4341_335f_4d4c_4633`.
-const ML_DSA_REGISTERED_SEED: u64 = 0x4341_335f_4d4c_4634;
+/// The fresh input seed of ML-DSA's registered runs on fips204 0.5.2
+/// (revision 5, 2026-12-23), drawn with the swept, pinned harness. No run
+/// before it drew from it; the matched pair is drawn first. The unswept
+/// harness's revision-5 seed was `0x4341_335f_4d4c_4635`, revision 4's
+/// `0x4341_335f_4d4c_4634`.
+const ML_DSA_REGISTERED_SEED: u64 = 0x4341_335f_4d4c_4636;
+/// The buffer [`compare_op`] sweeps before every timed call, larger than the
+/// L1 data cache of every device the line runs on, so each entry of both
+/// classes starts from the same cache state.
+const SWEEP_BYTES: usize = 64 * 1024;
+/// The sweep's stride: one cache line.
+const SWEEP_STRIDE: usize = 64;
 /// ML-DSA's registered size: 50,000 samples per comparison on each device,
 /// sized from its threat model (ruled 2026-11-22; the registration's
 /// Assumption gives the basis).
@@ -522,6 +528,29 @@ fn spin(iterations: u64) {
     }
 }
 
+/// One pass over `buffer`, a read and a write on every cache line.
+fn sweep(buffer: &mut [u8]) {
+    for index in (0..buffer.len()).step_by(SWEEP_STRIDE) {
+        buffer[index] = buffer[index].wrapping_add(1);
+    }
+    black_box(buffer);
+}
+
+/// The CPUs this process may run on (`Cpus_allowed_list` in
+/// `/proc/self/status`), on Linux; `None` elsewhere, where the runner pins
+/// and reads the affinity back (`start /affinity` on Windows).
+fn allowed_cpus() -> Option<String> {
+    if cfg!(target_os = "linux") {
+        std::fs::read_to_string("/proc/self/status")
+            .ok()?
+            .lines()
+            .find_map(|line| line.strip_prefix("Cpus_allowed_list:"))
+            .map(|cpus| cpus.trim().to_owned())
+    } else {
+        None
+    }
+}
+
 /// How many `spin` iterations take `target_ns`.
 fn calibrate_spin(target_ns: f64) -> u64 {
     let probe = 1_000_000u64;
@@ -879,8 +908,13 @@ fn compare_op<K, S, R: SlotResult>(
     // The one working slot, allocated once: every entry of both classes
     // writes its key material here, untimed, and is timed from here.
     let mut slot: Option<S> = None;
+    let mut sweep_buffer = vec![0u8; SWEEP_BYTES];
     for (index, (class, nonce, message)) in entries.iter().enumerate() {
         slot = Some(prepare(keys[usize::from(*class)]));
+        // Untimed, the same on every entry of both classes: one pass over a
+        // buffer larger than L1, so neither class inherits the other's
+        // cache state from the entry before.
+        sweep(&mut sweep_buffer);
         let key = slot.as_ref().expect("written just above");
         let start = Instant::now();
         let result = op(black_box(key), black_box(nonce), black_box(message));
@@ -1363,8 +1397,8 @@ fn ml_dsa_localisation(mode: Mode, sizing: Sizing, inputs: &mut Inputs, seed: u6
     std::process::exit(i32::from(!checks));
 }
 
-/// ML-DSA-65's registered run on fips204 0.5.1 (revision 4, 2026-12-14:
-/// revision 3's line and size on the crates.io release;
+/// ML-DSA-65's registered run on fips204 0.5.2 (revision 5, 2026-12-23:
+/// revision 3's line and size on the 0.5.2 release;
 /// `docs/benchmarks/ca3_ml_dsa_tx_auth_timing_20261122.md`).
 ///
 /// - **The line:** signing alone from one working slot, the key decoded
@@ -1381,9 +1415,18 @@ fn ml_dsa_localisation(mode: Mode, sizing: Sizing, inputs: &mut Inputs, seed: u6
 /// in every comparison, information included.
 fn ml_dsa_registered(sizing: Sizing, inputs: &mut Inputs, seed: u64) -> ! {
     println!(
-        "CA-3 ML-DSA-65 transaction authorisation (fips204 0.5.1), revision 4 registered 2026-12-14: \
-         signing alone from one working slot, the key decoded inside the timed call"
+        "CA-3 ML-DSA-65 transaction authorisation (fips204 0.5.2), revision 5 registered 2026-12-23, \
+         swept and pinned harness: signing alone from one working slot, the key decoded inside the timed call"
     );
+    // On Linux the harness refuses to run unless pinned to one CPU, as the
+    // Windows runner pins it; elsewhere the runner's read-back is the record.
+    if let Some(cpus) = allowed_cpus() {
+        println!("allowed_cpus={cpus}");
+        if cpus.contains(',') || cpus.contains('-') {
+            println!("refused: pin the harness to one CPU (taskset -c N)");
+            std::process::exit(2);
+        }
+    }
     println!(
         "arch={} os={} mode=ml-dsa-registered samples_per_comparison={} calibration={} crops={CROPS} inputs={}",
         std::env::consts::ARCH,
