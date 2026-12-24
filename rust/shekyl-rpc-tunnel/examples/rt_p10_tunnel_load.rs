@@ -41,6 +41,7 @@ use std::io::{BufWriter, Write as _};
 use std::net::SocketAddr;
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -203,75 +204,103 @@ impl Options {
     }
 }
 
-/// A file of rows, each flushed as it is written, so a killed command
-/// keeps every row its writer reached.
+/// One capture file. The owner joins the writer; a task holds a [`RowSink`].
 ///
-/// A thread of its own does the writing. A row written on a runtime
-/// thread stops that thread for as long as the disk takes, and with it the
-/// timers and sockets the thread was driving: on a build VM that held the
-/// load's schedule for up to 0.3 s at a time, and the requests it then
-/// sent together opened sessions a steady load would not have
-/// (`rt_p10_tunnel_pool_load_20261211.md`, the results of 2026-12-24).
-/// [`Rows::line`] only queues the row.
-#[derive(Clone)]
+/// [`RowSink::line`] queues. A thread flushes each row before it takes the
+/// next, so a killed run keeps every row that thread reached. The runtime
+/// does not write the file: a write there stalls the timers and sockets
+/// that thread is driving.
+///
+/// [`Rows::close`] drops the owner's sender and joins the writer. Every
+/// sink a task holds must already be dropped, which means those tasks have
+/// been awaited. A sink still alive keeps the writer receiving, and joining
+/// it from a runtime thread then waits for tasks that need that thread.
 struct Rows {
-    lines: std::sync::mpsc::Sender<String>,
-    writer: Arc<Mutex<Option<Writer>>>,
+    sink: RowSink,
+    writer: std::thread::JoinHandle<Result<(), String>>,
 }
 
-/// The thread that writes a file's rows, and what it ends with.
-type Writer = std::thread::JoinHandle<Result<(), String>>;
+/// The sender a task queues rows through. Cloning it does not clone the join.
+#[derive(Clone)]
+struct RowSink {
+    lines: Sender<String>,
+    /// The writer's I/O error, set before it drops the receiver.
+    failed: Arc<Mutex<Option<String>>>,
+}
 
 impl Rows {
     fn create(path: &str) -> Result<Self, String> {
         let file = File::create(path).map_err(|e| format!("{path}: {e}"))?;
-        let (lines, queued) = std::sync::mpsc::channel::<String>();
-        let writer = std::thread::spawn(move || {
-            let mut out = BufWriter::new(file);
-            for line in queued {
-                writeln!(out, "{line}")
-                    .and_then(|()| out.flush())
-                    .map_err(|e| format!("a row: {e}"))?;
-            }
-            Ok(())
-        });
+        let (lines, queued) = mpsc::channel();
+        let failed = Arc::new(Mutex::new(None));
+        let failed_for_writer = Arc::clone(&failed);
+        let writer = std::thread::spawn(move || write_rows(file, queued, &failed_for_writer));
         Ok(Self {
-            lines,
-            writer: Arc::new(Mutex::new(Some(writer))),
+            sink: RowSink { lines, failed },
+            writer,
         })
     }
 
-    /// Queues one row. It fails once the writer has: with the writer's
-    /// error the first time, and as a closed file after that.
     fn line(&self, line: &str) -> Result<(), String> {
-        if self.lines.send(line.to_owned()).is_ok() {
-            return Ok(());
+        self.sink.line(line)
+    }
+
+    fn sink(&self) -> RowSink {
+        self.sink.clone()
+    }
+
+    /// Joins the writer and reports `work`, unless the writer itself failed.
+    fn close(self, work: Result<(), String>) -> Result<(), String> {
+        let Self { sink, writer } = self;
+        drop(sink);
+        let flushed = match writer.join() {
+            Ok(result) => result,
+            Err(_) => Err("the rows' writer panicked".to_owned()),
+        };
+        match (work, flushed) {
+            (Ok(()), flushed) => flushed,
+            (Err(run), Ok(())) => Err(run),
+            (Err(_), Err(flushed)) => Err(flushed),
         }
-        Self::ended(&self.writer).and(Err(CLOSED.to_owned()))
-    }
-
-    /// Waits until every queued row is in the file. Called when every other
-    /// handle has gone: the writer ends when the last sender does.
-    fn finish(self) -> Result<(), String> {
-        let Self { lines, writer } = self;
-        drop(lines);
-        Self::ended(&writer)
-    }
-
-    /// The writer's own result, once it has ended. It is given once.
-    fn ended(writer: &Mutex<Option<Writer>>) -> Result<(), String> {
-        let handle = writer
-            .lock()
-            .map_err(|_| "a thread panicked holding the rows' writer".to_owned())?
-            .take()
-            .ok_or(CLOSED)?;
-        handle
-            .join()
-            .map_err(|_| "the rows' writer panicked".to_owned())?
     }
 }
 
-/// What a row is told once its file's writer has ended.
+impl RowSink {
+    /// Queues one row. Once the writer has ended, this is the writer's
+    /// I/O error, or [`CLOSED`] when the writer ended without one.
+    fn line(&self, line: &str) -> Result<(), String> {
+        self.lines.send(line.to_owned()).map_err(|_| self.failure())
+    }
+
+    fn failure(&self) -> String {
+        match self.failed.lock() {
+            Ok(slot) => slot.clone().unwrap_or_else(|| CLOSED.to_owned()),
+            Err(_) => "a thread panicked holding the rows' writer".to_owned(),
+        }
+    }
+}
+
+/// Flushes each queued row. The I/O error is stored for [`RowSink::line`]
+/// before this returns and drops the receiver.
+fn write_rows(
+    file: File,
+    queued: mpsc::Receiver<String>,
+    failed: &Mutex<Option<String>>,
+) -> Result<(), String> {
+    let mut out = BufWriter::new(file);
+    for line in queued {
+        if let Err(error) = writeln!(out, "{line}").and_then(|()| out.flush()) {
+            let message = format!("a row: {error}");
+            if let Ok(mut slot) = failed.lock() {
+                *slot = Some(message.clone());
+            }
+            return Err(message);
+        }
+    }
+    Ok(())
+}
+
+/// What a row is told once its file's writer has ended without an I/O error.
 const CLOSED: &str = "the rows' file is closed";
 
 /// Nanoseconds on the Unix epoch.
@@ -416,12 +445,14 @@ async fn forward(options: &Options) -> Result<(), String> {
             .await
             .map_err(|e| format!("accept: {e}"))?;
         next += 1;
-        tokio::spawn(forward_one(inbound, to, next, rows.clone()));
+        // The owner stays in this function and is not joined. Each
+        // connection's sink outlives it, including after `accept` fails.
+        tokio::spawn(forward_one(inbound, to, next, rows.sink()));
     }
 }
 
 /// One forwarded connection, numbered `connection`.
-async fn forward_one(mut inbound: TcpStream, to: SocketAddr, connection: u64, rows: Rows) {
+async fn forward_one(mut inbound: TcpStream, to: SocketAddr, connection: u64, rows: RowSink) {
     let dialing = Instant::now();
     let upstream = TcpStream::connect(to).await;
     let connect_ns = dialing.elapsed().as_nanos();
@@ -536,7 +567,7 @@ impl Carried {
 #[derive(Clone, Copy)]
 struct Link<'a> {
     carried: &'a Mutex<Carried>,
-    rows: &'a Rows,
+    rows: &'a RowSink,
     connection: u64,
 }
 
@@ -856,6 +887,22 @@ fn request_row(
 
 // ---------------------------------------------------------------- load
 
+/// Awaits every task and keeps the first error. Later tasks still finish,
+/// so a sink they hold is dropped before the caller joins the row writer.
+async fn await_rows(tasks: Vec<tokio::task::JoinHandle<Result<(), String>>>) -> Result<(), String> {
+    let mut first = Ok(());
+    for task in tasks {
+        let ended = match task.await {
+            Ok(result) => result,
+            Err(e) => Err(format!("a request's task: {e}")),
+        };
+        if first.is_ok() {
+            first = ended;
+        }
+    }
+    first
+}
+
 /// Open-loop arrivals at `--rate` per second for `--warmup` and then
 /// `--seconds`, alternating across `--tunnel`'s addresses. A request is
 /// sent on schedule whether or not earlier ones have ended.
@@ -869,35 +916,36 @@ async fn load(options: &Options) -> Result<(), String> {
         return Err("--rate must be above 0".to_owned());
     }
     let rows = options.out()?;
-    let sentences = Arc::new(Sentences::new());
-    let total = rate * (warmup + seconds);
-    let mut draws = Stream(SEED);
-    let start = Instant::now();
-    rows.line(&format!("# start\t{}", epoch_ns()))?;
-    rows.line(REQUEST_HEADER)?;
-    let mut tasks = Vec::new();
-    for seq in 0..total {
-        let due = Duration::from_nanos(seq.saturating_mul(1_000_000_000) / rate);
-        tokio::time::sleep_until((start + due).into()).await;
-        let index = usize::try_from(seq).unwrap_or(0) % tunnels.len();
-        let tunnel = tunnels[index];
-        let phase = if seq < rate * warmup {
-            "warmup"
-        } else {
-            "read"
-        };
-        let bytes = request(arm, seq, &mut draws)?;
-        let sentences = Arc::clone(&sentences);
-        let rows = rows.clone();
-        tasks.push(tokio::spawn(async move {
-            let ended = exchange(tunnel, bytes, start, &sentences, CONSUMER_TIMEOUT).await;
-            rows.line(&request_row(seq, phase, index, due.as_nanos(), &ended))
-        }));
+    let work = async {
+        let sentences = Arc::new(Sentences::new());
+        let total = rate * (warmup + seconds);
+        let mut draws = Stream(SEED);
+        let start = Instant::now();
+        rows.line(&format!("# start\t{}", epoch_ns()))?;
+        rows.line(REQUEST_HEADER)?;
+        let mut tasks = Vec::new();
+        for seq in 0..total {
+            let due = Duration::from_nanos(seq.saturating_mul(1_000_000_000) / rate);
+            tokio::time::sleep_until((start + due).into()).await;
+            let index = usize::try_from(seq).unwrap_or(0) % tunnels.len();
+            let tunnel = tunnels[index];
+            let phase = if seq < rate * warmup {
+                "warmup"
+            } else {
+                "read"
+            };
+            let bytes = request(arm, seq, &mut draws)?;
+            let sentences = Arc::clone(&sentences);
+            let sink = rows.sink();
+            tasks.push(tokio::spawn(async move {
+                let ended = exchange(tunnel, bytes, start, &sentences, CONSUMER_TIMEOUT).await;
+                sink.line(&request_row(seq, phase, index, due.as_nanos(), &ended))
+            }));
+        }
+        await_rows(tasks).await
     }
-    for task in tasks {
-        task.await.map_err(|e| format!("a request's task: {e}"))??;
-    }
-    rows.finish()
+    .await;
+    rows.close(work)
 }
 
 // ---------------------------------------------------------------- burst
@@ -912,29 +960,30 @@ async fn burst(options: &Options) -> Result<(), String> {
     let arm = options.arm()?;
     let n = options.number("n")?;
     let rows = options.out()?;
-    let sentences = Arc::new(Sentences::new());
-    let mut draws = Stream(SEED);
-    let gate = Arc::new(tokio::sync::Barrier::new(
-        usize::try_from(n).map_err(|_| "--n is too large")? + 1,
-    ));
-    let start = Instant::now();
-    rows.line(&format!("# start\t{}", epoch_ns()))?;
-    rows.line(REQUEST_HEADER)?;
-    let mut tasks = Vec::new();
-    for seq in 0..n {
-        let bytes = request(arm, seq, &mut draws)?;
-        let (gate, sentences, rows) = (Arc::clone(&gate), Arc::clone(&sentences), rows.clone());
-        tasks.push(tokio::spawn(async move {
-            gate.wait().await;
-            let ended = exchange(tunnel, bytes, start, &sentences, CONSUMER_TIMEOUT).await;
-            rows.line(&request_row(seq, "burst", 0, 0, &ended))
-        }));
+    let work = async {
+        let sentences = Arc::new(Sentences::new());
+        let mut draws = Stream(SEED);
+        let gate = Arc::new(tokio::sync::Barrier::new(
+            usize::try_from(n).map_err(|_| "--n is too large")? + 1,
+        ));
+        let start = Instant::now();
+        rows.line(&format!("# start\t{}", epoch_ns()))?;
+        rows.line(REQUEST_HEADER)?;
+        let mut tasks = Vec::new();
+        for seq in 0..n {
+            let bytes = request(arm, seq, &mut draws)?;
+            let (gate, sentences, sink) = (Arc::clone(&gate), Arc::clone(&sentences), rows.sink());
+            tasks.push(tokio::spawn(async move {
+                gate.wait().await;
+                let ended = exchange(tunnel, bytes, start, &sentences, CONSUMER_TIMEOUT).await;
+                sink.line(&request_row(seq, "burst", 0, 0, &ended))
+            }));
+        }
+        gate.wait().await;
+        await_rows(tasks).await
     }
-    gate.wait().await;
-    for task in tasks {
-        task.await.map_err(|e| format!("a request's task: {e}"))??;
-    }
-    rows.finish()
+    .await;
+    rows.close(work)
 }
 
 // ---------------------------------------------------------------- strangers
@@ -970,6 +1019,20 @@ async fn strangers(options: &Options) -> Result<(), String> {
     let ramp = options.number("ramp")?;
     let seconds = options.number("seconds")?;
     let rows = options.out()?;
+    let work = drive_strangers(to, probe, n, ramp, seconds, &rows).await;
+    rows.close(work)
+}
+
+/// The stranger step's rows. No task holds a sink: the holders only dial,
+/// and the probe rows are written here.
+async fn drive_strangers(
+    to: SocketAddr,
+    probe: SocketAddr,
+    n: u64,
+    ramp: u64,
+    seconds: u64,
+    rows: &Rows,
+) -> Result<(), String> {
     let held = Arc::new(AtomicUsize::new(0));
     let redials = Arc::new(AtomicU64::new(0));
     let refused = Arc::new(AtomicU64::new(0));
@@ -1041,7 +1104,7 @@ async fn strangers(options: &Options) -> Result<(), String> {
     for holder in holders {
         holder.abort();
     }
-    rows.finish()
+    Ok(())
 }
 
 #[cfg(test)]
@@ -1088,5 +1151,22 @@ mod tests {
         assert_eq!(carried.note(Side::Client, second), None);
         assert_eq!(carried.note(Side::Client, third), Some((answer, second)));
         assert_eq!(carried.client_write, Some((third, second)));
+    }
+
+    /// A row queued on a sink is in the file once the owner joins the
+    /// writer. Red edit: return from `Rows::close` before `join`.
+    #[test]
+    fn a_queued_row_is_in_the_file_once_the_writer_is_joined() {
+        let path = std::env::temp_dir().join(format!("rt-p10-rows-{}.tsv", std::process::id()));
+        let path_str = path.to_str().expect("the temp path is unicode");
+        let rows = Rows::create(path_str).expect("the file opens");
+        rows.line("kept").expect("the row queues");
+        let sink = rows.sink();
+        sink.line("also").expect("the sink queues");
+        drop(sink);
+        rows.close(Ok(())).expect("the writer joined");
+        let text = std::fs::read_to_string(&path).expect("the file is readable");
+        std::fs::remove_file(&path).expect("the temp file is removed");
+        assert_eq!(text, "kept\nalso\n");
     }
 }
