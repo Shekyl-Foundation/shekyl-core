@@ -33,7 +33,7 @@
 //! inverse, `π(recipient)`. The output at position `p` is built with
 //! derivation index `p`, so a recipient's scan is unchanged.
 //!
-//! Pinned vectors: `docs/test_vectors/TX_OUTPUT_ORDER_V1.json`, written and
+//! Pinned vectors: `docs/test_vectors/TX_OUTPUT_ORDER_V2.json`, written and
 //! checked by the independent oracle `scripts/kat/tx_output_order_oracle.py`.
 
 use std::fmt;

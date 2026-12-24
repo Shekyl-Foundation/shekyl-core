@@ -1953,14 +1953,27 @@ async fn submit_persists_tx_key_and_pending_hash() {
         .hash();
 
     let guard = pending.ledger.state_copy();
-    // The record the OUTBOUND proof will read back. That it is this
-    // transaction's key is `proofs_tests`' to hold, against the chain.
-    guard
+    let stored = guard
         .ledger
         .tx_meta
         .tx_keys
         .get(&tx_hash.to_bytes())
         .expect("dispatch persists the per-tx secret keyed by canonical txid");
+    // The persisted record is this transaction's key: opened, it makes the
+    // public key the transaction carries, which is what an OUTBOUND proof's
+    // verifier checks the disclosed seed against.
+    assert_eq!(
+        tx_hash,
+        crate::engine::transaction_submitter::canonical_tx_id(&built.tx_bytes),
+        "the submitted transaction is the built one"
+    );
+    let tx = shekyl_wire::transaction::Transaction::from_bytes(&built.tx_bytes)
+        .expect("the built transaction decodes");
+    assert_eq!(
+        crate::engine::proofs_chain_facts::tx_public_key_of(&tx).expect("the extra parses"),
+        Some(shekyl_crypto_pq::TxKey::open(stored.primary.stored()).public_bytes()),
+        "the persisted secret makes the transaction's public key"
+    );
     assert!(
         guard
             .ledger
