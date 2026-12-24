@@ -637,8 +637,9 @@ impl SlashChain {
     /// `place` in an epoch `L`; the window's blocks are mined with their
     /// bundles held back, each draw on the served shard a pass. The held
     /// bundles are then offered, and the chain is left one block short of
-    /// admitting them. An epoch whose window draws nothing on the served
-    /// shard is admitted as it stands and the next one is tried.
+    /// admitting them. A window that draws nothing on the served shard is
+    /// admitted as it stands and the next one is tried: the next epoch's for
+    /// `EpochEnd`, the same epoch's next for `MidEpoch` while one fits.
     async fn hold_a_pass_in_flight(&mut self, join: &Joined, place: LateRead) -> InFlight {
         let served = ShardId::from_raw(join.served);
         let window = self
@@ -652,16 +653,22 @@ impl SlashChain {
         // reach a slash before the Release.
         let last_try = join.join_epoch + failure_window_epochs() / 2;
         let mut epoch = join.join_epoch;
+        // The next window of `epoch` to try, when the last one drew nothing
+        // and another fits inside the epoch (`MidEpoch` only).
+        let mut next_in_epoch: Option<u64> = None;
         loop {
-            epoch += 1;
-            assert!(
-                epoch <= last_try,
-                "no epoch through {last_try} drew on the served shard in its {place:?} window of {window} blocks"
-            );
-            let end = match place {
-                LateRead::EpochEnd => self.schedule.open_height(epoch + 1),
-                LateRead::MidEpoch => {
-                    self.schedule.open_height(epoch) + self.schedule.blocks().get() / 2 + window
+            let end = if let Some(end) = next_in_epoch.take() {
+                end
+            } else {
+                epoch += 1;
+                assert!(
+                    epoch <= last_try,
+                    "no epoch through {last_try} drew on the served shard in a {place:?} window of {window} blocks"
+                );
+                match place {
+                    LateRead::EpochEnd => self.schedule.open_height(epoch + 1),
+                    // Clear of the epoch's first window.
+                    LateRead::MidEpoch => self.schedule.open_height(epoch) + 2 * window,
                 }
             };
             // Withhold everything before the window.
@@ -730,6 +737,19 @@ impl SlashChain {
                 .await
                 .expect("the admitting block lands");
             assert_eq!(admitted.len(), held.len(), "every held bundle is admitted");
+            if matches!(place, LateRead::MidEpoch) {
+                // The window after the admitting block, while the wait for a
+                // pass held in it would still end inside this epoch.
+                let after = end + 1 + window;
+                let ends_inside =
+                    last_passes_recorded_from(BlockHeight::from_raw(after - 1), self.schedule)
+                        .is_some_and(|ready| {
+                            ready.to_raw() + 1 < self.schedule.open_height(epoch + 1)
+                        });
+                if ends_inside {
+                    next_in_epoch = Some(after);
+                }
+            }
         }
     }
 
@@ -773,7 +793,10 @@ enum LateRead {
     /// In the epoch's last `W₂` blocks, so its pass can be recorded in the
     /// next epoch.
     EpochEnd,
-    /// In the `W₂` blocks after the epoch's middle.
+    /// In a window of `W₂` blocks inside the epoch: clear of its first
+    /// window, and early enough that the producer's wait for the pass ends in
+    /// the same epoch. The epoch's windows are tried in turn until one draws
+    /// on the served shard.
     MidEpoch,
 }
 
