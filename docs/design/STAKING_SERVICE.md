@@ -236,7 +236,12 @@ finding was read at the ground. Paths under `engine/` are in
   (`rust/shekyl-engine-state/src/ledger_indexes.rs:138`). The scanner
   leaves that check to its caller
   (`rust/shekyl-scanner/src/scan.rs:1145`), and the persona scan makes
-  none (`engine/pscan/scan_step.rs:853`). Consensus has no rule that an
+  none at its step (`engine/pscan/scan_step.rs:853`). UNVERIFIED for the
+  persona scan: it uses the scanner's guaranteed variant, described as
+  immune to a duplicated output (`rust/shekyl-scanner/src/view_pair.rs:113`),
+  and whether that variant refuses a copied output was not settled by
+  reading; the question is with the wallet lane, and is outside this
+  round. Consensus has no rule that an
   output key is unique; only a key image is. Output keys published at the
   bond post could therefore be copied, with their ciphertext, into a dust
   output long before the release, and a first-seen wallet would keep the
@@ -828,8 +833,8 @@ its own status.
 - "Its own grant table": the channel's server half and its grants are
   the daemon's today (STS-F23).
 - The duplicate-key guard cited at `ledger_indexes.rs` is the Principal
-  ledger's. The persona scan has none, and an exit-key scan does not
-  exist yet (STS-F18).
+  ledger's. The persona scan's step has none (unverified against its
+  scanner variant), and an exit-key scan does not exist yet (STS-F18).
 - "The reward pair, never the bond": true from the bond post on. Before
   it the funding is a persona coin and the hash is the service's to
   write (STS-F26). Ruled accepted on 2026-12-23 (§3).
