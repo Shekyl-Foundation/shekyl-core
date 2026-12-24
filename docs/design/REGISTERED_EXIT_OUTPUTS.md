@@ -103,6 +103,19 @@ first of the OKC work and moves every network's genesis. So this PR's
 chains are forged on #2031's genesis, after #2031's own re-forge, and
 are forged once.
 
+The `-v2` leaf record and the claim-key anchor (OKC-Q1) are not started
+(Crypto Audit on #2031, 2026-12-24): OKC Round 1 begins after #2031
+merges, then the build, with no date. This PR's chains do not wait for
+it. When it lands every chain is forged again, since each `0x07` record
+changes, but the registered bytes do not move: the hash covers the leaf
+point, which neither the amount nor the anchor enters, and no other
+field of `AmountFreeOutput` reads either (the amount tag byte comes from
+the shared secret, `rust/shekyl-crypto-pq/src/exit_outputs.rs:99-101`).
+If the exit destination carries the anchor, `release_outputs_ahead` may
+take it as an input and still return the same bytes. Round 1 keeps the
+anchor out of the leaf point's key and blind, and a draft that does
+otherwise goes to the DRS lane first.
+
 **REO-D6: a release key is used once (its ground RULED 2026-12-24).**
 Rick ruled that a persona id joins once, for the life of the chain, and
 that rejoin and any record deletion that forgets the id are REJECTED
