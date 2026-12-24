@@ -172,7 +172,13 @@ impl GroupWalletFile {
     ) -> Result<(Self, GroupOpenOutcome), WalletFileError> {
         let keys_path = keys_path_from(base_path);
         let state_path = state_path_from(base_path);
+        // Before the lock opens the keys file: it is this account's alone,
+        // and a link at its name is refused, not followed.
+        crate::family::keep_keys_file_private(base_path)?;
         let (lock, keys_file_bytes) = KeysFileLock::acquire_and_read(&keys_path)?;
+        // As a solo wallet's open: every file of this wallet is this
+        // account's alone before anything past the keys file is read.
+        crate::family::keep_family_private(base_path)?;
         let mut opened = open_keys_file(password, &keys_file_bytes)?;
         let network = decode_network(opened.network)?;
         if network != expected_network {
@@ -389,5 +395,102 @@ mod tests {
         let (opened, _) = GroupWalletFile::open(&base, b"pw", Network::Testnet).unwrap();
         assert_eq!(*opened.opened_keys.0.file_kek, [0u8; FILE_KEK_BYTES]);
         assert_ne!(*opened.wrap_key_region_2, [0u8; FILE_KEK_BYTES]);
+    }
+
+    /// A group wallet on disk at `base`, closed.
+    #[cfg(unix)]
+    fn a_closed_group_wallet(base: &Path) {
+        const N: u8 = 3;
+        let address = MultisigAddressPayload::new(
+            Network::Testnet,
+            N,
+            2,
+            [0x31; 32],
+            [0x32; 32],
+            vec![0x31; HYBRID_KEM_PUBKEY_LEN],
+            (1..=N)
+                .map(|k| vec![0x31 + k; HYBRID_KEM_PUBKEY_LEN])
+                .collect(),
+        )
+        .expect("a valid group address");
+        let member_file = vec![0x31; group_member_content_len(N)];
+        let ledger = GroupWalletLedger::empty();
+        drop(
+            GroupWalletFile::create(&GroupCreateParams {
+                base_path: base,
+                password: b"pw",
+                group_address: &address,
+                member_file: &member_file,
+                creation_timestamp: 0,
+                restore_height_hint: 0,
+                kdf: KdfParams {
+                    m_log2: 0x08,
+                    t: 1,
+                    p: 1,
+                },
+                initial_ledger: &ledger,
+            })
+            .unwrap(),
+        );
+    }
+
+    /// A group wallet's open makes its files its account's alone as a solo
+    /// wallet's does. Red edit: drop the `keep_family_private` call from
+    /// `open`, and each file keeps mode `0664`.
+    #[cfg(unix)]
+    #[test]
+    fn an_open_makes_a_loose_group_wallets_files_its_accounts_alone() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().join("group.wallet");
+        a_closed_group_wallet(&base);
+        let files = [state_path_from(&base), keys_path_from(&base)];
+        for file in &files {
+            std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o664)).unwrap();
+        }
+
+        drop(GroupWalletFile::open(&base, b"pw", Network::Testnet).unwrap());
+
+        for file in &files {
+            let mode = std::fs::metadata(file).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600, "{}", file.display());
+        }
+    }
+
+    /// A group wallet's keys file its owner cannot write and others can
+    /// read is made private before the lock opens it, as a solo wallet's
+    /// is, and a link at its name is refused as the keys file even when it
+    /// points nowhere. Red edit: drop the `keep_keys_file_private` call
+    /// from `open`, and the open fails at the lock with the file still
+    /// mode `0444`.
+    #[cfg(unix)]
+    #[test]
+    fn an_open_makes_a_group_wallets_keys_file_private_before_the_lock() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().join("group.wallet");
+        a_closed_group_wallet(&base);
+        let keys = keys_path_from(&base);
+        std::fs::set_permissions(&keys, std::fs::Permissions::from_mode(0o444)).unwrap();
+
+        drop(GroupWalletFile::open(&base, b"pw", Network::Testnet).unwrap());
+
+        let mode = std::fs::metadata(&keys).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+        std::fs::remove_file(&keys).unwrap();
+        std::os::unix::fs::symlink(dir.path().join("nowhere"), &keys).unwrap();
+        let refused = GroupWalletFile::open(&base, b"pw", Network::Testnet)
+            .map(drop)
+            .expect_err("a link is refused");
+        assert!(
+            matches!(
+                refused,
+                WalletFileError::NotPrivate {
+                    file: crate::FamilyFile::Keys,
+                    cause: shekyl_os_account::private_file::KeepError::NotPlain,
+                }
+            ),
+            "{refused:?}"
+        );
     }
 }

@@ -20,7 +20,7 @@ use shekyl_engine_core::{
     ShardNotReady, SignFault, StageMismatch, StageNow, StageVerb, StakeError, StoreOpenFault,
     MAX_OUTPUTS,
 };
-use shekyl_engine_file::{PayloadError, WalletEnvelopeError, WalletFileError};
+use shekyl_engine_file::{FamilyFile, PayloadError, WalletEnvelopeError, WalletFileError};
 use shekyl_engine_state::WalletLedgerError;
 use shekyl_engine_state::{PaymentRequestLabelTooLong, SetNoteError, TxNoteTooLong};
 use shekyl_rpc_client::{DaemonFault, HashHex, IdentityMismatch, Network};
@@ -247,6 +247,10 @@ wallet_rpc_error_codes! {
     /// (`.pstore`) is not a store. Such a file holds nothing; it is made
     /// again once deleted.
     BodyStoreNotAStore = -29022 => "BODY_STORE_NOT_A_STORE",
+    /// Open, create: the wallet could not make one of its own files this
+    /// account's alone (a link, another account's file, a file that would
+    /// not take the change), and did not open. `data.file` says which file.
+    WalletFileUnusable = -29023 => "WALLET_FILE_UNUSABLE",
     /// Build: address parse / network check failed.
     InvalidRecipient = -29100 => "INVALID_RECIPIENT",
     /// Build: spendable balance too low.
@@ -865,6 +869,15 @@ pub enum WalletRpcError {
          nothing. Delete that file and open the wallet again"
     )]
     BodyStoreNotAStore,
+    /// `-29023`: one of the wallet's own files could not be made this
+    /// account's alone. A file other accounts can read is tightened at every
+    /// open without a word; this is the file that cannot be: a link, or a
+    /// file another account owns. The path stays in nobody's message.
+    #[error("{}", wallet_file_unusable_message(*file))]
+    WalletFileUnusable {
+        /// Which of the wallet's files.
+        file: FamilyFile,
+    },
     /// `-29201`: the daemon did not answer.
     #[error(
         "the daemon did not answer — check that it is running and its address is right, then retry"
@@ -1696,6 +1709,7 @@ impl WalletRpcError {
             Self::WalletInUse => WalletRpcErrorCode::WalletInUse,
             Self::WalletChanged => WalletRpcErrorCode::WalletChanged,
             Self::BodyStoreNotAStore => WalletRpcErrorCode::BodyStoreNotAStore,
+            Self::WalletFileUnusable { .. } => WalletRpcErrorCode::WalletFileUnusable,
             Self::DaemonUnreachable => WalletRpcErrorCode::DaemonUnreachable,
             Self::WalletBehind { .. } => WalletRpcErrorCode::WalletBehind,
             Self::DaemonSyncing => WalletRpcErrorCode::DaemonSyncing,
@@ -1914,6 +1928,7 @@ impl WalletRpcError {
             })),
             Self::DerivationSelfCheckFailed { platform } => Some(json!({ "platform": platform })),
             Self::CurveTreeStoreUnusable { cause } => Some(json!({ "cause": cause.as_str() })),
+            Self::WalletFileUnusable { file } => Some(json!({ "file": file.name() })),
             Self::DaemonVersionMismatch {
                 wallet_version,
                 daemon_version,
@@ -2706,6 +2721,8 @@ fn from_wallet_file_error(err: &WalletFileError) -> WalletRpcError {
         // file is this account's access refused.
         F::SaveStep { source, .. } => from_io_kind(source.kind()),
         F::ReadOnly { .. } => WalletRpcError::WalletFileAccessDenied,
+        // Its `Display` names the file's kind and the cause, never a path.
+        F::NotPrivate { file, .. } => WalletRpcError::WalletFileUnusable { file: *file },
         F::HeldOpen(_) => WalletRpcError::WalletFileIoFailed,
         F::NetworkMismatch { expected, found } => WalletRpcError::WalletNetworkMismatch {
             wallet: found.to_string(),
@@ -2947,7 +2964,9 @@ pub fn from_unsaved_send(err: &PersistenceError, of: SaveOf) -> WalletRpcError {
             | F::GroupWalletKeysFile
             | F::NotAGroupWalletKeysFile
             | F::SaveAsCrossFilesystem { .. }
-            | F::SaveAsTargetExists { .. } => WalletRpcError::SaveInternalFault { of },
+            | F::SaveAsTargetExists { .. }
+            // Raised at open and create alone; a save makes its file private.
+            | F::NotPrivate { .. } => WalletRpcError::SaveInternalFault { of },
         },
         PersistenceError::DurabilityUnconfirmed(why) => match why {
             U::Remote(_) => WalletRpcError::SaveOnNetworkDrive { of },
@@ -3050,6 +3069,22 @@ impl CurveTreeStoreCause {
     }
 }
 
+/// `-29023`'s message: which file, by what it is and the name it has beside
+/// the wallet file, and what to make of it. A file that is only loose never
+/// reaches here; the wallet tightens it.
+fn wallet_file_unusable_message(file: FamilyFile) -> String {
+    let what = match file {
+        FamilyFile::Wallet => "the wallet file".to_owned(),
+        other => format!("its .{other} file (beside the wallet file)"),
+    };
+    format!(
+        "the wallet did not open: it could not make sure that only your account can read \
+         {what}. That file is a link, belongs to another account, or would not take the \
+         change. Make it a plain file that only your account can read and write, then open \
+         the wallet again"
+    )
+}
+
 /// `-29016`'s message. A wallet that holds its keys and balance elsewhere must
 /// not be told to restore from its seed for a cache it can rebuild.
 fn curve_tree_store_message(cause: CurveTreeStoreCause) -> String {
@@ -3082,6 +3117,9 @@ fn from_store_open_fault(fault: StoreOpenFault, detail: &str) -> WalletRpcError 
             cause: CurveTreeStoreCause::NotAStore,
         },
         StoreOpenFault::Io => WalletRpcError::WalletFileIoFailed,
+        StoreOpenFault::NotPrivate => WalletRpcError::WalletFileUnusable {
+            file: FamilyFile::CurveTree,
+        },
         StoreOpenFault::Internal => WalletRpcError::InternalError("curve-tree store open".into()),
     }
 }
@@ -4642,6 +4680,11 @@ mod tests {
                 None,
             ),
             (
+                StoreOpenFault::NotPrivate,
+                WalletRpcErrorCode::WalletFileUnusable,
+                Some(json!({ "file": "curvetree" })),
+            ),
+            (
                 StoreOpenFault::Internal,
                 WalletRpcErrorCode::InternalError,
                 None,
@@ -4659,6 +4702,52 @@ mod tests {
             // The store is a rebuildable cache: its remedy is to delete it,
             // never to restore the wallet from its seed.
             assert!(!message.contains("seed"), "{message}");
+        }
+    }
+
+    /// One of the wallet's files that could not be made the account's alone
+    /// answers its own code, with the file's kind in `data.file` and in the
+    /// message, whichever open met it: the wallet file's sweep or a store's
+    /// own. Red edit: answer `WalletFileAccessDenied`, and a link reads as
+    /// a permission the person should loosen.
+    #[test]
+    fn a_wallet_file_that_cannot_be_made_private_names_the_file() {
+        use shekyl_engine_file::KeepError;
+        for (file, cause, name, said) in [
+            (
+                FamilyFile::Keys,
+                KeepError::NotPlain,
+                "keys",
+                "its .keys file",
+            ),
+            (
+                FamilyFile::Wallet,
+                KeepError::OtherOwner,
+                "wallet",
+                "the wallet file",
+            ),
+            (
+                FamilyFile::PStore,
+                KeepError::Io(std::io::Error::other(LOCAL_PATH)),
+                "pstore",
+                "its .pstore file",
+            ),
+        ] {
+            let err: WalletRpcError =
+                OpenError::Io(IoError::WalletFile(WalletFileError::NotPrivate {
+                    file,
+                    cause,
+                }))
+                .into();
+            assert_eq!(err.code().as_i32(), -29023, "{name}");
+            assert_eq!(err.data(), Some(json!({ "file": name })));
+            let message = err.message();
+            for part in [said, "is a link, belongs to another account", "plain file"] {
+                assert!(message.contains(part), "{part}: {message}");
+            }
+            assert!(!message.contains("/home"), "{message}");
+            assert!(!message.contains("seed"), "{message}");
+            assert!(!message.contains("  "), "a run of spaces: {message}");
         }
     }
 

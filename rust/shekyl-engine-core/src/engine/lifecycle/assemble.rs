@@ -516,6 +516,14 @@ impl Engine<SoloSigner> {
                 shekyl_p_store::StoreError::NotAStore { .. } => {
                     IoError::BodyStoreNotAStore { detail }
                 }
+                // The wallet's own refusal for a file another account can
+                // read, whichever open met it.
+                shekyl_p_store::StoreError::NotPrivate(cause) => {
+                    IoError::WalletFile(shekyl_engine_file::WalletFileError::NotPrivate {
+                        file: shekyl_engine_file::FamilyFile::PStore,
+                        cause,
+                    })
+                }
                 _ => IoError::PStore { detail },
             })
         })?;

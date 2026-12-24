@@ -44,6 +44,9 @@ pub enum StoreError {
     /// The store's file could not be made, or what a stopped create left
     /// beside it could not be removed.
     Create(shekyl_os_account::private_file::CommitError),
+    /// The store's file can be read by another account and could not be
+    /// made this account's alone, so it is not opened.
+    NotPrivate(shekyl_os_account::private_file::KeepError),
 }
 
 impl StoreError {
@@ -75,6 +78,11 @@ impl std::fmt::Display for StoreError {
                 path.display()
             ),
             Self::Create(e) => write!(f, "the persona body store could not be made: {e}"),
+            Self::NotPrivate(why) => write!(
+                f,
+                "the persona body store can be read by another account and could not be made \
+                 private: {why}"
+            ),
         }
     }
 }
