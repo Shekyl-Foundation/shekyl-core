@@ -269,7 +269,7 @@ fn kat_regenerate_archival_exit_derive_v1() {
             "'shekyl-master-derive-v3', as the persona's are. Tier-1 pins the six",
             "per-label HKDF outputs; Tier-2 pins the keys, each output's",
             "amount-free encoding (key, view tag, amount tag, encrypted label,",
-            "KEM ciphertext, 0x07 leaf entry) and the hash, on all four networks.",
+            "KEM ciphertext, 0x07 leaf point) and the hash, on all four networks.",
             "vectors_sha256_hex covers the exact on-disk bytes of vectors.json.",
             "Runs on the aarch64 lane: a divergent bit means a restored wallet",
             "cannot spend a returned bond, or a posted bond cannot be released."

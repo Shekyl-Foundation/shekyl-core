@@ -13,7 +13,7 @@ use crate::archival_p::{
     ExitKeys,
 };
 use crate::kem::{ML_KEM_768_CT_LEN, X25519_KEM_CT_LEN};
-use crate::leaf_commitment::PQC_LEAF_ENTRY_LEN;
+use crate::leaf_commitment::PQC_LEAF_POINT_LEN;
 use crate::output::{construct_output, scan_output_recover, OutputData};
 
 const MASTER: [u8; MASTER_SEED_BYTES] = [0x33u8; MASTER_SEED_BYTES];
@@ -130,6 +130,23 @@ fn the_release_key_is_canonical_and_repeats() {
     assert!(canonical.is_some());
 }
 
+/// The hash covers the leaf point and not the entry's record (REO-Q3): a
+/// built output whose record is changed carries the same covered bytes, and
+/// one whose point is changed does not.
+#[test]
+fn the_hash_reads_the_leaf_point_and_not_the_record() {
+    let registered = ahead(NET, SLOT);
+    let mut outputs = built(NET, SLOT, [7, 9]);
+
+    outputs[0].pqc_leaf.record[0] ^= 1;
+    outputs[1].pqc_leaf.record[31] ^= 1;
+    assert_eq!(AmountFreeOutput::from_output(&outputs[0]), registered[0]);
+    assert_eq!(AmountFreeOutput::from_output(&outputs[1]), registered[1]);
+
+    outputs[0].pqc_leaf.point[0] ^= 1;
+    assert_ne!(AmountFreeOutput::from_output(&outputs[0]), registered[0]);
+}
+
 /// The constructor and the ahead parts are one body: whatever a release
 /// pays, the fields the hash covers are the ones built ahead.
 #[test]
@@ -216,7 +233,7 @@ fn the_encoding_is_the_fields_in_order() {
         enc_label: [4; ENC_LABEL_LEN],
         kem_x25519: [5; X25519_KEM_CT_LEN],
         kem_ml_kem: [6; ML_KEM_768_CT_LEN],
-        pqc_leaf_entry: [7; PQC_LEAF_ENTRY_LEN],
+        pqc_leaf_point: [7; PQC_LEAF_POINT_LEN],
     };
     let mut expected = Vec::new();
     for (byte, len) in [
@@ -226,7 +243,7 @@ fn the_encoding_is_the_fields_in_order() {
         (4, ENC_LABEL_LEN),
         (5, X25519_KEM_CT_LEN),
         (6, ML_KEM_768_CT_LEN),
-        (7, PQC_LEAF_ENTRY_LEN),
+        (7, PQC_LEAF_POINT_LEN),
     ] {
         expected.extend(std::iter::repeat_n(byte, len));
     }
@@ -250,9 +267,9 @@ fn edits() -> Vec<Edit> {
         ("kem_ml_kem last", |o| {
             o.kem_ml_kem[ML_KEM_768_CT_LEN - 1] ^= 1;
         }),
-        ("leaf point", |o| o.pqc_leaf_entry[0] ^= 1),
-        ("leaf record", |o| {
-            o.pqc_leaf_entry[PQC_LEAF_ENTRY_LEN - 1] ^= 1
+        ("leaf point first", |o| o.pqc_leaf_point[0] ^= 1),
+        ("leaf point last", |o| {
+            o.pqc_leaf_point[PQC_LEAF_POINT_LEN - 1] ^= 1;
         }),
     ]
 }

@@ -17,13 +17,15 @@
 //!
 //! Every part of an output that does not depend on its amount
 //! ([`AmountFreeOutput`]): the output key, the view tag, the encrypted
-//! amount's tag byte, the encrypted label, the KEM ciphertext and the whole
-//! `0x07` PQC leaf entry. The amount is free, because the fee and the slashes
-//! that set it are not known when the bond is posted, so the commitment and
-//! the eight encrypted amount bytes are not covered.
+//! amount's tag byte, the encrypted label, the KEM ciphertext and the leaf
+//! point `CM` of the `0x07` PQC leaf entry. The amount is free, because the
+//! fee and the slashes that set it are not known when the bond is posted, so
+//! the commitment and the eight encrypted amount bytes are not covered, and
+//! neither is the entry's 32-byte record, which is to bind the amount
+//! (`REGISTERED_EXIT_OUTPUTS.md` REO-Q3, `PQ_OUTPUT_KEY_CUSTODY.md` OKC-F6).
 //!
 //! The output keys alone would not do. Spending an output takes a signature
-//! under the key its PQC leaf commits to, and consensus admits a leaf at
+//! under the key its leaf point commits to, and consensus admits a leaf at
 //! creation without comparing it with the output key. A release that kept
 //! the registered keys and published another leaf would return the bond to
 //! outputs the exit keys cannot spend.
@@ -31,7 +33,8 @@
 //! # What this does not do
 //!
 //! It does not bind the amount-dependent fields: a release whose commitment
-//! or encrypted amount is wrong is refused by the recipient's scan. And the
+//! or encrypted amount is wrong is refused by the recipient's scan, and one
+//! whose leaf record is wrong spends today and fails a later claim. And the
 //! holder of the release's transaction key can derive each output's
 //! per-output PQC key, as any sender can; what keeps a sender from spending
 //! is the recipient's spend key.
@@ -43,7 +46,7 @@ use shekyl_types::ExitOutputsHash;
 use crate::archival_p::ExitDestination;
 use crate::kem::{ML_KEM_768_CT_LEN, X25519_KEM_CT_LEN};
 use crate::label::sentinel_plaintext;
-use crate::leaf_commitment::PQC_LEAF_ENTRY_LEN;
+use crate::leaf_commitment::PQC_LEAF_POINT_LEN;
 use crate::output::{solo_output_ahead, AmountIndependent, OutputData, SoloOutputAhead};
 use crate::tx_key::TxKey;
 use crate::CryptoError;
@@ -73,7 +76,7 @@ pub const AMOUNT_FREE_OUTPUT_LEN: usize = OUTPUT_KEY_LEN
     + ENC_LABEL_LEN
     + X25519_KEM_CT_LEN
     + ML_KEM_768_CT_LEN
-    + PQC_LEAF_ENTRY_LEN;
+    + PQC_LEAF_POINT_LEN;
 
 const _: () = assert!(VIEW_TAG_LEN == 1 && AMOUNT_TAG_LEN == 1);
 
@@ -103,8 +106,9 @@ pub struct AmountFreeOutput {
     pub kem_x25519: [u8; X25519_KEM_CT_LEN],
     /// The KEM ciphertext's ML-KEM-768 half.
     pub kem_ml_kem: [u8; ML_KEM_768_CT_LEN],
-    /// The `0x07` PQC leaf entry, commitment point and record.
-    pub pqc_leaf_entry: [u8; PQC_LEAF_ENTRY_LEN],
+    /// The leaf point `CM`, the first 32 bytes of the `0x07` PQC leaf entry.
+    /// The entry's record is not covered.
+    pub pqc_leaf_point: [u8; PQC_LEAF_POINT_LEN],
 }
 
 impl AmountFreeOutput {
@@ -124,7 +128,7 @@ impl AmountFreeOutput {
         put(&self.enc_label);
         put(&self.kem_x25519);
         put(&self.kem_ml_kem);
-        put(&self.pqc_leaf_entry);
+        put(&self.pqc_leaf_point);
         debug_assert_eq!(at, AMOUNT_FREE_OUTPUT_LEN);
         out
     }
@@ -143,7 +147,7 @@ impl AmountFreeOutput {
                 .kem_ml_kem
                 .try_into()
                 .expect("an ML-KEM-768 encapsulation is ML_KEM_768_CT_LEN bytes"),
-            pqc_leaf_entry: parts.pqc_leaf.entry_bytes(),
+            pqc_leaf_point: parts.pqc_leaf.point,
         }
     }
 

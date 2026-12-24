@@ -874,10 +874,14 @@ consensus change.
 **What the hash covers** is every part of the two outputs that does not
 depend on the amount, not the output keys alone: the output key, the view
 tag, the encrypted amount's tag byte, the encrypted label, the KEM
-ciphertext and the whole `0x07` PQC leaf entry. The output constructor
-fixes all of these from the transaction key, the position and the
-recipient. Only the commitment and the eight encrypted amount bytes take
-the amount. The keys alone would leave the leaf free: spending an output
+ciphertext and the leaf point `CM`, the first 32 bytes of the `0x07` PQC
+leaf entry. The output constructor fixes all of these from the
+transaction key, the position and the recipient. The commitment and the
+eight encrypted amount bytes take the amount, and the entry's 32-byte
+record is to bind it
+([`PQ_OUTPUT_KEY_CUSTODY.md`](PQ_OUTPUT_KEY_CUSTODY.md) `OKC-F6`), so
+those are not covered (Rick, 2026-12-24). The keys alone would leave the
+leaf free: spending an output
 takes a signature under the hybrid key its leaf commits to, and consensus
 admits a leaf at creation after checking only that it is a valid point,
 never against the output key. A release that kept the registered keys and
@@ -931,8 +935,8 @@ first:
 - `OKC-Q1`: an output's record binds a 32-byte anchor of claim keys
   that only the recipient holds. The exit keys gain such an anchor, and
   the handoff carries the anchor, never the claim keys. The `0x07`
-  entry stays 64 bytes. What the hash covers of it once the record
-  binds the amount is open (below). The anchor closes
+  entry stays 64 bytes, and the hash covers its leaf point alone
+  (above). The anchor closes
   the gap where it matters: a claim on an exit output must also sign
   under a claim key, and the service never holds one. It closes nothing
   for a live v3 spend, which the exit keys' spend key guards as before.
@@ -971,19 +975,22 @@ first:
   released record no longer has. The derivations rest on those rules. A
   change that let a persona bond again would need something per bond in
   them.
-- *A leaf record that binds the amount.* The hash covers the whole leaf
-  entry, which the code builds without the amount. The `-v2` record
-  binds the amount
-  ([`PQ_OUTPUT_KEY_CUSTODY.md`](PQ_OUTPUT_KEY_CUSTODY.md) `OKC-F6`,
-  ruled 2026-12-23), so once it is built the record half cannot be made
-  at the post, and the hash can cover the commitment point alone. A
-  wrong record would then be the builder's, like a wrong commitment.
-  OPEN, with that round's Round 1.
+- *The leaf record is the builder's.* The hash covers the leaf point
+  and not the record. A release that carries the registered point and a
+  wrong record spends today and fails its claim after a break. Accepted
+  (Rick, 2026-12-24).
 
-**Open inside this design**, to settle in its own PR's round: whether a
-release may be rebuilt at all under one key, and if so what hides its
-amount. The hash's domain string and its vectors are provisional until
-that and the leaf record are settled: both may move its bytes.
+**One release key, one set of amounts** (Rick, 2026-12-24). A release
+key never carries two different sets of amounts. The service writes down
+the amounts it signed under a key before it broadcasts, and refuses to
+sign other amounts under that key. Sending the same release again is
+allowed, and so is rebuilding its proofs with the outputs unchanged. The
+check is built with the slice that builds the release. How a release
+whose amounts must change gets a fresh key is the registered exit
+outputs round's question (`REO-Q2`).
+
+The hash's vectors move once more, when a transaction key becomes a
+32-byte seed (`OKC-Q2`).
 
 ## 8. Build order — PROPOSED, not ruled
 
