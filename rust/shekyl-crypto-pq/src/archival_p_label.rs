@@ -7,7 +7,11 @@
 //! [`ARCHIVAL_P_LABELS`]. Expansion takes a row; a byte string that is not a
 //! row cannot be expanded on the production path.
 
-use crate::account::{KEM_INFO, SPEND_INFO, VIEW_INFO};
+use hkdf::Hkdf;
+use sha2::Sha512;
+use zeroize::Zeroizing;
+
+use crate::account::{salt_for, Network, KEM_INFO, MASTER_SEED_BYTES, SPEND_INFO, VIEW_INFO};
 use crate::derivation::{HKDF_SALT_OUTPUT_DERIVE, LABEL_OUTPUT_PQC};
 
 // --- the slot-label family ---------------------------------------------------
@@ -297,3 +301,53 @@ pub(crate) const fn family_avoids_principal_labels() -> bool {
 const _: () = assert!(!ARCHIVAL_P_LABELS.is_empty());
 const _: () = assert!(family_is_prefix_free());
 const _: () = assert!(family_avoids_principal_labels());
+
+// --- info string and expansion ------------------------------------------------
+// Here, beside the rows: a label is expanded under `salt_for` and nowhere
+// else (the domain binding gate checks that a name-bound HKDF label sits
+// in a file that calls it).
+
+/// Single-byte separator between the info label and the little-endian `p_slot`.
+/// Frozen into the wire from genesis (`ARCHIVAL_FIREWALL_GATE6.md` §9.3).
+pub const ARCHIVAL_P_INFO_SEPARATOR: u8 = 0x00;
+
+/// Build the frozen HKDF `info` string: `LABEL ‖ 0x00 ‖ p_slot.to_le_bytes()`.
+pub(super) fn p_info(label: &[u8], p_slot: u32) -> Vec<u8> {
+    let mut out = Vec::with_capacity(label.len() + 1 + 4);
+    out.extend_from_slice(label);
+    out.push(ARCHIVAL_P_INFO_SEPARATOR);
+    out.extend_from_slice(&p_slot.to_le_bytes());
+    out
+}
+
+/// HKDF-Expand `master_seed` to `N` bytes under `(net)` salt and an arbitrary
+/// info label. Production goes through [`p_expand`], which takes a family
+/// row. This body exists so the label-sensitivity test can feed one perturbed
+/// byte that is not, and must not become, a row of [`ARCHIVAL_P_LABELS`].
+pub(super) fn expand_info<const N: usize>(
+    master_seed: &[u8; MASTER_SEED_BYTES],
+    net: Network,
+    info_label: &[u8],
+    p_slot: u32,
+) -> Zeroizing<[u8; N]> {
+    let salt = salt_for(net);
+    let info = p_info(info_label, p_slot);
+    let hk = Hkdf::<Sha512>::new(Some(&salt), master_seed);
+    let mut out = Zeroizing::new([0u8; N]);
+    hk.expand(&info, out.as_mut())
+        .expect("output length is within HKDF-SHA-512's maximum");
+    out
+}
+
+/// HKDF-Expand `master_seed` to `N` bytes under `(net)` salt and a row of
+/// [`ARCHIVAL_P_LABELS`]. The output is written into the `Zeroizing` it is
+/// returned in. A bare array filled and then wrapped would be `Copy`, so the
+/// wrap would leave the first copy on the stack.
+pub(super) fn p_expand<const N: usize>(
+    master_seed: &[u8; MASTER_SEED_BYTES],
+    net: Network,
+    label: ArchivalPLabel<N>,
+    p_slot: u32,
+) -> Zeroizing<[u8; N]> {
+    expand_info(master_seed, net, label.info(), p_slot)
+}
