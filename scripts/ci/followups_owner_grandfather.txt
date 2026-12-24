@@ -130,7 +130,6 @@ Resolution: FCMP++ historical-reference cutover via Stage 5 `ArchivalEngine`.
 Audit FCMP++ integration for paired computations.
 Expose FCMP++ verification cache stats via daemon RPC (stressnet F14).
 Rust replacements for chaingen-deleted validation invariants.
-Coordinated `TestLedgerBuilder` test-infrastructure substrate [`LocalLedger::from_test_blocks(blocks: Vec<Block>) -> Self`](../rust/shekyl-engine-core/src/engine/local_ledger.rs)
 `WALLET_REWRITE_PLAN.md` systemic broken relative-link sweep.
 Retire the iai-callgrind→gungraun bench-flake bisect harness (spawned by the gungraun 0.19 migration, 2026-06-16; cause closed 2026-08-14).
 rand 0.9 migration and curve25519-dalek 5 cascade.
@@ -188,7 +187,6 @@ Wallet UX: thin-cover exposure disclosure at bond/claim time (registered 2026-07
 Wallet-locked-during-`in_flight` coordination [`STAGE_1_PR_5_PENDING_TX_ENGINE.md`](completed/STAGE_1_PR_5_PENDING_TX_ENGINE.md)
 `LedgerEngine` candidate-fetch maturity-filter [`21-reversion-clause-discipline.mdc`](../.cursor/rules/21-reversion-clause-discipline.mdc)
 `run_refresh_task` holds the engine read-guard across [`docs/V3_ENGINE_TRAIT_BOUNDARIES.md`](V3_ENGINE_TRAIT_BOUNDARIES.md)
-`LedgerReadGuard` field type leaks crate-private [rust-lang/rust#117108](https://github.com/rust-lang/rust/issues/117108)
 Stage 4 lifecycle async cutover requires `CHANGELOG.md` [`V3_ENGINE_TRAIT_BOUNDARIES.md`](V3_ENGINE_TRAIT_BOUNDARIES.md)
 Stage 5 — `ArchivalEngine` native actor build (simulation- gated).
 [Shard-visual floor re-run trigger](V3_SHARD_VISUALIZATION.md) — STANDING, never "done".

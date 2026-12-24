@@ -16,7 +16,7 @@ use super::stake_services::{StakeServices as _, WithdrawFailed};
 use super::stake_stage::StageMismatch;
 use super::traits::{DaemonEngine, EconomicsEngine, PendingTxEngine, RefreshEngine};
 use super::unstake_facade::{UnstakeError, UnstakeOutcome};
-use super::{Engine, LocalLedger};
+use super::{Engine, LedgerHandle};
 use shekyl_engine_file::WalletFile;
 use shekyl_engine_state::Withdrawal;
 use shekyl_types::PCanonicalId;
@@ -29,7 +29,7 @@ use tokio::sync::RwLock;
 /// funding half made.
 #[allow(private_bounds, clippy::type_complexity)]
 pub(crate) async fn withdraw_plan<S, D, E, R, P>(
-    engine: Arc<RwLock<Engine<S, D, LocalLedger, E, R, P, WalletFile>>>,
+    engine: Arc<RwLock<Engine<S, D, LedgerHandle, E, R, P, WalletFile>>>,
     persona: PCanonicalId,
 ) -> Result<UnstakeOutcome, UnstakeError>
 where
@@ -38,7 +38,7 @@ where
     E: EconomicsEngine,
     R: RefreshEngine,
     P: PendingTxEngine,
-    Engine<S, D, LocalLedger, E, R, P, WalletFile>: Send + Sync,
+    Engine<S, D, LedgerHandle, E, R, P, WalletFile>: Send + Sync,
 {
     let (stake, services) = {
         let g = engine.read().await;
@@ -46,11 +46,15 @@ where
         let services = g.stake_services(&stake);
         (stake, services)
     };
-    let at = services.synced_height().ok_or(UnstakeError::NotSynced)?;
     let engine_failed = |detail: String| UnstakeError::Engine {
         context: "withdraw the planned stake",
         detail,
     };
+    let at = services
+        .synced_height()
+        .await
+        .map_err(|e| engine_failed(e.to_string()))?
+        .ok_or(UnstakeError::NotSynced)?;
     let progress = stake.stake_progress();
     let withdrawal = stake
         .withdraw_plan(WithdrawPlan {

@@ -18,47 +18,47 @@ use super::*;
 /// (`LedgerState::reconcile_after_scan_merge`, the end step included).
 /// `spends` are the key images the scan saw, each in its block.
 pub(super) fn merge_blocks_to(
-    ledger: &LocalLedger,
+    ledger: &LedgerHandle,
     to: u64,
     spends: Vec<crate::scan::KeyImageObserved>,
 ) {
     use shekyl_types::BlockHeight;
 
-    let mut guard = ledger.write();
-    let state = &mut *guard;
-    let from = state
-        .ledger
-        .ledger
-        .next_scan_height()
-        .expect("a test ledger's tip is below the last height")
-        .to_raw();
-    let parent = from
-        .checked_sub(1)
-        .and_then(|parent| {
-            state
-                .ledger
-                .ledger
-                .block_hash_at(BlockHeight::from_raw(parent))
-        })
-        .copied();
-    let mut result = crate::scan::ScanResult::empty_at(BlockHeight::from_raw(from), parent);
-    result.processed_height_range = BlockHeight::from_raw(from)..BlockHeight::from_raw(to + 1);
-    result.block_hashes = (from..=to)
-        .map(|h| {
-            (
-                BlockHeight::from_raw(h),
-                BlockHash::from_bytes([u8::try_from(h & 0xFF).unwrap(); 32]),
-            )
-        })
-        .collect();
-    result.spent_key_images = spends;
-    crate::engine::merge::apply_scan_result_to_state(
-        &mut state.ledger.ledger,
-        &mut state.indexes,
-        result,
-    )
-    .expect("the blocks merge");
-    state.reconcile_after_scan_merge(None);
+    ledger.with_state(move |state| {
+        let from = state
+            .ledger
+            .ledger
+            .next_scan_height()
+            .expect("a test ledger's tip is below the last height")
+            .to_raw();
+        let parent = from
+            .checked_sub(1)
+            .and_then(|parent| {
+                state
+                    .ledger
+                    .ledger
+                    .block_hash_at(BlockHeight::from_raw(parent))
+            })
+            .copied();
+        let mut result = crate::scan::ScanResult::empty_at(BlockHeight::from_raw(from), parent);
+        result.processed_height_range = BlockHeight::from_raw(from)..BlockHeight::from_raw(to + 1);
+        result.block_hashes = (from..=to)
+            .map(|h| {
+                (
+                    BlockHeight::from_raw(h),
+                    BlockHash::from_bytes([u8::try_from(h & 0xFF).unwrap(); 32]),
+                )
+            })
+            .collect();
+        result.spent_key_images = spends;
+        crate::engine::merge::apply_scan_result_to_state(
+            &mut state.ledger.ledger,
+            &mut state.indexes,
+            result,
+        )
+        .expect("the blocks merge");
+        state.reconcile_after_scan_merge(None);
+    });
 }
 
 /// A send whose submit got no answer: built over the funded host, dispatched,
@@ -66,7 +66,7 @@ pub(super) fn merge_blocks_to(
 /// daemon verdict. Returns its txid and journal row.
 async fn an_unanswered_send() -> (
     TestPendingTx,
-    Arc<LocalLedger>,
+    Arc<LedgerHandle>,
     TempDir,
     shekyl_types::TxHash,
     shekyl_engine_state::SendRecord,
@@ -81,11 +81,11 @@ async fn an_unanswered_send() -> (
         kind: AmbiguousErrorKind::DaemonUnavailable,
     }));
     pending
-        .submit(built.id, built.content_gen, &NoSaveCommit)
+        .submit(built.id, built.content_gen)
         .await
         .expect_err("the answer was lost");
     let row = ledger
-        .read()
+        .state_copy()
         .ledger
         .send_journal
         .rows
@@ -102,9 +102,10 @@ async fn an_unanswered_send() -> (
 }
 
 /// The height at which `row`'s send ends under the host's session rule.
-fn ends_at(ledger: &LocalLedger, row: &shekyl_engine_state::SendRecord) -> u64 {
+fn ends_at(ledger: &LedgerHandle, row: &shekyl_engine_state::SendRecord) -> u64 {
     ledger
-        .send_end_rule()
+        .state_copy()
+        .send_end
         .ends_at(row.reference_height)
         .to_raw()
 }
@@ -121,8 +122,8 @@ pub(super) fn the_ruled_end(row: &shekyl_engine_state::SendRecord) -> u64 {
 }
 
 /// Whether `txid`'s send is in flight, and whether any input is locked.
-pub(super) fn held_and_locked(ledger: &LocalLedger, txid: &shekyl_types::TxHash) -> (bool, bool) {
-    let guard = ledger.read();
+pub(super) fn held_and_locked(ledger: &LedgerHandle, txid: &shekyl_types::TxHash) -> (bool, bool) {
+    let guard = ledger.state_copy();
     let row = guard
         .ledger
         .send_journal
@@ -154,7 +155,7 @@ async fn a_send_refused_stale_51_blocks_after_dispatch_keeps_its_inputs() {
         cause: shekyl_rpc_client::Rejection::StaleRoot,
     });
     let mut driver = SubmitLifecycleDriver::new();
-    driver.tick(&pending, &daemon, &NoSaveCommit).await;
+    driver.tick(&pending, &daemon).await;
 
     assert_eq!(
         daemon.submit_calls(),
@@ -172,7 +173,7 @@ async fn a_send_refused_stale_51_blocks_after_dispatch_keeps_its_inputs() {
     );
 
     merge_blocks_to(&ledger, row.dispatched_at_height.to_raw() + 52, Vec::new());
-    driver.tick(&pending, &daemon, &NoSaveCommit).await;
+    driver.tick(&pending, &daemon).await;
     assert_eq!(
         daemon.submit_calls(),
         1,
@@ -203,9 +204,7 @@ async fn a_send_refused_stale_ends_at_its_end_date_plus_the_reorg_depth() {
     daemon.queue_submit_verdict(TxSubmitOutcome::Rejected {
         cause: shekyl_rpc_client::Rejection::StaleRoot,
     });
-    SubmitLifecycleDriver::new()
-        .tick(&pending, &daemon, &NoSaveCommit)
-        .await;
+    SubmitLifecycleDriver::new().tick(&pending, &daemon).await;
 
     merge_blocks_to(&ledger, end - 1, Vec::new());
     assert_eq!(
@@ -220,7 +219,7 @@ async fn a_send_refused_stale_ends_at_its_end_date_plus_the_reorg_depth() {
         "at the end, the send has ended and its inputs are free"
     );
     assert_eq!(
-        ledger.read().ledger.send_journal.rows[&txid.to_bytes()].state,
+        ledger.state_copy().ledger.send_journal.rows[&txid.to_bytes()].state,
         shekyl_engine_state::SendState::PresumedDead
     );
 }
@@ -247,7 +246,9 @@ async fn a_send_no_daemon_answered_ends_at_the_same_height() {
         "no verdict was needed: the send ended at its end date"
     );
     assert_eq!(
-        crate::engine::submit_lifecycle::WatchdogHost::unheld_send(&pending, &txid),
+        crate::engine::submit_lifecycle::WatchdogHost::unheld_send(&pending, &txid)
+            .await
+            .expect("the ledger owner runs"),
         crate::engine::held_sends::UnheldSend::Released,
         "a resend of the ended send reads the record: the funds are free"
     );
@@ -271,19 +272,17 @@ async fn a_send_whose_coins_left_view_is_unwatched_not_ended() {
     use crate::engine::submit_lifecycle::WatchdogHost;
     use shekyl_engine_state::SendState;
 
-    let state_of = |ledger: &LocalLedger, txid: &shekyl_types::TxHash| {
-        ledger.read().ledger.send_journal.rows[&txid.to_bytes()].state
+    let state_of = |ledger: &LedgerHandle, txid: &shekyl_types::TxHash| {
+        ledger.state_copy().ledger.send_journal.rows[&txid.to_bytes()].state
     };
     let (pending, ledger, _tree_dir, txid, row) = an_unanswered_send().await;
     assert_eq!(held_and_locked(&ledger, &txid), (true, true));
 
     // What a rescan does to the ledger, by the function it does it with.
     // The replay below carries no output of ours: it starts above them.
-    {
-        let mut guard = ledger.write();
-        let state = &mut *guard;
+    ledger.with_state(|state| {
         crate::engine::rescan::reset_scan_derived_state(&mut state.ledger, &mut state.indexes);
-    }
+    });
     let dispatched = row.dispatched_at_height.to_raw();
     merge_blocks_to(&ledger, dispatched - 1, Vec::new());
     assert_eq!(state_of(&ledger, &txid), SendState::Dispatched);
@@ -301,7 +300,9 @@ async fn a_send_whose_coins_left_view_is_unwatched_not_ended() {
         "nothing is held for coins the wallet cannot see"
     );
     assert_eq!(
-        WatchdogHost::unheld_send(&pending, &txid),
+        WatchdogHost::unheld_send(&pending, &txid)
+            .await
+            .expect("the ledger owner runs"),
         UnheldSend::OutOfView,
         "a resend is told to ask the recipient, not to pay again"
     );
@@ -313,7 +314,9 @@ async fn a_send_whose_coins_left_view_is_unwatched_not_ended() {
         "the end date is not evidence about a send the scan could not see"
     );
     assert_eq!(
-        WatchdogHost::unheld_send(&pending, &txid),
+        WatchdogHost::unheld_send(&pending, &txid)
+            .await
+            .expect("the ledger owner runs"),
         UnheldSend::OutOfView
     );
 }
@@ -330,7 +333,7 @@ async fn a_send_whose_key_image_lands_before_its_end_date_is_spent_not_ended() {
     let end = ends_at(&ledger, &row);
     let spent_at = row.dispatched_at_height.to_raw() + 10;
     let spends: Vec<_> = {
-        let guard = ledger.read();
+        let guard = ledger.state_copy();
         row.inputs
             .iter()
             .map(|input| {
@@ -352,7 +355,7 @@ async fn a_send_whose_key_image_lands_before_its_end_date_is_spent_not_ended() {
 
     merge_blocks_to(&ledger, end, spends);
 
-    let guard = ledger.read();
+    let guard = ledger.state_copy();
     let row = &guard.ledger.send_journal.rows[&txid.to_bytes()];
     assert_eq!(
         row.state,
@@ -381,7 +384,9 @@ async fn a_raised_reorg_depth_ends_a_send_later() {
             .to_raw()
             + 10,
     );
-    ledger.write().send_end = crate::engine::pscan::end_date::send_end_rule(raised);
+    ledger.with_state(move |state| {
+        state.send_end = crate::engine::pscan::end_date::send_end_rule(raised);
+    });
     let raised_end = ends_at(&ledger, &row);
     assert_eq!(raised_end, default_end + 10);
 
@@ -448,7 +453,7 @@ async fn a_send_the_node_had_no_room_for_is_held_and_offered_again() {
 
     pending.queue_submit_daemon_outcome(refused);
     let error = pending
-        .submit(built.id, built.content_gen, &NoSaveCommit)
+        .submit(built.id, built.content_gen)
         .await
         .expect_err("the node did not take it");
     assert!(
@@ -467,7 +472,7 @@ async fn a_send_the_node_had_no_room_for_is_held_and_offered_again() {
     daemon.queue_submit_verdict(TxSubmitOutcome::NotTaken { hash: txid });
     let mut driver = SubmitLifecycleDriver::new();
     for offered in 1..=2 {
-        driver.tick(&pending, &daemon, &NoSaveCommit).await;
+        driver.tick(&pending, &daemon).await;
         assert_eq!(daemon.submit_calls(), offered, "offered on every tick");
         assert_eq!(held_and_locked(&ledger, &txid), (true, true));
         assert!(!WatchdogHost::resubmits_stopped(&pending, &txid));

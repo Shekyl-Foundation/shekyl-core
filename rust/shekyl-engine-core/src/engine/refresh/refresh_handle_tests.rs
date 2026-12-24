@@ -30,7 +30,8 @@
 //! counts the workflow file, not its test suite (the
 //! `local_refresh_tests.rs` pattern).
 use super::{
-    RefreshHandle, RefreshOptions, RefreshPhase, RefreshProgress, RefreshSummary, ScannedChunk,
+    ChunkSave, RefreshHandle, RefreshOptions, RefreshPhase, RefreshProgress, RefreshSummary,
+    ScannedChunk,
 };
 use crate::engine::RefreshError;
 use tokio_util::sync::CancellationToken;
@@ -184,7 +185,13 @@ async fn join_delivers_summary_from_completion_oneshot() {
         merge_attempts: 1,
     };
     completion
-        .send(Ok(summary.clone().into()))
+        .send(Ok(ScannedChunk {
+            summary: summary.clone(),
+            scan: std::time::Duration::ZERO,
+            ingest: std::time::Duration::ZERO,
+            merge: std::time::Duration::ZERO,
+            save: ChunkSave::Written(std::time::Duration::ZERO),
+        }))
         .expect("oneshot receiver still alive on handle");
 
     let returned = handle.join().await.expect("Ok delivered");

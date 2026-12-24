@@ -81,7 +81,7 @@ use super::traits::key::{
 /// See the module-level docstring for the structural rationale.
 ///
 /// **Visibility.** `pub` for the same reason
-/// [`super::local_ledger::LocalLedger`] is `pub`: the bench surface
+/// [`super::ledger_owner::LedgerHandle`] is `pub`: the bench surface
 /// (gated behind `bench-internals`) names this type as the
 /// `KeyEngine` implementor in the
 /// `engine_trait_bench_key_account_public_address{,_iai}` pair.
@@ -98,7 +98,7 @@ use super::traits::key::{
 /// feature flag, gated for benches), the `from_test_seed`
 /// constructor becomes `pub` to let the bench compilation unit
 /// build a deterministic fixture. This pattern matches
-/// `LocalLedger::populate_for_bench`
+/// `LedgerHandle::populate_for_bench`
 /// exactly: bench-only `pub` widening under a feature flag the
 /// public API contract explicitly disclaims.
 pub struct LocalKeys {

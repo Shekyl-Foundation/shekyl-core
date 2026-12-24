@@ -100,7 +100,6 @@ use std::future::Future;
 use std::num::NonZeroUsize;
 
 use crate::engine::diagnostics::DiscardReason;
-use crate::engine::dispatch_durability::LedgerCommit;
 use crate::engine::error::{PendingTxError, SendError, SubmitError};
 use crate::engine::pending::{
     OutstandingReservations, PendingTx, ReservationId, SubmitReceipt, TxHash, TxRequest,
@@ -284,18 +283,16 @@ pub(crate) trait PendingTxEngine: Send + Sync + 'static {
     /// — the verdict informs the consumer, it never changes what the
     /// engine does with the reservation or the F14 lock.
     ///
-    /// `commit` is the durable-save capability the engine lends for this
-    /// one call: the dispatch record is saved through it before the bytes
-    /// can leave ([`commit_dispatch`](crate::engine::dispatch_durability::commit_dispatch)),
+    /// The ledger owner saves the dispatch record before the bytes can
+    /// leave ([`commit_dispatch`](crate::engine::dispatch_durability::commit_dispatch)),
     /// and a failed save returns [`SubmitError::DispatchNotSaved`] with
-    /// nothing sent. A definite verdict's journal edit is saved through
-    /// the same `commit`, under one ledger write guard, before this
-    /// returns. [`SubmitReceipt::verdict_saved`] reports that save.
-    fn submit<C: LedgerCommit>(
+    /// nothing sent. A definite verdict's journal edit is saved by the
+    /// owner with the edit, before this returns.
+    /// [`SubmitReceipt::verdict_saved`] reports that save.
+    fn submit(
         &self,
         id: ReservationId,
         seen_gen: u64,
-        commit: &C,
     ) -> impl Future<Output = Result<SubmitReceipt, SubmitError>> + Send;
 
     /// [`Self::submit`], broadcasting only bytes whose id is `bound`.
@@ -312,12 +309,11 @@ pub(crate) trait PendingTxEngine: Send + Sync + 'static {
     /// # Errors
     ///
     /// [`Self::submit`]'s, and [`SubmitError::BoundIdChanged`].
-    fn submit_bound<C: LedgerCommit>(
+    fn submit_bound(
         &self,
         id: ReservationId,
         seen_gen: u64,
         bound: TxHash,
-        commit: &C,
     ) -> impl Future<Output = Result<SubmitReceipt, SubmitError>> + Send;
 
     /// Discard the named reservation with an explicit reason.
@@ -402,23 +398,21 @@ pub(crate) trait PendingTxEngine: Send + Sync + 'static {
         self.outstanding_reservations().count()
     }
 
-    /// Run `act` while no reservation exists and none can appear, or answer
-    /// how many stand in the way without running it.
+    /// Mark a rescan's wipe as under way while no reservation exists, or
+    /// answer how many stand in the way.
     ///
     /// Every reservation counts: one still being built (its inputs are
     /// locked before its proof is made), one built and not submitted, and
     /// one whose submit is running. The rescan wipes the rows a
-    /// reservation's locks point at, so it runs its wipe here; a build that
-    /// starts meanwhile waits, and then selects from the wiped ledger.
-    ///
-    /// `act` may take the ledger's lock: a build takes this engine's state
-    /// first and the ledger inside it, and `act` keeps that order. It must
-    /// not call back into this engine.
+    /// reservation's locks point at, so it wipes while it holds the mark;
+    /// a build that starts meanwhile waits until the mark drops, and then
+    /// selects from the wiped ledger. The wipe is a question to the ledger
+    /// owner, so the mark is held across it, never this engine's lock.
     ///
     /// # Errors
     ///
-    /// The number of reservations, when there is one; `act` did not run.
-    fn when_idle<T>(&self, act: impl FnOnce() -> T) -> Result<T, NonZeroUsize>;
+    /// The number of reservations, when there is one; no mark was set.
+    fn wipe_mark(&self) -> Result<WipeMark<'_>, NonZeroUsize>;
 
     /// This engine as the submit lifecycle's host for its held sends, when
     /// it is one. A stake's funding send is offered to the daemon again at
@@ -434,4 +428,35 @@ pub(crate) trait PendingTxEngine: Send + Sync + 'static {
     /// implementor overrides.
     #[cfg(test)]
     fn test_hold_reservation(&self) {}
+}
+
+/// A rescan's wipe under way ([`PendingTxEngine::wipe_mark`]). Dropping it
+/// clears the mark and wakes the builds that wait on it, whichever way the
+/// rescan ends.
+#[must_use = "the wipe is marked only while the mark is held"]
+pub(crate) struct WipeMark<'a> {
+    clear: Option<Box<dyn FnOnce() + Send + 'a>>,
+}
+
+impl<'a> WipeMark<'a> {
+    /// A mark that runs `clear` when it drops.
+    pub(crate) fn new(clear: impl FnOnce() + Send + 'a) -> Self {
+        Self {
+            clear: Some(Box::new(clear)),
+        }
+    }
+}
+
+impl Drop for WipeMark<'_> {
+    fn drop(&mut self) {
+        if let Some(clear) = self.clear.take() {
+            clear();
+        }
+    }
+}
+
+impl std::fmt::Debug for WipeMark<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("WipeMark")
+    }
 }

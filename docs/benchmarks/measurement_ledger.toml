@@ -545,66 +545,60 @@ needle = "pub(super) const PI4_MASKS_AND_PROOF_D2_MS: [f64; 22] = ["
 measured_by = ["BA-T1", "BA-T10"]
 status = "current"
 compiler_built = true
-capture = "docs/benchmarks/relay_admission_verify_pi4_rust_20261214T032049Z.txt"
-capture_rev = "90bc1e5c3274bd38fffada25d111ddc82a30dd8f"
-rev_source = "capture header. The door's floor session (ICD-R5's method, 2026-12-14, at #1838 with fips204 0.5.1): relay_admission_verify's masks-and-proof term at every legal shape, depths 2 to 7, in one session on one binary with the node stopped; this row is the depth-2 column (d2spread), the modal cell first (121.12 ms). tests/spec_decision_matrix.rs recomputes every published cell from this capture."
+capture = "docs/benchmarks/relay_admission_verify_pi4_rust_20261223T071341Z.txt"
+capture_rev = "24a23fc14e58ebf04a8bbe23659a4fccd3e9045f"
+rev_source = "capture header. The door's floor session (ICD-R5's method, 2026-12-23, at #1997's registration commit with fips204 0.5.2): relay_admission_verify's masks-and-proof term at every legal shape, depths 2 to 7, in one session on one binary, on a fleet Pi 4 with no node; this row is the depth-2 column (d2spread), the modal cell first (121.02 ms). tests/spec_decision_matrix.rs recomputes every published cell from this capture."
 path_set = "relay-verify-cell"
 
 
 [[constant]]
 name = "pi4_hybrid_sig_1in_ms"
 defined_in = "rust/shekyl-relay-privacy/src/verify_cost/door.rs"
-needle = "pub(super) const PI4_HYBRID_SIG_1IN_MS: f64 = 0.99527;"
+needle = "pub(super) const PI4_HYBRID_SIG_1IN_MS: f64 = 1.0371;"
 measured_by = ["BA-T10"]
-status = "stale"
+status = "current"
 compiler_built = true
-stale_since = "83264a17f707875aa31e38818828760e63251e17"
-carrier = "BA-T10, the door's floor session (ICD-R5: every embargo cell and its terms in one session on one binary). fips204 0.5.2 (83264a17f7, RUSTSEC-2026-0707) puts the sign masks of the ML-DSA-65 verify this term times behind core::hint::black_box; the session re-runs on the floor device at 0.5.2, with CA-3's registered timing run (CRYPTO_AUDIT.md §3.2) in the same claim."
-capture = "docs/benchmarks/relay_admission_verify_pi4_rust_20261214T032049Z.txt"
-capture_rev = "90bc1e5c3274bd38fffada25d111ddc82a30dd8f"
-rev_source = "capture header. pqc_per_input at the 1-input 2-output shape, on fips204 0.5.1, in the door's floor session (2026-12-14) with the cells it composes into."
+capture = "docs/benchmarks/relay_admission_verify_pi4_rust_20261223T071341Z.txt"
+capture_rev = "24a23fc14e58ebf04a8bbe23659a4fccd3e9045f"
+rev_source = "capture header. pqc_per_input at the 1-input 2-output shape, on fips204 0.5.2, in the door's floor session (2026-12-23) with the cells it composes into."
 path_set = "block-weight"
-disposition = "floor"
 
 
 [[constant]]
 name = "pi4_hybrid_sig_22in_ms"
 defined_in = "rust/shekyl-relay-privacy/src/verify_cost/door.rs"
-needle = "pub(super) const PI4_HYBRID_SIG_22IN_MS: f64 = 0.99461;"
+needle = "pub(super) const PI4_HYBRID_SIG_22IN_MS: f64 = 1.0359;"
 measured_by = ["BA-T10"]
-status = "stale"
+status = "current"
 compiler_built = true
-stale_since = "83264a17f707875aa31e38818828760e63251e17"
-carrier = "BA-T10, the door's floor session (ICD-R5: every embargo cell and its terms in one session on one binary). fips204 0.5.2 (83264a17f7, RUSTSEC-2026-0707) puts the sign masks of the ML-DSA-65 verify this term times behind core::hint::black_box; the session re-runs on the floor device at 0.5.2, with CA-3's registered timing run (CRYPTO_AUDIT.md §3.2) in the same claim."
-capture = "docs/benchmarks/relay_admission_verify_pi4_rust_20261214T032049Z.txt"
-capture_rev = "90bc1e5c3274bd38fffada25d111ddc82a30dd8f"
+capture = "docs/benchmarks/relay_admission_verify_pi4_rust_20261223T071341Z.txt"
+capture_rev = "24a23fc14e58ebf04a8bbe23659a4fccd3e9045f"
 rev_source = "capture header. pqc_per_input at the tail shape, which at the derived cap is 22 inputs. Same session as the cells; the cells take the larger of this reading and the 1-input one."
 path_set = "block-weight"
-disposition = "floor"
 
 
 [[constant]]
 name = "pi4_range_proof_lone_1in_2out_ms"
 defined_in = "rust/shekyl-relay-privacy/src/verify_cost/door.rs"
-needle = "pub(super) const PI4_RANGE_PROOF_LONE_1IN_2OUT_MS: f64 = 18.964;"
+needle = "pub(super) const PI4_RANGE_PROOF_LONE_1IN_2OUT_MS: f64 = 18.94;"
 measured_by = ["BA-T10"]
 status = "current"
 compiler_built = true
-capture = "docs/benchmarks/relay_admission_verify_pi4_rust_20261214T032049Z.txt"
-capture_rev = "90bc1e5c3274bd38fffada25d111ddc82a30dd8f"
-rev_source = "capture header. bp_lone at the 1-input 2-output shape on the constant-time opening, in the door's floor session (2026-12-14) with the cells it composes into."
+capture = "docs/benchmarks/relay_admission_verify_pi4_rust_20261223T071341Z.txt"
+capture_rev = "24a23fc14e58ebf04a8bbe23659a4fccd3e9045f"
+rev_source = "capture header. bp_lone at the 1-input 2-output shape on the constant-time opening, in the door's floor session (2026-12-23) with the cells it composes into."
 path_set = "bp-verify"
 
 
 [[constant]]
 name = "pi4_range_proof_lone_8in_2out_ms"
 defined_in = "rust/shekyl-relay-privacy/src/verify_cost/door.rs"
-needle = "pub(super) const PI4_RANGE_PROOF_LONE_22IN_2OUT_MS: f64 = 18.944;"
+needle = "pub(super) const PI4_RANGE_PROOF_LONE_22IN_2OUT_MS: f64 = 18.916;"
 measured_by = ["BA-T10"]
 status = "current"
 compiler_built = true
-capture = "docs/benchmarks/relay_admission_verify_pi4_rust_20261214T032049Z.txt"
-capture_rev = "90bc1e5c3274bd38fffada25d111ddc82a30dd8f"
+capture = "docs/benchmarks/relay_admission_verify_pi4_rust_20261223T071341Z.txt"
+capture_rev = "24a23fc14e58ebf04a8bbe23659a4fccd3e9045f"
 rev_source = "capture header. bp_lone at the tail shape, which at the derived cap is 22 inputs: the row's name is the 8-input cap's. Same session as the cells; the cells take the larger of this reading and the 1-input one."
 path_set = "bp-verify"
 
@@ -618,6 +612,7 @@ cleared = [
   { through = "71b51abfaaac90578712ebccbaab1362ecad412c", reason = "rustc 1.97.1 pin (#1628): one comment in verify_cost.rs (`?` in a const fn, now naming rustc 1.97). The rate is the floor device's distribution OpenSSL, which no compiler of this tree builds, so the throughput this row prices does not move." },
   { through = "5fc229d4a1e238b273511dd628253d639052035a", reason = "The door's floor re-measure: verify_cost.rs's doc figures and test pins restate the new cells, and node_crypto_ms's worst-fraction pin moves to 8 inputs. PI4_AES_BYTES_PER_SEC, NODE_CRYPTO_PASSES and node_crypto_ms are untouched, and the rate is the device's OpenSSL, so the throughput this row prices does not move." },
   { through = "d49118068dd2dbf166e7bf2c78d9b642fbc967b3", reason = "d49118068d: the door's floor session on fips204 0.5.1 re-cites the cells' capture in verify_cost.rs's module doc and moves the modal-hop and node-crypto-fraction test pins and comments with the cells. PI4_AES_BYTES_PER_SEC, NODE_CRYPTO_PASSES and node_crypto_ms are untouched, and the rate is the floor device's distribution OpenSSL, which no code here builds, so the throughput this row prices does not move." },
+  { through = "939f78caf4baf13494c7025fc9b4079f64b64742", reason = "939f78caf4: the door's floor session on fips204 0.5.2 re-cites the cells' capture in verify_cost.rs's module and table docs and moves the modal-hop test's tail pin (1324 to 1327 ms) and its comments with the cells; the node-crypto-fraction pin holds. PI4_AES_BYTES_PER_SEC, NODE_CRYPTO_PASSES and node_crypto_ms are untouched, and the rate is the floor device's distribution OpenSSL, which no code here builds, so the throughput this row prices does not move." },
 ]
 
 [[constant]]
@@ -2265,12 +2260,7 @@ spec = [
   "rust/shekyl-engine-core/src",
   "rust/shekyl-engine-core/benches",
 ]
-crypto_exempt = { class = "shared-types", reason = "The wallet engine trait benches (ledger height, balance, key dispatch, merge projection): the measured path proves and verifies nothing." }
-
-[[gated_row]]
-bench = "shekyl-engine-core::engine_trait_bench_ledger_synced_height_iai"
-measured_by = ["BA-T28"]
-path_set = "bench-engine-core"
+crypto_exempt = { class = "shared-types", reason = "The wallet engine trait benches (balance, key dispatch, merge projection): the measured path proves and verifies nothing." }
 
 [[gated_row]]
 bench = "shekyl-engine-core::engine_trait_bench_ledger_balance_iai"

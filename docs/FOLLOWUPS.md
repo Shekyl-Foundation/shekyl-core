@@ -11,10 +11,6 @@ There is no V3.1 / V3.2 / V3.x release train.
 
 ## Pre-genesis
 
-- **Re-run CA-3's ML-DSA timing and the door's floor session on fips204 0.5.2 (2026-12-22).** #1980 moved the pin to 0.5.2 (RUSTSEC-2026-0707) without the registered timing run a pin move owes (`CRYPTO_AUDIT.md`, the standing checks; Rick, 2026-12-22): the floor device was under a quiet claim until about 2026-12-30. 0.5.2 puts the sign masks behind `core::hint::black_box`, so `pi4_hybrid_sig_1in_ms` and `pi4_hybrid_sig_22in_ms` are stale at 0.5.2 (`docs/benchmarks/measurement_ledger.toml`). Run CA-3's registered ML-DSA timing (§3.2) on the floor device and on x86, and the door's floor session (ICD-R5) for the two rows, at 0.5.2. Falsify by both runs passing at 0.5.2 and the two rows current again.
-  - Owner: [`BENCHMARK_ALIGNMENT.md`](design/BENCHMARK_ALIGNMENT.md) BA-T10, with [`CRYPTO_AUDIT.md`](design/CRYPTO_AUDIT.md) CA-3
-  - Target: pre-genesis (when the floor device is free, about 2026-12-30)
-
 - **Bound unpaid organic service (2026-12-19).** Anyone can raise a holder's costs with repeated fetches that look like market challenges. Bound sustained load without requiring holders to identify challenges, and test whether challenges still complete under load.
   - Owner: serving lane with settlement, [serve-credit wargames](design/ARCHIVAL_SERVE_CREDIT_SPEC.md) §17 and request rule §5.1
   - Target: pre-genesis
@@ -511,8 +507,8 @@ Default. Lands before genesis if it should exist at launch.
   - Owner: `GF-7` — [`ARCHIVAL_FIREWALL_GATE6.md`](design/ARCHIVAL_FIREWALL_GATE6.md)
   - Target: pre-genesis
 
-- **Nothing reopens a staking wallet on macOS or Windows after a reboot or a wallet-server crash, and a closed staking wallet tells its user nothing.** On Linux the per-user unit `shekyl-wallet-rpc@<network>` opens the wallet its account names at every start (SWR-Q1, SWR-Q2; Rick, 2026-12-13). macOS and Windows have no per-user start yet, so a closed wallet's scan, serving, bond post, claims and exit stop there until a person opens it (SWR-F1…SWR-F4). The ruling shipped Linux alone for alpha.13; the launchd agent and the Windows per-user task are a goal of the alpha.14 cut (Rick, 2026-12-16). On Windows the server's owner-only listener and the CLI's dial of it are built (`rpc-pipe`, `wallet-rpc-pipe`); the task and the agent are held until the staking service round's STS-Q1 is ruled (STS-Q2; Rick, 2026-12-23). What a user whose staking wallet is closed is told is SWR-Q5, open. Falsify on each platform by its per-user service opening the named wallet with no client call after the wallet server is killed, with the persona scan and serving running again.
-  - Owner: `SWR-Q` — [`STAKING_WALLET_RESTART.md`](design/STAKING_WALLET_RESTART.md)
+- **Staking stops with the wallet on macOS and Windows: nothing reopens a staking wallet there after a reboot or a wallet-server crash, and the staking service that replaces it is not built.** On Linux the per-user unit `shekyl-wallet-rpc@<network>` opens the wallet its account names at every start (SWR-Q1, SWR-Q2; Rick, 2026-12-13). macOS and Windows have no per-user start yet, so a closed wallet's scan, serving, bond post, claims and exit stop there until a person opens it (SWR-F1…SWR-F4). The ruling shipped Linux alone for alpha.13, and staking on every platform is a goal of the alpha.14 cut (Rick, 2026-12-16). On Windows the server's owner-only listener and the CLI's dial of it are built (`rpc-pipe`, `wallet-rpc-pipe`); the task and the agent were held (STS-Q2; Rick, 2026-12-23) and are superseded: the staking service replaces the wallet as staker in alpha.14 (STS-Q1, ruled 2026-12-23), and until it is built staking on macOS and Windows stops with the wallet. What a user is told is answered for the service by STS-Q8. Falsify on each platform by a persona's serving, claims and release going on with every wallet closed, and again after the machine restarts.
+  - Owner: `STS-Q` — [`STAKING_SERVICE.md`](design/STAKING_SERVICE.md)
   - Target: pre-genesis (due: before the alpha.14 cut)
 
 - **Workspace-wide `deny_unknown_fields` on the remaining wallet-RPC params structs — the F-1 out-of-scope half.**
@@ -915,7 +911,8 @@ Default. Lands before genesis if it should exist at launch.
   The chain-switch / fee / key-image arm on the live daemon is `e2e_fcmp_spend_reorg_restores_pool_and_fee` (`rust/shekyl-engine-core/src/engine/regtest_e2e.rs`), armed in `scripts/ci/run_live_daemon_gates.sh`. It covers one tx-conserving pop: key image 1 → 2 → 1, and `get_coinbase_tx_sum`'s fee leg moves by the spend's fee and back. Integer overflow and an alt-chain split remain. Falsify the discharged arm by that test missing from the gate list.
   - Target: pre-genesis
 
-- **Coordinated `TestLedgerBuilder` test-infrastructure substrate [`LocalLedger::from_test_blocks(blocks: Vec<Block>) -> Self`](../rust/shekyl-engine-core/src/engine/local_ledger.rs)**
+- **Coordinated `TestLedgerBuilder` test-infrastructure substrate [`LedgerHandle::for_test` and `with_state`](../rust/shekyl-engine-core/src/engine/ledger_owner.rs)**
+  - Owner: wallet lane, the ledger owner's test hooks ([`OWNERSHIP_ROUND.md`](design/OWNERSHIP_ROUND.md) `OW-R5` package 1)
   - Target: pre-genesis
 
 - **`WALLET_REWRITE_PLAN.md` systemic broken relative-link sweep.**
@@ -1145,9 +1142,6 @@ Default. Lands before genesis if it should exist at launch.
 - **`run_refresh_task` holds the engine read-guard across [`docs/V3_ENGINE_TRAIT_BOUNDARIES.md`](V3_ENGINE_TRAIT_BOUNDARIES.md)**
   - Target: pre-genesis
 
-- **`LedgerReadGuard` field type leaks crate-private [rust-lang/rust#117108](https://github.com/rust-lang/rust/issues/117108)**
-  - Target: pre-genesis
-
 - **Stage 4 lifecycle async cutover requires `CHANGELOG.md` [`V3_ENGINE_TRAIT_BOUNDARIES.md`](V3_ENGINE_TRAIT_BOUNDARIES.md)**
   - Target: pre-genesis
 
@@ -1349,8 +1343,8 @@ Default. Lands before genesis if it should exist at launch.
   - Owner: EUP-5 G ([`ECONOMY_UMBRELLA_PLAN.md`](design/ECONOMY_UMBRELLA_PLAN.md) §1), with `ICD-Q6` ([`CEN_I4_INPUT_CAP_DERIVATION.md`](design/CEN_I4_INPUT_CAP_DERIVATION.md)) as one candidate
   - Target: pre-genesis
 
-- **The claim reroute through the key owner has no production caller.** The merge path's handle population (`populate_engine_handle_fields`, `rust/shekyl-engine-core/src/engine/merge.rs`) was to move onto `KeyEngine::try_claim_output` at "M3c+", which never landed; only tests and the gated key-dispatch bench (BA-I8) reach it, and `KeyEngine` and its reply type `OutputClaimResult` carry `#[expect(dead_code)]` naming this row. The ownership round's prepared-scan-batches package wires it in, or deletes `try_claim_output`, its actor message and BA-I8 if that round routes claims another way.
-  - Owner: the ownership round (its prepared-scan-batches package, `OW-R5` package 1) — [`OWNERSHIP_ROUND.md`](design/OWNERSHIP_ROUND.md) (`OW-F6`); ruled in [`BENCHMARK_ALIGNMENT.md`](design/BENCHMARK_ALIGNMENT.md) (BA-D8, BA-Q6)
+- **The claim reroute through the key owner has no production caller.** The merge path's handle population (`populate_engine_handle_fields`, `rust/shekyl-engine-core/src/engine/merge.rs`) was to move onto `KeyEngine::try_claim_output` at "M3c+", which never landed; only tests and the gated key-dispatch bench (BA-I8) reach it, and `KeyEngine` and its reply type `OutputClaimResult` carry `#[expect(dead_code)]` naming this row. Ruled (Rick, 2026-12-23): the merge's handles come from one `KeyActor` message for a scan's whole batch, and `try_claim_output`, its actor message and the engine's copy of the view secret are deleted.
+  - Owner: the ownership round (its prepared-scan-batches package, `OW-R5` package 1) — [`OWNERSHIP_ROUND.md`](design/OWNERSHIP_ROUND.md) (`OW-F6`); ruled in [`BENCHMARK_ALIGNMENT.md`](design/BENCHMARK_ALIGNMENT.md) (BA-D8, BA-Q6). Package 1 built the ledger owner with the handles still derived before the merge message, outside the owner; the batch message is its own PR, the next after package 1.
   - Target: pre-genesis
 
 ## Post-genesis

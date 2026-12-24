@@ -28,9 +28,8 @@
 //! **Trivial pure-read.** The method returns a borrow into a cached
 //! [`AccountPublicAddress`] field on `LocalKeys` without any per-call
 //! derivation, allocation, or arithmetic. The call chain is the
-//! trait-dispatch ceremony (~10 instructions per
-//! `engine_trait_bench_ledger_synced_height_iai.rs`'s expected
-//! range) plus a single struct-field reference load. gungraun's
+//! trait-dispatch ceremony (~10 instructions) plus a single
+//! struct-field reference load. gungraun's
 //! deterministic instruction count is the load-bearing signal for
 //! this workload class because criterion's `median_ns` reflects
 //! optimizer amortization across the iteration loop (the §4.4 hoisting
@@ -42,9 +41,8 @@
 //! Per `docs/design/STAGE_0_HARNESS.md` §4.4's static check
 //! (component model): the post-fixture `instructions` count for this
 //! bench is expected to be in the **low tens of instructions
-//! (~10–30)** range — the trait-dispatch ceremony shared with
-//! `engine_trait_bench_ledger_synced_height` plus the cached-field
-//! load. Numbers above the upper bound (>100 instructions) suggest:
+//! (~10–30)** range — the trait-dispatch ceremony plus the
+//! cached-field load. Numbers above the upper bound (>100 instructions) suggest:
 //!
 //! 1. **Setup leakage** — the `#[bench::address(setup =
 //!    build_local_keys_fixture, ...)]` attribute did not keep the

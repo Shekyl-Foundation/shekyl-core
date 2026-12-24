@@ -45,9 +45,25 @@ pub(crate) const STALENESS_BOUND_REFRESHES: u64 = 10;
 
 /// Reads the wallet's synced height: the principal scan's frontier, the
 /// height `caught_up` compares the bond record's height with (`WSS-Q18`).
-/// A closure over the engine's ledger, built where the task is started, so
-/// the task holds no engine.
-pub(crate) type SyncedHeight = Arc<dyn Fn() -> Option<shekyl_types::BlockHeight> + Send + Sync>;
+/// A question to the ledger owner, built where the task is started, so the
+/// task holds no engine. `None` before the first block, and once the ledger
+/// has stopped: a closing wallet has no height to serve from.
+pub(crate) type SyncedHeight = Arc<
+    dyn Fn() -> std::pin::Pin<
+            Box<dyn std::future::Future<Output = Option<shekyl_types::BlockHeight>> + Send>,
+        > + Send
+        + Sync,
+>;
+
+/// [`SyncedHeight`] asked of `ledger`.
+pub(crate) fn ledger_synced_height<L: crate::engine::traits::LedgerEngine>(
+    ledger: L,
+) -> SyncedHeight {
+    Arc::new(move || {
+        let ledger = ledger.clone();
+        Box::pin(async move { ledger.synced_height().await.ok().flatten() })
+    })
+}
 
 /// How far the wallet's sync may trail the chain and still count as caught up.
 ///
@@ -756,7 +772,7 @@ where
     P: ServeSetPinner,
 {
     let pinned = host.pinned_serve_set();
-    if !caught_up(&pinned, synced()) {
+    if !caught_up(&pinned, synced().await) {
         return ServeSetObservation::CatchingUp;
     }
 

@@ -153,7 +153,7 @@ async fn a_sent_post_that_never_lands_returns_its_coin_to_the_principal() {
     let returned: u64 = arc
         .read()
         .await
-        .ledger()
+        .ledger_copy()
         .ledger
         .transfers()
         .iter()

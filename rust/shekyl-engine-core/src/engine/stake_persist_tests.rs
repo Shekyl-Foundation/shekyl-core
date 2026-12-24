@@ -518,11 +518,11 @@ async fn persist_bond_record_save_failure_restores_the_record() {
     let engine = Engine::<SoloSigner>::create(params, dummy_daemon()).expect("create FULL wallet");
 
     let blocked = crate::engine::test_support::BlockedStateSave::block(&base_path);
-    let result = engine.persist_bond_record(PSlot::from_raw(7));
+    let result = engine.persist_bond_record(PSlot::from_raw(7)).await;
     drop(blocked);
 
     assert!(result.is_err(), "a failed save mints no ticket");
-    let g = engine.ledger.read();
+    let g = engine.ledger.state_copy();
     assert!(
         !g.ledger.staking.staking_enabled,
         "staking_enabled restored"
@@ -548,7 +548,7 @@ async fn persist_bond_record_commits_durably_and_survives_reopen() {
 
     // A fresh wallet stakes nothing.
     {
-        let g = engine.ledger.read();
+        let g = engine.ledger.state_copy();
         assert!(!g.ledger.staking.staking_enabled);
         assert!(g.ledger.staking.bonded_slots.is_empty());
         assert_eq!(g.ledger.staking.p_slot, 0);
@@ -557,12 +557,13 @@ async fn persist_bond_record_commits_durably_and_survives_reopen() {
     let slot = PSlot::from_raw(7);
     let ticket = engine
         .persist_bond_record(slot)
+        .await
         .expect("persist bond record");
     assert_eq!(ticket.p_slot(), slot);
 
     // In-memory effect: enabled, slot recorded, cursor monotone-advanced past it.
     {
-        let g = engine.ledger.read();
+        let g = engine.ledger.state_copy();
         assert!(g.ledger.staking.staking_enabled);
         assert_eq!(g.ledger.staking.bonded_slots, vec![7]);
         assert_eq!(g.ledger.staking.p_slot, 8); // max(0, 7 + 1)
@@ -571,10 +572,11 @@ async fn persist_bond_record_commits_durably_and_survives_reopen() {
     // Idempotent: re-persisting the same slot is a no-op on the set and cursor.
     let ticket_again = engine
         .persist_bond_record(slot)
+        .await
         .expect("re-persist same slot");
     assert_eq!(ticket_again.p_slot(), slot);
     {
-        let g = engine.ledger.read();
+        let g = engine.ledger.state_copy();
         assert_eq!(g.ledger.staking.bonded_slots, vec![7]);
         assert_eq!(g.ledger.staking.p_slot, 8);
     }
@@ -596,7 +598,7 @@ async fn persist_bond_record_commits_durably_and_survives_reopen() {
     );
     let reopened = opened.into_wallet();
 
-    let g = reopened.ledger.read();
+    let g = reopened.ledger.state_copy();
     assert!(g.ledger.staking.staking_enabled);
     assert_eq!(g.ledger.staking.bonded_slots, vec![7]);
     assert_eq!(g.ledger.staking.p_slot, 8);
@@ -617,28 +619,36 @@ async fn a_stop_is_on_disk_or_refused() {
     let engine = Engine::<SoloSigner>::create(params, dummy_daemon()).expect("create FULL wallet");
     engine
         .persist_bond_record(PSlot::from_raw(7))
+        .await
         .expect("persist bond record");
 
     let blocked = crate::engine::test_support::BlockedStateSave::block(&base_path);
-    let refused = engine.persist_stop(PSlot::from_raw(7));
+    let refused = engine.persist_stop(PSlot::from_raw(7)).await;
     drop(blocked);
     assert!(refused.is_err(), "a failed save is refused");
     assert!(
-        engine.ledger.read().ledger.staking.stopped_slots.is_empty(),
+        engine
+            .ledger
+            .state_copy()
+            .ledger
+            .staking
+            .stopped_slots
+            .is_empty(),
         "the refused stop left memory"
     );
 
     engine
         .persist_stop(PSlot::from_raw(7))
+        .await
         .expect("the stop saves");
     let blocked = crate::engine::test_support::BlockedStateSave::block(&base_path);
-    let retry = engine.persist_stop(PSlot::from_raw(7));
+    let retry = engine.persist_stop(PSlot::from_raw(7)).await;
     drop(blocked);
     assert!(retry.is_err(), "a retry saves again");
     assert!(
         engine
             .ledger
-            .read()
+            .state_copy()
             .ledger
             .staking
             .stopped_slots
@@ -664,9 +674,11 @@ async fn a_stop_saved_before_a_crash_is_there_at_reopen() {
     let engine = Engine::<SoloSigner>::create(params, dummy_daemon()).expect("create FULL wallet");
     engine
         .persist_bond_record(PSlot::from_raw(7))
+        .await
         .expect("persist bond record");
     engine
         .persist_stop(PSlot::from_raw(7))
+        .await
         .expect("the stop saves");
     engine.release().await;
 
@@ -680,19 +692,25 @@ async fn a_stop_saved_before_a_crash_is_there_at_reopen() {
     .expect("reopen FULL wallet")
     .into_wallet();
     assert_eq!(
-        crate::engine::traits::LedgerEngine::stopped_slots(&*reopened.ledger),
+        reopened
+            .ledger
+            .stopped_slots()
+            .await
+            .expect("the owner runs"),
         [7u32].into_iter().collect(),
         "the stop survived the crash"
     );
-    assert_eq!(reopened.ledger.read().ledger.staking.bonded_slots, vec![7]);
+    assert_eq!(
+        reopened.ledger.state_copy().ledger.staking.bonded_slots,
+        vec![7]
+    );
 }
 
 /// A persona that retires in session takes its stop with it, so the stop
 /// set only ever names bonded slots. Red edit: delete the
-/// `stopped_slots.remove` in `LocalLedger::retire_bonded_slot`.
+/// `stopped_slots.remove` in `LedgerHandle::retire_bonded_slot`.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_persona_retired_in_session_loses_its_stop() {
-    use crate::engine::traits::LedgerEngine;
     let tmp = tempdir().expect("tempdir");
     let base_path = tmp.path().join("wallet");
     let creds = Credentials::password_only(b"correct horse battery staple");
@@ -702,13 +720,22 @@ async fn a_persona_retired_in_session_loses_its_stop() {
     for slot in [5, 7] {
         engine
             .persist_bond_record(PSlot::from_raw(slot))
+            .await
             .expect("persist bond record");
         engine
             .persist_stop(PSlot::from_raw(slot))
+            .await
             .expect("the stop saves");
     }
-    engine.ledger.retire_bonded_slot(7);
-    assert_eq!(engine.ledger.stopped_slots(), [5u32].into_iter().collect());
+    engine
+        .ledger
+        .retire_bonded_slot(7)
+        .await
+        .expect("the owner runs");
+    assert_eq!(
+        engine.ledger.stopped_slots().await.expect("the owner runs"),
+        [5u32].into_iter().collect()
+    );
 }
 
 /// A corrupt (undecodable) pscan seal must NOT brick a staker's wallet
@@ -730,6 +757,7 @@ async fn corrupt_pscan_seal_degrades_the_gc_and_still_opens() {
     let engine = Engine::<SoloSigner>::create(params, dummy_daemon()).expect("create FULL wallet");
     engine
         .persist_bond_record(PSlot::from_raw(2))
+        .await
         .expect("persist bond record");
     engine.close(&creds).await.expect("close");
 
@@ -749,7 +777,7 @@ async fn corrupt_pscan_seal_degrades_the_gc_and_still_opens() {
     )
     .expect("open must survive a corrupt auxiliary seal")
     .into_wallet();
-    let g = reopened.ledger.read();
+    let g = reopened.ledger.state_copy();
     assert!(g.ledger.staking.staking_enabled, "no wrongful GC");
     assert_eq!(g.ledger.staking.bonded_slots, vec![2], "slots kept");
 }
@@ -779,6 +807,7 @@ async fn staker_reopen_spawns_stake_engine_over_bonded_union_lookahead() {
     // Become a staker at slot 3; the cursor advances to max(0, 3 + 1) = 4.
     engine
         .persist_bond_record(PSlot::from_raw(3))
+        .await
         .expect("persist bond record");
     engine.close(&creds).await.expect("close created wallet");
 

@@ -8,11 +8,11 @@
 //! `shekyl-engine-core::engine` is the home of the [`Engine`] type
 //! that composes the file envelope ([`shekyl_engine_file::WalletFile`]),
 //! identity material ([`shekyl_crypto_pq::account::AllKeysBlob`]), the
-//! ledger ([`crate::engine::local_ledger::LocalLedger`] aggregating
+//! ledger ([`crate::engine::ledger_owner::LedgerHandle`]: one owner for
 //! [`shekyl_engine_state::WalletLedger`] and
-//! [`shekyl_engine_state::LedgerIndexes`] under interior-mutability
-//! `RwLock` per the `LedgerEngine` trait contract — the trait itself
-//! is `pub(crate)` per `V3_ENGINE_TRAIT_BOUNDARIES.md` §1.4), the daemon RPC
+//! [`shekyl_engine_state::LedgerIndexes`], reached by message;
+//! `LedgerEngine` is `pub(crate)` per `V3_ENGINE_TRAIT_BOUNDARIES.md`
+//! §1.4), the daemon RPC
 //! client (via the `DaemonEngine` trait, default `D = DaemonClient`,
 //! also `pub(crate)` per §1.4), and the per-process scanning
 //! surface into a single audited domain orchestrator. `Engine<S, D, L>`
@@ -152,33 +152,19 @@
 //! filtered queries (`transfers(filter)`, history pagination, balance
 //! breakdowns) are Phase 2 operations per
 //! `docs/design/WALLET_REWRITE_PLAN.md` §Phase 2 (History / Balance).
-//! Until those land, binaries query through three stable patterns:
+//! Every ledger read is a question to the ledger owner with an owned
+//! answer (`OWNERSHIP_ROUND.md` `OW-R2`); nothing borrows the ledger:
 //!
 //! - **Address** — [`Engine::primary_address`] returns the wallet's
 //!   one reusable [`ShekylAddress`] (End-state 5; no subaddresses).
 //!   Render with `.encode()` / `.encode_classical_display()`.
-//! - **Balance** — borrow the wallet and project it through the
-//!   scanner's extension trait — whole-wallet by design (PR-SJ-1b),
-//!   because balance needs the journal's F14 locks too:
-//!
-//!   ```ignore
-//!   use shekyl_scanner::WalletLedgerExt;
-//!   let guard = engine.ledger(); // derefs to &WalletLedger
-//!   let balance = guard.balance();
-//!   drop(guard);
-//!   ```
-//!
-//! - **Transfers** — the same borrow exposes the persisted transfer
-//!   slice directly: `engine.ledger().ledger.transfers()`.
-//!
-//! [`Engine::ledger`] returns a [`LedgerReadGuard`] (an RAII read
-//! guard that derefs to [`shekyl_engine_state::WalletLedger`]); hold
-//! it for the minimum span and never across an `.await` — writers
-//! (refresh merge, pending-tx mutators) block while any reader is
-//! live. The guard-based pattern is the documented Phase 1 answer to
-//! "where is `Engine::balance()`?": a thin wrapper would freeze a
-//! signature before the Phase 2 filtered-query design settles, so the
-//! pattern is documented instead (reopen at Phase 2 ops).
+//! - **Balance** — `engine.stake().balance_view().await` (the one-glance
+//!   balance, with the staking legs), or `balance_snapshot()` for the
+//!   balance with the wallet's heights.
+//! - **Transfers** — [`Engine::transfer_records`]: the transfers, the send
+//!   journal, the notes and the spend locks, read in one step.
+//! - **Height** — [`Engine::wallet_position`].
+
 pub mod capability;
 pub mod local_ledger_ops;
 // CT-5 curve-tree actor + handle (`docs/design/CT5_ENGINE_WIRING.md` §3.1).
@@ -312,6 +298,8 @@ pub(crate) mod key_actor;
 /// for the external Criterion / gungraun targets.
 #[cfg(feature = "bench-internals")]
 pub(crate) mod key_dispatch_bench;
+pub mod ledger_owner;
+pub(crate) mod ledger_spend;
 pub mod lifecycle;
 pub(crate) mod local_economics;
 pub(crate) mod local_keys;
@@ -451,9 +439,9 @@ pub use fee_estimator::{DaemonFeeEstimator, FeeEstimationContext, FeeEstimator};
 // through public API while unnameable, so neither could be documented.
 pub use fee_policy::{absolute_fee_rate_cap, ValidatedFeeEstimates};
 pub use fee_query::{FeeTierQuote, TxShapeEstimate};
+pub use ledger_owner::{LedgerHandle, LedgerStopped, StakingFacts, TransferRecords};
 pub use lifecycle::{CapabilityInput, Credentials, EngineCreateParams, OpenedEngine};
 pub use local_economics::LocalEconomics;
-pub use local_ledger::LocalLedger;
 pub use local_pending_tx::LocalPendingTx;
 pub use local_refresh::LocalRefresh;
 pub use network::Network;
@@ -509,9 +497,7 @@ pub use stake_stage::{StageMismatch, StageNow, StageVerb};
 pub use staking_outcomes::{
     AcknowledgeOutcomeError, InFlightRecord, InFlightState, ReportedOutcome,
 };
-pub use staking_read::{
-    StakedBalance, StakedOutput, StakingLedgerSnapshot, StakingReadError, StakingReadView,
-};
+pub use staking_read::{StakedBalance, StakedOutput, StakingReadError, StakingReadView};
 pub use unstake_facade::{
     CollectOutcome, CollectUnstakedError, SweepPass, UnstakeError, UnstakeOutcome,
 };
@@ -583,7 +569,7 @@ use crate::engine::traits::{
 // promotion trigger) landed; traits stay crate-local until a second
 // in-tree production crate must construct a workflow without `Engine`
 // (rule 21). External callers use inherent methods on `Engine<S>`
-// (defaults `D = DaemonClient`, `L = LocalLedger`); they cannot name
+// (defaults `D = DaemonClient`, `L = LedgerHandle`); they cannot name
 // `D` or `L`. Trait-`pub` (if that reopen fires) deletes this allow
 // together with the sibling annotations (mod.rs inherent impls;
 // lifecycle.rs's `OpenedEngine` / its inherent impl / signer-agnostic
@@ -594,7 +580,7 @@ use crate::engine::traits::{
 pub struct Engine<
     S: EngineSignerKind,
     D: DaemonEngine = DaemonClient,
-    L: LedgerEngine = LocalLedger,
+    L: LedgerEngine = LedgerHandle,
     E: EconomicsEngine = LocalEconomics,
     R: RefreshEngine = LocalRefresh,
     P: PendingTxEngine = LocalPendingTx<
@@ -603,7 +589,6 @@ pub struct Engine<
         DaemonFeeEstimator,
         fee_snapshot::DaemonFeeSnapshotSource<DaemonClient>,
         transaction_submitter::DaemonTransactionSubmitter<DaemonClient>,
-        LocalLedger,
     >,
     F: PersistenceEngine = WalletFile,
 > {
@@ -657,48 +642,25 @@ pub struct Engine<
     // `21-reversion-clause-discipline.mdc`.
     curve_tree: CurveTreeHandle,
 
-    /// Construction-time view-secret projection for the merge post-pass
-    /// ([`Engine::apply_scan_result`]), per `STAGE_2_KEY_ENGINE_ACTOR.md` §6
-    /// option 6-i. That path is synchronous and runs under the ledger
-    /// `RwLock` write guard, so it cannot `ask` the actor (6-ii is foreclosed
-    /// until the Ledger actor lands, §8.1); it derives the per-output
-    /// `OutputHandle` from the view secret carried here instead. This is the
-    /// *second* construction-time view-secret holder — the first is
-    /// [`ViewMaterial`], moved into
-    /// [`LocalRefresh`] for scanning. The
-    /// two are deliberately distinct types so neither is mistaken for a clone
-    /// of the other; both are Stage-2-minimal pending the 6-ii re-route.
+    /// View secret the merge derives output handles from, before the
+    /// merge message ([`HandleDerivationViewSecret`]). The ledger owner
+    /// holds no secret and waits on no other owner, so the handles ride
+    /// the message. Routing them through
+    /// [`KeyActor`](crate::engine::key_actor::KeyActor) is the open half
+    /// of `OW-R5` package 1.
     merge_view_secret: HandleDerivationViewSecret,
 
-    /// Persistent wallet state plus its runtime-only index projection,
-    /// aggregated under a single [`std::sync::RwLock`] by [`LocalLedger`].
+    /// The ledger owner. The default `L` is [`LedgerHandle`]: one owner
+    /// for the wallet ledger and its runtime indexes, reached by
+    /// message. [`LedgerEngine`] is the read surface the rest of the
+    /// engine is generic over. Merges, spends and durable edits are
+    /// questions on [`LedgerHandle`].
     ///
-    /// The aggregate carries:
-    ///
-    /// - The [`shekyl_engine_state::WalletLedger`] — scanner-derived
-    ///   transfers, bookkeeping (primary label and address book), tx
-    ///   metadata (`tx_keys`, scanned pool
-    ///   txs), and the sync-state block. **Reservations do not live
-    ///   here** — see [`local_pending_tx`]
-    ///   below (reservations live in `LocalPendingTx`, not in the ledger).
-    /// - The [`shekyl_engine_state::LedgerIndexes`] — runtime-only
-    ///   indexes derived from chain replay (key-image / pubkey lookup
-    ///   maps, staker-pool accrual aggregate). Per the
-    ///   `RuntimeWalletState audit` Decision Log entry (2026-04-25),
-    ///   these fields are reconstructible from the [`WalletLedger`](shekyl_engine_state::wallet_ledger::WalletLedger)
-    ///   plus daemon block replay and are never persisted; they are
-    ///   rebuilt at every `Engine::open*` and mutated together with
-    ///   the `WalletLedger` by `apply_scan_result`.
-    ///
-    /// Stage 1 PR 2 promotes this aggregate from two `&mut self`-gated
-    /// fields to a single `RwLock`-gated [`LocalLedger`] so the
-    /// in-process orchestration can call into [`LedgerEngine`] methods
-    /// through `&self`. The trait surface (commit 1) and the field
-    /// shape (this commit) are co-aligned: [`LocalLedger`] is the
-    /// Stage 1 implementor.
+    /// Reservations do not live in the ledger. They live in
+    /// [`local_pending_tx`].
     ///
     /// [`LedgerEngine`]: traits::LedgerEngine
-    ledger: Arc<L>,
+    ledger: L,
 
     /// **Transfer workflow handle** — the production default is
     /// [`LocalPendingTx`] in
@@ -927,7 +889,7 @@ impl<
     /// - `merge_view_secret` — never printed. Carries a raw view scalar
     ///   ([`HandleDerivationViewSecret`]); redacted for the same reason.
     /// - `ledger` — printed as an opaque `<…>` marker. The
-    ///   `ledger` field is the [`LocalLedger`] aggregate (the
+    ///   `ledger` field is the [`LedgerHandle`] aggregate (the
     ///   [`shekyl_engine_state::WalletLedger`] plus the rebuilt-on-open
     ///   [`shekyl_engine_state::LedgerIndexes`]); both halves contain
     ///   user labels (already typed as
@@ -973,9 +935,6 @@ impl<
             .finish()
     }
 }
-
-mod ledger_read_guard;
-pub use ledger_read_guard::LedgerReadGuard;
 
 // `D: DaemonEngine` and `L: LedgerEngine` private-bound: see the
 // rationale on the `pub struct Engine` definition in this file.
@@ -1099,7 +1058,7 @@ impl<
     /// let vm = ViewMaterial::try_from_keys(&rederive_test_blob())?;
     /// let refresh = FaultInjecting::new(LocalRefresh::new(vm, 0));
     /// let hybrid: Engine<
-    ///     SoloSigner, TestDaemon, LocalLedger, LocalEconomics, FaultInjecting<LocalRefresh>,
+    ///     SoloSigner, TestDaemon, LedgerHandle, LocalEconomics, FaultInjecting<LocalRefresh>,
     /// > = real
     ///         .replace_daemon(test_daemon)
     ///         .replace_refresh(refresh);
@@ -1284,10 +1243,8 @@ impl<
     /// `WatchdogHost` implementor); fault-injection test wrappers that do
     /// not implement the host contract do not expose this entry point.
     pub async fn run_submit_lifecycle_tick(&self) {
-        let commit =
-            dispatch_durability::EngineLedgerCommit::new(self.persistence(), self.state_wrap_key());
         let mut driver = self.submit_driver.lock().await;
-        driver.tick(&*self.pending, &self.daemon, &commit).await;
+        driver.tick(&*self.pending, &self.daemon).await;
     }
 }
 
@@ -1309,12 +1266,8 @@ impl<
 }
 
 // `D: DaemonEngine` private-bound: see the rationale on the `pub
-// struct Engine` definition in this file. The `L = LocalLedger`
-// specialization is intentional: [`Engine::ledger`] returns a
-// [`LedgerReadGuard`] tied to the in-process [`LocalLedger`]'s
-// [`std::sync::RwLockReadGuard`]; once Stage 4 promotes the trait
-// `LedgerEngine` to a richer surface (or replaces this accessor
-// with a trait-level read-state method), this block dissolves.
+// struct Engine` definition in this file. `L = LedgerHandle`: these are the
+// ledger owner's own questions, beyond the `LedgerEngine` trait's.
 #[allow(private_bounds)]
 impl<
         S: EngineSignerKind,
@@ -1322,46 +1275,29 @@ impl<
         E: EconomicsEngine,
         R: RefreshEngine,
         P: PendingTxEngine,
-    > Engine<S, D, LocalLedger, E, R, P>
+    > Engine<S, D, LedgerHandle, E, R, P>
 {
-    /// Borrow the persistent ledger for read-only queries (transfers,
-    /// bookkeeping entries, tx metadata, sync cursor). Mutation goes
-    /// through the methods on [`Engine`] that the lifecycle / refresh /
-    /// send commits add — never through this borrow.
+    /// The wallet's transfers, its send journal, the user's notes and the
+    /// spend locks, read in one step so they agree with each other: what a
+    /// transaction history or a transfer lookup projects. Owned copies; the
+    /// ledger owner is busy only for the copy.
     ///
-    /// The return value is a [`LedgerReadGuard`] that holds a
-    /// [`std::sync::RwLockReadGuard`] over [`LocalLedger`]'s state
-    /// for the borrow's lifetime; the guard derefs transparently to
-    /// `&WalletLedger` so existing call sites that read through this
-    /// accessor are source-compatible. Drop the guard to release the
-    /// read lock and allow concurrent writers to acquire it.
+    /// # Errors
     ///
-    /// # Public-API signature change vs. pre-Stage-1
+    /// [`LedgerStopped`] when the wallet is closing.
+    pub async fn transfer_records(&self) -> Result<TransferRecords, LedgerStopped> {
+        self.ledger.transfer_records().await
+    }
+
+    /// The staking record's facts, read in one step: whether the wallet
+    /// stakes, the cursor the next stake takes, the stopped slots, and the
+    /// rest of [`StakingFacts`].
     ///
-    /// Pre-Stage-1 this method returned `&WalletLedger`; Stage 1 PR 2
-    /// changes the return type to `LedgerReadGuard<'_>` so the borrow
-    /// is tied to a [`std::sync::RwLock`] read guard rather than a
-    /// flat field. Source-compatible upgrade paths:
+    /// # Errors
     ///
-    /// - **Call-style read access** (`engine.ledger().balance()`,
-    ///   `engine.ledger().transfers()`, …) keeps working unchanged
-    ///   via the [`std::ops::Deref`] impl on [`LedgerReadGuard`].
-    /// - **Code that named the old return type explicitly** — e.g.
-    ///   `let l: &WalletLedger = engine.ledger();` or `fn(&WalletLedger)
-    ///   = Engine::ledger;` — must change either to bind the guard
-    ///   (`let l = engine.ledger(); let l: &WalletLedger = &*l;`) or
-    ///   accept `LedgerReadGuard<'_>` as the named type.
-    /// - **Long-lived borrows held across `.await`** are no longer
-    ///   sound: holding the guard across an await blocks writers, so
-    ///   refactor such call sites to drop the guard before awaiting.
-    ///
-    /// Specialized to `L = LocalLedger` because the guard is tied
-    /// to that implementor's lock; mocked-`L` tests (commit 6) do
-    /// not exercise this accessor.
-    pub fn ledger(&self) -> LedgerReadGuard<'_> {
-        LedgerReadGuard {
-            inner: self.ledger.read(),
-        }
+    /// [`LedgerStopped`] when the wallet is closing.
+    pub async fn staking_facts(&self) -> Result<StakingFacts, LedgerStopped> {
+        self.ledger.staking_facts().await
     }
 }
 

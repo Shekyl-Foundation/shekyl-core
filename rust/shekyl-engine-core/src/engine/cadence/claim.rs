@@ -454,7 +454,10 @@ where
                     // rendering).
                     return;
                 };
-                let stopped = g.ledger.stopped_slots();
+                // A closing wallet claims nothing more.
+                let Ok(stopped) = g.ledger.stopped_slots().await else {
+                    return;
+                };
                 {
                     let s = state.lock().expect("claim leg state lock");
                     // Once per close — unless a persona was stopped since, or

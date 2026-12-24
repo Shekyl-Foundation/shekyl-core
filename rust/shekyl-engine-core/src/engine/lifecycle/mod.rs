@@ -60,6 +60,7 @@ mod session;
 mod support;
 mod types;
 
+#[cfg(test)]
 pub(crate) use support::drive_persistence;
 pub(crate) use types::StakeIntent;
 pub use types::{CapabilityInput, Credentials, EngineCreateParams, OpenedEngine};

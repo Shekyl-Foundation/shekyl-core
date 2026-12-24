@@ -541,6 +541,7 @@ async fn a_staker_with_nothing_bonded_is_not_collapsed_to_not_staker() {
     // NotStaker — actor-present-and-idle and never-a-staker are two states.
     engine
         .persist_bond_record(PSlot::from_raw(3))
+        .await
         .expect("persist bond record");
     engine.close(&creds).await.expect("close");
     let opened = Engine::<SoloSigner>::open_full(

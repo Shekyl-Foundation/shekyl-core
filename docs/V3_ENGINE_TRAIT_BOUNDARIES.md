@@ -3718,6 +3718,19 @@ logic concrete safety properties:
 
 ### 4.1 LedgerEngine: reads sync, mutations async
 
+**Superseded for the ledger by `OW-R2`**
+([`OWNERSHIP_ROUND.md`](design/OWNERSHIP_ROUND.md), built in `OW-R5`
+package 1). The ledger's state has one owner, `LedgerActor`, reached
+through `LedgerHandle`, and the `L` slot is that handle. A read is a
+question the owner answers with owned data, not a dereference of a
+published `Arc<LedgerSnapshot>`: it waits behind the owner's queue, and
+the owner's rustdoc states its longest step on the floor device. So every
+`LedgerEngine` method is async, and each answers `LedgerStopped` once the
+wallet has closed. `LedgerEngine::balance`, the `LedgerError` family and
+`PersistenceEngine::save_state` are gone: the balance is a question to the
+owner, and the ledger's save is a step of the owner. The text below is
+the Stage 1 reasoning this replaces.
+
 Refined from Round 1's framing. Reads stay sync at Stage 1
 because Stage 4 implements them via an `Arc<LedgerSnapshot>` the
 actor publishes — readers dereference the Arc without queueing on
@@ -4562,6 +4575,13 @@ of this drift.
 ---
 
 ## 7. Stage 4 transition guarantee
+
+**Amended by `OW-R2` and `OW-R5`**
+([`OWNERSHIP_ROUND.md`](design/OWNERSHIP_ROUND.md)). Item 1 below does not
+hold for the ledger: its reads became async questions to its owner (§4.1),
+`LedgerEngine::balance` left the trait, and `PersistenceEngine::save_state`
+left that trait for the ledger owner's own step. The ownership round's
+packages, not this section, set what each later owner changes.
 
 Each trait's invariant for the Stage 4 cutover, stated explicitly
 so Stage 4 implementors cannot argue for redesign:

@@ -142,4 +142,15 @@ pub enum PersistenceError {
     /// file system and a move to an NTFS volume (Rick, 2026-11-18).
     #[error("the wallet save was applied but not confirmed on disk: {0}")]
     DurabilityUnconfirmed(shekyl_engine_file::Unconfirmed),
+
+    /// The wallet's ledger owner has stopped, because the wallet is closing:
+    /// nothing was changed or saved.
+    #[error("the wallet is closing; nothing was saved")]
+    LedgerStopped,
+}
+
+impl From<crate::engine::ledger_owner::LedgerStopped> for PersistenceError {
+    fn from(_: crate::engine::ledger_owner::LedgerStopped) -> Self {
+        Self::LedgerStopped
+    }
 }

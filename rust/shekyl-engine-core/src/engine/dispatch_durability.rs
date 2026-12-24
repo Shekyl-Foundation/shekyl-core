@@ -26,10 +26,10 @@
 //!
 //! - [`commit_dispatch`] — a plain send: this function writes the journal
 //!   row (bytes included) and the retained secret, then saves the whole
-//!   ledger (`save_state` → `atomic_write_file`) under one write guard.
-//!   The minted bytes are the bytes the row stored. Only
+//!   ledger (`save_state` → `atomic_write_file`), all in one step of the
+//!   ledger owner. The minted bytes are the bytes the row stored. Only
 //!   [`Durability::Confirmed`] mints. A save that fails before the rename
-//!   undoes the record under the same guard. A rename whose durability was
+//!   undoes the record in the same step. A rename whose durability was
 //!   not confirmed leaves the applied record and mints nothing.
 //! - [`DurableTxBytes::from_fresh_seal`] — a claim, drain, release or bond
 //!   post whose pending-store save just returned [`Durability::Confirmed`].
@@ -61,9 +61,6 @@ use shekyl_types::TxHash;
 
 use super::bond_assembly::{LoadedSeal, PBoundBytes};
 use super::error::PersistenceError;
-use super::lifecycle::drive_persistence;
-use super::sealing_keys::StateWrapKey;
-use super::traits::PersistenceEngine;
 
 /// Signed transaction bytes whose record is durably on disk — the only
 /// thing a [`TransactionSubmitter`](super::transaction_submitter::TransactionSubmitter)
@@ -121,13 +118,13 @@ impl DurableTxBytes {
     }
 }
 
-/// Writes the whole wallet ledger durably — the capability the send path
-/// borrows for one submit, so the pending-tx engine can save without
-/// holding the persistence handle or the state key itself.
+/// Writes the whole wallet ledger durably: the ledger owner's save
+/// ([`LedgerStore`](super::ledger_owner::LedgerStore)), which every edit
+/// that must reach the disk before anything acts on it goes through.
 ///
-/// The production implementor is [`EngineLedgerCommit`], built per call
-/// from the engine's own persistence and key. A test implementor is the
-/// honest form only where a test names it as a seam.
+/// The production implementor is the wallet file and its state key
+/// ([`SealedFiles`](super::pscan::start::SealedFiles)). A test implementor
+/// is the honest form only where a test names it as a seam.
 pub(crate) trait LedgerCommit: Sync {
     /// Write `ledger` (`save_state`: tmp → fsync → rename → fsync parent).
     ///
@@ -137,43 +134,6 @@ pub(crate) trait LedgerCommit: Sync {
     /// the volume is not NTFS): the write is applied, and the caller must not undo it.
     /// Only [`Durability::Confirmed`] authorizes a broadcast.
     fn commit(&self, ledger: &WalletLedger) -> Result<Durability, PersistenceError>;
-}
-
-/// A test seam that saves nothing and always succeeds — for unit tests
-/// that drive the pending-tx engine or the watchdog without a wallet file.
-/// Named for what it does so no reader takes a test using it as evidence
-/// of durability; the tests of the save itself use a real wallet file or
-/// a failing commit.
-#[cfg(test)]
-pub(crate) struct NoSaveCommit;
-
-#[cfg(test)]
-impl LedgerCommit for NoSaveCommit {
-    fn commit(&self, _ledger: &WalletLedger) -> Result<Durability, PersistenceError> {
-        Ok(Durability::Confirmed)
-    }
-}
-
-/// The engine's [`LedgerCommit`]: borrows its persistence and state key
-/// for the duration of one submit.
-pub(crate) struct EngineLedgerCommit<'a, F> {
-    persistence: &'a F,
-    state_key: &'a StateWrapKey,
-}
-
-impl<'a, F: PersistenceEngine> EngineLedgerCommit<'a, F> {
-    pub(crate) fn new(persistence: &'a F, state_key: &'a StateWrapKey) -> Self {
-        Self {
-            persistence,
-            state_key,
-        }
-    }
-}
-
-impl<F: PersistenceEngine> LedgerCommit for EngineLedgerCommit<'_, F> {
-    fn commit(&self, ledger: &WalletLedger) -> Result<Durability, PersistenceError> {
-        drive_persistence(self.persistence.save_state(self.state_key, ledger)).map_err(Into::into)
-    }
 }
 
 /// Apply `edit`, then save. A save that fails before the rename runs
@@ -244,7 +204,7 @@ pub(crate) fn accept_applied(durability: &Durability) {
 /// What a daemon verdict writes on the send journal.
 ///
 /// The finalizer names the edit. [`commit_verdict`] applies it and saves
-/// it under one ledger write guard, after the pending-tx state lock has
+/// it in one step of the ledger owner, after the pending-tx state lock has
 /// been released. An edit that [places the lock](Self::places_lock) is
 /// applied before the reservation lets its inputs go, so no build sees them
 /// unlocked in between.
@@ -540,9 +500,9 @@ pub(crate) struct DispatchRecord {
 /// Record a plain send and save it, minting [`DurableTxBytes`] only when
 /// that save is [`Durability::Confirmed`].
 ///
-/// Runs under the caller's ledger write guard (`wallet`). This function
-/// writes the journal row (with `tx_bytes`) and the retained secret, then
-/// saves the whole ledger under the same guard, so no refresh merge or
+/// Runs inside one step of the ledger owner (`wallet` is its state). This
+/// function writes the journal row (with `tx_bytes`) and the retained
+/// secret, then saves the whole ledger in the same step, so no refresh merge or
 /// watchdog edge can interleave between the record and the save (the
 /// `abandon_tx` crash-ordering contract). The minted bytes are read back
 /// from the row just saved.

@@ -86,7 +86,7 @@
 //! the bench function by value would produce ~600 instructions of
 //! boundary memcpy cost (Valgrind models memcpy as instructions
 //! proportional to bytes moved), dominating the measured number for
-//! a `synced_height`-class workload whose actual call cost is ~5–10
+//! a field-read workload whose actual call cost is ~5–10
 //! instructions.
 //!
 //! The fix is pointer-sized indirection at the boundary: the fixture
@@ -102,7 +102,7 @@
 //! ## Diagnostic signals
 //!
 //! Per §4.4's static check, post-fixture gungraun instructions
-//! for the `synced_height` workload should be in the **20–40 range**
+//! for a field-read workload should be in the **20–40 range**
 //! (4–6 for the call body + 5–10 for the unified-fixture-shape
 //! boundary memcpy + small wiring overhead). Two diagnostic signals:
 //!
@@ -127,11 +127,11 @@
 //!
 //! The fixture's daemon is the owner's leg of a node that is not
 //! running (`FakeOwner::absent`): building it dials nothing and needs no
-//! runtime. The measured region (`engine.synced_height()`) does no async
-//! work; cross-cutting lock 1's "caller-provided multi-threaded runtime"
-//! requirement applies to `Engine::refresh`, which the bench does not
-//! invoke. The workload measured at Stage 0 PR-2 (`synced_height`) does
-//! not trigger a daemon RPC, so the leg is never dialled. A future
+//! runtime. No measured region here triggers a daemon RPC (the
+//! synced-height round trip asks the ledger owner, which runs on its own
+//! runtime; cross-cutting lock 1's "caller-provided multi-threaded
+//! runtime" requirement applies to `Engine::refresh`, which no bench
+//! invokes), so the leg is never dialled. A future
 //! bench whose workload **does** trigger an RPC must swap the
 //! `DaemonClient` for a real test double — `TestDaemon`, arriving
 //! with Stage 1 PR 1 per `docs/V3_ENGINE_TRAIT_BOUNDARIES.md` §6.1.
@@ -179,11 +179,10 @@ use shekyl_engine_file::SafetyOverrides;
 use tempfile::TempDir;
 
 // `engine_trait_bench_ledger_balance{,_iai}.rs` require the
-// `bench-internals` feature for state-injection on `LocalLedger`;
-// the imports below stay feature-gated so the existing
-// `engine_trait_bench_ledger_synced_height{,_iai}.rs` pair (which
-// does *not* require `bench-internals`) compiles cleanly when this
-// shared module is included from those targets.
+// `bench-internals` feature for the ledger owner's balance step;
+// the imports below stay feature-gated so the targets that do *not*
+// require `bench-internals` (the synced-height bench and the economics
+// pair) compile cleanly when this shared module is included from them.
 //
 // `derive_output_handle` and `HybridCiphertext` are M3d-additions
 // (per `STAGE_1_PR_3_M3D_PREFLIGHT.md` §3.2 carve-out: bench
@@ -201,12 +200,10 @@ use shekyl_crypto_pq::kem::HybridCiphertext;
 #[cfg(feature = "bench-internals")]
 use shekyl_curve_primitives::Commitment;
 #[cfg(feature = "bench-internals")]
-use shekyl_engine_core::__bench_internals::engine_local_ledger_for_bench;
-#[cfg(feature = "bench-internals")]
 use shekyl_engine_state::{
     payment_id::PaymentId,
     transfer::{TransferDetails, SPENDABLE_AGE},
-    BlockchainTip, LedgerBlock, ReorgBlocks,
+    BlockchainTip, LedgerBlock, ReorgBlocks, WalletLedger,
 };
 #[cfg(feature = "bench-internals")]
 use shekyl_types::{BlockHash, BlockHeight, TxHash};
@@ -254,6 +251,7 @@ pub const ECONOMICS_BENCH_HEIGHT: u64 = 262_800;
 /// Panics if any production lifecycle step fails (tempdir creation,
 /// `Engine::create`). Each is deterministic on a healthy CI worker; failure is a
 /// bench-environment problem, not a measurement to surface.
+#[allow(dead_code)]
 pub fn build_engine_fixture() -> (Box<Engine<SoloSigner>>, TempDir) {
     let tmp = tempfile::tempdir().expect("tempdir for bench fixture");
     let base_path = tmp.path().join("bench-wallet");
@@ -406,49 +404,30 @@ fn construct_dummy_daemon() -> DaemonClient {
 #[allow(dead_code)]
 pub const BENCH_BALANCE_TRANSFER_COUNT: usize = 1024;
 
-/// Construct a freshly-created `Engine<SoloSigner>` whose persistent
-/// ledger is pre-populated with `n` synthetic transfers, returning
-/// the boxed engine and a `TempDir` guard. Sibling of
-/// [`build_engine_fixture`] for state-dependent benches.
+/// Construct a wallet ledger holding `n` synthetic transfers: the state
+/// the ledger owner walks for a balance. Boxed, so the bench-function
+/// boundary moves only a pointer (the unified-shape rule above).
 ///
-/// Workload class: state-dependent compute. The
-/// `LedgerEngine::balance` trait method walks the transfer slice
-/// once per call (per [`shekyl_scanner::BalanceSummary::compute`]),
-/// so per-call cost scales linearly with `n`.
+/// Workload class: state-dependent compute. The owner's balance step
+/// walks the transfer slice once per call (per
+/// [`shekyl_scanner::BalanceSummary::compute`]), so per-call cost scales
+/// linearly with `n`.
 ///
-/// # State-injection path (PR 2 commit 8)
+/// # State
 ///
-/// Production `Engine::create` (called inside
-/// [`build_engine_fixture`]) returns an engine with an empty
-/// `WalletLedger`. To populate state for the balance bench without
-/// running a full producer/scanner ceremony, this builder:
+/// No engine: since the ledger moved into its owner (`OW-R5` package 1),
+/// nothing outside the owner holds the ledger, and the step the bench
+/// measures is the owner's own work over it. The builder:
 ///
 /// 1. Constructs `n` synthetic [`TransferDetails`] via
 ///    [`sample_transfer`] (deterministic by-index seed pattern,
 ///    matching the precedent in `refresh_snapshot.rs`).
 /// 2. Wraps them in a fresh [`LedgerBlock::new`] with a fixed
-///    10-entry reorg window and an arbitrary tip.
-/// 3. Uses
-///    [`shekyl_engine_core::__bench_internals::LocalLedger::populate_for_bench`]
-///    to swap the engine's empty ledger for the populated one.
-///    The helper is gated behind the `bench-internals` feature so
-///    production callers cannot reach it.
-///
-/// # Drop order, panics, and Tokio locality
-///
-/// Same as [`build_engine_fixture`]: the box drops before the temp
-/// directory; production lifecycle failures panic; the Tokio runtime
-/// is fixture-internal and dropped before return.
+///    10-entry reorg window and an arbitrary tip, inside a
+///    [`WalletLedger`] whose other blocks are empty.
 #[cfg(feature = "bench-internals")]
 #[allow(dead_code)]
-pub fn build_engine_fixture_with_balance(
-    n: usize,
-) -> (
-    Box<Engine<SoloSigner, DaemonClient, shekyl_engine_core::__bench_internals::LocalLedger>>,
-    TempDir,
-) {
-    let (engine, tmp) = build_engine_fixture();
-
+pub fn build_ledger_fixture_with_balance(n: usize) -> Box<WalletLedger> {
     let mut transfers = Vec::with_capacity(n);
     for i in 0..n {
         transfers.push(sample_transfer(i as u64));
@@ -467,41 +446,27 @@ pub fn build_engine_fixture_with_balance(
             })
             .collect(),
     };
-    let ledger_block = LedgerBlock::new(transfers, Some(tip), reorg_blocks);
-
-    engine_local_ledger_for_bench(&engine).populate_for_bench(ledger_block);
-
-    (engine, tmp)
+    let mut wallet = WalletLedger::empty();
+    wallet.ledger = LedgerBlock::new(transfers, Some(tip), reorg_blocks);
+    Box::new(wallet)
 }
 
-/// No-arg wrapper around [`build_engine_fixture_with_balance`] for
+/// No-arg wrapper around [`build_ledger_fixture_with_balance`] for
 /// gungraun's `#[bench::name(setup = …)]` attribute, which
 /// resolves at macro-expansion time and prefers a fully-applied
 /// function path over a closure or a parameterized call. Same
 /// constant-arg pattern documented for `drop_fixture`.
 #[cfg(feature = "bench-internals")]
 #[allow(dead_code)]
-pub fn build_engine_fixture_with_default_balance() -> (
-    Box<Engine<SoloSigner, DaemonClient, shekyl_engine_core::__bench_internals::LocalLedger>>,
-    TempDir,
-) {
-    build_engine_fixture_with_balance(BENCH_BALANCE_TRANSFER_COUNT)
+pub fn build_ledger_fixture_with_default_balance() -> Box<WalletLedger> {
+    build_ledger_fixture_with_balance(BENCH_BALANCE_TRANSFER_COUNT)
 }
 
 /// Teardown for the balance fixture; mirrors [`drop_fixture`].
-///
-/// `Engine<SoloSigner, DaemonClient, LocalLedger>` is the same shape
-/// `build_engine_fixture_with_balance` returns. gungraun requires
-/// a concrete `teardown =` symbol per fixture shape.
+/// gungraun requires a concrete `teardown =` symbol per fixture shape.
 #[cfg(feature = "bench-internals")]
 #[allow(dead_code)]
-pub fn drop_balance_fixture(
-    _fixture: (
-        Box<Engine<SoloSigner, DaemonClient, shekyl_engine_core::__bench_internals::LocalLedger>>,
-        TempDir,
-    ),
-) {
-}
+pub fn drop_balance_fixture(_fixture: Box<WalletLedger>) {}
 
 /// Deterministic 32-byte seed for the `LocalKeys` bench fixture.
 ///
@@ -539,7 +504,7 @@ const LOCAL_KEYS_BENCH_SEED: [u8; 32] = {
 /// not field-wired yet (`#[allow(dead_code)]` on the type).
 ///
 /// The substrate forces the divergence from the unified
-/// `(Box<Engine<SoloSigner, DaemonClient, LocalLedger>>, TempDir)`
+/// `(Box<Engine<SoloSigner, DaemonClient, LedgerHandle>>, TempDir)`
 /// shape `engine_trait_bench_ledger_balance` uses; the bench still
 /// classifies under the `engine_trait_bench_*` threshold class via
 /// the `compare.py` function-name routing (per `STAGE_0_HARNESS.md`
