@@ -681,7 +681,7 @@ corrected the inventory's "does not fall with DL".
 | [`CRYPTOGRAPHIC_INVENTORY.md`](../CRYPTOGRAPHIC_INVENTORY.md) | The per-output key's derivation; §4's "does not fall with DL" | Who else can derive the key; the bound on §4's claim | Yes |
 | [`PQC_MULTISIG.md`](../PQC_MULTISIG.md), "Posture first" | "Threshold authorization is quantum-resistant today"; "M × ML-DSA still authorizes the spend" | True of a forger who holds no shared secret; not of the output's builder | Yes |
 | `rust/shekyl-genesis-tool/src/txkey.rs:40-48` | "the key cannot spend" | True of the live spend; a claim on the per-output key alone would be open to everyone | Yes |
-| [`STAKING_SERVICE.md`](STAKING_SERVICE.md) §7 | The service holds the release's transaction key | Under (a) the handoff carries the exit keys' anchor; the entry stays 64 bytes, and what §7's hash covers of it once the record binds the amount is Round 1's | Yes |
+| [`STAKING_SERVICE.md`](STAKING_SERVICE.md) §7 | The service holds the release's transaction key | Under (a) the handoff carries the exit keys' anchor; the entry stays 64 bytes, and §7's hash covers its leaf point alone (`REO-Q3`, ruled 2026-12-24), which neither the amount nor the anchor enters | Yes |
 
 ---
 
