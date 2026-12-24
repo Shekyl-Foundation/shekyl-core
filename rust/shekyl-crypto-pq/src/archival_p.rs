@@ -77,22 +77,22 @@
 //! produce a `(LABEL, p_slot)` collision against an existing label whose bytes are
 //! a prefix of another (`ARCHIVAL_FIREWALL_GATE6.md` §9.3 info-string note).
 //!
-//! # Persona-slot lifecycle — the ruling on which `p_slot` values are bound (SA-R-6)
+//! # Persona-slot lifecycle — a slot is bound once (SA-R-6, amended 2026-12-24)
 //!
 //! Derivation here is deterministic and total over `(master_seed_64, network,
-//! format, p_slot)`: any `p_slot` produces a valid persona. The **discipline on
-//! which slots are ever bound** — never re-binding a used or lower slot — is a
-//! **wallet-level** enforcement, not a consensus rule. This is the ratified
-//! ruling **SA-R-6** (`docs/design/SIGNATURE_ALIGNMENT.md` §2).
+//! format, p_slot)`: any `p_slot` is a valid persona. A slot is bound once:
 //!
-//! *Why wallet-level and not consensus.* Re-binding a retired `p_slot`
-//! re-derives a persona the operator already rotated past and **clusters that
-//! operator's own personas onto their own principal** — it links activities the
-//! sequential rotation (`p_slot' = p_slot + 1`, `ARCHIVAL_FIREWALL_GATE6.md`
-//! §9.2) exists to keep unlinkable. The harm is **self-inflicted**: no third
-//! party is defrauded or deanonymized, so consensus rejection would impose a
-//! permanent retirement-history state obligation on every verifier to prevent a
-//! harm only the operator can suffer. The wallet is the correct enforcement tier.
+//! *Consensus.* A persona id joins once, for the life of the chain (Rick,
+//! 2026-12-24, `docs/V3_WALLET_DECISION_LOG.md`): CEN-J11 makes the id the hash
+//! of the slot's one identity key, CEN-J14 refuses an id that has a record, and
+//! no post deletes a record. The registered exit outputs rest on it: exit keys
+//! and the release's transaction key are per slot (`REGISTERED_EXIT_OUTPUTS.md`).
+//!
+//! *The wallet.* It never offers a used or lower slot (SA-R-6,
+//! `docs/design/SIGNATURE_ALIGNMENT.md` §2): a reused slot **clusters the
+//! operator's own personas onto their own principal**. The next persona is the
+//! next slot (`ARCHIVAL_FIREWALL_GATE6.md` §9.2), so an honest wallet never
+//! reaches the refusal.
 //!
 //! *What the wallet enforces.* It tracks a **monotone high-water mark** on
 //! `p_slot` and never offers a used or lower slot for a new binding
@@ -112,7 +112,7 @@
 //! raised past a chain-proven bond without adopting it would trade the
 //! operator's collateral for the unlinkability guard, when the evidence in hand
 //! buys both. The single exception is a **durably retired** persona — already
-//! rotated past on purpose, so it burns the mark and is never re-adopted.
+//! left behind on purpose, so it burns the mark and is never re-adopted.
 //!
 //! The restore-from-seed reconstruction is the principal scan's **bond
 //! watch**: at open, while the seed is transiently in scope, the wallet
