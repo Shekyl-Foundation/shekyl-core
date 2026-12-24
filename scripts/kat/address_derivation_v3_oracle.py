@@ -2,9 +2,10 @@
 #
 # All rights reserved.
 # BSD-3-Clause
-"""Independent oracle for the ADDRESS_DERIVATION_V3 and ARCHIVAL_P_DERIVE_V2 vectors.
+"""Independent oracle for the ADDRESS_DERIVATION_V3, ARCHIVAL_P_DERIVE_V2 and
+ARCHIVAL_EXIT_DERIVE_V1 vectors.
 
-Both corpora under ``docs/test_vectors/`` are written by the Rust code they
+The corpora under ``docs/test_vectors/`` are written by the Rust code they
 test, so on their own they prove determinism and nothing else (rule 50: a
 self-pinned vector is a tripwire, not a KAT). This script recomputes, from
 each vector's inputs, every expected value that is HKDF, hash, modular or
@@ -16,7 +17,7 @@ and 2026-11-04 ``V3_WALLET_DECISION_LOG.md`` entries, the signing envelope
 §2.6, ``ARCHIVAL_FIREWALL_GATE6.md`` §9.3), never parsed out of the Rust
 source.
 
-One script covers both suites because they share the layer these decisions
+One script covers the suites because they share the layer these decisions
 moved: ``salt_for(net)`` = ``name_id(net)`` || ``shekyl-master-derive-v3``,
 with ``name_id`` the network tag's cSHAKE256 under ``shekyl/network-name-v1``,
 first 16 bytes, computed by ``stdlib_cshake.py`` (anchored on hashlib's
@@ -50,6 +51,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 DEFAULT_VECTORS_ROOT = ROOT / "docs" / "test_vectors"
 ADDRESS_DIR = "ADDRESS_DERIVATION_V3"
 ARCHIVAL_DIR = "ARCHIVAL_P_DERIVE_V2"
+EXIT_DIR = "ARCHIVAL_EXIT_DERIVE_V1"
 
 _SPEC = importlib.util.spec_from_file_location(
     "stdlib_cshake", pathlib.Path(__file__).resolve().parent / "stdlib_cshake.py"
@@ -85,6 +87,17 @@ ARCHIVAL_LABELS = {
     "hs_id_seed": (b"shekyl-archival-p-hs-id-ed25519-v1", 32),
     "receipt_ed_seed": (b"shekyl-archival-p-receipt-ed25519-v1", 32),
     "receipt_fn_dsa_seed": (b"shekyl-archival-p-receipt-fn-dsa-1024-v1", 32),
+}
+
+# A slot's exit keys, control key and release transaction key: the same info
+# form under six labels of their own (STAKING_SERVICE.md STS-Q12, STS-Q16).
+EXIT_LABELS = {
+    "exit_spend_wide": (b"shekyl-archival-p-exit-ed25519-spend-v1", 64),
+    "exit_view_wide": (b"shekyl-archival-p-exit-ed25519-view-v1", 64),
+    "exit_kem_d_z": (b"shekyl-archival-p-exit-ml-kem-768-v1", 64),
+    "control_ed_seed": (b"shekyl-archival-p-control-ed25519-v1", 32),
+    "control_ml_dsa_seed": (b"shekyl-archival-p-control-ml-dsa-65-v1", 32),
+    "release_tx_key_seed": (b"shekyl-archival-p-release-tx-key-v1", 64),
 }
 
 # BIP-39 reference vectors (trezor/python-mnemonic vectors.json, English,
@@ -364,7 +377,7 @@ def check_address(c: Checker, vectors: dict) -> set[str]:
 
 
 def archival_out(kind: str, master: bytes, net: str, slot: int) -> bytes:
-    label, length = ARCHIVAL_LABELS[kind]
+    label, length = ARCHIVAL_LABELS.get(kind) or EXIT_LABELS[kind]
     info = label + ARCHIVAL_INFO_SEPARATOR + slot.to_bytes(4, "little")
     return hkdf512(salt_for(net), master, info, length)
 
@@ -426,6 +439,44 @@ def check_archival(c: Checker, vectors: dict) -> set[str]:
     return networks
 
 
+def check_exit(c: Checker, vectors: dict) -> set[str]:
+    networks: set[str] = set()
+    for v in vectors["tier1"]:
+        kind, vid, exp = v["kind"], f"exit tier1 {v['id']}", v["expected"]
+        c.saw("exit", kind)
+        master = bytes.fromhex(v["master_seed_hex"])
+        net, slot = v["network"], v["p_slot"]
+        networks.add(net)
+        if kind in EXIT_LABELS:
+            c.eq(vid + " label", EXIT_LABELS[kind][0], v["label"].encode().hex())
+            c.eq(vid, archival_out(kind, master, net, slot), exp["out_hex"])
+        else:
+            c.fact(vid, False, f"unknown kind {kind!r}; the oracle must be taught it")
+
+    for v in vectors["tier2"]:
+        vid, exp = f"exit tier2 {v['id']}", v["expected"]
+        c.saw("exit", "tier2")
+        master = bytes.fromhex(v["master_seed_hex"])
+        net, slot = v["network"], v["p_slot"]
+        networks.add(net)
+        spend = scalar_from_wide(archival_out("exit_spend_wide", master, net, slot))
+        view = scalar_from_wide(archival_out("exit_view_wide", master, net, slot))
+        c.eq(vid + " spend_sk", scalar_bytes(spend), exp["exit_spend_sk_hex"])
+        c.eq(vid + " view_sk", scalar_bytes(view), exp["exit_view_sk_hex"])
+        view_pk = scalar_base_mult(view)
+        c.eq(vid + " spend_pk", scalar_base_mult(spend), exp["exit_spend_pk_hex"])
+        c.eq(vid + " view_pk", view_pk, exp["exit_view_pk_hex"])
+        c.eq(vid + " x25519_pk", ed25519_to_x25519(view_pk), exp["exit_x25519_pk_hex"])
+        release = scalar_from_wide(archival_out("release_tx_key_seed", master, net, slot))
+        c.eq(vid + " release R", scalar_base_mult(release), exp["release_tx_public_key_hex"])
+        # The outputs and their hash are self-pinned. Each output's encoding
+        # has one length, and the two differ.
+        outputs = [bytes.fromhex(exp[f"release_output_{i}_hex"]) for i in (0, 1)]
+        c.fact(vid, all(len(o) == 1227 for o in outputs), "a release output is not 1227 bytes")
+        c.differ(vid + " outputs", outputs[0], outputs[1])
+    return networks
+
+
 # Subjects each suite must carry, or this oracle is checking nothing (rule 47).
 REQUIRED_KINDS = {
     "address": {
@@ -440,6 +491,7 @@ REQUIRED_KINDS = {
         "tier2_words",
     },
     "archival": set(ARCHIVAL_LABELS) | set(ARCHIVAL_PAIRS) | {"hs_id_pubkey", "tier2"},
+    "exit": set(EXIT_LABELS) | {"tier2"},
 }
 
 
@@ -459,6 +511,7 @@ def main() -> int:
     covered = {
         "address": check_address(c, load(args.vectors_root, ADDRESS_DIR)),
         "archival": check_archival(c, load(args.vectors_root, ARCHIVAL_DIR)),
+        "exit": check_exit(c, load(args.vectors_root, EXIT_DIR)),
     }
 
     missing = []
@@ -480,7 +533,7 @@ def main() -> int:
     if missing:
         return 2
     print(
-        f"OK: {c.checked} values in {ADDRESS_DIR} and {ARCHIVAL_DIR} recomputed "
+        f"OK: {c.checked} values in {ADDRESS_DIR}, {ARCHIVAL_DIR} and {EXIT_DIR} recomputed "
         f"independently; all agree"
     )
     return 0

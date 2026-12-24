@@ -128,11 +128,12 @@
 //! `merge::adopt_bond_sightings`).
 
 use curve25519_dalek::constants::ED25519_BASEPOINT_TABLE;
+use curve25519_dalek::scalar::Scalar;
 use ed25519_dalek::SigningKey;
 use fips204::traits::SerDes as _;
 use hkdf::Hkdf;
 use sha2::Sha512;
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 use crate::account::{
     ml_kem_keypair_from_d_z, salt_for, wide_reduce_to_scalar, Network, MASTER_SEED_BYTES,
@@ -210,6 +211,38 @@ pub const ARCHIVAL_P_RECEIPT_ED_INFO: &[u8] = b"shekyl-archival-p-receipt-ed2551
 /// the seed [`HybridEd25519FnDsa::keypair_from_seeds`] expands for key
 /// generation).
 pub const ARCHIVAL_P_RECEIPT_FN_DSA_INFO: &[u8] = b"shekyl-archival-p-receipt-fn-dsa-1024-v1";
+
+// --- the slot's exit, control and release-key labels (`STAKING_SERVICE.md`) ---
+//
+// A slot derives three more things from the seed, none of them part of the
+// persona's bundle ([`ArchivalPKeys`]): the persona's holder is the staking
+// service, and these are what the service must not hold or must not make.
+// Same salt, same `LABEL ‖ 0x00 ‖ p_slot` info and same `-v1` convention as
+// the persona's labels above; `labels_are_prefix_free` holds the whole
+// family apart.
+
+/// HKDF info-label for a slot's **exit** Ed25519 spend scalar (`L=64`,
+/// wide-reduce): `STAKING_SERVICE.md` STS-Q12.
+pub const ARCHIVAL_P_EXIT_SPEND_INFO: &[u8] = b"shekyl-archival-p-exit-ed25519-spend-v1";
+
+/// HKDF info-label for a slot's **exit** Ed25519 view scalar (`L=64`, wide-reduce).
+pub const ARCHIVAL_P_EXIT_VIEW_INFO: &[u8] = b"shekyl-archival-p-exit-ed25519-view-v1";
+
+/// HKDF info-label for a slot's **exit** ML-KEM-768 `d_z` (`L=64`).
+pub const ARCHIVAL_P_EXIT_KEM_INFO: &[u8] = b"shekyl-archival-p-exit-ml-kem-768-v1";
+
+/// HKDF info-label for the Ed25519 half of a slot's **control** key (`L=32`,
+/// RFC 8032 seed): `STAKING_SERVICE.md` STS-Q16.
+pub const ARCHIVAL_P_CONTROL_ED_INFO: &[u8] = b"shekyl-archival-p-control-ed25519-v1";
+
+/// HKDF info-label for the ML-DSA-65 half of a slot's **control** key (`L=32`,
+/// keygen seed).
+pub const ARCHIVAL_P_CONTROL_ML_DSA_INFO: &[u8] = b"shekyl-archival-p-control-ml-dsa-65-v1";
+
+/// HKDF info-label for the seed of a slot's **release transaction key**
+/// (`L=64`, wide-reduced by [`crate::TxKey::from_release_seed`]):
+/// `STAKING_SERVICE.md` STS-F19.
+pub const ARCHIVAL_P_RELEASE_TX_KEY_INFO: &[u8] = b"shekyl-archival-p-release-tx-key-v1";
 
 /// Single-byte separator between the info label and the little-endian `p_slot`.
 /// Frozen into the wire from genesis (`ARCHIVAL_FIREWALL_GATE6.md` §9.3).
@@ -478,6 +511,55 @@ fn build_hybrid(
     Ok((public, secret))
 }
 
+// --- payment-key assembly ----------------------------------------------------
+
+/// A spend key, a view key and an ML-KEM-768 key, with the X25519 image of
+/// the view key: what an output is paid to and scanned with.
+struct PaymentKeys {
+    spend_pk: SpendPublicKey,
+    spend_sk: SpendSecret,
+    view_pk: ViewPublicKey,
+    view_sk: ViewSecret,
+    ml_kem_ek: [u8; ML_KEM_768_EK_LEN],
+    ml_kem_dk: MlKem768DecapKey,
+    x25519_pk: [u8; 32],
+}
+
+/// Build payment keys from their three 64-byte intermediates. The one body:
+/// a persona's payment keys and a slot's exit keys are built here, so the
+/// two cannot come to differ in construction, only in label.
+fn payment_keys_from(
+    spend_wide: &Zeroizing<[u8; 64]>,
+    view_wide: &Zeroizing<[u8; 64]>,
+    kem_d_z: &Zeroizing<[u8; 64]>,
+) -> Result<PaymentKeys, CryptoError> {
+    // --- Ed25519 spend (scalar consumer) ---
+    let spend_scalar = Zeroizing::new(wide_reduce_to_scalar(spend_wide));
+    let spend_sk = SpendSecret::from_bytes(*spend_scalar.as_bytes());
+    let spend_pub = ED25519_BASEPOINT_TABLE * &*spend_scalar;
+    let spend_pk = SpendPublicKey::from_canonical_bytes(*spend_pub.compress().as_bytes());
+
+    // --- Ed25519 view (scalar consumer) ---
+    let view_scalar = Zeroizing::new(wide_reduce_to_scalar(view_wide));
+    let view_sk = ViewSecret::from_bytes(*view_scalar.as_bytes());
+    let view_pub = ED25519_BASEPOINT_TABLE * &*view_scalar;
+    let view_pk = ViewPublicKey::from_canonical_bytes(*view_pub.compress().as_bytes());
+    let x25519_pk = montgomery::ed25519_pk_to_x25519_pk(view_pk.as_canonical_bytes())?;
+
+    // --- ML-KEM-768 (SHA3-ChaCha intermediary) ---
+    let (ml_kem_ek, ml_kem_dk) = ml_kem_keypair_from_d_z(kem_d_z)?;
+
+    Ok(PaymentKeys {
+        spend_pk,
+        spend_sk,
+        view_pk,
+        view_sk,
+        ml_kem_ek,
+        ml_kem_dk,
+        x25519_pk,
+    })
+}
+
 // --- ArchivalPKeys -----------------------------------------------------------
 
 /// Every key `P` holds, rederived from `(master_seed_64, network, format, p_slot)`.
@@ -709,24 +791,20 @@ pub fn derive_archival_p_keys(
     net: Network,
     p_slot: u32,
 ) -> Result<ArchivalPKeys, CryptoError> {
-    // --- Payment keys: Ed25519 spend (scalar consumer) ---
-    let spend_wide = derive_p_spend_wide(master_seed, net, p_slot);
-    let spend_scalar = wide_reduce_to_scalar(&spend_wide);
-    let spend_sk = SpendSecret::from_bytes(*spend_scalar.as_bytes());
-    let spend_pub = ED25519_BASEPOINT_TABLE * &spend_scalar;
-    let spend_pk = SpendPublicKey::from_canonical_bytes(*spend_pub.compress().as_bytes());
-
-    // --- Payment keys: Ed25519 view (scalar consumer) ---
-    let view_wide = derive_p_view_wide(master_seed, net, p_slot);
-    let view_scalar = wide_reduce_to_scalar(&view_wide);
-    let view_sk = ViewSecret::from_bytes(*view_scalar.as_bytes());
-    let view_pub = ED25519_BASEPOINT_TABLE * &view_scalar;
-    let view_pk = ViewPublicKey::from_canonical_bytes(*view_pub.compress().as_bytes());
-    let x25519_pk = montgomery::ed25519_pk_to_x25519_pk(view_pk.as_canonical_bytes())?;
-
-    // --- Payment keys: ML-KEM-768 (SHA3-ChaCha intermediary) ---
-    let d_z = derive_p_kem_d_z(master_seed, net, p_slot);
-    let (ml_kem_ek, ml_kem_dk) = ml_kem_keypair_from_d_z(&d_z)?;
+    // --- Payment keys (scalar consumers; ML-KEM-768) ---
+    let PaymentKeys {
+        spend_pk,
+        spend_sk,
+        view_pk,
+        view_sk,
+        ml_kem_ek,
+        ml_kem_dk,
+        x25519_pk,
+    } = payment_keys_from(
+        &derive_p_spend_wide(master_seed, net, p_slot),
+        &derive_p_view_wide(master_seed, net, p_slot),
+        &derive_p_kem_d_z(master_seed, net, p_slot),
+    )?;
 
     // --- Public identity hybrid (seed consumers) ---
     let account_sign_seed = derive_p_account_sign_seed(master_seed, net, p_slot);
@@ -791,6 +869,250 @@ pub fn derive_archival_p_identity_pk(
     let ml_dsa_seed = derive_p_ml_dsa_seed(master_seed, net, p_slot);
     let (hybrid_sign_pk, _hybrid_sign_sk) = build_hybrid(&account_sign_seed, &ml_dsa_seed)?;
     Ok(hybrid_sign_pk)
+}
+
+// --- a slot's exit keys ------------------------------------------------------
+
+/// Derive a slot's intermediate under `label`, for the known-answer tests
+/// that pin the exit, control and release-key intermediates. Compiled only
+/// for this crate's tests and under the test-only `test-utils` feature, which
+/// no shipped binary enables: production takes the keys, never their seeds.
+#[cfg(any(test, feature = "test-utils"))]
+#[must_use]
+pub fn derive_slot_intermediate_for_tests<const N: usize>(
+    master_seed: &[u8; MASTER_SEED_BYTES],
+    net: Network,
+    label: &[u8],
+    p_slot: u32,
+) -> Zeroizing<[u8; N]> {
+    p_expand(master_seed, net, label, p_slot)
+}
+
+/// A slot's **exit keys**: where its release returns the bond, and where the
+/// staking service sends coins that never became one (`STAKING_SERVICE.md`
+/// STS-Q4, STS-Q12). The wallet's, and only the wallet's: the service holds
+/// the public half, [`ExitDestination`], and by its type can hold no more.
+///
+/// A spend key, a view key and an ML-KEM-768 key, built exactly as a
+/// persona's payment keys are ([`ArchivalPKeys`]), under three labels of
+/// their own. Rederived from the seed for the slot; never persisted.
+///
+/// Every secret field wipes on drop through its own type, as in
+/// [`ArchivalPKeys`]. The type is not `Clone` and has no `Debug`.
+pub struct ExitKeys {
+    /// The slot these keys belong to.
+    pub p_slot: u32,
+    /// Ed25519 spend public key.
+    pub spend_pk: SpendPublicKey,
+    /// Ed25519 spend secret scalar.
+    pub spend_sk: SpendSecret,
+    /// Ed25519 view public key.
+    pub view_pk: ViewPublicKey,
+    /// Ed25519 view secret scalar.
+    pub view_sk: ViewSecret,
+    /// ML-KEM-768 encapsulation key.
+    pub ml_kem_ek: [u8; ML_KEM_768_EK_LEN],
+    /// ML-KEM-768 decapsulation key.
+    pub ml_kem_dk: MlKem768DecapKey,
+    /// X25519 public key, `montgomery(view_pk)`.
+    pub x25519_pk: [u8; 32],
+}
+
+impl ExitKeys {
+    /// The public half: what the staking service is handed, and what an
+    /// output to these keys is built to. The only producer of
+    /// [`ExitDestination`], so its three keys are one slot's by construction.
+    #[must_use]
+    pub fn destination(&self) -> ExitDestination {
+        ExitDestination {
+            spend_pk: self.spend_pk,
+            x25519_pk: self.x25519_pk,
+            ml_kem_ek: Box::new(self.ml_kem_ek),
+        }
+    }
+}
+
+/// The public half of a slot's [`ExitKeys`]: its spend key, its X25519 key
+/// and its ML-KEM-768 encapsulation key. A holder can pay the exit keys and
+/// can spend nothing from them.
+///
+/// Fields are private and the sole producer is [`ExitKeys::destination`].
+/// `Debug` names the kind and prints no key.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ExitDestination {
+    spend_pk: SpendPublicKey,
+    x25519_pk: [u8; 32],
+    ml_kem_ek: Box<[u8; ML_KEM_768_EK_LEN]>,
+}
+
+impl ExitDestination {
+    /// The exit keys' Ed25519 spend public key.
+    #[must_use]
+    pub fn spend_pk(&self) -> &SpendPublicKey {
+        &self.spend_pk
+    }
+
+    /// The exit keys' X25519 public key, the Montgomery image of the view key.
+    #[must_use]
+    pub fn x25519_pk(&self) -> &[u8; 32] {
+        &self.x25519_pk
+    }
+
+    /// The exit keys' ML-KEM-768 encapsulation key.
+    #[must_use]
+    pub fn ml_kem_ek(&self) -> &[u8; ML_KEM_768_EK_LEN] {
+        &self.ml_kem_ek
+    }
+}
+
+impl std::fmt::Debug for ExitDestination {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ExitDestination(..)")
+    }
+}
+
+/// Derive slot `p_slot`'s [`ExitKeys`]. Deterministic across architectures;
+/// pinned by the `ARCHIVAL_EXIT_DERIVE_V1` vectors.
+///
+/// # Errors
+///
+/// As [`derive_archival_p_keys`]'s payment keys.
+pub fn derive_exit_keys(
+    master_seed: &[u8; MASTER_SEED_BYTES],
+    net: Network,
+    p_slot: u32,
+) -> Result<ExitKeys, CryptoError> {
+    let PaymentKeys {
+        spend_pk,
+        spend_sk,
+        view_pk,
+        view_sk,
+        ml_kem_ek,
+        ml_kem_dk,
+        x25519_pk,
+    } = payment_keys_from(
+        &p_expand_64(master_seed, net, ARCHIVAL_P_EXIT_SPEND_INFO, p_slot),
+        &p_expand_64(master_seed, net, ARCHIVAL_P_EXIT_VIEW_INFO, p_slot),
+        &p_expand_64(master_seed, net, ARCHIVAL_P_EXIT_KEM_INFO, p_slot),
+    )?;
+    Ok(ExitKeys {
+        p_slot,
+        spend_pk,
+        spend_sk,
+        view_pk,
+        view_sk,
+        ml_kem_ek,
+        ml_kem_dk,
+        x25519_pk,
+    })
+}
+
+// --- a slot's control key ----------------------------------------------------
+
+/// The public half of a slot's **control key** (`STAKING_SERVICE.md`
+/// STS-Q16): what the staking service is handed, to check that a message
+/// which stops a persona or ends its plan came from the seed's holder.
+///
+/// A hybrid Ed25519 + ML-DSA-65 key, the scheme of the persona's identity
+/// key. Its type is its own, so it cannot be passed where the identity key
+/// or the bond-spend key is taken, nor either of them here.
+#[derive(Clone, Debug)]
+pub struct ControlPublicKey(HybridPublicKey);
+
+impl ControlPublicKey {
+    /// The key's canonical bytes, the hybrid scheme's encoding.
+    ///
+    /// # Errors
+    ///
+    /// As [`HybridPublicKey::to_canonical_bytes`]; a derived key encodes.
+    pub fn to_canonical_bytes(&self) -> Result<Vec<u8>, CryptoError> {
+        self.0.to_canonical_bytes()
+    }
+}
+
+/// The secret half of a slot's control key. The wallet's: rederived from the
+/// seed when a stop is signed, wiped on drop, never cloned, never printed.
+///
+/// It signs nothing yet. The stop message's signing domain and preimage
+/// land with the code that signs and checks them; until then the key can be
+/// derived and pinned, and no accessor returns its bytes outside the tests.
+#[derive(Zeroize, ZeroizeOnDrop)]
+pub struct ControlSecretKey(HybridSecretKey);
+
+impl ControlSecretKey {
+    /// The key's canonical bytes, for the known-answer tests that pin them.
+    /// Compiled only for this crate's tests and under `test-utils`.
+    ///
+    /// # Errors
+    ///
+    /// As [`HybridSecretKey::to_canonical_bytes`]; a derived key encodes.
+    #[cfg(any(test, feature = "test-utils"))]
+    pub fn canonical_bytes_for_tests(&self) -> Result<Zeroizing<Vec<u8>>, CryptoError> {
+        self.0.to_canonical_bytes().map(Zeroizing::new)
+    }
+}
+
+impl std::fmt::Debug for ControlSecretKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ControlSecretKey([REDACTED])")
+    }
+}
+
+/// Derive slot `p_slot`'s control key, public and secret halves.
+///
+/// # Errors
+///
+/// As the hybrid key generation ([`derive_archival_p_keys`]).
+pub fn derive_control_key(
+    master_seed: &[u8; MASTER_SEED_BYTES],
+    net: Network,
+    p_slot: u32,
+) -> Result<(ControlPublicKey, ControlSecretKey), CryptoError> {
+    let ed_seed = p_expand_32(master_seed, net, ARCHIVAL_P_CONTROL_ED_INFO, p_slot);
+    let ml_dsa_seed = p_expand_32(master_seed, net, ARCHIVAL_P_CONTROL_ML_DSA_INFO, p_slot);
+    let (public, secret) = build_hybrid(&ed_seed, &ml_dsa_seed)?;
+    Ok((ControlPublicKey(public), ControlSecretKey(secret)))
+}
+
+// --- a slot's release transaction key ----------------------------------------
+
+/// The seed of a slot's **release transaction key** (`STAKING_SERVICE.md`
+/// STS-F19): 64 bytes under their own label. The release's two output keys
+/// follow from its transaction key, and the bond post registers them, so the
+/// key has to be one any restore can rebuild.
+///
+/// [`crate::TxKey::from_release_seed`] is the one place it becomes a key.
+/// Wiped on drop, never cloned, never printed; no accessor returns its bytes.
+pub struct ReleaseTxKeySeed(Zeroizing<[u8; 64]>);
+
+impl ReleaseTxKeySeed {
+    /// The transaction key's scalar: the 64 bytes reduced mod ℓ, so the
+    /// scalar is uniform and canonical. For
+    /// [`crate::TxKey::from_release_seed`] alone.
+    pub(crate) fn tx_key_scalar(&self) -> Zeroizing<Scalar> {
+        Zeroizing::new(wide_reduce_to_scalar(&self.0))
+    }
+}
+
+impl std::fmt::Debug for ReleaseTxKeySeed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ReleaseTxKeySeed([REDACTED])")
+    }
+}
+
+/// Derive slot `p_slot`'s release transaction key seed.
+#[must_use]
+pub fn derive_release_tx_key_seed(
+    master_seed: &[u8; MASTER_SEED_BYTES],
+    net: Network,
+    p_slot: u32,
+) -> ReleaseTxKeySeed {
+    ReleaseTxKeySeed(p_expand_64(
+        master_seed,
+        net,
+        ARCHIVAL_P_RELEASE_TX_KEY_INFO,
+        p_slot,
+    ))
 }
 
 #[cfg(test)]
