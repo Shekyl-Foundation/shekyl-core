@@ -791,9 +791,10 @@ its own status.
   §9.6.1, hard invariant 2): a test that after `ADD_ONION` with a
   supplied key Tor's data directory holds no onion key, and, where the
   platform allows, core dumps off for the service and decrypted key
-  memory locked. The second is the keystore slice's. The first needs the
-  service's Tor and a key taken from the keystore, so its test lands
-  with the service's shell (§8, slices 4 and 5).
+  memory locked. Both are the keystore slice's (§8, slice 4). The test
+  needs a Tor and no service: the Tor control client already has tests
+  that run a real Tor from a named binary
+  (`rust/shekyl-tor-control-client/src/control/actor.rs`).
 - **STS-Q8 — RULED 2026-12-23 — who reads staking state.**
 
   **RULED (Rick, 2026-12-23):** the service is the only source of staking
@@ -1072,8 +1073,8 @@ first three, which touch none of the wallet's owners.
 | 1. Exit and control derivations. Built first and handed to the DRS lane | The exit keys, the release's transaction key, the control key (STS-Q16), and the two output keys built ahead with their hash and its domain string, in `shekyl-crypto-pq`. Registry rows and pinned vectors | The crate's vectors on both architectures; the domain registry gate |
 | 2. Registered exit outputs. The DRS lane's; the chain forge lane forges Chain L after it | §7's consensus change, in its own PR after its own design round: wire, record, schema version, the release's rule, every producer, Chain L forged again | The consensus conformance suite, the forged chains, the schema snapshot gate |
 | 3. A channel server any program can take | The listener, the enrolment store and the session index out of the daemon's crate; grants as a vocabulary the server supplies. The daemon moves onto it with no change on the wire | The channel's tests and the daemon's RPC suite, unchanged |
-| 4. The keystore | One encrypted format, and a wrapping-key provider for each platform, after the three measurements of STS-Q7 | The format's vectors; a run on a host of each platform, with and without a TPM, that also shows core dumps off and decrypted key memory locked where the platform allows (STS-Q7) |
-| 5. The service's shell | The binary, its account, its install on three platforms, its stop, its runtime directory (§3), its own Tor (the wallet's Tor manager, moved here), its channel listener with three grants, the check of a signed stop (STS-Q16), and its words (STS-Q11) | The launch-recipe gate; an install, a reboot and a failed exit on a host of each platform; a test that after `ADD_ONION` with a key from the keystore Tor's data directory holds no onion key (STS-Q7) |
+| 4. The keystore | One encrypted format, and a wrapping-key provider for each platform, after the three measurements of STS-Q7 | The format's vectors; a run on a host of each platform, with and without a TPM, that also shows core dumps off and decrypted key memory locked where the platform allows; a test that after `ADD_ONION` with a key from the keystore Tor's data directory holds no onion key (STS-Q7) |
+| 5. The service's shell | The binary, its account, its install on three platforms, its stop, its runtime directory (§3), its own Tor (the wallet's Tor manager, moved here), its channel listener with three grants, the check of a signed stop (STS-Q16), and its words (STS-Q11) | The launch-recipe gate; an install, a reboot and a failed exit on a host of each platform |
 | 6. Personas in the service | The stake engine, the persona scan, the body store, the gather, the plan, the post, the claims and the release, run from the keystore. Every owed claim before the release (STS-Q14). The no-bond transfer to the exit keys, and the stop and transfer of a fully slashed persona (STS-Q15) | The stake engine's suite moved with it; the local Chain L walk through the service; a regtest that slashes a real persona |
 | 7. The wallet's side | The handoff and its record, the signed stop, the funding from the service's shard list, the check of the posted hash, the exit-key scan and the drain from the exit keys. In the same change, the wallet's own staking paths, its unit and its two options go, and so does the wallet's Tor manager: it existed so that the wallet could serve shards, and it moves to the service (Rick, 2026-12-23) | The wallet's suite; the local walk end to end with no state made by hand |
 | 8. Reading staking state | `staking_info` and the alarms over the channel, for the CLI and, in a paired change, the graphical wallet | The wallet RPC contract's tests; the graphical wallet's |
