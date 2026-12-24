@@ -1,17 +1,18 @@
 # Requester progress: the fetch client acknowledges what it reads
 
 **Status:** OPEN, Round 0 (rule 126) — PROPOSED 2026-12-24. Rick opened
-the round and gave its frame on 2026-12-24 (§0.2). `RQP-1` to `RQP-9`
+the round and gave its frame on 2026-12-24 (§0.2). `RQP-1` to `RQP-10`
 are proposed and not ruled. `RQP-Q1` to `RQP-Q5` are open. Nothing is
-built, and nothing here is measured yet: §8 lists what the pre-flight
-owes before the first production commit.
+built. One part is measured, the end of a response (§2, §3.10); §8
+lists what the pre-flight still owes before the first production
+commit.
 
 **Decision authority:** this document proposes; Rick rules.
 
 **Pinned sha:** `2d573b998f`, the tree this round's code facts were read
 at.
 
-**Identifiers:** `RQP-1…RQP-9` for the proposals and `RQP-Q1…RQP-Q5` for
+**Identifiers:** `RQP-1…RQP-10` for the proposals and `RQP-Q1…RQP-Q5` for
 the questions, a family of its own. The round changes the shard route
 (`RF-R1`), the fetch client (`SF-`) and the serving endpoint's stall
 rule (`SH-11`), and belongs to none of them alone.
@@ -78,6 +79,7 @@ mechanism, so a holder cannot tell which it is answering.
 | `RQP-7` — PROPOSED | No negotiation. The route's contract changes on one release for every node (`RQP-Q1`) | §3.7 |
 | `RQP-8` — PROPOSED | The endpoint's send-buffer rule stops carrying the stall rule, and what happens to it is decided on measurements (`RQP-Q5`) | §3.8 |
 | `RQP-9` — PROPOSED | Windows serving resumes when this is built and `SH-14` is verified | §3.9 |
+| `RQP-10` — PROPOSED | The holder ends the stream only after it has read every acknowledgement the response owes, and the client sends nothing after the last | §3.10 |
 
 ---
 
@@ -147,6 +149,15 @@ Measured, and recorded elsewhere:
 - Honest fetches on the testnet as slow as 8.9 KB/s, and whole shards
   served in 412 s and 423 s
   ([`SHARD_VIEW_FETCH.md`](SHARD_VIEW_FETCH.md), `SV-D11`'s kept data).
+
+- What a byte the requester sends after the holder has ended the
+  stream does to the response, through the pinned Tor on Linux
+  ([`serve_target_close_20261224.md`](../benchmarks/serve_target_close_20261224.md)):
+  with 262,144 bytes of a 1 MiB body still unread, the requester lost
+  the end of it in 10 requests of 10, over TCP and over the Unix socket,
+  even with the holder reading on; with the stream kept open until the
+  holder had read that byte, it lost nothing, 10 of 10. With 4,096
+  bytes unread nothing was lost either way. §3.10 is built on it.
 
 Not measured, and owed before this round's figures can be trusted (§8):
 
@@ -239,7 +250,10 @@ stops it if none is.
 
 - **The tail.** After the last whole step is acknowledged, less than a
   step remains, nothing is owed, and the clock does not run. The
-  endpoint finishes writing and closes as it does today.
+  endpoint finishes writing. It ends the stream only once every
+  acknowledgement the response owes has been read (§3.10), which this
+  same clock bounds: an owed acknowledgement that does not arrive in
+  30 s ends the connection as it would mid-body.
 - **A write that finds no room, while an acknowledgement is owed,** is
   covered by the rule above: bytes that do not move are bytes not
   acknowledged.
@@ -346,11 +360,14 @@ What happens when they meet:
 | | Holder without this round | Holder with it |
 | --- | --- | --- |
 | **Client without** | today | every response longer than the window stops at 512 KiB and is ended 30 s later. Every shard is longer than that. No fetch succeeds |
-| **Client with** | works: the holder never reads the acknowledgements and discards them at close | the round |
+| **Client with** | loses the end of every response it has not read when the holder ends the stream: the holder writes the whole body at once and ends it, and the client's next acknowledgement, sent after that end, costs it what it had not read (§3.10, measured) | the round |
 
-So a new client is safe against any holder, and a new holder serves
-only new clients. The proposal is that the client and the endpoint
-change in one release and every node takes it, a coordinated upgrade
+So neither half works against the other: a new holder serves only new
+clients, and a new client loses the end of each response it fetches
+from an old holder. That is measured for the late acknowledgement, not
+run as the two programs (§8 item 6).
+
+The proposal is that the client and the endpoint change in one release and every node takes it, a coordinated upgrade
 under rule 175, and that
 [`ARCHIVAL_SERVING_ROUTE.md`](ARCHIVAL_SERVING_ROUTE.md) records it as
 the route's named reopening. `RQP-Q1` asks whether that is acceptable
@@ -377,6 +394,44 @@ reports, and the slowest-pace test can be written for Windows as it is
 for the Unix socket. `SH-14`, who may connect to the Windows serve
 port, is separate and must also be verified
 (`SERVE_TARGET_SOCKET.md` §4.2). Windows serving resumes on both.
+
+### 3.10 `RQP-10` — PROPOSED: the holder ends the stream after the last acknowledgement
+
+A response of `n` whole steps owes `n` acknowledgements. The client
+sends exactly those, as it reads, and nothing after the last: a part
+step at the end is never acknowledged (§3.2). The holder writes the
+body, then reads until it has all `n`, and only then ends the stream,
+through the drain as today. A response shorter than one step owes none
+and ends as soon as it is written.
+
+**Why.** Measured through the pinned Tor
+([`serve_target_close_20261224.md`](../benchmarks/serve_target_close_20261224.md)):
+a byte the requester sends after the holder has ended the stream costs
+the requester the part of the body it had not yet read. The requester's
+own Tor, on the stream's end, stops reading the requester's connection
+and closes it once its buffer has gone into the kernel; closed with the
+requester's byte unread, that socket is reset and the kernel drops what
+it still held. With 262,144 bytes unread the requester got about
+915,000 of 1,048,576, in 10 requests of 10. Reading on at the holder
+after the end did not help. Keeping the stream open until the holder had
+read the byte saved every body, 10 of 10, over TCP and over the Unix
+socket.
+
+**What it bounds.** Nothing new. The wait for the last acknowledgements
+is the owed-acknowledgement clock of §3.4: 30 s for each, and 600 s for
+the whole response. A requester that withholds its last acknowledgement
+holds the slot for 30 s after the body is written, as one that stops
+reading does, and loses only its own tail.
+
+**What it costs the holder.** The slot is held while the last steps
+travel to the requester and the acknowledgements travel back, instead of
+being freed when the last byte enters the kernel. With a 512 KiB window
+that is at most eight steps in flight.
+
+**It also keeps the holder's close clean.** The holder never closes with
+an acknowledgement unread, which is the other loss the record shows: a
+connection closed with unread bytes resets its far end, the service's
+Tor, which then drops what it had not yet put into a cell.
 
 ---
 
@@ -457,7 +512,7 @@ measurements: it would cut honest slow holders. That stands.
 | --- | --- | --- | --- |
 | A cumulative byte count in each acknowledgement | NOT PROPOSED (`RQP-Q2`) | the same fact with a field to bound, a direction to check and a width to choose | the step needs to vary within one response |
 | Acknowledging at the transaction, where the client has checked the bytes | NOT PROPOSED | the acknowledgement would then wait on the check and on the sink by design, and a transaction can be larger than a step, so the step would no longer bound the wait | the frame is changed to acknowledge verified bytes |
-| Clients acknowledge one release before holders enforce | NOT PROPOSED (`RQP-Q1`) | it works on the table in §3.7, since a holder that does not read acknowledgements discards them; it costs a release in which the fault this round fixes is still there, and Windows serving stays held through it | a single release every node takes is not acceptable |
+| Clients acknowledge one release before holders enforce | REJECTED | measured not to work: a client that acknowledges, against a holder that ends the stream when the body is written, loses the end of each response it has not read (§3.7, §3.10) | never, while the stream's end is Tor's |
 | A response header that announces the window | REJECTED | the client refuses unknown response headers, and the header set is a fingerprint | never, while the header set is closed |
 | A request header that asks for the new contract | REJECTED | the endpoint ignores unknown request headers, so an old holder would not refuse it; and it marks the request | `RQP-Q1` chooses a second contract by another means |
 | A deadline fixed at admission, as the link layer's | REJECTED (`SV-D11`) | cuts honest slow holders on the measurements kept there | the slowest honest fetch is shown to be far above the floor |
@@ -501,16 +556,21 @@ Each item is run and recorded before the first production commit
    the record shows whether the window or Tor's own flow control is the
    bound at each pace. The Tor lane expects the window to bind at slow
    paces.
-6. **A new client against today's endpoint.** §3.7 says it works. That
-   is read from the code, not run: run it, the response's last bytes and
-   the 600 s path included.
-7. **The self-probe.** The persona's own reachability probe is a
+6. **A new client against today's endpoint.** §3.7 now says it loses
+   the end of the response, from the close probe's late-byte rows, which
+   used a Python server and client. Run the two programs against each
+   other and confirm it, at the floor pace and at full speed.
+7. **The end of a response, on macOS.** The close probe's runs through
+   Tor are on Linux only; the macOS run is being made. Windows, where a
+   reset may also drop bytes Tor delivered to the requester, comes with
+   Windows serving.
+8. **The self-probe.** The persona's own reachability probe is a
    request on this route; confirm its response is shorter than one step,
    so it owes no acknowledgement.
-8. **The route's freeze.** `ARCHIVAL_SERVING_ROUTE.md`'s freeze clock is
+9. **The route's freeze.** `ARCHIVAL_SERVING_ROUTE.md`'s freeze clock is
    read against the tree as it stands, and the reopening is written
    there.
-9. **The tests that pin today's bytes.** The list of tests that fix the
+10. **The tests that pin today's bytes.** The list of tests that fix the
    client's bytes and the endpoint's reading, each marked as kept,
    extended or replaced.
 

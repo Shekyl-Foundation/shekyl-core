@@ -204,7 +204,12 @@ port mapping for port 80 which is unsupported on this platform. Ignoring
 it.", the listener sees no connection, and the fetch fails (§4.2). On
 that build the `250` means the line parsed, and nothing more.
 
-Not measured: FreeBSD; and a real Tor as the slow peer on any system.
+On FreeBSD the same probe gave 0.9 s over the Unix socket, with every
+refill the sender's own 65,536 bytes, and 5.2 s over TCP loopback
+([`serve_target_close_20261224.md`](../benchmarks/serve_target_close_20261224.md)).
+
+Not measured: a real Tor as the slow peer on any system; and any Tor on
+FreeBSD, which has no pinned one (§10).
 
 ---
 
@@ -275,9 +280,9 @@ accepts a quoted target was not tested, and nothing here depends on it.
 
 **The endpoint's handlers.** `read_head` becomes generic over
 `AsyncRead`, as `write_bounded` already is over `AsyncWrite`.
-`close_gracefully` stays on `TcpStream`: its drain exists for a TCP
-reset (§5.3), and the Unix connection shuts its write half down and
-drops until the pre-flight says the drain is owed there too.
+`close_gracefully` is written over the connection's type too: the
+pre-flight measured that a Unix connection closed without the drain
+loses the end of the response behind Tor (§5.3).
 `shekyl-p-serve/src/serve.rs` is 1,230 lines. The bind, `ServeTarget`,
 and the send buffer set on each accepted socket (§5.2) go in a new
 `listen` module beside it. The HTTP exchange stays in `serve.rs`.
@@ -665,17 +670,23 @@ applies where the target is a Unix socket and is deleted there.
   is gone on the measured systems: the sender was refilled by exactly its
   own buffer, 131,072 and 65,536. The bound tightens; the tests that pin
   it are restated with two terms on Unix.
-- **`close_gracefully`'s drain.** It exists because a TCP socket dropped
-  with unread bytes sends a reset that discards the response still
-  queued, and it stays a function of `TcpStream`. What a Unix stream
-  socket's peer sees when the socket is closed with unread bytes has
-  not been measured here on any system, and it decides how Tor ends the
-  requester's stream. Until that measurement, the Unix connection shuts
-  its write half down and drops: the TCP drain is not parameterized
-  onto a socket it was not written for. The build's pre-flight measures
-  the close on Linux, macOS and FreeBSD and records the result beside
-  the constant. A Unix peer that loses the response is what would put
-  the drain on that path too.
+- **`close_gracefully`'s drain is owed on the Unix path too.** It
+  exists because a TCP socket dropped with unread bytes sends a reset
+  that discards the response still queued. Measured on Linux
+  ([`serve_target_close_20261224.md`](../benchmarks/serve_target_close_20261224.md)):
+  a Unix stream socket closed with unread bytes delivers every byte to
+  its far end and then a reset, and the far end is Tor, which drops what
+  it has not yet sent on when its read fails. Through the pinned Tor the
+  requester lost the end of the response in 10 requests of 10 for a
+  1,120-byte body and in 5 of 10 for 1 MiB. Shutting the write half down
+  and dropping, which this section proposed for the Unix connection
+  until the measurement, loses it the same way (10 of 10 and 7 of 10).
+  With the drain every body was whole, 10 of 10 in each case. So
+  `close_gracefully` is written over the connection's type and runs on
+  both. A requester that sends nothing after its request, as the fetch
+  client does, lost nothing under any close. On FreeBSD, with the two
+  ends alone, the far end of such a close reads to a plain end and
+  nothing is lost; macOS is not measured yet.
 - **"Closed with no HTTP bytes."** An incomplete head and an arrival
   over capacity are closed with nothing written. Unchanged: it is the
   endpoint's own behaviour and uses no TCP call.
@@ -809,21 +820,39 @@ All ruled by Rick on 2026-12-23, on the pull request.
      user account, and it holds; the service account's run is owed
      (§4.2);
    - FreeBSD: the room probe over a Unix socket, and the pinned Tor
-     carrying a fetch to a Unix-socket target. `SH-4` names FreeBSD on
-     the strength of Linux and macOS alone until then;
+     carrying a fetch to a Unix-socket target. The room probe ran
+     2026-12-24 and holds (§2). The Tor half cannot run as written:
+     no Tor is pinned for FreeBSD (`TOR_BUNDLE_DISTRIBUTION.md`,
+     `TB-5`: the operator installs the package's Tor and attaches it),
+     and the estate's host has none installed. So `SH-4` still names
+     FreeBSD on the strength of Linux and macOS for the Tor half, and
+     `SH-10`, which admits only the Tor the host launched, has no
+     FreeBSD form. Both go to Rick before FreeBSD serves;
    - what a Unix socket's peer sees on a close with unread bytes, on
-     Linux, macOS and FreeBSD (§5.3);
-   - the wallet-contract codes for §4.6;
+     Linux, macOS and FreeBSD (§5.3). Run 2026-12-24 on Linux, through
+     the pinned Tor, and on FreeBSD with the two ends alone; the drain
+     is owed on the Unix path. macOS is owed;
+   - the wallet-contract codes for §4.6. Read 2026-12-24: no start
+     failure has a wallet code. The wallet's serving task turns a
+     refused bind into the operator alarm for a failing serve-set
+     refresh, which a socket's failures are not: they are the operator's
+     to fix (a directory that is not the account's alone, a live socket,
+     a path too long). The cutover gives the serve target's start its
+     own alarm, carrying the variant of §4.6, as a Tor instance that
+     does not start has one. That is a change to the wallet contract and
+     has a GUI half;
    - the service directories named in `STAKING_SERVICE.md` and held to
-     §4.3's bound and its characters.
+     §4.3's bound and its characters. Read 2026-12-24: that document
+     names none yet. Its lane has the bound, a directory of 60 bytes or
+     less, and the characters, and names them in its own pull request.
 3. One pull request for the cutover, because the producer and its callers
    move together: `ServeTarget` and the Unix listener in `shekyl-p-serve`'s
    new `listen` module; `PortLinePath` beside the renderer; `Owner::forward`
    and `send_add`; `read_head` over `AsyncRead`; the host's three start
    variants (§4.6); every caller of the endpoint's address (below); the
    tests of §5.4; invariant 4's comments reworded for the new target.
-   `close_gracefully` stays on `TcpStream` unless step 2's close
-   measurement puts the drain on the Unix path. `OnionPort::loopback` and
+   `close_gracefully` over the connection's type, so that the Unix
+   connection drains as the TCP one does (§5.3). `OnionPort::loopback` and
    `TargetNotLoopback` stay for a TCP onion.
 
 **Callers of the endpoint's address**, all of which change in step 3:
