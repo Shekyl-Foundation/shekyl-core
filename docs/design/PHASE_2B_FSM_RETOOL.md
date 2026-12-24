@@ -775,13 +775,14 @@ horizons; nothing is added now. On the production path an add-epoch equals its
 deletion: the type does not enforce the equality, and the slash log still reads
 the stored field.
 
-### Pin 8 — kind: `ShardSetCompact` only; demoted foundation reinstates as a normal market record
+### Pin 8 — kind: `ShardSetCompact` only; a demoted foundation record does not reinstate (ABS-D1, 2026-12-16)
 
 The vin's holdings kind must be `ShardSetCompact`; a `CompleteTree` record at `Reinstate` verify
 is unrepresentable (demotion flips the kind atomically with the interval append) — belt-reject
-anyway. A demoted-then-reinstated foundation record enters the market as a **normal compact
-participant by construction** (`FOUNDATION_EXCLUDED_FROM_MARKET` keys on the current
-`CompleteTree` kind) — reinstatement is into the normal market. Re-promotion to `CompleteTree`
+anyway. Demotion leaves an **empty** compact record and burns the whole tree bond
+([`ARCHIVAL_BOND_SIZING.md`](ARCHIVAL_BOND_SIZING.md) ABS-D1), and `Reinstate` restates the
+record's holdings, so an empty record has nothing to reinstate (`ShardSetCompactEmpty`, under the
+2026-09-20 immutable-bond ruling). Serving again is a fresh bond under a new persona. Re-promotion to `CompleteTree`
 is **rejected now** (rule 21): it would be a separate deliberate consensus act, not a `Reinstate`
 side-effect; reopen only against a real re-promotion need.
 

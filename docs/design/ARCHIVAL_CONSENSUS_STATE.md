@@ -199,12 +199,14 @@ post-slash reinstatement); good-standing is an **interval set**, not a monotone 
 > **Corrected 2026-08-16 (F-2, [`COMPLETETREE_ACTIVATION.md`](COMPLETETREE_ACTIVATION.md)).**
 > This line previously read "CompleteTree resume", which names a transition
 > the code does not have. The coded ladder: a slash on a `CompleteTree`
-> record **demotes** it — kind flips to `ShardSetCompact` and holdings are
-> cleared atomically — so what Re-bond reinstates is a **market**
-> participant, never the foundation posture. Returning to `CompleteTree`
-> requires a **fresh `CompleteTree` bond under a new persona** (`RecordExists`
-> blocks the slashed slot). Re-bond remains first-class here; only the
-> "CompleteTree resumes as CompleteTree" reading was drift.
+> record **demotes** it — kind flips to `ShardSetCompact`, holdings are
+> cleared atomically and the whole tree bond burns
+> ([`ARCHIVAL_BOND_SIZING.md`](ARCHIVAL_BOND_SIZING.md) ABS-D1) — so nothing
+> reinstates it: `Reinstate` restates holdings, and an empty record has none
+> (`ShardSetCompactEmpty`). Serving again, as a `CompleteTree` or in the
+> market, requires a **fresh bond under a new persona** (`RecordExists`
+> blocks the slashed slot). Re-bond remains first-class for a compact
+> record's partial slash.
 
 Example:
 good in `[0,10]`, slashed at `11`, re-bonded at `20` — `good_through(25)` must be true
