@@ -240,12 +240,6 @@ impl Engine<SoloSigner> {
             file.effective_skip_to_height(),
             file.effective_refresh_from_block_height(),
         );
-        // §6 step 3(a): derive the merge-path view-secret projection from the
-        // owned blob *while it is still borrowable* — before `KeyActor::spawn`
-        // consumes it below. This is the (6-i) construction-time projection;
-        // the full blob then lives only in the actor.
-        let merge_view_secret =
-            crate::engine::key_actor::HandleDerivationViewSecret::from_keys(keys.keys());
         let refresh = std::sync::Arc::new(if bond_watch_enabled {
             crate::engine::local_refresh::LocalRefresh::with_bond_watch(
                 view_material,
@@ -270,8 +264,6 @@ impl Engine<SoloSigner> {
         // through the actor's message protocol (§4.1–4.2). The spawn requires an
         // ambient runtime (`KeyEngineHandle::spawn` asserts `Handle::try_current`;
         // §4.2 require-ambient disposition — no engine-owned nested runtime).
-        // `merge_view_secret` was derived above (step 3(a)) before this
-        // consuming spawn.
         let key = crate::engine::key_actor::KeyEngineHandle::spawn(keys);
 
         // CT-5a commit 2: open the FCMP++ curve-tree store *beside the wallet
@@ -408,7 +400,6 @@ impl Engine<SoloSigner> {
             state_wrap_key,
             key,
             curve_tree,
-            merge_view_secret,
             ledger,
             pending: std::sync::Arc::new(pending),
             submit_driver,

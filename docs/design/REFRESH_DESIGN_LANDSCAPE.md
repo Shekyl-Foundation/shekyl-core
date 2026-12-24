@@ -120,8 +120,9 @@ landscape:
   hybrid shared secret that feeds the HKDF chain deriving
   output-secret material.
 
-The split is implementation orchestration hidden behind PR 3's
-workflow-shape `try_claim_output` boundary — PR 4 does not
+The split is implementation orchestration inside the scanner's claim
+(PR 3's workflow-shape `try_claim_output` carried it too, until it was
+deleted with `OW-F6`, 2026-12-24) — PR 4 does not
 re-litigate it; PR 4's α-disposition inherits the two-step
 pattern unchanged. The performance property (~1/256 of outputs
 proceed past the cheap classical step) is the load-bearing reason

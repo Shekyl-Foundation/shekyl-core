@@ -27,8 +27,12 @@
 //! # Workflow-shape, not primitive-shape
 //!
 //! The trait surface exposes actor-message granularity operations
-//! (`try_claim_output`, `sign_transaction`) rather than primitive-grain
-//! operations (raw ECDH, raw decap, per-message signing). Cryptographic
+//! (`sign_transaction`) rather than primitive-grain operations (raw ECDH,
+//! raw decap, per-message signing). The key owner's other workflows are
+//! messages of its own, reached through
+//! [`KeyEngineHandle`](super::super::key_actor::KeyEngineHandle): the
+//! proofs, the message signature, and the handles of a scan batch's
+//! detected outputs ([`OutputPositions`]). Cryptographic
 //! intermediates — including hybrid types from `shekyl-crypto-pq`
 //! ([`HybridCiphertext`], `HybridSharedSecret`, etc.) — never cross the
 //! trait boundary; they live transiently inside the implementor's stack
@@ -78,18 +82,7 @@ use shekyl_units::AtomicUnits;
 use zeroize::{ZeroizeOnDrop, Zeroizing};
 
 use crate::engine::error::KeyEngineError;
-use shekyl_types::{BlockHash, TxHash};
-
-// --- Constants -------------------------------------------------------------
-
-/// View-tag width in bytes, pinned per
-/// `STAGE_1_PR_3_KEY_ENGINE.md` §3.3 Sub-bundle A's
-/// `VIEW_TAG_BYTES` row (A4 disposition Round 3 §3.1.4).
-///
-/// 1 byte matches `shekyl_crypto_pq::derivation::derive_view_tag_prefilter`'s
-/// `u8` return type (FA-6 ML-KEM-keyed pre-filter). A future widening migration
-/// would bump this constant and `HKDF_SALT_VIEW_TAG_PREFILTER`'s `-v1` together.
-pub(crate) const VIEW_TAG_BYTES: usize = 1;
+use shekyl_types::{BlockHash, OutputIndexInTx, TxHash};
 
 // --- Trait-surface message shapes (§3.3 Sub-bundle B) ----------------------
 
@@ -151,159 +144,51 @@ impl AccountPublicAddress {
     }
 }
 
-/// View tag bytes from a hybrid ciphertext.
-///
-/// Newtype around `[u8; VIEW_TAG_BYTES]`. The view tag's purpose at the
-/// `KeyEngine` boundary is to type-distinguish view-tag bytes from
-/// arbitrary 1-byte fields in the surrounding types. `[u8; N]` shape
-/// rather than a typed hash output is intentional — view tags are
-/// short publicly-comparable bytestrings, not opaque hashes that need
-/// verification machinery.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct ViewTag(pub(crate) [u8; VIEW_TAG_BYTES]);
+// --- Output positions (the handles of a scan batch) --------------------------
 
-/// Input to [`KeyEngine::try_claim_output`].
+/// The most output positions one [`OutputPositions`] batch carries, and so
+/// the most handles the key owner derives in one step
+/// ([`KeyEngineHandle::output_handles`](super::super::key_actor::KeyEngineHandle::output_handles)).
 ///
-/// Bundles the per-output detection context the scanner extracts from a
-/// single on-chain output. The fields group into four cohorts; the
-/// implementor consumes each cohort by routing it to a specific
-/// cryptographic primitive.
-///
-/// All fields are public on-chain data (or per-output public encodings
-/// thereof); none impose a `Zeroize` discipline on the receiver.
-#[derive(Clone, Debug)]
-#[non_exhaustive]
-pub(crate) struct OutputDetectionInput {
-    // --- Cryptographic inputs to `scan_output_recover` ---------------------
-    /// The hybrid ciphertext (X25519 ephemeral + ML-KEM ciphertext).
-    pub ciphertext: HybridCiphertext,
-    /// The output's public key `O` (32-byte compressed Edwards point).
-    /// Consumed by `scan_output_recover` for the `B' = O - ho*G - y*T`
-    /// recovered-spend-key computation.
-    pub output_key: [u8; 32],
-    /// The Pedersen commitment `C` (32-byte compressed Edwards point).
-    /// Consumed by `scan_output_recover` for `C == z*G + amount*H`
-    /// commitment verification.
-    pub commitment: [u8; 32],
+/// A scan batch is at most
+/// [`SCAN_CHUNK_BLOCKS`](crate::engine::sync::SCAN_CHUNK_BLOCKS) blocks, and
+/// the outputs in it that are this wallet's are almost always a handful, so
+/// a scan batch is one message. The count is not the wallet's to bound,
+/// though: it is read from blocks the node sent, and anyone can pay an
+/// address. A batch that found more is cut into parts of this size
+/// ([`OutputPositions::parts`]), so the key owner's longest handle step is
+/// this many derivations whatever a block holds. Filling one part takes 256
+/// transactions of the widest shape (`shekyl_scanner`'s `MAX_OUTPUTS`, 16),
+/// every output of each paid to this wallet, inside one scan batch.
+pub(crate) const MAX_OUTPUT_POSITIONS: usize = 4_096;
 
-    // --- Pre-filter optimization ------------------------------------------
-    /// The view tag, used by `try_claim_output`'s impl for the X25519
-    /// pre-filter check.
-    pub view_tag: ViewTag,
+/// Where one detected output sits on chain: its transaction, and its index
+/// in that transaction. Public.
+pub(crate) type OutputPosition = (TxHash, OutputIndexInTx);
 
-    // --- On-chain context for amount recovery and per-output identity ----
-    /// Encrypted amount bytes (8-byte XOR-encrypted little-endian u64).
-    pub enc_amount: [u8; 8],
-    /// Amount-tag byte from the on-chain encrypted-amounts proof; used
-    /// by `scan_output_recover` to validate amount integrity.
-    pub amount_tag_on_chain: u8,
-    /// Encrypted label bytes (8-byte XOR-encrypted plaintext).
-    pub enc_label: [u8; 8],
-    /// Label-tag byte from the on-chain encrypted-labels proof.
-    pub label_tag_on_chain: u8,
-    /// The output's index within its containing transaction. Used for
-    /// HKDF context binding inside `try_claim_output`'s impl and as
-    /// part of the `OutputHandle` derivation context.
-    pub output_index: u64,
+/// The positions of detected outputs whose handles the key owner derives in
+/// one step: at most [`MAX_OUTPUT_POSITIONS`] of them, in the caller's
+/// order.
+///
+/// Built only by [`Self::parts`], so no batch over the bound exists. The
+/// positions are public on-chain data; nothing secret crosses the mailbox
+/// in either direction (a handle names an output without revealing the key
+/// it was derived under).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct OutputPositions(Vec<OutputPosition>);
 
-    // --- Transaction-level context for OutputHandle derivation -----------
-    /// The containing transaction's hash, consumed by
-    /// [`shekyl_crypto_pq::handle::derive_output_handle`] alongside the
-    /// view secret and `output_index` to produce the deterministic
-    /// 16-byte handle.
-    pub tx_hash: TxHash,
-}
+impl OutputPositions {
+    /// `positions` as batches of at most [`MAX_OUTPUT_POSITIONS`], in
+    /// order: none for no positions, one for a usual scan batch.
+    pub(crate) fn parts(positions: &[OutputPosition]) -> impl Iterator<Item = Self> + '_ {
+        positions
+            .chunks(MAX_OUTPUT_POSITIONS)
+            .map(|part| Self(part.to_vec()))
+    }
 
-/// Result of a [`KeyEngine::try_claim_output`] call.
-///
-/// `Mine` carries the secret-bearing [`OutputClaim`] payload (see its
-/// docs); `NotMine` carries no data. Most outputs are `NotMine` in real
-/// scanning; the X25519 pre-filter rejects them cheaply inside
-/// `try_claim_output`'s impl without entering the handle-table insertion
-/// path. As the actor reply type, dropping a `Mine` value runs
-/// [`OutputClaim`]'s wipe-on-drop — including the channel-internal drop
-/// when a cancelled `ask` discards the un-taken reply.
-#[derive(Clone, Debug)]
-#[non_exhaustive]
-// Code in flight, and a different gate from `KeyEngine` on purpose.
-// Tests read `Mine`'s payload. The key-dispatch bench constructs this
-// reply and matches `Mine(_)`, which on a `pub(crate)` enum does not
-// read tuple field 0, so `dead_code` still fires there and this
-// expectation stays fulfilled. `KeyEngine` is called by that bench, so
-// its expectation is off under `bench-internals`. A caller that reads
-// the payload makes this expectation unfulfilled.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "docs/FOLLOWUPS.md row \"The claim reroute through the key owner has no \
-                  production caller\": the ownership round's prepared-scan-batches package \
-                  wires try_claim_output in, or deletes it"
-    )
-)]
-pub(crate) enum OutputClaimResult {
-    Mine(OutputClaim),
-    NotMine,
-}
-
-/// Structured claim payload from a successful output detection.
-///
-/// # Secret-bearing; wipes on drop because it travels the actor channel
-///
-/// Stage 2 serves `try_claim_output` from the [`KeyActor`] mailbox, so
-/// this reply is moved through kameo's bounded request mailbox and its
-/// oneshot reply channel — allocations this crate neither owns nor
-/// zeroizes. A copy left in a freed channel buffer (e.g. when an `ask`
-/// future is cancelled after the actor computed the reply but before the
-/// caller takes it) is a leak unless the value wipes on drop. The type is
-/// therefore `#[derive(ZeroizeOnDrop)]`: every field wipes when the value
-/// drops, including the channel-internal drop the in-process call never
-/// had.
-///
-/// The per-output *spending* secrets (the secret-key derivative `x`, the
-/// amount-blinding factor, HKDF intermediates) do **not** live here — they
-/// stay inside the implementor's workflow-internal handle table keyed by
-/// `handle`. The fields that are here span two secrecy classes, both
-/// wiped:
-/// - **Secret:** `amount_atomic_units` — the decrypted cleartext amount.
-///   This reverses the pre-Stage-2 disposition that classified the amount
-///   as non-secret balance-display data; the decrypted amount is a secret.
-/// - **Privacy-linkable:** `handle` and `key_image` — per-output
-///   identifiers that fingerprint the wallet if they linger in freed
-///   memory, even though `key_image` becomes public on-chain after spend.
-///
-/// [`KeyActor`]: super::super::key_actor::KeyActor
-#[derive(Clone, ZeroizeOnDrop)]
-#[non_exhaustive]
-pub(crate) struct OutputClaim {
-    /// Opaque reference to the per-output spending capability.
-    /// Stored by the orchestrator against the claimed output's
-    /// long-lived record; passed back into `sign_transaction` via
-    /// [`TxInputSigningContext::handle`] at spend time. See
-    /// [`OutputHandle`] for the unforgeability and privacy
-    /// considerations.
-    pub handle: OutputHandle,
-    /// The output's key image. Public on-chain after spend; a per-output
-    /// privacy fingerprint before then.
-    pub key_image: KeyImage,
-    /// The decrypted output amount (atomic units). **Secret** — wiped on
-    /// drop with the rest of the claim. The orchestrator reads it for
-    /// balance presentation and transaction-build amount accounting while
-    /// the claim is held.
-    pub amount_atomic_units: AtomicUnits,
-}
-
-// CLIPPY: `amount_atomic_units` is redacted (it is the decrypted cleartext
-// amount, a secret); `handle` and `key_image` render through their own
-// truncated `Debug`. All fields appear, so `missing_fields_in_debug` does
-// not apply.
-impl std::fmt::Debug for OutputClaim {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("OutputClaim")
-            .field("handle", &self.handle)
-            .field("key_image", &self.key_image)
-            .field("amount_atomic_units", &"[REDACTED]")
-            .finish()
+    /// The positions, in the caller's order.
+    pub(crate) fn as_slice(&self) -> &[OutputPosition] {
+        &self.0
     }
 }
 
@@ -312,8 +197,8 @@ impl std::fmt::Debug for OutputClaim {
 /// Per-input signing context for [`KeyEngine::sign_transaction`].
 ///
 /// References the per-output spending capability via [`Self::handle`]
-/// — the opaque handle returned by an earlier
-/// [`KeyEngine::try_claim_output`] call — and supplies the public
+/// — the opaque handle the merge wrote on the output's row
+/// ([`OutputPositions`]) — and supplies the public
 /// on-chain hybrid ciphertext + output position the implementor needs
 /// to reconstruct the per-input secret material from
 /// engine-internal spend-secret state. **The exact field shape is
@@ -666,9 +551,9 @@ pub(crate) struct TxInputSignature {
 /// material. Per the §1.3 inlining-for-audit rationale, every key
 /// operation should inline into one audited compilation unit. The
 /// trait surface is workflow-shape: it exposes actor-message
-/// granularity operations ([`Self::try_claim_output`],
-/// [`Self::sign_transaction`]) rather than primitive-grain
-/// operations (raw ECDH, raw decap, per-message signing).
+/// granularity operations ([`Self::sign_transaction`]) rather than
+/// primitive-grain operations (raw ECDH, raw decap, per-message
+/// signing).
 /// Cryptographic intermediates — including hybrid types from
 /// `shekyl-crypto-pq` — never cross the trait boundary; they live
 /// transiently inside the implementor's stack frame, zeroized on
@@ -694,15 +579,6 @@ pub(crate) struct TxInputSignature {
 /// accrete from the implementor's actual failure modes during M3a
 /// Commit 4's `LocalKeys` work. The bound is the named landing pad
 /// for additive variants per §8.2.
-#[cfg_attr(
-    not(any(test, feature = "bench-internals")),
-    expect(
-        dead_code,
-        reason = "docs/FOLLOWUPS.md row \"The claim reroute through the key owner has no \
-                  production caller\": the ownership round's prepared-scan-batches package \
-                  wires try_claim_output in, or deletes it"
-    )
-)]
 pub(crate) trait KeyEngine: Send + Sync + 'static {
     /// Implementor-specific error. Convertible into
     /// [`KeyEngineError`] so [`Engine<S>`](super::super::Engine)
@@ -734,72 +610,6 @@ pub(crate) trait KeyEngine: Send + Sync + 'static {
     /// lock.
     fn account_public_address(&self) -> &AccountPublicAddress;
 
-    /// Workflow: try to claim an on-chain output for this wallet.
-    ///
-    /// Bundles X25519 view-tag pre-filter + hybrid decap + HKDF
-    /// chain + key-image computation + handle-table insertion behind
-    /// a single trait boundary. The [`OutputDetectionInput`] carries
-    /// the per-output detection context (hybrid ciphertext, view
-    /// tag, output index) sourced from the scanner's per-output
-    /// extraction.
-    ///
-    /// On a successful detection, the implementor inserts the
-    /// per-output spending material (secret-key derivative,
-    /// amount-blinding factor, any HKDF-derived intermediates needed
-    /// for spend construction) into its workflow-internal handle
-    /// table and returns
-    /// `OutputClaimResult::Mine(OutputClaim { handle, key_image,
-    /// amount_atomic_units })`. On a rejected detection (X25519
-    /// pre-filter mismatch, or post-decap validity check failure),
-    /// returns `OutputClaimResult::NotMine`. Most outputs are
-    /// `NotMine` in real scanning; the X25519 pre-filter rejects
-    /// them cheaply without entering the handle-table insertion
-    /// path.
-    ///
-    /// # No secret material crosses the trait boundary
-    ///
-    /// The X25519 raw shared secret (32 bytes), the 64-byte hybrid
-    /// shared secret, HKDF intermediate keying material, the
-    /// per-output secret-key derivative, and the amount-blinding
-    /// factor all stay inside this method's stack frame or inside
-    /// the implementor's handle table; none cross the trait
-    /// boundary. The [`OutputClaim`] returned to the orchestrator
-    /// carries only an opaque [`OutputHandle`] reference plus
-    /// non-secret on-chain metadata
-    /// ([`OutputClaim::key_image`],
-    /// [`OutputClaim::amount_atomic_units`]). This is the
-    /// load-bearing security property the handle-indirected
-    /// workflow shape delivers.
-    ///
-    /// # Cancellation
-    ///
-    /// Class **b** (potentially side-effecting via handle-table
-    /// insertion). Awaitable for future-async implementor
-    /// flexibility; the M3a Stage 1 implementor `LocalKeys`
-    /// completes synchronously inside the future.
-    ///
-    /// # Idempotency
-    ///
-    /// **Conditionally.** A `NotMine` result is fully idempotent.
-    /// A `Mine` result inserts into the handle table; a re-call on
-    /// the same `OutputDetectionInput` either re-binds the same
-    /// `OutputHandle` (deterministic-handle pathway, M3b+) or
-    /// returns a fresh handle on each call (counter-based pathway,
-    /// not adopted). The deterministic-handle pathway is the
-    /// committed direction.
-    ///
-    /// # Panics
-    ///
-    /// Cryptographic
-    /// rejections (X25519 view-tag pre-filter miss, hybrid-decap
-    /// failure, post-decap validity check) are **not** panics — they
-    /// map to `OutputClaimResult::NotMine` per the claim contract
-    /// above.
-    fn try_claim_output(
-        &self,
-        input: &OutputDetectionInput,
-    ) -> impl std::future::Future<Output = Result<OutputClaimResult, Self::Error>> + Send;
-
     /// Workflow: sign a fully-prepared transaction.
     ///
     /// The [`TxToSign`] parameter bundles all per-input signing
@@ -808,7 +618,7 @@ pub(crate) trait KeyEngine: Send + Sync + 'static {
     /// context ([`FcmpPlusPlusContext`]). Each
     /// [`TxInputSigningContext`] references its per-output spending
     /// capability via `handle: OutputHandle` (the opaque reference
-    /// returned by an earlier [`Self::try_claim_output`] call); the
+    /// the merge wrote on the output's row); the
     /// implementor resolves the handle internally to recover the
     /// per-output spending material needed to produce the per-input
     /// signature.
@@ -850,8 +660,7 @@ pub(crate) trait KeyEngine: Send + Sync + 'static {
     /// actors. **Forward note (reversion clause).** PR 5 pins the
     /// final class. If PR 5's signing body consumes handles from the
     /// workflow-internal handle table as a replay-rejection side
-    /// effect (the committed direction; see
-    /// [`Self::try_claim_output`]'s idempotency note) and that
+    /// effect (the committed direction) and that
     /// consumption is *not* enqueue-survivable, the class is
     /// reclassified to **b** in both this rustdoc and §4 of
     /// `V3_ENGINE_TRAIT_BOUNDARIES.md`. Until that body lands, the

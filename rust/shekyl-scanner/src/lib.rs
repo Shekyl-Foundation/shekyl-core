@@ -81,6 +81,8 @@ pub(crate) mod tests;
 mod multisig_receive_tests;
 #[cfg(test)]
 mod pqc_leaf_verdict_tests;
+#[cfg(test)]
+mod solo_receive_tests;
 
 pub use balance::BalanceSummary;
 pub use extra::{Extra, ExtraField};

@@ -5,9 +5,9 @@
 //! gungraun companion to
 //! `engine_trait_bench_key_merge_projection.rs`.
 //!
-//! Same workload (the §5.3 / §8.1 6-i construction-time view-secret
-//! projection, `populate_engine_handle_fields`, over a batch of
-//! `MERGE_BENCH_OUTPUT_COUNT` freshly-merged outputs) measured via
+//! Same workload (the handles of one scan batch of
+//! `MERGE_BENCH_OUTPUT_COUNT` freshly-merged outputs: the key owner's
+//! derivation loop, then `populate_engine_handle_fields`) measured via
 //! Valgrind's Callgrind for a deterministic instruction count. This is
 //! the bench whose `instructions` value the CI gate uses for the
 //! per-output projection cost under the `engine_trait_bench_*` threshold
@@ -36,19 +36,19 @@
 //! Callgrind client requests — position-based magic instructions inside the
 //! measured region, immune to the wrapper fold — with setup left
 //! uninstrumented via `--instr-atstart=no` + `EntryPoint::None`, the pattern
-//! `key_dispatch_baseline_iai` and `ledger_iai` already carry. The reported
+//! `ledger_iai` already carries. The reported
 //! count moves by the handful of client-request instructions (far inside the
 //! ±10% warn band); the post-merge `update-baseline` run absorbs it.
 //!
 //! # Workload class
 //!
 //! **Batch-bound, per-output crypto.** The count scales with
-//! `MERGE_BENCH_OUTPUT_COUNT` (256): each output costs a `HashMap`
-//! lookup + a `derive_output_handle` cSHAKE256 PRF + a ~1.1 KiB hybrid
-//! ciphertext clone. The expected `instructions` count is large
-//! (256 × per-output cost) and dominated by the cSHAKE256 work; it is
-//! the load-bearing regression signal for the 6-i projection cost the
-//! §8.1 6-ii-deferral decision is evidence-based against.
+//! `MERGE_BENCH_OUTPUT_COUNT` (256): each output costs a
+//! `derive_output_handle` cSHAKE256 PRF, two `HashMap` lookups and a
+//! ~1.1 KiB hybrid ciphertext clone. The expected `instructions` count
+//! is large (256 × per-output cost) and dominated by the cSHAKE256 work;
+//! it is the regression signal for what a scan batch's handles cost the
+//! key owner and the merge.
 //!
 //! # Boundary rule
 //!
@@ -91,7 +91,7 @@ fn engine_trait_bench_key_merge_projection(
 ) -> Box<MergeProjectionBenchFixture> {
     // The projection and its `black_box` both sit INSIDE the measured region,
     // so the optimizer cannot sink the work past `stop_instrumentation`; the
-    // fixture return stays outside (the `key_dispatch_baseline_iai` pattern).
+    // fixture return stays outside.
     measure(|| {
         fixture.run_projection();
         black_box(fixture.populated_count())
@@ -102,8 +102,7 @@ fn engine_trait_bench_key_merge_projection(
 /// Run `f` between Callgrind `start`/`stop_instrumentation` so the count is
 /// the projection itself, via position-based client requests that survive
 /// whatever the optimizer does to the default toggle wrapper (see the module
-/// "Why Callgrind client requests" note). Mirrors
-/// `engine_trait_bench_key_dispatch_baseline_iai`'s `measure`.
+/// "Why Callgrind client requests" note).
 fn measure<T>(f: impl FnOnce() -> T) -> T {
     #[cfg(target_os = "linux")]
     callgrind_cr::start_instrumentation();

@@ -283,10 +283,10 @@ n/a = lens does not apply (documented exemption); — = not yet audited
    `WalletFile` mutex.
 7. `KeyEngine` is declared (`traits/mod.rs`) but **still not
    re-exported**, pending its M3c+ consumers — the conformance flip is
-   to the documentation surface, not the visibility. Its four methods
-   now carry `# Panics`: `account_public_address` does not panic
-   (lockless cached borrow); `derive_subaddress` / `try_claim_output`
-   panic on `RwLock` poisoning (sync-infallible-on-poison by design);
+   to the documentation surface, not the visibility. Its three methods
+   carry `# Panics`: `account_public_address` does not panic
+   (lockless cached borrow); `derive_subaddress`
+   panics on `RwLock` poisoning (sync-infallible-on-poison by design);
    `sign_transaction` is the M3a stub (returns
    `SignTransactionTraitSurfaceIncomplete`, does not panic), with its
    cancellation class reconciled to **a** to match §4 plus a PR-5

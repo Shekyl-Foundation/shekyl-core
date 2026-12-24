@@ -393,7 +393,7 @@ jobs:
       - name: "cargo clippy: bench-internals lane (shekyl-engine-core)"
         working-directory: rust
         # Same defect class as the lane above, by a different mechanism. The
-        # §5.3 B9 bench support (`engine/key_dispatch_bench.rs`, the
+        # merge-path bench support (`engine/merge_projection_bench.rs`, the
         # `__bench_internals` re-exports) is `#[cfg(feature =
         # "bench-internals")]` with no `test` alternative, and every bench
         # target that consumes it carries `required-features =
@@ -415,22 +415,22 @@ jobs:
         # declaration — not a doc comment inside the file. Each command is
         # unpiped (46-shell-gate-exits).
         run: |
-          test -f shekyl-engine-core/src/engine/key_dispatch_bench.rs
+          test -f shekyl-engine-core/src/engine/merge_projection_bench.rs
           grep -F -q 'bench-internals = []' shekyl-engine-core/Cargo.toml
           # Accept the attribute on the declaration's own line or the line
           # before it, and any visibility. An earlier form required the
-          # previous-line spelling, so `#[cfg(...)] mod key_dispatch_bench;`
+          # previous-line spelling, so `#[cfg(...)] mod merge_projection_bench;`
           # would have failed CI for being written differently — a gate that
           # fires on formatting teaches people to route around it.
           #
           # The declaration is ANCHORED to the start of the line so that a
-          # commented-out `// pub(crate) mod key_dispatch_bench;` does not
+          # commented-out `// pub(crate) mod merge_projection_bench;` does not
           # satisfy it. That spelling is how the module would most plausibly
           # disappear, and matching the text inside a comment would have let the
           # gate pass with its subject absent — the exact vacuity this assertion
           # exists to prevent.
           awk '
-            /^[[:space:]]*(#\[cfg\(feature = "bench-internals"\)\][[:space:]]*)?(pub([[:space:]]*\([^)]*\))?[[:space:]]+)?mod[[:space:]]+key_dispatch_bench[[:space:]]*;/ {
+            /^[[:space:]]*(#\[cfg\(feature = "bench-internals"\)\][[:space:]]*)?(pub([[:space:]]*\([^)]*\))?[[:space:]]+)?mod[[:space:]]+merge_projection_bench[[:space:]]*;/ {
               if ($0 ~ /#\[cfg\(feature = "bench-internals"\)\]/ ||
                   prev ~ /#\[cfg\(feature = "bench-internals"\)\]/) { found=1; exit 0 }
             }
@@ -438,7 +438,7 @@ jobs:
             # an attribute and its item is legal Rust and must not read as an
             # ungated module.
             !/^[[:space:]]*(\/\/.*)?$/ { prev = $0 }
-            END { if (!found) { print "key_dispatch_bench missing or not cfg-gated" > "/dev/stderr"; exit 1 } }
+            END { if (!found) { print "merge_projection_bench missing or not cfg-gated" > "/dev/stderr"; exit 1 } }
           ' shekyl-engine-core/src/engine/mod.rs
           cargo clippy -p shekyl-engine-core --all-targets --features bench-internals -- -D warnings
       # The probe sheet is a PRE-REGISTRATION: it records which probes exist

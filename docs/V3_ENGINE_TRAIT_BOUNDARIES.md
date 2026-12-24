@@ -739,25 +739,17 @@ pub(crate) trait KeyEngine: Send + Sync + 'static {
         purpose: SubaddressPurpose,
     ) -> Result<SubaddressFor, Self::Error>;
 
-    /// Workflow: try to claim an on-chain output for this wallet.
-    /// Bundles X25519 view-tag pre-filter + hybrid decap + HKDF
-    /// chain + key-image computation + handle-table insertion
-    /// behind a single trait boundary. Returns
-    /// `OutputClaimResult::Mine(OutputClaim { handle, key_image,
-    /// amount_atomic_units })` on detection or
-    /// `OutputClaimResult::NotMine` on rejection. **No secret
-    /// material crosses the trait boundary** — the orchestrator
-    /// receives only an opaque `OutputHandle` plus non-secret
-    /// on-chain metadata.
-    fn try_claim_output(
-        &self,
-        input: &OutputDetectionInput,
-    ) -> impl std::future::Future<Output = Result<OutputClaimResult, Self::Error>> + Send;
+    // No claim method. Round 2's `try_claim_output` never had a
+    // production caller and is deleted (Rick, 2026-12-23,
+    // `docs/design/OWNERSHIP_ROUND.md` `OW-F6`): the scanner claims
+    // outputs, and the handles of the outputs a scan batch found
+    // come from one key-owner message, `DeriveOutputHandles`, an
+    // inherent method of the key owner's handle and not of this trait.
 
     /// Workflow: sign a fully-prepared transaction. Each
     /// `TxInputSigningContext` references its per-output spending
-    /// capability via `handle: OutputHandle` (returned by an
-    /// earlier `try_claim_output` call); the implementor resolves
+    /// capability via `handle: OutputHandle` (the handle the key
+    /// owner derived for the output at its merge); the implementor resolves
     /// the handle internally to recover the per-output spending
     /// material needed to produce the per-input signature.
     fn sign_transaction(
@@ -774,7 +766,7 @@ trait (`sign_with_spend`, `view_ecdh`, `ml_kem_decapsulate`,
 workflow-shape pivot (commits `1c20fb7ee`, `3e3cb292c` —
 see [`STAGE_1_PR_3_KEY_ENGINE.md`](completed/STAGE_1_PR_3_KEY_ENGINE.md)
 "Round trajectory") replaced those primitives with the
-workflow-shape methods above (`try_claim_output`,
+workflow-shape methods (`try_claim_output`, since deleted, and
 `sign_transaction`), and Round 3 added the handle-indirected
 contract that ensures no secret material crosses the trait
 boundary. The pre-migration Q9.1/Q9.2/Q9.3 dispositions are
@@ -787,7 +779,7 @@ source-trait docstrings.
 - **Q9.1 (signing async-ness): closed.** `sign_with_spend`,
   `view_ecdh`, `ml_kem_decapsulate` were `async fn` in the
   pre-migration surface. **Post-M3 analogue:** the workflow-shape
-  methods `try_claim_output` and `sign_transaction` are
+  method `sign_transaction` is
   RPIT-`Future` returning (compatible with `async fn` in trait
   but written explicitly to bound the future with `Send`);
   pure-derivation methods (`account_public_address`,
@@ -3662,7 +3654,6 @@ not the cancellation surface; the token is).
 |---|---|---|---|---|
 | `KeyEngine` | `account_public_address` | sync | yes (read-only) | n/a |
 | `KeyEngine` | `derive_subaddress` | sync | yes (deterministic in `(view_secret, subaddress_index, purpose)`; pure derivation) | n/a |
-| `KeyEngine` | `try_claim_output` | async | **conditionally** — `NotMine` is fully idempotent; `Mine` re-binds the same `OutputHandle` deterministically under the M3b+ handle pathway (`handle = cSHAKE256(view_secret \|\| tx_hash \|\| output_index)`) | **b** (post-M3b workflow-internal handle-table insertion on `Mine`; deterministic handle so re-call observes the existing entry) |
 | `KeyEngine` | `sign_transaction` | async | **implementation-defined per replay-rejection contract** (Pattern-6 cluster, [`STAGE_1_PR_3_KEY_ENGINE.md`](completed/STAGE_1_PR_3_KEY_ENGINE.md) §7.14) — committed direction is replay-rejection at handle resolution | **a** (M3a stub is side-effect-free; even the committed signing body produces only the returned signature material, so signing-then-not-using is invisible to others). **PR-5 forward trigger:** reclassify to **b** if PR 5's signing body consumes handle-table entries as a replay-rejection side effect that is *not* enqueue-survivable. |
 | `LedgerEngine` | `synced_height` | sync | yes (read-only) | n/a |
 | `LedgerEngine` | `snapshot` | sync | yes (read-only; returns owned snapshot) | n/a |

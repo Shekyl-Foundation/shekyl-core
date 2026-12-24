@@ -97,16 +97,16 @@ Per [`V3_ENGINE_TRAIT_BOUNDARIES.md`](V3_ENGINE_TRAIT_BOUNDARIES.md)
 | `EconomicsEngine` | `base_emission_at` | `engine_trait_bench_economics_base_emission_at` | Stage 1 PR 7 (numbers via CI) |
 | `EconomicsEngine` | `parameters_snapshot` | `engine_trait_bench_economics_parameters_snapshot` | Stage 1 PR 7 (numbers via CI) |
 | `KeyEngine` | `account_public_address` | `engine_trait_bench_key_account_public_address` | Deferred to KeyEngine PR |
-| `KeyEngine` | `try_claim_output` (dispatch) | `engine_trait_bench_key_dispatch` | Stage 2 §5.3 B9 (B9 ratio 1.039 — PASS) |
-| `KeyEngine` | `try_claim_output` (baseline) | `engine_trait_bench_key_dispatch_baseline_claim_mine` | Stage 2 §5.3 B9 (iai 15,163,668) |
-| `Engine` (merge) | 6-i projection | `engine_trait_bench_key_merge_projection` | Stage 2 §5.3 / §8.1 (iai 5,160,059) |
+| `KeyEngine` | `try_claim_output` (dispatch) | `engine_trait_bench_key_dispatch` | Retired with the method (`OW-R5`, the handles through the key owner, 2026-12-24); B9 ratio 1.039 at its capture |
+| `KeyEngine` | `try_claim_output` (baseline) | `engine_trait_bench_key_dispatch_baseline_claim_mine` | Retired with the method (2026-12-24); iai 15,163,668 at its capture |
+| `Engine` (merge) | a scan batch's handles | `engine_trait_bench_key_merge_projection` | Stage 2 §5.3 / §8.1 (iai 5,160,059) |
 
 The last three rows are Stage 2 (KeyEngine-actor) benches, not
-§3.3.1 Stage 1 hot paths; they share this document's harness and the
-`engine_trait_bench_*` threshold class. The dispatch bench is a
-bench-vs-bench **ratio** (B9), and its actor paths are
-criterion-(wall-clock)-only — see that section for why there is no
-iai gate row for the `ask` paths.
+§3.3.1 Stage 1 hot paths; the one that stays shares this document's
+harness and the `engine_trait_bench_*` threshold class. The dispatch
+bench was a bench-vs-bench **ratio** (B9) over `try_claim_output`, which
+had no production caller and is deleted; its two sections below are its
+record.
 
 Reviewers may identify additional hot paths during Stage 1 PR
 review; new benches enter the harness per §4.6's harness-update
@@ -489,13 +489,16 @@ Fixture is `Box<LocalKeys>` per `STAGE_1_PR_3_CLOSEOUT_PREFLIGHT.md` §1.2.
 
 ## Bench: `engine_trait_bench_key_dispatch`
 
-**Status:** Introduced at Stage 2 (KeyEngine actor) §5.3 B9. Wall-clock
-numbers below captured by CI `workflow_dispatch` (run 26732235292) on a
+**Status:** Retired (`OW-R5`, the handles through the key owner; Rick,
+2026-12-23; built 2026-12-24). The bench measured
+`KeyEngine::try_claim_output` on `LocalKeys` and through the key actor.
+That method had no production caller: the scanner claims outputs, and
+the merge's handles now come from one key-owner message for a scan
+batch. The method, its actor message and this bench are deleted, and the
+B9 ratio goes with them. What follows is the bench's record: wall-clock
+numbers captured by CI `workflow_dispatch` (run 26732235292) on a
 GitHub-hosted `ubuntu-latest` runner at SHA `d377edfdb` (AMD EPYC 9V74,
-rustc 1.96.0). Re-confirm at the merge SHA if the branch tip advances
-materially before merge. The bench code, the `[[bench]]` manifest row,
-and the `KeyDispatchBenchHarness` shim (gated behind `bench-internals`)
-land in this PR.
+rustc 1.96.0).
 
 **What B9 is: a bench-vs-bench ratio, not an absolute gate.** This
 bench reports three criterion IDs:
@@ -551,11 +554,12 @@ split, not a gate.
 
 ## Bench: `engine_trait_bench_key_dispatch_baseline_claim_mine` (iai)
 
-**Status:** Introduced at Stage 2 §5.3 B9; iai gate-metric numbers
-captured by CI `workflow_dispatch` (run 26732235292, SHA `d377edfdb`,
-valgrind 3.22.0): **`instructions` = 15,163,668**, estimated cycles =
-19,847,252. ML-KEM-768-dominated, as expected; matches the authoring-host
-smoke (~15.16 M). Re-confirm at the merge SHA if the tip advances.
+**Status:** Retired with the bench above (2026-12-24); its gated row
+left the measurement ledger with it, and the pull request that retires
+it shows the baseline's row as missing. Its record: iai gate-metric
+numbers captured by CI `workflow_dispatch` (run 26732235292, SHA
+`d377edfdb`, valgrind 3.22.0): **`instructions` = 15,163,668**, estimated
+cycles = 19,847,252, ML-KEM-768-dominated.
 
 This is the iai-callgrind sibling for the B9 **composition baseline**
 only (`LocalKeys::try_claim_output` over a `Mine` output), driven via an
@@ -589,26 +593,30 @@ captured by CI at the merge SHA.*
 `workflow_dispatch` (run 26732235292, SHA `d377edfdb`): iai
 **`instructions` = 5,160,059** (estimated cycles = 7,174,412) and
 criterion **mean = 437,561 ns** (median 428,632 ns) over the 256-output
-batch — ≈ 20,156 instructions and ≈ 1.71 µs per output. Unlike the actor
-dispatch paths, this post-pass is synchronous and runtime-free, so it
-gets a full criterion + iai-callgrind pair
-(`engine_trait_bench_key_merge_projection_iai.rs`).
+batch — ≈ 20,156 instructions and ≈ 1.71 µs per output. The work is
+synchronous and runtime-free, so it gets a full criterion +
+iai-callgrind pair (`engine_trait_bench_key_merge_projection_iai.rs`).
 
-The bench drives `populate_engine_handle_fields` — the 6-i
-construction-time view-secret projection `Engine::apply_scan_result`
-runs over every newly-inserted output — across a synthetic batch of
-`MERGE_BENCH_OUTPUT_COUNT` (256) unpopulated transfers. Per output:
-a `HashMap` lookup (detection residue → on-chain ciphertext), a
-`derive_output_handle` (cSHAKE256 PRF over the view secret), and a
-~1.1 KiB hybrid-ciphertext clone into `TransferDetails`.
+The bench drives both halves of a scan batch's handles across a
+synthetic batch of `MERGE_BENCH_OUTPUT_COUNT` (256) unpopulated
+transfers: the derivation, by the loop the key owner's handle message
+runs (`output_handles_under`), then `populate_engine_handle_fields`,
+the ledger owner's post-pass. Per output: a `derive_output_handle`
+(cSHAKE256 PRF over the view secret), two `HashMap` lookups in the
+detection residue, and a ~1.1 KiB hybrid-ciphertext clone into
+`TransferDetails`. The mailbox round-trip between the two owners is not
+in it. The figures above were captured when the engine derived the
+handles from its own copy of the view secret, with one lookup per
+output; the handles moved to the key owner on 2026-12-24 and the next
+baseline capture records the count for this shape.
 
 **This bench is evidence for (not a gate on) the §8.1 6-ii deferral
-decision.** 6-i does this projection eagerly at merge time; 6-ii would
-defer it to first spend. If the per-output cost is negligible against a
-refresh's other work, eager 6-i stays and 6-ii remains deferred; a
-surprise here reopens §8.1. **Verdict: eager 6-i confirmed.** At
-≈ 1.71 µs / output the projection is ~780× cheaper than the per-output
-`Mine` claim it rides alongside (1.33 ms baseline above); deferring it to
+decision.** 6-i writes the handle at merge time; 6-ii would defer it to
+first spend. If the per-output cost is negligible against a refresh's
+other work, eager 6-i stays and 6-ii remains deferred; a surprise here
+reopens §8.1. **Verdict: eager 6-i confirmed.** At ≈ 1.71 µs / output
+the work is ~780× cheaper than the receive computation that finds the
+output (1.33 ms, the retired claim baseline above); deferring it to
 first spend buys nothing, so 6-ii stays deferred.
 
 **Workload class:** Batch-bound, per-output crypto (confirmed at
