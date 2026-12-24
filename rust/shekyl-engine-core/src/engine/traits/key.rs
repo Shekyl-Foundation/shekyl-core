@@ -160,6 +160,12 @@ impl AccountPublicAddress {
 /// this many derivations whatever a block holds. Filling one part takes 256
 /// transactions of the widest shape (`shekyl_scanner`'s `MAX_OUTPUTS`, 16),
 /// every output of each paid to this wallet, inside one scan batch.
+///
+/// On the floor device (a Raspberry Pi 4, a release build;
+/// `the_largest_handle_batch_on_this_machine`, 2026-12-24) one full part
+/// takes the key owner a median of 13.3 ms, and 15.6 ms at the most in 600
+/// rounds, the message there and back included. That is the longest a
+/// signing or a proof waits behind a handle step.
 pub(crate) const MAX_OUTPUT_POSITIONS: usize = 4_096;
 
 /// Where one detected output sits on chain: its transaction, and its index

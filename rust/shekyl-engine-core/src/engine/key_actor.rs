@@ -30,7 +30,8 @@
 //! [`KeyEngineHandle::output_handles`]) before it sends the merge, one
 //! message for a scan batch. The batch is bounded by its type
 //! ([`OutputPositions`], [`MAX_OUTPUT_POSITIONS`]), so this owner's longest
-//! handle step is that many derivations. The ledger owner still holds no
+//! handle step is that many derivations: a median of 13.3 ms on the floor
+//! device, stated with its run at the constant. The ledger owner still holds no
 //! secret and waits on no other owner (`OWNERSHIP_ROUND.md` `OW-R4`): the
 //! handles ride its merge message.
 //!
@@ -733,8 +734,8 @@ mod tests {
         assert_eq!(rejoined, over, "every position once, in order");
     }
 
-    // The key owner's longest handle step, for the figure its rustdoc
-    // states. Run on the floor device:
+    // The key owner's longest handle step, for the figure the rustdoc of
+    // `MAX_OUTPUT_POSITIONS` states. Run on the floor device:
     //
     //   cargo test --release -p shekyl-engine-core --lib \
     //       the_largest_handle_batch_on_this_machine -- --ignored --nocapture
