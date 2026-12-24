@@ -12,8 +12,9 @@
 //! [`LocalKeys`] composition and into a true
 //! actor with its own `tokio` task and message protocol. The actor owns
 //! [`AllKeysBlob`] privately; no `&AllKeysBlob` escapes its task. The trait
-//! surface ([`KeyEngine`]) is unchanged — Stage 2 swaps the dispatcher, not the
-//! method signatures.
+//! surface ([`KeyEngine`]) is `account_public_address` and
+//! `sign_transaction`. The handles of a scan batch are an inherent
+//! method of [`KeyEngineHandle`], not a trait method.
 //!
 //! # Public projection handle (§2.4 / §3.1)
 //!
@@ -42,9 +43,10 @@
 //! [`ControlFlow::Break`] (the kameo default, locked explicitly here) so the
 //! actor stops rather than restarts. [`Actor::on_stop`] wipes the blob as
 //! defense-in-depth (its `ZeroizeOnDrop` also runs at task-end drop). After a
-//! stop, every [`KeyEngineHandle`] `ask` collapses the kameo transport failure
-//! into [`KeyEngineError::KeyActorUnavailable`] — terminal and non-retryable
-//! (§2.6). The only recovery is a full wallet close + re-open.
+//! stop, [`KeyEngineHandle::output_handles`] returns [`KeyOwnerStopped`].
+//! Every other ask collapses the kameo transport failure into
+//! [`KeyEngineError::KeyActorUnavailable`]. Both are terminal and
+//! non-retryable (§2.6). The only recovery is a full wallet close + re-open.
 //!
 //! # Integration (Stage 2 landed)
 //!
@@ -922,10 +924,9 @@ mod tests {
         );
     }
 
-    // §5.2 test 4 — Panic → fail-stop → terminal, non-retryable
-    // `KeyActorUnavailable`. Injects a panic in a handler; asserts the actor
-    // dies and that *repeated* asks all collapse to the terminal error (a retry
-    // never recovers), pinning the §2.6 "abort, don't retry" contract.
+    // §5.2 test 4 — Panic → fail-stop → terminal. A handle ask answers
+    // `KeyOwnerStopped`; a sign ask answers `KeyActorUnavailable`. Neither
+    // recovers on retry (§2.6).
     #[tokio::test]
     async fn panic_fail_stops_and_asks_are_terminally_unavailable() {
         let handle = KeyEngineHandle::spawn(checked(make_blob(TEST_SEED)));
@@ -946,8 +947,8 @@ mod tests {
         handle.actor.wait_for_shutdown().await;
         assert!(!handle.actor.is_alive(), "panic fail-stops the actor");
 
-        // Terminal + non-retryable: every subsequent ask returns the same
-        // KeyActorUnavailable, no matter how many times we retry.
+        // Terminal + non-retryable: every subsequent handle ask is
+        // `KeyOwnerStopped`, no matter how many times we retry.
         for attempt in 0..3 {
             let err = handle
                 .output_handles(one_batch(&asked))

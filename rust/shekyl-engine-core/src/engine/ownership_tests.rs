@@ -623,18 +623,17 @@ fn a_residue_with_another_number_of_handles_is_refused() {
         &positions[0].0,
         positions[0].1.to_raw(),
     );
-    let residue = collect_detection_residue(&result, &positions, &[handle]).expect("one each");
+    let residue = collect_detection_residue(&result, &[handle]).expect("one each");
     assert_eq!(residue[&positions[0]].handle, handle);
 
-    let refused = |positions: &[_], handles: &[_]| {
+    let refused = |handles: &[_]| {
         matches!(
-            collect_detection_residue(&result, positions, handles),
+            collect_detection_residue(&result, handles),
             Err(RefreshError::InternalInvariantViolation { .. })
         )
     };
-    assert!(refused(&positions, &[]), "a handle short");
-    assert!(refused(&positions, &[handle, handle]), "a handle over");
-    assert!(refused(&[], &[]), "no position for the detection");
+    assert!(refused(&[]), "a handle short");
+    assert!(refused(&[handle, handle]), "a handle over");
 }
 
 /// A ledger row at or above the result's range is one the result

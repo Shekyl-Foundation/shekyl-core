@@ -713,8 +713,15 @@ through this trait surface only. **The §1.3 inlining-for-audit
 rationale is at its strongest here**: every key operation should
 inline into one audited compilation unit.
 
-**Stage 1 surface (post-M3 migration; source of truth at
-[`rust/shekyl-engine-core/src/engine/traits/key.rs:616`](../rust/shekyl-engine-core/src/engine/traits/key.rs#L616)).**
+**Stage 1 surface (post-M3 migration; source of truth:
+[`KeyEngine`](../rust/shekyl-engine-core/src/engine/traits/key.rs)).**
+Two methods. `derive_subaddress` is not on the trait: end-state 1
+deletes the subaddress surface
+([`SUBADDRESS_UNDER_PQC.md`](design/SUBADDRESS_UNDER_PQC.md)).
+`try_claim_output` is not on it either (Rick, 2026-12-23,
+[`OWNERSHIP_ROUND.md`](design/OWNERSHIP_ROUND.md) `OW-F6`): the scanner
+claims outputs, and the handles of a scan batch come from
+`DeriveOutputHandles`, an inherent method of the key owner's handle.
 
 ```rust
 pub(crate) trait KeyEngine: Send + Sync + 'static {
@@ -727,34 +734,15 @@ pub(crate) trait KeyEngine: Send + Sync + 'static {
     /// bound to any per-call context.
     fn account_public_address(&self) -> &AccountPublicAddress;
 
-    /// Derive a subaddress for a specific purpose
-    /// (`SubaddressPurpose::Recipient` returns
-    /// `SubaddressFor::Recipient(RecipientSubaddress { encoded,
-    /// kem_pk })`; `SubaddressPurpose::Audit` returns
-    /// `SubaddressFor::Audit(SubaddressKeyPair { spend_pk, view_pk })`).
-    /// Deterministic in `(view_secret, subaddress_index, purpose)`.
-    fn derive_subaddress(
-        &self,
-        idx: SubaddressIndex,
-        purpose: SubaddressPurpose,
-    ) -> Result<SubaddressFor, Self::Error>;
-
-    // No claim method. Round 2's `try_claim_output` never had a
-    // production caller and is deleted (Rick, 2026-12-23,
-    // `docs/design/OWNERSHIP_ROUND.md` `OW-F6`): the scanner claims
-    // outputs, and the handles of the outputs a scan batch found
-    // come from one key-owner message, `DeriveOutputHandles`, an
-    // inherent method of the key owner's handle and not of this trait.
-
-    /// Workflow: sign a fully-prepared transaction. Each
-    /// `TxInputSigningContext` references its per-output spending
-    /// capability via `handle: OutputHandle` (the handle the key
-    /// owner derived for the output at its merge); the implementor resolves
-    /// the handle internally to recover the per-output spending
-    /// material needed to produce the per-input signature.
+    /// Sign a fully-prepared transaction. Each input carries the
+    /// handle the key owner derived for that output at its merge.
+    /// Signing recomputes the handle from the view secret and the
+    /// output's position and refuses a mismatch. Spend material
+    /// comes from the input's ciphertext, not from the handle.
+    /// There is no handle table.
     fn sign_transaction(
         &self,
-        tx: &TxToSign,
+        tx: TxToSign,
     ) -> impl std::future::Future<Output = Result<TxSignatures, Self::Error>> + Send;
 }
 ```
@@ -782,8 +770,7 @@ source-trait docstrings.
   method `sign_transaction` is
   RPIT-`Future` returning (compatible with `async fn` in trait
   but written explicitly to bound the future with `Send`);
-  pure-derivation methods (`account_public_address`,
-  `derive_subaddress`) stay sync.
+  the pure-derivation method `account_public_address` stays sync.
 - **Q9.2 (`SignDomain` enumeration): closed `#[non_exhaustive]`.**
   V3.0 enumerated four domains (output-secret derivation,
   transaction signature, FCMP++ witness, ml-kem challenge);
@@ -3653,8 +3640,8 @@ not the cancellation surface; the token is).
 | Trait | Method | Async/Sync | Idempotent? | Cancel class |
 |---|---|---|---|---|
 | `KeyEngine` | `account_public_address` | sync | yes (read-only) | n/a |
-| `KeyEngine` | `derive_subaddress` | sync | yes (deterministic in `(view_secret, subaddress_index, purpose)`; pure derivation) | n/a |
-| `KeyEngine` | `sign_transaction` | async | **implementation-defined per replay-rejection contract** (Pattern-6 cluster, [`STAGE_1_PR_3_KEY_ENGINE.md`](completed/STAGE_1_PR_3_KEY_ENGINE.md) §7.14) — committed direction is replay-rejection at handle resolution | **a** (M3a stub is side-effect-free; even the committed signing body produces only the returned signature material, so signing-then-not-using is invisible to others). **PR-5 forward trigger:** reclassify to **b** if PR 5's signing body consumes handle-table entries as a replay-rejection side effect that is *not* enqueue-survivable. |
+| `KeyEngine` | `derive_subaddress` | REJECTED | Not on the trait. End-state 1 deletes the subaddress surface ([`SUBADDRESS_UNDER_PQC.md`](design/SUBADDRESS_UNDER_PQC.md)). | n/a |
+| `KeyEngine` | `sign_transaction` | async | The handle check recomputes the handle and does not consume it, so the same `TxToSign` passes again. A second call is another signature. A double-spend is the chain's key image. | **a** (returns signature material and changes no wallet state). Reclassify to **b** if signing gains a side effect a dropped ask would leave behind. |
 | `LedgerEngine` | `synced_height` | sync | yes (read-only) | n/a |
 | `LedgerEngine` | `snapshot` | sync | yes (read-only; returns owned snapshot) | n/a |
 | `LedgerEngine` | `balance` | sync | yes (read-only) | n/a |
@@ -3694,13 +3681,13 @@ logic concrete safety properties:
   `DAEMON_SUBMIT_VERDICT.md` §2.5/F31), and the rid-level
   `SubmitAlreadyPending` guard prevents double-dispatch.
 - Read-only methods: trivially retry-safe.
-- `sign_transaction`: retry is **rejected at handle resolution**
-  per the post-M3 replay-rejection contract — consumed handles
-  are gone from the table, so a re-call against the same
-  `TxToSign` fails handle resolution. Callers distinguish
-  "broadcast succeeded but acknowledgment lost" (no retry;
-  rebuild with replacement inputs) from "signing failed before
-  any state change" (retry admissible against fresh handles).
+- `sign_transaction`: the handle check is a recomputation, so
+  retrying the same `TxToSign` is not rejected for having signed
+  once. The call changes no wallet state. A double-spend is the
+  chain's key image. "Broadcast succeeded but the acknowledgment
+  was lost" is still not a reason to sign a second spend of the
+  same outputs; that decision belongs to the send, which holds
+  the inputs.
 - `produce_scan_result`, `PendingTxEngine::build`,
   `rotate_password`: retry is *semantically distinct* from the
   original call (different scan window, different reservation,

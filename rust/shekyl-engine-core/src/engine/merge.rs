@@ -207,7 +207,7 @@ impl<
     ///
     /// [`RefreshError::KeyOwnerStopped`] when the key owner has stopped, and
     /// [`RefreshError::InternalInvariantViolation`] if the owner answered
-    /// with another number of handles than positions asked.
+    /// with another number of handles than outputs detected.
     pub(super) async fn detection_residue(
         &self,
         result: &ScanResult,
@@ -217,7 +217,7 @@ impl<
         for part in OutputPositions::parts(&positions) {
             handles.extend(self.key.output_handles(part).await?);
         }
-        collect_detection_residue(result, &positions, &handles)
+        collect_detection_residue(result, &handles)
     }
 
     /// Feed the curve tree the heights carried by `result` **before** the
@@ -726,19 +726,25 @@ pub(crate) struct DetectedOutput {
     pub(crate) handle: shekyl_crypto_pq::handle::OutputHandle,
 }
 
+/// Where one detected output sits. [`detected_positions`] asks the key
+/// owner in this order, and [`collect_detection_residue`] keys the residue
+/// by the same function, so the ciphertext and the handle cannot be stored
+/// under another output's position.
+fn position_of(output: &RecoveredWalletOutput) -> OutputPosition {
+    let wallet_output = output.wallet_output();
+    (
+        wallet_output.transaction(),
+        shekyl_types::OutputIndexInTx::from_raw(wallet_output.index_in_transaction()),
+    )
+}
+
 /// The on-chain position of each of `result`'s detected outputs, in the
 /// order the scan found them: what the key owner derives handles from.
 pub(crate) fn detected_positions(result: &ScanResult) -> Vec<OutputPosition> {
     result
         .new_transfers
         .iter()
-        .map(|dt| {
-            let wo = dt.output.wallet_output();
-            (
-                wo.transaction(),
-                shekyl_types::OutputIndexInTx::from_raw(wo.index_in_transaction()),
-            )
-        })
+        .map(|detected| position_of(&detected.output))
         .collect()
 }
 
@@ -747,32 +753,31 @@ pub(crate) fn detected_positions(result: &ScanResult) -> Vec<OutputPosition> {
 /// [`apply_scan_result_to_state`].
 ///
 /// The on-chain hybrid ciphertext is preserved on each
-/// [`shekyl_scanner::RecoveredWalletOutput`] per the M3b scanner
-/// residue plumbing. `positions` is [`detected_positions`] of `result`,
-/// and `handles` the key owner's answer for them, one each in the same
-/// order. Runs on the caller's side of the merge message, and neither it
-/// nor the ledger owner holds the view secret.
+/// [`shekyl_scanner::RecoveredWalletOutput`]. `handles` is the key owner's
+/// answer for [`detected_positions`] of `result`, one each in that order.
+/// The map key is the transfer's own position ([`position_of`]), not a
+/// second slice that could be reordered. Runs on the caller's side of the
+/// merge message, and neither it nor the ledger owner holds the view secret.
 ///
 /// # Errors
 ///
-/// [`RefreshError::InternalInvariantViolation`] when the three lengths
-/// differ: a row would merge without its handle.
+/// [`RefreshError::InternalInvariantViolation`] when `handles` is not one
+/// per detected output: a row would merge without its handle.
 pub(crate) fn collect_detection_residue(
     result: &ScanResult,
-    positions: &[OutputPosition],
     handles: &[shekyl_crypto_pq::handle::OutputHandle],
 ) -> Result<DetectionResidue, RefreshError> {
-    if positions.len() != result.new_transfers.len() || handles.len() != positions.len() {
+    if handles.len() != result.new_transfers.len() {
         return Err(RefreshError::InternalInvariantViolation {
             context: "the key owner's handles do not match the batch's detected outputs",
         });
     }
-    let mut map = HashMap::with_capacity(positions.len());
-    for ((dt, position), handle) in result.new_transfers.iter().zip(positions).zip(handles) {
+    let mut map = HashMap::with_capacity(handles.len());
+    for (detected, handle) in result.new_transfers.iter().zip(handles) {
         map.insert(
-            *position,
+            position_of(&detected.output),
             DetectedOutput {
-                ciphertext: dt.output.source_ciphertext().clone(),
+                ciphertext: detected.output.source_ciphertext().clone(),
                 handle: *handle,
             },
         );

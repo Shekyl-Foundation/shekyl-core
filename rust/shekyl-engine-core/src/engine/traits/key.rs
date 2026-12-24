@@ -8,15 +8,16 @@
 //! Per [`docs/design/STAGE_1_PR_3_KEY_ENGINE.md`] §4, `KeyEngine` is the
 //! wallet-side trait that owns `AllKeysBlob` privately and exposes
 //! workflow-shape operations to the orchestrator. The structural property
-//! the trait delivers is **secrets confined to the engine**: per-output
+//! the trait delivers is **secrets confined to the key owner**: per-output
 //! spending material (the secret-key derivative `x = ho + b`, the SAL
 //! component `y`, the amount-blinding factor, the X25519 raw shared
 //! secret, the 64-byte hybrid shared secret, all HKDF intermediates) lives
-//! inside the implementor's stack frame or its workflow-internal handle
-//! table; none of it crosses the trait boundary. The orchestrator
-//! interacts with claimed outputs through opaque [`OutputHandle`]
-//! references whose unforgeability is rooted in a deterministic cSHAKE256
-//! derivation per [`derive_output_handle`](shekyl_crypto_pq::handle::derive_output_handle).
+//! inside the owner's stack frame while it signs; none of it crosses the
+//! trait boundary. The orchestrator names an output by the [`OutputHandle`]
+//! the merge wrote on its row. That handle is a deterministic cSHAKE256
+//! derivation ([`derive_output_handle`](shekyl_crypto_pq::handle::derive_output_handle));
+//! signing recomputes it from the view secret and the output's position
+//! and refuses a mismatch. There is no handle table.
 //!
 //! # Round 4a visibility
 //!
@@ -157,9 +158,10 @@ impl AccountPublicAddress {
 /// though: it is read from blocks the node sent, and anyone can pay an
 /// address. A batch that found more is cut into parts of this size
 /// ([`OutputPositions::parts`]), so the key owner's longest handle step is
-/// this many derivations whatever a block holds. Filling one part takes 256
-/// transactions of the widest shape (`shekyl_scanner`'s `MAX_OUTPUTS`, 16),
-/// every output of each paid to this wallet, inside one scan batch.
+/// this many derivations whatever a block holds. Filling one part takes
+/// [`MAX_OUTPUT_POSITIONS`] divided by the widest transaction's output
+/// count (`shekyl_wire::transaction::MAX_OUTPUTS`) transactions, every
+/// output of each paid to this wallet, inside one scan batch.
 ///
 /// On the floor device (a Raspberry Pi 4, a release build;
 /// `the_largest_handle_batch_on_this_machine`, 2026-12-24) one full part
@@ -202,33 +204,28 @@ impl OutputPositions {
 
 /// Per-input signing context for [`KeyEngine::sign_transaction`].
 ///
-/// References the per-output spending capability via [`Self::handle`]
-/// — the opaque handle the merge wrote on the output's row
-/// ([`OutputPositions`]) — and supplies the public
-/// on-chain hybrid ciphertext + output position the implementor needs
-/// to reconstruct the per-input secret material from
-/// engine-internal spend-secret state. **The exact field shape is
-/// pinned in PR 5** (`PendingTxEngine`); PR 3 forward-declares with
-/// the constraint that one field is `handle: OutputHandle`.
+/// Names the output by [`Self::handle`], the handle the merge wrote on
+/// its row ([`OutputPositions`]), and carries the public on-chain
+/// ciphertext and the output's position. Signing recomputes the handle
+/// from the view secret, [`Self::tx_hash`] and
+/// [`Self::internal_output_index`], refuses the input when the two
+/// differ, and rebuilds the spend material from [`Self::source_ciphertext`].
 ///
 /// # No secrets at the trait boundary
 ///
-/// Per the module-level docstring (and the M3b field swap, plan
-/// §3.2 / preflight D2), this type carries only public on-chain
-/// material:
+/// This type carries only public on-chain material:
 ///
-/// - [`Self::handle`] is a deterministic 16-byte opaque identifier
-///   per `STAGE_1_PR_3_KEY_ENGINE.md` §7.12.
+/// - [`Self::handle`] is the deterministic 16-byte name of the output
+///   (`derive_output_handle` over the view secret, the transaction and
+///   the index). It is a check, not a key to stored secrets.
+/// - [`Self::tx_hash`] and [`Self::internal_output_index`] are the
+///   position that check is recomputed from.
 /// - [`Self::source_ciphertext`] is the on-chain hybrid X25519 +
-///   ML-KEM-768 ciphertext the scanner detected for the output;
-///   ciphertexts are public.
-/// - `output_index` is **not** carried: it is recovered in-actor from
-///   [`Self::handle`] alongside `combined_ss` (refinement C, §3.9).
+///   ML-KEM-768 ciphertext; ciphertexts are public.
 ///
-/// The bundle of derived per-input secrets is computed inside the
-/// implementor's [`KeyEngine::sign_transaction`] body — it never
-/// crosses the trait boundary. This is the "secrets confined to the
-/// engine" structural property the trait was designed to deliver.
+/// The bundle of derived per-input secrets is computed inside
+/// [`KeyEngine::sign_transaction`] — it never crosses the trait
+/// boundary.
 ///
 /// # `Debug` is manually implemented
 ///
@@ -244,9 +241,10 @@ impl OutputPositions {
 /// inline.
 #[non_exhaustive]
 pub(crate) struct TxInputSigningContext {
-    /// Opaque reference to the per-output spending capability.
-    /// Resolved by `sign_transaction`'s impl against the implementor's
-    /// workflow-internal handle table.
+    /// The handle the merge wrote on this output's row. Signing
+    /// recomputes it from the view secret, [`Self::tx_hash`] and
+    /// [`Self::internal_output_index`], and refuses the input when the
+    /// two differ.
     pub handle: OutputHandle,
     /// Containing transaction hash (co-located with handle per §3.9 PF2).
     pub tx_hash: TxHash,
@@ -622,63 +620,40 @@ pub(crate) trait KeyEngine: Send + Sync + 'static {
     /// context (`Vec<TxInputSigningContext>`), per-output context
     /// (`Vec<TxOutputContext>`), and FCMP++ transaction-level
     /// context ([`FcmpPlusPlusContext`]). Each
-    /// [`TxInputSigningContext`] references its per-output spending
-    /// capability via `handle: OutputHandle` (the opaque reference
-    /// the merge wrote on the output's row); the
-    /// implementor resolves the handle internally to recover the
-    /// per-output spending material needed to produce the per-input
-    /// signature.
-    ///
-    /// # Stage 1 implementor
-    ///
-    /// The Stage 1 implementor `LocalKeys::sign_transaction` delegates to
-    /// [`sign_tx`](crate::engine::sign_bridge::sign_tx), which signs
-    /// through [`shekyl_tx_builder::sign_transaction`]. The per-input
-    /// secret material is never supplied as a populated bundle crossing
-    /// the trait boundary; per the module-level "secrets stay
-    /// engine-internal" section, the engine reconstructs it from each
-    /// [`TxInputSigningContext::source_ciphertext`] +
-    /// [`internal_output_index`](TxInputSigningContext::internal_output_index)
-    /// via the engine-internal `LocalKeys::derive_primary_source_secrets_bundle`
-    /// helper.
+    /// [`TxInputSigningContext`] names its output by the handle the
+    /// merge wrote on the row. [`sign_tx`](crate::engine::sign_bridge::sign_tx)
+    /// recomputes that handle from the view secret and the output's
+    /// position and refuses [`KeyEngineError::HandleMismatch`] when the
+    /// caller's handle differs. The spend material comes from the
+    /// input's ciphertext
+    /// ([`LocalKeys::derive_primary_source_secrets_bundle`](crate::engine::local_keys::LocalKeys::derive_primary_source_secrets_bundle)),
+    /// not from the handle.
     ///
     /// # Validation contract
     ///
-    /// The implementor validates: (i) handle resolution succeeds
-    /// for every `TxInputSigningContext.handle` in `tx.inputs`;
-    /// (ii) the per-input signature can be produced from the
-    /// resolved per-output secret material; (iii) the FCMP++
-    /// witness can be produced from the resolved spending material
-    /// against `tx.fcmp_plus_plus_context`. The implementor does
-    /// **not** validate amount accounting, fee calculation,
-    /// recipient-address validity, or transaction structural
-    /// well-formedness beyond what the type system enforces — these
-    /// are caller-side preconditions per
-    /// `STAGE_1_PR_3_KEY_ENGINE.md` §3.1.4 (Pattern-2 spec-silent-
-    /// junctions).
+    /// The implementor checks: (i) the recomputed handle equals
+    /// `TxInputSigningContext.handle` for every input; (ii) the
+    /// ciphertext opens to spend material; (iii) the FCMP++ witness
+    /// can be produced from that material against
+    /// `tx.fcmp_plus_plus_context`. It does not check amount
+    /// accounting, the fee, recipient addresses, or transaction
+    /// structure beyond what the types enforce — those are the
+    /// caller's, per `STAGE_1_PR_3_KEY_ENGINE.md` §3.1.4.
     ///
     /// # Cancellation
     ///
-    /// Class **a** per §4: the M3a stub is side-effect-free (returns
-    /// an error without touching state), and even the committed
-    /// signing contract produces only the returned signature material
-    /// — a dropped future leaves no observable trace for other
-    /// actors. **Forward note (reversion clause).** PR 5 pins the
-    /// final class. If PR 5's signing body consumes handles from the
-    /// workflow-internal handle table as a replay-rejection side
-    /// effect (the committed direction) and that
-    /// consumption is *not* enqueue-survivable, the class is
-    /// reclassified to **b** in both this rustdoc and §4 of
-    /// `V3_ENGINE_TRAIT_BOUNDARIES.md`. Until that body lands, the
-    /// classification is **a** and the §4 table agrees.
+    /// Class **a**. The body returns signature material and changes
+    /// no wallet state, so a dropped ask leaves nothing behind.
+    /// Reclassify to **b** in this rustdoc and §4 of
+    /// `V3_ENGINE_TRAIT_BOUNDARIES.md` if signing gains a side effect
+    /// a dropped ask would leave behind.
     ///
     /// # Idempotency
     ///
-    /// **Implementation-defined per replay-rejection contract**
-    /// (Pattern-6 cluster, §7). The deterministic-handle pathway
-    /// may reject double-spend attempts at the handle layer; the
-    /// counter-based pathway treats each call independently. The
-    /// committed direction is replay-rejection at handle resolution.
+    /// The handle check is a pure recomputation, so the same
+    /// [`TxToSign`] passes it again. Signing does not consume the
+    /// handle. A second call is another signature, not a rejection.
+    /// A double-spend is the chain's key image, not this check.
     fn sign_transaction(
         &self,
         tx: TxToSign,
