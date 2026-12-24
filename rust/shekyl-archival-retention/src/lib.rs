@@ -188,7 +188,10 @@ pub use held_at_height::holds_shard_at;
 pub use id::{p_canonical_id_from_hybrid_pubkey, P_CANONICAL_ID_CUSTOMIZATION};
 pub use join_admission::{first_admissible_join, first_pricing_epoch};
 pub use params::{archival_params, ArchivalParams, ArchivalParamsError, ValidArchivalParams};
-pub use release_cooldown::{release_cooldown_elapsed, whole_record_last_served};
+pub use release_cooldown::{
+    last_passes_recorded, last_passes_recorded_from, late_pass_reach, release_cooldown_elapsed,
+    whole_record_last_served, LatePassReach,
+};
 pub use reward_arithmetic::{
     curve_milli, g_age_milli, mul_div_floor, reward_share_floor, scarcity_micro,
     work_milli_from_micro, BandedCurveParams, WORK_MICRO_PER_MILLI, WORK_MICRO_SCALE,

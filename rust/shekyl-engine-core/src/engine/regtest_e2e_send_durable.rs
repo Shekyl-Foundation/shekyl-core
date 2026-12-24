@@ -115,7 +115,7 @@ async fn a_send_survives_a_kill_after_its_accept() {
     let resent = second.ok("tx_resend", json!({"id": txid}));
     assert_eq!(resent["tx_hash"], txid);
     assert!(
-        resent["verdict"] == "ALREADY_IN_POOL" || resent["verdict"] == "ALREADY_IN_CHAIN",
+        resent["verdict"] == "already-in-pool" || resent["verdict"] == "already-in-chain",
         "{resent}"
     );
 
@@ -261,7 +261,7 @@ async fn a_send_that_cannot_be_saved_is_not_sent() {
         json!({"pending_tx_id": id, "seen_gen": gen}),
     );
     assert_eq!(
-        submitted["verdict"], "ACCEPTED",
+        submitted["verdict"], "accepted",
         "the kept reservation submits: {submitted}"
     );
     assert_eq!(daemon.tx_pool_size().await, 1);

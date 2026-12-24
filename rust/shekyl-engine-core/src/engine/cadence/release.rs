@@ -15,10 +15,21 @@
 //! the funds' return, so a refusal that only time lifts is a wait, never a
 //! fault.
 //!
+//! **The last passes first** (ruled 2026-12-23). Consensus reads the
+//! cooldown from recorded passes, and a pass is recorded up to `W₂` blocks
+//! after its draw. A `Release` sent before then can connect, and the pass it
+//! outran settles nothing. So the leg records the node's tip once a stopped
+//! persona's host has stopped answering reads, beside the stop, and the exit
+//! waits `L + W₂` blocks past it
+//! (`shekyl_archival_retention::last_passes_recorded`, in
+//! `ReleaseRecordState::ensure_exit_ready`). From there the cooldown counts
+//! every pass the persona earned.
+//!
 //! **Claims first** (`MARKET_STAKE_ENTRY.md` SL-D13, build condition 1). The
 //! claim, the exit and the drain spend the same two coins, so each step waits
 //! for the claims the persona is owed: the cooldown runs at least one
-//! settlement close past its last served epoch, so every epoch it earned is
+//! settlement close past its last served epoch, and with the wait above that
+//! epoch is the last one it earned in, so every epoch it earned is
 //! claimable by the time its `Release` can be legal, and the epoch-claim leg
 //! fires before this one. What this leg waits for is that leg's finding that
 //! nothing is owed ([`NoClaimOwed`]), not only for a claim already sent: a
@@ -48,7 +59,7 @@ use shekyl_engine_file::WalletFile;
 use shekyl_engine_state::pscan_state::PScanState;
 use shekyl_engine_state::{PendingPostBlock, SlashedExit};
 use shekyl_operator_alarm::WatchedRows;
-use shekyl_types::{BlockCount, PCanonicalId};
+use shekyl_types::{BlockCount, BlockHeight, PCanonicalId};
 
 use super::super::backing_set::PersonaPairError;
 use super::super::bond_assembly::{BondAssemblyError, SpentRecordsDurablyPruned};
@@ -59,9 +70,11 @@ use super::super::error::AmbiguousErrorKind;
 use super::super::fee_snapshot::map_daemon_engine_fee_error;
 use super::super::p_lane_fee::p_lane_estimates;
 use super::super::pending_post_gate::NoClaimOwed;
+use super::super::pscan::block_source::daemon_claimed_tip;
 use super::super::refresh::LedgerSnapshot;
 use super::super::release_dispatch::ReleaseRequestError;
 use super::super::signer::EngineSignerKind;
+use super::super::stake_engine::serving::lane::ServingLane;
 use super::super::stake_engine::{PSlot, ReleaseNotReady, StakeEngineError};
 use super::super::staking_read::live_bonded_personas;
 use super::super::traits::{
@@ -82,8 +95,9 @@ enum NextLook {
     /// changes before the next settlement close.
     NextClose,
     /// A refusal that can lift at any block: a confirming bond post, a claim
-    /// that holds the persona's coins, a pair not yet mature, a sealed exit, a syncing daemon, a race with another record, or a user
-    /// operation in flight.
+    /// that holds the persona's coins, a pair not yet mature, a sealed exit, a syncing daemon, a race with another record, a user
+    /// operation in flight, or the persona's last passes still able to be
+    /// recorded.
     NextAdvance,
     /// A fault: a refusal no wait lifts by itself. Logged, and tried again on
     /// the next advance.
@@ -96,10 +110,17 @@ fn next_look(err: &ReleaseRequestError) -> NextLook {
         ReleaseRequestError::Stake(StakeEngineError::ReleaseNotReady(
             ReleaseNotReady::CooldownNotElapsed { .. },
         )) => NextLook::NextClose,
-        ReleaseRequestError::Stake(StakeEngineError::Assembly(
-            BondAssemblyError::ReferenceResyncing { .. }
-            | BondAssemblyError::OutputNotYetRegistered { .. },
-        ))
+        // The wait for the persona's last passes is counted in blocks from
+        // the tip its serving ended at, and that tip is read on an advance.
+        ReleaseRequestError::Stake(
+            StakeEngineError::ReleaseNotReady(
+                ReleaseNotReady::ServingEndNotRecorded | ReleaseNotReady::LastPassesInFlight { .. },
+            )
+            | StakeEngineError::Assembly(
+                BondAssemblyError::ReferenceResyncing { .. }
+                | BondAssemblyError::OutputNotYetRegistered { .. },
+            ),
+        )
         | ReleaseRequestError::Pair(
             PersonaPairError::InFlight | PersonaPairError::NotYetProvable { .. },
         )
@@ -313,6 +334,73 @@ pub(crate) fn stopped_drain_owed(
     !candidates.drain.is_empty() || candidates.draining > 0
 }
 
+/// The stopped slots in `ends` whose serving has ended and whose tip is not
+/// recorded yet: no tip, and the persona's host proven down
+/// ([`ServingLane::wait_down`]).
+///
+/// The host is the only thing that asks the stake actor to sign a receipt, so
+/// a host that is down signs no further pass. A host still up, or one whose
+/// shutdown could not be proven, is not an ended serving: its tip is read on
+/// a later fire, or at the next open, where a stopped persona never serves.
+async fn serving_ended_unrecorded(
+    lane: &ServingLane,
+    ends: &BTreeMap<u32, Option<BlockHeight>>,
+) -> Vec<PSlot> {
+    let mut ended = Vec::new();
+    for (&raw, end) in ends {
+        let slot = PSlot::from_raw(raw);
+        if end.is_none() && lane.wait_down(slot, Duration::ZERO).await {
+            ended.push(slot);
+        }
+    }
+    ended
+}
+
+/// Save, beside each stop that lacks one, the tip its persona's serving ended
+/// at (ruled 2026-12-23; `StakingBlock::stopped_slots`).
+///
+/// The order is the contract: the host is seen down **first**, and the node's
+/// tip is read **after**. So the tip is at or above every tip the host gated a
+/// signature on, and the exit's wait of `L + W₂` blocks past it covers every
+/// pass the persona signed (`shekyl_archival_retention::late_pass_reach`).
+/// The tip is the node's own claim of a synchronized chain
+/// ([`daemon_claimed_tip`], `R-B`): a node still catching up gives no reading,
+/// and the next fire asks again. A reading taken later than it could have
+/// been only lengthens the wait.
+async fn record_serving_ends<L: LedgerEngine, D: DaemonEngine>(
+    ledger: &L,
+    lane: &ServingLane,
+    daemon: &D,
+    ends: &BTreeMap<u32, Option<BlockHeight>>,
+) {
+    let ended = serving_ended_unrecorded(lane, ends).await;
+    if ended.is_empty() {
+        return;
+    }
+    let tip = match daemon_claimed_tip(daemon).await {
+        Ok(count) => count.tip(),
+        Err(e) => {
+            tracing::debug!(error = %e, "stopped-release leg: the node gave no tip to end the persona's serving at");
+            return;
+        }
+    };
+    // A chain with no block has no tip, and no pass to wait for either; the
+    // next advance reads one.
+    let Some(tip) = tip else {
+        return;
+    };
+    for slot in ended {
+        match ledger.record_serving_end(slot, tip).await {
+            Ok(Ok(_)) => {}
+            Ok(Err(e)) => {
+                tracing::warn!(p_slot = slot.index(), error = %e, "stopped-release leg: the tip the stopped persona's serving ended at was not saved");
+            }
+            // A closing wallet records nothing more.
+            Err(_) => return,
+        }
+    }
+}
+
 /// The leg's memory between fires. Session-scoped: the stop is durable in the
 /// ledger and the exit in the sealed pending block, so a reopened wallet
 /// re-derives everything from them.
@@ -341,24 +429,30 @@ pub(super) struct ReleaseLegState {
 ///
 /// 1. **Staker, and a stop saved:** a wallet with no stopped slot does no
 ///    work and reads nothing sealed.
-/// 2. **Quiet until the next close** when the last fire found only waits a
-///    close lifts and the stops are unchanged.
-/// 3. **User work always wins (§3):** a raised foreground gauge yields the
+/// 2. **User work always wins (§3):** a raised foreground gauge yields the
 ///    fire. The seam's seal checks the gauge again under the pending write
 ///    lock ([`ReleaseRequestError::ForegroundHold`]).
-/// 4. **Candidates:** stopped slots whose persona is still bonded and has no
+/// 3. **When each stopped persona's serving ended:** a stop with no tip yet,
+///    whose host is down, has the node's tip read and saved beside it
+///    ([`record_serving_ends`]). Before the quiet check, since the exit's
+///    last wait is measured from that tip and a later reading is a longer
+///    wait.
+/// 4. **Quiet until the next close** when the last fire found only waits a
+///    close lifts and the stops are unchanged.
+/// 5. **Candidates:** stopped slots whose persona is still bonded and has no
 ///    exit sealed (one live exit per persona; the outcome leg settles a
 ///    sealed one).
-/// 5. **Claims first:** a persona the epoch-claim leg has not found owed
+/// 6. **Claims first:** a persona the epoch-claim leg has not found owed
 ///    nothing since the last close waits, whether for its exit or its drain
 ///    (module docs).
-/// 6. **Dispatch** through [`Engine::submit_release`] for each, lowest slot
-///    first.
-/// 7. **A fully slashed persona** is refused its exit with the block its zero
+/// 7. **Dispatch** through [`Engine::submit_release`] for each, lowest slot
+///    first. Its readiness check holds the exit until the persona's last
+///    passes are recorded (module docs, "The last passes first").
+/// 8. **A fully slashed persona** is refused its exit with the block its zero
 ///    record was read at. Once that block is the wallet's reorg depth deep in
 ///    its chain, the finding is saved ([`SlashedExit`]); a reorg that
 ///    replaces it first voids the reading (module docs).
-/// 8. **Return the funds:** a stopped persona whose exit is observed or whose
+/// 9. **Return the funds:** a stopped persona whose exit is observed or whose
 ///    full slash is saved, whose pool still holds coins of its own and which
 ///    has no drain sealed has them sent to the principal through
 ///    [`Engine::submit_drain`] under a [`NoExitOwed::for_released`] or
@@ -406,36 +500,40 @@ where
             let Some(engine) = weak.upgrade() else {
                 return;
             };
-            let (stake, daemon, pending_gate, stopped, records) = {
+            let (stake, daemon, pending_gate, ends, records, ledger, lane) = {
                 let g = engine.read().await;
                 let Some(stake) = g.stake_handle() else {
                     return;
                 };
                 // A closing wallet releases nothing more.
-                let Ok(stopped) = g.ledger.stopped_slots().await else {
+                let Ok(ends) = g.ledger.serving_ends().await else {
                     return;
                 };
-                if stopped.is_empty() {
-                    return;
-                }
-                let quiet = state
-                    .lock()
-                    .expect("release leg state lock")
-                    .quiet
-                    .as_ref()
-                    .is_some_and(|(epoch, set)| *epoch >= settled && *set == stopped);
-                if quiet {
+                if ends.is_empty() {
                     return;
                 }
                 (
                     stake,
                     g.daemon().clone(),
                     g.pending_gate.clone(),
-                    stopped,
+                    ends,
                     g.sealed_staking_records(),
+                    g.ledger.clone(),
+                    g.open_slots.serving.clone(),
                 )
             };
             if pending_gate.foreground_in_flight() {
+                return;
+            }
+            record_serving_ends(&ledger, &lane, &daemon, &ends).await;
+            let stopped: BTreeSet<u32> = ends.keys().copied().collect();
+            let quiet = state
+                .lock()
+                .expect("release leg state lock")
+                .quiet
+                .as_ref()
+                .is_some_and(|(epoch, set)| *epoch >= settled && *set == stopped);
+            if quiet {
                 return;
             }
             let (pscan, pending) = match records {

@@ -402,7 +402,7 @@ impl LedgerActor {
             ledger_tip: self.state.ledger.ledger.height(),
             cursor: staking.monotone_current_slot_from_record(),
             bonded_slots: staking.bonded_slots.clone(),
-            stopped_slots: staking.stopped_slots.clone(),
+            stopped_slots: staking.stopped(),
             persona_ids: staking.persona_id_cache.clone(),
         }
     }
