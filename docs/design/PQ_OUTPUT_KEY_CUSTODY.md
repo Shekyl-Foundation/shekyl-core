@@ -134,6 +134,14 @@ paid to that address, without touching ML-KEM's hardness. That gives it:
 - the output's post-quantum secret key and record blind, so by `OKC-F4`
   the power to claim it.
 
+**It can also make a live v3 spend (Rick, 2026-12-23).** Until
+`OKC-Q2`'s fix, a quantum adversary who knows an address can spend any
+output paid to it, through the v3 rules as they stand and with no
+forged proof: `b` from the address's spend key `B`, `r` from `R`, then
+`combined_ss`, `ho` and the per-output ML-DSA key. It holds everything
+the owner holds. So for an address that is public, the hybrid adds no
+post-quantum protection until that fix lands.
+
 The address is needed, and many are public: a merchant's, an exchange's,
 a donation page's, and every genesis recipient's.
 
@@ -227,8 +235,8 @@ every cell as it is here.
 | --- | --- | --- |
 | A holder of `combined_ss` (`OKC-F2`), before a classical break | Recognise the spend of the output. It cannot spend: it lacks `b` (`OKC-F3`) | The privacy half, already recorded |
 | The same holder, if a claim is switched on before a break | Claim the output at once | The output. A bridge before V4 hands every received output to its payer |
-| The same holder, after a classical break | Claim the output, in a race with its owner | The output, if first |
-| A third party after a break, knowing the recipient's address | Read `r` from `R`, rebuild `combined_ss` (`OKC-F5`), claim | Every unclaimed output paid to that address, and its amount |
+| The same holder, after a classical break | Claim the output, in a race with its owner; or, while the chain accepts v3 spends, read `b` from `B` and spend it live | The output, if first |
+| A third party after a break, knowing the recipient's address | Read `r` from `R`, rebuild `combined_ss` (`OKC-F5`); claim, or spend live with `b` from `B` | Every unspent output paid to that address, and its amount |
 | A third party after a break, not knowing the address | It cannot rebuild `combined_ss`: the encapsulation takes the recipient's public keys | Nothing from the claim. Live v3 spends are forgeable by then in any case (`PL-D2`), so the chain must already have stopped taking them |
 | An observer of claims | See the claimed output and its per-output key | Which output was claimed. Not whose it was |
 
@@ -278,11 +286,20 @@ exist in code, so these enter it with the code that uses them:
 
 ### 5.2 Wargame
 
+**(a) covers claims only. It does not cover a live v3 spend (Rick,
+2026-12-23).** A live spend never reads the record, so the anchor
+guards nothing there. After a break, an output's creator with a
+discrete-log oracle reads `b` from `B` and already holds the per-output
+ML-DSA key, so it can make a v3 spend of that output. (a) is sound only
+together with a chain that has stopped accepting v3 spends and accepts
+claims alone. V4 designs that switch (`docs/FOLLOWUPS.md`, V4).
+
 | Adversary | What it can do | What it gets |
 | --- | --- | --- |
 | A holder of `combined_ss`, before a break | Recognise the spend, as today | The privacy half. (a) does not close it |
-| The same holder, with claims on, or after a break | Open the record. It cannot sign under the account key | Nothing |
-| A third party after a break, knowing the address | Rebuild `combined_ss` (`OKC-F5`); it still lacks the account key | No funds. It still reads amounts and who was paid, until §8.4's fix |
+| The same holder, after a break, while the chain still accepts v3 spends | Read `b` from `B` and spend the output live | The output. (a) does not reach this; the break switch does |
+| The same holder, at a claim, before or after a break | Open the record. It cannot sign under the account key | Nothing |
+| A third party after a break, knowing the address | Rebuild `combined_ss` (`OKC-F5`); it lacks the account key, so it cannot claim | Nothing at a claim. Until §8.4's fix it reads amounts and who was paid, and while v3 spends are accepted it can spend live (`OKC-F5`) |
 | A creator who writes its own anchor into the record | Claim that output later | Nothing the recipient counted: the wallet marked it `UNSPENDABLE` at scan |
 | An observer of claims | See the account key at each claim | Every claim by one account links to the others and to the account's address |
 
@@ -437,6 +454,13 @@ or reaches the final round of a standards process. *Re-evaluation
 shape:* the V4 transition's design round, as a replacement for the
 per-output key in V4 outputs. It cannot reach a v3 output either way.
 
+**One candidate is on shekyl-prism's research list (Rick, 2026-12-23):**
+key rerandomisation for PRISM keys, in which a sender walks a random
+isogeny from the recipient's curve and only a holder of the recipient's
+secret can carry its key across and sign. It is not for genesis. A
+later address version can make the anchor of §5.1 commit to a PRISM
+key.
+
 ---
 
 ## 7. Direction (c) — accept the residual
@@ -566,6 +590,9 @@ change before genesis.**
   no change to a live rule or the circuit. Its costs are a second
   address layout change before genesis and a linkage that appears only
   at a claim and that V4 can remove.
+- (a) covers claims only (§5.2). After a break a v3 live spend stays
+  open to an output's creator, so V4 owes the switch that stops v3
+  spends and takes claims alone.
 - (a) does not close the privacy half. A holder of `combined_ss` still
   recognises the spend. That stays in
   [`FCMP_SPEND_LINKABILITY.md`](FCMP_SPEND_LINKABILITY.md) §13. Its

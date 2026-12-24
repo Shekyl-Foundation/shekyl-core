@@ -488,8 +488,10 @@ secrets (`OKC-F2`). Two consequences:
   `R = r·G` is on chain. An adversary who breaks discrete log reads `r`,
   and with a recipient's address rebuilds `combined_ss` for every output
   paid to it, already on chain or not: the amount, the fact of payment
-  and the per-output key. A fix is proposed in that document's §8.4 and
-  is not ruled.
+  and the per-output key. With `b` read from the address's spend key it
+  can also make a live v3 spend of any such output. Until the fix of
+  that document's §8.4 (`OKC-Q2`), the hybrid adds no post-quantum
+  protection for an address that is public.
 
 ---
 
