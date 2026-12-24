@@ -1,0 +1,100 @@
+SETUP_DONE 2026-12-24T10:17:14Z
+tunnel 0 pid=2794660 2026-12-24T10:32:14Z
+UP run=runs/dry1/run 2026-12-24T10:32:14Z
+load arm=S rate=1 tunnels=127.0.0.1:18980 out=runs/dry1/run/S/1.tsv rc=0 2026-12-24T10:32:34Z
+load arm=S rate=2 tunnels=127.0.0.1:18980 out=runs/dry1/run/S/2.tsv rc=0 2026-12-24T10:32:53Z
+burst n=5 out=runs/dry1/run/burst/idle_5_1.tsv rc=0 2026-12-24T10:33:53Z
+strangers warm pass=default n=25 outcome=ok 2026-12-24T10:34:53Z
+strangers pass=default n=25 rc=0 2026-12-24T10:35:12Z
+PHASE dry rc=0 2026-12-24T10:35:27Z
+DOWN 2026-12-24T10:35:31Z
+tunnel 0 pid=2795240 2026-12-24T10:42:45Z
+UP run=runs/1/run 2026-12-24T10:42:45Z
+load arm=S rate=1 tunnels=127.0.0.1:18980 out=runs/1/run/S/1.tsv rc=0 2026-12-24T10:43:59Z
+load arm=S rate=2 tunnels=127.0.0.1:18980 out=runs/1/run/S/2.tsv rc=0 2026-12-24T10:45:14Z
+load arm=S rate=5 tunnels=127.0.0.1:18980 out=runs/1/run/S/5.tsv rc=0 2026-12-24T10:46:29Z
+load arm=S rate=10 tunnels=127.0.0.1:18980 out=runs/1/run/S/10.tsv rc=0 2026-12-24T10:47:44Z
+load arm=S rate=20 tunnels=127.0.0.1:18980 out=runs/1/run/S/20.tsv rc=0 2026-12-24T10:48:59Z
+load arm=S rate=50 tunnels=127.0.0.1:18980 out=runs/1/run/S/50.tsv rc=0 2026-12-24T10:50:14Z
+load arm=S rate=100 tunnels=127.0.0.1:18980 out=runs/1/run/S/100.tsv rc=0 2026-12-24T10:51:29Z
+load arm=S rate=200 tunnels=127.0.0.1:18980 out=runs/1/run/S/200.tsv rc=0 2026-12-24T10:52:44Z
+load arm=S rate=500 tunnels=127.0.0.1:18980 out=runs/1/run/S/500.tsv rc=0 2026-12-24T10:54:00Z
+load arm=S rate=1000 tunnels=127.0.0.1:18980 out=runs/1/run/S/1000.tsv rc=0 2026-12-24T10:55:15Z
+no knee arm=S 2026-12-24T10:55:15Z
+load arm=S rate=250 tunnels=127.0.0.1:18980 out=runs/1/run/S/250.tsv rc=0 2026-12-24T10:56:30Z
+load arm=L rate=1 tunnels=127.0.0.1:18980 out=runs/1/run/L/1.tsv rc=0 2026-12-24T10:57:44Z
+load arm=L rate=2 tunnels=127.0.0.1:18980 out=runs/1/run/L/2.tsv rc=0 2026-12-24T10:58:59Z
+load arm=L rate=5 tunnels=127.0.0.1:18980 out=runs/1/run/L/5.tsv rc=0 2026-12-24T11:00:14Z
+load arm=L rate=10 tunnels=127.0.0.1:18980 out=runs/1/run/L/10.tsv rc=0 2026-12-24T11:01:29Z
+load arm=L rate=20 tunnels=127.0.0.1:18980 out=runs/1/run/L/20.tsv rc=0 2026-12-24T11:02:44Z
+load arm=L rate=50 tunnels=127.0.0.1:18980 out=runs/1/run/L/50.tsv rc=0 2026-12-24T11:03:59Z
+load arm=L rate=100 tunnels=127.0.0.1:18980 out=runs/1/run/L/100.tsv rc=0 2026-12-24T11:05:14Z
+load arm=L rate=200 tunnels=127.0.0.1:18980 out=runs/1/run/L/200.tsv rc=0 2026-12-24T11:06:29Z
+load arm=L rate=500 tunnels=127.0.0.1:18980 out=runs/1/run/L/500.tsv rc=0 2026-12-24T11:07:44Z
+load arm=L rate=1000 tunnels=127.0.0.1:18980 out=runs/1/run/L/1000.tsv rc=0 2026-12-24T11:08:59Z
+no knee arm=L 2026-12-24T11:08:59Z
+load arm=L rate=250 tunnels=127.0.0.1:18980 out=runs/1/run/L/250.tsv rc=0 2026-12-24T11:10:14Z
+tunnel 1 pid=2796129 2026-12-24T11:10:15Z
+load arm=S rate=200 tunnels=127.0.0.1:18980,127.0.0.1:18981 out=runs/1/run/S2/200.tsv rc=0 2026-12-24T11:11:30Z
+load arm=S rate=500 tunnels=127.0.0.1:18980,127.0.0.1:18981 out=runs/1/run/S2/500.tsv rc=0 2026-12-24T11:12:45Z
+load arm=L rate=200 tunnels=127.0.0.1:18980,127.0.0.1:18981 out=runs/1/run/L2/200.tsv rc=0 2026-12-24T11:14:00Z
+load arm=L rate=500 tunnels=127.0.0.1:18980,127.0.0.1:18981 out=runs/1/run/L2/500.tsv rc=0 2026-12-24T11:15:15Z
+tunnel 1 stopped 2026-12-24T11:15:16Z
+load arm=S rate=250 tunnels=127.0.0.1:18980 out=log/churn_fill.tsv rc=0 2026-12-24T11:15:46Z
+load arm=S rate=250 tunnels=127.0.0.1:18980 out=runs/1/run/churn/gap10_1.tsv rc=0 2026-12-24T11:16:26Z
+load arm=S rate=250 tunnels=127.0.0.1:18980 out=runs/1/run/churn/gap10_2.tsv rc=0 2026-12-24T11:17:06Z
+load arm=S rate=250 tunnels=127.0.0.1:18980 out=runs/1/run/churn/gap10_3.tsv rc=0 2026-12-24T11:17:46Z
+load arm=S rate=250 tunnels=127.0.0.1:18980 out=runs/1/run/churn/gap20_1.tsv rc=0 2026-12-24T11:18:36Z
+load arm=S rate=250 tunnels=127.0.0.1:18980 out=runs/1/run/churn/gap20_2.tsv rc=0 2026-12-24T11:19:26Z
+load arm=S rate=250 tunnels=127.0.0.1:18980 out=runs/1/run/churn/gap20_3.tsv rc=0 2026-12-24T11:20:16Z
+load arm=S rate=250 tunnels=127.0.0.1:18980 out=runs/1/run/churn/gap29_1.tsv rc=0 2026-12-24T11:21:15Z
+load arm=S rate=250 tunnels=127.0.0.1:18980 out=runs/1/run/churn/gap29_2.tsv rc=0 2026-12-24T11:22:14Z
+load arm=S rate=250 tunnels=127.0.0.1:18980 out=runs/1/run/churn/gap29_3.tsv rc=0 2026-12-24T11:23:13Z
+load arm=S rate=250 tunnels=127.0.0.1:18980 out=runs/1/run/churn/gap31_1.tsv rc=0 2026-12-24T11:24:14Z
+load arm=S rate=250 tunnels=127.0.0.1:18980 out=runs/1/run/churn/gap31_2.tsv rc=0 2026-12-24T11:25:15Z
+load arm=S rate=250 tunnels=127.0.0.1:18980 out=runs/1/run/churn/gap31_3.tsv rc=0 2026-12-24T11:26:16Z
+load arm=S rate=250 tunnels=127.0.0.1:18980 out=runs/1/run/churn/gap45_1.tsv rc=0 2026-12-24T11:27:31Z
+load arm=S rate=250 tunnels=127.0.0.1:18980 out=runs/1/run/churn/gap45_2.tsv rc=0 2026-12-24T11:28:46Z
+load arm=S rate=250 tunnels=127.0.0.1:18980 out=runs/1/run/churn/gap45_3.tsv rc=0 2026-12-24T11:30:01Z
+load arm=S rate=250 tunnels=127.0.0.1:18980 out=runs/1/run/churn/gap60_1.tsv rc=0 2026-12-24T11:31:31Z
+load arm=S rate=250 tunnels=127.0.0.1:18980 out=runs/1/run/churn/gap60_2.tsv rc=0 2026-12-24T11:33:01Z
+load arm=S rate=250 tunnels=127.0.0.1:18980 out=runs/1/run/churn/gap60_3.tsv rc=0 2026-12-24T11:34:31Z
+burst n=5 out=runs/1/run/burst/idle_5_1.tsv rc=0 2026-12-24T11:35:31Z
+burst n=5 out=runs/1/run/burst/idle_5_2.tsv rc=0 2026-12-24T11:36:31Z
+burst n=5 out=runs/1/run/burst/idle_5_3.tsv rc=0 2026-12-24T11:37:31Z
+burst n=8 out=runs/1/run/burst/idle_8_1.tsv rc=0 2026-12-24T11:38:31Z
+burst n=8 out=runs/1/run/burst/idle_8_2.tsv rc=0 2026-12-24T11:39:31Z
+burst n=8 out=runs/1/run/burst/idle_8_3.tsv rc=0 2026-12-24T11:40:31Z
+burst n=16 out=runs/1/run/burst/idle_16_1.tsv rc=0 2026-12-24T11:41:31Z
+burst n=16 out=runs/1/run/burst/idle_16_2.tsv rc=0 2026-12-24T11:42:32Z
+burst n=16 out=runs/1/run/burst/idle_16_3.tsv rc=0 2026-12-24T11:43:32Z
+burst n=5 out=runs/1/run/burst/warm_5_1.tsv rc=0 2026-12-24T11:43:47Z
+burst n=5 out=runs/1/run/burst/warm_5_2.tsv rc=0 2026-12-24T11:43:57Z
+burst n=5 out=runs/1/run/burst/warm_5_3.tsv rc=0 2026-12-24T11:44:07Z
+burst n=8 out=runs/1/run/burst/warm_8_1.tsv rc=0 2026-12-24T11:44:17Z
+burst n=8 out=runs/1/run/burst/warm_8_2.tsv rc=0 2026-12-24T11:44:27Z
+burst n=8 out=runs/1/run/burst/warm_8_3.tsv rc=0 2026-12-24T11:44:37Z
+burst n=16 out=runs/1/run/burst/warm_16_1.tsv rc=0 2026-12-24T11:44:47Z
+burst n=16 out=runs/1/run/burst/warm_16_2.tsv rc=0 2026-12-24T11:44:57Z
+burst n=16 out=runs/1/run/burst/warm_16_3.tsv rc=0 2026-12-24T11:45:07Z
+load arm=S rate=200 tunnels=127.0.0.1:18980 out=log/warm_load.tsv rc=0 2026-12-24T11:45:27Z
+PHASE series rc=0 2026-12-24T11:45:27Z
+tunnel 0 stopped 2026-12-24T11:45:29Z
+tunnel 0 pid=2797633 2026-12-24T11:45:34Z
+strangers warm pass=raised n=25 outcome=ok 2026-12-24T11:45:34Z
+strangers pass=raised n=25 rc=0 2026-12-24T11:46:43Z
+strangers warm pass=raised n=50 outcome=ok 2026-12-24T11:46:58Z
+strangers pass=raised n=50 rc=0 2026-12-24T11:48:07Z
+strangers warm pass=raised n=100 outcome=ok 2026-12-24T11:48:22Z
+strangers pass=raised n=100 rc=0 2026-12-24T11:49:31Z
+strangers warm pass=raised n=200 outcome=ok 2026-12-24T11:49:46Z
+strangers pass=raised n=200 rc=0 2026-12-24T11:50:56Z
+PHASE strangers_raised rc=0 2026-12-24T11:51:11Z
+tunnel 0 stopped 2026-12-24T11:51:15Z
+tunnel 0 pid=2797977 2026-12-24T11:51:19Z
+strangers warm pass=default n=25 outcome=ok 2026-12-24T11:51:20Z
+strangers pass=default n=25 rc=0 2026-12-24T11:52:29Z
+strangers warm pass=default n=50 outcome=ok 2026-12-24T11:52:44Z
+strangers pass=default n=50 rc=0 2026-12-24T11:53:53Z
+PHASE strangers_default rc=0 2026-12-24T11:54:08Z
+DOWN 2026-12-24T11:54:11Z

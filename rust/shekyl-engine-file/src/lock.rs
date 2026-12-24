@@ -163,6 +163,22 @@ impl Drop for KeysFileLock {
     }
 }
 
+/// The error of a failed open of the keys file: a link at its name is the
+/// keys file not being this account's alone; anything else is the I/O
+/// error it is. The errno for a refused link differs by system, so the
+/// link is named by looking. Only Unix refuses a link at the open.
+fn refused_link_or_io(path: &Path, error: io::Error) -> WalletFileError {
+    let link = cfg!(unix) && std::fs::symlink_metadata(path).is_ok_and(|meta| meta.is_symlink());
+    if link {
+        WalletFileError::NotPrivate {
+            file: crate::family::FamilyFile::Keys,
+            cause: shekyl_os_account::private_file::KeepError::NotPlain,
+        }
+    } else {
+        WalletFileError::Io(error)
+    }
+}
+
 impl std::fmt::Debug for KeysFileLock {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("KeysFileLock")
@@ -227,11 +243,16 @@ impl KeysFileLock {
         path: &Path,
         with_locked: impl FnOnce(&mut File) -> io::Result<R>,
     ) -> Result<(Self, R), WalletFileError> {
-        let file = OpenOptions::new()
-            .read(true)
-            .write(true)
+        // The name itself, never what a link there points to: an open
+        // makes the keys file private before it comes here
+        // (`family::keep_keys_file_private`), and a link put under the name
+        // since is refused as that look would have refused it, with nothing
+        // of its target opened, locked or read.
+        let mut options = OpenOptions::new();
+        options.read(true).write(true);
+        let file = shekyl_os_account::private_file::refuse_link(&mut options)
             .open(path)
-            .map_err(WalletFileError::Io)?;
+            .map_err(|error| refused_link_or_io(path, error))?;
 
         let mut lock = RwLock::new(file);
 
@@ -294,6 +315,46 @@ mod tests {
         }
         // On drop, the lock should have been released.
         let _lock2 = KeysFileLock::acquire(&path).expect("re-acquire after drop");
+    }
+
+    /// The lock opens the name itself. A link there is refused as the keys
+    /// file not being this account's alone, and the file it points to is
+    /// not locked: it can be locked afterwards. Red edit: open without
+    /// `refuse_link`, and the first acquire succeeds through the link.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_at_the_keys_name_is_refused_and_its_target_is_not_locked() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("elsewhere.keys");
+        std::fs::write(&target, b"placeholder").unwrap();
+        let link = dir.path().join("x.keys");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+
+        let refused = KeysFileLock::acquire(&link).expect_err("a link is refused");
+
+        assert!(
+            matches!(
+                refused,
+                WalletFileError::NotPrivate {
+                    file: crate::family::FamilyFile::Keys,
+                    cause: shekyl_os_account::private_file::KeepError::NotPlain,
+                }
+            ),
+            "{refused:?}"
+        );
+        let _lock = KeysFileLock::acquire(&target).expect("the target was never locked");
+    }
+
+    /// A keys file that is not there is still the I/O error it was: only a
+    /// link is renamed.
+    #[test]
+    fn a_missing_keys_file_is_an_io_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let refused = KeysFileLock::acquire(&dir.path().join("x.keys")).expect_err("no file");
+        assert!(
+            matches!(&refused, WalletFileError::Io(e) if e.kind() == io::ErrorKind::NotFound),
+            "{refused:?}"
+        );
     }
 
     /// The read goes through the locked handle and returns the file's

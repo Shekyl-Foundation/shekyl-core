@@ -241,10 +241,10 @@ pub(crate) fn timelock_from_unlock_time(raw: u64) -> Timelock {
 /// struct leaves scope.
 ///
 /// In addition to the secret residue, the struct preserves the **public
-/// on-chain residue** the engine post-pass needs to reconstruct an
-/// `OutputDetectionInput` (per
+/// on-chain residue** of the output (per
 /// `docs/design/STAGE_1_PR_3_M3B_PREFLIGHT.md` §3): the per-output
-/// hybrid ciphertext, view tag, encrypted amount, and amount tag. These
+/// hybrid ciphertext, view tag, encrypted amount, and amount tag. The
+/// engine's merge keeps the ciphertext on the output's row, for signing. These
 /// fields are **non-secret** (structurally public on-chain data) and
 /// skip wipe via `#[zeroize(skip)]`, matching the `key_image` /
 /// `amount` discipline. They are scoped `pub(crate)` so the scanner
@@ -341,9 +341,9 @@ impl RecoveredWalletOutput {
         self.amount
     }
     /// The public on-chain hybrid ciphertext (X25519 || ML-KEM-768)
-    /// preserved from scan time. Consumed by the engine post-pass in
-    /// `shekyl-engine-core::engine::merge` to reconstruct
-    /// `OutputDetectionInput` and call `KeyEngine::try_claim_output`.
+    /// preserved from scan time. The engine post-pass in
+    /// `shekyl-engine-core::engine::merge` writes it on the output's row,
+    /// where signing re-decapsulates it inside the key owner.
     pub fn source_ciphertext(&self) -> &HybridCiphertext {
         &self.source_ciphertext
     }

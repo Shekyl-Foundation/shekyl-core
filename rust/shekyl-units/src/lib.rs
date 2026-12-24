@@ -77,9 +77,9 @@ const _: () = assert!(ATOMIC_UNITS_PER_SKL == 10u64.pow(DISPLAY_DECIMAL_POINT as
 ///
 /// `Copy` mirrors today's `u64` ergonomics. The recorded tradeoff is that a
 /// `Copy` amount can leave un-zeroized copies — identical to the raw-`u64`
-/// posture this replaces. Secret hygiene stays at the container level
-/// (`OutputClaim` is `ZeroizeOnDrop`; this type is [`Zeroize`] so that keeps
-/// compiling).
+/// posture this replaces. Secret hygiene stays at the container level (a
+/// container that holds a secret amount is `ZeroizeOnDrop`; this type is
+/// [`Zeroize`] so that such a container's derive compiles).
 #[derive(
     Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, Zeroize, Serialize, Deserialize,
 )]

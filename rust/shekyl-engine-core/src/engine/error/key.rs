@@ -42,6 +42,18 @@ pub enum KeyError {
 
 // --- KeyEngine runtime ops -------------------------------------------------
 
+/// The key owner has stopped, so it derived nothing: the wallet is closing,
+/// or the owner fail-stopped and wiped its keys. Terminal for the session;
+/// reopening the wallet is the remedy.
+///
+/// The whole error of a key-owner question that cannot fail otherwise (the
+/// handles of a scan batch), as
+/// [`LedgerStopped`](crate::engine::ledger_owner::LedgerStopped) is the
+/// ledger owner's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("the wallet's key owner has stopped")]
+pub struct KeyOwnerStopped;
+
 /// Failures during runtime
 /// [`KeyEngine`](crate::engine::traits::key::KeyEngine) operations (signing,
 /// hybrid decapsulation, ECDH, subaddress derivation). Distinct from

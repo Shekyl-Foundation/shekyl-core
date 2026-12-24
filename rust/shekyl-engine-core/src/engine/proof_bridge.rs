@@ -18,10 +18,7 @@
 //! not actor key material — the proofs workflow calls
 //! [`shekyl_proofs::tx_proof::generate_outbound_proof`] directly.
 //!
-//! Unlike the `ClaimOutput` handler (which duplicates the `LocalKeys`
-//! crypto body so `LocalKeys` survives as an equivalence oracle), these
-//! bodies are shared free functions over `&LocalKeys`: there is no
-//! pre-existing `LocalKeys` proof path to hold as an oracle, so tests
+//! These bodies are shared free functions over `&LocalKeys`: tests
 //! exercise the same body directly against a `LocalKeys::from_test_seed`
 //! fixture and through the actor mailbox.
 

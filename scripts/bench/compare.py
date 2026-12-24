@@ -283,12 +283,15 @@ def compare(baseline: dict[str, Any], pr: dict[str, Any]) -> dict[str, Any]:
     unrouted: list[str] = []
     missing_in_pr: list[str] = []
     added_in_pr: list[str] = []
-    # A scoped capture ran only the rows a change can reach
-    # (`captured_rows` in the PR envelope: `all`, or a list of
-    # `<crate>::<gungraun-target>`). A baseline entry of a row it did not
-    # run is out of scope: counted here, not gated, and never "missing".
-    # An entry of a row it DID run that is absent is still missing, and
-    # still fails: that is a deleted bench.
+    # `captured_rows` is the rows this capture selected: a list of
+    # `<crate>::<gungraun-target>`, including a full run of the current
+    # set. A baseline entry of a row that list does not name is out of
+    # scope (retired from the set, or outside a scoped run): counted
+    # here, not gated, and never "missing". An entry of a row the
+    # capture did run that is absent is still missing, and still fails.
+    # The token `all`, and an envelope with no key, are the captures
+    # written before a full run named its rows: both still mean every
+    # baseline row was attempted.
     out_of_scope: list[str] = []
     captured = pr.get("captured_rows", "all")
     if captured != "all" and not (
