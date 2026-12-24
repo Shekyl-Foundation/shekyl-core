@@ -20,6 +20,9 @@ name = "shekyl-wallet-rpc"
 path = "src/main.rs"
 
 [dependencies]
+# The Unix socket only its account can reach (`bind_owner_only_socket`).
+# Empty on Windows.
+shekyl-owner-socket = { path = "../shekyl-owner-socket" }
 # The release version string (DC-Q20): the one crate that reads it.
 shekyl-version = { path = "../shekyl-version" }
 serde = { workspace = true }

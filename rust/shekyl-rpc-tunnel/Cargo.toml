@@ -17,6 +17,9 @@ name = "shekyl-rpc-tunnel"
 path = "src/main.rs"
 
 [dependencies]
+# The Unix socket only its account can reach (`bind_owner_only_socket`).
+# Empty on Windows.
+shekyl-owner-socket = { path = "../shekyl-owner-socket" }
 # The option table, its readers and the typed diagnostic (IG-9, IG-11),
 # and the daemon's resolution and logging section, so a row shared with the
 # daemon means the same thing here.

@@ -256,6 +256,8 @@ kameo = { workspace = true }
 shekyl-win-sec = { path = "../shekyl-win-sec" }
 
 [dev-dependencies]
+# A regtest trace binds a stand-in owner socket the way a daemon does.
+shekyl-owner-socket = { path = "../shekyl-owner-socket" }
 # The stop-signal gate (`regtest_e2e_send_durable.rs`) reads the ignores its
 # own launch handed down, which every wallet server it spawns inherits,
 # through the stop module the server itself reads them with.

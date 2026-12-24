@@ -14,6 +14,9 @@ name = "shekyl_daemon_rpc"
 crate-type = ["lib"]
 
 [dependencies]
+# The Unix socket only its account can reach (`bind_owner_only_socket`).
+# Empty on Windows.
+shekyl-owner-socket = { path = "../shekyl-owner-socket" }
 # The network id a submission's signatures are judged under
 # (NETWORK_IDENTITY.md NI-Q4).
 shekyl-network = { path = "../shekyl-network" }
