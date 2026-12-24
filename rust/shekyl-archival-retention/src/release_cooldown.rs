@@ -44,6 +44,31 @@
 //! [`ArchivalParams::validate`](crate::ArchivalParams::validate) and asserted at
 //! compile time beside `k ≥ 1` (`failure_window.rs`). So the block that folds
 //! the anchor epoch has connected before any `Release` the cooldown admits.
+//!
+//! ## What the anchor cannot see: a pass not yet recorded (ruled 2026-12-23)
+//!
+//! The anchor is read from recorded passes, and a pass is recorded only when a
+//! block admits its bundle, up to `W₂` blocks after the draw's own block
+//! ([`SettlementSchedule::challenge_response_blocks`](crate::SettlementSchedule::challenge_response_blocks)).
+//! So **a `Release` can connect while a pass from a draw within `W₂` is
+//! unrecorded, and that pass then settles nothing**: the anchor is read without
+//! it, the cooldown may count as elapsed, and the pass is recorded against a
+//! record that holds no shard any more, which the fold of its epoch does not
+//! count. This is accepted consensus behaviour, for compact records and
+//! complete trees alike, at an epoch's start and in its middle. The only thing
+//! lost is the releasing persona's own settlement of that epoch: no other
+//! reader of a recorded pass exists (`ARCHIVAL_CONSENSUS_STATE.md`, "Readers of
+//! a recorded pass"). A consensus rule that refused a `Release` over an open
+//! draw could hold a stopped persona's bond for good, so there is none.
+//!
+//! The wait is the producer's. [`last_passes_recorded`] is the one predicate:
+//! a wallet or a staking service posts no `Release` until it holds, and then
+//! the anchor it reads counts every pass the persona earned.
+
+use shekyl_types::BlockHeight;
+
+use crate::consensus_state::SettlementSchedule;
+use crate::pass_anchor::PASS_ANCHOR_LAG_BLOCKS;
 
 /// The whole-record last-served settlement epoch: the max over the record's current
 /// shards of each shard's last-served epoch (P2B-8 Q2 — the `Release` cooldown
@@ -68,10 +93,15 @@ pub fn whole_record_last_served(per_shard_served: &[u64]) -> Option<u64> {
 /// `RELEASE_COOLDOWN_EPOCHS` covers the slash grace by construction
 /// (`ARCHIVAL_TIMING_CONSTANTS.md` §2.2 L16 pin: `RELEASE_COOLDOWN_EPOCHS >
 /// SLASH_GRACE_EPOCHS`, both in epochs, so it holds on every schedule). A
-/// persona with no pass in the window (`None`) has earned
-/// nothing whose settlement the exit could outrun — every epoch it held without
-/// serving either was already slashed at its deadline while bonded or falls in the
-/// exit-forgiven tail (module docs) — so the cooldown is vacuously elapsed.
+/// persona with no **recorded** pass in the window (`None`) has no anchor to
+/// wait for — every epoch it held without a recorded pass either was already
+/// slashed at its deadline while bonded or falls in the exit-forgiven tail
+/// (module docs) — so the cooldown is vacuously elapsed.
+///
+/// `None` does not say the persona earned nothing. A `Release` can connect
+/// while a pass from a draw within `W₂` is unrecorded, and that pass then
+/// settles nothing (module docs, "What the anchor cannot see"). The producer
+/// waits it out with [`last_passes_recorded`]; consensus does not.
 ///
 /// With the L16 pin it is the whole guarantee (module docs): every `Release` it
 /// admits connects after the block that folds the anchor epoch.
@@ -92,6 +122,98 @@ pub fn release_cooldown_elapsed(
             None => false,
         },
     }
+}
+
+/// How many blocks past the tip a persona stopped serving at one of its passes
+/// can still be recorded: `L + W₂`.
+///
+/// The two terms, each from its owner:
+///
+/// - **`L`** ([`PASS_ANCHOR_LAG_BLOCKS`]). A persona signs a pass only for an
+///   anchor within `L` of its own node's tip less the anchor depth (`SF-D5`,
+///   `shekyl_p_serve::anchor_within_gate`), and a requester anchors at its own
+///   tip less that depth. So the requester's tip, and with it the block whose
+///   draw it read, is at most `L` above the persona's node's tip. This is also
+///   what bounds a lagging node: a node more than `L` behind the network signs
+///   nothing a requester asks, so its lag cannot put a pass further out than
+///   `L` above the tip it reports.
+/// - **`W₂`** ([`SettlementSchedule::challenge_response_blocks`](crate::SettlementSchedule::challenge_response_blocks)).
+///   Admission records a pass for block `h`'s draw in a block at most `W₂`
+///   above `h`.
+///
+/// The schedule is the caller's, as it is for every height-to-epoch question
+/// (rule 171): a chain judged under another schedule has another `W₂`.
+#[must_use]
+pub fn late_pass_reach(schedule: SettlementSchedule) -> LatePassReach {
+    match schedule.challenge_response_blocks() {
+        None => LatePassReach::NoWindow,
+        Some(window) => match window.get().checked_add(PASS_ANCHOR_LAG_BLOCKS.to_raw()) {
+            Some(blocks) => LatePassReach::Blocks(blocks),
+            None => LatePassReach::Unrepresentable,
+        },
+    }
+}
+
+/// [`late_pass_reach`]'s answer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LatePassReach {
+    /// The schedule has no response window: no pass is ever recorded, so
+    /// there is nothing to wait for.
+    NoWindow,
+    /// A pass can be recorded up to this many blocks above the tip the
+    /// persona stopped serving at.
+    Blocks(u64),
+    /// `L + W₂` does not fit a `u64`. Unreachable on any schedule a rule set
+    /// admits; kept so the predicate refuses and never wraps.
+    Unrepresentable,
+}
+
+/// The first height a record may be read at with every pass of a persona that
+/// stopped serving at `served_until` already recorded: `served_until + L + W₂`
+/// ([`late_pass_reach`]). `None` when that height does not fit, which
+/// [`last_passes_recorded`] reads as not yet.
+#[must_use]
+pub fn last_passes_recorded_from(
+    served_until: BlockHeight,
+    schedule: SettlementSchedule,
+) -> Option<BlockHeight> {
+    match late_pass_reach(schedule) {
+        LatePassReach::NoWindow => Some(served_until),
+        LatePassReach::Blocks(blocks) => served_until
+            .to_raw()
+            .checked_add(blocks)
+            .map(BlockHeight::from_raw),
+        LatePassReach::Unrepresentable => None,
+    }
+}
+
+/// Whether every pass a stopped persona signed is recorded in the chain state
+/// read at `read_at` (ruled 2026-12-23; module docs, "What the anchor cannot
+/// see").
+///
+/// **Not a consensus rule.** It is the producer's wait before a `Release`: the
+/// wallet's exit-readiness check calls it, and a staking service that posts a
+/// persona's `Release` calls the same function. Once it holds, the cooldown
+/// anchor read from that same state counts every pass the persona earned, so
+/// [`release_cooldown_elapsed`] on it cannot admit an exit that outruns one.
+///
+/// `served_until` is the tip of the persona's own node, read **after** the
+/// persona's host stopped answering reads, and from a node that reports itself
+/// synchronized. Read after, so it is at or above every tip the host gated a
+/// signature on; the `L` term then covers the requester's side
+/// ([`late_pass_reach`]). A requester that anchors deeper than its own tip is
+/// outside the gate's bound and is held only by the node being synchronized at
+/// that read, which is why a reading from a syncing node is not recorded.
+///
+/// `read_at` is the height of the block the bond record was read at, so the
+/// wait and the anchor are judged on one view.
+#[must_use]
+pub fn last_passes_recorded(
+    served_until: BlockHeight,
+    read_at: BlockHeight,
+    schedule: SettlementSchedule,
+) -> bool {
+    last_passes_recorded_from(served_until, schedule).is_some_and(|from| read_at >= from)
 }
 
 // A `release_cooldown_anchor_height` helper (the earliest block height at which
@@ -196,6 +318,74 @@ mod tests {
             Some(u64::MAX - 1),
             u64::MAX,
             &crate::ArchivalParams::SHIPPED
+        ));
+    }
+
+    /// The shipped reach is `L + W₂`, each read from its owner: the schedule's
+    /// window and the pass anchor's lag. No literal stands in for either.
+    #[test]
+    fn the_late_pass_reach_is_the_lag_plus_the_response_window() {
+        let schedule = crate::ArchivalParams::SHIPPED.schedule();
+        let window = schedule
+            .challenge_response_blocks()
+            .expect("the shipped schedule has a response window")
+            .get();
+        assert_eq!(
+            late_pass_reach(schedule),
+            LatePassReach::Blocks(window + PASS_ANCHOR_LAG_BLOCKS.to_raw())
+        );
+    }
+
+    /// The wait holds from `served_until + L + W₂`, and not one block before.
+    #[test]
+    fn the_last_passes_are_recorded_from_the_reach_and_not_a_block_before() {
+        let schedule = crate::ArchivalParams::SHIPPED.schedule();
+        let LatePassReach::Blocks(reach) = late_pass_reach(schedule) else {
+            panic!("the shipped schedule has a reach");
+        };
+        let stopped = BlockHeight::from_raw(120_000);
+        let from = BlockHeight::from_raw(120_000 + reach);
+        assert_eq!(last_passes_recorded_from(stopped, schedule), Some(from));
+        assert!(!last_passes_recorded(stopped, stopped, schedule));
+        assert!(!last_passes_recorded(
+            stopped,
+            BlockHeight::from_raw(from.to_raw() - 1),
+            schedule
+        ));
+        assert!(last_passes_recorded(stopped, from, schedule));
+        assert!(last_passes_recorded(
+            stopped,
+            BlockHeight::from_raw(from.to_raw() + 1),
+            schedule
+        ));
+    }
+
+    /// A schedule too short to have a response window records no pass at all,
+    /// so there is nothing to wait for (rule 43: no window is not a zero one).
+    #[test]
+    fn a_schedule_with_no_response_window_has_nothing_to_wait_for() {
+        let short = crate::ArchivalParams {
+            settlement_epoch_blocks: crate::constants::W2_EPOCH_DIVISOR - 1,
+            ..crate::ArchivalParams::SHIPPED
+        }
+        .schedule();
+        assert_eq!(short.challenge_response_blocks(), None);
+        assert_eq!(late_pass_reach(short), LatePassReach::NoWindow);
+        let stopped = BlockHeight::from_raw(7);
+        assert!(last_passes_recorded(stopped, stopped, short));
+    }
+
+    /// A stop so high the reach does not fit refuses; it never wraps to an
+    /// early height.
+    #[test]
+    fn a_reach_past_u64_is_never_recorded() {
+        let schedule = crate::ArchivalParams::SHIPPED.schedule();
+        let stopped = BlockHeight::from_raw(u64::MAX - 1);
+        assert_eq!(last_passes_recorded_from(stopped, schedule), None);
+        assert!(!last_passes_recorded(
+            stopped,
+            BlockHeight::from_raw(u64::MAX),
+            schedule
         ));
     }
 }

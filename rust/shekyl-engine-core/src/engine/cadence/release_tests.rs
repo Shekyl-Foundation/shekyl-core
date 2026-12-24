@@ -1009,3 +1009,94 @@ async fn a_fault_between_readings_keeps_the_first() {
     assert!(s.warned.contains_key(&slot), "the fire reached the seam");
     assert_eq!(s.sightings.get(&slot), Some(&anchor(100, 1)));
 }
+
+/// A daemon double whose chain is `count` blocks long, so its tip is
+/// `count - 1`.
+fn daemon_at(count: u64) -> super::super::super::test_support::TestDaemon {
+    use super::super::super::test_support::{make_synthetic_block, TestDaemon};
+    TestDaemon::with_seed_and_chain(
+        [0x51; 32],
+        vec![
+            make_synthetic_block(0, shekyl_types::BlockHash::NULL);
+            usize::try_from(count).expect("the chain fits")
+        ],
+    )
+}
+
+/// The tip a stopped persona's serving ended at is read only once its host
+/// is down, and only from a synchronized node; then it is saved, once
+/// (ruled 2026-12-23). A host still holding the lane
+/// and a syncing node each leave the stop with no tip, and a later, higher
+/// reading does not replace one already saved.
+///
+/// Red edits: drop the `wait_down` test in `serving_ended_unrecorded`, and
+/// the tip is saved while the host still serves; read the wallet's own
+/// height in place of `daemon_claimed_tip`, and the syncing node's reading
+/// is saved.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stops_tip_is_read_after_the_host_is_down_and_saved_once() {
+    use super::super::super::stake_engine::serving::lane::ServingLane;
+
+    let (_tmp, engine) = staker_engine(3, 47).await;
+    let slot = PSlot::from_raw(3);
+    engine.persist_stop(slot).await.expect("save the stop");
+    let ledger = engine.ledger.clone();
+    let ends = || async { ledger.serving_ends().await.expect("the owner runs") };
+    assert_eq!(ends().await, BTreeMap::from([(3, None)]));
+
+    // The host still serves: nothing is read.
+    let lane = ServingLane::new();
+    let claim = lane.try_claim(slot).expect("free");
+    let daemon = daemon_at(801);
+    record_serving_ends(&ledger, &lane, &daemon, &ends().await).await;
+    assert_eq!(ends().await, BTreeMap::from([(3, None)]), "the host is up");
+
+    // The host is down, and the node is still catching up: no reading.
+    drop(claim);
+    daemon.set_daemon_syncing(true);
+    record_serving_ends(&ledger, &lane, &daemon, &ends().await).await;
+    assert_eq!(ends().await, BTreeMap::from([(3, None)]), "a syncing node");
+
+    // Down and synchronized: the node's tip, the count less one.
+    daemon.set_daemon_syncing(false);
+    record_serving_ends(&ledger, &lane, &daemon, &ends().await).await;
+    let saved = BTreeMap::from([(3, Some(BlockHeight::from_raw(800)))]);
+    assert_eq!(ends().await, saved);
+
+    // A later reading leaves it: the persona never serves again.
+    record_serving_ends(&ledger, &lane, &daemon_at(950), &ends().await).await;
+    assert_eq!(ends().await, saved);
+    assert!(matches!(
+        ledger
+            .record_serving_end(slot, BlockHeight::from_raw(950))
+            .await,
+        Ok(Ok(false))
+    ));
+
+    // No host on the lane at all, as at an open where a stopped persona is
+    // never served: its serving has ended. A host whose shutdown was not
+    // proven is `wait_down`'s own refusal, pinned beside it in `lane.rs`.
+    assert_eq!(
+        serving_ended_unrecorded(&ServingLane::new(), &BTreeMap::from([(3, None)])).await,
+        vec![slot]
+    );
+}
+
+/// The leg's own fire saves the tip, and the stop's exit then waits out the
+/// persona's last passes on every advance, never to the next close: a
+/// record with no pass in the cooldown's window would otherwise be released
+/// at once. Red edit: map `LastPassesInFlight` to `NextClose`, and the leg
+/// sleeps through the end of the wait.
+#[test]
+fn the_wait_for_the_last_passes_is_read_on_every_advance() {
+    for not_ready in [
+        ReleaseNotReady::ServingEndNotRecorded,
+        ReleaseNotReady::LastPassesInFlight {
+            served_until: BlockHeight::from_raw(800),
+            read_at: BlockHeight::from_raw(801),
+        },
+    ] {
+        let err = ReleaseRequestError::Stake(StakeEngineError::ReleaseNotReady(not_ready));
+        assert_eq!(next_look(&err), NextLook::NextAdvance, "{err:?}");
+    }
+}

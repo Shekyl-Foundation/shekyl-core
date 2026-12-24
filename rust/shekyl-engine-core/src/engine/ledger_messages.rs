@@ -120,6 +120,17 @@ impl Message<StoppedSlots> for LedgerActor {
     type Reply = Answer<BTreeSet<u32>>;
 
     async fn handle(&mut self, _: StoppedSlots, _: &mut Context<Self, Self::Reply>) -> Self::Reply {
+        Ok(self.state.ledger.staking.stopped())
+    }
+}
+
+/// [`super::LedgerHandle::serving_ends`].
+pub(crate) struct ServingEnds;
+
+impl Message<ServingEnds> for LedgerActor {
+    type Reply = Answer<BTreeMap<u32, Option<BlockHeight>>>;
+
+    async fn handle(&mut self, _: ServingEnds, _: &mut Context<Self, Self::Reply>) -> Self::Reply {
         Ok(self.state.ledger.staking.stopped_slots.clone())
     }
 }
@@ -291,6 +302,29 @@ impl Message<RecordBond> for LedgerActor {
             &mut self.state.ledger,
             &*self.store,
             msg.slot,
+        ))
+    }
+}
+
+/// [`super::LedgerHandle::record_serving_end`].
+pub(crate) struct RecordServingEnd {
+    slot: PSlot,
+    tip: BlockHeight,
+}
+
+impl Message<RecordServingEnd> for LedgerActor {
+    type Reply = Answer<Result<bool, PersistenceError>>;
+
+    async fn handle(
+        &mut self,
+        msg: RecordServingEnd,
+        _: &mut Context<Self, Self::Reply>,
+    ) -> Self::Reply {
+        Ok(super::super::stake_persist::record_serving_end_in(
+            &mut self.state.ledger,
+            &*self.store,
+            msg.slot,
+            msg.tip,
         ))
     }
 }
@@ -521,6 +555,14 @@ impl LedgerHandle {
         self.ask(StoppedSlots).await
     }
 
+    /// The stopped slots, each with the tip its serving ended at once that
+    /// is read (`StakingBlock::stopped_slots`).
+    pub(crate) async fn serving_ends(
+        &self,
+    ) -> Result<BTreeMap<u32, Option<BlockHeight>>, LedgerStopped> {
+        self.ask(ServingEnds).await
+    }
+
     /// Retire `slot`: burn its cursor position, then drop it from the bonded
     /// set. Rides the next save.
     pub(crate) async fn retire_bonded_slot(&self, slot: u32) -> Result<(), LedgerStopped> {
@@ -543,6 +585,16 @@ impl LedgerHandle {
         slot: PSlot,
     ) -> Result<Result<(), PersistenceError>, LedgerStopped> {
         self.ask(RecordStop { slot }).await
+    }
+
+    /// Durably record the tip the stopped persona at `slot` ended its
+    /// serving at ([`super::super::stake_persist::record_serving_end_in`]).
+    pub(crate) async fn record_serving_end(
+        &self,
+        slot: PSlot,
+        tip: BlockHeight,
+    ) -> Result<Result<bool, PersistenceError>, LedgerStopped> {
+        self.ask(RecordServingEnd { slot, tip }).await
     }
 
     /// The staking record's facts, in one step.
