@@ -1830,7 +1830,7 @@ Code comments that say "hard invariant N" cite this section.
 | No. | Status | Invariant |
 | --- | --- | --- |
 | 1 | RETIRED | Applied only to the spike. The number is not reused |
-| 2 | IN FORCE | The onion key is derived from the seed and never written; any other secret at rest is encrypted (`STS-Q7`) |
+| 2 | IN FORCE | No secret of the serving path is at rest unencrypted. The onion key is either derived from the seed by a host that holds it (the wallet), or arrives in the persona bundle over the channel and is kept only in the encrypted keystore (the service, `STS-Q7`). It goes to Tor in the `ADD_ONION` line and is written nowhere else: not in Tor's data directory, not in a log, not in any file outside the keystore |
 | 3 | IN FORCE | No `Detach`: the onion is never detached from the control connection that made it. The flag does not exist in `OnionFlags` |
 | 4 | IN FORCE | Only the owner can reach the serve target |
 | 5 | IN FORCE | Never logged: the onion `ServiceID`, the SOCKS username, circuit IDs, request paths, peer addresses, the server's per-request timings |
@@ -1845,16 +1845,21 @@ other local accounts out. [`SERVE_TARGET_SOCKET.md`](SERVE_TARGET_SOCKET.md)
 worded; until it is built the code comments say "for a TCP target,
 loopback".
 
-**Invariant 2, checked against the service keystore (2026-12-24).** With
-the wallet as host, the first clause holds: the wallet derives the
-expanded onion identity and hands it to Tor, and the persona bundle is
-not persisted (`STAKING_SERVICE.md` `STS-F9`). Under the staking service
-it does not hold as worded: the service has no seed, so it cannot derive
-the key, and it keeps the persona bundle, the onion keypair in it
-(`STS-F2`'s table), in its keystore, encrypted (`STS-Q7`, and §3's
-amendment of `STS-F9`). The second clause holds there. The first clause
-is put to Rick before the service's keystore is built; this row is not
-reworded here.
+**Invariant 2, its wording and the service keystore (Rick,
+2026-12-24).** The row's wording is Rick's, and it covers both hosts.
+The wallet holds the seed: it derives the expanded onion identity, hands
+it to Tor, and does not persist the persona bundle (`STAKING_SERVICE.md`
+`STS-F9`). The staking service has no seed: the onion keypair arrives in
+the persona bundle (`STS-F2`'s table) and is kept in the service's
+keystore, encrypted (`STS-Q7`, and §3's amendment of `STS-F9`).
+
+The service's keystore slice carries two conditions, ruled with the
+wording:
+
+1. a test that after `ADD_ONION` with a supplied key, Tor's data
+   directory holds no onion key;
+2. where the platform allows, core dumps are off for the service and
+   decrypted key memory is locked.
 
 ## 9.7 The composition slice (SH-1, landed 2026-08-12)
 

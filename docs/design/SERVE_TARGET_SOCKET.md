@@ -630,10 +630,11 @@ the serve target"; the comments at its sites say what that means for
 the TCP target the code still has.
 
 **Invariant 2 was checked against the service keystore, as ruled, and
-does not hold there as worded.** The staking service has no seed and
-keeps the onion keypair in its encrypted keystore, so "derived from the
-seed and never written" is true of the wallet as host and not of the
-service. §9.6.1 records the check. It is put to Rick; it does not bear
+Rick worded it for both hosts (2026-12-24).** The wallet derives the
+onion key from its seed; the staking service has no seed and keeps the
+key only in its encrypted keystore. In both the key goes to Tor in the
+`ADD_ONION` line and is written nowhere else. §9.6.1 has the wording and
+the two conditions the service's keystore slice carries. Neither bears
 on this round's design.
 
 ---
