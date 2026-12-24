@@ -377,13 +377,24 @@ mechanism; these are its conditions as this round reads them:
 - The lookup is a Win32 call, so it is `unsafe` code of the kind rule
   145 lists, in the crate that already carries the Windows account and
   process calls, not in `shekyl-p-serve`.
-- **To verify on Windows before relying on it:** that the lookup names
-  the other end's process for a loopback connection, without elevation,
-  under the account the host runs as, the service account included;
-  that a connection from a process that is not the Tor is closed before
-  any read; and what the table says when the other end has already
-  closed. A process ID is reused after its process exits, so the check
-  is against a Tor the host holds a handle to, alive.
+- **Verified on Windows, in part** (2026-12-24,
+  [`serve_target_windows_owner_20261224.md`](../benchmarks/serve_target_windows_owner_20261224.md)):
+  without elevation, under a user account, the lookup named the other
+  end's process at accept 200 times in 200, told a process the listener
+  did not launch from the one it did, and showed no row for a client
+  whose process was gone. Through the pinned Tor, the connection to a
+  TCP onion target was owned by the `tor.exe` the listener launched,
+  three times in three. One lookup took 1 ms to 2 ms.
+- **Still to verify:** the same lookup under the service account, which
+  needs an elevated run. `SH-14` is not relied on until it is in.
+- **What the run adds to the rule.** A connection is served only when
+  the lookup finds exactly one row and its process is the host's Tor;
+  no row, or any other process, closes it. A client that connected and
+  closed still shows its own process, so it is told apart the same way.
+  A process ID is reused once its process is reaped, so the check is
+  against a Tor the host holds a handle to, alive, and the ID is dropped
+  when that Tor ends. The run measured `127.0.0.1`; the Windows serve
+  target binds IPv4 loopback and no other.
 
 How the hold is built (what a Windows host does when asked to serve,
 and what the operator is told) is not ruled here.
@@ -794,8 +805,9 @@ All ruled by Rick on 2026-12-23, on the pull request.
      Run 2026-12-24: the two on room hold and the two on Tor fail, and
      Rick ruled on them (§4.2);
    - Windows, `SH-14`: the owning process of a loopback connection's
-     other end, read without elevation under the host's account, and a
-     connection from another process closed before any read (§4.2);
+     other end, read at accept without elevation. Run 2026-12-24 under a
+     user account, and it holds; the service account's run is owed
+     (§4.2);
    - FreeBSD: the room probe over a Unix socket, and the pinned Tor
      carrying a fetch to a Unix-socket target. `SH-4` names FreeBSD on
      the strength of Linux and macOS alone until then;
