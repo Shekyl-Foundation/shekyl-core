@@ -743,6 +743,7 @@ mod tests {
 
     #[derive(serde::Deserialize)]
     struct KemDeriveKat {
+        tx_seed: String,
         kem_root: String,
         x25519_pk: String,
         ml_kem_ek: String,
@@ -772,11 +773,19 @@ mod tests {
         );
 
         for (i, v) in file.vectors.iter().enumerate() {
-            let tx_key: [u8; 32] = hex::decode(&v.kem_root)
-                .unwrap_or_else(|_| panic!("vector {i}: invalid kem_root hex"))
+            // The vector runs from the transaction's seed: its KEM root is
+            // the seed's, and everything below derives from that root.
+            let tx_seed: [u8; 32] = hex::decode(&v.tx_seed)
+                .unwrap_or_else(|_| panic!("vector {i}: invalid tx_seed hex"))
                 .as_slice()
                 .try_into()
-                .unwrap_or_else(|_| panic!("vector {i}: kem_root not 32 bytes"));
+                .unwrap_or_else(|_| panic!("vector {i}: tx_seed not 32 bytes"));
+            let tx_key = crate::tx_key::kem_root_of(&tx_seed);
+            assert_eq!(
+                hex::encode(*tx_key),
+                v.kem_root,
+                "vector {i}: kem_root is not the seed's"
+            );
             let x25519_pk: [u8; 32] = hex::decode(&v.x25519_pk)
                 .unwrap_or_else(|_| panic!("vector {i}: invalid x25519_pk hex"))
                 .as_slice()
@@ -924,8 +933,9 @@ mod tests {
         ];
 
         let mut vectors = Vec::new();
-        for (tx_key, output_index) in &test_cases {
-            let seed = derive_kem_seed(tx_key, x25519_pk.as_bytes(), &ek_bytes, *output_index);
+        for (tx_seed, output_index) in &test_cases {
+            let tx_key = crate::tx_key::kem_root_of(tx_seed);
+            let seed = derive_kem_seed(&tx_key, x25519_pk.as_bytes(), &ek_bytes, *output_index);
 
             let mut hasher = Sha3_256::new();
             hasher.update(x25519_pk.as_bytes());
@@ -947,7 +957,8 @@ mod tests {
                 crate::kem::combine_shared_secrets(x_ss.as_bytes(), &ml_ss_bytes).unwrap();
 
             vectors.push(serde_json::json!({
-                "kem_root": hex::encode(tx_key),
+                "tx_seed": hex::encode(tx_seed),
+                "kem_root": hex::encode(*tx_key),
                 "x25519_pk": hex::encode(x25519_pk.as_bytes()),
                 "ml_kem_ek": hex::encode(ek_bytes),
                 "output_index": output_index,

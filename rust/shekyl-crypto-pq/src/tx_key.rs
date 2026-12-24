@@ -119,6 +119,14 @@ impl Split {
     }
 }
 
+/// The KEM root of the transaction whose seed is `seed`, for the KEM
+/// derivation's vectors (`derivation.rs`), which run from a seed to a
+/// shared secret.
+#[cfg(test)]
+pub(crate) fn kem_root_of(seed: &[u8; TX_KEY_LEN]) -> Zeroizing<[u8; TX_KEY_LEN]> {
+    Split::of(seed).kem_root
+}
+
 /// A transaction's seed, with its public key `R = r·G`.
 ///
 /// Wiped on drop, never cloned, never printed, and no accessor returns its

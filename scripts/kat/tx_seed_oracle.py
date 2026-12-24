@@ -28,6 +28,14 @@ the Rust source. HKDF and Ed25519 are the hand-written RFC 5869 / RFC 8032
 code of `address_derivation_v3_oracle.py`, anchored there and run here
 before use; SHA3-256 is the standard library's.
 
+It also holds the first steps of `docs/test_vectors/KEM_DERIVE_V1_KAT.json`,
+the vectors that run from a transaction's seed to a combined shared secret
+with real recipient keys: each vector's KEM root must be its seed's, its
+recipient fingerprint the SHA3-256 of its keys, and its per-output KEM seed
+the derivation above. The encapsulations past that point (X25519, ML-KEM-768,
+the combiner) are that file's own test's, in `derivation.rs`; this oracle
+has no ML-KEM.
+
 Other oracles import `tx_scalar` and `kem_root` from here, so the split is
 written once.
 
@@ -55,6 +63,7 @@ ad = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(ad)
 
 VECTORS = ad.ROOT / "docs/test_vectors/TX_SEED_V1.json"
+KEM_VECTORS = ad.ROOT / "docs/test_vectors/KEM_DERIVE_V1_KAT.json"
 
 LABEL_TX_SEED_KEY = b"shekyl/tx-seed-key-v1"
 LABEL_TX_SEED_KEM_ROOT = b"shekyl/tx-seed-kem-root-v1"
@@ -139,6 +148,37 @@ def vectors() -> dict:
     }
 
 
+def check_kem_vectors() -> int:
+    """The seed-to-KEM-seed steps of KEM_DERIVE_V1_KAT.json. Returns the
+    number of vectors held, or exits: 2 when the file is missing or pins no
+    vector, 1 on a mismatch."""
+    if not KEM_VECTORS.exists():
+        print(f"FAIL: {KEM_VECTORS.relative_to(ad.ROOT)} is missing", file=sys.stderr)
+        sys.exit(2)
+    pinned = json.loads(KEM_VECTORS.read_text(encoding="utf-8")).get("vectors")
+    if not pinned:
+        print("FAIL: the KEM derivation file pins no vector", file=sys.stderr)
+        sys.exit(2)
+    for n, v in enumerate(pinned):
+        seed = bytes.fromhex(v["tx_seed"])
+        x25519_pk = bytes.fromhex(v["x25519_pk"])
+        ml_kem_ek = bytes.fromhex(v["ml_kem_ek"])
+        root = kem_root(seed)
+        checks = {
+            "kem_root": root.hex(),
+            "recipient_fingerprint": hashlib.sha3_256(x25519_pk + ml_kem_ek).hexdigest(),
+            "per_output_seed": per_output_seed(root, x25519_pk, ml_kem_ek, v["output_index"]).hex(),
+        }
+        for field, value in checks.items():
+            if v[field] != value:
+                print(
+                    f"FAIL: {KEM_VECTORS.relative_to(ad.ROOT)} vector {n}: {field} is not the oracle's",
+                    file=sys.stderr,
+                )
+                sys.exit(1)
+    return len(pinned)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--write", action="store_true", help="write the vectors file")
@@ -159,7 +199,11 @@ def main() -> int:
     if pinned != computed:
         print("FAIL: the pinned vectors differ from the oracle's", file=sys.stderr)
         return 1
-    print(f"OK: {len(computed['vectors'])} transaction seed vectors")
+    held = check_kem_vectors()
+    print(
+        f"OK: {len(computed['vectors'])} transaction seed vectors; "
+        f"{held} KEM derivation vectors' seed-to-KEM-seed steps"
+    )
     return 0
 
 
