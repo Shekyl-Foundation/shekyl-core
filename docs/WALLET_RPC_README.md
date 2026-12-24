@@ -70,7 +70,7 @@ edge). See the OpenAPI header registry and `docs/FOLLOWUPS.md`.
 Honest `OUTGOING` transfer history landed with PR-SJ-2 (send-journal
 projection), closing the Phase 4b `get_transfers` OUTGOING-filter
 FOLLOWUP. `submit_pending_tx` reports the real daemon verdict
-(`ACCEPTED` / `ALREADY_IN_POOL` / `ALREADY_IN_CHAIN` with verdict-scoped
+(`accepted` / `already-in-pool` / `already-in-chain` with verdict-scoped
 `confirmed_height`), closing another.
 
 One Phase 4b quality item stays open by decision rather than by
@@ -83,7 +83,7 @@ under a read lock, serialized by that engine-owned permit.
 A collection's receipt (`collect_unstaked`) says what the node did with the
 transaction, not that it settled. A drain, the transaction a collection
 sends, that confirms releases its hold once the coins it spent leave the
-wallet's live set. One the node has not judged (`QUEUED`, or a lost answer)
+wallet's live set. One the node has not judged (`queued`, or a lost answer)
 is offered again with the same bytes until it is, for as long as the wallet
 that sent it stays open. One that does not land ends at its end date, past
 which no block can include it, and its coins return. See

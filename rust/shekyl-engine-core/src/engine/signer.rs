@@ -227,7 +227,7 @@ pub struct SignedTransfer {
     pub(crate) tx_bytes: Vec<u8>,
     /// Per-tx secret scalar carried alongside the signed body so the
     /// submit path can persist it into `TxMetaBlock.tx_keys` at
-    /// submit-ACCEPTED (WI-RPC-3 retention, `docs/api/wallet_rpc.yaml`
+    /// submit-accepted (WI-RPC-3 retention, `docs/api/wallet_rpc.yaml`
     /// OUTBOUND PREREQUISITE pin 1). Zeroize-on-drop; non-`Clone` —
     /// which also makes `SignedTransfer` itself non-`Clone`, keeping
     /// the secret single-copy through the pipeline. `Debug` is safe:

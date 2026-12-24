@@ -453,7 +453,7 @@ pub(super) async fn send(
         "submit_pending_tx",
         json!({"pending_tx_id": id, "seen_gen": gen}),
     );
-    assert_eq!(submitted["verdict"], "ACCEPTED", "{submitted}");
+    assert_eq!(submitted["verdict"], "accepted", "{submitted}");
     assert_eq!(submitted["verdict_saved"], true, "{submitted}");
     submitted["tx_hash"].as_str().expect("tx_hash").to_owned()
 }

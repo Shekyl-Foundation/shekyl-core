@@ -620,7 +620,7 @@ where
     ) -> Result<PendingTx, SendError> {
         // WI-RPC-3 retention: take the whole `SignedTransfer` so the
         // per-tx secret rides into `consumer_held` alongside the bytes
-        // (persisted at submit-ACCEPTED, wiped with the entry on
+        // (persisted at submit-accepted, wiped with the entry on
         // discard). Destructure once; the secret moves, never copies.
         let SignedTransfer { tx_bytes, tx_key } = signed;
         let fail = |err: SendError| fail_build_after_attempted(self.sink.as_ref(), err);
