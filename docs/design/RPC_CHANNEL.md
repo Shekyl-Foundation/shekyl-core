@@ -1853,8 +1853,10 @@ full-access authority.
   the index, under the index's lock. The next session's first request is
   answered `OverResourceBound`, `bound.sessions`, and the connection
   closes. A client's pool opens no more than the cap. The cap is an
-  Assumption: five clients fit in `rpc-connections-max`'s default of 25
-  with five to spare, and the console's four are its own. Without it, one
+  Assumption, and four is what RT-P10 found enough on the floor device (2026-12-24, §13): one key's
+  four sessions served every rate offered, to 1,000 requests a second,
+  a second key added nothing at the same rate, and no request waited as
+  long as a session open. The console's four are its own. Without a cap, one
   compromised enrolled key on the operator's network, the internet-facing
   tunnel the likeliest, could hold every connection and lock the
   administrator out of revoking it.
@@ -1881,10 +1883,13 @@ full-access authority.
     Results): one descriptor, and 18 to 32 kB of the daemon's memory. The
     policy counts it at 32 kB.
   - **What the cap serves.** Five enrolled clients, each holding
-    `SESSIONS_PER_CLIENT` sessions, and five more for one-request
-    plaintext connections and handshakes still in progress: 5 × 4 + 5.
-    A client is counted at four because the same run showed one tunnel
-    holding four sessions from 500 small requests a second up.
+    `SESSIONS_PER_CLIENT` sessions, and five to spare, for the
+    one-request connections of the plaintext view listeners
+    (`rpc-view-listen`), which draw on the same count, and for handshakes
+    still in progress: 5 × 4 + 5. **Five clients is an Assumption**
+    (Rick, 2026-11-15, RT-O37), not a measurement. A client is counted
+    at four because the same run showed one tunnel holding four sessions
+    from 500 small requests a second up.
   - **What 25 costs.** 800 kB, 0.3 % of the daemon's resident size of
     about 280 MB, and 25 descriptors. The daemon takes the cap out of the
     peer network's inbound bound before a listener binds
@@ -1892,10 +1897,12 @@ full-access authority.
     [`network.rs`](../../rust/shekyl-daemon/src/network.rs)): 25 of the
     default reservation's 92.
   - **Neither cost binds on the floor device, so the number is what the
-    cap serves.** The run held up to 200 strangers: 6.4 MB, 200
-    descriptors, and an enrolled client answered in every second, its
-    slowest answer 48 ms. An operator who raises the cap is on measured
-    ground to 200. Each connection added is one fewer inbound peer the
+    cap serves.** The run held up to 200 strangers, connections that
+    never complete a handshake: 6.4 MB, 200 descriptors, and an enrolled
+    client answered in every second, its slowest answer 48 ms. That is
+    what a raised cap was measured to cost when strangers fill it. It
+    is not a measurement of 200 working sessions: the most that carried
+    requests at once was eight. Each connection added is one fewer inbound peer the
     process can hold, which matters under a low descriptor limit: at a
     soft limit of 256, a cap of 200 leaves the peer network none.
   - **The cap is not the defense against strangers.** A silent connection

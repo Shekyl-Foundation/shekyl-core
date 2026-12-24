@@ -759,8 +759,9 @@ second.
 - **`rpc-connections-max` keeps 25, now derived** (`RT-O9.4`,
   `INPUT_GRAMMAR.md` IG-Q12; `RPC_CHANNEL.md` §6.3). A held connection is
   counted at 32 kB, the upper reading, and one descriptor. Neither binds
-  on the floor device, so the cap is what it serves: five clients at
-  four sessions each and five connections to spare.
+  on the floor device, so the cap is what it serves: five clients, which
+  is an Assumption and not this run's finding, at four sessions each and
+  five connections to spare.
 
 ## The first two attempts, and the driver's fault (2026-12-24)
 

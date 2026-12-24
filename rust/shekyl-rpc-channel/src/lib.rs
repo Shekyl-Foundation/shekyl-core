@@ -57,12 +57,14 @@ pub const BUSY_LEN: usize = 16;
 /// session past it (`bound.sessions`), and a client's session pool opens no
 /// more than it.
 ///
-/// **Assumption** (Rick, 2026-11-15). Basis: five clients fit in
-/// `rpc-connections-max`'s default of 25 with five to spare, and the
-/// console's four are its own, beyond that number. Without a cap, one
-/// compromised enrolled key could hold every connection the daemon admits
-/// and lock its administrator out of revoking it. RT-P10 measures whether
-/// a pool of this size serves its load.
+/// **Assumption** (Rick, 2026-11-15), measured on the floor device by
+/// RT-P10 (2026-12-24): one key's four sessions served every rate offered, to
+/// 1,000 requests a second, and a second key added nothing at the same
+/// rate. Without a cap, one compromised enrolled key could hold every
+/// connection the daemon admits and lock its administrator out of
+/// revoking it. `rpc-connections-max`'s default follows from this
+/// number: five clients at four sessions each and five to spare
+/// (`RPC_CHANNEL.md` §6.3). The console's four are its own, beyond it.
 pub const SESSIONS_PER_CLIENT: usize = 4;
 
 /// Length of the genesis-derived network id (`shekyl-p2p-transport`'s
