@@ -2,7 +2,7 @@
 
 **Status:** OPEN, Round 0 (rule 126) — PROPOSED 2026-12-24. Rick ruled
 the round's frame on 2026-12-23 (§0.2); every decision below is proposed
-and none is ruled. Four questions are open (§8). Nothing is built.
+and none is ruled. Five questions are open (§8). Nothing is built.
 
 **Decision authority:** this document proposes; Rick rules.
 
@@ -12,7 +12,7 @@ relative to `rust/`.
 
 **Identifiers:** decisions continue the `SH-` family
 ([`IMPLEMENTATION_INDEX.md`](IMPLEMENTATION_INDEX.md) §2) at `SH-4`;
-questions are `SH-Q1…SH-Q4`.
+questions are `SH-Q1…SH-Q5`.
 
 **Written against `shekyl-p-host`, not the wallet** (Rick, 2026-12-23).
 The serving host runs in the wallet today and moves to the staking
@@ -30,13 +30,18 @@ under: the wallet's user today, the service's own account then.
 seconds, and is built to serve a requester as slow as 5,000 bytes a
 second. On macOS it cuts a requester that reads at that pace. A sender
 over TCP learns that its peer is reading only when the peer's kernel
-reopens its receive window, and macOS reopens it after 160,000 to 280,000
-bytes have been read. At 5,000 bytes a second that is 32 to 56 seconds.
-Measured with the peer reading at that pace for four minutes, the sender
-went 104.6 seconds without room
+reopens its receive window, and macOS reopened it after 110,000 to
+280,000 bytes had been read. At 5,000 bytes a second the upper figure is
+56 seconds. Measured with the peer reading at that pace for four minutes,
+the sender went 104.6 seconds without room
 ([`serve_target_room_20261224.md`](../benchmarks/serve_target_room_20261224.md)).
 A Mac serving host therefore serves nobody slower than about 9,300 bytes
 a second.
+
+**Windows measured worse, after the frame was ruled.** The same probe on
+Windows 11 went 213.8 seconds without room, and once found none after
+the peer had read 1,500,000 bytes. §4.2 and `SH-Q2` carry what that does
+to "Windows stays on TCP loopback".
 
 The fault is not macOS's alone. The endpoint's own comment records the
 same limit on Linux for a peer whose receive buffer has grown
@@ -92,7 +97,7 @@ its proposals:
 | Item | Proposal | Where |
 | --- | --- | --- |
 | `SH-4` — PROPOSED | On Linux, macOS and FreeBSD the serve target is a Unix stream socket, and the onion's port line names it | §4.1 |
-| `SH-5` — PROPOSED | Windows keeps TCP loopback, as a named divergence with a reopening criterion | §4.2 |
+| `SH-5` — PROPOSED, and in question | Windows keeps TCP loopback as ruled; measured after the ruling, it has the fault too (`SH-Q2`) | §4.2 |
 | `SH-6` — PROPOSED | The socket lives in the host account's runtime directory, never under a data directory, and its path is bounded | §4.3 |
 | `SH-7` — PROPOSED | The socket's name is a hash of the network and the persona's onion address | §4.4 |
 | `SH-8` — PROPOSED | A stale socket is replaced; a live one refuses the start; nothing else in the directory is touched | §4.5 |
@@ -100,7 +105,7 @@ its proposals:
 | `SH-10` — PROPOSED | The host publishes through the Tor it launched, and the type says so | §4.7 |
 | `SH-11` — PROPOSED | The stall rule is unchanged; the send buffer is set on each accepted socket; the assertion and the tests are restated | §5 |
 | `SH-12` — PROPOSED | The hard invariants are one numbered list in `ARCHIVAL_CHALLENGE_MECHANISM.md` | §6 |
-| `SH-13` — PROPOSED | The socket helpers move to `shekyl-os-account` | §4.8 |
+| `SH-13` — PROPOSED, and in question | The socket helpers move to `shekyl-os-account` (`SH-Q5`) | §4.8 |
 
 ---
 
@@ -137,7 +142,8 @@ launches it, with no option that changes its user, a blank torrc, and a
 control connection that is an inherited socket pair and no listener
 (`shekyl-tor-control-client/src/control/launch.rs:191`). It runs as the
 host's account. A Tor the process did not launch has a variant in the
-supervisor's launch type and no production caller.
+launch type (`shekyl-tor-control-client/src/control/actor.rs:640`), and
+only tests construct it.
 
 **The hard invariants.** Code comments cite "hard invariant 3" (no
 `Detach` flag, `control/onion.rs:658`) and "hard invariant 4" (loopback
@@ -167,22 +173,27 @@ The record is
 In short, with the sender's buffer at 65,536 and the peer setting
 nothing:
 
-| A peer reading 5,000 bytes a second for 240 s: the sender's longest wait for room | Linux | macOS |
-| --- | --- | --- |
-| Unix socket | 26.2 s | 11.9 s |
-| TCP loopback | 25.7 s | 104.6 s |
+| A peer reading 5,000 bytes a second for 240 s: the sender's longest wait for room | Linux | macOS | Windows |
+| --- | --- | --- | --- |
+| Unix socket | 26.2 s | 11.9 s | not run: the probe's Python has no Unix socket there |
+| TCP loopback | 25.7 s | 104.6 s | 213.8 s |
 
 Over the Unix socket the sender never waited for more than its own buffer
 to be read, whatever the peer did: 131,072 bytes on Linux, which doubles
 the size asked for, and 65,536 on macOS. Over TCP the wait was the peer's
-receive buffer's, and no setting of that buffer held it on macOS.
+receive buffer's, and no setting of that buffer held it on macOS. On
+Windows the sender's own buffer did not hold either: with 65,536 asked
+and read back, one refill took 2,359,296 bytes.
 
 The pinned Tor, 0.4.9.18, answered `250` to
 `ADD_ONION … Port=80,unix:<path>` on Linux and on macOS, and a fetch
 through the onion returned the socket's bytes on both.
 
-Not measured: Windows (asked for, not in; `SH-Q2`), FreeBSD, and a real
-Tor as the slow peer.
+The pinned Windows Tor also answered `250` to the Unix-socket port line;
+it was not asked to connect to one.
+
+Not measured: a Unix socket on Windows, as Tor's target or for its room
+(`SH-Q2`); FreeBSD; and a real Tor as the slow peer on any system.
 
 ---
 
@@ -237,26 +248,44 @@ call. `close_gracefully`'s reasoning is restated in §5.3.
 stream. Which local transport Tor used to reach the endpoint is not
 visible on it. §7 names the test that holds this.
 
-### 4.2 `SH-5` — PROPOSED: Windows keeps TCP loopback, as a named divergence
+### 4.2 `SH-5` — PROPOSED, and in question: Windows
 
-Tor on Windows cannot target a Unix socket or a named pipe, so the
-Windows build keeps `127.0.0.1` and the code it has.
+The frame says Windows stays on TCP loopback (§0.2 item 3). It was ruled
+before Windows was measured. Measured on 2026-12-24, TCP loopback on
+Windows has the fault this round exists to remove, and has it worse than
+macOS:
 
-Two things follow, and the round states both without softening them:
+- with the peer reading 5,000 bytes a second for 240 s, the sender was
+  given room twice and went 213.8 s without it;
+- with the peer taking 150,000 bytes at a time, the sender found no room
+  through ten 45 s waits and 1,500,000 bytes read;
+- the sender's `SO_SNDBUF` read back as the 65,536 asked, and single
+  refills took 2,097,152 and 2,359,296 bytes. So on Windows the size
+  asked does not bound what the kernel accepts, and the endpoint's
+  accounting bound (§5.3) does not hold there either.
 
-- **The stall rule on Windows rests on a measurement that is not in.**
-  The endpoint's test comment says Windows gives a socket 64 KiB and
-  reports room as soon as any of it drains. The same probe that showed
-  macOS's fault is asked of a Windows host (`SH-Q2`). If Windows shows a
-  wait past 30 s at 5,000 bytes a second, Windows has the fault too and
-  this section is rewritten before the round is ruled.
-- **The local port stays open on Windows.** Any local process can still
-  connect. "Only the owner can reach the serve target" is false there as
-  worded (`SH-Q1`).
+The probe's peer set nothing, as Tor does. The endpoint's own test, whose
+requester fixes its receive buffer, passes on Windows in CI. That test
+does not stand in for a Tor.
 
-*Reopening criterion.* Tor gains a Windows target that is not a TCP port
-(the falsifier: `ADD_ONION` with such a target answers `250` on the
-pinned Windows bundle), or the Windows measurement shows the stall fault.
+What the round can say without a ruling:
+
+- **Keeping TCP loopback on Windows keeps both faults there**: the stall
+  rule cuts a slow requester, and any local process can reach the port.
+- **Windows may have the same target.** Windows has had Unix sockets
+  since 2018, and the pinned Windows Tor, 0.4.9.18, answered `250` with
+  a `ServiceID` to `ADD_ONION … Port=80,unix:<path>`, in both path
+  spellings, with its network off and nothing listening. That shows Tor
+  takes the line on Windows. It does not show Tor connecting to such a
+  socket, a fetch arriving through it, or how a Windows Unix socket
+  reports room to its sender. Those three are the pre-flight's first
+  item (§10).
+
+If all three hold, the proposal is that Windows takes §4.1, with a
+directory under the account's local application data folder guarded by
+its access list as the Windows rendezvous is, and one transport on every
+system. That contradicts the ruled frame's item 3 and is `SH-Q2`. If any
+fails, the choices are the others `SH-Q2` names.
 
 ### 4.3 `SH-6` — PROPOSED: where the socket lives, and its length
 
@@ -271,7 +300,12 @@ the host's data home:
 | FreeBSD | none: the host does not start | a fixed path under `/var/run` that the rc.d script creates |
 
 The first column is `shekyl_os_account::session_dir`, the directory the
-owner's RPC socket already uses (`RT-O10`). The second column's three
+owner's RPC socket already uses (`RT-O10`). Where the hosting process
+takes an explicit, operator-named socket directory for that socket
+(`RPC_CHANNEL.md` §7.1, ruled 2026-10-09, for hosts with no session), the
+serve socket goes in the same directory, under the same assertion. That
+is the way forward on FreeBSD run as a person and on a host with no
+session. The second column's three
 paths are the staking service's to name, in `STAKING_SERVICE.md`, as the
 daemon's are named in `shekyl-rpc-rendezvous/src/place.rs`; they are not
 the daemon's directories, because the service's account is not the
@@ -281,6 +315,13 @@ daemon's (STS-Q5).
 host's account, mode 0700, checked through the held descriptor before
 the bind, by the existing `account_alone`. A directory that fails is a
 start failure that says which condition failed (§4.6).
+
+**Tests bind the same way.** The endpoint's bind takes the directory as
+a value that has passed the assertion, and nothing reads it from the
+environment. A test makes its own directory with the account crate's
+existing test fixture and binds there. Each test has its own directory,
+so two tests that serve the same fixture persona do not meet at one
+name.
 
 **Why not the data home.** An operator chooses where data lives, and a
 socket path has a hard length: 104 bytes on macOS and FreeBSD and 108 on
@@ -300,9 +341,17 @@ separator:
 
 The fixed service directories are constants, and a constant assertion
 beside them holds each to the limit, so a directory that is too long
-does not compile. The two per-user directories come from the platform at
-run time; the host measures the path before the bind and a path past the
-limit is its own start failure, never a truncated bind.
+does not compile. The two per-user directories and an operator-named one
+are known only at run time; the host measures the path before the bind
+and a path past the limit is its own start failure, never a truncated
+bind.
+
+**Characters.** The port line carries the path as one token (§4.1). The
+fixed service directories hold no space, quote or control character, by
+the same constant assertion; the daemon's macOS service directory has a
+space in it and is not a pattern to follow here. A per-user or
+operator-named directory that holds one is its own start failure
+(§4.6).
 
 ### 4.4 `SH-7` — PROPOSED: the socket's name
 
@@ -361,6 +410,7 @@ into an existing one:
 | The account has no runtime directory (FreeBSD run as a person; Linux with no session) | that there is none, and the ways forward the platform has, as `RT-O10` words them |
 | The directory is not this account's alone | which condition failed |
 | The path is past the system's limit | the path's length and the limit |
+| The directory's path holds a character the port line cannot carry | which character, and that the directory must be one without it |
 | A live socket answers at the path | that another host serves this persona |
 | Something that is not a stale socket is at the path | what it is |
 | The bind or the mode change failed | the system's error |
@@ -392,20 +442,27 @@ Tor it does not launch, and names the account that Tor runs under. The
 reopen then has to say how that account reaches the socket and what that
 does to invariant 4.
 
-### 4.8 `SH-13` — PROPOSED: the socket helpers move to `shekyl-os-account`
+### 4.8 `SH-13` — PROPOSED, and in question: where the socket helpers live
 
 `shekyl-p-serve` needs `bind_owner_only_socket`, `may_replace_socket`
 and the socket-mode constant. They live in `shekyl-rpc-transport`, whose
 other contents are the RPC client's transport. Making the serving
 endpoint depend on the RPC transport to bind a socket would put a
-network client in the serving crate's graph for no reason.
+network client in the serving crate's graph for no reason. The ruled
+frame says they move to a shared crate if they do not fit as written
+(§0.2 item 11), and they do not fit.
 
-The helpers move, unchanged, to `shekyl-os-account`, which already holds
-the directory check they call and the directory's creation, and which is
-a leaf with no network stack by ruling (2026-11-13). The move adds
-`rustix`'s file calls to that crate and nothing else.
-`shekyl-rpc-transport`'s four callers import from the new place. The move
-is its own pull request, with no change of behaviour, before the build.
+The round proposes `shekyl-os-account` as that crate: it already holds
+the directory check the helpers call and the directory's creation. The
+cost is real and is why this is posed (`SH-Q5`): that crate is a leaf
+with no network stack by ruling (2026-11-13, recorded in its manifest),
+the helpers bring `rustix`'s file calls and a connect probe on a Unix
+socket into it, and the GUI wallet builds it. The alternative is a new
+crate that holds only the owner-only socket.
+
+Wherever they land, the helpers move unchanged, `shekyl-rpc-transport`'s
+four callers import from the new place, and the move is its own pull
+request with no change of behaviour, before the build.
 
 The helpers use blocking calls with a bounded probe, as every listener
 that uses them today does. The endpoint binds once at start.
@@ -455,10 +512,11 @@ the Windows build.
   it are restated with two terms on Unix.
 - **`close_gracefully`'s drain.** It exists because a TCP socket dropped
   with unread bytes sends a reset that discards the response still
-  queued. A Unix stream socket closed with unread bytes gives its peer a
-  reset error in the same way on Linux. The drain stays as it is. The
-  build's pre-flight checks the macOS behaviour and records it beside
-  the constant.
+  queued. What a Unix stream socket's peer sees when the socket is
+  closed with unread bytes has not been measured here on any system, and
+  it decides how Tor ends the requester's stream. The drain stays as it
+  is. The build's pre-flight measures it on Linux, macOS and FreeBSD and
+  records the result beside the constant.
 - **"Closed with no HTTP bytes."** An incomplete head and an arrival
   over capacity are closed with nothing written. Unchanged: it is the
   endpoint's own behaviour and uses no TCP call.
@@ -516,13 +574,13 @@ is written when its content is given. This pull request adds no list to
 
 | Attacker | Before | After |
 | --- | --- | --- |
-| **A process under another account on the host** | connects to the loopback port, fetches a shard, learns a persona runs here and what it holds | cannot enter the directory. On Windows: unchanged (§4.2) |
+| **A process under another account on the host** | connects to the loopback port, fetches a shard, learns a persona runs here and what it holds | cannot enter the directory. On Windows: unchanged while Windows binds loopback (§4.2) |
 | **The same, placing an object at the socket's path first** | not applicable | cannot write in the directory; the host asserts that before it binds |
 | **A process under the host's own account** | everything the account has | the same. Not defended: the account is the custody boundary |
 | **Someone who can choose the host's data directory** | nothing | nothing: the socket is not under it (§4.3) |
 | **A stale-file removal turned on another file** | not applicable | the host removes one derived name, only when it is a socket this account owns that refuses a connection, through the held directory |
 | **A requester through the onion** | sees the endpoint's responses | sees the same bytes; the local transport is not visible to it (§5.4, "through a real Tor") |
-| **A requester reading at 5,000 bytes a second** | cut on macOS; cut on Linux if the Tor's buffer has grown | served (§5.4's test, on each system) |
+| **A requester reading at 5,000 bytes a second** | cut on macOS and on Windows; cut on Linux if the Tor's buffer has grown | served on Unix systems (§5.4's test, on each). On Windows: cut, while Windows binds loopback (§4.2) |
 
 ---
 
@@ -534,8 +592,17 @@ is written when its content is given. This pull request adds no list to
   while Windows binds loopback. Either the invariant carries a stated
   Windows exception with §4.2's reopening criterion, or it is worded so
   that it is true of both.
-- **`SH-Q2` — OPEN — Windows' own measurement.** Asked for and not in. If
-  it shows the fault, §4.2 is rewritten.
+- **`SH-Q2` — OPEN — Windows.** TCP loopback on Windows has the stall
+  fault, measured (§4.2), and keeps the open local port. The pinned
+  Windows Tor takes the Unix-socket port line; the connect, the fetch
+  and the room are not measured. If they hold, the proposal is that
+  Windows takes §4.1 and the frame's "Windows stays on TCP loopback" is
+  re-ruled. If they do not, the choices are: Windows serving
+  ships with the fault as a stated limit and a reopening criterion; or
+  Windows serving is held until Tor has such a target; or a different
+  way for the endpoint to learn that its peer is reading is designed for
+  Windows, which is its own round. The round does not choose among
+  them.
 - **`SH-Q3` — OPEN — what the socket's name hashes.** Proposed: the
   network id and the persona's onion address, under its own
   customization (§4.4). The alternative is a random name for each start,
@@ -546,6 +613,9 @@ is written when its content is given. This pull request adds no list to
   26.2 s of 30 measured), or ask Linux for 32 KiB (65,536, about 13 s).
   The second widens the margin and halves how far the endpoint reads
   ahead of a requester on Linux.
+- **`SH-Q5` — OPEN — where the socket helpers live.** `shekyl-os-account`,
+  at the cost §4.8 names to a crate ruled a leaf, or a new crate for the
+  owner-only socket alone.
 
 ---
 
@@ -565,10 +635,19 @@ is written when its content is given. This pull request adds no list to
 ## 10. The build, in order — PROPOSED, not authorized
 
 1. The helpers move to `shekyl-os-account` (§4.8). No behaviour changes.
-2. The build's pre-flight (rule 126): the Windows measurement read; the
-   macOS behaviour of a Unix socket closed with unread bytes; the
-   wallet-contract codes for §4.6; the three service directories named
-   in `STAKING_SERVICE.md` and held to §4.3's bound.
+2. The build's pre-flight (rule 126), each item run and recorded before
+   the first production commit:
+   - Windows: the pinned Tor connecting to a Unix socket and carrying a
+     fetch to it, and the room probe over a Unix socket there; then
+     `SH-Q2`'s ruling;
+   - FreeBSD: the room probe over a Unix socket, and the pinned Tor
+     carrying a fetch to a Unix-socket target. `SH-4` names FreeBSD on
+     the strength of Linux and macOS alone until then;
+   - what a Unix socket's peer sees on a close with unread bytes, on
+     Linux, macOS and FreeBSD (§5.3);
+   - the wallet-contract codes for §4.6;
+   - the service directories named in `STAKING_SERVICE.md` and held to
+     §4.3's bound and its characters.
 3. One pull request for the cutover, because the producer and its callers
    move together: `ServeTarget` and the endpoint's Unix listener in
    `shekyl-p-serve`; `OnionPort`'s second constructor and the registry

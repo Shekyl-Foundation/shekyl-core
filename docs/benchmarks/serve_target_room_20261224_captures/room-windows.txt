@@ -1,0 +1,28 @@
+Windows-11-10.0.22631-SP0 AMD64 3.15.0 select
+start 2026-12-24T03:39:03Z
+tcp, 10000-byte reads:
+  sender SO_SNDBUF=65536; peer SO_RCVBUF=65536
+  cycle 0: refill took 524288; room after the peer read 70000 more (0.00 s after its last read)
+  cycle 1: refill took 65536; room after the peer read 70000 more (0.00 s after its last read)
+  cycle 2: refill took 196608; room after the peer read 190000 more (0.00 s after its last read)
+  cycle 3: refill took 131072; room after the peer read 130000 more (0.00 s after its last read)
+  cycle 4: refill took 196608; room after the peer read 200000 more (0.00 s after its last read)
+  cycle 5: refill took 65536; room after the peer read 70000 more (0.00 s after its last read)
+tcp, 150000-byte reads, up to 45 s:
+  sender SO_SNDBUF=65536; peer SO_RCVBUF=65536
+  cycle 0: refill took 2359296; room after the peer read 150000 more (0.00 s after its last read)
+  cycle 1: refill took 2097152; NO room 45 s after the peer read 150000 more
+  cycle 1: refill took 2097152; NO room 45 s after the peer read 300000 more
+  cycle 1: refill took 2097152; NO room 45 s after the peer read 450000 more
+  cycle 1: refill took 2097152; NO room 45 s after the peer read 600000 more
+  cycle 1: refill took 2097152; NO room 45 s after the peer read 750000 more
+  cycle 1: refill took 2097152; NO room 45 s after the peer read 900000 more
+  cycle 1: refill took 2097152; NO room 45 s after the peer read 1050000 more
+  cycle 1: refill took 2097152; NO room 45 s after the peer read 1200000 more
+  cycle 1: refill took 2097152; NO room 45 s after the peer read 1350000 more
+  cycle 1: refill took 2097152; NO room 45 s after the peer read 1500000 more
+  cycle 1: gave up after the peer read 1500000 more
+tcp, a peer reading at the slowest pace served:
+  sender SO_SNDBUF=65536; peer SO_RCVBUF=65536
+  240 s at 5,000 B/s: the peer read 1200000; the sender was given room 2 times and sent 2162688; longest stretch with no room 213.8 s (the stall bound is 30 s)
+end 2026-12-24T03:50:56Z

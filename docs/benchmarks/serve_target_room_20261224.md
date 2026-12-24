@@ -1,7 +1,7 @@
 # The serve target's room: a Unix socket against TCP loopback. Run of 2026-12-24
 
-**State of this record: run 2026-12-24 on Linux and macOS; the Windows
-half (TCP loopback alone) is asked for and not in.** It is the measurement
+**State of this record: run 2026-12-24 on Linux, macOS and Windows
+(Windows: TCP loopback alone).** It is the measurement
 [`SERVE_TARGET_SOCKET.md`](../design/SERVE_TARGET_SOCKET.md) was ruled to
 take before the round was written (Rick, 2026-12-23: "yes to the design
 round. Measure first"). It was not registered before the run: it is a
@@ -55,24 +55,25 @@ with their outputs and a `SHA256SUMS`:
   onion through the same Tor's SOCKS port, and compares the bytes with
   what the socket's server sent.
 
-| | Linux | macOS |
-| --- | --- | --- |
-| Host | a build VM, x86_64, kernel 6.12 (the Tor run), and the development box, x86_64, kernel 6.12 (the socket run) | the estate's Mac, arm64, macOS 27.0.1 |
-| Python | 3.13.5 | 3.9.6 |
-| Tor | 0.4.9.18, the pinned bundle 16.0.4 | 0.4.9.18, the same build |
+| | Linux | macOS | Windows |
+| --- | --- | --- | --- |
+| Host | a build VM, x86_64, kernel 6.12 (the Tor run), and the development box, x86_64, kernel 6.12 (the socket run) | the estate's Mac, arm64, macOS 27.0.1 | a Windows 11 development machine, x86_64, build 22631 |
+| Python | 3.13.5 | 3.9.6 | 3.15.0, which has no Unix socket family: the TCP half alone |
+| Tor | 0.4.9.18, the pinned bundle 16.0.4 | 0.4.9.18, the same build | 0.4.9.18, the pinned bundle's `tor.exe`, for its reply to the port line alone |
 
 ## Results
 
 ### The property: a peer reading 5,000 bytes a second for 240 s
 
-| Hop | Linux: longest stretch with no room | macOS: longest stretch with no room |
-| --- | --- | --- |
-| Unix socket | 26.2 s | 11.9 s |
-| TCP loopback | 25.7 s | **104.6 s** |
+| Hop | Linux: longest stretch with no room | macOS | Windows |
+| --- | --- | --- | --- |
+| Unix socket | 26.2 s | 11.9 s | not run |
+| TCP loopback | 25.7 s | **104.6 s** | **213.8 s** |
 
-The stall bound is 30 s. On macOS over TCP the sender went 104.6 s
-without room while its peer read without a pause. The endpoint would
-have cut that requester.
+The stall bound is 30 s. Over TCP the sender went 104.6 s without room on
+macOS and 213.8 s on Windows while its peer read without a pause. The
+endpoint would have cut that requester on both. On Windows the sender
+was given room twice in the 240 s.
 
 The Unix socket's figure is the sender's own buffer draining at the pace:
 Linux doubles the size asked for (`socket(7)`, `SO_SNDBUF`) and reports
@@ -90,9 +91,18 @@ Linux doubles the size asked for (`socket(7)`, `SO_SNDBUF`) and reports
 
 Over the Unix socket the sender never waited for more than its own
 buffer to be read, on either system, whatever the peer did. Over TCP the
-figure is the peer's receive buffer's, which the peer's kernel sizes: on
-Linux it stayed at 131,072 until the peer took 150,000 at once and then
-grew; on macOS it read 408,300 from the start.
+figure is the peer's receive buffer's, which the peer's kernel sizes. On
+macOS it read 408,300 from the start. On Linux it read 131,072 at the
+start; after the peer took 150,000 at once a refill took 2,293,018
+bytes, from which the record infers that a buffer had grown, the probe
+not having read the sizes again.
+
+**Windows, TCP alone.** With 10,000-byte reads: 70,000; 70,000; 190,000;
+130,000; 200,000; 70,000. With 150,000 at once: room at 150,000 once,
+then no room through ten 45 s waits and 1,500,000 bytes read, where the
+probe gave up. `SO_SNDBUF` and the peer's `SO_RCVBUF` both read 65,536,
+and single refills took 65,536 to 2,359,296 bytes: on Windows the size
+asked did not bound what the sender's kernel accepted.
 
 The peer's receive buffer as each system reported it: over the Unix
 socket 212,992 on Linux and 8,192 on macOS; over TCP 131,072 on Linux and
@@ -102,8 +112,9 @@ Earlier runs on the same Mac, with the first two versions of the probe
 (TCP alone), set the peer's receive buffer three ways: to half of what it
 was given before connecting, as the endpoint's own test does; untouched;
 and to 65,536 after connecting. Connected, it read 342,972, 408,300 and
-326,848. None of the three held it, and the bytes between wakes ran from
-90,000 to 280,000 in all three.
+326,848, so none of the three held it. After the first wake the bytes
+between wakes were 100,000 to 170,000, 110,000 to 280,000 and 90,000 to
+270,000. Those runs' outputs are not among the captures here.
 
 ### Tor and a Unix-socket target
 
@@ -128,9 +139,11 @@ reason (`SERVE_TARGET_SOCKET.md` §4.3).
 
 ## What the record does not show
 
-- **Windows.** The TCP half of `sndroom3.py` on Windows is asked for and
-  not in. Until it is, "Windows reports room as soon as any of its buffer
-  drains" rests on a comment in the endpoint's test.
+- **Windows and a Unix socket.** The pinned Windows Tor, 0.4.9.18, with
+  its network off and nothing listening, answered `250` with a
+  `ServiceID` to `Port=80,unix:<path>` in both path spellings
+  (`onion-reply-windows.txt`). Tor connecting to such a socket, a fetch
+  through it, and the room over a Unix socket on Windows were not run.
 - **A real Tor as the peer.** The peer is a script that reads evenly. Tor
   reads as its circuit's windows open. The round's per-system test checks
   the endpoint itself, by bytes read and not by a clock.
