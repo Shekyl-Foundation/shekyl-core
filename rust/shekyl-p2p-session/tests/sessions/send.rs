@@ -364,7 +364,7 @@ async fn hop(bytes: usize, busy: bool, port: u8) -> Duration {
 //
 // Red edit: in `pace::cell_interval`, ignore the age (send at
 // `START_RATE` whatever the backlog). The largest block takes over four
-// minutes and fails its bound.
+// minutes, and the wait for it gives up at two.
 session_test!(a_block_announcement_crosses_a_hop_in_these_times, async {
     let largest = usize::try_from(shekyl_levin::TipCaps::of_empty_sections().compact_block)
         .expect("fits")

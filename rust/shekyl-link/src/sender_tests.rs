@@ -246,8 +246,8 @@ fn an_idle_sender_holds_one_cells_credit() {
 /// none are: a message sent two seconds after a three-second backlog ended
 /// is paced as a backlog one second old.
 ///
-/// Red edit: in `Sender::poll`, read the age with `true` in the idle arm,
-/// so it never falls.
+/// Red edit: in `Sender::join`, read the age as with a backlog
+/// (`self.age.read(now, true)`), so it never falls.
 #[test]
 fn the_age_falls_while_nothing_is_held() {
     let mut sender = sender();
@@ -288,9 +288,8 @@ fn the_age_falls_while_nothing_is_held() {
 /// it is. Two mixes of commands, ids and contents with the same lengths
 /// and arrival times give the same.
 ///
-/// Red edit: in `Sender::poll`, send a message of command 2 ahead of its
-/// turn (`self.round.iter().position(|h| h.message.header.command ==
-/// Command::new(2))`, and take that one).
+/// Red edit: pace by what a message is. In `Sender::poll`, halve the
+/// interval after a cell of a message whose command is 2.
 #[test]
 fn the_schedule_cannot_see_what_a_message_is() {
     let lengths = [40_000, 1, 17_000, 0, 250_000, 1_011, 1_012];
@@ -563,9 +562,9 @@ fn over_the_floor(len: usize, last_after: Option<Duration>) -> Result<usize, Clo
 /// cell held until the receiver's own deadline for its message, nothing
 /// closes; one nanosecond slower, the receiver closes.
 ///
-/// Red edit: in `Sender::poll`, `push_front` the unfinished message, so
-/// messages are sent one after another: the last to start is then late at
-/// the floor rate.
+/// Red edit: in `CapsInForce::turns`, count K alone. The receiver then
+/// reads each deadline at a K-th of the link's rate while the sender has
+/// K and R open.
 #[test]
 fn a_full_link_at_the_floor_rate_meets_every_deadline() {
     assert!(meets_deadlines(turns()));
@@ -667,9 +666,8 @@ fn a_window_that_ends_a_message_is_filled_with_dummies() {
 /// its cells, paced traffic leaves at the instants it leaves at without
 /// them, and the backlog's age does not read the carried message.
 ///
-/// Red edit: in `Sender::window`, call `self.age.read(now, true)`, or in
-/// `Sender::carry`, `self.join(message, now)`: the carried message then
-/// counts as backlog.
+/// Red edit: in `Sender::carry`, `self.join(message, now)`: the carried
+/// message then counts as backlog.
 #[test]
 fn a_window_does_not_move_the_pace() {
     let paced = |windows: bool| {
