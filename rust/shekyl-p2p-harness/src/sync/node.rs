@@ -40,13 +40,14 @@ use shekyl_levin::{
     GetTxpoolComplement, NewTransactions, PeerlistEntry, ResponseTxpoolComplement, StemTransaction,
 };
 use shekyl_miner::{FoundBlocks, JobBoard};
+use shekyl_p2p_session::harness::PaceDriver;
 use shekyl_p2p_session::{
     AdvertisedTip, Asked, CoreSyncData, DialAim, DialOutcome, Endpoint, Established, Intervals,
     Owners, Parts, PeerOwner, PerConnector, ProbeArrival, ProbeSink, RelayOwner, RequestId,
     SessionConfig, SessionFacts, SessionLayer, SocketId, Taken,
 };
 use shekyl_peer_policy::InboundCeiling;
-use shekyl_timing_engine::{Clock, EngineService, ManualClock, OwnerClass, Tick};
+use shekyl_timing_engine::{EngineService, ManualClock, OwnerClass, Tick};
 use shekyl_transport_layer::{CloseKind, ConnectorId, DialEnd, Direction, Sockets};
 
 use super::chain::{own_hasher, Chain};
@@ -162,6 +163,9 @@ pub struct Node {
     /// The follower's job seat, on a node started to mine.
     pub miner: Option<MinerSeat>,
     recorder: Arc<Recorder>,
+    /// Moves the clock to each paced cell's instant: a body of many cells
+    /// leaves without the test stepping for it.
+    _pace: PaceDriver,
     engine: EngineService<ManualClock>,
     running: Option<Running>,
     /// What this node claims to its peers, as the layer sends it; the
@@ -356,11 +360,19 @@ impl Node {
         let running = span
             .in_scope(|| owner::spawn(parts))
             .expect("the owner row");
+        let pace = PaceDriver::start(
+            layer.clone(),
+            clock.clone(),
+            timing
+                .register(OwnerClass::Sync)
+                .expect("the pace driver registers"),
+        );
         Self {
             chain,
             layer,
             dial,
             clock,
+            _pace: pace,
             state,
             metrics,
             miner,
@@ -555,9 +567,8 @@ impl Node {
     ///
     /// The engine is gone.
     pub fn advance(&self, by: Duration) {
-        let now = self.clock.now();
-        let nanos = u64::try_from(by.as_nanos()).unwrap_or(u64::MAX);
-        self.clock.set(Tick::new(now.get().saturating_add(nanos)));
+        self.clock
+            .advance(u64::try_from(by.as_nanos()).unwrap_or(u64::MAX));
         // The engine blocks on a hand clock until a command arrives: an
         // owner of the test's arms past now, which wakes it to poll.
         let nudge = self

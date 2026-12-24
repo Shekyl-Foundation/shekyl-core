@@ -316,6 +316,9 @@ impl<'a, C: Clock + Clone + Send + Sync + 'static> Task<'a, C> {
             (link.receiver.next_deadline(), pumped)
         };
         self.deadlines.set_link(next.map(link::tick));
+        #[cfg(feature = "harness")]
+        self.shared
+            .note_send_due(self.id, pumped.due.map(link::tick));
         let send = [pumped.due, pumped.deadline].into_iter().flatten().min();
         self.deadlines.set_send(send.map(link::tick));
     }

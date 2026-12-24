@@ -15,8 +15,8 @@
 //! owners' tests drive it; nothing in production reaches it.
 
 use std::collections::{BTreeMap, VecDeque};
-use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
@@ -28,7 +28,7 @@ use shekyl_levin::{
 };
 use shekyl_link::{decode, CellBody, Decoded, Flags, MessageHeader, MessageId, Outgoing};
 use shekyl_peer_policy::InboundCeiling;
-use shekyl_timing_engine::Tick;
+use shekyl_timing_engine::{Clock, ManualClock, OwnerHandle, Tick};
 use shekyl_transport_layer::{
     CloseCause, CloseKind, ConnectorId, DialEnd, DialFailure, Direction, NetworkAddress, OpenError,
     OpenSocket, Reached, Retry, SocketId, Sockets, StreamEnd,
@@ -37,6 +37,7 @@ use tokio::sync::mpsc;
 
 use crate::dial::{Channel, ConnectFuture, Dial};
 use crate::endpoint::Endpoint;
+use crate::layer::SessionLayer;
 use crate::Command;
 
 /// How long a test waits for anything before it fails.
@@ -166,6 +167,8 @@ pub struct Wire {
     out: mpsc::UnboundedReceiver<Vec<u8>>,
     hold: Option<QueueHold>,
     writer: Option<JoinHandle<()>>,
+    /// Whether the far side takes no bytes ([`Self::stall`]).
+    stalled: Arc<(Mutex<bool>, Condvar)>,
     reader: Reassembly,
     /// Each piece the session queued, by its length, in order: one push of
     /// the session is one entry.
@@ -211,10 +214,21 @@ impl Wire {
     pub fn open(id: SocketId, drain: bool) -> (Self, Session) {
         let ends = StreamEnds::open(crate::CONNECTOR_QUEUE);
         let (tx, out) = mpsc::unbounded_channel();
+        let stalled = Arc::new((Mutex::new(false), Condvar::new()));
         let writer = drain.then(|| {
             let queue: ByteQueue = ends.writer_queue.clone();
+            let stalled = Arc::clone(&stalled);
             thread::spawn(move || {
+                let flowing = || {
+                    let (stalled, moved) = &*stalled;
+                    let held = stalled.lock().expect("the stall");
+                    drop(moved.wait_while(held, |stalled| *stalled));
+                };
                 while let Ok(taken) = queue.pop_blocking() {
+                    // A stalled far side holds the piece it was given: the
+                    // writer is in the middle of its write, and the queue's
+                    // room is not given back.
+                    flowing();
                     queue.release(&taken);
                     if let Err(_test_gone) = tx.send(taken.bytes) {}
                 }
@@ -227,11 +241,24 @@ impl Wire {
                 out,
                 hold: Some(ends.hold),
                 writer,
+                stalled,
                 reader: Reassembly::default(),
                 pushes: Vec::new(),
             },
             ends.session,
         )
+    }
+
+    /// Whether the far side takes no bytes from here on. While it does
+    /// not, the piece the writer holds stays in the session's queue and
+    /// everything behind it stays in the session's scheduler.
+    ///
+    /// # Panics
+    /// The writer thread panicked.
+    pub fn stall(&self, stalled: bool) {
+        let (held, moved) = &*self.stalled;
+        *held.lock().expect("the stall") = stalled;
+        moved.notify_all();
     }
 
     /// Push raw bytes toward the session, as a connector's reader would.
@@ -340,6 +367,7 @@ impl Drop for Wire {
     fn drop(&mut self) {
         drop(self.inject.take());
         drop(self.hold.take());
+        self.stall(false);
         if let Some(writer) = self.writer.take() {
             writer.join().expect("harness writer");
         }
@@ -448,6 +476,66 @@ impl Dial for Loopback {
         match end {
             StreamEnd::PeerClosed => DialFailure::uncertain(Retry::Again, Reached::StreamOpened),
             StreamEnd::IoError => DialFailure::local(Retry::Again, Reached::StreamOpened),
+        }
+    }
+}
+
+/// Moves a hand clock to the instant the next paced cell is due, for as
+/// long as it lives.
+///
+/// A session paces its cells on the engine's clock. On a clock a test
+/// moves by hand, only a message's first cell would leave: the next is due
+/// an interval later, and that instant never comes. A rig whose sessions
+/// exchange more than one cell starts a driver: whenever a session holds a
+/// cell that waits only for its instant, the clock moves to that instant
+/// and the engine is woken. The clock moves by what the pace asks and no
+/// more, so a deadline the test steps to is still the test's to reach.
+///
+/// A test that reads the pace itself runs without one, and steps.
+pub struct PaceDriver {
+    stop: Arc<AtomicBool>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl PaceDriver {
+    /// How long the driver sleeps between looks.
+    const LOOK: Duration = Duration::from_micros(100);
+
+    /// Drive `clock` for `layer`'s sessions. `nudge` is an owner of the
+    /// engine that reads the clock: clearing it wakes the engine.
+    #[must_use]
+    pub fn start(
+        layer: SessionLayer<ManualClock>,
+        clock: ManualClock,
+        nudge: OwnerHandle<ManualClock>,
+    ) -> Self {
+        let stop = Arc::new(AtomicBool::new(false));
+        let stopped = Arc::clone(&stop);
+        let thread = thread::spawn(move || {
+            while !stopped.load(Ordering::Relaxed) {
+                if let Some(due) = layer.next_send_due() {
+                    if due > clock.now() {
+                        clock.advance_to(due);
+                        if nudge.clear().is_err() {
+                            return;
+                        }
+                    }
+                }
+                thread::sleep(Self::LOOK);
+            }
+        });
+        Self {
+            stop,
+            thread: Some(thread),
+        }
+    }
+}
+
+impl Drop for PaceDriver {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(thread) = self.thread.take() {
+            let _joined = thread.join();
         }
     }
 }

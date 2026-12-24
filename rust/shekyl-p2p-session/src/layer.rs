@@ -416,6 +416,10 @@ pub(crate) struct Shared<C: Clock + Clone> {
     /// sink cannot stall the table. The gate is held across the sink: a
     /// later report is never overtaken by an earlier one.
     sessions_out: Mutex<SessionsOut>,
+    /// When each session's scheduler may send its next cell, for a rig
+    /// that moves its clock there ([`crate::harness::PaceDriver`]).
+    #[cfg(feature = "harness")]
+    send_due: Mutex<HashMap<SocketId, Tick>>,
 }
 
 /// The session layer. Clones share one table.
@@ -460,6 +464,8 @@ impl<C: Clock + Clone + Send + Sync + 'static> SessionLayer<C> {
                 issued: SessionsReport::CONSTRUCTION,
             }),
             sessions_out: Mutex::new(sessions_out),
+            #[cfg(feature = "harness")]
+            send_due: Mutex::new(HashMap::new()),
         };
         Self {
             shared: Arc::new(shared),
@@ -476,6 +482,15 @@ impl<C: Clock + Clone + Send + Sync + 'static> SessionLayer<C> {
     #[must_use]
     pub fn tip(&self) -> CoreSyncData {
         self.shared.tip.borrow().sync.clone()
+    }
+
+    /// The earliest instant a session's scheduler waits for to send its
+    /// next cell. `None` when no session holds a cell it could send.
+    #[cfg(feature = "harness")]
+    #[must_use]
+    pub fn next_send_due(&self) -> Option<Tick> {
+        let due = self.shared.send_due.lock().expect("send instants");
+        due.values().copied().min()
     }
 
     /// The rows at this moment.
@@ -809,6 +824,8 @@ impl<C: Clock + Clone + Send + Sync + 'static> Shared<C> {
             (slot, end, report)
         };
         self.deliver_sessions(report);
+        #[cfg(feature = "harness")]
+        self.note_send_due(id, None);
         if let Some(open) = slot.open {
             let _ = open.close(end.cause());
         }
@@ -820,6 +837,17 @@ impl<C: Clock + Clone + Send + Sync + 'static> Shared<C> {
         };
         self.owners.closed(&facts, end);
         (facts, end)
+    }
+
+    /// The instant session `id`'s scheduler waits for, or that it waits
+    /// for none.
+    #[cfg(feature = "harness")]
+    pub(crate) fn note_send_due(&self, id: SocketId, due: Option<Tick>) {
+        let mut all = self.send_due.lock().expect("send instants");
+        match due {
+            Some(due) => all.insert(id, due),
+            None => all.remove(&id),
+        };
     }
 
     /// Whether `id` has an end recorded.
