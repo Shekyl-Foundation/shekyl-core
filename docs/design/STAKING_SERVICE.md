@@ -534,6 +534,26 @@ Whoever holds the service's keys before the post can spend the funding
 itself, so a hash bound earlier would protect nothing more. The wallet's
 check of the posted hash is the alarm; it does not bring the coins back.
 
+After the post, whoever holds the service's keys can still burn the
+bond without taking it, and three such cases are accepted (Rick,
+2026-12-24; [`REGISTERED_EXIT_OUTPUTS.md`](REGISTERED_EXIT_OUTPUTS.md)
+REO-Q1 to REO-Q3). They are the same class of risk as the first row's
+slash caused by stopping.
+
+- **A release with wrong amounts.** The registered hash leaves out the
+  commitments and the encrypted amounts, which take the amount. A release
+  that pays the registered outputs with an amount the wallet cannot open
+  passes consensus and burns the whole bond. The wallet's bond watch
+  raises an alarm when the release pays an output it cannot open.
+- **A release with a wrong leaf record.** The hash covers each output's
+  leaf point and not its 32-byte record, which binds the amount. Such an
+  output spends today and fails its claim after a break.
+- **A release rebuilt under the same key.** Two commitments under one
+  mask disclose the difference of the amounts. That is harmless: both
+  versions spend the same inputs, so only one reaches the chain; the bond
+  total and the fees are public; and both outputs belong to the exit
+  keys.
+
 ### 4.2 The persona–Principal link at rest
 
 The adversary holds a copy of the files at rest and no running process.
