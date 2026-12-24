@@ -18,9 +18,10 @@
 //!
 //! - **Stream.** HKDF-SHA-512 with no salt and the transaction's seed as
 //!   IKM (`crate::tx_key`; the same instance the scalar and the KEM root
-//!   expand from, under their own labels); block `b` is `expand(`[`LABEL_TX_OUTPUT_ORDER`]` ‖ u64_le(b), 64)`,
-//!   for `b = 0, 1, …`. The stream is the blocks in order, read as
-//!   little-endian `u32` words, sixteen to a block.
+//!   expand from, under their own labels). Block `b` is
+//!   [`TxKey::output_order_blocks`] under [`LABEL_TX_OUTPUT_ORDER`]
+//!   `‖ u64_le(b)`, for `b = 0, 1, …`. The stream is the blocks in order,
+//!   read as little-endian `u32` words, sixteen to a block.
 //! - **Shuffle.** Start from `recipient_at = [0, 1, …, n−1]`. For
 //!   `i = n−1` down to `1`: draw `j` uniform in `[0, i]`, then swap
 //!   `recipient_at[i]` and `recipient_at[j]`.
@@ -38,20 +39,17 @@
 
 use std::fmt;
 
-use hkdf::Hkdf;
-use sha2::Sha512;
 use zeroize::Zeroizing;
 
-use crate::derivation::make_info;
-use crate::tx_key::TxKey;
+use crate::tx_key::{OutputOrderBlocks, TxKey, OUTPUT_ORDER_BLOCK_LEN};
 
-/// HKDF info prefix of the output-order stream's blocks.
-pub const LABEL_TX_OUTPUT_ORDER: &[u8] = b"shekyl/tx-output-order-v2";
+pub use crate::tx_key::LABEL_TX_OUTPUT_ORDER;
 
-/// The length of one expanded block of the stream.
-const BLOCK_LEN: usize = 64;
 /// The length of one drawn word.
 const WORD_LEN: usize = 4;
+/// The length of one expanded block of the stream.
+const BLOCK_LEN: usize = OUTPUT_ORDER_BLOCK_LEN;
+const _: () = assert!(BLOCK_LEN.is_multiple_of(WORD_LEN));
 /// The number of word values, `2³²`.
 const WORD_SPAN: u64 = 1 << 32;
 
@@ -106,8 +104,8 @@ impl fmt::Debug for OutputOrder {
 
 /// The key's stream of words (module docs).
 struct Words {
-    hk: Hkdf<Sha512>,
-    block: Zeroizing<[u8; BLOCK_LEN]>,
+    blocks: OutputOrderBlocks,
+    block: Zeroizing<[u8; OUTPUT_ORDER_BLOCK_LEN]>,
     next_block: u64,
     offset: usize,
 }
@@ -115,8 +113,8 @@ struct Words {
 impl Words {
     fn of(tx_key: &TxKey) -> Self {
         Self {
-            hk: tx_key.hkdf(),
-            block: Zeroizing::new([0u8; BLOCK_LEN]),
+            blocks: tx_key.output_order_blocks(),
+            block: Zeroizing::new([0u8; OUTPUT_ORDER_BLOCK_LEN]),
             next_block: 0,
             offset: BLOCK_LEN,
         }
@@ -124,12 +122,7 @@ impl Words {
 
     fn next(&mut self) -> u32 {
         if self.offset == BLOCK_LEN {
-            self.hk
-                .expand(
-                    &make_info(LABEL_TX_OUTPUT_ORDER, self.next_block),
-                    self.block.as_mut(),
-                )
-                .expect("64 bytes is a valid HKDF-SHA-512 output length");
+            self.blocks.fill(self.next_block, &mut self.block);
             self.next_block += 1;
             self.offset = 0;
         }

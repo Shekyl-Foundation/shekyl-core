@@ -13,7 +13,7 @@
 //! |---|---|---|
 //! | the scalar `r`, whose `R = r·G` rides in the `0x01` extra field and which signs an outbound payment proof | [`LABEL_TX_SEED_KEY`] | 64 bytes, reduced mod ℓ |
 //! | the KEM root, from which each output's encapsulation to its recipient derives (`derivation::derive_kem_seed`) | [`LABEL_TX_SEED_KEM_ROOT`] | 32 bytes |
-//! | the output order's stream ([`crate::output_order`]) | [`crate::output_order::LABEL_TX_OUTPUT_ORDER`] | 64-byte blocks |
+//! | the output order's stream ([`crate::output_order`]) | [`LABEL_TX_OUTPUT_ORDER`] | 64-byte blocks |
 //!
 //! `R` is on the chain, so whoever can take a discrete logarithm reads `r`.
 //! Nothing else is derived from `r`: the KEM root and the order stream are
@@ -72,7 +72,7 @@ use subtle::ConstantTimeEq;
 use zeroize::{Zeroize, Zeroizing};
 
 use crate::archival_p::ReleaseTxKeySeed;
-use crate::derivation::expand_wide_scalar;
+use crate::derivation::{expand_wide_scalar, make_info};
 use crate::error::CryptoError;
 use crate::kem::SharedSecret;
 use crate::multisig_intent::IntentSeed;
@@ -97,14 +97,39 @@ pub const LABEL_TX_SEED_KEY: &[u8] = b"shekyl/tx-seed-key-v1";
 /// bytes, the IKM of every output's `derivation::derive_kem_seed`.
 pub const LABEL_TX_SEED_KEM_ROOT: &[u8] = b"shekyl/tx-seed-kem-root-v1";
 
+/// HKDF info prefix of the output-order stream's blocks (module docs):
+/// each block is [`OUTPUT_ORDER_BLOCK_LEN`] bytes, `info = label ‖ u64_le(block)`.
+pub const LABEL_TX_OUTPUT_ORDER: &[u8] = b"shekyl/tx-output-order-v2";
+
+/// One block of [`LABEL_TX_OUTPUT_ORDER`].
+pub(crate) const OUTPUT_ORDER_BLOCK_LEN: usize = 64;
+
 /// A transaction seed's HKDF (module docs): the one instance every value
 /// derived from the seed expands from.
-pub(crate) fn seed_hkdf(seed: &[u8; TX_KEY_LEN]) -> Hkdf<Sha512> {
+fn seed_hkdf(seed: &[u8; TX_KEY_LEN]) -> Hkdf<Sha512> {
     Hkdf::<Sha512>::new(None, seed)
 }
 
-/// What a seed splits into (module docs). The one place the labels are
-/// read, for the key and for its disclosed form alike.
+/// The output-order stream of one seed. Holds the seed's HKDF so a caller
+/// expands blocks and cannot expand a new label.
+pub(crate) struct OutputOrderBlocks {
+    hk: Hkdf<Sha512>,
+}
+
+impl OutputOrderBlocks {
+    /// Block `index`: [`OUTPUT_ORDER_BLOCK_LEN`] bytes under
+    /// [`LABEL_TX_OUTPUT_ORDER`] `‖ u64_le(index)`.
+    pub(crate) fn fill(&self, index: u64, out: &mut [u8; OUTPUT_ORDER_BLOCK_LEN]) {
+        self.hk
+            .expand(&make_info(LABEL_TX_OUTPUT_ORDER, index), out)
+            .expect("64 bytes is a valid HKDF-SHA-512 output length");
+    }
+}
+
+/// The scalar and the KEM root of a seed (module docs). The one place
+/// those two labels are read, for the key and for its disclosed form
+/// alike. The output-order stream is the third label, expanded by
+/// [`OutputOrderBlocks`].
 struct Split {
     r: Zeroizing<Scalar>,
     kem_root: Zeroizing<[u8; TX_KEY_LEN]>,
@@ -268,10 +293,12 @@ impl TxKey {
         Split::of(self.seed.as_array()).kem_root
     }
 
-    /// The seed's HKDF, for the output order's stream
-    /// ([`crate::output_order`]).
-    pub(crate) fn hkdf(&self) -> Hkdf<Sha512> {
-        seed_hkdf(self.seed.as_array())
+    /// The output-order stream (module docs). One extract of this seed;
+    /// [`OutputOrderBlocks::fill`] is the only expansion it offers.
+    pub(crate) fn output_order_blocks(&self) -> OutputOrderBlocks {
+        OutputOrderBlocks {
+            hk: seed_hkdf(self.seed.as_array()),
+        }
     }
 }
 

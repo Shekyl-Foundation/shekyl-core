@@ -782,9 +782,9 @@ mod tests {
                 .as_slice()
                 .try_into()
                 .unwrap_or_else(|_| panic!("vector {i}: tx_seed not 32 bytes"));
-            let tx_key = crate::tx_key::kem_root_of(&tx_seed);
+            let kem_root = crate::tx_key::kem_root_of(&tx_seed);
             assert_eq!(
-                hex::encode(*tx_key),
+                hex::encode(*kem_root),
                 v.kem_root,
                 "vector {i}: kem_root is not the seed's"
             );
@@ -796,7 +796,7 @@ mod tests {
             let ml_kem_ek = hex::decode(&v.ml_kem_ek)
                 .unwrap_or_else(|_| panic!("vector {i}: invalid ml_kem_ek hex"));
 
-            let seed = derive_kem_seed(&tx_key, &x25519_pk, &ml_kem_ek, v.output_index);
+            let seed = derive_kem_seed(&kem_root, &x25519_pk, &ml_kem_ek, v.output_index);
 
             let expected_seed = hex::decode(&v.per_output_seed)
                 .unwrap_or_else(|_| panic!("vector {i}: invalid per_output_seed hex"));
@@ -936,8 +936,8 @@ mod tests {
 
         let mut vectors = Vec::new();
         for (tx_seed, output_index) in &test_cases {
-            let tx_key = crate::tx_key::kem_root_of(tx_seed);
-            let seed = derive_kem_seed(&tx_key, x25519_pk.as_bytes(), &ek_bytes, *output_index);
+            let kem_root = crate::tx_key::kem_root_of(tx_seed);
+            let seed = derive_kem_seed(&kem_root, x25519_pk.as_bytes(), &ek_bytes, *output_index);
 
             let mut hasher = Sha3_256::new();
             hasher.update(x25519_pk.as_bytes());
@@ -960,7 +960,7 @@ mod tests {
 
             vectors.push(serde_json::json!({
                 "tx_seed": hex::encode(tx_seed),
-                "kem_root": hex::encode(*tx_key),
+                "kem_root": hex::encode(*kem_root),
                 "x25519_pk": hex::encode(x25519_pk.as_bytes()),
                 "ml_kem_ek": hex::encode(ek_bytes),
                 "output_index": output_index,
