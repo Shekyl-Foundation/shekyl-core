@@ -163,7 +163,10 @@ would not show it. The earlier `250` replies with the network off
 (`onion-reply-windows.txt`) are the same acceptance of the line and
 nothing more.
 
-The probe is the file that ran, byte for byte. The listener as committed
+The probe as committed differs from the file that ran (SHA-256
+`982be670…63edccb0`) in two things that change nothing it does: its
+opening description names the PowerShell listener, and a Python serve
+loop that nothing called there is gone. The listener as committed
 carries the Foundation's header, which the file that ran did not, and is
 otherwise the same. The output is the saved one with its line endings
 made LF, the probe's working directory written `<cwd>` in two lines, and
