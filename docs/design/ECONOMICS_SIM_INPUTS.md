@@ -168,7 +168,7 @@ The following output groups recur in the table.
 | §4 goal 2, security | EI-1, E `eup4::write_miner_income` from paid emission and retained fees | Annual miner income, fee share and tail income | **No outside input.** The separate annual security target for goal 6 remains unset. |
 | §4 goal 3, predictability | EI-2, E `eup4::write_predictability` | Release range and cumulative emission against the rails | **No outside input.** Uses the issuance curve and block history. |
 | §4 goal 5, demand response | EI-3, E `step_response` and `window_stuffer` | Release, burn, response duration and cost of holding the window above neutral | **No outside input.** The comparison uses relay floors and endogenous fees. |
-| §4 goal 6, three-way balance | Former yield, A1 and onset paths below. The new joint instrument still needs implementation. | Previously yield, clearance, onset and coverage. Now income, fees, holders by age, demand, settlement after shocks and both attacks. | **Yes in the superseded row.** The new definition assumes no outside price. Neither budget target is set. A4 still charges 2% in code and the coupled population still imposes a reservation return. Exclude these settings from the new base. |
+| §4 goal 6, three-way balance | Former yield, A1 and onset paths below. At this audit head the joint instrument was unbuilt. See §5.46 of the rebase record for its successor. | Previously yield, clearance, onset and coverage. Now income, fees, holders by age, demand, settlement after shocks and both attacks. | **Yes in the superseded row.** The new definition assumes no outside price. Neither budget target is set. A4 still charges 2% in code and the coupled population still imposes a reservation return. Exclude these settings from the new base. |
 | §4 capacity | EI-4, E `eup4::write_capacity` | First year carrying baseline demand within one transaction per block | **No outside input.** This first qualifying year cannot establish that every later year carries the offered demand. |
 | §4 usability | E `esr10::year_one_standard_fee` | First-year fees divided by carried Standard sends, compared with the usability limit | **No outside input in the fee.** The same report also prints outside-dependent onset columns. Preserve the fee reading. |
 | §4 tail | E `whole_economy` and `whole_economy_report` | Miner net tail over net fee quantiles, fee variance and tail share | **No outside input.** The majority-of-blocks label is a separate classification under ruling 5. This ratio does not read the carry-priced fee horizon. |
@@ -224,8 +224,12 @@ They do not set the circulating-supply denominator.
 **SUPERSEDED hold, 2026-12-23.** #1995 landed. Rick approved the cuts
 traced above. The audit describes the pre-removal code. See Rebase §5.44
 for the replacement measures. The other seven rows have no outside-value
-dependency in their graded quantities. Assessment-run preparation owns
-annual capacity, annual usability and the joint goal 6 instrument (EUP §4).
+dependency in their graded quantities. The annual capacity and usability measures
+now share the [Goal 6 fold](ECONOMICS_SIM_PRODUCTION_REBASE.md#546-goal-6-yearly-readings).
+It reads the ratified structural horizon, the existing schedules, the
+ESR-10 fee ceiling, the release window and the §5.37 adversaries.
+Market pricing uses zero carry and the existing portfolio, cost and seed
+sweeps. The minimum and margin are upper bounds under balanced placement.
 Neither budget target is set. No assessment result was generated here.
 
 ## December 19 inventory (historical)

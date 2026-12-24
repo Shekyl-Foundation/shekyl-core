@@ -1037,7 +1037,7 @@ chain-sync lanes do not touch the option surface.
 | DC-F1, the genesis-at-open check on a store's contents (no longer a blocker) | [`DAEMON_REDB_STORE.md`](DAEMON_REDB_STORE.md) |
 | DC-N2, the console moves to `shekyl-cli` — LANDED 2026-11-03 (PR #1259) | [`INPUT_GRAMMAR.md`](INPUT_GRAMMAR.md) §13 |
 | the blockchain utilities' option sets | IG Part B; this brief §9 |
-| the inherited default of `rpc-connections-max` (IG-Q12) | RT-O9.4, [`RPC_CHANNEL.md`](RPC_CHANNEL.md) |
+| the inherited default of `rpc-connections-max` (IG-Q12) — DERIVED 2026-12-24, 25 stands | RT-O9.4, [`RPC_CHANNEL.md`](RPC_CHANNEL.md) §6.3 |
 | the `removed_flags` shim sunset | this brief §4; the row leaves with the files |
 
 ---
