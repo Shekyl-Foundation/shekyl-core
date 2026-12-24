@@ -76,7 +76,8 @@ const RECORD_LEN: usize = PAYLOAD.len() + TAG_LEN;
 const SAMPLE_LIMIT: Duration = Duration::from_secs(120);
 
 /// The client's pause between samples. The daemon role runs under the
-/// ruled handshake budget (115 handshakes a second). Back to back on the
+/// ruled handshake budget (115 handshakes a second when this ran, 103
+/// since 2026-12-24). Back to back on the
 /// LAN a handshake takes about 5 ms, so one client would reconnect at about
 /// 200 a second and, once the burst was spent, the budget would drop the
 /// excess, as it is built to. 100 ms keeps one client at 10 a second.

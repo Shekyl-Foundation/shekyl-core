@@ -1,9 +1,9 @@
 # `RT-P10`: the tunnel's pool under load, against the floor device. Registration of 2026-12-11
 
-**State of this record: registered; two floor runs were read, at
-`31270a1f6f` and `d5dcc8923a`, each before an amendment below; a fresh run
-at the commit carrying the 2026-12-24 amendment is the registered one; no
-result is entered.** Results are added
+**State of this record: run on 2026-12-24 at `531dbe7b40`, the commit
+carrying the 2026-12-24 amendment; results are entered below. Two earlier
+floor runs were read, at `31270a1f6f` and `d5dcc8923a`, each before an
+amendment below, and are not attempts of this run.** Results are added
 under "Results"; "Registered before the run" is not edited afterwards. An
 amendment made before any registered result is read is dated and says
 what changed.
@@ -480,3 +480,185 @@ its limit's open is two round trips. It reads no other line. The dry run is reco
 claim, with fresh output directories and a fresh daemon data directory.
 At most two registered attempts are made. A void attempt is recorded with
 its cause, the cause is fixed, and the second runs under the same lines.
+
+## Results (2026-12-24)
+
+**Subject and hosts.** `531dbe7b40`, the commit carrying the 2026-12-24
+amendment, on the v2 channel. The floor device is a Raspberry Pi 4
+Model B Rev 1.4 (8 GB, kernel 6.8.0-1068-raspi, rustc 1.97.1), with no
+other work on it. The client host is a 16-core build VM (Xeon E5-4650 v4,
+32 GB, kernel 6.12.117). The daemon and the load driver for the floor
+device were cross-built on the client host from a clone of the subject;
+the handshake harness was built on the floor device.
+Captures: [`rt_p10_tunnel_pool_load_20261224_captures/`](rt_p10_tunnel_pool_load_20261224_captures/),
+each attempt's directory as `run.tar.xz` beside its summary, and
+[`rt_p6_mac1_stranger_20261224_captures/`](rt_p6_mac1_stranger_20261224_captures/).
+
+**Conditions.** The under-voltage alarm read 0 at every sample of every
+step: no step is void, in the dry run or in either attempt. The floor
+device's temperature was 66 to 75 °C at each attempt's start and end, its
+load average under 0.2 at each start, its governor `ondemand`. The
+forwarders' median connect to the daemon, the line's round trip, was
+0.464 ms in attempt 1 and 0.493 ms in attempt 2.
+
+**Two registered attempts were made, and the second is the one read.**
+Attempt 1 (05:27Z to 06:38Z) was not void by any gate, but the client
+host was not quiet: another lane's test run was on it through the dry run
+and the whole attempt, by mistake. Its busy share reached 97 % of the
+cores in single seconds, and the load driver fell up to 122 ms behind its
+schedule. Line 1 in arm L could not be counted for that reason. The cause
+was removed and attempt 2 (07:44Z to 08:56Z) ran on a client host whose
+busiest second was 17 %. Both attempts are in the captures, and both
+read the same on every line that counted in both.
+
+### The handshake cell
+
+The registered cell of `rt_p6_mac1_stranger_20261020.md`, run first on
+the claim, built on the floor device from a clone of the subject with
+rustc 1.97.1: 200 warm-ups, then 10,000 of each message 1 kind, pinned to
+core 3. Its gates are met: the harness's assertions held, the
+under-voltage alarm read 0, and 99.81 % of the registered cell ran at the
+top clock (8,370 of 8,386 ticks at 1.8 GHz). Temperature 68 °C before and
+74 °C after. One registered attempt.
+
+| Daemon, whole handshake, CPU µs | Median | p90 | p99 | Max |
+|---|---:|---:|---:|---:|
+| This cell (1.97.1, this device, idle) | 2,170.7 | 2,191.3 | **2,418.3** | 2,775.2 |
+| 2026-10-20 (1.94.0, the earlier device, beside a testnet daemon) | 2,132.3 | 2,140.5 | 2,163.8 | 2,652.2 |
+
+A message 1 with a valid mac1 and a broken tag costs the daemon 825.3 µs
+at the 99th percentile (807.8 µs in `read_message1`), and one without the
+bundle 38.9 µs, refused at mac1.
+
+**The 99th percentile is above 2,163.8 µs, so by the registered rule
+`HANDSHAKE_DAEMON_CPU_NANOS` moves to 2,418,300.** A quarter of a core
+then admits 103 handshakes a second and 103 at once, where it admitted
+115, and the replay window follows it. The ledger row
+`handshake_daemon_cpu_ns` is current on this capture.
+
+**A diagnostic, not a registered cell, says the rise is the device and
+not the compiler.** After the load series, on the same device and core,
+each run 10,000 handshakes at 99.9 % of the top clock
+(`rt_p6_mac1_stranger_20261224_captures/diagnostic/`):
+
+| Build | Median | p99 |
+|---|---:|---:|
+| The subject, 1.97.1, run again | 2,171.6 | 2,422.9 |
+| The subject, 1.97.1, run a third time | 2,169.5 | 2,416.0 |
+| `5db6eeda8f` (the 2026-10-20 subject), 1.94.0 | 2,156.5 | 2,413.9 |
+| `5db6eeda8f`, 1.94.0, run again | 2,159.2 | 2,310.7 |
+
+The 2026-10-20 build reads 2,310.7 to 2,413.9 µs here, against 2,163.8 µs
+on the device that ran it then. The medians are within 2 % across both
+devices and both compilers; the tail is what differs. The amendment's
+expectation, that an idle device reads no higher than a busy one, did not
+hold across two devices. The constant takes the higher reading, which
+admits fewer handshakes.
+
+### The load series, attempt 2
+
+Neither arm reached a knee: both served every rate offered, up to
+1,000 requests a second (999.97/s in arm S, 999.93/s in arm L), with no
+request ending other than `ok` at any rate. So the steps the lines name
+"at the knee" are read at 500/s and "half the knee" at 250/s, as
+registered for a series with no knee.
+
+| Step | Served /s | Exchange p99 ms | Opens in read | Daemon CPU ‰ | Tunnel CPU ‰ | Client busy max ‰ |
+|---|---:|---:|---:|---:|---:|---:|
+| S 1/s | 1.00 | 5.204 | 0 | 2 | 2 | 6 |
+| S 10/s | 10.00 | 3.082 | 0 | 13 | 12 | 6 |
+| S 50/s | 50.00 | 2.624 | 1 | 55 | 46 | 11 |
+| S 100/s | 100.00 | 3.686 | 2 | 101 | 93 | 35 |
+| S 250/s | 250.00 | 6.154 | 0 | 218 | 252 | 113 |
+| S 500/s | 499.98 | 3.439 | 0 | 375 | 435 | 103 |
+| S 1000/s | 999.97 | 5.203 | 0 | 606 | 694 | 131 |
+| L 1/s | 1.00 | 5.361 | 0 | 4 | 2 | 4 |
+| L 10/s | 10.00 | 4.252 | 0 | 24 | 12 | 6 |
+| L 50/s | 50.00 | 3.739 | 0 | 103 | 52 | 12 |
+| L 100/s | 100.00 | 8.781 | 2 | 192 | 115 | 53 |
+| L 250/s | 249.98 | 4.628 | 0 | 402 | 257 | 60 |
+| L 500/s | 499.98 | 9.340 | 0 | 682 | 502 | 170 |
+| L 1000/s | 999.93 | 20.491 | 0 | 1152 | 830 | 152 |
+| S two keys 500/s | 499.98 | 3.308 | 0 | 382 | 226 / 223 | 110 |
+| L two keys 500/s | 499.97 | 5.811 | 0 | 683 | 283 / 284 | 139 |
+
+CPU is in thousandths of one core over the read window; the whole table
+is in the attempt's `summary.md`. At 1,000 large requests a second the
+daemon uses 1.15 of the floor device's four cores.
+
+### Pass lines
+
+One session open is 3.404 ms in attempt 2: the handshake cell's
+2,418.3 µs plus two round trips of 0.493 ms.
+
+| Line | Arm | Attempt 2 | Attempt 1 (client host disturbed) |
+|---|---|---|---|
+| 1 Capacity | S | **PASS**: at 500/s two keys serve 499.98/s, one key 499.98/s; client busy at most 11.0 % | PASS: 499.98/s and 499.98/s; client busy at most 21.8 % |
+| 1 Capacity | L | **PASS**: two keys 499.97/s, one key 499.98/s; client busy at most 17.0 % | NOT COUNTED: client busy reached 97.1 % |
+| 2 Wait | S | **PASS**: at 250/s the wait's p99 is 3.185 ms, under 3.404 ms | PASS: −0.528 ms against 3.346 ms |
+| 2 Wait | L | **PASS**: −0.005 ms | PASS: 1.752 ms |
+| 3 Churn, steady steps | S | **FAIL**: 1 session opened at 50/s and 2 at 100/s; 0 in the other ten steps | FAIL: 3 opened at 50/s |
+| 3 Churn, steady steps | L | **FAIL**: 2 sessions opened at 100/s; 0 in the other eleven | FAIL: 2 opened at 50/s |
+| 3 Churn (a) | series | **PASS**: 35 closes at 30.005 to 30.999 s of their own idle, none under 30 s | PASS: 30 closes, 30.044 to 30.985 s |
+| 3 Churn (b) | series | **PASS**: none over 31.003 s; at most one silent past it at once; one session open at each of the 10 checks | PASS, the same |
+| 3 Churn cost | series | **PASS**: at most 3 sessions opened in a cycle, 0.0119 % of a daemon core against 1 % | PASS: 0.0119 % |
+| 4 Failures | S, L, churn | **PASS**: no request other than `ok` in any step or cycle | PASS |
+| 4 `session_cap` | any | **PASS**: 0 at any rate | PASS: 0 |
+| 5 Resets | bursts | **PASS**: 0 `reset` and 0 `eof` in all 18 bursts of 5, 8 and 16 | PASS |
+
+**Line 3's first part fails as registered, in both attempts.** It says
+the steady steps open no session beyond the pool's first fill. Five
+sessions were opened in attempt 2's steady read windows, in three of 24
+steps. Each open follows the load driver itself: in the capture's request
+rows, the requests just before each open left the driver 23 to 241 ms
+after their scheduled time and then went out together, so several were
+in flight at once where the schedule spaces them 10 or 20 ms apart. The
+pool met that with an extra session, which is what it is built to do,
+and the extra closed after 30 s of its own idle. The steps that opened
+none are those too slow for a late batch to overlap (20/s and below) and
+those fast enough that the extras never idle out (200/s and above). The
+cost is the line's own third part: two sessions in a 60 s window are
+0.008 % of a daemon core. The verdict stays FAIL here. Whether the
+first part is to be read against a driver that cannot hold an even
+schedule on a VM is for the ruling; nothing in either attempt argues for
+a different `EXTRA_SESSION_IDLE`.
+
+**Lines 1 and 2: `SESSIONS_PER_CLIENT` stands.** A second key adds no
+throughput at 500/s in either arm, and at 250/s the wait's 99th
+percentile is under one session open.
+
+### The stranger step
+
+No pass line. The daemon's memory is `VmRSS`; "before" is the second
+before the strangers' ramp. The enrolled probe was answered every second
+of every step, 60 of 60, under both caps.
+
+| Cap | N | Held, median | RSS before kB | RSS max kB | Growth kB | Descriptors max | Probe ok |
+|---|---:|---:|---:|---:|---:|---:|---|
+| 256 | 25 | 24 | 278,892 | 280,580 | 1,688 | 59 | 60 of 60 |
+| 256 | 50 | 48 | 280,384 | 281,240 | 856 | 84 | 60 of 60 |
+| 256 | 100 | 98 | 280,888 | 282,360 | 1,472 | 132 | 60 of 60 |
+| 256 | 200 | 198 | 281,484 | 286,312 | 4,828 | 209 | 60 of 60 |
+| 25 (default) | 25 | 24 | 278,904 | 280,568 | 1,664 | 59 | 60 of 60 |
+| 25 (default) | 50 | 48 | 280,444 | 280,608 | 164 | 61 | 60 of 60 |
+
+Attempt 1 read the same shape: growth of 1,700, 792, 1,992 and 2,944 kB
+at 25, 50, 100 and 200 under the raised cap, descriptors at most 59, 84,
+135 and 222, and 1,556 and 276 kB with at most 60 and 61 descriptors
+under the default cap; every probe answered.
+
+- **Memory.** 200 held strangers cost the daemon at most 4.8 MB, about
+  24 kB each, on a resident size of 281 MB.
+- **Descriptors.** The daemon holds about 35 with no stranger, and one
+  more for each connection it has accepted: 209 to 222 at N = 200.
+- **The shipped cap.** At the default 25 the daemon's descriptors stop at
+  61 with 50 strangers dialing, and the enrolled client, which held its
+  session before they came, is answered throughout.
+
+### What follows
+
+- `SESSIONS_PER_CLIENT` and `EXTRA_SESSION_IDLE` are not changed by this
+  run.
+- `rpc-connections-max` (`RT-O9.4`, `INPUT_GRAMMAR.md` IG-Q12) is derived
+  from the stranger step's figures in its own change, once the memory
+  share is ruled.

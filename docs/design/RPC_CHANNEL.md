@@ -744,7 +744,7 @@ of four bounds on who could use it:
 - **Only a bundle holder reaches decapsulation.** mac1 is checked first,
   so a stranger is refused before the static key is used, and the bundle
   goes only to clients that are enrolled (§5).
-- **The budget caps the rate** at about 115 handshakes a second.
+- **The budget caps the rate** at about 103 handshakes a second.
 - **The key is hybrid.** Recovering the ML-KEM-768 key alone breaks the
   post-quantum half only. Reading a session or impersonating the daemon
   also takes the X25519 key, which only a quantum computer gives.
@@ -769,7 +769,10 @@ one message-1 attempt costs the daemon 641 µs of CPU at the median and
 in place ([`rt_p6_mac1_stranger_20261020.md`](../benchmarks/rt_p6_mac1_stranger_20261020.md)):
 a message 1 without the bundle costs the daemon 34.1 µs at the 99th
 percentile, refused at mac1, and a whole handshake, mac1 included,
-2,163.8 µs.
+2,163.8 µs. Read again at the pinned compiler on a second floor device
+([`rt_p10_tunnel_pool_load_20261211.md`](../benchmarks/rt_p10_tunnel_pool_load_20261211.md),
+2026-12-24), the whole handshake is 2,418.3 µs at the 99th percentile,
+and that is the figure the budget charges.
 
 **mac1.** Message 1 travels as the Noise message followed by a 16-byte
 mac1. The mac1 is BLAKE2s, keyed, with a 16-byte output, over the Noise
@@ -820,20 +823,20 @@ replay window stay silent.
   of the rate. Nothing here reserves a core.
 - **The derivation:**
   - Each admission is charged the 99th percentile of the daemon's whole
-    handshake with mac1, 2,163.8 µs (`HANDSHAKE_DAEMON_CPU_NANOS`, rowed
-    in the measurement ledger on the re-measure), because an admitted
+    handshake with mac1, 2,418.3 µs (`HANDSHAKE_DAEMON_CPU_NANOS`, rowed
+    in the measurement ledger), because an admitted
     message 1 may go on to a full handshake. A message 1 that fails at its
-    tag costs 665.5 µs at that percentile, below the charge, so a mix of
+    tag costs 825.3 µs at that percentile, below the charge, so a mix of
     admitted attempts is priced at or above its measured p99. The
     percentile is not a maximum: a slower handshake, the mac1 and key
     check that run before any charge, and work an admission does in a
     later window sit outside the bound.
-  - A quarter of a second of CPU per second, divided by 2,163.8 µs, is
-    **115 handshakes a second**.
-  - The burst holds one second of that, 115 at once, so the clients
+  - A quarter of a second of CPU per second, divided by 2,418.3 µs, is
+    **103 handshakes a second**.
+  - The burst holds one second of that, 103 at once, so the clients
     reconnecting after a restart are served together.
 - **One presentation.** The same lock holds a window of
-  `HANDSHAKE_REPLAY_SLOTS` mac1s, one ruled burst (115). A mac1 is
+  `HANDSHAKE_REPLAY_SLOTS` mac1s, one ruled burst (103). A mac1 is
   inserted when it passes mac1 and the key check, whether the bucket then
   pays or answers busy. A second presentation is
   `HandshakeError::Message1`: nothing is sent, nothing is charged, and no
@@ -910,7 +913,7 @@ drives it):
   fit in one deadline. "Node busy" is reported only when the next start
   would fall at or after the current attempt's deadline. After a timeout
   the back-off starts again from 250 ms.
-- **Why these waits.** The budget earns a handshake every 8.7 ms at 115 a
+- **Why these waits.** The budget earns a handshake every 9.7 ms at 103 a
   second, so a short first wait usually finds room. A quarter second
   spreads out clients a restart sends back together.
 - **Tested:** each rule fails its test when removed (a second retry after
@@ -2596,8 +2599,9 @@ A small Shekyl binary on the consumer's host:
   daemon's per-key cap; opened on demand, one kept open and opened again
   when the daemon closes it; a request beyond the cap waits for a session,
   bounded by the handshake deadline; extra sessions close after
-  `EXTRA_SESSION_IDLE` (30 s, an Assumption: 2.16 ms per 30 s is 0.0072 %
-  of a core per extra); RT-P10 measures it under load. **A local
+  `EXTRA_SESSION_IDLE` (30 s: 2.42 ms per 30 s is 0.0081 % of a core per
+  extra); RT-P10 measured it under load on 2026-12-24, and a cycle's
+  reopens cost at most 0.012 % of a core. **A local
   connection beyond the cap waits; it is never closed** (Rick,
   2026-12-11). The tunnel serves one local connection per session, and it
   takes a session's place before it accepts the next connection, so a
@@ -2681,7 +2685,7 @@ the settings are written. The launch-recipe gate holds the macOS files
 | RT-P7 | Does `hybridXK`'s canonical token order (§4.1) reach the property each stage claims? | ProVerif model: daemon authentication at message 2, client authentication classical at message 3 and hybrid at the first record, secrecy of the transport keys, client-identity hiding — each query observed **failing** under a named edit (e.g. remove `skem` from message 1; move it after `e`; remove `se` from message 3) before its success is trusted | §4.1; **gates RT-W9** |
 | RT-P8 | Windows: does RT-15's same-user pipe and RT-16's service shape hold on a real box? | Windows lane, on the built daemon: (1) the GUI dials its `shekyld` child through the rendezvous file and the peer check passes; (2) another user's pipe pre-created under a guessed daemon-style name has no effect on startup or dial; (3) a same-user client in a second logon session is refused by the pipe and the client reports it from the rendezvous without dialling; (4) every Windows-side caller of the daemon RPC (GUI backend including its mining control, `shekyld <command>`, the wallet stack) is named with its leg; (5) per-service virtual account: network access, restricted service-SID type, minimal required-privilege list, the bundled Tor as its child; (6) the `%ProgramData%` data home is created with its owner and protected DACL in one `CreateDirectoryW` call, reads back as admitting the service account and Administrators only, and an unelevated process racing the creation cannot place an entry inside; (7) the side-by-side refusal between the two modes; (8) the service's rendezvous record, a value under `HKLM\SOFTWARE\Shekyl\Rendezvous` (Rick, 2026-11-18, replacing the 2026-11-14 directory): the installer creates the key once, with the service account, owned by Administrators or SYSTEM, readable by every account, writable by the service account, Administrators and SYSTEM only; the daemon refuses a missing or exposed key; an unelevated user reads the record and cannot write it; a reader holding the key does not stop a publish or a removal; a client denied the record reports an access failure, not "not running" | RT-15, RT-16; RT-W10; RT-W14 |
 | RT-P9 | How long does the handshake take on a real network leg to the floor device, over Tor and over a LAN? | The real handshake, mac1 and the budget in place, one TCP connection per sample from the development workstation to a daemon role on the floor device: through Tor to a temporary onion service, each connection on its own circuit, and directly over the LAN, 300 each. Each side stamps each message; the daemon's clock starts at `accept`. **Registered and run 2026-10-20** ([`rt_p9_handshake_round_trips_20261020.md`](../benchmarks/rt_p9_handshake_round_trips_20261020.md)), with the derivation fixed before the run: each deadline is twice the onion leg's 99th percentile from `accept`, rounded up to a whole second, the LAN figure beside it. **Attempt 2 met its gates:** message 1 within 4 s (onion p99 1,803.4 ms; LAN 0.7 ms), the whole handshake within 11 s (onion p99 5,231.9 ms; LAN 8.6 ms). Attempt 1 was void: the client looped without pause on the LAN and the handshake budget dropped part of it, as designed | The message-1 deadline and the whole-handshake deadline (derived from this, not chosen) |
-| RT-P10 | Is the tunnel's pool, `SESSIONS_PER_CLIENT` sessions with extras closing after `EXTRA_SESSION_IDLE`, the right size under load? | Tunnels on a build VM against a regtest daemon on the floor device, through a loopback consumer that does not keep HTTP connections alive, at stepped request rates: requests per second served, each consumer's wait from its connect, the sessions the tunnel opens (counted by a forwarder before the daemon), and the daemon's CPU; a two-key arm, a churn series, bursts that must show no reset, and held strangers whose memory and descriptors are the input to `rpc-connections-max`'s share. **Registered 2026-12-11** ([`rt_p10_tunnel_pool_load_20261211.md`](../benchmarks/rt_p10_tunnel_pool_load_20261211.md), BA-T51; pass lines ruled 2026-12-10 and 2026-12-11), with the handshake's daemon cost re-measured at rustc 1.97.1 on the same claim | `SESSIONS_PER_CLIENT`, `EXTRA_SESSION_IDLE` |
+| RT-P10 | Is the tunnel's pool, `SESSIONS_PER_CLIENT` sessions with extras closing after `EXTRA_SESSION_IDLE`, the right size under load? | Tunnels on a build VM against a regtest daemon on the floor device, through a loopback consumer that does not keep HTTP connections alive, at stepped request rates: requests per second served, each consumer's wait from its connect, the sessions the tunnel opens (counted by a forwarder before the daemon), and the daemon's CPU; a two-key arm, a churn series, bursts that must show no reset, and held strangers whose memory and descriptors are the input to `rpc-connections-max`'s share. **Registered 2026-12-11** ([`rt_p10_tunnel_pool_load_20261211.md`](../benchmarks/rt_p10_tunnel_pool_load_20261211.md), BA-T51; pass lines ruled 2026-12-10 and 2026-12-11), with the handshake's daemon cost re-measured at rustc 1.97.1 on the same claim. **Run 2026-12-24** on the v2 channel, on a clean client host at the second attempt: no knee up to 1,000 requests a second in either arm; lines 1, 2, 4 and 5 pass; line 3's churn parts pass, and its steady-steps part fails on five sessions opened behind the load driver's own late batches. Neither constant changes. The handshake cell read 2,418.3 µs, and `HANDSHAKE_DAEMON_CPU_NANOS` moved to it | `SESSIONS_PER_CLIENT`, `EXTRA_SESSION_IDLE` |
 | RT-P11 | How long can a healthy onion leg deliver nothing? (`RT-O38`, §10) | On an onion leg to the floor device, a record sent every `PROGRESS_INTERVAL` for several hours, from several client hosts: the gaps between arrivals, and the node's CPU for sending them; and the whole first silence (the request's last record sent to the first progress record's arrival) for a submission and for the largest ordinary request a client sends. **Run 2026-12-23: void by its own gate, two of the gaps arm's sixteen samples having lost their Tor circuits; the maintainer accepted the run and kept `PROGRESS_MISSED` at 90 s with no third attempt (Rick, 2026-12-23). The answered samples' longest silence was 47.7 s, a first silence; the rule would have given 78 s**. Named 2026-12-20 with `RT-O38` (ruled 2026-12-21), and its run registered 2026-12-21 ([`rt_p11_progress_gaps_20261221.md`](../benchmarks/rt_p11_progress_gaps_20261221.md), BA-T53), with the rule fixed in §10 before the run: the longest first silence or later gap, plus one `PROGRESS_INTERVAL` | `PROGRESS_INTERVAL`, `PROGRESS_MISSED` |
 
 ---
@@ -2959,7 +2963,7 @@ each other row says why the device does not enter it.
 | `HANDSHAKE_DEADLINE` | 11 s | `shekyl-rpc-channel` (`deadline`) | Measured: RT-P9, twice the onion leg's 99th percentile to the first record (5,231.9 ms), rounded up |
 | `WRITE_STALL` | 4 s | `shekyl-rpc-stream` | No device measurement: it runs only while the transport takes no bytes, and a byte taken starts it again, so it times the peer and the path, never the node's work |
 | `RECORD_IDLE` | 1 h | `shekyl-rpc-stream` | No device measurement: an idle session does no work. It also bounds a client's wait for an answer, counted from the last record received, so the longest call's own bound, `SHARD_SHOW_WAIT`, stays below it; a call sent on a session already quiet has less (§6.3). What an idle session holds is a place, which `SESSIONS_PER_CLIENT` and `rpc-connections-max` bound |
-| `EXTRA_SESSION_IDLE` | 30 s | `shekyl-rpc-transport` (`channel`) | An Assumption; RT-P10 measures the pool under load (§8) |
+| `EXTRA_SESSION_IDLE` | 30 s | `shekyl-rpc-transport` (`channel`) | An Assumption; RT-P10 measured the pool under load on 2026-12-24 (§8): extras closed at 30.0 to 31.0 s of their own idle, and reopening cost at most 0.012 % of a daemon core |
 | `KEEPALIVE_IDLE`, `KEEPALIVE_INTERVAL`, `KEEPALIVE_PROBES`, and `DEAD_PATH` from them | 60 s, 10 s, 3; 90 s | `shekyl-rpc-transport` (`channel`) | No device measurement: the kernel answers a probe whatever the node is doing, and a peer that answers keeps its session however long its own answer takes. The lengths decide only how soon a dead path's place is given back. The plaintext HTTP client takes `KEEPALIVE_IDLE` as its keepalive idle |
 | `POOLED_CONNECTION_IDLE` | 60 s | `shekyl-rpc-transport` (HTTP client) | No device measurement: an idle pooled connection does no work, and a node's plaintext listeners close each connection once they have answered, so against a node the pool holds none |
 | `CALL_WITHIN` | 30 s | `shekyl-rpc-transport` (`local`) | Bounded calls are settled: their longest work on the floor device is one hash, 1.46 s wall at the 99th percentile (RT-W10, [`rt_w10_request_cost_20261102.md`](../benchmarks/rt_w10_request_cost_20261102.md)), and their handshake ends inside `HANDSHAKE_DEADLINE`. The owner's and the console's calls are not bounded, and none is timed on the floor device: a floor run of the slowest of them settles this row |
