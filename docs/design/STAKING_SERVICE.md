@@ -424,6 +424,12 @@ chain.
 A persona engine in its own service binary, under its own account, with
 its own Tor. It replaces the wallet as staker.
 
+**Its own Tor** (Rick, 2026-12-23): the service launches its Tor as its
+own child, under the service's account, and publishes each persona's
+onion through that Tor and no other
+([`SERVE_TARGET_SOCKET.md`](SERVE_TARGET_SOCKET.md) §4.7 cites this
+line).
+
 | Step | Who | Key |
 | --- | --- | --- |
 | Enrol the wallet's key with the service, once, at setup | The person | the two channel keys |

@@ -225,7 +225,8 @@ pub enum HostError {
     /// Unreachable in practice — [`PServeEndpoint::bind`] binds
     /// `127.0.0.1:0` and nothing else — and kept as a typed refusal rather
     /// than an `expect` precisely because it guards a **privacy** invariant
-    /// (hard invariant 4: the serve target is loopback). If the two ever
+    /// (hard invariant 4, `ARCHIVAL_CHALLENGE_MECHANISM.md` §9.6.1: only the owner
+    /// can reach the serve target, which for a TCP target means loopback). If the two ever
     /// disagree, the persona must fail to start, not start with its shard
     /// server on a routable interface.
     NonLoopbackTarget,
@@ -535,7 +536,8 @@ impl<P: ServeSetPinner> PersonaServingHost<P> {
             .map_err(|e| HostError::Bind {
                 detail: e.to_string(),
             })?;
-        // Hard invariant 4: the onion's target is loopback. Checked here,
+        // Hard invariant 4 (`ARCHIVAL_CHALLENGE_MECHANISM.md` §9.6.1): the onion's
+        // TCP target is loopback. Checked here,
         // on the address that was bound, and not left to the instance.
         if !endpoint.addr().ip().is_loopback() {
             return Err(HostError::NonLoopbackTarget);

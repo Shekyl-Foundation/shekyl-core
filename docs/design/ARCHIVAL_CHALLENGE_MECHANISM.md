@@ -1818,6 +1818,49 @@ against these.
    the witness leg (fetch the whole shard over the rendezvous, verify) was the
    other half; W₂ was then a rig measurement and is now ruled (§9.7 item 6a).
 
+### 9.6.1 The serving host's hard invariants (recorded 2026-12-24)
+
+The SP-T3 spike's brief (August 2026) gave the serving path eight hard
+invariants. Code comments have cited them by number since; the list was
+never in the repository. Rick gave it on 2026-12-23 and ruled where it
+is kept: here, beside the custody boundary (item 1 above), under the
+original numbers, so that a comment's number means what it always did.
+Code comments that say "hard invariant N" cite this section.
+
+| No. | Status | Invariant |
+| --- | --- | --- |
+| 1 | RETIRED | Applied only to the spike. The number is not reused |
+| 2 | IN FORCE | No secret of the serving path is at rest unencrypted. The onion key is either derived from the seed by a host that holds it (the wallet), or arrives in the persona bundle over the channel and is kept only in the encrypted keystore (the service, `STS-Q7`). It goes to Tor in the `ADD_ONION` line and is written nowhere else: not in Tor's data directory, not in a log, not in any file outside the keystore |
+| 3 | IN FORCE | No `Detach`: the onion is never detached from the control connection that made it. The flag does not exist in `OnionFlags` |
+| 4 | IN FORCE | Only the owner can reach the serve target |
+| 5 | IN FORCE | Never logged: the onion `ServiceID`, the SOCKS username, circuit IDs, request paths, peer addresses, the server's per-request timings |
+| 6 | RETIRED | Applied only to the spike. The number is not reused |
+| 7 | IN FORCE | Two personas are indistinguishable to a client at the header, timing-shape and error-response level |
+| 8 | RETIRED | A repository rule, not an invariant of the serving path. The number is not reused |
+
+**Invariant 4, as built today.** The serve target is a TCP port on
+loopback, which keeps it off every routable interface and does not keep
+other local accounts out. [`SERVE_TARGET_SOCKET.md`](SERVE_TARGET_SOCKET.md)
+(`SH-4`, PROPOSED) is the change that makes the invariant true as
+worded; until it is built the code comments say "for a TCP target,
+loopback".
+
+**Invariant 2, its wording and the service keystore (Rick,
+2026-12-24).** The row's wording is Rick's, and it covers both hosts.
+The wallet holds the seed: it derives the expanded onion identity, hands
+it to Tor, and does not persist the persona bundle (`STAKING_SERVICE.md`
+`STS-F9`). The staking service has no seed: the onion keypair arrives in
+the persona bundle (`STS-F2`'s table) and is kept in the service's
+keystore, encrypted (`STS-Q7`, and §3's amendment of `STS-F9`).
+
+The service's keystore slice carries two conditions, ruled with the
+wording:
+
+1. a test that after `ADD_ONION` with a supplied key, Tor's data
+   directory holds no onion key;
+2. where the platform allows, core dumps are off for the service and
+   decrypted key memory is locked.
+
 ## 9.7 The composition slice (SH-1, landed 2026-08-12)
 
 §9.5 item 3's "lifecycle wiring" and §9.6 items 1/4 land together in
