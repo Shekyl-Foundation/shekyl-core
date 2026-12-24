@@ -93,7 +93,7 @@ pub(crate) async fn set_tx_note(
 
     let shared = require_open_engine(tenants).await?;
     let engine = shared.read().await;
-    let stored = engine.set_tx_note(txid, p.note)?;
+    let stored = engine.set_tx_note(txid, p.note).await?;
 
     let result = SetTxNoteResult {
         tx_hash: txid.to_string(),
@@ -123,7 +123,7 @@ pub(crate) async fn get_tx_note(
 
     let result = GetTxNoteResult {
         tx_hash: txid.to_string(),
-        note: engine.tx_note(txid),
+        note: engine.tx_note(txid).await?,
     };
     serde_json::to_value(result)
         .map_err(|e| WalletRpcError::InternalError(format!("serialize get_tx_note: {e}")))

@@ -7,9 +7,7 @@
 
 use std::sync::{Mutex, PoisonError};
 
-use shekyl_curve_tree::{
-    AssembleInput, ClientError, CommitmentBytes, OneTimePubkey, StoreOpenFault,
-};
+use shekyl_curve_tree::{ClientError, StoreOpenFault};
 use shekyl_engine_state::{SpendHorizon, TransferDetails};
 use shekyl_tx_builder::SignFault;
 
@@ -22,18 +20,6 @@ use super::super::pending::ReservationId;
 use super::super::spend_readiness::SpendReadiness;
 
 use super::types::{PendingTxState, ReanchorError};
-
-/// Curve-tree leaf operands from a selected [`TransferDetails`].
-///
-/// One minting site so the two assemble paths (build and re-anchor) cannot
-/// wrap the compressed key and commitment two ways.
-pub(super) fn assemble_input(td: &TransferDetails) -> AssembleInput {
-    AssembleInput {
-        gindex: td.global_output_index,
-        output_key: OneTimePubkey::from_bytes(td.key.compress().to_bytes()),
-        commitment: CommitmentBytes::from_bytes(td.commitment.calculate().compress().to_bytes()),
-    }
-}
 
 #[allow(private_bounds)]
 pub(super) fn release_output_locks_for(state: &mut PendingTxState, rid: ReservationId) {
@@ -65,7 +51,7 @@ pub(super) fn with_pending_tx_state_mut<R>(
 /// served is one the tree has not caught up to: it waits, still syncing, with
 /// the rebuild's money ([`SendError::SpendUnavailableRebuilding`]).
 #[derive(Clone)]
-pub(super) enum TreeSpendGate {
+pub(crate) enum TreeSpendGate {
     /// No curve tree wired into this builder (direct-construction unit tests).
     /// The gate is inert; every matured output is selectable (pre-4b behavior).
     Unenforced,
@@ -75,7 +61,7 @@ pub(super) enum TreeSpendGate {
 
 impl TreeSpendGate {
     /// Whether the tree can anchor a spend at `height`.
-    pub(super) fn covers(&self, height: shekyl_types::BlockHeight) -> bool {
+    pub(crate) fn covers(&self, height: shekyl_types::BlockHeight) -> bool {
         match self {
             TreeSpendGate::Unenforced => true,
             TreeSpendGate::Enforced(readiness) => readiness.covers(height),
@@ -85,7 +71,7 @@ impl TreeSpendGate {
     /// Whether a spend at `horizon` can be served `td`'s path
     /// ([`SpendReadiness::serves`]). The inert gate asks only that the
     /// horizon anchors a reference.
-    pub(super) fn serves(&self, horizon: SpendHorizon, td: &TransferDetails) -> bool {
+    pub(crate) fn serves(&self, horizon: SpendHorizon, td: &TransferDetails) -> bool {
         match self {
             TreeSpendGate::Unenforced => horizon.reference().is_some(),
             TreeSpendGate::Enforced(readiness) => readiness.serves(horizon, td),
@@ -275,6 +261,7 @@ pub(super) fn build_error_kind(err: &SendError) -> BuildErrorKind {
             BuildErrorKind::DaemonUnavailable
         }
         SendError::SubmitLoopBreakerTripped { .. } => BuildErrorKind::SubmitLoopBreakerTripped,
+        SendError::LedgerStopped(_) => BuildErrorKind::WalletClosed,
     }
 }
 

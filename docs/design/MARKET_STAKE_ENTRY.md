@@ -556,6 +556,18 @@ set.
 
 ### SL-D13 — RULED 2026-12-13, release AMENDED 2026-12-18 — the claim, the release and the drain
 
+A further amendment is ruled and not built (Rick, 2026-12-23;
+[`STAKING_SERVICE.md`](STAKING_SERVICE.md) STS-Q12): the bond post
+registers a hash of the release's two output keys, the release pays
+those keys and no others, and the exit drain is sent by the wallet from
+them. Its design is proposed and not ruled (§7 there), and it is a
+consensus change with its own PR. The first build condition below, a
+claim after the release that spends the release's outputs, leaves the
+code: the service makes every owed claim before the release, and the
+consensus rule that admits a backlog claim is unchanged (STS-Q14). A
+fully slashed persona is stopped by the service, and its pair goes to
+the exit keys (STS-Q15).
+
 **One funding and one drain per persona.** The only drain is the
 automatic one at exit, because repeated drains form a cluster. The build
 deletes:

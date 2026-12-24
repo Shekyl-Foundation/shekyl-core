@@ -4,27 +4,24 @@
 // BSD-3-Clause
 
 //! The section caps on an established session (`SO-D12u`): an answer is
-//! read at the cap its request set, an answer nobody asked for at the
-//! handshake's, and the tip-capped commands at the caps the tip watch
-//! carries when their header arrives, never below those of the tip the
-//! session last advertised.
+//! read at the cap its request set, an answer nobody asked for is
+//! refused, and the tip-capped commands are read at the caps the tip watch
+//! carries when their opening cell is read, never below those of the tip
+//! the session last advertised.
 
 use std::time::Duration;
 
 use crate::common::{
-    inbound_clearnet, kind, outbound_clearnet, timed_sync_request, timed_sync_response, Event, Rig,
-    Settings, Wire,
+    inbound_clearnet, kind, notice, outbound_clearnet, reply, timed_sync_request,
+    timed_sync_response, Event, Rig, Settings, Wire,
 };
 use crate::session_test;
-use shekyl_levin::{
-    notify, PortableMap, Received, RequestBodies, RequestBundleBodies, ResponseBodies, TipCaps,
-    CAP_BEFORE_SESSION,
-};
-use shekyl_p2p_session::{ClaimCarrier, CloseKind, Command, Intervals, Message, SendRefused};
+use shekyl_levin::{PortableMap, RequestBodies, ResponseBodies, TipCaps, CAP_BEFORE_SESSION};
+use shekyl_p2p_session::{ClaimCarrier, CloseKind, Command, Intervals, Request, RequestId};
 
-/// A 2014 carrying `missed` hashes: past the handshake's cap from a few
-/// dozen on. The session hands the payload to the sync owner undecoded,
-/// so its length is all these tests vary.
+/// A 2014 payload carrying `missed` hashes: past the handshake's cap from
+/// a few dozen on. The session hands the payload to the sync owner
+/// undecoded, so its length is all these tests vary.
 fn response_bodies(missed: usize) -> Vec<u8> {
     let payload = ResponseBodies {
         bodies: Vec::new(),
@@ -37,44 +34,40 @@ fn response_bodies(missed: usize) -> Vec<u8> {
         u64::try_from(payload.len()).expect("small") > CAP_BEFORE_SESSION,
         "the answer must be past the handshake's cap"
     );
-    notify(Command::ResponseBodies.wire_id(), &payload)
+    payload
 }
 
-fn request_bodies() -> Message {
-    Message::RequestBodies(RequestBodies {
-        hashes: vec![[5; 32]],
-    })
-}
-
-// Neither send path takes a request whose answer it caps, encoded or
-// not. Red edit: drop the `answer()` check from `SessionHandle::send`, or
-// the `AnswerCommand::to` check from `SessionHandle::send_encoded`. The
-// request then goes out with no cap registered.
-session_test!(a_request_whose_answer_it_caps_is_refused_by_send, async {
-    let mut rig = Rig::new(Settings::default());
-    let (session, _wire) = rig.dial_kept(outbound_clearnet(40)).await;
-    let bundle_bodies = Message::RequestBundleBodies(RequestBundleBodies {
-        hashes: vec![[6; 32]],
-    });
-    for request in [request_bodies(), bundle_bodies] {
-        assert!(
-            matches!(session.send(&request), Err(SendRefused::NoAnswerCap)),
-            "{:?} by send",
-            request.command()
-        );
-        let encoded = request.encode().expect("encodes");
-        assert!(
-            matches!(
-                session.send_encoded(&encoded),
-                Err(SendRefused::NoAnswerCap)
-            ),
-            "{:?} by send_encoded",
-            request.command()
-        );
+/// A 2013 whose answer may be `answer_cap` bytes.
+fn request_bodies(answer_cap: u64) -> Request {
+    Request::Bodies {
+        request: RequestBodies {
+            hashes: vec![[5; 32]],
+        },
+        answer_cap,
     }
-});
+}
 
-// Red edit: drop the `await_answer` call from `SessionHandle::request`.
+/// Ask for bodies with an answer of `answer_cap` bytes at most, and read
+/// the request off the wire.
+async fn asked(
+    session: &shekyl_p2p_session::Established,
+    wire: &mut Wire,
+    answer_cap: u64,
+) -> RequestId {
+    let id = session
+        .handle()
+        .request(&request_bodies(answer_cap))
+        .expect("queued");
+    let heard = wire.read().await;
+    assert_eq!(
+        (heard.command, heard.id, heard.reply),
+        (Command::RequestBodies, id.get(), false)
+    );
+    id
+}
+
+// Red edit: register every entitlement at `cap_in_force` of the handshake
+// in `SessionHandle::request`, whatever `answer_cap` the request carries.
 // The answer is then held to the handshake's cap and closes the session.
 session_test!(an_answer_is_read_at_the_cap_its_request_set, async {
     let mut rig = Rig::new(Settings::default());
@@ -82,40 +75,49 @@ session_test!(an_answer_is_read_at_the_cap_its_request_set, async {
     let session = rig.establish_inbound(&mut wire).await;
     let answer = response_bodies(100);
     let cap = u64::try_from(answer.len()).expect("small");
-    session
-        .handle()
-        .request(&request_bodies(), cap)
-        .expect("queued");
-    let Received::Notification { command, .. } = wire.read().await else {
-        panic!("the request");
-    };
-    assert_eq!(command, Command::RequestBodies.wire_id());
-    wire.inject(answer).await;
-    let Event::Sync(id, command, _taken) = rig.event().await else {
+    let id = asked(&session, &mut wire, cap).await;
+    wire.inject(reply(id.get(), Command::ResponseBodies, &answer))
+        .await;
+    let Event::Sync(from, command, _taken, _) = rig.event().await else {
         panic!("the answer reaches the sync owner");
     };
-    assert_eq!((id, command), (wire.id, Command::ResponseBodies));
+    assert_eq!((from, command), (wire.id, Command::ResponseBodies));
 });
 
-// The cap of an answer is spent by the answer: the next 2014, with
-// nothing more awaited, is held to the handshake's cap. Red edit: keep
-// the cap in `finish_bucket` instead of popping it.
+// The cap is the request's, to the byte: an answer one byte past it is
+// refused at its opening cell, before a byte of it is held. Red edit: in
+// `SessionHandle::request`, register the entitlement at `answer_cap + 1`.
+session_test!(an_answer_past_the_cap_its_request_set_closes, async {
+    let mut rig = Rig::new(Settings::default());
+    let (mut wire, _gap) = rig.accept(inbound_clearnet(50));
+    let session = rig.establish_inbound(&mut wire).await;
+    let answer = response_bodies(100);
+    let cap = u64::try_from(answer.len()).expect("small") - 1;
+    let id = asked(&session, &mut wire, cap).await;
+    wire.inject(reply(id.get(), Command::ResponseBodies, &answer))
+        .await;
+    let (_, end) = rig.closed(wire.id).await;
+    assert_eq!(kind(end), CloseKind::SessionRefused);
+    assert!(rig.no_event().await, "the answer reached no owner");
+});
+
+// A request's place is spent by its answer: a second 2014 under the same
+// id answers nothing this node asked. Red edit: leave the entitlement in
+// the table when its reply opens.
 session_test!(an_answer_nobody_awaits_closes_the_session, async {
     let mut rig = Rig::new(Settings::default());
     let (mut wire, _gap) = rig.accept(inbound_clearnet(42));
     let session = rig.establish_inbound(&mut wire).await;
     let answer = response_bodies(100);
     let cap = u64::try_from(answer.len()).expect("small");
-    session
-        .handle()
-        .request(&request_bodies(), cap)
-        .expect("queued");
-    wire.inject(answer.clone()).await;
-    let Event::Sync(_, _, taken) = rig.event().await else {
+    let id = asked(&session, &mut wire, cap).await;
+    let bytes = reply(id.get(), Command::ResponseBodies, &answer);
+    wire.inject(bytes.clone()).await;
+    let Event::Sync(_, _, taken, _) = rig.event().await else {
         panic!("the awaited answer reaches the sync owner");
     };
     drop(taken);
-    wire.inject(answer).await;
+    wire.inject(bytes).await;
     let (_, end) = rig.closed(wire.id).await;
     assert_eq!(kind(end), CloseKind::SessionRefused);
     assert!(
@@ -134,13 +136,13 @@ const LOWER: TipCaps = TipCaps {
 
 /// A 2008 of 200 bytes: within the caps of empty sections, past [`LOWER`].
 fn compact_block() -> Vec<u8> {
-    notify(Command::NewCompactBlock.wire_id(), &[0x5a; 200])
+    notice(Command::NewCompactBlock, &[0x5a; 200])
 }
 
 /// `wire`'s session admits [`compact_block`]: it reaches the sync owner.
 async fn admitted(rig: &mut Rig, wire: &mut Wire) {
     wire.inject(compact_block()).await;
-    let Event::Sync(id, command, taken) = rig.event().await else {
+    let Event::Sync(id, command, taken, _) = rig.event().await else {
         panic!("a compact block within the caps reaches the sync owner");
     };
     assert_eq!((id, command), (wire.id, Command::NewCompactBlock));
@@ -161,20 +163,23 @@ async fn refused(rig: &mut Rig, wire: &mut Wire) {
 
 /// The peer's 1002, and this node's answer, which advertises its tip.
 async fn peers_timed_sync(rig: &mut Rig, wire: &mut Wire) {
-    wire.inject(timed_sync_request()).await;
-    let Received::Response { command, .. } = wire.read().await else {
-        panic!("our answer to the peer's timed sync");
-    };
-    assert_eq!(command, Command::TimedSync.wire_id());
+    let (asked, request) = timed_sync_request();
+    wire.inject(request).await;
+    let heard = wire.read().await;
+    assert_eq!(
+        (heard.command, heard.id, heard.reply),
+        (Command::TimedSync, asked, true),
+        "our answer to the peer's timed sync"
+    );
     let Event::Claim(id, _, ClaimCarrier::TimedSync) = rig.event().await else {
         panic!("the peer's claim to the sync owner");
     };
     assert_eq!(id, wire.id);
 }
 
-// A tip that moves forward raises the caps from the next header on. Red
-// edit: drop the `set_tip` call in `refresh_tip_caps`; the block is then
-// read at the lower caps the session opened with.
+// A tip that moves forward raises the caps from the next opening cell on.
+// Red edit: drop the `set_caps` call in `Task::read_loop`; the block is
+// then read at the lower caps the session opened with.
 session_test!(the_tip_caps_rise_with_the_tip_watch, async {
     let mut rig = Rig::new(Settings::default());
     rig.tip.send_modify(|tip| tip.caps = LOWER);
@@ -186,11 +191,11 @@ session_test!(the_tip_caps_rise_with_the_tip_watch, async {
 });
 
 // One delivery carries two messages, and the tip moves while the owner
-// holds the first: the second header, already in the reader's cache, is
-// read at the caps in force when it is parsed, not those of the delivery.
-// Red edit: call `refresh_tip_caps` only where the session feeds its
-// reader; the second block is then read at the lower caps the delivery
-// arrived under and closes the session.
+// holds the first: the second opening cell, already among the unread
+// bytes, is judged at the caps in force when it is read, not those of the
+// delivery. Red edit: in `Task::read_loop`, set the link's caps only when
+// a frame arrives; the second block is then read at the lower caps the
+// delivery arrived under and closes the session.
 session_test!(
     a_cached_header_is_read_at_the_caps_when_it_is_parsed,
     async {
@@ -198,17 +203,17 @@ session_test!(
         rig.tip.send_modify(|tip| tip.caps = LOWER);
         let (mut wire, _gap) = rig.accept(inbound_clearnet(49));
         let _session = rig.establish_inbound(&mut wire).await;
-        let mut delivery = notify(Command::NewCompactBlock.wire_id(), &[0x5a; 50]);
+        let mut delivery = notice(Command::NewCompactBlock, &[0x5a; 50]);
         delivery.extend(compact_block());
         wire.inject(delivery).await;
-        let Event::Sync(id, command, taken) = rig.event().await else {
+        let Event::Sync(id, command, taken, _) = rig.event().await else {
             panic!("the block within the lower caps reaches the sync owner");
         };
         assert_eq!((id, command), (wire.id, Command::NewCompactBlock));
         rig.tip
             .send_modify(|tip| tip.caps = TipCaps::of_empty_sections());
         drop(taken);
-        let Event::Sync(id, command, taken) = rig.event().await else {
+        let Event::Sync(id, command, taken, _) = rig.event().await else {
             panic!("the cached block within the raised caps reaches the sync owner");
         };
         assert_eq!((id, command), (wire.id, Command::NewCompactBlock));
@@ -220,7 +225,6 @@ session_test!(
 fn timed_sync_after(after: Duration) -> Settings {
     Settings {
         intervals: Intervals {
-            invoke_timeout: Duration::from_secs(30),
             timed_sync_min: after,
             timed_sync_jitter: Duration::from_millis(50),
         },
@@ -228,17 +232,22 @@ fn timed_sync_after(after: Duration) -> Settings {
     }
 }
 
-/// This session's own 1002, read off the wire and left outstanding.
-async fn our_timed_sync(wire: &mut Wire) {
-    let Received::Request { command, .. } = wire.read().await else {
-        panic!("our timed sync");
-    };
-    assert_eq!(command, Command::TimedSync.wire_id());
+/// This session's own 1002, read off the wire and left outstanding: the
+/// id it went under.
+async fn our_timed_sync(wire: &mut Wire) -> u32 {
+    let heard = wire.read().await;
+    assert_eq!(
+        (heard.command, heard.reply),
+        (Command::TimedSync, false),
+        "our timed sync"
+    );
+    heard.id
 }
 
-/// The peer's response to this session's own 1002, through to the owners.
-async fn answer_ours(rig: &mut Rig, wire: &mut Wire) {
-    wire.inject(timed_sync_response(Vec::new())).await;
+/// The peer's response to this session's own 1002, sent under `id`,
+/// through to the owners.
+async fn answer_ours(rig: &mut Rig, wire: &mut Wire, id: u32) {
+    wire.inject(timed_sync_response(id, Vec::new())).await;
     let Event::Claim(id, _, ClaimCarrier::TimedSync) = rig.event().await else {
         panic!("the peer's claim to the sync owner");
     };
@@ -278,9 +287,9 @@ session_test!(
             admitted(&mut rig, wire).await;
         }
         for wire in [&mut inbound, &mut outbound] {
-            our_timed_sync(wire).await;
+            let ours = our_timed_sync(wire).await;
             admitted(&mut rig, wire).await;
-            answer_ours(&mut rig, wire).await;
+            answer_ours(&mut rig, wire, ours).await;
             refused(&mut rig, wire).await;
         }
     }
@@ -302,16 +311,16 @@ session_test!(
         rig.tip.send_modify(|tip| tip.caps = LOWER);
         let (mut wire, _gap) = rig.accept(inbound_clearnet(48));
         let _session = rig.establish_inbound(&mut wire).await;
-        our_timed_sync(&mut wire).await;
+        let first = our_timed_sync(&mut wire).await;
         rig.tip
             .send_modify(|tip| tip.caps = TipCaps::of_empty_sections());
         peers_timed_sync(&mut rig, &mut wire).await;
         rig.tip.send_modify(|tip| tip.caps = LOWER);
         admitted(&mut rig, &mut wire).await;
-        answer_ours(&mut rig, &mut wire).await;
+        answer_ours(&mut rig, &mut wire, first).await;
         admitted(&mut rig, &mut wire).await;
-        our_timed_sync(&mut wire).await;
-        answer_ours(&mut rig, &mut wire).await;
+        let next = our_timed_sync(&mut wire).await;
+        answer_ours(&mut rig, &mut wire, next).await;
         refused(&mut rig, &mut wire).await;
     }
 );
@@ -326,9 +335,9 @@ session_test!(our_timed_sync_moves_the_floor_at_its_response, async {
     let (mut wire, _gap) = rig.accept(inbound_clearnet(46));
     let _session = rig.establish_inbound(&mut wire).await;
     rig.tip.send_modify(|tip| tip.caps = LOWER);
-    our_timed_sync(&mut wire).await;
+    let ours = our_timed_sync(&mut wire).await;
     admitted(&mut rig, &mut wire).await;
-    answer_ours(&mut rig, &mut wire).await;
+    answer_ours(&mut rig, &mut wire, ours).await;
     refused(&mut rig, &mut wire).await;
 });
 

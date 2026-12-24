@@ -974,7 +974,13 @@ info:
   # max_reorg_depth (SL-D13). collect_unstaked collects that persona from
   # then on, where it answered -29523 COLLECT_NO_EXIT before. No field or
   # code changes. api_version stays 1.
-  version: 0.55.1
+  #
+  # 0.55.2 (follows 0.55.1): the -29506 posture warning no longer says a
+  # slashed CompleteTree record reinstates as a market participant. The
+  # slash burns the whole tree bond and leaves no holdings, which nothing
+  # reinstates (ABS-D1); serving again is a fresh bond under a new
+  # persona. Text only; no field or code changes. api_version stays 1.
+  version: 0.55.2
   description: >
     JSON-RPC 2.0 interface served by `shekyl-wallet-rpc` (Phase 4 of the
     wallet rewrite; replaces the C++ `wallet_rpc_server`). One wallet-bearing
@@ -1472,14 +1478,15 @@ components:
                                           refusal is unreachable; the
                                           number is retired, not freed
           -29006 WALLET_SESSION_ENDED     the open wallet's session ended
-                                          (key actor stopped, key material
-                                          wiped): terminal for the session —
-                                          close and reopen the wallet, then
-                                          retry. Emitted by sign_message;
-                                          any future key-actor method maps
-                                          its stopped-actor failure here —
-                                          so does a build whose signer holds
-                                          no spend-key material
+                                          (its key actor or its ledger owner
+                                          stopped, key material wiped):
+                                          terminal for the session — close
+                                          and reopen the wallet, then retry.
+                                          Every method that asks the key
+                                          actor or the ledger owner maps a
+                                          stopped owner here, and so does a
+                                          build whose signer holds no
+                                          spend-key material
           -29007 WALLET_NETWORK_MISMATCH  open: the wallet file belongs to a
                                           different network than this server
                                           runs (data: {"wallet", "expected"},
@@ -2937,7 +2944,7 @@ components:
         This bond declares your node a whole-corpus archival backstop. It is not a staking product:
         1. It never earns. CompleteTree holdings are excluded from the reward market by holdings shape, permanently. This is not a phase or a promotion path.
         2. The obligation grows forever. You commit to storing and serving every frozen shard the chain ever produces. Disk consumption is unbounded and monotone. Your drive space is your commitment.
-        3. The penalty side is fully live. You are challenged like any archiver, over the entire frozen corpus. Missed service inside the tolerance window is absorbed; crossing it slashes your collateral, clears your holdings, and demotes this record to an ordinary market position. Reinstatement from there is as a market participant. Returning to CompleteTree posture requires a fresh CompleteTree bond under a new persona.
+        3. The penalty side is fully live. You are challenged like any archiver, over the entire frozen corpus. Missed service inside the tolerance window is absorbed; crossing it burns your whole bond and clears your holdings, and nothing reinstates this record. Serving again, as a CompleteTree or in the market, requires a fresh bond under a new persona.
         4. Capital is locked at zero yield. The bond floor is nominal, but it is collateral against the largest possible obligation.
         To proceed, confirm that you are choosing a non-earning, unbounded-storage service posture.
         CLI: type exactly: `serve without reward` — RPC: set `acknowledge_non_earning_unbounded: true`.

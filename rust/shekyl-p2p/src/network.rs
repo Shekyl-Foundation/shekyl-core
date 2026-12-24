@@ -53,7 +53,9 @@ use tokio::sync::watch;
 use crate::bans::{self, BanSpan, Bans};
 use crate::descriptors;
 use crate::dial::{ClearnetReady, Connectors, Spans, ACCEPT_BACKOFF};
-use crate::facts::{self, ConnectorCounts, LinkTotals, ListedAddress, SocketTraffic};
+use crate::facts::{
+    self, ConnectorCounts, HoldTime, Holds, LinkTotals, ListedAddress, SocketTraffic,
+};
 use crate::path::{OnionPathSource, OutboundSessions, PathFact, PathFactsSink};
 use crate::peers::{self, OwnerLoops, Peers};
 use crate::plan::{LinkLimits, NetworkPlan, TorPlan};
@@ -190,6 +192,8 @@ struct Inner {
     /// reading, as it publishes it.
     onion_path: Arc<OnionPathSource>,
     bans: Bans,
+    /// How long owners held delivered messages, by command.
+    holds: Arc<Holds>,
     listening: Listening,
     stopped: AtomicBool,
 }
@@ -328,6 +332,7 @@ impl Network {
                 }
             }) as shekyl_p2p_session::EstablishedSink
         });
+        let holds = Arc::new(Holds::default());
         let layer = SessionLayer::new(Parts {
             sockets: sockets.clone(),
             config: SessionConfig {
@@ -345,6 +350,7 @@ impl Network {
                 probes,
                 sessions,
                 established,
+                holds: Some(holds.sink()),
             },
             connectors: Arc::clone(&connectors) as Arc<dyn shekyl_p2p_session::Dial>,
             timing: timing.clone(),
@@ -399,6 +405,7 @@ impl Network {
                 tor_link,
                 onion_path,
                 bans,
+                holds,
                 listening: Listening::default(),
                 stopped: AtomicBool::new(false),
             }),
@@ -771,6 +778,14 @@ impl Network {
         peers::note_own_onion(&self.inner.dialer, service_id, virtual_port);
     }
 
+    /// How long owners held delivered messages, by command, since the
+    /// network started. A command none of whose messages was held has no
+    /// row. [`Self::stop`] logs the same rows.
+    #[must_use]
+    pub fn hold_times(&self) -> Vec<HoldTime> {
+        self.inner.holds.read()
+    }
+
     /// Stop the network in dependency order. A second call does nothing.
     pub fn stop(&self) {
         let inner = &self.inner;
@@ -795,6 +810,15 @@ impl Network {
             histogram_ns = %crate::reports::pow2_histogram(&stall.buckets),
             "process write stall"
         );
+        for held in inner.holds.read() {
+            tracing::info!(
+                command = held.command.wire_id(),
+                count = held.count,
+                total_ns = u64::try_from(held.total.as_nanos()).unwrap_or(u64::MAX),
+                longest_ns = u64::try_from(held.longest.as_nanos()).unwrap_or(u64::MAX),
+                "delivered messages held"
+            );
+        }
         inner.sockets.clear_zone_caps();
         for connector in ConnectorId::ALL {
             inner.links.withdraw(*connector);

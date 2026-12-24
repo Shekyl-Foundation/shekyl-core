@@ -71,7 +71,7 @@ use super::stake_engine::serving::{ServingHandle, ServingPosture, ServingStatus}
 use super::submit_lifecycle::WatchdogHost;
 use super::sync::SyncPort;
 use super::traits::{DaemonEngine, EconomicsEngine, PendingTxEngine, RefreshEngine};
-use super::{Engine, LocalLedger};
+use super::{Engine, LedgerHandle};
 
 use self::body_store::BodyStoreLeg;
 use self::serving::ServingLivenessLeg;
@@ -380,7 +380,7 @@ where
 /// board). Every leg reads the chain through the engine's own daemon
 /// (RT-W12).
 pub(crate) fn production_legs<S, D, E, R, P>(
-    engine: WeakEngine<S, D, LocalLedger, E, R, P, WalletFile>,
+    engine: WeakEngine<S, D, LedgerHandle, E, R, P, WalletFile>,
     sync: &SyncPort,
     tor_file: &crate::TorFile,
     serving: &ServingSlot,
@@ -393,7 +393,7 @@ where
     E: EconomicsEngine,
     R: RefreshEngine + ScanStartFloorProvider,
     P: PendingTxEngine + WatchdogHost,
-    Engine<S, D, LocalLedger, E, R, P, WalletFile>: Send + Sync + 'static,
+    Engine<S, D, LedgerHandle, E, R, P, WalletFile>: Send + Sync + 'static,
 {
     vec![
         // First: the tick hands the runner the new tip before any other leg
@@ -474,7 +474,7 @@ pub(crate) fn production_schedule() -> FixedRateSchedule {
 // `pub` `Engine` (see the `#[allow(private_bounds)]` on the struct itself); every
 // engine impl that restates them carries the same allow.
 #[allow(private_bounds)]
-impl<S, D, E, R, P> Engine<S, D, LocalLedger, E, R, P, WalletFile>
+impl<S, D, E, R, P> Engine<S, D, LedgerHandle, E, R, P, WalletFile>
 where
     S: EngineSignerKind + Send + Sync + 'static,
     D: DaemonEngine,

@@ -31,27 +31,25 @@ use super::super::fee_snapshot::FeeSnapshotSource;
 use super::super::output_selector::OutputSelector;
 use super::super::pending::{ReservationId, SubmitOutcome};
 use super::super::signer::Signer;
-use super::super::traits::LedgerEngine;
 use super::super::transaction_submitter::{
     canonical_tx_id, SubmitSuccess, SubmitterError, TransactionSubmitter,
 };
 use super::engine::LocalPendingTx;
 use super::support::{release_output_locks_for, with_pending_tx_state_mut};
-use super::types::{PendingTxState, Stage1LedgerSpendableAccess};
+use super::types::PendingTxState;
 
 /// `#[allow(private_bounds)]`: the where-bounds name crate-private traits
 /// (`FeeSnapshotSource`, `TransactionSubmitter`,
 /// `Stage1LedgerSpendableAccess`), exactly as the inherent impl in
 /// `transfer/engine.rs` this block was carved from does.
 #[allow(private_bounds)]
-impl<S, O, F, FS, TS, L> LocalPendingTx<S, O, F, FS, TS, L>
+impl<S, O, F, FS, TS> LocalPendingTx<S, O, F, FS, TS>
 where
     S: Signer,
     O: OutputSelector,
     F: FeeEstimator,
     FS: FeeSnapshotSource,
     TS: TransactionSubmitter,
-    L: LedgerEngine + Stage1LedgerSpendableAccess,
 {
     /// Deliberately **kind-blind**: the `Accepted`-vs-`AlreadyInPool`
     /// sub-fact never enters this finalizer, so the one Broadcast
@@ -378,9 +376,15 @@ where
     /// [places the lock](VerdictEdit::places_lock) is applied, so a build
     /// between the two never finds the inputs free.
     pub(super) fn hand_over_to_journal(&self, id: ReservationId) {
-        with_pending_tx_state_mut(&self.state, |state| {
-            state.in_flight.remove(&id);
-            release_output_locks_for(state, id);
-        });
+        hand_over_to_journal_in(&self.state, id);
     }
+}
+
+/// [`LocalPendingTx::hand_over_to_journal`] over the state alone, for the
+/// task a dropped submit's guard leaves behind.
+pub(super) fn hand_over_to_journal_in(state: &std::sync::Mutex<PendingTxState>, id: ReservationId) {
+    with_pending_tx_state_mut(state, |state| {
+        state.in_flight.remove(&id);
+        release_output_locks_for(state, id);
+    });
 }

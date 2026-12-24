@@ -8,9 +8,13 @@
 //! an RPC document. The node renders those
 //! (`P2P_3_REMNANT_CUTOVER_BRIEF.md` §2.1, "RPC facts").
 
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
 use shekyl_capped_stream::node_gate;
 use shekyl_dialer::Dialer;
-use shekyl_p2p_session::Board;
+use shekyl_p2p_session::{Board, Command, HoldSink};
 use shekyl_peerlist::{ListName, NetworkAddress, Peerlist};
 use shekyl_timing_engine::MonotonicClock;
 use shekyl_transport_layer::{ConnectorId, Direction, Sockets};
@@ -85,6 +89,60 @@ pub(crate) fn socket_traffic(id: u64) -> SocketTraffic {
         bytes_down: observed.bytes_down,
         speed_up,
         speed_down,
+    }
+}
+
+/// How long owners held the delivered messages of one command, over every
+/// session since the network started.
+///
+/// While an owner holds a delivered message its session reads nothing from
+/// the peer (`LINK_LAYER_LAYOUT.md`, the lease), so these are the figures a
+/// second slot for a session would be reopened on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HoldTime {
+    pub command: Command,
+    /// Messages of this command delivered and let go.
+    pub count: u64,
+    /// Their hold times, summed.
+    pub total: Duration,
+    /// The longest one.
+    pub longest: Duration,
+}
+
+/// The hold times the session layer reports, kept by command.
+#[derive(Default)]
+pub(crate) struct Holds(Mutex<BTreeMap<Command, HoldTime>>);
+
+impl Holds {
+    /// The sink the session layer calls when a lease is dropped. It takes
+    /// one uncontended lock for a map update and returns.
+    pub(crate) fn sink(self: &Arc<Self>) -> HoldSink {
+        let holds = Arc::clone(self);
+        Arc::new(move |command, held| holds.record(command, held))
+    }
+
+    fn record(&self, command: Command, held: Duration) {
+        let mut by_command = self.0.lock().expect("hold times");
+        let entry = by_command.entry(command).or_insert(HoldTime {
+            command,
+            count: 0,
+            total: Duration::ZERO,
+            longest: Duration::ZERO,
+        });
+        entry.count = entry.count.saturating_add(1);
+        entry.total = entry.total.saturating_add(held);
+        entry.longest = entry.longest.max(held);
+    }
+
+    /// One row for each command a message of which was held, in command
+    /// order.
+    pub(crate) fn read(&self) -> Vec<HoldTime> {
+        self.0
+            .lock()
+            .expect("hold times")
+            .values()
+            .copied()
+            .collect()
     }
 }
 
@@ -174,4 +232,39 @@ pub(crate) fn session_counts(board: &Board) -> (u64, u64) {
         count_width(board.established_count(Direction::Outbound)),
         count_width(board.established_count(Direction::Inbound)),
     )
+}
+
+#[cfg(test)]
+mod hold_tests {
+    use super::*;
+
+    /// A command's row counts its holds, sums them and keeps the longest,
+    /// and a command never held has no row.
+    ///
+    /// Red edit: keep the last hold in `longest` instead of the maximum.
+    #[test]
+    fn hold_times_are_kept_by_command() {
+        let holds = Arc::new(Holds::default());
+        let sink = holds.sink();
+        sink(Command::NewTransactions, Duration::from_millis(7));
+        sink(Command::RequestBodies, Duration::from_millis(40));
+        sink(Command::NewTransactions, Duration::from_millis(3));
+        assert_eq!(
+            holds.read(),
+            vec![
+                HoldTime {
+                    command: Command::NewTransactions,
+                    count: 2,
+                    total: Duration::from_millis(10),
+                    longest: Duration::from_millis(7),
+                },
+                HoldTime {
+                    command: Command::RequestBodies,
+                    count: 1,
+                    total: Duration::from_millis(40),
+                    longest: Duration::from_millis(40),
+                },
+            ]
+        );
+    }
 }

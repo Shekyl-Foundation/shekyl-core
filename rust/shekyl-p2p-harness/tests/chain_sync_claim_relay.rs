@@ -51,7 +51,7 @@ async fn an_inbound_session_serves_the_sync_after_its_claim() {
         0,
         "an inbound session with no claim is no source"
     );
-    assert!(node.inject(id, timed_sync_request(claim_of(&held))).await);
+    assert!(node.inject(id, timed_sync_request(claim_of(&held)).1).await);
     wait_synced(&node, count).await;
     assert!(seen.headers() >= 1 && seen.bodies() >= 1);
     node.stop().await;

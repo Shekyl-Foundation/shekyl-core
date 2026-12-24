@@ -14,17 +14,16 @@ use std::net::{Ipv4Addr, SocketAddr, TcpStream};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use shekyl_levin::{
-    invoke, BasicNodeData, BucketReader, HandshakeRequest, PortableMap, Received, COMMAND_HANDSHAKE,
-};
-
 use shekyl_p2p::{
     Admit, Answered, Arrival, BanSpan, BanTarget, ClaimCarrier, ClearnetPlan, CoreSyncData,
     Established, LinkLimits, LinkTally, Network, NetworkParts, NetworkPlan, NodeSync,
     OriginVerdict, PathFact, PeerPlan, PerConnector, PoolDoor, ProbeArrival, ProbeSink,
     SessionPool, SocketId, Sockets, SupervisorFeeds, SyncInbound, SyncOwner, Taken, TorPlan, TxId,
 };
+use shekyl_p2p_session::harness::{handshake_request, Reassembly};
+use shekyl_p2p_session::Command;
 use shekyl_p2p_transport::Initiator;
+use shekyl_transport_layer::spans::CLEARNET_GAP_WITHIN_NANOS;
 use tokio::sync::watch;
 
 struct NoSync;
@@ -230,40 +229,33 @@ fn a_clearnet_handshake_is_answered_with_tor_off() {
     // The clearnet channel first: a clearnet session is always Noise.
     let id = [7; 16];
     let (mut send, mut recv) = Initiator::open(&mut stream, &id).expect("the channel");
-    let request = HandshakeRequest {
-        node_data: BasicNodeData { network_id: id },
-        payload_data: CoreSyncData {
+    let request = handshake_request(
+        id,
+        [0x5c; 32],
+        CoreSyncData {
             current_height: 1,
             cumulative_difficulty: 1,
             cumulative_difficulty_top64: 0,
             top_id: [1; 32],
         },
-        nonce: [0x5c; 32],
-    };
-    let sealed = send
-        .seal(&invoke(
-            COMMAND_HANDSHAKE,
-            &request.store().expect("a handshake encodes"),
-        ))
-        .expect("the handshake seals");
+    );
+    let sealed = send.seal(&request).expect("the handshake seals");
     stream.write_all(&sealed).expect("the handshake is written");
-    let mut reader = BucketReader::new();
+    let mut reader = Reassembly::default();
     let mut wire = Vec::new();
     let mut buf = vec![0u8; 65536];
     let answered = loop {
-        match reader.next_message() {
-            Ok(Some(Received::Response { command, .. })) if command == COMMAND_HANDSHAKE => {
-                break true
-            }
+        match reader.try_next() {
+            Ok(Some(heard)) if heard.command == Command::Handshake && heard.reply => break true,
             Ok(Some(other)) => {
-                panic!("the first message back must be the 1001 response: {other:?}")
+                panic!("the first message back must be the 1001 reply: {other:?}")
             }
             Ok(None) => {}
-            Err(e) => panic!("the response did not frame: {e}"),
+            Err(e) => panic!("the reply did not frame: {e}"),
         }
         match recv.take_one(&mut wire) {
             Ok(Some(plain)) => {
-                reader.feed(&plain).expect("feed");
+                reader.feed(&plain);
                 continue;
             }
             Ok(None) => {}
@@ -291,6 +283,21 @@ fn a_clearnet_handshake_is_answered_with_tor_off() {
         network.session_counts(),
         (0, 1),
         "one inbound session is established"
+    );
+    // The connector's handshake gap ended at the peer's whole handshake
+    // message, so the session outlives the gap. (Found 2026-12-22 by the
+    // live black-box walk: the gap still waited for the frame of the
+    // framing before cells, and closed every session at its end.)
+    //
+    // Red edit: never store the connector's `frame` flag
+    // (`shekyl-clearnet/src/drive.rs`, `read_half`). The session is gone.
+    std::thread::sleep(
+        Duration::from_nanos(CLEARNET_GAP_WITHIN_NANOS) + Duration::from_millis(500),
+    );
+    assert_eq!(
+        network.session_counts(),
+        (0, 1),
+        "the session must outlive the connector's handshake gap"
     );
     drop(stream);
     network.stop();

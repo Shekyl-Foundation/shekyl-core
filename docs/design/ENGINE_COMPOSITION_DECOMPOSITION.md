@@ -60,7 +60,7 @@ Seven generics is already painful (`P`’s default alone is a paragraph). More p
 Prefer:
 
 - **Fixed production type aliases** at the crate edge  
-  `type SoloEngine = Engine<SoloSigner, DaemonClient, LocalLedger, …>;`
+  `type SoloEngine = Engine<SoloSigner, DaemonClient, LedgerHandle, …>;`
 - New domains as **owned services**, not new type parameters, until Stage 4 forces a handle:
 
 ```rust

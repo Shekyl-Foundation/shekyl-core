@@ -35,6 +35,8 @@ libc = "0.2"
 
 [dev-dependencies]
 shekyl-levin = { path = "../shekyl-levin" }
+# The cells a test peer writes and the reader that puts the node's back together.
+shekyl-p2p-session = { path = "../shekyl-p2p-session", features = ["harness"] }
 # The initiator's half of the clearnet channel, for a test that dials the node.
 shekyl-p2p-transport = { path = "../shekyl-p2p-transport" }
 tempfile = "3"

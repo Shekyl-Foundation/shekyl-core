@@ -91,11 +91,11 @@
 use shekyl_engine_state::{LedgerBlock, LedgerIndexes, WalletLedger};
 
 use super::error::RefreshError;
-use super::local_ledger::LocalLedger;
+use super::ledger_owner::LedgerHandle;
 #[cfg(test)]
 use super::refresh::{RefreshHandle, RefreshOptions};
 use super::signer::EngineSignerKind;
-use super::traits::{DaemonEngine, LedgerEngine, RefreshEngine};
+use super::traits::{DaemonEngine, RefreshEngine};
 use super::Engine;
 use crate::attribution::rewind_matched_payment_requests_after_reorg;
 
@@ -126,8 +126,8 @@ pub(crate) fn reset_scan_derived_state(wallet: &mut WalletLedger, indexes: &mut 
 }
 
 // Same specialization as `Engine::start_refresh` (see `engine/refresh.rs`):
-// `LocalLedger` because the spawned producer's merge step goes through the
-// `LocalLedger`-specialized `Engine::apply_scan_result`.
+// `LedgerHandle` because the spawned producer's merge step goes through the
+// `LedgerHandle`-specialized `Engine::apply_scan_result`.
 #[allow(private_bounds)]
 impl<
         S: EngineSignerKind,
@@ -135,7 +135,7 @@ impl<
         E: super::traits::EconomicsEngine,
         R: RefreshEngine + super::scan_floor::ScanStartFloorProvider,
         P: super::traits::PendingTxEngine,
-    > Engine<S, D, LocalLedger, E, R, P>
+    > Engine<S, D, LedgerHandle, E, R, P>
 {
     /// Full rescan from the wallet's scan floor.
     ///
@@ -238,6 +238,7 @@ impl<
     ///   nothing reset.
     /// - [`RefreshError::RescanPersist`] — the durable save of the reset
     ///   failed, after the in-memory reset.
+    /// - [`RefreshError::LedgerStopped`] — the wallet closed; nothing reset.
     pub(crate) async fn reset_for_rescan(
         self_arc: &std::sync::Arc<tokio::sync::RwLock<Self>>,
     ) -> Result<Option<shekyl_types::BlockHeight>, RefreshError>
@@ -258,47 +259,34 @@ impl<
                 .map_err(|e| RefreshError::Io(e.into()))?;
         }
 
-        // 3. Guard, reset, and persist. The pending-tx engine runs the wipe
-        //    while it holds no reservation and can make none, so none can
-        //    appear between the check and the wipe, whoever is building.
-        //    `drive_persistence` is synchronous by design — nothing here
-        //    `.await`s while a `std::sync::RwLock` guard is alive (that
-        //    would make this future `!Send`).
-        let synced_height = {
-            let engine = self_arc.write().await;
-            // PR-SJ-1: the unconfirmed half of this refusal retired — the
-            // send journal carries dispatched input sets across the wipe and
-            // the merge reconciler re-derives the F14 locks during replay
-            // (`WALLET_SEND_RECORD.md` P3-1). Pre-dispatch reservations still
-            // refuse: no journal row exists, and their in-memory locks index
-            // the rows the wipe destroys. Discard-then-rescan is the remedy.
-            engine
-                .pending
-                .when_idle(|| {
-                    let mut guard = engine.ledger.write();
-                    let state = &mut *guard;
-                    reset_scan_derived_state(&mut state.ledger, &mut state.indexes);
-                })
-                .map_err(|reservations| RefreshError::RescanBlocked {
-                    reservations: reservations.get(),
-                })?;
-            // Under the engine's write guard, so a call that passed the
-            // catch-up gate before it sees it when it reads (`TipPass`).
-            engine.scanner.port().reset_done();
+        // 3. Mark, reset, and persist. The pending-tx engine marks the wipe
+        //    while it holds no reservation; while the mark is held no build
+        //    can reserve, so none can appear between the check and the
+        //    wipe, whoever is building. The ledger owner wipes and saves in
+        //    one step, and the mark is held across that question, never a
+        //    lock.
+        let synced_height =
             {
-                let ledger_guard = engine.ledger.read();
-                if let Err(e) = super::lifecycle::drive_persistence(
-                    super::traits::PersistenceEngine::save_state(
-                        engine.persistence(),
-                        engine.state_wrap_key(),
-                        &ledger_guard.ledger,
-                    ),
-                ) {
-                    return Err(RefreshError::RescanPersist(e.to_string()));
-                }
-            }
-            engine.ledger.synced_height()
-        };
+                let engine = self_arc.write().await;
+                // PR-SJ-1: the unconfirmed half of this refusal retired — the
+                // send journal carries dispatched input sets across the wipe and
+                // the merge reconciler re-derives the F14 locks during replay
+                // (`WALLET_SEND_RECORD.md` P3-1). Pre-dispatch reservations still
+                // refuse: no journal row exists, and their in-memory locks name
+                // outputs the wipe removes. Discard-then-rescan is the remedy.
+                let mark = engine.pending.wipe_mark().map_err(|reservations| {
+                    RefreshError::RescanBlocked {
+                        reservations: reservations.get(),
+                    }
+                })?;
+                let reset = engine.ledger.reset_for_rescan().await?;
+                // The wipe happened whether or not its save confirmed. Under the
+                // engine's write guard, so a call that passed the catch-up gate
+                // before it sees it when it reads (`TipPass`).
+                engine.scanner.port().reset_done();
+                drop(mark);
+                reset.map_err(|e| RefreshError::RescanPersist(e.to_string()))?
+            };
         Ok(synced_height)
     }
 }
@@ -567,7 +555,6 @@ mod start_rescan_integration_tests {
 
     use crate::engine::lifecycle::EngineCreateParams;
     use crate::engine::test_support::{TestDaemon, DEFAULT_TEST_SEED};
-    use crate::engine::traits::LedgerEngine;
     use crate::engine::{
         Credentials, DaemonClient, Engine, IoError, RefreshError, RefreshOptions, SoloSigner,
     };
@@ -612,11 +599,12 @@ mod start_rescan_integration_tests {
         D: crate::engine::traits::DaemonEngine,
     {
         let engine = arc.write().await;
-        let mut guard = engine.ledger.write();
-        guard.ledger.ledger.tip = Some(BlockchainTip::new(
-            shekyl_types::BlockHeight::from_raw(500),
-            shekyl_types::BlockHash::from_bytes([0xAB; 32]),
-        ));
+        engine.ledger.with_state(|state| {
+            state.ledger.ledger.tip = Some(BlockchainTip::new(
+                shekyl_types::BlockHeight::from_raw(500),
+                shekyl_types::BlockHash::from_bytes([0xAB; 32]),
+            ));
+        });
         500
     }
 
@@ -667,6 +655,8 @@ mod start_rescan_integration_tests {
             engine
                 .ledger
                 .synced_height()
+                .await
+                .expect("the owner runs")
                 .map(shekyl_types::BlockHeight::to_raw),
             Some(seeded),
             "a refused rescan must not reset the ledger"
@@ -696,8 +686,9 @@ mod start_rescan_integration_tests {
         let seeded = seed_scanned_state(&arc).await;
         {
             let engine = arc.write().await;
-            let mut guard = engine.ledger.write();
-            guard.ledger.sync_state.pending_tx_hashes.push([0x11; 32]);
+            engine.ledger.with_state(|state| {
+                state.ledger.sync_state.pending_tx_hashes.push([0x11; 32]);
+            });
         }
 
         let handle = Engine::start_rescan(arc.clone(), RefreshOptions::default())
@@ -711,6 +702,8 @@ mod start_rescan_integration_tests {
             engine
                 .ledger
                 .synced_height()
+                .await
+                .expect("the owner runs")
                 .map(shekyl_types::BlockHeight::to_raw),
             Some(seeded),
             "the rescan proceeded: scan-derived state was reset"
@@ -749,6 +742,8 @@ mod start_rescan_integration_tests {
             engine
                 .ledger
                 .synced_height()
+                .await
+                .expect("the owner runs")
                 .map(shekyl_types::BlockHeight::to_raw),
             Some(seeded),
             "a blocked rescan must not reset the ledger"
@@ -800,7 +795,13 @@ mod start_rescan_integration_tests {
             .await
             .expect("initial refresh completes over the synthetic chain");
         await_slot_release(&arc).await;
-        let synced_before = arc.read().await.ledger.synced_height();
+        let synced_before = arc
+            .read()
+            .await
+            .ledger
+            .synced_height()
+            .await
+            .expect("the owner runs");
         assert_eq!(
             synced_before,
             Some(shekyl_types::BlockHeight::from_raw(5)),
@@ -810,25 +811,26 @@ mod start_rescan_integration_tests {
         let phantom_tx = TxHash::from_bytes([0xDD; 32]);
         {
             let engine = arc.write().await;
-            let mut guard = engine.ledger.write();
             let mut phantom = super::tests::sample_transfer(0xDD);
             phantom.tx_hash = phantom_tx;
             phantom.block_height = shekyl_types::BlockHeight::from_raw(3);
-            guard.ledger.ledger.transfers.push(phantom);
-            guard
-                .ledger
-                .bookkeeping
-                .payment_requests
-                .push(PaymentRequest {
-                    id: PaymentRequestId(0x00_00_00_00_00_0A),
-                    label: LocalLabel::from_str("invoice"),
-                    amount_atomic: AtomicUnits::from_raw(1000),
-                    created_at: shekyl_types::Timestamp::from_raw(1),
-                    expiry: None,
-                    state: PaymentRequestState::Matched,
-                    matched_tx_hash: Some(phantom_tx),
-                    matched_output_index: Some(shekyl_types::OutputIndexInTx::from_raw(0)),
-                });
+            engine.ledger.with_state(move |guard| {
+                guard.ledger.ledger.transfers.push(phantom);
+                guard
+                    .ledger
+                    .bookkeeping
+                    .payment_requests
+                    .push(PaymentRequest {
+                        id: PaymentRequestId(0x00_00_00_00_00_0A),
+                        label: LocalLabel::from_str("invoice"),
+                        amount_atomic: AtomicUnits::from_raw(1000),
+                        created_at: shekyl_types::Timestamp::from_raw(1),
+                        expiry: None,
+                        state: PaymentRequestState::Matched,
+                        matched_tx_hash: Some(phantom_tx),
+                        matched_output_index: Some(shekyl_types::OutputIndexInTx::from_raw(0)),
+                    });
+            });
         }
 
         Engine::start_rescan(arc.clone(), RefreshOptions::default())
@@ -839,7 +841,7 @@ mod start_rescan_integration_tests {
             .expect("rescan completes over the same chain");
 
         let engine = arc.read().await;
-        let guard = engine.ledger.read();
+        let guard = engine.ledger.state_copy();
         assert!(
             !guard
                 .ledger
@@ -862,7 +864,7 @@ mod start_rescan_integration_tests {
         );
         drop(guard);
         assert_eq!(
-            engine.ledger.synced_height(),
+            engine.ledger.synced_height().await.expect("the owner runs"),
             synced_before,
             "the replay returns the wallet to the chain tip"
         );

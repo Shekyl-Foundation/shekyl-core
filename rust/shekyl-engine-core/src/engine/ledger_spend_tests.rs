@@ -1,0 +1,272 @@
+// Copyright (c) 2026, The Shekyl Foundation
+//
+// All rights reserved.
+// BSD-3-Clause
+
+//! The spending path's re-checks (`engine/ledger_spend.rs`), on the pure
+//! functions the owner's handlers run.
+//!
+//! Wired as a `#[path]` child of `ledger_spend::tests`, so `use super::*`
+//! reaches the private re-checks. Each refusal has its own case, with one
+//! fact changed and every other fact left as it was, so each case fails
+//! only when its own check is gone.
+
+use curve25519_dalek::{constants::ED25519_BASEPOINT_POINT, Scalar};
+use shekyl_curve_tree::{AssembleInput, CommitmentBytes, OneTimePubkey};
+use shekyl_engine_state::{
+    BlockchainTip, LedgerBlock, ReorgBlocks, SpendHorizon, TransferDetails, WalletLedger,
+    SPENDABLE_AGE,
+};
+use shekyl_types::{BlockHash, BlockHeight, GlobalOutputIndex, TxHash};
+use shekyl_units::AtomicUnits;
+
+use super::{hold_inputs_of, inputs_unspent_of};
+use crate::engine::error::SendError;
+use crate::engine::signing_assembly::{assemble_input, spend_input_of};
+use crate::engine::transfer::TreeSpendGate;
+
+/// The wallet's tip in these cases.
+const TIP: u64 = 5_000;
+
+/// The tip's block hash.
+const TIP_HASH: BlockHash = BlockHash::from_bytes([0xAA; 32]);
+
+/// Every output's amount.
+const AMOUNT: u64 = 1_000;
+
+/// An unspent output at global index `seed`, received at height 100,
+/// spendable at [`TIP`].
+fn output(seed: u8) -> TransferDetails {
+    TransferDetails {
+        tx_hash: TxHash::from_bytes([seed; 32]),
+        internal_output_index: shekyl_types::OutputIndexInTx::from_raw(0),
+        global_output_index: GlobalOutputIndex::from_raw(u64::from(seed)),
+        block_height: BlockHeight::from_raw(100),
+        key: ED25519_BASEPOINT_POINT * Scalar::from(u64::from(seed) + 1),
+        key_offset: Scalar::ONE,
+        commitment: shekyl_curve_primitives::Commitment::new(Scalar::from(seed), AMOUNT),
+        payment_id: None,
+        spent: false,
+        spent_height: None,
+        key_image: None,
+        spending_tx_hash: None,
+        source_ciphertext: None,
+        output_handle: None,
+        eligible_height: BlockHeight::from_raw(100) + SPENDABLE_AGE,
+        unspendable: None,
+        fcmp_precomputed_path: None,
+        receive_attribution: shekyl_engine_state::ReceiveAttribution::default(),
+    }
+}
+
+/// A wallet synced to [`TIP`] holding `transfers`, the tip's hash in its
+/// reorg window.
+fn wallet_of(transfers: Vec<TransferDetails>) -> WalletLedger {
+    let tip = BlockHeight::from_raw(TIP);
+    let mut wallet = WalletLedger::empty();
+    wallet.ledger = LedgerBlock::new(
+        transfers,
+        Some(BlockchainTip::new(tip, TIP_HASH)),
+        ReorgBlocks {
+            blocks: vec![(tip, TIP_HASH)],
+        },
+    );
+    wallet
+}
+
+fn horizon() -> SpendHorizon {
+    SpendHorizon::at_tip(BlockHeight::from_raw(TIP))
+}
+
+fn pick(seed: u8) -> (GlobalOutputIndex, AtomicUnits) {
+    (
+        GlobalOutputIndex::from_raw(u64::from(seed)),
+        AtomicUnits::from_raw(AMOUNT),
+    )
+}
+
+/// The refusal's reason, or a failure naming what was answered instead.
+fn reason<T: std::fmt::Debug>(answer: Result<T, SendError>) -> &'static str {
+    match answer {
+        Err(SendError::BuildInvariant { reason }) => reason,
+        other => panic!("expected a refusal, got {other:?}"),
+    }
+}
+
+/// The re-check answers each pick's identity: what the membership path is
+/// assembled for. A sanity case for the refusals below, which change one
+/// fact each from this one.
+#[test]
+fn a_hold_answers_each_picks_identity() {
+    let wallet = wallet_of(vec![output(1), output(2)]);
+    let held = hold_inputs_of(
+        &wallet,
+        &[pick(2), pick(1)],
+        horizon(),
+        &TreeSpendGate::Unenforced,
+        TIP_HASH,
+    )
+    .expect("both picks are spendable");
+    assert_eq!(
+        held,
+        vec![assemble_input(&output(2)), assemble_input(&output(1))]
+    );
+}
+
+/// A chain that moved under the selection refuses the hold, though every
+/// pick is still the wallet's. Red edit: drop the tip-hash check.
+#[test]
+fn a_hold_refuses_when_the_chain_moved_under_the_selection() {
+    let wallet = wallet_of(vec![output(1)]);
+    let answer = hold_inputs_of(
+        &wallet,
+        &[pick(1)],
+        horizon(),
+        &TreeSpendGate::Unenforced,
+        BlockHash::from_bytes([0xBB; 32]),
+    );
+    assert_eq!(reason(answer), "the chain moved under the selection");
+}
+
+/// A pick whose amount is not the one the selection counted is another
+/// output now, and the hold refuses it. Red edit: drop the amount
+/// comparison.
+#[test]
+fn a_hold_refuses_a_pick_whose_amount_changed() {
+    let wallet = wallet_of(vec![output(1)]);
+    let (gindex, _) = pick(1);
+    let answer = hold_inputs_of(
+        &wallet,
+        &[(gindex, AtomicUnits::from_raw(AMOUNT + 1))],
+        horizon(),
+        &TreeSpendGate::Unenforced,
+        TIP_HASH,
+    );
+    assert_eq!(reason(answer), "a selected input is no longer spendable");
+}
+
+/// A pick spent elsewhere since the selection read it refuses the hold.
+#[test]
+fn a_hold_refuses_a_pick_spent_since_the_selection() {
+    let mut spent = output(1);
+    spent.spent = true;
+    let wallet = wallet_of(vec![spent]);
+    let answer = hold_inputs_of(
+        &wallet,
+        &[pick(1)],
+        horizon(),
+        &TreeSpendGate::Unenforced,
+        TIP_HASH,
+    );
+    assert_eq!(reason(answer), "a selected input is no longer spendable");
+}
+
+/// A pick that left the ledger (a reorg took its block) refuses the hold.
+#[test]
+fn a_hold_refuses_a_pick_that_left_the_ledger() {
+    let wallet = wallet_of(vec![output(1)]);
+    let answer = hold_inputs_of(
+        &wallet,
+        &[pick(1), pick(2)],
+        horizon(),
+        &TreeSpendGate::Unenforced,
+        TIP_HASH,
+    );
+    assert_eq!(
+        reason(answer),
+        "a selected input left the ledger during selection"
+    );
+}
+
+/// The identity asked for, with its output key replaced.
+fn with_other_key(asked: AssembleInput) -> AssembleInput {
+    AssembleInput {
+        output_key: OneTimePubkey::from_bytes(
+            (ED25519_BASEPOINT_POINT * Scalar::from(99u64))
+                .compress()
+                .to_bytes(),
+        ),
+        ..asked
+    }
+}
+
+/// The identity asked for, with its commitment replaced.
+fn with_other_commitment(asked: AssembleInput) -> AssembleInput {
+    AssembleInput {
+        commitment: CommitmentBytes::from_bytes(
+            shekyl_curve_primitives::Commitment::new(Scalar::from(99u64), AMOUNT)
+                .calculate()
+                .compress()
+                .to_bytes(),
+        ),
+        ..asked
+    }
+}
+
+/// At commit, an input whose global index now names another output is
+/// refused, whichever half of the rest of its identity differs: the
+/// output key alone, or the commitment alone. Red edit: compare the
+/// global index only.
+#[test]
+fn the_commit_check_refuses_each_identity_field_alone() {
+    let wallet = wallet_of(vec![output(1)]);
+    let asked = assemble_input(&output(1));
+    assert!(
+        inputs_unspent_of(&wallet, &[asked]).is_ok(),
+        "the identity as assembled passes"
+    );
+    for (what, changed) in [
+        ("the output key", with_other_key(asked)),
+        ("the commitment", with_other_commitment(asked)),
+    ] {
+        assert_eq!(
+            reason(inputs_unspent_of(&wallet, &[changed])),
+            "selected transfer shifted under the transaction before commit",
+            "{what} alone differs"
+        );
+    }
+}
+
+/// At commit, an input spent elsewhere while the proof was made is
+/// refused.
+#[test]
+fn the_commit_check_refuses_an_input_spent_meanwhile() {
+    let asked = assemble_input(&output(1));
+    let mut spent = output(1);
+    spent.spent = true;
+    let wallet = wallet_of(vec![spent]);
+    assert_eq!(
+        reason(inputs_unspent_of(&wallet, &[asked])),
+        "a selected input was spent elsewhere during assembly"
+    );
+}
+
+/// At commit, an input that left the ledger is refused.
+#[test]
+fn the_commit_check_refuses_an_input_that_left_the_ledger() {
+    let wallet = wallet_of(vec![output(1)]);
+    let gone = assemble_input(&output(2));
+    assert_eq!(
+        reason(inputs_unspent_of(&wallet, &[gone])),
+        "a selected input left the ledger before commit"
+    );
+}
+
+/// The signing read matches the whole identity too: an output key or a
+/// commitment that differs alone is refused, never read for another
+/// output's facts. Red edit: match the global index only.
+#[test]
+fn the_signing_read_refuses_each_identity_field_alone() {
+    let transfers = vec![output(1)];
+    let asked = assemble_input(&output(1));
+    for (what, changed) in [
+        ("the output key", with_other_key(asked)),
+        ("the commitment", with_other_commitment(asked)),
+    ] {
+        assert_eq!(
+            reason(spend_input_of(&transfers, &changed)),
+            "selected transfer shifted under the transaction during assembly",
+            "{what} alone differs"
+        );
+    }
+}

@@ -3,15 +3,15 @@
 // All rights reserved.
 // BSD-3-Clause
 
-//! A simulated Levin peer for the regtest walks: the adversary, or the
+//! A simulated peer for the regtest walks: the adversary, or the
 //! network around the origin, lives here and not in the daemon (Rick,
 //! 2026-10-29: "the adversary belongs in the test; the code under test is
-//! the origin"). Levin over loopback TCP inside the Noise channel, the
-//! clearnet every daemon speaks.
+//! the origin"). The link layer's cells over loopback TCP inside the Noise
+//! channel, the clearnet every daemon speaks.
 //!
 //! A peer answers the handshake and every timed sync, records each
-//! `NOTIFY_NEW_TRANSACTIONS` it receives with its fluff flag, and forwards
-//! nothing: a stem sent to it is swallowed. A test can also make it send a
+//! transaction notice it receives, a fluff (2002) or a stem (2019), and
+//! forwards nothing: a stem sent to it is swallowed. A test can also make it send a
 //! transaction on its own session. It listens (the daemon dials it, so it
 //! can take an outbound stem slot) or dials the daemon. It records each
 //! pool refill request (`NOTIFY_GET_TXPOOL_COMPLEMENT`) and answers one
@@ -32,12 +32,10 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use shekyl_levin::{
-    invoke, notify, response, BasicNodeData, BucketReader, CoreSyncData, HandshakeRequest,
-    HandshakeResponse, NewTransactions, PortableMap, ReceiveCaps, Received,
-    ResponseTxpoolComplement, TimedSyncRequest, TimedSyncResponse, TipCaps, COMMAND_HANDSHAKE,
-    COMMAND_TIMED_SYNC, NOTIFY_GET_TXPOOL_COMPLEMENT, NOTIFY_NEW_TRANSACTIONS,
-    NOTIFY_RESPONSE_TXPOOL_COMPLEMENT,
+    BasicNodeData, Command, CoreSyncData, HandshakeRequest, HandshakeResponse, NewTransactions,
+    PortableMap, ResponseTxpoolComplement, StemTransaction, TimedSyncRequest, TimedSyncResponse,
 };
+use shekyl_p2p_session::harness::{notice, reply, Reassembly};
 use shekyl_p2p_transport::{Initiator, RecvHalf, Responder, SendHalf};
 
 /// How long the channel's handshake may take on a loaded host.
@@ -56,12 +54,13 @@ const SESSION_WRITE_WAIT: Duration = Duration::from_secs(10);
 /// Far longer, so the rig never gives up the flood the daemon is pacing.
 const FLOOD_WRITE_WAIT: Duration = Duration::from_secs(120);
 
-/// One `NOTIFY_NEW_TRANSACTIONS` the peer received.
+/// One transaction notice the peer received.
 #[derive(Debug, Clone)]
 pub(super) struct Heard {
     /// When it arrived.
     pub(super) at: Instant,
-    /// The sender's fluff flag: `false` is a stem.
+    /// Whether it was a fluff notice (2002). `false` is a stem notice
+    /// (2019).
     pub(super) fluff: bool,
     /// The transaction blobs.
     pub(super) txs: Vec<Vec<u8>>,
@@ -87,6 +86,8 @@ pub(super) struct TestPeer {
 enum Out {
     /// A frame, as it is.
     Frame(Vec<u8>),
+    /// The answer to the open pool refill request, as its payload.
+    Refill(Vec<u8>),
     /// A timed sync, timed from its write to its answer.
     TimedSync,
 }
@@ -110,8 +111,8 @@ pub(super) struct Dial {
     /// own.
     pub(super) from: Ipv4Addr,
     pub(super) claim: Claim,
-    /// A frame the session sends again on every turn of its loop, as fast
-    /// as the daemon reads.
+    /// A fluff notice's payload the session sends again, as a new notice,
+    /// on every turn of its loop, as fast as the daemon reads.
     pub(super) flood: Option<Vec<u8>>,
 }
 
@@ -256,7 +257,7 @@ impl TestPeer {
             .store()
             .expect("encode a refill answer");
         self.send
-            .send(Out::Frame(notify(NOTIFY_RESPONSE_TXPOOL_COMPLEMENT, &body)))
+            .send(Out::Refill(body))
             .expect("the peer's session is running");
     }
 
@@ -265,12 +266,11 @@ impl TestPeer {
         let body = NewTransactions {
             txs: vec![blob.to_vec()],
             padding: Vec::new(),
-            dandelionpp_fluff: true,
         }
         .store()
         .expect("encode a transaction notify");
         self.send
-            .send(Out::Frame(notify(NOTIFY_NEW_TRANSACTIONS, &body)))
+            .send(Out::Frame(notice(Command::NewTransactions, &body)))
             .expect("the peer's session is running");
     }
 }
@@ -497,29 +497,30 @@ fn session(stream: TcpStream, shared: &Shared, outbox: &Receiver<Out>, how: Sess
         }
         .store()
         .expect("encode a handshake");
-        if !s.send(&invoke(COMMAND_HANDSHAKE, &request)) {
+        if !s.send(&notice(Command::Handshake, &request)) {
             return Ended::WriteFailed;
         }
     }
-    let mut reader = BucketReader::new();
-    // The peer keeps no chain, so it holds the caps of an empty section:
-    // the block part of a 2008 is capped at the largest block, and a
-    // regtest walk's sections are far inside that block's unused room.
-    let caps = ReceiveCaps::new(TipCaps::of_empty_sections());
-    // A noise record can exceed one handshake bucket, and one record can
-    // carry the handshake plus the start of a later notice. The suffix
-    // stays here. The ceiling lifts when the handshake message is in
-    // hand, the same moment a session calls `complete_handshake`.
-    let mut unread: Vec<u8> = Vec::new();
+    // The daemon's cells, put back together by id. The peer judges nothing:
+    // no cap, no request table, no deadline.
+    let mut reader = Reassembly::default();
+    // The id of the daemon's pool refill request this peer has not answered.
+    let mut refill_open: Option<u32> = None;
     let mut buf = vec![0u8; 65_536];
     while !shared.stop.load(Ordering::Relaxed) {
         while let Ok(out) = outbox.try_recv() {
             let frame = match out {
                 Out::Frame(frame) => frame,
+                Out::Refill(body) => {
+                    let asked = refill_open
+                        .take()
+                        .expect("a refill answer answers an open refill request");
+                    reply(asked, Command::ResponseTxpoolComplement, &body)
+                }
                 Out::TimedSync => {
                     timed_sync_sent = Some(Instant::now());
-                    invoke(
-                        COMMAND_TIMED_SYNC,
+                    notice(
+                        Command::TimedSync,
                         &TimedSyncRequest {
                             payload_data: sync_data(claim),
                         }
@@ -532,20 +533,22 @@ fn session(stream: TcpStream, shared: &Shared, outbox: &Receiver<Out>, how: Sess
                 return Ended::WriteFailed;
             }
         }
-        if let Some(frame) = &flood {
+        if let Some(body) = &flood {
             if shared.live.load(Ordering::SeqCst) {
-                if !s.send(frame) {
+                if !s.send(&notice(Command::NewTransactions, body)) {
                     return Ended::WriteFailed;
                 }
                 shared.flooded.fetch_add(1, Ordering::Relaxed);
             }
         }
         loop {
-            if !unread.is_empty() && reader.feed_pending(&mut unread).is_err() {
-                return Ended::Malformed;
-            }
-            match reader.next_message() {
-                Ok(Some(Received::Request { command, .. })) if command == COMMAND_HANDSHAKE => {
+            let heard = match reader.try_next() {
+                Ok(Some(heard)) => heard,
+                Ok(None) => break,
+                Err(_not_cells) => return Ended::Malformed,
+            };
+            match (heard.command, heard.reply) {
+                (Command::Handshake, false) => {
                     let body = HandshakeResponse {
                         node_data: BasicNodeData {
                             network_id: network_id(),
@@ -555,33 +558,31 @@ fn session(stream: TcpStream, shared: &Shared, outbox: &Receiver<Out>, how: Sess
                     }
                     .store()
                     .expect("encode a handshake response");
-                    if !s.send(&response(COMMAND_HANDSHAKE, &body)) {
+                    if !s.send(&reply(heard.id, Command::Handshake, &body)) {
                         return Ended::WriteFailed;
                     }
                     shared.live.store(true, Ordering::SeqCst);
-                    reader.complete_handshake(caps.clone());
                 }
-                Ok(Some(Received::Request { command, .. })) if command == COMMAND_TIMED_SYNC => {
+                (Command::TimedSync, false) => {
                     let body = TimedSyncResponse {
                         payload_data: sync_data(claim),
                         local_peerlist_new: Vec::new(),
                     }
                     .store()
                     .expect("encode a timed sync response");
-                    if !s.send(&response(COMMAND_TIMED_SYNC, &body)) {
+                    if !s.send(&reply(heard.id, Command::TimedSync, &body)) {
                         return Ended::WriteFailed;
                     }
                 }
-                Ok(Some(Received::Response { command, .. })) if command == COMMAND_HANDSHAKE => {
+                (Command::Handshake, true) => {
                     *shared
                         .handshake
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner) =
                         Some(connected.elapsed());
                     shared.live.store(true, Ordering::SeqCst);
-                    reader.complete_handshake(caps.clone());
                 }
-                Ok(Some(Received::Response { command, .. })) if command == COMMAND_TIMED_SYNC => {
+                (Command::TimedSync, true) => {
                     if let Some(sent) = timed_sync_sent.take() {
                         shared
                             .timed_syncs
@@ -590,38 +591,46 @@ fn session(stream: TcpStream, shared: &Shared, outbox: &Receiver<Out>, how: Sess
                             .push(sent.elapsed());
                     }
                 }
-                Ok(Some(Received::Notification { command, payload }))
-                    if command == NOTIFY_NEW_TRANSACTIONS =>
-                {
-                    if let Ok(notify) = NewTransactions::load(&payload) {
+                (Command::NewTransactions, false) => {
+                    if let Ok(notify) = NewTransactions::load(&heard.payload) {
                         shared
                             .heard
                             .lock()
                             .unwrap_or_else(std::sync::PoisonError::into_inner)
                             .push(Heard {
                                 at: Instant::now(),
-                                fluff: notify.dandelionpp_fluff,
+                                fluff: true,
                                 txs: notify.txs,
                             });
                     }
                 }
-                Ok(Some(Received::Notification { command, .. }))
-                    if command == NOTIFY_GET_TXPOOL_COMPLEMENT =>
-                {
+                (Command::StemTransaction, false) => {
+                    if let Ok(stem) = StemTransaction::load(&heard.payload) {
+                        shared
+                            .heard
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .push(Heard {
+                                at: Instant::now(),
+                                fluff: false,
+                                txs: vec![stem.tx],
+                            });
+                    }
+                }
+                (Command::GetTxpoolComplement, false) => {
+                    refill_open = Some(heard.id);
                     shared
                         .refill_asks
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner)
                         .push(Instant::now());
                 }
-                Ok(Some(_)) => {}
-                Ok(None) => break,
-                Err(_) => return Ended::Malformed,
+                _ => {}
             }
         }
         match s.next_record() {
             Ok(Some(plain)) => {
-                unread.extend_from_slice(&plain);
+                reader.feed(&plain);
                 continue;
             }
             Ok(None) => {}

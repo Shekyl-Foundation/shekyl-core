@@ -244,8 +244,9 @@ struct Pending {
     /// The connector the stem was forwarded on. The embargo was drawn from
     /// this connector's measured transit. The draw consumes it; the stored
     /// value is what the stem-connector tests read.
-    #[cfg_attr(not(test), allow(dead_code))]
-    connector: crate::ConnectorId,
+    /// `None` for a stem that waits ([`StemWatch::waiting`]): it was
+    /// forwarded on none.
+    connector: Option<crate::ConnectorId>,
     deadline: Millis,
     /// Whether the outcome is written to `successor`'s tally. [`Charge::Released`]
     /// once the successor has disconnected ([`StemWatch::forget`]): it was
@@ -268,6 +269,12 @@ enum Charge {
     /// The successor disconnected before the deadline. The embargo still
     /// fires then. The outcome counts for nobody.
     Released,
+    /// The stem was not sent: it waits for its successor's lane
+    /// ([`StemWatch::waiting`]). The embargo fires at the deadline all the
+    /// same. The outcome counts for nobody: the successor was handed
+    /// nothing, so its silence is not its own, and a peer that stalls or
+    /// a lane another peer fills must not write a tally.
+    NotSent,
 }
 
 impl StemWatch {
@@ -301,17 +308,77 @@ impl StemWatch {
                 successor,
                 earlier: earlier.filter(|earlier| *earlier != successor),
                 source,
-                connector,
+                connector: Some(connector),
                 deadline,
                 charge: Charge::Charged,
             },
         );
     }
 
+    /// Record that `tx` waits to be stemmed to `successor`, and that its
+    /// embargo fires at `deadline` whether or not it has been sent by then.
+    ///
+    /// The same clock as [`Self::stemmed`], and no tally
+    /// ([`Charge::NotSent`]). A transaction this watch already holds an
+    /// observation for keeps it: a stem that goes back to waiting does not
+    /// draw a second deadline, and a stem that was sent is not un-sent.
+    /// `false` when the observation was kept.
+    ///
+    /// [`Self::stemmed`] replaces the observation when the stem is sent.
+    pub fn waiting(
+        &mut self,
+        tx: TxId,
+        successor: ConnectionId,
+        earlier: Option<ConnectionId>,
+        source: Option<ConnectionId>,
+        deadline: Millis,
+    ) -> bool {
+        if self.pending.contains_key(&tx) {
+            return false;
+        }
+        self.pending.insert(
+            tx,
+            Pending {
+                successor,
+                earlier: earlier.filter(|earlier| *earlier != successor),
+                source,
+                connector: None,
+                deadline,
+                charge: Charge::NotSent,
+            },
+        );
+        true
+    }
+
+    /// Whether an observation for `tx` is pending, sent or waiting.
+    #[must_use]
+    pub fn watches(&self, tx: &TxId) -> bool {
+        self.pending.contains_key(tx)
+    }
+
+    /// Drop the observation for `tx` without resolving it: the zone has
+    /// taken the transaction's next step itself.
+    pub fn drop_observation(&mut self, tx: &TxId) {
+        self.pending.remove(tx);
+    }
+
+    /// Drop the observation for `tx` if it is a waiting one: the
+    /// transaction is gone, and nothing was sent that could still come
+    /// back. A sent stem's observation stays and resolves on its clock.
+    pub fn drop_waiting(&mut self, tx: &TxId) {
+        if self
+            .pending
+            .get(tx)
+            .is_some_and(|pending| pending.charge == Charge::NotSent)
+        {
+            self.pending.remove(tx);
+        }
+    }
+
     /// The connector recorded for a still-pending stem.
     #[cfg(test)]
     pub fn pending_connector(&self, tx: TxId) -> Option<crate::ConnectorId> {
-        self.pending.get(&tx).map(|pending| pending.connector)
+        self.pending.get(&tx).and_then(|pending| pending.connector)
     }
 
     /// Record that `tx` was seen again, arriving `from` a peer (`None` when
@@ -370,7 +437,10 @@ impl StemWatch {
         let Some(p) = self.pending.get(tx) else {
             return false;
         };
-        if from.is_some_and(|f| f == p.successor || p.earlier == Some(f)) {
+        // A successor the stem still waits for was handed nothing, so its
+        // arrival is someone else's copy like any other peer's.
+        let handed = p.charge != Charge::NotSent;
+        if from.is_some_and(|f| (handed && f == p.successor) || p.earlier == Some(f)) {
             return false;
         }
         let p = self.pending.remove(tx).expect("checked present above");
@@ -412,12 +482,12 @@ impl StemWatch {
     /// has to say, here, whether it writes.
     fn resolve(&mut self, p: Pending, outcome: StemOutcome) {
         match p.charge {
-            Charge::Released => {}
+            Charge::Released | Charge::NotSent => {}
             Charge::Charged => {
                 let tally = self.tallies.entry(p.successor).or_default();
                 // First observation wins. The successor is one session.
                 if tally.connector.is_none() {
-                    tally.connector = Some(p.connector);
+                    tally.connector = p.connector;
                 }
                 match outcome {
                     StemOutcome::Propagated => tally.propagated += 1,
@@ -514,7 +584,7 @@ impl StemWatch {
     pub fn forget(&mut self, peer: &ConnectionId) {
         self.tallies.remove(peer);
         for p in self.pending.values_mut() {
-            if p.successor == *peer {
+            if p.successor == *peer && p.charge == Charge::Charged {
                 p.charge = Charge::Released;
             }
         }

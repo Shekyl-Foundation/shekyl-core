@@ -296,6 +296,10 @@ pub(crate) enum ReleaseRequestError {
     /// passes (WR-Q3).
     #[error("release broadcast: {0}")]
     Submit(#[from] BroadcastSubmitError),
+    /// The wallet is closing: its ledger answers no more questions, so
+    /// nothing was sealed or sent.
+    #[error(transparent)]
+    LedgerStopped(#[from] super::ledger_owner::LedgerStopped),
 }
 
 /// Outcome of the locked seal attempt. Yielding to foreground is a
@@ -428,7 +432,7 @@ where
         // Brief read: clone the actor handles + the ledger snapshot the
         // assembly needs (same discipline as submit_drain). The exit anchors
         // off the wallet's own synced tip, like a bond post.
-        let (daemon, stake, curve_tree, pending_gate, store, chain_tip, snapshot) = {
+        let (daemon, stake, curve_tree, pending_gate, store, ledger) = {
             let g = self_arc.read().await;
             let stake = g.stake_handle().ok_or(ReleaseRequestError::NotStaker)?;
             (
@@ -437,10 +441,12 @@ where
                 g.curve_tree.clone(),
                 g.pending_gate.clone(),
                 g.pending_store(),
-                g.ledger.synced_height(),
-                g.ledger.snapshot(),
+                g.ledger.clone(),
             )
         };
+        // One question: the tip and the hashes below it are one ledger's.
+        let snapshot = ledger.snapshot().await?;
+        let chain_tip = snapshot.synced_height;
         let block_hash_at = move |h: BlockHeight| snapshot.block_hash_at(h);
 
         // The daemon's fee snapshot, validated here so the RPC layer keeps the

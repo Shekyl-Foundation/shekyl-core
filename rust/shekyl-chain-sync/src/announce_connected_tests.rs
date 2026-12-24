@@ -114,7 +114,7 @@ fn a_second_proof_of_a_connected_block_is_dropped_and_the_next_block_enters() {
     };
     let drive = |sync: &mut Sync<u8, _>, view: &Prefix<'_>, event: Event<u8>| {
         let mut out = Vec::new();
-        sync.handle(event, view, Instant::now(), &mut NoDraw, &mut out)
+        sync.step(event, view, Instant::now(), &mut NoDraw, &mut out)
             .expect("the view answers");
         out
     };
@@ -156,7 +156,7 @@ fn a_second_proof_of_a_connected_block_is_dropped_and_the_next_block_enters() {
                     transit: Duration::from_secs(1),
                 },
             );
-            sync.claim(
+            sync.step_claim(
                 session,
                 PeerClaim {
                     count: ChainCount::from_raw(8),
@@ -296,7 +296,7 @@ fn an_announcement_of_a_block_already_in_t_is_not_proved_again() {
     let mut out = Vec::new();
     let mut drive = |sync: &mut Sync<u8, _>, event: Event<u8>| {
         out.clear();
-        sync.handle(event, &view, Instant::now(), &mut NoDraw, &mut out)
+        sync.step(event, &view, Instant::now(), &mut NoDraw, &mut out)
             .expect("the view answers");
         out.clone()
     };
@@ -310,7 +310,7 @@ fn an_announcement_of_a_block_already_in_t_is_not_proved_again() {
             },
         );
         let mut claim_out = Vec::new();
-        sync.claim(
+        sync.step_claim(
             session,
             PeerClaim {
                 count: ChainCount::from_raw(8),
@@ -407,7 +407,7 @@ fn announce_listing(listed: usize) -> Vec<Command<u8>> {
     let tip = view.tip().expect("answers").expect("a tip");
     let drive = |sync: &mut Sync<u8, _>, event: Event<u8>| {
         let mut out = Vec::new();
-        sync.handle(event, &view, Instant::now(), &mut NoDraw, &mut out)
+        sync.step(event, &view, Instant::now(), &mut NoDraw, &mut out)
             .expect("the view answers");
         out
     };
@@ -420,7 +420,7 @@ fn announce_listing(listed: usize) -> Vec<Command<u8>> {
         },
     );
     let mut claim_out = Vec::new();
-    sync.claim(
+    sync.step_claim(
         1,
         PeerClaim {
             count: ChainCount::from_raw(8),

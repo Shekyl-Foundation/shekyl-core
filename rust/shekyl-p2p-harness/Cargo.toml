@@ -23,6 +23,8 @@ shekyl-p2p-transport = { path = "../shekyl-p2p-transport" }
 # The Tor connector's stream-end table: the scripted dialer stamps as each connector does.
 shekyl-tor = { path = "../shekyl-tor" }
 shekyl-levin = { path = "../shekyl-levin" }
+# The scripted sync peers read and write the link layer's cells.
+shekyl-link = { path = "../shekyl-link" }
 shekyl-peer-policy = { path = "../shekyl-peer-policy" }
 shekyl-runtime = { path = "../shekyl-runtime" }
 shekyl-timing-engine = { path = "../shekyl-timing-engine" }
@@ -30,7 +32,7 @@ shekyl-transport-layer = { path = "../shekyl-transport-layer" }
 tokio = { version = "1", default-features = false, features = ["rt", "rt-multi-thread", "time", "sync", "macros"] }
 
 # The chain-sync loopback harness (CS-Q11, `sync` module): scripted sync
-# peers over real Levin framing on a seam dialer, against the real store,
+# peers over the link layer's cells on a seam dialer, against the real store,
 # ingest service, hasher budget and RandomX.
 serde_json = { workspace = true }
 # Each `sync::Chain`'s store directory, removed with the store and the

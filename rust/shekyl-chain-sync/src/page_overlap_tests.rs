@@ -98,7 +98,7 @@ fn a_page_that_reserves_main_and_t_is_judged_above_the_last_header_held() {
     }
     let drive = |sync: &mut Sync<u8, _>, view: &Prefix<'_>, event: Event<u8>| {
         let mut out = Vec::new();
-        sync.handle(event, view, Instant::now(), &mut NoDraw, &mut out)
+        sync.step(event, view, Instant::now(), &mut NoDraw, &mut out)
             .expect("the view answers");
         out
     };
@@ -111,7 +111,7 @@ fn a_page_that_reserves_main_and_t_is_judged_above_the_last_header_held() {
                 transit: Duration::from_secs(1),
             },
         );
-        sync.claim(
+        sync.step_claim(
             session,
             PeerClaim {
                 count: ChainCount::from_raw(200),

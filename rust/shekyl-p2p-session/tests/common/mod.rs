@@ -5,8 +5,9 @@
 
 //! The in-memory harness the session tests drive: a `Dial` whose channels
 //! are two capped-stream ends with the test on the far side, owners that
-//! record what they are handed, and a real timing engine on the
-//! monotonic clock with the intervals narrowed.
+//! record what they are handed, and a real timing engine with the
+//! intervals narrowed: on the monotonic clock, or on a clock the test
+//! moves for the link layer's deadlines, which are minutes long.
 
 #![allow(dead_code)]
 
@@ -17,17 +18,20 @@ use std::time::Duration;
 
 use shekyl_draw_rng::SplitMix64;
 use shekyl_levin::{
-    GetTxpoolComplement, NewTransactions, PeerlistEntry, Received, ResponseTxpoolComplement,
+    GetTxpoolComplement, NewTransactions, PeerlistEntry, ResponseTxpoolComplement, StemTransaction,
 };
 use shekyl_net_address::NetworkAddress;
 use shekyl_p2p_session::harness;
 use shekyl_p2p_session::{
-    ClaimCarrier, CloseKind, Command, ConnectorId, CoreSyncData, DialEnd, Direction, Endpoint,
-    Established, Intervals, Owners, Parts, PeerOwner, PerConnector, ProbeArrival, ProbeSink,
-    RelayOwner, SessionConfig, SessionFacts, SessionLayer, SocketId, SyncInbound, SyncOwner, Taken,
+    Asked, ClaimCarrier, CloseKind, Command, ConnectorId, CoreSyncData, DialEnd, Direction,
+    Endpoint, Established, Intervals, Owners, Parts, PeerOwner, PerConnector, ProbeArrival,
+    ProbeSink, RelayOwner, RequestId, SessionConfig, SessionFacts, SessionLayer, SocketId,
+    SyncInbound, SyncOwner, Taken,
 };
 use shekyl_peer_policy::InboundCeiling;
-use shekyl_timing_engine::{EngineService, MonotonicClock};
+use shekyl_timing_engine::{
+    Clock, EngineService, ManualClock, MonotonicClock, OwnerClass, OwnerHandle, Tick,
+};
 use shekyl_transport_layer::Sockets;
 use tokio::sync::{mpsc, oneshot, watch};
 
@@ -97,12 +101,17 @@ pub enum Event {
     Closed(SessionFacts, DialEnd),
     Claim(SocketId, u64, ClaimCarrier),
     ListReceived(SocketId, usize),
-    Sync(SocketId, Command, Taken),
+    /// One of the sync owner's commands, as it was handed over: a request
+    /// with its [`Asked`], a reply with its [`RequestId`].
+    Sync(SocketId, Command, Taken, SyncInbound),
+    /// A fluff notice (2002): its transaction count.
     Relay(SocketId, usize, Taken),
-    Complement(SocketId, usize, Taken),
-    /// A refill batch arrived: its session, its transaction count and
-    /// whether more remain.
-    Refill(SocketId, usize, bool, Taken),
+    /// A stem notice (2019): its transaction's length.
+    Stem(SocketId, usize, Taken),
+    Complement(SocketId, usize, Taken, Asked),
+    /// A refill batch arrived: its session, its transaction count,
+    /// whether more remain, and the request it answers.
+    Refill(SocketId, usize, bool, Taken, RequestId),
     Probe(ProbeArrival),
 }
 
@@ -156,7 +165,7 @@ impl SyncOwner for Recorder {
     }
 
     fn message(&self, session: &Established, message: SyncInbound, taken: Taken) {
-        self.send(Event::Sync(session.id(), message.command(), taken));
+        self.send(Event::Sync(session.id(), message.command(), taken, message));
     }
 
     fn on_established(&self, _session: &Established) {
@@ -173,16 +182,38 @@ impl RelayOwner for Recorder {
         self.send(Event::Relay(session.id(), batch.txs.len(), taken));
     }
 
-    fn txpool_complement(&self, session: &Established, request: GetTxpoolComplement, taken: Taken) {
-        self.send(Event::Complement(session.id(), request.hashes.len(), taken));
+    fn stem_transaction(&self, session: &Established, stem: StemTransaction, taken: Taken) {
+        self.send(Event::Stem(session.id(), stem.tx.len(), taken));
     }
 
-    fn txpool_refill(&self, session: &Established, reply: ResponseTxpoolComplement, taken: Taken) {
+    fn txpool_complement(
+        &self,
+        session: &Established,
+        request: GetTxpoolComplement,
+        asked: Asked,
+        taken: Taken,
+    ) {
+        self.send(Event::Complement(
+            session.id(),
+            request.hashes.len(),
+            taken,
+            asked,
+        ));
+    }
+
+    fn txpool_refill(
+        &self,
+        session: &Established,
+        request: RequestId,
+        reply: ResponseTxpoolComplement,
+        taken: Taken,
+    ) {
         self.send(Event::Refill(
             session.id(),
             reply.txs.len(),
             reply.more,
             taken,
+            request,
         ));
     }
 
@@ -208,20 +239,27 @@ impl Recorder {
 }
 
 /// Everything one test holds.
-pub struct Rig {
-    pub layer: SessionLayer<MonotonicClock>,
+pub struct Rig<C: Clock + Clone = MonotonicClock> {
+    pub layer: SessionLayer<C>,
     pub sockets: Sockets,
     pub events: mpsc::UnboundedReceiver<Event>,
     pub dialed: mpsc::UnboundedReceiver<Wire>,
     pub recorder: Arc<Recorder>,
     pub loopback: Arc<Loopback>,
     pub tip: watch::Sender<shekyl_p2p_session::AdvertisedTip>,
-    pub timing: shekyl_timing_engine::Handle<MonotonicClock>,
+    pub timing: shekyl_timing_engine::Handle<C>,
     /// Every report of the sessions each connector holds, in order.
     pub held: Arc<Mutex<Vec<PerConnector<u32>>>>,
     /// Every session the layer reported established, in order.
     pub established: Arc<Mutex<Vec<(ConnectorId, Direction)>>>,
-    _engine: EngineService<MonotonicClock>,
+    /// How long each delivered message was held, by command, in the order
+    /// the leases dropped.
+    pub holds: Arc<Mutex<Vec<(Command, Duration)>>>,
+    pub clock: C,
+    /// An owner of the engine the rig clears after it moves the clock, so
+    /// the engine reads the new time.
+    nudge: OwnerHandle<C>,
+    _engine: EngineService<C>,
 }
 
 /// The settings a test narrows.
@@ -237,7 +275,6 @@ impl Default for Settings {
         Self {
             handshake_within: Duration::from_secs(30),
             intervals: Intervals {
-                invoke_timeout: Duration::from_secs(30),
                 timed_sync_min: Duration::from_secs(30),
                 timed_sync_jitter: Duration::from_secs(1),
             },
@@ -247,8 +284,29 @@ impl Default for Settings {
     }
 }
 
-impl Rig {
+impl Rig<MonotonicClock> {
     pub fn new(settings: Settings) -> Self {
+        Self::on(MonotonicClock::new(), settings)
+    }
+}
+
+impl Rig<ManualClock> {
+    /// A rig on a clock that moves only when the test moves it.
+    pub fn manual(settings: Settings) -> Self {
+        Self::on(ManualClock::new(Tick::new(1_000_000)), settings)
+    }
+
+    /// Move the clock forward `by` and have the engine read it.
+    pub fn step(&self, by: Duration) {
+        let now = self.clock.now();
+        let ns = u64::try_from(by.as_nanos()).expect("fits");
+        self.clock.set(Tick::new(now.get() + ns));
+        self.nudge.clear().expect("the engine is open");
+    }
+}
+
+impl<C: Clock + Clone + Send + Sync + 'static> Rig<C> {
+    fn on(clock: C, settings: Settings) -> Self {
         // No accept-rate gate: the loopback admits at a fixed tick.
         let sockets = Sockets::with_clearnet_gate(None);
         let (events_tx, events) = mpsc::unbounded_channel();
@@ -261,8 +319,13 @@ impl Rig {
             held_claims: Mutex::new(Vec::new()),
         });
         let (loopback, dialed) = Loopback::new(sockets.clone(), CEILING, settings.send_cap);
-        let engine = EngineService::start(MonotonicClock::new());
+        let engine = EngineService::start(clock.clone());
         let timing = engine.handle();
+        let nudge = timing
+            .register(OwnerClass::Housekeeping)
+            .expect("the nudge registers");
+        let holds = Arc::new(Mutex::new(Vec::new()));
+        let held_for = Arc::clone(&holds);
         let (tip, tip_rx) = watch::channel(shekyl_p2p_session::AdvertisedTip {
             sync: our_tip(),
             caps: shekyl_levin::TipCaps::of_empty_sections(),
@@ -284,6 +347,9 @@ impl Rig {
                     .lock()
                     .expect("established")
                     .push((connector, direction));
+            })),
+            holds: Some(Arc::new(move |command, held| {
+                held_for.lock().expect("holds").push((command, held));
             })),
         };
         let layer = SessionLayer::new(Parts {
@@ -311,6 +377,9 @@ impl Rig {
             timing,
             held,
             established,
+            holds,
+            clock,
+            nudge,
             _engine: engine,
         }
     }
@@ -370,11 +439,11 @@ impl Rig {
     /// established: the response read, the events consumed.
     pub async fn establish_inbound(&mut self, wire: &mut Wire) -> Established {
         wire.inject(handshake_request(NETWORK, [9; 32])).await;
-        let received = wire.read().await;
-        let Received::Response { command, .. } = received else {
-            panic!("expected the handshake response, got {received:?}");
-        };
-        assert_eq!(command, Command::Handshake.wire_id());
+        let heard = wire.read().await;
+        assert!(
+            heard.reply && heard.command == Command::Handshake,
+            "expected the handshake reply, got {heard:?}"
+        );
         let mut established = None;
         loop {
             match self.event().await {
@@ -408,12 +477,12 @@ impl Rig {
         let mut wire = within("the dialed wire", self.dialed.recv())
             .await
             .expect("the loopback is alive");
-        let received = wire.read().await;
-        let Received::Request { command, .. } = received else {
-            panic!("expected the handshake request, got {received:?}");
-        };
-        assert_eq!(command, Command::Handshake.wire_id());
-        wire.inject(handshake_response(NETWORK, vec![entry(5)]))
+        let heard = wire.read().await;
+        assert!(
+            !heard.reply && heard.command == Command::Handshake,
+            "expected the handshake request, got {heard:?}"
+        );
+        wire.inject(handshake_response(heard.id, NETWORK, vec![entry(5)]))
             .await;
         let outcome = within("the dial outcome", dial)
             .await
@@ -440,32 +509,49 @@ pub fn handshake_request(network_id: [u8; 16], nonce: [u8; 32]) -> Vec<u8> {
     harness::handshake_request(network_id, nonce, peer_tip())
 }
 
-pub fn handshake_response(network_id: [u8; 16], list: Vec<PeerlistEntry>) -> Vec<u8> {
-    harness::handshake_response(network_id, list, peer_tip())
+pub fn handshake_response(id: u32, network_id: [u8; 16], list: Vec<PeerlistEntry>) -> Vec<u8> {
+    harness::handshake_response(id, network_id, list, peer_tip())
 }
 
-pub fn timed_sync_request() -> Vec<u8> {
+/// The far side's 1002, and the id it went under.
+pub fn timed_sync_request() -> (u32, Vec<u8>) {
     harness::timed_sync_request(peer_tip())
 }
 
-pub fn timed_sync_response(list: Vec<PeerlistEntry>) -> Vec<u8> {
-    harness::timed_sync_response(list, peer_tip())
+pub fn timed_sync_response(id: u32, list: Vec<PeerlistEntry>) -> Vec<u8> {
+    harness::timed_sync_response(id, list, peer_tip())
 }
 
-pub use harness::{new_transactions, request_headers, txpool_complement};
+pub use harness::{hear, new_transactions, notice, reply, request_headers, txpool_complement};
+
+/// A 2012 with no header in it.
+pub fn no_headers() -> shekyl_levin::ResponseHeaders {
+    shekyl_levin::ResponseHeaders {
+        blobs: Vec::new(),
+        tip_work: 0,
+        more: false,
+    }
+}
+
+/// One second short of `deadline`.
+pub fn second_before(deadline: Duration) -> Duration {
+    deadline
+        .checked_sub(Duration::from_secs(1))
+        .expect("the deadline is longer than a second")
+}
 
 pub fn kind(end: DialEnd) -> CloseKind {
     end.cause().kind()
 }
 
-/// The first fragment of a train, not its last: command 0, `BEGIN` alone,
-/// `body` as the bytes the train opens with.
-pub fn first_fragment(body: &[u8]) -> Vec<u8> {
-    use shekyl_levin::{BucketHead, Flags};
-    let len = u64::try_from(body.len()).expect("fits");
-    let mut bucket = BucketHead::make(0, len, Flags::BEGIN, false)
-        .write()
-        .to_vec();
-    bucket.extend_from_slice(body);
-    bucket
+/// How long the link layer gives the reply to a request of `command` whose
+/// answer is held to the command's own fixed cap, as the handshake's and
+/// the timed sync's are: that size at an N-th of the link's rate, and the
+/// allowance.
+pub fn reply_deadline(command: Command) -> Duration {
+    let shekyl_levin::PayloadCap::Fixed(cap) = command.payload_cap() else {
+        panic!("{command:?} has no fixed cap");
+    };
+    let turns = shekyl_levin::TipCaps::of_empty_sections().on_link().turns();
+    shekyl_link::total_deadline(shekyl_link::Cap::of_bytes(cap).largest(), turns)
 }

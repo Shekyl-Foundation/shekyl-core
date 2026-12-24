@@ -37,18 +37,20 @@
 //!   panic, because hosts build with `panic = "abort"`. The two arms keep
 //!   the client messages that predate this module.
 //!
-//! # Lock choreography
+//! # One question to the ledger
 //!
-//! The ledger lock is not re-entrant. The staking read owns the one safe
-//! order (`staking_read_with_ledger`: the caller's read under one guard,
-//! the guard dropped, then the seals). This module only classifies that
-//! result and projects it, so the session-adoption flag has one definition.
+//! The balance, the staking facts and the wallet's heights come from one
+//! question to the ledger owner ([`LedgerHandle::balance_read`]), so they
+//! agree with each other; the seals are read after it. This module only
+//! classifies that result and projects it, so the session-adoption flag has
+//! one definition.
 
-use shekyl_engine_state::WalletLedger;
-use shekyl_scanner::{BalanceSummary, WalletLedgerExt as _};
+use shekyl_scanner::BalanceSummary;
+use shekyl_types::{BlockHeight, ChainCount};
 use shekyl_units::AtomicUnits;
 
-use super::local_ledger::LocalLedger;
+use super::ledger_owner::{LedgerHandle, LedgerStopped};
+use super::scan_floor::ScanStartFloorProvider;
 use super::signer::EngineSignerKind;
 use super::staking_read::{StakedBalance, StakingReadError, StakingReadView};
 use super::traits::{DaemonEngine, EconomicsEngine, PendingTxEngine, RefreshEngine};
@@ -81,14 +83,18 @@ pub struct BalanceView {
     pub staking: Option<StakedTotals>,
 }
 
-/// A balance snapshot plus whatever the caller read under the same ledger
-/// guard, so composite reads (the RPC's `get_wallet_info`) stay coherent
-/// with the balance without a second guard.
+/// A balance snapshot with the wallet's heights, read in the same question
+/// to the ledger, so composite reads (the RPC's `get_wallet_info`) agree
+/// with the balance.
 #[derive(Debug)]
-pub struct BalanceSnapshot<T> {
+pub struct BalanceSnapshot {
     pub view: BalanceView,
-    /// The caller's read, taken under the same guard as the balance.
-    pub extra: T,
+    /// The wallet's place on the chain as the gate counts it
+    /// ([`Engine::wallet_position`]), at the ledger the balance was read
+    /// from.
+    pub position: ChainCount,
+    /// The wallet's birthday: the height its restore started from.
+    pub restore_from_height: BlockHeight,
     /// The full staking view the balance was projected from, when readable.
     pub staking: Option<StakingReadView>,
 }
@@ -113,6 +119,9 @@ pub enum BalanceViewError {
     /// staking read aggregated them.
     #[error("staking totals overflowed the money type (corrupt staking state)")]
     SealedTotals,
+    /// The wallet is closing: its ledger answers no more questions.
+    #[error(transparent)]
+    LedgerStopped(#[from] LedgerStopped),
 }
 
 /// Project the one-glance balance from its two inputs. Pure; the
@@ -160,49 +169,43 @@ fn degrade_or_loud(
             tracing::warn!(error = %e, "staking read corrupt; balance fails loud");
             Err(BalanceViewError::SealedTotals)
         }
+        Err(StakingReadError::LedgerStopped(stopped)) => Err(stopped.into()),
     }
 }
 
-// `F = WalletFile` / `L = LocalLedger`: the same specialization as the staking
+// `F = WalletFile` / `L = LedgerHandle`: the same specialization as the staking
 // read this composes. Free function, not an inherent `Engine::` method: the
-// product door is `StakeFacade::balance_view` / `balance_snapshot_with`
+// product door is `StakeFacade::balance_view` / `balance_snapshot`
 // (`ENGINE_COMPOSITION_DECOMPOSITION.md`, the 2026-09-02 inherent-API freeze).
 #[allow(private_bounds)]
-pub(super) fn balance_snapshot_with<S, D, E, R, P, T>(
-    engine: &Engine<S, D, LocalLedger, E, R, P, shekyl_engine_file::WalletFile>,
-    under_guard: impl FnOnce(&WalletLedger) -> T,
-) -> Result<BalanceSnapshot<T>, BalanceViewError>
+pub(super) async fn balance_snapshot<S, D, E, R, P>(
+    engine: &Engine<S, D, LedgerHandle, E, R, P, shekyl_engine_file::WalletFile>,
+) -> Result<BalanceSnapshot, BalanceViewError>
 where
     S: EngineSignerKind,
     D: DaemonEngine,
     E: EconomicsEngine,
-    R: RefreshEngine,
+    R: RefreshEngine + ScanStartFloorProvider,
     P: PendingTxEngine,
 {
     // A spendable output the curve tree cannot serve yet is not spendable
     // yet, still syncing (`CA-7`), by the predicate the send's selection
     // applies. The readiness is the one last published; before the first,
-    // nothing is registered, so nothing is served. It is read under the
-    // ledger guard: the refresh ingests a block into the tree, which
-    // publishes, before it merges the block into the ledger, so the ledger
-    // read here is never newer than the readiness, which is the pair a
-    // send's selection would read at this moment.
-    let ((summary, extra), read) = engine.staking_read_with_ledger(|wallet| {
-        let readiness = engine.curve_tree.published_readiness();
-        let served = |horizon, td: &shekyl_engine_state::TransferDetails| {
-            readiness
-                .as_deref()
-                .is_some_and(|readiness| readiness.serves(horizon, td))
-        };
-        (wallet.balance_served(served), under_guard(wallet))
-    });
-    let staking = degrade_or_loud(read)?;
-    let view = project_balance(&summary, staking.as_ref().map(|v| &v.balance)).inspect_err(
+    // nothing is registered, so nothing is served. It is read before the
+    // question: the refresh ingests a block into the tree, which publishes,
+    // before it merges the block into the ledger, so the ledger the owner
+    // answers from is never older than the readiness. A block merged in
+    // between reads as still syncing, never as spendable early.
+    let readiness = engine.curve_tree.published_readiness();
+    let read = engine.ledger.balance_read(readiness).await?;
+    let staking = degrade_or_loud(engine.staking_read_view_with_facts(&read.staking))?;
+    let view = project_balance(&read.summary, staking.as_ref().map(|v| &v.balance)).inspect_err(
         |e| tracing::warn!(error = %e, "balance projection refused a corrupt staking total"),
     )?;
     Ok(BalanceSnapshot {
         view,
-        extra,
+        position: engine.wallet_position_at(read.staking.ledger_tip),
+        restore_from_height: read.restore_from_height,
         staking,
     })
 }

@@ -54,7 +54,10 @@ fn the_last_supplier_closing_stalls_and_a_covering_claim_clears_it() {
         let asked_of_three = out
             .iter()
             .any(|command| matches!(command, Command::RequestBodies { session: 3, .. }))
-            || sync.peers.get(&3).is_some_and(|peer| peer.span.is_some());
+            || sync
+                .peers
+                .get(&3)
+                .is_some_and(|peer| !peer.spans.is_empty());
         assert!(
             asked_of_three,
             "the bodies were not asked of the new session: {out:?}"
@@ -135,7 +138,7 @@ fn claim<'id, H>(
         },
     );
     let mut out = Vec::new();
-    sync.claim(
+    sync.step_claim(
         session,
         PeerClaim {
             count: ChainCount::from_raw(count),

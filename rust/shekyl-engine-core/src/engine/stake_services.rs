@@ -38,10 +38,11 @@ use super::bond_funding_send::{follow_reanchored_funding, send_bound_funding};
 use super::bond_orchestrator::{in_flight_refusal, planned_holdings, probe_entropy, StakeError};
 use super::curve_tree_actor::CurveTreeHandle;
 use super::diagnostics::DiscardReason;
-use super::dispatch_durability::{require_confirmed, EngineLedgerCommit};
+use super::dispatch_durability::require_confirmed;
 use super::error::{PersistenceError, ReservationAfterSubmit, SubmitError};
 use super::fee_estimator::FeePriority;
 use super::holdings_fill::{fill_context, CompleteTreeFillError};
+use super::ledger_owner::LedgerStopped;
 use super::market_stake::{counted_shards, StakePricer};
 use super::pending::{PendingTx, ReservationId, TxDestination, TxRecipient, TxRequest};
 use super::pending_post_gate::{ForegroundSession, PendingPostGate, UserPendingPost};
@@ -52,11 +53,11 @@ use super::pscan::start::{load_pscan_state, SealedFiles};
 use super::signer::EngineSignerKind;
 use super::stake_engine::body_store_actor::BodyStoreHandle;
 use super::stake_engine::StakeEngineHandle;
-use super::stake_persist::{record_bond, record_stop, PersistedBondTicket};
+use super::stake_persist::PersistedBondTicket;
 use super::stake_stage::StageMismatch;
 use super::stake_timing::OsRngGapAdapter;
-use super::traits::{DaemonEngine, EconomicsEngine, LedgerEngine, PendingTxEngine, RefreshEngine};
-use super::{Engine, LocalLedger};
+use super::traits::{DaemonEngine, EconomicsEngine, PendingTxEngine, RefreshEngine};
+use super::{Engine, LedgerHandle};
 use shekyl_engine_file::WalletFile;
 
 /// A future behind the object-safe [`StakeServices`].
@@ -136,7 +137,7 @@ pub(crate) struct StoppedRecords {
 /// The wallet's parts an open stake uses. See the module docs.
 pub(crate) trait StakeServices: Send + Sync + 'static {
     /// The wallet ledger's synced height, `None` before its first block.
-    fn synced_height(&self) -> Option<BlockHeight>;
+    fn synced_height(&self) -> Boxed<'_, Result<Option<BlockHeight>, LedgerStopped>>;
 
     /// Register a user's stake on the pending-post gauge for the span of its
     /// funding (`ENGINE_CADENCE_DRIVER.md` §3): background claims yield, and
@@ -196,8 +197,8 @@ pub(crate) trait StakeServices: Send + Sync + 'static {
     /// Release a funding that was built and not sent.
     fn discard(&self, id: ReservationId);
 
-    /// Save the persona's bond record ([`record_bond`]).
-    fn record_bond(&self, slot: PSlot) -> Result<PersistedBondTicket, StakeError>;
+    /// Save the persona's bond record ([`record_bond_in`](super::stake_persist::record_bond_in)).
+    fn record_bond(&self, slot: PSlot) -> Boxed<'_, Result<PersistedBondTicket, StakeError>>;
 
     /// Replace the unfunded stake with `plan`, in one confirmed save. `false`
     /// when its persona has no unfunded stake any more.
@@ -221,8 +222,8 @@ pub(crate) trait StakeServices: Send + Sync + 'static {
         at: BlockHeight,
     ) -> Boxed<'_, Result<Withdrawal, WithdrawFailed>>;
 
-    /// Save that the persona at `slot` is stopped ([`record_stop`]).
-    fn record_stop(&self, slot: PSlot) -> Result<(), PersistenceError>;
+    /// Save that the persona at `slot` is stopped ([`record_stop_in`](super::stake_persist::record_stop_in)).
+    fn record_stop(&self, slot: PSlot) -> Boxed<'_, Result<(), PersistenceError>>;
 }
 
 /// What became of a funding handed to the node.
@@ -255,7 +256,7 @@ pub(crate) enum WithdrawFailed {
 pub(crate) struct EngineStakeServices<D, P> {
     pub(crate) daemon: D,
     pub(crate) curve_tree: CurveTreeHandle,
-    pub(crate) ledger: Arc<LocalLedger>,
+    pub(crate) ledger: LedgerHandle,
     pub(crate) pending: Arc<P>,
     pub(crate) files: SealedFiles,
     pub(crate) gate: Arc<PendingPostGate>,
@@ -266,14 +267,10 @@ impl<D, P> EngineStakeServices<D, P> {
     fn store(&self) -> PendingPostStore<WalletFilePendingSealStore> {
         self.files.pending_store(self.gate.clone())
     }
-
-    fn commit(&self) -> EngineLedgerCommit<'_, WalletFile> {
-        self.files.ledger_commit()
-    }
 }
 
 #[allow(private_bounds)] // same Engine-trait privacy posture as start_pscan_with
-impl<S, D, E, R, P> Engine<S, D, LocalLedger, E, R, P, WalletFile>
+impl<S, D, E, R, P> Engine<S, D, LedgerHandle, E, R, P, WalletFile>
 where
     S: EngineSignerKind + Send + Sync + 'static,
     D: DaemonEngine,
@@ -291,7 +288,7 @@ where
         Arc::new(EngineStakeServices {
             daemon: self.daemon().clone(),
             curve_tree: self.curve_tree.clone(),
-            ledger: Arc::clone(&self.ledger),
+            ledger: self.ledger.clone(),
             pending: Arc::clone(&self.pending),
             files: self.sealed_files(),
             gate: Arc::clone(&self.pending_gate),
@@ -349,8 +346,8 @@ pub(super) fn stake_funding_request(
 }
 
 impl<D: DaemonEngine, P: PendingTxEngine> StakeServices for EngineStakeServices<D, P> {
-    fn synced_height(&self) -> Option<BlockHeight> {
-        self.ledger.synced_height()
+    fn synced_height(&self) -> Boxed<'_, Result<Option<BlockHeight>, LedgerStopped>> {
+        Box::pin(self.ledger.synced_height())
     }
 
     fn foreground(&self) -> ForegroundSession {
@@ -493,7 +490,11 @@ impl<D: DaemonEngine, P: PendingTxEngine> StakeServices for EngineStakeServices<
 
     fn stopped_records(&self) -> Boxed<'_, Result<Option<StoppedRecords>, StakeError>> {
         Box::pin(async move {
-            let slots = self.ledger.stopped_slots();
+            let slots = self
+                .ledger
+                .stopped_slots()
+                .await
+                .map_err(|e| StakeError::Persist(e.to_string()))?;
             if slots.is_empty() {
                 return Ok(None);
             }
@@ -540,9 +541,14 @@ impl<D: DaemonEngine, P: PendingTxEngine> StakeServices for EngineStakeServices<
         }
     }
 
-    fn record_bond(&self, slot: PSlot) -> Result<PersistedBondTicket, StakeError> {
-        record_bond(&self.ledger, &self.commit(), slot)
-            .map_err(|e| StakeError::Persist(e.to_string()))
+    fn record_bond(&self, slot: PSlot) -> Boxed<'_, Result<PersistedBondTicket, StakeError>> {
+        Box::pin(async move {
+            self.ledger
+                .record_bond(slot)
+                .await
+                .map_err(|e| StakeError::Persist(e.to_string()))?
+                .map_err(|e| StakeError::Persist(e.to_string()))
+        })
     }
 
     fn record_funding(&self, plan: PendingBondPlan) -> Boxed<'_, Result<bool, StakeError>> {
@@ -585,7 +591,6 @@ impl<D: DaemonEngine, P: PendingTxEngine> StakeServices for EngineStakeServices<
     ) -> Boxed<'a, FundingSent> {
         Box::pin(async move {
             let store = self.store();
-            let commit = self.commit();
             let (id, seen_gen) = (funding.id, funding.content_gen);
             // The plan names its funding by id, and the send must leave under
             // that id: a funding sent under another one is never found by the
@@ -596,7 +601,7 @@ impl<D: DaemonEngine, P: PendingTxEngine> StakeServices for EngineStakeServices<
             // it.
             let sent = send_bound_funding(
                 funding_tx,
-                |bound| self.pending.submit_bound(id, seen_gen, bound, &commit),
+                |bound| self.pending.submit_bound(id, seen_gen, bound),
                 |txid| follow_reanchored_funding(&store, &persona, txid),
             )
             .await;
@@ -630,7 +635,7 @@ impl<D: DaemonEngine, P: PendingTxEngine> StakeServices for EngineStakeServices<
             // no height to record, and a failed save leaves the plan too: the
             // dispatch driver judges a funding with no live send unfunded the
             // same way.
-            let Some(at) = self.synced_height() else {
+            let Ok(Some(at)) = self.ledger.synced_height().await else {
                 tracing::warn!(
                     "staking: an unfunded plan is left for the dispatch driver; the wallet \
                      has not scanned a block yet"
@@ -671,8 +676,8 @@ impl<D: DaemonEngine, P: PendingTxEngine> StakeServices for EngineStakeServices<
         })
     }
 
-    fn record_stop(&self, slot: PSlot) -> Result<(), PersistenceError> {
-        record_stop(&self.ledger, &self.commit(), slot)
+    fn record_stop(&self, slot: PSlot) -> Boxed<'_, Result<(), PersistenceError>> {
+        Box::pin(async move { self.ledger.record_stop(slot).await? })
     }
 }
 
