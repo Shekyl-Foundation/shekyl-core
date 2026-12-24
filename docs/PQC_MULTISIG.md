@@ -1604,7 +1604,15 @@ Scheme_id=2 verify check 9 (the final, crypto check — see §5.3; returns
 (`shekyl-crypto-pq` multisig). The key container is hybrid by
 construction (`SINGLE_KEY_CANONICAL_LEN = 1996`). Forging an M-of-N
 spend requires breaking ML-DSA-65 M times. **Threshold authorization
-is quantum-resistant today.**
+is quantum-resistant today against a forger who holds no shared
+secret.** It is not a threshold against whoever built the output: each
+member's per-output signing key derives from that member's shared
+secret, which the builder computed, so the builder holds all of them
+([`PQ_OUTPUT_KEY_CUSTODY.md`](design/PQ_OUTPUT_KEY_CUSTODY.md) `OKC-F2`).
+In v3 the group's spend key guards the spend. A rule that lets the
+per-output keys decide by themselves would not; `OKC-Q1` (ruled
+2026-12-23) binds a group anchor of member-held claim keys into the
+record for that case, and its Round 1 designs it.
 
 Classical exposure lives in the **FCMP++ layer**, not in multisig:
 
@@ -1619,7 +1627,10 @@ Classical exposure lives in the **FCMP++ layer**, not in multisig:
 **Quantum degradation of the SAL is graceful for funds, not for
 privacy.** An adversary who breaks Ed25519 learns the group's `y` and
 can produce the SAL itself, and **M × ML-DSA still authorizes the
-spend**. Classical SAL is not a compromise path. Curve break against FCMP++ membership is
+spend** against anyone who does not hold the members' shared secrets.
+Classical SAL is not a compromise path for such an adversary; for the
+output's builder, who holds those secrets, it is (`OKC-F2`, and the
+break switch in `FOLLOWUPS.md`, V4). Curve break against FCMP++ membership is
 **privacy retroactive** (HNDL on the anonymity set); that concern is
 real, **not multisig-specific**, and multisig neither helps nor hurts
 it.

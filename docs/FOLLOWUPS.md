@@ -150,9 +150,6 @@ There is no V3.1 / V3.2 / V3.x release train.
 - **`rpc-connections-max` ships the inherited 25 until the RPC lane derives it under the resource policy (IG-Q12).** Today three options set one effective cap, the per-private-IP 25 (`INPUT_GRAMMAR.md` IG-F1), which nobody derived; the cutover collapses them into one option carrying that value. Blocked on RT-O9.4's resource policy assigning a cost to a connection — falsify by a ruled default derived in `RPC_CHANNEL.md`.
   - Owner: `RT-O9.4` — [`RPC_CHANNEL.md`](design/RPC_CHANNEL.md)
   - Target: pre-genesis
-- **Windows service mode has no stderr, so the IG-14 announcements need a home there (Rick's review of #1069, 2026-10-14).** A service under a dedicated account (RT-16) starts with invalid stdio handles, and Rust's standard error discards writes to an invalid handle without an error. The stderr sink then reports nothing lost and shows nothing: the effective-configuration line and the posture warnings that IG-14 sends to the log and standard error reach only the log. Falsify by: a daemon started as a Windows service shows its IG-14 lines somewhere other than the log file, named in the service round.
-  - Owner: the Windows-service round, through [`RPC_CHANNEL.md`](design/RPC_CHANNEL.md) (RT-16, the service run mode) and [`INPUT_GRAMMAR.md`](design/INPUT_GRAMMAR.md) (IG-14)
-  - Target: pre-genesis
 - **Windows log rotation: a rename refused by another process's open handle is retried on every write, and said nowhere (Rick's review of #1069, 2026-10-14).** On Windows a file another process holds open without delete sharing cannot be renamed, so `SizeRollingWriter::rollover` fails, the byte count stays over the bound and the next write tries again. The rolling writer swallows the failure itself, so the queue's write-error report (#1069) does not see it. Make the failure reach that report, and decide whether a refused rename backs off instead of retrying per write. Falsify by: a test whose rename is refused shows the failure in the sink's report, and the retry policy it rules.
   - Owner: the logging owner, through [`INPUT_GRAMMAR.md`](design/INPUT_GRAMMAR.md) (IG-Q19: rotation inside `log-size-max` is the logging owner's)
   - Target: pre-genesis
@@ -489,9 +486,6 @@ Default. Lands before genesis if it should exist at launch.
 - **Forfeited-claim record does not survive a wallet restart.** The cadence driver's evaluate-and-forfeit (`ENGINE_CADENCE_DRIVER.md` §4) raises `ClaimForfeited` as a session-lifetime alarm; nothing re-detects the forfeit after a restart, so it is the `AlarmLifetime::LatchedRederived` reopening criterion's named third-class candidate — durable acknowledgment state the channel deliberately does not have yet.
   - Target: pre-genesis
 
-- **The wallet RPC spells its verdicts in upper case.** IG-Q86 (`INPUT_GRAMMAR.md`) rules every keyword on the wire lower-case and hyphenated, and the node's `tx_submit` answers `queued` and `already-in-pool`; the wallet RPC answers `QUEUED` and `ALREADY_IN_POOL` for the same facts, in `submit_pending_tx`, `tx_resend`, `drain`, `collect_unstaked` and `unstake`. Renaming them changes the contract for every client at once, the GUI included, so it is one change of its own with a contract bump and a paired GUI change.
-  - Owner: [`INPUT_GRAMMAR.md`](design/INPUT_GRAMMAR.md) (IG-Q86)
-  - Target: pre-genesis
 
 - **A staking seal that comes back after a power loss can be sent by a driver.** A seal whose save is unconfirmed sends nothing and is removed under the seal's own guard so its lane reopens (Rick, 2026-11-19; `PendingPostStore::seal_reporting`). The removal is itself a save, and if that save is unconfirmed too, a power loss can bring the seal back. At open such a seal is indistinguishable from a sent one, so whether to send it is the user's decision, never a driver's. A record read back from disk is sent only once a save of the pending records confirmed in this process covers it, and the open saves them once for that (`PendingPostStore::mutate_covering`, `cover_at_open`), so on storage that never confirms a save nothing is sent; and a claim, drain or exit is offered only in the session that sent it (`pscan/offer.rs`). The one place a driver still decides is the bond post that comes back: on NTFS, its seal's flush fails, its removal's flush fails too, and power is lost before any confirmed save; the next open's save then confirms, covers the returned `Pending` post, and the dispatch driver sends it. The fix, not built: a sealed → dispatched state, saved and confirmed before the send, so a returned post that never reached that state is not sent by a driver.
   - Owner: [`ARCHIVAL_BOND_WI3_DISPATCH.md`](design/ARCHIVAL_BOND_WI3_DISPATCH.md) (§3.3)
@@ -538,9 +532,6 @@ Default. Lands before genesis if it should exist at launch.
 
 
 
-- **A writable install path names its writers by SID (`S-1-5-11`), not by account name.** `shekyl-win-sec` `foreign_writers` returns SID strings, and `shekyl-cli service daemon install` and the Windows installer's details show them as they are, where an operator reads "Authenticated Users" (`LookupAccountSidW`, localized). Raised by a Windows host's run of #1869. Falsify by an install to `C:\Shekyl` whose words name "Authenticated Users".
-  - Owner: [`RPC_CHANNEL_RT_W14_PREFLIGHT.md`](design/RPC_CHANNEL_RT_W14_PREFLIGHT.md) D2 step 2
-  - Target: pre-genesis
 
 - **Phase 4c: no way to abandon an unconfirmed submitted transaction, so a never-mined tx can wedge `rescan`**
   - Target: pre-genesis
@@ -1379,7 +1370,7 @@ Exceptional deferral with a named blocker. This list stays tiny.
   - Target: post-genesis
   - Owner: the multisig protocol — [`PQC_MULTISIG.md`](PQC_MULTISIG.md) (§11.6, R-19)
 
-- **Multisig: 1-of-N with provable attribution.** DEFERRED (rule 23, R-11 ruled 2026-11-12): either of two people can spend with separate keys, and it is provable which one did. E′ refuses `m < 2` and cannot deliver this honestly: the dealer generated every member's keys, and whoever built an output (for change, a group member) can derive every member's per-output signing key for it, so the attribution is forgeable by either party. Named blocker: per-output keys only the recipient can derive (the sender-known-seed round in core). Zero code exists.
+- **Multisig: 1-of-N with provable attribution.** DEFERRED (rule 23, R-11 ruled 2026-11-12): either of two people can spend with separate keys, and it is provable which one did. E′ refuses `m < 2` and cannot deliver this honestly: the dealer generated every member's keys, and whoever built an output (for change, a group member) can derive every member's per-output signing key for it, so the attribution is forgeable by either party. Named blocker: per-output keys only the recipient can derive (the sender-known-seed round in core: [`PQ_OUTPUT_KEY_CUSTODY.md`](design/PQ_OUTPUT_KEY_CUSTODY.md), `OKC-Q1` ruled 2026-12-23, its multisig group anchor owed by Round 1). Zero code exists.
   - Target: post-genesis
   - Owner: the multisig protocol — [`PQC_MULTISIG.md`](PQC_MULTISIG.md) (§5.1, R-11)
 
@@ -1398,3 +1389,11 @@ approving primitives such as lattice threshold signatures.
 
 - **Lattice-only spend / drop hybrid classical half** once a NIST (or successor) lattice signature and (if needed) lattice threshold scheme are actually approved and implemented. Not a parking lot for unrelated work.
   - Target: V4
+
+- **A v3 output's post-quantum key is not its recipient's alone, so no V4 rule may let that key decide by itself.** The key and the record's blind derive from the KEM shared secret, which the output's creator holds, as does anyone shown an outbound proof of its transaction, every holder of a multisig intent, everyone for a genesis output, and, after a classical break, anyone who knows the recipient's address. Under `PL-D5` as named, or a lattice-only spend that keeps the per-output key as the authorisation, each of them can take the output. Ruled as `OKC-Q1` (Rick, 2026-12-23): the record binds an anchor of two recipient-held claim keys and the amount, built before genesis. This row is what V4 inherits: a claim requires a claim key's signature, and an output created before that build binds none.
+  - Target: V4
+  - Owner: the output key custody round — [`PQ_OUTPUT_KEY_CUSTODY.md`](design/PQ_OUTPUT_KEY_CUSTODY.md) (`OKC-Q1`)
+
+- **The break switch: how the chain stops accepting v3 spends and accepts only claims** (Rick, 2026-12-23). Binding a recipient-held key into the record protects claims, not live spends: after a break, an output's creator with a discrete-log oracle reads `b` from `B` and already holds the per-output ML-DSA key, so a v3 live spend stays open to it. V4 designs the switch: its trigger or a scheduled sunset, and what happens to transactions in flight.
+  - Target: V4
+  - Owner: the output key custody round — [`PQ_OUTPUT_KEY_CUSTODY.md`](design/PQ_OUTPUT_KEY_CUSTODY.md) (§5.2)

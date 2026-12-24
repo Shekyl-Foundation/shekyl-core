@@ -300,7 +300,7 @@ async fn send_to(daemon: &RegtestDaemon, server: &WalletServer, recipients: &[Va
                         "seen_gen": built["content_gen"],
                     }),
                 );
-                assert_eq!(submitted["verdict"], "ACCEPTED", "{submitted}");
+                assert_eq!(submitted["verdict"], "accepted", "{submitted}");
                 return;
             }
             Err(RpcRefusal { code, .. }) if FUNDING_NEEDS_BLOCKS.contains(&code) => {

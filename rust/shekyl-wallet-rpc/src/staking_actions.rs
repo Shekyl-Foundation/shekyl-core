@@ -110,7 +110,7 @@ pub(crate) async fn unstake(params: &Value, at_tip: AtTip<'_>) -> Result<Value, 
 /// `collect_unstaked` — sweep one pass of the released exit collateral to
 /// this wallet's principal. A pass spends every coin that persona holds.
 /// [`CollectUnstakedResult`] carries `another_pool_remains`: another
-/// released stake can still have funds to collect. `NOTHING_LEFT` means
+/// released stake can still have funds to collect. `nothing-left` means
 /// the collection is already complete and the funded-gated retirement
 /// proceeds on its own.
 pub(crate) async fn collect_unstaked(
@@ -161,12 +161,12 @@ mod tests {
             .expect("empty collect_unstaked params");
     }
 
-    /// `CollectUnstakedResult` is internally tagged: SWEPT and QUEUED carry
+    /// `CollectUnstakedResult` is internally tagged: swept and queued carry
     /// the same three required fields. A pass spends every coin that
     /// persona holds, so there is no residue field. A missing
     /// `another_pool_remains` cannot deserialize: omitting the lane fact
     /// would let one persona's collection read as the whole lane being
-    /// done. NOTHING_LEFT carries only the tag.
+    /// done. nothing-left carries only the tag.
     #[test]
     fn collect_unstaked_result_arms_match_the_contract_shapes() {
         let pass = SweepPass {
@@ -176,8 +176,8 @@ mod tests {
         };
         // Red edit: fold `Queued` into `Swept`.
         for (outcome, status) in [
-            (CollectOutcome::Swept(pass), "SWEPT"),
-            (CollectOutcome::Queued(pass), "QUEUED"),
+            (CollectOutcome::Swept(pass), "swept"),
+            (CollectOutcome::Queued(pass), "queued"),
         ] {
             let wire = serde_json::to_value(collect_result(outcome)).expect("serialize");
             assert_eq!(
@@ -192,17 +192,17 @@ mod tests {
         }
 
         let no_lane = serde_json::from_value::<CollectUnstakedResult>(json!({
-            "status": "SWEPT",
+            "status": "swept",
             "tx_hash": "ab".repeat(32),
             "swept": "100"
         }));
         assert!(
             no_lane.is_err(),
-            "SWEPT without another_pool_remains must not deserialize — one \
+            "swept without another_pool_remains must not deserialize — one \
              persona's collection must not read as the lane being done: {no_lane:?}"
         );
 
         let done = serde_json::to_value(CollectUnstakedResult::NothingLeft).expect("serialize");
-        assert_eq!(done, json!({ "status": "NOTHING_LEFT" }));
+        assert_eq!(done, json!({ "status": "nothing-left" }));
     }
 }

@@ -901,6 +901,27 @@ post, and Chain L.
 Nothing binds the hash to the wallet before the post, and that is ruled
 accepted (§3, STS-F26).
 
+**The service can derive the exit outputs' post-quantum keys.** It
+holds the release's transaction key, so it can derive each exit
+output's shared secret, and an output's per-output signing key derives
+from that secret alone
+([`PQ_OUTPUT_KEY_CUSTODY.md`](PQ_OUTPUT_KEY_CUSTODY.md) `OKC-F2`). The
+hash stops the service publishing a different entry. It does not stop
+the service knowing the honest entry's key. Two rulings of that round
+(Rick, 2026-12-23) touch this design, and its Round 1 writes out the
+first:
+
+- `OKC-Q1`: an output's record binds a 32-byte anchor of claim keys
+  that only the recipient holds. The exit keys gain such an anchor, and
+  the handoff carries the anchor, never the claim keys. The `0x07`
+  entry stays 64 bytes, so the hash binds the same bytes. This closes
+  the gap where it matters: a claim on an exit output must also sign
+  under a claim key, and the service never holds one. It closes nothing
+  for a live v3 spend, which the exit keys' spend key guards as before.
+- `OKC-Q2`: a transaction key is built from a 32-byte seed. What the
+  wallet hands the service for the release is that key's stored form,
+  whatever it holds.
+
 **Open inside this design**, to settle in its own PR's round:
 
 - A release rebuilt after a reorg or a fee change keeps its output keys
