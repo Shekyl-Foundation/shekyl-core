@@ -273,12 +273,12 @@ pub fn rescan_result(summary: &RefreshSummary, synced_height: i64) -> RescanBloc
 
 /// Project the Engine's identity-bearing [`SubmitOutcome`] to OpenAPI
 /// `SubmitPendingTxResult` — the projection that makes the contract's
-/// `ALREADY_IN_POOL` / `ALREADY_IN_CHAIN` verdicts reachable
+/// `already-in-pool` / `already-in-chain` verdicts reachable
 /// (`docs/FOLLOWUPS.md` "Phase 4b: `submit_pending_tx` verdict is
-/// flattened to `ACCEPTED`", closed with this projection).
+/// flattened to `accepted`", closed with this projection).
 ///
 /// `confirmed_height` is **verdict-scoped**: present iff
-/// `ALREADY_IN_CHAIN`, carrying the daemon-claimed confirming height.
+/// `already-in-chain`, carrying the daemon-claimed confirming height.
 /// The claim is untrusted display metadata (`DAEMON_SUBMIT_VERDICT.md`
 /// §7.2 rider) — refresh remains the settlement authority, and the
 /// field exists only on `SubmitPendingTxResult` (structurally — no
@@ -497,9 +497,9 @@ mod tests {
 
     /// The three Engine verdicts project 1:1 onto the OpenAPI verdict
     /// strings, with `confirmed_height` verdict-scoped: absent on
-    /// `ACCEPTED` / `ALREADY_IN_POOL` (the negative control — nothing
+    /// `accepted` / `already-in-pool` (the negative control — nothing
     /// but an already-in-chain claim may populate the field), present
-    /// with the claimed height on `ALREADY_IN_CHAIN`. Expected wire
+    /// with the claimed height on `already-in-chain`. Expected wire
     /// strings come from the OpenAPI contract (`wallet_rpc.yaml`
     /// `SubmitPendingTxResult.verdict` enum), not from the projection
     /// code under test.
@@ -521,7 +521,7 @@ mod tests {
         });
         let json = serde_json::to_value(&unsaved).expect("serialize");
         assert_eq!(json["verdict_saved"], false);
-        assert_eq!(json["verdict"], "ACCEPTED");
+        assert_eq!(json["verdict"], "accepted");
         let saved = serde_json::to_value(submit_pending_tx_result(&receipt(
             SubmitOutcome::Accepted { hash },
         )))
@@ -649,23 +649,23 @@ mod tests {
         assert_eq!(in_chain.verdict, SubmitVerdictView::AlreadyInChain);
         assert_eq!(in_chain.confirmed_height, Some(4242));
 
-        // Wire pins, derived from the contract: the SCREAMING_SNAKE_CASE
-        // verdict strings, and `confirmed_height` present as a JSON key
-        // iff ALREADY_IN_CHAIN ("Present iff verdict is ALREADY_IN_CHAIN").
+        // Wire pins, derived from the contract: the lower-case,
+        // hyphenated verdict strings (IG-Q86), and `confirmed_height` present as a JSON key
+        // iff already-in-chain ("Present iff verdict is already-in-chain").
         let accepted_json = serde_json::to_value(&accepted).expect("serialize");
-        assert_eq!(accepted_json["verdict"], "ACCEPTED");
+        assert_eq!(accepted_json["verdict"], "accepted");
         assert!(
             accepted_json.get("confirmed_height").is_none(),
-            "ACCEPTED must not serialize a confirmed_height key: {accepted_json}"
+            "accepted must not serialize a confirmed_height key: {accepted_json}"
         );
         let in_pool_json = serde_json::to_value(&in_pool).expect("serialize");
-        assert_eq!(in_pool_json["verdict"], "ALREADY_IN_POOL");
+        assert_eq!(in_pool_json["verdict"], "already-in-pool");
         assert!(
             in_pool_json.get("confirmed_height").is_none(),
-            "ALREADY_IN_POOL must not serialize a confirmed_height key: {in_pool_json}"
+            "already-in-pool must not serialize a confirmed_height key: {in_pool_json}"
         );
         let in_chain_json = serde_json::to_value(&in_chain).expect("serialize");
-        assert_eq!(in_chain_json["verdict"], "ALREADY_IN_CHAIN");
+        assert_eq!(in_chain_json["verdict"], "already-in-chain");
         assert_eq!(in_chain_json["confirmed_height"], 4242);
     }
 

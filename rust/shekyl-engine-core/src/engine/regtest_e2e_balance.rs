@@ -261,7 +261,7 @@ async fn a_send_moves_its_input_to_outgoing_and_its_change_to_incoming() {
         .ok("build_pending_tx", build_params(&w.funder_address, sent));
     let fee = amount(&built, "fee");
     let submitted = submit(&w.payee, &built).expect("submit");
-    assert_eq!(submitted["verdict"], "ACCEPTED", "{submitted}");
+    assert_eq!(submitted["verdict"], "accepted", "{submitted}");
 
     let change = PAID - sent - fee;
     let after = legs(&w.payee);
@@ -325,7 +325,7 @@ async fn a_refused_send_returns_its_input_to_spendable() {
         build_params(&w.funder_address, PAID / 4),
     );
     let twin_sent = submit(&w.twin, &twin_built).expect("the twin's submit");
-    assert_eq!(twin_sent["verdict"], "ACCEPTED", "{twin_sent}");
+    assert_eq!(twin_sent["verdict"], "accepted", "{twin_sent}");
 
     let built = w.payee.ok(
         "build_pending_tx",
@@ -400,7 +400,7 @@ async fn a_change_below_dust_balances() {
         "the with-change ladder fee"
     );
     let submitted = submit(&w.payee, &built).expect("submit");
-    assert_eq!(submitted["verdict"], "ACCEPTED", "{submitted}");
+    assert_eq!(submitted["verdict"], "accepted", "{submitted}");
     let after = legs(&w.payee);
     assert_eq!(after.incoming, 1, "the change is one atomic unit");
     assert_eq!(after.outgoing, sent + fee_with_change);
