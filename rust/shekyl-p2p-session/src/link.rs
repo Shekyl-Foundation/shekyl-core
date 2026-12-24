@@ -523,6 +523,10 @@ impl LinkState {
         self.lanes_taken(send);
         let mut due = None;
         while send.fits(Lane::Paced, SEND_CELL_LEN) {
+            // The writer runs beside this loop: it may take the cell
+            // this loop queued a moment ago, and the lane then has room
+            // again. Room is the acknowledgement here as above.
+            self.sender.cell_taken();
             match self.sender.poll(now) {
                 Poll::Cell(cut) => {
                     if let Some(name) = cut.finished() {
@@ -727,15 +731,19 @@ pub(crate) fn read(
 #[cfg(test)]
 mod tests {
     use std::net::{IpAddr, Ipv4Addr};
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
     use shekyl_capped_stream::StreamEnds;
-    use shekyl_levin::{Command, RequestBundleBodies, TipCaps};
-    use shekyl_link::MessageId;
+    use shekyl_levin::{
+        Command, RequestBundleBodies, TipCaps, LINK_COMMANDS, MAX_UNFINISHED_MESSAGES,
+        REQUESTS_IN_FLIGHT_BUNDLE_BODIES, REQUEST_TABLE_CAPACITY,
+    };
+    use shekyl_link::{MessageId, PLACES_A_COMMAND};
     use shekyl_transport_layer::{CloseCause, CloseKind, Direction, SocketId};
 
-    use super::{Link, Unasked, CONNECTOR_QUEUE, SEND_CELL_LEN};
+    use super::{Link, Unasked, CONNECTOR_QUEUE, SEND_CELL_LEN, SEND_ROOM};
     use crate::endpoint::Endpoint;
     use crate::handle::{Control, Request, RequestId, SendRefused, SessionHandle};
 
@@ -873,5 +881,117 @@ mod tests {
         assert_eq!(asked, Err(Unasked::IdsSpent));
         assert_eq!(link.last_id, u32::MAX);
         assert_eq!(link.receiver.charged().requested, 0);
+    }
+    /// Every place the table gives is held at once: each reply this node
+    /// may owe, four bundle-body replies among them, and two messages of
+    /// each command it may start. `SEND_ROOM` is their sum, so the last
+    /// hand-over still finds room, and a reply is never refused for it
+    /// (`WSZ-5`). One more request of a command is then past the table.
+    ///
+    /// Red edit: in `Link::new`, give the sender `SEND_ROOM - 1`. The
+    /// last hand-over is refused.
+    #[test]
+    fn every_place_the_table_gives_is_held_at_once() {
+        let (_handle, link, _recorded, _ends) = session();
+        let mut state = link.lock();
+        let now = Duration::from_secs(1);
+        let byte = || -> Arc<[u8]> { Arc::from([0u8].as_slice()) };
+        let mut last = 0;
+        let mut id = || {
+            last += 1;
+            MessageId::new(last)
+        };
+        let mut owed = 0;
+        for command in Command::ALL {
+            let most = LINK_COMMANDS.owed(command.link());
+            for _ in 0..most {
+                let asked = id();
+                state.owe(command, asked).expect("a place");
+                state
+                    .answer(now, asked, command, byte(), Some(1))
+                    .expect("room for an owed reply");
+                owed += 1;
+            }
+            if most > 0 {
+                state.owe(command, id()).expect_err("past the table");
+            }
+        }
+        assert_eq!(owed, REQUEST_TABLE_CAPACITY + 1);
+        assert_eq!(
+            LINK_COMMANDS.owed(Command::ResponseBundleBodies.link()),
+            REQUESTS_IN_FLIGHT_BUNDLE_BODIES
+        );
+        let mut started = 0;
+        for command in Command::ALL {
+            // A command that only answers is never started.
+            if matches!(
+                command,
+                Command::ResponseHeaders
+                    | Command::ResponseBodies
+                    | Command::ResponseBundleBodies
+                    | Command::ResponseTxpoolComplement
+            ) {
+                continue;
+            }
+            for _ in 0..PLACES_A_COMMAND {
+                state
+                    .start(now, id(), command, byte())
+                    .expect("a command's own place");
+                started += 1;
+            }
+        }
+        assert_eq!(started, PLACES_A_COMMAND * (MAX_UNFINISHED_MESSAGES + 1));
+        assert_eq!(state.sender.held(), SEND_ROOM);
+    }
+
+    /// The connector's writer runs beside the pump and may take a cell
+    /// the pump queued a moment ago, while the pump still loops: the lane
+    /// has room again, and that room is the cell's acknowledgement. Two
+    /// one-cell messages are due at every pump here, and a thread takes
+    /// each cell as fast as it can.
+    ///
+    /// Red edit: in `LinkState::pump`, drop the `cell_taken` inside the
+    /// loop. The scheduler is asked for a cell while it still holds the
+    /// last one as leaving, and the pump panics.
+    #[test]
+    fn a_cell_the_writer_takes_mid_pump_is_acknowledged() {
+        const PUMPS: u32 = 20_000;
+        // The taking thread ends when the pumps do, a panic included.
+        struct Done<'a>(&'a AtomicBool);
+        impl Drop for Done<'_> {
+            fn drop(&mut self) {
+                self.0.store(true, Ordering::Relaxed);
+            }
+        }
+        let (_handle, link, _recorded, ends) = session();
+        let send = ends.session.send_half();
+        let done = AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            let _done = Done(&done);
+            scope.spawn(|| {
+                while !done.load(Ordering::Relaxed) {
+                    if let Some(taken) = ends.writer_queue.pop_now() {
+                        ends.writer_queue.release(&taken);
+                    }
+                }
+            });
+            let mut last = 0;
+            for pump in 0..PUMPS {
+                let now = Duration::from_secs(u64::from(pump) + 1);
+                let mut state = link.lock();
+                for _ in 0..PLACES_A_COMMAND {
+                    last += 1;
+                    // A place still taken holds the message back; the
+                    // next pump brings another.
+                    let _held = state.start(
+                        now,
+                        MessageId::new(last),
+                        Command::TimedSync,
+                        Arc::from([0u8].as_slice()),
+                    );
+                }
+                state.pump(now, &send);
+            }
+        });
     }
 }

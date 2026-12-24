@@ -118,9 +118,10 @@ const _: () = assert!(MAX_UNFINISHED_MESSAGES == 10);
 /// How many timed syncs (1002) this node may have awaiting replies on one
 /// session: the session's one.
 ///
-/// Each of these six is a protocol figure, the same on every node, like K
-/// and the session's share (Rick, 2026-12-24): what an honest node's plans
-/// need of one session at once, never more. It binds both ends. The
+/// Each of these six is **PROVISIONAL**, and a protocol figure, the same
+/// on every node, like K and the session's share (Rick, 2026-12-24): what
+/// an honest node's plans need of one session at once, never more. It
+/// binds both ends. The
 /// request table holds each command this node sends to its own figure, so
 /// the owner that sends it counts nothing itself and a busy command takes
 /// no place from another; and a peer's request that arrives while this
