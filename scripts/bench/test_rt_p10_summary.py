@@ -290,6 +290,26 @@ def complete(root, knee_served=None, two_key_served=None, churn_opens=None,
     return fx
 
 
+def delay_read_connect(path, behind_ms):
+    """The first `read` row of `path` calls `connect` `behind_ms` after it
+    was scheduled. The columns are [`rt_p10_summary.REQUEST_COLUMNS`]."""
+    scheduled = s.REQUEST_COLUMNS.index("scheduled_ns")
+    connect = s.REQUEST_COLUMNS.index("connect_call_ns")
+    with open(path, encoding="utf-8") as f:
+        lines = f.read().splitlines()
+    for index, line in enumerate(lines):
+        cells = line.split("\t")
+        if line.startswith("#") or cells[s.REQUEST_COLUMNS.index("phase")] != "read":
+            continue
+        cells[connect] = str(int(cells[scheduled]) + behind_ms * MS)
+        lines[index] = "\t".join(cells)
+        break
+    else:
+        raise AssertionError(f"{path}: no read row")
+    with open(path, "w", encoding="utf-8") as f:
+        f.write("\n".join(lines) + "\n")
+
+
 def time_out(path, phase, count=None):
     """The first `count` of `phase`'s requests in the step file at `path`
     (all of them by default) time out, with no byte of an answer."""
@@ -417,6 +437,51 @@ class Gates(Base):
         second = run.two_key["S"][KNEE].window()[0] // NS
         fx.tunnel_missing.add((second, 1))
         self.assertTrue(any("tunnel 1's CPU" in why for why in self.void_of(fx)))
+
+    def test_a_driver_behind_its_schedule_voids_the_step(self):
+        """One request of a read window called `connect` 21 ms after its
+        scheduled time; 20 ms is not late. Red edit: compare with `>=` in
+        `driver_behind_schedule`."""
+        for behind_ms, void in ((20, False), (21, True)):
+            with self.subTest(behind_ms=behind_ms):
+                fx = complete(self.root)
+                delay_read_connect(os.path.join(self.root, "S", "50.tsv"), behind_ms)
+                fx.finish()
+                found, _, _ = self.judged()
+                self.assertEqual(any("behind their schedule" in why for why in found), void)
+
+    def test_a_step_above_the_stand_in_knee_is_not_that_gate(self):
+        """A step above `NO_KNEE` is past every steady reading. Red edit:
+        drop the rate check in `driver_behind_schedule`."""
+        late = s.Request("read", 0, 0, s.LATE_NS + 1, s.LATE_NS, "ok", "")
+        above = s.Step("above", s.NO_KNEE + 1, 0, [late], 1, s.REGISTERED)
+        self.assertIsNone(s.driver_behind_schedule(above))
+        at = s.Step("at the stand-in knee", s.NO_KNEE, 0, [late], 1, s.REGISTERED)
+        reason = s.driver_behind_schedule(at)
+        self.assertIsNotNone(reason)
+        self.assertIn("behind their schedule", reason)
+
+    def test_the_drivers_knee_check_counts_the_offered_step(self):
+        """`client.sh` loads the step with `rate_counts` and reads
+        `below_knee_share`. Red edit: call `load_step` without `counts`."""
+        complete(self.root)
+        for rate, missed in ((10, False), (20, True)):
+            with self.subTest(rate=rate):
+                step = s.load_step(
+                    os.path.join(self.root, "S", f"{rate}.tsv"),
+                    "step", rate, 1, s.REGISTERED, s.rate_counts(rate, s.REGISTERED))
+                self.assertEqual(s.below_knee_share(step), missed)
+
+    def test_a_churn_slip_past_the_steady_bound_does_not_void_the_run(self):
+        """Churn is a load after a sleep, and line 3 reads the sessions it
+        opens. The steady-step bound is not that reading. Red edit: in
+        `judge`, void a churn step from `driver_behind_schedule`."""
+        fx = complete(self.root)
+        delay_read_connect(os.path.join(self.root, "churn", "gap10_1.tsv"), 21)
+        fx.finish()
+        void, lines, _ = self.judged()
+        self.assertFalse(any("behind their schedule" in why for why in void))
+        self.assertTrue(lines)
 
     def test_the_driver_out_of_descriptors_voids_the_run(self):
         fx = complete(self.root)
