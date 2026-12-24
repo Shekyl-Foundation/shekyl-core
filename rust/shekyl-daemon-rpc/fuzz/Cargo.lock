@@ -2018,7 +2018,6 @@ dependencies = [
  "shekyl-network",
  "shekyl-options",
  "shekyl-os-account",
- "shekyl-owner-socket",
  "shekyl-rpc-channel",
  "shekyl-rpc-client",
  "shekyl-rpc-grants",
