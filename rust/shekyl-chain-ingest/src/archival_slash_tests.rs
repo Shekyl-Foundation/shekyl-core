@@ -39,7 +39,8 @@
 
 use shekyl_archival_retention::persona_shape::PERSONA_SPENDS;
 use shekyl_archival_retention::{
-    verify_reinstate_bond_post, HoldingsKind, ARCHIVAL_BOND_FLOOR_ATOMIC, RELEASE_COOLDOWN_EPOCHS,
+    last_passes_recorded, last_passes_recorded_from, verify_reinstate_bond_post, HoldingsKind,
+    ARCHIVAL_BOND_FLOOR_ATOMIC, RELEASE_COOLDOWN_EPOCHS,
 };
 use shekyl_bundle_producer::DrawTarget;
 use shekyl_chain_rules::{CenRow, EpochFloor, RecordWriteKind, SettlementSchedule};
@@ -629,18 +630,16 @@ impl SlashChain {
         );
     }
 
-    /// A Release judged while the persona's last passes are still in
-    /// flight. Every draw is withheld until the last `W₂` blocks of an
-    /// epoch `L`; those blocks are mined with their bundles held back, a
-    /// draw on the served shard passing. The first block of `L + 1` carries
-    /// the Release and admits the held bundles. J16 judges the Release
-    /// against the parent, which has no pass of `L` yet, so the cooldown
-    /// reads no anchor and admits it. An epoch whose late window draws
-    /// nothing on the served shard is admitted as it stands and the next
-    /// one is tried.
+    /// Leave a pass of `join`'s persona in flight: signed, its bundle
+    /// queued, and no block admitting it yet.
     ///
-    /// Returns `L`.
-    async fn release_over_a_pass_in_flight(&mut self, join: &Joined) -> u64 {
+    /// Every draw is withheld up to a window of `W₂` blocks placed by
+    /// `place` in an epoch `L`; the window's blocks are mined with their
+    /// bundles held back, each draw on the served shard a pass. The held
+    /// bundles are then offered, and the chain is left one block short of
+    /// admitting them. An epoch whose window draws nothing on the served
+    /// shard is admitted as it stands and the next one is tried.
+    async fn hold_a_pass_in_flight(&mut self, join: &Joined, place: LateRead) -> InFlight {
         let served = ShardId::from_raw(join.served);
         let window = self
             .schedule
@@ -649,12 +648,6 @@ impl SlashChain {
             .get();
         let passes_on_served = move |_: BlockHeight, target: &DrawTarget| target.shard == served;
         let signers: [&shekyl_harness_spender::Persona; 1] = [&join.persona];
-        let full_release = join.persona.release(
-            record_of(&self.drive.scenario, &join.persona)
-                .await
-                .bonded_total
-                .to_raw(),
-        );
         // Fewer epochs than the failure window: the withheld draws never
         // reach a slash before the Release.
         let last_try = join.join_epoch + failure_window_epochs() / 2;
@@ -663,14 +656,19 @@ impl SlashChain {
             epoch += 1;
             assert!(
                 epoch <= last_try,
-                "no epoch through {last_try} drew on the served shard in its last {window} blocks"
+                "no epoch through {last_try} drew on the served shard in its {place:?} window of {window} blocks"
             );
-            let next_open = self.schedule.open_height(epoch + 1);
-            // Withhold everything before the late window.
-            self.serve(join, 0, BlockHeight::from_raw(next_open - window))
+            let end = match place {
+                LateRead::EpochEnd => self.schedule.open_height(epoch + 1),
+                LateRead::MidEpoch => {
+                    self.schedule.open_height(epoch) + self.schedule.blocks().get() / 2 + window
+                }
+            };
+            // Withhold everything before the window.
+            self.serve(join, 0, BlockHeight::from_raw(end - window))
                 .await;
             let mut held = Vec::new();
-            while self.height().to_raw() < next_open {
+            while self.height().to_raw() < end {
                 let h = self.height();
                 self.drive.scenario.commit_next(self.witness.commitment(h));
                 let (block, admitted) = self
@@ -716,44 +714,77 @@ impl SlashChain {
                     drawn.kept.h
                 );
             }
-            let opening = self.height();
-            assert_eq!(opening.to_raw(), next_open);
-            if !in_flight {
-                let (_, admitted) = self
-                    .drive
-                    .connect_admitting(Vec::new())
-                    .await
-                    .expect("the admitting block lands");
-                assert_eq!(admitted.len(), held.len(), "every held bundle is admitted");
-                continue;
+            assert_eq!(self.height().to_raw(), end);
+            if in_flight {
+                return InFlight {
+                    epoch,
+                    // The persona answered its last read no later than the
+                    // tip the window ended on.
+                    stopped: BlockHeight::from_raw(end - 1),
+                    held: held.len(),
+                };
             }
-            let release = Spender::on(self.drive.scenario.network_id(), &self.drive.chain)
-                .spend_coinbases_posting(
-                    self.drive.scenario.wallet(),
-                    &RELEASE_COINBASES,
-                    opening,
-                    FEE,
-                    &full_release,
-                );
-            let (released, admitted) = self
+            let (_, admitted) = self
                 .drive
-                .connect_admitting(vec![release])
+                .connect_admitting(Vec::new())
                 .await
-                .unwrap_or_else(|outcome| {
-                    panic!("the release connects over a pass still in flight: {outcome}")
-                });
-            assert_eq!(
-                admitted.len(),
-                held.len(),
-                "the release's block admits every held bundle"
-            );
-            assert!(released.judged_by.contains(&CenRow::J16), "J16 judged it");
-            let write = &released.archival.records()[0];
-            assert_eq!(write.persona(), &join.persona.id());
-            assert_eq!(write.record().bonded_total, AtomicUnits::ZERO);
-            return epoch;
+                .expect("the admitting block lands");
+            assert_eq!(admitted.len(), held.len(), "every held bundle is admitted");
         }
     }
+
+    /// The persona's full `Release`, built for the next block.
+    async fn full_release(&self, join: &Joined) -> shekyl_wire::Transaction {
+        let bonded = record_of(&self.drive.scenario, &join.persona)
+            .await
+            .bonded_total
+            .to_raw();
+        Spender::on(self.drive.scenario.network_id(), &self.drive.chain).spend_coinbases_posting(
+            self.drive.scenario.wallet(),
+            &RELEASE_COINBASES,
+            self.height(),
+            FEE,
+            &join.persona.release(bonded),
+        )
+    }
+
+    /// Whether epoch `epoch`'s issued-draw index holds a pass of `join`'s
+    /// persona on its served shard.
+    fn pass_recorded(&self, join: &Joined, epoch: u64) -> bool {
+        self.drive
+            .scenario
+            .store()
+            .begin_read()
+            .expect("snapshot")
+            .issued_draws(SettlementEpoch::from_raw(epoch), EpochFloor::NONE)
+            .expect("the index reads")
+            .iter()
+            .any(|draw| {
+                draw.persona == join.persona.id()
+                    && draw.shard.to_raw() == join.served
+                    && draw.state.passed
+            })
+    }
+}
+
+/// Where the last read a persona serves sits in its epoch.
+#[derive(Clone, Copy, Debug)]
+enum LateRead {
+    /// In the epoch's last `W₂` blocks, so its pass can be recorded in the
+    /// next epoch.
+    EpochEnd,
+    /// In the `W₂` blocks after the epoch's middle.
+    MidEpoch,
+}
+
+/// A pass signed and not yet recorded ([`SlashChain::hold_a_pass_in_flight`]).
+struct InFlight {
+    /// The epoch of the pass's draw.
+    epoch: u64,
+    /// The tip the persona stopped serving at.
+    stopped: BlockHeight,
+    /// How many bundles the next block admits.
+    held: usize,
 }
 
 /// How the slash chain's connects are judged.
@@ -834,44 +865,61 @@ async fn a_slash_waits_out_an_epoch_with_no_observation() {
     chain.drive.close().await;
 }
 
-/// A Release that connects before its persona's last passes of the
-/// previous epoch are admitted. The cooldown's anchor is read from the
-/// issued-draw index (`release_last_served`), and a pass is in that index
-/// only once a block admits its bundle, up to `W₂` blocks after its draw.
-/// So in the first `W₂` blocks of `L + 1` a persona whose every pass of
-/// `L` is still in flight reads no anchor, and J16 admits its Release.
+/// The pin of accepted consensus behaviour (ruled 2026-12-23): consensus
+/// admits a Release that connects before its persona's last passes are
+/// recorded, and those passes then settle nothing.
+///
+/// The cooldown's anchor is read from the issued-draw index
+/// (`release_last_served`), and a pass is in that index only once a block
+/// admits its bundle, up to `W₂` blocks after its draw. So in the first
+/// `W₂` blocks of `L + 1` a persona whose every pass of `L` is still in
+/// flight reads no anchor, and J16 admits its Release.
 ///
 /// The pass is admitted, in the Release's own block, and is in the index:
 /// the persona served in `L`. The fold of `L` then counts none of its
 /// draws (`holds_shard_at` answers not-held for a released record at
-/// every height) and writes no settlement row for it, so the pass earns
-/// nothing. `release_cooldown_elapsed`'s doc says a persona with no anchor
-/// "has earned nothing whose settlement the exit could outrun"; this chain
-/// is the case where it has.
+/// every height) and writes no settlement row for it. No consensus rule
+/// closes this: one that refused a Release over an open draw could hold a
+/// stopped persona's bond for good. The wait is the producer's
+/// (`shekyl_archival_retention::last_passes_recorded`), and
+/// `a_release_held_for_its_last_passes_meets_the_cooldown` is the chain
+/// that producer leaves.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "fills two shards with real proofs; minutes; run by nightly.yml's chain-ingest-ignored job"]
-async fn a_release_before_its_last_passes_land_outruns_them() {
+async fn consensus_admits_a_release_that_outruns_its_last_passes() {
     let _lane = crate::test_support::lane_time!();
     let mut chain = SlashChain::open("release-over-a-pass-in-flight").await;
     let join = chain.join_two_shards().await;
-    let late = chain.release_over_a_pass_in_flight(&join).await;
-
-    let issued = chain
-        .drive
-        .scenario
-        .store()
-        .begin_read()
-        .expect("snapshot")
-        .issued_draws(SettlementEpoch::from_raw(late), EpochFloor::NONE)
-        .expect("the index reads");
+    let late = chain.hold_a_pass_in_flight(&join, LateRead::EpochEnd).await;
     assert!(
-        issued.iter().any(|draw| draw.persona == join.persona.id()
-            && draw.shard.to_raw() == join.served
-            && draw.state.passed),
-        "epoch {late}'s index holds the persona's pass, admitted after the parent the Release was judged on"
+        !last_passes_recorded(late.stopped, late.stopped, chain.schedule),
+        "the producer's wait is not over at the tip the persona stopped on"
     );
 
-    let deadline = chain.schedule.slash_deadline_height(late);
+    let release = chain.full_release(&join).await;
+    let (released, admitted) = chain
+        .drive
+        .connect_admitting(vec![release])
+        .await
+        .unwrap_or_else(|outcome| {
+            panic!("the release connects over a pass still in flight: {outcome}")
+        });
+    assert_eq!(
+        admitted.len(),
+        late.held,
+        "the release's block admits every held bundle"
+    );
+    assert!(released.judged_by.contains(&CenRow::J16), "J16 judged it");
+    let write = &released.archival.records()[0];
+    assert_eq!(write.persona(), &join.persona.id());
+    assert_eq!(write.record().bonded_total, AtomicUnits::ZERO);
+    assert!(
+        chain.pass_recorded(&join, late.epoch),
+        "epoch {}'s index holds the persona's pass, admitted after the parent the Release was judged on",
+        late.epoch
+    );
+
+    let deadline = chain.schedule.slash_deadline_height(late.epoch);
     chain
         .drive
         .advance_to(BlockHeight::from_raw(deadline + 1))
@@ -880,13 +928,98 @@ async fn a_release_before_its_last_passes_land_outruns_them() {
     let rows: Vec<_> = pass
         .settlements()
         .iter()
-        .filter(|s| s.persona == join.persona.id() && s.epoch.to_raw() == late)
+        .filter(|s| s.persona == join.persona.id() && s.epoch.to_raw() == late.epoch)
         .map(|s| (s.shard.to_raw(), s.row.outcome()))
         .collect();
     assert!(
         rows.is_empty(),
-        "the fold of epoch {late} settles nothing for the released persona, its pass included: {rows:?}"
+        "the fold of epoch {} settles nothing for the released persona, its pass included: {rows:?}",
+        late.epoch
     );
     assert!(pass.slashes().is_empty(), "and slashes nothing");
+    chain.drive.close().await;
+}
+
+/// The chain a producer that waits leaves (ruled 2026-12-23): a persona
+/// that served a read in the middle of an epoch, stopped inside `W₂` of
+/// it, and posted no Release until `L + W₂` blocks past the stop
+/// (`last_passes_recorded`, the wallet's exit-readiness check).
+///
+/// By then a block has admitted the pass. The cooldown's anchor is the
+/// epoch it was earned in, read from the same state the wait was judged
+/// on, and J16 refuses the Release: the cooldown counts the late pass.
+/// The same Release one block after the stop is the one
+/// `consensus_admits_a_release_that_outruns_its_last_passes` shows
+/// consensus admitting.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "fills two shards with real proofs; minutes; run by nightly.yml's chain-ingest-ignored job"]
+async fn a_release_held_for_its_last_passes_meets_the_cooldown() {
+    let _lane = crate::test_support::lane_time!();
+    let mut chain = SlashChain::open("release-held-for-a-pass-in-flight").await;
+    let join = chain.join_two_shards().await;
+    let late = chain.hold_a_pass_in_flight(&join, LateRead::MidEpoch).await;
+    assert!(
+        !chain.pass_recorded(&join, late.epoch),
+        "the pass is in flight when the persona stops"
+    );
+
+    // The producer waits. The next block admits the held bundles, well
+    // inside the wait.
+    let ready_from = last_passes_recorded_from(late.stopped, chain.schedule)
+        .expect("the settled schedule's reach fits");
+    let (_, admitted) = chain
+        .drive
+        .connect_admitting(Vec::new())
+        .await
+        .expect("the admitting block lands");
+    assert_eq!(admitted.len(), late.held, "every held bundle is admitted");
+    assert!(
+        chain.height() <= ready_from,
+        "the pass is recorded before the wait ends"
+    );
+    chain
+        .drive
+        .advance_to(BlockHeight::from_raw(ready_from.to_raw() + 1))
+        .await;
+    let tip = chain
+        .height()
+        .checked_sub_count(BlockCount::ONE)
+        .expect("a tip");
+    assert_eq!(tip, ready_from);
+    assert!(
+        last_passes_recorded(late.stopped, tip, chain.schedule),
+        "the wait is over at the tip the Release is built on"
+    );
+    assert!(
+        !last_passes_recorded(
+            late.stopped,
+            tip.checked_sub_count(BlockCount::ONE).expect("a parent"),
+            chain.schedule
+        ),
+        "and not a block earlier"
+    );
+    assert!(
+        chain.pass_recorded(&join, late.epoch),
+        "the state the wait ends on holds the pass"
+    );
+
+    let current = chain.schedule.epoch_at_height(chain.height().to_raw());
+    assert_eq!(
+        current, late.epoch,
+        "mid-epoch: the wait ends in the epoch the pass was earned in"
+    );
+    let release = chain.full_release(&join).await;
+    refused_at(
+        chain.drive.connect(vec![release]).await,
+        CenRow::J16,
+        at_release(0),
+    );
+    assert_ne!(
+        record_of(&chain.drive.scenario, &join.persona)
+            .await
+            .bonded_total,
+        AtomicUnits::ZERO,
+        "the bond stands: the cooldown runs from the late pass's epoch"
+    );
     chain.drive.close().await;
 }

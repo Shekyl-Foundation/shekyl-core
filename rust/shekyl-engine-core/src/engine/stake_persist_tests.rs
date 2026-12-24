@@ -425,7 +425,10 @@ fn reconcile_at_open_burns_a_retired_slot_beyond_the_lookahead() {
 #[test]
 fn a_dropped_or_retired_slot_loses_its_stop() {
     let mut st = staking(&[2, 4, 6]);
-    st.stopped_slots = [2u32, 4, 6].into_iter().collect();
+    st.stopped_slots = [2u32, 4, 6]
+        .into_iter()
+        .map(|slot| (slot, Some(BlockHeight::from_raw(90))))
+        .collect();
     let ev = evidence(100, vec![match_for(id(6), 10)]);
     let pending: std::collections::BTreeSet<u32> = [4u32].into_iter().collect();
     let retired: std::collections::BTreeSet<u32> = [4u32].into_iter().collect();
@@ -436,8 +439,10 @@ fn a_dropped_or_retired_slot_loses_its_stop() {
     assert_eq!(st.bonded_slots, vec![6], "2 is a phantom, 4 retired");
     assert_eq!(
         st.stopped_slots,
-        [6u32].into_iter().collect(),
-        "only the live slot keeps its stop"
+        [(6u32, Some(BlockHeight::from_raw(90)))]
+            .into_iter()
+            .collect(),
+        "only the live slot keeps its stop, with the tip its serving ended at"
     );
 }
 
@@ -652,7 +657,7 @@ async fn a_stop_is_on_disk_or_refused() {
             .ledger
             .staking
             .stopped_slots
-            .contains(&7),
+            .contains_key(&7),
         "a stop already made stays"
     );
 }
@@ -703,6 +708,73 @@ async fn a_stop_saved_before_a_crash_is_there_at_reopen() {
     assert_eq!(
         reopened.ledger.state_copy().ledger.staking.bonded_slots,
         vec![7]
+    );
+}
+
+/// The tip a stop's serving ended at is saved with the stop and is there at
+/// reopen; a slot that is not stopped takes none (ruled 2026-12-23). Red
+/// edit: make `record_serving_end_in` set the tip without committing, and
+/// the reopened wallet's stop has none.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stops_serving_end_tip_is_on_disk_at_reopen() {
+    let tmp = tempdir().expect("tempdir");
+    let base_path = tmp.path().join("wallet");
+    let creds = Credentials::password_only(b"correct horse battery staple");
+    let seed = fixed_seed();
+    let params = EngineCreateParams::for_test_full(&base_path, &creds, &seed);
+    let network: Network = params.network;
+    let engine = Engine::<SoloSigner>::create(params, dummy_daemon()).expect("create FULL wallet");
+    engine
+        .persist_bond_record(PSlot::from_raw(7))
+        .await
+        .expect("persist bond record");
+    assert!(
+        matches!(
+            engine
+                .ledger
+                .record_serving_end(PSlot::from_raw(7), BlockHeight::from_raw(41))
+                .await,
+            Ok(Ok(false))
+        ),
+        "a persona that is not stopped has no serving end"
+    );
+    engine
+        .persist_stop(PSlot::from_raw(7))
+        .await
+        .expect("the stop saves");
+    assert!(matches!(
+        engine
+            .ledger
+            .record_serving_end(PSlot::from_raw(7), BlockHeight::from_raw(41))
+            .await,
+        Ok(Ok(true))
+    ));
+    // A second stop of the same slot keeps the tip.
+    engine
+        .persist_stop(PSlot::from_raw(7))
+        .await
+        .expect("the stop saves again");
+    engine.release().await;
+
+    let reopened = Engine::<SoloSigner>::open_full(
+        &base_path,
+        &creds,
+        network,
+        dummy_daemon(),
+        SafetyOverrides::none(),
+    )
+    .expect("reopen FULL wallet")
+    .into_wallet();
+    assert_eq!(
+        reopened
+            .ledger
+            .serving_ends()
+            .await
+            .expect("the owner runs"),
+        [(7u32, Some(BlockHeight::from_raw(41)))]
+            .into_iter()
+            .collect(),
+        "the tip survived the crash"
     );
 }
 

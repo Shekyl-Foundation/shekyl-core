@@ -215,11 +215,27 @@
       {
         "name": "stopped_slots",
         "ty": {
-          "name": "BTreeSet<K>",
+          "name": "BTreeMap<K, V>",
           "ty": {
-            "Seq": {
-              "name": "u32",
-              "ty": "U32"
+            "Map": {
+              "key": {
+                "name": "u32",
+                "ty": "U32"
+              },
+              "val": {
+                "name": "Option<T>",
+                "ty": {
+                  "Option": {
+                    "name": "BlockHeight",
+                    "ty": {
+                      "NewtypeStruct": {
+                        "name": "u64",
+                        "ty": "U64"
+                      }
+                    }
+                  }
+                }
+              }
             }
           }
         }

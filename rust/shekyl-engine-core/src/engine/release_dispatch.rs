@@ -537,13 +537,26 @@ where
         // a wallet that does.
         let fetched = fetch_claim_source_for(release_rpc, p_canonical_id).await?;
         let at = admit_exit_record(&fetched)?;
-        let record = ReleaseRecordState::from_claim_source(&fetched)
+        // When this persona stopped answering reads, from the saved stop: the
+        // one operand of the exit's readiness that is the wallet's and not
+        // the daemon's. `None` for a persona that is not stopped, or whose
+        // tip the release leg has not read yet; readiness refuses on it.
+        let served_until = ledger
+            .serving_ends()
+            .await?
+            .get(&p_slot.index())
+            .copied()
+            .flatten();
+        let record = ReleaseRecordState::from_claim_source(&fetched, served_until)
             .ok_or(ReleaseRequestError::NoBondRecord)?;
 
         // Readiness BEFORE any curve-tree work, with consensus's own
         // predicates in consensus's own order — so a zero-balance record
         // refuses as `NothingToRelease` here rather than as a funding
-        // shortfall three stages later. The actor re-runs the same function
+        // shortfall three stages later. The wallet's own wait comes last in
+        // it: the passes the persona signed before it stopped are all
+        // recorded (`ReleaseNotReady::LastPassesInFlight`), which consensus
+        // does not ask. The actor re-runs the same function
         // on the same operands at assembly (`ensure_exit_ready` is called,
         // not restated, at both sites, so the two verdicts cannot drift).
         exit_readiness(&record, at)?;
@@ -1034,7 +1047,7 @@ mod tests {
         use shekyl_types::archival::{HoldingsDescriptor, HoldingsKind, ShardSet};
 
         let p_id = shekyl_types::PCanonicalId::from_bytes([1; 32]);
-        let record = |kind, bonded| {
+        let record = |kind, bonded, served_until| {
             let mut source = bondless_source();
             source.bond = Some(BondContext {
                 join_settlement_epoch: 0,
@@ -1048,20 +1061,36 @@ mod tests {
                 last_served: ServeAnchor::OutsideWindow,
             });
             let fetched = ClaimSourceFor::for_test(p_id, source);
-            ReleaseRecordState::from_claim_source(&fetched).expect("a bond record")
+            ReleaseRecordState::from_claim_source(&fetched, served_until).expect("a bond record")
         };
         let at = bondless_source().anchor();
 
         // The demoted tree and the fully slashed market bond: one record.
-        let slashed = record(HoldingsKind::ShardSetCompact, 0);
+        // It is the slashed exit whatever is known of when its serving
+        // ended: nothing is released, so no pass is outrun.
+        let slashed = record(HoldingsKind::ShardSetCompact, 0, None);
         assert!(matches!(
             exit_readiness(&slashed, at),
             Err(ReleaseRequestError::FullySlashed { at: named }) if named == at
         ));
 
         // A bond left is never the slashed exit: with no pass in the
-        // cooldown's window it is ready to release.
-        let bonded = record(HoldingsKind::CompleteTree, 1);
+        // cooldown's window, and its last passes all recorded, it is ready
+        // to release.
+        let long_stopped = shekyl_archival_retention::last_passes_recorded_from(
+            shekyl_types::BlockHeight::from_raw(0),
+            shekyl_archival_retention::SettlementSchedule::effective(),
+        )
+        .expect("the shipped reach fits");
+        assert!(
+            long_stopped <= at.height,
+            "the fixture reads past the reach"
+        );
+        let bonded = record(
+            HoldingsKind::CompleteTree,
+            1,
+            Some(shekyl_types::BlockHeight::from_raw(0)),
+        );
         assert!(matches!(exit_readiness(&bonded, at), Ok(())));
     }
 

@@ -180,7 +180,12 @@ use crate::{
 /// (`LEDGER_BLOCK_VERSION` 16), so a fresh wallet scans genesis. A
 /// version-29 wallet file is refused and restored from its seed;
 /// pre-genesis does not migrate it.
-pub const WALLET_LEDGER_FORMAT_VERSION: u32 = 30;
+///
+/// `31` (2026-12-23): each stopped slot of the staking block carries the
+/// tip its serving ended at (`STAKING_BLOCK_VERSION` 4), which the exit
+/// waits `L + W₂` blocks past. A version-30 wallet file is refused and
+/// restored from its seed; pre-genesis does not migrate it.
+pub const WALLET_LEDGER_FORMAT_VERSION: u32 = 31;
 
 /// The `.wallet`-side ledger bundle: the six typed blocks + a
 /// bundle-level `format_version`.
