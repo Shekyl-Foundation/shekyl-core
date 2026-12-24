@@ -256,10 +256,11 @@ impl Port {
             },
         );
         for blob in blobs {
-            let relayed: TxBlob = blob.clone().into();
+            let relayed: TxBlob = blob.into();
+            let lent = Arc::clone(&relayed);
             let state = Arc::clone(&state);
             door.offer(
-                blob,
+                &lent,
                 arrival,
                 Box::new(move |admit| lock(&state).answered(admit, relayed)),
             );

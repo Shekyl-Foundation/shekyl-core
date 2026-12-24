@@ -201,15 +201,15 @@ impl Drop for FakeSession {
 }
 
 impl SessionPool for FakeSession {
-    fn offer(&self, blob: Vec<u8>, arrival: Arrival, answered: Answered) {
+    fn offer(&self, blob: &[u8], arrival: Arrival, answered: Answered) {
         let mut deferred = self.pool.deferred.lock().expect("deferred");
         if let Some(waiting) = deferred.as_mut() {
-            self.pool.record(Asked::Admit(blob.clone(), arrival));
-            waiting.push((blob, answered));
+            self.pool.record(Asked::Admit(blob.to_vec(), arrival));
+            waiting.push((blob.to_vec(), answered));
             return;
         }
         drop(deferred);
-        answered(self.pool.offer(&blob, arrival));
+        answered(self.pool.offer(blob, arrival));
     }
 }
 

@@ -3211,9 +3211,9 @@ as the key that finds its source (32 bytes and the source, 17), about
 The bytes a waiting stem names are the zone's held row for it
 (`Held::blob`). That is the relay's own copy, one allocation a
 transaction, shared by handle inside the relay (the row, the stem work,
-the lane's notice). It is not the pool's allocation: the owner copies
-each admitted transaction when it hands the pool its bytes
-(`owner/port.rs`, `RelayHandle::relay_local`). A held row exists for
+the lane's notice). It is the only copy of the bytes this node holds:
+the pool is lent them, parses them, and keeps the parsed transaction
+and no bytes (`SessionPool::offer`). A held row exists for
 every stem the node relays, whether it waits or was sent, until it
 fluffs or leaves the pool.
 
@@ -3227,8 +3227,9 @@ only while the pool holds it (every pool departure releases the row,
 (`shekyl_mempool::Limits::of_block_limit`): at most 400 MB at the
 maximum block weight (4 000 000), and 30 307 transactions
 (`MAX_POOL_TXS`), which is fewer than the two lanes' totals together
-(42 050). The relay's copy at most doubles the bytes the pool already
-admitted. A lane also holds one encoded notice, the one in flight: at
+(42 050). The relay's bytes are held beside the pool's parsed
+transactions, so the two together are at most about twice the pool's
+limit. A lane also holds one encoded notice, the one in flight: at
 most the stem notice's cap, twice a node. The carrier keeps no backlog
 of its own.
 
