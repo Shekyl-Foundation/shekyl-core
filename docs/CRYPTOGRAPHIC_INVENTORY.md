@@ -467,15 +467,18 @@ CRQC-credibility reassessment moves the harvest-now horizon inside the
 chain's expected privacy lifetime, which would make the retroactive
 linkability row above the binding constraint rather than a residual.
 
-**The per-output key is not the recipient's alone (found 2026-12-24;
-[`PQ_OUTPUT_KEY_CUSTODY.md`](design/PQ_OUTPUT_KEY_CUSTODY.md), `OKC-Q1`
-open).** Each output's hybrid signing key (`ml_dsa_seed` and
+**The per-output key is not the recipient's alone (found 2026-12-23;
+[`PQ_OUTPUT_KEY_CUSTODY.md`](design/PQ_OUTPUT_KEY_CUSTODY.md); `OKC-Q1`
+ruled 2026-12-23 for a recipient-held anchor in the record, not yet
+built).** Each output's hybrid signing key (`ml_dsa_seed` and
 `ed25519_pqc_seed`) and the blinds of its `0x07` entry are HKDF outputs
 of the KEM shared secret `combined_ss` and of nothing else. Whoever
 holds `combined_ss` holds the key: the recipient, the output's creator,
 anyone shown an outbound proof of the transaction, every holder of a
-multisig intent, everyone for a genesis output, and a holder of the view
-secrets (`OKC-F2`). Two consequences:
+multisig intent, everyone for a genesis output, a holder of the view
+secrets, and the builder of a block template, which draws the coinbase's
+transaction key and so holds the shared secrets of the miners it pays
+(`OKC-F2`). Two consequences:
 
 - **The hybrid co-signature guards a spend against a forger who holds
   no shared secret.** It does not tell the recipient from the creator.
@@ -490,8 +493,9 @@ secrets (`OKC-F2`). Two consequences:
   paid to it, already on chain or not: the amount, the fact of payment
   and the per-output key. With `b` read from the address's spend key it
   can also make a live v3 spend of any such output. Until the fix of
-  that document's §8.4 (`OKC-Q2`), the hybrid adds no post-quantum
-  protection for an address that is public.
+  that document's §8.4 (`OKC-Q2`, ruled 2026-12-23, in its own pull
+  request), the hybrid adds no post-quantum protection for an address
+  that is public.
 
 ---
 

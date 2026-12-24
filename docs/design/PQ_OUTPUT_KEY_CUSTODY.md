@@ -1,10 +1,11 @@
 # Post-quantum output keys: who else can derive them
 
-**Status:** OPEN, Round 0 (posed 2026-12-24). A design round with one
-question for Rick, `OKC-Q1` (§3), and a second that the round found,
-`OKC-Q2` (§8.4). Nothing is ruled and nothing is built. §9 is this
-round's recommendation, not a ruling. Both rulings are owed before
-genesis: neither reaches an output that already exists (`OKC-F7`).
+**Status:** OPEN — Round 0 **RULED by Rick, 2026-12-23** (§9); Round 1
+is next. `OKC-Q1`: direction (a), with the record binding the amount
+and the anchor committing to two dedicated claim keys. `OKC-Q2`: yes,
+in its own pull request, landing first. Nothing of (a) is built. Both
+land before genesis: neither reaches an output that already exists
+(`OKC-F7`).
 
 **Ground:** every code anchor below was read at `dev` `27eca1d13c`.
 Where the brief that opened this round and the code disagree, the code
@@ -159,7 +160,7 @@ being on chain against that. Searched for the derivation's label and
 function name: that document, the decision log, `AUDIT_SCOPE.md`,
 `PQC_MULTISIG.md` and the changelog.
 
-### `OKC-F6` — the record binds no amount
+### `OKC-F6` — the record binds no amount (RULED 2026-12-23: the `-v2` record binds it)
 
 Adjacent, and raised because the same clock freezes it. The record is
 `cSHAKE256("shekyl/pqc-leaf-record-v1", pk ‖ r_h)`
@@ -174,6 +175,11 @@ So a transparent claim made after a break has no post-quantum binding
 for how much it claims. `PL-D5`'s own design round owns the answer. It
 is raised here because one answer, the amount inside the record's hash,
 has to be in the record when the output is created.
+
+**Ruled (Rick, 2026-12-23):** the record binds the amount (§5.1).
+"Pedersen binding falls with DL, so without this a post-break claim can
+claim any amount." Round 1 still asks whether anything else a claim
+must assert is bound only classically: lock terms, the output's kind.
 
 ### `OKC-F7` — what freezes, and when
 
@@ -210,7 +216,7 @@ output made before that exists stays as `OKC-F4` leaves it.
 
 ---
 
-## 3. The question — `OKC-Q1`
+## 3. The question — `OKC-Q1` (RULED 2026-12-23: yes, by direction (a))
 
 Every party in `OKC-F2` can derive a v3 output's post-quantum key, and
 after a classical break so can anyone who knows the recipient's address.
@@ -218,7 +224,7 @@ Once that key alone decides, at a `PL-D5` claim or under a lattice-only
 rule, each of them can take the output.
 
 **Must a v3 output carry, from its creation, something that only its
-recipient can open?**
+recipient can open?** Ruled yes (Rick, 2026-12-23), by direction (a).
 
 If yes, the recipient has to publish something first, and the only
 place is the address. If no, `PL-D5` and V4 must be written knowing
@@ -247,21 +253,24 @@ party who knows the owner's address rebuilds it all the same
 
 ---
 
-## 5. Direction (a) — the record also binds an account key of the recipient's
+## 5. Direction (a) — the record also binds an account key of the recipient's (RULED 2026-12-23: this direction)
 
 ### 5.1 The construction
 
-- **The account key.** One ML-DSA-65 key for each account, generated
-  from the master seed under its own label and scoped by network, the
-  way the message-signing key is
-  (`rust/shekyl-crypto-pq/src/message_signing.rs:278-308`). It belongs
-  to the spend tier: scanning never needs it, and no view-secret holder
-  or staking service is handed it.
-- **The anchor.** `a = cSHAKE256("shekyl/claim-anchor-v1", account_pk)`,
+- **The claim keys.** Two dedicated keys for each account, an
+  ML-DSA-65 key and an SLH-DSA key, each generated from the master seed
+  under its own label and scoped by network, the way the
+  message-signing key is
+  (`rust/shekyl-crypto-pq/src/message_signing.rs:278-308`). They are
+  not the address's existing SLH-DSA key (§8.1). They belong to the
+  spend tier: scanning never needs them, and no view-secret holder or
+  staking service is handed them.
+- **The anchor.**
+  `a = cSHAKE256("shekyl/claim-anchor-v1", ml_dsa_pk ‖ slh_dsa_pk)`,
   32 bytes. The address carries `a`.
 - **The record.** The creator reads `a` from the address and writes
 
-      record = cSHAKE256("shekyl/pqc-leaf-record-v2", pk ‖ a ‖ r_h)
+      record = cSHAKE256("shekyl/pqc-leaf-record-v2", pk ‖ a ‖ amount ‖ r_h)
 
   in place of today's hash over `pk ‖ r_h`. The entry stays 64 bytes.
   A changed preimage is a new domain string (rule 30).
@@ -271,18 +280,22 @@ party who knows the owner's address rebuilds it all the same
   (`rust/shekyl-engine-state/src/transfer.rs:198-224`). This check is
   what makes the binding sound against a creator who writes someone
   else's anchor: the wallet never counts such an output as received.
-- **The claim**, when V4 designs it: reveal `pk`, `r_h` and the account
-  key; check the key against `a` and the record against all three;
-  require a signature under `pk` and one under the account key.
+- **The claim**, when V4 designs it: reveal `pk`, `r_h`, the amount and
+  the claim keys; check the keys against `a` and the record against
+  all of them; require a signature under `pk` and under the claim key
+  or keys V4 chooses.
 
 **Proposed strings, not registered.** The registry lists strings that
-exist in code, so these enter it with the code that uses them:
+exist in code, so these enter it with the code that uses them. Round 1
+pins them, the SLH-DSA parameter set and the amount's encoding in the
+record.
 
 | String | Job |
 | --- | --- |
-| `shekyl/claim-key-ml-dsa-65-v1` | HKDF info for the account key's 32-byte seed, under the master-derive salt the message-signing key uses |
+| `shekyl/claim-key-ml-dsa-65-v1` | HKDF info for the ML-DSA claim key's seed, under the master-derive salt the message-signing key uses |
+| `shekyl/claim-key-slh-dsa-v1` | HKDF info for the SLH-DSA claim key's seed, same salt |
 | `shekyl/claim-anchor-v1` | cSHAKE256 customization of the anchor |
-| `shekyl/pqc-leaf-record-v2` | cSHAKE256 customization of the record over `pk ‖ a ‖ r_h`, replacing `-v1` |
+| `shekyl/pqc-leaf-record-v2` | cSHAKE256 customization of the record over `pk ‖ a ‖ amount ‖ r_h`, replacing `-v1` |
 
 ### 5.2 Wargame
 
@@ -298,10 +311,10 @@ claims alone. V4 designs that switch (`docs/FOLLOWUPS.md`, V4).
 | --- | --- | --- |
 | A holder of `combined_ss`, before a break | Recognise the spend, as today | The privacy half. (a) does not close it |
 | The same holder, after a break, while the chain still accepts v3 spends | Read `b` from `B` and spend the output live | The output. (a) does not reach this; the break switch does |
-| The same holder, at a claim, before or after a break | Open the record. It cannot sign under the account key | Nothing |
-| A third party after a break, knowing the address | Rebuild `combined_ss` (`OKC-F5`); it lacks the account key, so it cannot claim | Nothing at a claim. Until §8.4's fix it reads amounts and who was paid, and while v3 spends are accepted it can spend live (`OKC-F5`) |
+| The same holder, at a claim, before or after a break | Open the record. It cannot sign under a claim key | Nothing |
+| A third party after a break, knowing the address | Rebuild `combined_ss` (`OKC-F5`); it lacks the claim keys, so it cannot claim | Nothing at a claim. Until §8.4's fix it reads amounts and who was paid, and while v3 spends are accepted it can spend live (`OKC-F5`) |
 | A creator who writes its own anchor into the record | Claim that output later | Nothing the recipient counted: the wallet marked it `UNSPENDABLE` at scan |
-| An observer of claims | See the account key at each claim | Every claim by one account links to the others and to the account's address |
+| An observer of claims | See the claim keys at each claim | Every claim by one account links to the others and to the account's address |
 
 ### 5.3 What a claim reveals and links, and when
 
@@ -310,7 +323,7 @@ Before any claim: nothing new. The anchor sits inside a hash under
 could test an anchor against the record, and it already knows whom it
 paid.
 
-At a claim: the account key, so all of one account's claims link, and
+At a claim: the claim keys, so all of one account's claims link, and
 they link to its address. That is the linkage
 [`FCMP_SPEND_LINKABILITY.md`](FCMP_SPEND_LINKABILITY.md) §7.2 rejected
 for live spends, here confined to claims.
@@ -318,7 +331,7 @@ for live spends, here confined to claims.
 V4 can avoid it. The record is a hash commitment, so a claim can prove
 "the record opens to a key I can sign under, and that key hashes to the
 anchor inside it" in a post-quantum zero-knowledge proof without showing
-the account key. Whether that proof is worth building is V4's decision.
+the claim keys. Whether that proof is worth building is V4's decision.
 Genesis only has to put the anchor in the record.
 
 ### 5.4 Cost and frozen formats
@@ -328,7 +341,7 @@ Genesis only has to put the anchor in the record.
 | Address (rule 65) | One 32-byte field in the classical segment: 129 to 161 bytes in the payable form, 113 to 145 in the display form, about 51 more characters. No new HRP |
 | Address version | A ruling: add the field in place at `0x01`, as `msg_sign_pk` was added before any deployment beyond the test estate (`address.rs:71-79`), or bump the version byte |
 | Per output on the wire | None. The entry stays 64 bytes |
-| Per claim | One ML-DSA-65 key (1,952 bytes) and one signature (3,309 bytes) more than `PL-D5` as named |
+| Per claim | Both claim keys, and a signature under whichever V4 requires: 1,952 and 3,309 bytes for ML-DSA-65; 16,224 bytes for an SLH-DSA-192s signature |
 | Live circuit and consensus rules | None. The leaf holds the entry's point half, which does not change; nothing live reads the record |
 | Sender | The record takes the anchor; the output builder and its callers take one more recipient field (`rust/shekyl-tx-builder/src/outputs.rs:128-133`) |
 | Outbound proof | Its verifier must check the entry against the recipient's anchor, or a payer can prove a payment the recipient's wallet refuses |
@@ -356,27 +369,28 @@ Genesis only has to put the anchor in the record.
 The standing rulings it meets:
 
 1. [`WALLET_MESSAGE_SIGNING.md`](WALLET_MESSAGE_SIGNING.md) records that
-   "the wallet holds no wallet-level ML-DSA identity". (a) creates one.
-   It signs nothing until a claim exists, so no live surface gains a
-   lattice-only dependency.
+   "the wallet holds no wallet-level ML-DSA identity". (a) creates one,
+   and a second SLH-DSA key beside the message-signing key. They sign
+   nothing until a claim exists, so no live surface gains a new
+   dependency.
 2. [`FCMP_SPEND_LINKABILITY.md`](FCMP_SPEND_LINKABILITY.md) §7.2 rejects
    account-level keys because a reveal links the owner's spends. Under
    (a) the reveal happens only at a claim (§5.3).
 3. The message-signing preimage binds the classical segment's exact
    bytes, so its vectors move with the address.
 
-### 5.6 A variant: what the 32 bytes commit to
+### 5.6 What the 32 bytes commit to (RULED 2026-12-23: two keys)
 
-The anchor is a hash, so it can commit to more than one key at no cost
-on the wire: `a = cSHAKE256(…, ml_dsa_pk ‖ slh_dsa_pk)`, with a
-hash-based claim key beside the lattice one. V4 would then choose which
-must sign. That keeps a claim possible if ML-DSA is the thing that
-fails. Its cost is a second derivation with vectors now, and a 16,224-byte
-signature at any claim that uses it.
+The anchor is a hash, so it commits to more than one key at no cost on
+the wire. It commits to two: an ML-DSA-65 claim key and an SLH-DSA
+claim key (§5.1). V4 chooses which must sign. That keeps a claim
+possible if ML-DSA is the thing that fails. Its cost is a second
+derivation with vectors, and a 16,224-byte signature at any claim that
+uses the SLH-DSA-192s key.
 
 ---
 
-## 6. Direction (b) — a lattice signature with recipient-side key derivation
+## 6. Direction (b) — a lattice signature with recipient-side key derivation (REJECTED for v3)
 
 The recipient publishes one long-term key; a sender derives a fresh
 one-time public key from it that nobody can link to it; only the
@@ -447,7 +461,7 @@ spend carries a 2.08 kB one-time key and a 2.54 to 6.40 kB signature.
 The address, the `pqc_auth` scheme, the leaf's key scalar and every
 vector that pins them would freeze on it.
 
-**Disposition proposed: REJECTED for v3 (rule 21).** *Reopening
+**Disposition: REJECTED for v3 (rule 21), by `OKC-Q1`'s ruling for (a).** *Reopening
 criteria:* a signature scheme with recipient-side key derivation,
 proved against a sender who chooses the one-time key, is standardised
 or reaches the final round of a standards process. *Re-evaluation
@@ -463,10 +477,12 @@ key.
 
 ---
 
-## 7. Direction (c) — accept the residual
+## 7. Direction (c) — accept the residual (NOT TAKEN, 2026-12-23)
 
-Nothing changes at genesis. What V4 and `PL-D5` must then assume about
-every v3 output, in full:
+`OKC-Q1` was ruled for (a). This section is what V4 and `PL-D5` would
+have had to assume about every v3 output had nothing changed at
+genesis, and it still describes any output created before (a) is
+built:
 
 1. **The post-quantum key proves no ownership.** Every holder in
    `OKC-F2` can open the record and sign. After a classical break, so
@@ -503,7 +519,7 @@ knows an address. The holders in `OKC-F2` remain.
 
 ## 8. Outside the three
 
-### 8.1 Bind the key the address already carries
+### 8.1 Bind the key the address already carries (REJECTED, ruled 2026-12-23)
 
 A single-signature address already holds a post-quantum signing key
 that only the recipient has: the 48-byte SLH-DSA-192s `msg_sign_pk`
@@ -521,7 +537,8 @@ require its signature.
   16,224-byte signature. A key that signs arbitrary messages every day
   would also be the key that moves funds.
 
-Not recommended. §5.6 gets the hash-based hedge without the reuse.
+Rejected (Rick, 2026-12-23). §5.6 gets the hash-based hedge with a
+dedicated key and without the reuse.
 
 ### 8.2 Prove the decapsulation at V4
 
@@ -538,7 +555,7 @@ exist. And ML-KEM's binding of a shared secret to a key holds for
 honestly generated keys only (Cremers, Dax, Medinger, "Keeping Up with
 the KEMs", ePrint 2023/1933, *read*; Schmieg, "Unbindable Kemmy
 Schmidt", ePrint 2024/523, *read*), which is not the
-assumption to hang ownership on. Not recommended.
+assumption to hang ownership on. Not taken.
 
 ### 8.3 Sweep to self
 
@@ -546,9 +563,9 @@ A wallet could re-send every received output to itself, so that it is
 the creator. This is (c) with a habit. It costs a transaction per
 receipt, it ties the timing of the sweep to the receipt, and it does
 nothing for the wallet that is closed (§7, item 7) or against a third
-party who knows the address (`OKC-F5`). Not recommended.
+party who knows the address (`OKC-F5`). Not taken.
 
-### 8.4 `OKC-Q2` — `OKC-F5`'s fix, whatever `OKC-Q1` rules
+### 8.4 `OKC-Q2` — `OKC-F5`'s fix (RULED 2026-12-23: yes, its own pull request, landing first)
 
 **Should the encapsulation stop taking the transaction key's scalar?**
 
@@ -569,47 +586,63 @@ seed is behind a hash.
   do.
 - Like the record, it reaches only outputs created after it lands.
 
-This is a change to a pinned derivation and belongs in its own pull
-request with its own vectors. It is proposed here and is not ruled. It
-is a separate ruling from `OKC-Q1`: a ruling on one does not close the
-other.
+**Ruled (Rick, 2026-12-23).** A transaction draws a 32-byte seed; `r`
+and the KEM root are separately labelled HKDF outputs of it. The wallet
+stores the seed where it stores `r`. `TxKey::from_intent_seed` and the
+genesis path go through the same split. The outbound proof discloses
+the seed, under a new domain string so that a proof in the old format
+cannot be read as one in the new; the verifier derives `r`, checks it
+against `R` and re-derives as now. The KEM derivation gets new vectors.
+When it lands, [`CRYPTOGRAPHIC_INVENTORY.md`](../CRYPTOGRAPHIC_INVENTORY.md)
+§4's "does not fall with DL" is corrected.
 
 ---
 
-## 9. Recommendation
+## 9. Rulings (Rick, 2026-12-23), and what Round 1 settles
 
-**Yes to `OKC-Q1`, by direction (a). Yes to `OKC-Q2`, in its own
-change before genesis.**
+**`OKC-Q2`: yes, now, in its own pull request, landing first** (§8.4).
 
-- (b) has nothing to build with.
-- (c) leaves the one post-quantum path a v3 output has open to its
-  payer, to anyone shown a payment proof and, until §8.4, to anyone who
-  knows the address. That is not a residual the V4 design can absorb.
-- (a) closes theft for every holder in `OKC-F2` and for `OKC-F5`'s
-  third party, at 32 bytes in the address and no bytes on chain, with
-  no change to a live rule or the circuit. Its costs are a second
-  address layout change before genesis and a linkage that appears only
-  at a claim and that V4 can remove.
-- (a) covers claims only (§5.2). After a break a v3 live spend stays
-  open to an output's creator, so V4 owes the switch that stops v3
-  spends and takes claims alone.
-- (a) does not close the privacy half. A holder of `combined_ss` still
-  recognises the spend. That stays in
-  [`FCMP_SPEND_LINKABILITY.md`](FCMP_SPEND_LINKABILITY.md) §13. Its
-  reopener there names (b)'s kind of scheme, and §6's wargame shows
-  that such a scheme does not close it alone: the sender would still
-  know the key the spend reveals.
+**`OKC-Q1`: direction (a).** Two questions are decided with it:
 
-If (a) is ruled, Round 1 settles: the version byte (§5.4); whether the
-anchor commits to one key or two (§5.6); the multisig group anchor
-(§5.5); and whether the record also takes the amount (`OKC-F6`).
+1. **The record binds the amount:**
+   `cSHAKE256("shekyl/pqc-leaf-record-v2", pk ‖ a ‖ amount ‖ r_h)`
+   (`OKC-F6`).
+2. **The anchor commits to two dedicated claim keys** from the master
+   seed, spend tier: ML-DSA-65 and SLH-DSA (§5.6). Not the address's
+   existing SLH-DSA key; §8.1 stays rejected.
+
+**(a) covers claims only** (§5.2). After a break a v3 live spend stays
+open to an output's creator, so V4 owes the switch that stops v3 spends
+and takes claims alone (`docs/FOLLOWUPS.md`, V4).
+
+**(a) does not close the privacy half.** A holder of `combined_ss`
+still recognises the spend. That stays in
+[`FCMP_SPEND_LINKABILITY.md`](FCMP_SPEND_LINKABILITY.md) §13. Its
+reopener there names (b)'s kind of scheme, and §6's wargame shows that
+such a scheme does not close it alone: the sender would still know the
+key the spend reveals.
+
+**Round 1 settles:**
+
+- the version byte, or the field added in place; the length change
+  already makes an old address fail to parse (§5.4);
+- the multisig group anchor (§5.5);
+- the persona's and the staking service's exit anchors (§5.5);
+- the outbound proof checking the anchor (§5.4);
+- the claim keys' storage, in memory and at rest;
+- whether anything else a claim must assert is bound only classically:
+  lock terms, the output's kind (`OKC-F6`).
+
+**Order:** `OKC-Q2`'s pull request; then this document's, with these
+rulings; then Round 1; then the build. All before genesis.
 
 ---
 
 ## 10. Forward actions
 
-Statements elsewhere that this round's findings touch. None is edited
-here except where the last column says so.
+Statements elsewhere that this round's findings touch, and whether
+this document's pull request edits them. The inventory's "does not
+fall with DL" is corrected by `OKC-Q2`'s pull request.
 
 | Where | What it says | What it owes | In this change |
 | --- | --- | --- | --- |
@@ -618,9 +651,9 @@ here except where the last column says so.
 | `docs/FOLLOWUPS.md`, V4 | The lattice-only spend row | A row for what V4 must assume or require of v3 outputs | Yes |
 | `docs/FOLLOWUPS.md`, the 1-of-N multisig row | Blocker: "the sender-known-seed round in core" | The round's name | Yes |
 | [`CRYPTOGRAPHIC_INVENTORY.md`](../CRYPTOGRAPHIC_INVENTORY.md) | The per-output key's derivation; §4's "does not fall with DL" | Who else can derive the key; the bound on §4's claim | Yes |
-| [`PQC_MULTISIG.md`](../PQC_MULTISIG.md), "Posture first" | "Threshold authorization is quantum-resistant today"; "M × ML-DSA still authorizes the spend" | True of a forger who holds no shared secret; not of the output's builder | With `OKC-Q1`'s ruling |
-| `rust/shekyl-genesis-tool/src/txkey.rs:40-48` | "the key cannot spend" | True of the live spend; a claim on the per-output key alone would be open to everyone | With `OKC-Q1`'s ruling |
-| [`STAKING_SERVICE.md`](STAKING_SERVICE.md) §7 | The service holds the release's transaction key | Under (a) the handoff carries the exit keys' anchor; §7's hash binds the same 64-byte entry either way | With `OKC-Q1`'s ruling |
+| [`PQC_MULTISIG.md`](../PQC_MULTISIG.md), "Posture first" | "Threshold authorization is quantum-resistant today"; "M × ML-DSA still authorizes the spend" | True of a forger who holds no shared secret; not of the output's builder | Yes |
+| `rust/shekyl-genesis-tool/src/txkey.rs:40-48` | "the key cannot spend" | True of the live spend; a claim on the per-output key alone would be open to everyone | Yes |
+| [`STAKING_SERVICE.md`](STAKING_SERVICE.md) §7 | The service holds the release's transaction key | Under (a) the handoff carries the exit keys' anchor; §7's hash binds the same 64-byte entry either way | Yes |
 
 ---
 
@@ -637,8 +670,8 @@ record, a tampered point and an absent entry
 not exist, so one account has one address and an anchor adds no linkage
 between addresses.
 
-Not examined: the wallet's handling of the account key in memory and at
-rest, which is Round 1's if (a) is ruled; a dealer-run multisig's trust
+Not examined: the wallet's handling of the claim keys in memory and at
+rest, which is Round 1's; a dealer-run multisig's trust
 in its dealer, which this round does not change; whether `PL-D5` needs
 more than the amount to be bound (`OKC-F6` names the amount only); the
 literature rows marked *snippet*, which were not opened.

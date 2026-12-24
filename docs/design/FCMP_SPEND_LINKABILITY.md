@@ -746,11 +746,13 @@ well, but that proves nothing a discrete-log adversary could not also
 prove). Under `PL-D4` the leaf's own hash commitment serves the same role.
 **Disposition:** RESERVED (rule 23) — named so
 every candidate is checked against R4, **no code symbol, no wire tag**.
-**As named, `PL-D5` does not prove ownership (found 2026-12-24,
+**As named, `PL-D5` does not prove ownership (found 2026-12-23,
 `OKC-F4`):** `pk` and `r_h` derive from `combined_ss`, which the
 output's creator and others hold, so each of them can make this claim
-(§13; [`PQ_OUTPUT_KEY_CUSTODY.md`](PQ_OUTPUT_KEY_CUSTODY.md), `OKC-Q1`
-open). It also binds no amount (`OKC-F6`).
+(§13). Ruled 2026-12-23
+([`PQ_OUTPUT_KEY_CUSTODY.md`](PQ_OUTPUT_KEY_CUSTODY.md), `OKC-Q1`): a
+`-v2` record binds an anchor of recipient-held claim keys and the
+amount, and a claim must also sign under a claim key.
 **Reopening criteria.** The V4 transition design, or a ruling that a bridge
 is wanted before the §6.5 leg lands. **Re-evaluation shape.** That round.
 
@@ -1088,19 +1090,20 @@ derivation (the recipient contributes entropy the sender never sees), or a
 recipient-contributed key-custody round; either is a `PL-D4`-class round
 of its own.
 
-**The sender residual has a theft half (found 2026-12-24, `OKC-F4`; open
-as `OKC-Q1`).** The paragraph above records what the creator can see.
+**The sender residual has a theft half (found 2026-12-23, `OKC-F4`;
+`OKC-Q1` ruled 2026-12-23).** The paragraph above records what the creator can see.
 It can also sign: the per-output key and `r_h` are functions of
 `combined_ss` alone, so wherever that key alone decides — the `PL-D5`
 claim of §7.5, or a lattice-only spend rule — the creator can take the
 output, and so can every other holder of `combined_ss`
 ([`PQ_OUTPUT_KEY_CUSTODY.md`](PQ_OUTPUT_KEY_CUSTODY.md) `OKC-F2`,
 `OKC-F5`). The v3 spend is not affected: it needs the recipient's spend
-key. **Reopener:** `OKC-Q1`'s ruling. If it binds a recipient-held key
-into the record, this half closes for outputs created after that lands
-and the privacy half above stays. If it accepts the residual, the V4
-transition's design round reopens it, and that round may not let a v3
-output's per-output key decide by itself. That round also found that
+key. **Ruled:** the record binds an anchor of recipient-held claim keys,
+so this half closes at a claim for outputs created after that is built,
+and the privacy half above stays. **Reopener:** the V4 transition's
+design round, which owes the rule that a claim requires a claim key's
+signature and the switch that stops v3 spends after a break; it may not
+let a v3 output's per-output key decide by itself. That round also found that
 the privacy half's reopener above does not close it alone: a sender
 who derives the one-time public key still knows the key the spend
 reveals (`PQ_OUTPUT_KEY_CUSTODY.md` §6).
