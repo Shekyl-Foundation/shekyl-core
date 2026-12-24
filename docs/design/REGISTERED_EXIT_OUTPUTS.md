@@ -96,10 +96,10 @@ small chain, the producer plan, the bond-post vector and the bench
 corpora are in-tree and regenerate in the PR. The shard-fill chain holds
 no join (`plans/shard-fill.toml`) and parses unchanged; whether the
 schema bump moves the store digest its trace carries is checked in the
-build. Crypto Audit's #2031 (the transaction key from a seed) re-forges
-every chain too, so the two PRs agree an order with that lane and the
-chain forge lane, and the chains are forged at most twice, once if a
-branch holds both.
+build. Crypto Audit's #2031 (the transaction key from a seed) lands
+first of the OKC work and moves every network's genesis. So this PR's
+chains are forged on #2031's genesis, after #2031's own re-forge, and
+are forged once.
 
 **REO-D6: a release key is used once.** The release key and the exit
 destination are per slot (`derive_release_tx_key_seed(master_seed, net,
