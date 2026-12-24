@@ -13,20 +13,20 @@ repository.workspace = true
 description = "The Unix socket only its account can reach: the directory check, the stale-socket check and the bind every Shekyl listener shares"
 publish = false
 
-# Small on purpose (Rick, 2026-12-23, SERVE_TARGET_SOCKET.md `SH-Q5`): a
-# listener that is not an RPC, the serving host's among them, binds here
-# without taking the RPC transport's client stack.
+# Small on purpose: a listener that is not an RPC binds here. The serving
+# host is that listener. Its bind is not built yet. When it lands, it binds
+# here, and the RPC transport's client stack stays out of its graph.
 [target.'cfg(unix)'.dependencies]
 # The directory's fact (`account_alone`) and this account's id.
 shekyl-os-account = { path = "../shekyl-os-account" }
 # The bind holds the socket directory and works from that descriptor:
-# `statat` and `unlinkat` for the replace decision, `fchmod` for the mode.
+# `statat` and `unlinkat` for the replace decision, `chmodat` for the mode
+# on the directory entry a connect checks.
 rustix = { version = "1", features = ["fs"] }
-# Bind, narrow to 0600, then listen, which tokio's and std's one-call bind
-# cannot order, and the replace decision's bounded probe, without unsafe
-# code. Close-on-exec before the bind (atomic at creation on Linux and
-# FreeBSD, just after it on macOS).
-socket2 = { version = "0.6", features = ["all"] }
+# The bind's order, which tokio's and std's one-call bind cannot give:
+# create (close-on-exec from `Socket::new`), bind, then listen, and the
+# replace decision's bounded connect.
+socket2 = { version = "0.6" }
 # `OwnerOnlyListener::into_tokio`.
 tokio = { version = "1", default-features = false, features = ["net"] }
 

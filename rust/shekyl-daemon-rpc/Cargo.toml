@@ -14,9 +14,6 @@ name = "shekyl_daemon_rpc"
 crate-type = ["lib"]
 
 [dependencies]
-# The Unix socket only its account can reach (`bind_owner_only_socket`).
-# Empty on Windows.
-shekyl-owner-socket = { path = "../shekyl-owner-socket" }
 # The network id a submission's signatures are judged under
 # (NETWORK_IDENTITY.md NI-Q4).
 shekyl-network = { path = "../shekyl-network" }
@@ -129,6 +126,11 @@ shekyl-store-image = { path = "../shekyl-store-image" }
 # The channel's files are this account's alone, written and checked by the
 # rule the tunnel's and a remote CLI's keys follow too (`private_file`).
 shekyl-os-account = { path = "../shekyl-os-account" }
+
+# The socket only this account can reach (`bind_owner_only_socket`): the
+# owner socket and the console leg.
+[target.'cfg(unix)'.dependencies]
+shekyl-owner-socket = { path = "../shekyl-owner-socket" }
 
 [target.'cfg(windows)'.dependencies]
 # The owner's pipe, its rendezvous directory and file, and the start-up

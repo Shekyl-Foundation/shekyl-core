@@ -17,9 +17,6 @@ name = "shekyl-rpc-tunnel"
 path = "src/main.rs"
 
 [dependencies]
-# The Unix socket only its account can reach (`bind_owner_only_socket`).
-# Empty on Windows.
-shekyl-owner-socket = { path = "../shekyl-owner-socket" }
 # The option table, its readers and the typed diagnostic (IG-9, IG-11),
 # and the daemon's resolution and logging section, so a row shared with the
 # daemon means the same thing here.
@@ -43,6 +40,10 @@ http-body-util = { version = "0.1", default-features = false }
 tracing = "0.1"
 # A fingerprint as the enrollment command prints it.
 hex = "0.4"
+
+# The socket only this account can reach (`bind_owner_only_socket`).
+[target.'cfg(unix)'.dependencies]
+shekyl-owner-socket = { path = "../shekyl-owner-socket" }
 
 # The tunnel as a Windows service (RT-W14 D7): the service manager's
 # dispatcher, the pipe its listed accounts open, and what its installer and

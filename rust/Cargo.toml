@@ -520,8 +520,9 @@ members = [
     # Windows): the daemon's process crate and the transport share it.
     "shekyl-os-account",
     # The Unix socket only its account can reach: the directory check, the
-    # stale-socket check and the bind every listener shares (`SH-13`). The
-    # transport, the daemon, the wallet RPC and the tunnel bind through it.
+    # stale-socket check and the bind every listener shares. The daemon, the
+    # wallet RPC and the tunnel bind through it. A listener that is not an
+    # RPC binds here, and does not take the transport's client stack to do it.
     "shekyl-owner-socket",
     # A daemon's local rendezvous: its derived name (network and instance),
     # the instance rule, the rendezvous file and the Windows record. One
