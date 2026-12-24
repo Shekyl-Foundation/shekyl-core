@@ -13,11 +13,9 @@
 use std::sync::{Arc, Mutex};
 
 use shekyl_levin::{GetTxpoolComplement, ResponseTxpoolComplement};
-use shekyl_p2p_session::{CloseCause, CloseKind, Established, Message};
-use shekyl_relay_privacy::schedule::Millis;
+use shekyl_p2p_session::{CloseCause, CloseKind, Established, Request, RequestId};
 use shekyl_relay_privacy::stem_map::ConnectionId;
 use shekyl_timing_engine::Clock;
-use shekyl_transport_layer::{declaration, Assessment};
 use tokio::sync::mpsc;
 
 use super::super::pool::{Admit, Arrival};
@@ -89,33 +87,41 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
             .iter()
             .map(|tx| *tx.as_bytes())
             .collect();
-        let request = Message::GetTxpoolComplement(GetTxpoolComplement { hashes });
-        if let Err(refused) = session.send(&request) {
-            tracing::debug!(id = ?session.id(), %refused, "a pool refill request was not sent");
-            self.refill.unsendable(id);
-            return false;
+        // The session's request table holds one 2010 a session. A request
+        // it has no room for, or cannot queue, puts the session out of the
+        // round.
+        let request = Request::TxpoolComplement(GetTxpoolComplement { hashes });
+        match session.request(&request) {
+            Ok(request) => {
+                self.refill.asked(id, request);
+                tracing::debug!(id = ?session.id(), %request, "asked a session for a pool refill");
+                true
+            }
+            Err(refused) => {
+                tracing::debug!(id = ?session.id(), %refused, "a pool refill request was not sent");
+                self.refill.unsendable(id);
+                false
+            }
         }
-        let transit = match declaration(session.connector().column()).transit_ms() {
-            Assessment::Assessed(ms) => Millis::from(ms.ms()),
-            Assessment::NotAssessed => 0,
-        };
-        self.refill.asked(id, self.now(), transit);
-        tracing::debug!(id = ?session.id(), "asked a session for a pool refill");
-        true
     }
 
-    /// A 2018. Accepted only from the session asked, once, before its
-    /// deadline; anything else closes the session. An accepted answer's
-    /// transactions are offered through that session's door as a refill:
-    /// admitted shown, and never relayed again.
-    pub(super) fn on_refill(&mut self, session: &Established, reply: ResponseTxpoolComplement) {
+    /// A 2018, the reply to the 2010 this node sent as `request`. One
+    /// whose request this round gave up is dropped, with no fault to the
+    /// peer. An accepted answer's transactions are offered through that
+    /// session's door as a refill: admitted shown, and never relayed again.
+    pub(super) fn on_refill(
+        &mut self,
+        session: &Established,
+        request: RequestId,
+        reply: ResponseTxpoolComplement,
+    ) {
         let id = connection_id(session.id());
-        if !self.refill.answer(id, self.now()) {
+        if !self.refill.answer(id, request) {
             tracing::debug!(
                 id = ?session.id(),
-                "a pool refill this node did not ask this session for, or a second or late one; closing the session"
+                %request,
+                "a pool refill answered a request this node gave up; dropped"
             );
-            session.close(CloseCause::new(CloseKind::RefillUnasked));
             return;
         }
         let door = lock(&self.doors).get(&session.id().get()).cloned();

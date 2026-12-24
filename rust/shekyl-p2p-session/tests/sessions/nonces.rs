@@ -10,7 +10,7 @@ use crate::common::{
     NETWORK, OUR_HEIGHT,
 };
 use crate::session_test;
-use shekyl_levin::{PortableMap, Received};
+use shekyl_levin::PortableMap;
 use shekyl_p2p_session::{CloseKind, Command, ConnectorId, Direction, Endpoint};
 use shekyl_timing_engine::{Clock, Tick};
 
@@ -40,16 +40,13 @@ session_test!(a_probe_of_this_nodes_onion_reaches_the_sink, async {
     let before = rig.timing.clock().now();
     let probe = rig.layer.mint_probe().expect("the probe request builds");
     assert!(probe.minted_at >= before);
-    // The probe request is the handshake: a reader before the session
-    // admits it.
-    let mut reader = shekyl_levin::BucketReader::new();
-    reader
-        .feed(&probe.request)
-        .expect("the probe request frames");
-    let Ok(Some(Received::Request { command, payload })) = reader.next_message() else {
-        panic!("the probe request is one invoke");
-    };
-    assert_eq!(command, Command::Handshake.wire_id());
+    // The probe request is the handshake, whole in one piece.
+    let mut heard = crate::common::hear(&probe.request);
+    let request = heard.pop().expect("the probe request is one message");
+    assert!(heard.is_empty(), "and nothing else");
+    assert!(!request.reply);
+    let (command, payload) = (request.command, request.payload);
+    assert_eq!(command, Command::Handshake);
     let request =
         shekyl_levin::HandshakeRequest::load(&payload).expect("the probe request is a 1001");
     assert_eq!(request.nonce, *probe.nonce.bytes());

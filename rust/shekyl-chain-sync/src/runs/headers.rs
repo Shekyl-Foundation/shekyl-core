@@ -13,7 +13,7 @@
 use std::time::Instant;
 
 use shekyl_chain_rules::{
-    target_claim, AtHeight, Fault, FormAttempt, HeaderView, OpenHeader, RuleSet,
+    target_claim, AtHeight, Fault, FormAttempt, HeaderView, OpenHeader, RuleSet, Tip,
 };
 use shekyl_levin::ResponseHeaders;
 use shekyl_types::{BlockCount, BlockHash, BlockHeight, Timestamp};
@@ -90,8 +90,8 @@ where
 
     /// Decode the page and match it to the request it answers.
     ///
-    /// `None` when the session is gone, the response was a withdrawn
-    /// request, or the page was closed or spent here.
+    /// `None` when the session is gone, or the page was closed or spent
+    /// here.
     fn admit_page(
         &mut self,
         session: K,
@@ -165,27 +165,15 @@ where
         })
     }
 
-    /// Mark a header response received, discarding a withdrawn request's answer.
+    /// Mark a header response received. `false` when the session is gone.
     ///
-    /// Answers arrive in request order. The oldest request still owed an
-    /// answer, when this node withdrew it, is this response: it was asked
-    /// for, so it is not the peer's fault, and its locator is stale, so it
-    /// is not judged. A follow-up sent before that withdrawal is answered
-    /// first and is not that answer.
+    /// The owner hands over only the answer to a request this model still
+    /// awaits ([`Sync::awaits`]): the answer to a request a new `H*`
+    /// withdrew is matched by its id and dropped before it gets here.
     fn note_header_reply(&mut self, session: K) -> bool {
         let Some(peer) = self.peers.get_mut(&session) else {
             return false;
         };
-        if let Some(&oldest) = peer.withdrawn.first() {
-            let follow_up_first = peer
-                .follow_up
-                .as_ref()
-                .is_some_and(|request| request.id < oldest);
-            if !follow_up_first {
-                peer.withdrawn.remove(0);
-                return false;
-            }
-        }
         // Received. The opening treats the request as resolved once none of
         // this response's headers still waits for its proof.
         peer.reply = HeaderReply::Received;
@@ -219,6 +207,7 @@ where
             .peers
             .get(&session)
             .and_then(|state| state.follow_up.as_ref())
+            .and_then(crate::peer::HeaderPlace::wanted)
             .filter(|request| request.points.iter().any(|(_, hash)| *hash == parent))
             .map(|request| Matched {
                 points: request.points.clone(),
@@ -230,6 +219,7 @@ where
         }
         self.header_request
             .as_ref()
+            .and_then(crate::peer::HeaderPlace::wanted)
             .filter(|request| {
                 request.session == session && request.points.iter().any(|(_, hash)| *hash == parent)
             })
@@ -250,7 +240,7 @@ where
         if self
             .header_request
             .as_ref()
-            .is_some_and(|request| request.session == session)
+            .is_some_and(|place| place.session() == &session)
         {
             self.header_request = None;
         }
@@ -605,10 +595,9 @@ where
             anchor.height,
             Pending::new(earlier, accepted),
         );
-        let connecting = view
-            .tip()?
-            .map(|tip| tip.height + BlockCount::ONE)
-            .unwrap_or(BlockHeight::ZERO);
+        // Zero is the value for a view with no tip: the block that
+        // connects onto an empty chain is the block at height zero.
+        let connecting = Tip::connecting_height(view.tip()?.as_ref());
         let seed = Self::seed_of(&view, connecting)?;
         let target = match target_claim(&view, connecting, &(self.rules)(connecting)) {
             Ok(target) => target,

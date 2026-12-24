@@ -31,6 +31,8 @@ tokio = { version = "1", default-features = false, features = ["io-util", "macro
 tracing = "0.1"
 
 [dev-dependencies]
+# The cells a test peer writes: the handshake gap ends on a whole message.
+shekyl-link = { path = "../shekyl-link" }
 shekyl-onion-v3 = { path = "../shekyl-onion-v3" }
 
 [lints]

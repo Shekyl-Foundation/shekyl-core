@@ -100,48 +100,39 @@ close_kinds! {
     (17, AcceptRateExceeded, BeforeChannel),
     // The session layer's two (P2P_3_REMNANT_CUTOVER_BRIEF.md §7.4, §7.6):
     // a handshake whose network id is not ours is dropped, never banned;
-    // an invoke whose response did not arrive within INVOKE_TIMEOUT.
+    // a request whose reply did not arrive within the link layer's
+    // deadline for it.
     (18, NetworkMismatch, Gap),
     (19, InvokeTimeout, ChannelExists),
-    // The Levin reader's three fragment-train refusals (PWD-B12,
-    // `shekyl-levin`'s `Error`, the variant each is named for): an inner
-    // message over its command's cap, a train that holds its whole inner
-    // message and has not ended, and an inner message that is not a
-    // request or a response. Each is the peer breaking the session's
-    // form, as `SessionRefused` is ([`CloseKind::refuses_session`]), with
-    // a kind of its own so the log names which bound refused.
-    (20, InnerMessageOversize, ChannelExists),
-    (21, FragmentTrainOverrun, ChannelExists),
-    (22, InnerMessageNotDispatch, ChannelExists),
-    // A fourth, of the same class (PWD-B12, 2026-11-21): a train whose
-    // inner message is a request or response of a command other than the
-    // transaction notice (`shekyl-levin`'s
-    // `Error::InnerNotTransactionNotice`).
-    (23, InnerMessageNotTransactionNotice, ChannelExists),
-    // The pool refill's binding (the pool has no file, Rick 2026-11-28): a
-    // refill answer this node did not ask for, from a session it did not
-    // ask, a second answer to one request, or one after its deadline. The
-    // peer broke the session's form, so the class is `SessionRefused`'s.
-    (24, RefillUnasked, ChannelExists),
+    // 20 to 23 are retired and not reused. They were the Levin reader's
+    // fragment-train refusals (PWD-B12): an inner message over its cap, a
+    // train that held its whole message and had not ended, an inner
+    // message that was not a request or a response, and one that was not
+    // the transaction notice. The session reads cells
+    // (`LINK_LAYER_LAYOUT.md`), which have no trains, so nothing can
+    // close under them.
+    // 24 is retired and not reused. It was the pool refill's own close
+    // for an answer this node did not ask for. A refill answer is a reply
+    // matched to its request by id (`LINK_LAYER_LAYOUT.md`): the link
+    // layer refuses one no request asked for as it does any other reply,
+    // and the relay closes nobody for an answer.
+    // The first bytes a session's peer sent are not a cell of this wire:
+    // a node on another framing, as every node before the cell layer is
+    // (`LINK_LAYER_LAYOUT.md`). This node's own close, judged against
+    // nobody: the peer is not banned and not scored for it.
+    (25, FramingMismatch, ChannelExists),
 }
 
 impl CloseKind {
     /// Whether this node closed the session because the peer broke the
-    /// session's form: [`Self::SessionRefused`], and the refusals of that
-    /// class that carry a kind of their own. A reader that treats
-    /// `SessionRefused` as a class (the dialer's lists) asks this, so a
-    /// refusal given its own kind stays in the class it came from.
+    /// session's form: [`Self::SessionRefused`], and any refusal of that
+    /// class that carries a kind of its own. None does today. A reader
+    /// that treats `SessionRefused` as a class (the dialer's lists) asks
+    /// this, so a refusal given its own kind stays in the class it came
+    /// from.
     #[must_use]
     pub const fn refuses_session(self) -> bool {
-        matches!(
-            self,
-            Self::SessionRefused
-                | Self::InnerMessageOversize
-                | Self::FragmentTrainOverrun
-                | Self::InnerMessageNotDispatch
-                | Self::InnerMessageNotTransactionNotice
-                | Self::RefillUnasked
-        )
+        matches!(self, Self::SessionRefused)
     }
 }
 
@@ -222,11 +213,7 @@ mod tests {
             CloseKind::LocalClose,
             CloseKind::NetworkMismatch,
             CloseKind::InvokeTimeout,
-            CloseKind::InnerMessageOversize,
-            CloseKind::FragmentTrainOverrun,
-            CloseKind::InnerMessageNotDispatch,
-            CloseKind::InnerMessageNotTransactionNotice,
-            CloseKind::RefillUnasked,
+            CloseKind::FramingMismatch,
         ];
         let after = [
             CloseKind::PeerClosed,
@@ -236,11 +223,7 @@ mod tests {
             CloseKind::SendQueueFull,
             CloseKind::LocalClose,
             CloseKind::InvokeTimeout,
-            CloseKind::InnerMessageOversize,
-            CloseKind::FragmentTrainOverrun,
-            CloseKind::InnerMessageNotDispatch,
-            CloseKind::InnerMessageNotTransactionNotice,
-            CloseKind::RefillUnasked,
+            CloseKind::FramingMismatch,
         ];
         assert_eq!(kinds_in(Phase::BeforeChannel), before);
         assert_eq!(kinds_in(Phase::Gap), gap);
@@ -255,47 +238,62 @@ mod tests {
             .collect()
     }
 
-    /// The session-refusal class is `SessionRefused`, the four
-    /// fragment-train refusals and the unasked refill, and nothing else: a
+    /// The session-refusal class is `SessionRefused` and nothing else: a
     /// kind added to the table is outside the class until someone puts it
-    /// in.
+    /// in. A framing mismatch is outside it: it is not a delivery an owner
+    /// declined.
     ///
-    /// Red edit: drop one of the five from `refuses_session`; the dialer
+    /// Red edit: answer `false` for it in `refuses_session`; the dialer
     /// then reads that close as an ordinary drop.
     #[test]
-    fn the_session_refusal_class_is_six_kinds() {
+    fn the_session_refusal_class_is_one_kind() {
         let class: Vec<CloseKind> = CloseKind::ALL
             .iter()
             .copied()
             .filter(|kind| kind.refuses_session())
             .collect();
-        assert_eq!(
-            class,
-            [
-                CloseKind::SessionRefused,
-                CloseKind::InnerMessageOversize,
-                CloseKind::FragmentTrainOverrun,
-                CloseKind::InnerMessageNotDispatch,
-                CloseKind::InnerMessageNotTransactionNotice,
-                CloseKind::RefillUnasked,
-            ]
-        );
+        assert_eq!(class, [CloseKind::SessionRefused]);
         for kind in class {
             assert!(kind.applies_in(Phase::Gap) && kind.applies_in(Phase::AfterChannel));
             assert!(!kind.applies_in(Phase::BeforeChannel));
         }
     }
 
-    /// The table's discriminants are a record: a kind keeps its number.
+    /// The table's discriminants are a record: a kind keeps its number,
+    /// and a retired number is not given out again.
     ///
-    /// Red edit: renumber a row, or reuse a number.
+    /// Red edit: renumber a row, or give a new kind 20, 21, 22, 23 or 24.
     #[test]
-    fn the_fragment_train_kinds_keep_their_numbers() {
-        assert_eq!(CloseKind::InnerMessageOversize.code(), 20);
-        assert_eq!(CloseKind::FragmentTrainOverrun.code(), 21);
-        assert_eq!(CloseKind::InnerMessageNotDispatch.code(), 22);
-        assert_eq!(CloseKind::InnerMessageNotTransactionNotice.code(), 23);
-        assert_eq!(CloseKind::RefillUnasked.code(), 24);
+    fn a_kind_keeps_its_number_and_a_retired_number_stays_retired() {
+        let numbers = [
+            (1, CloseKind::PrefixMismatch),
+            (2, CloseKind::TransportHandshakeFailed),
+            (3, CloseKind::TransportTimeout),
+            (4, CloseKind::AdmissionRefused),
+            (5, CloseKind::DialFailed),
+            (6, CloseKind::ProxyRefused),
+            (7, CloseKind::LevinHandshakeTimeout),
+            (8, CloseKind::LevinHandshakeRejected),
+            (9, CloseKind::PeerClosed),
+            (10, CloseKind::RecordRejected),
+            (11, CloseKind::SessionRefused),
+            (12, CloseKind::IoError),
+            (13, CloseKind::SendQueueFull),
+            (14, CloseKind::LocalClose),
+            (15, CloseKind::InboundNotAccepted),
+            (16, CloseKind::ProxyUnavailable),
+            (17, CloseKind::AcceptRateExceeded),
+            (18, CloseKind::NetworkMismatch),
+            (19, CloseKind::InvokeTimeout),
+            (25, CloseKind::FramingMismatch),
+        ];
+        assert_eq!(CloseKind::ALL.len(), numbers.len());
+        for (code, kind) in numbers {
+            assert_eq!(kind.code(), code, "{kind:?}");
+        }
+        for retired in 20..=24 {
+            assert_eq!(CloseKind::from_code(retired), None, "{retired}");
+        }
         for kind in CloseKind::ALL {
             assert_eq!(CloseKind::from_code(kind.code()), Some(*kind));
         }

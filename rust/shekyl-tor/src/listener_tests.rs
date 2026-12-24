@@ -374,36 +374,26 @@ fn a_peer_fin_is_peer_closed() {
     drop(engine);
 }
 
-/// A Levin frame of `command` with `flags` and a `body`-byte body.
-fn frame(command: u32, flags: shekyl_levin::Flags, body: usize) -> Vec<u8> {
-    let head = shekyl_levin::BucketHead {
-        payload_len: u64::try_from(body).expect("small"),
-        expect_response: u8::from(flags.contains(shekyl_levin::Flags::REQUEST)),
-        command,
-        flags,
-        protocol_version: shekyl_levin::PROTOCOL_VERSION_1,
-    };
-    let mut out = head.write().to_vec();
-    out.extend(std::iter::repeat_n(7u8, body));
-    out
+/// A whole message of `command`, a reply or not, with a `body`-byte
+/// payload, as the link layer cuts it.
+fn frame(command: shekyl_levin::Command, reply: bool, body: usize) -> Vec<u8> {
+    shekyl_link::whole(
+        shekyl_link::MessageId::new(1),
+        reply,
+        command.link(),
+        &vec![7u8; body],
+    )
+    .expect("a message")
 }
 
 /// The handshake request an inbound peer opens with.
-fn levin_frame(body: usize) -> Vec<u8> {
-    frame(
-        shekyl_levin::COMMAND_HANDSHAKE,
-        shekyl_levin::Flags::REQUEST,
-        body,
-    )
+fn handshake_request(body: usize) -> Vec<u8> {
+    frame(shekyl_levin::Command::Handshake, false, body)
 }
 
 /// A timed-sync request: a complete frame that is not a handshake.
 fn timed_sync_frame() -> Vec<u8> {
-    frame(
-        shekyl_levin::COMMAND_TIMED_SYNC,
-        shekyl_levin::Flags::REQUEST,
-        10,
-    )
+    frame(shekyl_levin::Command::TimedSync, false, 10)
 }
 
 /// One dialed session, with what it needs kept alive.
@@ -521,7 +511,7 @@ fn a_complete_frame_ends_the_gap_while_the_verdict_is_slow() {
     client
         .set_write_timeout(Some(Duration::from_secs(2)))
         .expect("timeout");
-    let frame = levin_frame(40);
+    let frame = handshake_request(40);
     client.write_all(&frame).expect("write");
     let handle = listener.runtime_handle().clone();
     let mut session = handle.block_on(next_session(&mut listener.sessions));
@@ -576,11 +566,7 @@ fn an_inbound_peer_that_sends_a_timed_sync_and_stops_is_timed_out() {
 /// the gap.
 #[test]
 fn a_dialed_peer_s_handshake_response_ends_the_gap() {
-    let response = frame(
-        shekyl_levin::COMMAND_HANDSHAKE,
-        shekyl_levin::Flags::RESPONSE,
-        40,
-    );
+    let response = frame(shekyl_levin::Command::Handshake, true, 40);
     let len = response.len();
     let DialedPeer {
         engine,
@@ -608,7 +594,7 @@ fn a_dialed_peer_s_handshake_request_does_not_end_the_gap() {
         listener,
         mut session,
         seen,
-    } = dial_peer_that_writes(Tick::new(300_000_000), levin_frame(40));
+    } = dial_peer_that_writes(Tick::new(300_000_000), handshake_request(40));
     let handle = listener.runtime_handle().clone();
     let cause = handle.block_on(async {
         while session.recv().await.is_some() {}
@@ -633,7 +619,7 @@ fn a_partial_frame_still_times_out() {
         Tick::new(300_000_000),
     );
     let mut client = StdStream::connect(listener.forward_addr().socket()).expect("connect");
-    let frame = levin_frame(40);
+    let frame = handshake_request(40);
     client.write_all(&frame[..frame.len() - 1]).expect("write");
     let handle = listener.runtime_handle().clone();
     let mut session = handle.block_on(next_session(&mut listener.sessions));
@@ -683,7 +669,7 @@ fn a_frame_that_arrived_before_the_deadline_wins_when_the_driver_resumes_after_i
         assert!(waiting.elapsed() < Duration::from_secs(2), "workers held");
         std::thread::sleep(Duration::from_millis(1));
     }
-    let frame = levin_frame(40);
+    let frame = handshake_request(40);
     client.write_all(&frame).expect("write");
     assert_eq!(read_bytes(&handle, &mut session, frame.len()), frame);
     std::thread::sleep(Duration::from_millis(300));

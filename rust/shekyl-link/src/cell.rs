@@ -268,6 +268,18 @@ impl CellHeader {
         self.id
     }
 
+    /// Read a header from its bytes on the wire, for a reader that walks a
+    /// stream cell by cell and keeps no body ([`decode`] reads a whole
+    /// cell).
+    ///
+    /// # Errors
+    ///
+    /// The [`CellRefusal`] [`decode`] gives a cell with this header.
+    pub fn decode(bytes: &[u8; CELL_HEADER_LEN]) -> Result<Self, CellRefusal> {
+        let (header, _) = header(bytes)?.expect("a header's bytes are a whole header");
+        Ok(header)
+    }
+
     /// The header's bytes on the wire.
     #[must_use]
     pub fn encode(&self) -> [u8; CELL_HEADER_LEN] {
@@ -437,25 +449,23 @@ fn cell_body<'a>(flags: Flags, body: &'a [u8]) -> CellBody<'a> {
     }
 }
 
-/// Read one cell from the head of `input`.
+/// Read one cell's header from the head of `input`, and what follows it.
+/// `None` when the input ends before the header does and nothing in it is
+/// refused yet.
 ///
 /// The header is walked in the order [`CellHeader::encode`] writes it:
 /// `length`, then `flags`, then `id`, each span `LENGTH_LEN`, `FLAGS_LEN`
 /// and `ID_LEN`. Checks run as soon as their bytes are in: `length` once
 /// its field is in; the flags, a dummy's flags and an opening cell's room
 /// for its message header once the flags byte is in; a dummy's id once the
-/// id is in. The body is the next `body_len` bytes of that same walk.
-///
-/// # Errors
-///
-/// A [`CellRefusal`] for each refusal a cell shows on its own.
-pub fn decode(input: &[u8]) -> Result<Decoded<'_>, CellRefusal> {
+/// id is in.
+fn header(input: &[u8]) -> Result<Option<(CellHeader, &[u8])>, CellRefusal> {
     let Some((length_bytes, after_length)) = input.split_first_chunk::<LENGTH_LEN>() else {
-        return Ok(Decoded::Incomplete);
+        return Ok(None);
     };
     let length = CellLength::from_wire(u16::from_le_bytes(*length_bytes))?;
     let Some((&[raw_flags], after_flags)) = after_length.split_first_chunk::<FLAGS_LEN>() else {
-        return Ok(Decoded::Incomplete);
+        return Ok(None);
     };
     let flags = Flags::from_wire(raw_flags)?;
     if let Some(others) = flags.beside_dummy() {
@@ -467,24 +477,34 @@ pub fn decode(input: &[u8]) -> Result<Decoded<'_>, CellRefusal> {
         });
     }
     let Some((id_bytes, after_header)) = after_flags.split_first_chunk::<ID_LEN>() else {
-        return Ok(Decoded::Incomplete);
+        return Ok(None);
     };
     let id = MessageId::new(u32::from_le_bytes(*id_bytes));
     if flags.contains(Flags::DUMMY) && id != MessageId::DUMMY {
         return Err(CellRefusal::DummyWithId { id });
     }
-    let body_len = length.body_len();
-    let Some(wire_body) = after_header.get(..body_len) else {
+    Ok(Some((CellHeader { length, flags, id }, after_header)))
+}
+
+/// Read one cell from the head of `input`: its header ([`header`]'s walk
+/// and checks), then the body, the next `body_len` bytes.
+///
+/// # Errors
+///
+/// A [`CellRefusal`] for each refusal a cell shows on its own.
+pub fn decode(input: &[u8]) -> Result<Decoded<'_>, CellRefusal> {
+    let Some((header, after_header)) = header(input)? else {
         return Ok(Decoded::Incomplete);
     };
-    let consumed = usize::from(length.get());
-    let header = CellHeader { length, flags, id };
+    let Some(wire_body) = after_header.get(..header.length.body_len()) else {
+        return Ok(Decoded::Incomplete);
+    };
     Ok(Decoded::Cell {
         cell: Cell {
             header,
-            body: cell_body(flags, wire_body),
+            body: cell_body(header.flags, wire_body),
         },
-        consumed,
+        consumed: usize::from(header.length.get()),
     })
 }
 

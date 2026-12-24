@@ -3,15 +3,16 @@
 // All rights reserved.
 // BSD-3-Clause
 
-//! The dispatch table: each command reaches its owner, and a bad frame is refused.
+//! The dispatch table: each command reaches its owner, the lease holds
+//! the session's reader, and a bad message is refused.
 
 use crate::common::{
-    first_fragment, inbound_clearnet, kind, new_transactions, request_headers, timed_sync_request,
+    inbound_clearnet, kind, new_transactions, notice, request_headers, timed_sync_request,
     txpool_complement, Event, Rig, Settings,
 };
 use crate::session_test;
-use shekyl_levin::{invoke, notify, BucketHead, Flags, PortableMap, Received, RequestHeaders};
-use shekyl_p2p_session::{CloseKind, Command};
+use shekyl_levin::{PortableMap, StemTransaction};
+use shekyl_p2p_session::{CloseKind, Command, SyncInbound};
 
 session_test!(
     the_relay_and_sync_owners_receive_their_commands_in_turn,
@@ -26,33 +27,45 @@ session_test!(
         };
         assert_eq!((id, count), (wire.id, 3));
 
-        // The next frame waits on the permit the relay owner holds.
-        wire.inject(request_headers()).await;
+        // The next message waits on the lease the relay owner holds.
+        wire.inject(request_headers().1).await;
         assert!(rig.no_event().await, "one message in flight per session");
         drop(taken);
-        let Event::Sync(id, command, taken) = rig.event().await else {
-            panic!("2011 to the sync owner once the permit is back");
+        let Event::Sync(id, command, taken, SyncInbound::RequestHeaders(asked, _)) =
+            rig.event().await
+        else {
+            panic!("2011 to the sync owner once the lease is back");
         };
         assert_eq!((id, command), (wire.id, Command::RequestHeaders));
+        assert_eq!(asked.request(), Command::RequestHeaders);
         drop(taken);
 
-        wire.inject(txpool_complement(2)).await;
-        let Event::Complement(id, count, _taken) = rig.event().await else {
+        wire.inject(txpool_complement(2).1).await;
+        let Event::Complement(id, count, taken, _asked) = rig.event().await else {
             panic!("2010 to the relay owner");
         };
         assert_eq!((id, count), (wire.id, 2));
+        drop(taken);
+
+        // A stem is its own command: the relay owner hears it as a stem
+        // because it arrived as 2019, and a 2002 is fluff.
+        let stem = StemTransaction { tx: vec![4; 77] }.store().expect("stores");
+        wire.inject(notice(Command::StemTransaction, &stem)).await;
+        let Event::Stem(id, len, _taken) = rig.event().await else {
+            panic!("2019 to the relay owner, as a stem");
+        };
+        assert_eq!((id, len), (wire.id, 77));
     }
 );
 
-// The link layer's share is no room for messages owners hold, because the
-// session does not read while one does (Rick, 2026-12-21;
-// `docs/design/LINK_LAYER_LAYOUT.md` §5, "Clocks"). The peer sends a second
-// message and then bytes no reader accepts, in one frame, behind a message
-// an owner holds. Neither is parsed: the second is not delivered and the
-// bytes do not close the session. Each permit given back reads one message
-// more. The link receiver's session keeps this test.
+// The lease (`WSZ-6`, amended 2026-12-22): the session does not read
+// while an owner holds a delivered message, and the session's memory
+// figure counts on it. The peer sends a second message and then bytes no
+// reader accepts, in one piece, behind a message an owner holds. Neither
+// is parsed: the second is not delivered and the bytes do not close the
+// session. Each lease given back reads one message more.
 //
-// Red edit: in `read_loop`, take the permit after `next_message`.
+// Red edit: in `read_loop`, take the permit after `link::read`.
 session_test!(nothing_is_parsed_while_an_owner_holds_a_message, async {
     let mut rig = Rig::new(Settings::default());
     let (mut wire, _gap) = rig.accept(inbound_clearnet(34));
@@ -62,13 +75,13 @@ session_test!(nothing_is_parsed_while_an_owner_holds_a_message, async {
         panic!("2002 to the relay owner");
     };
 
-    let not_a_header = [0xFF; shekyl_levin::HEADER_SIZE];
-    wire.inject([new_transactions(2), not_a_header.to_vec()].concat())
+    let not_a_cell = [0xFF; 16];
+    wire.inject([new_transactions(2), not_a_cell.to_vec()].concat())
         .await;
     assert!(rig.no_event().await, "the second message waits");
     drop(first);
     let Event::Relay(_, 2, second) = rig.event().await else {
-        panic!("the second message once the permit is back");
+        panic!("the second message once the lease is back");
     };
 
     assert!(rig.no_event().await, "the bytes after it are not parsed");
@@ -78,85 +91,52 @@ session_test!(nothing_is_parsed_while_an_owner_holds_a_message, async {
     assert_eq!(kind(end), CloseKind::SessionRefused);
 });
 
-session_test!(
-    a_notification_command_framed_as_an_invoke_is_refused,
-    async {
-        let mut rig = Rig::new(Settings::default());
-        let (mut wire, _gap) = rig.accept(inbound_clearnet(17));
-        let _session = rig.establish_inbound(&mut wire).await;
-        let payload = RequestHeaders {
-            block_ids: vec![[3; 32]],
-        }
-        .store()
-        .expect("stores");
-        wire.inject(invoke(Command::RequestHeaders.wire_id(), &payload))
-            .await;
-        let (_, end) = rig.closed(wire.id).await;
-        assert_eq!(kind(end), CloseKind::SessionRefused);
-        assert!(rig.no_event().await);
-    }
-);
-
-// PWD-B12: each fragment-train refusal closes with a cause of its own,
-// not folded into `SessionRefused`. Each train here is one `BEGIN`
-// fragment, so the close comes with the train unfinished.
+// The time an owner held each message is reported by command, when the
+// lease drops.
 //
-// Red edit, for all three: map the error to `None` in
-// `handshake::framing_kind`, or close with `form_end()` in the reader
-// arms of `session.rs`; the close is then `SessionRefused`.
-session_test!(
-    an_inner_message_over_its_cap_closes_with_its_own_cause,
-    async {
-        let mut rig = Rig::new(Settings::default());
-        let (mut wire, _gap) = rig.accept(inbound_clearnet(31));
-        let _session = rig.establish_inbound(&mut wire).await;
-        let over = shekyl_levin::CAP_NEW_TRANSACTIONS + 1;
-        let inner = BucketHead::make(
-            Command::NewTransactions.wire_id(),
-            over,
-            Flags::REQUEST,
-            false,
-        );
-        wire.inject(first_fragment(&inner.write())).await;
-        let (facts, end) = rig.closed(wire.id).await;
-        assert!(facts.established);
-        assert_eq!(kind(end), CloseKind::InnerMessageOversize);
-        assert!(rig.no_event().await, "no owner saw a message");
-    }
-);
+// Red edit: in `Taken::drop`, report before the owner's hold, or not at
+// all.
+session_test!(the_time_a_message_is_held_is_reported_by_command, async {
+    let mut rig = Rig::new(Settings::default());
+    let (mut wire, _gap) = rig.accept(inbound_clearnet(35));
+    let _session = rig.establish_inbound(&mut wire).await;
+    rig.holds.lock().expect("holds").clear();
+    wire.inject(new_transactions(1)).await;
+    let Event::Relay(_, _, taken) = rig.event().await else {
+        panic!("2002 to the relay owner");
+    };
+    tokio::time::sleep(std::time::Duration::from_millis(120)).await;
+    assert!(rig.holds.lock().expect("holds").is_empty(), "still held");
+    drop(taken);
+    let holds = rig.holds.lock().expect("holds").clone();
+    assert_eq!(holds.len(), 1);
+    assert_eq!(holds[0].0, Command::NewTransactions);
+    assert!(
+        holds[0].1 >= std::time::Duration::from_millis(100),
+        "{holds:?}"
+    );
+});
 
-session_test!(
-    a_train_that_overruns_its_inner_message_closes_with_its_own_cause,
-    async {
-        let mut rig = Rig::new(Settings::default());
-        let (mut wire, _gap) = rig.accept(inbound_clearnet(32));
-        let _session = rig.establish_inbound(&mut wire).await;
-        // The whole inner message in a fragment that does not end the train.
-        wire.inject(first_fragment(&new_transactions(1))).await;
-        let (_, end) = rig.closed(wire.id).await;
-        assert_eq!(kind(end), CloseKind::FragmentTrainOverrun);
-        assert!(rig.no_event().await, "no owner saw a message");
-    }
-);
-
-session_test!(
-    an_inner_message_that_is_not_a_request_or_response_closes_with_its_own_cause,
-    async {
-        let mut rig = Rig::new(Settings::default());
-        let (mut wire, _gap) = rig.accept(inbound_clearnet(33));
-        let _session = rig.establish_inbound(&mut wire).await;
-        let dummy = BucketHead::make(0, 0, Flags::BEGIN.union(Flags::END), false);
-        wire.inject(first_fragment(&dummy.write())).await;
-        let (_, end) = rig.closed(wire.id).await;
-        assert_eq!(kind(end), CloseKind::InnerMessageNotDispatch);
-    }
-);
+// A command that only answers a request cannot be started by a peer: the
+// link layer's table refuses it (transition 4), where the old framing let
+// the frame's shape say what a command was.
+session_test!(a_reply_only_command_a_peer_starts_is_refused, async {
+    let mut rig = Rig::new(Settings::default());
+    let (mut wire, _gap) = rig.accept(inbound_clearnet(17));
+    let _session = rig.establish_inbound(&mut wire).await;
+    let payload = crate::common::no_headers().store().expect("stores");
+    wire.inject(notice(Command::ResponseHeaders, &payload))
+        .await;
+    let (_, end) = rig.closed(wire.id).await;
+    assert_eq!(kind(end), CloseKind::SessionRefused);
+    assert!(rig.no_event().await);
+});
 
 session_test!(a_relay_payload_that_does_not_decode_is_refused, async {
     let mut rig = Rig::new(Settings::default());
     let (mut wire, _gap) = rig.accept(inbound_clearnet(18));
     let _session = rig.establish_inbound(&mut wire).await;
-    wire.inject(notify(Command::NewTransactions.wire_id(), &[1, 2, 3]))
+    wire.inject(notice(Command::NewTransactions, &[1, 2, 3]))
         .await;
     let (_, end) = rig.closed(wire.id).await;
     assert_eq!(kind(end), CloseKind::SessionRefused);
@@ -175,12 +155,15 @@ session_test!(
         // 1002 is the session's own: it is answered while the owner still
         // holds the batch only once the permit is back, since the parse
         // waits on it. The peer's bytes wait in the stream, unread.
-        wire.inject(timed_sync_request()).await;
+        let (id, cells) = timed_sync_request();
+        wire.inject(cells).await;
         assert!(wire.is_quiet().await, "the stall is visible to the peer");
         drop(taken);
-        let Received::Response { command, .. } = wire.read().await else {
-            panic!("the response once the permit is back");
-        };
-        assert_eq!(command, Command::TimedSync.wire_id());
+        let heard = wire.read().await;
+        assert_eq!(
+            (heard.command, heard.reply, heard.id),
+            (Command::TimedSync, true, id),
+            "the reply once the lease is back, under the request's id"
+        );
     }
 );

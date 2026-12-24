@@ -30,7 +30,7 @@ fn the_latch_plans_no_evidence_hash() {
     main.with_view(|view| {
         let tip = view.tip().unwrap().unwrap();
         let mut out = Vec::new();
-        sync.handle(
+        sync.step(
             Event::Tip { tip },
             &view,
             Instant::now(),
@@ -38,7 +38,7 @@ fn the_latch_plans_no_evidence_hash() {
             &mut out,
         )
         .unwrap();
-        sync.handle(
+        sync.step(
             Event::Latch { set: true },
             &view,
             Instant::now(),
@@ -87,7 +87,7 @@ fn a_past_cap_run_holds_only_its_window() {
         let view = UnitWork(raw);
         let tip = view.tip().unwrap().unwrap();
         let mut out = Vec::new();
-        sync.handle(
+        sync.step(
             Event::Tip { tip },
             &view,
             Instant::now(),
@@ -152,7 +152,7 @@ fn the_evidence_draw_is_uniform_over_the_waiting_candidates() {
         let tip = view.tip().unwrap().unwrap();
         let mut out = Vec::new();
         scratch
-            .handle(
+            .step(
                 Event::Tip { tip },
                 &view,
                 Instant::now(),
@@ -191,7 +191,7 @@ fn the_evidence_draw_is_uniform_over_the_waiting_candidates() {
             let view = UnitWork(raw);
             let tip = view.tip().unwrap().unwrap();
             let mut out = Vec::new();
-            sync.handle(
+            sync.step(
                 Event::Tip { tip },
                 &view,
                 Instant::now(),
@@ -200,7 +200,7 @@ fn the_evidence_draw_is_uniform_over_the_waiting_candidates() {
             )
             .unwrap();
             for session in [1u8, 2] {
-                sync.handle(
+                sync.step(
                     Event::SessionOpened {
                         session,
                         transit: Duration::from_secs(1),
@@ -212,7 +212,7 @@ fn the_evidence_draw_is_uniform_over_the_waiting_candidates() {
                 )
                 .unwrap();
             }
-            sync.claim(
+            sync.step_claim(
                 1,
                 PeerClaim {
                     count: ChainCount::from_raw(2),
@@ -233,7 +233,7 @@ fn the_evidence_draw_is_uniform_over_the_waiting_candidates() {
                 }
                 .store()
                 .unwrap();
-                sync.handle(
+                sync.step(
                     Event::Headers { session: 1, bytes },
                     &view,
                     Instant::now(),
@@ -245,7 +245,7 @@ fn the_evidence_draw_is_uniform_over_the_waiting_candidates() {
             // The first run has ended, so the next request is session 2's.
             // `claim` does not draw; the room event draws over both runs.
             out.clear();
-            sync.claim(
+            sync.step_claim(
                 2,
                 PeerClaim {
                     count: ChainCount::from_raw(2),
@@ -271,7 +271,7 @@ fn the_evidence_draw_is_uniform_over_the_waiting_candidates() {
                 }
                 .store()
                 .unwrap();
-                sync.handle(
+                sync.step(
                     Event::Headers { session: 2, bytes },
                     &view,
                     Instant::now(),
@@ -287,7 +287,7 @@ fn the_evidence_draw_is_uniform_over_the_waiting_candidates() {
                 sync.run_len(2)
             );
             out.clear();
-            sync.handle(
+            sync.step(
                 Event::Room { seats: 0 },
                 &view,
                 Instant::now(),
@@ -334,7 +334,7 @@ fn a_bind_failure_closes_and_an_unavailable_block_does_not() {
     main.with_view(|view| {
         let tip = view.tip().unwrap().unwrap();
         let mut out = Vec::new();
-        sync.handle(
+        sync.step(
             Event::Tip { tip },
             &view,
             Instant::now(),
@@ -358,7 +358,7 @@ fn a_bind_failure_closes_and_an_unavailable_block_does_not() {
         let _ = answer(&mut sync, &view, 1, block.pow_blob(), u128::MAX, false);
         let before = sync.header_count();
         out.clear();
-        sync.handle(
+        sync.step(
             Event::Room { seats: 4 },
             &view,
             Instant::now(),
@@ -381,9 +381,11 @@ fn a_bind_failure_closes_and_an_unavailable_block_does_not() {
         .store()
         .unwrap();
         out.clear();
-        sync.handle(
+        let request = sync.span_out(1);
+        sync.step(
             Event::Bodies {
                 session: 1,
+                request,
                 bytes: missed,
             },
             &view,
@@ -419,9 +421,11 @@ fn a_bind_failure_closes_and_an_unavailable_block_does_not() {
         .store()
         .unwrap();
         out.clear();
-        sync.handle(
+        let request = sync.span_out(1);
+        sync.step(
             Event::Bodies {
                 session: 1,
+                request,
                 bytes: bad,
             },
             &view,
@@ -449,7 +453,7 @@ fn one_header_request_extends_the_frontier() {
     main.with_view(|view| {
         let tip = view.tip().unwrap().unwrap();
         let mut out = Vec::new();
-        sync.handle(
+        sync.step(
             Event::Tip { tip },
             &view,
             Instant::now(),
@@ -460,7 +464,7 @@ fn one_header_request_extends_the_frontier() {
         open_and_claim(&mut sync, &view, 1, u128::MAX);
         open_and_claim(&mut sync, &view, 2, u128::MAX);
         out.clear();
-        sync.handle(
+        sync.step(
             Event::Deadline {
                 session: 9,
                 request: 0,
@@ -529,7 +533,7 @@ fn an_evidence_refetch_after_a_whole_fork_response_is_proven() {
         let view = UnitWork(raw);
         let tip = view.tip().unwrap().unwrap();
         let mut out = Vec::new();
-        sync.handle(
+        sync.step(
             Event::Tip { tip },
             &view,
             Instant::now(),
@@ -538,7 +542,7 @@ fn an_evidence_refetch_after_a_whole_fork_response_is_proven() {
         )
         .unwrap();
         open_and_claim(&mut sync, &view, 1, u128::MAX);
-        sync.handle(
+        sync.step(
             Event::Headers {
                 session: 1,
                 bytes: whole.clone(),
@@ -557,7 +561,7 @@ fn an_evidence_refetch_after_a_whole_fork_response_is_proven() {
         // The draw: the window no longer starts at the fork, so the check
         // fetches the fork again.
         out.clear();
-        sync.handle(
+        sync.step(
             Event::Room { seats: 0 },
             &view,
             Instant::now(),
@@ -572,7 +576,7 @@ fn an_evidence_refetch_after_a_whole_fork_response_is_proven() {
             "no refetch: {out:?}"
         );
         out.clear();
-        sync.handle(
+        sync.step(
             Event::Headers {
                 session: 1,
                 bytes: whole,
@@ -653,7 +657,7 @@ fn a_page_during_an_evidence_check_does_not_end_it() {
         let view = UnitWork(raw);
         let tip = view.tip().unwrap().unwrap();
         let mut out = Vec::new();
-        sync.handle(
+        sync.step(
             Event::Tip { tip },
             &view,
             Instant::now(),
@@ -662,7 +666,7 @@ fn a_page_during_an_evidence_check_does_not_end_it() {
         )
         .unwrap();
         open_and_claim(&mut sync, &view, 1, u128::MAX - 1);
-        sync.handle(
+        sync.step(
             Event::Headers {
                 session: 1,
                 bytes: whole.clone(),
@@ -681,7 +685,7 @@ fn a_page_during_an_evidence_check_does_not_end_it() {
             })
             .expect("the candidate armed no wake");
         out.clear();
-        sync.handle(
+        sync.step(
             Event::Deadline {
                 session: 1,
                 request: wake,
@@ -694,7 +698,7 @@ fn a_page_during_an_evidence_check_does_not_end_it() {
         .unwrap();
         assert_eq!(sync.evidence_holder(), Some(1));
         let mut proving = Vec::new();
-        sync.handle(
+        sync.step(
             Event::Headers {
                 session: 1,
                 bytes: whole,
@@ -713,7 +717,7 @@ fn a_page_during_an_evidence_check_does_not_end_it() {
         // The peer's claim moves: the branch is asked for again, from the
         // fork, and the page arrives while the check runs.
         let mut out = Vec::new();
-        sync.claim(
+        sync.step_claim(
             1,
             PeerClaim {
                 count: ChainCount::from_raw(2),
@@ -732,7 +736,7 @@ fn a_page_during_an_evidence_check_does_not_end_it() {
             "the moved claim was not asked: {out:?}"
         );
         out.clear();
-        sync.handle(
+        sync.step(
             Event::Headers {
                 session: 1,
                 bytes: later,
@@ -782,7 +786,7 @@ fn an_evidence_candidate_is_drawn_when_nothing_else_arrives() {
         let view = UnitWork(raw);
         let tip = view.tip().unwrap().unwrap();
         let mut out = Vec::new();
-        sync.handle(
+        sync.step(
             Event::Tip { tip },
             &view,
             Instant::now(),
@@ -820,7 +824,7 @@ fn an_evidence_candidate_is_drawn_when_nothing_else_arrives() {
         assert!(sync.evidence_holder().is_none(), "drawn before the wake");
         let id = wake.expect("the candidate armed no wake");
         let mut out = Vec::new();
-        sync.handle(
+        sync.step(
             Event::Deadline {
                 session: 1,
                 request: id,

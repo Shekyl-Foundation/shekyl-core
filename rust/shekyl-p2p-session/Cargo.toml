@@ -5,7 +5,7 @@
 
 [package]
 name = "shekyl-p2p-session"
-description = "The session layer: one task per admitted connection runs the Levin handshake both ways, the self-connection nonces, timed sync, the request/response correlation and the dispatch table over Command; owners receive typed messages behind an Established handle (P2P_3_REMNANT_CUTOVER_BRIEF.md §7)."
+description = "The session layer: one task per admitted connection runs the handshake both ways on the cell layer, the self-connection nonces, timed sync, the request/response correlation and the dispatch table over Command; owners receive typed messages behind an Established handle (P2P_3_REMNANT_CUTOVER_BRIEF.md §7)."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -18,6 +18,9 @@ shekyl-capped-stream = { path = "../shekyl-capped-stream" }
 # The nonce bytes and the timed-sync jitter are drawn from the daemon's CSPRNG.
 shekyl-draw-rng = { path = "../shekyl-draw-rng" }
 shekyl-levin = { path = "../shekyl-levin" }
+# The cell layer: the session reads through its receiver and cuts what it
+# sends into its cells.
+shekyl-link = { path = "../shekyl-link" }
 # The harness's admission (`harness::admit`): the onion a Tor dial names,
 # and the inbound ceiling.
 shekyl-onion-v3 = { path = "../shekyl-onion-v3", optional = true }

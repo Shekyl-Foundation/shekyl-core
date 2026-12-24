@@ -3,10 +3,10 @@
 // All rights reserved.
 // BSD-3-Clause
 
-//! Live Rust Levin client ↔ a running `shekyld` (`LV2_PORTABLE_STORAGE.md` §12 step 4).
+//! A live Rust client ↔ a running `shekyld` (`LV2_PORTABLE_STORAGE.md` §12 step 4).
 //!
-//! Proves the LV-2b maps round-trip on the real wire. Does **not** rewire
-//! daemon emit/recv (that is LV-3). `#[ignore]`d: requires `SHEKYLD_BIN`.
+//! Proves the LV-2b maps round-trip on the real wire, as a request and its
+//! reply on the link layer's cells. `#[ignore]`d: requires `SHEKYLD_BIN`.
 //! Default `cargo test -p shekyl-levin` must not spawn a daemon.
 //!
 //! ```bash
@@ -16,10 +16,8 @@
 //!
 //! The daemon is started on the regtest network with a loopback
 //! `clearnet-listen` and Tor off; the handshake speaks the id derived from
-//! regtest's own genesis pin (NI-Q8). Since 2026-11-05 the daemon's p2p side
-//! is the Rust session layer (`shekyl-p2p-session`), so this is a
-//! Rust-to-Rust walk over the same wire the C++ host once answered; the wire
-//! is unchanged.
+//! regtest's own genesis pin (NI-Q8). The daemon's p2p side is the Rust
+//! session layer (`shekyl-p2p-session`).
 
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
@@ -28,13 +26,12 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use shekyl_levin::{
-    invoke, BasicNodeData, BucketReader, CoreSyncData, HandshakeRequest, HandshakeResponse,
-    PortableMap, Received, TimedSyncRequest, TimedSyncResponse, COMMAND_HANDSHAKE,
-    COMMAND_TIMED_SYNC,
+    BasicNodeData, Command as Wire, CoreSyncData, HandshakeRequest, HandshakeResponse, PortableMap,
+    TimedSyncRequest, TimedSyncResponse,
 };
 
-#[path = "support/caps.rs"]
-mod caps;
+#[path = "support/cells.rs"]
+mod cells;
 
 #[path = "support/owner_rpc.rs"]
 mod owner_rpc;
@@ -252,7 +249,7 @@ fn from_hex(b: u8) -> Option<u8> {
 
 struct Session {
     stream: SealedStream,
-    reader: BucketReader,
+    far: cells::FarSide,
     log_path: PathBuf,
 }
 
@@ -279,7 +276,7 @@ impl Session {
         });
         Self {
             stream,
-            reader: BucketReader::new(),
+            far: cells::FarSide::default(),
             log_path,
         }
     }
@@ -290,37 +287,36 @@ impl Session {
             .unwrap_or_else(|e| panic!("write: {e}; log tail:\n{}", log_tail(&self.log_path)));
     }
 
-    fn invoke_map<T: PortableMap>(&mut self, command: u32, body: &T) -> Vec<u8> {
+    /// Send `body` as a request of `command` and return its reply's
+    /// payload.
+    fn request_map<T: PortableMap>(&mut self, command: Wire, body: &T) -> Vec<u8> {
         let payload = body.store().expect("store");
-        self.send(&invoke(command, &payload));
-        self.recv_response(command)
-    }
-
-    fn recv_response(&mut self, want: u32) -> Vec<u8> {
+        let (asked, cells) = self.far.message(command, &payload);
+        self.send(&cells);
         loop {
-            match self.next_message() {
-                Received::Response { command, payload } if command == want => return payload,
-                Received::Notification { command, .. } => {
-                    // Fresh regtest may still emit cryptonote notifies; maps
-                    // under test here are the invoke/response commands.
-                    let _ = command;
-                }
-                other => panic!(
-                    "unexpected {other:?} waiting for response {want}; log tail:\n{}",
+            let heard = self.next_message();
+            if heard.reply {
+                assert_eq!(
+                    (heard.command, heard.id),
+                    (command, asked),
+                    "a reply this client did not ask for; log tail:\n{}",
                     log_tail(&self.log_path)
-                ),
+                );
+                return heard.payload;
             }
+            // What the daemon starts on a fresh regtest session (its own
+            // timed sync, its 2010) is not under test here.
         }
     }
 
-    fn next_message(&mut self) -> Received {
+    fn next_message(&mut self) -> cells::Heard {
         let mut buf = [0u8; 8192];
         loop {
-            match self.reader.next_message() {
-                Ok(Some(msg)) => return msg,
+            match self.far.next() {
+                Ok(Some(heard)) => return heard,
                 Ok(None) => {}
                 Err(e) => panic!(
-                    "BucketReader: {e:?}; log tail:\n{}",
+                    "the daemon's cells: {e}; log tail:\n{}",
                     log_tail(&self.log_path)
                 ),
             }
@@ -328,15 +324,12 @@ impl Session {
                 .stream
                 .read(&mut buf)
                 .unwrap_or_else(|e| panic!("read: {e}; log tail:\n{}", log_tail(&self.log_path)));
-            if n == 0 {
-                panic!(
-                    "peer closed while waiting for a Levin bucket; log tail:\n{}",
-                    log_tail(&self.log_path)
-                );
-            }
-            self.reader
-                .feed(&buf[..n])
-                .unwrap_or_else(|e| panic!("feed: {e:?}; log tail:\n{}", log_tail(&self.log_path)));
+            assert!(
+                n != 0,
+                "peer closed while waiting for a message; log tail:\n{}",
+                log_tail(&self.log_path)
+            );
+            self.far.feed(&buf[..n]);
         }
     }
 }
@@ -371,16 +364,14 @@ fn rust_client_handshakes_with_shekyld() {
         },
         nonce: CLIENT_NONCE,
     };
-    let payload = session.invoke_map(COMMAND_HANDSHAKE, &req);
+    let payload = session.request_map(Wire::Handshake, &req);
     let hs = HandshakeResponse::load(&payload).expect("decode handshake response");
     assert_eq!(hs.node_data.network_id, regtest_network_id());
     assert_eq!(hs.payload_data.current_height, tip.height);
     assert_eq!(hs.payload_data.top_id, tip.top_id);
 
-    session.reader.complete_handshake(caps::session());
-
-    let payload = session.invoke_map(
-        COMMAND_TIMED_SYNC,
+    let payload = session.request_map(
+        Wire::TimedSync,
         &TimedSyncRequest {
             payload_data: req.payload_data.clone(),
         },

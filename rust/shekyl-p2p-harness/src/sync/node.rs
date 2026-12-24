@@ -29,26 +29,28 @@ use shekyl_bundle_producer::WitnessRing;
 use shekyl_chain_ingest::follower::{JobSeat, MinerFeed, NoJob, Posting};
 use shekyl_chain_ingest::service::Follow;
 use shekyl_chain_ingest::Metrics;
-use shekyl_chain_rules::{DrawableMemo, IncludingBlocks};
+use shekyl_chain_rules::DrawableMemo;
 use shekyl_chain_sync::SyncState;
 use shekyl_chain_sync_runtime::caps::advertised_tip;
 use shekyl_chain_sync_runtime::executor::Executor;
 use shekyl_chain_sync_runtime::owner::{self, OwnerParts, Running};
 use shekyl_chain_sync_runtime::port;
 use shekyl_draw_rng::RelayRng;
-use shekyl_levin::{GetTxpoolComplement, NewTransactions, PeerlistEntry, ResponseTxpoolComplement};
+use shekyl_levin::{
+    GetTxpoolComplement, NewTransactions, PeerlistEntry, ResponseTxpoolComplement, StemTransaction,
+};
 use shekyl_miner::{FoundBlocks, JobBoard};
 use shekyl_p2p_session::{
-    AdvertisedTip, CoreSyncData, DialAim, DialOutcome, Endpoint, Established, Intervals, Owners,
-    Parts, PeerOwner, PerConnector, ProbeArrival, ProbeSink, RelayOwner, SessionConfig,
-    SessionFacts, SessionLayer, SocketId, Taken,
+    AdvertisedTip, Asked, CoreSyncData, DialAim, DialOutcome, Endpoint, Established, Intervals,
+    Owners, Parts, PeerOwner, PerConnector, ProbeArrival, ProbeSink, RelayOwner, RequestId,
+    SessionConfig, SessionFacts, SessionLayer, SocketId, Taken,
 };
 use shekyl_peer_policy::InboundCeiling;
 use shekyl_timing_engine::{Clock, EngineService, ManualClock, OwnerClass, Tick};
 use shekyl_transport_layer::{CloseKind, ConnectorId, DialEnd, Direction, Sockets};
 
 use super::chain::{own_hasher, Chain};
-use super::dial::{AnswerCap, PeerDial, SyncPeer};
+use super::dial::{PeerDial, SyncPeer};
 
 /// The network every harness node and peer names in its handshake.
 pub const NETWORK_ID: [u8; 16] = [0x5a; 16];
@@ -108,10 +110,15 @@ impl RelayOwner for Recorder {
         self.record().transactions.push(session.id());
         drop(taken);
     }
+    fn stem_transaction(&self, session: &Established, _stem: StemTransaction, taken: Taken) {
+        self.record().transactions.push(session.id());
+        drop(taken);
+    }
     fn txpool_complement(
         &self,
         _session: &Established,
         _request: GetTxpoolComplement,
+        _asked: Asked,
         taken: Taken,
     ) {
         drop(taken);
@@ -119,6 +126,7 @@ impl RelayOwner for Recorder {
     fn txpool_refill(
         &self,
         _session: &Established,
+        _request: RequestId,
         _reply: ResponseTxpoolComplement,
         taken: Taken,
     ) {
@@ -298,8 +306,6 @@ impl Node {
             NETWORK_ID,
             InboundCeiling::Bounded(64),
             SEND_CAP,
-            tip_rx.clone(),
-            far_answer_cap(Arc::clone(&chain.store), rules),
         ));
         let recorder = Arc::new(Recorder::default());
         let (sync_port, inbound) = port::port();
@@ -310,7 +316,6 @@ impl Node {
                 handshake_within: PerConnector::both(Duration::from_secs(24 * 3600)),
                 // A hand clock: the timed sync never falls due on its own.
                 intervals: Intervals {
-                    invoke_timeout: Duration::from_secs(365 * 24 * 3600),
                     timed_sync_min: Duration::from_secs(365 * 24 * 3600),
                     timed_sync_jitter: Duration::from_secs(1),
                 },
@@ -322,6 +327,7 @@ impl Node {
                 probes: Some(Arc::clone(&recorder) as Arc<dyn ProbeSink>),
                 sessions: None,
                 established: None,
+                holds: None,
             },
             connectors: Arc::clone(&dial) as Arc<dyn shekyl_p2p_session::Dial>,
             timing: timing.clone(),
@@ -621,76 +627,4 @@ impl Node {
         let Self { chain, .. } = self;
         chain.stop().await;
     }
-}
-
-/// The cap a far side on this node's chain sets for the answer to a
-/// request it writes, read from the node's store as a peer holding the
-/// same chain reads its own: a body request's (2013) over the heights of
-/// the blocks it names that the chain holds, a bundle body request's (2016)
-/// over the bodies the store holds. The node answers with no more.
-fn far_answer_cap(
-    store: Arc<shekyl_chain_store::store::ChainStore>,
-    rules: shekyl_chain_ingest::ChainRules,
-) -> AnswerCap {
-    use shekyl_chain_store::store::SnapshotView;
-    use shekyl_chain_sync_runtime::caps::bodies_answer_cap;
-    use shekyl_levin::{
-        response_bodies_cap, AnswerCommand, BucketHead, Command, PortableMap, RequestBodies,
-        RequestBundleBodies, ResponseBundleBodiesSize, HEADER_SIZE,
-    };
-    use shekyl_types::archival::SectionBytes;
-    use shekyl_types::{BlockHash, BlockHeight};
-    let memo = std::sync::Mutex::new(DrawableMemo::new());
-    Arc::new(move |frame: &[u8]| {
-        let head = frame.get(..HEADER_SIZE)?;
-        let head = BucketHead::read(head.try_into().ok()?).ok()?;
-        let payload = frame.get(HEADER_SIZE..)?;
-        let snap = store.begin_read().expect("the node's store reads");
-        match Command::from_wire(head.command) {
-            Some(Command::RequestBodies) => {
-                let request = RequestBodies::decode(payload).ok()?;
-                let heights: Vec<BlockHeight> = request
-                    .hashes
-                    .iter()
-                    .filter_map(|hash| {
-                        snap.height_of(&BlockHash::from_bytes(*hash))
-                            .expect("the node's store reads")
-                    })
-                    .collect();
-                let cap = match (heights.iter().min(), heights.iter().max()) {
-                    (Some(&first), Some(&last)) => {
-                        let view = SnapshotView::new(&snap);
-                        let mut memo = memo.lock().expect("the memo");
-                        let blocks = IncludingBlocks::new(first, last)
-                            .expect("the lowest is not above the highest");
-                        bodies_answer_cap(&view, blocks, &rules.in_force(last), &mut memo)
-                            .expect("the span's cap reads")
-                    }
-                    _ => response_bodies_cap(SectionBytes::EMPTY),
-                };
-                Some((AnswerCommand::Bodies, cap))
-            }
-            Some(Command::RequestBundleBodies) => {
-                let request = RequestBundleBodies::load(payload).ok()?;
-                let size =
-                    request
-                        .hashes
-                        .iter()
-                        .fold(ResponseBundleBodiesSize::EMPTY, |size, hash| {
-                            match snap.bundle_body(hash).expect("the node's store reads") {
-                                Some(body) => size.with(
-                                    u64::try_from(body.as_bytes().len())
-                                        .expect("a body length fits u64"),
-                                ),
-                                None => size,
-                            }
-                        });
-                Some((
-                    AnswerCommand::BundleBodies,
-                    u64::try_from(size.encoded_len()).expect("the held bodies fit one answer"),
-                ))
-            }
-            _ => None,
-        }
-    })
 }

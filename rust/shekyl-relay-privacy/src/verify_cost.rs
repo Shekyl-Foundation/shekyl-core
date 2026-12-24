@@ -150,8 +150,8 @@ pub struct VerifyCell {
     pub provenance: Provenance,
     /// Which tree the number was measured against.
     pub basis: TreeBasis,
-    /// Wire bytes of the `NOTIFY_NEW_TRANSACTIONS` carrying this cell's shape —
-    /// transaction plus levin envelope, at the cell's own `n_out = 2`.
+    /// Encoded bytes of the stem notice carrying this cell's shape — the
+    /// transaction in its notice, at the cell's own `n_out = 2`.
     ///
     /// **Derived, not measured**, and deliberately a separate field from
     /// [`Self::millis`]: `millis` carries a [`Provenance`], and folding a
@@ -188,7 +188,7 @@ pub struct VerifyCell {
     /// against a ~700 ms hop — but it is a gap, and it is named here rather
     /// than left for someone to rediscover.
     ///
-    /// Pinned against `predict_size_and_weight` + a real `notify` in
+    /// Pinned against `predict_size_and_weight` + a real stem notice in
     /// `tests/carrier_window.rs`; nothing here is a literal that check could
     /// agree with by construction.
     pub msg_bytes: u32,

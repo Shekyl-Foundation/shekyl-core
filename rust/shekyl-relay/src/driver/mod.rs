@@ -79,7 +79,9 @@ pub enum Effect {
         /// this is never nil.
         peer: ConnectionId,
     },
-    /// Noise channel `channel` is due but its stem slot is unbound: clear it.
+    /// Noise channel `channel` is due but its stem slot holds no peer the
+    /// carrier sends to: it is empty, or its occupant's connector has no
+    /// cover envelope. Clear it.
     ///
     /// **The other half of the deleted slot array** (§20.3, amended at the
     /// deletion). The array carried two facts per slot: *who* a bound channel
@@ -109,16 +111,17 @@ pub enum Effect {
     /// for C++ to reconcile. The receiver restores the inherited nil-repoint
     /// semantics — nil the binding, discard buffers — on the channel's strand.
     /// A rebind never emits this: the new binding travels with the next send,
-    /// where the in-flight remainder is discarded (CV-1).
+    /// and the queue gives the peer it was bound to its grace
+    /// ([`crate::REBIND_GRACE`]).
     NoiseUnbind {
         /// Channel index. Positional: channel `i` follows stem slot `i`.
         channel: usize,
     },
-    /// Stem this transaction on the ordinary wire: an embargo's reshape to
-    /// the alternate (§12.2), or a held origin's first send (RX-2).
+    /// Stem this transaction: an embargo's reshape to the alternate
+    /// (§12.2), or a held origin's first send (RX-2).
     ///
     /// The zone has armed nothing. The caller [`Relay::commit_stem`]s when
-    /// the write lands and [`Relay::reject_stem`]s when it does not. The
+    /// the stem was sent and [`Relay::wait_stem`]s when it was not. The
     /// bytes are the transaction's own; no relay or retry state rides them
     /// (§12.2 item 5).
     Stem {
@@ -260,11 +263,14 @@ impl Driver {
                 Some(peer) if self.zone.noise_destination(peer) => {
                     effects.push(Effect::NoiseSend { channel, peer });
                 }
-                // A volume-cover peer is not a noise destination. The channel
-                // stays armed for a later open-link occupant. An empty slot
-                // still unbinds.
-                Some(_) => {}
-                None => effects.push(Effect::NoiseUnbind { channel }),
+                // A volume-cover peer is not a noise destination, so the
+                // channel has no peer to send to, as with an empty slot. The
+                // channel stays armed for a later open-link occupant. The
+                // tick reaches the queue either way: a channel whose slot
+                // moved off a covered peer owes that peer its grace, and
+                // a notice in flight to a peer that is not coming is reported
+                // not sent when that grace ends.
+                Some(_) | None => effects.push(Effect::NoiseUnbind { channel }),
             }
         }
 

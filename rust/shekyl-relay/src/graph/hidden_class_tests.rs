@@ -188,15 +188,15 @@ fn the_reported_class_follows_the_session_set() {
     outbound(&mut z, 3, ConnectorId::Tor, &mut rng);
     assert_eq!(z.reported_hidden_class(), Some(HiddenClass::Several));
 
-    z.on_connection_close(&id(3));
+    z.closes(&id(3));
     assert_eq!(z.reported_hidden_class(), Some(HiddenClass::Several));
-    z.on_connection_close(&id(2));
+    z.closes(&id(2));
     assert_eq!(
         z.reported_hidden_class(),
         Some(HiddenClass::One),
         "a close that leaves one address-hiding session is reported at the close"
     );
-    z.on_connection_close(&id(1));
+    z.closes(&id(1));
     assert_eq!(z.reported_hidden_class(), Some(HiddenClass::Empty));
 
     z.on_session_established(id(4), PeerDirection::Inbound, ConnectorId::Tor, &mut rng);
@@ -229,7 +229,7 @@ fn a_uniform_map_has_no_hidden_class() {
     let mut z = relay(&[ConnectorId::Clearnet], &mut rng);
     outbound(&mut z, 10, ConnectorId::Clearnet, &mut rng);
     z.rebuild_stems(&mut rng);
-    z.on_connection_close(&id(10));
+    z.closes(&id(10));
     z.rebuild_stems(&mut rng);
     assert_eq!(z.reported_hidden_class(), None);
 }

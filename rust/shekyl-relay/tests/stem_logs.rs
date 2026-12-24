@@ -13,11 +13,10 @@ mod support;
 
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread;
+use std::time::Duration;
 
 use shekyl_transport_layer::{CloseCause, CloseKind, DialEnd, DialFailure, Reached, Retry};
-use support::{
-    blob, carrier_rig, discard_the_carrier, id_of, new_transactions, Build, Rig, Sink, SETTLE, STEP,
-};
+use support::{blob, carrier_rig, id_of, new_transactions, Build, Rig, Sink, SETTLE, STEP};
 
 /// Every event this process emits, as text.
 fn captured() -> Arc<Mutex<Vec<u8>>> {
@@ -43,13 +42,13 @@ fn one_at_a_time() -> MutexGuard<'static, ()> {
 }
 
 /// **A stem's transactions and successor are never logged.** A stem goes to
-/// its successor, then a second stem's write fails and it falls back to
-/// fluff; every event at TRACE is captured. No line names either
+/// its successor, then the successor's writer fails and a second stem is
+/// not sent; every event at TRACE is captured. No line names either
 /// transaction, and no line about a stem names the successor (a fluff may
 /// name the peers it reaches). The test first sees the stem's own event, so
-/// an empty log cannot pass. Red edits: put `?peer` back on "a reshape stem
-/// was written", `?destination` on "a stem was forwarded" or
-/// `tx = ?pending.tx` on the carrier's discard, and this fails.
+/// an empty log cannot pass. Red edits: put `peer = ?stem.peer` on "a stem
+/// was written" or on "a stem was not sent", or `tx = ?stem.tx` on either,
+/// and this fails.
 #[test]
 fn the_log_never_names_a_stems_transactions_or_its_successor() {
     let _serial = one_at_a_time();
@@ -60,29 +59,27 @@ fn the_log_never_names_a_stems_transactions_or_its_successor() {
     let sender = rig.inbound(1);
     sender.inject_blocking(new_transactions(vec![blob(1)], false));
     let batch = rig.read_batch(&mut successor);
-    assert!(!batch.dandelionpp_fluff, "fixture: a stem epoch, routed");
+    assert!(!batch.fluff, "fixture: a stem epoch, routed");
 
     successor.writer_fails(DialEnd::new(
         DialFailure::local(Retry::Again, Reached::StreamOpened),
         CloseCause::new(CloseKind::IoError),
     ));
     sender.inject_blocking(new_transactions(vec![blob(2)], false));
-    support::wait_until("the fallback showed it", || {
-        rig.pool.shown().contains(&id_of(&blob(2)))
-    });
-    // The pool is told before the fallback queues the fluff and logs the
-    // outcome, so the snapshot waits for that outcome: the fallback's last
-    // record. Nothing earlier in this test fluffs, so only the fallback
-    // writes either line after `from`.
-    support::wait_until("the capture saw the fallback's last record", || {
+    // The second stem either meets the session as it closes and is not
+    // sent, or is planned after the close with no successor left and
+    // fluffs. Each writes a last record, and nothing earlier in this test
+    // writes any of them after `from`.
+    support::wait_until("the capture saw the second stem's last record", || {
         let ours = String::from_utf8_lossy(&log.lock().expect("the log")[from..]).into_owned();
-        ours.contains("transactions queued for fluff")
+        ours.contains("a stem was not sent")
+            || ours.contains("transactions queued for fluff")
             || ours.contains("unable to send transaction(s)")
     });
 
     let text = String::from_utf8(log.lock().expect("the log").clone()).expect("UTF-8");
     assert!(
-        text.contains("a stem was forwarded"),
+        text.contains("a stem was written"),
         "the capture saw the stem's own event:\n{text}"
     );
     for tag in [1, 2] {
@@ -107,59 +104,68 @@ fn text(log: &Mutex<Vec<u8>>) -> String {
     String::from_utf8(log.lock().expect("the log").clone()).expect("UTF-8")
 }
 
-/// **The carrier's discarded stem and the embargo's reshape stem are logged
-/// without their transactions or successors too.** A stem the carrier
-/// holds is discarded when its sessions go, and fluffs; a stem whose
-/// embargo fires with no re-arrival is re-stemmed to the alternate
-/// successor. The test first sees both events. Red edits: put
-/// `tx = ?pending.tx` back on the discard's line, or `?peer` on "a reshape
-/// stem was written", and this fails.
+/// **A stem that waits for its lane, the carrier's verdict on it, and the
+/// embargo's reshape stem are logged without their transactions or
+/// successors too.** A stem to a covered session waits and is then carried
+/// by its lane; a stem whose embargo fires with no re-arrival is re-stemmed
+/// to the alternate successor. The test first sees each event. Red edits:
+/// put `tx = ?stem.tx` on "a stem was not sent" or on the carrier's sent
+/// line, or `peer = ?stem.peer` on "a stem was written", and this fails.
 #[test]
-fn the_carrier_discard_and_the_reshape_name_nothing_either() {
+fn the_wait_the_carriers_verdict_and_the_reshape_name_nothing_either() {
     let _serial = one_at_a_time();
     let log = captured();
+    let from = log.lock().expect("the log").len();
+    let since =
+        |from: usize| String::from_utf8_lossy(&log.lock().expect("the log")[from..]).into_owned();
 
     let rig = carrier_rig();
     let first = rig.outbound(1);
     let second = rig.outbound(2);
     let sender = rig.inbound(1);
-    let named: Vec<String> = [first.id, second.id]
+    let mut named: Vec<String> = [first.id, second.id]
         .iter()
         .map(|id| format!("{:?}", shekyl_relay::owner::connection_id(*id)))
         .collect();
     sender.inject_blocking(new_transactions(vec![blob(7)], false));
     support::wait_until("the blob was admitted", || rig.pool.admits().len() == 1);
-    discard_the_carrier(&rig, vec![first, second]);
-    drop(sender);
+    rig.drive(STEP, 60, || {
+        since(from).contains("the carrier sent a stem's last window")
+    });
+    drop((sender, first, second));
 
     let rig = Rig::build(Build::default());
     let mut one = rig.outbound(1);
     let mut two = rig.outbound(2);
     let sender = rig.inbound(1);
-    let mut named = named;
     named.extend(
         [one.id, two.id]
             .iter()
             .map(|id| format!("{:?}", shekyl_relay::owner::connection_id(*id))),
     );
+    let reshape_from = log.lock().expect("the log").len();
     sender.inject_blocking(new_transactions(vec![blob(8)], false));
     support::wait_until("the blob was admitted", || rig.pool.admits().len() == 1);
-    // Drain whichever successor took the stem, then let the embargo fire.
+    // Drain whichever successor took the stem, then let the embargo fire:
+    // the reshape is the second "a stem was written" of this rig.
     thread::sleep(SETTLE);
     drop(rig.batches(&mut one));
     drop(rig.batches(&mut two));
-    rig.drive(STEP, 200, || text(&log).contains("a reshape stem was"));
+    rig.advance(Duration::from_secs(u64::from(
+        shekyl_relay::embargo_fire_wait_secs(),
+    )));
+    support::wait_until("the capture saw the reshape", || {
+        since(reshape_from).matches("a stem was written").count() == 2
+    });
     drop(sender);
 
     let text = text(&log);
-    assert!(
-        text.contains("the carrier discarded a forwarded stem"),
-        "the capture saw the carrier's discard:\n{text}"
-    );
-    assert!(
-        text.contains("a reshape stem was"),
-        "the capture saw the embargo's reshape:\n{text}"
-    );
+    for line in [
+        "a stem was not sent; it waits under its embargo",
+        "the carrier sent a stem's last window",
+    ] {
+        assert!(text.contains(line), "the capture saw {line:?}:\n{text}");
+    }
     for tag in [7, 8] {
         let tx = format!("{:?}", id_of(&blob(tag)));
         assert!(

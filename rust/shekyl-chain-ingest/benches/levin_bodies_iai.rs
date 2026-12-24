@@ -9,8 +9,9 @@
 //! - **`crypto_bench_levin_frame_read`**: `BucketReader::feed` and
 //!   `next_message` over one whole Levin frame, on a reader past the
 //!   handshake: the header parsed and checked against the command's cap,
-//!   and the payload handed out. What the session layer does with every
-//!   record's plaintext (`shekyl-p2p-session`).
+//!   and the payload handed out. The session layer reads cells
+//!   (`shekyl_link::Receiver`), so this row is the bucket reader's own
+//!   cost and goes with that reader (`WSZ-8`, slice 5).
 //! - **`crypto_bench_levin_bodies_decode`**: `ResponseBodies::decode` and
 //!   `check_form` over that payload: the portable-storage parse of the
 //!   body list under its caps, and the comparison with the request. The

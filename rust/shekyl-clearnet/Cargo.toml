@@ -33,6 +33,8 @@ tracing = "0.1"
 shekyl-win-sec = { path = "../shekyl-win-sec" }
 
 [dev-dependencies]
+# The cells a test peer writes: the handshake gap ends on a whole message.
+shekyl-link = { path = "../shekyl-link" }
 # Every network's id, for the test that a listener of one network refuses
 # every other network's prefix (`CHAIN_FORGE.md` §6, lock 4).
 shekyl-network = { path = "../shekyl-network" }

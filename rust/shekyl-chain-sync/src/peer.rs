@@ -21,7 +21,7 @@
 //! derived state, not a peer's. A session that fails a universal rule is
 //! removed; a missed deadline is not that failure.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 
 use shekyl_chain_rules::{seed_height, FormAttempt, HeaderJudged, RuleSet, Target};
@@ -204,7 +204,64 @@ impl<K> HeaderRequest<K> {
     }
 }
 
-/// The body span this peer is serving.
+/// One header request's place on the link.
+///
+/// The extending request and a session's follow-up each have one place.
+/// [`Wanted`](Self::Wanted) is the request whose answer is judged.
+/// [`Held`](Self::Held) is a request the link still has — its locator went
+/// stale, or the model's wait ended — and its answer is not judged. The
+/// place stays until the reply arrives or the link deadline closes the
+/// session. The next request for that place is built then.
+pub(crate) enum HeaderPlace<K> {
+    /// On the link, and its answer is judged.
+    Wanted(HeaderRequest<K>),
+    /// On the link, and its answer is not judged.
+    Held(HeaderRequest<K>),
+}
+
+impl<K> HeaderPlace<K> {
+    /// The request the link holds, wanted or not.
+    pub(crate) fn request(&self) -> &HeaderRequest<K> {
+        match self {
+            Self::Wanted(request) | Self::Held(request) => request,
+        }
+    }
+
+    /// The request whose answer is judged.
+    pub(crate) fn wanted(&self) -> Option<&HeaderRequest<K>> {
+        match self {
+            Self::Wanted(request) => Some(request),
+            Self::Held(_) => None,
+        }
+    }
+
+    /// The session the request was sent to.
+    pub(crate) fn session(&self) -> &K {
+        &self.request().session
+    }
+
+    /// The id the request went out under.
+    pub(crate) fn id(&self) -> u64 {
+        self.request().id
+    }
+
+    /// Whether this is `session`'s request `id`.
+    pub(crate) fn holds(&self, session: &K, id: u64) -> bool
+    where
+        K: PartialEq,
+    {
+        self.session() == session && self.id() == id
+    }
+
+    /// Stop judging the answer. A place that is already held stays.
+    pub(crate) fn withdraw(place: &mut Option<Self>) {
+        if let Some(Self::Wanted(request)) = place.take() {
+            *place = Some(Self::Held(request));
+        }
+    }
+}
+
+/// A body span this peer is serving.
 pub(crate) struct BodySpan {
     pub id: u64,
     pub hashes: Vec<BlockHash>,
@@ -233,6 +290,46 @@ impl BodySpan {
             deadline: body_deadline(now, transit),
             branch,
         }
+    }
+}
+
+/// The body spans a peer is serving, each under its request id.
+///
+/// Nothing here says how many a session may hold. The session's command
+/// table does (`shekyl_levin::REQUESTS_IN_FLIGHT_BODIES`): the planner
+/// asks it for room before it plans a span on a session
+/// ([`crate::model::CommandTables`]), and this holds what it admitted.
+#[derive(Default)]
+pub(crate) struct Spans(Vec<BodySpan>);
+
+impl Spans {
+    /// A span the table had room for.
+    pub(crate) fn push(&mut self, span: BodySpan) {
+        self.0.push(span);
+    }
+
+    /// The span out under `request`.
+    pub(crate) fn get(&self, request: u64) -> Option<&BodySpan> {
+        self.0.iter().find(|span| span.id == request)
+    }
+
+    /// The span out under `request` leaves: answered, not sent, or past
+    /// its deadline.
+    pub(crate) fn take(&mut self, request: u64) -> Option<BodySpan> {
+        let at = self.0.iter().position(|span| span.id == request)?;
+        Some(self.0.remove(at))
+    }
+
+    pub(crate) fn iter(&self) -> impl Iterator<Item = &BodySpan> {
+        self.0.iter()
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.is_empty()
     }
 }
 
@@ -277,6 +374,18 @@ pub(crate) fn rate(bytes: usize, sent: Instant, now: Instant) -> u64 {
 pub(crate) struct Dispute<K> {
     pub(crate) fork: BlockHeight,
     pub(crate) sessions: BTreeSet<K>,
+}
+
+/// An announced block a session sent short of its transactions, kept while
+/// the 2009 for the rest is out. The reply is merged into it; a reply is
+/// never itself asked about, so one announce costs one 2009.
+pub(crate) struct Short {
+    /// The announce: the block, the transactions it carried, its bundle
+    /// references and bodies.
+    pub body: BlockBody,
+    /// The indices asked for, in the order asked: the order the reply
+    /// carries them in.
+    pub asked: Vec<u64>,
 }
 
 /// An announce proving beside the header run. It does not replace the run.
@@ -856,16 +965,15 @@ pub(crate) struct Peer<K> {
     pub run: Option<Run>,
     /// This peer's own header follow-up: the run's next locator, a
     /// relocate, or the headers asked for an announcement whose parent
-    /// this node does not hold. One is in flight. The coordinator's one
-    /// frontier request is not stored here.
-    pub follow_up: Option<HeaderRequest<K>>,
-    /// Ids of frontier requests to this peer that a new `H*` withdrew
-    /// (`reselect`): their locator went stale before they were answered.
-    /// Each is still owed its answer, which arrives in request order and
-    /// is discarded unjudged, or passes its deadline. Ascending.
-    pub withdrawn: Vec<u64>,
-    /// The body span this peer is serving.
-    pub span: Option<BodySpan>,
+    /// this node does not hold. One place is on the link. The
+    /// coordinator's one frontier request is not stored here.
+    pub follow_up: Option<HeaderPlace<K>>,
+    /// The point to ask once [`Self::follow_up`] is released by the link.
+    /// The request is built then, so a replacement does not take a second
+    /// place on the session.
+    pub follow_next: Option<(BlockHeight, BlockHash)>,
+    /// The body spans this peer is serving.
+    pub spans: Spans,
     /// Announces proving beside the run.
     pub announced: Vec<Announced>,
     /// The rate this peer's last header or body response arrived at, in
@@ -876,10 +984,14 @@ pub(crate) struct Peer<K> {
     /// What the opening waits for from this session once its bound has
     /// passed. Set only at the bound.
     pub owed: Option<Owed>,
-    /// The 2016s this session was sent and has not answered, oldest first
-    /// (`runs::awaiting`). Counted apart from the waits: a wait can end
-    /// while its ask is still out.
-    pub bundle_asks: Vec<crate::runs::awaiting::AskOut>,
+    /// The announces this session sent short, each with a 2009 out for its
+    /// missing transactions (`runs::entry`). The session's command table
+    /// bounds how many: the owner reports a 2009 it had no room for as not
+    /// asked, and its entry leaves.
+    pub(crate) short: BTreeMap<BlockHash, Short>,
+    /// The blocks this session has a 2016 out for (`runs::awaiting`). Kept
+    /// apart from the waits: a wait can end while its 2016 is still out.
+    pub(crate) bundle_asks: crate::runs::awaiting::AsksOut,
 }
 
 impl<K> Peer<K> {
@@ -894,13 +1006,14 @@ impl<K> Peer<K> {
             inventory: Inventory::default(),
             run: None,
             follow_up: None,
-            withdrawn: Vec::new(),
-            span: None,
+            follow_next: None,
+            spans: Spans::default(),
             announced: Vec::new(),
             rate: None,
             reply: HeaderReply::Waiting,
             owed: None,
-            bundle_asks: Vec::new(),
+            short: BTreeMap::new(),
+            bundle_asks: BTreeMap::new(),
         }
     }
 }
