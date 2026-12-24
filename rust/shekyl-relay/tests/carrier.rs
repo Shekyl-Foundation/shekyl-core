@@ -579,8 +579,9 @@ fn a_verdict_for_a_transaction_the_pool_dropped_records_nothing() {
 /// stem notice in the connector's queue and two in its scheduler, one open
 /// and one waiting, which is every place the command has; the next stem
 /// is refused at the door, and the session stays open. The refused stem is
-/// not shown and no other peer is tried: it is under one embargo. At that
-/// timer it goes to the other stem.
+/// not shown and no other peer is tried: it is under one embargo. At its
+/// timer it goes to the other stem; if that session has no place either,
+/// it waits again and its next timer shows it.
 ///
 /// What edit reds this: fluff in `not_sent` (it is shown before its
 /// timer); try the refreshed stem map's successor at the door in
@@ -643,20 +644,36 @@ fn a_stem_its_session_refuses_waits_and_takes_the_timers_path() {
     let placed: Vec<Vec<u8>> = (2..=1 + held).map(blob).collect();
     assert_eq!(sent, placed, "the session sent what it took, in order");
 
-    // Its timer moves it to the other stem, as a stem.
+    // Its timer moves it on as a stem. The stems the successor took
+    // reach their timers with it, and the other stem's session has a
+    // place for three of the five, in the zone's order. With a place the
+    // other stem reads it as a stem. Without one it waits again, unsent
+    // and unshown, and its next timer shows it.
     rig.advance(one_embargo());
-    let moved = rig.batches_after_one(&mut [&mut other], "the refused stem at its timer");
+    let moved = rig.batches_after_one(&mut [&mut other], "a stem at its timer");
     assert!(
-        moved[0]
-            .iter()
-            .any(|batch| !batch.fluff && batch.txs == vec![refused.clone()]),
-        "the other stem reads it as a stem: {:?}",
+        moved[0].iter().all(|batch| !batch.fluff),
+        "the first timer fluffs nothing: {:?}",
         moved[0]
     );
     assert!(
         !rig.pool.shown().contains(&tx),
-        "the first timer moves it to the other stem; it is not fluffed yet"
+        "the first timer moves it to the other stem or leaves it waiting; \
+         it is not fluffed yet"
     );
+    let read_as_stem = moved[0]
+        .iter()
+        .any(|batch| batch.txs == vec![refused.clone()]);
+    if !read_as_stem {
+        assert_eq!(
+            moved[0].len(),
+            usize::from(held),
+            "the other stem's session was full: {:?}",
+            moved[0]
+        );
+        rig.advance(one_embargo());
+        support::wait_until("its next timer shows it", || rig.pool.shown().contains(&tx));
+    }
     drop((sender, successor, other));
 }
 
