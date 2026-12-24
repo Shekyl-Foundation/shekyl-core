@@ -578,10 +578,9 @@ impl SessionHandle {
     ///
     /// The request is spent either way. A reply that is not the request's
     /// answer closes the session here: the peer would otherwise wait out
-    /// its own deadline for a reply nothing can send any more. A reply
-    /// the scheduler has no place for is refused and closes nothing: the
-    /// peer has more requests of the command waiting than the command
-    /// table lets it, and is not answered past that.
+    /// its own deadline for a reply nothing can send any more. The
+    /// scheduler has a place for the reply: the session's task hands an
+    /// owner a request only once its reply has one (`Task::reply_place`).
     ///
     /// # Errors
     /// [`SendRefused::NotTheAnswer`] when `reply` is not the command that

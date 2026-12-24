@@ -476,7 +476,63 @@ impl<'a, C: Clock + Clone + Send + Sync + 'static> Task<'a, C> {
                     }
                 }
             };
+            if !message.reply && !self.reply_place(&message, stop).await {
+                return Stop::Told;
+            }
             self.dispatch(message, charge, permit);
+        }
+    }
+
+    /// Wait until the scheduler has a place for the reply `request` asks
+    /// for. `false` when the session stops first.
+    ///
+    /// A peer that keeps to the command table never waits here: it has no
+    /// more requests of a command awaiting replies than the scheduler has
+    /// places for those replies. One that asks past the table is not
+    /// answered faster for it. Its request is held under the session's
+    /// permit, its later bytes wait in the stream behind it, and each
+    /// request is answered in its turn. The link's deadlines do not run
+    /// meanwhile, as under an owner's lease: a reply to this node that
+    /// waits unread behind the request is not late on this node's account.
+    async fn reply_place(&mut self, request: &Message, stop: &Notify) -> bool {
+        let Some(answer) = shekyl_levin::LINK_COMMANDS
+            .answer_to(request.command)
+            .and_then(|answer| Command::from_wire(u32::from(answer.get())))
+        else {
+            return true;
+        };
+        let mut paused = false;
+        loop {
+            let now = self.link_now();
+            {
+                let mut link = self.link.lock();
+                if link.reply_has_place(answer) {
+                    if paused {
+                        link.receiver.resume(now);
+                    }
+                    return true;
+                }
+                if !paused {
+                    link.receiver.pause(now);
+                    paused = true;
+                }
+            }
+            self.arm_link();
+            tokio::select! {
+                biased;
+                () = stop.notified() => return false,
+                wake = self.deadlines.owner().wait_wake_async() => {
+                    if wake.is_err() {
+                        return false;
+                    }
+                    self.on_wake();
+                    if let State::Closing = self.state {
+                        return false;
+                    }
+                }
+                () = self.link.rearm.notified() => {}
+                () = self.link.send.turned() => {}
+            }
         }
     }
 

@@ -340,6 +340,20 @@ impl LinkState {
         Ok(())
     }
 
+    /// Whether the scheduler has a place for another reply of `command`:
+    /// fewer are held than a peer may have requests awaiting them.
+    pub(crate) fn reply_has_place(&mut self, command: Command) -> bool {
+        let sender = &self.sender;
+        let owed = self.owed.entry(command).or_default();
+        owed.retain(|id| {
+            sender.holds(Name {
+                id: *id,
+                reply: true,
+            })
+        });
+        owed.len() < LINK_COMMANDS.owed(command.link())
+    }
+
     /// Hand the scheduler the reply `command` to the peer's request `id`.
     /// A command has as many places as the table lets a peer have requests
     /// for it awaiting replies; a peer that asks past that is not
