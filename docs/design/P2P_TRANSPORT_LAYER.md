@@ -1905,8 +1905,8 @@ round can reject them.
   loopback. The harness compares the Levin bytes a peer sees and the
   session result. *Records-was: compare close causes and timeout
   behaviour.* Deadlines per connector, typed first-wins causes, FIN
-  after zero bytes, Rust admission, no local/remote timer split, no
-  TOS knob, and byte bounds are listed in
+  after zero bytes, Rust admission, no local/remote timer split, and
+  no TOS knob are listed in
   [`P2P_DIFFERENTIAL_HARNESS.md`](P2P_DIFFERENTIAL_HARNESS.md) as
   expected. The scripted peer and the seam host are
   `shekyl-p2p-harness`. Seed 1 is a handshake invoke, the response,
@@ -1916,10 +1916,8 @@ round can reject them.
   and is not linked into that crate. The transcript format is version
   1 in the harness document; version 2 is the backpressure event log,
   written for that seed. The cross-build run waits on the zone-binding
-  commit, not on this harness. Seed 32's send-queue suffix is classified
-  `byte-bounds` when the handshake prefix still matches; the other
-  listed divergences are post-cutover CI invariants, not a comparator
-  swallow list. UPDATE 2026-09-30: the server is deleted. ctest
+  commit, not on this harness. The listed divergences are post-cutover
+  CI invariants, not a comparator swallow list. UPDATE 2026-09-30: the server is deleted. ctest
   `p2p-harness-seeds` is `check-goldens` on the parity goldens. It
   is not a test host for the option.
 - **Cross-build interop.** A connector node and an epee node, option
@@ -2037,6 +2035,12 @@ left within the total deadline a receiver would hold it to (`WSZ-5`), so
 the peer takes bytes more slowly than the slowest honest link. It is how a
 peer that stops reading is now cut. Its dial failure is uncertain, to be
 tried again inside the window, with the stream opened.
+`RequestPastTable` (27) is added beside it: the peer made a request while
+this node already owed it as many replies of that request's answer as the
+command table lets a peer have waiting (`WSZ-5`). It is a refusal of the
+session's form with a kind of its own, in the class `SessionRefused` is
+(`CloseKind::refuses_session`), and its dial failure is the form
+failure's: local, with the stream opened.
 
 This table is a requirement of the transport layer. It is not implemented
 on the pipe. A failure an operator can act on is one of these values

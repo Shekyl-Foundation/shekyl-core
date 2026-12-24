@@ -2681,7 +2681,7 @@ measured_by = ["BA-T56"]
 status = "unmeasured"
 compiler_built = false
 compiler_independent_reason = "The bytes a second a link with no backlog sends at: the first build's provisional figure; the after run looks for the fastest pace at which a transaction's cells still look like the link's other traffic, and reads how long a block takes a hop beside it. Not a time codegen sets."
-carrier = "BA-T56. PROVISIONAL (Rick, 2026-12-24, S2): 16 KiB a second on the wire, twice LINK_FLOOR_RATE, which a constant assertion holds it at or above in wire bytes and in the declared bytes a receiver's deadlines count. A typical transaction of about 17 kB leaves in about a second. The after texture run and CBS-E5 judge it. The per-hop delay of a block announcement on the multi-node rig (Rick, 2026-12-24, T.3) can move it before the fleet run, by ruling on those figures. Owner: the link layer."
+carrier = "BA-T56. PROVISIONAL (Rick, 2026-12-24, S2): 16 KiB a second on the wire, twice LINK_FLOOR_RATE, which a constant assertion holds it at or above in wire bytes and in the declared bytes a receiver's deadlines count. At this rate a typical transaction of about 17 kB takes about a second to leave, a cost of the pace and not its aim: the pace is there so a transaction's cells look like the link's other traffic. The after texture run and CBS-E5 judge it. The per-hop delay of a block announcement on the multi-node rig (Rick, 2026-12-24, T.3) can move it before the fleet run, by ruling on those figures. Owner: the link layer."
 path_set = "link-send-pace"
 disposition = "floor"
 
