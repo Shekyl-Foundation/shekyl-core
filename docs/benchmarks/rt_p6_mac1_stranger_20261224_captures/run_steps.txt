@@ -1,0 +1,5 @@
+clone rc=0 secs=7 2026-12-24T05:01:08Z
+build_handshake rc=0 secs=204 2026-12-24T05:04:35Z
+SETUP_DONE 2026-12-24T05:04:36Z
+handshake_dry rc=0 secs=1 2026-12-24T05:06:13Z
+handshake_registered rc=0 secs=84 2026-12-24T05:08:37Z

@@ -1,0 +1,443 @@
+== setup 2026-12-24T05:01:01.696343414Z epoch_ns 1798088461704557242
+governor ondemand
+temp_millic 67192
+loadavg 0.30 0.07 0.02 1/182 11420
+undervoltage_alarm 0
+throttled Can't open device file: /dev/vcio
+Try creating a device file with: sudo mknod /dev/vcio c 100 0
+unreadable
+total_trans 171356
+time_in_state
+600000 8833202
+700000 426261
+800000 98317
+900000 23307
+1000000 13088
+1100000 7632
+1200000 5242
+1300000 3137
+1400000 3369
+1500000 3909
+1600000 2228
+1700000 2444
+1800000 77725
+testnet_daemon inactive pid 0
+clk_tck 100
+chrony
+~/rt-p10/scripts/pi.sh: line 73: chronyc: command not found
+       Server: a LAN time server (a LAN time server)
+Poll interval: 34min 8s (min: 32s; max 34min 8s)
+         Leap: normal
+      Version: 4
+      Stratum: 1
+    Reference: GNSS
+    Precision: 2us (-19)
+Root distance: 0 (max: 5s)
+       Offset: -1.487ms
+        Delay: 6.338ms
+       Jitter: 3.117ms
+ Packet count: 53
+    Frequency: -5.039ppm
+== after_build 2026-12-24T05:04:36.161579516Z epoch_ns 1798088676169648585
+governor ondemand
+temp_millic 81315
+loadavg 3.79 2.17 0.89 1/185 13599
+undervoltage_alarm 0
+throttled Can't open device file: /dev/vcio
+Try creating a device file with: sudo mknod /dev/vcio c 100 0
+unreadable
+total_trans 171560
+time_in_state
+600000 8833231
+700000 426336
+800000 98356
+900000 23319
+1000000 13113
+1100000 7642
+1200000 5258
+1300000 3167
+1400000 3381
+1500000 3927
+1600000 2245
+1700000 2459
+1800000 98873
+testnet_daemon inactive pid 0
+clk_tck 100
+chrony
+~/rt-p10/scripts/pi.sh: line 73: chronyc: command not found
+       Server: a LAN time server (a LAN time server)
+Poll interval: 34min 8s (min: 32s; max 34min 8s)
+         Leap: normal
+      Version: 4
+      Stratum: 1
+    Reference: GNSS
+    Precision: 2us (-19)
+Root distance: 0 (max: 5s)
+       Offset: -1.487ms
+        Delay: 6.338ms
+       Jitter: 3.117ms
+ Packet count: 53
+    Frequency: -5.039ppm
+== before_handshake_dry 2026-12-24T05:06:12.869892388Z epoch_ns 1798088772877431220
+governor ondemand
+temp_millic 69627
+loadavg 0.82 1.60 0.81 1/186 13881
+undervoltage_alarm 0
+throttled Can't open device file: /dev/vcio
+Try creating a device file with: sudo mknod /dev/vcio c 100 0
+unreadable
+total_trans 172031
+time_in_state
+600000 8841509
+700000 426775
+800000 98490
+900000 23344
+1000000 13150
+1100000 7689
+1200000 5296
+1300000 3207
+1400000 3404
+1500000 3971
+1600000 2273
+1700000 2487
+1800000 99384
+testnet_daemon inactive pid 0
+clk_tck 100
+chrony
+~/rt-p10/scripts/pi.sh: line 73: chronyc: command not found
+       Server: a LAN time server (a LAN time server)
+Poll interval: 34min 8s (min: 32s; max 34min 8s)
+         Leap: normal
+      Version: 4
+      Stratum: 1
+    Reference: GNSS
+    Precision: 2us (-19)
+Root distance: 0 (max: 5s)
+       Offset: -1.487ms
+        Delay: 6.338ms
+       Jitter: 3.117ms
+ Packet count: 53
+    Frequency: -5.039ppm
+== before_handshake_registered 2026-12-24T05:07:13.561094406Z epoch_ns 1798088833569280920
+governor ondemand
+temp_millic 68166
+loadavg 0.30 1.30 0.76 2/185 14022
+undervoltage_alarm 0
+throttled Can't open device file: /dev/vcio
+Try creating a device file with: sudo mknod /dev/vcio c 100 0
+unreadable
+total_trans 172258
+time_in_state
+600000 8846779
+700000 427171
+800000 98566
+900000 23348
+1000000 13155
+1100000 7721
+1200000 5313
+1300000 3221
+1400000 3423
+1500000 3998
+1600000 2286
+1700000 2496
+1800000 99573
+testnet_daemon inactive pid 0
+clk_tck 100
+chrony
+~/rt-p10/scripts/pi.sh: line 73: chronyc: command not found
+       Server: a LAN time server (a LAN time server)
+Poll interval: 34min 8s (min: 32s; max 34min 8s)
+         Leap: normal
+      Version: 4
+      Stratum: 1
+    Reference: GNSS
+    Precision: 2us (-19)
+Root distance: 0 (max: 5s)
+       Offset: -1.487ms
+        Delay: 6.338ms
+       Jitter: 3.117ms
+ Packet count: 53
+    Frequency: -5.039ppm
+== after_handshake 2026-12-24T05:08:37.429512525Z epoch_ns 1798088917437111155
+governor ondemand
+temp_millic 74497
+loadavg 0.87 1.24 0.79 1/187 14226
+undervoltage_alarm 0
+throttled Can't open device file: /dev/vcio
+Try creating a device file with: sudo mknod /dev/vcio c 100 0
+unreadable
+total_trans 172275
+time_in_state
+600000 8846779
+700000 427171
+800000 98566
+900000 23348
+1000000 13155
+1100000 7721
+1200000 5316
+1300000 3227
+1400000 3426
+1500000 4000
+1600000 2287
+1700000 2497
+1800000 107943
+testnet_daemon inactive pid 0
+clk_tck 100
+chrony
+~/rt-p10/scripts/pi.sh: line 73: chronyc: command not found
+       Server: a LAN time server (a LAN time server)
+Poll interval: 34min 8s (min: 32s; max 34min 8s)
+         Leap: normal
+      Version: 4
+      Stratum: 1
+    Reference: GNSS
+    Precision: 2us (-19)
+Root distance: 0 (max: 5s)
+       Offset: -2.385ms
+        Delay: 8.592ms
+       Jitter: 3.155ms
+ Packet count: 54
+    Frequency: -5.621ppm
+== begin_dry1 2026-12-24T05:16:29.300130678Z epoch_ns 1798089389307802067
+governor ondemand
+temp_millic 67679
+loadavg 0.08 0.27 0.46 1/214 14789
+undervoltage_alarm 0
+throttled Can't open device file: /dev/vcio
+Try creating a device file with: sudo mknod /dev/vcio c 100 0
+unreadable
+total_trans 173359
+time_in_state
+600000 8890168
+700000 428958
+800000 98963
+900000 23458
+1000000 13216
+1100000 7780
+1200000 5400
+1300000 3314
+1400000 3469
+1500000 4077
+1600000 2342
+1700000 2548
+1800000 108928
+testnet_daemon inactive pid 0
+run_daemon_pid 14731
+clk_tck 100
+chrony
+~/rt-p10/scripts/pi.sh: line 73: chronyc: command not found
+       Server: a LAN time server (a LAN time server)
+Poll interval: 34min 8s (min: 32s; max 34min 8s)
+         Leap: normal
+      Version: 4
+      Stratum: 1
+    Reference: GNSS
+    Precision: 2us (-19)
+Root distance: 0 (max: 5s)
+       Offset: -2.385ms
+        Delay: 8.592ms
+       Jitter: 3.155ms
+ Packet count: 54
+    Frequency: -5.621ppm
+== end_dry1 2026-12-24T05:19:50.320680393Z epoch_ns 1798089590328487229
+governor ondemand
+temp_millic 67192
+loadavg 0.32 0.22 0.40 1/188 14951
+undervoltage_alarm 0
+throttled Can't open device file: /dev/vcio
+Try creating a device file with: sudo mknod /dev/vcio c 100 0
+unreadable
+total_trans 174257
+time_in_state
+600000 8906048
+700000 430572
+800000 99396
+900000 23490
+1000000 13358
+1100000 7812
+1200000 5464
+1300000 3336
+1400000 3489
+1500000 4112
+1600000 2397
+1700000 2604
+1800000 110647
+testnet_daemon inactive pid 0
+clk_tck 100
+chrony
+~/rt-p10/scripts/pi.sh: line 73: chronyc: command not found
+       Server: a LAN time server (a LAN time server)
+Poll interval: 34min 8s (min: 32s; max 34min 8s)
+         Leap: normal
+      Version: 4
+      Stratum: 1
+    Reference: GNSS
+    Precision: 2us (-19)
+Root distance: 0 (max: 5s)
+       Offset: -2.385ms
+        Delay: 8.592ms
+       Jitter: 3.155ms
+ Packet count: 54
+    Frequency: -5.621ppm
+== begin_1 2026-12-24T05:26:59.182691008Z epoch_ns 1798090019190136704
+governor ondemand
+temp_millic 67192
+loadavg 0.15 0.08 0.25 1/210 15388
+undervoltage_alarm 0
+throttled Can't open device file: /dev/vcio
+Try creating a device file with: sudo mknod /dev/vcio c 100 0
+unreadable
+total_trans 175226
+time_in_state
+600000 8945585
+700000 432144
+800000 99868
+900000 23607
+1000000 13422
+1100000 7874
+1200000 5526
+1300000 3386
+1400000 3536
+1500000 4170
+1600000 2429
+1700000 2645
+1800000 111418
+testnet_daemon inactive pid 0
+run_daemon_pid 15334
+clk_tck 100
+chrony
+~/rt-p10/scripts/pi.sh: line 73: chronyc: command not found
+       Server: a LAN time server (a LAN time server)
+Poll interval: 34min 8s (min: 32s; max 34min 8s)
+         Leap: normal
+      Version: 4
+      Stratum: 1
+    Reference: GNSS
+    Precision: 2us (-19)
+Root distance: 0 (max: 5s)
+       Offset: -2.385ms
+        Delay: 8.592ms
+       Jitter: 3.155ms
+ Packet count: 54
+    Frequency: -5.621ppm
+== end_1 2026-12-24T06:38:31.733722940Z epoch_ns 1798094311743507090
+governor ondemand
+temp_millic 74497
+loadavg 1.07 1.19 0.71 1/185 15991
+undervoltage_alarm 0
+throttled Can't open device file: /dev/vcio
+Try creating a device file with: sudo mknod /dev/vcio c 100 0
+unreadable
+total_trans 275203
+time_in_state
+600000 9121644
+700000 517961
+800000 172532
+900000 45348
+1000000 31515
+1100000 13331
+1200000 10211
+1300000 6073
+1400000 4715
+1500000 5280
+1600000 3559
+1700000 4320
+1800000 148379
+testnet_daemon inactive pid 0
+clk_tck 100
+chrony
+~/rt-p10/scripts/pi.sh: line 73: chronyc: command not found
+       Server: a LAN time server (a LAN time server)
+Poll interval: 34min 8s (min: 32s; max 34min 8s)
+         Leap: normal
+      Version: 4
+      Stratum: 1
+    Reference: GNSS
+    Precision: 2us (-19)
+Root distance: 0 (max: 5s)
+       Offset: -1.580ms
+        Delay: 8.852ms
+       Jitter: 3.283ms
+ Packet count: 56
+    Frequency: -5.350ppm
+== begin_2 2026-12-24T07:44:56.555335910Z epoch_ns 1798098296563225706
+governor ondemand
+temp_millic 66218
+loadavg 0.08 0.03 0.01 1/214 16601
+undervoltage_alarm 0
+throttled Can't open device file: /dev/vcio
+Try creating a device file with: sudo mknod /dev/vcio c 100 0
+unreadable
+total_trans 280937
+time_in_state
+600000 9497892
+700000 534498
+800000 175340
+900000 45907
+1000000 31860
+1100000 13587
+1200000 10367
+1300000 6187
+1400000 4806
+1500000 5403
+1600000 3614
+1700000 4372
+1800000 149518
+testnet_daemon inactive pid 0
+run_daemon_pid 16541
+clk_tck 100
+chrony
+~/rt-p10/scripts/pi.sh: line 73: chronyc: command not found
+       Server: a LAN time server (a LAN time server)
+Poll interval: 34min 8s (min: 32s; max 34min 8s)
+         Leap: normal
+      Version: 4
+      Stratum: 1
+    Reference: GNSS
+    Precision: 2us (-19)
+Root distance: 0 (max: 5s)
+       Offset: +3.015ms
+        Delay: 6.827ms
+       Jitter: 2.915ms
+ Packet count: 58
+    Frequency: -5.170ppm
+== end_2 2026-12-24T08:56:26.897659297Z epoch_ns 1798102586907216838
+governor ondemand
+temp_millic 74984
+loadavg 1.10 1.14 0.67 1/184 17553
+undervoltage_alarm 0
+throttled Can't open device file: /dev/vcio
+Try creating a device file with: sudo mknod /dev/vcio c 100 0
+unreadable
+total_trans 377630
+time_in_state
+600000 9673792
+700000 614609
+800000 249552
+900000 68094
+1000000 50126
+1100000 19002
+1200000 15165
+1300000 9075
+1400000 5607
+1500000 6044
+1600000 4376
+1700000 5198
+1800000 191748
+testnet_daemon inactive pid 0
+clk_tck 100
+chrony
+~/rt-p10/scripts/pi.sh: line 73: chronyc: command not found
+       Server: a LAN time server (a LAN time server)
+Poll interval: 34min 8s (min: 32s; max 34min 8s)
+         Leap: normal
+      Version: 4
+      Stratum: 1
+    Reference: GNSS
+    Precision: 2us (-19)
+Root distance: 0 (max: 5s)
+       Offset: -207us
+        Delay: 7.179ms
+       Jitter: 2.242ms
+ Packet count: 60
+    Frequency: -5.385ppm

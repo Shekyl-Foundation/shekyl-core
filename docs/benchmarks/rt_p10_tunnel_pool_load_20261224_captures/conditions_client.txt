@@ -1,0 +1,120 @@
+== begin_dry1 2026-12-24T05:09:08.865976292Z epoch_ns 1798088948868473925
+loadavg 9.69 12.63 13.75 2/352 2706416
+nproc 16
+descriptor_limit_hard 524288 driver 65536
+clk_tck 100
+chrony
+~/rt-p10/scripts/client.sh: line 287: chronyc: command not found
+       Server: 24.63.87.46 (3.debian.pool.ntp.org)
+Poll interval: 34min 8s (min: 32s; max 34min 8s)
+         Leap: normal
+      Version: 4
+      Stratum: 2
+    Reference: A0A4D10
+    Precision: 1us (-22)
+Root distance: 221us (max: 5s)
+       Offset: -8.841ms
+        Delay: 35.648ms
+       Jitter: 6.859ms
+ Packet count: 1601
+    Frequency: +4.257ppm
+== end_dry1 2026-12-24T05:19:48.609230283Z epoch_ns 1798089588611887813
+loadavg 2.73 9.26 12.76 2/340 2710041
+nproc 16
+descriptor_limit_hard 524288 driver 65536
+clk_tck 100
+chrony
+~/rt-p10/scripts/client.sh: line 287: chronyc: command not found
+       Server: 24.63.87.46 (3.debian.pool.ntp.org)
+Poll interval: 34min 8s (min: 32s; max 34min 8s)
+         Leap: normal
+      Version: 4
+      Stratum: 2
+    Reference: A0A4D10
+    Precision: 1us (-22)
+Root distance: 221us (max: 5s)
+       Offset: -8.841ms
+        Delay: 35.648ms
+       Jitter: 6.859ms
+ Packet count: 1601
+    Frequency: +4.257ppm
+== begin_1 2026-12-24T05:20:01.049158717Z epoch_ns 1798089601051722090
+loadavg 2.35 8.85 12.57 2/340 2710104
+nproc 16
+descriptor_limit_hard 524288 driver 65536
+clk_tck 100
+chrony
+~/rt-p10/scripts/client.sh: line 287: chronyc: command not found
+       Server: 24.63.87.46 (3.debian.pool.ntp.org)
+Poll interval: 34min 8s (min: 32s; max 34min 8s)
+         Leap: normal
+      Version: 4
+      Stratum: 2
+    Reference: A0A4D10
+    Precision: 1us (-22)
+Root distance: 221us (max: 5s)
+       Offset: -8.841ms
+        Delay: 35.648ms
+       Jitter: 6.859ms
+ Packet count: 1601
+    Frequency: +4.257ppm
+== end_1 2026-12-24T06:38:28.926097899Z epoch_ns 1798094308927864904
+loadavg 8.39 9.77 9.05 3/359 2730412
+nproc 16
+descriptor_limit_hard 524288 driver 65536
+clk_tck 100
+chrony
+~/rt-p10/scripts/client.sh: line 287: chronyc: command not found
+       Server: 24.63.87.46 (3.debian.pool.ntp.org)
+Poll interval: 34min 8s (min: 32s; max 34min 8s)
+         Leap: normal
+      Version: 4
+      Stratum: 2
+    Reference: A0A4D10
+    Precision: 1us (-22)
+Root distance: 251us (max: 5s)
+       Offset: +4.748ms
+        Delay: 39.544ms
+       Jitter: 6.833ms
+ Packet count: 1603
+    Frequency: +6.304ppm
+== begin_2 2026-12-24T07:37:19.207925899Z epoch_ns 1798097839209910739
+loadavg 1.16 4.95 4.61 1/277 2737805
+nproc 16
+descriptor_limit_hard 524288 driver 65536
+clk_tck 100
+chrony
+~/rt-p10/scripts/client.sh: line 287: chronyc: command not found
+       Server: 24.63.87.46 (3.debian.pool.ntp.org)
+Poll interval: 34min 8s (min: 32s; max 34min 8s)
+         Leap: normal
+      Version: 4
+      Stratum: 2
+    Reference: A0A4D10
+    Precision: 1us (-22)
+Root distance: 335us (max: 5s)
+       Offset: -659us
+        Delay: 31.325ms
+       Jitter: 6.508ms
+ Packet count: 1605
+    Frequency: +4.057ppm
+== end_2 2026-12-24T08:56:24.060650398Z epoch_ns 1798102584063390185
+loadavg 0.90 0.72 0.55 1/280 2740904
+nproc 16
+descriptor_limit_hard 524288 driver 65536
+clk_tck 100
+chrony
+~/rt-p10/scripts/client.sh: line 287: chronyc: command not found
+       Server: 24.63.87.46 (3.debian.pool.ntp.org)
+Poll interval: 34min 8s (min: 32s; max 34min 8s)
+         Leap: normal
+      Version: 4
+      Stratum: 2
+    Reference: A0A4D10
+    Precision: 1us (-22)
+Root distance: 220us (max: 5s)
+       Offset: +3.527ms
+        Delay: 32.609ms
+       Jitter: 6.694ms
+ Packet count: 1607
+    Frequency: +5.150ppm
