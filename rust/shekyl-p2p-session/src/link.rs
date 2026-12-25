@@ -202,7 +202,8 @@ pub(crate) struct LinkState {
 /// when it was delivered ([`LinkState::owe`]). It travels with the request
 /// to its owner ([`crate::Asked`]) and is spent by the one reply
 /// ([`LinkState::answer`]), so a reply is never refused for room. Dropped
-/// unanswered, the place returns.
+/// unanswered, the place returns, and the request closes its session
+/// ([`crate::Asked`]).
 #[derive(Debug)]
 pub(crate) struct Owed {
     /// The request's id, which the reply goes out under.
@@ -740,7 +741,7 @@ mod tests {
 
     use super::{under, Link, Unasked, Under, Untaken, CONNECTOR_QUEUE, SEND_CELL_LEN, SEND_ROOM};
     use crate::endpoint::Endpoint;
-    use crate::handle::{Control, Request, RequestId, SendRefused, SessionHandle};
+    use crate::handle::{Asked, Control, Request, RequestId, SendRefused, SessionHandle};
 
     /// The layer as a handle reaches it: what the session was asked to
     /// close with.
@@ -799,6 +800,70 @@ mod tests {
             },
             answer_cap: 100_000,
         }
+    }
+
+    /// Every header request the table lets a peer have waiting, as its
+    /// owner holds it.
+    fn asked_for_headers(handle: &SessionHandle, link: &Link) -> Vec<Asked> {
+        let most = LINK_COMMANDS.owed(Command::ResponseHeaders.link());
+        let mut state = link.lock();
+        (1..=most)
+            .map(|id| {
+                let id = MessageId::new(u32::try_from(id).expect("small"));
+                let owed = state
+                    .owe(Command::ResponseHeaders, id)
+                    .expect("a place the table gives");
+                Asked::new(Command::RequestHeaders, owed, handle.clone())
+            })
+            .collect()
+    }
+
+    /// A request dropped unanswered gives back the place its reply took:
+    /// the place is the owner's to hold, and ends with it. With the
+    /// table's capacity of header requests held nothing more has a place,
+    /// and with them dropped the table's capacity has again.
+    ///
+    /// Red edit: in `Place`'s `Drop`, do nothing. No place is given after
+    /// the drop.
+    #[test]
+    fn a_request_its_owner_drops_returns_its_place() {
+        let (handle, link, _recorded, _ends) = session();
+        let held = asked_for_headers(&handle, &link);
+        assert!(!held.is_empty());
+        let past = MessageId::new(100);
+        link.lock()
+            .owe(Command::ResponseHeaders, past)
+            .expect_err("past the table");
+        let most = held.len();
+        drop(held);
+        assert_eq!(asked_for_headers(&handle, &link).len(), most);
+    }
+
+    /// A request dropped because its session already closed closes nothing
+    /// twice: the layer is asked to close once, by whoever closed the
+    /// session, and the requests its owners still held ask for nothing.
+    /// On an open session each request dropped asks for this node's own
+    /// close.
+    ///
+    /// Red edit: in `Unanswered`'s `Drop`, drop the closed-session test.
+    /// The layer is then asked to close once more for each request.
+    #[test]
+    fn a_request_dropped_on_a_closed_session_closes_nothing_twice() {
+        let (handle, link, recorded, _ends) = session();
+        let held = asked_for_headers(&handle, &link);
+        assert!(held.len() > 1);
+        // The session closes as the layer closes it: the cause recorded,
+        // the queue discarded.
+        handle.close(CloseCause::new(CloseKind::RequestPastTable));
+        link.send.discard();
+        drop(held);
+        assert_eq!(recorded.closes(), [CloseKind::RequestPastTable]);
+
+        let (handle, link, recorded, _ends) = session();
+        let held = asked_for_headers(&handle, &link);
+        let most = held.len();
+        drop(held);
+        assert_eq!(recorded.closes(), vec![CloseKind::LocalClose; most]);
     }
 
     /// A session that has given out every message id refuses the next

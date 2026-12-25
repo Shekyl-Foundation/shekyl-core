@@ -399,29 +399,47 @@ impl fmt::Display for RequestId {
 /// it. It is not `Clone`, so one request is not answered twice. It carries
 /// the place its reply took in the session's scheduler when the request
 /// was delivered, and the session it was delivered on, so its reply goes
-/// to that session and is never refused for room. A request dropped
-/// unanswered gives the place back and leaves the peer waiting until its
-/// own deadline closes the session, so an owner that will not answer
-/// closes the session itself.
+/// to that session and is never refused for room.
+///
+/// Dropped unanswered, it closes its session as this node's own close:
+/// the peer's request can no longer be answered, so the session ends here
+/// and not at the peer's deadline. The place returns to the scheduler. On
+/// a closed session the drop does nothing.
 pub struct Asked {
     request: Command,
     owed: Owed,
+    unanswered: Unanswered,
+}
+
+/// The session a peer's request waits on. Dropped before the request is
+/// answered, it closes that session, unless the session is closed already.
+struct Unanswered {
     session: SessionHandle,
+    answered: bool,
+}
+
+impl Drop for Unanswered {
+    fn drop(&mut self) {
+        if self.answered || self.session.link.send.is_closed() {
+            return;
+        }
+        self.session.close(CloseCause::new(CloseKind::LocalClose));
+    }
 }
 
 impl fmt::Debug for Asked {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Asked")
-            .field("session", &self.session.id)
+            .field("session", &self.session().id)
             .field("id", &self.owed.id())
             .field("request", &self.request)
-            .finish()
+            .finish_non_exhaustive()
     }
 }
 
 impl PartialEq for Asked {
     fn eq(&self, other: &Self) -> bool {
-        self.session.id == other.session.id
+        self.session().id == other.session().id
             && self.owed.id() == other.owed.id()
             && self.request == other.request
     }
@@ -434,7 +452,10 @@ impl Asked {
         Self {
             request,
             owed,
-            session,
+            unanswered: Unanswered {
+                session,
+                answered: false,
+            },
         }
     }
 
@@ -447,18 +468,16 @@ impl Asked {
     /// The session the request arrived on.
     #[must_use]
     pub const fn session(&self) -> &SessionHandle {
-        &self.session
+        &self.unanswered.session
     }
 
     /// Answer the request with `reply`, on the session it arrived on.
     ///
     /// The request is spent either way. A reply that is not the request's
-    /// answer closes the session here: the peer would otherwise wait out
-    /// its own deadline for a reply nothing can send any more. The reply
-    /// is never refused for room: it goes into the place its request took
-    /// when it was delivered (`WSZ-5`). A reply over the cap it is sent
-    /// under closes the session the same way, since the request can no
-    /// longer be answered.
+    /// answer, or is over the cap it is sent under, leaves the request
+    /// unanswered, and the session closes as it does for a request dropped
+    /// unanswered. The reply is never refused for room: it goes into the
+    /// place its request took when it was delivered (`WSZ-5`).
     ///
     /// # Errors
     /// [`SendRefused::NotTheAnswer`] when `reply` is not the command that
@@ -468,25 +487,26 @@ impl Asked {
         let Self {
             request,
             owed,
-            session,
+            mut unanswered,
         } = self;
         let command = reply.command;
         if LINK_COMMANDS.answer_to(request.link()) != Some(command.link()) {
-            session.close(CloseCause::new(CloseKind::LocalClose));
             return Err(SendRefused::NotTheAnswer {
                 request,
                 offered: command,
             });
         }
+        let session = &unanswered.session;
         let now = session.control.now();
         let mut link = session.open()?;
         let payload = Arc::clone(&reply.payload);
         if let Err(untaken) = link.answer(now, owed, command, payload, reply.under) {
+            // The link's lock is given back before the session closes.
             drop(link);
-            session.close(CloseCause::new(CloseKind::LocalClose));
             return Err(refused(command, reply.payload.len(), untaken));
         }
         session.pump(link, now);
+        unanswered.answered = true;
         Ok(())
     }
 }

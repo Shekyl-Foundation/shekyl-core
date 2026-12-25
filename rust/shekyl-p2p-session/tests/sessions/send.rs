@@ -452,26 +452,23 @@ session_test!(a_request_past_the_table_closes_the_session, async {
     assert!(kind(end).refuses_session(), "the peer broke the form");
 });
 
-// A request its owner gives up without answering returns its place: the
-// place is the owner's to hold, and ends with it. The peer has the
-// table's capacity of header requests waiting, the owner drops them, and
-// the peer's next request is delivered.
+// An owner that drops a request without answering it closes the session
+// as this node's own close: the peer's request can no longer be answered,
+// so the session ends here and not at the peer's deadline.
 //
-// Red edit: in `Place`'s `Drop`, do nothing. The next request closes the
-// session as a request past the table.
-session_test!(a_request_its_owner_drops_returns_its_place, async {
+// Red edit: in `Unanswered`'s `Drop`, do nothing. The session stays open
+// and no close is told.
+session_test!(an_owner_that_drops_a_request_closes_the_session, async {
     let mut rig = Rig::new(no_sync());
     let (mut wire, _gap) = rig.accept(inbound_clearnet(49));
     let _session = rig.establish_inbound(&mut wire).await;
-    let mut unanswered = Vec::new();
-    for _ in 0..REQUESTS_IN_FLIGHT_HEADERS {
-        unanswered.push(asked_for_headers(&mut rig, &mut wire).await);
-    }
-    drop(unanswered);
-    for _ in 0..REQUESTS_IN_FLIGHT_HEADERS {
-        let _asked = asked_for_headers(&mut rig, &mut wire).await;
-    }
-    assert!(rig.no_event().await, "nothing closed");
+    let (asked, _) = asked_for_headers(&mut rig, &mut wire).await;
+    assert!(rig.no_event().await, "a request held closes nothing");
+    drop(asked);
+    let (facts, end) = rig.closed(wire.id).await;
+    assert!(facts.established);
+    assert_eq!(kind(end), CloseKind::LocalClose);
+    assert!(!kind(end).refuses_session(), "no fault is the peer's");
 });
 
 // A peer at exactly the table's capacity is answered in full, however

@@ -323,7 +323,7 @@ session_test!(an_owner_answers_a_request_under_its_id, async {
     assert!(wire.is_quiet().await, "nothing was sent");
     // The request is spent and nothing can answer it: the session closes
     // here, not at the peer's deadline. Red edit: in `Asked::reply`,
-    // return the refusal without closing.
+    // mark the request answered before the answer check.
     let (_, end) = rig.closed(wire.id).await;
     assert_eq!(kind(end), CloseKind::LocalClose);
 });
