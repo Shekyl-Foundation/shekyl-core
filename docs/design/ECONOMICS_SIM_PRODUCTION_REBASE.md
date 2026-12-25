@@ -6802,6 +6802,85 @@ The full 135-year control stays out of PR CI.
 | Annual table | `9343edb83d62a5872d83033487735a32255dc8f8b4c443664152a882b3e48a7e` |
 | First years | `f88a4290318a771b1a2f0dceb5568f54f4a527d9fa413fb934ad2c3a5365deea` |
 
+### 5.48 Selecting placement work
+
+**Predictions, 2026-12-24, before measurement.** On §5.47's baseline,
+switching placement off should take about five minutes on 16 logical
+CPUs, close to the cost of the fold and yearly pricing alone. Selecting
+only the ten-shard role in years 13 and 30 should take less than ten
+minutes. Both should reproduce §5.46's entire economic and pricing
+history byte for byte after removing the placement fields. The selected
+wallet observations should equal §5.47's for the same cells. A sparse
+sample cannot establish first years across the full history.
+
+**Running a subset.** Plain `--goal6` keeps §5.47's full placement
+and JSON layout. The following modifiers change only the placement
+stage. Each example runs the baseline with the same economic fold and
+the same two original portfolio prices through the last valid year.
+
+```sh
+cargo run --release -p shekyl-economics-sim -- --goal6 --placement=off
+cargo run --release -p shekyl-economics-sim -- --goal6 \
+    --placement-year=13 --placement-year=30 --placement-role=accessibility
+cargo run --release -p shekyl-economics-sim -- --goal6 --placement-role=claim-capacity
+```
+
+- `--placement=off` bypasses placement entirely. The output records
+  `placement_scope.mode` as `off` and `placement` as null. The flat
+  fee control still reports its separate reason for an unavailable
+  market.
+- `--placement-year` takes one year from the assessment horizon.
+  Repeat it for more years. Only completed years dispatch work,
+  in chronological order. A requested year beyond an early stop
+  remains visible in `placement_scope.years` and absent from the
+  observations. With any explicit year list, `first_years` is null.
+  The sample keeps milestone comparisons in years 1, 10 and 30
+  when selected. It never triggers comparisons on a presumed first
+  crossing.
+- `--placement-role` takes `accessibility`, `claim-capacity` or
+  `wire-maximum-control`. Repeat it for more roles. An omitted role
+  generates neither a cell nor an unavailable reading. Excluding
+  claim capacity also avoids its extra pricing search. With only a
+  role filter the first years and their comparisons still cover the
+  full completed history for those roles.
+
+An omitted dimension selects all its values. The filters combine
+by intersection. Duplicate selections and filters with placement
+off are refused before the fold. A year sample can screen an idea.
+It cannot establish continuous coverage, even if every sampled
+year has three market holders everywhere.
+
+**Measured on 2026-12-24.** Both time predictions in `487455b34c`
+held. The first two commands above used the same 16 logical CPUs
+and baseline as §5.47. Wall time includes JSON output and excludes
+compilation. The full row reuses the recorded §5.47 result.
+
+| Placement work | Fold and measures, s | Annual pricing, s | Placement, s | Wall time, s |
+| --- | ---: | ---: | ---: | ---: |
+| Off | 281.169 | 48.321 | 0.000 | 329.607 |
+| Ten shards, years 13 and 30 | 254.929 | 49.244 | 156.530 | 460.827 |
+| All roles and years, §5.47 | 261.966 | 51.673 | 14,995.597 | 15,309.903 |
+
+Ten serial runs at those rates would take about 55 minutes, 77 minutes
+or 42.5 hours respectively. That is a cost projection from one baseline.
+Different populations change the number of draws. No other economic
+design was run.
+
+**Equivalence prediction held.** Removing `placement_scope` and
+`placement` reproduced §5.46's JSON byte for byte in both runs. Every
+economic and pricing field also compared equal after parsing. All 66
+selected cells matched §5.47 across three seeds and eleven operating
+costs, including the year-30 comparisons. The full history triggered
+extra comparisons in six year-13 cells at their first crossing. The
+sample omitted those comparisons and reported no first years. The
+checks also exercised a role-only run and an unavailable portfolio on
+a small synthetic market. PR CI runs only the short tests.
+
+| Output | SHA-256 |
+| --- | --- |
+| Off | `c65770187a09637577bb69c2c3ec081e5971527d63eee43068752188a9f3cf2b` |
+| Ten shards, years 13 and 30 | `c1c09910cff0e489fa64a7f09fb5a16755727d1231bc32c43c0d1b157713ca33` |
+
 ## 6. The staking sim — the plan for staking, checked against what is built (a separate PR)
 
 **The check half landed 2026-11-08** (EUP-3, branch
