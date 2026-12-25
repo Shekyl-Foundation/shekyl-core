@@ -28,7 +28,6 @@ fn td(gindex: u64, amount: u64, mined: u64) -> TransferDetails {
         global_output_index: GlobalOutputIndex::from_raw(gindex),
         block_height: BlockHeight::from_raw(mined),
         key: ED25519_BASEPOINT_POINT,
-        key_offset: Scalar::ZERO,
         commitment: Commitment::new(Scalar::ZERO, amount),
         payment_id: None,
         spent: false,

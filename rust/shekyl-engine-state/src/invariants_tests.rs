@@ -32,7 +32,6 @@ fn mk_transfer(seed: u8, block_height: u64) -> TransferDetails {
         global_output_index: shekyl_types::GlobalOutputIndex::from_raw(u64::from(seed)),
         block_height: shekyl_types::BlockHeight::from_raw(block_height),
         key: ED25519_BASEPOINT_POINT,
-        key_offset: Scalar::ONE,
         commitment: Commitment::new(Scalar::ONE, 1_000),
         payment_id: None,
         spent: false,

@@ -203,18 +203,6 @@
                             }
                           },
                           {
-                            "name": "key_offset",
-                            "ty": {
-                              "name": "Vec<T>",
-                              "ty": {
-                                "Seq": {
-                                  "name": "u8",
-                                  "ty": "U8"
-                                }
-                              }
-                            }
-                          },
-                          {
                             "name": "commitment",
                             "ty": {
                               "name": "Vec<T>",
@@ -1479,18 +1467,6 @@
                                   },
                                   {
                                     "name": "key",
-                                    "ty": {
-                                      "name": "Vec<T>",
-                                      "ty": {
-                                        "Seq": {
-                                          "name": "u8",
-                                          "ty": "U8"
-                                        }
-                                      }
-                                    }
-                                  },
-                                  {
-                                    "name": "key_offset",
                                     "ty": {
                                       "name": "Vec<T>",
                                       "ty": {

@@ -697,8 +697,6 @@ impl Receive for SoloReceive {
             },
             data: OutputData {
                 key: output_key_point,
-                key_offset: curve25519_dalek::Scalar::from_canonical_bytes(recovered.ho)
-                    .expect("ho from wide_reduce is always canonical"),
                 commitment,
             },
             metadata: Metadata {

@@ -80,7 +80,6 @@ pub(crate) mod ledger_ops {
             },
             data: OutputData {
                 key: unique_point(global_index),
-                key_offset: Scalar::ZERO,
                 commitment: Commitment {
                     mask: Scalar::ONE,
                     amount,
@@ -486,7 +485,6 @@ mod ledger_proptest {
             },
             data: OutputData {
                 key: unique_point(global_index),
-                key_offset: Scalar::ZERO,
                 commitment: Commitment {
                     mask: Scalar::ONE,
                     amount,
@@ -688,7 +686,6 @@ mod sync_bookkeeping {
                 },
                 data: OutputData {
                     key: unique_point(global_index),
-                    key_offset: Scalar::ZERO,
                     commitment: Commitment {
                         mask: Scalar::ONE,
                         amount,

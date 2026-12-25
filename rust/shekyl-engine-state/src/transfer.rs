@@ -8,7 +8,7 @@
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroize;
 
-use curve25519_dalek::{EdwardsPoint, Scalar};
+use curve25519_dalek::EdwardsPoint;
 
 use shekyl_crypto_pq::{handle::OutputHandle, kem::HybridCiphertext, key_image::KeyImage};
 use shekyl_curve_primitives::Commitment;
@@ -18,7 +18,7 @@ use shekyl_units::AtomicUnits;
 use crate::{
     payment_id::PaymentId,
     payment_request::ReceiveAttribution,
-    serde_helpers::{commitment_bytes, edwards_point_bytes, scalar_bytes},
+    serde_helpers::{commitment_bytes, edwards_point_bytes},
 };
 
 /// Outputs must mature this many blocks before the daemon inserts them into
@@ -296,8 +296,6 @@ pub struct TransferDetails {
     pub block_height: BlockHeight,
     #[serde(with = "edwards_point_bytes")]
     pub key: EdwardsPoint,
-    #[serde(with = "scalar_bytes")]
-    pub key_offset: Scalar,
     #[serde(with = "commitment_bytes")]
     pub commitment: Commitment,
     pub payment_id: Option<PaymentId>,
@@ -517,8 +515,6 @@ struct TransferDetailsSchema {
     block_height: u64,
     // EdwardsPoint via `edwards_point_bytes` — compressed-Y 32 bytes.
     key: Vec<u8>,
-    // Scalar via `scalar_bytes` — canonical LE 32 bytes.
-    key_offset: Vec<u8>,
     // Commitment via `commitment_bytes` — 32-byte mask || 8-byte LE amount.
     commitment: Vec<u8>,
     payment_id: Option<crate::payment_id::PaymentId>,
@@ -556,7 +552,6 @@ impl Zeroize for TransferDetails {
         self.global_output_index.zeroize();
         self.block_height.zeroize();
         self.key.zeroize();
-        self.key_offset.zeroize();
         self.commitment.zeroize();
         self.spent.zeroize();
         self.spent_height.zeroize();
@@ -649,6 +644,7 @@ mod eligible_height_tests {
 mod tests {
     use super::*;
     use curve25519_dalek::constants::ED25519_BASEPOINT_POINT;
+    use curve25519_dalek::Scalar;
 
     fn sample() -> TransferDetails {
         TransferDetails {
@@ -657,7 +653,6 @@ mod tests {
             global_output_index: shekyl_types::GlobalOutputIndex::from_raw(1234),
             block_height: shekyl_types::BlockHeight::from_raw(100),
             key: ED25519_BASEPOINT_POINT,
-            key_offset: Scalar::ONE,
             commitment: Commitment::new(Scalar::ONE, 1_000_000),
             payment_id: None,
             spent: false,
@@ -680,7 +675,6 @@ mod tests {
         let back: TransferDetails = serde_json::from_str(&s).unwrap();
         assert_eq!(td.tx_hash, back.tx_hash);
         assert_eq!(td.key.compress(), back.key.compress());
-        assert_eq!(td.key_offset, back.key_offset);
         assert_eq!(td.commitment.amount, back.commitment.amount);
         assert_eq!(td.commitment.mask, back.commitment.mask);
     }

@@ -43,7 +43,6 @@ fn synthetic_transfer(seed: u64, height: u64) -> TransferDetails {
         global_output_index: shekyl_types::GlobalOutputIndex::from_raw(seed),
         block_height: shekyl_types::BlockHeight::from_raw(height),
         key,
-        key_offset: Scalar::ZERO,
         commitment: Commitment::new(Scalar::ONE, 1_000 + seed),
         payment_id: None,
         spent: (seed & 0x7) == 0,

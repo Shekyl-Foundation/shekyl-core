@@ -45,31 +45,6 @@ pub mod edwards_point_bytes {
     }
 }
 
-// ── Scalar (canonical 32-byte little-endian) ──
-
-pub mod scalar_bytes {
-    use super::*;
-
-    pub fn serialize<S: Serializer>(scalar: &Scalar, s: S) -> Result<S::Ok, S::Error> {
-        let bytes = scalar.to_bytes();
-        serde_bytes::Bytes::new(&bytes).serialize(s)
-    }
-
-    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Scalar, D::Error> {
-        let bytes = <serde_bytes::ByteBuf as Deserialize>::deserialize(d)?;
-        if bytes.len() != 32 {
-            return Err(serde::de::Error::invalid_length(
-                bytes.len(),
-                &"32-byte canonical scalar",
-            ));
-        }
-        let mut buf = [0u8; 32];
-        buf.copy_from_slice(&bytes);
-        Option::<Scalar>::from(Scalar::from_canonical_bytes(buf))
-            .ok_or_else(|| serde::de::Error::custom("scalar is not canonical"))
-    }
-}
-
 // ── Commitment (32-byte scalar + u64 LE, matches Commitment::write/read) ──
 
 pub mod commitment_bytes {
@@ -153,20 +128,6 @@ mod tests {
         };
         let s = serde_json::to_string(&w).unwrap();
         let back: PointWrapper = serde_json::from_str(&s).unwrap();
-        assert_eq!(w, back);
-    }
-
-    #[derive(Serialize, Deserialize, PartialEq, Debug)]
-    struct ScalarWrapper {
-        #[serde(with = "scalar_bytes")]
-        s: Scalar,
-    }
-
-    #[test]
-    fn scalar_roundtrips_via_json() {
-        let w = ScalarWrapper { s: Scalar::ONE };
-        let s = serde_json::to_string(&w).unwrap();
-        let back: ScalarWrapper = serde_json::from_str(&s).unwrap();
         assert_eq!(w, back);
     }
 

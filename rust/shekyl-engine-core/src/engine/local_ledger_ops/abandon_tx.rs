@@ -183,7 +183,6 @@ mod tests {
             global_output_index: shekyl_types::GlobalOutputIndex::from_raw(gindex),
             block_height: shekyl_types::BlockHeight::from_raw(10),
             key: curve25519_dalek::constants::ED25519_BASEPOINT_POINT,
-            key_offset: curve25519_dalek::Scalar::ONE,
             commitment: shekyl_curve_primitives::Commitment::new(
                 curve25519_dalek::Scalar::ONE,
                 1_000,
