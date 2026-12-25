@@ -44,6 +44,7 @@ mod candidates;
 mod dispatch;
 mod engine;
 mod reservation_cleanup;
+mod reserve;
 mod submit_finalize;
 mod support;
 mod sweep;

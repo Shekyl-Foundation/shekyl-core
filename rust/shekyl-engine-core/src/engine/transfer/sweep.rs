@@ -41,7 +41,8 @@ use super::super::stake_engine::split_across_minimum_outputs;
 use super::super::traits::key::FeeDirective;
 use super::super::transaction_submitter::TransactionSubmitter;
 use super::candidates::CandidatePartition;
-use super::engine::{BuildSelected, LocalPendingTx, PricedSelection};
+use super::engine::{BuildSelected, LocalPendingTx};
+use super::reserve::PricedSelection;
 use super::support::build_error_kind;
 use super::types::PendingTxState;
 
