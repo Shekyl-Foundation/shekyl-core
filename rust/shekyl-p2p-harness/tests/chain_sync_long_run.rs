@@ -14,7 +14,7 @@
 //!   built, so the figure is RandomX's and not the derivation's. The cache
 //!   build is timed on its own.
 //! - **The body phase.** Each captured corpus synced by a fresh node from
-//!   two honest peers over real Levin framing, through the owner, the
+//!   two honest peers over the link layer's cells, through the owner, the
 //!   entry and the store: bodies per second, bytes per second, the
 //!   requests, and peak memory.
 //!

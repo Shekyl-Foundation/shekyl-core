@@ -399,7 +399,7 @@ members = [
     "shekyl-rpc-stream",
     "shekyl-rpc-tunnel",
 
-    # The peer address union. Levin frames it; the transport layer selects
+    # The peer address union. The handshake's payload carries it; the transport layer selects
     # a connector from it. Neither crate defines a second copy.
     "shekyl-net-address",
 

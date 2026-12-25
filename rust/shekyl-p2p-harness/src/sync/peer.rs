@@ -355,7 +355,7 @@ impl SyncPeer for HeaderChainPeer {
     }
 }
 
-/// A request a peer sends the node, as a Levin notify.
+/// A request a peer sends the node, as a notice in cells.
 #[must_use]
 pub fn request_headers(locator: Vec<[u8; HASH_SIZE]>) -> Vec<u8> {
     frame(

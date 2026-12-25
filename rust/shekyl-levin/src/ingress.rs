@@ -200,7 +200,7 @@ impl Command {
     }
 
     /// Payload cap for this command, applied at ingress once the session
-    /// is established ([`CAP_BEFORE_SESSION`] before it).
+    /// is established (the handshake's cap before it).
     #[must_use]
     pub const fn payload_cap(self) -> PayloadCap {
         match self {
