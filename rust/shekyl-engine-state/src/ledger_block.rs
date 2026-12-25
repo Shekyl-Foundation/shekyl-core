@@ -284,6 +284,13 @@ pub struct ExitTransfer {
     /// hash covers the point and not the record, so a release can do this.
     /// The output is reported and stays spendable: `details.unspendable`
     /// is `None` for it.
+    ///
+    /// The report today is one warn line when the row joins the ledger
+    /// ([`LedgerIndexes::ingest_exit_transfers`](crate::LedgerIndexes::ingest_exit_transfers)).
+    /// Nothing else reads the flag. The alarm the person sees, and what it
+    /// tells them to do, are Crypto Audit's Round 1 on `REO-Q3`
+    /// (`PQ_OUTPUT_KEY_CUSTODY.md` `OKC-Q1`); that round's build reads
+    /// this flag or replaces it.
     pub record_differs: bool,
 }
 

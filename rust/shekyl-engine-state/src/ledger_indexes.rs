@@ -120,7 +120,9 @@ impl LedgerIndexes {
     /// [`Self::ingest_block`], which moves the tip. A row is identified by
     /// its transaction and its place in it, so a release offered twice adds
     /// nothing the second time. A row with no key image is refused: an
-    /// exit output is spent by its key image and by nothing else.
+    /// exit output is spent by its key image and by nothing else. A row
+    /// whose record differs ([`ExitTransfer::record_differs`]) is logged
+    /// at warn when it is added, with its slot and transaction.
     ///
     /// Returns how many rows were added.
     pub fn ingest_exit_transfers(
@@ -143,6 +145,17 @@ impl LedgerIndexes {
             });
             if held || self.exit_key_images.contains_key(&key_image) {
                 continue;
+            }
+            if exit.record_differs {
+                // Said once, when the row joins the ledger: a release
+                // offered again adds no row and says nothing.
+                warn!(
+                    slot = exit.slot,
+                    tx = hex::encode(exit.details.tx_hash),
+                    output = exit.details.internal_output_index.to_raw(),
+                    "the release paid this slot's exit keys with a record that is not the slot's; \
+                     the output is kept and stays spendable"
+                );
             }
             self.exit_key_images
                 .insert(key_image, ledger.exit_transfers.len());
