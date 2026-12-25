@@ -6,7 +6,7 @@
 //! A transaction's output order against its pinned vectors (R-24):
 //! `TxKey::output_order` for each key and output count.
 //!
-//! Corpus: `docs/test_vectors/TX_OUTPUT_ORDER_V1.json`, written by
+//! Corpus: `docs/test_vectors/TX_OUTPUT_ORDER_V2.json`, written by
 //! `scripts/kat/tx_output_order_oracle.py`, which derives every order from
 //! the design text through stdlib Python that shares nothing with this
 //! crate. The docs gates run the oracle; this test holds the Rust to the
@@ -16,7 +16,7 @@ use serde_json::Value;
 use shekyl_crypto_pq::multisig_intent::{IntentSeed, INTENT_SEED_LEN};
 use shekyl_crypto_pq::TxKey;
 
-const VECTORS: &str = include_str!("../../../docs/test_vectors/TX_OUTPUT_ORDER_V1.json");
+const VECTORS: &str = include_str!("../../../docs/test_vectors/TX_OUTPUT_ORDER_V2.json");
 
 fn indices(v: &Value) -> Vec<usize> {
     v.as_array()

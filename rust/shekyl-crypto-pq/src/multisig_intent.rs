@@ -13,7 +13,7 @@
 //!
 //! | Value | Label | Indexed by |
 //! | --- | --- | --- |
-//! | the transaction key (and so every output; [`crate::TxKey::from_intent_seed`]) | [`LABEL_INTENT_TX_KEY`] | — |
+//! | the transaction's seed (and so its key and every output; [`crate::TxKey::from_intent_seed`]) | [`LABEL_INTENT_TX_SEED`] | — |
 //! | each input's pseudo-out blind but the last | [`LABEL_INTENT_PSEUDO_OUT_BLIND`] | the intent's input order |
 //! | each input's rerandomization seed | [`LABEL_INTENT_RERANDOMIZE`] | the intent's input order |
 //! | the seed's replay fingerprint | [`LABEL_INTENT_SEED_FINGERPRINT`] | — |
@@ -41,8 +41,8 @@ use zeroize::Zeroizing;
 use crate::derivation::{expand_32_into, expand_wide_scalar, make_info};
 use crate::seeded_rng::SeededRng;
 
-/// HKDF info of the transaction key.
-pub const LABEL_INTENT_TX_KEY: &[u8] = b"shekyl/multisig-intent-tx-key-v1";
+/// HKDF info of the transaction's seed (`crate::tx_key`): 32 bytes.
+pub const LABEL_INTENT_TX_SEED: &[u8] = b"shekyl/multisig-intent-tx-seed-v1";
 /// HKDF info prefix of each input's pseudo-out blind.
 pub const LABEL_INTENT_PSEUDO_OUT_BLIND: &[u8] = b"shekyl/multisig-intent-pseudo-out-blind-v1";
 /// HKDF info prefix of each input's rerandomization seed.
@@ -149,10 +149,14 @@ impl IntentSeed {
         Hkdf::<Sha512>::new(None, self.0.as_ref())
     }
 
-    /// The spend's transaction key's scalar, for
+    /// The spend's transaction seed, for
     /// [`crate::TxKey::from_intent_seed`], the one place it becomes a key.
-    pub(crate) fn tx_key_scalar(&self) -> Zeroizing<Scalar> {
-        expand_wide_scalar(&self.hkdf(), LABEL_INTENT_TX_KEY)
+    pub(crate) fn tx_seed(&self) -> Zeroizing<[u8; 32]> {
+        let mut seed = Zeroizing::new([0u8; 32]);
+        self.hkdf()
+            .expand(LABEL_INTENT_TX_SEED, seed.as_mut())
+            .expect("32 bytes is a valid HKDF-SHA-512 output length");
+        seed
     }
 
     /// Input `input`'s rerandomization seed, `input` counted in the
@@ -191,7 +195,6 @@ fn index(input: usize) -> u64 {
 mod tests {
     use super::*;
     use crate::TxKey;
-    use curve25519_dalek::constants::ED25519_BASEPOINT_TABLE;
 
     /// Two members holding the same seed derive the same values, and each
     /// value differs from the others and from another seed's.
@@ -222,7 +225,7 @@ mod tests {
             *IntentSeed::new(&bytes).fingerprint().as_bytes()
         );
         assert_ne!(fingerprint, bytes);
-        assert_ne!(fingerprint, *TxKey::from_intent_seed(&seed).ikm());
+        assert_ne!(fingerprint, *seed.tx_seed());
         assert_ne!(fingerprint, *seed.rerandomization_seed(0).0);
         assert_ne!(
             seed.fingerprint(),
@@ -258,17 +261,21 @@ mod tests {
         assert_eq!(a.next_u64(), b.next_u64());
     }
 
-    /// The key from a seed is the derived scalar, canonical, and its
-    /// public half is `r·G`.
+    /// The key from an intent is the key of the intent's transaction seed,
+    /// and that seed is 32 bytes under its own label.
     #[test]
-    fn the_tx_key_publishes_its_point() {
+    fn the_tx_key_is_the_intents_tx_seeds() {
         let seed = IntentSeed::new(&[0x71; 32]);
         let key = TxKey::from_intent_seed(&seed);
-        let r = *seed.tx_key_scalar();
-        assert_eq!(*key.ikm(), r.to_bytes());
+        let tx_seed = seed.tx_seed();
+        let mut expected = [0u8; 32];
+        Hkdf::<Sha512>::new(None, &[0x71; 32])
+            .expand(LABEL_INTENT_TX_SEED, &mut expected)
+            .expect("32 bytes");
+        assert_eq!(*tx_seed, expected);
         assert_eq!(
-            (&r * ED25519_BASEPOINT_TABLE).compress().to_bytes(),
-            key.public_bytes()
+            crate::tx_key::DisclosedTxKey::from_bytes(&tx_seed).public(),
+            key.public()
         );
     }
 }

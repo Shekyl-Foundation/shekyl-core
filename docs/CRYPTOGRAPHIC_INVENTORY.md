@@ -279,8 +279,8 @@ included (7 salts + 35 infos).
 
 The 2026-11-15 refresh (multisig E′ slice 4a-1, R-14) adds four
 mechanism-2 info labels, each an HKDF-SHA-512 expand of a spend intent's
-`kem_randomness_seed`: `shekyl/multisig-intent-tx-key-v1` (the
-transaction key), `shekyl/multisig-intent-pseudo-out-blind-v1` (each
+`kem_randomness_seed`: `shekyl/multisig-intent-tx-seed-v1` (the
+transaction's seed, 32 bytes), `shekyl/multisig-intent-pseudo-out-blind-v1` (each
 input's pseudo-out blind but the last, which balances the outputs' masks),
 `shekyl/multisig-intent-rerandomize-v1` (each input's FCMP++
 rerandomization seed) and `shekyl/multisig-intent-seed-fingerprint-v1`
@@ -293,11 +293,10 @@ checked by an independent stdlib oracle
 (`scripts/kat/multisig_intent_derive_oracle.py`).
 
 The 2026-11-17 refresh (multisig E′ slice 4a-1, R-24) adds one
-mechanism-2 info prefix, `shekyl/tx-output-order-v1`: the stream a
-transaction key expands, with no salt, for the Fisher–Yates shuffle that
+mechanism-2 info prefix, `shekyl/tx-output-order-v2`: the stream a transaction's seed expands, with no salt, for the Fisher–Yates shuffle that
 orders every wallet-built transaction's outputs
 (`shekyl-crypto-pq` `output_order.rs`, `TxKey::output_order`). Its vectors
-(`docs/test_vectors/TX_OUTPUT_ORDER_V1.json`) are written and checked by an
+(`docs/test_vectors/TX_OUTPUT_ORDER_V2.json`) are written and checked by an
 independent stdlib oracle (`scripts/kat/tx_output_order_oracle.py`). The
 same refresh recounts every mechanism from the pins, mechanism 1
 included (56).
@@ -357,15 +356,43 @@ labels beside the persona's, under the same salt and info form:
 `shekyl-archival-p-exit-ml-kem-768-v1`, a slot's exit keys;
 `shekyl-archival-p-control-ed25519-v1` and
 `shekyl-archival-p-control-ml-dsa-65-v1`, its control key; and
-`shekyl-archival-p-release-tx-key-v1`, the seed of its release transaction
-key. The customization is `shekyl/release-exit-outputs-v1`, the hash a bond
+`shekyl-archival-p-release-tx-seed-v1`, the seed of its release
+transaction. The customization is `shekyl/release-exit-outputs-v1`, the hash a bond
 post registers for its release's two outputs. Mechanism 1 is 61, mechanism
 2 is 52, and the five mechanisms total 143 (148 with the two micro-buckets).
+
+The 2026-12-23 refresh (the transaction seed) adds two mechanism-2 info
+labels and changes what three others expand from. A transaction draws a
+32-byte seed, and one HKDF-SHA-512 instance over it, with no salt, gives
+the scalar `r` under `shekyl/tx-seed-key-v1` (64 bytes, reduced mod ℓ) and
+the KEM root under `shekyl/tx-seed-kem-root-v1` (32 bytes), the IKM of
+every output's KEM seed (`shekyl-output-kem-v1`); the output order's
+stream expands from the same instance (`shekyl-crypto-pq` `tx_key.rs`).
+Before this the KEM seed's IKM was `r` itself. `R = r·G` is on the chain,
+so an adversary able to take a discrete logarithm, knowing a recipient's
+address, could rebuild the X25519 ephemeral secret and the ML-KEM
+encapsulation seed of every output paid to it, and with them the shared
+secret and the per-output key: the hybrid KEM gave such an address no
+post-quantum protection. Now `r` is an input of nothing. A discrete
+logarithm still reads `r`, and the X25519 ephemeral secret from the
+ephemeral public key, and neither gives the ML-KEM encapsulation seed or
+the KEM root (HMAC-SHA-512 as a PRF). The wallet stores the seed, and an
+outbound payment proof discloses it under `-v2` domains
+(`shekyl-outbound-tx-proof-v2`, mechanism 5, and
+`shekyl/tx-proof-outbound-v2`, mechanism 1), its verifier checking the
+seed's scalar against the transaction's `R`. The genesis seed's frame is
+`shekyl/genesis-tx-seed-v1` (was `genesis-txkey-v3`). The vectors
+(`docs/test_vectors/TX_SEED_V1.json`) are written and checked by an
+independent stdlib oracle (`scripts/kat/tx_seed_oracle.py`). A persona's
+release goes through the same split: its slot's label,
+`shekyl-archival-p-release-tx-seed-v1`, gives a 32-byte transaction seed.
+Mechanism 1 is 61, mechanism 2 is 7 salts and 47 infos, and the
+five mechanisms total 145 (150 with the two micro-buckets).
 
 | Mechanism | Entry point | Count | Frozen-inherited |
 |---|---|---|---|
 | 1 — cSHAKE256 customization | `cshake256_*`, `CShake256Core::new` | 61 | 0 |
-| 2 — HKDF salt + info | `Hkdf::new(Some(salt))`, `.expand(info)` | 7 salts + 45 infos | 0 |
+| 2 — HKDF salt + info | `Hkdf::new(Some(salt))`, `.expand(info)` | 7 salts + 47 infos | 0 |
 | 3 — FROST transcript label | `RecommendedTranscript::new`, `.domain_separate`, `Curve::CONTEXT/ID` | 8 | 7 |
 | 4 — Blake2b DST | first `Blake2b512::update`; `sal_dst` tags | 8 | 0 |
 | 5 — keccak / schnorr challenge DST | schnorr domain; `keccak256(..)` hash-to-point/scalar prefix | 14 | 8 |
@@ -455,7 +482,7 @@ because no production-ready lattice ZK stack existed to cover it with:
 | Surface | Construction | What a CRQC gets | What it does NOT get |
 |---|---|---|---|
 | Range proofs | Bulletproof+ (Pedersen commitments, discrete log) | **Binding/soundness**: forge a proof over an unbalanced commitment — inflation risk. An *online* attack against the live chain | **Hiding**: Pedersen commitments are perfectly hiding — recorded amounts stay private *retroactively*, even against a future CRQC |
-| Membership + spend-auth linkage | FCMP++ (curve trees + SAL, discrete log) | **Soundness** (online): forge membership for a leaf not in the tree. **Retroactive linkability is the harvest-now axis**: any recorded artifact whose *unlinkability* rests on computational DL hardness (the SAL linking-tag layer) is exposed to a future CRQC replaying the chain — unlike amounts, this is not information-theoretically protected | Theft on the proof alone — the per-input **hybrid PQC auth (§2 surface A) co-signs every spend**, so spend forgery additionally requires breaking ML-DSA-65. And the *view/scanning* layer does not fall with DL against an adversary who does not know the recipient's address: per-output key derivation is hybrid-KEM (X25519 ‖ ML-KEM-768) from genesis. Against one who knows the address it does fall (`OKC-F5`, below) |
+| Membership + spend-auth linkage | FCMP++ (curve trees + SAL, discrete log) | **Soundness** (online): forge membership for a leaf not in the tree. **Retroactive linkability is the harvest-now axis**: any recorded artifact whose *unlinkability* rests on computational DL hardness (the SAL linking-tag layer) is exposed to a future CRQC replaying the chain — unlike amounts, this is not information-theoretically protected | Theft on the proof alone — the per-input **hybrid PQC auth (§2 surface A) co-signs every spend**, so spend forgery additionally requires breaking ML-DSA-65. And the *view/scanning* layer does not fall with DL: per-output key derivation is hybrid-KEM (X25519 ‖ ML-KEM-768) from genesis, and the encapsulation's randomness is no function of anything a discrete logarithm reveals (the transaction seed, below) |
 
 Posture, stated precisely — two different "V4"s must not be conflated:
 
@@ -500,16 +527,17 @@ transaction key and so holds the shared secrets of the miners it pays
   lets the per-output key decide by itself, the `PL-D5` claim or a
   lattice-only spend, gives every holder of `combined_ss` the output
   (`OKC-F4`).
-- **The transaction key bounds the hybrid KEM (`OKC-F5`).** The ML-KEM
-  encapsulation's seed is derived from the transaction key `r`, and
-  `R = r·G` is on chain. An adversary who breaks discrete log reads `r`,
-  and with a recipient's address rebuilds `combined_ss` for every output
-  paid to it, already on chain or not: the amount, the fact of payment
-  and the per-output key. With `b` read from the address's spend key it
-  can also make a live v3 spend of any such output. Until the fix of
-  that document's §8.4 (`OKC-Q2`, ruled 2026-12-23, in its own pull
-  request), the hybrid adds no post-quantum protection for an address
-  that is public.
+- **The transaction key does not bound the hybrid KEM (`OKC-F5`,
+  closed by `OKC-Q2`).** A transaction draws a 32-byte seed. The scalar
+  `r` and the KEM root are separately labelled HKDF outputs of it
+  (§3, the transaction seed), and the ML-KEM encapsulation's seed is
+  derived from the KEM root. `R = r·G` is on chain, so an adversary who
+  breaks discrete log reads `r`, and `r` yields neither the seed nor the
+  KEM root. Knowing a recipient's address as well, it still cannot
+  rebuild `combined_ss` without breaking ML-KEM-768. Had the
+  encapsulation taken `r`, the hybrid would have added no post-quantum
+  protection for an address that is public; the KEM derivation vectors
+  pin that the two differ.
 
 ---
 

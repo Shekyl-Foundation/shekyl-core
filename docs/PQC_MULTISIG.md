@@ -518,12 +518,12 @@ A multisig output is a solo output to the group, plus one entry per member.
 The constructor is `shekyl-crypto-pq::multisig_output::construct_multisig_output`.
 
 ```python
-def construct_multisig_output(tx_key_secret, address, amount, output_index, network_id):
+def construct_multisig_output(kem_root, address, amount, output_index, network_id):
     assert output_index <= 255            # the 0x0D entry names it in one byte
 
     # The solo part: the solo output core, to the group.
     spend_key = address.b_group + address.y_group           # checked prime-order, non-identity
-    ct_group, ss_group = encapsulate(tx_key_secret, address.group_kem_pubkey, output_index)
+    ct_group, ss_group = encapsulate(kem_root, address.group_kem_pubkey, output_index)
     ho, y_kem, z, k_amount, k_label = derive_output_secrets(ss_group, output_index)
     O = ho·G + spend_key + y_kem·T       # = ho·G + B + (y_group + y_kem)·T
     C = z·G + amount·H
@@ -532,7 +532,7 @@ def construct_multisig_output(tx_key_secret, address, amount, output_index, netw
     # The per-member part.
     cts, hashes = [], []
     for i in range(address.n_total):
-        ct_i, ss_i = encapsulate(tx_key_secret, address.hybrid_kem_pubkeys[i], output_index)
+        ct_i, ss_i = encapsulate(kem_root, address.hybrid_kem_pubkeys[i], output_index)
         pk_i = member_keypair(ss_i).public                   # §7.2
         hashes.append(frame32("shekyl/multisig-key-hash-v1", network_id, [pk_i]))
         cts.append(ct_i)
@@ -581,8 +581,10 @@ spend (§7.5). Every label is registered in `CRYPTO_DOMAIN_REGISTRY.tsv`.
 
 Every encapsulation in a multisig output, the group's and each member's,
 uses the solo deterministic encapsulation. Its per-recipient seed is
-`derive_kem_seed(tx_key_secret, recipient_x25519, recipient_ml_kem, output_index)`,
-which binds the recipient's two public keys. So two recipients of one
+`derive_kem_seed(kem_root, recipient_x25519, recipient_ml_kem, output_index)`,
+where `kem_root` is the transaction's KEM root, a labelled HKDF output of
+its seed and no function of its scalar `r` (`shekyl-crypto-pq` `tx_key.rs`),
+and which binds the recipient's two public keys. So two recipients of one
 output never share encapsulation randomness: one member decapsulating its
 own ciphertext learns nothing about another member's.
 
@@ -912,7 +914,7 @@ table is what the ceremony and the builder both read:
 
 | Value | Label | Indexed by |
 |---|---|---|
-| The transaction key: it seeds every output's KEM encapsulation, and so every output key and every output commitment mask, under the solo labels (`shekyl-output-kem-v1`, `shekyl-output-mask`, …) | `shekyl/multisig-intent-tx-key-v1` | — |
+| The transaction's seed: its key `r`, its KEM root and its output order derive from it (`shekyl-crypto-pq` `tx_key.rs`), so it seeds every output's KEM encapsulation, and so every output key and every output commitment mask, under the solo labels (`shekyl-output-kem-v1`, `shekyl-output-mask`, …) | `shekyl/multisig-intent-tx-seed-v1` | — |
 | Each input's pseudo-out blind `a_j`, but the last, which balances the commitments as solo does | `shekyl/multisig-intent-pseudo-out-blind-v1` | input position |
 | Each input's rerandomization (`RerandomizedOutput`'s blinds) | `shekyl/multisig-intent-rerandomize-v1` | input position |
 | The seed's replay fingerprint (§9.2 item 12) | `shekyl/multisig-intent-seed-fingerprint-v1` | — |
@@ -920,8 +922,10 @@ table is what the ceremony and the builder both read:
 Each value is an HKDF-SHA-512 expansion with no salt and the seed as the
 input key material (`shekyl_crypto_pq::multisig_intent::IntentSeed`):
 
-- the transaction key `r`: `expand(label, 64)`, reduced wide modulo
-  `ℓ`; its public key `r·G` is the `tx_extra` key;
+- the transaction's seed: `expand(label, 32)`. It splits as every
+  transaction's seed does: the key `r` is
+  `expand("shekyl/tx-seed-key-v1", 64)` off the seed, reduced wide modulo
+  `ℓ`, and its public key `r·G` is the `tx_extra` key;
 - input `j`'s pseudo-out blind, for every input but the last:
   `expand(label ‖ u64_le(j), 64)`, reduced wide; the last input's blind
   is the sum of the outputs' masks less every other blind. Both come out
@@ -943,8 +947,8 @@ checked by an independent oracle (`scripts/kat/multisig_intent_derive_oracle.py`
 `j` is the input's position in the intent's `input_global_indices`, not
 in the transaction, so a member derives every value before it knows the
 key images that order the transaction's inputs. Recipient `i` is the
-output at position `π(i)`, the order the transaction key derives
-(`TxKey::output_order`, under `shekyl/tx-output-order-v1`; R-24), which
+output at position `π(i)`, the order the transaction's seed derives
+(`TxKey::output_order`, under `shekyl/tx-output-order-v2`; R-24), which
 is the order every wallet-built transaction takes. The key comes from the
 intent, so every member derives the same `π`; the recipients stay sorted,
 so the intent's encoding stays canonical, and `π` decides where each

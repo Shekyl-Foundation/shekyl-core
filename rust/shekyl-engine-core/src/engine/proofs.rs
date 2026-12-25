@@ -77,7 +77,6 @@ use shekyl_address::ShekylAddress;
 use shekyl_crypto_pq::kem::{HybridCiphertext, SharedSecret};
 use shekyl_crypto_pq::key_image::KeyImage;
 use shekyl_crypto_pq::montgomery::ed25519_pk_to_x25519_pk;
-use shekyl_crypto_pq::tx_key::StoredKeyError;
 use shekyl_crypto_pq::TxKey;
 use shekyl_encoding::armor::ArmorError;
 use shekyl_proofs::error::ProofError;
@@ -96,9 +95,7 @@ use super::ledger_owner::LedgerHandle;
 use super::proof_bridge::{
     InboundProofOutput, InboundProofRequest, ReserveProofOutput, ReserveProofRequest,
 };
-use super::proofs_chain_facts::{
-    confirmations_of, fetch_proof_tx, on_chain_outputs_of, ProofChainView,
-};
+use super::proofs_chain_facts::{chain_tx_of, confirmations_of, fetch_proof_tx, ProofChainView};
 use super::signer::EngineSignerKind;
 use super::traits::{DaemonEngine, EconomicsEngine, PendingTxEngine, RefreshEngine};
 use super::Engine;
@@ -139,11 +136,12 @@ pub enum ProofsError {
     #[error("no retained tx secret for this transaction (not sent by this wallet)")]
     TxSecretUnavailable,
     /// `get_tx_proof` OUTBOUND: the retained per-tx secret is present but
-    /// does not open as a transaction key (`TxKey::open`): the record was
-    /// not written by this wallet's key mint. An internal failure, not a
-    /// contract code of its own.
-    #[error("the retained tx secret does not open: {0}")]
-    TxSecretUnreadable(#[from] StoredKeyError),
+    /// the key it opens to does not make the transaction's public key (its
+    /// `0x01` extra field): the record is not this transaction's. A proof
+    /// from it would be refused by every verifier, so none is made. An
+    /// internal failure, not a contract code of its own.
+    #[error("the retained tx secret does not make this transaction's public key")]
+    TxSecretMismatch,
 
     /// Nothing to prove: INBOUND with no owned outputs in the tx,
     /// OUTBOUND where no output derives to the given address under the
@@ -489,14 +487,19 @@ async fn generate_outbound<D: Rpc>(
     message: &str,
 ) -> Result<GeneratedTxProof, ProofsError> {
     // The owner opens the stored key into its own wiped cell; the reply
-    // moves it without copying the scalar.
-    let tx_key: TxKey = match ctx.ledger.open_tx_key(txid).await? {
-        Some(opened) => opened?,
-        None => return Err(ProofsError::TxSecretUnavailable),
+    // moves it without copying the seed.
+    let Some(tx_key): Option<TxKey> = ctx.ledger.open_tx_key(txid).await? else {
+        return Err(ProofsError::TxSecretUnavailable);
     };
 
     let fetched = fetch_proof_tx(ctx.daemon, txid.to_bytes()).await?;
-    let on_chain = on_chain_outputs_of(&fetched.tx)?;
+    // Any 32 bytes open as a key. The record is this transaction's when
+    // its key makes the bytes of the extra's one `0x01` field.
+    let chain = chain_tx_of(&fetched.tx)?;
+    if !chain.tx_public_key.is(tx_key.public_bytes()) {
+        return Err(ProofsError::TxSecretMismatch);
+    }
+    let on_chain = chain.outputs;
 
     let recipient_x25519 = address_x25519_pk(counterparty)?;
     let recipient_outputs = discover_recipient_outputs(
@@ -785,23 +788,31 @@ pub async fn check_tx_proof<R: Rpc>(
 
     let chain = ProofChainView::open(rpc).await?;
     let fetched = chain.tx(rpc, txid).await?;
-    let on_chain = on_chain_outputs_of(&fetched.tx)?;
+    let facts = chain_tx_of(&fetched.tx)?;
+    let on_chain = &facts.outputs;
     let address_bytes = canonical_address_bytes(address);
     let network_id = address.network.network_id();
 
     let verify_result = match direction {
         TxProofDirection::Outbound => {
             let recipient_x25519 = address_x25519_pk(address)?;
+            // Exactly one `0x01` field has bytes to disclose. None, and
+            // more than one, leave no single `R`, so the proof does not
+            // check out.
+            let Some(tx_public_key) = facts.tx_public_key.sole() else {
+                return Ok(CheckedTxProof::Invalid);
+            };
             verify_outbound_proof(
                 &network_id,
                 proof_bytes,
                 &txid,
+                &tx_public_key,
                 &address_bytes,
                 message.as_bytes(),
                 &address.spend_key,
                 &recipient_x25519,
                 &address.ml_kem_encap_key,
-                &on_chain,
+                on_chain,
             )
         }
         TxProofDirection::Inbound => verify_inbound_proof(
@@ -812,7 +823,7 @@ pub async fn check_tx_proof<R: Rpc>(
             message.as_bytes(),
             &address.view_key,
             &address.spend_key,
-            &on_chain,
+            on_chain,
         ),
     };
     let verified = match verify_result {
@@ -897,7 +908,7 @@ pub async fn check_reserve_proof<R: Rpc>(
     let bodies = chain.txs(rpc, &unique_txids).await?;
     let mut tx_outputs: BTreeMap<[u8; 32], Vec<OnChainOutput>> = BTreeMap::new();
     for (txid, tx) in unique_txids.iter().zip(&bodies) {
-        tx_outputs.insert(*txid, on_chain_outputs_of(tx)?);
+        tx_outputs.insert(*txid, chain_tx_of(tx)?.outputs);
     }
 
     let mut on_chain = Vec::with_capacity(locators.len());

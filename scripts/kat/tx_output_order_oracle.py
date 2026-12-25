@@ -4,21 +4,23 @@
 # BSD-3-Clause
 """Independent oracle for a transaction's output order (R-24).
 
-`docs/test_vectors/TX_OUTPUT_ORDER_V1.json` pins, per transaction key, the
+`docs/test_vectors/TX_OUTPUT_ORDER_V2.json` pins, per transaction key, the
 order `shekyl-crypto-pq`'s `TxKey::output_order` derives
 (`output_order.rs`), as the design states it:
 
-    stream  = block 0 ‖ block 1 ‖ …, block b = expand("shekyl/tx-output-order-v1" ‖ u64_le(b), 64)
-              (HKDF-SHA-512, no salt, IKM the key's 32 scalar bytes),
+    stream  = block 0 ‖ block 1 ‖ …, block b = expand("shekyl/tx-output-order-v2" ‖ u64_le(b), 64)
+              (HKDF-SHA-512, no salt, IKM the transaction's 32-byte seed),
               read as little-endian u32 words
     shuffle = recipient_at = [0, …, n-1]; for i = n-1 down to 1:
               j = uniform(i + 1); swap recipient_at[i], recipient_at[j]
     uniform(bound): draw words until w < 2^32 - (2^32 mod bound); j = w mod bound
 
 and `position_of` its inverse, π(recipient). The keys are multisig intent
-keys (`TxKey::from_intent_seed`): r = wide(expand("shekyl/multisig-intent-
-tx-key-v1", 64)) off the intent seed, as `multisig_intent_derive_oracle.py`
-states it, so a vector names a key any build can make. The labels are
+keys (`TxKey::from_intent_seed`): the transaction's seed is
+expand("shekyl/multisig-intent-tx-seed-v1", 32) off the intent seed, as
+`multisig_intent_derive_oracle.py` states it, and its scalar r the split
+`tx_seed_oracle.py` states, so a vector names a key any build can make. The
+stream is expanded from the seed, never from r. The labels are
 written out below from the design text, never parsed out of the Rust
 source. HKDF and Ed25519 are the hand-written RFC 5869 / RFC 8032 code of
 `address_derivation_v3_oracle.py`, anchored there and run here before use.
@@ -45,12 +47,16 @@ _SPEC = importlib.util.spec_from_file_location(
 ad = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(ad)
 
-VECTORS = ad.ROOT / "docs/test_vectors/TX_OUTPUT_ORDER_V1.json"
+_TS_SPEC = importlib.util.spec_from_file_location("tx_seed_oracle", _HERE / "tx_seed_oracle.py")
+ts = importlib.util.module_from_spec(_TS_SPEC)
+_TS_SPEC.loader.exec_module(ts)
 
-LABEL_TX_KEY = b"shekyl/multisig-intent-tx-key-v1"
-LABEL_TX_OUTPUT_ORDER = b"shekyl/tx-output-order-v1"
+VECTORS = ad.ROOT / "docs/test_vectors/TX_OUTPUT_ORDER_V2.json"
+
+LABEL_INTENT_TX_SEED = b"shekyl/multisig-intent-tx-seed-v1"
+LABEL_TX_OUTPUT_ORDER = b"shekyl/tx-output-order-v2"
+TX_SEED_LEN = 32
 NO_SALT = b""
-WIDE_LEN = 64
 BLOCK_LEN = 64
 WORD_LEN = 4
 WORD_SPAN = 2**32
@@ -72,12 +78,11 @@ CASES = [
 ]
 
 
-def tx_key(seed: bytes) -> int:
-    return ad.scalar_from_wide(ad.hkdf512(NO_SALT, seed, LABEL_TX_KEY, WIDE_LEN))
+def tx_seed(intent_seed: bytes) -> bytes:
+    return ad.hkdf512(NO_SALT, intent_seed, LABEL_INTENT_TX_SEED, TX_SEED_LEN)
 
 
-def words(r: int):
-    ikm = ad.scalar_bytes(r)
+def words(ikm: bytes):
     block = 0
     while True:
         info = LABEL_TX_OUTPUT_ORDER + block.to_bytes(8, "little")
@@ -95,9 +100,9 @@ def uniform(stream, bound: int) -> int:
             return w % bound
 
 
-def order(r: int, n: int) -> list[int]:
+def order(seed: bytes, n: int) -> list[int]:
     recipient_at = list(range(n))
-    stream = words(r)
+    stream = words(seed)
     for i in range(n - 1, 0, -1):
         j = uniform(stream, i + 1)
         recipient_at[i], recipient_at[j] = recipient_at[j], recipient_at[i]
@@ -114,12 +119,18 @@ def inverse(recipient_at: list[int]) -> list[int]:
 def vectors() -> dict:
     out = []
     for seed, n in CASES:
-        r = tx_key(seed)
-        recipient_at = order(r, n)
+        own = tx_seed(seed)
+        r = ts.tx_scalar(own)
+        recipient_at = order(own, n)
+        # The stream is the seed's, not r's. At the cap an order has 16!
+        # values, so the two agreeing would be the same stream (rule 47:
+        # the file must be able to tell).
+        if n == MAX_OUTPUTS and order(ad.scalar_bytes(r), n) == recipient_at:
+            raise SystemExit("FAIL: the cap vector's order is also r's stream's")
         out.append(
             {
                 "intent_seed_hex": seed.hex(),
-                "tx_key_secret_hex": ad.scalar_bytes(r).hex(),
+                "tx_seed_hex": own.hex(),
                 "tx_key_public_hex": ad.scalar_base_mult(r).hex(),
                 "outputs": n,
                 "recipient_at": recipient_at,
@@ -132,7 +143,7 @@ def vectors() -> dict:
         raise SystemExit("FAIL: every vector's order is its own inverse; pick other cases")
     return {
         "description": (
-            "A transaction's output order (R-24): per transaction key, recipient_at[p] is "
+            "A transaction's output order (R-24): per transaction seed, recipient_at[p] is "
             "the recipient whose output sits at position p, and position_of its inverse. "
             "The keys are TxKey::from_intent_seed of the listed intent seeds. Written by "
             "scripts/kat/tx_output_order_oracle.py; checked by shekyl-crypto-pq "

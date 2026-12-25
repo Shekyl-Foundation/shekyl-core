@@ -118,7 +118,7 @@ EXIT_LABELS = {
     "exit_kem_d_z": (b"shekyl-archival-p-exit-ml-kem-768-v1", 64),
     "control_ed_seed": (b"shekyl-archival-p-control-ed25519-v1", 32),
     "control_ml_dsa_seed": (b"shekyl-archival-p-control-ml-dsa-65-v1", 32),
-    "release_tx_key_seed": (b"shekyl-archival-p-release-tx-key-v1", 64),
+    "release_tx_seed": (b"shekyl-archival-p-release-tx-seed-v1", 32),
 }
 
 # BIP-39 reference vectors (trezor/python-mnemonic vectors.json, English,
@@ -488,7 +488,12 @@ def check_exit(c: Checker, vectors: dict) -> set[str]:
         c.eq(vid + " spend_pk", scalar_base_mult(spend), exp["exit_spend_pk_hex"])
         c.eq(vid + " view_pk", view_pk, exp["exit_view_pk_hex"])
         c.eq(vid + " x25519_pk", ed25519_to_x25519(view_pk), exp["exit_x25519_pk_hex"])
-        release = scalar_from_wide(archival_out("release_tx_key_seed", master, net, slot))
+        # The release's seed splits as every transaction's does
+        # (tx_seed_oracle.py): r is the seed's tx-seed-key output, reduced.
+        release_seed = archival_out("release_tx_seed", master, net, slot)
+        release = scalar_from_wide(
+            hkdf512(b"", release_seed, b"shekyl/tx-seed-key-v1", 64)
+        )
         c.eq(vid + " release R", scalar_base_mult(release), exp["release_tx_public_key_hex"])
         # The outputs are self-pinned: they are the constructor's. Each
         # encoding has one length, and the two differ.
