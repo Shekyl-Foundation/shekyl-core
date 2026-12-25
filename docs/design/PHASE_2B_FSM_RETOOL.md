@@ -238,7 +238,9 @@ record of the rejection, not a mechanism.*
    persists in `Exited` (and `Slashed`) until `W` lapses on the last good epoch.
 2. **Not collateral-terminal.** Escrowed bond returns via **`Release`** after release
    cooldown (grace past last serve) — shorter than `W`. Drain does not release bond
-   (G4-1). Full retirement = bond released ∧ backlog exhausted/lapsed; then `p_slot` burn.
+   (G4-1). Full retirement = bond released ∧ backlog exhausted/lapsed; then `p_slot` burn
+   (the wallet's mark; consensus keeps the record and refuses its id a second join,
+   ruled 2026-12-24).
 3. **Graph, not ladder.** Partial slash recovers in place via `Reinstate` (`Bonded → Bonded`,
    standing only); re-entry of `Exited` **and** of `Slashed` → **new `p_slot` / new `P`** (R2),
    not revive — reviving re-links decorrelation. *(The original `Slashed ⇄ Bonded` re-bond edge
@@ -338,7 +340,7 @@ on the wire matches the function decomposition. Re-bond needs (b) regardless.
 | `Slashed` | — no in-place re-entry (immutable bond, 2026-09-20): a slash-emptied record re-enters via **join-Market** under a **new** persona, as `Exited` does (R2) | terminal for this `P` |
 | `Bonded` / `Slashed` | Drain confirms *("decorrelated" qualifier retired 2026-07-16 — F-W10, gate-6 §12.9)* | `Exited` |
 | `Exited` | Release cooldown elapsed | **Release** (collateral returned) |
-| `Exited` | Bond released ∧ backlog exhausted/lapsed (`W`) | Terminal (`p_slot` burn) |
+| `Exited` | Bond released ∧ backlog exhausted/lapsed (`W`) | Terminal (`p_slot` burn: the wallet's mark; consensus keeps the record, ruled 2026-12-24) |
 | `Bonded` | Reorg disconnects **join-Market** block (§8.2) | `AdmissionPending` |
 | `Exited` / `Slashed` | Reorg on drain/slash block | Re-read bond → prior state |
 
@@ -926,7 +928,8 @@ Parallel: gate-6 §2.3/§2.5 join-Market defanging; gate-2 slash trigger.
   wiring is the follow-on increment). The §4.3 clean interval-close is landed as a
   **zero-length interval `[E_release, E_release)`** in the record's interval log —
   `good_through`-inert by construction (KAT-pinned), records the exit epoch for the
-  later `W`-lapse / `p_slot`-burn step, no schema change (gate-4 §4.1 note). Q2's
+  later `W`-lapse / `p_slot`-burn step (*2026-12-24: that step is the wallet's;
+  consensus has none and keeps the record*), no schema change (gate-4 §4.1 note). Q2's
   forward amendment executed (gate-4 §4.1 `last_served_epoch` dropped). Verify
   gained the `IntervalLogFull` belt (a tx whose connect could not append the close
   never verifies — halt-vector foreclosure). Review round, same increment: the

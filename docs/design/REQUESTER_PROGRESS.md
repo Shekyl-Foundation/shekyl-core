@@ -32,8 +32,9 @@ apart those are over TCP loopback: with a peer reading 5,000 bytes a
 second throughout, the sender went 104.6 s without room on macOS and
 213.8 s on Windows. A Unix socket closes the gap on Linux, macOS and
 FreeBSD (`SH-4`). The pinned Windows Tor does not connect to a Unix
-socket, so Windows has no such fix, and Windows serving is held (Rick,
-2026-12-24, `SERVE_TARGET_SOCKET.md` §4.2).
+socket, so Windows has no such fix. Windows serves over TCP loopback
+and is not held: a slow requester can be cut there until this round is
+built (Rick, 2026-12-24, `SERVE_TARGET_SOCKET.md` §4.2).
 
 The same fault was found once before from the other side: a kernel-sized
 send buffer hid progress from the same clock, and honest readers on slow
@@ -52,9 +53,10 @@ Rick, 2026-12-24. These are the round's inputs, not its proposals:
    acknowledgement. The window starts at 512 KiB.
 4. The stall rule becomes 30 s with no new acknowledgement.
 5. Views and challenges acknowledge identically.
-6. Windows serving is held until this is built, because over TCP a
-   Windows host cuts readers below about 70,000 bytes a second,
-   challenges included.
+6. Windows serving is not held (Rick, 2026-12-24, on this round's
+   review; it amends the frame's "held until this is built"). Over TCP
+   a Windows host cuts readers below about 70,000 bytes a second,
+   challenges included, and this round is the fix for that.
 7. Whether this makes alpha.14 comes to Rick with the round (`RQP-Q3`).
 
 Item 5 was given with "(invariant 7)". Two rules meet there, and the
@@ -78,7 +80,7 @@ mechanism, so a holder cannot tell which it is answering.
 | `RQP-6` — PROPOSED | No caller and no persona can acknowledge differently: the step, the window and the clock are constants, and the client's callers cannot reach them | §3.6 |
 | `RQP-7` — PROPOSED | No negotiation. The route's contract changes on one release for every node (`RQP-Q1`) | §3.7 |
 | `RQP-8` — PROPOSED | The endpoint's send-buffer rule stops carrying the stall rule, and what happens to it is decided on measurements (`RQP-Q5`) | §3.8 |
-| `RQP-9` — PROPOSED | Windows serving resumes when this is built and `SH-14` is verified | §3.9 |
+| `RQP-9` — PROPOSED | On Windows, this is what stops slow requesters being cut; Windows serves meanwhile | §3.9 |
 | `RQP-10` — PROPOSED | The holder ends the stream only after it has read every acknowledgement the response owes, and the client sends nothing after the last | §3.10 |
 
 ---
@@ -390,12 +392,14 @@ wait for it.
 
 ### 3.9 `RQP-9` — PROPOSED: Windows
 
-Windows serving is held until this is built (§0.2 item 6). When it is
-built, the stall rule no longer depends on what the Windows loopback
-reports, and the slowest-pace test can be written for Windows as it is
-for the Unix socket. `SH-14`, who may connect to the Windows serve
-port, is separate and must also be verified
-(`SERVE_TARGET_SOCKET.md` §4.2). Windows serving resumes on both.
+Windows serving is not held (§0.2 item 6). It serves over TCP
+loopback with the 30 s stall rule unchanged, so a requester slower than
+about 70,000 bytes a second can be cut there; that is a known limit
+until this round is built. When it is built, the stall rule no longer
+depends on what the Windows loopback reports, and the slowest-pace test
+can be written for Windows as it is for the Unix socket. `SH-14`, who
+may connect to the Windows serve port, is separate
+(`SERVE_TARGET_SOCKET.md` §4.2).
 
 ### 3.10 `RQP-10` — PROPOSED: the holder ends the stream after the last acknowledgement
 
@@ -497,7 +501,7 @@ measurements: it would cut honest slow holders. That stands.
   is not small in what it needs first: measurements through real Tor
   circuits on three systems (§8), and a release every node takes. The
   Unix socket build does not depend on it. Whether alpha.14 waits for it
-  decides whether alpha.14 ships with Windows serving held.
+  decides whether alpha.14's Windows holders cut slow requesters.
 - **`RQP-Q4` — OPEN — the step.** 64 KiB is proposed because it is the
   size both ends already read and write in, and it leaves 16.9 s of the
   bound for an acknowledgement's journey at the floor pace. A smaller
