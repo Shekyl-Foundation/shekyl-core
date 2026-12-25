@@ -418,3 +418,41 @@ and does not set them.
 | `link_requests_in_flight_bodies` | whether a node syncing from one peer sits idle between body spans (2013) |
 | `link_requests_in_flight_bundle_bodies` | whether four bundle body requests (2016) cover the blocks that wait on one session |
 | `link_requests_in_flight_compact_missing_tx` | whether two missing-transaction requests (2009) cover an honest announce and a one-block reorg |
+
+## 17. The send scheduler's figures (`BA-T58`)
+
+**Instrument.** Not built. It is the texture run repeated on the new wire
+(`WSZ-8` step 6): a watcher's own-against-other test on each connector at
+0.1 s, 1 s and 10 s (`CBS-E5`), with the CPU and platform tests of one
+cell length on the built layer (`WSZ-8` step 5). The scheduler is
+`LINK_LAYER_LAYOUT.md` §8.
+
+**Preconditions.** Every node of the run sends through the send scheduler
+(`WSZ-7`, amended 2026-12-24). The floor device is one of the run's
+senders: shape must not depend on the hardware that sends. Each starting
+rate read (16, 32, 64 and 256 KiB/s, and no pace) is its own build of the
+measuring nodes, the commit and a one-line patch kept with the captures.
+
+| Constant | What the session reads |
+| --- | --- |
+| `link_send_cell_len` | what a watcher's window holds at one cell length, and what a cell of that length costs to send and read |
+| `link_send_start_rate` | whether a send on a link with no backlog stands out, and how long a block announcement takes a hop |
+| `link_send_doubling_s` | whether the rise of the rate with a backlog is readable, and how long a block or a sync reply takes to leave |
+
+## 18. The daemon's memory with a full pool (`BA-T57`)
+
+**Instrument.** Not built. A daemon at its session ceiling whose pool is
+filled to its limit by relayed transactions, read for resident and
+high-water resident memory.
+
+**Preconditions.** The run is under a 4 GiB memory limit
+(`systemd-run --scope -p MemoryMax=4G`), recorded beside each figure. The
+pool's limit is read at the genesis block weight limit and at the maximum.
+
+| What is read | What it is made of |
+| --- | --- |
+| resident memory, pool at its limit | the relay's one copy of each relayed transaction's bytes, the pool's parsed transactions, and each session's send bound and receive share across the session ceiling |
+
+No constant is set from this row: the figure is a measurement of the sum,
+and a bound that proves too large for the floor device is brought to a
+ruling with it.

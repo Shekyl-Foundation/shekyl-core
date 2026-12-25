@@ -62,7 +62,10 @@ moves that failure to the pull request.
      switched-off row is `unavailable` and not pending: it left the release
      matrix by a ruling, a source build still compiles, and it is not a gap.
      Both kinds compile as `Unavailable`, so only this gate shows which is
-     which.
+     which. A `system` row (TB-14) is printed too, with the path whose tor
+     the binary checks before every launch: it ships no bundle, so this gate
+     is where a reader sees that the target runs the system's tor. It is not
+     a gap.
 
 Exit status: 0 = all hold; 1 = a difference (each one printed).
 """
@@ -172,17 +175,23 @@ def gitian_hosts(root, problems):
 
 def reported_rows(doc):
     """What every run prints from a loaded pin file: (host, work item) for
-    each row that is unavailable only for now, and (host, record) for each
-    row taken out of the release matrix by a ruling. `doc` is `None` when
-    the pin file did not load; `check` reports that."""
+    each row that is unavailable only for now, (host, record) for each row
+    taken out of the release matrix by a ruling, and (host, path, floor) for
+    each row that runs the system's tor. `doc` is `None` when the pin file
+    did not load; `check` reports that."""
     if doc is None:
-        return [], []
+        return [], [], []
     rows = doc["targets"]
     pending = [(row["gitian_host"], row["pending"]) for row in rows if "pending" in row]
     switched_off = [
         (row["gitian_host"], row["switched_off"]) for row in rows if "switched_off" in row
     ]
-    return pending, switched_off
+    system = [
+        (row["gitian_host"], row["path"], row["floor"])
+        for row in rows
+        if row["disposition"] == "system"
+    ]
+    return pending, switched_off, system
 
 
 def check(root):
@@ -258,11 +267,13 @@ def main():
     )
     args = parser.parse_args()
     problems, doc = check(args.root)
-    pending, switched_off = reported_rows(doc)
+    pending, switched_off, system = reported_rows(doc)
     for host, item in pending:
         print(f"tor pin targets: {host} is unavailable pending {item}")
     for host, record in switched_off:
         print(f"tor pin targets: {host} is switched off by {record} (source builds only)")
+    for host, path, floor in system:
+        print(f"tor pin targets: {host} runs the system's tor at {path}, {floor} or later")
     if problems:
         for problem in problems:
             print(f"tor pin targets: {problem}", file=sys.stderr)

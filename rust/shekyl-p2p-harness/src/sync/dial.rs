@@ -125,27 +125,21 @@ pub struct PeerDial {
     sockets: Sockets,
     network_id: [u8; 16],
     ceiling: InboundCeiling,
-    send_cap: usize,
     expected: Mutex<HashMap<IpAddr, Expected>>,
     slots: Mutex<HashMap<SocketId, Slot>>,
     nonces: AtomicU32,
 }
 
 impl PeerDial {
-    /// Channels on `sockets` under `ceiling`, each with an outbound cap of
-    /// `send_cap`; the far sides name `network_id` in their handshakes.
+    /// Channels on `sockets` under `ceiling`, each with the session's own
+    /// connector queue; the far sides name `network_id` in their
+    /// handshakes.
     #[must_use]
-    pub fn new(
-        sockets: Sockets,
-        network_id: [u8; 16],
-        ceiling: InboundCeiling,
-        send_cap: usize,
-    ) -> Self {
+    pub fn new(sockets: Sockets, network_id: [u8; 16], ceiling: InboundCeiling) -> Self {
         Self {
             sockets,
             network_id,
             ceiling,
-            send_cap,
             expected: Mutex::new(HashMap::new()),
             slots: Mutex::new(HashMap::new()),
             nonces: AtomicU32::new(1),
@@ -234,7 +228,7 @@ impl PeerDial {
             DialEnd::new(DialFailure::local(Retry::Again, Reached::NoStream), cause)
         })?;
         let id = open.id();
-        let ends = StreamEnds::open(self.send_cap);
+        let ends = StreamEnds::open(shekyl_p2p_session::CONNECTOR_QUEUE);
         let writer_queue = ends.writer_queue.clone();
         let answer = ends.inbound.clone();
         let mut far = Far {
@@ -244,9 +238,9 @@ impl PeerDial {
             reader: Reassembly::default(),
         };
         let writer = thread::spawn(move || {
-            while let Ok(bytes) = writer_queue.pop_blocking() {
-                writer_queue.release(bytes.len());
-                let Some(frames) = far.feed(&bytes) else {
+            while let Ok(taken) = writer_queue.pop_blocking() {
+                writer_queue.release(&taken);
+                let Some(frames) = far.feed(&taken.bytes) else {
                     return;
                 };
                 for frame in frames {

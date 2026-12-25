@@ -25,6 +25,7 @@ use tokio::sync::mpsc;
 
 use super::super::ChannelChoice;
 use super::{await_close_kind, connect, harness_budget, name, sealed_plaintext, start, ID};
+use crate::QueueRoom;
 
 /// How long a second end is watched for after the first.
 const NO_SECOND_END: Duration = Duration::from_millis(300);
@@ -105,7 +106,10 @@ fn a_dial_to_a_plaintext_node_ends_once_and_proves_nothing() {
         on_end: Arc::new(move |end: DialEnd| {
             let _sent = end_tx.send(end);
         }),
-        send_queue_bytes: 65_536,
+        send_queue: QueueRoom {
+            paced: 65_536,
+            window: 65_536,
+        },
         admitted: super::super::publish_on(admitted_tx),
     };
     pool.spawn(super::super::dial_one(dial, engine.handle()));

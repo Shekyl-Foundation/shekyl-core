@@ -22,7 +22,7 @@ use shekyl_levin::{
     GetTxpoolComplement, NewTransactions, PeerlistEntry, PortableMap, ResponseTxpoolComplement,
     StemTransaction,
 };
-use shekyl_p2p_session::harness::{self, Heard, Loopback, Wire};
+use shekyl_p2p_session::harness::{self, Heard, Loopback, PaceDriver, Wire};
 use shekyl_p2p_session::{
     AdvertisedTip, ClaimCarrier, Command, CoreSyncData, DialAim, DialEnd, DialOutcome, Direction,
     Endpoint, Established, Intervals, Owners, Parts, PeerOwner, PerConnector, ProbeArrival,
@@ -34,9 +34,7 @@ use shekyl_relay::owner::{
     SessionPool, Started,
 };
 use shekyl_relay::{ConnectorId, NodeSync, TxId};
-use shekyl_timing_engine::{
-    Clock, EngineService, Handle, ManualClock, OwnerClass, OwnerHandle, Tick,
-};
+use shekyl_timing_engine::{EngineService, Handle, ManualClock, OwnerClass, OwnerHandle, Tick};
 use shekyl_transport_layer::Sockets;
 use tokio::sync::watch;
 
@@ -55,7 +53,6 @@ impl Write for Sink {
 }
 
 pub const NETWORK: [u8; 16] = [7; 16];
-pub const SEND_CAP: usize = 64 * 1024;
 pub const CEILING: InboundCeiling = InboundCeiling::Bounded(64);
 /// How long a frame, a row or a state the test expects may take to show.
 /// A read that waits for something that must come waits this long and
@@ -204,15 +201,15 @@ impl Drop for FakeSession {
 }
 
 impl SessionPool for FakeSession {
-    fn offer(&self, blob: Vec<u8>, arrival: Arrival, answered: Answered) {
+    fn offer(&self, blob: &[u8], arrival: Arrival, answered: Answered) {
         let mut deferred = self.pool.deferred.lock().expect("deferred");
         if let Some(waiting) = deferred.as_mut() {
-            self.pool.record(Asked::Admit(blob.clone(), arrival));
-            waiting.push((blob, answered));
+            self.pool.record(Asked::Admit(blob.to_vec(), arrival));
+            waiting.push((blob.to_vec(), answered));
             return;
         }
         drop(deferred);
-        answered(self.pool.offer(&blob, arrival));
+        answered(self.pool.offer(blob, arrival));
     }
 }
 
@@ -472,9 +469,6 @@ pub struct Build {
     /// clearnet one. The rig opens no session on it, so the node has a
     /// hidden connector and no session that hides its address.
     pub hidden: bool,
-    /// Each channel's send-queue cap. A message larger than this closes
-    /// the session it is sent on.
-    pub send_cap: usize,
     /// The relay owner's draw source.
     pub draws: Draws,
     /// A node synchronised from its start asks its first session for a
@@ -491,7 +485,6 @@ impl Default for Build {
             node_sync: NodeSync::Synchronised,
             offline: false,
             hidden: false,
-            send_cap: SEND_CAP,
             draws: Draws::Seeded,
             answer_start_refill: true,
         }
@@ -512,12 +505,14 @@ pub struct Rig {
     /// the message's command and how long its `Taken` lived, on the manual
     /// clock.
     holds: Arc<Mutex<Vec<(Command, Duration)>>>,
-    send_cap: usize,
     /// Outlives the layer, which reads it.
     tip: watch::Sender<AdvertisedTip>,
     /// A manual clock does not wake the engine by moving: a command does.
     /// This owner's `clear` is that command.
     nudge: OwnerHandle<ManualClock>,
+    /// Moves the clock to each paced cell's instant, so a message leaves
+    /// without the test stepping for it. Gone after [`Self::freeze`].
+    pace: Mutex<Option<PaceDriver>>,
     loopback: Arc<Loopback>,
     dialed: Mutex<tokio::sync::mpsc::UnboundedReceiver<Wire>>,
     /// The start-up refill is still to be answered ([`Build::answer_start_refill`]).
@@ -536,7 +531,7 @@ impl Rig {
         let clock = ManualClock::new(Tick::new(1_000_000));
         // No accept-rate gate: the loopback admits at a fixed tick.
         let sockets = Sockets::with_clearnet_gate(None);
-        let (loopback, dialed) = Loopback::new(sockets.clone(), CEILING, build.send_cap);
+        let (loopback, dialed) = Loopback::new(sockets.clone(), CEILING);
         let engine = EngineService::start(clock.clone());
         let timing = engine.handle();
         let nudge = timing
@@ -600,6 +595,13 @@ impl Rig {
             runtime: runtime.handle().clone(),
             rng: Box::new(SplitMix64::new(0x5eed + 1)),
         });
+        let pace = PaceDriver::start(
+            layer.clone(),
+            clock.clone(),
+            timing
+                .register(OwnerClass::Housekeeping)
+                .expect("the pace driver registers"),
+        );
         Self {
             clock,
             sockets,
@@ -611,8 +613,8 @@ impl Rig {
             timing,
             others,
             holds,
-            send_cap: build.send_cap,
             tip: tip_tx,
+            pace: Mutex::new(Some(pace)),
             nudge,
             loopback,
             dialed: Mutex::new(dialed),
@@ -638,19 +640,26 @@ impl Rig {
             .collect()
     }
 
+    /// From here the clock moves by [`Self::advance`] alone, for a test
+    /// that reads it to the millisecond. A cell that is not the first
+    /// after an idle interval then waits for a step: advance by a second
+    /// before the traffic the test reads.
+    pub fn freeze(&self) {
+        drop(self.pace.lock().expect("the pace driver").take());
+    }
+
     /// Advance the manual clock by `by` and let the engine fire what is
     /// due.
     pub fn advance(&self, by: Duration) {
-        let now = self.clock.now();
-        let ns = u64::try_from(by.as_nanos()).expect("fits");
-        self.clock.set(Tick::new(now.get() + ns));
+        self.clock
+            .advance(u64::try_from(by.as_nanos()).expect("fits"));
         self.nudge.clear().expect("the engine is open");
     }
 
     /// An inbound channel from `endpoint`, adopted by the layer; the far
     /// side is returned.
     pub fn accept(&self, endpoint: Endpoint) -> Wire {
-        let (wire, channel) = self.loopback.accept(endpoint, self.send_cap, true);
+        let (wire, channel) = self.loopback.accept(endpoint, true);
         self.layer.adopt(channel);
         wire
     }

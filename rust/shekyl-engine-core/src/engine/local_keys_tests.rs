@@ -135,7 +135,7 @@ fn account_public_address_returns_cached_material() {
     assert_eq!(addr.pqc_public_key, addr2.pqc_public_key);
 }
 
-/// Smoke test for `derive_primary_source_secrets_bundle` (M3b D1 Layer 2):
+/// Smoke test for `source_secrets_bundle` (M3b D1 Layer 2):
 /// against a `construct_output`-produced ciphertext, the method
 /// returns `Ok(bundle)` with the expected combined-secret length
 /// and is deterministic across repeated calls.
@@ -146,7 +146,7 @@ fn account_public_address_returns_cached_material() {
 /// failures localize to derivation drift rather than method
 /// plumbing.
 #[test]
-fn derive_primary_source_secrets_bundle_returns_deterministic_bundle() {
+fn source_secrets_bundle_returns_deterministic_bundle() {
     use shekyl_crypto_pq::kem::HybridCiphertext;
 
     let keys = LocalKeys::from_test_seed(TEST_SEED);
@@ -168,10 +168,12 @@ fn derive_primary_source_secrets_bundle_returns_deterministic_bundle() {
     };
 
     let bundle_a = keys
-        .derive_primary_source_secrets_bundle(&ciphertext, output_index)
-        .expect("derive_primary_source_secrets_bundle succeeds for self-paid synthetic output");
+        .signer_secrets()
+        .source_secrets_bundle(&ciphertext, output_index)
+        .expect("source_secrets_bundle succeeds for self-paid synthetic output");
     let bundle_b = keys
-        .derive_primary_source_secrets_bundle(&ciphertext, output_index)
+        .signer_secrets()
+        .source_secrets_bundle(&ciphertext, output_index)
         .expect("repeat derivation also succeeds");
 
     assert_eq!(bundle_a.combined_ss.len(), 64);
@@ -182,13 +184,13 @@ fn derive_primary_source_secrets_bundle_returns_deterministic_bundle() {
     assert_eq!(*bundle_a.combined_ss, *bundle_b.combined_ss);
 }
 
-/// `derive_primary_source_secrets_bundle` rejects a corrupted source
+/// `source_secrets_bundle` rejects a corrupted source
 /// ciphertext via [`KeyEngineError::SourceCiphertextDecapsulationFailed`].
 /// Tampering the X25519 component to a low-order point
 /// (`u = 0` is the canonical low-order example) drives the
 /// Layer-1 [`recover_combined_ss`] rejection path.
 #[test]
-fn derive_primary_source_secrets_bundle_rejects_low_order_x25519_component() {
+fn source_secrets_bundle_rejects_low_order_x25519_component() {
     use shekyl_crypto_pq::kem::HybridCiphertext;
 
     let keys = LocalKeys::from_test_seed(TEST_SEED);
@@ -209,7 +211,8 @@ fn derive_primary_source_secrets_bundle_rejects_low_order_x25519_component() {
     };
 
     let err = keys
-        .derive_primary_source_secrets_bundle(&tampered, 0)
+        .signer_secrets()
+        .source_secrets_bundle(&tampered, 0)
         .expect_err("low-order X25519 component must be rejected");
     assert!(matches!(
         err,
@@ -218,14 +221,14 @@ fn derive_primary_source_secrets_bundle_rejects_low_order_x25519_component() {
 }
 
 /// Byte-identical-derivation property test (M3b D5) — pins the
-/// engine-side composition `LocalKeys::derive_primary_source_secrets_bundle`
+/// engine-side composition `SignerSecrets::source_secrets_bundle`
 /// against the legacy scanner-side derivation chain that
 /// `shekyl_crypto_pq::output::scan_output_recover` realizes.
 ///
 /// # Property
 ///
 /// For every `(output_index, tx_hash)` pair, the bundle returned by
-/// `LocalKeys::derive_primary_source_secrets_bundle`
+/// `SignerSecrets::source_secrets_bundle`
 /// — which composes [`recover_combined_ss`],
 /// [`derive_output_secrets`], and the subaddress / spend-secret
 /// arithmetic — must be byte-identical to a bundle composed by
@@ -272,7 +275,7 @@ fn derive_primary_source_secrets_bundle_rejects_low_order_x25519_component() {
 /// [`SourceSecretsBundle`]: super::traits::key::SourceSecretsBundle
 /// [`KeyEngineError`]: super::error::KeyEngineError
 #[test]
-fn derive_primary_source_secrets_bundle_byte_identical_against_legacy_chain() {
+fn source_secrets_bundle_byte_identical_against_legacy_chain() {
     use shekyl_crypto_pq::kem::HybridCiphertext;
     use shekyl_crypto_pq::output::scan_output_recover;
 
@@ -343,8 +346,9 @@ fn derive_primary_source_secrets_bundle_byte_identical_against_legacy_chain() {
 
         // New chain: engine-side composition.
         let new_bundle = keys
-            .derive_primary_source_secrets_bundle(&ciphertext, output_index)
-            .expect("derive_primary_source_secrets_bundle succeeds against own ciphertext");
+            .signer_secrets()
+            .source_secrets_bundle(&ciphertext, output_index)
+            .expect("source_secrets_bundle succeeds against own ciphertext");
 
         let context = format!(
             "output_index={output_index}, tx_hash[0]={:#04x}",
@@ -450,7 +454,7 @@ fn derive_primary_source_secrets_bundle_byte_identical_against_legacy_chain() {
 ///
 /// # Relationship to M3b D5
 ///
-/// `derive_primary_source_secrets_bundle_byte_identical_against_legacy_chain`
+/// `source_secrets_bundle_byte_identical_against_legacy_chain`
 /// (M3b D5) and this test pin complementary properties at
 /// adjacent layers — this is intentional layered coverage, not
 /// redundant or asymmetric coverage.
@@ -520,7 +524,7 @@ fn derive_primary_source_secrets_bundle_byte_identical_against_legacy_chain() {
 /// 2. Recovers each output via `scan_output_recover` and composes
 ///    a hand-derived legacy bundle for the parallel-path call.
 /// 3. Derives the engine bundle via
-///    [`derive_primary_source_secrets_bundle`].
+///    [`source_secrets_bundle`].
 /// 4. Builds a single-leaf-chunk Selene tree at `tree_depth = 1`
 ///    containing all `n_in` entries (each engine SpendInput
 ///    references the same chunk, with its own
@@ -553,7 +557,7 @@ fn derive_primary_source_secrets_bundle_byte_identical_against_legacy_chain() {
 /// # Why the test lives here, not in `tests/`
 ///
 /// Same reason as
-/// [`derive_primary_source_secrets_bundle_byte_identical_against_legacy_chain`]:
+/// [`source_secrets_bundle_byte_identical_against_legacy_chain`]:
 /// [`LocalKeys`], [`SourceSecretsBundle`], and the
 /// `Zeroizing<...>` field accessors are `pub(crate)` per the M3a
 /// Round 4a visibility lock. Integration tests run as external
@@ -563,7 +567,7 @@ fn derive_primary_source_secrets_bundle_byte_identical_against_legacy_chain() {
 /// co-locates the re-location of this test with the M3b D5
 /// re-location at the "`KeyEngine` widens to `pub`" trigger.
 ///
-/// [`derive_primary_source_secrets_bundle`]: LocalKeys::derive_primary_source_secrets_bundle
+/// [`source_secrets_bundle`]: SignerSecrets::source_secrets_bundle
 /// [`KeyEngine`]: super::traits::key::KeyEngine
 /// [`KeyEngineError::SignTransactionTraitSurfaceIncomplete`]: super::error::KeyEngineError::SignTransactionTraitSurfaceIncomplete
 /// [`LocalKeys`]: super::local_keys::LocalKeys
@@ -628,7 +632,7 @@ fn engine_derived_bundle_signs_through_tx_builder_end_to_end() {
 
             // Legacy chain (parallel): scan_output_recover →
             // hand-composed (ho + b + m_i). Same recipe as
-            // `derive_primary_source_secrets_bundle_byte_identical_against_legacy_chain`.
+            // `source_secrets_bundle_byte_identical_against_legacy_chain`.
             let recovered = scan_output_recover(
                 keys.keys.view_sk.as_canonical_bytes(),
                 keys.keys.ml_kem_dk.as_canonical_bytes(),
@@ -656,8 +660,9 @@ fn engine_derived_bundle_signs_through_tx_builder_end_to_end() {
 
             // Engine chain.
             let engine_bundle = keys
-                .derive_primary_source_secrets_bundle(&ciphertext, output_index)
-                .expect("engine derive_primary_source_secrets_bundle must succeed");
+                .signer_secrets()
+                .source_secrets_bundle(&ciphertext, output_index)
+                .expect("engine source_secrets_bundle must succeed");
 
             // Self-check: re-assert M3b D5 byte-identity at
             // the bundle layer so a regression here is
@@ -1069,8 +1074,9 @@ fn join_market_bond_post_signs_and_verifies_through_prover() {
         ml_kem: constructed.kem_ciphertext_ml_kem.clone(),
     };
     let bundle = keys
-        .derive_primary_source_secrets_bundle(&ciphertext, input_index)
-        .expect("engine derive_primary_source_secrets_bundle must succeed");
+        .signer_secrets()
+        .source_secrets_bundle(&ciphertext, input_index)
+        .expect("engine source_secrets_bundle must succeed");
 
     let h_pqc = leaf_scalar_of(&constructed);
     let leaf_chunk = vec![LeafSlot {
@@ -1301,7 +1307,7 @@ fn join_market_bond_post_signs_and_verifies_through_prover() {
 /// and the decap key. This is the IND-CCA2 property that prevents
 /// an attacker from distinguishing "wrong wallet" from "tampered
 /// ciphertext" via timing / error-channel oracles.
-/// `derive_primary_source_secrets_bundle` consequently succeeds even
+/// `source_secrets_bundle` consequently succeeds even
 /// against a ciphertext encapsulated to a different wallet — but
 /// the resulting bundle is junk (the combined_ss is the dummy
 /// secret; the spend_key_x / _y / commitment_mask cascade off
@@ -1309,7 +1315,7 @@ fn join_market_bond_post_signs_and_verifies_through_prover() {
 /// differs byte-for-byte from the legitimate bundle," not "the
 /// function refuses."
 #[test]
-fn derive_primary_source_secrets_bundle_diverges_across_distinct_seeds() {
+fn source_secrets_bundle_diverges_across_distinct_seeds() {
     use shekyl_crypto_pq::kem::HybridCiphertext;
 
     let keys_a = LocalKeys::from_test_seed(TEST_SEED);
@@ -1332,13 +1338,15 @@ fn derive_primary_source_secrets_bundle_diverges_across_distinct_seeds() {
     };
 
     let bundle_a = keys_a
-        .derive_primary_source_secrets_bundle(&ciphertext_for_a, 5)
+        .signer_secrets()
+        .source_secrets_bundle(&ciphertext_for_a, 5)
         .expect("wallet_a recovers its own ciphertext");
 
     // wallet_b's re-decap engages ML-KEM-768 implicit rejection;
     // the call succeeds but yields a junk bundle.
     let bundle_b = keys_b
-        .derive_primary_source_secrets_bundle(&ciphertext_for_a, 5)
+        .signer_secrets()
+        .source_secrets_bundle(&ciphertext_for_a, 5)
         .expect("ML-KEM-768 implicit rejection — succeeds with junk bundle");
 
     // Junk vs legitimate: the secret-bearing fields must differ.
@@ -1393,6 +1401,7 @@ async fn sign_transaction_rejects_empty_inputs() {
             fee_no_change: 0,
             fee_with_change: Some(0),
         },
+        signer: crate::engine::key_actor::key_set::KeySet::Principal,
     };
     let err = keys
         .sign_transaction(tx)

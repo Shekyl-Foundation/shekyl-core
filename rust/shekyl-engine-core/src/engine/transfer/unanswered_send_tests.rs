@@ -55,6 +55,7 @@ pub(super) fn merge_blocks_to(
             &mut state.ledger.ledger,
             &mut state.indexes,
             result,
+            Vec::new(),
         )
         .expect("the blocks merge");
         state.reconcile_after_scan_merge(None);

@@ -835,6 +835,14 @@ its own status.
   next wallet open; a service that is not running is the service
   manager's to show, and the wallet says it cannot reach it. Nothing is
   pushed to a closed wallet.
+
+  **RULED (Rick, 2026-12-25), added:** the serving endpoint's two cut
+  totals, the connections its stall rule has ended and those its
+  whole-response bound has ended (`shekyl-p-serve`,
+  `REQUESTER_PROGRESS.md` §3.6), are shown at the detailed level of the
+  status read, under the status grant, and nowhere else. They are never
+  logged when they move (invariant 5). The endpoint counts them now; the
+  status read that shows them is built with the service.
 - **STS-Q9 — RULED 2026-12-23 — the shard store, the gather and the
   plan.**
 
@@ -948,7 +956,10 @@ its own status.
   the daemon's today (STS-F23).
 - The duplicate-key guard cited at `ledger_indexes.rs` is the Principal
   ledger's. The persona scan's step has none (unverified against its
-  scanner variant), and an exit-key scan does not exist yet (STS-F18).
+  scanner variant). The exit-key scan needs none of that kind: it reads
+  only a release's own transaction, known by its bond input, and holds
+  each output once, by its transaction and place and by its key image
+  (STS-F18).
 - "The reward pair, never the bond": true from the bond post on. Before
   it the funding is a persona coin and the hash is the service's to
   write (STS-F26). Ruled accepted on 2026-12-23 (§3).
@@ -999,7 +1010,9 @@ admits a leaf at creation after checking only that it is a valid point,
 never against the output key. A release that kept the registered keys and
 published another leaf would return the bond to outputs the exit keys
 cannot spend; the wallet's scan marks such an output received and
-unspendable. The hash is `exit_outputs_hash` in `shekyl-crypto-pq`, one
+unspendable. An output whose leaf point is right and whose published
+record differs beside it is reported and stays spendable, because a
+spend signs for the leaf point (`REO-Q3`). The hash is `exit_outputs_hash` in `shekyl-crypto-pq`, one
 function over public bytes, bound to the chain's network id because the
 consensus crate holds that and never the network's name id. Its
 32-byte type, `ExitOutputsHash`, is `shekyl-types`', so that the bond

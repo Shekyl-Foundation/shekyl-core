@@ -105,13 +105,19 @@ use crate::{error::WalletLedgerError, transfer::TransferDetails};
 ///   wallet has no user-set hold on outputs (`V3_WALLET_DECISION_LOG.md`,
 ///   2026-11-15). A version-14 block is refused; pre-genesis does not
 ///   migrate it.
-/// - Version `16` (this version) makes [`LedgerBlock::tip`] an `Option`:
+/// - Version `16` makes [`LedgerBlock::tip`] an `Option`:
 ///   a wallet that has scanned nothing has no tip, and a tip always holds
 ///   a height and the hash of the block at it. Height 0 named both
 ///   "nothing scanned" and "block 0 scanned", so a fresh wallet started
 ///   its scan at block 1 and never saw the genesis allocations (rule 43).
 ///   A version-15 block is refused; pre-genesis does not migrate it, and
 ///   the wallet is restored from its seed.
+/// - Version `17` (this version) adds [`LedgerBlock::exit_transfers`]: the
+///   outputs a release paid to a slot's exit keys
+///   (`REGISTERED_EXIT_OUTPUTS.md`). They are part of this view, under the
+///   same tip, and in a list of their own, so that nothing that walks
+///   [`LedgerBlock::transfers`] can select one. A version-16 block is
+///   refused; pre-genesis does not migrate it, and a rescan rebuilds it.
 ///
 /// Any field addition / removal / renaming inside the block, or any
 /// transitive change in a nested type's serialized shape, bumps this;
@@ -119,7 +125,7 @@ use crate::{error::WalletLedgerError, transfer::TransferDetails};
 /// the `.cursor/rules/15-deletion-and-debt.mdc` "no in-Shekyl
 /// migration code" rule (Shekyl is pre-genesis; `rm -rf ~/.shekyl` is
 /// the migration path).
-pub const LEDGER_BLOCK_VERSION: u32 = 16;
+pub const LEDGER_BLOCK_VERSION: u32 = 17;
 
 /// The most recently scanned block — "where the wallet is" on the
 /// chain. A wallet that has scanned nothing has no tip
@@ -215,6 +221,11 @@ pub struct LedgerBlock {
     /// construct a `LedgerBlock` by moving transfers in.
     pub transfers: Vec<TransferDetails>,
 
+    /// What releases paid to this wallet's exit keys, in scan order. See
+    /// [`ExitTransfer`]. Nothing that selects coins for a send reads this
+    /// list; only the drain to the Principal does.
+    pub exit_transfers: Vec<ExitTransfer>,
+
     /// Current scan pointer. `None` until the first block is scanned.
     pub tip: Option<BlockchainTip>,
 
@@ -222,6 +233,65 @@ pub struct LedgerBlock {
     /// refresh trims it with [`ReorgBlocks::retain_recent`] after a
     /// successful merge.
     pub reorg_blocks: ReorgBlocks,
+}
+
+/// One of the wallet's key sets.
+///
+/// Named by what the keys are for, so that an operation which today
+/// serves one set can serve another without a second operation. It holds
+/// no key: it says which list of [`LedgerBlock`] an output is in
+/// ([`LedgerBlock::outputs_of`]) and which keys sign for it.
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    Serialize,
+    Deserialize,
+    postcard_schema::Schema,
+)]
+pub enum KeySet {
+    /// The wallet's own keys: the address the user gives out.
+    Principal,
+    /// The exit keys of one staking slot.
+    ExitSlot(u32),
+}
+
+/// One output a release paid to a slot's exit keys
+/// (`REGISTERED_EXIT_OUTPUTS.md`; `STAKING_SERVICE.md` §7).
+///
+/// The wallet takes these from the release transaction itself, which it
+/// knows by its bond input, and from no other transaction
+/// (`STAKING_SERVICE.md` `STS-F18`): an output copied under the same keys
+/// into another transaction never becomes a row.
+///
+/// The row is spent under the slot's exit keys, never the wallet's own,
+/// which is why it is not a [`TransferDetails`] in
+/// [`LedgerBlock::transfers`]: every reader of that list assumes the
+/// wallet's own keys.
+#[derive(Debug, Serialize, Deserialize, postcard_schema::Schema)]
+pub struct ExitTransfer {
+    /// The slot whose exit keys own the output.
+    pub slot: u32,
+    /// The output, as the scan under those keys recovered it.
+    pub details: TransferDetails,
+    /// The release published this output's leaf point and another record
+    /// beside it (`REGISTERED_EXIT_OUTPUTS.md` `REO-Q3`). The registered
+    /// hash covers the point and not the record, so a release can do this.
+    /// The output is reported and stays spendable: `details.unspendable`
+    /// is `None` for it.
+    ///
+    /// The report today is one warn line when the row joins the ledger
+    /// ([`LedgerIndexes::ingest_exit_transfers`](crate::LedgerIndexes::ingest_exit_transfers)).
+    /// Nothing else reads the flag. The alarm the person sees, and what it
+    /// tells them to do, are Crypto Audit's Round 1 on `REO-Q3`
+    /// (`PQ_OUTPUT_KEY_CUSTODY.md` `OKC-Q1`); that round's build reads
+    /// this flag or replaces it.
+    pub record_differs: bool,
 }
 
 /// C7 (`docs/design/WALLET_SEND_RECORD.md` §2): **`LedgerBlock` holds
@@ -244,6 +314,7 @@ pub trait ScanDerived {}
 impl ScanDerived for u32 {} // block_version
 impl ScanDerived for Vec<TransferDetails> {}
 impl ScanDerived for TransferDetails {}
+impl ScanDerived for Vec<ExitTransfer> {}
 impl ScanDerived for BlockchainTip {}
 impl ScanDerived for Option<BlockchainTip> {}
 impl ScanDerived for ReorgBlocks {}
@@ -255,6 +326,7 @@ const _LEDGER_BLOCK_HOLDS_ONLY_SCAN_DERIVED_TYPES: () = {
     const fn assert_scan_derived<T: ScanDerived>() {}
     assert_scan_derived::<u32>(); // block_version
     assert_scan_derived::<Vec<TransferDetails>>(); // transfers
+    assert_scan_derived::<Vec<ExitTransfer>>(); // exit_transfers
     assert_scan_derived::<Option<BlockchainTip>>(); // tip
     assert_scan_derived::<ReorgBlocks>(); // reorg_blocks
 };
@@ -265,6 +337,7 @@ impl LedgerBlock {
         Self {
             block_version: LEDGER_BLOCK_VERSION,
             transfers: Vec::new(),
+            exit_transfers: Vec::new(),
             tip: None,
             reorg_blocks: ReorgBlocks::default(),
         }
@@ -282,6 +355,7 @@ impl LedgerBlock {
         Self {
             block_version: LEDGER_BLOCK_VERSION,
             transfers,
+            exit_transfers: Vec::new(),
             tip,
             reorg_blocks,
         }
@@ -361,6 +435,44 @@ impl LedgerBlock {
     /// All tracked transfers as a slice.
     pub fn transfers(&self) -> &[TransferDetails] {
         &self.transfers
+    }
+
+    /// The outputs releases paid to this wallet's exit keys.
+    pub fn exit_transfers(&self) -> &[ExitTransfer] {
+        &self.exit_transfers
+    }
+
+    /// The outputs `key_set` owns: the one place a key set is turned into
+    /// a list. An output is in exactly one of them, so a reader that names
+    /// its key set never finds another set's output.
+    pub fn outputs_of(&self, key_set: KeySet) -> impl Iterator<Item = &TransferDetails> + '_ {
+        let (own, exit) = match key_set {
+            KeySet::Principal => (Some(self.transfers.iter()), None),
+            KeySet::ExitSlot(slot) => (
+                None,
+                Some(
+                    self.exit_transfers
+                        .iter()
+                        .filter(move |held| held.slot == slot)
+                        .map(|held| &held.details),
+                ),
+            ),
+        };
+        own.into_iter().flatten().chain(exit.into_iter().flatten())
+    }
+
+    /// Every output the ledger holds, with the key set that owns it: for
+    /// a reader that follows a transaction across the key sets, and says
+    /// so. A reader of one key set's outputs asks [`Self::outputs_of`].
+    pub fn held_outputs(&self) -> impl Iterator<Item = (KeySet, &TransferDetails)> + '_ {
+        self.transfers
+            .iter()
+            .map(|td| (KeySet::Principal, td))
+            .chain(
+                self.exit_transfers
+                    .iter()
+                    .map(|held| (KeySet::ExitSlot(held.slot), &held.details)),
+            )
     }
 
     /// Number of tracked transfers.

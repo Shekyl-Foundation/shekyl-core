@@ -25,15 +25,6 @@ request is the named consumer.
 - no local/remote timer split (`no-timer-split`);
 - no TOS setting (`no-tos`).
 
-Seed 32 is the one divergence the transcript can see. After the
-handshake response the host queues one byte past the seam send
-queue (64 KiB). The seam refuses that buffer (`SendQueueFull`) and
-the epee host accepts it. `compare` names that `host-sent` /
-`peer-recv` suffix `byte-bounds` only when both sides still start
-with the script's handshake response. A difference inside that
-prefix is a parity finding. The handshake the peer wrote still has
-to match.
-
 ## How two stacks are compared
 
 The goldens were recorded from the epee side, C++ in
@@ -44,7 +35,7 @@ the behaviour to copy (`RULE_20_RUST_VS_CPP`).
 
 The typed plan lives in Rust. `NamedSeed` plus `PROPERTY_SEEDS`
 (100–115) is the seed table. `AfterHandshake` (`none`, `follow`,
-`send-over`, `pause`) is what both hosts do after the first invoke.
+`pause`) is what both hosts do after the first invoke.
 `all_seeds()` is the list `check-goldens` runs. There is no second
 copy of that list in C++ or in a shell script.
 
@@ -65,8 +56,7 @@ Two hosts, each with a recording handler:
   the harness, and it was not linked into the Rust crate. Handshake
   encode and decode stayed in that binary: that was the epee reference.
   Host behaviour after the invoke was a CLI plan
-  (`--after none|follow|send-over|pause`, `--wait-ms`, `--pause-ms`,
-  `--settle-ms`, `--over-bytes`). Durations and the send-queue cap
+  (`--after none|follow|pause`, `--wait-ms`, `--pause-ms`). Durations
   came from the Rust driver so that binary did not own the seed
   table. A P2P connection enabled epee's rate limiter, whose unset
   target was 16 KiB/s. The harness set that limit to the maximum so
@@ -94,10 +84,9 @@ the bins is not a green skip.
 `compare` diffs the two transcripts. A difference in a parity field
 (`peer-sent`, `peer-recv`, `peer-end`, `host-delivered`, `host-sent`,
 `host-session`) is a finding. A run whose peer and host disagree on
-role, version, or direction is a finding before the stacks are
-compared. Seed 32 may carry a host-sent suffix the peer has not
-read; any other mismatch is a malformed run. An unknown version
-line is a parse failure, not a mismatch.
+role, version, or direction is a malformed run, and a finding before
+the stacks are compared. An unknown version line is a parse failure,
+not a mismatch.
 
 Seed 1 is the handshake invoke. The dialer sends it and waits. The
 session is established when the response is back. `the_same_seed_replays_against_the_seam_host`
@@ -165,9 +154,8 @@ line is the version, so the format it uses is on the golden.
 Two pull requests, not five steps.
 
 This one finishes the harness. Every seed in `all_seeds()` runs
-against both hosts. It merges when that gate is green. A mismatch
-that is not seed 32's classified send-queue suffix is fixed in this
-pull request.
+against both hosts. It merges when that gate is green. A mismatch is
+fixed in this pull request.
 
 The cutover is this branch. The zone binding and the
 deletion land together: a period where production runs on the seam
@@ -191,12 +179,10 @@ Before cutover, the peer runs against both hosts and `compare` diffs
 them.
 
 At cutover, the epee host's transcripts for the parity scope — wire
-bytes and session outcomes, not a `DeferredInvariant` and not
-`byte-bounds` — are recorded as golden transcripts and committed,
-keyed by seed. `record-goldens` writes that scope
+bytes and session outcomes, not a `DeferredInvariant` — are recorded
+as golden transcripts and committed, keyed by seed. `record-goldens` writes that scope
 (`goldens/seed-<n>-peer.txt` and `goldens/seed-<n>-host.txt`): the
 version line, the parity fields, and nothing else. Events are omitted.
-A send-over suffix past the script's handshake response is omitted.
 The six deferred invariants are not transcript fields, so they are
 not in the files. Recorded at `88a202195`. The epee host is deleted
 with that server. CI runs `check-goldens` on these files.
@@ -210,11 +196,10 @@ prefix in the close-mid-header seed, and nothing in the other four.
 
 After cutover, in CI, the same peer runs every seed against the Rust
 transport. Each run checks the goldens (the peer still sees the same
-Levin bytes and gets the same session outcome) and the
-`DeferredInvariant` checks that need no epee reference: whole messages
-only, stopping reading rather than closing under backpressure, one
-cause with the first recorded winning, FIN after zero bytes, and the
-byte bounds. The epee host is gone; the peer and the script stay.
+Levin bytes and gets the same session outcome). The six
+`DeferredInvariant` names above are the checks that need no epee
+reference; they are not transcript fields. The epee host is gone; the
+peer and the script stay.
 
 A golden changes only on purpose. When a ruled change alters the wire
 — the flip adding Noise, or fixed-window framing — the goldens are
@@ -250,5 +235,5 @@ close before a whole message is `closed`.
 | 20 | The handshake response, then a `COMMAND_TIMED_SYNC` (1002) notify of the bytes `relay`, queued without waiting for the first to flush. The peer's bytes parse as two whole messages. |
 | 30 | The peer closes after 10 bytes of the handshake. |
 | 31 | An invoke of 1001 whose payload is not a handshake. |
-| 32 | After the handshake response, the host queues one byte more than the seam send cap (64 KiB). The seam refuses that buffer and the epee host accepts it. `compare` names that `host-sent` / `peer-recv` difference `byte-bounds`. The handshake the peer wrote still has to match. |
+| 32 | Retired, not reused. Its subject was one byte past a send cap in bytes; the send scheduler holds a derived number of messages and refuses one more without closing, so there is no such cap to pass (`LINK_LAYER_LAYOUT.md` §8). |
 | 40 | After the handshake response the host stops reading for 400 ms, and the peer writes four 2 MiB `NOTIFY_NEW_COMPACT_BLOCK` notifies. Version 2. |

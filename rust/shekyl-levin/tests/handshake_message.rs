@@ -9,10 +9,17 @@
 //! waits for (Copilot on #1056).
 
 use shekyl_levin::{Command, HandshakeKind, HandshakeMessage};
-use shekyl_link::{whole, CellHeader, Flags, MessageHeader, MessageId, CELL_HEADER_LEN};
+use shekyl_link::{CellHeader, Flags, MessageHeader, MessageId, Outgoing, CELL_HEADER_LEN};
 
 fn message(id: u32, reply: bool, command: Command, body: usize) -> Vec<u8> {
-    whole(MessageId::new(id), reply, command.link(), &vec![7u8; body]).expect("a message")
+    Outgoing::new(
+        MessageId::new(id),
+        reply,
+        command.link(),
+        vec![7u8; body].into(),
+    )
+    .expect("a message")
+    .cells()
 }
 
 fn handshake_request(body: usize) -> Vec<u8> {

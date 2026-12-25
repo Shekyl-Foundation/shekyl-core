@@ -200,6 +200,25 @@ pub(crate) trait PendingTxEngine: Send + Sync + 'static {
         request: TxRequest,
     ) -> impl Future<Output = Result<PendingTx, SendError>> + Send;
 
+    /// Build a sweep: a transaction that spends every output `source`
+    /// holds and pays all of it, less the fee, to `to`. The reservation it
+    /// answers with is submitted and discarded as [`Self::build`]'s is.
+    ///
+    /// The one caller is the drain from a staking slot's exit keys, which
+    /// names the slot's [`KeySet::ExitSlot`](shekyl_engine_state::KeySet)
+    /// and the wallet's own address.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::build`]. A key set that holds nothing spendable now is
+    /// refused as a payment the wallet cannot cover is.
+    fn build_sweep(
+        &self,
+        source: shekyl_engine_state::KeySet,
+        to: crate::engine::pending::TxDestination,
+        priority: crate::engine::pending::FeePriority,
+    ) -> impl Future<Output = Result<PendingTx, SendError>> + Send;
+
     /// Submit the named reservation to the daemon.
     ///
     /// **Collection-move discipline (segment-2h P4 table).** On

@@ -82,6 +82,12 @@ pub(crate) const ARCHIVAL_PERSONA_LOOKAHEAD: u32 = 2;
 ///   histories — each cycle's merge raises the cursor, and the next open
 ///   derives the window above it). Bonds are epoch-scale and sequential, so
 ///   realistic depths are far below `32`; one cycle is the expected case.
+///   The release watch and the exit keys are derived for the same slots
+///   (`STAKING_SERVICE.md` `STS-F18`), so they share the limit: a wallet
+///   restored from seed that used more slots than one window passes the
+///   later slots' releases before it watches them, and an undrained
+///   release on such a slot is money it does not see until the rescan of
+///   a later cycle.
 /// - Must exceed the lookahead: the watch must at minimum cover every slot
 ///   the wallet could bind in-session (compile-checked below).
 pub(crate) const ARCHIVAL_PERSONA_PROBE_WINDOW: u32 = 32;

@@ -66,6 +66,7 @@ pub use owners::{
 };
 pub use timing::{Intervals, OwnerClass, TIMED_SYNC_JITTER, TIMED_SYNC_MIN};
 
+pub use link::{CONNECTOR_QUEUE, SEND_ROOM};
 pub use shekyl_link::Window;
 
 pub use shekyl_levin::{Command, CoreSyncData};

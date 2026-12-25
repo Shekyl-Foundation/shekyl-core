@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 
 use shekyl_capped_stream::{
     accept_error_is_transient, node_gate, read_capped, write_capped, ByteQueue, InboundEnd,
-    Overfull, QueueHold, StreamEnds,
+    QueueHold, QueueRoom, StreamEnds,
 };
 use shekyl_levin::{HandshakeKind, HandshakeMessage};
 use shekyl_net_address::NetworkAddress;
@@ -97,7 +97,7 @@ pub struct Dial {
     /// How the dial ended, stamped by this connector: the first call is the
     /// dial's failure before the channel, or the session's end after it.
     pub on_end: Arc<dyn Fn(DialEnd) + Send + Sync>,
-    pub send_queue_bytes: usize,
+    pub send_queue: QueueRoom,
     /// The one place a connected socket is published.
     pub admitted: Publish,
 }
@@ -116,7 +116,7 @@ pub struct Accept {
     pub gap_within: Option<Tick>,
     pub tally: Arc<HandshakeTally>,
     pub on_cause: Arc<dyn Fn(CloseCause) + Send + Sync>,
-    pub send_queue_bytes: usize,
+    pub send_queue: QueueRoom,
     /// The one place a connected socket is published.
     pub admitted: Publish,
 }
@@ -137,7 +137,7 @@ pub struct Inbound<F> {
     pub gap_within: Option<Tick>,
     pub tally: Arc<HandshakeTally>,
     pub on_cause: Arc<dyn Fn(CloseCause) + Send + Sync>,
-    pub send_queue_bytes: usize,
+    pub send_queue: QueueRoom,
     pub admitted: Publish,
     pub linger: Linger,
     pub backoff: Duration,
@@ -172,7 +172,7 @@ where
             gap_within: inbound.gap_within,
             tally: Arc::clone(&inbound.tally),
             on_cause: Arc::clone(&inbound.on_cause),
-            send_queue_bytes: inbound.send_queue_bytes,
+            send_queue: inbound.send_queue,
             admitted: inbound.admitted.clone(),
         };
         tokio::spawn(accept_one(accept, engine.clone()));
@@ -194,7 +194,7 @@ where
         gap_within,
         tally,
         on_cause,
-        send_queue_bytes,
+        send_queue,
         admitted,
     } = accept;
     let Ok(peer) = stream.peer_addr() else {
@@ -226,7 +226,7 @@ where
             handshake_within,
             gap_within,
             tally,
-            send_queue_bytes,
+            send_queue,
             peer,
             role: Role::Responder,
         },
@@ -272,7 +272,7 @@ where
         gap_within,
         tally,
         on_end,
-        send_queue_bytes,
+        send_queue,
         admitted,
     } = dial;
     // An address this connector cannot dial is this node's own failure.
@@ -396,7 +396,7 @@ where
             handshake_within,
             gap_within,
             tally,
-            send_queue_bytes,
+            send_queue,
             peer: dest,
             role: Role::Initiator,
         },
@@ -479,7 +479,7 @@ struct ChannelOpen {
     handshake_within: Tick,
     gap_within: Option<Tick>,
     tally: Arc<HandshakeTally>,
-    send_queue_bytes: usize,
+    send_queue: QueueRoom,
     peer: SocketAddr,
     role: Role,
 }
@@ -583,19 +583,9 @@ where
         session,
         writer_queue,
         hold,
-        overfull,
         inbound,
-    } = StreamEnds::open(job.send_queue_bytes);
-    let opened = open_channel(
-        &job,
-        &mut read,
-        write,
-        &engine,
-        writer_queue,
-        Arc::clone(&overfull),
-        conn,
-    )
-    .await;
+    } = StreamEnds::open(job.send_queue);
+    let opened = open_channel(&job, &mut read, write, &engine, writer_queue, conn).await;
     let (mut writer, recv) = match opened {
         Ok(opened) => opened,
         Err(observed) => {
@@ -644,7 +634,6 @@ where
         read,
         recv,
         inbound,
-        Arc::clone(&overfull),
         conn,
         HandshakeMessage::new(handshake),
         Arc::clone(&frame),
@@ -736,7 +725,6 @@ async fn open_channel<C>(
     write: OwnedWriteHalf,
     engine: &Handle<C>,
     outbound: ByteQueue,
-    overfull: Arc<Overfull>,
     conn: u64,
 ) -> Result<(tokio::task::JoinHandle<Option<CloseCause>>, SeamRecv), Observed>
 where
@@ -754,19 +742,13 @@ where
     let opened = match (job.kind, job.role) {
         (ChannelChoice::Native, _) => {
             let (setup_tx, setup_rx) = tokio::sync::oneshot::channel();
-            let writer = tokio::spawn(write_half(write, setup_rx, outbound, overfull, conn));
+            let writer = tokio::spawn(write_half(write, setup_rx, outbound, conn));
             drop(setup_tx.send(Setup::Native));
             Ok((writer, SeamRecv::Native))
         }
         (ChannelChoice::Noise, Role::Responder) => {
             let (setup_tx, setup_rx) = tokio::sync::oneshot::channel();
-            let writer = tokio::spawn(write_half(
-                write,
-                setup_rx,
-                outbound,
-                Arc::clone(&overfull),
-                conn,
-            ));
+            let writer = tokio::spawn(write_half(write, setup_rx, outbound, conn));
             let mut setup_tx = Some(setup_tx);
             match handshake::noise_handshake(
                 read,
@@ -799,7 +781,7 @@ where
             )
             .await?;
             let (setup_tx, setup_rx) = tokio::sync::oneshot::channel();
-            let writer = tokio::spawn(write_half(write, setup_rx, outbound, overfull, conn));
+            let writer = tokio::spawn(write_half(write, setup_rx, outbound, conn));
             if setup_tx
                 .send(Setup::Noise {
                     flight: Vec::new(),
@@ -828,7 +810,6 @@ async fn write_half(
     mut write: OwnedWriteHalf,
     setup: tokio::sync::oneshot::Receiver<Setup>,
     outbound: ByteQueue,
-    overfull: Arc<Overfull>,
     conn: u64,
 ) -> Option<CloseCause> {
     let setup = setup.await.ok()?;
@@ -851,19 +832,12 @@ async fn write_half(
     };
     let mut stall = shekyl_capped_stream::WriteStall::new(conn);
     let mut sizes = SizeTap::new(Way::Sent, conn);
-    let cause = write_capped(
-        &mut write,
-        &outbound,
-        &overfull,
-        &node_gate(),
-        &mut stall,
-        |plain| {
-            sizes.feed(plain);
-            seam.encode(plain)
-                .map(Cow::Owned)
-                .map_err(|_| CloseKind::RecordRejected)
-        },
-    )
+    let cause = write_capped(&mut write, &outbound, &node_gate(), &mut stall, |plain| {
+        sizes.feed(plain);
+        seam.encode(plain)
+            .map(Cow::Owned)
+            .map_err(|_| CloseKind::RecordRejected)
+    })
     .await;
     tracing::info!(conn, stall = %stall, "write stall");
     Some(cause)
@@ -873,7 +847,6 @@ async fn read_half(
     mut read: OwnedReadHalf,
     mut seam: SeamRecv,
     inbound: shekyl_capped_stream::InboundEnd,
-    overfull: Arc<Overfull>,
     conn: u64,
     mut handshake: HandshakeMessage,
     frame: Arc<AtomicBool>,
@@ -883,7 +856,7 @@ async fn read_half(
     let mut sizes = SizeTap::new(Way::Received, conn);
     // The peer's handshake message, over the plaintext the seam hands up:
     // it ends the handshake gap.
-    read_capped(&mut read, inbound, &overfull, &node_gate(), conn, |chunk| {
+    read_capped(&mut read, inbound, &node_gate(), conn, |chunk| {
         if first_read {
             first_read = false;
             tracing::debug!(conn, "clearnet first bytes read");
@@ -1031,7 +1004,10 @@ mod tests {
 
     #[tokio::test]
     async fn a_joined_writer_is_not_polled_again() {
-        let ends = StreamEnds::open(8);
+        let ends = StreamEnds::open(QueueRoom {
+            paced: 8,
+            window: 8,
+        });
         let mut writer = tokio::spawn(async { Some(CloseCause::new(CloseKind::IoError)) });
         let joined = (&mut writer).await.ok().flatten().expect("writer cause");
         let end = end_connection(

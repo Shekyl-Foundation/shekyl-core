@@ -23,7 +23,7 @@ use shekyl_curve_tree::{
     AssembleInput, AssembledPath, AssembledPaths, ClientError, CommitmentBytes, OneTimePubkey,
     TreeContext as CurveTreeContext, WidePath,
 };
-use shekyl_engine_state::TransferDetails;
+use shekyl_engine_state::{KeySet, LedgerBlock, TransferDetails};
 use shekyl_tx_builder::{InternalSignFault, SignFault, TreeContext};
 
 use super::error::SendError;
@@ -121,7 +121,7 @@ impl std::fmt::Debug for SpendInput {
     }
 }
 
-/// Read the facts of the transfer `asked` names, matched by its whole
+/// Read the facts of the output of `source` that `asked` names, matched by its whole
 /// identity: the global index, the output key and the commitment (X3). A
 /// reorg can give a global index to another output, so a match on the
 /// index alone could bind the wrong output to the path.
@@ -132,11 +132,12 @@ impl std::fmt::Debug for SpendInput {
 /// output left the ledger under a reorg between selection and this read),
 /// or when the transfer lacks a field the scan and its post-pass fill.
 pub(crate) fn spend_input_of(
-    transfers: &[TransferDetails],
+    ledger: &LedgerBlock,
+    source: KeySet,
     asked: &AssembleInput,
 ) -> Result<SpendInput, SendError> {
-    let td = transfers
-        .iter()
+    let td = ledger
+        .outputs_of(source)
         .find(|td| td.global_output_index == asked.gindex)
         .ok_or(SendError::BuildInvariant {
             reason: "a selected input left the ledger during assembly",
@@ -194,6 +195,7 @@ pub(crate) fn assemble_input(td: &TransferDetails) -> AssembleInput {
 pub(crate) fn assemble_tx_to_sign(
     network: Network,
     request: &TxRequest,
+    signer: KeySet,
     inputs: Vec<SpendInput>,
     paths: &AssembledPaths,
     fee_directive: FeeDirective,
@@ -265,6 +267,7 @@ pub(crate) fn assemble_tx_to_sign(
         outputs,
         fcmp_plus_plus_context: FcmpPlusPlusContext { tree },
         fee: fee_directive,
+        signer,
     })
 }
 

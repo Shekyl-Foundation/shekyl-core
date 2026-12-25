@@ -61,7 +61,7 @@ impl PoolDoor for EmptyPool {
 }
 
 impl SessionPool for EmptyPool {
-    fn offer(&self, _: Vec<u8>, _: Arrival, answered: Answered) {
+    fn offer(&self, _: &[u8], _: Arrival, answered: Answered) {
         answered(Admit::RefusedForm);
     }
 }

@@ -20,7 +20,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use shekyl_capped_stream::SendHalf;
 use shekyl_draw_rng::RelayRng;
 use shekyl_levin::{BasicNodeData, Command, CoreSyncData, PeerlistEntry, TipCaps};
-use shekyl_link::{whole, MessageId};
+use shekyl_link::{MessageId, Outgoing};
 use shekyl_timing_engine::{Clock, Handle, Stamp, Tick};
 use shekyl_transport_layer::{
     monotonic_ms, CloseCause, CloseKind, ConnectorId, DialEnd, DialFailure, Direction, Ipv4Subnet,
@@ -31,7 +31,7 @@ use tokio::sync::{oneshot, watch, Notify};
 use crate::board::{Board, Row};
 use crate::dial::{Channel, Dial};
 use crate::endpoint::Endpoint;
-use crate::handle::{Control, Established, SendRefused, SessionHandle};
+use crate::handle::{Control, Established, SessionHandle};
 use crate::handshake;
 use crate::link::{self, Link};
 use crate::nonce::{HandshakeNonceSet, InFlightNonce};
@@ -416,6 +416,10 @@ pub(crate) struct Shared<C: Clock + Clone> {
     /// sink cannot stall the table. The gate is held across the sink: a
     /// later report is never overtaken by an earlier one.
     sessions_out: Mutex<SessionsOut>,
+    /// When each session's scheduler may send its next cell, for a rig
+    /// that moves its clock there ([`crate::harness::PaceDriver`]).
+    #[cfg(feature = "harness")]
+    send_due: Mutex<HashMap<SocketId, Tick>>,
 }
 
 /// The session layer. Clones share one table.
@@ -460,6 +464,8 @@ impl<C: Clock + Clone + Send + Sync + 'static> SessionLayer<C> {
                 issued: SessionsReport::CONSTRUCTION,
             }),
             sessions_out: Mutex::new(sessions_out),
+            #[cfg(feature = "harness")]
+            send_due: Mutex::new(HashMap::new()),
         };
         Self {
             shared: Arc::new(shared),
@@ -476,6 +482,15 @@ impl<C: Clock + Clone + Send + Sync + 'static> SessionLayer<C> {
     #[must_use]
     pub fn tip(&self) -> CoreSyncData {
         self.shared.tip.borrow().sync.clone()
+    }
+
+    /// The earliest instant a session's scheduler waits for to send its
+    /// next cell. `None` when no session holds a cell it could send.
+    #[cfg(feature = "harness")]
+    #[must_use]
+    pub fn next_send_due(&self) -> Option<Tick> {
+        let due = self.shared.send_due.lock().expect("send instants");
+        due.values().copied().min()
     }
 
     /// The rows at this moment.
@@ -574,13 +589,14 @@ impl<C: Clock + Clone + Send + Sync + 'static> SessionLayer<C> {
         let payload = handshake::request_payload(shared.config.network_id, tip, *nonce.bytes())?;
         // The probe's dial writes these bytes itself and reads nothing: the
         // inbound side drops the session when it reads the nonce.
-        let request = whole(
+        let request = Outgoing::new(
             MessageId::new(1),
             false,
             Command::Handshake.link(),
-            &payload,
+            payload.into(),
         )
-        .ok()?;
+        .ok()?
+        .cells();
         Some(ProbeHandshake {
             nonce,
             request,
@@ -765,7 +781,6 @@ impl<C: Clock + Clone + Send + Sync + 'static> Shared<C> {
         let cause = match end {
             StreamEnd::PeerClosed => CloseCause::new(CloseKind::PeerClosed),
             StreamEnd::IoError => CloseCause::new(CloseKind::IoError),
-            StreamEnd::SendQueueFull => CloseCause::new(CloseKind::SendQueueFull),
         };
         DialEnd::new(failure, cause)
     }
@@ -809,6 +824,8 @@ impl<C: Clock + Clone + Send + Sync + 'static> Shared<C> {
             (slot, end, report)
         };
         self.deliver_sessions(report);
+        #[cfg(feature = "harness")]
+        self.note_send_due(id, None);
         if let Some(open) = slot.open {
             let _ = open.close(end.cause());
         }
@@ -822,42 +839,25 @@ impl<C: Clock + Clone + Send + Sync + 'static> Shared<C> {
         (facts, end)
     }
 
+    /// The instant session `id`'s scheduler waits for, or that it waits
+    /// for none.
+    #[cfg(feature = "harness")]
+    pub(crate) fn note_send_due(&self, id: SocketId, due: Option<Tick>) {
+        let mut all = self.send_due.lock().expect("send instants");
+        match due {
+            Some(due) => all.insert(id, due),
+            None => all.remove(&id),
+        };
+    }
+
     /// Whether `id` has an end recorded.
     pub(crate) fn ended(&self, id: SocketId) -> Option<DialEnd> {
         let table = self.table.lock().expect("session table");
         table.slots.get(&id).and_then(|slot| slot.end)
     }
-
-    /// Queue `bytes` on `id`'s connector queue. A queue past its bound
-    /// closes the session with the connector's stamped end.
-    pub(crate) fn send_bytes(&self, id: SocketId, bytes: Vec<u8>) -> Result<(), SendRefused> {
-        let (send, connector) = {
-            let table = self.table.lock().expect("session table");
-            let Some(slot) = table.slots.get(&id) else {
-                return Err(SendRefused::Closed);
-            };
-            if slot.end.is_some() {
-                return Err(SendRefused::Closed);
-            }
-            (slot.send.clone(), slot.endpoint.connector())
-        };
-        match send.try_send(bytes) {
-            Ok(()) => Ok(()),
-            Err(CloseKind::SendQueueFull) => {
-                let end = self.stream_end(connector, StreamEnd::SendQueueFull);
-                self.close(id, end);
-                Err(SendRefused::QueueFull)
-            }
-            Err(_) => Err(SendRefused::Closed),
-        }
-    }
 }
 
 impl<C: Clock + Clone + Send + Sync + 'static> Control for Shared<C> {
-    fn send(&self, id: SocketId, bytes: Vec<u8>) -> Result<(), SendRefused> {
-        self.send_bytes(id, bytes)
-    }
-
     fn close(&self, id: SocketId, cause: CloseCause) {
         let end = DialEnd::new(
             DialFailure::local(Retry::Again, Reached::StreamOpened),

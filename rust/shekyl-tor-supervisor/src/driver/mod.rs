@@ -55,7 +55,7 @@ use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
 use crate::{
-    classify_pin, space_needed, sweep_stale_data_dirs, Beside, ClaimedRoot, DaemonTorControl,
+    space_needed, sweep_stale_data_dirs, Beside, ClaimedRoot, DaemonTorControl,
     DaemonTorStartError, DataDirs, FreeSpace, InstanceEnd, InstanceHost, InstanceRoot,
     IsolationPair, KeptDataDir, OnionPorts, OnionSource, PinSource, RootRefused, RouteDown,
     RouteMark, Said, Start, TorDeath,
@@ -63,6 +63,7 @@ use crate::{
 
 mod guards;
 pub(crate) mod inbox;
+mod pin;
 mod wake;
 
 pub use wake::{lead, slept};
@@ -432,6 +433,9 @@ enum Acted {
     Fold(Vec<Input>),
     /// [`Action::StopChild`].
     Stop,
+    /// [`Action::CheckPin`]. [`Drive::perform`] runs the check off the
+    /// worker and folds its input before the drain continues.
+    CheckPin,
 }
 
 impl Acted {
@@ -446,7 +450,7 @@ impl<H: InstanceHost, B: Beside> Drive<H, B> {
     /// directory ends first. `Err` is that ask.
     async fn run(mut self) -> Result<(), InstanceEnd> {
         let ending = loop {
-            match self.perform() {
+            match self.perform().await {
                 Performed::Waiting => {}
                 Performed::Stopping => break None,
                 Performed::Ending(end) => break Some(end),
@@ -534,7 +538,11 @@ impl<H: InstanceHost, B: Beside> Drive<H, B> {
     /// anything already queued. [`Performed::Stopping`] is the host's
     /// stop. [`Performed::Ending`] is a Tor action this supervisor cannot
     /// run, and nothing that action returned is folded.
-    fn perform(&mut self) -> Performed {
+    ///
+    /// [`Action::CheckPin`] is awaited here, off the worker
+    /// ([`Drive::check_pin`]), and its input is folded before the drain
+    /// continues. Every other action stays synchronous.
+    async fn perform(&mut self) -> Performed {
         if let Some(end) = self.ending.take() {
             return Performed::Ending(end);
         }
@@ -549,6 +557,7 @@ impl<H: InstanceHost, B: Beside> Drive<H, B> {
             };
             let inputs = match self.act(action) {
                 Ok(Acted::Fold(inputs)) => inputs,
+                Ok(Acted::CheckPin) => vec![self.check_pin().await],
                 Ok(Acted::Stop) => return Performed::Stopping,
                 Err(end) => return Performed::Ending(end),
             };
@@ -618,7 +627,7 @@ impl<H: InstanceHost, B: Beside> Drive<H, B> {
                 self.speak(Said::Progress);
                 Acted::fold(Vec::new())
             }
-            Action::CheckPin => Acted::fold(vec![self.pin()]),
+            Action::CheckPin => Acted::CheckPin,
             // A request: sent off the loop, answered as an arrival. The
             // action moves: a launch's binary is the driver's to spawn.
             action @ (Action::Reap
@@ -816,21 +825,6 @@ impl<H: InstanceHost, B: Beside> Drive<H, B> {
             }
         }
         inputs
-    }
-
-    /// Check the binary the managed Tor launches.
-    fn pin(&mut self) -> Input {
-        let input = match self.managed.pin.verify() {
-            Ok(binary) => Input::PinAccepted { binary },
-            Err(error) => {
-                if let Some(said) = self.next_pin.refusal(&error) {
-                    self.say(said);
-                }
-                classify_pin(&error).input
-            }
-        };
-        self.next_pin = PinCheck::Recheck;
-        input
     }
 
     fn watch_state(&self) -> Option<Input> {

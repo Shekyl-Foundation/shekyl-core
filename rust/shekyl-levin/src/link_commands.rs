@@ -118,13 +118,18 @@ const _: () = assert!(MAX_UNFINISHED_MESSAGES == 10);
 /// How many timed syncs (1002) this node may have awaiting replies on one
 /// session: the session's one.
 ///
-/// Each of these six is **PROVISIONAL** and local: what an honest node's
-/// plans need of one session at once, never more (Rick, 2026-12-22). A
-/// peer cannot see them. The request table holds each command to its own
-/// figure, so the owner that sends it counts nothing itself and a busy
-/// command takes no place from another. Each counts in N
+/// Each of these six is **PROVISIONAL**, and a protocol figure, the same
+/// on every node, like K and the session's share (Rick, 2026-12-24): what
+/// an honest node's plans need of one session at once, never more. It
+/// binds both ends. The
+/// request table holds each command this node sends to its own figure, so
+/// the owner that sends it counts nothing itself and a busy command takes
+/// no place from another; and a peer's request that arrives while this
+/// node owes that many replies of its answering command closes the session
+/// (`WIRE_SIZE_SYSTEM.md` WSZ-5). Each counts in N
 /// ([`shekyl_link::CapsInForce::turns`]), so a larger figure lengthens
-/// every deadline on the link.
+/// every deadline on the link, and a change of one is a change of the
+/// protocol.
 pub const REQUESTS_IN_FLIGHT_TIMED_SYNC: usize = 1;
 /// Pool refills (2010): one round for the node.
 pub const REQUESTS_IN_FLIGHT_TXPOOL_COMPLEMENT: usize = 1;

@@ -200,6 +200,29 @@ pub struct ScanResult {
     /// so the raise is sound on any coverage. Slot-resolved on purpose:
     /// no persona canonical id rides this channel.
     pub bond_sightings: Vec<BondSightingObserved>,
+    /// The releases of this wallet's slots in the range, each with the
+    /// transaction's outputs for the key owner to recognise under the
+    /// slot's exit keys. Public chain data: the producer holds no exit
+    /// key.
+    pub exit_releases: Vec<ExitReleaseObserved>,
+}
+
+/// One release of one of this wallet's slots, sighted by its bond input
+/// (`STAKING_SERVICE.md` `STS-F18`).
+#[derive(Clone)]
+pub struct ExitReleaseObserved {
+    /// The slot the release's bond input names.
+    pub(crate) slot: u32,
+    /// The release's outputs, and where the transaction sits on the chain.
+    pub(crate) candidates: crate::engine::key_actor::key_set::OutputCandidates,
+}
+
+// Which slot a transaction released is a row of the persona's history, as
+// a bond sighting is: it prints nothing.
+impl std::fmt::Debug for ExitReleaseObserved {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ExitReleaseObserved(..)")
+    }
 }
 
 /// A scanner-detected output: the recovered output material plus
@@ -282,6 +305,7 @@ impl ScanResult {
             block_leaves: Vec::new(),
             block_curve_tree_roots: Vec::new(),
             bond_sightings: Vec::new(),
+            exit_releases: Vec::new(),
         }
     }
 }

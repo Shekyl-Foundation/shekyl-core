@@ -79,7 +79,7 @@ fn test_account_blob() -> AllKeysBlob {
 /// Base spend public key `D = b·G` — the on-chain output key for an output
 /// the wallet receives at its primary address. The spend witness is
 /// `x = ho + b` (no claim offset; see
-/// `LocalKeys::derive_primary_source_secrets_bundle`), so the fixture must
+/// `SignerSecrets::source_secrets_bundle`), so the fixture must
 /// build to the base key for the SAL open `x·G + y·T == O` to hold. The
 /// pre-fix `D + m₀·G` only matched the now-removed `+ m₀` witness term and
 /// was never daemon-verified (every spend was synthetic in-process).
@@ -105,6 +105,7 @@ fn test_signer_handle() -> KeyEngineHandle {
     KeyEngineHandle::spawn(
         crate::engine::local_keys::CheckedKeys::check(test_account_blob())
             .expect("a seed derives a valid spend key"),
+        crate::engine::key_actor::key_set::ExitKeySets::none(),
     )
 }
 
@@ -331,7 +332,8 @@ fn populate_ledger(
             ));
 
             let bundle = local
-                .derive_primary_source_secrets_bundle(&ciphertext, output_index)
+                .signer_secrets()
+                .source_secrets_bundle(&ciphertext, output_index)
                 .expect("derive secrets for test output");
             let combined: [u8; 64] = bundle.combined_ss[..64]
                 .try_into()
@@ -2526,6 +2528,7 @@ async fn submit_already_in_chain_absurd_height_leaves_the_watchdog_horizon_reach
         p2p: crate::engine::traits::daemon::DaemonP2p::Running { has_peers: true },
         height: 20,
         synchronized: true,
+        top_hash: shekyl_types::BlockHash::from_bytes([0x11; 32]),
     };
     assert_eq!(
         escape_ladder_step(held, 20, healthy, config),
@@ -3194,7 +3197,8 @@ async fn real_tree_bond_post_proofs() -> RealTreeBondProofs {
     };
     let local = LocalKeys::from_test_seed(PENDING_TX_TEST_RAW_SEED);
     let bundle = local
-        .derive_primary_source_secrets_bundle(&ciphertext, output_index)
+        .signer_secrets()
+        .source_secrets_bundle(&ciphertext, output_index)
         .expect("derive spend secrets for funding output");
 
     // ── Reference selection — mirror the engine `build` path ─────────
@@ -4456,7 +4460,7 @@ fn spend_input_rejects_missing_key_image() {
         let asked = assemble_input(td);
         (
             td.key_image.is_some(),
-            spend_input_of(block.transfers(), &asked).map(|_| ()),
+            spend_input_of(block, shekyl_engine_state::KeySet::Principal, &asked).map(|_| ()),
         )
     });
     assert!(!had_key_image, "a scan-only row has no key image");
@@ -5265,7 +5269,12 @@ async fn balance_and_selection(
         let horizon = shekyl_engine_state::SpendHorizon::at_tip(
             wallet.ledger.height().expect("the wallet has scanned"),
         );
-        crate::engine::ledger_spend::spend_facts_of(wallet, horizon, &gate)
+        crate::engine::ledger_spend::spend_facts_of(
+            wallet,
+            shekyl_engine_state::KeySet::Principal,
+            horizon,
+            &gate,
+        )
     });
     let partition = super::candidates::CandidatePartition::of(&facts, &HashSet::new());
     (balance, partition, fresh)

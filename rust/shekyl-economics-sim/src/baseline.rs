@@ -370,14 +370,17 @@ pub const STAGE2_PRODUCTION_READS: &[Reader] = &{
 /// (`esr10::run_reach_probe`), not assumed: of `--stage2`'s production
 /// readers, the four archival fields its archival sections read (the
 /// settlement epoch, the claim age and the failure window's `m` and `n`)
-/// reach no `--esr10` figure, on every scenario, and are not listed.
+/// reach no `--esr10` figure, on every scenario, and are not listed. Nor
+/// is the bond floor: since the market's coverage is derived (82e3c03820)
+/// no `--esr10` line prices a bond, so an override on it moves nothing.
 pub const ESR10_READS: &[Reader] = &{
     let stage2 = STAGE2_PRODUCTION_READS;
-    let mut all = [read("", 0); 24];
+    let mut all = [read("", 0); 23];
     let mut i = 0;
     let mut j = 0;
     while i < stage2.len() {
-        if !const_str_eq(stage2[i].path, "archival.settlement_epoch_blocks")
+        if !const_str_eq(stage2[i].path, "archival.bond_floor_atomic")
+            && !const_str_eq(stage2[i].path, "archival.settlement_epoch_blocks")
             && !const_str_eq(stage2[i].path, "archival.max_claim_age_w")
             && !const_str_eq(stage2[i].path, "archival.failure_window_m")
             && !const_str_eq(stage2[i].path, "archival.failure_window_n")
@@ -418,7 +421,7 @@ pub fn esr10_reach() -> (&'static str, &'static [Reader]) {
 /// the High factor, which prices no rung they send demand to.
 pub const INSTRUMENT_READS: &[Reader] = &{
     let esr10 = ESR10_READS;
-    let mut all = [read("", 0); 23];
+    let mut all = [read("", 0); 22];
     let mut i = 0;
     let mut j = 0;
     while i < esr10.len() {

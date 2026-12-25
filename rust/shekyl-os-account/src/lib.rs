@@ -17,6 +17,8 @@
 //! - [`effective_uid`] (Unix): this process's effective user id.
 //! - [`process_is_running`] (Unix): whether a pid names a process, for a
 //!   sweep of what an ended process left in the account's directories.
+//! - `has_extended_access_list` (FreeBSD): whether a path's access list says
+//!   more than its mode, for the system tor's check.
 //! - [`session_dir`]: the account's per-user session directory, where a
 //!   run-as-me daemon's owner's socket lives on Unix.
 //! - [`account_root`]: the account's root for a rendezvous: the session
@@ -84,6 +86,56 @@ pub fn process_is_running(pid: u32) -> bool {
     // is positive, so it names one process.
     let answered = unsafe { libc::kill(pid, 0) };
     answered == 0 || std::io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH)
+}
+
+#[cfg(target_os = "freebsd")]
+#[allow(
+    unsafe_code,
+    reason = "libc does not declare FreeBSD's acl_extended_link_np"
+)]
+unsafe extern "C" {
+    /// `<sys/acl.h>`: 1 when the path's own access list (not a link's
+    /// target) says more than its mode, 0 when it does not or the file
+    /// system keeps none, -1 with `errno` set on failure.
+    fn acl_extended_link_np(path: *const libc::c_char) -> libc::c_int;
+}
+
+/// Whether `path` carries an access list that says more than its mode bits:
+/// any entry beyond the owner, group and everyone ones the mode is made of.
+/// A link at `path` is read itself, not followed. A file system that keeps
+/// no access lists answers `false`.
+///
+/// Why it is asked: a mode check alone passes a file whose mode keeps its
+/// group and others from writing while an access-list entry lets one other
+/// account write it. FreeBSD's ZFS keeps NFSv4 access lists on every file,
+/// and its UFS keeps POSIX.1e ones when mounted with them; `libc` reads
+/// whichever the file system keeps and asks whether it is trivial. The
+/// system tor's check refuses any path component this answers `true` for
+/// (`TOR_BUNDLE_DISTRIBUTION.md` TB-14; Rick, 2026-12-25).
+///
+/// # Errors
+///
+/// A path with an interior NUL is `InvalidInput`; otherwise the error the
+/// read returned, such as `NotFound`.
+#[cfg(target_os = "freebsd")]
+#[allow(
+    unsafe_code,
+    reason = "acl_extended_link_np has no safe wrapper in std or libc"
+)]
+pub fn has_extended_access_list(path: &Path) -> std::io::Result<bool> {
+    use std::os::unix::ffi::OsStrExt;
+
+    let path = std::ffi::CString::new(path.as_os_str().as_bytes())
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidInput, e))?;
+    // SAFETY: `path` is a live NUL-terminated string the call only reads;
+    // it returns an int and keeps no pointer.
+    let answered = unsafe { acl_extended_link_np(path.as_ptr()) };
+    match answered {
+        0 => Ok(false),
+        -1 => Err(std::io::Error::last_os_error()),
+        // 1, or any other answer: refuse what cannot be read as trivial.
+        _ => Ok(true),
+    }
 }
 
 /// The account's per-user session directory, from the platform's own
@@ -390,6 +442,39 @@ pub fn peer_uid(socket: &impl std::os::fd::AsFd) -> std::io::Result<u32> {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+
+    /// A file as written has no access-list entry beyond its mode; one entry
+    /// letting another account write it is read as extended, and the mode
+    /// does not show it; a path that is not there is an error, never
+    /// `false`. Red edit: answer `Ok(false)` for 1, and the second
+    /// assertion fails.
+    #[cfg(target_os = "freebsd")]
+    #[test]
+    fn an_access_list_entry_beyond_the_mode_is_read() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let base = tempfile::tempdir().expect("a scratch directory");
+        let file = base.path().join("file");
+        std::fs::write(&file, b"").expect("a file");
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        assert!(!has_extended_access_list(&file).expect("read the trivial list"));
+        // ZFS keeps NFSv4 access lists: `nobody` may write the file's data.
+        let granted = std::process::Command::new("setfacl")
+            .args(["-m", "user:nobody:write_data::allow"])
+            .arg(&file)
+            .status()
+            .expect("run setfacl");
+        assert!(granted.success(), "setfacl: {granted}");
+        let mode = std::fs::metadata(&file).expect("stat").permissions().mode();
+        assert_eq!(mode & 0o022, 0, "the entry is not in the mode: {mode:o}");
+        assert!(has_extended_access_list(&file).expect("read the extended list"));
+        assert_eq!(
+            has_extended_access_list(&base.path().join("absent"))
+                .expect_err("nothing is there")
+                .kind(),
+            std::io::ErrorKind::NotFound
+        );
+    }
 
     /// A passwd entry whose home is unset or `/nonexistent` names no home,
     /// so the account has no default paths (rule 83 IG-13); any other path

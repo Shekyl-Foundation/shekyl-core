@@ -70,8 +70,10 @@ fn apply_scan_result_accepts_birthday_anchored_start() {
         block_leaves: Vec::new(),
         block_curve_tree_roots: Vec::new(),
         bond_sightings: Vec::new(),
+        exit_releases: Vec::new(),
     };
-    apply_scan_result_to_state(&mut ledger, &mut indexes, result).expect("birthday merge");
+    apply_scan_result_to_state(&mut ledger, &mut indexes, result, Vec::new())
+        .expect("birthday merge");
     assert_eq!(
         ledger.height(),
         Some(shekyl_types::BlockHeight::from_raw(1000))
@@ -84,7 +86,8 @@ fn apply_scan_result_accepts_birthday_anchored_start() {
 fn apply_empty_at_genesis_succeeds() {
     let (mut ledger, mut indexes) = empty_state();
     let result = ScanResult::empty_at(shekyl_types::BlockHeight::ZERO, None);
-    apply_scan_result_to_state(&mut ledger, &mut indexes, result).expect("empty result merges");
+    apply_scan_result_to_state(&mut ledger, &mut indexes, result, Vec::new())
+        .expect("empty result merges");
     assert_eq!(ledger.height(), None);
 }
 
@@ -107,8 +110,10 @@ fn apply_ingests_genesis_into_a_ledger_with_nothing_scanned() {
         block_leaves: Vec::new(),
         block_curve_tree_roots: Vec::new(),
         bond_sightings: Vec::new(),
+        exit_releases: Vec::new(),
     };
-    apply_scan_result_to_state(&mut ledger, &mut indexes, result).expect("genesis merges");
+    apply_scan_result_to_state(&mut ledger, &mut indexes, result, Vec::new())
+        .expect("genesis merges");
     assert_eq!(ledger.height(), Some(shekyl_types::BlockHeight::ZERO));
     assert_eq!(
         ledger.block_hash_at(shekyl_types::BlockHeight::ZERO),
@@ -128,7 +133,8 @@ fn apply_ingests_genesis_into_a_ledger_with_nothing_scanned() {
 fn apply_rejects_a_result_that_skips_genesis() {
     let (mut ledger, mut indexes) = empty_state();
     let result = ScanResult::empty_at(shekyl_types::BlockHeight::from_raw(1), None);
-    let err = apply_scan_result_to_state(&mut ledger, &mut indexes, result).unwrap_err();
+    let err =
+        apply_scan_result_to_state(&mut ledger, &mut indexes, result, Vec::new()).unwrap_err();
     match err {
         RefreshError::ConcurrentMutation { expected, result } => {
             assert_eq!(expected, shekyl_types::BlockHeight::ZERO);
@@ -160,7 +166,8 @@ fn apply_refuses_a_result_with_attached_bond_sightings() {
             block_height: shekyl_types::BlockHeight::from_raw(1),
             slot: 0,
         });
-    let err = apply_scan_result_to_state(&mut ledger, &mut indexes, result).unwrap_err();
+    let err =
+        apply_scan_result_to_state(&mut ledger, &mut indexes, result, Vec::new()).unwrap_err();
     assert!(
         matches!(err, RefreshError::MalformedScanResult { .. }),
         "got {err:?}"
@@ -176,7 +183,8 @@ fn apply_refuses_a_result_with_attached_bond_sightings() {
 fn apply_rejects_wrong_start_height() {
     let (mut ledger, mut indexes) = empty_state();
     let result = ScanResult::empty_at(shekyl_types::BlockHeight::from_raw(5), None);
-    let err = apply_scan_result_to_state(&mut ledger, &mut indexes, result).unwrap_err();
+    let err =
+        apply_scan_result_to_state(&mut ledger, &mut indexes, result, Vec::new()).unwrap_err();
     match err {
         RefreshError::ConcurrentMutation { expected, result } => {
             assert_eq!(expected, shekyl_types::BlockHeight::ZERO);
@@ -195,7 +203,8 @@ fn apply_rejects_some_parent_hash_at_genesis() {
         shekyl_types::BlockHeight::ZERO,
         Some(BlockHash::from_bytes([0xAA; 32])),
     );
-    let err = apply_scan_result_to_state(&mut ledger, &mut indexes, result).unwrap_err();
+    let err =
+        apply_scan_result_to_state(&mut ledger, &mut indexes, result, Vec::new()).unwrap_err();
     assert!(matches!(err, RefreshError::ConcurrentMutation { .. }));
 }
 
@@ -226,8 +235,9 @@ fn apply_advances_synced_height_for_blocks_without_events() {
         block_leaves: Vec::new(),
         block_curve_tree_roots: Vec::new(),
         bond_sightings: Vec::new(),
+        exit_releases: Vec::new(),
     };
-    apply_scan_result_to_state(&mut ledger, &mut indexes, result).expect("merge ok");
+    apply_scan_result_to_state(&mut ledger, &mut indexes, result, Vec::new()).expect("merge ok");
     assert_eq!(
         ledger.height(),
         Some(shekyl_types::BlockHeight::from_raw(3))
@@ -263,8 +273,10 @@ fn apply_detects_parent_hash_mismatch() {
         block_leaves: Vec::new(),
         block_curve_tree_roots: Vec::new(),
         bond_sightings: Vec::new(),
+        exit_releases: Vec::new(),
     };
-    apply_scan_result_to_state(&mut ledger, &mut indexes, first).expect("first merge ok");
+    apply_scan_result_to_state(&mut ledger, &mut indexes, first, Vec::new())
+        .expect("first merge ok");
 
     // Second batch claims a different parent hash for height 1 — must be rejected.
     let second = ScanResult {
@@ -281,8 +293,10 @@ fn apply_detects_parent_hash_mismatch() {
         block_leaves: Vec::new(),
         block_curve_tree_roots: Vec::new(),
         bond_sightings: Vec::new(),
+        exit_releases: Vec::new(),
     };
-    let err = apply_scan_result_to_state(&mut ledger, &mut indexes, second).unwrap_err();
+    let err =
+        apply_scan_result_to_state(&mut ledger, &mut indexes, second, Vec::new()).unwrap_err();
     assert!(matches!(err, RefreshError::ConcurrentMutation { .. }));
     assert_eq!(
         ledger.height(),
@@ -308,8 +322,10 @@ fn apply_accepts_matching_parent_hash() {
         block_leaves: Vec::new(),
         block_curve_tree_roots: Vec::new(),
         bond_sightings: Vec::new(),
+        exit_releases: Vec::new(),
     };
-    apply_scan_result_to_state(&mut ledger, &mut indexes, first).expect("first merge ok");
+    apply_scan_result_to_state(&mut ledger, &mut indexes, first, Vec::new())
+        .expect("first merge ok");
 
     let second = ScanResult {
         processed_height_range: shekyl_types::BlockHeight::from_raw(2)
@@ -325,8 +341,10 @@ fn apply_accepts_matching_parent_hash() {
         block_leaves: Vec::new(),
         block_curve_tree_roots: Vec::new(),
         bond_sightings: Vec::new(),
+        exit_releases: Vec::new(),
     };
-    apply_scan_result_to_state(&mut ledger, &mut indexes, second).expect("second merge ok");
+    apply_scan_result_to_state(&mut ledger, &mut indexes, second, Vec::new())
+        .expect("second merge ok");
     assert_eq!(
         ledger.height(),
         Some(shekyl_types::BlockHeight::from_raw(2))
@@ -360,8 +378,9 @@ fn apply_ingests_detected_transfer_and_marks_spent() {
         block_leaves: Vec::new(),
         block_curve_tree_roots: Vec::new(),
         bond_sightings: Vec::new(),
+        exit_releases: Vec::new(),
     };
-    apply_scan_result_to_state(&mut ledger, &mut indexes, result).expect("merge ok");
+    apply_scan_result_to_state(&mut ledger, &mut indexes, result, Vec::new()).expect("merge ok");
     assert_eq!(ledger.transfers().len(), 1);
     assert_eq!(
         ledger.transfers()[0].block_height,
@@ -396,8 +415,10 @@ fn apply_ingests_detected_transfer_and_marks_spent() {
         block_leaves: Vec::new(),
         block_curve_tree_roots: Vec::new(),
         bond_sightings: Vec::new(),
+        exit_releases: Vec::new(),
     };
-    apply_scan_result_to_state(&mut ledger, &mut indexes, result).expect("spend merge ok");
+    apply_scan_result_to_state(&mut ledger, &mut indexes, result, Vec::new())
+        .expect("spend merge ok");
     assert!(ledger.transfers()[0].spent);
     assert_eq!(
         ledger.transfers()[0].spent_height,
@@ -438,8 +459,10 @@ fn a_detection_and_its_ledger_row_name_one_pair() {
         block_leaves: Vec::new(),
         block_curve_tree_roots: Vec::new(),
         bond_sightings: Vec::new(),
+        exit_releases: Vec::new(),
     };
-    let inserted = apply_scan_result_to_state(&mut ledger, &mut indexes, result).expect("merge ok");
+    let inserted = apply_scan_result_to_state(&mut ledger, &mut indexes, result, Vec::new())
+        .expect("merge ok");
     assert_eq!(inserted, vec![0]);
 
     assert_eq!(
@@ -498,9 +521,10 @@ fn apply_scan_result_to_state_returns_indices_of_new_transfers() {
         block_leaves: Vec::new(),
         block_curve_tree_roots: Vec::new(),
         bond_sightings: Vec::new(),
+        exit_releases: Vec::new(),
     };
-    let inserted =
-        apply_scan_result_to_state(&mut ledger, &mut indexes, first).expect("first merge ok");
+    let inserted = apply_scan_result_to_state(&mut ledger, &mut indexes, first, Vec::new())
+        .expect("first merge ok");
     assert_eq!(inserted, vec![0, 1, 2]);
     assert_eq!(ledger.transfers().len(), 3);
 
@@ -524,9 +548,10 @@ fn apply_scan_result_to_state_returns_indices_of_new_transfers() {
         block_leaves: Vec::new(),
         block_curve_tree_roots: Vec::new(),
         bond_sightings: Vec::new(),
+        exit_releases: Vec::new(),
     };
-    let inserted =
-        apply_scan_result_to_state(&mut ledger, &mut indexes, second).expect("second merge ok");
+    let inserted = apply_scan_result_to_state(&mut ledger, &mut indexes, second, Vec::new())
+        .expect("second merge ok");
     assert_eq!(inserted, vec![3]);
     assert_eq!(ledger.transfers().len(), 4);
 
@@ -546,9 +571,10 @@ fn apply_scan_result_to_state_returns_indices_of_new_transfers() {
         block_leaves: Vec::new(),
         block_curve_tree_roots: Vec::new(),
         bond_sightings: Vec::new(),
+        exit_releases: Vec::new(),
     };
-    let inserted =
-        apply_scan_result_to_state(&mut ledger, &mut indexes, third).expect("third merge ok");
+    let inserted = apply_scan_result_to_state(&mut ledger, &mut indexes, third, Vec::new())
+        .expect("third merge ok");
     assert!(inserted.is_empty());
     assert_eq!(ledger.transfers().len(), 4);
 }
@@ -579,8 +605,9 @@ fn apply_handles_reorg_rewind_before_per_height_events() {
         block_leaves: Vec::new(),
         block_curve_tree_roots: Vec::new(),
         bond_sightings: Vec::new(),
+        exit_releases: Vec::new(),
     };
-    apply_scan_result_to_state(&mut ledger, &mut indexes, first).expect("first ok");
+    apply_scan_result_to_state(&mut ledger, &mut indexes, first, Vec::new()).expect("first ok");
     assert_eq!(
         ledger.height(),
         Some(shekyl_types::BlockHeight::from_raw(5))
@@ -619,8 +646,9 @@ fn apply_handles_reorg_rewind_before_per_height_events() {
         block_leaves: Vec::new(),
         block_curve_tree_roots: Vec::new(),
         bond_sightings: Vec::new(),
+        exit_releases: Vec::new(),
     };
-    apply_scan_result_to_state(&mut ledger, &mut indexes, second).expect("reorg ok");
+    apply_scan_result_to_state(&mut ledger, &mut indexes, second, Vec::new()).expect("reorg ok");
     assert_eq!(
         ledger.height(),
         Some(shekyl_types::BlockHeight::from_raw(5))
@@ -658,8 +686,10 @@ fn apply_rejects_short_block_hashes_as_malformed() {
         block_leaves: Vec::new(),
         block_curve_tree_roots: Vec::new(),
         bond_sightings: Vec::new(),
+        exit_releases: Vec::new(),
     };
-    let err = apply_scan_result_to_state(&mut ledger, &mut indexes, result).unwrap_err();
+    let err =
+        apply_scan_result_to_state(&mut ledger, &mut indexes, result, Vec::new()).unwrap_err();
     assert!(matches!(err, RefreshError::MalformedScanResult { .. }));
 }
 
@@ -688,8 +718,10 @@ fn apply_rejects_duplicate_block_hash_height() {
         block_leaves: Vec::new(),
         block_curve_tree_roots: Vec::new(),
         bond_sightings: Vec::new(),
+        exit_releases: Vec::new(),
     };
-    let err = apply_scan_result_to_state(&mut ledger, &mut indexes, result).unwrap_err();
+    let err =
+        apply_scan_result_to_state(&mut ledger, &mut indexes, result, Vec::new()).unwrap_err();
     match err {
         RefreshError::MalformedScanResult { reason } => {
             assert!(
@@ -758,8 +790,10 @@ fn apply_rejects_out_of_range_block_hash() {
         block_leaves: Vec::new(),
         block_curve_tree_roots: Vec::new(),
         bond_sightings: Vec::new(),
+        exit_releases: Vec::new(),
     };
-    let err = apply_scan_result_to_state(&mut ledger, &mut indexes, result).unwrap_err();
+    let err =
+        apply_scan_result_to_state(&mut ledger, &mut indexes, result, Vec::new()).unwrap_err();
     assert!(matches!(err, RefreshError::MalformedScanResult { .. }));
 }
 
@@ -791,8 +825,10 @@ fn apply_rejects_out_of_range_transfer() {
         block_leaves: Vec::new(),
         block_curve_tree_roots: Vec::new(),
         bond_sightings: Vec::new(),
+        exit_releases: Vec::new(),
     };
-    let err = apply_scan_result_to_state(&mut ledger, &mut indexes, result).unwrap_err();
+    let err =
+        apply_scan_result_to_state(&mut ledger, &mut indexes, result, Vec::new()).unwrap_err();
     assert!(matches!(err, RefreshError::MalformedScanResult { .. }));
 }
 
@@ -824,8 +860,10 @@ fn apply_rejects_out_of_range_key_image() {
         block_leaves: Vec::new(),
         block_curve_tree_roots: Vec::new(),
         bond_sightings: Vec::new(),
+        exit_releases: Vec::new(),
     };
-    let err = apply_scan_result_to_state(&mut ledger, &mut indexes, result).unwrap_err();
+    let err =
+        apply_scan_result_to_state(&mut ledger, &mut indexes, result, Vec::new()).unwrap_err();
     assert!(matches!(err, RefreshError::MalformedScanResult { .. }));
 }
 
@@ -848,8 +886,10 @@ fn apply_rejects_events_against_empty_range() {
         block_leaves: Vec::new(),
         block_curve_tree_roots: Vec::new(),
         bond_sightings: Vec::new(),
+        exit_releases: Vec::new(),
     };
-    let err = apply_scan_result_to_state(&mut ledger, &mut indexes, result).unwrap_err();
+    let err =
+        apply_scan_result_to_state(&mut ledger, &mut indexes, result, Vec::new()).unwrap_err();
     assert!(matches!(err, RefreshError::MalformedScanResult { .. }));
 }
 
@@ -923,8 +963,10 @@ fn populate_engine_handle_fields_sets_both_fields_on_match() {
         block_leaves: Vec::new(),
         block_curve_tree_roots: Vec::new(),
         bond_sightings: Vec::new(),
+        exit_releases: Vec::new(),
     };
-    let inserted = apply_scan_result_to_state(&mut ledger, &mut indexes, result).expect("merge ok");
+    let inserted = apply_scan_result_to_state(&mut ledger, &mut indexes, result, Vec::new())
+        .expect("merge ok");
 
     // Pre-condition: the merge populated the legacy fields but
     // not the engine-derived ones.
@@ -1011,8 +1053,10 @@ fn populate_engine_handle_fields_skips_unmatched_transfers() {
         block_leaves: Vec::new(),
         block_curve_tree_roots: Vec::new(),
         bond_sightings: Vec::new(),
+        exit_releases: Vec::new(),
     };
-    let inserted = apply_scan_result_to_state(&mut ledger, &mut indexes, result).expect("merge ok");
+    let inserted = apply_scan_result_to_state(&mut ledger, &mut indexes, result, Vec::new())
+        .expect("merge ok");
 
     let view_secret = [0x77u8; 32];
     let mut residue = HashMap::new();
@@ -1077,8 +1121,10 @@ fn populate_engine_handle_fields_is_idempotent() {
         block_leaves: Vec::new(),
         block_curve_tree_roots: Vec::new(),
         bond_sightings: Vec::new(),
+        exit_releases: Vec::new(),
     };
-    let inserted = apply_scan_result_to_state(&mut ledger, &mut indexes, result).expect("merge ok");
+    let inserted = apply_scan_result_to_state(&mut ledger, &mut indexes, result, Vec::new())
+        .expect("merge ok");
 
     let view_secret = [0xAAu8; 32];
     let ct1 = ciphertext_for_seed(0x33);
@@ -1173,8 +1219,10 @@ fn populate_engine_handle_fields_respects_partial_population() {
         block_leaves: Vec::new(),
         block_curve_tree_roots: Vec::new(),
         bond_sightings: Vec::new(),
+        exit_releases: Vec::new(),
     };
-    let inserted = apply_scan_result_to_state(&mut ledger, &mut indexes, result).expect("merge ok");
+    let inserted = apply_scan_result_to_state(&mut ledger, &mut indexes, result, Vec::new())
+        .expect("merge ok");
 
     // Pre-populate one field on each transfer with a sentinel
     // value that the post-pass must NOT overwrite. Use distinct
@@ -1329,8 +1377,10 @@ fn populate_engine_handle_fields_visits_only_inserted_indices() {
         block_leaves: Vec::new(),
         block_curve_tree_roots: Vec::new(),
         bond_sightings: Vec::new(),
+        exit_releases: Vec::new(),
     };
-    let _ = apply_scan_result_to_state(&mut ledger, &mut indexes, first).expect("first merge ok");
+    let _ = apply_scan_result_to_state(&mut ledger, &mut indexes, first, Vec::new())
+        .expect("first merge ok");
     assert_eq!(ledger.transfers().len(), 100);
 
     // Sentinel: capture the prior transfers' field state. A
@@ -1364,9 +1414,10 @@ fn populate_engine_handle_fields_visits_only_inserted_indices() {
         block_leaves: Vec::new(),
         block_curve_tree_roots: Vec::new(),
         bond_sightings: Vec::new(),
+        exit_releases: Vec::new(),
     };
-    let inserted =
-        apply_scan_result_to_state(&mut ledger, &mut indexes, second).expect("second merge ok");
+    let inserted = apply_scan_result_to_state(&mut ledger, &mut indexes, second, Vec::new())
+        .expect("second merge ok");
     assert_eq!(inserted, vec![100]);
     assert_eq!(ledger.transfers().len(), 101);
 
@@ -1461,8 +1512,10 @@ fn populate_engine_handle_fields_no_op_on_empty_residue() {
         block_leaves: Vec::new(),
         block_curve_tree_roots: Vec::new(),
         bond_sightings: Vec::new(),
+        exit_releases: Vec::new(),
     };
-    let inserted = apply_scan_result_to_state(&mut ledger, &mut indexes, result).expect("merge ok");
+    let inserted = apply_scan_result_to_state(&mut ledger, &mut indexes, result, Vec::new())
+        .expect("merge ok");
 
     let view_secret = [0u8; 32];
     let residue: HashMap<(shekyl_types::TxHash, shekyl_types::OutputIndexInTx), HybridCiphertext> =
@@ -1483,4 +1536,192 @@ fn populate_engine_handle_fields_no_op_on_empty_residue() {
         .expect("merged transfer present");
     assert!(td.source_ciphertext.is_none());
     assert!(td.output_handle.is_none());
+}
+
+// ---- the exit-key scan's rows ------------------------------------------
+
+/// One output a release paid to slot 3's exit keys, mined at `height`.
+fn exit_row(seed: u8, height: u64) -> shekyl_engine_state::ExitTransfer {
+    use shekyl_scanner::TransferDetailsExt as _;
+
+    let output = recovered_output(seed, u64::from(seed), 5_000);
+    let mut details = shekyl_engine_state::TransferDetails::from_wallet_output(
+        output.wallet_output(),
+        shekyl_types::BlockHeight::from_raw(height),
+    );
+    details.key_image = Some(shekyl_crypto_pq::key_image::KeyImage::from_canonical_bytes(
+        [seed; 32],
+    ));
+    shekyl_engine_state::ExitTransfer {
+        slot: 3,
+        details,
+        record_differs: false,
+    }
+}
+
+/// A result for blocks 1 and 2 on top of [`genesis_scanned_state`].
+fn two_blocks_after_genesis() -> ScanResult {
+    let mut result =
+        ScanResult::empty_at(shekyl_types::BlockHeight::from_raw(1), Some(GENESIS_HASH));
+    result.processed_height_range =
+        shekyl_types::BlockHeight::from_raw(1)..shekyl_types::BlockHeight::from_raw(3);
+    result.block_hashes = vec![
+        (
+            shekyl_types::BlockHeight::from_raw(1),
+            BlockHash::from_bytes([0x11; 32]),
+        ),
+        (
+            shekyl_types::BlockHeight::from_raw(2),
+            BlockHash::from_bytes([0x22; 32]),
+        ),
+    ];
+    result
+}
+
+/// What the key owner found under the exit keys joins the ledger with the
+/// batch it was mined in, in its own list.
+/// Red edit: drop the `ingest_exit_transfers` call from the apply.
+#[test]
+fn the_exit_rows_of_a_batch_join_the_ledger_with_it() {
+    let (mut ledger, mut indexes) = genesis_scanned_state();
+    apply_scan_result_to_state(
+        &mut ledger,
+        &mut indexes,
+        two_blocks_after_genesis(),
+        vec![exit_row(0xE1, 1), exit_row(0xE2, 1)],
+    )
+    .expect("the batch merges");
+    assert_eq!(ledger.exit_transfers().len(), 2);
+    assert!(ledger.transfers().is_empty());
+    assert!(ledger.exit_transfers().iter().all(|row| row.slot == 3));
+}
+
+/// An exit row whose record differs is said at warn when it joins the
+/// ledger, with its slot and its transaction, and a row whose record is
+/// the slot's says nothing (`REGISTERED_EXIT_OUTPUTS.md` `REO-Q3`:
+/// reported, and it stays spendable).
+/// Red edit: drop the `warn!` from `ingest_exit_transfers`.
+#[test]
+fn an_exit_row_whose_record_differs_is_logged_with_its_slot_and_transaction() {
+    use std::io::Write;
+    use std::sync::{Arc, Mutex};
+
+    #[derive(Clone, Default)]
+    struct Log(Arc<Mutex<Vec<u8>>>);
+    impl Write for Log {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().expect("log").extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    let mut differing = exit_row(0xE1, 1);
+    differing.record_differs = true;
+    let differing_tx = hex::encode(differing.details.tx_hash);
+    let plain = exit_row(0xE2, 1);
+    let plain_tx = hex::encode(plain.details.tx_hash);
+    assert_ne!(differing_tx, plain_tx);
+
+    let log = Log::default();
+    let writer = log.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::WARN)
+        .with_ansi(false)
+        .with_writer(move || writer.clone())
+        .finish();
+    let (mut ledger, mut indexes) = genesis_scanned_state();
+    tracing::subscriber::with_default(subscriber, || {
+        // A sibling test may have cached the callsite as disabled before
+        // this thread's subscriber existed.
+        tracing::callsite::rebuild_interest_cache();
+        apply_scan_result_to_state(
+            &mut ledger,
+            &mut indexes,
+            two_blocks_after_genesis(),
+            vec![differing, plain],
+        )
+        .expect("the batch merges");
+    });
+    tracing::callsite::rebuild_interest_cache();
+
+    let said = String::from_utf8(log.0.lock().expect("log").clone()).expect("text");
+    assert!(said.contains("WARN"), "{said}");
+    assert!(said.contains("slot=3"), "{said}");
+    assert!(said.contains(&differing_tx), "{said}");
+    assert!(!said.contains(&plain_tx), "{said}");
+    // Kept and spendable: the flag changes what is said, not what is held.
+    assert_eq!(ledger.exit_transfers().len(), 2);
+    assert!(ledger
+        .exit_transfers()
+        .iter()
+        .all(|row| row.details.unspendable.is_none()));
+}
+
+/// A drain mined later in the batch that carried the release marks the
+/// row it spends: the rows go in before the batch's first block.
+/// Red edit: move the `ingest_exit_transfers` call below the per-height
+/// loop.
+#[test]
+fn a_drain_in_the_same_batch_marks_the_exit_row_spent() {
+    let (mut ledger, mut indexes) = genesis_scanned_state();
+    let row = exit_row(0xE1, 1);
+    let key_image = row.details.key_image.expect("the fixture sets one");
+    let mut result = two_blocks_after_genesis();
+    result.spent_key_images = vec![KeyImageObserved {
+        block_height: shekyl_types::BlockHeight::from_raw(2),
+        key_image,
+        containing_tx_hash: shekyl_types::TxHash::from_bytes([0xD7; 32]),
+    }];
+    apply_scan_result_to_state(&mut ledger, &mut indexes, result, vec![row])
+        .expect("the batch merges");
+    let held = &ledger.exit_transfers()[0].details;
+    assert!(held.spent);
+    assert_eq!(
+        held.spent_height,
+        Some(shekyl_types::BlockHeight::from_raw(2))
+    );
+}
+
+/// A refused result adds no exit row: the rows go in only after every
+/// check on the result has passed.
+/// Red edit: move the `ingest_exit_transfers` call above the shape checks.
+#[test]
+fn a_refused_result_adds_no_exit_row() {
+    let (mut ledger, mut indexes) = genesis_scanned_state();
+    let mut result = two_blocks_after_genesis();
+    // Two entries for one height: refused by the shape checks.
+    result.block_hashes[1].0 = shekyl_types::BlockHeight::from_raw(1);
+    let err =
+        apply_scan_result_to_state(&mut ledger, &mut indexes, result, vec![exit_row(0xE1, 1)])
+            .unwrap_err();
+    assert!(matches!(err, RefreshError::MalformedScanResult { .. }));
+    assert!(ledger.exit_transfers().is_empty());
+}
+
+/// An exit row from a block the batch does not hold refuses the result.
+/// Red edit: drop the height check at the top of the apply.
+#[test]
+fn an_exit_row_outside_the_batch_refuses_the_result() {
+    let (mut ledger, mut indexes) = genesis_scanned_state();
+    let err = apply_scan_result_to_state(
+        &mut ledger,
+        &mut indexes,
+        two_blocks_after_genesis(),
+        vec![exit_row(0xE1, 9)],
+    )
+    .unwrap_err();
+    assert!(matches!(
+        err,
+        RefreshError::MalformedScanResult {
+            reason: "an exit output outside processed_height_range"
+        }
+    ));
+    assert!(ledger.exit_transfers().is_empty());
+    assert_eq!(
+        ledger.next_scan_height(),
+        Some(shekyl_types::BlockHeight::from_raw(1))
+    );
 }

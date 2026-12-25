@@ -50,7 +50,6 @@ pub(crate) struct Spans {
     pub clearnet_gap_within: Tick,
     pub tor_dial_within: Tick,
     pub tor_gap_within: Tick,
-    pub send_queue_bytes: usize,
 }
 
 impl Spans {
@@ -61,7 +60,6 @@ impl Spans {
             clearnet_gap_within: Tick::new(spans::CLEARNET_GAP_WITHIN_NANOS),
             tor_dial_within: Tick::new(spans::TOR_DIAL_WITHIN_NANOS),
             tor_gap_within: Tick::new(spans::TOR_GAP_WITHIN_NANOS),
-            send_queue_bytes: usize::try_from(spans::SEND_QUEUE_BYTES).unwrap_or(usize::MAX),
         }
     }
 }
@@ -153,7 +151,7 @@ impl Connectors {
             gap_within: Some(self.spans.clearnet_gap_within),
             tally: ready.tally,
             on_end,
-            send_queue_bytes: self.spans.send_queue_bytes,
+            send_queue: shekyl_p2p_session::CONNECTOR_QUEUE,
             admitted: shekyl_clearnet::publish_on(admitted_tx),
         };
         let spawned = self
@@ -194,7 +192,7 @@ impl Connectors {
             dial_within: self.spans.tor_dial_within,
             gap_within: self.spans.tor_gap_within,
             on_end,
-            send_queue_bytes: self.spans.send_queue_bytes,
+            send_queue: shekyl_p2p_session::CONNECTOR_QUEUE,
             admitted: shekyl_tor::publish_on(admitted_tx),
         };
         let spawned = self
@@ -398,11 +396,7 @@ mod tests {
     /// dispatching to the other connector's table.
     #[test]
     fn each_stream_end_is_stamped_from_its_connectors_table() {
-        for end in [
-            StreamEnd::PeerClosed,
-            StreamEnd::IoError,
-            StreamEnd::SendQueueFull,
-        ] {
+        for end in [StreamEnd::PeerClosed, StreamEnd::IoError] {
             assert_eq!(
                 stamp(ConnectorId::Clearnet, end),
                 shekyl_clearnet::stamp_stream_end(end),

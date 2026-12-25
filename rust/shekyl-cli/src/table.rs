@@ -93,7 +93,7 @@ const ROWS: &[Row] = &[
     row("log-level", LEVEL, Default::Value("warn"), Surface::Both, "The log level: error, warn, info, debug or trace."),
     row("log-category", LOG_CATEGORY, Default::Value("none"), Surface::Both, "A log level for one subsystem, as subsystem=level; `none` is no overrides."),
     row("log-size-max", BYTES, Default::Value("1GiB"), Surface::Both, "The disk a named log file may use, live file and archives together."),
-    row(TOR_FILE_OPTION, Kind::PATH, Default::Unset, Surface::Both, "The Tor binary the wallet server this program hosts runs when it serves. Unset, the bundled one is found. Either way it must match the pinned build. Not with wallet-rpc-endpoint, wallet-rpc-socket-file or wallet-rpc-pipe."),
+    row(TOR_FILE_OPTION, Kind::PATH, Default::Unset, Surface::Both, "The Tor binary the wallet server this program hosts runs when it serves. Unset, the bundled one is found; on FreeBSD, the system's /usr/local/bin/tor. Either way it must match the pinned build; on FreeBSD, which runs the system's tor, it is held to the system tor's check instead. Not with wallet-rpc-endpoint, wallet-rpc-socket-file or wallet-rpc-pipe."),
 ];
 
 /// The network a run is on when `--network` is not given: the network row's

@@ -22,7 +22,7 @@ use std::time::Duration;
 
 use tokio::sync::{oneshot, watch};
 
-use shekyl_tor_control_client::binary::VerifiedTorBinary;
+use shekyl_tor_control_client::binary::TorBinary;
 use shekyl_tor_control_client::control::{
     BootstrapReadiness, DiskWrites, EventSink, HandshakeWait, ManagedTor, SocksPort, SocksTimeout,
     TorControlClient, TorControlClientConfig, TorLaunch,
@@ -42,8 +42,8 @@ use crate::data_dir::{
 /// a directory a previous incarnation kept has neither left to apply: the
 /// directory is the [`KeptDataDir`], and this is the process.
 pub(crate) struct ProcessLaunch {
-    /// The pinned binary.
-    pub(crate) tor_binary: VerifiedTorBinary,
+    /// The checked binary: the pinned bundle, or a system tor (TB-14).
+    pub(crate) tor_binary: TorBinary,
     /// Events the supervisor reads. One sink lives for the boot; this
     /// incarnation gets a clone.
     pub(crate) events: EventSink,

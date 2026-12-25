@@ -387,8 +387,26 @@ async fn a_bundle_filed_on_one_node_reaches_the_other_nodes_queue() {
     logs();
     let (corpus, steps) = spend();
     let rules = corpus.rules();
-    let mut a = Node::start("bundle-a", rules, &steps, 2, rng(), session_rng()).await;
-    let mut b = Node::start("bundle-b", rules, &steps, 2, rng(), session_rng()).await;
+    let mut a = Node::start(
+        "bundle-a",
+        rules,
+        &steps,
+        2,
+        rng(),
+        session_rng(),
+        support::pace,
+    )
+    .await;
+    let mut b = Node::start(
+        "bundle-b",
+        rules,
+        &steps,
+        2,
+        rng(),
+        session_rng(),
+        support::pace,
+    )
+    .await;
 
     let witness = Witness::new(0x41);
     let block = committed_block(&a, rules, &witness).await;
@@ -478,10 +496,20 @@ async fn a_bundle_filed_after_the_job_is_built_lands_in_the_next_block_without_a
         2,
         rng(),
         session_rng(),
+        support::pace,
         miner_keys(),
     )
     .await;
-    let mut b = Node::start("held-b", rules, &steps, 2, rng(), session_rng()).await;
+    let mut b = Node::start(
+        "held-b",
+        rules,
+        &steps,
+        2,
+        rng(),
+        session_rng(),
+        support::pace,
+    )
+    .await;
 
     let witness = Witness::new(0x43);
     let block = committed_block(&a, rules, &witness).await;
@@ -604,10 +632,20 @@ async fn a_block_naming_a_bundle_the_receiver_lacks_is_connected_from_a_fetched_
         2,
         rng(),
         session_rng(),
+        support::pace,
         miner_keys(),
     )
     .await;
-    let mut b = Node::start("fetch-b", rules, &steps, 2, rng(), session_rng()).await;
+    let mut b = Node::start(
+        "fetch-b",
+        rules,
+        &steps,
+        2,
+        rng(),
+        session_rng(),
+        support::pace,
+    )
+    .await;
 
     let witness = Witness::new(0x45);
     let block = committed_block(&a, rules, &witness).await;
@@ -759,7 +797,16 @@ async fn a_relayed_bundle_is_judged_before_its_sessions_next_message_is_read() {
     logs();
     let (corpus, steps) = spend();
     let rules = corpus.rules();
-    let mut node = Node::start("judge", rules, &steps, 2, rng(), session_rng()).await;
+    let mut node = Node::start(
+        "judge",
+        rules,
+        &steps,
+        2,
+        rng(),
+        session_rng(),
+        support::pace,
+    )
+    .await;
 
     let witness = Witness::new(0x47);
     let block = committed_block(&node, rules, &witness).await;
@@ -885,8 +932,26 @@ async fn an_own_bundle_filed_with_no_peer_reaches_a_peer_dialed_later() {
     logs();
     let (corpus, steps) = spend();
     let rules = corpus.rules();
-    let mut a = Node::start("lone-a", rules, &steps, 2, rng(), session_rng()).await;
-    let mut b = Node::start("lone-b", rules, &steps, 2, rng(), session_rng()).await;
+    let mut a = Node::start(
+        "lone-a",
+        rules,
+        &steps,
+        2,
+        rng(),
+        session_rng(),
+        support::pace,
+    )
+    .await;
+    let mut b = Node::start(
+        "lone-b",
+        rules,
+        &steps,
+        2,
+        rng(),
+        session_rng(),
+        support::pace,
+    )
+    .await;
     let witness = Witness::new(0x51);
     let h = committed_on_all(&[&a, &b], rules, &witness).await;
 
@@ -920,7 +985,16 @@ async fn the_send_to_a_dialed_peer_waits_for_its_stated_height() {
     logs();
     let (corpus, steps) = spend();
     let rules = corpus.rules();
-    let mut a = Node::start("stated-a", rules, &steps, 2, rng(), session_rng()).await;
+    let mut a = Node::start(
+        "stated-a",
+        rules,
+        &steps,
+        2,
+        rng(),
+        session_rng(),
+        support::pace,
+    )
+    .await;
     let witness = Witness::new(0x52);
     let h = committed_on_all(&[&a], rules, &witness).await;
     file(&a, rules, &witness, h).await;
@@ -946,8 +1020,26 @@ async fn two_bundles_filed_together_both_reach_a_peer() {
     logs();
     let (corpus, steps) = spend();
     let rules = corpus.rules();
-    let mut a = Node::start("two-a", rules, &steps, 2, rng(), session_rng()).await;
-    let mut b = Node::start("two-b", rules, &steps, 2, rng(), session_rng()).await;
+    let mut a = Node::start(
+        "two-a",
+        rules,
+        &steps,
+        2,
+        rng(),
+        session_rng(),
+        support::pace,
+    )
+    .await;
+    let mut b = Node::start(
+        "two-b",
+        rules,
+        &steps,
+        2,
+        rng(),
+        session_rng(),
+        support::pace,
+    )
+    .await;
     let first = Witness::new(0x53);
     let second = Witness::new(0x54);
     let h1 = committed_on_all(&[&a, &b], rules, &first).await;
@@ -989,8 +1081,26 @@ async fn a_bundle_another_node_filed_is_never_sent_again() {
     logs();
     let (corpus, steps) = spend();
     let rules = corpus.rules();
-    let mut a = Node::start("foreign-a", rules, &steps, 2, rng(), session_rng()).await;
-    let mut b = Node::start("foreign-b", rules, &steps, 2, rng(), session_rng()).await;
+    let mut a = Node::start(
+        "foreign-a",
+        rules,
+        &steps,
+        2,
+        rng(),
+        session_rng(),
+        support::pace,
+    )
+    .await;
+    let mut b = Node::start(
+        "foreign-b",
+        rules,
+        &steps,
+        2,
+        rng(),
+        session_rng(),
+        support::pace,
+    )
+    .await;
     let theirs = Witness::new(0x55);
     let ours = Witness::new(0x56);
     let h_a = committed_on_all(&[&a, &b], rules, &theirs).await;
@@ -1040,8 +1150,26 @@ async fn nothing_is_sent_again_on_a_session_the_peer_opened() {
     logs();
     let (corpus, steps) = spend();
     let rules = corpus.rules();
-    let mut a = Node::start("inbound-a", rules, &steps, 2, rng(), session_rng()).await;
-    let mut b = Node::start("inbound-b", rules, &steps, 2, rng(), session_rng()).await;
+    let mut a = Node::start(
+        "inbound-a",
+        rules,
+        &steps,
+        2,
+        rng(),
+        session_rng(),
+        support::pace,
+    )
+    .await;
+    let mut b = Node::start(
+        "inbound-b",
+        rules,
+        &steps,
+        2,
+        rng(),
+        session_rng(),
+        support::pace,
+    )
+    .await;
     let first = Witness::new(0x57);
     let second = Witness::new(0x58);
     let h1 = committed_on_all(&[&a, &b], rules, &first).await;
@@ -1086,8 +1214,26 @@ async fn a_peer_that_holds_the_bundle_drops_the_duplicate_and_passes_nothing_on(
     logs();
     let (corpus, steps) = spend();
     let rules = corpus.rules();
-    let mut a = Node::start("dup-a", rules, &steps, 2, rng(), session_rng()).await;
-    let mut b = Node::start("dup-b", rules, &steps, 2, rng(), session_rng()).await;
+    let mut a = Node::start(
+        "dup-a",
+        rules,
+        &steps,
+        2,
+        rng(),
+        session_rng(),
+        support::pace,
+    )
+    .await;
+    let mut b = Node::start(
+        "dup-b",
+        rules,
+        &steps,
+        2,
+        rng(),
+        session_rng(),
+        support::pace,
+    )
+    .await;
     let first = Witness::new(0x59);
     let second = Witness::new(0x5A);
     let h1 = committed_on_all(&[&a, &b], rules, &first).await;
@@ -1140,8 +1286,26 @@ async fn after_a_restart_an_own_open_bundle_is_sent_again() {
     logs();
     let (corpus, steps) = spend();
     let rules = corpus.rules();
-    let mut a = Node::start("restart-a", rules, &steps, 2, rng(), session_rng()).await;
-    let mut b = Node::start("restart-b", rules, &steps, 2, rng(), session_rng()).await;
+    let mut a = Node::start(
+        "restart-a",
+        rules,
+        &steps,
+        2,
+        rng(),
+        session_rng(),
+        support::pace,
+    )
+    .await;
+    let mut b = Node::start(
+        "restart-b",
+        rules,
+        &steps,
+        2,
+        rng(),
+        session_rng(),
+        support::pace,
+    )
+    .await;
     let witness = Witness::new(0x5B);
     let next = Witness::new(0x5C);
     let h = committed_on_all(&[&a, &b], rules, &witness).await;
@@ -1154,7 +1318,9 @@ async fn after_a_restart_an_own_open_bundle_is_sent_again() {
         "B never queued A's bundle"
     );
 
-    let mut a = a.restart("restart-a", 2, rng(), session_rng()).await;
+    let mut a = a
+        .restart("restart-a", 2, rng(), session_rng(), support::pace)
+        .await;
     assert_eq!(queued(&a), vec![h], "the restart kept A's queue");
     let after = link(&mut a, &mut b).await;
     assert!(

@@ -57,8 +57,8 @@ use crate::{
     error::WalletLedgerError,
     ledger_block::LedgerBlock,
     send_journal_block::{
-        AbandonEdge, DispatchHeights, JournalRecipient, SendEndRule, SendInputRef,
-        SendJournalBlock, SendRecord, SendState, WatchOrigin,
+        AbandonEdge, DispatchHeights, JournalRecipient, SendEndRule, SendJournalBlock, SendRecord,
+        SendState, SentInputs, WatchOrigin,
     },
     staking_block::StakingBlock,
     sync_state_block::SyncStateBlock,
@@ -192,7 +192,11 @@ use crate::{
 /// tip its serving ended at (`STAKING_BLOCK_VERSION` 4), which the exit
 /// waits `L + W₂` blocks past. A version-32 wallet file is refused and
 /// restored from its seed; pre-genesis does not migrate it.
-pub const WALLET_LEDGER_FORMAT_VERSION: u32 = 33;
+///
+/// `34` (2026-12-25): the ledger block lists what releases paid to the
+/// wallet's exit keys (`LEDGER_BLOCK_VERSION` 17). A version-33 wallet file
+/// is refused and restored from its seed; pre-genesis does not migrate it.
+pub const WALLET_LEDGER_FORMAT_VERSION: u32 = 34;
 
 /// The `.wallet`-side ledger bundle: the six typed blocks + a
 /// bundle-level `format_version`.
@@ -336,7 +340,7 @@ impl WalletLedger {
     /// annotate a send in *any* state, including a confirmed or terminal one.
     #[must_use]
     pub fn knows_transaction(&self, txid: &[u8; 32]) -> bool {
-        self.ledger.transfers().iter().any(|t| {
+        self.ledger.held_outputs().any(|(_, t)| {
             t.tx_hash.to_bytes() == *txid
                 || t.spending_tx_hash
                     .as_ref()
@@ -488,7 +492,7 @@ impl WalletLedger {
         heights: DispatchHeights,
         fee: u64,
         recipients: Vec<JournalRecipient>,
-        inputs: Vec<SendInputRef>,
+        inputs: SentInputs,
         tx_bytes: Vec<u8>,
     ) {
         self.send_journal
@@ -784,12 +788,15 @@ impl WalletLedger {
             }
         }
 
-        for td in &ledger.transfers {
+        // A send is confirmed by the spend of an output its own key set
+        // holds: a payment's by one of the wallet's transfers, a drain's by
+        // one of its slot's exit outputs.
+        for (key_set, td) in ledger.held_outputs() {
             let (Some(spending_tx), Some(height)) = (&td.spending_tx_hash, td.spent_height) else {
                 continue;
             };
             if let Some(row) = send_journal.rows.get_mut(&spending_tx.to_bytes()) {
-                if !matches!(row.state, SendState::Confirmed { .. }) {
+                if row.signer == key_set && !matches!(row.state, SendState::Confirmed { .. }) {
                     row.state = SendState::Confirmed { height };
                 }
             }
@@ -863,7 +870,7 @@ impl WalletLedger {
         // retention keyed on them is rescan-coherent by construction.
         let mut chain_referenced: HashSet<[u8; 32]> =
             HashSet::with_capacity(self.ledger.transfers.len() * 2);
-        for t in &self.ledger.transfers {
+        for (_, t) in self.ledger.held_outputs() {
             chain_referenced.insert(t.tx_hash.to_bytes());
             if let Some(spending) = &t.spending_tx_hash {
                 chain_referenced.insert(spending.to_bytes());
@@ -1321,6 +1328,85 @@ mod tests {
         w.check_invariants().expect("I-2 after re-confirmation");
     }
 
+    /// A wallet with one drain dispatched from slot 3's exit keys, spending
+    /// the output at global index `gindex`, and that output held as spent
+    /// by the drain under `held_under`.
+    fn a_drain_with_its_input_spent_under(
+        txid: [u8; 32],
+        held_under: crate::KeySet,
+    ) -> WalletLedger {
+        use crate::send_journal_block::SendInputRef;
+
+        let mut w = WalletLedger::empty();
+        let mut spent = mk_transfer(0x21, 10);
+        spent.spent = true;
+        spent.spent_height = Some(shekyl_types::BlockHeight::from_raw(22));
+        spent.spending_tx_hash = Some(shekyl_types::TxHash::from_bytes(txid));
+        let gindex = spent.global_output_index.to_raw();
+        let amount = spent.amount().to_raw();
+        match held_under {
+            crate::KeySet::Principal => w.ledger.transfers.push(spent),
+            crate::KeySet::ExitSlot(slot) => w.ledger.exit_transfers.push(crate::ExitTransfer {
+                slot,
+                details: spent,
+                record_differs: false,
+            }),
+        }
+        w.ledger.tip = Some(crate::BlockchainTip::new(
+            shekyl_types::BlockHeight::from_raw(32),
+            shekyl_types::BlockHash::from_bytes([0x7E; 32]),
+        ));
+        w.send_journal.record_dispatched(
+            txid,
+            DispatchHeights {
+                dispatched_at: shekyl_types::BlockHeight::from_raw(20),
+                reference: shekyl_types::BlockHeight::from_raw(12),
+            },
+            0,
+            Vec::new(),
+            SentInputs {
+                signer: crate::KeySet::ExitSlot(3),
+                refs: vec![SendInputRef { gindex, amount }],
+            },
+            vec![0xAA],
+        );
+        w
+    }
+
+    /// A drain is confirmed by the spend of an exit output its own slot
+    /// holds. Red edit: walk `ledger.transfers` alone in the confirm edge.
+    #[test]
+    fn a_drain_is_confirmed_by_its_own_slots_spent_output() {
+        let txid = [0xD3; 32];
+        let mut w = a_drain_with_its_input_spent_under(txid, crate::KeySet::ExitSlot(3));
+        w.reconcile_send_journal(None);
+        assert_eq!(
+            w.send_journal.rows[&txid].state,
+            SendState::Confirmed {
+                height: shekyl_types::BlockHeight::from_raw(22)
+            }
+        );
+    }
+
+    /// A spend recorded under another key set does not confirm it: the
+    /// row's inputs are its own key set's. Red edit: drop the
+    /// `row.signer == key_set` test in the confirm edge.
+    #[test]
+    fn a_drain_is_not_confirmed_by_another_key_sets_output() {
+        for other in [crate::KeySet::Principal, crate::KeySet::ExitSlot(4)] {
+            let txid = [0xD4; 32];
+            let mut w = a_drain_with_its_input_spent_under(txid, other);
+            w.reconcile_send_journal(None);
+            assert!(
+                !matches!(
+                    w.send_journal.rows[&txid].state,
+                    SendState::Confirmed { .. }
+                ),
+                "confirmed by an output held under {other:?}"
+            );
+        }
+    }
+
     /// The dispatch-persist / definite-refusal helper pair: `record`
     /// writes secret + pending reference atomically (and is idempotent
     /// on the pending side); `retire` removes both.
@@ -1372,6 +1458,7 @@ mod tests {
             w.send_journal.rows.insert(
                 txid,
                 SendRecord {
+                    signer: crate::KeySet::Principal,
                     dispatched_at_height: BlockHeight::from_raw(20),
                     reference_height: BlockHeight::from_raw(20),
                     fee: 5,
@@ -1411,6 +1498,7 @@ mod tests {
         w.send_journal.rows.insert(
             txid,
             SendRecord {
+                signer: crate::KeySet::Principal,
                 dispatched_at_height: BlockHeight::from_raw(20),
                 reference_height: BlockHeight::from_raw(20),
                 fee: 5,
@@ -1792,6 +1880,7 @@ mod tests {
             w.send_journal.rows.insert(
                 txid,
                 SendRecord {
+                    signer: crate::KeySet::Principal,
                     dispatched_at_height: BlockHeight::from_raw(20),
                     reference_height: BlockHeight::from_raw(20),
                     fee: 5,
@@ -1875,7 +1964,10 @@ mod tests {
             },
             0,
             Vec::new(),
-            Vec::new(),
+            crate::SentInputs {
+                signer: crate::KeySet::Principal,
+                refs: Vec::new(),
+            },
             vec![0xAA],
         );
         assert!(w.send_journal.rows.contains_key(&txid));
@@ -1916,10 +2008,13 @@ mod tests {
                 amount: 1,
                 rid: None,
             }],
-            vec![SendInputRef {
-                gindex: 300,
-                amount: 10,
-            }],
+            crate::SentInputs {
+                signer: crate::KeySet::Principal,
+                refs: vec![SendInputRef {
+                    gindex: 300,
+                    amount: 10,
+                }],
+            },
             vec![0xAA],
         );
         assert!(
@@ -1978,6 +2073,7 @@ mod tests {
         w.send_journal.rows.insert(
             txid,
             SendRecord {
+                signer: crate::KeySet::Principal,
                 dispatched_at_height: BlockHeight::from_raw(20),
                 reference_height: BlockHeight::from_raw(20),
                 fee: 5,
@@ -2044,6 +2140,7 @@ mod tests {
         w.send_journal.rows.insert(
             txid,
             SendRecord {
+                signer: crate::KeySet::Principal,
                 dispatched_at_height: BlockHeight::from_raw(20),
                 reference_height: BlockHeight::from_raw(20),
                 fee: 5,
@@ -2109,6 +2206,7 @@ mod tests {
         w.send_journal.rows.insert(
             txid,
             SendRecord {
+                signer: crate::KeySet::Principal,
                 dispatched_at_height: BlockHeight::from_raw(20),
                 reference_height: BlockHeight::from_raw(20),
                 fee: 5,
@@ -2158,6 +2256,7 @@ mod tests {
         w.send_journal.rows.insert(
             txid,
             SendRecord {
+                signer: crate::KeySet::Principal,
                 dispatched_at_height: BlockHeight::from_raw(20),
                 reference_height: BlockHeight::from_raw(20),
                 fee: 5,
@@ -2219,6 +2318,7 @@ mod tests {
             w.send_journal.rows.insert(
                 txid,
                 SendRecord {
+                    signer: crate::KeySet::Principal,
                     dispatched_at_height: BlockHeight::from_raw(20),
                     reference_height: BlockHeight::from_raw(20),
                     fee: 5,
@@ -2286,6 +2386,7 @@ mod tests {
         w.send_journal.rows.insert(
             txid,
             SendRecord {
+                signer: crate::KeySet::Principal,
                 dispatched_at_height: BlockHeight::from_raw(15),
                 reference_height: BlockHeight::from_raw(15),
                 fee: 5,
@@ -2334,6 +2435,7 @@ mod tests {
         w.send_journal.rows.insert(
             txid,
             SendRecord {
+                signer: crate::KeySet::Principal,
                 dispatched_at_height: BlockHeight::from_raw(15),
                 reference_height: BlockHeight::from_raw(15),
                 fee: 5,
@@ -2396,6 +2498,7 @@ mod tests {
         w.send_journal.rows.insert(
             txid,
             SendRecord {
+                signer: crate::KeySet::Principal,
                 dispatched_at_height: BlockHeight::from_raw(15),
                 reference_height: BlockHeight::from_raw(15),
                 fee: 5,
@@ -2446,6 +2549,7 @@ mod tests {
         w.send_journal.rows.insert(
             txid,
             SendRecord {
+                signer: crate::KeySet::Principal,
                 dispatched_at_height: BlockHeight::from_raw(10),
                 reference_height: BlockHeight::from_raw(10),
                 fee: 5,
@@ -2499,6 +2603,7 @@ mod tests {
             w.send_journal.rows.insert(
                 txid,
                 SendRecord {
+                    signer: crate::KeySet::Principal,
                     dispatched_at_height: BlockHeight::from_raw(10),
                     reference_height: BlockHeight::from_raw(10),
                     fee: 5,
@@ -2551,6 +2656,7 @@ mod tests {
         w.send_journal.rows.insert(
             sibling,
             SendRecord {
+                signer: crate::KeySet::Principal,
                 dispatched_at_height: BlockHeight::from_raw(10),
                 reference_height: BlockHeight::from_raw(10),
                 fee: 5,
@@ -2637,6 +2743,7 @@ mod tests {
         w.send_journal.rows.insert(
             txid,
             SendRecord {
+                signer: crate::KeySet::Principal,
                 dispatched_at_height: BlockHeight::from_raw(reference),
                 reference_height: BlockHeight::from_raw(reference),
                 fee: 5,

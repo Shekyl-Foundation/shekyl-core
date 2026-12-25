@@ -96,6 +96,7 @@ fn build_ledger(n: usize) -> WalletLedger {
         .max()
         .unwrap_or(0);
     w.ledger = LedgerBlock {
+        exit_transfers: Vec::new(),
         block_version: w.ledger.block_version,
         transfers,
         tip: Some(BlockchainTip::new(

@@ -667,8 +667,9 @@ fn the_download_cap_paces_and_counts_the_bytes_on_the_wire() {
     let mut plain_sent = 0u64;
     let started = Instant::now();
     while peer.stream.on_wire_sent() - first_byte < CAPPED_FLOOD_WIRE_BYTES {
-        // One message, one record.
-        let (_, frame) = peer.far.message(Command::NewTransactions, &batch);
+        // One message, one record: a cell with no padding, so the
+        // channel's bytes are a large part of the record's.
+        let (_, frame) = peer.far.short_message(Command::NewTransactions, &batch);
         match peer.stream.write(&frame) {
             Ok(n) => plain_sent += n as u64,
             Err(e)
