@@ -581,4 +581,47 @@ mod tests {
             );
         }
     }
+
+    /// A release is known by a bond input of the release kind for a watched
+    /// persona, and by nothing else (`STS-F18`): a join of the same
+    /// persona, any other kind, a release of a persona the wallet does not
+    /// watch and a transaction with no bond input name no slot, whatever
+    /// their outputs pay.
+    ///
+    /// Red edit: drop the kind comparison in `release_slots_in`, and the
+    /// join names the slot.
+    #[test]
+    fn a_release_is_known_by_its_bond_input_and_nothing_else() {
+        use shekyl_wire::transaction::BondPostKind;
+        let id = shekyl_types::PCanonicalId::from_bytes([0x4B; 32]);
+        let stranger = shekyl_types::PCanonicalId::from_bytes([0x4C; 32]);
+        let watch = std::collections::BTreeMap::from([(id, 7u32)]);
+        let release = shekyl_archival_retention::BondPostKind::Release as u8;
+        let slots = |tx: &shekyl_wire::transaction::Transaction| -> Vec<u32> {
+            super::release_slots_in(tx, &watch).collect()
+        };
+
+        assert_eq!(slots(&bond_tx(id, BondPostKind::Other(release))), [7]);
+
+        let join = BondPostKind::JoinMarket {
+            bond_spend_pk: Vec::new(),
+            receipt_sign_pk: shekyl_types::archival::ReceiptSignPk::from_bytes(
+                [0x5C; shekyl_types::archival::RECEIPT_SIGN_PK_LEN],
+            ),
+            endpoint: [0xEE; 32],
+        };
+        assert!(slots(&bond_tx(id, join)).is_empty());
+        for tag in [0u8, 1, 3, 4, 6, 0x7F] {
+            assert_ne!(tag, release);
+            assert!(
+                slots(&bond_tx(id, BondPostKind::Other(tag))).is_empty(),
+                "post_kind {tag} is not a release"
+            );
+        }
+        assert!(slots(&bond_tx(stranger, BondPostKind::Other(release))).is_empty());
+
+        let mut no_bond_input = bond_tx(id, BondPostKind::Other(release));
+        no_bond_input.prefix.inputs = vec![shekyl_wire::Input::Gen(0)];
+        assert!(slots(&no_bond_input).is_empty());
+    }
 }

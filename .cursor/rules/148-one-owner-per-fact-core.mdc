@@ -207,6 +207,7 @@ starts again and compares whole state.
 | Program | View | Test |
 | --- | --- | --- |
 | wallet | the ledger | `the_ledger_view_rebuilds_from_the_chain` in `rust/shekyl-engine-core/src/engine/refresh/start_refresh_integration_tests.rs` |
+| wallet | the ledger's exit rows | `a_rescan_rebuilds_the_exit_rows_from_the_chain` in the same file |
 | wallet | the persona scan | `a_persona_scan_rebuilds_from_the_chain` in `rust/shekyl-engine-core/src/engine/pscan/task_tests.rs` |
 
 The ledger's view is deleted by the production rescan reset, because the
