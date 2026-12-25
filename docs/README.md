@@ -142,7 +142,7 @@ There is no V3.1 / V3.2 / V3.x release train. Allowed FOLLOWUPS / plan `Target:`
 | Archival staking (mechanism) | [V3_STAKER_ARCHIVAL.md](V3_STAKER_ARCHIVAL.md) |
 | Archival serving route (request) | [design/ARCHIVAL_SERVING_ROUTE.md](design/ARCHIVAL_SERVING_ROUTE.md) |
 | The serve target: a Unix socket between the serving host and its Tor (`SH-4` on; the Unix-side build authorized 2026-12-24) | [design/SERVE_TARGET_SOCKET.md](design/SERVE_TARGET_SOCKET.md) |
-| Requester progress: the fetch client acknowledges what it reads (`RQP-1` on, PROPOSED) | [design/REQUESTER_PROGRESS.md](design/REQUESTER_PROGRESS.md) |
+| Requester progress: the fetch client acknowledges what it reads (`RQP-1` on; questions RULED 2026-12-25, pre-flight authorized) | [design/REQUESTER_PROGRESS.md](design/REQUESTER_PROGRESS.md) |
 | Archival wallet FSM | [design/PHASE_2B_FSM_RETOOL.md](design/PHASE_2B_FSM_RETOOL.md) |
 | Principal stake lifecycle | [design/PRINCIPAL_STAKE_LIFECYCLE.md](design/PRINCIPAL_STAKE_LIFECYCLE.md) |
 | Reward emission | [design/REWARD_EMISSION_LEG.md](design/REWARD_EMISSION_LEG.md) |
