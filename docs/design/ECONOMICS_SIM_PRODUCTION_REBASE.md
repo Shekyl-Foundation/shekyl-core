@@ -6881,6 +6881,29 @@ a small synthetic market. PR CI runs only the short tests.
 | Off | `c65770187a09637577bb69c2c3ec081e5971527d63eee43068752188a9f3cf2b` |
 | Ten shards, years 13 and 30 | `c1c09910cff0e489fa64a7f09fb5a16755727d1231bc32c43c0d1b157713ca33` |
 
+### 5.49 Fee feedback over longer traces
+
+**Predictions, 2026-12-25, before either run.** Starting at
+`5d5008e226`, replay both FL-C7 grids with their original demand,
+age, median and initial volume. Preserve the 30,000-block reading and
+continue each trajectory without resetting supply, height or the volume
+window. Stop on two consecutive disjoint 3,000-block tails at one
+identical paid price. Otherwise report unresolved at the 120,000-block
+diagnostic horizon used in [§11.7](FEE_LADDER_DERIVATION.md).
+Print the remaining range over both tails in native fee units. A repeated
+range can still contain movement. Keep FL-E1's historical 50 bp measure
+separate from the stopping rule.
+
+1. The old and new implementations agree on every original reading,
+   including lookback grace over the original horizon. The published
+   18 served and four fine-resolution exceptions reproduce at 30,000.
+2. I expect at least one of the 18 to keep crossing one served-floor
+   tick above 50 bp and at least one to move inside 50 bp. I expect
+   all four fine-resolution exceptions to fall to 50 bp or less.
+3. Some prices will still move at the limit despite meeting the 50 bp
+   criterion. The reward changes along the trace. The static ladder,
+   slew and other independent readings should be unchanged.
+
 ## 6. The staking sim — the plan for staking, checked against what is built (a separate PR)
 
 **The check half landed 2026-11-08** (EUP-3, branch
