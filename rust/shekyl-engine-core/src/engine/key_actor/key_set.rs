@@ -44,7 +44,7 @@ use shekyl_crypto_pq::{
     CryptoError,
 };
 use shekyl_engine_state::{ExitTransfer, TransferDetails, UnspendableReason};
-use shekyl_scanner::{scan::Scanner, TransferDetailsExt, ViewPair};
+use shekyl_scanner::{scan::Scanner, LeafPublication, TransferDetailsExt, ViewPair};
 use shekyl_types::{BlockHeight, TxHash};
 use shekyl_wire::transaction::Transaction;
 use zeroize::Zeroizing;
@@ -214,6 +214,32 @@ fn exit_scanner(keys: &ExitKeys) -> Result<Scanner, KeyEngineError> {
     Ok(Scanner::new(pair, spend_secret))
 }
 
+/// What an exit-key scan keeps of a [`LeafPublication`] (`REO-Q3`).
+struct ExitLeaf {
+    /// The release published another record beside the derived point.
+    record_differs: bool,
+    /// Why the output cannot be spent, when this publication is not one
+    /// an exit output spends.
+    unspendable: Option<UnspendableReason>,
+}
+
+/// The exit-key policy. A record that differs beside the derived point is
+/// reported and stays spendable. Every other publication is the own-keys
+/// refusal: the point is what a spend signs for, and a missing entry is
+/// not a point.
+fn exit_leaf(publication: LeafPublication) -> ExitLeaf {
+    match publication {
+        LeafPublication::RecordDiffers => ExitLeaf {
+            record_differs: true,
+            unspendable: None,
+        },
+        other => ExitLeaf {
+            record_differs: false,
+            unspendable: other.own_keys_reason(),
+        },
+    }
+}
+
 /// The outputs of `candidates` that `keys` own, as ledger rows.
 ///
 /// Runs the scanner's own per-transaction step: the decapsulation, the
@@ -252,20 +278,15 @@ pub(crate) fn recognize_exit_outputs(
                 &details.tx_hash,
                 details.internal_output_index.to_raw(),
             ));
-            // A spend signs for the leaf point. A record that differs
-            // beside the derived point leaves the output spendable
-            // (`REO-Q3`); any other leaf verdict stands as the scan gave
-            // it.
-            let record_differs = output.unspendable() == Some(UnspendableReason::PqcLeafMismatch)
-                && output.leaf_record_alone_differs();
-            details.unspendable = if record_differs {
-                None
-            } else {
-                output.unspendable()
-            };
+            // The exit-key policy (`REO-Q3`): a record beside the derived
+            // point is reported and stays spendable. Every other
+            // publication is the own-keys refusal. The scan's own-keys
+            // answer is not copied and then undone.
+            let standing = exit_leaf(output.leaf());
+            details.unspendable = standing.unspendable;
             RecognizedOutput {
                 details,
-                record_differs,
+                record_differs: standing.record_differs,
             }
         })
         .collect())

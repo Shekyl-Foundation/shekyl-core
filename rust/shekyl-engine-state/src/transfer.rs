@@ -320,10 +320,10 @@ pub struct TransferDetails {
     /// output — the WI-RPC-3 spend-quadruple leg (F-9,
     /// `docs/api/wallet_rpc.yaml` OUTBOUND PREREQUISITE).
     ///
-    /// Set together with `spent = true` / `spent_height = Some` by
-    /// [`crate::ledger_indexes::LedgerIndexes::mark_spent`] when refresh
-    /// observes the spend on-chain; cleared wherever the spent mark is
-    /// reverted (`unmark_spent`, reorg orphaning in `handle_reorg`).
+    /// Set together with `spent` and `spent_height` by
+    /// [`Self::confirm_spend`], which [`crate::ledger_indexes::LedgerIndexes::mark_spent`]
+    /// calls when refresh observes the spend on-chain. Cleared by
+    /// [`Self::clear_spend`] and [`Self::rewind_confirmed_spend`].
     /// `None` while a spend is merely in flight (`spent_height = None`).
     ///
     /// **Why it exists:** the wallet's own outbound transaction that
@@ -452,6 +452,39 @@ impl TransferDetails {
             spent_height: self.spent_height,
             unspendable: self.unspendable,
             receive_attribution: self.receive_attribution.clone(),
+        }
+    }
+
+    /// Record that `spending_tx` spent this output in the block at `height`.
+    ///
+    /// The three spend fields move together. A confirmation is the spent
+    /// mark, the block, and the transaction. This is the one write that
+    /// sets them, for a wallet output and for an exit output alike.
+    pub fn confirm_spend(&mut self, height: BlockHeight, spending_tx: TxHash) {
+        self.spent = true;
+        self.spent_height = Some(height);
+        self.spending_tx_hash = Some(spending_tx);
+    }
+
+    /// Clear a spent mark. Returns whether one was set.
+    pub fn clear_spend(&mut self) -> bool {
+        if !self.spent {
+            return false;
+        }
+        self.spent = false;
+        self.spent_height = None;
+        self.spending_tx_hash = None;
+        true
+    }
+
+    /// Drop a confirmation mined at or above `fork`.
+    ///
+    /// A spend with no block (`spent_height` is `None`) is in flight and
+    /// stays: a reorg of confirmed blocks does not touch a spend that was
+    /// never in one.
+    pub fn rewind_confirmed_spend(&mut self, fork: BlockHeight) {
+        if self.spent_height.is_some_and(|height| height >= fork) {
+            let _cleared = self.clear_spend();
         }
     }
 }

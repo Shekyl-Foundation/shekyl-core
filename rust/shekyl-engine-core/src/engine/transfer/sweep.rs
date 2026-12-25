@@ -35,13 +35,13 @@ use super::super::ledger_spend::SpendView;
 use super::super::output_selector::{
     OutputCandidate, OutputSelector, SelectedInputs, SelectedOutputs,
 };
-use super::super::pending::{FeePriority, ReservationId, TxDestination, TxRecipient, TxRequest};
+use super::super::pending::{FeePriority, TxDestination, TxRecipient, TxRequest};
 use super::super::signer::Signer;
 use super::super::stake_engine::split_across_minimum_outputs;
 use super::super::traits::key::FeeDirective;
 use super::super::transaction_submitter::TransactionSubmitter;
-use super::candidates::{CandidatePartition, SelectionFunds};
-use super::engine::{BuildSelected, BuiltPendingMeta, LocalPendingTx};
+use super::candidates::CandidatePartition;
+use super::engine::{BuildSelected, LocalPendingTx, PricedSelection};
 use super::support::build_error_kind;
 use super::types::PendingTxState;
 
@@ -184,8 +184,8 @@ where
     /// The selection of a sweep, in place of the selector's
     /// (`build_select_sync` gives the checks that ran before it, under the
     /// same lock). It takes the candidates ([`sweep`]), sets the payments'
-    /// amounts on a copy of `request`, and reserves the inputs as a
-    /// payment's selection does.
+    /// amounts on a copy of `request`, and reserves through the same
+    /// [`LocalPendingTx::reserve_selected`] a payment uses.
     #[allow(clippy::too_many_arguments)] // one selection's facts, each read before the lock.
     pub(super) fn sweep_selected(
         &self,
@@ -193,7 +193,7 @@ where
         view: &SpendView,
         partition: &CandidatePartition,
         max_inputs: usize,
-        mut state: MutexGuard<'_, PendingTxState>,
+        state: MutexGuard<'_, PendingTxState>,
         (synced, tip_hash): (shekyl_types::BlockHeight, shekyl_types::BlockHash),
         directive_for: impl Fn(usize) -> Option<FeeDirective>,
     ) -> Result<BuildSelected, SendError> {
@@ -231,49 +231,21 @@ where
         for (recipient, amount) in request.recipients.iter_mut().zip(payments) {
             recipient.amount_atomic_units = AtomicUnits::from_raw(amount);
         }
-
-        // A candidate's index is its place in `view.outputs`.
-        let mut picks = Vec::with_capacity(selection.indices.len());
-        for &index in selection.indices.as_slice() {
-            let fact = view.outputs.get(index).ok_or(SendError::BuildInvariant {
-                reason: "a swept candidate is not in the view it came from",
-            })?;
-            picks.push((fact.gindex, fact.amount));
-        }
-        let funds = SelectionFunds {
-            needed: selection.total_covered.to_raw(),
-            spendable_now: partition.spendable_now,
-            pending_rebuild: partition.pending_rebuild,
-            selected: picks
-                .iter()
-                .map(|(gindex, amount)| (*gindex, amount.to_raw()))
-                .collect(),
-        };
-
-        let reservation_id = ReservationId::new(state.next_id);
-        state.next_id = state
-            .next_id
-            .checked_add(1)
-            .expect("ReservationId u64 counter overflowed within a single engine handle");
-        for (gindex, _) in &picks {
-            state.output_locks.insert(*gindex, reservation_id);
-        }
-        drop(state);
-
-        Ok(BuildSelected {
-            request,
-            picks,
-            fee_directive,
-            meta: BuiltPendingMeta {
+        let needed = selection.total_covered.to_raw();
+        self.reserve_selected(
+            PricedSelection {
+                request,
+                selection,
                 fee,
-                selected: selection,
-                synced,
-                tip_hash,
-                reservation_id,
-                source: view.source,
+                needed,
+                fee_directive,
             },
-            funds,
-        })
+            view,
+            partition,
+            state,
+            synced,
+            tip_hash,
+        )
     }
 }
 

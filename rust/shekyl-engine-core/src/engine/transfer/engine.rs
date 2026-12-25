@@ -36,6 +36,7 @@ use super::super::pending::{
 use super::super::refresh::{derive_snapshot_id, LedgerSnapshot};
 use super::super::signer::{SignedTransfer, Signer, TransferSigningContext};
 use super::super::signing_assembly::assemble_tx_to_sign;
+use super::super::traits::key::FeeDirective;
 use super::super::transaction_submitter::{canonical_tx_id, wire_fee};
 use super::super::transaction_submitter::{SubmitSuccess, SubmitterError, TransactionSubmitter};
 use super::super::tx_counts::{InputCount, OutputCount};
@@ -221,6 +222,26 @@ pub(super) struct BuildSelected {
     /// serve the spend ([`SelectionFunds::not_ready`],
     /// [`SelectionFunds::none_ready`]).
     pub(super) funds: SelectionFunds,
+}
+
+/// A selection with its amounts and its fee, ready to reserve.
+///
+/// A payment and a sweep reach this the same way from here: the inputs
+/// are locked, and the build that follows does not know which selection
+/// produced them.
+pub(super) struct PricedSelection {
+    /// The request as it will be signed. A sweep's payments already carry
+    /// the amounts the selection set.
+    pub(super) request: TxRequest,
+    /// The inputs, as indexes into the spend view.
+    pub(super) selection: SelectedOutputs,
+    /// The fee those inputs were priced at.
+    pub(super) fee: AtomicUnits,
+    /// What a later refusal names if the tree cannot serve the spend. A
+    /// payment's is its target; a sweep's is what the inputs hold.
+    pub(super) needed: u64,
+    /// The fee directive sized against the real tree depth.
+    pub(super) fee_directive: FeeDirective,
 }
 
 #[allow(private_bounds)]
@@ -548,11 +569,51 @@ where
             reason: "the fee does not fit in u64",
         })?;
 
-        // A candidate's index is its place in `view.outputs`; a returned
-        // index outside the candidate set is a selector-contract violation.
-        let candidate_indices: HashSet<usize> = candidates.iter().map(|c| c.index).collect();
-        let mut picks = Vec::with_capacity(selected.indices.len());
-        for &index in &selected.indices {
+        let needed = selection_target(total_amount, fee)?.to_raw();
+        self.reserve_selected(
+            PricedSelection {
+                request: request.clone(),
+                selection: selected,
+                fee,
+                needed,
+                fee_directive,
+            },
+            view,
+            &partition,
+            state,
+            synced,
+            tip_hash,
+        )
+    }
+
+    /// Lock `priced`'s inputs and hand the build the reservation.
+    ///
+    /// A candidate's index is its place in `view.outputs`. An index outside
+    /// the candidate set is a selector-contract violation, for a payment's
+    /// selector and for a sweep's own selection alike.
+    pub(super) fn reserve_selected(
+        &self,
+        priced: PricedSelection,
+        view: &SpendView,
+        partition: &CandidatePartition,
+        mut state: std::sync::MutexGuard<'_, PendingTxState>,
+        synced: shekyl_types::BlockHeight,
+        tip_hash: shekyl_types::BlockHash,
+    ) -> Result<BuildSelected, SendError> {
+        let PricedSelection {
+            request,
+            selection,
+            fee,
+            needed,
+            fee_directive,
+        } = priced;
+        let candidate_indices: HashSet<usize> = partition
+            .candidates
+            .iter()
+            .map(|candidate| candidate.index)
+            .collect();
+        let mut picks = Vec::with_capacity(selection.indices.len());
+        for &index in &selection.indices {
             let fact = view
                 .outputs
                 .get(index)
@@ -574,7 +635,7 @@ where
             .map(|(gindex, amount)| (*gindex, amount.to_raw()))
             .collect();
         let funds = SelectionFunds {
-            needed: selection_target(total_amount, fee)?.to_raw(),
+            needed,
             spendable_now: partition.spendable_now,
             pending_rebuild: partition.pending_rebuild,
             selected: selected_amounts,
@@ -588,16 +649,15 @@ where
         for (gindex, _) in &picks {
             state.output_locks.insert(*gindex, reservation_id);
         }
-
         drop(state);
 
         Ok(BuildSelected {
-            request: request.clone(),
+            request,
             picks,
             fee_directive,
             meta: BuiltPendingMeta {
                 fee,
-                selected,
+                selected: selection,
                 synced,
                 tip_hash,
                 reservation_id,
