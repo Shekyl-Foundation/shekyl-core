@@ -230,6 +230,7 @@ assessment	E/goal6.rs::Probe<'_>::seen	+:1 +:1
 assessment	E/goal6.rs::Probe<'p>::new	boundaries:1 edges.before.-:1
 assessment	E/goal6.rs::Probe<'p>::trace	+:1
 assessment	E/goal6.rs::fold	last_valid_year:0 assert_eq!:0 opening:0 share.>:0
+assessment	E/goal6/selection.rs::PlacementScope::parse	year:1
 diagnostics	E/growth_gate.rs::BASELINE_TABLE_YEARS	25
 diagnostics	E/growth_gate.rs::ONE_TRANSACTION_PER_BLOCK	1
 diagnostics	E/growth_gate.rs::admits_one_more	==:0
@@ -291,6 +292,7 @@ mechanics	E/main.rs::refuse	2
 purse	E/market_year.rs::History	3
 purse	E/market_year.rs::History<'a>::new	annual:0 annual:3
 purse	E/market_year.rs::History<'a>::observe	0 1 2 year_end.+:1 assert_eq!:1 prior:0 snapshot.year.+:1 snapshot.closures_per_epoch:1 ==:0
+pins	E/market_year.rs::tests::tiny_market	close.-:1 counts.vec!:0 counts.vec!:1 3 10 purse_atomic:0 snapshot.year:1 snapshot.standard_rate_atomic:1 snapshot.spend_layers:0 snapshot.emission_skl_per_epoch:0. snapshot.fee_pool_skl_per_epoch:0. snapshot.penalty_skl_per_epoch:0. snapshot.circulating_atomic:0 snapshot.closed_shards:10 snapshot.closed_shards_by_age:10 snapshot.closed_shards_by_age:0 snapshot.closed_shards_by_age:0 snapshot.closures_per_epoch:10.
 mechanics	E/median_window.rs::Multiset::insert	0 +=:1 +=:1
 mechanics	E/median_window.rs::Multiset::remove	-=:1 ==:0 -=:1
 mechanics	E/median_window.rs::RollingMedian::median	0

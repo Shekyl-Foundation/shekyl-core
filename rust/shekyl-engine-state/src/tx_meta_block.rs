@@ -183,7 +183,7 @@ pub enum SetTxNoteOutcome {
 /// The wrapper deliberately does **not** implement [`Clone`] — duplicating
 /// a secret into a second heap cell is a secret-handling anti-pattern. It
 /// also implements a redacted [`fmt::Debug`] so logs and panic messages
-/// never contain the raw scalar.
+/// never contain the seed.
 #[derive(Serialize, Deserialize, PartialEq, Eq)]
 pub struct TxSecretKey(StoredTxKey);
 
@@ -224,12 +224,12 @@ impl fmt::Debug for TxSecretKey {
     }
 }
 
-/// Per-txid secret keys: the single tx secret scalar the wallet generated
-/// when it constructed the transaction.
+/// Per-txid secret keys: the single transaction seed the wallet drew when
+/// it constructed the transaction.
 ///
-/// Shekyl's tx construction uses **one** scalar per transaction for every
-/// output including change (`sign_bridge::sign_tx` mints one
-/// `tx_key_secret` and derives every output from it); Shekyl has no
+/// Shekyl's tx construction uses **one** seed per transaction for every
+/// output including change (`sign_bridge::sign_tx` mints one `TxKey` and
+/// derives every output from it); Shekyl has no
 /// subaddresses, so the wallet2-era per-output `additional` keys are
 /// unrepresentable by design (deleted at `TX_META_BLOCK_VERSION` 2). The
 /// struct wrapper is retained rather than flattened to a bare
@@ -679,7 +679,7 @@ mod tests {
         assert_eq!(usize::from(bytes[0]), shekyl_crypto_pq::tx_key::TX_KEY_LEN);
         let back: TxSecretKey = postcard::from_bytes(&bytes).expect("deserialize");
         assert_eq!(sk, back);
-        let opened = TxKey::open(back.stored()).expect("a stored key opens");
+        let opened = TxKey::open(back.stored());
         assert_eq!(opened.public(), key.public());
     }
 
@@ -695,20 +695,20 @@ mod tests {
         blob.extend_from_slice(&SCALAR);
         let read: TxSecretKey = postcard::from_bytes(&blob).expect("the record reads");
         assert_eq!(postcard::to_allocvec(&read).expect("serialize"), blob);
-        let opened = TxKey::open(read.stored()).expect("the record opens");
+        let opened = TxKey::open(read.stored());
         assert_eq!(opened.public(), TxKey::seeded(SCALAR).public());
     }
 
     #[test]
-    fn a_record_that_is_not_a_canonical_scalar_reads_but_does_not_open() {
-        // A record loads whole; the key it holds is refused where it is used.
+    fn any_thirty_two_bytes_read_and_open() {
+        // A record holds a seed, and any 32 bytes are one. Whether it is a
+        // given transaction's is decided where it is used, against that
+        // transaction's public key.
         let mut blob = vec![32u8];
         blob.extend_from_slice(&[0xFF; 32]);
         let read: TxSecretKey = postcard::from_bytes(&blob).expect("the record reads");
-        assert_eq!(
-            TxKey::open(read.stored()).err(),
-            Some(shekyl_crypto_pq::tx_key::StoredKeyError::NotCanonical)
-        );
+        let opened = TxKey::open(read.stored());
+        assert_eq!(opened.store(), *read.stored());
     }
 
     proptest! {

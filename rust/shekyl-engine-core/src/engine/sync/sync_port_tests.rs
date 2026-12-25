@@ -261,6 +261,39 @@ async fn the_pass_target_is_the_highest_tip_waited_for() {
     assert_eq!(port.take_work().target, Some(ChainCount::from_raw(11)));
 }
 
+/// The driver's later count replaces the one it handed before, shorter
+/// included. A pass after a shrink aims at the chain that exists. A
+/// request's own tip is still the higher of the two. Red edit: keep
+/// `max` in [`SyncPort::advance`](super::SyncPort::advance). The second
+/// take then still aims at 12.
+#[tokio::test]
+async fn a_shorter_advance_replaces_the_drivers_count() {
+    const PEAK: u64 = 12;
+    const SHORTER: u64 = 9;
+    let port = SyncPort::default();
+    port.attach();
+    port.advance(ChainCount::from_raw(PEAK));
+    assert_eq!(port.take_work().target, Some(ChainCount::from_raw(PEAK)));
+    port.advance(ChainCount::from_raw(SHORTER));
+    assert_eq!(
+        port.take_work().target,
+        Some(ChainCount::from_raw(SHORTER)),
+        "the pass aims at the chain the driver just handed over"
+    );
+
+    port.advance(ChainCount::from_raw(SHORTER));
+    let _waiter = tokio::spawn({
+        let port = port.clone();
+        async move { port.request_pass(ChainCount::from_raw(PEAK)).await }
+    });
+    tokio::time::sleep(SETTLE).await;
+    assert_eq!(
+        port.take_work().target,
+        Some(ChainCount::from_raw(PEAK)),
+        "a request waiting for the old peak is not lowered"
+    );
+}
+
 #[tokio::test]
 async fn a_rescan_request_waits_until_the_pass_takes_it() {
     let port = SyncPort::default();

@@ -215,16 +215,18 @@ impl ClaimedChain {
 /// The tree records the hash of each block it ingests, so agreement at a
 /// height means the same block, and by the tree's parent check the same
 /// chain below it. Agreement at the highest height both hold leaves the tree
-/// as it is, including anything it holds above the scan. A disagreement walks
-/// down: through the scan's hashes, then below the scan through the daemon's
-/// blocks, each of which must hash to the parent the block above it names
-/// ([`daemon_parent`]). The first height that agrees is the fork's parent,
-/// and the tree rolls back to it; the ingest loop's backfill then supplies
-/// the blocks from there to the scan's start, each through the tree's parent
-/// check. The walk is bounded by `W`: past it the reconcile refuses with
-/// [`RefreshError::ReorgDeeperThanFinality`] and does not modify the tree,
-/// and that is the only reason it gives that refusal. A tree whose genesis
-/// disagrees inside `W` was built on another chain
+/// as it is, including anything it holds above the scan, unless
+/// `chain_ends_at` is that height: the chain has ended there, so the blocks
+/// above it are ones the daemon no longer serves and the tree drops them.
+/// A disagreement walks down: through the scan's hashes, then below the scan
+/// through the daemon's blocks, each of which must hash to the parent the
+/// block above it names ([`daemon_parent`]). The first height that agrees is
+/// the fork's parent, and the tree rolls back to it; the ingest loop's
+/// backfill then supplies the blocks from there to the scan's start, each
+/// through the tree's parent check. The walk is bounded by `W`: past it the
+/// reconcile refuses with [`RefreshError::ReorgDeeperThanFinality`] and does
+/// not modify the tree, and that is the only reason it gives that refusal.
+/// A tree whose genesis disagrees inside `W` was built on another chain
 /// ([`CurveTreeIngestFault::OtherChain`]).
 ///
 /// A height more than `W` below the tree's tip is final on the tree, which
@@ -235,6 +237,7 @@ async fn reconcile_overlapping_tree<D: DaemonEngine>(
     daemon: &D,
     claimed: &ClaimedChain,
     range_start: BlockHeight,
+    chain_ends_at: Option<BlockHeight>,
 ) -> Result<(), RefreshError> {
     let Some(top) = claimed.top() else {
         return Ok(());
@@ -256,6 +259,15 @@ async fn reconcile_overlapping_tree<D: DaemonEngine>(
     }
     let mut expected = claimed.at(height)?;
     if hashes_agree(curve_tree, height, expected).await? {
+        // The hash at `height` just agreed. A chain that ends here has
+        // nothing above it; the tree's suffix is the blocks the rewind
+        // dropped.
+        if chain_ends_at == Some(height) && tip > height {
+            curve_tree
+                .rollback_to_fork(height)
+                .await
+                .map_err(|e| map_curve_tree_handle_error(&e))?;
+        }
         return Ok(());
     }
     loop {
@@ -384,8 +396,15 @@ pub(super) async fn curve_tree_ingest_scan_result<D: DaemonEngine>(
     // The tree may already hold heights this scan names: after a reorg, a
     // rescan that cleared the ledger, or a tree that is ahead. A height both
     // hold has to be the same block, or the append loop below would treat an
-    // orphaned fork as caught up and leave it in place.
-    reconcile_overlapping_tree(curve_tree, daemon, &claimed, range_start).await?;
+    // orphaned fork as caught up and leave it in place. An empty rewind's
+    // chain ends at the block it keeps: reconcile drops the tree's suffix
+    // there once that block's hash has agreed.
+    let chain_ends_at = if range_start == range_end {
+        rewind_keep
+    } else {
+        None
+    };
+    reconcile_overlapping_tree(curve_tree, daemon, &claimed, range_start, chain_ends_at).await?;
 
     // Ownership: after any rollback, before the first fold (`ownership.rs`).
     // Returned, because what it cost is the only evidence of when it ran.

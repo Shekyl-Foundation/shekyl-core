@@ -3,7 +3,9 @@
 **State of this record: run 2026-12-24 on Linux (both parts, three
 probes), on macOS (both parts, the first probe) and on FreeBSD (the two
 ends alone). No Tor was run on FreeBSD: none is pinned for it and none
-is installed on the host.** These are items of the serve target build's pre-flight
+is installed on the host. FreeBSD through its packaged Tor ran on
+2026-12-25, in
+[`serve_target_freebsd_tor_20261225.md`](serve_target_freebsd_tor_20261225.md).** These are items of the serve target build's pre-flight
 ([`SERVE_TARGET_SOCKET.md`](../design/SERVE_TARGET_SOCKET.md) §10). They
 were not registered before the run: they are design probes with no gate
 of their own, and no constant is derived from them.
@@ -279,9 +281,11 @@ bounded by the sender's buffer.
 - **Tor on FreeBSD:** there is no pinned Tor to run; FreeBSD's Tor is
   its package's (`TOR_BUNDLE_DISTRIBUTION.md` `TB-14`). Whether that Tor
   connects to a Unix-socket target, and what it does on the
-  close, is not known. On FreeBSD the far end of a close with unread
-  bytes reads to a plain end, which is the case Tor handles without
-  loss; a late write fails there as it does on Linux.
+  close, is not known here. On FreeBSD the far end of a close with
+  unread bytes reads to a plain end, which is the case Tor handles
+  without loss; a late write fails there as it does on Linux. It ran
+  2026-12-25 with the packaged tor
+  ([`serve_target_freebsd_tor_20261225.md`](serve_target_freebsd_tor_20261225.md)).
 - **Windows.** The serve target there is TCP loopback
   (`SERVE_TARGET_SOCKET.md` §4.2), and the run is item 8 of
   `REQUESTER_PROGRESS.md`'s pre-flight. The Tor lane

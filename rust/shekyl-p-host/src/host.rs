@@ -134,11 +134,18 @@ impl fmt::Debug for PersonaServing {
 /// is waiting on the store actor cannot delay the reading — windowed with
 /// [`Self::since`], and mapped onto the operator alarm board by
 /// `shekyl-operator-alarm`'s `serve_health` producer — the `TJ-D` operator
-/// surface `ARCHIVAL_SHARD_FETCH.md` `SF-D6` names. A tick in which the key
-/// refused is an alarm; a tick in which only lookups failed is a different
-/// alarm; a tick in which only the listener failed to accept is a third; a
-/// quiet tick clears the row. `refused` is load, not a fault, and is not on
-/// the board.
+/// surface `ARCHIVAL_SHARD_FETCH.md` `SF-D6` names. The producer ranks four
+/// causes, in the order `serve_health` documents: the key refused, lookups
+/// failed, the listener failed to accept, and connections turned away at
+/// the in-flight cap (`refused`). A quiet tick clears the row. `served` and
+/// `not_held` are not causes. Nor are `stall_cuts` and `whole_response_cuts`:
+/// they count requesters, and a probe that stops reading moves them as
+/// surely as a slow circuit. `serve_health::apply` does not read them, so a
+/// tick whose only movement is those two clears. An operator reads them at
+/// the detailed level of the staking service's status read, under the
+/// status grant (`STAKING_SERVICE.md` STS-Q8; Rick, 2026-12-25), and nowhere
+/// else; neither is logged when it moves (invariant 5). That read is the
+/// staking service's, and it is not built yet.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ServeCounters {
     /// Shards served (200 with a countersigned frame).
@@ -161,14 +168,21 @@ pub struct ServeCounters {
     pub late_sign_failures: u64,
     /// Accept-loop errors.
     pub accept_errors: u64,
+    /// Connections the write-stall rule ended: one write found no room
+    /// for `WRITE_STALL_TIMEOUT`. Not an alarm cause.
+    pub stall_cuts: u64,
+    /// Connections the whole-response bound ended: the response write was
+    /// still running when `WRITE_TIMEOUT` elapsed. Never also a stall cut.
+    /// Not an alarm cause.
+    pub whole_response_cuts: u64,
 }
 
 impl ServeCounters {
-    /// One reading of the seven totals through a detached reader.
+    /// One reading of the nine totals through a detached reader.
     ///
     /// The one place the endpoint's getters are gathered into this struct:
     /// [`PersonaServingHost::counters`] reads through it, and so does a
-    /// probe holding only the [`ServeCounterReader`]. The seven loads are
+    /// probe holding only the [`ServeCounterReader`]. The nine loads are
     /// not one atomic snapshot; each total is monotone and the consumer
     /// windows them, so a request landing between two loads moves the
     /// next window rather than this one.
@@ -182,6 +196,8 @@ impl ServeCounters {
             sign_failures: reader.sign_failure_count(),
             late_sign_failures: reader.late_sign_failure_count(),
             accept_errors: reader.accept_error_count(),
+            stall_cuts: reader.stall_cut_count(),
+            whole_response_cuts: reader.whole_response_cut_count(),
         }
     }
 
@@ -205,6 +221,10 @@ impl ServeCounters {
                 .late_sign_failures
                 .saturating_sub(earlier.late_sign_failures),
             accept_errors: self.accept_errors.saturating_sub(earlier.accept_errors),
+            stall_cuts: self.stall_cuts.saturating_sub(earlier.stall_cuts),
+            whole_response_cuts: self
+                .whole_response_cuts
+                .saturating_sub(earlier.whole_response_cuts),
         }
     }
 }
@@ -783,5 +803,65 @@ impl<P: ServeSetPinner> std::fmt::Debug for PersonaServingHost<P> {
         // The serving address is the persona's identity on the wire; it is
         // chain-public, but there is nothing here worth printing by default.
         f.debug_struct("PersonaServingHost").finish_non_exhaustive()
+    }
+}
+
+#[cfg(test)]
+mod counters_tests {
+    use super::ServeCounters;
+
+    /// Every total at its own value, so a field that windows against
+    /// another's earlier reading cannot pass.
+    fn reading(base: u64) -> ServeCounters {
+        ServeCounters {
+            served: base + 1,
+            refused: base + 2,
+            not_held: base + 3,
+            lookup_failures: base + 4,
+            sign_failures: base + 5,
+            late_sign_failures: base + 6,
+            accept_errors: base + 7,
+            stall_cuts: base + 8,
+            whole_response_cuts: base + 9,
+        }
+    }
+
+    /// The movement is each total less its own earlier reading. Red edit:
+    /// window one field against another's, or leave a field at its total.
+    #[test]
+    fn each_total_windows_against_its_own_earlier_reading() {
+        let earlier = reading(0);
+        let now = ServeCounters {
+            served: 101,
+            refused: 202,
+            not_held: 303,
+            lookup_failures: 404,
+            sign_failures: 505,
+            late_sign_failures: 606,
+            accept_errors: 707,
+            stall_cuts: 808,
+            whole_response_cuts: 909,
+        };
+        assert_eq!(
+            now.since(&earlier),
+            ServeCounters {
+                served: 100,
+                refused: 200,
+                not_held: 300,
+                lookup_failures: 400,
+                sign_failures: 500,
+                late_sign_failures: 600,
+                accept_errors: 700,
+                stall_cuts: 800,
+                whole_response_cuts: 900,
+            }
+        );
+    }
+
+    /// A restart inside the window resets the totals; that reads as no
+    /// movement, not as a negative one.
+    #[test]
+    fn a_reset_inside_the_window_is_no_movement() {
+        assert_eq!(reading(0).since(&reading(1_000)), ServeCounters::default());
     }
 }

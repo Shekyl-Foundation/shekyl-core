@@ -835,6 +835,14 @@ its own status.
   next wallet open; a service that is not running is the service
   manager's to show, and the wallet says it cannot reach it. Nothing is
   pushed to a closed wallet.
+
+  **RULED (Rick, 2026-12-25), added:** the serving endpoint's two cut
+  totals, the connections its stall rule has ended and those its
+  whole-response bound has ended (`shekyl-p-serve`,
+  `REQUESTER_PROGRESS.md` §3.6), are shown at the detailed level of the
+  status read, under the status grant, and nowhere else. They are never
+  logged when they move (invariant 5). The endpoint counts them now; the
+  status read that shows them is built with the service.
 - **STS-Q9 — RULED 2026-12-23 — the shard store, the gather and the
   plan.**
 
@@ -1052,9 +1060,10 @@ first:
   the gap where it matters: a claim on an exit output must also sign
   under a claim key, and the service never holds one. It closes nothing
   for a live v3 spend, which the exit keys' spend key guards as before.
-- `OKC-Q2`: a transaction key is built from a 32-byte seed. What the
-  wallet hands the service for the release is that key's stored form,
-  whatever it holds.
+- `OKC-Q2`: a transaction key is built from a 32-byte seed, a persona's
+  release included: its seed is the slot's
+  `shekyl-archival-p-release-tx-seed-v1` output. What the wallet hands
+  the service for the release is that seed, the key's stored form.
 
 **What the hash does not close**, read while slice 1 was built:
 
@@ -1096,9 +1105,6 @@ first:
   wrong record spends today and fails its claim after a break. Accepted
   (Rick, 2026-12-24).
 
-The hash's vectors move once more, when a transaction key becomes a
-32-byte seed (`OKC-Q2`).
-
 ## 8. Build order — PROPOSED, not ruled
 
 Slices in order, each bundled by what validates it (rule 119). Slice 1
@@ -1116,7 +1122,7 @@ first three, which touch none of the wallet's owners.
 | 7. The wallet's side | The handoff and its record, the signed stop, the funding from the service's shard list, the check of the posted hash, the exit-key scan and the drain from the exit keys. In the same change, the wallet's own staking paths, its unit and its two options go, and so does the wallet's Tor manager: it existed so that the wallet could serve shards, and it moves to the service (Rick, 2026-12-23) | The wallet's suite; the local walk end to end with no state made by hand |
 | 8. Reading staking state | `staking_info` and the alarms over the channel, for the CLI and, in a paired change, the graphical wallet | The wallet RPC contract's tests; the graphical wallet's |
 | 9. One persona, one service | STS-Q10's three checks, and the restores of §4.9 | A second service and a cloned one on the testnet |
-| 10. The testnet walk | Stake, serve, claim, unstake, release and drain on the real system, on each platform | The alpha.14 pre-cut walk |
+| 10. The testnet walk | Stake, serve, claim, unstake, release and drain on the real system, on each platform | The market walk on the alpha.14 testnet after the cut |
 
 Slices 6 and 7 build apart and run only together: `dev` builds after
 each and stakes again after the second.

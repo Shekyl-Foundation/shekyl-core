@@ -237,6 +237,10 @@ period. The `selection` class covers the production weight and gap, the
 two visibility controls and the one-idle-bond probe. The shortfall
 comparison follows the flat three-holder ruling. The `assessment`
 years 1, 10 and 30 and the first observed crossing select comparisons.
+[Placement filters](ECONOMICS_SIM_PRODUCTION_REBASE.md#548-selecting-placement-work)
+use year 1 as the start of the existing assessment horizon. A year
+sample omits first crossings and the comparisons they trigger. Role
+selection alone preserves the full horizon for the selected roles.
 No placement count feeds the purse. Neither budget target is set.
 
 ## December 19 inventory (historical)

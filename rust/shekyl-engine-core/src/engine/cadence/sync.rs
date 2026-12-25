@@ -30,15 +30,15 @@
 
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use shekyl_engine_file::WalletFile;
 use shekyl_operator_alarm::WatchedRows;
-use shekyl_types::ChainCount;
+use shekyl_types::{BlockHash, ChainCount};
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
-use super::{CadenceLeg, WeakEngine};
+use super::{CadenceLeg, ObservedTop, WeakEngine};
 use crate::engine::error::RefreshError;
 use crate::engine::refresh::{ChunkSave, RefreshOptions, RefreshSummary, ScannedChunk};
 use crate::engine::scan_floor::ScanStartFloorProvider;
@@ -49,12 +49,42 @@ use crate::engine::sync::{
 use crate::engine::traits::{DaemonEngine, EconomicsEngine, PendingTxEngine, RefreshEngine};
 use crate::engine::{Engine, LedgerHandle};
 
-/// The sync leg: the port it serves, and its runner.
+/// The ledger's stamp: the count of blocks it has scanned and the hash it
+/// recorded for the last of them.
+type LedgerStamp = (ChainCount, Option<BlockHash>);
+
+/// Reads the ledger's stamp, or `None` when the wallet has closed or has
+/// scanned nothing.
+type StampRead =
+    Arc<dyn Fn() -> Pin<Box<dyn Future<Output = Option<LedgerStamp>> + Send>> + Send + Sync>;
+
+/// The sync leg: the port it serves, its runner, and the read of the
+/// ledger's stamp it checks a synchronized daemon's top against.
 pub(crate) struct SyncLeg {
     port: SyncPort,
     stop: CancellationToken,
     /// `None` once a finished runner has been taken by `fire`.
     runner: Option<JoinHandle<()>>,
+    stamp: StampRead,
+}
+
+/// Whether a ledger stamped `stamp` is off a synchronized daemon's `top`
+/// (rule 48): ahead of it, or at its count with another block at the top.
+///
+/// A ledger behind the top is not off it. The driver replaces its accepted
+/// count when a synchronized poll is shorter (`step_accepted_count`), so
+/// the next taller count is an advance and that advance scans the rest.
+/// A ledger with nothing scanned has no stamp, and a daemon with no blocks
+/// has no top to follow.
+pub(crate) fn ledger_off_the_top(stamp: Option<LedgerStamp>, top: ObservedTop) -> bool {
+    let Some((count, hash)) = stamp else {
+        return false;
+    };
+    let daemon = ChainCount::from_raw(top.count);
+    if daemon == ChainCount::ZERO {
+        return false;
+    }
+    count > daemon || (count == daemon && hash != Some(top.top_hash))
 }
 
 impl SyncLeg {
@@ -73,11 +103,24 @@ impl SyncLeg {
     {
         port.attach();
         let stop = CancellationToken::new();
+        let reader = Weak::clone(&engine);
+        let stamp: StampRead = Arc::new(move || {
+            let engine = Weak::clone(&reader);
+            Box::pin(async move {
+                // The engine is let go before the ledger owner is asked:
+                // nothing holds the engine across an await.
+                let ledger = engine.upgrade()?.read().await.ledger.clone();
+                let snapshot = ledger.snapshot().await.ok()?;
+                let synced = snapshot.synced_height?;
+                Some((scanned_count(Some(synced)), snapshot.block_hash_at(synced)))
+            })
+        });
         let runner = tokio::spawn(run(engine, port.clone(), stop.clone()));
         Self {
             port,
             stop,
             runner: Some(runner),
+            stamp,
         }
     }
 }
@@ -89,6 +132,26 @@ impl CadenceLeg for SyncLeg {
 
     fn park_conditions(&self) -> WatchedRows {
         WatchedRows::NONE
+    }
+
+    /// The ledger's stamp is read at every such poll, in memory, and a pass
+    /// is asked for only while the ledger is off the top
+    /// ([`ledger_off_the_top`]). The pass reads the daemon's top again, from
+    /// a synchronized reply, and rewinds to the fork. A pass that declines
+    /// (the daemon stopped being synchronized, or moved between its reply
+    /// and the block read) leaves the ledger off the top, so the next poll
+    /// asks again.
+    fn follow_top(
+        &mut self,
+        top: ObservedTop,
+    ) -> Option<Pin<Box<dyn Future<Output = ()> + Send + 'static>>> {
+        let stamp = Arc::clone(&self.stamp);
+        let port = self.port.clone();
+        Some(Box::pin(async move {
+            if ledger_off_the_top(stamp().await, top) {
+                port.advance(ChainCount::from_raw(top.count));
+            }
+        }))
     }
 
     fn fire(&mut self, tip: u64) -> Pin<Box<dyn Future<Output = ()> + Send + 'static>> {
@@ -113,7 +176,9 @@ impl CadenceLeg for SyncLeg {
     }
 
     fn teardown(self: Box<Self>) -> Pin<Box<dyn Future<Output = ()> + Send + 'static>> {
-        let Self { port, stop, runner } = *self;
+        let Self {
+            port, stop, runner, ..
+        } = *self;
         Box::pin(async move {
             stop.cancel();
             if let Some(runner) = runner {

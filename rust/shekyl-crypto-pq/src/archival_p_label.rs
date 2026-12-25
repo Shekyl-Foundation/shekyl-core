@@ -249,10 +249,10 @@ archival_p_labels! {
     /// keygen seed).
     seed ARCHIVAL_P_CONTROL_ML_DSA_INFO = b"shekyl-archival-p-control-ml-dsa-65-v1";
 
-    /// HKDF info-label for the seed of a slot's **release transaction key**
-    /// (`L=64`, wide-reduced by [`crate::TxKey::from_release_seed`]):
-    /// `STAKING_SERVICE.md` STS-F19.
-    wide ARCHIVAL_P_RELEASE_TX_KEY_INFO = b"shekyl-archival-p-release-tx-key-v1";
+    /// HKDF info-label for the seed of a slot's **release transaction**
+    /// (`L=32`, a transaction seed that [`crate::TxKey::from_release_seed`]
+    /// splits as every transaction's is): `STAKING_SERVICE.md` STS-F19.
+    seed ARCHIVAL_P_RELEASE_TX_SEED_INFO = b"shekyl-archival-p-release-tx-seed-v1";
 }
 
 /// Labels the persona path must not reuse: the principal spend, view and KEM

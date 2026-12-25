@@ -5099,23 +5099,25 @@ components:
     #   adversary: proof-string holder (intended verifier, or anyone a
     #   verifier leaks/sells the string to; strings cannot be revoked)
     #
-    #   OUTBOUND tx proof — carries tx_key_secret in plaintext
-    #     (tx_proof.rs header: version ‖ tx_key_secret[32] ‖ sig ‖ count).
+    #   OUTBOUND tx proof — carries the transaction's seed in plaintext
+    #     (tx_proof.rs header: version ‖ tx_seed[32] ‖ sig ‖ count).
     #     Holder re-derives the combined shared secret for EVERY output
     #     of that tx: decrypts all amounts and can test any candidate
     #     address for recipiency. Disclosure is tx-wide, not bound to
     #     the address in the proof. Sharing an outbound proof = sharing
     #     the tx key, in signed form.
-    #     WHY the scalar is revealed at all (forcing constraint — do
+    #     WHY the seed is revealed at all (forcing constraint — do
     #     not "fix" this into a DLEQ): Monero's OutProofV2 reveals
     #     per-output shared-secret points under DLEQ, never the
     #     scalar. Shekyl cannot — the verifier must re-derive the
     #     HYBRID combined secret, and there is no DLEQ over the
     #     ML-KEM half: deterministic re-encapsulation needs the
-    #     encapsulation coins, which derive from tx_key_secret
+    #     encapsulation coins, which derive from the seed's KEM root
     #     (crypto-pq output.rs rederive_combined_ss: per-output seed
-    #     = derive_kem_seed(tx_key_secret, …); bytes 32..64 feed
-    #     encaps_from_seed). An X25519-half-only DLEQ would silently
+    #     = derive_kem_seed(kem_root, …); bytes 32..64 feed
+    #     encaps_from_seed). The verifier ties the seed to the
+    #     transaction by deriving r from it and comparing r·G with
+    #     the transaction's public key. An X25519-half-only DLEQ would silently
     #     degrade outbound verification to classical-only, breaking
     #     the hybrid posture (00-mission priority 1). The tradeoff is
     #     deliberate: tx-wide disclosure bought PQ-complete

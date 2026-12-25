@@ -12,15 +12,16 @@
 //! same `LABEL ‖ 0x00 ‖ p_slot` info as the persona, through labels of
 //! [`super::ARCHIVAL_P_LABELS`].
 
-use curve25519_dalek::scalar::Scalar;
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 use super::{
     build_hybrid, p_expand_32, p_expand_64, payment_keys_from, PaymentKeys,
     ARCHIVAL_P_CONTROL_ED_INFO, ARCHIVAL_P_CONTROL_ML_DSA_INFO, ARCHIVAL_P_EXIT_KEM_INFO,
-    ARCHIVAL_P_EXIT_SPEND_INFO, ARCHIVAL_P_EXIT_VIEW_INFO, ARCHIVAL_P_RELEASE_TX_KEY_INFO,
+    ARCHIVAL_P_EXIT_SPEND_INFO, ARCHIVAL_P_EXIT_VIEW_INFO, ARCHIVAL_P_RELEASE_TX_SEED_INFO,
+    SEED_LABEL_BYTES,
 };
-use crate::account::{wide_reduce_to_scalar, Network, MASTER_SEED_BYTES};
+use crate::account::{Network, MASTER_SEED_BYTES};
+
 use crate::kem::ML_KEM_768_EK_LEN;
 use crate::keys::{MlKem768DecapKey, SpendPublicKey, SpendSecret, ViewPublicKey, ViewSecret};
 use crate::signature::{HybridPublicKey, HybridSecretKey};
@@ -237,21 +238,22 @@ pub fn derive_control_key(
     Ok((ControlPublicKey(public), ControlSecretKey(secret)))
 }
 
-/// The seed of a slot's **release transaction key** (`STAKING_SERVICE.md`
-/// STS-F19): 64 bytes under their own label. The release's two output keys
+/// The seed of a slot's **release transaction** (`STAKING_SERVICE.md`
+/// STS-F19): 32 bytes under their own label, a transaction seed like any
+/// other, which [`crate::TxKey::from_release_seed`] splits into the scalar
+/// and the KEM root. The release's two output keys
 /// follow from its transaction key, and the bond post registers them, so the
 /// key has to be one any restore can rebuild.
 ///
 /// [`crate::TxKey::from_release_seed`] is the one place it becomes a key.
 /// Wiped on drop, never cloned, never printed; no accessor returns its bytes.
-pub struct ReleaseTxKeySeed(Zeroizing<[u8; 64]>);
+pub struct ReleaseTxKeySeed(Zeroizing<[u8; SEED_LABEL_BYTES]>);
 
 impl ReleaseTxKeySeed {
-    /// The transaction key's scalar: the 64 bytes reduced mod ℓ, so the
-    /// scalar is uniform and canonical. For
-    /// [`crate::TxKey::from_release_seed`] alone.
-    pub(crate) fn tx_key_scalar(&self) -> Zeroizing<Scalar> {
-        Zeroizing::new(wide_reduce_to_scalar(&self.0))
+    /// The transaction's seed. For [`crate::TxKey::from_release_seed`]
+    /// alone.
+    pub(crate) fn tx_seed(&self) -> &[u8; SEED_LABEL_BYTES] {
+        &self.0
     }
 }
 
@@ -268,10 +270,10 @@ pub fn derive_release_tx_key_seed(
     net: Network,
     p_slot: u32,
 ) -> ReleaseTxKeySeed {
-    ReleaseTxKeySeed(p_expand_64(
+    ReleaseTxKeySeed(p_expand_32(
         master_seed,
         net,
-        ARCHIVAL_P_RELEASE_TX_KEY_INFO,
+        ARCHIVAL_P_RELEASE_TX_SEED_INFO,
         p_slot,
     ))
 }
