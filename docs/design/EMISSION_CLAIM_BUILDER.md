@@ -875,7 +875,9 @@ Three confirmed correctness defects fixed, plus the cleanup set:
    assert keeps the budget above the vin's fixed cryptographic legs.
 2. **Verify step 2's join bound applied at derivation.** The
    derivation never read the record's `E_join`; a retire-then-rejoin
-   record (join newer than the frozen rows') admitted a pre-join epoch
+   record (*2026-12-24: no such record exists, a persona id joins once;
+   the skip is a source holding an epoch at or before the join*) (join
+   newer than the frozen rows') admitted a pre-join epoch
    and wedged the whole batch behind the cause-blind `SelfCheckFailed`
    until the offender aged out of the window. Fixed by extracting the
    predicate (`epoch_is_before_join`, called by the verify body and the
