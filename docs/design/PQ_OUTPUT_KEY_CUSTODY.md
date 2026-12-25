@@ -1,7 +1,8 @@
 # Post-quantum output keys: who else can derive them
 
 **Status:** OPEN — Round 0 **RULED by Rick, 2026-12-23** (§9); Round 1
-posed 2026-12-25 (§12), one question open (`OKC-Q3`). `OKC-Q1`: direction (a), with the record binding the amount
+posed 2026-12-25 (§12) and **RULED by Rick the same day**: `OKC-Q3`
+(i), and the sweep's timing changed (§12.5). `OKC-Q1`: direction (a), with the record binding the amount
 and the anchor committing to two dedicated claim keys. `OKC-Q2`: yes,
 and built: a transaction draws a seed, and the encapsulation no longer
 takes the transaction key's scalar (§8.4), which closes `OKC-F5`.
@@ -710,10 +711,12 @@ literature rows marked *snippet*, which were not opened.
 
 ## 12. Round 1 — direction (a) written out
 
-Posed 2026-12-25. Every code anchor below was read at `dev`
+Posed 2026-12-25 and ruled by Rick the same day: `OKC-Q3` (i); a
+multisig member's claim secret is stored as a 32-byte seed (§12.8);
+the sweep waits a random delay, not the next open (§12.5); every other
+decision stands as written. Every code anchor below was read at `dev`
 `5b20beb197`. Round 1 adds decisions, `OKC-D1…OKC-Dn`, and two
-findings. Each decision states the reason that settles it; the one
-question left for Rick is `OKC-Q3`.
+findings.
 
 What other work has already settled, and this round does not reopen:
 
@@ -787,7 +790,7 @@ Pinned here; registered with the code that uses them (rule 30).
   64-byte ones (`rust/shekyl-crypto-pq/src/archival_p_label.rs:33-36`).
   It is the message-signing key's one-expand layout, per slot.
 
-### 12.3 `OKC-D3` — the multisig group anchor, and `OKC-Q3`
+### 12.3 `OKC-D3` — the multisig group anchor, and `OKC-Q3` (RULED 2026-12-25: the member generates its claim keys)
 
     group_anchor = cSHAKE256("shekyl/multisig-claim-anchor-v1",
                              B_group ‖ Y_group ‖ m ‖ n ‖ a_1 ‖ … ‖ a_n)
@@ -828,9 +831,12 @@ dealer can still claim every output, since it holds every claim key.
 Under (i) it cannot sign a single claim, and the anchor removes the
 dealer's power at the switch: the one party besides the payer that
 this mechanism can exclude. (ii) makes the multisig anchor guard only
-against payers. **Recommendation: (i).** Its cost is one message per
-member in a ceremony that already runs out of band, and one field in
-the member file.
+against payers. Its cost is one message per member in a ceremony that
+already runs out of band, and one field in the member file.
+
+**Ruled (Rick, 2026-12-25): (i).** The member generates its claim keys
+and sends the dealer only its anchor. §12.8 says how the member keeps
+them.
 
 ### 12.4 `OKC-D4` — the persona's and the exit keys' anchors
 
@@ -886,18 +892,37 @@ replaces `record_differs`, a ledger-block bump of its own.
 
 **The balance counts it.** It is spendable, and it is the user's.
 
-**When it moves.** Coin selection takes it first, so the user's next
-ordinary send moves it at no extra cost. An output still held at an
-attended open, once it is spendable, is swept in one transaction with
-every other such output to a new output of the same key set, at the
-standard fee tier. For exit outputs the drain to the Principal (#2060)
-already is that sweep, and needs nothing more. A multisig group cannot
+**When it moves** (ruled 2026-12-25). Coin selection takes it first,
+so the user's next ordinary send moves it at no extra cost. Otherwise
+it waits for a sweep that is not tied to the wallet's open:
+
+- When the output becomes spendable, the wallet draws a delay uniformly
+  from `0` to `W` blocks, with the unbiased draw the staking entry
+  already uses (`rust/shekyl-standoff/src/draw.rs`, `bounded_uniform`),
+  and records the height the delay ends at.
+- **`W` is 5,040 blocks, seven days** at the 120-second target. A
+  claim cannot exist before V4, so no safety bound asks for a short
+  window. Seven days lets a wallet that runs all the time, such as a
+  service's or a node operator's, move the output within a week, and
+  puts the sweep's moment a uniformly random distance from the
+  receipt. It is a wallet-side constant, not consensus.
+- When the chain reaches that height and the wallet is open, it sweeps.
+  If the wallet was closed at that height, it does **not** sweep at the
+  open: it draws a new delay over the same window from the height it
+  opens at. A wallet open less often than that may carry the output
+  until its next ordinary send, which the warning says.
+- A sweep takes every such output of the key set held at that moment,
+  in one transaction to a new output of the same key set, at the
+  standard fee tier.
+
+For exit outputs the drain to the Principal (#2060) already is that
+sweep, and needs nothing more. A multisig group cannot
 sweep without a ceremony, so its wallet shows the warning until the
 group's next spend; an intent that spends such an output is valid, and
 the wallet proposes it first.
 
 **What it costs.** One standard-tier transaction's fee, shared by every
-output it sweeps. An output worth less than the fee its input adds is
+output it sweeps (one fee, and an input's share for each further output). An output worth less than the fee its input adds is
 not swept: it stays counted, and goes in a send when coin selection
 takes it.
 
@@ -905,9 +930,9 @@ takes it.
 
 > A payment you received was built incorrectly by its sender. It is in
 > your balance and you can spend it. Your wallet will move it to itself
-> the next time it sends, or the next time it opens, so that it stays
-> fully yours if the network's signature rules change. Moving it costs
-> one network fee.
+> the next time it sends, or on its own within about a week while it is
+> running, so that it stays fully yours if the network's signature
+> rules change. Moving it costs one network fee.
 
 **Wargame.**
 
@@ -915,15 +940,36 @@ takes it.
 | --- | --- | --- |
 | A sender who wants the recipient to pay fees | Sends many small outputs with wrong records | Below the fee an input adds, nothing: they are not swept. Above it, one shared fee per sweep, while every output cost the sender its own amount and fee |
 | A sender who wants a claim on the output after a break | Writes its own anchor into the record | Nothing: the output is moved to one whose record the wallet built before any claim exists |
-| An observer | Watches for a sweep after a receipt | A transaction from someone at a time near a receipt; FCMP++ hides which output it spends |
+| A sender who wants to know when the wallet runs | Sends one small output with a wrong record, and watches for its spend: the sender holds the shared secret and recognises the spend ([`FCMP_SPEND_LINKABILITY.md`](FCMP_SPEND_LINKABILITY.md) §13) | Swept at the next open, it would learn when the wallet opened, again for every output it sends. With the drawn delay it learns one moment at which the wallet was running, up to seven days after the output became spendable, and never the open itself. Repeated, that samples the hours a wallet runs; a wallet that runs all the time shows nothing it does not already show |
+| The same sender, through coin selection | The same probe, waiting for the next ordinary send to spend it first | When the wallet next sent. Any sender learns when its own output is spent (§13); spending this one first makes that the next send. The cost of the probe is one small output and its fee each time |
+| An observer | Watches for a sweep after a receipt | A transaction from someone at a uniformly random distance from a receipt; FCMP++ hides which output it spends |
+
+**What one combined sweep shows each sender.** Each sender recognises
+only its own output among the sweep's inputs; FCMP++ hides which leaves
+the others spend. So a sender learns the number of other inputs: that
+the wallet held that many other outputs with wrong records, unspent
+until then. Two senders who compare notes learn that both their outputs
+were swept together, which says nothing they did not know: they paid
+the same address, and one account has one address. A sweep is per key
+set, so the Principal's and a slot's outputs never share one.
+
+**Separate sweeps, one per sender's transaction, are not worth their
+fees.** They would hide only that count. Each would cost a full
+transaction's fee where a shared sweep costs one fee and an input's
+share for each further output, so a sender wanting to make the wallet
+pay would get one full fee for each small output it sends, at the same
+price to itself. And each sweep is a separate moment at which the
+wallet was running, so every sender gets its own sample instead of
+sharing one.
 
 **Not §8.3.** §8.3 rejected moving every received output: a
 transaction per receipt, its timing tied to the receipt, and nothing
 for a closed wallet. This moves only an output whose record is wrong,
 which an honest sender never makes, and it is the only way to replace a
-record the recipient cannot correct otherwise. The closed-wallet gap is
-the same: the output moves when the wallet next opens, and a claim does
-not exist before V4.
+record the recipient cannot correct otherwise. Its timing is drawn, not
+tied to the receipt or the open. The closed-wallet gap is the same: the
+output moves while the wallet runs, and a claim does not exist before
+V4.
 
 ### 12.6 `OKC-D6` — the proof verifiers read the `0x07` entry (`OKC-F8`)
 
@@ -999,10 +1045,20 @@ is checked against the pinned `B_group`. Genesis needs no record field for this 
 
 ### 12.8 `OKC-D8` — claim keys in memory and at rest
 
-- **At rest: no claim secret is stored.** Every claim key the wallet
-  holds is a function of the master seed: the account's, and each
-  slot's two pairs. A multisig member's, under `OKC-Q3` (i), sits in its
-  member file, which the wallet encrypts at rest as every key file.
+- **At rest: no claim secret is stored**, but for one exception. Every
+  claim key a wallet holds is a function of the master seed: the
+  account's, and each slot's two pairs.
+- **The exception: a multisig member's claim keys** (ruled 2026-12-25).
+  Under `OKC-Q3` (i) the member generates them, and a member file is
+  not derived from a seed. The member draws a 32-byte claim seed from
+  the system's random source and stores that seed in its member file,
+  not the expanded keys. The keys expand from it with the account's two
+  `info` strings (§12.2) under the network's master-derive salt, the
+  seed as input keying material, so a member's keys come from the same
+  derivation as an account's with a different input. The file is
+  encrypted at rest as every key file. **Losing the file loses the
+  claim, as it loses the share**: neither comes back from a seed
+  ([`PQC_MULTISIG.md`](../PQC_MULTISIG.md) §6.6).
 - **v3 needs only the public keys,** for the anchors. The secret halves
   exist only inside the key generation, in `Zeroizing` buffers, on the
   key owner's thread (`OW-R5`: secret steps stay in `KeyActor`), and are
@@ -1041,10 +1097,10 @@ the amount.
 | Surface | Change |
 | --- | --- |
 | Address and multisig address | One 32-byte field each, in place (§12.1) |
-| Group descriptor, member file | The members' anchors; the member's claim keys (§12.3) |
+| Group descriptor, member file | The members' anchors; the member's 32-byte claim seed (§12.3, §12.8) |
 | Record | `-v2`, binding the anchor and the amount (§12.2) |
 | Scanner and ledger | The record-only outcome, a new persisted reason with its bump (§12.5) |
-| Send path | Coin selection takes such outputs first; the sweep at open (§12.5) |
+| Send path | Coin selection takes such outputs first; the sweep after a drawn delay (§12.5) |
 | Proof verifiers | Read the `0x07` entry (§12.6) |
 | Persona keys | Two anchors per slot (§12.4) |
 | Vectors | Leaf commitment, scan, address, message signing, multisig address, the archival derivations |
@@ -1055,5 +1111,5 @@ the amount.
 | Where | What it owes | In this change |
 | --- | --- | --- |
 | `docs/FOLLOWUPS.md`, V4 | A claim reveals the shared secret and `x`, and the verifier computes the key image (§12.7) | Yes |
-| [`PQC_MULTISIG.md`](../PQC_MULTISIG.md) §5.4, §6.6 | The member's claim keys and the group anchor, once `OKC-Q3` is ruled | After the ruling, with the build |
+| [`PQC_MULTISIG.md`](../PQC_MULTISIG.md) §5.4, §6.6 | The member's claim seed, its anchor sent to the dealer, and the group anchor (`OKC-Q3` ruled 2026-12-25) | With the build, which adds the member file's field |
 | [`WALLET_MESSAGE_SIGNING.md`](WALLET_MESSAGE_SIGNING.md) | "The wallet holds no wallet-level ML-DSA identity" | With the build, when the claim keys exist |
