@@ -79,12 +79,9 @@ fn recheck_end<T>(opened: Result<T, ChannelFault>) -> Result<T, ChannelFault> {
 
 /// How long a pool's extra session may sit idle before the pool closes it.
 ///
-/// **Assumption** (Rick, 2026-11-15). Basis: a session costs each side
-/// about 2.42 ms of CPU to open on the floor device (RT-P6), so an extra
-/// closed after 30 s of quiet and opened again costs the daemon at most
-/// 2.42 ms per 30 s, 0.0081 % of one core, for each extra. RT-P10's
-/// churn series (2026-12-24) saw the extras close on their own idle and
-/// cost 0.0097 % of a core to open again, against a line of 1 %. The
+/// **Assumption** (Rick, 2026-11-15). Reopening an extra costs the daemon
+/// one handshake (`shekyl_rpc_channel::budget::HANDSHAKE_DAEMON_CPU_NANOS`).
+/// RT-P10's churn series passed on this idle (`RPC_CHANNEL.md` §8). The
 /// kept session idles at the record stream's own limit
 /// (`shekyl_rpc_stream::RECORD_IDLE`), as the daemon's side does.
 pub const EXTRA_SESSION_IDLE: Duration = Duration::from_secs(30);
