@@ -344,11 +344,11 @@ pub enum EpochSkip {
     AlreadyClaimed,
     /// `E ≤ E_join`: the epoch predates (or equals) the **record's**
     /// market entry — verify step 2's `E ≥ E_join + 1` bound
-    /// ([`epoch_is_before_join`]; verify: `EpochBeforeJoin`). Reachable
-    /// when the record's join epoch is newer than a frozen row's
-    /// (retire-then-rejoin: the rejoin re-derives `E_join` from the
-    /// rejoin height, while `E`'s frozen close rows still credit the old
-    /// bond row).
+    /// ([`epoch_is_before_join`]; verify: `EpochBeforeJoin`). Reached
+    /// when the source holds an epoch at or before the record's join.
+    /// The join epoch is written once: a persona joins once (CEN-J14
+    /// over SI-19), so the bound never moves for a record, and no
+    /// second join re-derives it.
     BeforeJoin,
     /// Settled by the connect window but not yet finalized for
     /// next-block inclusion: `chain_height ≤ h_close(E)` — verify's
@@ -486,9 +486,9 @@ pub fn derive_claimable_epochs(
         }
         // Verify step 2's join bound, against the *record's* join epoch —
         // the same predicate the verify body calls. The frozen rows'
-        // membership masks are not enough: a retire-then-rejoin record
-        // carries a newer `E_join` than the rows that credited `E`, and
-        // without this skip the builder would assemble a vin its own
+        // membership masks are not the bound the chain applies: verify
+        // reads the record's `E_join`, and without this skip a source
+        // holding an epoch at or before it would assemble a vin its own
         // self-check — and the chain — refuses (`EpochBeforeJoin`).
         if epoch_is_before_join(epoch, bond.join_settlement_epoch) {
             skipped.push((epoch, EpochSkip::BeforeJoin));
