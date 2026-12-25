@@ -155,6 +155,7 @@ mod tests {
             sign_failures: sign,
             late_sign_failures: late,
             accept_errors: 0,
+            stall_cuts: 0,
         }
     }
 

@@ -138,7 +138,9 @@ impl fmt::Debug for PersonaServing {
 /// refused is an alarm; a tick in which only lookups failed is a different
 /// alarm; a tick in which only the listener failed to accept is a third; a
 /// quiet tick clears the row. `refused` is load, not a fault, and is not on
-/// the board.
+/// the board. Nor is `stall_cuts`: it counts requesters, not a fault of
+/// this persona's, and a probe that stops reading moves it as surely as a
+/// slow circuit.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ServeCounters {
     /// Shards served (200 with a countersigned frame).
@@ -161,14 +163,17 @@ pub struct ServeCounters {
     pub late_sign_failures: u64,
     /// Accept-loop errors.
     pub accept_errors: u64,
+    /// Connections ended by the write-stall rule: requesters cut for
+    /// reading too slowly, as the kernel's report of room measures it.
+    pub stall_cuts: u64,
 }
 
 impl ServeCounters {
-    /// One reading of the seven totals through a detached reader.
+    /// One reading of the eight totals through a detached reader.
     ///
     /// The one place the endpoint's getters are gathered into this struct:
     /// [`PersonaServingHost::counters`] reads through it, and so does a
-    /// probe holding only the [`ServeCounterReader`]. The seven loads are
+    /// probe holding only the [`ServeCounterReader`]. The eight loads are
     /// not one atomic snapshot; each total is monotone and the consumer
     /// windows them, so a request landing between two loads moves the
     /// next window rather than this one.
@@ -182,6 +187,7 @@ impl ServeCounters {
             sign_failures: reader.sign_failure_count(),
             late_sign_failures: reader.late_sign_failure_count(),
             accept_errors: reader.accept_error_count(),
+            stall_cuts: reader.stall_cut_count(),
         }
     }
 
@@ -205,6 +211,7 @@ impl ServeCounters {
                 .late_sign_failures
                 .saturating_sub(earlier.late_sign_failures),
             accept_errors: self.accept_errors.saturating_sub(earlier.accept_errors),
+            stall_cuts: self.stall_cuts.saturating_sub(earlier.stall_cuts),
         }
     }
 }
@@ -783,5 +790,62 @@ impl<P: ServeSetPinner> std::fmt::Debug for PersonaServingHost<P> {
         // The serving address is the persona's identity on the wire; it is
         // chain-public, but there is nothing here worth printing by default.
         f.debug_struct("PersonaServingHost").finish_non_exhaustive()
+    }
+}
+
+#[cfg(test)]
+mod counters_tests {
+    use super::ServeCounters;
+
+    /// Every total at its own value, so a field that windows against
+    /// another's earlier reading cannot pass.
+    fn reading(base: u64) -> ServeCounters {
+        ServeCounters {
+            served: base + 1,
+            refused: base + 2,
+            not_held: base + 3,
+            lookup_failures: base + 4,
+            sign_failures: base + 5,
+            late_sign_failures: base + 6,
+            accept_errors: base + 7,
+            stall_cuts: base + 8,
+        }
+    }
+
+    /// The movement is each total less its own earlier reading. Red edit:
+    /// window one field against another's, or leave a field at its total.
+    #[test]
+    fn each_total_windows_against_its_own_earlier_reading() {
+        let earlier = reading(0);
+        let now = ServeCounters {
+            served: 101,
+            refused: 202,
+            not_held: 303,
+            lookup_failures: 404,
+            sign_failures: 505,
+            late_sign_failures: 606,
+            accept_errors: 707,
+            stall_cuts: 808,
+        };
+        assert_eq!(
+            now.since(&earlier),
+            ServeCounters {
+                served: 100,
+                refused: 200,
+                not_held: 300,
+                lookup_failures: 400,
+                sign_failures: 500,
+                late_sign_failures: 600,
+                accept_errors: 700,
+                stall_cuts: 800,
+            }
+        );
+    }
+
+    /// A restart inside the window resets the totals; that reads as no
+    /// movement, not as a negative one.
+    #[test]
+    fn a_reset_inside_the_window_is_no_movement() {
+        assert_eq!(reading(0).since(&reading(1_000)), ServeCounters::default());
     }
 }
