@@ -19,7 +19,7 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use shekyl_tor_control_client::binary::{SystemTor, TorDisposition, TorVersion, VerifiedTorBinary};
+use shekyl_tor_control_client::binary::{TorDisposition, VerifiedTorBinary};
 use shekyl_tor_control_client::supervisor::{
     Action, Core, Input, OnionPath, PathReading, Policy, Report, RunState, SayAsk, Shown,
 };
@@ -30,7 +30,7 @@ use super::coupled::{Coupled, Seen};
 use super::facts::{OwnTx, Syncing, TorQuiet};
 use super::{
     fixes, own_tx, Connectors, DialTally, NodeEffect, NodeFact, NodeLayer, OriginVerdict, Sessions,
-    TorCensus, TorSetting,
+    TorCensus, TorSetting, TorSource,
 };
 
 const SECOND: u64 = 1_000_000_000;
@@ -994,8 +994,8 @@ fn the_node_offers_the_install_fixes_the_core_offered() {
         ),
         (|| Input::ProcessEnded { exit_code: None }, "a death"),
     ];
-    // This build's own restore fix: a system Tor's package (FreeBSD,
-    // TB-14), else the bundled Tor.
+    // This build's own restore fix, read from the disposition. The node's
+    // `TorSource` is what must agree with it.
     let restore = match shekyl_tor_control_client::binary::CURRENT_DISPOSITION {
         TorDisposition::System(_) => Fix::SystemPackage,
         TorDisposition::Pinned(_) | TorDisposition::Unavailable { .. } => Fix::RestoreManaged,
@@ -1033,29 +1033,29 @@ fn the_node_offers_the_install_fixes_the_core_offered() {
     }
 }
 
-/// A pinned disposition and a system one, for [`fixes`]: the node words
-/// the remedy for where its Tor comes from.
-const DISPOSITIONS: [(TorDisposition<'static>, &str); 2] = [
-    (
-        TorDisposition::Unavailable {
-            reason: "stands in for a pinned target: only `System` is told apart",
-        },
-        "bundled",
-    ),
-    (
-        TorDisposition::System(SystemTor {
-            path: "/usr/local/bin/tor",
-            floor: TorVersion {
-                major: 0,
-                minor: 4,
-                micro: 9,
-                patch: 2,
-            },
-            install: "pkg install tor",
-            upgrade: "pkg upgrade tor",
-        }),
-        "system",
-    ),
+/// **A target with no managed Tor words the bundle's remedies** (TB-14).
+/// The system disposition words the package. Red edit: map either the
+/// other way.
+#[test]
+fn the_source_follows_the_disposition() {
+    let unavailable = TorDisposition::Unavailable {
+        reason: "no managed Tor on this target",
+    };
+    assert_eq!(TorSource::of(&unavailable), TorSource::Bundled);
+    let built = TorSource::of(&shekyl_tor_control_client::binary::CURRENT_DISPOSITION);
+    match shekyl_tor_control_client::binary::CURRENT_DISPOSITION {
+        TorDisposition::System(_) => assert_eq!(built, TorSource::SystemPackage),
+        TorDisposition::Pinned(_) | TorDisposition::Unavailable { .. } => {
+            assert_eq!(built, TorSource::Bundled);
+        }
+    }
+}
+
+/// Both sources, for [`fixes`]: the node words the remedy for where its
+/// Tor comes from.
+const SOURCES: [(TorSource, &str); 2] = [
+    (TorSource::Bundled, "bundled"),
+    (TorSource::SystemPackage, "system"),
 ];
 
 /// **A system Tor's install fixes name its package** (Rick, 2026-12-24,
@@ -1068,14 +1068,13 @@ fn a_system_tor_offers_its_package_in_place_of_the_bundle() {
     let mut tor = usable_tor(1);
     for cause in [TorCause::Missing, TorCause::InstallDefect] {
         tor.cause = Some(cause.clone());
-        for (disposition, name) in DISPOSITIONS {
-            let restore = if name == "system" {
-                Fix::SystemPackage
-            } else {
-                Fix::RestoreManaged
+        for (source, name) in SOURCES {
+            let restore = match source {
+                TorSource::SystemPackage => Fix::SystemPackage,
+                TorSource::Bundled => Fix::RestoreManaged,
             };
             assert_eq!(
-                fixes(&tor, &disposition, false),
+                fixes(&tor, source, false),
                 [restore, Fix::Operator, Fix::ClearnetOn, Fix::ClearnetOnly],
                 "{cause:?}, {name}"
             );
@@ -1094,15 +1093,14 @@ fn a_system_tor_offers_its_package_in_place_of_the_bundle() {
 fn the_version_flag_carries_the_remedy_for_where_the_tor_comes_from() {
     use shekyl_tor_status::Fix;
     let mut tor = usable_tor(1);
-    for (disposition, name) in DISPOSITIONS {
+    for (source, name) in SOURCES {
         tor.flagged = false;
-        assert_eq!(fixes(&tor, &disposition, true), [], "{name}: no flag");
+        assert_eq!(fixes(&tor, source, true), [], "{name}: no flag");
         tor.flagged = true;
-        let remedy = if name == "system" {
-            Fix::SystemPackage
-        } else {
-            Fix::UpgradeShekyl
+        let remedy = match source {
+            TorSource::SystemPackage => Fix::SystemPackage,
+            TorSource::Bundled => Fix::UpgradeShekyl,
         };
-        assert_eq!(fixes(&tor, &disposition, true), [remedy], "{name}: flagged");
+        assert_eq!(fixes(&tor, source, true), [remedy], "{name}: flagged");
     }
 }

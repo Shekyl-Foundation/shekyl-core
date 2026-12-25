@@ -48,11 +48,9 @@ use shekyl_tor_control_client::control::RelayFingerprint;
 use shekyl_tor_control_client::supervisor::{Action, Core, Input, OnionPath, Policy};
 use shekyl_tor_control_client::vanguard_rotation::VanguardsMode;
 
-use shekyl_tor_control_client::binary::TorDisposition;
-
 use super::node::coupled::{Coupled, Seen};
 use super::node::{
-    Connectors, DialTally, NodeFact, OriginVerdict, Sessions, TorCensus, TorSetting,
+    Connectors, DialTally, NodeFact, OriginVerdict, Sessions, TorCensus, TorSetting, TorSource,
 };
 
 mod driver;
@@ -60,13 +58,11 @@ mod driver;
 /// The pinned digests and reach counts.
 const PINNED: &str = include_str!("../testdata/node_layer_trace.txt");
 
-/// The disposition the pinned trace's node offers fixes for: a bundled Tor's,
-/// on every target. The fixes depend on where a build's Tor comes from
-/// (TB-14), and the pin is one file, so the trace fixes it; the node's own
-/// tests hold each disposition's fixes (`node/tests.rs`).
-const TRACE_DISPOSITION: TorDisposition<'static> = TorDisposition::Unavailable {
-    reason: "the trace offers a bundled Tor's fixes on every target",
-};
+/// The source the pinned trace's node offers fixes for: a bundled Tor's, on
+/// every target. The fixes depend on where a build's Tor comes from (TB-14),
+/// and the pin is one file, so the trace fixes the source; the node's own
+/// tests hold each source's fixes (`node/tests.rs`).
+const TRACE_SOURCE: TorSource = TorSource::Bundled;
 
 /// The data directory the posture line names.
 const DATA_DIR: &str = "/data";
@@ -778,9 +774,8 @@ fn summarise(
 
 #[test]
 fn the_host_sees_the_pinned_trace() {
-    let (summary, traces) = summarise(|policy, connectors| {
-        Coupled::start_with(policy, connectors, TRACE_DISPOSITION, 0)
-    });
+    let (summary, traces) =
+        summarise(|policy, connectors| Coupled::start_with(policy, connectors, TRACE_SOURCE, 0));
     let mut failures: Vec<String> = summary
         .lines()
         .filter(|line| line.starts_with("reach ") && line.ends_with(" 0"))
