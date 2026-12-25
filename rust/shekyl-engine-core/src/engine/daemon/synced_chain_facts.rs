@@ -53,10 +53,16 @@
 //! the conjunction collapsed to the flag, as this module had said it would
 //! (`docs/design/DAEMON_RPC_KV_GET_INFO.md` §1 RK-D15, §5 commit 6).
 //!
-//! What the flag does not cover is in [`SyncedChainFacts`]'s own docs: it
-//! is one-way in the daemon, so a node that synchronized once and then lost
-//! every peer still reports it. The persona's poller adds its own checks
-//! for that (`stake_engine/serving/daemon_tip.rs`).
+//! The flag drops again. The daemon sets it only while chain sync's state
+//! is `Synced` (`shekyl-node` `facts.rs`): the state is `Behind` when a
+//! peer has proved more work than the local tip, which happens for each
+//! new block until this node connects it, and `NoView` when no session has
+//! a resolved opening, which covers losing every peer
+//! (`shekyl-chain-sync` `state.rs`). So `None` is an ordinary answer for a
+//! moment at each block, and every caller declines that read and asks
+//! again. What the flag does not prove is in [`SyncedChainFacts`]'s own
+//! docs. The persona's poller joins it with facts of its own
+//! (`stake_engine/serving/daemon_tip.rs`).
 //!
 //! # The `R1` seam
 //!
