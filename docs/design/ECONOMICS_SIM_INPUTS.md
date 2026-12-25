@@ -85,7 +85,7 @@ would affect a criterion or a separate result.
 | 7. Holders and storage | Sweep free entry to derive holders and compare with the floor of three. Retire fiat tariffs and comparisons. |
 | 8. Archive attacks | Feed A3 and A4 the closure history and holdings at the free-entry boundary for ages, replication and sizes. |
 | 9. Attacker | Use zero carry as the best case and label 2% annual carry as a sensitivity. Sweep one through `MAX_HOLDINGS_SHARDS` per bond. |
-| 10. Fee trace | Lengthen the trace to convergence and print the residual. |
+| 10. Fee trace | Lengthen the trace to convergence and print the residual. [Implemented and measured, 2026-12-25](ECONOMICS_SIM_PRODUCTION_REBASE.md#549-fee-feedback-over-longer-traces). Both instruments report movement across two successive tails and flag traces still moving at the diagnostic limit. |
 | 11. Retrieval | Use SV-D11 in [the fetch design](SHARD_VIEW_FETCH.md) and the floor-device measurements from #1967 when available. Bracket the remaining inputs, including uptime. |
 
 **Input for EUP-4 preparation.** Reprice padding under the candidate
@@ -446,7 +446,7 @@ already classified still requires reviewing the changed row.
 | `boundaries` | Tail, age and ratchet conventions. See the decision list above. |
 | `assessment` | Horizon and reporting years, escalation and scenario grids, shocks, volume arms, adversary shares and quantiles. EUP §4 and the EUP-4, lifecycle and J×G sweeps above. |
 | `pricing` | Fee ladder, floor and pair derivation grids. Includes the historical admission and flat-fee controls and the registered FL-E1 amplitude diagnostic. |
-| `feedback` | Feedback trace limits and displacement. See the decision list above. |
+| `feedback` | Displacement, original checkpoint, observation windows and FL-E1 diagnostic limit. [Row 10 measurements](ECONOMICS_SIM_PRODUCTION_REBASE.md#549-fee-feedback-over-longer-traces) give the units and residual definition. |
 | `tables` | Paired controls and sweeps in the zone, volume and fixed-release decision tables. Includes the capacity handoff and its row counts. No alternative is selected here. |
 | `calibration` | Historical calibration and constructed attack shapes. Only the cited incident measurements are observations. |
 | `burden` | Output shapes, archive samples, horizon and payout levers. The old storage comparison is superseded. |

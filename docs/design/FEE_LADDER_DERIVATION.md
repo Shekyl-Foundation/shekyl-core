@@ -645,6 +645,14 @@ Two things stated on the record:
 
 ### FL-V12 — The served rate's whole-atomic-unit resolution is an output quantizer wherever `F` is small (FL PR C, 2026-10-16)
 
+**Superseded reading, 2026-12-25.** The figures below describe the
+30,000-block checkpoint. [Longer observations and each fee change](ECONOMICS_SIM_PRODUCTION_REBASE.md#549-fee-feedback-over-longer-traces)
+leave eight of the 18 served exceptions above 50 bp, still at most
+833 bp. The other ten reached two flat windows. All four fine exceptions
+fell below 1 bp, with residual movement. The displaced starts use
+different reference fees in the two instruments, so the paired readings
+alone cannot establish that quantization caused the difference.
+
 `--fee-ladder`'s feedback grid runs FL-C7's loop through the served
 ladder, whose rungs are whole atomic units per byte. On the exact window
 (FL-R24) **582 of 600 cells converge** under FL-E1's 50 bp bar; **18 do
