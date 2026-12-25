@@ -499,6 +499,35 @@ async fn a_refused_block_does_not_stop_the_key_owner() {
         .is_ok());
 }
 
+// A worker whose refresh is cancelled drops its ask while the owner
+// scans: the owner's reply then goes to nobody, which kameo discards
+// (`ReplySender::send` ignores a closed channel), and the owner keeps
+// answering. The zero timeout polls the ask once, which sends it into the
+// owner's mailbox, and drops it before the reply.
+#[tokio::test]
+async fn a_dropped_scan_ask_does_not_stop_the_key_owner() {
+    let handle = KeyEngineHandle::spawn_for_test(make_blob(TEST_SEED));
+    let mut block = block_paying(&make_blob(TEST_SEED), 1);
+    block
+        .block
+        .transaction_hashes
+        .push(shekyl_types::TxHash::from_bytes([0xEE; 32]));
+    let dropped = tokio::time::timeout(
+        std::time::Duration::ZERO,
+        handle.scan_block(block, tokio_util::sync::CancellationToken::new()),
+    )
+    .await;
+    assert!(dropped.is_err(), "the ask is dropped before its reply");
+    assert!(handle
+        .output_handles(one_batch(&positions(1)))
+        .await
+        .is_ok());
+    assert!(
+        handle.actor.is_alive(),
+        "a dropped ask does not stop the owner"
+    );
+}
+
 // The owner's stop wipes the scanner's copies of the keys with the keys
 // (`LocalKeys::wipe`): a wiped scanner recovers nothing from a block that
 // paid the wallet, which the same scanner recovered before the wipe.

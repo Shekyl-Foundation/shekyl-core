@@ -183,14 +183,14 @@ pub(crate) struct DeriveOutputHandles {
 /// mask is the output's amount blinding) and label plaintext, which the
 /// merge writes on the outputs' rows. No view or spend secret is in it.
 ///
-/// **The step's bound.** One block is one step. A block is what the
-/// wallet's own node served: the daemon transport reads a reply whole
-/// (the node is the operator's choice), the block's bytes are at most
-/// `shekyl_wire::MAX_BLOCK_BLOB_SIZE`, each transaction at most
-/// `shekyl_wire::MAX_TX_SIZE` bytes and [`shekyl_scanner::MAX_OUTPUTS`]
-/// outputs, and a block
-/// the chain accepted is bounded by consensus. `cancel` stops the step
-/// between two outputs, so a closing wallet does not wait for a whole
+/// **The step's bound.** One block is one step, and a signing asked
+/// meanwhile waits for it. What the wallet enforces on a block is its
+/// parse: at most `READ_LEN_CAP` (1,000,000) transaction hashes, each
+/// transaction at most `shekyl_wire::MAX_TX_SIZE` bytes and
+/// [`shekyl_scanner::MAX_OUTPUTS`] (16) outputs. The daemon transport reads
+/// a reply whole, with no size cap, because the node is the operator's
+/// choice; a block the chain accepted is far smaller. `cancel` stops the
+/// step between two outputs, so a closing wallet does not wait for a whole
 /// block.
 ///
 /// Its reply is a `Result` and the message is only ever asked, never told:
