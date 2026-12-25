@@ -10,7 +10,9 @@
 //! socket writable writes, however late it is. The clock here is paused:
 //! one peer drains across the bound, one poll arrives after the bound onto
 //! a writable socket, and one peer stops reading. Only the last is a stall
-//! cut, and only it moves the endpoint's count of them.
+//! cut, and only it moves the endpoint's count of them. A peer that keeps
+//! reading, too slowly for the whole response to finish inside
+//! [`WRITE_TIMEOUT`], is cut by that bound and counted there alone.
 
 use std::future::Future;
 use std::io;
@@ -23,7 +25,8 @@ use shekyl_types::BlockHeight;
 use tokio::io::{AsyncRead, AsyncReadExt, ReadBuf};
 
 use super::super::{
-    render_bad_request, write_bounded, write_response, Resolved, WRITE_STALL_TIMEOUT,
+    render_bad_request, write_bounded, write_whole_response_bounded, Resolved, WRITE_STALL_TIMEOUT,
+    WRITE_TIMEOUT,
 };
 use crate::serve_counters::ServeCounterReader;
 use crate::{PassSigner, TestReceiptKeySigner};
@@ -246,9 +249,11 @@ const ONE_BYTE_PIPE: usize = 1;
 /// the response to every write, so a response shape cannot skip it.
 ///
 /// The 400 is the shortest response and goes through the same writes as a
-/// shard's. The edit that makes this red is a stall that is not recorded
-/// where `write_bounded` decides it, or a response that records it on a
-/// writer other than the one it was given.
+/// shard's, under the whole-response bound as a connection writes it. The
+/// edits that make this red are a stall that is not recorded where
+/// `write_bounded` decides it, a response that records it on a writer other
+/// than the one it was given, or a stall cut also counted as a
+/// whole-response cut.
 #[tokio::test(start_paused = true)]
 async fn a_response_to_a_peer_that_stops_reading_is_a_counted_cut() {
     assert!(
@@ -261,7 +266,7 @@ async fn a_response_to_a_peer_that_stops_reading_is_a_counted_cut() {
     let signer: Arc<dyn PassSigner> =
         Arc::new(TestReceiptKeySigner::ephemeral(BlockHeight::from_raw(0)));
     let writer = tokio::spawn(async move {
-        write_response(&mut server, Resolved::Invalid, signer, &count).await
+        write_whole_response_bounded(&mut server, Resolved::Invalid, signer, &count).await
     });
     tokio::task::yield_now().await;
     tokio::time::advance(past_the_stall_bound()).await;
@@ -270,8 +275,85 @@ async fn a_response_to_a_peer_that_stops_reading_is_a_counted_cut() {
     let err = writer
         .await
         .expect("join")
+        .expect("the stall bound cuts long before the whole-response bound")
         .expect_err("a response its peer never reads is cut");
     assert_eq!(err.kind(), io::ErrorKind::TimedOut);
     assert_eq!(counters.stall_cut_count(), 1);
+    assert_eq!(
+        counters.whole_response_cut_count(),
+        0,
+        "a stall cut is not a whole-response cut"
+    );
+    assert_eq!(counters.served_count(), 0);
+}
+
+/// One byte's wait for the slow reader: inside the stall bound, so no write
+/// waits it out, and long enough that the 400 outlasts the whole-response
+/// bound.
+fn slow_reader_gap() -> Duration {
+    WRITE_STALL_TIMEOUT
+        .checked_sub(Duration::from_secs(1))
+        .expect("the stall bound is longer than a second")
+}
+
+/// A peer that reads one byte at a time, each inside the stall bound, is
+/// cut by the whole-response bound once the response has run
+/// [`WRITE_TIMEOUT`], and that cut is counted as a whole-response cut and
+/// not as a stall cut (Rick, 2026-12-25).
+///
+/// Red edits: count the bound's cut as a stall cut, or count it in both;
+/// or leave it uncounted.
+#[tokio::test(start_paused = true)]
+async fn a_response_cut_by_the_whole_bound_is_not_a_stall_cut() {
+    let response_bytes = render_bad_request().len();
+    let reads_to_finish = u32::try_from(response_bytes).expect("a 400 is short");
+    assert!(
+        slow_reader_gap() * reads_to_finish > WRITE_TIMEOUT,
+        "the slow reader cannot finish the response inside the whole bound"
+    );
+    let (mut server, mut client) = tokio::io::duplex(ONE_BYTE_PIPE);
+    let counters = ServeCounterReader::zeroed();
+    let count = counters.writer();
+    let signer: Arc<dyn PassSigner> =
+        Arc::new(TestReceiptKeySigner::ephemeral(BlockHeight::from_raw(0)));
+    let reader = tokio::spawn(async move {
+        let mut taken = 0_usize;
+        let mut byte = [0_u8; ONE_BYTE_PIPE];
+        loop {
+            tokio::time::sleep(slow_reader_gap()).await;
+            match client.read(&mut byte).await {
+                Ok(0) | Err(_) => return taken,
+                Ok(read) => taken += read,
+            }
+        }
+    });
+    let started = tokio::time::Instant::now();
+    let outcome =
+        write_whole_response_bounded(&mut server, Resolved::Invalid, signer, &count).await;
+    let elapsed = started.elapsed();
+    drop(server);
+
+    let err = outcome.expect_err("the whole-response bound cuts the response");
+    assert_eq!(err.kind(), io::ErrorKind::TimedOut);
+    assert!(
+        elapsed >= WRITE_TIMEOUT,
+        "cut at the whole bound, {elapsed:?}"
+    );
+    assert!(
+        elapsed < WRITE_TIMEOUT + WRITE_STALL_TIMEOUT,
+        "cut at the whole bound and not later, {elapsed:?}"
+    );
+    let taken = reader.await.expect("join");
+    assert!(
+        taken > 0,
+        "the peer read, so no write waited the stall bound"
+    );
+    assert!(taken < response_bytes, "the response was cut, not finished");
+    assert_eq!(counters.whole_response_cut_count(), 1);
+    assert_eq!(
+        counters.stall_cut_count(),
+        0,
+        "a whole-response cut is not a stall"
+    );
     assert_eq!(counters.served_count(), 0);
 }

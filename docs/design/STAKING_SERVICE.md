@@ -835,6 +835,14 @@ its own status.
   next wallet open; a service that is not running is the service
   manager's to show, and the wallet says it cannot reach it. Nothing is
   pushed to a closed wallet.
+
+  **RULED (Rick, 2026-12-25), added:** the serving endpoint's two cut
+  totals, the connections its stall rule has ended and those its
+  whole-response bound has ended (`shekyl-p-serve`,
+  `REQUESTER_PROGRESS.md` §3.6), are shown at the detailed level of the
+  status read, under the status grant, and nowhere else. They are never
+  logged when they move (invariant 5). The endpoint counts them now; the
+  status read that shows them is built with the service.
 - **STS-Q9 — RULED 2026-12-23 — the shard store, the gather and the
   plan.**
 

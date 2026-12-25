@@ -106,14 +106,15 @@
 //! # No request logging, at any level
 //!
 //! Not the path, not the peer, not the timing. The only observables are
-//! eight aggregate monotone counters with no per-request structure:
+//! nine aggregate monotone counters with no per-request structure:
 //! [`ServeCounterReader::served_count`], [`ServeCounterReader::refused_count`],
 //! [`ServeCounterReader::not_held_count`],
 //! [`ServeCounterReader::lookup_failure_count`],
 //! [`ServeCounterReader::sign_failure_count`],
 //! [`ServeCounterReader::late_sign_failure_count`],
 //! [`ServeCounterReader::accept_error_count`],
-//! [`ServeCounterReader::stall_cut_count`]. The fault report above
+//! [`ServeCounterReader::stall_cut_count`],
+//! [`ServeCounterReader::whole_response_cut_count`]. The fault report above
 //! is not one: it goes to the store's owner in this process, names the
 //! opened shard and nothing of the request, and is not logged.
 
@@ -432,7 +433,7 @@ impl PServeEndpoint {
     /// The read side of the counters, detached from this endpoint.
     ///
     /// Clone it to sample the totals from a task that does not hold the
-    /// endpoint; the eight `*_count` getters below are the same reads, for a
+    /// endpoint; the nine `*_count` getters below are the same reads, for a
     /// caller that does.
     #[must_use]
     pub fn counters(&self) -> &ServeCounterReader {
@@ -495,6 +496,12 @@ impl PServeEndpoint {
     #[must_use]
     pub fn stall_cut_count(&self) -> u64 {
         self.counters.stall_cut_count()
+    }
+
+    /// See [`ServeCounterReader::whole_response_cut_count`].
+    #[must_use]
+    pub fn whole_response_cut_count(&self) -> u64 {
+        self.counters.whole_response_cut_count()
     }
 }
 
@@ -595,17 +602,37 @@ async fn handle_connection(
 
     let resolved = resolve(&head, provider, Arc::clone(&signer), counters).await;
 
-    let written = tokio::time::timeout(
-        WRITE_TIMEOUT,
-        write_response(&mut stream, resolved, signer, counters),
-    )
-    .await
-    .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "response write"))?;
+    let written = write_whole_response_bounded(&mut stream, resolved, signer, counters).await?;
     // Close cleanly whether or not the response completed: the drain is
     // what keeps a half-read request from turning the bytes already queued
     // into an RST.
     close_gracefully(&mut stream).await;
     written
+}
+
+/// The response, under the whole-response bound ([`WRITE_TIMEOUT`]).
+///
+/// The outer `Err` is that bound's cut, and it is counted
+/// ([`ServeCounterReader::whole_response_cut_count`]). The inner result is
+/// the write's own, a stall cut included, which [`write_bounded`] counts.
+/// The two cannot both fire for one connection: the bound drops the write,
+/// and with it any stall clock still running, and a write the stall rule
+/// has ended returns before the bound.
+async fn write_whole_response_bounded<S: AsyncWrite + Unpin>(
+    stream: &mut S,
+    resolved: Resolved,
+    signer: Arc<dyn PassSigner>,
+    counters: &ServeCounterWriter,
+) -> io::Result<io::Result<()>> {
+    tokio::time::timeout(
+        WRITE_TIMEOUT,
+        write_response(stream, resolved, signer, counters),
+    )
+    .await
+    .map_err(|_| {
+        counters.record_whole_response_cut();
+        io::Error::new(io::ErrorKind::TimedOut, "response write")
+    })
 }
 
 /// Half-close, then discard whatever the peer still had in flight.

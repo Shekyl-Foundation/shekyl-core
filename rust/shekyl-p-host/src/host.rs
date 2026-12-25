@@ -138,9 +138,13 @@ impl fmt::Debug for PersonaServing {
 /// refused is an alarm; a tick in which only lookups failed is a different
 /// alarm; a tick in which only the listener failed to accept is a third; a
 /// quiet tick clears the row. `refused` is load, not a fault, and is not on
-/// the board. Nor is `stall_cuts`: it counts requesters, not a fault of
-/// this persona's, and a probe that stops reading moves it as surely as a
-/// slow circuit.
+/// the board. Nor are `stall_cuts` and `whole_response_cuts`: they count
+/// requesters, not a fault of this persona's, and a probe that stops
+/// reading moves them as surely as a slow circuit. An operator reads those
+/// two at the detailed level of the staking service's status read, under
+/// the status grant (`STAKING_SERVICE.md` STS-Q8; Rick, 2026-12-25), and
+/// nowhere else; neither is logged when it moves (invariant 5). That read
+/// is the staking service's, and it is not built yet.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ServeCounters {
     /// Shards served (200 with a countersigned frame).
@@ -166,14 +170,18 @@ pub struct ServeCounters {
     /// Connections ended by the write-stall rule: requesters cut for
     /// reading too slowly, as the kernel's report of room measures it.
     pub stall_cuts: u64,
+    /// Connections ended by the whole-response bound: requesters whose
+    /// response was still being written 600 s after its first byte. Never
+    /// also a stall cut.
+    pub whole_response_cuts: u64,
 }
 
 impl ServeCounters {
-    /// One reading of the eight totals through a detached reader.
+    /// One reading of the nine totals through a detached reader.
     ///
     /// The one place the endpoint's getters are gathered into this struct:
     /// [`PersonaServingHost::counters`] reads through it, and so does a
-    /// probe holding only the [`ServeCounterReader`]. The eight loads are
+    /// probe holding only the [`ServeCounterReader`]. The nine loads are
     /// not one atomic snapshot; each total is monotone and the consumer
     /// windows them, so a request landing between two loads moves the
     /// next window rather than this one.
@@ -188,6 +196,7 @@ impl ServeCounters {
             late_sign_failures: reader.late_sign_failure_count(),
             accept_errors: reader.accept_error_count(),
             stall_cuts: reader.stall_cut_count(),
+            whole_response_cuts: reader.whole_response_cut_count(),
         }
     }
 
@@ -212,6 +221,9 @@ impl ServeCounters {
                 .saturating_sub(earlier.late_sign_failures),
             accept_errors: self.accept_errors.saturating_sub(earlier.accept_errors),
             stall_cuts: self.stall_cuts.saturating_sub(earlier.stall_cuts),
+            whole_response_cuts: self
+                .whole_response_cuts
+                .saturating_sub(earlier.whole_response_cuts),
         }
     }
 }
@@ -809,6 +821,7 @@ mod counters_tests {
             late_sign_failures: base + 6,
             accept_errors: base + 7,
             stall_cuts: base + 8,
+            whole_response_cuts: base + 9,
         }
     }
 
@@ -826,6 +839,7 @@ mod counters_tests {
             late_sign_failures: 606,
             accept_errors: 707,
             stall_cuts: 808,
+            whole_response_cuts: 909,
         };
         assert_eq!(
             now.since(&earlier),
@@ -838,6 +852,7 @@ mod counters_tests {
                 late_sign_failures: 600,
                 accept_errors: 700,
                 stall_cuts: 800,
+                whole_response_cuts: 900,
             }
         );
     }
