@@ -23,7 +23,7 @@ use tokio::sync::mpsc;
 
 #[cfg(target_os = "linux")]
 use super::inode::socket_descriptors;
-use super::{channel_choice, listen, ChannelChoice, Config, Listener};
+use super::{channel_choice, listen, ChannelChoice, Config, Lane, Listener, QueueRoom};
 
 const ID: [u8; 16] = [0x11; 16];
 
@@ -72,7 +72,10 @@ fn config(
         shutdown_timeout: Duration::from_millis(50),
         // Harness inputs. Not PWD-T6's derived limit, and not a
         // measured accept pause.
-        send_queue_bytes: 64,
+        send_queue: QueueRoom {
+            paced: 64,
+            window: 64,
+        },
         accept_backoff: Duration::from_millis(1),
         on_cause,
     }
@@ -238,7 +241,9 @@ fn a_session_carries_the_bytes_it_is_given_sealed() {
     let mut session = handle.block_on(next_session(&mut listener.sessions));
     let got = handle.block_on(session.recv()).expect("bytes");
     assert_eq!(got, b"levin-bytes");
-    session.try_send(b"out".to_vec()).expect("send");
+    session
+        .try_send(Lane::Paced, b"out".to_vec())
+        .expect("send");
     assert_eq!(read_sealed(&mut client, &mut recv), b"out");
     listener.shutdown();
     drop(engine);
@@ -562,10 +567,14 @@ fn a_direct_dial_and_both_sides_read_what_was_sent() {
     let handle_b = initiator.runtime_handle().clone();
     let mut from_responder = handle_a.block_on(next_session(&mut responder.sessions));
     let mut from_initiator = handle_b.block_on(next_session(&mut initiator.sessions));
-    from_initiator.try_send(b"ping".to_vec()).expect("ping");
+    from_initiator
+        .try_send(Lane::Paced, b"ping".to_vec())
+        .expect("ping");
     let got = handle_a.block_on(from_responder.recv()).expect("ping");
     assert_eq!(got, b"ping");
-    from_responder.try_send(b"pong".to_vec()).expect("pong");
+    from_responder
+        .try_send(Lane::Paced, b"pong".to_vec())
+        .expect("pong");
     let got = handle_b.block_on(from_initiator.recv()).expect("pong");
     assert_eq!(got, b"pong");
     responder.shutdown();
@@ -620,7 +629,9 @@ fn a_socks_proxy_is_the_path_and_a_refusal_keeps_the_reply() {
         )))),
     );
     let session = handle.block_on(next_session(&mut listener.sessions));
-    session.try_send(b"out".to_vec()).expect("send");
+    session
+        .try_send(Lane::Paced, b"out".to_vec())
+        .expect("send");
     let dest_handle = dest.runtime_handle().clone();
     let mut at_dest = dest_handle.block_on(next_session(&mut dest.sessions));
     assert_eq!(dest_handle.block_on(at_dest.recv()).expect("out"), b"out");

@@ -3,15 +3,16 @@
 // All rights reserved.
 // BSD-3-Clause
 
-//! The established handle: an owner sends and closes, and a full queue ends the session.
+//! The established handle: an owner sends and closes, and a refusal closes nothing.
 
 use crate::common::{
-    handshake_request, inbound_clearnet, kind, outbound_clearnet, reply, request_headers,
-    txpool_complement, Event, Rig, Settings, NETWORK, SETTLE,
+    inbound_clearnet, kind, outbound_clearnet, reply, request_headers, txpool_complement, Event,
+    Rig, Settings, SETTLE,
 };
 use crate::session_test;
 use shekyl_levin::{
-    NewTransactions, PortableMap, RequestBodies, RequestHeaders, ResponseBodies,
+    GetTxpoolComplement, NewTransactions, PortableMap, RequestBodies, RequestBundleBodies,
+    RequestCompactMissingTx, RequestHeaders, ResponseBodies, LINK_COMMANDS,
     REQUESTS_IN_FLIGHT_BODIES, REQUESTS_IN_FLIGHT_HEADERS,
 };
 use shekyl_p2p_session::{
@@ -62,29 +63,33 @@ session_test!(an_owner_sends_through_the_handle, async {
     assert!(heard.id > asked.get(), "ids count up and are not reused");
 });
 
-// One message is one piece on the queue, whatever its length: its cells
-// are queued together, so no other message's fall between them
-// (`LINK_LAYER_LAYOUT.md`, the plain sender).
+// Every cell the session writes is one piece on the queue, of the one send
+// length, whatever the message: the scheduler hands the connector a cell
+// at a time (`LINK_LAYER_LAYOUT.md`, the send side; `WSZ-7`).
 //
-// Red edit: in `SessionHandle::send_encoded`, queue each cell on its own.
-session_test!(a_message_of_many_cells_is_queued_as_one_piece, async {
+// Red edit: in `Held::cut`, do not pad the last cell.
+session_test!(a_message_of_many_cells_leaves_a_cell_at_a_time, async {
     let mut rig = Rig::new(Settings::default());
     let (session, mut wire) = rig.dial_kept(outbound_clearnet(21)).await;
-    let big = vec![7u8; 200_000];
+    let big = vec![7u8; 20_000];
     session
         .send(&Notice::NewTransactions(NewTransactions {
             txs: vec![big.clone()],
             padding: Vec::new(),
         }))
-        .expect("queued");
+        .expect("taken");
     let before = wire.pushes().len();
     let heard = wire.read().await;
     assert_eq!(heard.command, Command::NewTransactions);
     let batch = NewTransactions::load(&heard.payload).expect("decodes");
     assert_eq!(batch.txs, vec![big]);
     let pushes = &wire.pushes()[before..];
-    assert_eq!(pushes.len(), 1, "one piece");
-    assert!(pushes[0] > 3 * 65_535, "of several cells");
+    assert_eq!(pushes.len(), shekyl_link::cells_for(heard.payload.len()));
+    assert!(pushes.len() > 1, "several cells");
+    assert!(
+        pushes.iter().all(|len| *len == shekyl_link::SEND_CELL_LEN),
+        "{pushes:?}"
+    );
 });
 
 // The reply to a request arrives with the request's id, and the owner is
@@ -159,7 +164,7 @@ session_test!(
                 refused,
                 SendRefused::Full {
                     command: Command::RequestHeaders,
-                    in_flight: REQUESTS_IN_FLIGHT_HEADERS
+                    held: REQUESTS_IN_FLIGHT_HEADERS
                 }
             ),
             "{refused:?}"
@@ -217,7 +222,7 @@ session_test!(
                 refused,
                 SendRefused::Full {
                     command: Command::RequestBodies,
-                    in_flight: REQUESTS_IN_FLIGHT_BODIES
+                    held: REQUESTS_IN_FLIGHT_BODIES
                 }
             ),
             "{refused:?}"
@@ -244,13 +249,13 @@ session_test!(
     }
 );
 
-// A request the queue refuses holds no place: its entitlement is
-// withdrawn, so the command's room is not used up by requests that were
-// never written.
+// A request on a session whose connector has closed its queue is refused
+// before anything registers: the command's room is not used up by
+// requests that can never be written.
 //
-// Red edit: in `SessionHandle::request`, drop the `withdraw` on a refused
-// send.
-session_test!(a_request_the_queue_refuses_is_withdrawn, async {
+// Red edit: in `SessionHandle::open`, do not ask whether the queue is
+// closed. The request is then taken by the scheduler.
+session_test!(a_request_on_a_closed_queue_registers_nothing, async {
     let mut rig = Rig::new(Settings::default());
     let (mut wire, _gap) = rig.accept(inbound_clearnet(25));
     let session = rig.establish_inbound(&mut wire).await;
@@ -277,11 +282,11 @@ session_test!(a_request_the_queue_refuses_is_withdrawn, async {
 // A reply is sent under the id of the request it answers, with the cell's
 // reply flag, and only as the command that answers that request.
 //
-// Red edit: in `SessionHandle::reply`, drop the answer check.
+// Red edit: in `Asked::reply`, drop the answer check.
 session_test!(an_owner_answers_a_request_under_its_id, async {
     let mut rig = Rig::new(Settings::default());
     let (mut wire, _gap) = rig.accept(inbound_clearnet(26));
-    let session = rig.establish_inbound(&mut wire).await;
+    let _session = rig.establish_inbound(&mut wire).await;
     let (id, cells) = request_headers();
     wire.inject(cells).await;
     let Event::Sync(_, _, taken, SyncInbound::RequestHeaders(asked, _)) = rig.event().await else {
@@ -291,7 +296,7 @@ session_test!(an_owner_answers_a_request_under_its_id, async {
     let answer = Reply::Headers(crate::common::no_headers())
         .encode()
         .expect("encodes");
-    session.reply(asked, &answer).expect("queued");
+    asked.reply(&answer).expect("queued");
     drop(taken);
     let heard = wire.read().await;
     assert_eq!(
@@ -304,7 +309,7 @@ session_test!(an_owner_answers_a_request_under_its_id, async {
     let Event::Complement(_, _, _taken, asked) = rig.event().await else {
         panic!("2010 to the relay owner");
     };
-    let refused = session.reply(asked, &answer).expect_err("not its answer");
+    let refused = asked.reply(&answer).expect_err("not its answer");
     assert!(
         matches!(
             refused,
@@ -317,11 +322,51 @@ session_test!(an_owner_answers_a_request_under_its_id, async {
     );
     assert!(wire.is_quiet().await, "nothing was sent");
     // The request is spent and nothing can answer it: the session closes
-    // here, not at the peer's deadline. Red edit: in `SessionHandle::reply`,
-    // return the refusal without closing.
+    // here, not at the peer's deadline. Red edit: in `Asked::reply`,
+    // mark the request answered before the answer check.
     let (_, end) = rig.closed(wire.id).await;
     assert_eq!(kind(end), CloseKind::LocalClose);
 });
+
+// `Request::answer` names, for every request an owner can make, the
+// command the table says answers it: the two are written apart, and a
+// reply is matched to its request by the table.
+//
+// Red edit: in `Request::answer`, answer a header request with
+// `Command::ResponseBodies`.
+#[test]
+fn every_requests_answer_is_the_tables() {
+    let hashes = vec![[1; 32]];
+    let requests = [
+        Request::CompactMissingTx(RequestCompactMissingTx {
+            block_hash: [1; 32],
+            current_blockchain_height: 5,
+            missing_tx_indices: vec![0],
+        }),
+        Request::TxpoolComplement(GetTxpoolComplement {
+            hashes: hashes.clone(),
+        }),
+        headers(1),
+        Request::Bodies {
+            request: RequestBodies {
+                hashes: hashes.clone(),
+            },
+            answer_cap: 4_096,
+        },
+        Request::BundleBodies {
+            request: RequestBundleBodies { hashes },
+            answer_cap: 4_096,
+        },
+    ];
+    for request in requests {
+        assert_eq!(
+            LINK_COMMANDS.answer_to(request.command().link()),
+            Some(request.answer().link()),
+            "{:?}",
+            request.command()
+        );
+    }
+}
 
 session_test!(an_owner_closes_through_the_handle_with_its_cause, async {
     let mut rig = Rig::new(Settings::default());
@@ -348,14 +393,4 @@ session_test!(an_owner_closes_through_the_handle_with_its_cause, async {
             .load(std::sync::atomic::Ordering::SeqCst),
         3
     );
-});
-
-session_test!(a_send_the_queue_cannot_take_closes_the_session, async {
-    let mut rig = Rig::new(Settings::default());
-    // A cap the handshake response does not fit, and no writer draining.
-    let (wire, _gap) = rig.accept_with_cap(inbound_clearnet(20), 16, false);
-    wire.inject(handshake_request(NETWORK, [2; 32])).await;
-    let (facts, end) = rig.closed(wire.id).await;
-    assert!(!facts.established);
-    assert_eq!(kind(end), CloseKind::SendQueueFull);
 });

@@ -487,6 +487,9 @@ pub(crate) struct DispatchRecord {
     pub recipients: Vec<JournalRecipient>,
     /// Dispatched input set the F14 lock re-derives from.
     pub inputs: Vec<SendInputRef>,
+    /// The key set the inputs are owned under
+    /// ([`SendRecord::signer`](shekyl_engine_state::SendRecord::signer)).
+    pub signer: shekyl_engine_state::KeySet,
     /// Signed transaction bytes about to leave.
     pub tx_bytes: Vec<u8>,
     /// The wallet's tip at dispatch and the height of the reference block
@@ -523,6 +526,7 @@ pub(crate) fn commit_dispatch<C: LedgerCommit + ?Sized>(
         fee,
         recipients,
         inputs,
+        signer,
         tx_bytes,
         heights,
     } = record;
@@ -531,7 +535,17 @@ pub(crate) fn commit_dispatch<C: LedgerCommit + ?Sized>(
         commit,
         |wallet| {
             wallet.record_retained_tx_key(txid, retained);
-            wallet.record_dispatched_send(txid, heights, fee, recipients, inputs, tx_bytes);
+            wallet.record_dispatched_send(
+                txid,
+                heights,
+                fee,
+                recipients,
+                shekyl_engine_state::SentInputs {
+                    signer,
+                    refs: inputs,
+                },
+                tx_bytes,
+            );
         },
         |wallet| wallet.undo_unsaved_dispatch(&txid),
     )?;
@@ -585,6 +599,7 @@ mod tests {
 
     fn dispatch_record(txid: [u8; 32], bytes: Vec<u8>) -> DispatchRecord {
         DispatchRecord {
+            signer: shekyl_engine_state::KeySet::Principal,
             txid,
             retained: TxSecretKey::new(shekyl_crypto_pq::TxKey::seeded([7; 32]).store()),
             fee: 0,

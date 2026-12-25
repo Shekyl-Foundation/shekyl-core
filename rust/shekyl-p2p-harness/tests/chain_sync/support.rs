@@ -19,6 +19,9 @@ use shekyl_chain_sync::SyncState;
 use shekyl_draw_rng::SplitMix64;
 use shekyl_levin::CoreSyncData;
 use shekyl_p2p_harness::sync::{own_hasher, Chain, Corpus, Node, Step};
+use shekyl_p2p_session::harness::PaceDriver;
+use shekyl_p2p_session::SessionLayer;
+use shekyl_timing_engine::{ManualClock, OwnerHandle};
 use shekyl_types::BlockHash;
 use tracing::field::{Field, Visit};
 use tracing::span::{Attributes, Id};
@@ -272,4 +275,14 @@ pub(crate) async fn wait_synced(node: &Node, count: u64) {
         node.state(),
         node.count()
     );
+}
+
+/// A node's [`shekyl_p2p_harness::sync::Pace`]: the session rig's driver,
+/// which moves the hand clock to each paced cell's instant.
+pub fn pace(
+    layer: SessionLayer<ManualClock>,
+    clock: ManualClock,
+    nudge: OwnerHandle<ManualClock>,
+) -> Box<dyn Send + Sync> {
+    Box::new(PaceDriver::start(layer, clock, nudge))
 }

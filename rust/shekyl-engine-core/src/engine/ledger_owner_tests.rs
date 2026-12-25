@@ -90,6 +90,7 @@ async fn an_empty_merge_seals_once() {
         .merge(
             ScanResult::empty_at(BlockHeight::ZERO, None),
             DetectionResidue::new(),
+            Vec::new(),
         )
         .await
         .expect("the owner runs")

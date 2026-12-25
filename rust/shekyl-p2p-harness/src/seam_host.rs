@@ -12,23 +12,21 @@
 
 use std::net::SocketAddr;
 use std::num::NonZeroUsize;
-use std::sync::mpsc::Receiver;
 use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use shekyl_clearnet::{listen, Config, Listener, Session};
+use shekyl_clearnet::{listen, Config, Lane, Listener, QueueRoom, Session};
 use shekyl_levin::{
     response, BucketReader, HandshakeRequest, PortableMap, ReceiveCaps, Received, COMMAND_HANDSHAKE,
 };
 use shekyl_peer_policy::InboundCeiling;
 use shekyl_runtime::{runtime, RuntimeBudget, ThreadName};
 use shekyl_timing_engine::{EngineService, MonotonicClock, Tick};
-use shekyl_transport_layer::{CloseCause, CloseKind, ConnectorId, Sockets};
+use shekyl_transport_layer::{CloseCause, ConnectorId, Sockets};
 
 use crate::script::{
-    host_caps, script, AfterHandshake, Script, READ_PAUSE, SEAM_NETWORK_ID, SEND_OVER_SETTLE,
-    SEND_QUEUE_BYTES,
+    host_caps, script, AfterHandshake, Script, READ_PAUSE, SEAM_NETWORK_ID, SEND_QUEUE_BYTES,
 };
 use crate::transcript::{End, Event, Role, Transcript, TranscriptVersion};
 use crate::Error;
@@ -60,22 +58,8 @@ impl SeamHost {
     }
 }
 
-/// What a send-over host waits for before the send its cap refuses. The
-/// refusal drops the queue's tail, so an answer still queued is lost.
-pub(crate) enum RefusalAfter {
-    /// The peer, in this process, says it has read the answers.
-    AnswersRead(Receiver<()>),
-    /// The peer is another process: [`SEND_OVER_SETTLE`].
-    Settle,
-}
-
-/// Bind on loopback and serve one seeded handshake to a peer in another
-/// process.
+/// Bind on loopback and serve one seeded handshake.
 pub fn serve_seam_once(seed: u64) -> Result<SeamHost, Error> {
-    serve_seam(seed, RefusalAfter::Settle)
-}
-
-pub(crate) fn serve_seam(seed: u64, refusal: RefusalAfter) -> Result<SeamHost, Error> {
     let plan = script(seed)?;
     let engine = EngineService::start(MonotonicClock::new());
     let pool = runtime(
@@ -97,14 +81,17 @@ pub(crate) fn serve_seam(seed: u64, refusal: RefusalAfter) -> Result<SeamHost, E
             ceiling: InboundCeiling::Bounded(HOST_INBOUND_CEILING),
             handshake_within: Tick::new(HOST_HANDSHAKE_NS),
             shutdown_timeout: HOST_SHUTDOWN,
-            send_queue_bytes: SEND_QUEUE_BYTES,
+            send_queue: QueueRoom {
+                paced: SEND_QUEUE_BYTES,
+                window: 0,
+            },
             accept_backoff: HOST_ACCEPT_BACKOFF,
             on_cause,
         },
     )?;
     let addr = listener.local_addr();
     let done = std::thread::spawn(move || {
-        let result = serve(&mut listener, seed, &plan, &refusal);
+        let result = serve(&mut listener, seed, &plan);
         listener.shutdown();
         drop(engine);
         result
@@ -116,7 +103,6 @@ fn serve(
     listener: &mut Listener<MonotonicClock>,
     seed: u64,
     plan: &Script,
-    refusal: &RefusalAfter,
 ) -> Result<Transcript, Error> {
     let handle = listener.runtime_handle().clone();
     let mut session = handle.block_on(async {
@@ -152,7 +138,7 @@ fn serve(
         match answer(&framed.received, &plan.invoke_reply) {
             Answer::Handshake(bytes) => {
                 session
-                    .try_send(bytes.clone())
+                    .try_send(Lane::Paced, bytes.clone())
                     .map_err(|_| Error::new("send refused"))?;
                 sent.extend_from_slice(&bytes);
                 if plan.version() == TranscriptVersion::V2 {
@@ -163,11 +149,11 @@ fn serve(
                     reader.complete_handshake(ReceiveCaps::new(host_caps()));
                     raised = true;
                 }
-                apply_after(&mut session, plan, refusal, &mut sent, &mut events)?;
+                apply_after(&mut session, plan, &mut sent, &mut events)?;
             }
             Answer::EmptyInvoke(bytes) => {
                 session
-                    .try_send(bytes.clone())
+                    .try_send(Lane::Paced, bytes.clone())
                     .map_err(|_| Error::new("send refused"))?;
                 sent.extend_from_slice(&bytes);
                 if end != End::Established {
@@ -198,7 +184,6 @@ fn serve(
 fn apply_after(
     session: &mut Session,
     plan: &Script,
-    refusal: &RefusalAfter,
     sent: &mut Vec<u8>,
     events: &mut Vec<Event>,
 ) -> Result<(), Error> {
@@ -209,24 +194,10 @@ fn apply_after(
                 .follow_bytes()
                 .ok_or_else(|| Error::new("follow plan without bytes"))?;
             session
-                .try_send(follow.clone())
+                .try_send(Lane::Paced, follow.clone())
                 .map_err(|_| Error::new("send refused"))?;
             sent.extend_from_slice(&follow);
             Ok(())
-        }
-        AfterHandshake::SendOver => {
-            match refusal {
-                RefusalAfter::AnswersRead(read) => read
-                    .recv_timeout(HOST_READ_WAIT)
-                    .map_err(|_| Error::new("the peer never read the answers"))?,
-                RefusalAfter::Settle => std::thread::sleep(SEND_OVER_SETTLE),
-            }
-            let over = vec![0u8; SEND_QUEUE_BYTES + 1];
-            match session.try_send(over) {
-                Err(CloseKind::SendQueueFull) => Ok(()),
-                Ok(()) => Err(Error::new("oversize send was accepted")),
-                Err(kind) => Err(Error::new(format!("oversize send: {kind:?}"))),
-            }
         }
         AfterHandshake::Pause => {
             if plan.version() == TranscriptVersion::V2 {

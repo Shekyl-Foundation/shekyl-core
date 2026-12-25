@@ -462,6 +462,7 @@ mod tests {
         wallet.send_journal.rows.insert(
             [5u8; 32],
             SendRecord {
+                signer: shekyl_engine_state::KeySet::Principal,
                 dispatched_at_height: shekyl_types::BlockHeight::from_raw(42),
                 reference_height: shekyl_types::BlockHeight::from_raw(42),
                 fee: 700,

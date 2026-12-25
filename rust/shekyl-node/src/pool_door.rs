@@ -151,12 +151,12 @@ struct NodeSession {
 }
 
 impl SessionPool for NodeSession {
-    fn offer(&self, blob: Vec<u8>, arrival: Arrival, answered: Answered) {
+    fn offer(&self, blob: &[u8], arrival: Arrival, answered: Answered) {
         let Some(reserved) = self.door.reserve(blob.len()) else {
             answered(Admit::Ignored);
             return;
         };
-        let Some(tx) = parse(&blob) else {
+        let Some(tx) = parse(blob) else {
             drop(reserved);
             answered(Admit::RefusedForm);
             return;

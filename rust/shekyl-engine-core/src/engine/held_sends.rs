@@ -22,7 +22,7 @@
 //! A send this session dispatched appears once the watchdog has latched an
 //! alarm for it.
 
-use shekyl_engine_state::{SendRecord, SendState, TransferDetails};
+use shekyl_engine_state::{LedgerBlock, SendRecord, SendState};
 use shekyl_types::{BlockHeight, TxHash};
 
 use super::diagnostics::WatchdogAlarmReason;
@@ -137,10 +137,11 @@ pub(crate) fn unheld_standing(state: SendState, inputs: CarriedInputs) -> Unheld
 }
 
 /// What the ledger holds of the inputs `row` carries.
-pub(crate) fn carried_inputs(row: &SendRecord, transfers: &[TransferDetails]) -> CarriedInputs {
+pub(crate) fn carried_inputs(row: &SendRecord, ledger: &LedgerBlock) -> CarriedInputs {
+    // The row's own key set's list, and no other.
     let held = |gindex: u64| {
-        transfers
-            .iter()
+        ledger
+            .outputs_of(row.signer)
             .find(|output| output.global_output_index.to_raw() == gindex)
     };
     if row.inputs.is_empty() {

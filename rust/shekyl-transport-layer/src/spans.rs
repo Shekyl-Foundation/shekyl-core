@@ -75,8 +75,6 @@ pub const MEASUREMENT_SPAN_NANOS: u64 = 120_000_000_000;
 /// Tor gap, measurement build.
 #[cfg(feature = "measurement-spans")]
 pub const TOR_GAP_WITHIN_NANOS: u64 = MEASUREMENT_SPAN_NANOS;
-/// Bytes of session plaintext the writer holds: `LEVIN_DEFAULT_MAX_PACKET_SIZE`.
-pub const SEND_QUEUE_BYTES: u64 = 100_000_000;
 /// The pool's shutdown wait: the longest armed deadline, the Tor dial.
 pub const SHUTDOWN_TIMEOUT_NANOS: u64 = TOR_DIAL_WITHIN_NANOS;
 /// The runtime's worker threads: the structural floor.

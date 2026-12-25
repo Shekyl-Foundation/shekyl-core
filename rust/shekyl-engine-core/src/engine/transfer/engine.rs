@@ -46,6 +46,7 @@ use super::super::fee_variant::selection_target;
 use super::candidates::{CandidatePartition, SelectionFunds};
 use super::dispatch::DispatchFacts;
 use super::reservation_cleanup::UnverdictedDispatchGuard;
+use super::reserve::PricedSelection;
 use super::support::{
     build_error_kind, fail_build_after_attempted, map_fee_estimator_error,
     map_handle_err_to_reanchor, map_signer_error, release_output_locks_for,
@@ -196,6 +197,9 @@ pub(super) struct BuiltPendingMeta {
     pub(super) tip_hash: BlockHash,
     /// Output locks are held from assembly until `consumer_held` commit.
     pub(super) reservation_id: ReservationId,
+    /// The key set the selected inputs are owned under
+    /// ([`SpendView::source`]).
+    pub(super) source: shekyl_engine_state::KeySet,
 }
 
 /// The output of the synchronous selection phase (CT-5c): the reserved inputs
@@ -205,6 +209,9 @@ pub(super) struct BuiltPendingMeta {
 /// [`LedgerHandle::hold_inputs`]) before the paths are asked for.
 #[allow(private_bounds)]
 pub(super) struct BuildSelected {
+    /// The request as built: a sweep's payments carry the amounts the
+    /// selection set.
+    pub(super) request: TxRequest,
     /// One `(global index, amount)` per selected input, in transaction input
     /// order: the inputs the reservation's `output_locks` hold.
     pub(super) picks: Vec<(OutputId, AtomicUnits)>,
@@ -280,6 +287,7 @@ where
     pub(super) fn build_select_sync(
         &self,
         request: &TxRequest,
+        sweep: bool,
         fee_snapshot: super::super::fee_policy::ValidatedFeeEstimates,
         tree_gate: &TreeSpendGate,
         view: &SpendView,
@@ -475,6 +483,25 @@ where
                 },
             )
         })?;
+        if sweep {
+            return self.sweep_selected(
+                request,
+                view,
+                &partition,
+                max_inputs,
+                state,
+                (synced, tip_hash),
+                |inputs| {
+                    build_fee_directive(
+                        &rate,
+                        InputCount::clamped(inputs),
+                        OutputCount::clamped(payment_count),
+                        fee_layers,
+                        &group_payees,
+                    )
+                },
+            );
+        }
         let Converged {
             selection: selected,
             fee,
@@ -522,61 +549,21 @@ where
             reason: "the fee does not fit in u64",
         })?;
 
-        // A candidate's index is its place in `view.outputs`; a returned
-        // index outside the candidate set is a selector-contract violation.
-        let candidate_indices: HashSet<usize> = candidates.iter().map(|c| c.index).collect();
-        let mut picks = Vec::with_capacity(selected.indices.len());
-        for &index in &selected.indices {
-            let fact = view
-                .outputs
-                .get(index)
-                .filter(|_| candidate_indices.contains(&index));
-            let Some(fact) = fact else {
-                let err = selector_subset_violation();
-                emit_pending_tx_diagnostic(
-                    self.sink.as_ref(),
-                    PendingTxDiagnostic::BuildFailed {
-                        kind: BuildErrorKind::SelectorContractViolation,
-                    },
-                );
-                return Err(err);
-            };
-            picks.push((fact.gindex, fact.amount));
-        }
-        let selected_amounts = picks
-            .iter()
-            .map(|(gindex, amount)| (*gindex, amount.to_raw()))
-            .collect();
-        let funds = SelectionFunds {
-            needed: selection_target(total_amount, fee)?.to_raw(),
-            spendable_now: partition.spendable_now,
-            pending_rebuild: partition.pending_rebuild,
-            selected: selected_amounts,
-        };
-
-        let reservation_id = ReservationId::new(state.next_id);
-        state.next_id = state
-            .next_id
-            .checked_add(1)
-            .expect("ReservationId u64 counter overflowed within a single engine handle");
-        for (gindex, _) in &picks {
-            state.output_locks.insert(*gindex, reservation_id);
-        }
-
-        drop(state);
-
-        Ok(BuildSelected {
-            picks,
-            fee_directive,
-            meta: BuiltPendingMeta {
+        let needed = selection_target(total_amount, fee)?.to_raw();
+        self.reserve_selected(
+            PricedSelection {
+                request: request.clone(),
+                selection: selected,
                 fee,
-                selected,
-                synced,
-                tip_hash,
-                reservation_id,
+                needed,
+                fee_directive,
             },
-            funds,
-        })
+            view,
+            &partition,
+            state,
+            synced,
+            tip_hash,
+        )
     }
 
     pub(super) fn release_build_reservation(&self, reservation_id: ReservationId) {
@@ -625,7 +612,7 @@ where
         let SignedTransfer { tx_bytes, tx_key } = signed;
         let fail = |err: SendError| fail_build_after_attempted(self.sink.as_ref(), err);
         self.ledger
-            .inputs_unspent(inputs.iter().map(|held| held.input).collect())
+            .inputs_unspent(meta.source, inputs.iter().map(|held| held.input).collect())
             .await
             .map_err(|stopped| fail(stopped.into()))?
             .map_err(fail)?;
@@ -681,6 +668,7 @@ where
                 fingerprint,
                 tx_key,
                 inputs,
+                source: meta.source,
             },
         );
         drop(state);
@@ -764,7 +752,7 @@ where
             // captured at lock₀: a concurrent re-anchor can advance it while the
             // prover runs, so it is re-read authoritatively at lock₂ (§4 F-G) to
             // keep content_gen monotonic.
-            let (request, held_inputs) = {
+            let (request, held_inputs, source) = {
                 let state = self.state.lock().map_err(|_| {
                     ReanchorError::Failed(SendError::BuildInvariant {
                         reason: "pending-tx state lock poisoned",
@@ -777,7 +765,7 @@ where
                 ))?;
                 // Reprove keeps the same inputs, in the same order: the ones
                 // the entry was built and signed over.
-                (held.request.clone(), held.inputs.clone())
+                (held.request.clone(), held.inputs.clone(), held.source)
             };
             let stopped = |stopped: LedgerStopped| ReanchorError::Failed(stopped.into());
 
@@ -928,13 +916,19 @@ where
             // never mis-signed.
             let spend_inputs = self
                 .ledger
-                .spend_inputs(assemble_inputs)
+                .spend_inputs(source, assemble_inputs)
                 .await
                 .map_err(stopped)?
                 .map_err(ReanchorError::Failed)?;
-            let tx_to_sign =
-                assemble_tx_to_sign(self.network, &request, spend_inputs, &paths, fee_directive)
-                    .map_err(ReanchorError::Failed)?;
+            let tx_to_sign = assemble_tx_to_sign(
+                self.network,
+                &request,
+                source,
+                spend_inputs,
+                &paths,
+                fee_directive,
+            )
+            .map_err(ReanchorError::Failed)?;
             let signed = self
                 .signer
                 .sign_transfer(TransferSigningContext::from_tx(tx_to_sign))
@@ -1219,6 +1213,7 @@ where
                 fee: wire_fee(&held.tx_bytes),
                 tx_bytes: held.tx_bytes.clone(),
                 inputs,
+                signer: held.source,
                 retained: shekyl_engine_state::TxSecretKey::new(held.tx_key.store()),
                 recipients: held.request.journal_recipients(),
                 reference_height: held.reference.height,

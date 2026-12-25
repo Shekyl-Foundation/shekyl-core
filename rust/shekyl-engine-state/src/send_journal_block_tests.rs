@@ -18,6 +18,7 @@ fn unseen(origin: WatchOrigin) -> SendState {
 
 fn sample_record(state: SendState, lock_baseline: Option<u64>) -> SendRecord {
     SendRecord {
+        signer: crate::KeySet::Principal,
         dispatched_at_height: BlockHeight::from_raw(42),
         reference_height: BlockHeight::from_raw(42),
         fee: 700,
@@ -247,10 +248,13 @@ fn record_dispatched_computes_change_and_starts_unlocked() {
             amount: 7_000,
             rid: None,
         }],
-        vec![SendInputRef {
-            gindex: 11,
-            amount: 30_000,
-        }],
+        crate::SentInputs {
+            signer: crate::KeySet::Principal,
+            refs: vec![SendInputRef {
+                gindex: 11,
+                amount: 30_000,
+            }],
+        },
         vec![0xAA],
     );
     let row = &block.rows[&txid];
@@ -576,10 +580,13 @@ fn mark_terminal_rejected_keeps_the_row() {
         },
         0,
         Vec::new(),
-        vec![SendInputRef {
-            gindex: 1,
-            amount: 0,
-        }],
+        crate::SentInputs {
+            signer: crate::KeySet::Principal,
+            refs: vec![SendInputRef {
+                gindex: 1,
+                amount: 0,
+            }],
+        },
         vec![0xAA],
     );
     block.mark_terminal_rejected(&txid);
@@ -602,7 +609,10 @@ fn record_dispatched_keeps_the_signed_bytes() {
         },
         0,
         Vec::new(),
-        Vec::new(),
+        crate::SentInputs {
+            signer: crate::KeySet::Principal,
+            refs: Vec::new(),
+        },
         vec![1, 2, 3],
     );
     assert_eq!(block.tx_bytes(&txid), Some(&[1u8, 2, 3][..]));

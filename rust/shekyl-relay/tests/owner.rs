@@ -413,6 +413,12 @@ fn a_stem_is_held_to_its_deadline_then_re_stemmed(own: bool) {
     let mut one = rig.outbound(1);
     let mut two = rig.outbound(2);
     let mut sender = rig.inbound(1);
+    // The sessions are open and their first messages have left. From
+    // here the clock is this test's alone; a second on, every session's
+    // scheduler is idle, and the next cell on each leaves at once.
+    thread::sleep(SETTLE);
+    rig.freeze();
+    rig.advance(Duration::from_secs(1));
     let embargo = fixed_embargo();
     assert!(
         embargo > Duration::from_secs(1),

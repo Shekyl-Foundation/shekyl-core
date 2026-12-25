@@ -45,7 +45,6 @@ use tokio::sync::{mpsc, watch};
 
 pub const NETWORK: [u8; 16] = [7; 16];
 pub const OTHER_NETWORK: [u8; 16] = [9; 16];
-pub const SEND_CAP: usize = 64 * 1024;
 pub const CEILING: InboundCeiling = InboundCeiling::Bounded(64);
 /// How long a test waits for anything before it fails.
 pub const WAIT: Duration = Duration::from_secs(5);
@@ -390,7 +389,6 @@ pub struct Build {
     /// The connectors whose link the rig publishes as usable.
     pub routes: Vec<ConnectorId>,
     pub ceiling: InboundCeiling,
-    pub send_cap: usize,
     pub handshake_within: Duration,
     pub intervals: Intervals,
     /// Whether the layer is attached to the dialer at build.
@@ -403,7 +401,6 @@ impl Default for Build {
             clock: ManualClock::new(Tick::new(1)),
             routes: vec![ConnectorId::Clearnet, ConnectorId::Tor],
             ceiling: CEILING,
-            send_cap: SEND_CAP,
             // The dialer's tests move the clock by cooldowns and dial
             // windows, never by a timed-sync interval: the layer's own
             // timers sit far past anything these tests jump over. A test
@@ -503,7 +500,7 @@ impl Rig {
                 "the test route was not already usable"
             );
         }
-        let (loopback, dialed) = Loopback::new(sockets.clone(), build.ceiling, build.send_cap);
+        let (loopback, dialed) = Loopback::new(sockets.clone(), build.ceiling);
         let (wires_tx, wires) = mpsc::unbounded_channel();
         let peer = Arc::new(Peer {
             loopback,
@@ -648,7 +645,7 @@ impl Rig {
     /// Admit an inbound connection from `endpoint` and adopt it; the far
     /// side is returned.
     pub fn accept(&self, endpoint: Endpoint) -> Wire {
-        let (wire, channel) = self.peer.loopback.accept(endpoint, SEND_CAP, true);
+        let (wire, channel) = self.peer.loopback.accept(endpoint, true);
         self.layer.adopt(channel);
         wire
     }

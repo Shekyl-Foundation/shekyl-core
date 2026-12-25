@@ -191,6 +191,11 @@ pub(crate) struct ConsumerHeldEntry {
     /// The inputs the bytes spend, in transaction-input order. The
     /// reservation's `output_locks` hold the same global indexes.
     pub inputs: Vec<HeldInput>,
+    /// The key set [`Self::inputs`] are owned under, from the selection
+    /// that picked them. The commit's re-check, a re-anchor and the
+    /// dispatch read the inputs from that set's list and sign under its
+    /// keys.
+    pub source: shekyl_engine_state::KeySet,
 }
 
 #[cfg(test)]
@@ -202,6 +207,7 @@ impl ConsumerHeldEntry {
     pub(crate) fn for_outstanding_test(tx_bytes: Vec<u8>) -> Self {
         use shekyl_curve_tree::{BlockHash, CurveTreeRoot};
         Self {
+            source: shekyl_engine_state::KeySet::Principal,
             created_at: Instant::now(),
             snapshot_id: SnapshotId([0u8; 16]),
             built_at_height: shekyl_types::BlockHeight::ZERO,

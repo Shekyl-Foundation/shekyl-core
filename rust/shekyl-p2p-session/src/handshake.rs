@@ -87,6 +87,29 @@ pub(crate) const fn reply_late() -> DialEnd {
     )
 }
 
+/// A message this node was sending had not fully left within the total
+/// deadline a receiver would hold it to (`shekyl_link::Late`): the peer
+/// takes bytes slower than the slowest honest link. Judged as a reply
+/// that came late is: the path or the peer, and this node cannot tell
+/// which.
+pub(crate) const fn send_stalled() -> DialEnd {
+    DialEnd::new(
+        DialFailure::uncertain(Retry::AgainInsideWindow, Reached::StreamOpened),
+        CloseCause::new(CloseKind::SendStalled),
+    )
+}
+
+/// The peer made a request past the command table: this node already
+/// owed it as many replies of that request's answer as a peer may have
+/// waiting (`WSZ-5`; Rick, 2026-12-24). The peer broke the session's
+/// form, so it is judged as a form failure is, under its own kind.
+pub(crate) const fn request_past_table() -> DialEnd {
+    DialEnd::new(
+        DialFailure::local(Retry::Again, Reached::StreamOpened),
+        CloseCause::new(CloseKind::RequestPastTable),
+    )
+}
+
 /// What a decoded handshake, either direction, hands on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Checked {

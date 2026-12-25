@@ -205,20 +205,17 @@ pub enum StreamEnd {
     PeerClosed,
     /// A read or write failed.
     IoError,
-    /// The send queue passed its cap: the far side did not drain.
-    SendQueueFull,
 }
 
 impl StreamEnd {
     /// The end shared code observed, read from the D12 kind it recorded.
-    /// `None` for every kind that is not one of these three: those are a
+    /// `None` for every kind that is not one of these two: those are a
     /// connector's own observation or this node's own act.
     #[must_use]
     pub const fn observed(kind: CloseKind) -> Option<Self> {
         match kind {
             CloseKind::PeerClosed => Some(Self::PeerClosed),
             CloseKind::IoError => Some(Self::IoError),
-            CloseKind::SendQueueFull => Some(Self::SendQueueFull),
             _ => None,
         }
     }
@@ -354,16 +351,15 @@ mod tests {
         }
     }
 
-    /// Shared code's three observed kinds, and only those, read as a stream
+    /// Shared code's two observed kinds, and only those, read as a stream
     /// end. The edit that makes this red is reading a connector's own kind
     /// (a record that did not open) or this node's own close as one.
     #[test]
-    fn only_the_three_observed_kinds_are_a_stream_end() {
+    fn only_the_two_observed_kinds_are_a_stream_end() {
         for &kind in CloseKind::ALL {
             let expected = match kind {
                 CloseKind::PeerClosed => Some(StreamEnd::PeerClosed),
                 CloseKind::IoError => Some(StreamEnd::IoError),
-                CloseKind::SendQueueFull => Some(StreamEnd::SendQueueFull),
                 _ => None,
             };
             assert_eq!(StreamEnd::observed(kind), expected, "{kind:?}");

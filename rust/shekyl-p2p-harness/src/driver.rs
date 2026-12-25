@@ -18,7 +18,7 @@ use std::time::Duration;
 
 use crate::compare::{diff, run_matches_script, Run};
 use crate::peer::run_peer;
-use crate::script::{all_seeds, script, AfterHandshake, Script, READ_PAUSE, SEND_OVER_SETTLE};
+use crate::script::{all_seeds, script, AfterHandshake, Script, READ_PAUSE};
 use crate::transcript::Transcript;
 use crate::Error;
 
@@ -57,12 +57,6 @@ pub fn epee_cli_args(seed: u64, transcript: &Path, plan: &Script) -> Result<Vec<
             args.push("--pause-ms".to_string());
             args.push(millis(READ_PAUSE)?.to_string());
         }
-        AfterHandshake::SendOver => {
-            args.push("--settle-ms".to_string());
-            args.push(millis(SEND_OVER_SETTLE)?.to_string());
-            args.push("--over-bytes".to_string());
-            args.push((crate::script::SEND_QUEUE_BYTES + 1).to_string());
-        }
         AfterHandshake::None | AfterHandshake::Follow => {}
     }
     Ok(args)
@@ -71,8 +65,7 @@ pub fn epee_cli_args(seed: u64, transcript: &Path, plan: &Script) -> Result<Vec<
 /// Write one golden per seed, peer and host, from the epee run.
 ///
 /// Each file is [`parity_transcript`](crate::compare::parity_transcript),
-/// not the raw `epee-host.txt`. The version line stays. Events and a
-/// send-over suffix past the script's handshake response do not.
+/// not the raw `epee-host.txt`. The version line stays. Events do not.
 pub fn record_goldens(epee_bin: &Path, dir: &Path) -> Result<(), Error> {
     if !epee_bin.is_file() {
         return Err(Error::new(format!(
@@ -85,9 +78,8 @@ pub fn record_goldens(epee_bin: &Path, dir: &Path) -> Result<(), Error> {
         let scratch = std::env::temp_dir().join(format!("p2p-golden-{seed}"));
         fs::create_dir_all(&scratch)?;
         let run = run_against_epee(epee_bin, seed, &scratch)?;
-        let plan = script(seed)?;
-        let peer = crate::compare::parity_transcript(&run.peer, &plan);
-        let host = crate::compare::parity_transcript(&run.host, &plan);
+        let peer = crate::compare::parity_transcript(&run.peer);
+        let host = crate::compare::parity_transcript(&run.host);
         peer.write(&dir.join(format!("seed-{seed}-peer.txt")))?;
         host.write(&dir.join(format!("seed-{seed}-host.txt")))?;
         drop(fs::remove_dir_all(&scratch));
@@ -106,10 +98,9 @@ pub fn record_goldens(epee_bin: &Path, dir: &Path) -> Result<(), Error> {
 pub fn record_goldens_from_seam(dir: &Path) -> Result<(), Error> {
     fs::create_dir_all(dir)?;
     for seed in all_seeds() {
-        let plan = script(seed)?;
         let seam = crate::run_seam(seed)?;
-        let peer = crate::compare::parity_transcript(&seam.peer, &plan);
-        let host = crate::compare::parity_transcript(&seam.host, &plan);
+        let peer = crate::compare::parity_transcript(&seam.peer);
+        let host = crate::compare::parity_transcript(&seam.host);
         peer.write(&dir.join(format!("seed-{seed}-peer.txt")))?;
         host.write(&dir.join(format!("seed-{seed}-host.txt")))?;
     }
@@ -118,17 +109,16 @@ pub fn record_goldens_from_seam(dir: &Path) -> Result<(), Error> {
 
 /// The seam against goldens already recorded from the epee host.
 ///
-/// Compares the parity projection of each side. A send-over suffix and
-/// the event log are not findings here.
+/// Compares the parity projection of each side. The event log is not a
+/// finding here.
 pub fn check_goldens(dir: &Path) -> Result<(), Error> {
     for seed in all_seeds() {
-        let plan = script(seed)?;
         let golden_peer = Transcript::read(&dir.join(format!("seed-{seed}-peer.txt")))?;
         let golden_host = Transcript::read(&dir.join(format!("seed-{seed}-host.txt")))?;
         let seam =
             crate::run_seam(seed).map_err(|err| Error::new(format!("seed {seed}: {err}")))?;
-        let peer = crate::compare::parity_transcript(&seam.peer, &plan);
-        let host = crate::compare::parity_transcript(&seam.host, &plan);
+        let peer = crate::compare::parity_transcript(&seam.peer);
+        let host = crate::compare::parity_transcript(&seam.host);
         if peer != golden_peer || host != golden_host {
             return Err(Error::new(format!(
                 "seed {seed}: seam parity does not match the golden"
@@ -346,21 +336,5 @@ mod tests {
         assert!(has_flag(&args, "--after", AfterHandshake::Pause.as_str()));
         assert!(has_flag(&args, "--pause-ms", &pause_ms));
         assert!(has_flag(&args, "--wait-ms", &wait_ms));
-    }
-
-    #[test]
-    fn send_over_cli_passes_settle_from_the_rust_constants() {
-        let seed = NamedSeed::SendOver.as_u64();
-        let plan = script(seed).expect("script");
-        let args = epee_cli_args(seed, Path::new("host.txt"), &plan).expect("args");
-        let settle_ms = millis(SEND_OVER_SETTLE).expect("settle").to_string();
-        let over_bytes = (crate::script::SEND_QUEUE_BYTES + 1).to_string();
-        assert!(has_flag(
-            &args,
-            "--after",
-            AfterHandshake::SendOver.as_str()
-        ));
-        assert!(has_flag(&args, "--settle-ms", &settle_ms));
-        assert!(has_flag(&args, "--over-bytes", &over_bytes));
     }
 }

@@ -79,17 +79,22 @@ pub(crate) enum Due {
     /// The link layer's first deadline: a message the peer started, or a
     /// reply this node awaits, is late if it has not moved on by now.
     Link,
+    /// The send scheduler: a message's deadline has passed, or its next
+    /// cell is due.
+    Send,
     /// This session's own timed sync is to be sent.
     TimedSync,
 }
 
-/// The three deadlines one session may hold, and the owner they share.
-/// The link's is read from the session's receive side; the session only
-/// arms the wake for it.
+/// The four deadlines one session may hold, and the owner they share.
+/// The link's is read from the session's receive side and the send
+/// scheduler's from its send side; the session only arms the wakes for
+/// them.
 pub(crate) struct Deadlines<C: Clock> {
     owner: OwnerHandle<C>,
     handshake: Option<Tick>,
     link: Option<Tick>,
+    send: Option<Tick>,
     timed_sync: Option<Tick>,
 }
 
@@ -99,6 +104,7 @@ impl<C: Clock> Deadlines<C> {
             owner,
             handshake: None,
             link: None,
+            send: None,
             timed_sync: None,
         }
     }
@@ -131,6 +137,15 @@ impl<C: Clock> Deadlines<C> {
         }
     }
 
+    /// The send scheduler's next instant: its next cell's, or its first
+    /// deadline's, whichever is sooner.
+    pub(crate) fn set_send(&mut self, at: Option<Tick>) {
+        if self.send != at {
+            self.send = at;
+            self.rearm();
+        }
+    }
+
     pub(crate) fn set_timed_sync(&mut self, at: Tick) {
         self.timed_sync = Some(at);
         self.rearm();
@@ -153,6 +168,10 @@ impl<C: Clock> Deadlines<C> {
             self.link = None;
             due.push(Due::Link);
         }
+        if self.send.is_some_and(|at| at.get() <= now.get()) {
+            self.send = None;
+            due.push(Due::Send);
+        }
         if self.timed_sync.is_some_and(|at| at.get() <= now.get()) {
             self.timed_sync = None;
             due.push(Due::TimedSync);
@@ -165,7 +184,7 @@ impl<C: Clock> Deadlines<C> {
 
     /// The earliest live deadline, for the tests.
     pub(crate) fn earliest(&self) -> Option<Tick> {
-        [self.handshake, self.link, self.timed_sync]
+        [self.handshake, self.link, self.send, self.timed_sync]
             .into_iter()
             .flatten()
             .min_by_key(|at| at.get())

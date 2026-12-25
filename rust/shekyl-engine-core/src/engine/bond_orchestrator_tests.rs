@@ -430,6 +430,7 @@ fn first_scan_result(sightings: Vec<crate::scan::BondSightingObserved>) -> crate
         block_leaves: Vec::new(),
         block_curve_tree_roots: Vec::new(),
         bond_sightings: sightings,
+        exit_releases: Vec::new(),
     }
 }
 
@@ -596,6 +597,7 @@ async fn apply_scan_result_reorg_replaces_orphaned_sighting_rows() {
             ],
             new_transfers: Vec::new(),
             spent_key_images: Vec::new(),
+            exit_releases: Vec::new(),
             reorg_rewind: None,
             block_leaves: Vec::new(),
             block_curve_tree_roots: Vec::new(),
@@ -638,6 +640,7 @@ async fn apply_scan_result_reorg_replaces_orphaned_sighting_rows() {
             ],
             new_transfers: Vec::new(),
             spent_key_images: Vec::new(),
+            exit_releases: Vec::new(),
             reorg_rewind: Some(crate::scan::ReorgRewind {
                 fork_height: shekyl_types::BlockHeight::from_raw(2),
             }),

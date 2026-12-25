@@ -437,6 +437,7 @@ mod tests {
             block.rows.insert(
                 [seed; 32],
                 SendRecord {
+                    signer: shekyl_engine_state::KeySet::Principal,
                     dispatched_at_height: shekyl_types::BlockHeight::from_raw(100),
                     reference_height: shekyl_types::BlockHeight::from_raw(100),
                     fee: 700,

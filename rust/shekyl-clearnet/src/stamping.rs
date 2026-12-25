@@ -174,19 +174,16 @@ const fn stamp_proxy_reply(reply: u8) -> DialFailure {
 }
 
 /// How a clearnet stream ended after it opened (§3.1), from what shared
-/// code observed. The peer closing is the destination's; an I/O error and a
-/// send queue the far side did not drain are the link or the destination.
-/// None is definitive, so each keeps its redial. A reset can be forged on
-/// path: that party already decides which peers this node reaches, the
-/// permanent clearnet residual.
+/// code observed. The peer closing is the destination's; an I/O error is the
+/// link or the destination. Neither is definitive, so each keeps its
+/// redial. A reset can be forged on path: that party already decides which
+/// peers this node reaches, the permanent clearnet residual.
 #[must_use]
 pub const fn stamp_stream_end(end: StreamEnd) -> DialFailure {
     let opened = Reached::StreamOpened;
     match end {
         StreamEnd::PeerClosed => DialFailure::destination(Retry::Again, opened),
-        StreamEnd::IoError | StreamEnd::SendQueueFull => {
-            DialFailure::uncertain(Retry::Again, opened)
-        }
+        StreamEnd::IoError => DialFailure::uncertain(Retry::Again, opened),
     }
 }
 
@@ -423,14 +420,12 @@ mod tests {
     }
 
     /// After the stream opened (§3.1): the peer's close is the
-    /// destination's, an I/O error and an undrained queue are Uncertain,
-    /// and none is definitive.
+    /// destination's, an I/O error is Uncertain, and neither is definitive.
     #[test]
     fn a_clearnet_streams_end_is_stamped_by_this_connector() {
         for (end, evidence) in [
             (StreamEnd::PeerClosed, DESTINATION),
             (StreamEnd::IoError, Evidence::Uncertain),
-            (StreamEnd::SendQueueFull, Evidence::Uncertain),
         ] {
             let failure = stamp_stream_end(end);
             assert_eq!(failure.evidence(), evidence, "{end:?}");
@@ -453,15 +448,10 @@ mod tests {
         assert_eq!(own_encoder.failure().evidence(), Evidence::Local);
         assert_eq!(own_encoder.cause(), rejected);
         for side in [read_side_end, write_side_end] {
-            for end in [
-                StreamEnd::PeerClosed,
-                StreamEnd::IoError,
-                StreamEnd::SendQueueFull,
-            ] {
+            for end in [StreamEnd::PeerClosed, StreamEnd::IoError] {
                 let kind = match end {
                     StreamEnd::PeerClosed => CloseKind::PeerClosed,
                     StreamEnd::IoError => CloseKind::IoError,
-                    StreamEnd::SendQueueFull => CloseKind::SendQueueFull,
                 };
                 let stamped = side(CloseCause::new(kind));
                 assert_eq!(stamped.failure(), stamp_stream_end(end), "{end:?}");

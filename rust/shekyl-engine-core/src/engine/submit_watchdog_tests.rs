@@ -67,6 +67,7 @@ fn journal_row(
     wallet.send_journal.rows.insert(
         txid,
         shekyl_engine_state::SendRecord {
+            signer: shekyl_engine_state::KeySet::Principal,
             dispatched_at_height: shekyl_types::BlockHeight::from_raw(3_999),
             reference_height: shekyl_types::BlockHeight::from_raw(3_999),
             fee: 1,
@@ -192,6 +193,7 @@ fn release_confirmed_absent_clears_only_the_named_tx() {
         wallet.send_journal.rows.insert(
             txid.to_bytes(),
             shekyl_engine_state::SendRecord {
+                signer: shekyl_engine_state::KeySet::Principal,
                 dispatched_at_height: shekyl_types::BlockHeight::from_raw(3_999),
                 reference_height: shekyl_types::BlockHeight::from_raw(3_999),
                 fee: 1,

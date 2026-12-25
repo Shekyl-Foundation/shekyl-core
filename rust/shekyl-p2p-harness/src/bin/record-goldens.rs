@@ -7,8 +7,8 @@
 //!
 //! Run every seed against the seam and write the parity scope: wire bytes
 //! and the session outcome, one peer file and one host file per seed.
-//! Events and a send-over suffix past the script's handshake response are
-//! not written. The six deferred invariants are not in a transcript.
+//! Events are not written. The six deferred invariants are not in a
+//! transcript.
 //!
 //! The epee host is deleted (D13). This re-records the goldens after a
 //! ruled wire change, in the same pull request, with the ruling cited; the

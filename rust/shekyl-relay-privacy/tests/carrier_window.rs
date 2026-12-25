@@ -20,7 +20,7 @@
 //! predictor pinned to `Transaction::write` by
 //! `predict_weight_matches_wire_weight`), the message comes from encoding a
 //! real stem notice ([`StemTransaction`], command 2019), the window count comes
-//! from the link layer's own cutting rule ([`Window::windows_for`]), and the
+//! from the link layer's own cutting rule ([`shekyl_link::windows_for`]), and the
 //! epoch ceiling comes from `noise_windows_in_epoch`.
 //!
 //! **Why this file exists at all.** The sizes it replaces — 8395 B "modal" and
@@ -97,7 +97,7 @@ fn structural_max_message() -> usize {
 #[test]
 fn the_window_holds_the_modal_transaction_at_max_tree_depth() {
     let needed = message_bytes(1, 2, SpendLayers::DEEPEST.as_proof());
-    let windows = WINDOW.windows_for(needed);
+    let windows = shekyl_link::windows_for(needed);
     assert_eq!(
         windows,
         1,
@@ -156,7 +156,7 @@ fn every_mineable_shape_is_a_stem_notice_within_the_cap() {
         "the largest mineable shape is a {structural_max} B stem notice, over \
          the {CAP_STEM_TRANSACTION} B cap",
     );
-    let windows = WINDOW.windows_for(structural_max);
+    let windows = shekyl_link::windows_for(structural_max);
     assert!(
         windows <= carrier::MAX_FRAGMENTS as usize,
         "the largest mineable shape takes {windows} windows, over the cap of {}",

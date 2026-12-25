@@ -256,10 +256,11 @@ impl Port {
             },
         );
         for blob in blobs {
-            let relayed: TxBlob = blob.clone().into();
+            let relayed: TxBlob = blob.into();
+            let lent = Arc::clone(&relayed);
             let state = Arc::clone(&state);
             door.offer(
-                blob,
+                &lent,
                 arrival,
                 Box::new(move |admit| lock(&state).answered(admit, relayed)),
             );
@@ -331,11 +332,14 @@ impl RelayOwner for Port {
         // One request, one answer: the asker asks again, naming what it now
         // holds, for the next batch.
         let reply = Reply::TxpoolComplement(ResponseTxpoolComplement { txs, more });
-        // A reply that does not go closes the session: the asker's
-        // request can no longer be answered.
+        // The reply has its place from the request's delivery, so it is
+        // not refused for room. One the session does refuse (it is over
+        // its cap, or the session closed) leaves the session closed. One
+        // that does not encode closes it here: the asker's request can no
+        // longer be answered.
         match reply.encode() {
             Ok(encoded) => {
-                if let Err(refused) = session.reply(asked, &encoded) {
+                if let Err(refused) = asked.reply(&encoded) {
                     tracing::debug!(id = ?session.id(), %refused, "the pool complement was not sent");
                 }
             }

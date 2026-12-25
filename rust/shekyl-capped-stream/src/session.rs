@@ -8,10 +8,10 @@
 
 use std::sync::{Arc, Mutex};
 
-use shekyl_transport_layer::{CloseCause, CloseKind, DialEnd};
+use shekyl_transport_layer::{CloseCause, DialEnd};
 use tokio::sync::mpsc;
 
-use crate::queue::{ByteQueue, Overfull, PushError};
+use crate::queue::{ByteQueue, Lane, PushError, QueueRoom};
 
 /// The sender the connector's reader uses, and the end that closes it.
 ///
@@ -66,17 +66,40 @@ pub struct SendHalf {
 }
 
 impl SendHalf {
-    /// Queue one whole message. A buffer that does not fit is not stored.
+    /// Queue one buffer in `lane`. A buffer that does not fit is not
+    /// stored and nothing closes: the sender offers it again after
+    /// [`Self::turned`].
     ///
-    /// [`CloseKind::SendQueueFull`] means the queue closed as overfull and
-    /// tripped [`Overfull`], in one step (`ByteQueue`'s module docs).
-    /// [`CloseKind::IoError`] means the queue is already closed.
-    pub fn try_send(&self, bytes: Vec<u8>) -> Result<(), CloseKind> {
-        match self.queue.try_push(bytes) {
-            Ok(()) => Ok(()),
-            Err(PushError::Full) => Err(CloseKind::SendQueueFull),
-            Err(PushError::Closed) => Err(CloseKind::IoError),
-        }
+    /// # Errors
+    ///
+    /// [`PushError::Full`]: the lane has no room for it.
+    /// [`PushError::Closed`]: the queue is closed.
+    pub fn try_send(&self, lane: Lane, bytes: Vec<u8>) -> Result<(), PushError> {
+        self.queue.try_push(lane, bytes)
+    }
+
+    /// Whether `n` more bytes fit `lane` now.
+    #[must_use]
+    pub fn fits(&self, lane: Lane, n: usize) -> bool {
+        self.queue.fits(lane, n)
+    }
+
+    /// Whether the queue is closed: no send is taken any more.
+    #[must_use]
+    pub fn is_closed(&self) -> bool {
+        self.queue.is_closed()
+    }
+
+    /// Whether the writer is waiting on this node's own upload limiter.
+    #[must_use]
+    pub fn limited(&self) -> bool {
+        self.queue.limited()
+    }
+
+    /// Wait until the writer finished a buffer or [`Self::limited`]
+    /// changed. One waiter.
+    pub async fn turned(&self) {
+        self.queue.turned().await;
     }
 
     /// Close the queue and drop the pending tail; the writer then finishes,
@@ -89,9 +112,9 @@ impl SendHalf {
     ///
     /// The tail is discarded, not drained: a ban, a protocol refusal, or
     /// `del_in_connections` has nothing queued that it needs delivered.
-    /// A write already taken by the writer is not part of that tail. That
-    /// frame runs to completion, or the socket errors. A stalled in-flight
-    /// write is not bounded here.
+    /// A write the writer has already begun is cut off too
+    /// ([`crate::write_capped`] selects on the close), so a peer that has
+    /// stopped reading does not hold the socket open.
     pub fn discard(&self) {
         self.queue.discard();
     }
@@ -163,9 +186,9 @@ impl Session {
             .unwrap_or_else(DialEnd::local_close_after_channel)
     }
 
-    /// [`Self::close_end`]'s D12 cause: [`CloseKind::PeerClosed`] only when
+    /// [`Self::close_end`]'s D12 cause: [`shekyl_transport_layer::CloseKind::PeerClosed`] only when
     /// the connector saw end-of-file and stored that end, and
-    /// [`CloseKind::LocalClose`] when nothing was stored.
+    /// [`shekyl_transport_layer::CloseKind::LocalClose`] when nothing was stored.
     #[must_use]
     pub fn close_cause(&self) -> CloseCause {
         self.close_end().cause()
@@ -194,14 +217,13 @@ impl Session {
         }
     }
 
-    /// Queue bytes up to the cap. A buffer that does not fit is not stored.
+    /// [`SendHalf::try_send`] on this session's queue.
     ///
-    /// [`CloseKind::SendQueueFull`] means the connection is closing.
-    /// [`Overfull`] cancels a write that has already started. The cap is
-    /// the caller's, unmeasured until PWD-T6 names it.
-    /// [`CloseKind::IoError`] means the queue is already closed.
-    pub fn try_send(&self, bytes: Vec<u8>) -> Result<(), CloseKind> {
-        self.send_half().try_send(bytes)
+    /// # Errors
+    ///
+    /// As [`SendHalf::try_send`].
+    pub fn try_send(&self, lane: Lane, bytes: Vec<u8>) -> Result<(), PushError> {
+        self.send_half().try_send(lane, bytes)
     }
 }
 
@@ -214,19 +236,16 @@ pub struct StreamEnds {
     pub writer_queue: ByteQueue,
     /// Drop this when the connection task ends.
     pub hold: QueueHold,
-    /// The full-queue signal the copy selects on: the queue's own.
-    pub overfull: Arc<Overfull>,
     /// The reader sends decoded frames here. [`InboundEnd::close`] records
     /// how the session ended, before the last sender is dropped.
     pub inbound: InboundEnd,
 }
 
 impl StreamEnds {
-    /// `send_queue_bytes` is the outbound cap.
+    /// `room` is the outbound cap, a lane at a time.
     #[must_use]
-    pub fn open(send_queue_bytes: usize) -> Self {
-        let queue = ByteQueue::new(send_queue_bytes);
-        let overfull = queue.overfull();
+    pub fn open(room: QueueRoom) -> Self {
+        let queue = ByteQueue::new(room);
         let (tx, inbound_rx) = mpsc::channel(UNREAD_FRAMES);
         let end = Arc::new(Mutex::new(None));
         let session = Session {
@@ -238,7 +257,6 @@ impl StreamEnds {
             session,
             writer_queue: queue.clone(),
             hold: QueueHold { queue },
-            overfull,
             inbound: InboundEnd { tx, end },
         }
     }
