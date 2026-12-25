@@ -23,7 +23,7 @@
 //! of a send leave only after the save that records them is on disk, and a
 //! verdict's edit is saved with the verdict.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use kameo::message::{Context, Message};
 use shekyl_curve_tree::AssembleInput;
@@ -385,6 +385,12 @@ impl LedgerHandle {
         self.ask(UnheldSendOf { txid }).await
     }
 
+    /// The staking slots whose exit keys hold an output not yet seen
+    /// spent: what the drain from the exit keys has left to move.
+    pub(crate) async fn exit_slots_holding(&self) -> Result<BTreeSet<u32>, LedgerStopped> {
+        self.ask(ExitSlotsHolding).await
+    }
+
     /// The journal's half of every held send.
     pub(crate) async fn held_rows(&self) -> Result<Vec<HeldRow>, LedgerStopped> {
         self.ask(HeldRows).await
@@ -675,6 +681,29 @@ impl Message<UnheldSendOf> for LedgerActor {
             None => UnheldSend::Unknown,
             Some(row) => unheld_standing(row.state, carried_inputs(row, &wallet.ledger)),
         })
+    }
+}
+
+/// [`LedgerHandle::exit_slots_holding`].
+pub(crate) struct ExitSlotsHolding;
+
+impl Message<ExitSlotsHolding> for LedgerActor {
+    type Reply = Answer<BTreeSet<u32>>;
+
+    async fn handle(
+        &mut self,
+        _: ExitSlotsHolding,
+        _: &mut Context<Self, Self::Reply>,
+    ) -> Self::Reply {
+        Ok(self
+            .state
+            .ledger
+            .ledger
+            .exit_transfers()
+            .iter()
+            .filter(|held| !held.details.spent && held.details.unspendable.is_none())
+            .map(|held| held.slot)
+            .collect())
     }
 }
 

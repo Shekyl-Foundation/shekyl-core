@@ -208,6 +208,9 @@ pub(super) struct BuiltPendingMeta {
 /// [`LedgerHandle::hold_inputs`]) before the paths are asked for.
 #[allow(private_bounds)]
 pub(super) struct BuildSelected {
+    /// The request as built: a sweep's payments carry the amounts the
+    /// selection set.
+    pub(super) request: TxRequest,
     /// One `(global index, amount)` per selected input, in transaction input
     /// order: the inputs the reservation's `output_locks` hold.
     pub(super) picks: Vec<(OutputId, AtomicUnits)>,
@@ -283,6 +286,7 @@ where
     pub(super) fn build_select_sync(
         &self,
         request: &TxRequest,
+        sweep: bool,
         fee_snapshot: super::super::fee_policy::ValidatedFeeEstimates,
         tree_gate: &TreeSpendGate,
         view: &SpendView,
@@ -478,6 +482,25 @@ where
                 },
             )
         })?;
+        if sweep {
+            return self.sweep_selected(
+                request,
+                view,
+                &partition,
+                max_inputs,
+                state,
+                (synced, tip_hash),
+                |inputs| {
+                    build_fee_directive(
+                        &rate,
+                        InputCount::clamped(inputs),
+                        OutputCount::clamped(payment_count),
+                        fee_layers,
+                        &group_payees,
+                    )
+                },
+            );
+        }
         let Converged {
             selection: selected,
             fee,
@@ -569,6 +592,7 @@ where
         drop(state);
 
         Ok(BuildSelected {
+            request: request.clone(),
             picks,
             fee_directive,
             meta: BuiltPendingMeta {

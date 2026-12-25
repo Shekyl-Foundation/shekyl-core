@@ -45,6 +45,7 @@
 
 mod body_store;
 mod claim;
+mod exit_drain;
 mod outcomes;
 mod release;
 mod serving;
@@ -427,6 +428,11 @@ where
         Box::new(release::StoppedReleaseLeg {
             engine: Weak::clone(&engine),
             state: Arc::default(),
+        }),
+        // After the exit leg: a release pays the exit keys, and this moves
+        // what the exit-key scan found there to the wallet's own address.
+        Box::new(exit_drain::ExitDrainLeg {
+            engine: Weak::clone(&engine),
         }),
         // Last: its passes run on its own runner task, so its place in the
         // order costs the legs before it nothing.

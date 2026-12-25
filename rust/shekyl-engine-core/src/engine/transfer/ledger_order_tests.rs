@@ -41,6 +41,7 @@ async fn a_wipe_that_came_and_went_since_the_read_refuses_the_reservation() {
 
     let refused = pending.build_select_sync(
         &standard_request(7_000),
+        false,
         fees,
         &gate,
         &view,
@@ -60,6 +61,7 @@ async fn a_wipe_that_came_and_went_since_the_read_refuses_the_reservation() {
     assert_ne!(now, read_at, "the wipe moved the epoch");
     let selected = pending.build_select_sync(
         &standard_request(7_000),
+        false,
         fees,
         &gate,
         &view,

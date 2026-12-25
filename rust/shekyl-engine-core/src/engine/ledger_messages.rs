@@ -488,7 +488,7 @@ impl Message<OwnershipRows> for LedgerActor {
         _: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
         Ok(ledger_rows(
-            self.state.ledger.ledger.transfers(),
+            &self.state.ledger.ledger,
             msg.below,
             msg.held_at,
         ))

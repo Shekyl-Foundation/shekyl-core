@@ -134,6 +134,23 @@ impl OutputCandidates {
             tx,
         })
     }
+
+    /// Each output's chain-wide index and its key, in transaction order:
+    /// what the curve tree registers an output by. Public. An index past
+    /// `u64` names no output, and that output is left out.
+    pub(crate) fn outputs(&self) -> impl Iterator<Item = (u64, [u8; 32])> + '_ {
+        self.tx
+            .prefix
+            .outputs
+            .iter()
+            .enumerate()
+            .filter_map(|(place, output)| {
+                let gindex = self
+                    .first_output_index
+                    .checked_add(u64::try_from(place).ok()?)?;
+                Some((gindex, output.key))
+            })
+    }
 }
 
 /// One output a key set owns, as the row the ledger keeps for it.

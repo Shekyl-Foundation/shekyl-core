@@ -39,12 +39,14 @@
 //! a `Signer`, an `OutputSelector`, a `FeeEstimator`, a `LedgerEngine`
 //! handle, the diagnostic sink, and reservation state under a `Mutex`.
 
+mod build;
 mod candidates;
 mod dispatch;
 mod engine;
 mod reservation_cleanup;
 mod submit_finalize;
 mod support;
+mod sweep;
 mod trait_impl;
 mod types;
 
