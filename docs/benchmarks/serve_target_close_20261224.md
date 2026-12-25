@@ -276,12 +276,15 @@ bounded by the sender's buffer.
 - **macOS, the later probes:** `unix_close_wait.py` and
   `unix_close_hold.py` ran on Linux only. On macOS the first probe saw
   no loss to separate.
-- **Tor on FreeBSD:** there is no pinned Tor to run. Whether FreeBSD's
-  package Tor connects to a Unix-socket target, and what it does on the
+- **Tor on FreeBSD:** there is no pinned Tor to run; FreeBSD's Tor is
+  its package's (`TOR_BUNDLE_DISTRIBUTION.md` `TB-14`). Whether that Tor
+  connects to a Unix-socket target, and what it does on the
   close, is not known. On FreeBSD the far end of a close with unread
   bytes reads to a plain end, which is the case Tor handles without
   loss; a late write fails there as it does on Linux.
-- **Windows.** The serve target there is TCP and is held. The Tor lane
+- **Windows.** The serve target there is TCP loopback
+  (`SERVE_TARGET_SOCKET.md` §4.2), and the run is item 8 of
+  `REQUESTER_PROGRESS.md`'s pre-flight. The Tor lane
   notes that Windows discards an unread receive buffer on a reset, so a
   requester on Windows may lose bytes its Tor did deliver. Not measured.
 - **The Rust endpoint.** The probe's server is Python. The build's own

@@ -113,7 +113,7 @@ its proposals:
 | `SH-10` — PROPOSED | The host publishes through the Tor it launched: the driver's `Forward`, sent on that incarnation's asker | §4.7 |
 | `SH-11` — PROPOSED; its buffer RULED (`SH-Q4`) | The stall rule is unchanged; `SEND_BUFFER_BYTES` is the effective buffer; the assertion and the tests are restated | §5 |
 | `SH-12` — RULED (`SH-Q1`(a)) and recorded | The hard invariants are one numbered list in `ARCHIVAL_CHALLENGE_MECHANISM.md` §9.6.1 | §6 |
-| `SH-13` — PROPOSED; its crate RULED (`SH-Q5`) | The socket helpers move to a new small crate for the owner-only socket and pipe | §4.8 |
+| `SH-13` — PROPOSED; its crate RULED (`SH-Q5`, amended 2026-12-25) | The socket helpers move to a new small crate for the owner-only socket; the pipe's helpers stay in `shekyl-win-sec` | §4.8 |
 | `SH-14` — RULED (`SH-Q2`); to be verified on Windows | On Windows the host accepts a connection only when its other end belongs to the Tor the host launched, and closes any other before reading | §4.2 |
 
 ---
@@ -209,8 +209,9 @@ On FreeBSD the same probe gave 0.9 s over the Unix socket, with every
 refill the sender's own 65,536 bytes, and 5.2 s over TCP loopback
 ([`serve_target_close_20261224.md`](../benchmarks/serve_target_close_20261224.md)).
 
-Not measured: a real Tor as the slow peer on any system; and any Tor on
-FreeBSD, which has no pinned one (§10).
+Not measured: a real Tor as the slow peer on any system; and FreeBSD's
+packaged Tor (`TOR_BUNDLE_DISTRIBUTION.md` `TB-14`) carrying a fetch to
+a Unix-socket target (§10).
 
 ---
 
@@ -366,7 +367,9 @@ Rick.
    progress is built"). Over TCP a Windows host cuts readers below about
    70,000 bytes a second, challenges included, with the 30 s stall rule
    unchanged. That is a known limit until requester progress is built,
-   and whether that makes alpha.14 comes to Rick with its round.
+   which aims for alpha.14, gated on its pre-flight (Rick, 2026-12-25,
+   `REQUESTER_PROGRESS.md` `RQP-Q3`); if it misses, the release notes
+   carry the limit.
 
 The 70,000 is derived from the measurement, not measured as a pace: one
 refill took 2,097,152 bytes, and a peer must read that inside the 30 s
@@ -612,16 +615,16 @@ that holds the Unix socket's directory check, stale-socket check and
 bind and nothing else, so the serving endpoint takes them without a
 network client in its graph.
 
-**RULED (Rick, 2026-12-23, `SH-Q5`):** a new small crate for the
-owner-only socket and pipe: the directory check, the stale-socket check
-and the bind. `shekyl-rpc-transport`'s copy moves into it.
-`shekyl-os-account` stays as ruled, a leaf with no network stack.
+**RULED (Rick, 2026-12-23, `SH-Q5`; amended 2026-12-25):** a new small
+crate for the owner-only socket: the directory check, the stale-socket
+check and the bind. `shekyl-rpc-transport`'s copy moves into it.
+`shekyl-os-account` stays as ruled, a leaf with no network stack. The
+Windows pipe's helpers stay in `shekyl-win-sec`, where the RPC lane's
+pipe listener uses them.
 
-The Unix half is built: the wallet RPC, the daemon's owner socket and
-console leg, and the tunnel bind through `shekyl-owner-socket`, with no
-change of behaviour. The Windows pipe's helpers are in `shekyl-win-sec`,
-where the RPC lane's pipe listener uses them; the pipe's half of the
-ruling is not built.
+It is built: the wallet RPC, the daemon's owner socket and console leg,
+and the tunnel bind through `shekyl-owner-socket`, with no change of
+behaviour.
 
 The helpers use blocking calls with a bounded probe, as every listener
 that uses them today does. The endpoint binds once at start.
@@ -785,8 +788,9 @@ All ruled by Rick on 2026-12-23, on the pull request.
 - **`SH-Q4` — RULED — the buffer.** `SEND_BUFFER_BYTES` is the effective
   buffer, 64 KiB; the ask is derived per platform; the assertion is on
   the effective size; a test reads it back (§5.2).
-- **`SH-Q5` — RULED — where the socket helpers live.** A new small crate
-  for the owner-only socket and pipe; `shekyl-os-account` stays as ruled
+- **`SH-Q5` — RULED, amended 2026-12-25 — where the socket helpers
+  live.** A new small crate for the owner-only socket; the pipe's
+  helpers stay in `shekyl-win-sec`; `shekyl-os-account` stays as ruled
   (§4.8).
 
 ---
@@ -807,8 +811,8 @@ All ruled by Rick on 2026-12-23, on the pull request.
 
 ## 10. The build, in order — the Unix side AUTHORIZED (Rick, 2026-12-24)
 
-1. The new crate for the owner-only socket and pipe, and the helpers'
-   move into it (§4.8). No behaviour changes.
+1. The new crate for the owner-only socket, and the helpers' move into
+   it (§4.8). No behaviour changes. Built.
 2. The build's pre-flight (rule 126), each item run and recorded before
    the first production commit:
    - **Windows, first** (`SH-Q2`): the pinned Tor connects to a Unix
@@ -818,17 +822,16 @@ All ruled by Rick on 2026-12-23, on the pull request.
      Rick ruled on them (§4.2);
    - Windows, `SH-14`: the owning process of a loopback connection's
      other end, read at accept without elevation. Run 2026-12-24 under a
-     user account, and it holds; the service account's run is owed
-     (§4.2);
-   - FreeBSD: the room probe over a Unix socket, and the pinned Tor
-     carrying a fetch to a Unix-socket target. The room probe ran
-     2026-12-24 and holds (§2). The Tor half cannot run as written:
-     no Tor is pinned for FreeBSD (`TOR_BUNDLE_DISTRIBUTION.md`,
-     `TB-5`: the operator installs the package's Tor and attaches it),
-     and the estate's host has none installed. So `SH-4` still names
-     FreeBSD on the strength of Linux and macOS for the Tor half, and
-     `SH-10`, which admits only the Tor the host launched, has no
-     FreeBSD form. Both go to Rick before FreeBSD serves;
+     user account, and it holds. The service account's run is ruled
+     (Rick, 2026-12-25): the lookup under the service account, elevated,
+     on an estate Windows host, and recorded (§4.2);
+   - FreeBSD: the room probe over a Unix socket, and a Tor carrying a
+     fetch to a Unix-socket target. The room probe ran 2026-12-24 and
+     holds (§2). FreeBSD's Tor is the one its operator installs from
+     FreeBSD's packages, run as a managed Tor
+     (`TOR_BUNDLE_DISTRIBUTION.md` `TB-14`; no source build, Rick,
+     2026-12-25), so the Tor half runs with that package's tor, and
+     `SH-10` holds on FreeBSD as elsewhere: the supervisor launches it;
    - what a Unix socket's peer sees on a close with unread bytes, on
      Linux, macOS and FreeBSD (§5.3). Run 2026-12-24 on Linux and macOS
      through the pinned Tor, and on FreeBSD with the two ends alone; the
