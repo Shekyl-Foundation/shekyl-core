@@ -145,6 +145,7 @@ scripts/ci/depends_legs.py	depends:legs,grep-gates:grep-gates
 scripts/ci/domain_registry_gate.sh	grep-gates:grep-gates
 scripts/ci/drop_runner_chrome_apt_source.sh	benchmarks:capture-pr,benchmarks:profile-on-fail,benchmarks:update-baseline,grep-gates:grep-gates,nightly:bench-full
 scripts/ci/engine_decomposition_ratchet.conf	grep-gates:grep-gates
+scripts/ci/estate_manifest_selftest.py	grep-gates:grep-gates
 scripts/ci/failed_tests.py	grep-gates:grep-gates,report-dev-red:report
 scripts/ci/fetch_test_chain.py	build:build-windows-msvc,freebsd-nightly:freebsd,nightly:bench-full,nightly:chain-ingest-ignored,nightly:producer-gate,docs-gates:check-doc-links,nightly:hosted-pull
 scripts/ci/followups_owner_grandfather.txt	docs-gates:check-doc-links
