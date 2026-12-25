@@ -30,6 +30,19 @@
 //! past the horizon raises [`AlarmCondition::ChainProgress`] and legs
 //! stay quiet; the alarm clears on the next observed advance.
 //!
+//! One exception, and it is not an advance: a synchronized poll whose
+//! count did not rise is handed to the legs that follow the daemon's top
+//! ([`CadenceLeg::follow_top`]), which is the sync leg alone. The
+//! daemon's chain can change without growing (fork choice is by cumulative
+//! work; an operator pops blocks on a node that syncs from no peer), and
+//! the ledger is a view stamped with the top it followed, so it rewinds
+//! while the stamp does not match (rule 48). The leg is handed the top at
+//! every such poll, so a check it declined is asked again. A shorter
+//! count replaces the length the driver has accepted
+//! ([`step_accepted_count`]), so the next taller poll is an advance and
+//! every leg runs. The stall clock is not reset by either, and no other
+//! leg runs on the poll that did not grow.
+//!
 //! # Ownership (§1 "Ownership and close")
 //!
 //! The driver task holds a **`Weak`** engine reference and upgrades per
@@ -59,7 +72,8 @@ use std::time::Duration;
 use shekyl_engine_file::WalletFile;
 use shekyl_operator_alarm::cadence::{apply_chain_progress, ChainProgressObservation};
 use shekyl_operator_alarm::{CheckOwner, OperatorAlarms, WatchedRows};
-use shekyl_timing_engine::{Clock, MonotonicClock};
+use shekyl_timing_engine::{Asleep, Clock, MonotonicClock, Tick};
+use shekyl_types::BlockHash;
 use tokio::sync::RwLock;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
@@ -85,9 +99,11 @@ pub(crate) use self::release::stopped_drain_owed;
 /// Wall-clock interval between tip polls (rule 175: rationale + bounds).
 ///
 /// **Rationale.** The poll is one `daemon_status`-class read per tick; legs fire
-/// only on an observed height advance, so the poll rate bounds *detection
-/// latency*, not work rate. 60 s keeps worst-case leg latency within half a
-/// block target (120 s) for one cheap RPC per minute — the same figure the
+/// only on an observed height advance (the sync leg is also handed the top of
+/// a synchronized poll without one, and reads the ledger's stamp in memory),
+/// so the poll rate bounds *detection latency*, not work rate. 60 s keeps
+/// worst-case leg latency within half a block target (120 s) for one cheap
+/// RPC per minute — the same figure the
 /// P-scan sweep uses ([`DEFAULT_PSCAN_CADENCE`]), deliberately, though the
 /// equality is not load-bearing: the two loops poll independently and may
 /// diverge without coordination.
@@ -114,10 +130,28 @@ pub(crate) const DEFAULT_CADENCE_POLL: Duration = Duration::from_secs(60);
 /// leg silently stops firing.
 pub(crate) const CHAIN_STALL_HORIZON: Duration = Duration::from_secs(30 * 60);
 
+/// The daemon's top as one `daemon_status` reply gave it: its block count
+/// and the hash of its newest block.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ObservedTop {
+    /// The daemon's block count.
+    pub(crate) count: u64,
+    /// The hash of the daemon's newest block.
+    pub(crate) top_hash: BlockHash,
+}
+
 /// One tip-poll result, as the loop consumes it.
 pub(crate) enum TipPoll {
-    /// The daemon answered with its current chain height.
-    Height(u64),
+    /// The daemon answered: its top, and whether the same reply said it is
+    /// synchronized.
+    Tip {
+        /// The count and top hash the reply gave.
+        top: ObservedTop,
+        /// The reply's `synchronized` flag. Only a synchronized top is handed
+        /// to the legs that follow the top: a syncing daemon below the
+        /// wallet is not a fork.
+        synchronized: bool,
+    },
     /// The daemon did not answer (transport error, timeout). Counts as
     /// no-advance: the watchdog accrues, which is the designed conflation —
     /// [`ChainProgressStalled`] deliberately covers "daemon unreachable"
@@ -129,6 +163,23 @@ pub(crate) enum TipPoll {
     /// The engine is gone (the `Weak` upgrade failed): the wallet is
     /// closing. The loop exits.
     EngineGone,
+}
+
+#[cfg(test)]
+impl TipPoll {
+    /// A synchronized daemon at `count` blocks whose newest block is the
+    /// test chain's block at that height
+    /// ([`test_block_hash_at`](crate::engine::test_support::test_block_hash_at)):
+    /// a poll that differs only in count, as an ordinary advance does.
+    pub(crate) fn at(count: u64) -> Self {
+        Self::Tip {
+            top: ObservedTop {
+                count,
+                top_hash: crate::engine::test_support::test_block_hash_at(count.saturating_sub(1)),
+            },
+            synchronized: true,
+        }
+    }
 }
 
 /// A registered driver leg (`ENGINE_CADENCE_DRIVER.md` §3).
@@ -153,6 +204,26 @@ pub(crate) trait CadenceLeg: Send + 'static {
 
     /// One fire at the given observed tip height.
     fn fire(&mut self, tip: u64) -> Pin<Box<dyn Future<Output = ()> + Send + 'static>>;
+
+    /// The top of a synchronized daemon, at a poll whose count did not rise:
+    /// `Some` for a leg that follows the daemon's top, with the work that
+    /// does it.
+    ///
+    /// The daemon's chain can change without growing: fork choice is by
+    /// cumulative work, so a heavier branch can be shorter, and an operator
+    /// can pop blocks on a node that syncs from no peer. Every other leg
+    /// fires only on an advance (§2), so none acts on a view that went back.
+    /// The sync leg is the exception: the ledger is a view stamped with the
+    /// top it followed, and it rewinds while the stamp does not match the
+    /// daemon's top (rule 48). The leg is handed the top at every such poll,
+    /// not only when it changes, so a check its pass declined is asked again
+    /// at the next poll.
+    fn follow_top(
+        &mut self,
+        _top: ObservedTop,
+    ) -> Option<Pin<Box<dyn Future<Output = ()> + Send + 'static>>> {
+        None
+    }
 
     /// Wind down anything the leg owns. Awaited by the loop after it exits
     /// (cancellation or [`TipPoll::EngineGone`]), so it completes before the
@@ -580,7 +651,13 @@ where
                 let daemon = engine.read().await.daemon.clone();
                 drop(engine);
                 match daemon.get_health().await {
-                    Ok(health) => TipPoll::Height(health.height),
+                    Ok(health) => TipPoll::Tip {
+                        top: ObservedTop {
+                            count: health.height,
+                            top_hash: health.top_hash,
+                        },
+                        synchronized: health.synchronized,
+                    },
                     Err(_) => TipPoll::Unavailable,
                 }
             }
@@ -594,6 +671,76 @@ where
             serving,
             shard_alarms,
         )
+    }
+}
+
+/// What one answered poll does to the chain length the driver has accepted.
+#[derive(Debug, PartialEq, Eq)]
+enum AcceptedCountStep {
+    /// Nothing accepted yet, or the count grew. Every leg fires and the
+    /// stall clock resets.
+    Advance(u64),
+    /// A synchronized poll whose count did not grow. `accepted` is the
+    /// length the next poll is compared with: the same count, or the
+    /// shorter one when the chain shrank. The followers see `top`. The
+    /// stall clock does not reset.
+    Follow { top: ObservedTop, accepted: u64 },
+    /// No leg runs. The accepted length is unchanged. An unsynchronized
+    /// shorter count is this: a syncing daemon below the wallet is not
+    /// the chain shrinking.
+    Quiet,
+}
+
+/// The next accepted length, from the one the driver holds and one poll.
+///
+/// A taller count is an advance, synchronized or not: the wallet catches
+/// up to blocks the daemon has grown. A shorter count replaces the
+/// accepted length only when the same reply says the daemon is
+/// synchronized, so the blocks that follow a shrink are advances. An
+/// equal synchronized count leaves the length where it is and still
+/// follows the top: the hash may have changed, and a check the pass
+/// declined is asked again.
+fn step_accepted_count(
+    accepted: Option<u64>,
+    top: ObservedTop,
+    synchronized: bool,
+) -> AcceptedCountStep {
+    match accepted {
+        None => AcceptedCountStep::Advance(top.count),
+        Some(prev) if top.count > prev => AcceptedCountStep::Advance(top.count),
+        Some(prev) if synchronized => AcceptedCountStep::Follow {
+            top,
+            accepted: prev.min(top.count),
+        },
+        Some(_) => AcceptedCountStep::Quiet,
+    }
+}
+
+/// The stall clock, on a poll that was not an advance.
+///
+/// `accepted_count` is the length the alarm names. A shrink has already
+/// replaced it when the poll was synchronized; the clock itself is the
+/// last time the count grew.
+fn note_chain_stall(
+    clock: &StallClock,
+    last_advance: (Tick, Asleep),
+    accepted_count: Option<u64>,
+    stall_horizon: Duration,
+    alarms: &OperatorAlarms,
+) {
+    let (at, asleep_then) = last_advance;
+    let (now, asleep) = clock.now_then_asleep();
+    let stalled_for = Duration::from_nanos(asleep.elapsed(at.get(), asleep_then, now.get()));
+    if stalled_for >= stall_horizon {
+        apply_chain_progress(
+            alarms,
+            ChainProgressObservation::Stalled {
+                // No poll has been accepted yet. The alarm's height is the
+                // zero the field carries until the first count arrives.
+                last_height: accepted_count.unwrap_or(0),
+                stalled_for_secs: stalled_for.as_secs(),
+            },
+        );
     }
 }
 
@@ -621,15 +768,17 @@ async fn run_cadence_loop<Sched, TipFn, TipFut>(
         .map(|leg| LegSlot { leg, parked: false })
         .collect();
 
-    // The last height legs fired at, and when an advance was last observed.
-    // `None` until the first successful poll: the first observation counts
-    // as an advance (a wallet closed for months evaluates its backlog on
-    // the first post-open tick that sees the chain, §4).
-    let mut last_fired: Option<u64> = None;
-    // The stall is how long the chain has not been seen to advance, and the
-    // chain advances while this machine sleeps. So the age counts the sleep:
-    // a wallet that wakes to the tip it slept on reads stalled at once, for
-    // as long as it was away, until its daemon catches up.
+    // The chain length the driver has accepted. `None` until the first
+    // successful poll: that observation is an advance (a wallet closed for
+    // months evaluates its backlog on its first tick, §4). A taller count
+    // is an advance. A shorter synchronized count replaces this length, so
+    // the blocks after a shrink are advances ([`step_accepted_count`]).
+    let mut accepted_count: Option<u64> = None;
+    // When the accepted length last grew. A shrink does not move it: the
+    // stall is how long the chain has not been seen to advance, and the
+    // chain advances while this machine sleeps, so the age counts the
+    // sleep. A wallet that wakes to the tip it slept on reads stalled at
+    // once, for as long as it was away, until its daemon catches up.
     let mut last_advance = clock.asleep_then_now();
 
     loop {
@@ -638,40 +787,28 @@ async fn run_cadence_loop<Sched, TipFn, TipFut>(
             () = schedule.next_tick() => {}
         }
 
-        let advanced_to = match poll_tip().await {
+        let step = match poll_tip().await {
             TipPoll::EngineGone => break,
-            TipPoll::Unavailable => None,
-            TipPoll::Height(h) => match last_fired {
-                // First reading, or a genuine advance.
-                None => Some(h),
-                Some(prev) if h > prev => Some(h),
-                Some(_) => None,
-            },
+            TipPoll::Unavailable => AcceptedCountStep::Quiet,
+            TipPoll::Tip { top, synchronized } => {
+                step_accepted_count(accepted_count, top, synchronized)
+            }
         };
 
-        match advanced_to {
-            Some(tip) => {
-                last_fired = Some(tip);
+        match step {
+            AcceptedCountStep::Advance(count) => {
+                accepted_count = Some(count);
                 last_advance = clock.asleep_then_now();
                 apply_chain_progress(&alarms, ChainProgressObservation::Advancing);
-                fire_legs(&mut slots, tip, &alarms).await;
+                fire_legs(&mut slots, &alarms, Fire::Every(count)).await;
             }
-            None => {
-                let (at, asleep_then) = last_advance;
-                let (now, asleep) = clock.now_then_asleep();
-                let stalled_for =
-                    Duration::from_nanos(asleep.elapsed(at.get(), asleep_then, now.get()));
-                if stalled_for >= stall_horizon {
-                    apply_chain_progress(
-                        &alarms,
-                        ChainProgressObservation::Stalled {
-                            last_height: last_fired.unwrap_or(0),
-                            stalled_for_secs: stalled_for.as_secs(),
-                        },
-                    );
-                }
-                // Legs deliberately do not fire: evaluating against a
-                // known-stale view is the failure the tick base prevents.
+            AcceptedCountStep::Follow { top, accepted } => {
+                accepted_count = Some(accepted);
+                fire_legs(&mut slots, &alarms, Fire::FollowingTheTop(top)).await;
+                note_chain_stall(&clock, last_advance, accepted_count, stall_horizon, &alarms);
+            }
+            AcceptedCountStep::Quiet => {
+                note_chain_stall(&clock, last_advance, accepted_count, stall_horizon, &alarms);
             }
         }
     }
@@ -691,13 +828,29 @@ async fn run_cadence_loop<Sched, TipFn, TipFut>(
     shekyl_operator_alarm::cadence::report_driver_stopped(guard);
 }
 
+/// Which legs a fire reaches, with what.
+#[derive(Clone, Copy)]
+enum Fire {
+    /// The chain advanced to this count: every leg ([`CadenceLeg::fire`]).
+    Every(u64),
+    /// A synchronized poll whose count did not rise: the legs that follow
+    /// the top ([`CadenceLeg::follow_top`]).
+    FollowingTheTop(ObservedTop),
+}
+
 /// Fire every non-parked leg, in registration order, isolated: each fire
 /// runs inside its own [`tokio::spawn`] so a panic is contained to the
 /// leg — the leg parks (disarming its rows with
 /// `DriverLegParked`) and the rest of the tick proceeds.
-async fn fire_legs(slots: &mut [LegSlot], tip: u64, alarms: &OperatorAlarms) {
+async fn fire_legs(slots: &mut [LegSlot], alarms: &OperatorAlarms, fire: Fire) {
     for slot in slots.iter_mut().filter(|s| !s.parked) {
-        let fut = slot.leg.fire(tip);
+        let fut = match fire {
+            Fire::Every(tip) => slot.leg.fire(tip),
+            Fire::FollowingTheTop(top) => match slot.leg.follow_top(top) {
+                Some(fut) => fut,
+                None => continue,
+            },
+        };
         match tokio::spawn(fut).await {
             Ok(()) => {}
             Err(join_error) => {
