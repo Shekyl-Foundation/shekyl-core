@@ -172,20 +172,28 @@ polling. The alarm clears on the next observed advance. Legs do not
 fire while stalled — firing against a known-stale view is the thing
 the tick base exists to prevent.
 
-**A top that moved without an advance wakes the sync leg alone.** The
-poll reads the count and the top hash from one reply. When the hash
-changed and the count did not rise, the daemon's chain changed without
-growing past what the driver saw: fork choice is by cumulative work, so
-a heavier branch can have the same number of blocks or fewer, and an
-operator can pop blocks on a node that syncs from no peer (a node with
-peers on a longer chain reports itself behind after a pop and syncs
-back). The ledger is a view stamped with the top it
-followed (rule 48), so the driver fires the legs that follow a moved
-top (`CadenceLeg::follows_a_moved_top`), which is the sync leg and no
-other. This is not an advance: the stall clock runs on, and no other
-leg evaluates anything at a count it has already seen. The sync leg's
-producer compares the ledger's stamp with the top of a synchronized
-daemon only, so a syncing daemon below the wallet takes nothing back.
+**A poll that does not advance reaches the sync leg alone.** The
+poll reads the count, the top hash and the `synchronized` flag from one
+reply. The daemon's chain can change without growing past what the
+driver saw: fork choice is by cumulative work, so a heavier branch can
+have the same number of blocks or fewer, and an operator can pop blocks
+on a node that syncs from no peer (a node with peers on a longer chain
+reports itself behind after a pop and syncs back). The ledger is a view
+stamped with the top it followed (rule 48), and it rewinds while the
+stamp does not match. So every synchronized poll whose count did not
+rise hands the top to the legs that follow it
+(`CadenceLeg::follow_top`), which is the sync leg and no other. The leg
+compares the top with the ledger's stamp in memory and asks for a pass
+only while they differ: the ledger ahead of the daemon, or on another
+block at its count. The comparison is a level, not a change between two
+polls, so a check the pass declined (the daemon stopped being
+synchronized for a moment, or moved between its reply and the block
+read) is asked again at the next poll. A ledger on the top costs the
+poll one in-memory read. This is not an advance: the stall clock runs
+on, and no other leg evaluates anything at a count it has already seen.
+An unsynchronized poll reaches no leg, and the pass reads the daemon's
+top again from a synchronized reply only, so a syncing daemon below the
+wallet takes nothing back.
 
 **Horizons are evaluated against observation.**
 The submit leg asks for relay state on the tick. An origin the daemon
@@ -481,8 +489,9 @@ thing that scans. Every other route to a scan is a request to it:
 - **The chain advanced:** the driver's fire hands the leg the new tip.
   The first observation after open counts as an advance (§2), so a
   wallet closed for months starts catching up on its first tick.
-- **The daemon's top moved without an advance:** the driver fires this
-  leg alone (§2). With no block above the ledger's tip to check a parent
+- **The ledger is off a synchronized daemon's top without an advance:**
+  the driver hands this leg the top at every such poll (§2), and the leg
+  asks for a pass while the ledger's stamp differs from it. With no block above the ledger's tip to check a parent
   against, the producer compares the ledger's stamp with the top of a
   synchronized daemon; when they differ it walks down to the fork, within
   the finality depth, and the scan rewinds there and scans to the
@@ -861,9 +870,11 @@ are out of scope here; a FOLLOWUPS row already tracks promoting them.
 ## 7. Test plan
 
 - Driver-loop unit tests with an injectable schedule + scripted tip
-  source: fires only on height advance, and a top that moved without
-  one fires only the legs that follow it (the sync leg alone, asserted
-  against the production registry); watchdog alarm on stall +
+  source: fires only on height advance, and a synchronized poll without
+  one reaches only the legs that follow the top, at every such poll (the
+  sync leg alone, asserted against the production registry); the sync
+  leg asks for a pass only while the ledger is off the top, and asks
+  again after a pass that declined; watchdog alarm on stall +
   clear on resume; leg order (retire before assemble) asserted via
   recording legs; leg isolation (a panicking leg parks, others fire).
 - Leg-4 slot: registered **and invoked** each tick (recording legs

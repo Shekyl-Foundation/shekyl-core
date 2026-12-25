@@ -19,8 +19,8 @@ use shekyl_types::{BlockCount, BlockHash, BlockHeight, ChainCount};
 use tempfile::TempDir;
 use tokio::sync::RwLock;
 
-use super::SyncLeg;
-use crate::engine::cadence::CadenceLeg;
+use super::{ledger_off_the_top, SyncLeg};
+use crate::engine::cadence::{CadenceLeg, ObservedTop};
 use crate::engine::lifecycle::EngineCreateParams;
 use crate::engine::sync::{
     scanned_count, wait_bound, TipPass, TipPosition, TipRefusal, SCAN_CHUNK_BLOCKS,
@@ -91,6 +91,28 @@ impl Rig {
     /// The driver's poll found the daemon at `tip`.
     async fn advance(&mut self, tip: u64) {
         self.leg.as_mut().expect("the leg runs").fire(tip).await;
+    }
+
+    /// The driver's poll found a synchronized daemon at `top` without its
+    /// count rising.
+    async fn follow_top(&mut self, top: ObservedTop) {
+        self.leg
+            .as_mut()
+            .expect("the leg runs")
+            .follow_top(top)
+            .expect("the sync leg follows the top")
+            .await;
+    }
+
+    /// Wait until no pass holds the scan slot.
+    async fn idle(&self) {
+        tokio::time::sleep(SETTLE).await;
+        within("the pass", async {
+            while self.engine.read().await.scanner.is_claimed() {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await;
     }
 
     async fn wallet_count(&self) -> u64 {
@@ -702,5 +724,80 @@ async fn a_syncing_daemon_below_the_ledger_does_not_take_it_back() {
     .await;
     assert_eq!(rig.wallet_count().await, COUNT, "nothing was dropped");
     assert_eq!(rig.ledger_hash_at(COUNT - 1).await, first_top);
+    rig.stop_leg().await;
+}
+
+/// The leg asks for a pass only while the ledger is off a synchronized
+/// daemon's top: ahead of it, or on another block at its count. A ledger on
+/// the top costs the poll nothing past the in-memory read; one behind it is
+/// the advance's to scan. Red edit: answer `true` for every stamp.
+#[test]
+fn the_ledger_is_off_the_top_only_ahead_of_it_or_on_another_block_at_its_count() {
+    let a = BlockHash::from_bytes([0x01; 32]);
+    let b = BlockHash::from_bytes([0x02; 32]);
+    let top = |count| ObservedTop { count, top_hash: a };
+    let stamp = |count, hash| Some((ChainCount::from_raw(count), hash));
+    assert!(
+        !ledger_off_the_top(stamp(10, Some(a)), top(10)),
+        "on the top"
+    );
+    assert!(
+        ledger_off_the_top(stamp(10, Some(b)), top(10)),
+        "another block at the daemon's count"
+    );
+    assert!(
+        ledger_off_the_top(stamp(10, None), top(10)),
+        "no hash recorded at the ledger's own tip"
+    );
+    assert!(ledger_off_the_top(stamp(11, Some(a)), top(10)), "ahead");
+    assert!(
+        !ledger_off_the_top(stamp(9, Some(b)), top(10)),
+        "behind: the advance scans it"
+    );
+    assert!(!ledger_off_the_top(None, top(10)), "nothing scanned");
+    assert!(
+        !ledger_off_the_top(stamp(3, Some(a)), top(0)),
+        "a daemon with no blocks"
+    );
+}
+
+/// A top check the pass declined is asked again at the next poll. The
+/// daemon replaced its top at the same count, and the pass read it while
+/// the daemon said it was not synchronized, so the ledger kept its top.
+/// The next poll hands the leg the same top, and the ledger follows it once
+/// the daemon is synchronized. Red edit: in `SyncLeg::follow_top`, hand a
+/// top over only when it differs from the last one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_declined_top_check_is_asked_again_at_the_next_poll() {
+    const COUNT: u64 = 12;
+    let served = linear_chain(COUNT);
+    let mut rig = Rig::new(&served).await;
+    let first_top = served.last().map(|b| b.block.hash());
+    rig.follow_until_hash(COUNT, COUNT - 1, first_top).await;
+
+    let heavier = branch(&served, COUNT - 1, COUNT);
+    let new_top = heavier.last().map(|b| b.block.hash()).expect("a top");
+    rig.daemon.replace_chain_from(COUNT - 1, heavier);
+    rig.daemon.set_daemon_syncing(true);
+    let top = ObservedTop {
+        count: COUNT,
+        top_hash: new_top,
+    };
+    rig.follow_top(top).await;
+    rig.idle().await;
+    assert_eq!(
+        rig.ledger_hash_at(COUNT - 1).await,
+        first_top,
+        "a daemon that is not synchronized takes nothing back"
+    );
+
+    rig.daemon.set_daemon_syncing(false);
+    rig.follow_top(top).await;
+    within("the ledger to follow the daemon", async {
+        while rig.ledger_hash_at(COUNT - 1).await != Some(new_top) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
     rig.stop_leg().await;
 }

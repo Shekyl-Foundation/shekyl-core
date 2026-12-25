@@ -78,8 +78,8 @@ impl RecordingLeg {
         })
     }
 
-    /// [`Self::recording`] for a leg that also fires on a top that moved
-    /// without the count rising, as the sync leg does.
+    /// [`Self::recording`] for a leg that also follows the daemon's top, as
+    /// the sync leg does: each top it is handed is logged as `("top", count)`.
     fn following(
         name: &'static str,
         log: &Arc<Mutex<Vec<(&'static str, u64)>>>,
@@ -103,8 +103,16 @@ impl CadenceLeg for RecordingLeg {
         self.parked
     }
 
-    fn follows_a_moved_top(&self) -> bool {
-        self.follows_top
+    fn follow_top(
+        &mut self,
+        top: ObservedTop,
+    ) -> Option<Pin<Box<dyn Future<Output = ()> + Send + 'static>>> {
+        let log = Arc::clone(&self.log);
+        self.follows_top.then(|| {
+            Box::pin(async move {
+                log.lock().expect("test log lock").push(("top", top.count));
+            }) as Pin<Box<dyn Future<Output = ()> + Send + 'static>>
+        })
     }
 
     fn fire(&mut self, tip: u64) -> Pin<Box<dyn Future<Output = ()> + Send + 'static>> {
@@ -137,8 +145,11 @@ impl CadenceLeg for Witness {
         self.inner.park_conditions()
     }
 
-    fn follows_a_moved_top(&self) -> bool {
-        self.inner.follows_a_moved_top()
+    fn follow_top(
+        &mut self,
+        top: ObservedTop,
+    ) -> Option<Pin<Box<dyn Future<Output = ()> + Send + 'static>>> {
+        self.inner.follow_top(top)
     }
 
     fn fire(&mut self, tip: u64) -> Pin<Box<dyn Future<Output = ()> + Send + 'static>> {
@@ -195,32 +206,34 @@ async fn fires_only_on_height_advance_first_reading_included() {
     assert_eq!(*log.lock().expect("log"), vec![("leg", 10), ("leg", 11)]);
 }
 
-/// A top that moved without the count rising fires only the legs that
-/// follow it, at the count the poll read, and leaves the advance mark where
-/// it was: a leg that does not follow the top stays quiet until the count
-/// passes the last one it fired at. A heavier branch can be shorter, and a
-/// pop on a node that syncs from no peer shortens the chain, so both reach
-/// the sync leg, whose pass rewinds
-/// the ledger (rule 48). Red edits: fire every leg on a moved top; fire
-/// none.
+/// A synchronized poll whose count did not rise is handed to the legs that
+/// follow the daemon's top, every time and not only when the top changed,
+/// at the count the poll read; the advance mark stays where it was, so a
+/// leg that does not follow the top stays quiet until the count passes the
+/// last one it fired at. An unsynchronized poll reaches no follower: a
+/// syncing daemon below the wallet is not a fork. Red edits: fire every leg
+/// at such a poll; reach none; hand over an unsynchronized top.
 #[tokio::test]
-async fn a_moved_top_fires_only_the_legs_that_follow_it() {
+async fn a_poll_that_does_not_advance_reaches_only_the_legs_that_follow_the_top() {
     let log = Arc::new(Mutex::new(Vec::new()));
-    let other_top = shekyl_types::BlockHash::from_bytes([0x5a; 32]);
+    let other_top = ObservedTop {
+        count: 10,
+        top_hash: shekyl_types::BlockHash::from_bytes([0x5a; 32]),
+    };
     let mut handle = drive(
         vec![
             TipPoll::at(10), // first reading: every leg fires
-            TipPoll::at(10), // the same top: quiet
+            TipPoll::at(10), // the same top: the follower is handed it
             TipPoll::Tip {
-                count: 10,
-                top_hash: other_top,
-            }, // the same count, another top: the follower fires
+                top: other_top,
+                synchronized: true,
+            }, // another top at the same count: the follower
             TipPoll::Tip {
-                count: 10,
-                top_hash: other_top,
-            }, // unchanged since: quiet
-            TipPoll::at(9),  // shorter: the follower fires
-            TipPoll::Unavailable, // quiet
+                top: other_top,
+                synchronized: false,
+            }, // not synchronized: nobody
+            TipPoll::at(9),  // shorter: the follower
+            TipPoll::Unavailable, // nobody
             TipPoll::at(11), // an advance: every leg fires
         ],
         vec![
@@ -235,8 +248,9 @@ async fn a_moved_top_fires_only_the_legs_that_follow_it() {
         vec![
             ("leg", 10),
             ("sync", 10),
-            ("sync", 10),
-            ("sync", 9),
+            ("top", 10),
+            ("top", 10),
+            ("top", 9),
             ("leg", 11),
             ("sync", 11),
         ]
@@ -507,14 +521,14 @@ async fn production_legs_are_registered_and_invoked_each_tick() {
     );
 }
 
-/// Of the production legs, the sync leg alone follows a top that moved
-/// without the count rising: it checks the ledger's stamp against the
-/// daemon's top (rule 48), and no other leg has anything to do at a count
-/// it has already seen. Red edit: drop `SyncLeg`'s `follows_a_moved_top`.
+/// Of the production legs, the sync leg alone follows the daemon's top:
+/// it checks the ledger's stamp against it (rule 48), and no other leg has
+/// anything to do at a count it has already seen. Red edit: drop
+/// `SyncLeg`'s `follow_top`.
 #[tokio::test]
-async fn only_the_production_sync_leg_follows_a_moved_top() {
+async fn only_the_production_sync_leg_follows_the_top() {
     let dead: Weak<RwLock<Engine<super::super::signer::SoloSigner>>> = Weak::new();
-    let legs = production_legs(
+    let mut legs = production_legs(
         dead,
         &crate::engine::sync::SyncPort::default(),
         &crate::TorFile::discover(),
@@ -522,10 +536,13 @@ async fn only_the_production_sync_leg_follows_a_moved_top() {
         &Arc::new(OperatorAlarms::new()),
         &crate::engine::body_reconcile::ShardAlarms::default(),
     );
+    let top = ObservedTop {
+        count: 1,
+        top_hash: shekyl_types::BlockHash::from_bytes([0x11; 32]),
+    };
     let following: Vec<&'static str> = legs
-        .iter()
-        .filter(|leg| leg.follows_a_moved_top())
-        .map(|leg| leg.name())
+        .iter_mut()
+        .filter_map(|leg| leg.follow_top(top).map(|_| leg.name()))
         .collect();
     assert_eq!(following, ["sync"]);
 }
