@@ -267,6 +267,31 @@ impl ConnTracker {
 /// sessions (`SESSIONS_PER_CLIENT`, RT-O37).
 pub const RESERVED_SLOTS: u64 = SESSIONS_PER_CLIENT as u64;
 
+/// Enrolled clients [`default_connection_cap`] is built to serve.
+///
+/// **Assumption** (Rick, 2026-11-15, RT-O37). Not a measurement.
+/// `RPC_CHANNEL.md` §6.3.
+pub const DEFAULT_CAP_CLIENTS: u64 = 5;
+
+/// Connections [`default_connection_cap`] holds past those clients'
+/// sessions: one-request connections on the plaintext view listeners, and
+/// handshakes still in progress.
+///
+/// **Assumption** (same ruling). `RPC_CHANNEL.md` §6.3.
+pub const DEFAULT_CAP_SPARE: u64 = 5;
+
+/// `rpc-connections-max`'s default: [`DEFAULT_CAP_CLIENTS`] clients at
+/// [`shekyl_rpc_channel::SESSIONS_PER_CLIENT`] sessions, plus
+/// [`DEFAULT_CAP_SPARE`].
+///
+/// The option table holds this number's decimal spelling.
+/// `the_table_spells_the_default_cap` is the one comparison, so a change
+/// to either side fails that test.
+#[must_use]
+pub const fn default_connection_cap() -> u64 {
+    DEFAULT_CAP_CLIENTS * (SESSIONS_PER_CLIENT as u64) + DEFAULT_CAP_SPARE
+}
+
 /// A leg that holds slots beyond the caps (RT-O37).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Reserve {
@@ -528,6 +553,21 @@ impl<S: AsyncWrite + Unpin> AsyncWrite for CountedStream<S> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The table's spelling of `rpc-connections-max` is
+    /// [`super::default_connection_cap`]. A missing row, a default that is
+    /// not a value, or a spelling that is not that number fails this.
+    #[test]
+    fn the_table_spells_the_default_cap() {
+        let row = shekyl_daemon_config::TABLE
+            .row("rpc-connections-max")
+            .expect("the daemon table has rpc-connections-max");
+        let shekyl_options::Default::Value(text) = row.default else {
+            panic!("rpc-connections-max's default is a value");
+        };
+        let spelled: u64 = text.parse().expect("the default spells a decimal");
+        assert_eq!(spelled, default_connection_cap());
+    }
 
     /// The cap rule, stated once: a per-IP cap above a bounded total is a
     /// contradiction named by flag; an unbounded total contradicts nothing.
