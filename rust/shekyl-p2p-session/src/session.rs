@@ -558,7 +558,10 @@ impl<'a, C: Clock + Clone + Send + Sync + 'static> Task<'a, C> {
                     }
                 }
                 Due::Send => {
-                    let late = self.link.lock().expire_sends(link::at(now));
+                    let late = self
+                        .link
+                        .lock()
+                        .expire_sends(link::at(now), &self.link.send);
                     if let Err(late) = late {
                         tracing::debug!(id = ?self.id, %late, "a send deadline passed");
                         self.close(handshake::send_stalled());

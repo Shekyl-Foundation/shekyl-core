@@ -508,19 +508,7 @@ impl LinkState {
     /// clock follows the connector's writer: it stops while that waits on
     /// this node's own upload limiter.
     pub(crate) fn pump(&mut self, now: Duration, send: &SendHalf) -> Pumped {
-        let limited = send.limited();
-        if limited != self.limited {
-            self.limited = limited;
-            if limited {
-                self.sender.pause(now);
-            } else {
-                self.sender.resume(now);
-            }
-        }
-        // A lane with room has taken the unit it held. That is the only
-        // acknowledgement: asking the scheduler for the next unit does
-        // not meet a deadline.
-        self.lanes_taken(send);
+        self.hear(now, send);
         let mut due = None;
         while send.fits(Lane::Paced, SEND_CELL_LEN) {
             // The writer runs beside this loop: it may take the cell
@@ -551,9 +539,22 @@ impl LinkState {
         }
     }
 
-    /// Tell the scheduler which lanes have room: each such lane has taken
-    /// the unit it held.
-    fn lanes_taken(&mut self, send: &SendHalf) {
+    /// Tell the scheduler what the connector's writer has done since it
+    /// was last asked: whether it waits on this node's own upload limiter,
+    /// which stops the deadlines' clock, and which lanes have room. A lane
+    /// with room has taken the unit it held. That is the only
+    /// acknowledgement: asking the scheduler for the next unit does not
+    /// meet a deadline.
+    fn hear(&mut self, now: Duration, send: &SendHalf) {
+        let limited = send.limited();
+        if limited != self.limited {
+            self.limited = limited;
+            if limited {
+                self.sender.pause(now);
+            } else {
+                self.sender.resume(now);
+            }
+        }
         if send.fits(Lane::Window, WINDOW_LEN) {
             self.sender.window_taken();
         }
@@ -562,12 +563,16 @@ impl LinkState {
         }
     }
 
-    /// Whether every message the scheduler holds is within its deadline.
+    /// Whether every message the scheduler holds is within its deadline,
+    /// read after the connector's writer is heard ([`Self::hear`]): a
+    /// last cell the writer has taken is not late, whichever of the two
+    /// the task learns of first.
     ///
     /// # Errors
     ///
     /// [`Late`]: the session closes.
-    pub(crate) fn expire_sends(&self, now: Duration) -> Result<(), Late> {
+    pub(crate) fn expire_sends(&mut self, now: Duration, send: &SendHalf) -> Result<(), Late> {
+        self.hear(now, send);
         self.sender.expire(now)
     }
 
@@ -993,5 +998,43 @@ mod tests {
                 state.pump(now, &send);
             }
         });
+    }
+
+    /// A last cell the writer took before its deadline is not late when
+    /// the deadline's wake reaches the task before the writer's does: the
+    /// expiry hears the connector first. The same cell still in the queue
+    /// at its deadline is late.
+    ///
+    /// Red edit: in `LinkState::expire_sends`, do not hear the connector.
+    /// The taken cell is then late.
+    #[test]
+    fn a_cell_taken_before_its_deadline_is_not_late_at_the_wake() {
+        let (_handle, link, _recorded, ends) = session();
+        let send = ends.session.send_half();
+        let mut state = link.lock();
+        let now = Duration::from_secs(1);
+        state
+            .start(
+                now,
+                MessageId::new(1),
+                Command::TimedSync,
+                Arc::from([0u8].as_slice()),
+            )
+            .expect("a place");
+        state.pump(now, &send);
+        let deadline = state.sender.next_deadline().expect("the cell is untaken");
+        assert_eq!(
+            state.expire_sends(deadline, &send),
+            Err(super::Late {
+                name: super::Name {
+                    id: MessageId::new(1),
+                    reply: false
+                }
+            }),
+            "untaken at its deadline"
+        );
+        let taken = ends.writer_queue.pop_now().expect("the cell");
+        ends.writer_queue.release(&taken);
+        assert_eq!(state.expire_sends(deadline, &send), Ok(()));
     }
 }

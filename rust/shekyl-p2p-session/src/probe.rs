@@ -392,7 +392,7 @@ impl Probe {
         // What is due leaves first, as the task's timers have it: a message
         // is late only when the far side did not take it.
         self.drain();
-        let late = self.link.lock().expire_sends(now).err()?;
+        let late = self.link.lock().expire_sends(now, &self.link.send).err()?;
         tracing::debug!(%late, "a send deadline passed");
         let end = handshake::send_stalled();
         self.close(end);
