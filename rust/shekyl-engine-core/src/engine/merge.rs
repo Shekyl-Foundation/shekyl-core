@@ -78,7 +78,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use shekyl_crypto_pq::kem::HybridCiphertext;
 use shekyl_curve_tree::{OwnershipSync, REORG_HASH_WINDOW_BLOCKS};
-use shekyl_engine_state::{LedgerBlock, LedgerIndexes};
+use shekyl_engine_state::{ExitTransfer, LedgerBlock, LedgerIndexes};
 use shekyl_scanner::{LedgerIndexesExt, RecoveredWalletOutput, Timelocked};
 use shekyl_types::{BlockCount, BlockHash, BlockHeight};
 
@@ -88,6 +88,8 @@ use crate::{
         rewind_matched_payment_requests_after_reorg,
     },
     engine::{
+        error::KeyEngineError,
+        key_set::KeySet,
         ledger_owner::{LedgerHandle, LedgerStopped, MergeSeal},
         local_ledger::LedgerState,
         traits::{
@@ -190,7 +192,50 @@ impl<
         result: ScanResult,
     ) -> Result<MergeSeal, RefreshError> {
         let residue = self.detection_residue(&result).await?;
-        self.ledger.merge(result, residue).await?
+        let exit_rows = self.recognized_exit_rows(&result).await?;
+        self.ledger.merge(result, residue, exit_rows).await?
+    }
+
+    /// The exit-key scan's half of a batch: what each release the producer
+    /// saw paid to its slot's exit keys.
+    ///
+    /// One [`KeyEngineHandle::recognize_outputs`](super::key_actor::KeyEngineHandle::recognize_outputs)
+    /// message for each release, which is one transaction's outputs; the
+    /// key owner reads them under the slot's exit keys and answers with
+    /// rows that hold no secret. The engine holds no exit key for this.
+    /// A release that paid nothing to the exit keys answers with no row.
+    ///
+    /// # Errors
+    ///
+    /// [`RefreshError::KeyOwnerStopped`] when the key owner has stopped, and
+    /// [`RefreshError::InternalInvariantViolation`] when it refused a slot
+    /// the release watch named: the watch and the exit keys are built from
+    /// one list at open, so that is a fault of this program.
+    pub(super) async fn recognized_exit_rows(
+        &self,
+        result: &ScanResult,
+    ) -> Result<Vec<ExitTransfer>, RefreshError> {
+        let mut rows = Vec::new();
+        for release in &result.exit_releases {
+            let found = self
+                .key
+                .recognize_outputs(KeySet::ExitSlot(release.slot), release.candidates.clone())
+                .await
+                .map_err(|refused| match refused {
+                    KeyEngineError::KeyActorUnavailable => {
+                        RefreshError::KeyOwnerStopped(super::error::KeyOwnerStopped)
+                    }
+                    _ => RefreshError::InternalInvariantViolation {
+                        context: "the key owner refused a slot the release watch named",
+                    },
+                })?;
+            rows.extend(
+                found
+                    .into_iter()
+                    .map(|output| output.into_exit_transfer(release.slot)),
+            );
+        }
+        Ok(rows)
     }
 
     /// The residue of `result`'s detected outputs: each one's on-chain
@@ -345,6 +390,7 @@ pub(crate) fn merge_scan_result(
     state: &mut LedgerState,
     mut result: ScanResult,
     residue: &DetectionResidue,
+    exit_rows: Vec<ExitTransfer>,
 ) -> Result<(), RefreshError> {
     let label_residue = collect_label_residue(&result.new_transfers);
     let reorg_fork_height = result.reorg_rewind.as_ref().map(|r| r.fork_height);
@@ -356,8 +402,12 @@ pub(crate) fn merge_scan_result(
     // the tip.
     super::bond_watch::validate_bond_sightings(&result, &state.ledger.staking)?;
     let bond_sightings = std::mem::take(&mut result.bond_sightings);
-    let inserted =
-        apply_scan_result_to_state(&mut state.ledger.ledger, &mut state.indexes, result)?;
+    let inserted = apply_scan_result_to_state(
+        &mut state.ledger.ledger,
+        &mut state.indexes,
+        result,
+        exit_rows,
+    )?;
     if reorg_fork_height.is_some() {
         rewind_matched_payment_requests_after_reorg(
             &mut state.ledger.bookkeeping.payment_requests,
@@ -443,11 +493,32 @@ pub(crate) fn merge_scan_result(
 /// write guard before calling here; a result arriving with sightings still
 /// attached is a caller that skipped that seam, refused loudly below rather
 /// than silently dropping chain evidence.
+///
+/// # The exit-key scan's rows
+///
+/// `exit_rows` is what the key owner found under the exit keys in the same
+/// batch ([`Engine::recognized_exit_rows`]). The rows join the ledger once
+/// every check on the result has passed and before its first block is
+/// applied: under the same tip and the same stamp as the transfers, and
+/// early enough that a drain mined later in the same batch marks them
+/// spent. A refused result adds none. A row outside the batch's heights is
+/// a producer fault and refuses the whole result.
 pub(crate) fn apply_scan_result_to_state(
     ledger: &mut LedgerBlock,
     indexes: &mut LedgerIndexes,
     result: ScanResult,
+    exit_rows: Vec<ExitTransfer>,
 ) -> Result<Vec<usize>, RefreshError> {
+    if exit_rows.iter().any(|row| {
+        !result
+            .processed_height_range
+            .contains(&row.details.block_height)
+    }) {
+        return Err(RefreshError::MalformedScanResult {
+            reason: "an exit output outside processed_height_range",
+        });
+    }
+
     // Bond sightings mutate the STAKING block, which this LedgerBlock-scoped
     // body cannot reach — the caller (`Engine::apply_scan_result`) validates
     // and takes them first. A populated field here means a direct caller
@@ -533,6 +604,9 @@ pub(crate) fn apply_scan_result_to_state(
         // mutate the staking block, out of this fn's LedgerBlock scope);
         // enforced empty by the refusal at the top of this function.
         bond_sightings: _,
+        // Read by the key owner before this call
+        // ([`Engine::recognized_exit_rows`]); what it found is `exit_rows`.
+        exit_releases: _,
     } = result;
 
     if let Some(rewind) = reorg_rewind {
@@ -649,6 +723,11 @@ pub(crate) fn apply_scan_result_to_state(
     }
 
     // --- Apply phase ---------------------------------------------------
+
+    // Every check has passed, so the result will be applied whole. The
+    // exit-key scan's rows go in first: a drain mined later in this batch
+    // then finds the row it spends.
+    indexes.ingest_exit_transfers(ledger, exit_rows);
 
     for h in processed_height_range
         .start

@@ -79,7 +79,7 @@ fn test_account_blob() -> AllKeysBlob {
 /// Base spend public key `D = b·G` — the on-chain output key for an output
 /// the wallet receives at its primary address. The spend witness is
 /// `x = ho + b` (no claim offset; see
-/// `LocalKeys::derive_primary_source_secrets_bundle`), so the fixture must
+/// `SignerSecrets::source_secrets_bundle`), so the fixture must
 /// build to the base key for the SAL open `x·G + y·T == O` to hold. The
 /// pre-fix `D + m₀·G` only matched the now-removed `+ m₀` witness term and
 /// was never daemon-verified (every spend was synthetic in-process).
@@ -105,6 +105,7 @@ fn test_signer_handle() -> KeyEngineHandle {
     KeyEngineHandle::spawn(
         crate::engine::local_keys::CheckedKeys::check(test_account_blob())
             .expect("a seed derives a valid spend key"),
+        crate::engine::key_set::ExitKeySets::none(),
     )
 }
 
@@ -331,7 +332,8 @@ fn populate_ledger(
             ));
 
             let bundle = local
-                .derive_primary_source_secrets_bundle(&ciphertext, output_index)
+                .signer_secrets()
+                .source_secrets_bundle(&ciphertext, output_index)
                 .expect("derive secrets for test output");
             let combined: [u8; 64] = bundle.combined_ss[..64]
                 .try_into()
@@ -3179,7 +3181,8 @@ async fn real_tree_bond_post_proofs() -> RealTreeBondProofs {
     };
     let local = LocalKeys::from_test_seed(PENDING_TX_TEST_RAW_SEED);
     let bundle = local
-        .derive_primary_source_secrets_bundle(&ciphertext, output_index)
+        .signer_secrets()
+        .source_secrets_bundle(&ciphertext, output_index)
         .expect("derive spend secrets for funding output");
 
     // ── Reference selection — mirror the engine `build` path ─────────

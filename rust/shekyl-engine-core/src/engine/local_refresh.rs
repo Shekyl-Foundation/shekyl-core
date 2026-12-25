@@ -174,7 +174,9 @@ use super::refresh::{LedgerSnapshot, RefreshOptions, RefreshPhase, RefreshProgre
 use super::traits::daemon::DaemonEngine;
 use super::traits::refresh::RefreshEngine;
 use super::view_material::ViewMaterial;
-use crate::engine::bond_watch::sightings_in;
+use crate::engine::bond_watch::{release_slots_in, sightings_in};
+use crate::engine::key_set::OutputCandidates;
+use crate::scan::ExitReleaseObserved;
 use crate::scan::{
     BondSightingObserved, DetectedTransfer, KeyImageObserved, OwnedTxLeaves, ReorgRewind,
     ScanResult,
@@ -294,6 +296,13 @@ pub struct LocalRefresh {
     /// no cached ids; the per-block cost of a populated watch is a map
     /// lookup only for transactions that carry `Input::BondPost` (rare).
     bond_watch: BTreeMap<PCanonicalId, u32>,
+    /// The release watch: persona canonical id → slot for every slot in
+    /// the probe-id cache, retired ones included
+    /// ([`bond_watch::release_watch_map`](crate::engine::bond_watch::release_watch_map)).
+    /// A release of one of these slots is carried out to the merge, where
+    /// the key owner recognises its outputs under the slot's exit keys.
+    /// The same `Debug` discipline as `bond_watch`.
+    release_watch: BTreeMap<PCanonicalId, u32>,
 }
 
 impl LocalRefresh {
@@ -329,7 +338,15 @@ impl LocalRefresh {
             view_material,
             scan_start_floor,
             bond_watch,
+            release_watch: BTreeMap::new(),
         }
+    }
+
+    /// Arm the release watch. The only production caller is `assemble`.
+    #[must_use]
+    pub fn with_release_watch(mut self, release_watch: BTreeMap<PCanonicalId, u32>) -> Self {
+        self.release_watch = release_watch;
+        self
     }
 
     /// Persisted/session scan floor wired at wallet open.
@@ -620,6 +637,7 @@ impl RefreshEngine for LocalRefresh {
             let mut new_transfers: Vec<DetectedTransfer> = Vec::new();
             let mut spent_key_images: Vec<KeyImageObserved> = Vec::new();
             let mut bond_sightings: Vec<BondSightingObserved> = Vec::new();
+            let mut exit_releases: Vec<ExitReleaseObserved> = Vec::new();
             let mut sighted_slots: std::collections::BTreeSet<u32> =
                 std::collections::BTreeSet::new();
             // The rewind target carried out to the merge (the *latest* fork, which
@@ -761,6 +779,8 @@ impl RefreshEngine for LocalRefresh {
                             // would be suppressed as a duplicate).
                             bond_sightings.clear();
                             sighted_slots.clear();
+                            // A release on the abandoned fork goes with it.
+                            exit_releases.clear();
 
                             h = fork_height;
                             continue;
@@ -832,11 +852,35 @@ impl RefreshEngine for LocalRefresh {
                 // `Block::transaction_hashes` pairs positionally with
                 // `scannable.transactions` (the scanner enforces the
                 // length match at construction).
+                // The chain-wide index of the next transaction's first
+                // output: the block's first, past the miner transaction's.
+                // The scanner walks the same order. `None` when the node
+                // gave no index for the block, or the count overflows; the
+                // scanner reads nothing from such a block either.
+                let mut next_output_index = scannable.first_output_index.and_then(|first| {
+                    first.checked_add(u64::try_from(miner_tx.prefix.outputs.len()).ok()?)
+                });
                 for (tx, tx_hash) in scannable
                     .transactions
                     .iter()
                     .zip(&scannable.block.transaction_hashes)
                 {
+                    let first_output_index = next_output_index;
+                    next_output_index = next_output_index.and_then(|first| {
+                        first.checked_add(u64::try_from(tx.tx().prefix.outputs.len()).ok()?)
+                    });
+                    // Exit-key scan: a release of one of this wallet's
+                    // slots, known by its bond input (`STS-F18`). Its
+                    // outputs go to the merge, where the key owner reads
+                    // them under the slot's exit keys.
+                    for slot in release_slots_in(tx.tx(), &self.release_watch) {
+                        let candidates = first_output_index.and_then(|first| {
+                            OutputCandidates::of(*tx_hash, h, first, tx.tx().clone())
+                        });
+                        if let Some(candidates) = candidates {
+                            exit_releases.push(ExitReleaseObserved { slot, candidates });
+                        }
+                    }
                     for input in &tx.tx().prefix.inputs {
                         if let Input::ToKey { key_image, .. } = input {
                             spent_key_images.push(KeyImageObserved {
@@ -966,6 +1010,7 @@ impl RefreshEngine for LocalRefresh {
                 block_leaves,
                 block_curve_tree_roots,
                 bond_sightings,
+                exit_releases,
             })
         }
     }

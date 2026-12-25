@@ -1804,7 +1804,8 @@ components:
                                           source-decapsulation,
                                           rid-not-encodable, proof,
                                           bulletproof-parse,
-                                          randomness).
+                                          randomness, exit-keys-not-held,
+                                          key-set-not-served).
                                           Report it; the wallet log has the
                                           detail (A16). A stake refused here
                                           keeps its durable slot, and calling

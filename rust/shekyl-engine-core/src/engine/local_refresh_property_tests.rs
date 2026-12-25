@@ -592,6 +592,7 @@ fn merge(
         ledger,
         &mut shekyl_engine_state::LedgerIndexes::empty(),
         result,
+        Vec::new(),
     )
 }
 

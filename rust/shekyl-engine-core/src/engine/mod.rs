@@ -293,6 +293,7 @@ pub(crate) mod group_destination;
 #[cfg(feature = "multisig")]
 mod group_wallet;
 pub(crate) mod key_actor;
+pub(crate) mod key_set;
 pub mod ledger_owner;
 pub(crate) mod ledger_spend;
 pub mod lifecycle;

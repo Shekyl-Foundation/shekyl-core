@@ -72,6 +72,9 @@ use kameo::message::{Context, Message};
 use shekyl_crypto_pq::handle::OutputHandle;
 
 use super::error::{KeyEngineError, KeyOwnerStopped};
+use super::key_set::{
+    recognize_exit_outputs, ExitKeySets, KeySet, OutputCandidates, RecognizedOutput,
+};
 use super::local_keys::{CheckedKeys, LocalKeys};
 use super::proof_bridge::{self, InboundProofRequest, ReserveProofRequest};
 use super::sign_bridge;
@@ -95,16 +98,27 @@ use super::traits::key::{
 pub(crate) struct KeyActor {
     /// The wallet's key material.
     local: LocalKeys,
+    /// The exit keys of the slots the bond watch covers, moved in at start
+    /// ([`ExitKeySets`]).
+    exit: ExitKeySets,
+}
+
+/// What the key owner is started with: the wallet's checked keys and its
+/// exit keys. Both are moved in, and neither is ever sent again.
+pub(crate) struct KeyActorArgs {
+    pub(crate) keys: CheckedKeys,
+    pub(crate) exit: ExitKeySets,
 }
 
 impl Actor for KeyActor {
-    type Args = CheckedKeys;
+    type Args = KeyActorArgs;
     type Error = Infallible;
 
     /// Build the actor from the moved-in, checked key material.
-    async fn on_start(keys: CheckedKeys, _actor_ref: ActorRef<Self>) -> Result<Self, Self::Error> {
+    async fn on_start(args: KeyActorArgs, _actor_ref: ActorRef<Self>) -> Result<Self, Self::Error> {
         Ok(Self {
-            local: LocalKeys::from_keys_blob(keys),
+            local: LocalKeys::from_keys_blob(args.keys),
+            exit: args.exit,
         })
     }
 
@@ -177,7 +191,40 @@ impl Message<SignTransaction> for KeyActor {
         msg: SignTransaction,
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
-        sign_bridge::sign_tx(&self.local, &msg.tx)
+        sign_bridge::sign_tx(&self.local, &self.exit, &msg.tx)
+    }
+}
+
+/// Actor message for the outputs of one transaction that a key set owns
+/// ([`KeyEngineHandle::recognize_outputs`]).
+///
+/// The candidates are public chain data, at most
+/// [`MAX_OUTPUT_CANDIDATES`](super::key_set::MAX_OUTPUT_CANDIDATES) outputs
+/// by their type, and the reply is the rows the ledger keeps for the
+/// outputs found. No view or spend secret crosses the mailbox.
+///
+/// It serves [`KeySet::ExitSlot`]: the wallet's exit-key scan offers a
+/// release it knows by its bond input, and nothing else
+/// (`STAKING_SERVICE.md` `STS-F18`). [`KeySet::Principal`] is refused with
+/// [`KeyEngineError::KeySetNotServed`]; the ledger's scan finds the
+/// wallet's own outputs.
+pub(crate) struct RecognizeOutputs {
+    pub(crate) key_set: KeySet,
+    pub(crate) candidates: OutputCandidates,
+}
+
+impl Message<RecognizeOutputs> for KeyActor {
+    type Reply = Result<Vec<RecognizedOutput>, KeyEngineError>;
+
+    async fn handle(
+        &mut self,
+        msg: RecognizeOutputs,
+        _ctx: &mut Context<Self, Self::Reply>,
+    ) -> Self::Reply {
+        match msg.key_set {
+            KeySet::Principal => Err(KeyEngineError::KeySetNotServed),
+            KeySet::ExitSlot(slot) => recognize_exit_outputs(self.exit.of(slot)?, &msg.candidates),
+        }
     }
 }
 
@@ -336,7 +383,7 @@ impl KeyEngineHandle {
     ///   (`#[tokio::test]` / run inside a runtime) so a missing-runtime caller
     ///   fails loudly at the call site rather than via `kameo`'s lower-level
     ///   "no reactor running" panic.
-    pub(crate) fn spawn(keys: CheckedKeys) -> Self {
+    pub(crate) fn spawn(keys: CheckedKeys, exit: ExitKeySets) -> Self {
         assert!(
             tokio::runtime::Handle::try_current().is_ok(),
             "KeyEngineHandle::spawn requires an ambient Tokio runtime: the \
@@ -359,7 +406,7 @@ impl KeyEngineHandle {
         // actor task via `tokio::spawn` onto it. The blob moves into the actor
         // here — no `&AllKeysBlob` escapes (the §binding-constraint by-
         // construction property).
-        let actor = KeyActor::spawn(keys);
+        let actor = KeyActor::spawn(KeyActorArgs { keys, exit });
 
         Self {
             actor,
@@ -386,6 +433,31 @@ impl KeyEngineHandle {
     ///
     /// [`KeyOwnerStopped`] when the key owner has stopped: the wallet is
     /// closing, or the owner fail-stopped. Terminal for the session.
+    /// The outputs of `candidates` that `key_set` owns, as ledger rows
+    /// ([`RecognizeOutputs`]).
+    ///
+    /// # Errors
+    ///
+    /// [`KeyEngineError::KeyActorUnavailable`] when the key owner has
+    /// stopped; otherwise the refusal the operation gave.
+    pub(crate) async fn recognize_outputs(
+        &self,
+        key_set: KeySet,
+        candidates: OutputCandidates,
+    ) -> Result<Vec<RecognizedOutput>, KeyEngineError> {
+        match self
+            .actor
+            .ask(RecognizeOutputs {
+                key_set,
+                candidates,
+            })
+            .await
+        {
+            Ok(found) => Ok(found),
+            Err(refused) => Err(collapse_send_error(refused)),
+        }
+    }
+
     pub(crate) async fn output_handles(
         &self,
         positions: OutputPositions,
@@ -666,7 +738,10 @@ mod tests {
         let local = LocalKeys::from_keys_blob(checked(make_blob(TEST_SEED)));
         assert_eq!(local.output_handles(&one_batch(&asked)), expected);
 
-        let handle = KeyEngineHandle::spawn(checked(make_blob(TEST_SEED)));
+        let handle = KeyEngineHandle::spawn(
+            checked(make_blob(TEST_SEED)),
+            crate::engine::key_set::ExitKeySets::none(),
+        );
         let answered = handle
             .output_handles(one_batch(&asked))
             .await
@@ -692,17 +767,23 @@ mod tests {
             (tx, OutputIndexInTx::from_raw(1)),
             (TxHash::from_bytes([4u8; 32]), OutputIndexInTx::from_raw(0)),
         ];
-        let mine = KeyEngineHandle::spawn(checked(make_blob(TEST_SEED)))
-            .output_handles(one_batch(&asked))
-            .await
-            .expect("the key owner runs");
+        let mine = KeyEngineHandle::spawn(
+            checked(make_blob(TEST_SEED)),
+            crate::engine::key_set::ExitKeySets::none(),
+        )
+        .output_handles(one_batch(&asked))
+        .await
+        .expect("the key owner runs");
         assert_ne!(mine[0], mine[1], "another index, another handle");
         assert_ne!(mine[0], mine[2], "another transaction, another handle");
 
-        let strangers = KeyEngineHandle::spawn(checked(make_blob(STRANGER_SEED)))
-            .output_handles(one_batch(&asked))
-            .await
-            .expect("the key owner runs");
+        let strangers = KeyEngineHandle::spawn(
+            checked(make_blob(STRANGER_SEED)),
+            crate::engine::key_set::ExitKeySets::none(),
+        )
+        .output_handles(one_batch(&asked))
+        .await
+        .expect("the key owner runs");
         for (ours, theirs) in mine.iter().zip(&strangers) {
             assert_ne!(ours, theirs, "another wallet, another handle");
         }
@@ -747,7 +828,10 @@ mod tests {
     #[ignore = "a wall-clock measurement for the floor device, read by a person"]
     async fn the_largest_handle_batch_on_this_machine() {
         const ROUNDS: usize = 200;
-        let handle = KeyEngineHandle::spawn(checked(make_blob(TEST_SEED)));
+        let handle = KeyEngineHandle::spawn(
+            checked(make_blob(TEST_SEED)),
+            crate::engine::key_set::ExitKeySets::none(),
+        );
         let asked = positions(MAX_OUTPUT_POSITIONS);
         let mut micros = Vec::with_capacity(ROUNDS);
         for _ in 0..ROUNDS {
@@ -792,7 +876,10 @@ mod tests {
     // (no actor interaction; served from the public projection).
     #[tokio::test]
     async fn account_public_address_resolves_after_stop() {
-        let handle = KeyEngineHandle::spawn(checked(make_blob(TEST_SEED)));
+        let handle = KeyEngineHandle::spawn(
+            checked(make_blob(TEST_SEED)),
+            crate::engine::key_set::ExitKeySets::none(),
+        );
         let oracle = LocalKeys::from_test_seed(TEST_SEED);
         let oracle_addr = oracle.account_public_address().clone();
 
@@ -832,6 +919,7 @@ mod tests {
                 fee_no_change: 0,
                 fee_with_change: Some(0),
             },
+            signer: crate::engine::key_set::KeySet::Principal,
         }
     }
 
@@ -904,7 +992,10 @@ mod tests {
     #[tokio::test]
     async fn reply_path_wipes_on_drop() {
         PROBE_REPLY_WIPED.store(false, Ordering::SeqCst);
-        let handle = KeyEngineHandle::spawn(checked(make_blob(TEST_SEED)));
+        let handle = KeyEngineHandle::spawn(
+            checked(make_blob(TEST_SEED)),
+            crate::engine::key_set::ExitKeySets::none(),
+        );
 
         let reply = handle
             .actor
@@ -929,7 +1020,10 @@ mod tests {
     // recovers on retry (§2.6).
     #[tokio::test]
     async fn panic_fail_stops_and_asks_are_terminally_unavailable() {
-        let handle = KeyEngineHandle::spawn(checked(make_blob(TEST_SEED)));
+        let handle = KeyEngineHandle::spawn(
+            checked(make_blob(TEST_SEED)),
+            crate::engine::key_set::ExitKeySets::none(),
+        );
         let asked = positions(3);
 
         // Sanity: a live ask works before the panic.
@@ -970,7 +1064,10 @@ mod tests {
     // empty input list before touching secrets.
     #[tokio::test]
     async fn sign_transaction_live_rejects_empty_inputs() {
-        let handle = KeyEngineHandle::spawn(checked(make_blob(TEST_SEED)));
+        let handle = KeyEngineHandle::spawn(
+            checked(make_blob(TEST_SEED)),
+            crate::engine::key_set::ExitKeySets::none(),
+        );
         let err = handle
             .sign_transaction(dummy_tx_to_sign())
             .await
@@ -1010,7 +1107,8 @@ mod tests {
             ml_kem_ct: input.ciphertext.ml_kem.clone(),
         };
 
-        let handle = KeyEngineHandle::spawn(checked(blob));
+        let handle =
+            KeyEngineHandle::spawn(checked(blob), crate::engine::key_set::ExitKeySets::none());
         let proof = handle
             .generate_inbound_proof(InboundProofRequest {
                 network_id: shekyl_network::HARNESS_NETWORK_ID,
@@ -1056,7 +1154,8 @@ mod tests {
             enc_amount: input.enc_amount,
         };
 
-        let handle = KeyEngineHandle::spawn(checked(blob));
+        let handle =
+            KeyEngineHandle::spawn(checked(blob), crate::engine::key_set::ExitKeySets::none());
         let proof = handle
             .generate_reserve_proof(ReserveProofRequest {
                 network_id: shekyl_network::HARNESS_NETWORK_ID,

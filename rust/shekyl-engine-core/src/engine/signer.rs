@@ -527,6 +527,7 @@ mod tests {
                 fee_no_change: 0,
                 fee_with_change: Some(0),
             },
+            signer: crate::engine::key_set::KeySet::Principal,
         }
     }
 
@@ -537,6 +538,7 @@ mod tests {
         let engine_handle = KeyEngineHandle::spawn(
             crate::engine::local_keys::CheckedKeys::check(deterministic_keys())
                 .expect("a seed derives a valid spend key"),
+            crate::engine::key_set::ExitKeySets::none(),
         );
         let signer = LocalSigner::new(engine_handle.clone());
 
@@ -561,6 +563,7 @@ mod tests {
         let signer = LocalSigner::new(KeyEngineHandle::spawn(
             crate::engine::local_keys::CheckedKeys::check(deterministic_keys())
                 .expect("a seed derives a valid spend key"),
+            crate::engine::key_set::ExitKeySets::none(),
         ));
         let context = TransferSigningContext::from_tx(empty_tx_to_sign());
         let err = signer

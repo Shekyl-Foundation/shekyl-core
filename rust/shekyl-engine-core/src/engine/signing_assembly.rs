@@ -265,6 +265,7 @@ pub(crate) fn assemble_tx_to_sign(
         outputs,
         fcmp_plus_plus_context: FcmpPlusPlusContext { tree },
         fee: fee_directive,
+        signer: super::key_set::KeySet::Principal,
     })
 }
 

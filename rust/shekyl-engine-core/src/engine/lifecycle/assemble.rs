@@ -248,13 +248,20 @@ impl Engine<SoloSigner> {
                 // slots filtered (see `bond_watch::watch_map`).
                 crate::engine::bond_watch::watch_map(&ledger.staking, &probe_retired),
             )
+            .with_release_watch(crate::engine::bond_watch::release_watch_map(
+                &ledger.staking,
+            ))
         } else {
             // Retirement evidence unreadable (see the reconcile above): the
             // refusal set is unknown, so the watch runs EMPTY this session —
             // no sightings are produced and nothing can be (re-)adopted.
             // The probe-id cache above still extended (ids are pure,
             // derive-once, and never wrong); only adoption is gated.
+            // The release watch adopts nothing, so it runs all the same.
             crate::engine::local_refresh::LocalRefresh::new(view_material, scan_start_floor)
+                .with_release_watch(crate::engine::bond_watch::release_watch_map(
+                    &ledger.staking,
+                ))
         });
 
         // §6 step 3(b): spawn the `KeyActor`, which takes the `AllKeysBlob` by
@@ -264,7 +271,21 @@ impl Engine<SoloSigner> {
         // through the actor's message protocol (§4.1–4.2). The spawn requires an
         // ambient runtime (`KeyEngineHandle::spawn` asserts `Handle::try_current`;
         // §4.2 require-ambient disposition — no engine-owned nested runtime).
-        let key = crate::engine::key_actor::KeyEngineHandle::spawn(keys);
+        //
+        // The exit keys of every slot the release watch covers go in with
+        // it. They are derived here, where the seed's borrow already is,
+        // and never sent in a message (`key_set`).
+        let exit_keys = crate::engine::key_set::ExitKeySets::derive(
+            master_seed,
+            network,
+            ledger.staking.persona_id_cache.keys().copied(),
+        )
+        .map_err(|e| {
+            OpenError::Key(KeyError::Primitive {
+                detail: rederivation_failure_detail(&e),
+            })
+        })?;
+        let key = crate::engine::key_actor::KeyEngineHandle::spawn(keys, exit_keys);
 
         // CT-5a commit 2: open the FCMP++ curve-tree store *beside the wallet
         // files* (`docs/design/CT5_ENGINE_WIRING.md` §3.1). The store is the

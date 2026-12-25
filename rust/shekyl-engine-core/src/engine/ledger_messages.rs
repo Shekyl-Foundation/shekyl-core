@@ -16,7 +16,9 @@ use std::sync::Arc;
 use kameo::message::{Context, Message};
 use shekyl_crypto_pq::tx_key::StoredKeyError;
 use shekyl_crypto_pq::TxKey;
-use shekyl_engine_state::{FundingFate, PaymentRequest, PaymentRequestId, TransferDetails};
+use shekyl_engine_state::{
+    ExitTransfer, FundingFate, PaymentRequest, PaymentRequestId, TransferDetails,
+};
 use shekyl_scanner::{BalanceSummary, WalletLedgerExt};
 use shekyl_types::{BlockHeight, TxHash};
 
@@ -351,14 +353,17 @@ impl Message<RecordStop> for LedgerActor {
 pub(crate) struct Merge {
     result: ScanResult,
     residue: DetectionResidue,
+    exit_rows: Vec<ExitTransfer>,
 }
 
 impl Message<Merge> for LedgerActor {
     type Reply = Answer<Result<MergeSeal, RefreshError>>;
 
     async fn handle(&mut self, msg: Merge, _: &mut Context<Self, Self::Reply>) -> Self::Reply {
-        Ok(merge_scan_result(&mut self.state, msg.result, &msg.residue)
-            .map(|()| self.store.seal(&self.state.ledger)))
+        Ok(
+            merge_scan_result(&mut self.state, msg.result, &msg.residue, msg.exit_rows)
+                .map(|()| self.store.seal(&self.state.ledger)),
+        )
     }
 }
 
@@ -618,13 +623,21 @@ impl LedgerHandle {
     /// Merge a scan result, then seal the ledger whatever the merge found
     /// (`OW-R6`). `residue` carries each new output's handle, derived before
     /// the question so the owner holds no secret
-    /// ([`super::super::merge::merge_scan_result`]).
+    /// ([`super::super::merge::merge_scan_result`]). `exit_rows` is what the
+    /// key owner found under the exit keys in the same batch, likewise
+    /// before the question.
     pub(crate) async fn merge(
         &self,
         result: ScanResult,
         residue: DetectionResidue,
+        exit_rows: Vec<ExitTransfer>,
     ) -> Result<Result<MergeSeal, RefreshError>, LedgerStopped> {
-        self.ask(Merge { result, residue }).await
+        self.ask(Merge {
+            result,
+            residue,
+            exit_rows,
+        })
+        .await
     }
 
     /// Anchor an empty ledger at the block below the wallet's birthday

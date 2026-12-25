@@ -124,6 +124,37 @@ pub(crate) fn sightings_in<'a>(
     })
 }
 
+/// The slots whose release `tx` is: one for each bond input of the
+/// release kind whose persona id is in `watch`.
+///
+/// A release is known by its bond input and by nothing else
+/// (`STAKING_SERVICE.md` `STS-F18`): the wallet takes a returned bond from
+/// the transaction this names, never from another output under the same
+/// keys. Pure read of public wire data.
+pub(crate) fn release_slots_in<'a>(
+    tx: &'a Transaction,
+    watch: &'a BTreeMap<PCanonicalId, u32>,
+) -> impl Iterator<Item = u32> + 'a {
+    match_watch(tx, watch).filter_map(|(obs, slot)| {
+        (obs.post_kind == shekyl_archival_retention::BondPostKind::Release as u8).then_some(slot)
+    })
+}
+
+/// The release watch: the whole probe-id cache inverted (id → slot),
+/// retired slots included.
+///
+/// [`watch_map`] leaves a retired slot out because a sighting adopts a
+/// bond. A release adopts nothing: it is read for what it paid the slot's
+/// exit keys, and a rescan must find a retired slot's release as the first
+/// scan did, or the rebuilt ledger would differ from the kept one.
+pub(crate) fn release_watch_map(staking: &StakingBlock) -> BTreeMap<PCanonicalId, u32> {
+    staking
+        .persona_id_cache
+        .iter()
+        .map(|(slot, id)| (*id, *slot))
+        .collect()
+}
+
 /// Extend the persisted probe-id cache to cover the derive-forward window
 /// `{bonded} ∪ {cursor ..= cursor + window}` — called at open (`assemble`),
 /// the one seam where the seed is transiently in scope. Derive-once: a slot
