@@ -407,7 +407,7 @@ pub const RUST_ONLY_TABLES: &[(&str, &str)] = &[
          review of #1102's B1): consensus data a switch connects at promotion, written by AL1 \
          from the cheap tier's verdict and removed with the row. The C++ held them in the \
          transaction pool under kept_by_block, a store this node prunes by local policy, so \
-         LMDB never holds them. Not chain state: Excluded from every digest, as alt_blocks is",
+         LMDB never holds them. Not chain state: Excluded from every chain-state digest, as alt_blocks is",
     ),
     (
         "archival_release_journal",
@@ -444,7 +444,7 @@ pub const RUST_ONLY_TABLES: &[(&str, &str)] = &[
          SO-D12 increment 4c): one admitted bundle reference per block height inside the \
          response window, with the tip it was judged against. The C++ has no bundle and no \
          queue: its challenge path is the public urn deleted with its consensus role \
-         (DEL-008), so LMDB never holds it. Not chain state: Excluded from every digest, as \
+         (DEL-008), so LMDB never holds it. Not chain state: Excluded from every chain-state digest, as \
          alt_blocks is",
     ),
     (
@@ -452,14 +452,14 @@ pub const RUST_ONLY_TABLES: &[(&str, &str)] = &[
         "a bundle's prunable bytes keyed by the hash its reference names (§7.5): a block will \
          carry references, never bodies, and pull a body from here by that hash. Every body \
          has a holder (SI-41). Absent from LMDB for the reason archival_bundle_queue is. Not \
-         chain state: Excluded from every digest",
+         chain state: Excluded from every chain-state digest",
     ),
     (
         "archival_bundle_filed",
         "which queued bundles this node filed itself (§7.5): the height of the block this node \
          produced, to the prunable hash of the bundle it filed for it. The relay resends only \
          these, and only to sessions this node dialed. Absent from LMDB for the reason \
-         archival_bundle_queue is. Not chain state: Excluded from every digest",
+         archival_bundle_queue is. Not chain state: Excluded from every chain-state digest",
     ),
 ];
 
@@ -575,7 +575,7 @@ tables! {
     /// `alt_blocks` — key order `compare_hash32`; block hash → the alt
     /// block's record, bytes and reorg-survival witness in one row (S-ALT
     /// AL1–AL7, `DRS_E1_SALT.md` §3; `SAL-Q2`). Not chain state (§11.2):
-    /// `Excluded` from every digest, written outside any pop recording.
+    /// `Excluded` from every chain-state digest, written outside any pop recording.
     pub const ALT_BLOCKS: TableDefinition<LmdbHashKey, Coded<AltBlock>> =
         TableDefinition::new("alt_blocks");
 

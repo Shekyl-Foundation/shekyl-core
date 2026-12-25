@@ -923,7 +923,7 @@ impl Message<TablesDigest> for Connector {
         _: TablesDigest,
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
-        Ok(self.writer.read()?.tables_digest_v1()?)
+        Ok(self.writer.read()?.tables_digest_v2()?)
     }
 }
 

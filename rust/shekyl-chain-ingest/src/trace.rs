@@ -23,10 +23,10 @@
 //! trailer     0xFF ‖ facts u64 ‖ checkpoints u64 ‖ events u64
 //! ```
 //!
-//! # Event digests (version `0x02`, `CHAIN_FORGE.md` §8)
+//! # Event digests (version `0x03`, `CHAIN_FORGE.md` §8)
 //!
 //! A forged chain's trace carries the store's **tables digest**
-//! (`shekyl_chain_store::tables_digest`: every table it holds, row for row)
+//! (`shekyl_chain_store::tables_digest`: every row it holds, row for row)
 //! at each of the chain's indexed events, keyed by the event's corpus
 //! record, not by height: a rewind and its re-extension put two blocks at
 //! one height, and an `offer` changes state without moving the tip. The
@@ -34,6 +34,14 @@
 //! trace's; a snapshot opened at the event is held to it too. Records are
 //! strictly ascending. A chain with no indexed events (the captured
 //! vectors) carries none.
+//!
+//! The digest commits to stored rows and not to the store's layout: a
+//! table with no rows adds nothing, and the `schema_version` property is
+//! left out (`tables_digest`'s *Rows, not layout*). So a trace moves only
+//! when stored rows change; a new table or a layout bump leaves every
+//! pinned trace standing, and the layout is pinned by the schema snapshot
+//! tests instead. Version `0x03` is this digest, the tables digest's `v2`
+//! domain; the record's bytes are `0x02`'s.
 //!
 //! At most one checkpoint, at the **covered tip** (the last facts row):
 //! the logical-state digest's spent set is the tip's (RD-F18), so a
@@ -120,10 +128,13 @@ use shekyl_units::AtomicUnits;
 /// The file's first eight bytes.
 pub const TRACE_MAGIC: [u8; 8] = *b"SHKTRAC\0";
 /// The layout this module writes and the only one it reads; bumped on any
-/// change. `0x02` added the event digest record and its trailer count
+/// change, to the bytes or to what a record's digest commits to. `0x03`
+/// moved the event digest to the tables digest's `v2` domain, which
+/// commits to stored rows and not to the layout (module docs, *Event
+/// digests*); `0x02` added the event digest record and its trailer count
 /// (`CF-4b`); `0x01` added the archival snapshot record (DRS-E4 commit 6).
-/// Neither older layout is read: every committed trace was re-baselined.
-pub const TRACE_VERSION: u8 = 0x02;
+/// No older layout is read: every committed trace was re-baselined.
+pub const TRACE_VERSION: u8 = 0x03;
 
 mod tag {
     pub const FACTS: u8 = 0x01;

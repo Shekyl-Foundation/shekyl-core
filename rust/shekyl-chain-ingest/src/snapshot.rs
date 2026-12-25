@@ -455,7 +455,7 @@ pub fn open_copy(
     let digest = {
         let store = ChainStore::with_horizons(to, ApplyPolicy::default(), horizons(rules)?)?;
         let read = store.begin_read()?;
-        read.tables_digest_v1()?
+        read.tables_digest_v2()?
     };
     if digest != *expected {
         fs::remove_file(to)?;

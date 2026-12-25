@@ -201,15 +201,18 @@ pub(crate) trait UndoTarget {
     /// Engine errors.
     fn raw_rows(&self, txn: &ReadTransaction) -> Result<Option<RawRows>, EngineError>;
 
-    /// Every row as stored bytes, in key order, absorbed into `digest` as
-    /// it is read, nothing held: the table's part of the tables digest
-    /// ([`crate::tables_digest`]). `false` when the table does not exist in
-    /// `txn`'s view, and nothing is absorbed.
+    /// Every digested row as stored bytes, in key order, absorbed into
+    /// `digest` as it is read, nothing held: the table's part of the tables
+    /// digest ([`crate::tables_digest`], which names the one row it leaves
+    /// out and absorbs nothing for a table with no digested row). `false`
+    /// when the table does not exist in `txn`'s view, and nothing is
+    /// absorbed.
     ///
     /// # Errors
     ///
     /// Engine errors; [`redb::StorageError::Corrupted`] when the table
-    /// yields a different number of rows than its length says.
+    /// yields a different number of rows than its length says, or
+    /// different digested rows than were counted.
     fn digest_rows(
         &self,
         txn: &ReadTransaction,
@@ -273,22 +276,41 @@ where
             return Ok(false);
         }
         let table = txn.open_table(*self).map_err(EngineError::Table)?;
+        let name = UndoTarget::name(self);
         let length = table.len().map_err(EngineError::Storage)?;
-        digest.table(UndoTarget::name(self), length);
+        // The count precedes the rows in the preimage, so a table holding a
+        // row the digest leaves out is counted first (`properties`, a
+        // handful of cells); every other table's count is its length.
+        let digested = if crate::tables_digest::leaves_out_a_row_of(name) {
+            let mut counted = 0u64;
+            for row in table.iter().map_err(EngineError::Storage)? {
+                let (key, _) = row.map_err(EngineError::Storage)?;
+                if crate::tables_digest::digests(name, K::as_bytes(&key.value()).as_ref()) {
+                    counted += 1;
+                }
+            }
+            counted
+        } else {
+            length
+        };
+        digest.table(name, digested);
         let mut read = 0u64;
+        let mut absorbed = 0u64;
         for row in table.iter().map_err(EngineError::Storage)? {
             let (key, value) = row.map_err(EngineError::Storage)?;
-            digest.row(
-                K::as_bytes(&key.value()).as_ref(),
-                V::as_bytes(&value.value()).as_ref(),
-            );
             read += 1;
+            let key = key.value();
+            let key = K::as_bytes(&key);
+            if crate::tables_digest::digests(name, key.as_ref()) {
+                digest.row(key.as_ref(), V::as_bytes(&value.value()).as_ref());
+                absorbed += 1;
+            }
         }
-        if read != length {
+        if read != length || absorbed != digested {
             return Err(EngineError::Storage(redb::StorageError::Corrupted(
                 format!(
-                    "table `{}` yielded {read} rows; its length is {length}",
-                    UndoTarget::name(self)
+                    "table `{name}` yielded {read} rows, {absorbed} digested; \
+                     its length is {length}, {digested} digested"
                 ),
             )));
         }

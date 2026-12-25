@@ -66,7 +66,7 @@
 //!
 //! # Not chain state, so not journaled
 //!
-//! As `alt_blocks` is (`store/alt.rs`): `Excluded` from every digest,
+//! As `alt_blocks` is (`store/alt.rs`): `Excluded` from every chain-state digest,
 //! never pop-journaled, written outside a connect's recording. A connect
 //! takes the entries its block admits out (after the seal), and a pop puts
 //! the popped block's bundles back (`bundle_holders.rs`); the connector's

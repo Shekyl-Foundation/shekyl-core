@@ -362,6 +362,18 @@ key. The customization is `shekyl/release-exit-outputs-v1`, the hash a bond
 post registers for its release's two outputs. Mechanism 1 is 61, mechanism
 2 is 52, and the five mechanisms total 143 (148 with the two micro-buckets).
 
+The 2026-12-25 refresh (#2061, Rick, 2026-12-25) replaces one mechanism-1
+customization: `shekyl/chain-store/tables-digest/v2` takes the place of
+`-v1`, which goes with its code, as a label with no production caller does
+before genesis. The tables digest now commits to the rows a store holds
+and not to its layout: a table with no rows adds nothing, and the
+`schema_version` property is left out (`shekyl-chain-store`
+`tables_digest.rs`, `tables_digest_v2`), so a replay trace (version `0x03`)
+moves only when stored rows change. It is a comparison against a trace,
+never read by consensus. Its known answer is computed by
+`scripts/kat/stdlib_cshake.py`, not regenerated from the crate's output.
+The counts do not move.
+
 | Mechanism | Entry point | Count | Frozen-inherited |
 |---|---|---|---|
 | 1 — cSHAKE256 customization | `cshake256_*`, `CShake256Core::new` | 61 | 0 |
