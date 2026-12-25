@@ -61,6 +61,7 @@ struct RecordingLeg {
     log: Arc<Mutex<Vec<(&'static str, u64)>>>,
     parked: WatchedRows,
     panic_on_fire: bool,
+    follows_top: bool,
 }
 
 impl RecordingLeg {
@@ -73,6 +74,22 @@ impl RecordingLeg {
             log: Arc::clone(log),
             parked: WatchedRows::NONE,
             panic_on_fire: false,
+            follows_top: false,
+        })
+    }
+
+    /// [`Self::recording`] for a leg that also fires on a top that moved
+    /// without the count rising, as the sync leg does.
+    fn following(
+        name: &'static str,
+        log: &Arc<Mutex<Vec<(&'static str, u64)>>>,
+    ) -> Box<dyn CadenceLeg> {
+        Box::new(Self {
+            name,
+            log: Arc::clone(log),
+            parked: WatchedRows::NONE,
+            panic_on_fire: false,
+            follows_top: true,
         })
     }
 }
@@ -84,6 +101,10 @@ impl CadenceLeg for RecordingLeg {
 
     fn park_conditions(&self) -> WatchedRows {
         self.parked
+    }
+
+    fn follows_a_moved_top(&self) -> bool {
+        self.follows_top
     }
 
     fn fire(&mut self, tip: u64) -> Pin<Box<dyn Future<Output = ()> + Send + 'static>> {
@@ -156,11 +177,11 @@ async fn fires_only_on_height_advance_first_reading_included() {
     let log = Arc::new(Mutex::new(Vec::new()));
     let handle = drive(
         vec![
-            TipPoll::Height(10),  // first reading: fires (post-open backlog)
-            TipPoll::Height(10),  // no advance: quiet
+            TipPoll::at(10),      // first reading: fires (post-open backlog)
+            TipPoll::at(10),      // no advance: quiet
             TipPoll::Unavailable, // no advance: quiet
-            TipPoll::Height(9),   // below last fired (reorg view): quiet
-            TipPoll::Height(11),  // advance: fires
+            TipPoll::at(9),       // below last fired (reorg view): quiet
+            TipPoll::at(11),      // advance: fires
         ],
         vec![RecordingLeg::recording("leg", &log)],
         CHAIN_STALL_HORIZON,
@@ -170,14 +191,61 @@ async fn fires_only_on_height_advance_first_reading_included() {
     assert_eq!(*log.lock().expect("log"), vec![("leg", 10), ("leg", 11)]);
 }
 
+/// A top that moved without the count rising fires only the legs that
+/// follow it, at the count the poll read, and leaves the advance mark where
+/// it was: a leg that does not follow the top stays quiet until the count
+/// passes the last one it fired at. A heavier branch can be shorter, and a
+/// pop shortens the chain, so both reach the sync leg, whose pass rewinds
+/// the ledger (rule 48). Red edits: fire every leg on a moved top; fire
+/// none.
+#[tokio::test]
+async fn a_moved_top_fires_only_the_legs_that_follow_it() {
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let other_top = shekyl_types::BlockHash::from_bytes([0x5a; 32]);
+    let mut handle = drive(
+        vec![
+            TipPoll::at(10), // first reading: every leg fires
+            TipPoll::at(10), // the same top: quiet
+            TipPoll::Tip {
+                count: 10,
+                top_hash: other_top,
+            }, // the same count, another top: the follower fires
+            TipPoll::Tip {
+                count: 10,
+                top_hash: other_top,
+            }, // unchanged since: quiet
+            TipPoll::at(9),  // shorter: the follower fires
+            TipPoll::Unavailable, // quiet
+            TipPoll::at(11), // an advance: every leg fires
+        ],
+        vec![
+            RecordingLeg::recording("leg", &log),
+            RecordingLeg::following("sync", &log),
+        ],
+        CHAIN_STALL_HORIZON,
+    );
+    handle.join.take().expect("join").await.expect("loop exit");
+    assert_eq!(
+        *log.lock().expect("log"),
+        vec![
+            ("leg", 10),
+            ("sync", 10),
+            ("sync", 10),
+            ("sync", 9),
+            ("leg", 11),
+            ("sync", 11),
+        ]
+    );
+}
+
 #[tokio::test(start_paused = true)]
 async fn watchdog_raises_on_stall_and_clears_on_resume() {
     // A schedule the test can step over paused time: fixed rate at the
     // production poll, with the stall horizon set to two polls.
     let log = Arc::new(Mutex::new(Vec::new()));
-    let mut polls = vec![TipPoll::Height(5)];
+    let mut polls = vec![TipPoll::at(5)];
     polls.extend((0..4).map(|_| TipPoll::Unavailable));
-    polls.push(TipPoll::Height(6));
+    polls.push(TipPoll::at(6));
     polls.push(TipPoll::Unavailable); // one read of the cleared board
     let alarms = Arc::new(OperatorAlarms::new());
     let clock = hand_clock();
@@ -223,7 +291,7 @@ async fn stall_alarm_carries_last_height_and_duration() {
         scripted_on(
             clock,
             vec![
-                TipPoll::Height(42),
+                TipPoll::at(42),
                 TipPoll::Unavailable,
                 TipPoll::Unavailable,
                 TipPoll::Unavailable,
@@ -268,7 +336,7 @@ async fn a_sleep_counts_toward_the_stall() {
     let alarms = Arc::new(OperatorAlarms::new());
     let clock = hand_clock();
     let slept = clock.clone();
-    let mut script: VecDeque<TipPoll> = vec![TipPoll::Height(42), TipPoll::Height(42)].into();
+    let mut script: VecDeque<TipPoll> = vec![TipPoll::at(42), TipPoll::at(42)].into();
     let handle = spawn_cadence_loop_on(
         Arc::new(clock.clone()),
         EagerSchedule,
@@ -312,7 +380,7 @@ async fn a_sleep_counts_toward_the_stall() {
 async fn legs_fire_in_registration_order_every_advance() {
     let log = Arc::new(Mutex::new(Vec::new()));
     let handle = drive(
-        vec![TipPoll::Height(1), TipPoll::Height(2)],
+        vec![TipPoll::at(1), TipPoll::at(2)],
         vec![
             RecordingLeg::recording("retire", &log),
             RecordingLeg::recording("assemble", &log),
@@ -340,11 +408,12 @@ async fn panicking_leg_parks_with_condition_and_others_keep_firing() {
         log: Arc::clone(&log),
         parked: WatchedRows::parked_by(CadencePark::Claim),
         panic_on_fire: true,
+        follows_top: false,
     });
     let alarms = Arc::new(OperatorAlarms::new());
     let handle = drive_on(
         Arc::clone(&alarms),
-        vec![TipPoll::Height(1), TipPoll::Height(2)],
+        vec![TipPoll::at(1), TipPoll::at(2)],
         vec![panicker, RecordingLeg::recording("survivor", &log)],
         CHAIN_STALL_HORIZON,
     );
@@ -396,7 +465,7 @@ async fn production_legs_are_registered_and_invoked_each_tick() {
     })
     .collect();
     let handle = drive(
-        vec![TipPoll::Height(1), TipPoll::Height(2)],
+        vec![TipPoll::at(1), TipPoll::at(2)],
         legs,
         CHAIN_STALL_HORIZON,
     );

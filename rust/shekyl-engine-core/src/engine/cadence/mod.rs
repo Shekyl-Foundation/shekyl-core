@@ -60,6 +60,7 @@ use shekyl_engine_file::WalletFile;
 use shekyl_operator_alarm::cadence::{apply_chain_progress, ChainProgressObservation};
 use shekyl_operator_alarm::{CheckOwner, OperatorAlarms, WatchedRows};
 use shekyl_timing_engine::{Clock, MonotonicClock};
+use shekyl_types::BlockHash;
 use tokio::sync::RwLock;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
@@ -116,8 +117,16 @@ pub(crate) const CHAIN_STALL_HORIZON: Duration = Duration::from_secs(30 * 60);
 
 /// One tip-poll result, as the loop consumes it.
 pub(crate) enum TipPoll {
-    /// The daemon answered with its current chain height.
-    Height(u64),
+    /// The daemon answered: its block count, and the hash of its newest
+    /// block from the same reply.
+    Tip {
+        /// The daemon's block count.
+        count: u64,
+        /// The hash of the daemon's newest block. A change with no rise in
+        /// `count` is a top that moved without the chain growing: a
+        /// heavier, shorter branch or a pop.
+        top_hash: BlockHash,
+    },
     /// The daemon did not answer (transport error, timeout). Counts as
     /// no-advance: the watchdog accrues, which is the designed conflation —
     /// [`ChainProgressStalled`] deliberately covers "daemon unreachable"
@@ -129,6 +138,19 @@ pub(crate) enum TipPoll {
     /// The engine is gone (the `Weak` upgrade failed): the wallet is
     /// closing. The loop exits.
     EngineGone,
+}
+
+#[cfg(test)]
+impl TipPoll {
+    /// A daemon at `count` blocks whose newest block is the test chain's
+    /// block at that height ([`test_block_hash_at`](crate::engine::test_support::test_block_hash_at)):
+    /// a poll that differs only in count, as an ordinary advance does.
+    pub(crate) fn at(count: u64) -> Self {
+        Self::Tip {
+            count,
+            top_hash: crate::engine::test_support::test_block_hash_at(count.saturating_sub(1)),
+        }
+    }
 }
 
 /// A registered driver leg (`ENGINE_CADENCE_DRIVER.md` §3).
@@ -153,6 +175,17 @@ pub(crate) trait CadenceLeg: Send + 'static {
 
     /// One fire at the given observed tip height.
     fn fire(&mut self, tip: u64) -> Pin<Box<dyn Future<Output = ()> + Send + 'static>>;
+
+    /// Whether this leg also fires when the daemon's top moved and its
+    /// count did not rise: a heavier branch that is shorter, or a pop.
+    ///
+    /// Every other leg fires only on an advance (§2), so none acts on a view
+    /// that went back. The sync leg is the exception: its pass is what checks
+    /// the ledger's stamp against the daemon's top and rewinds the ledger
+    /// when the two no longer match (rule 48). Nothing else is woken.
+    fn follows_a_moved_top(&self) -> bool {
+        false
+    }
 
     /// Wind down anything the leg owns. Awaited by the loop after it exits
     /// (cancellation or [`TipPoll::EngineGone`]), so it completes before the
@@ -580,7 +613,10 @@ where
                 let daemon = engine.read().await.daemon.clone();
                 drop(engine);
                 match daemon.get_health().await {
-                    Ok(health) => TipPoll::Height(health.height),
+                    Ok(health) => TipPoll::Tip {
+                        count: health.height,
+                        top_hash: health.top_hash,
+                    },
                     Err(_) => TipPoll::Unavailable,
                 }
             }
@@ -626,6 +662,9 @@ async fn run_cadence_loop<Sched, TipFn, TipFut>(
     // as an advance (a wallet closed for months evaluates its backlog on
     // the first post-open tick that sees the chain, §4).
     let mut last_fired: Option<u64> = None;
+    // The last tip the poll saw, count and hash, so a top that moved without
+    // the count rising wakes the legs that follow it.
+    let mut last_seen: Option<(u64, BlockHash)> = None;
     // The stall is how long the chain has not been seen to advance, and the
     // chain advances while this machine sleeps. So the age counts the sleep:
     // a wallet that wakes to the tip it slept on reads stalled at once, for
@@ -638,15 +677,20 @@ async fn run_cadence_loop<Sched, TipFn, TipFut>(
             () = schedule.next_tick() => {}
         }
 
-        let advanced_to = match poll_tip().await {
+        let (advanced_to, moved_top) = match poll_tip().await {
             TipPoll::EngineGone => break,
-            TipPoll::Unavailable => None,
-            TipPoll::Height(h) => match last_fired {
-                // First reading, or a genuine advance.
-                None => Some(h),
-                Some(prev) if h > prev => Some(h),
-                Some(_) => None,
-            },
+            TipPoll::Unavailable => (None, None),
+            TipPoll::Tip { count, top_hash } => {
+                let seen = (count, top_hash);
+                let moved = last_seen.is_some_and(|before| before != seen);
+                last_seen = Some(seen);
+                match last_fired {
+                    // First reading, or a genuine advance.
+                    None => (Some(count), None),
+                    Some(prev) if count > prev => (Some(count), None),
+                    Some(_) => (None, moved.then_some(count)),
+                }
+            }
         };
 
         match advanced_to {
@@ -654,9 +698,14 @@ async fn run_cadence_loop<Sched, TipFn, TipFut>(
                 last_fired = Some(tip);
                 last_advance = clock.asleep_then_now();
                 apply_chain_progress(&alarms, ChainProgressObservation::Advancing);
-                fire_legs(&mut slots, tip, &alarms).await;
+                fire_legs(&mut slots, tip, &alarms, Fire::Every).await;
             }
             None => {
+                // Not an advance, so the stall clock below runs on; the legs
+                // that follow a moved top still hear of it.
+                if let Some(tip) = moved_top {
+                    fire_legs(&mut slots, tip, &alarms, Fire::FollowingTheTop).await;
+                }
                 let (at, asleep_then) = last_advance;
                 let (now, asleep) = clock.now_then_asleep();
                 let stalled_for =
@@ -691,12 +740,26 @@ async fn run_cadence_loop<Sched, TipFn, TipFut>(
     shekyl_operator_alarm::cadence::report_driver_stopped(guard);
 }
 
+/// Which legs a fire reaches.
+#[derive(Clone, Copy)]
+enum Fire {
+    /// The chain advanced: every leg.
+    Every,
+    /// The top moved without the count rising: only the legs that follow it
+    /// ([`CadenceLeg::follows_a_moved_top`]).
+    FollowingTheTop,
+}
+
 /// Fire every non-parked leg, in registration order, isolated: each fire
 /// runs inside its own [`tokio::spawn`] so a panic is contained to the
 /// leg — the leg parks (disarming its rows with
 /// `DriverLegParked`) and the rest of the tick proceeds.
-async fn fire_legs(slots: &mut [LegSlot], tip: u64, alarms: &OperatorAlarms) {
-    for slot in slots.iter_mut().filter(|s| !s.parked) {
+async fn fire_legs(slots: &mut [LegSlot], tip: u64, alarms: &OperatorAlarms, fire: Fire) {
+    let wanted = |slot: &LegSlot| match fire {
+        Fire::Every => true,
+        Fire::FollowingTheTop => slot.leg.follows_a_moved_top(),
+    };
+    for slot in slots.iter_mut().filter(|s| !s.parked && wanted(s)) {
         let fut = slot.leg.fire(tip);
         match tokio::spawn(fut).await {
             Ok(()) => {}

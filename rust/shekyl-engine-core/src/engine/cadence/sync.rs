@@ -91,6 +91,12 @@ impl CadenceLeg for SyncLeg {
         WatchedRows::NONE
     }
 
+    /// A pass checks the ledger's stamp against the daemon's top, so a top
+    /// that moved without the count rising is this leg's to see.
+    fn follows_a_moved_top(&self) -> bool {
+        true
+    }
+
     fn fire(&mut self, tip: u64) -> Pin<Box<dyn Future<Output = ()> + Send + 'static>> {
         // The tip the driver polled is the daemon's block count
         // (`DaemonHealth::height`), the unit the port's targets are in.

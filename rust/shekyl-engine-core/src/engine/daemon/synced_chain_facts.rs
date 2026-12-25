@@ -154,17 +154,18 @@ impl SyncedChainFacts {
     /// watchdog's escalation axis, not a synchronization fact, and a type
     /// named for one property that silently carries another is how a consumer
     /// comes to read the wrong one.
-    pub(crate) fn from_health(health: DaemonHealth, top_hash: BlockHash) -> Option<Self> {
+    pub(crate) fn from_health(health: DaemonHealth) -> Option<Self> {
         Self::new(
             ChainCount::from_raw(health.height),
             health.synchronized,
-            top_hash,
+            health.top_hash,
         )
     }
 
     /// The hash of the newest block at the moment the daemon reported
-    /// synchronized — the identity of the chain this count belongs to.
-    #[cfg(test)]
+    /// synchronized — the identity of the chain this count belongs to. The
+    /// ledger's check of its tip against the daemon's top reads it
+    /// (`local_refresh_fork::fork_under_the_daemon_top`).
     pub(crate) fn top_hash(&self) -> BlockHash {
         self.top_hash
     }
@@ -637,6 +638,7 @@ pub(crate) fn health_from_daemon_status(status: &DaemonStatus) -> DaemonHealth {
         },
         height: status.height.0.saturating_add(1),
         synchronized: status.synchronized,
+        top_hash: top_hash_from_daemon_status(status),
     }
 }
 
@@ -680,10 +682,9 @@ pub(crate) async fn fetch_synced_chain_facts<R: Rpc>(
     let status = rpc
         .call::<shekyl_rpc_client::wire::DaemonStatus>(shekyl_rpc_types::kinds::NoParams)
         .await?;
-    Ok(SyncedChainFacts::from_health(
-        health_from_daemon_status(&status),
-        top_hash_from_daemon_status(&status),
-    ))
+    Ok(SyncedChainFacts::from_health(health_from_daemon_status(
+        &status,
+    )))
 }
 
 #[cfg(test)]

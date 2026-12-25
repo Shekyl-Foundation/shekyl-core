@@ -463,6 +463,17 @@ pub fn test_block_hash_at(height: u64) -> BlockHash {
     BlockHash::from_bytes(h)
 }
 
+/// The hash a [`TestDaemon`] reports for `height`: the block it serves
+/// there, so `daemon_status`, `get_block_hash` and the blocks it hands out
+/// name one chain; [`test_block_hash_at`] above the served chain, for the
+/// fixtures that answer heights without serving blocks.
+fn served_hash_at(chain: &[ScannableBlock], height: u64) -> BlockHash {
+    usize::try_from(height)
+        .ok()
+        .and_then(|at| chain.get(at))
+        .map_or_else(|| test_block_hash_at(height), |block| block.block.hash())
+}
+
 /// The test chain's block at `height` as the curve tree ingests it: its
 /// [`test_block_hash_at`] hash, naming the block below as its parent.
 pub(crate) fn test_block_link(
@@ -505,12 +516,26 @@ const SYNCING_TARGET_LEAD: u64 = 10_000;
 /// target [`SYNCING_TARGET_LEAD`] above the count. A synchronized double
 /// reports no target.
 pub(crate) fn daemon_status(chain_count: u64, syncing: bool) -> serde_json::Value {
+    daemon_status_at(
+        chain_count,
+        syncing,
+        test_block_hash_at(chain_count.saturating_sub(1)),
+    )
+}
+
+/// [`daemon_status`] naming `top_hash` as the newest block's hash: a double
+/// that serves blocks reports the hash of the block it serves at its tip.
+pub(crate) fn daemon_status_at(
+    chain_count: u64,
+    syncing: bool,
+    top_hash: BlockHash,
+) -> serde_json::Value {
     let target_height = syncing.then(|| chain_count.saturating_add(SYNCING_TARGET_LEAD));
     super::daemon::synced_chain_facts::DaemonStatusDocument {
         chain_count: ChainCount::from_raw(chain_count),
         target_height,
         synchronized: !syncing,
-        top_hash: test_block_hash_at(chain_count.saturating_sub(1)),
+        top_hash,
         peered: true,
     }
     .to_value()
@@ -549,6 +574,7 @@ fn default_health() -> DaemonHealth {
         p2p: crate::engine::traits::daemon::DaemonP2p::Running { has_peers: true },
         height: 0,
         synchronized: true,
+        top_hash: shekyl_types::BlockHash::from_bytes([0x11; 32]),
     }
 }
 
@@ -875,16 +901,19 @@ impl Rpc for TestDaemon {
                 "TestDaemon answers only daemon_status, and a claim source a test set, by \
                  post: override the Rpc method instead"
             );
-            let (height, syncing) = {
+            let (height, syncing, top_hash) = {
                 let state = state.lock().expect("TestDaemon state poisoned");
                 let chain_len = state.chain.len() as u64;
                 let h = state
                     .daemon_height_cap
                     .map(|cap| cap.min(chain_len))
                     .unwrap_or(chain_len);
-                (h, state.daemon_syncing)
+                let top = h.saturating_sub(1);
+                (h, state.daemon_syncing, served_hash_at(&state.chain, top))
             };
-            Ok(result_envelope(&daemon_status(height, syncing)))
+            Ok(result_envelope(&daemon_status_at(
+                height, syncing, top_hash,
+            )))
         }
     }
 
@@ -895,7 +924,11 @@ impl Rpc for TestDaemon {
         &self,
         number: usize,
     ) -> impl Send + std::future::Future<Output = Result<shekyl_types::BlockHash, RpcError>> {
-        async move { Ok(test_block_hash_at(number as u64)) }
+        let state = self.state.clone();
+        async move {
+            let state = state.lock().expect("TestDaemon state poisoned");
+            Ok(served_hash_at(&state.chain, number as u64))
+        }
     }
 
     fn get_height(&self) -> impl Send + std::future::Future<Output = Result<ChainCount, RpcError>> {

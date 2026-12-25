@@ -322,6 +322,7 @@ impl StubDaemon {
                     p2p: crate::engine::traits::daemon::DaemonP2p::Running { has_peers: true },
                     height: 10_000,
                     synchronized: true,
+                    top_hash: shekyl_types::BlockHash::from_bytes([0x11; 32]),
                 },
                 health_fail: false,
                 block_hashes: HashMap::new(),
@@ -563,6 +564,7 @@ async fn peerless_daemon_alarms_without_probing() {
         p2p: crate::engine::traits::daemon::DaemonP2p::Running { has_peers: false },
         height: 10_000,
         synchronized: true,
+        top_hash: shekyl_types::BlockHash::from_bytes([0x11; 32]),
     });
     let mut d = driver();
 
@@ -592,6 +594,7 @@ async fn syncing_daemon_still_probes() {
         p2p: crate::engine::traits::daemon::DaemonP2p::Running { has_peers: true },
         height: 5_000,
         synchronized: false,
+        top_hash: shekyl_types::BlockHash::from_bytes([0x11; 32]),
     });
     daemon.push_submit(Ok(TxSubmitOutcome::AlreadyInPool {
         hash: tx,
@@ -731,6 +734,7 @@ async fn published_unmined_waits_while_unsynced() {
         p2p: crate::engine::traits::daemon::DaemonP2p::Running { has_peers: true },
         height: 5_000,
         synchronized: false,
+        top_hash: shekyl_types::BlockHash::from_bytes([0x11; 32]),
     });
     d.tick(&host, &daemon).await;
     assert_eq!(
@@ -744,6 +748,7 @@ async fn published_unmined_waits_while_unsynced() {
         p2p: crate::engine::traits::daemon::DaemonP2p::Running { has_peers: true },
         height: 10_000,
         synchronized: true,
+        top_hash: shekyl_types::BlockHash::from_bytes([0x11; 32]),
     });
     d.tick(&host, &daemon).await;
     assert_eq!(daemon.submit_calls(), 1);
