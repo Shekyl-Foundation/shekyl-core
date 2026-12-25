@@ -206,10 +206,9 @@ mod on_disk {
     /// entry (ZFS, as FreeBSD installs it), and check that the mode does not
     /// show it, so only the access list can refuse it.
     #[cfg(target_os = "freebsd")]
-    fn grant_nobody_write(path: &Path, permission: &str) {
+    fn grant_nobody_write(path: &Path) {
         let mut cmd = std::process::Command::new("setfacl");
-        cmd.args(["-m", &format!("user:nobody:{permission}::allow")])
-            .arg(path);
+        cmd.args(["-m", "user:nobody:write_data::allow"]).arg(path);
         // This test binary also launches tor: the child starts under the
         // spawn lock with standard input, output and error only, as `ask` does.
         shekyl_spawn::inherit::stdio_only(&mut cmd);
@@ -243,7 +242,7 @@ mod on_disk {
         let file_case = base.path().join("file");
         std::fs::create_dir(&file_case).expect("mkdir");
         let tor = tor_answering(&file_case, "0.4.9.18", "yes");
-        grant_nobody_write(&tor, "write_data");
+        grant_nobody_write(&tor);
         assert_eq!(
             owned_by(&tor, owner),
             Err(TorBinaryError::ExtendedAccessList(tor.clone()))
@@ -255,7 +254,8 @@ mod on_disk {
         std::fs::create_dir(&dir_case).expect("mkdir");
         std::fs::set_permissions(&dir_case, std::fs::Permissions::from_mode(0o755)).expect("chmod");
         let tor = tor_answering(&dir_case, "0.4.9.18", "yes");
-        grant_nobody_write(&dir_case, "add_file");
+        // On a directory, `write_data` is the right to add a file to it.
+        grant_nobody_write(&dir_case);
         assert_eq!(
             owned_by(&tor, owner),
             Err(TorBinaryError::ExtendedAccessList(
