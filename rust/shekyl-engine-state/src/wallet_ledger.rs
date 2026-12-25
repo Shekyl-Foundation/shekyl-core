@@ -192,7 +192,11 @@ use crate::{
 /// tip its serving ended at (`STAKING_BLOCK_VERSION` 4), which the exit
 /// waits `L + W₂` blocks past. A version-32 wallet file is refused and
 /// restored from its seed; pre-genesis does not migrate it.
-pub const WALLET_LEDGER_FORMAT_VERSION: u32 = 33;
+///
+/// `34` (2026-12-25): the ledger block lists what releases paid to the
+/// wallet's exit keys (`LEDGER_BLOCK_VERSION` 17). A version-33 wallet file
+/// is refused and restored from its seed; pre-genesis does not migrate it.
+pub const WALLET_LEDGER_FORMAT_VERSION: u32 = 34;
 
 /// The `.wallet`-side ledger bundle: the six typed blocks + a
 /// bundle-level `format_version`.

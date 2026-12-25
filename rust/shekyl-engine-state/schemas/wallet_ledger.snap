@@ -1297,6 +1297,1304 @@
                 }
               },
               {
+                "name": "exit_transfers",
+                "ty": {
+                  "name": "Vec<T>",
+                  "ty": {
+                    "Seq": {
+                      "name": "ExitTransfer",
+                      "ty": {
+                        "Struct": [
+                          {
+                            "name": "slot",
+                            "ty": {
+                              "name": "u32",
+                              "ty": "U32"
+                            }
+                          },
+                          {
+                            "name": "details",
+                            "ty": {
+                              "name": "TransferDetails",
+                              "ty": {
+                                "Struct": [
+                                  {
+                                    "name": "tx_hash",
+                                    "ty": {
+                                      "name": "[T; N]",
+                                      "ty": {
+                                        "Tuple": [
+                                          {
+                                            "name": "u8",
+                                            "ty": "U8"
+                                          },
+                                          {
+                                            "name": "u8",
+                                            "ty": "U8"
+                                          },
+                                          {
+                                            "name": "u8",
+                                            "ty": "U8"
+                                          },
+                                          {
+                                            "name": "u8",
+                                            "ty": "U8"
+                                          },
+                                          {
+                                            "name": "u8",
+                                            "ty": "U8"
+                                          },
+                                          {
+                                            "name": "u8",
+                                            "ty": "U8"
+                                          },
+                                          {
+                                            "name": "u8",
+                                            "ty": "U8"
+                                          },
+                                          {
+                                            "name": "u8",
+                                            "ty": "U8"
+                                          },
+                                          {
+                                            "name": "u8",
+                                            "ty": "U8"
+                                          },
+                                          {
+                                            "name": "u8",
+                                            "ty": "U8"
+                                          },
+                                          {
+                                            "name": "u8",
+                                            "ty": "U8"
+                                          },
+                                          {
+                                            "name": "u8",
+                                            "ty": "U8"
+                                          },
+                                          {
+                                            "name": "u8",
+                                            "ty": "U8"
+                                          },
+                                          {
+                                            "name": "u8",
+                                            "ty": "U8"
+                                          },
+                                          {
+                                            "name": "u8",
+                                            "ty": "U8"
+                                          },
+                                          {
+                                            "name": "u8",
+                                            "ty": "U8"
+                                          },
+                                          {
+                                            "name": "u8",
+                                            "ty": "U8"
+                                          },
+                                          {
+                                            "name": "u8",
+                                            "ty": "U8"
+                                          },
+                                          {
+                                            "name": "u8",
+                                            "ty": "U8"
+                                          },
+                                          {
+                                            "name": "u8",
+                                            "ty": "U8"
+                                          },
+                                          {
+                                            "name": "u8",
+                                            "ty": "U8"
+                                          },
+                                          {
+                                            "name": "u8",
+                                            "ty": "U8"
+                                          },
+                                          {
+                                            "name": "u8",
+                                            "ty": "U8"
+                                          },
+                                          {
+                                            "name": "u8",
+                                            "ty": "U8"
+                                          },
+                                          {
+                                            "name": "u8",
+                                            "ty": "U8"
+                                          },
+                                          {
+                                            "name": "u8",
+                                            "ty": "U8"
+                                          },
+                                          {
+                                            "name": "u8",
+                                            "ty": "U8"
+                                          },
+                                          {
+                                            "name": "u8",
+                                            "ty": "U8"
+                                          },
+                                          {
+                                            "name": "u8",
+                                            "ty": "U8"
+                                          },
+                                          {
+                                            "name": "u8",
+                                            "ty": "U8"
+                                          },
+                                          {
+                                            "name": "u8",
+                                            "ty": "U8"
+                                          },
+                                          {
+                                            "name": "u8",
+                                            "ty": "U8"
+                                          }
+                                        ]
+                                      }
+                                    }
+                                  },
+                                  {
+                                    "name": "internal_output_index",
+                                    "ty": {
+                                      "name": "u64",
+                                      "ty": "U64"
+                                    }
+                                  },
+                                  {
+                                    "name": "global_output_index",
+                                    "ty": {
+                                      "name": "u64",
+                                      "ty": "U64"
+                                    }
+                                  },
+                                  {
+                                    "name": "block_height",
+                                    "ty": {
+                                      "name": "u64",
+                                      "ty": "U64"
+                                    }
+                                  },
+                                  {
+                                    "name": "key",
+                                    "ty": {
+                                      "name": "Vec<T>",
+                                      "ty": {
+                                        "Seq": {
+                                          "name": "u8",
+                                          "ty": "U8"
+                                        }
+                                      }
+                                    }
+                                  },
+                                  {
+                                    "name": "key_offset",
+                                    "ty": {
+                                      "name": "Vec<T>",
+                                      "ty": {
+                                        "Seq": {
+                                          "name": "u8",
+                                          "ty": "U8"
+                                        }
+                                      }
+                                    }
+                                  },
+                                  {
+                                    "name": "commitment",
+                                    "ty": {
+                                      "name": "Vec<T>",
+                                      "ty": {
+                                        "Seq": {
+                                          "name": "u8",
+                                          "ty": "U8"
+                                        }
+                                      }
+                                    }
+                                  },
+                                  {
+                                    "name": "payment_id",
+                                    "ty": {
+                                      "name": "Option<T>",
+                                      "ty": {
+                                        "Option": {
+                                          "name": "PaymentId",
+                                          "ty": {
+                                            "NewtypeStruct": {
+                                              "name": "[T; N]",
+                                              "ty": {
+                                                "Tuple": [
+                                                  {
+                                                    "name": "u8",
+                                                    "ty": "U8"
+                                                  },
+                                                  {
+                                                    "name": "u8",
+                                                    "ty": "U8"
+                                                  },
+                                                  {
+                                                    "name": "u8",
+                                                    "ty": "U8"
+                                                  },
+                                                  {
+                                                    "name": "u8",
+                                                    "ty": "U8"
+                                                  },
+                                                  {
+                                                    "name": "u8",
+                                                    "ty": "U8"
+                                                  },
+                                                  {
+                                                    "name": "u8",
+                                                    "ty": "U8"
+                                                  },
+                                                  {
+                                                    "name": "u8",
+                                                    "ty": "U8"
+                                                  },
+                                                  {
+                                                    "name": "u8",
+                                                    "ty": "U8"
+                                                  }
+                                                ]
+                                              }
+                                            }
+                                          }
+                                        }
+                                      }
+                                    }
+                                  },
+                                  {
+                                    "name": "spent",
+                                    "ty": {
+                                      "name": "bool",
+                                      "ty": "Bool"
+                                    }
+                                  },
+                                  {
+                                    "name": "spent_height",
+                                    "ty": {
+                                      "name": "Option<T>",
+                                      "ty": {
+                                        "Option": {
+                                          "name": "u64",
+                                          "ty": "U64"
+                                        }
+                                      }
+                                    }
+                                  },
+                                  {
+                                    "name": "key_image",
+                                    "ty": {
+                                      "name": "Option<T>",
+                                      "ty": {
+                                        "Option": {
+                                          "name": "[T; N]",
+                                          "ty": {
+                                            "Tuple": [
+                                              {
+                                                "name": "u8",
+                                                "ty": "U8"
+                                              },
+                                              {
+                                                "name": "u8",
+                                                "ty": "U8"
+                                              },
+                                              {
+                                                "name": "u8",
+                                                "ty": "U8"
+                                              },
+                                              {
+                                                "name": "u8",
+                                                "ty": "U8"
+                                              },
+                                              {
+                                                "name": "u8",
+                                                "ty": "U8"
+                                              },
+                                              {
+                                                "name": "u8",
+                                                "ty": "U8"
+                                              },
+                                              {
+                                                "name": "u8",
+                                                "ty": "U8"
+                                              },
+                                              {
+                                                "name": "u8",
+                                                "ty": "U8"
+                                              },
+                                              {
+                                                "name": "u8",
+                                                "ty": "U8"
+                                              },
+                                              {
+                                                "name": "u8",
+                                                "ty": "U8"
+                                              },
+                                              {
+                                                "name": "u8",
+                                                "ty": "U8"
+                                              },
+                                              {
+                                                "name": "u8",
+                                                "ty": "U8"
+                                              },
+                                              {
+                                                "name": "u8",
+                                                "ty": "U8"
+                                              },
+                                              {
+                                                "name": "u8",
+                                                "ty": "U8"
+                                              },
+                                              {
+                                                "name": "u8",
+                                                "ty": "U8"
+                                              },
+                                              {
+                                                "name": "u8",
+                                                "ty": "U8"
+                                              },
+                                              {
+                                                "name": "u8",
+                                                "ty": "U8"
+                                              },
+                                              {
+                                                "name": "u8",
+                                                "ty": "U8"
+                                              },
+                                              {
+                                                "name": "u8",
+                                                "ty": "U8"
+                                              },
+                                              {
+                                                "name": "u8",
+                                                "ty": "U8"
+                                              },
+                                              {
+                                                "name": "u8",
+                                                "ty": "U8"
+                                              },
+                                              {
+                                                "name": "u8",
+                                                "ty": "U8"
+                                              },
+                                              {
+                                                "name": "u8",
+                                                "ty": "U8"
+                                              },
+                                              {
+                                                "name": "u8",
+                                                "ty": "U8"
+                                              },
+                                              {
+                                                "name": "u8",
+                                                "ty": "U8"
+                                              },
+                                              {
+                                                "name": "u8",
+                                                "ty": "U8"
+                                              },
+                                              {
+                                                "name": "u8",
+                                                "ty": "U8"
+                                              },
+                                              {
+                                                "name": "u8",
+                                                "ty": "U8"
+                                              },
+                                              {
+                                                "name": "u8",
+                                                "ty": "U8"
+                                              },
+                                              {
+                                                "name": "u8",
+                                                "ty": "U8"
+                                              },
+                                              {
+                                                "name": "u8",
+                                                "ty": "U8"
+                                              },
+                                              {
+                                                "name": "u8",
+                                                "ty": "U8"
+                                              }
+                                            ]
+                                          }
+                                        }
+                                      }
+                                    }
+                                  },
+                                  {
+                                    "name": "spending_tx_hash",
+                                    "ty": {
+                                      "name": "Option<T>",
+                                      "ty": {
+                                        "Option": {
+                                          "name": "[T; N]",
+                                          "ty": {
+                                            "Tuple": [
+                                              {
+                                                "name": "u8",
+                                                "ty": "U8"
+                                              },
+                                              {
+                                                "name": "u8",
+                                                "ty": "U8"
+                                              },
+                                              {
+                                                "name": "u8",
+                                                "ty": "U8"
+                                              },
+                                              {
+                                                "name": "u8",
+                                                "ty": "U8"
+                                              },
+                                              {
+                                                "name": "u8",
+                                                "ty": "U8"
+                                              },
+                                              {
+                                                "name": "u8",
+                                                "ty": "U8"
+                                              },
+                                              {
+                                                "name": "u8",
+                                                "ty": "U8"
+                                              },
+                                              {
+                                                "name": "u8",
+                                                "ty": "U8"
+                                              },
+                                              {
+                                                "name": "u8",
+                                                "ty": "U8"
+                                              },
+                                              {
+                                                "name": "u8",
+                                                "ty": "U8"
+                                              },
+                                              {
+                                                "name": "u8",
+                                                "ty": "U8"
+                                              },
+                                              {
+                                                "name": "u8",
+                                                "ty": "U8"
+                                              },
+                                              {
+                                                "name": "u8",
+                                                "ty": "U8"
+                                              },
+                                              {
+                                                "name": "u8",
+                                                "ty": "U8"
+                                              },
+                                              {
+                                                "name": "u8",
+                                                "ty": "U8"
+                                              },
+                                              {
+                                                "name": "u8",
+                                                "ty": "U8"
+                                              },
+                                              {
+                                                "name": "u8",
+                                                "ty": "U8"
+                                              },
+                                              {
+                                                "name": "u8",
+                                                "ty": "U8"
+                                              },
+                                              {
+                                                "name": "u8",
+                                                "ty": "U8"
+                                              },
+                                              {
+                                                "name": "u8",
+                                                "ty": "U8"
+                                              },
+                                              {
+                                                "name": "u8",
+                                                "ty": "U8"
+                                              },
+                                              {
+                                                "name": "u8",
+                                                "ty": "U8"
+                                              },
+                                              {
+                                                "name": "u8",
+                                                "ty": "U8"
+                                              },
+                                              {
+                                                "name": "u8",
+                                                "ty": "U8"
+                                              },
+                                              {
+                                                "name": "u8",
+                                                "ty": "U8"
+                                              },
+                                              {
+                                                "name": "u8",
+                                                "ty": "U8"
+                                              },
+                                              {
+                                                "name": "u8",
+                                                "ty": "U8"
+                                              },
+                                              {
+                                                "name": "u8",
+                                                "ty": "U8"
+                                              },
+                                              {
+                                                "name": "u8",
+                                                "ty": "U8"
+                                              },
+                                              {
+                                                "name": "u8",
+                                                "ty": "U8"
+                                              },
+                                              {
+                                                "name": "u8",
+                                                "ty": "U8"
+                                              },
+                                              {
+                                                "name": "u8",
+                                                "ty": "U8"
+                                              }
+                                            ]
+                                          }
+                                        }
+                                      }
+                                    }
+                                  },
+                                  {
+                                    "name": "source_ciphertext",
+                                    "ty": {
+                                      "name": "Option<T>",
+                                      "ty": {
+                                        "Option": {
+                                          "name": "HybridCiphertext",
+                                          "ty": {
+                                            "Struct": [
+                                              {
+                                                "name": "x25519",
+                                                "ty": {
+                                                  "name": "[T; N]",
+                                                  "ty": {
+                                                    "Tuple": [
+                                                      {
+                                                        "name": "u8",
+                                                        "ty": "U8"
+                                                      },
+                                                      {
+                                                        "name": "u8",
+                                                        "ty": "U8"
+                                                      },
+                                                      {
+                                                        "name": "u8",
+                                                        "ty": "U8"
+                                                      },
+                                                      {
+                                                        "name": "u8",
+                                                        "ty": "U8"
+                                                      },
+                                                      {
+                                                        "name": "u8",
+                                                        "ty": "U8"
+                                                      },
+                                                      {
+                                                        "name": "u8",
+                                                        "ty": "U8"
+                                                      },
+                                                      {
+                                                        "name": "u8",
+                                                        "ty": "U8"
+                                                      },
+                                                      {
+                                                        "name": "u8",
+                                                        "ty": "U8"
+                                                      },
+                                                      {
+                                                        "name": "u8",
+                                                        "ty": "U8"
+                                                      },
+                                                      {
+                                                        "name": "u8",
+                                                        "ty": "U8"
+                                                      },
+                                                      {
+                                                        "name": "u8",
+                                                        "ty": "U8"
+                                                      },
+                                                      {
+                                                        "name": "u8",
+                                                        "ty": "U8"
+                                                      },
+                                                      {
+                                                        "name": "u8",
+                                                        "ty": "U8"
+                                                      },
+                                                      {
+                                                        "name": "u8",
+                                                        "ty": "U8"
+                                                      },
+                                                      {
+                                                        "name": "u8",
+                                                        "ty": "U8"
+                                                      },
+                                                      {
+                                                        "name": "u8",
+                                                        "ty": "U8"
+                                                      },
+                                                      {
+                                                        "name": "u8",
+                                                        "ty": "U8"
+                                                      },
+                                                      {
+                                                        "name": "u8",
+                                                        "ty": "U8"
+                                                      },
+                                                      {
+                                                        "name": "u8",
+                                                        "ty": "U8"
+                                                      },
+                                                      {
+                                                        "name": "u8",
+                                                        "ty": "U8"
+                                                      },
+                                                      {
+                                                        "name": "u8",
+                                                        "ty": "U8"
+                                                      },
+                                                      {
+                                                        "name": "u8",
+                                                        "ty": "U8"
+                                                      },
+                                                      {
+                                                        "name": "u8",
+                                                        "ty": "U8"
+                                                      },
+                                                      {
+                                                        "name": "u8",
+                                                        "ty": "U8"
+                                                      },
+                                                      {
+                                                        "name": "u8",
+                                                        "ty": "U8"
+                                                      },
+                                                      {
+                                                        "name": "u8",
+                                                        "ty": "U8"
+                                                      },
+                                                      {
+                                                        "name": "u8",
+                                                        "ty": "U8"
+                                                      },
+                                                      {
+                                                        "name": "u8",
+                                                        "ty": "U8"
+                                                      },
+                                                      {
+                                                        "name": "u8",
+                                                        "ty": "U8"
+                                                      },
+                                                      {
+                                                        "name": "u8",
+                                                        "ty": "U8"
+                                                      },
+                                                      {
+                                                        "name": "u8",
+                                                        "ty": "U8"
+                                                      },
+                                                      {
+                                                        "name": "u8",
+                                                        "ty": "U8"
+                                                      }
+                                                    ]
+                                                  }
+                                                }
+                                              },
+                                              {
+                                                "name": "ml_kem",
+                                                "ty": {
+                                                  "name": "Vec<T>",
+                                                  "ty": {
+                                                    "Seq": {
+                                                      "name": "u8",
+                                                      "ty": "U8"
+                                                    }
+                                                  }
+                                                }
+                                              }
+                                            ]
+                                          }
+                                        }
+                                      }
+                                    }
+                                  },
+                                  {
+                                    "name": "output_handle",
+                                    "ty": {
+                                      "name": "Option<T>",
+                                      "ty": {
+                                        "Option": {
+                                          "name": "OutputHandle",
+                                          "ty": {
+                                            "NewtypeStruct": {
+                                              "name": "[T; N]",
+                                              "ty": {
+                                                "Tuple": [
+                                                  {
+                                                    "name": "u8",
+                                                    "ty": "U8"
+                                                  },
+                                                  {
+                                                    "name": "u8",
+                                                    "ty": "U8"
+                                                  },
+                                                  {
+                                                    "name": "u8",
+                                                    "ty": "U8"
+                                                  },
+                                                  {
+                                                    "name": "u8",
+                                                    "ty": "U8"
+                                                  },
+                                                  {
+                                                    "name": "u8",
+                                                    "ty": "U8"
+                                                  },
+                                                  {
+                                                    "name": "u8",
+                                                    "ty": "U8"
+                                                  },
+                                                  {
+                                                    "name": "u8",
+                                                    "ty": "U8"
+                                                  },
+                                                  {
+                                                    "name": "u8",
+                                                    "ty": "U8"
+                                                  },
+                                                  {
+                                                    "name": "u8",
+                                                    "ty": "U8"
+                                                  },
+                                                  {
+                                                    "name": "u8",
+                                                    "ty": "U8"
+                                                  },
+                                                  {
+                                                    "name": "u8",
+                                                    "ty": "U8"
+                                                  },
+                                                  {
+                                                    "name": "u8",
+                                                    "ty": "U8"
+                                                  },
+                                                  {
+                                                    "name": "u8",
+                                                    "ty": "U8"
+                                                  },
+                                                  {
+                                                    "name": "u8",
+                                                    "ty": "U8"
+                                                  },
+                                                  {
+                                                    "name": "u8",
+                                                    "ty": "U8"
+                                                  },
+                                                  {
+                                                    "name": "u8",
+                                                    "ty": "U8"
+                                                  }
+                                                ]
+                                              }
+                                            }
+                                          }
+                                        }
+                                      }
+                                    }
+                                  },
+                                  {
+                                    "name": "eligible_height",
+                                    "ty": {
+                                      "name": "u64",
+                                      "ty": "U64"
+                                    }
+                                  },
+                                  {
+                                    "name": "fcmp_precomputed_path",
+                                    "ty": {
+                                      "name": "Option<T>",
+                                      "ty": {
+                                        "Option": {
+                                          "name": "FcmpPrecomputedPath",
+                                          "ty": {
+                                            "Struct": [
+                                              {
+                                                "name": "reference_block",
+                                                "ty": {
+                                                  "name": "[T; N]",
+                                                  "ty": {
+                                                    "Tuple": [
+                                                      {
+                                                        "name": "u8",
+                                                        "ty": "U8"
+                                                      },
+                                                      {
+                                                        "name": "u8",
+                                                        "ty": "U8"
+                                                      },
+                                                      {
+                                                        "name": "u8",
+                                                        "ty": "U8"
+                                                      },
+                                                      {
+                                                        "name": "u8",
+                                                        "ty": "U8"
+                                                      },
+                                                      {
+                                                        "name": "u8",
+                                                        "ty": "U8"
+                                                      },
+                                                      {
+                                                        "name": "u8",
+                                                        "ty": "U8"
+                                                      },
+                                                      {
+                                                        "name": "u8",
+                                                        "ty": "U8"
+                                                      },
+                                                      {
+                                                        "name": "u8",
+                                                        "ty": "U8"
+                                                      },
+                                                      {
+                                                        "name": "u8",
+                                                        "ty": "U8"
+                                                      },
+                                                      {
+                                                        "name": "u8",
+                                                        "ty": "U8"
+                                                      },
+                                                      {
+                                                        "name": "u8",
+                                                        "ty": "U8"
+                                                      },
+                                                      {
+                                                        "name": "u8",
+                                                        "ty": "U8"
+                                                      },
+                                                      {
+                                                        "name": "u8",
+                                                        "ty": "U8"
+                                                      },
+                                                      {
+                                                        "name": "u8",
+                                                        "ty": "U8"
+                                                      },
+                                                      {
+                                                        "name": "u8",
+                                                        "ty": "U8"
+                                                      },
+                                                      {
+                                                        "name": "u8",
+                                                        "ty": "U8"
+                                                      },
+                                                      {
+                                                        "name": "u8",
+                                                        "ty": "U8"
+                                                      },
+                                                      {
+                                                        "name": "u8",
+                                                        "ty": "U8"
+                                                      },
+                                                      {
+                                                        "name": "u8",
+                                                        "ty": "U8"
+                                                      },
+                                                      {
+                                                        "name": "u8",
+                                                        "ty": "U8"
+                                                      },
+                                                      {
+                                                        "name": "u8",
+                                                        "ty": "U8"
+                                                      },
+                                                      {
+                                                        "name": "u8",
+                                                        "ty": "U8"
+                                                      },
+                                                      {
+                                                        "name": "u8",
+                                                        "ty": "U8"
+                                                      },
+                                                      {
+                                                        "name": "u8",
+                                                        "ty": "U8"
+                                                      },
+                                                      {
+                                                        "name": "u8",
+                                                        "ty": "U8"
+                                                      },
+                                                      {
+                                                        "name": "u8",
+                                                        "ty": "U8"
+                                                      },
+                                                      {
+                                                        "name": "u8",
+                                                        "ty": "U8"
+                                                      },
+                                                      {
+                                                        "name": "u8",
+                                                        "ty": "U8"
+                                                      },
+                                                      {
+                                                        "name": "u8",
+                                                        "ty": "U8"
+                                                      },
+                                                      {
+                                                        "name": "u8",
+                                                        "ty": "U8"
+                                                      },
+                                                      {
+                                                        "name": "u8",
+                                                        "ty": "U8"
+                                                      },
+                                                      {
+                                                        "name": "u8",
+                                                        "ty": "U8"
+                                                      }
+                                                    ]
+                                                  }
+                                                }
+                                              },
+                                              {
+                                                "name": "tree_depth",
+                                                "ty": {
+                                                  "name": "u32",
+                                                  "ty": "U32"
+                                                }
+                                              },
+                                              {
+                                                "name": "precompute_height",
+                                                "ty": {
+                                                  "name": "u64",
+                                                  "ty": "U64"
+                                                }
+                                              },
+                                              {
+                                                "name": "path_blob",
+                                                "ty": {
+                                                  "name": "Vec<T>",
+                                                  "ty": {
+                                                    "Seq": {
+                                                      "name": "u8",
+                                                      "ty": "U8"
+                                                    }
+                                                  }
+                                                }
+                                              }
+                                            ]
+                                          }
+                                        }
+                                      }
+                                    }
+                                  },
+                                  {
+                                    "name": "unspendable",
+                                    "ty": {
+                                      "name": "Option<T>",
+                                      "ty": {
+                                        "Option": {
+                                          "name": "UnspendableReason",
+                                          "ty": {
+                                            "Enum": [
+                                              {
+                                                "name": "PqcLeafMismatch",
+                                                "ty": "UnitVariant"
+                                              },
+                                              {
+                                                "name": "PqcLeafEntryAbsent",
+                                                "ty": "UnitVariant"
+                                              },
+                                              {
+                                                "name": "MultisigEntryAbsent",
+                                                "ty": "UnitVariant"
+                                              },
+                                              {
+                                                "name": "MultisigGroupSize",
+                                                "ty": "UnitVariant"
+                                              },
+                                              {
+                                                "name": "MultisigHashesUndecryptable",
+                                                "ty": "UnitVariant"
+                                              },
+                                              {
+                                                "name": "MultisigMemberDecap",
+                                                "ty": "UnitVariant"
+                                              },
+                                              {
+                                                "name": "MultisigMemberKeyHash",
+                                                "ty": "UnitVariant"
+                                              },
+                                              {
+                                                "name": "MultisigDuplicateKeyHash",
+                                                "ty": "UnitVariant"
+                                              },
+                                              {
+                                                "name": "MultisigLeafMismatch",
+                                                "ty": "UnitVariant"
+                                              }
+                                            ]
+                                          }
+                                        }
+                                      }
+                                    }
+                                  },
+                                  {
+                                    "name": "receive_attribution",
+                                    "ty": {
+                                      "name": "ReceiveAttribution",
+                                      "ty": {
+                                        "Enum": [
+                                          {
+                                            "name": "Unattributed",
+                                            "ty": "UnitVariant"
+                                          },
+                                          {
+                                            "name": "Matched",
+                                            "ty": {
+                                              "NewtypeVariant": {
+                                                "name": "PaymentRequestId",
+                                                "ty": {
+                                                  "NewtypeStruct": {
+                                                    "name": "u64",
+                                                    "ty": "U64"
+                                                  }
+                                                }
+                                              }
+                                            }
+                                          },
+                                          {
+                                            "name": "LabelUnknown",
+                                            "ty": {
+                                              "StructVariant": [
+                                                {
+                                                  "name": "echoed_label_hash",
+                                                  "ty": {
+                                                    "name": "[T; N]",
+                                                    "ty": {
+                                                      "Tuple": [
+                                                        {
+                                                          "name": "u8",
+                                                          "ty": "U8"
+                                                        },
+                                                        {
+                                                          "name": "u8",
+                                                          "ty": "U8"
+                                                        },
+                                                        {
+                                                          "name": "u8",
+                                                          "ty": "U8"
+                                                        },
+                                                        {
+                                                          "name": "u8",
+                                                          "ty": "U8"
+                                                        },
+                                                        {
+                                                          "name": "u8",
+                                                          "ty": "U8"
+                                                        },
+                                                        {
+                                                          "name": "u8",
+                                                          "ty": "U8"
+                                                        },
+                                                        {
+                                                          "name": "u8",
+                                                          "ty": "U8"
+                                                        },
+                                                        {
+                                                          "name": "u8",
+                                                          "ty": "U8"
+                                                        },
+                                                        {
+                                                          "name": "u8",
+                                                          "ty": "U8"
+                                                        },
+                                                        {
+                                                          "name": "u8",
+                                                          "ty": "U8"
+                                                        },
+                                                        {
+                                                          "name": "u8",
+                                                          "ty": "U8"
+                                                        },
+                                                        {
+                                                          "name": "u8",
+                                                          "ty": "U8"
+                                                        },
+                                                        {
+                                                          "name": "u8",
+                                                          "ty": "U8"
+                                                        },
+                                                        {
+                                                          "name": "u8",
+                                                          "ty": "U8"
+                                                        },
+                                                        {
+                                                          "name": "u8",
+                                                          "ty": "U8"
+                                                        },
+                                                        {
+                                                          "name": "u8",
+                                                          "ty": "U8"
+                                                        },
+                                                        {
+                                                          "name": "u8",
+                                                          "ty": "U8"
+                                                        },
+                                                        {
+                                                          "name": "u8",
+                                                          "ty": "U8"
+                                                        },
+                                                        {
+                                                          "name": "u8",
+                                                          "ty": "U8"
+                                                        },
+                                                        {
+                                                          "name": "u8",
+                                                          "ty": "U8"
+                                                        },
+                                                        {
+                                                          "name": "u8",
+                                                          "ty": "U8"
+                                                        },
+                                                        {
+                                                          "name": "u8",
+                                                          "ty": "U8"
+                                                        },
+                                                        {
+                                                          "name": "u8",
+                                                          "ty": "U8"
+                                                        },
+                                                        {
+                                                          "name": "u8",
+                                                          "ty": "U8"
+                                                        },
+                                                        {
+                                                          "name": "u8",
+                                                          "ty": "U8"
+                                                        },
+                                                        {
+                                                          "name": "u8",
+                                                          "ty": "U8"
+                                                        },
+                                                        {
+                                                          "name": "u8",
+                                                          "ty": "U8"
+                                                        },
+                                                        {
+                                                          "name": "u8",
+                                                          "ty": "U8"
+                                                        },
+                                                        {
+                                                          "name": "u8",
+                                                          "ty": "U8"
+                                                        },
+                                                        {
+                                                          "name": "u8",
+                                                          "ty": "U8"
+                                                        },
+                                                        {
+                                                          "name": "u8",
+                                                          "ty": "U8"
+                                                        },
+                                                        {
+                                                          "name": "u8",
+                                                          "ty": "U8"
+                                                        }
+                                                      ]
+                                                    }
+                                                  }
+                                                }
+                                              ]
+                                            }
+                                          },
+                                          {
+                                            "name": "ManualMatch",
+                                            "ty": {
+                                              "NewtypeVariant": {
+                                                "name": "PaymentRequestId",
+                                                "ty": {
+                                                  "NewtypeStruct": {
+                                                    "name": "u64",
+                                                    "ty": "U64"
+                                                  }
+                                                }
+                                              }
+                                            }
+                                          },
+                                          {
+                                            "name": "Disputed",
+                                            "ty": {
+                                              "StructVariant": [
+                                                {
+                                                  "name": "reason",
+                                                  "ty": {
+                                                    "name": "DisputeReason",
+                                                    "ty": {
+                                                      "Enum": [
+                                                        {
+                                                          "name": "WrongLabel",
+                                                          "ty": "UnitVariant"
+                                                        },
+                                                        {
+                                                          "name": "WrongAmount",
+                                                          "ty": "UnitVariant"
+                                                        },
+                                                        {
+                                                          "name": "Other",
+                                                          "ty": {
+                                                            "NewtypeVariant": {
+                                                              "name": "String",
+                                                              "ty": "String"
+                                                            }
+                                                          }
+                                                        }
+                                                      ]
+                                                    }
+                                                  }
+                                                }
+                                              ]
+                                            }
+                                          }
+                                        ]
+                                      }
+                                    }
+                                  }
+                                ]
+                              }
+                            }
+                          },
+                          {
+                            "name": "record_differs",
+                            "ty": {
+                              "name": "bool",
+                              "ty": "Bool"
+                            }
+                          }
+                        ]
+                      }
+                    }
+                  }
+                }
+              },
+              {
                 "name": "tip",
                 "ty": {
                   "name": "Option<T>",

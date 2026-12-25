@@ -72,7 +72,9 @@ pub use group_ledger::{
     INV_GROUP_OUTPUTS_UNIQUE,
 };
 pub use group_payee::{GroupFingerprint, StoredGroupAddress};
-pub use ledger_block::{BlockchainTip, LedgerBlock, ReorgBlocks, LEDGER_BLOCK_VERSION};
+pub use ledger_block::{
+    BlockchainTip, ExitTransfer, LedgerBlock, ReorgBlocks, LEDGER_BLOCK_VERSION,
+};
 pub use ledger_indexes::LedgerIndexes;
 pub use local_label::{LocalLabel, SecretStr};
 pub use multisig_state::{MultisigState, Reservation, ReserveError, MULTISIG_STATE_VERSION};
