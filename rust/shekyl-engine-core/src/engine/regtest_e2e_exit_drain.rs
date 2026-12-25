@@ -15,7 +15,8 @@
 //! the wallet's scan knows the release by its bond input and finds both
 //! outputs under the exit keys, the wallet is closed and opened again, and
 //! the cadence's drain leg moves them to the wallet's own address on the
-//! send path.
+//! send path. A rescan at the end rebuilds the same exit rows from the
+//! chain.
 
 #![cfg(test)]
 
@@ -607,5 +608,23 @@ async fn a_release_paying_the_exit_keys_is_found_and_drained_to_the_principal() 
     eprintln!(
         "the drain landed at {drain_height}: {received} to the wallet's own address, fee {}",
         drain_row.fee
+    );
+
+    // 6. A rescan rebuilds the same exit rows from the chain: the release
+    //    is found again by its bond input and its outputs are spent again
+    //    by the drain.
+    Engine::start_rescan(
+        arc.clone(),
+        super::super::refresh::RefreshOptions::default(),
+    )
+    .await
+    .expect("the rescan starts")
+    .join()
+    .await
+    .expect("the rescan joins");
+    assert_eq!(
+        exit_rows(&arc).await,
+        spent,
+        "a rescan rebuilds the exit rows the first scan kept"
     );
 }

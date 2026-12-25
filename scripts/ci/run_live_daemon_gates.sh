@@ -416,7 +416,9 @@ ARMED_SLOW=(
   # The exit-key scan and the drain from the exit keys (STAKING_SERVICE.md
   # §7): a complete-tree bond, a release built by the test that pays the
   # slot's exit keys, the scan, a close and reopen, and the cadence's drain
-  # leg. No shard fill and no levered schedule.
+  # leg, then a rescan. No shard fill and no levered schedule. Green on a
+  # build VM, local debug test build, release daemon, 2026-12-25: 339 s
+  # before the rescan step was added.
   engine::regtest_e2e::exit_drain::a_release_paying_the_exit_keys_is_found_and_drained_to_the_principal
   engine::regtest_e2e::e2e_a_withdrawn_plan_is_drained_to_the_principal_and_retired
   engine::regtest_e2e::e2e_a_stake_refused_after_its_funding_is_built_releases_the_funding
