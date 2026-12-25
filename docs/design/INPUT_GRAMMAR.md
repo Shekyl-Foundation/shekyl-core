@@ -1290,6 +1290,8 @@ Rows below add to §3 and §11. A term already there that gains a parent here ke
 | stall | cuts | ended because one write found no room for 30 seconds | |
 | response | cuts | ended because the response was still being written after 600 seconds | |
 
+`serving`, `cuts`, `stall` and `response`, the rows `staking_info`'s `serving_cuts` walks under `stake` (`STAKING_SERVICE.md` STS-Q8), are PROPOSED 2026-12-25, awaiting Rick's ruling. A ruling that changes one is a rename in the wallet RPC's `staking_info`.
+
 **Terms of §3, §11 and §14.2 that gain a parent:**
 
 | Term | Gains parents | Meaning there | Kind |
