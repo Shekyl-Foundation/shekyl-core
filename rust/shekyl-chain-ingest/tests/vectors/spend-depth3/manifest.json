@@ -1,5 +1,5 @@
 {
-  "baseline_built_at_dev_sha": "66b0afac7",
+  "baseline_built_at_dev_sha": "ad9bf2652",
   "block_count": 762,
   "built_at_dev_sha": "4833f2bc4",
   "captured_by_daemon_version": "3.1.0-4833f2bc4",
@@ -14,6 +14,6 @@
   "shape": "spend-depth3",
   "spend_txid": "c3c96d2b094950356d6dde108339d219e11762dcc44c3c423ed84c8c2f72f89c",
   "tip_height": 761,
-  "trace_rebaseline_decision": "2026-11-21 CF-4b (Rick): the trace carries the tables digest at each indexed event (TRACE_VERSION 0x02); trace.e2 re-baselined over the unchanged corpus, no block moved",
+  "trace_rebaseline_decision": "2026-12-25 #2061 (Rick): the tables digest commits to rows, not to the layout; trace version 0x03. The trace moves by its version byte alone, as a captured chain indexes no event and carries no event digest; no corpus byte moves",
   "tx_count": 1
 }
