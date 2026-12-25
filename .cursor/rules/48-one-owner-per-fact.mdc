@@ -1,0 +1,102 @@
+---
+description: Every persisted field is one of five kinds (the chain, a view of the chain, a record of the program's own, a secret, a cache) and has one owner. No fact is stored as authority in two programs. Apply when adding or reviewing a persisted field, table, block or file, or a reply over a channel that depends on chain state.
+globs:
+  - rust/shekyl-engine-state/**
+  - rust/shekyl-engine-file/**
+  - rust/shekyl-chain-store/**
+  - rust/shekyl-peerlist/**
+  - rust/shekyl-rpc-types/**
+  - src-tauri/**
+scope: estate
+repos: [core, gui]
+---
+
+# One owner per fact
+
+**A fact is stored as authority in exactly one program.** A fact stored in
+two can disagree, and then something has to reconcile them. Programs do
+not sync with each other. Each follows the daemon, and they ask each other
+only for what the other alone knows.
+
+Ruled by Rick, 2026-12-24, when the staking service made three
+long-running programs on one machine: the daemon, the wallet and the
+service. Three stores is right: a scan needs view keys, and the daemon must
+never hold them (mission priority 2: privacy), so whoever holds a key set
+keeps its own scanned view. What is wrong is one fact held in two of
+them.
+
+## The rule
+
+Every persisted field is one of five kinds, and says which.
+
+1. **The chain.** The daemon is its authority. No other program persists
+   a chain fact as its authority.
+2. **A view of the chain.** Held by whoever holds the keys it was scanned
+   with. It is stamped with the height and block hash it was read at. It
+   is rebuilt from the chain and those keys alone, so deleting it loses
+   nothing. When its stamp no longer matches the daemon's chain, it rewinds
+   and scans again. It has no other sync logic.
+3. **A record of the program's own.** A decision or an event: a plan, a
+   handoff, a stop. Exactly one program writes it and stores it. Another
+   program that needs it asks over the channel and does not persist the
+   answer. Two programs that take part in one exchange may each record
+   their own side; a disagreement between the two sides is an alarm and
+   is never resolved silently.
+4. **A secret.** In the keystore of the program that uses it (rules
+   [`35-secure-memory`](35-secure-memory.mdc) and
+   [`36-secret-locality`](36-secret-locality.mdc)).
+5. **A cache.** A copy of data whose authority is elsewhere: the chain, or
+   a peer that sent it. The holder checks it against that authority when
+   it uses it, and never answers from it as the authority. Deleting it
+   costs only fetching it again, and its row says what that costs.
+
+## What follows
+
+- **Prefer a view to a record.** A record cannot be rebuilt, so each one
+  states why the chain cannot supply it and what happens when it is lost.
+  The wallet's slot mark is the model: shekyl-core's `SA-R-6` made it
+  derivable from bond posts, so a restore from seed recovers it.
+- **A record is written before the act it records takes effect.** It is
+  the only kind a crash can lose.
+- **An answer about the chain carries its stamp.** A reply over a channel
+  that depends on chain state says the height and block hash it was read
+  at, so the asker can tell a stale answer from a wrong one.
+
+## What each repository keeps
+
+Each repository that persists anything keeps an inventory: one row for
+each persisted table, block or file of each of its programs, with its
+kind, its owner and, for a record, its loss statement or, for a cache,
+what fetching it again costs. A known breach is
+a row too, with the lane that owns its fix. A gate holds the inventory to
+what the code persists, and asserts that it found its subject (rule
+[`47-gate-subject-assertion`](47-gate-subject-assertion.mdc)).
+shekyl-core's inventory and gate are in core rule
+[`148-one-owner-per-fact-core`](https://github.com/Shekyl-Foundation/shekyl-core/blob/dev/.cursor/rules/148-one-owner-per-fact-core.mdc).
+
+Each program that holds a view has one test that deletes the view, starts
+again and reaches the same state.
+
+## What this does not forbid
+
+- **Each side of one exchange.** The wallet's record that it handed a
+  persona over and the service's record that it received one are two
+  records of two events. Neither is a copy of the other.
+- **A chain fact inside a view.** A view holds chain facts: that is what
+  it is. It holds them as what its keys found at its stamp, never as the
+  authority on the chain.
+
+## Review checklist
+
+- Does the new field say which of the five kinds it is, and does its
+  inventory row agree?
+- If it is a chain fact, is this program the daemon? If not, is it a view,
+  stamped, and rebuilt by a scan?
+- If it is a record: which one program writes it, why can the chain not
+  supply it, and what happens when it is lost?
+- Is it written before the act it records takes effect?
+- If it is a cache, what checks it when it is used, and what does
+  fetching it again cost?
+- Does another program persist an answer it asked this one for?
+- Does a reply that depends on chain state carry the height and block
+  hash it was read at?

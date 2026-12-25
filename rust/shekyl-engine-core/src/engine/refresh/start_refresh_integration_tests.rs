@@ -1941,6 +1941,82 @@ async fn refresh_registers_a_found_output_before_the_fold_reaches_it() {
     );
 }
 
+/// Rule 48, the wallet's ledger as a view: delete it, start again, and reach
+/// the same state.
+///
+/// The chain pays the wallet at height 2, so the view under test holds a
+/// real owned output and not an empty list. The view is deleted by the
+/// production reset, `Engine::reset_for_rescan`: the ledger block lives in
+/// one file with the wallet's records (rule 148's inventory lists that as a
+/// breach), so the reset is what removes the view and keeps the records.
+/// After it the ledger block is the empty one. A second refresh over the
+/// same chain then leaves the whole wallet state byte for byte what the
+/// first left: the rebuilt view, and every record beside it.
+///
+/// Red edit: have `reset_scan_derived_state` leave the ledger block as it
+/// is. The check that the view is gone then fails: a rescan that deletes
+/// nothing would compare a state with itself.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_ledger_view_rebuilds_from_the_chain() {
+    const MASTER_SEED: [u8; 32] = [0x48; 32];
+    let daemon_seed = derive_seed(&MASTER_SEED, ROLE_DAEMON);
+    let (chain, _paid_gindex) = chain_paying_the_hybrid_wallet(30, 2, 1_000_000);
+    let mock = TestDaemon::with_seed_and_chain(daemon_seed, chain);
+    let (arc, _tmp) = make_hybrid_engine_arc(mock);
+
+    // A refresh to the tip. The slot frees a moment after the join, so a
+    // refused start is tried again.
+    async fn refresh_to_tip(arc: &Arc<RwLock<Engine<SoloSigner, TestDaemon>>>) {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let handle = loop {
+            match Engine::start_refresh(arc.clone(), RefreshOptions::default()).await {
+                Ok(handle) => break handle,
+                Err(crate::engine::error::RefreshError::AlreadyRunning) => {
+                    assert!(Instant::now() < deadline, "the refresh slot never freed");
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+                Err(other) => panic!("the refresh did not start: {other:?}"),
+            }
+        };
+        handle.join().await.expect("the refresh joins");
+    }
+    let wallet_bytes = |copy: &crate::engine::ledger_owner::StateCopy| {
+        copy.ledger
+            .to_postcard_bytes()
+            .expect("the wallet state encodes")
+    };
+
+    refresh_to_tip(&arc).await;
+    let kept = arc.read().await.ledger.state_copy();
+    assert_eq!(
+        kept.ledger.ledger.transfers().len(),
+        1,
+        "the first scan found the payment; the view under test is not empty"
+    );
+
+    // Delete the view.
+    Engine::reset_for_rescan(&arc)
+        .await
+        .expect("the reset is not refused");
+    let emptied = arc.read().await.ledger.state_copy();
+    assert_eq!(
+        emptied.ledger.ledger.to_postcard_bytes().expect("encodes"),
+        shekyl_engine_state::LedgerBlock::empty()
+            .to_postcard_bytes()
+            .expect("encodes"),
+        "the reset left the empty ledger block: the view is gone"
+    );
+
+    // Start again.
+    refresh_to_tip(&arc).await;
+    let rebuilt = arc.read().await.ledger.state_copy();
+    assert_eq!(
+        wallet_bytes(&rebuilt),
+        wallet_bytes(&kept),
+        "the view was rebuilt from the chain and the keys, and no record moved"
+    );
+}
+
 /// A rescan after a reorg that forked below the birthday walks the daemon's
 /// blocks down to the fork.
 ///
