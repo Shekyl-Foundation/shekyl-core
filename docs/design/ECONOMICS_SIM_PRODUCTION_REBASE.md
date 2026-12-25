@@ -6361,8 +6361,8 @@ remains `cargo run --release -p shekyl-staking-sim -- --free-entry`.
   gaps even at a positive balanced margin. Zero leaves no buffer.
   `backstop_reliance_shards` sums the bins for zero, one and two market
   holders under that placement only. Foundation archives never enter the count. The separate
-  inverse cost probes at three cannot set entry. Actual selection and
-  clustering still need the entry-policy comparison.
+  inverse cost probes at three cannot set entry. For the subsequent
+  fresh-entry comparison on annual books see §5.47.
 - Coupled and standalone populations use zero reservation in the base.
   `--reservation=baseline` restores the historical 2% per epoch in
   coupled and free-entry runs, or the original scenario rates and
@@ -6502,8 +6502,8 @@ report records its genesis height offset.
 - **Market.** Price every completed production-fee year through §5.45.
   Print realised earnings after fees per held GB-year, with no rate for
   an empty market. At fixed market pair count, the minimum and signed
-  margin are **upper bounds under balanced placement**. The number
-  below three describes only that placement. Complete trees do not
+  margin in the book are **upper bounds under balanced placement**.
+  For counts under wallet placement see §5.47. Complete trees do not
   count. The flat ordinary fee gives no Standard rate for a persona,
   so that arm reports an absent market with its reason.
 - **Recovery.** At each change in scheduled demand, including the end of
@@ -6575,6 +6575,232 @@ SHA-256 of the final JSON is
 `6cc491e6562c9243a79650ae726ffc411f7f79f42e49e212f57f3e176b333d4d`.
 The derived table has SHA-256
 `c4a85ddf805396bf331c1ac990abac7e73c0bddd29b82052cd21441d9092e237`.
+
+### 5.47 Entry on the yearly free-entry population
+
+**Predictions, 2026-12-24, before the first placement run.** Retain
+§5.46's production baseline, seed and fees. Hold the free-entry pair
+count fixed within each comparison. For the ten-shard portfolio at
+zero operating cost I expect staggered wallet entry to put a market
+shard below three for the first time around year 22, roughly eleven
+years before the first balanced-placement upper bound on the minimum
+fell below three. I expect the youngest closure band to cross first.
+The age term favours old shards at the same count. In year 30 I expect
+the median excess count below three for simultaneous over staggered
+requests to exceed the range across the three staggered seeds.
+
+I expect exact rejection sampling to match direct enumeration of the
+accepted tickets on small sets, including after a pick removes a shard
+and when a delayed post becomes visible. No approximation of a minimum
+from a sample. With fresh honest holdings, served plus new should match
+the wallet before any close. An extra idle bond should stop diverting
+its next pick after the close under served plus new.
+
+**Prediction only, outside this run.** Keeping live portfolios across
+years could protect older shards from the drop in new entry while
+leaving newly pruned shards with fewer opportunities to attract holders.
+A wave of exits as fees overtake rewards could remove that protection.
+Every year here starts fresh. No persistence or economic feedback.
+
+**Method.** The manual command in §5.46 adds one top-level
+`placement` object. The economic history finishes first. For each
+completed year use the same free-entry search, three seeds and eleven
+operating costs. A cell fixes the number of personas and the number
+of shards each holds before anyone picks. The purse, admission basis
+and fee model stay fixed. The search still prices its midpoint basket
+under balanced placement. Nobody reprices their decision after seeing
+the allocation. The experiment measures **fresh entry every year**,
+including at the end of mining and in the tail. It models neither
+churn nor a change in the cryptography or transaction format.
+
+The roles are ten shards, the year's scheduled claim capacity and
+4,096 as the wire-maximum control. The middle one reuses
+`zone::capacity` with the shipped transaction limit and the wallet's
+reserved backing for a fully credited 12-epoch claim at the floor.
+This is the capacity of the year's midpoint basket, subject to the
+number eligible. It does not guarantee the same size fits every list
+of shard identifiers. Track the role across years as its size moves.
+A role with no available portfolio has no minimum. A priced market
+supporting zero personas has zero holders on every eligible shard.
+The legacy flat fee has no persona quote and no placement object.
+
+**Visibility.** Use the pruned prefix at the last close from §5.46.
+All these shards are priced and final. At the empty start even one
+shard at zero served holders earns enough work for admission. A fixed
+flat price makes every remaining shard affordable. Only the weights
+change when new bonds become visible. For each of the three timings,
+use the request schedule and independent delay and selection streams
+from `market_entry`. A wallet fixes its distinct list when it asks.
+
+- Staggered requests span one production entry window. A post becomes
+  visible on the next tip after the request plus its production gap.
+  All posts count in the final distribution, even those published
+  after the last request.
+- In the same-block stress, nobody sees an earlier choice.
+- In the sequential control, each request sees every earlier post.
+  This is an ordering control within one pricing snapshot.
+
+**Exact sampling.** Use production `join_scarcity_micro` with the
+published count and the shard's age at the close. The count can only
+rise. The weight increases with age and decreases with count. Calling
+the same function at the oldest age and smallest visible count gives
+an integer upper bound H for the request. Draw uniformly with
+`bounded_uniform` over N × H tickets for N shards. Each shard owns a
+block of H tickets. Accept its first weight tickets unless this
+persona already selected it. Repeat on rejection. Conditional on
+acceptance the chance of picking shard i is exactly its weight divided
+by the remaining total. Recompute the bound between requests. This
+preserves the direct draw's distribution without a scan per pick.
+Rejections consume random words, so equal seeds alone do not pair
+this stream with historical 80-actor lists.
+
+**Age distribution.** Recover each whole epoch of age by differencing
+the cumulative counts of closures, including repeated counts. Use
+`Snapshot::ordinal_age` for production weights. Split the observed
+eligible epoch span into the simulator's five reporting bands with
+integer division, youngest first. Keep ties together and omit empty
+bands. Record their actual age limits, shards, pairs, extremes and
+counts at zero, one and two. The global minimum reports the oldest
+age attaining it. Complete trees never enter these counts.
+
+The unchanged `book` is the **balanced-placement upper bound on the
+global minimum and margin** at fixed pair count. The balanced counts
+within bands follow the original extra-holder prefix. They describe
+that allocation only. The minimum loss is balanced minus placed.
+Deltas in the counts at zero, one and two and in backstop reliance
+are placed minus balanced and can be negative. For each role, seed,
+cost and wallet timing, record the first year below three anywhere
+and separately in the oldest occupied age band. A null first year
+means no such observation through the last completed year.
+
+**Selection comparisons.** Repeat staggered entry in years 1, 10, 30
+and each cell's first staggered wallet crossing. Served plus new counts
+only successful holders at the last close and visible posts since then.
+All honest posts are new in this window. Shortfall first uses that
+same count and draws in proportion to the positive deficit from
+**three at every age**. Once a request has picked every short shard,
+it draws the remaining slots by scarcity without replacement. The
+historical fixed-market control retains its original three-to-six
+target and pins.
+
+**Masking.** For each staggered allocation, put one idle bond on the
+first shard attaining its minimum, oldest first. Hold honest entry
+fixed and let all honest holders serve. Compute the probability that
+the next wallet's first pick selects that shard with no idle bond,
+then with it just before and just after the first close. Only the
+count changes. This isolates diversion from ageing, movement between
+shards and lost service. The ratios use exact integer ticket totals
+rounded to floating point for display. They measure one pick, not an
+entire portfolio.
+
+**Check against small exact cases.** The ticket test enumerates every
+ticket for each of seven non-full subsets of a three-shard portfolio
+before and after publication. All 14 weight vectors equal direct
+production weights, with selected shards removed. A separate linear
+walk replays all past posts on every request for 29 entrants on 13
+eligible shards. At sizes 1, 10 and 13, three seeds and three timings,
+all 27 final holder vectors agree shard for shard. The shortfall test
+also exhausts the remaining deficit tickets and checks the fallback.
+There is zero sampling approximation in the placement of a given
+book. Seed variation, snapshot pricing and the closure history's
+epoch resolution still limit inference about a live market.
+
+**Results, 2026-12-24.** The baseline completed year 135. The
+[annual table](data/goal6/placement.tsv) gives the zero operating
+cost readings for all three seeds. Band columns list values from
+youngest to oldest, with inclusive age limits in epochs. Empty
+comparison cells mean the comparison was outside its scheduled
+years. The [first years](data/goal6/placement-firsts.tsv) include
+all eleven cost fractions. Each entry below gives the first year
+with a market shard below three anywhere, then in the oldest band.
+Ranges span the three seeds. Fresh draws can recover in a later year.
+
+| Portfolio, zero operating cost | Staggered | Same block, stress | Sequential | First balanced upper bound on the global minimum below three |
+| --- | ---: | ---: | ---: | ---: |
+| Ten shards | 13 / 15–16 | 10 / 14 | 15 / 17–18 | 33–35 |
+| Claim capacity, 445–555 | 56–60 / 78–82 | 44–47 / 64–66 | 66–70 / 91–92 | None through 135 |
+| Wire maximum, 4,096 | 49–53 / 53 | 43–45 / 53 | 53 / 53 | 53 |
+
+**The timing of the first gap was a miss. Its age band matched.**
+The ten-shard wallet crossed in
+year 13 on every seed, nine years earlier than predicted in
+`4400414b0d` and 20–22 years ahead of the balanced upper bound.
+Only 3–6 of 297,727 eligible shards were short. All were in the
+youngest band, 2–69 epochs old. The minimum was one or two against
+a balanced upper bound of 14–15. The first completely empty shard
+appeared in years 16–17. At cost fraction 1/32 the first shortfall
+was already in years 8–10, and at 1/16 it was in year 1.
+
+**Timing prediction held.** In year 30 the ten-shard portfolios
+placed 5,268,980 or 6,322,770 pairs across 1,053,796 eligible shards.
+The balanced upper bound on the minimum was five on each seed.
+Staggered entry left a minimum of zero, a margin of −3 and 398–2,183
+empty shards. The table counts shards with fewer than three market
+holders at the same pair count within each row.
+
+| Seed | Staggered | Same block | Sequential | Shortfall first, staggered |
+| ---: | ---: | ---: | ---: | ---: |
+| 1592594996 | 115,880 | 191,340 | 46,553 | 53,948 |
+| 286331153 | 116,233 | 191,425 | 46,535 | 53,942 |
+| 572662306 | 51,748 | 117,821 | 11,407 | 11,451 |
+
+The median paired excess for the stress was 75,192 shards. The
+staggered range was 64,485. Part of the seed spread comes from the
+priced population itself. On the first seed, 73,434 of 332,631
+youngest shards and 1,349 of 136,861 oldest shards were short.
+Shortfall first removed all the year-13 gaps on the three seeds.
+It still left gaps in year 30. Neither the target nor the posting
+delay lets a request see unpublished choices.
+
+**Masking predictions held.** Across all 333 comparisons, served
+plus new reproduced every honest staggered holder summary. Take
+year 30, ten shards and seed 1592594996. For the oldest shard at
+the minimum, the wallet's probability per million first picks fell
+from 8.514 to 4.257 with one idle bond and stayed at 4.257 after the
+close. Served plus new gave 8.514, 4.257 and 8.514. On shortfall
+first's own allocation the corresponding figures were 48.566,
+32.378 and 48.566. This tests a single idle bond with honest service
+elsewhere. It leaves the response of a continuing population open.
+
+**Earlier finding changed.** Entry can determine whether a sufficient
+population reaches every shard. At the claim-capacity size in year 135,
+the balanced upper bound on the minimum was four and the staggered
+minimum was zero, with 734,674–736,230 of 6,859,591 shards short. The
+wire control supported no pairs from year 53. No entry
+rule can give every shard three holders with fewer than three pairs
+per shard on average. With very few pairs, concentrating them can
+give more shards at least three holders while leaving others
+empty. This run held the bond fixed. It cannot establish that the price is
+irrelevant. The historical fixed-population result retains its scope.
+
+At zero operating cost the claim-capacity control reached the supply
+ceiling in years 1 and 2 and the wire control in year 1. The single
+nonmonotone bracket from §5.46 remains conditional. Both budget targets
+remain unset. Every placement is fresh and market-only. No holder
+count feeds the economy. No candidate or assessment run is included.
+
+**Reproduction and cost.** Removing the new top-level object from
+the 67,218,868-byte report reproduced §5.46's JSON byte for byte.
+Every original field also compared equal after parsing. Recounting
+the bands verified shard and pair totals, minima, margins and
+backstop deltas in all 13,365 cells. Recomputing first years from
+those cells matched all 297 series.
+
+On 16 logical CPUs the manual release command took 15,309.903 s
+including JSON output and excluding compilation. The fold and annual
+measures took 261.966 s, market pricing 51.673 s and placement
+14,995.597 s including the additional claim-capacity pricing.
+PR CI keeps the existing simulator scopes and short inputs. In three
+warm runs under the CI profile, the median time for the affected
+tests rose from 0.138 s for the joint-year test to 0.580 s with the
+five placement tests, an additional 0.442 s excluding compilation.
+The full 135-year control stays out of PR CI.
+
+| Output | SHA-256 |
+| --- | --- |
+| Full JSON | `171c741c6d93a43474a25e32880866a17bba858f295bba6862d6cc5be90abdae` |
+| Annual table | `9343edb83d62a5872d83033487735a32255dc8f8b4c443664152a882b3e48a7e` |
+| First years | `f88a4290318a771b1a2f0dceb5568f54f4a527d9fa413fb934ad2c3a5365deea` |
 
 ## 6. The staking sim — the plan for staking, checked against what is built (a separate PR)
 

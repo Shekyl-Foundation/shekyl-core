@@ -46,7 +46,7 @@ impl Timing {
     // All requests and publications fit inside one pricing epoch. In the
     // staggered experiment requests span one entry window. Funding is ready
     // at request time and a post is visible on the next tip after its due.
-    fn blocks(self, i: usize, n: usize, rng: &mut SplitMix64) -> (u64, u64) {
+    pub(crate) fn blocks(self, i: usize, n: usize, rng: &mut SplitMix64) -> (u64, u64) {
         const WINDOW: u64 = DEFAULT_ENTRY_GAP_WINDOW;
         const { assert!(2 * WINDOW + 1 < shekyl_archival_retention::SETTLEMENT_EPOCH_BLOCKS) };
         let request = match self {
@@ -70,6 +70,14 @@ pub(crate) struct Wallet {
     delay_rng: SplitMix64,
 }
 
+pub(crate) fn streams(seed: u64) -> (SplitMix64, SplitMix64) {
+    // Neither portfolio sizes nor the actor shuffle change the delays.
+    (
+        SplitMix64::new(seed ^ u64::from_le_bytes(*b"SL-D9sim")),
+        SplitMix64::new(seed ^ u64::from_le_bytes(*b"BD-Q2sim")),
+    )
+}
+
 impl Wallet {
     pub(crate) fn new(
         served: Vec<Option<usize>>,
@@ -78,14 +86,14 @@ impl Wallet {
         seed: u64,
     ) -> Self {
         assert!(policy != EntryPolicy::ValueRanked);
+        let (draw_rng, delay_rng) = streams(seed);
         Self {
             served,
             new_posts: 0,
             policy,
             timing,
-            // Neither portfolio sizes nor the actor shuffle change the delays.
-            draw_rng: SplitMix64::new(seed ^ u64::from_le_bytes(*b"SL-D9sim")),
-            delay_rng: SplitMix64::new(seed ^ u64::from_le_bytes(*b"BD-Q2sim")),
+            draw_rng,
+            delay_rng,
         }
     }
 }

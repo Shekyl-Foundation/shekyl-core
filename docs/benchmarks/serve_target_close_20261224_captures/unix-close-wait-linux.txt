@@ -1,0 +1,79 @@
+bundle.tar.gz: OK
+stage/tor/tor: OK
+a692e7a6cd2fb839e90e3db94e77f61b0d3542a3238edc036471710670c89ca1  unix_close_wait.py
+Linux-6.12.117+deb13-amd64-x86_64-with-glibc2.41 x86_64 3.13.5
+start 2026-12-24T21:33:02Z
+part 1: the two ends alone, 20 requests an arm
+tcp   size=1120     when=none          close=drain  whole body 20/20 least=1120     endings=eof:20
+tcp   size=1120     when=none          close=wait   whole body 20/20 least=1120     endings=eof:20
+tcp   size=1120     when=before        close=drain  whole body 20/20 least=1120     endings=eof:20
+tcp   size=1120     when=before        close=wait   whole body 20/20 least=1120     endings=eof:20
+tcp   size=1048576  when=none          close=drain  whole body 20/20 least=1048576  endings=eof:20
+tcp   size=1048576  when=none          close=wait   whole body 20/20 least=1048576  endings=eof:20
+tcp   size=1048576  when=before        close=drain  whole body 20/20 least=1048576  endings=eof:20
+tcp   size=1048576  when=before        close=wait   whole body 20/20 least=1048576  endings=eof:20
+tcp   size=1048576  when=after/4096    close=drain  whole body 20/20 least=1048576  endings=eof:20 server done first 20/20
+tcp   size=1048576  when=after/4096    close=wait   whole body 20/20 least=1048576  endings=eof:20 server done first 20/20
+unix  size=1120     when=none          close=drain  whole body 20/20 least=1120     endings=eof:20
+unix  size=1120     when=none          close=wait   whole body 20/20 least=1120     endings=eof:20
+unix  size=1120     when=before        close=drain  whole body 20/20 least=1120     endings=eof:20
+unix  size=1120     when=before        close=wait   whole body 20/20 least=1120     endings=eof:20
+unix  size=1048576  when=none          close=drain  whole body 20/20 least=1048576  endings=eof:20
+unix  size=1048576  when=none          close=wait   whole body 20/20 least=1048576  endings=eof:20
+unix  size=1048576  when=before        close=drain  whole body 20/20 least=1048576  endings=eof:20
+unix  size=1048576  when=before        close=wait   whole body 20/20 least=1048576  endings=eof:20
+unix  size=1048576  when=after/4096    close=drain  whole body 20/20 least=1048576  endings=eof:20 server done first 20/20
+unix  size=1048576  when=after/4096    close=wait   whole body 20/20 least=1048576  endings=eof:20 server done first 20/20
+RESULT part 1: control without unread bytes: every body whole
+RESULT part 1: control, late bytes after a 2 s drain: no loss seen here
+RESULT part 1: Unix socket, unread bytes before, close=drain: every body whole
+RESULT part 1: Unix socket, unread bytes before, close=wait: every body whole
+RESULT part 1: Unix socket, unread bytes after, close=drain: every body whole
+RESULT part 1: Unix socket, unread bytes after, close=wait: every body whole
+part 1 end 2026-12-24T21:37:16Z
+part 2 start 2026-12-24T21:37:16Z
+part 2: through tor, 10 requests an arm
+Tor version 0.4.9.18 (git-5c3821948ec0b73c).
+the probe's tor is pid 3454067
+bootstrap: done
+ADD_ONION, tcp target -> 250 OK
+ADD_ONION, unix target -> 250 OK
+descriptor uploads seen: 2 of 2
+tcp   size=1120     when=none          close=drain  whole body 10/10 least=1120     endings=eof:10
+tcp   size=1120     when=none          close=wait   whole body 10/10 least=1120     endings=eof:10
+tcp   size=1120     when=before        close=drain  whole body 10/10 least=1120     endings=eof:10
+tcp   size=1120     when=before        close=wait   whole body 10/10 least=1120     endings=eof:10
+tcp   size=1048576  when=none          close=drain  whole body 10/10 least=1048576  endings=eof:10
+tcp   size=1048576  when=none          close=wait   whole body 10/10 least=1048576  endings=eof:10
+tcp   size=1048576  when=before        close=drain  whole body 10/10 least=1048576  endings=eof:10
+tcp   size=1048576  when=before        close=wait   whole body 10/10 least=1048576  endings=eof:10
+tcp   size=1048576  when=after/4096    close=drain  whole body 10/10 least=1048576  endings=eof:10 server done first 10/10
+tcp   size=1048576  when=after/4096    close=wait   whole body 10/10 least=1048576  endings=eof:10 server done first 10/10
+tcp   size=1048576  when=after/262144  close=drain  whole body  6/10 least=914380   endings=ECONNRESET:4,eof:6 server done first 10/10
+tcp   size=1048576  when=after/262144  close=wait   whole body  4/10 least=914572   endings=ECONNRESET:6,eof:4 server done first 10/10
+unix  size=1120     when=none          close=drain  whole body 10/10 least=1120     endings=eof:10
+unix  size=1120     when=none          close=wait   whole body 10/10 least=1120     endings=eof:10
+unix  size=1120     when=before        close=drain  whole body 10/10 least=1120     endings=eof:10
+unix  size=1120     when=before        close=wait   whole body 10/10 least=1120     endings=eof:10
+unix  size=1048576  when=none          close=drain  whole body 10/10 least=1048576  endings=eof:10
+unix  size=1048576  when=none          close=wait   whole body 10/10 least=1048576  endings=eof:10
+unix  size=1048576  when=before        close=drain  whole body 10/10 least=1048576  endings=eof:10
+unix  size=1048576  when=before        close=wait   whole body 10/10 least=1048576  endings=eof:10
+unix  size=1048576  when=after/4096    close=drain  whole body 10/10 least=1048576  endings=eof:10 server done first 10/10
+unix  size=1048576  when=after/4096    close=wait   whole body 10/10 least=1048576  endings=eof:10 server done first 10/10
+unix  size=1048576  when=after/262144  close=drain  whole body  5/10 least=915626   endings=ECONNRESET:5,eof:5 server done first 10/10
+unix  size=1048576  when=after/262144  close=wait   whole body  7/10 least=912914   endings=ECONNRESET:3,eof:7 server done first 10/10
+tor warnings: 1
+  Dec 24 16:37:16.386 [warn] ControlPort is open, but no authentication method has been configured.  This means that any program on your computer can reconfigure your Tor.  That's bad!  You should upgrade your Tor controller as soon as possible.
+body bytes that reached the requester through tor: 165546918
+arms not run for the time limit: 0
+part 2 end 2026-12-24T21:51:35Z
+RESULT part 2: control without unread bytes: every body whole
+RESULT part 2: control, late bytes after a 2 s drain: loss seen
+RESULT part 2: Unix socket, unread bytes before, close=drain: every body whole
+RESULT part 2: Unix socket, unread bytes before, close=wait: every body whole
+RESULT part 2: Unix socket, unread bytes after, close=drain: body lost in size=1048576 tail=262144
+RESULT part 2: Unix socket, unread bytes after, close=wait: body lost in size=1048576 tail=262144
+server notes: none
+end 2026-12-24T21:51:35Z
+rc=0

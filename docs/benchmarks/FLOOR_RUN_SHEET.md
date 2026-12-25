@@ -419,7 +419,7 @@ and does not set them.
 | `link_requests_in_flight_bundle_bodies` | whether four bundle body requests (2016) cover the blocks that wait on one session |
 | `link_requests_in_flight_compact_missing_tx` | whether two missing-transaction requests (2009) cover an honest announce and a one-block reorg |
 
-## 17. The send scheduler's figures (`BA-T56`)
+## 17. The send scheduler's figures (`BA-T58`)
 
 **Instrument.** Not built. It is the texture run repeated on the new wire
 (`WSZ-8` step 6): a watcher's own-against-other test on each connector at
