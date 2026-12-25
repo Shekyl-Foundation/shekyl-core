@@ -2,7 +2,7 @@
 
 **Status:** OPEN — Round 0 **RULED by Rick, 2026-12-23** (§9); Round 1
 posed 2026-12-25 (§12) and **RULED by Rick the same day**: `OKC-Q3`
-(i), and the sweep's timing changed: a drawn delay or the user's choice moves such an output, and coin selection treats it like any other (§12.5). `OKC-Q1`: direction (a), with the record binding the amount
+(i), and the sweep's timing changed: a drawn delay or the user's choice moves such an output, and coin selection treats it like any other (§12.5); the reserve proof carries each output's opening and the inbound proof is unchanged (§12.6). `OKC-Q1`: direction (a), with the record binding the amount
 and the anchor committing to two dedicated claim keys. `OKC-Q2`: yes,
 and built: a transaction draws a seed, and the encapsulation no longer
 takes the transaction key's scalar (§8.4), which closes `OKC-F5`.
@@ -772,6 +772,7 @@ Pinned here; registered with the code that uses them (rule 30).
 | `shekyl/claim-anchor-v1` | cSHAKE256 customization of an anchor over `ml_dsa_pk ‖ slh_dsa_pk` (1,952 + 48 bytes) | 32 |
 | `shekyl/multisig-claim-anchor-v1` | cSHAKE256 customization of a group anchor (§12.3) | 32 |
 | `shekyl/pqc-leaf-record-v2` | cSHAKE256 customization of the record over `pk ‖ a ‖ amount ‖ r_h` | 32 |
+| `shekyl/reserve-proof-message-v2` | the reserve proof's signed message, once each output carries its opening (§12.6); replaces `-v1` | — |
 | `shekyl-archival-p-claim-ml-dsa-65-v1`, `shekyl-archival-p-claim-slh-dsa-v1` | slot labels for a persona destination's claim keys (§12.4) | 32, 72 |
 | `shekyl-archival-p-exit-claim-ml-dsa-65-v1`, `shekyl-archival-p-exit-claim-slh-dsa-v1` | slot labels for the exit keys' claim keys (§12.4) | 32, 72 |
 
@@ -951,11 +952,12 @@ the spend (§13), would learn the moment of the wallet's next send, for
 one small output each time. All it would save is a sweep's fee.
 
 For exit outputs the drain to the Principal (#2060) already is that
-sweep, and needs nothing more. A multisig group cannot sweep without a
-ceremony, so its sweep is an intent like any other spend: a member's
-wallet proposes it when its drawn height arrives while it is running,
-or when the member chooses to move it now, and the members approve it
-as they do any intent. Until then the wallet shows the warning.
+sweep, and needs nothing more. A multisig group has no drawn height and
+no automatic proposal (ruled 2026-12-25): its wallet shows the warning
+and offers the action to move it now, and a member who takes it
+proposes an ordinary sweep intent, which the members approve as they do
+any intent. A drawn height would be drawn by each member's wallet on its
+own, and each would propose its own sweep.
 
 **What it costs.** One standard-tier transaction's fee, shared by every
 output it sweeps (one fee, and an input's share for each further output). An output worth less than the fee its input adds is
@@ -1022,9 +1024,22 @@ no entry (`tx_proof.rs:312`). So a payer can already prove a payment
 whose leaf point is wrong, an output the recipient can never spend, and
 a reserve proof can count one. This is independent of the anchor.
 
-**Decision.** Each verifier takes the output's `0x07` entry from the
-chain and re-derives it, with the anchor read from the address bytes it
-already takes:
+**Decision** (ruled 2026-12-25). The outbound and reserve verifiers
+take the output's `0x07` entry from the chain and recompute it, with the
+anchor read from the address bytes they already take:
+
+- **The outbound proof** needs no new field: its verifier re-derives the
+  shared secret from the disclosed transaction key, and from it the
+  per-output public key and both blinds.
+- **The reserve proof** carries each output's opening: its per-output
+  public key and the two blinds `r` and `r_h`, about 2 KB beside the
+  192 bytes an output takes today. It already reveals each output's key
+  image, so its verifier can already recognise the spend, and the
+  opening adds no linkage. The format change takes a new version
+  (`CURRENT_PROOF_VERSION` 4 in `rust/shekyl-proofs/src/reserve_proof.rs`)
+  and a new message string, `shekyl/reserve-proof-message-v2` (§12.2).
+
+For both:
 
 - **The point differs, or the entry is absent:** the proof is refused,
   by name (a leaf-point mismatch). The output cannot be spent, so it is
@@ -1035,6 +1050,14 @@ already takes:
   carries this on the verified output, so a checker can tell a clean
   payment from one built wrongly without the proof being refused over
   money that arrived.
+
+**The inbound proof is unchanged.** It shows that the payment reached
+the address; it does not show that the output is spendable. To check the
+entry it would have to carry the same opening, and the per-output
+public key would let its verifier recognise the output's spend, which
+today it cannot. The only cheat the check would close burns coins of
+the prover's own or of the payer's: an output nobody can spend. The
+outbound proof is the one that checks spendability.
 
 §5.4 justified the check by "a payment the recipient's wallet refuses".
 Under the sweep ruling the wallet does not refuse it, and this
@@ -1141,7 +1164,7 @@ the amount.
 | Record | `-v2`, binding the anchor and the amount (§12.2) |
 | Scanner and ledger | The record-only outcome, a new persisted reason with its bump (§12.5) |
 | Send path | The sweep after a drawn delay, and the user's action to move it now; coin selection unchanged (§12.5) |
-| Proof verifiers | Read the `0x07` entry (§12.6) |
+| Proof verifiers | The outbound and reserve verifiers read the `0x07` entry; the reserve proof carries each output's opening, version 4 (§12.6) |
 | Persona keys and the handoff | Two anchors per slot, both in the handoff (§12.4) |
 | Vectors | Leaf commitment, scan, address, message signing, multisig address, the archival derivations |
 | Genesis and every forged chain | Move again, with the recipients file's anchors (§5.4) |
