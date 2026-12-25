@@ -39,6 +39,82 @@ the original reasoning and assume it was arbitrary.
 
 ---
 
+## 2026-12-23 — A wallet's files are its account's alone at every open; a loose one is tightened
+
+**Decision.** Rick ruled on 2026-12-23 that mode `0600` is an invariant
+every open of a wallet enforces: a file looser for any reason (an old
+build, a copy, the umask) is tightened, the check covers every file in the
+wallet's folder, and no message carries a path. What follows is that ruling
+as built; which names count as the wallet's, what refuses, and the two
+exceptions are the build's.
+
+At an open, under the keys-file lock and before anything past the keys
+file is read, and at a create, before anything is written, the wallet
+lists its folder and makes each file that carries its name its account's alone
+(`shekyl_engine_file::family`): the wallet file, `.keys`, `.curvetree`,
+`.pstore`, `.pscan`, `.pending`, `.outcomes`, `.multisig`, their staged
+siblings, and any other file a person left under the wallet's name, a copy
+of the keys file included. The two stores apply the same rule at their own
+open (`shekyl_os_account::private_file::keep_private`), so a store opened
+by any path is covered. A file that was tightened is logged by its kind and
+old mode. One of the wallet's own files that cannot be made private, a link
+or a file another account owns, refuses the open with `-29023
+WALLET_FILE_UNUSABLE` and `data.file`. No message and no log line carries a
+path.
+
+**Rationale.** New files have been `0600` from their first byte since the
+stores were made whole (2026-12-23), but a file keeps the mode it arrived
+with: an earlier build let the umask choose for `.curvetree` and `.pstore`
+(`0664` on a typical desktop), and a copy or a restore from a backup takes
+whatever its tool gives. The curve-tree store names which outputs on the
+chain are the wallet's, in the clear. A rule about how a file was made
+leaves every file made another way outside it; a rule every open enforces
+does not depend on the file's history. This is not a migration and nothing
+detects an old build.
+
+The wallet's files are tightened where the estate's key files are refused
+(`shekyl_os_account::key_file`, the daemon's data directory, 2026-11-23). A
+key another account could read is replaced, and refusing it costs a new
+key. A wallet has no replacement, its sealed files open only with the
+password, and refusing it over a mode would keep a person from their money
+to protect bytes that are already as exposed as they will be. Tightening
+does not undo an earlier read, which is why each one is logged.
+
+Two things keep their own rules. The wallet's Tor directory (`.tor`) is
+refused, never tightened, when another account can write it
+(`stake_engine::serving::tor_config`): what it holds may be that account's,
+and the sweep skips directories so it cannot hide that. On Windows nothing
+is changed: a wallet file's protection is its folder's inherited access
+list (Rick, 2026-11-18).
+
+A volume that keeps no modes (a FAT or exFAT drive, some network mounts)
+gives every file the mode and the owner its mount chose, and accepts a
+change of mode without making it, or refuses it. The mode is read back
+after the change. Where it did not take and the file is the wallet's
+account's, which is how a desktop mounts a drive its user plugs in, the
+wallet opens and logs once that its files can be read as the volume is
+mounted: no change to the file can fix that, and refusing would lock a
+wallet on a memory stick. Where the volume is mounted as another
+account's, each file is reported as that account's and the open refuses
+with `-29023`, as for another account's file on any volume: the wallet
+cannot tell the two apart, and the remedy is to mount the volume as the
+wallet's account. Whose file it is decides, not whether the mount
+answered the change with an error (FAT's `quiet` option is the only
+difference).
+
+A link at one of the wallet's file names is refused, not followed. A
+wallet whose `.curvetree` or `.pstore` was moved elsewhere and linked back
+no longer opens until the file is put in the wallet's folder.
+
+The keys file is first. An open makes it private, and refuses a link at
+its name, before the keys-file lock opens it, and the lock's own open
+refuses a link put there since. So a keys file its owner cannot write and
+others can read (mode `0444`, as a copy from read-only media arrives) is
+tightened and opens, and a link at the keys file's name is never
+followed, locked or read. The other files are tightened under that lock.
+
+---
+
 ## 2026-12-09 — Staking is one verb; `stake_in` is REJECTED
 
 **Decision.** `stake {amount, posture, acknowledge_non_earning_unbounded,
@@ -190,7 +266,7 @@ not their containment the way it is for a socket on a BSD-derived system.
 
 **Decision.** Every Unix socket listener — the wallet RPC server, the
 daemon's owner socket, the daemon's console leg and the RPC tunnel — binds
-through one function, `shekyl_rpc_transport::listen::bind_owner_only_socket`.
+through one function, `shekyl_owner_socket::bind_owner_only_socket`.
 In order: the socket's directory must be this account's alone; what is at the
 path must be nothing, or a socket this account owns whose server is gone
 (the listeners' shared replace decision); then the socket is created and
@@ -7865,3 +7941,71 @@ challenged over the entire frozen corpus.
 **Reopen** only if `durability_count` comes to drive something an attacker
 could profit from, such as a reward or a pruning decision. A bonded
 `CompleteTree` record would then need a cost that scales with that profit.
+
+## 2026-12-23 — A transaction draws a seed; `r` and the KEM root are its separate outputs
+
+**Decision** (Rick, 2026-12-23; `OKC-Q2`, `design/PQ_OUTPUT_KEY_CUSTODY.md`).
+A transaction draws a 32-byte seed. One HKDF-SHA-512 over the seed gives the
+transaction scalar `r` (`shekyl/tx-seed-key-v1`, 64 bytes reduced), the KEM
+root every output's KEM seed is derived from (`shekyl/tx-seed-kem-root-v1`),
+and the output order's stream (`shekyl/tx-output-order-v2`). Nothing derives
+from `r`. The genesis transaction (`shekyl/genesis-tx-seed-v1`) and a multisig
+spend (`shekyl/multisig-intent-tx-seed-v1`) go through the same split. The
+wallet stores the seed where it stored `r`. An outbound proof discloses the
+seed; the verifier derives `r`, refuses the proof unless `r·G` is the
+transaction's `R`, and re-derives as before. Both outbound proof domain
+strings are `-v2`.
+
+**Why.** Each output's KEM seed took `r` as its input, and `R = r·G` is on
+the chain. Whoever takes a discrete logarithm reads `r`, and with a
+recipient's address rebuilds that output's shared secret and its
+post-quantum key (`OKC-F5`). The seed is on no chain, and one labelled
+output of it tells nothing about another.
+
+**What moved.** Every network's genesis, network id and wire prefix
+(`design/NETWORK_IDENTITY.md` NI-R5). `TX_SEED_V1.json` is new.
+`TX_OUTPUT_ORDER_V1.json` is `TX_OUTPUT_ORDER_V2.json`.
+`MULTISIG_INTENT_DERIVE_V1.json`, `KEM_DERIVE_V1_KAT.json` and
+`PQC_SCAN_OUTPUT_KAT.json` are regenerated: the last keeps its frozen
+inputs, whose `tx_key` bytes are now the transaction's seed. The vectors
+framed under a network id are re-recorded on the new ids. Every chain
+captured or forged on the previous regtest genesis is captured or forged
+again.
+
+**Reopen** only on a break of HKDF-SHA-512 as a pseudorandom function.
+
+## 2026-12-24 — A persona id joins once; rejoin and record deletion are REJECTED
+
+**Decision** (Rick, 2026-12-24, on #2033). A persona id joins once, for the
+life of the chain. It is a consensus rule: CEN-J14 refuses a JoinMarket for an
+id that has a record, with SI-19's insert-once beneath it in the store.
+REJECTED: a second join for a persona id. REJECTED: any deletion of a bond
+record that would let its id join again. A released record stays, with a zero
+total. Re-entry after a release or a terminal slash is a JoinMarket by a new
+persona at the next slot.
+
+This amends the reasoning of SA-R-6 (`design/SIGNATURE_ALIGNMENT.md` §2) and
+keeps its wallet half. SA-R-6 said consensus should not refuse slot reuse,
+because that would cost every verifier permanent state. The code already
+refuses it and already keeps that state: no post deletes a record. The wallet's
+slot mark stays for its own reason. A reused slot links the operator's
+personas, and an honest wallet should never reach the refusal.
+
+**Why.** The registered exit outputs rest on it
+(`design/REGISTERED_EXIT_OUTPUTS.md`, REO-D6). The exit keys and the release's
+transaction key are per slot. A second join by a released persona would
+register the same two outputs, and its release would pay the same one-time
+keys as the first. Those share a key image, so one of the two returned bonds
+could never be spent. The adversary is a faulty or taken-over staking service,
+or an agent that "finishes" a deletion step that comments and design text once
+described and consensus never had. The loss is one bond.
+
+**The cost.** One permanent record for each persona that ever joined. A later
+trim of a released record may drop everything but the id, since the id is what
+the refusal reads. That trim is not designed or built.
+
+**Reopen** only for a design that does both of these: it puts something per
+bond into the exit derivations and the registered hash, so two bonds under one
+slot pay different outputs; and it answers gate 6's finding that a new
+pseudonym on the same holdings re-links (T-A1,
+`design/ARCHIVAL_FIREWALL_GATE6.md`).

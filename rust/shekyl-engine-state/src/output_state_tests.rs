@@ -48,10 +48,13 @@ fn locked(gindex: u64) -> InFlightSpendLocks {
         },
         0,
         Vec::new(),
-        vec![SendInputRef {
-            gindex,
-            amount: 1_000,
-        }],
+        crate::SentInputs {
+            signer: crate::KeySet::Principal,
+            refs: vec![SendInputRef {
+                gindex,
+                amount: 1_000,
+            }],
+        },
         vec![0xAA],
     );
     assert!(journal.stamp_lock_baseline(&[7; 32], 90));

@@ -123,6 +123,7 @@ pricing	E/esr10.rs::SHARD_SAMPLE_YEAR	10
 pricing	E/esr10.rs::SWEPT_MULTIPLIERS	5 1_250 1_500 2_000 3_000
 pricing	E/esr10.rs::ZONE_OVER_W_REF	100
 pricing	E/esr10.rs::arms	2
+pricing	E/esr10.rs::carried_standard_fee	>:0
 pricing	E/esr10.rs::economy_served	0u128 0u128 >:0
 pricing	E/esr10.rs::fold_every_cell	jobs:0
 pricing	E/esr10.rs::genesis_standard_tx	demand:0 leaves:0 total_burned:0
@@ -132,7 +133,6 @@ pricing	E/esr10.rs::rederived_pair	depth:0 w_ref:0 w_ref:0 1
 pricing	E/esr10.rs::write_headline	0.0f64
 pricing	E/esr10.rs::write_summary	writeln!:20 writeln!:100.0
 pricing	E/esr10.rs::write_year	writeln!:5 writeln!:1 writeln!:5 writeln!:1 writeln!:5 writeln!:1 writeln!:5 writeln!:1 writeln!:50 writeln!:95 writeln!:8 writeln!:3 writeln!:0 writeln!:100.0
-pricing	E/esr10.rs::year_one_standard_fee	>:0
 assessment	E/eup4.rs::FeeArm::ALL	2
 tiers	E/eup4.rs::HIGH_CELLS	5 25 10
 assessment	E/eup4.rs::Instrument::ALL	7
@@ -163,7 +163,12 @@ mechanics	E/exact_f64.rs::de_f64_3	3
 mechanics	E/exact_f64.rs::de_f64_4	4
 mechanics	E/exact_f64.rs::de_n	out:0.0
 mechanics	E/exact_f64.rs::de_opt_f64_9	9
+feedback	E/fee_bar.rs::CHECKPOINT	30_000
 pricing	E/fee_bar.rs::CONVERGED_AMPLITUDE_BP	50
+feedback	E/fee_bar.rs::LIMIT	120_000
+feedback	E/fee_bar.rs::TAIL	3_000
+feedback	E/fee_bar.rs::read_tail	assert!:0 volumes:1 tail_amplitude_bp.*:10_000 tail_transitions:2 tail_transitions:0 tail_transitions:1
+feedback	E/fee_bar.rs::trace	0 hi:0 ==:0 stop.==:0
 pricing	E/fee_floor.rs::FeeFloorReport	3
 pricing	E/fee_floor.rs::FloorFeedbackResult	3 3
 pricing	E/fee_floor.rs::GAPS	3 1 2 3
@@ -172,10 +177,10 @@ pricing	E/fee_floor.rs::SLEW_BLOCKS	20_000
 pricing	E/fee_floor.rs::SLEW_SCENARIOS	40.0 40.0 50.0 50.0 500.0 500.0 50.0 500.0 500.0 50.0 40.0 500.0 50.0 500.0 500.0 50.0
 pricing	E/fee_floor.rs::STEP_AT	2_000
 pricing	E/fee_floor.rs::SlewResult	3 3 3 3
-feedback	E/fee_floor.rs::floor_feedback_scenario	paid_at:4 0 eps./:1000.0 blocks:30_000 tail:3_000 0u128 tail_transitions:0u64 0 demand:1 +=:1 amplitude_bp.*:10_000 amplitude_bp:1 amplitude_bp.-:10_000
+feedback	E/fee_floor.rs::floor_feedback_scenario	paid_at:4 0 eps./:1000.0 trace.demand:1
 pricing	E/fee_floor.rs::grace_sweep	3 3 maxes:0u64 maxes:3 means:0u64 means:3 0u64 0u128 0u64 bp.*:10_000 bp:1 bp.-:10_000 +=:1 means[i]:1
-pricing	E/fee_floor.rs::render_summary	worst_rise1:0 worst_rise1:0 worst_grace:3 worst_grace:0 mean_grace:3 mean_grace:0 stationary_mean:3 stationary_mean:0 worst_amp:0 worst_grace:3 worst_grace:0
-pricing	E/fee_floor.rs::report	feedback_ages:5 feedback_ages:0 feedback_ages:1 feedback_ages:4 feedback_ages:12 feedback_ages:30 slew_ages:7 slew_ages:0 slew_ages:1 slew_ages:4 slew_ages:12 slew_ages:30 slew_ages:60 slew_ages:80 3 10 50 0u64 500 1000 2000 3000 50u64 100 400 8 1_250
+pricing	E/fee_floor.rs::render_summary	worst_rise1:0 worst_rise1:0 worst_grace:3 worst_grace:0 mean_grace:3 mean_grace:0 stationary_mean:3 stationary_mean:0 worst_residual:0 worst_amp:0 worst_grace:3 worst_grace:0
+pricing	E/fee_floor.rs::report_through	feedback_ages:5 feedback_ages:0 feedback_ages:1 feedback_ages:4 feedback_ages:12 feedback_ages:30 slew_ages:7 slew_ages:0 slew_ages:1 slew_ages:4 slew_ages:12 slew_ages:30 slew_ages:60 slew_ages:80 3 10 50 0u64 500 1000 2000 3000 50u64 100 400 8 1_250
 pricing	E/fee_floor.rs::slew_scenario	0 0u64 0u64 0 +=:1 mean:1.0 rise:3 fall:3 n.-:1 0 bp.*:10_000 bp:1 bp.-:10_000
 pricing	E/fee_floor.rs::whole_transactions	0.0
 pricing	E/fee_horizon.rs::burn_cap_volume	10_000
@@ -183,8 +188,6 @@ pricing	E/fee_ladder.rs::DEMAND_SCALES	3 50 100 400
 feedback	E/fee_ladder.rs::DISPLACED_START_FACTOR	8
 pricing	E/fee_ladder.rs::ECONOMY_RUNG	0
 pricing	E/fee_ladder.rs::ELASTICITY_MILLI	5 0 500 1_000 2_000 3_000
-feedback	E/fee_ladder.rs::FEEDBACK_TAIL_BLOCKS	3_000
-feedback	E/fee_ladder.rs::FEEDBACK_TRACE_BLOCKS	30_000
 pricing	E/fee_ladder.rs::HIGH_RUNG	2
 pricing	E/fee_ladder.rs::MEDIAN_ZONE_FACTORS	4 1 3 10 50
 pricing	E/fee_ladder.rs::STANDARD_RUNG	1
@@ -194,9 +197,9 @@ pricing	E/fee_ladder.rs::SURFACE_VOLUMES	6 0 5 50 100 200 500
 pricing	E/fee_ladder.rs::TRACE_AGES	5 0 1 4 12 30
 pricing	E/fee_ladder.rs::XServedRow	-:1
 pricing	E/fee_ladder.rs::degenerate_pins	ratio_09.*:9 burn_at_cap:500 release_at_double_baseline:2 tail_era_blocks:1 penalty_at_tail_x_half./:2
-pricing	E/fee_ladder.rs::feedback_scenario	eps./:1000.0 0 fee_max:0u64 v_max:0u64 tail_transitions:0u64 0 v_avg:1 +=:1 tail_amplitude_bp.*:10_000 tail_amplitude_bp:1 tail_amplitude_bp.-:10_000
+pricing	E/fee_ladder.rs::feedback_scenario	eps./:1000.0 0
 pricing	E/fee_ladder.rs::lowest_share_height	year_height:1u64 years:0u64 share:0 >:0 next:1 +=:1
-pricing	E/fee_ladder.rs::render_summary	worst_amplitude:0
+pricing	E/fee_ladder.rs::render_summary	worst_amplitude:0 worst_residual:0
 pricing	E/fee_ladder.rs::report	0u64 boundaries:1 genesis:0 rung_tables.vec!:0 rung_tables.vec!:0 rung_tables.vec!:0 rung_tables.vec!:50 rung_tables.vec!:1 rung_tables.vec!:200 rung_tables.vec!:1 rung_tables.vec!:12 rung_tables.vec!:5 rung_tables.vec!:12 rung_tables.vec!:12 rung_tables.vec!:200 rung_tables.vec!:3 rung_tables.vec!:12 rung_tables.vec!:30 rung_tables.vec!:500 rung_tables.vec!:10 rung_tables.vec!:30
 pricing	E/fee_ladder.rs::settlement	==:2
 pricing	E/fee_ladder.rs::standard_fee	1
@@ -226,6 +229,11 @@ tables	E/fixed_fees.rs::allocate	pool:0 0 1 *slot./:100
 tables	E/fixed_fees.rs::fee_path	==:0 0 0 2 -:1 /:6 -:1 %:6 destroy:2 floor./:2
 tables	E/fixed_fees.rs::flat_rate	target:40_000_000 rate:1 >:1 -:1 -:1
 tables	E/fixed_fees.rs::margin	split:0 plus.+:1
+assessment	E/goal6.rs::Probe<'_>::seen	+:1 +:1
+assessment	E/goal6.rs::Probe<'p>::new	boundaries:1 edges.before.-:1
+assessment	E/goal6.rs::Probe<'p>::trace	+:1
+assessment	E/goal6.rs::fold	last_valid_year:0 assert_eq!:0 opening:0 share.>:0
+assessment	E/goal6/selection.rs::PlacementScope::parse	year:1
 diagnostics	E/growth_gate.rs::BASELINE_TABLE_YEARS	25
 diagnostics	E/growth_gate.rs::ONE_TRANSACTION_PER_BLOCK	1
 diagnostics	E/growth_gate.rs::admits_one_more	==:0
@@ -287,6 +295,7 @@ mechanics	E/main.rs::refuse	2
 purse	E/market_year.rs::History	3
 purse	E/market_year.rs::History<'a>::new	annual:0 annual:3
 purse	E/market_year.rs::History<'a>::observe	0 1 2 year_end.+:1 assert_eq!:1 prior:0 snapshot.year.+:1 snapshot.closures_per_epoch:1 ==:0
+pins	E/market_year.rs::tests::tiny_market	close.-:1 counts.vec!:0 counts.vec!:1 3 10 purse_atomic:0 snapshot.year:1 snapshot.standard_rate_atomic:1 snapshot.spend_layers:0 snapshot.emission_skl_per_epoch:0. snapshot.fee_pool_skl_per_epoch:0. snapshot.penalty_skl_per_epoch:0. snapshot.circulating_atomic:0 snapshot.closed_shards:10 snapshot.closed_shards_by_age:10 snapshot.closed_shards_by_age:0 snapshot.closed_shards_by_age:0 snapshot.closures_per_epoch:10.
 mechanics	E/median_window.rs::Multiset::insert	0 +=:1 +=:1
 mechanics	E/median_window.rs::Multiset::remove	-=:1 ==:0 -=:1
 mechanics	E/median_window.rs::RollingMedian::median	0
@@ -700,8 +709,20 @@ entry	S/coupled/fees/free_entry.rs::measure	exits:1 json!:1
 entry	S/coupled/fees/free_entry.rs::run	years:1 reservation:0. years:1 years:2 years:5 shards:2 arm.offline_pct:0
 purse	S/coupled/fees/free_entry/annual.rs::MarketYear::validate	end:1 fee_weight:1 fee_weight.+:4 fee_weight.*:2 +:1 2 0 1 2 ==:0 <:0. *:8.
 pricing	S/coupled/fees/free_entry/annual.rs::locks	multiples:10_000 multiples:1 multiples:100 multiples:10_000
-entry	S/coupled/fees/free_entry/annual.rs::price_year	shards:2 exp.arm.offline_pct:0 exp.life:1 exp.reservation:0.
+entry	S/coupled/fees/free_entry/annual.rs::experiment	arm.offline_pct:0 life:1 reservation:0.
+entry	S/coupled/fees/free_entry/annual.rs::price_year	shards:2
 work	S/coupled/fees/free_entry/annual.rs::response	assert!:0 retained.+:1 retained.+:2
+selection	S/coupled/fees/free_entry/annual/placement.rs::Band::new	shards:0 pairs:0
+selection	S/coupled/fees/free_entry/annual/placement.rs::cohorts	start:0 2 band:0 span.+:1
+selection	S/coupled/fees/free_entry/annual/placement.rs::mask	total:0 short:0 0 n:0 probability.>:0 next_pick_probability:0 before_close:1
+selection	S/coupled/fees/free_entry/annual/placement.rs::measure	witness:0 ==:0 band:0 band:0 0 0 +=:1 +=:1 +=:1
+assessment	S/coupled/fees/free_entry/annual/placement.rs::place_year	shards:2 add.milestone.matches!:1 add.milestone.matches!:10 add.milestone.matches!:30 0
+selection	S/coupled/fees/free_entry/annual/placement/draw.rs::Pool::new	weight:0 visible:0 minimum:0 zero_weight:0 oldest:0
+selection	S/coupled/fees/free_entry/annual/placement/draw.rs::Pool::publish	-=:1 positive.>:0 ==:0 0 +=:1 ==:0 +=:1
+selection	S/coupled/fees/free_entry/annual/placement/draw.rs::Pool::request	t.-:1
+selection	S/coupled/fees/free_entry/annual/placement/draw.rs::Shard::publish	+=:1
+selection	S/coupled/fees/free_entry/annual/placement/draw.rs::place	==:0 held.vec!:0 pending.vec!:1 next:0 picks.vec!:0 0 +=:1 +=:1
+pins	S/coupled/fees/free_entry/annual/placement/tests.rs::direct	held.vec!:0 0 counts.vec!:0 +=:1 0 ticket.-:1 weights[id]:0 +=:1
 entry	S/coupled/fees/free_entry/lifetime.rs::Trace	2
 entry	S/coupled/fees/free_entry/lifetime.rs::Trace::break_even	cost.+:1 +:1
 entry	S/coupled/fees/free_entry/lifetime.rs::Trace::margin	-:1
@@ -717,7 +738,7 @@ entry	S/coupled/fees/free_entry/position.rs::Position::exit	release_fee:0 availa
 entry	S/coupled/fees/free_entry/position.rs::Position::spends	-:1
 pins	S/coupled/fees/free_entry/tests.rs::market	y:0 y:0 shards:2 seed:0 arm.offline_pct:0 life:1 reservation:0.
 tables	S/coupled/fees/free_entry/zone.rs::books	linked./:2 exp.shards:2 exp.seed:0 exp.arm.offline_pct:0 exp.life:1 exp.reservation:0. 2 3 assert!:1 1
-tables	S/coupled/fees/free_entry/zone.rs::capacity	0 >:1 mid./:2 assert!:0 assert!:1
+tables	S/coupled/fees/free_entry/zone.rs::capacity	==:0 0 >:1 mid./:2 ==:0 assert!:1
 tables	S/coupled/fees/free_entry/zone.rs::decision_book	48
 tables	S/coupled/fees/free_entry/zone.rs::quote	0
 tables	S/coupled/fees/free_entry/zone.rs::volume_book	15

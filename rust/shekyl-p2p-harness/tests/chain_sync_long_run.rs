@@ -205,6 +205,7 @@ async fn body_phase_on_the_captured_corpora() {
             4,
             rng(),
             session_rng(),
+            support::pace,
         )
         .await;
         let started = Instant::now();

@@ -20,7 +20,7 @@
 //! tx read and spent-set read takes one. [`fetch_proof_tx`] stays available
 //! to outbound generation, which reads a body the wallet authored and does
 //! not return a chain verdict. [`confirmations_of`] and
-//! [`on_chain_outputs_of`] project a reply the view has already admitted.
+//! [`chain_tx_of`] project a reply the view has already admitted.
 //! The not-found reporter stays private, because a caller that needed it
 //! would be doing this module's job somewhere else.
 
@@ -31,7 +31,7 @@ use shekyl_rpc_types::hash::HashHex;
 use shekyl_rpc_types::wire::chain::{Spent, SpentQuery};
 use shekyl_rpc_types::wire::shared::{Slot, SlotState};
 use shekyl_rpc_types::wire::tx::{TxEntry, TxListQuery};
-use shekyl_scanner::extra::Extra;
+use shekyl_wire::tx_extra::{self, TxExtraField};
 use shekyl_wire::{Ct, Transaction};
 
 use super::block_fetch::{bind_proof_tx, Served, TXS_PER_REQUEST};
@@ -237,13 +237,63 @@ pub(crate) fn confirmations_of(state: &TxChainState) -> (bool, u64) {
     }
 }
 
-/// Project a parsed transaction into the per-output on-chain data the
-/// proof verifications consume, in vout order: output key, commitment,
-/// the 8-byte encrypted-amount value (the 9th byte is the scanner's
-/// amount tag, not part of the proof contract), and the per-output
-/// hybrid KEM ciphertext sliced from `tx_extra` at the scanner's
-/// offsets.
-pub(crate) fn on_chain_outputs_of(tx: &Transaction) -> Result<Vec<OnChainOutput>, ProofsError> {
+/// One read of a transaction for a proof: the per-output chain data, and
+/// the public key `R` an outbound proof binds.
+///
+/// The outputs are in vout order: output key, commitment, the 8-byte
+/// encrypted-amount value (the 9th byte is the amount tag, not part of the
+/// proof contract), and the per-output hybrid KEM ciphertext sliced from
+/// the first `0x06` field. `R` is the bytes of the extra's `0x01` field,
+/// classified by [`TxPublicKey`]. Both come from one `shekyl_wire::tx_extra`
+/// parse. The field bytes are not decompressed: a `0x01` that is not an
+/// Edwards point is still the field the proof is checked against.
+pub(crate) struct ChainTx {
+    pub(crate) outputs: Vec<OnChainOutput>,
+    pub(crate) tx_public_key: TxPublicKey,
+}
+
+/// The transaction's public key `R`, as the extra carries it.
+///
+/// The wire field is 32 opaque bytes (`TxExtraField::PubKey`). How many
+/// such fields the extra holds is the whole classification: a proof binds
+/// a seed to [`Self::Sole`], and [`Self::Absent`] and [`Self::Several`] are
+/// different ways there is no single `R`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TxPublicKey {
+    /// The extra carries one `0x01` field: these bytes.
+    Sole([u8; 32]),
+    /// The extra carries no `0x01` field.
+    Absent,
+    /// The extra carries more than one `0x01` field.
+    Several,
+}
+
+impl TxPublicKey {
+    /// Whether this is the single `0x01` field and its bytes are `public_key`.
+    pub(crate) fn is(&self, public_key: [u8; 32]) -> bool {
+        matches!(self, Self::Sole(bytes) if *bytes == public_key)
+    }
+
+    /// The bytes of the single `0x01` field.
+    ///
+    /// [`Self::Absent`] and [`Self::Several`] are both `None`: a caller that
+    /// needs the one key to disclose gets none, and the variant still says
+    /// which.
+    pub(crate) fn sole(self) -> Option<[u8; 32]> {
+        match self {
+            Self::Sole(bytes) => Some(bytes),
+            Self::Absent | Self::Several => None,
+        }
+    }
+}
+
+/// Project `tx` into the outputs and the public key a proof reads.
+///
+/// # Errors
+///
+/// [`ProofsError::Daemon`] when the confidential arrays disagree with the
+/// output count, or the extra does not parse.
+pub(crate) fn chain_tx_of(tx: &Transaction) -> Result<ChainTx, ProofsError> {
     // `Null` (coinbase) never reaches here in practice, but the base
     // section reads identically, so take it rather than panic.
     let base = match &tx.ct {
@@ -256,11 +306,24 @@ pub(crate) fn on_chain_outputs_of(tx: &Transaction) -> Result<Vec<OnChainOutput>
         )));
     }
 
-    let extra = Extra::read(&mut tx.prefix.extra.as_slice())
+    let fields = tx_extra::parse(&tx.prefix.extra)
         .map_err(|e| RpcError::InvalidNode(format!("transaction extra unparseable: {e}")))?;
-    let kem_ct_blob = extra.pqc_kem_ciphertext();
+    let mut tx_public_key = TxPublicKey::Absent;
+    let mut kem_blob: Option<&[u8]> = None;
+    for field in &fields {
+        match field {
+            TxExtraField::PubKey(bytes) => {
+                tx_public_key = match tx_public_key {
+                    TxPublicKey::Absent => TxPublicKey::Sole(*bytes),
+                    TxPublicKey::Sole(_) | TxPublicKey::Several => TxPublicKey::Several,
+                };
+            }
+            TxExtraField::PqcKemCiphertext(data) if kem_blob.is_none() => kem_blob = Some(data),
+            _ => {}
+        }
+    }
 
-    let mut out = Vec::with_capacity(n);
+    let mut outputs = Vec::with_capacity(n);
     for (o, output) in tx.prefix.outputs.iter().enumerate() {
         let mut enc_amount = [0u8; 8];
         enc_amount.copy_from_slice(&base.enc_amounts[o][..8]);
@@ -268,7 +331,7 @@ pub(crate) fn on_chain_outputs_of(tx: &Transaction) -> Result<Vec<OnChainOutput>
         // A canonical Shekyl tx carries one hybrid KEM ciphertext per
         // output; tolerate absence with zeroed fields — only OUTBOUND
         // verification consumes them, and it will (correctly) refuse.
-        let (x25519_eph_pk, ml_kem_ct) = match kem_ct_blob {
+        let (x25519_eph_pk, ml_kem_ct) = match kem_blob {
             Some(blob) if blob.len() >= (o + 1) * HYBRID_KEM_CT_LEN => {
                 let ct = &blob[o * HYBRID_KEM_CT_LEN..(o + 1) * HYBRID_KEM_CT_LEN];
                 let mut eph = [0u8; 32];
@@ -278,7 +341,7 @@ pub(crate) fn on_chain_outputs_of(tx: &Transaction) -> Result<Vec<OnChainOutput>
             _ => ([0u8; 32], Vec::new()),
         };
 
-        out.push(OnChainOutput {
+        outputs.push(OnChainOutput {
             output_key: output.key,
             commitment: base.commitments[o],
             enc_amount,
@@ -286,7 +349,10 @@ pub(crate) fn on_chain_outputs_of(tx: &Transaction) -> Result<Vec<OnChainOutput>
             ml_kem_ct,
         });
     }
-    Ok(out)
+    Ok(ChainTx {
+        outputs,
+        tx_public_key,
+    })
 }
 
 /// The chain count a mined reply's own arithmetic implies.
@@ -568,5 +634,60 @@ mod witness_admission {
             matches!(err, ProofsError::Daemon(_)),
             "expected Daemon, got {err:?}"
         );
+    }
+}
+
+/// The public key a proof binds is the wire `0x01` bytes, counted.
+#[cfg(test)]
+mod tx_public_key {
+    use super::{chain_tx_of, TxPublicKey};
+    use shekyl_wire::transaction::{CtBase, Transaction, TxPrefix};
+    use shekyl_wire::tx_extra::{self, TxExtraField};
+    use shekyl_wire::Ct;
+
+    fn tx(fields: &[TxExtraField]) -> Transaction {
+        Transaction {
+            prefix: TxPrefix {
+                unlock_time: TxPrefix::NO_UNLOCK_TIME,
+                inputs: Vec::new(),
+                outputs: Vec::new(),
+                extra: tx_extra::serialize(fields).expect("the fields serialize"),
+            },
+            ct: Ct::Null(CtBase {
+                enc_amounts: Vec::new(),
+                enc_labels: Vec::new(),
+                commitments: Vec::new(),
+            }),
+        }
+    }
+
+    /// The field's 32 bytes, including a string that is not an Edwards point.
+    #[test]
+    fn one_field_is_its_bytes_even_when_they_are_not_a_point() {
+        let bytes = [0xFF; 32];
+        let chain = chain_tx_of(&tx(&[TxExtraField::PubKey(bytes)])).expect("the extra parses");
+        assert_eq!(chain.tx_public_key, TxPublicKey::Sole(bytes));
+        assert!(chain.tx_public_key.is(bytes));
+        assert!(chain.outputs.is_empty());
+    }
+
+    #[test]
+    fn no_field_is_absent() {
+        let chain = chain_tx_of(&tx(&[])).expect("an empty extra parses");
+        assert_eq!(chain.tx_public_key, TxPublicKey::Absent);
+        assert_eq!(chain.tx_public_key.sole(), None);
+    }
+
+    /// More than one `0x01` field is `TxPublicKey::Several`.
+    #[test]
+    fn two_fields_are_not_a_single_key() {
+        let chain = chain_tx_of(&tx(&[
+            TxExtraField::PubKey([1; 32]),
+            TxExtraField::PubKey([2; 32]),
+        ]))
+        .expect("the extra parses");
+        assert_eq!(chain.tx_public_key, TxPublicKey::Several);
+        assert!(!chain.tx_public_key.is([1; 32]));
+        assert_eq!(chain.tx_public_key.sole(), None);
     }
 }

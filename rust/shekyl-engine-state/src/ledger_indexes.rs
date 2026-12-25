@@ -45,6 +45,9 @@ use crate::{
 };
 use shekyl_types::{BlockHash, BlockHeight};
 
+#[path = "ledger_indexes_exit.rs"]
+mod exit;
+
 /// Runtime-only state derived from chain replay. None of these fields
 /// are persisted in [`LedgerBlock`]; all are rebuilt by replaying
 /// scanned blocks at wallet open.
@@ -71,6 +74,10 @@ pub struct LedgerIndexes {
     /// scanned output reusing a pubkey we already know is dropped
     /// rather than admitted.
     pub(crate) pub_keys: HashMap<[u8; 32], usize>,
+    /// Map from key image to the [`LedgerBlock::exit_transfers`] index of
+    /// the exit output that owns it. An exit output always carries its key
+    /// image: the scan under the exit keys computes it.
+    pub(crate) exit_key_images: HashMap<KeyImage, usize>,
 }
 
 impl LedgerIndexes {
@@ -81,6 +88,7 @@ impl LedgerIndexes {
         Self {
             key_images: HashMap::new(),
             pub_keys: HashMap::new(),
+            exit_key_images: HashMap::new(),
         }
     }
 
@@ -95,7 +103,26 @@ impl LedgerIndexes {
                 indexes.key_images.insert(ki, idx);
             }
         }
+        indexes.index_exit_transfers(ledger);
         indexes
+    }
+
+    /// The output `key_image` names, in the wallet's list or the exit
+    /// list. One lookup, so a spend mark cannot update one list and
+    /// forget the other.
+    fn output_by_key_image<'a>(
+        &self,
+        ledger: &'a mut LedgerBlock,
+        key_image: &KeyImage,
+    ) -> Option<&'a mut TransferDetails> {
+        if let Some(&idx) = self.key_images.get(key_image) {
+            return ledger.transfers.get_mut(idx);
+        }
+        let idx = self.exit_key_images.get(key_image).copied()?;
+        ledger
+            .exit_transfers
+            .get_mut(idx)
+            .map(|exit| &mut exit.details)
     }
 
     /// Ingest the transfers for a single scanned block.
@@ -180,24 +207,24 @@ impl LedgerIndexes {
         spent_height: BlockHeight,
         spending_tx: shekyl_types::TxHash,
     ) -> bool {
-        if let Some(&idx) = self.key_images.get(key_image) {
-            if let Some(td) = ledger.transfers.get_mut(idx) {
-                td.spent = true;
-                td.spent_height = Some(spent_height);
-                td.spending_tx_hash = Some(spending_tx);
-                // F14 confirmed-present release (§2.6) needs no write
-                // since PR-SJ-1b: the derived lock view is superseded by
-                // `spent` at every consumer — refresh stays the
-                // settlement authority, structurally.
-                debug_assert!(
-                    self.check_invariants(ledger).is_ok(),
-                    "invariant violated after mark_spent: {}",
-                    self.check_invariants(ledger).unwrap_err()
-                );
-                return true;
-            }
-        }
-        false
+        // The mutable borrow of the row ends before the invariant check,
+        // which borrows the ledger again.
+        let found = {
+            let Some(details) = self.output_by_key_image(ledger, key_image) else {
+                return false;
+            };
+            // F14 confirmed-present release (§2.6) needs no write since
+            // PR-SJ-1b: the derived lock view is superseded by `spent` at
+            // every consumer — refresh stays the settlement authority.
+            details.confirm_spend(spent_height, spending_tx);
+            true
+        };
+        debug_assert!(
+            found && self.check_invariants(ledger).is_ok(),
+            "invariant violated after mark_spent: {}",
+            self.check_invariants(ledger).unwrap_err()
+        );
+        found
     }
 
     /// Reverse a spent mark for the given key images (rollback on
@@ -210,16 +237,12 @@ impl LedgerIndexes {
     /// permanently.
     pub fn unmark_spent(&self, ledger: &mut LedgerBlock, key_images: &[KeyImage]) -> usize {
         let mut unmarked = 0;
-        for ki in key_images {
-            if let Some(&idx) = self.key_images.get(ki) {
-                if let Some(td) = ledger.transfers.get_mut(idx) {
-                    if td.spent {
-                        td.spent = false;
-                        td.spent_height = None;
-                        td.spending_tx_hash = None;
-                        unmarked += 1;
-                    }
-                }
+        for key_image in key_images {
+            if self
+                .output_by_key_image(ledger, key_image)
+                .is_some_and(TransferDetails::clear_spend)
+            {
+                unmarked += 1;
             }
         }
         debug_assert!(
@@ -295,18 +318,19 @@ impl LedgerIndexes {
         // tx re-confirms on the new chain. In-flight spends (`spent_height = None`,
         // never in a block) are left untouched: a reorg of confirmed blocks does not
         // affect a spend that was never confirmed.
-        for td in &mut ledger.transfers {
-            if td.spent_height.is_some_and(|h| h >= fork_height) {
-                td.spent = false;
-                td.spent_height = None;
-                // The spending tx's block is gone with the fork; the
-                // quadruple leg dies with the confirmation it recorded.
-                // If the spending tx re-confirms on the new chain,
-                // refresh re-detects it and `mark_spent` re-records the
-                // txid (I-2 reconciliation then re-evaluates `tx_keys`
-                // liveness downstream).
-                td.spending_tx_hash = None;
-            }
+        // A confirmation at or above the fork loses the spending
+        // transaction's block. If that transaction re-confirms, refresh
+        // re-detects it and `mark_spent` records it again. An in-flight
+        // spend, which has no block, stays. The exit outputs rewind by
+        // the same rule, and a release above the fork is gone.
+        for transfer in &mut ledger.transfers {
+            transfer.rewind_confirmed_spend(fork_height);
+        }
+        ledger
+            .exit_transfers
+            .retain(|exit| exit.details.block_height < fork_height);
+        for exit in &mut ledger.exit_transfers {
+            exit.details.rewind_confirmed_spend(fork_height);
         }
 
         ledger.reorg_blocks.blocks.retain(|(h, _)| *h < fork_height);
@@ -329,6 +353,7 @@ impl LedgerIndexes {
                 self.key_images.insert(*ki, idx);
             }
         }
+        self.index_exit_transfers(ledger);
 
         debug_assert!(
             self.check_invariants(ledger).is_ok(),
@@ -348,6 +373,8 @@ impl LedgerIndexes {
     /// — those operate on the persisted bundle as a whole; this
     /// method is the live-mutation companion.
     pub fn check_invariants(&self, ledger: &LedgerBlock) -> Result<(), String> {
+        self.check_exit_index(ledger)?;
+
         // 1. Key-image index -> transfer consistency.
         for (ki, &idx) in &self.key_images {
             if idx >= ledger.transfers.len() {
@@ -488,6 +515,42 @@ impl Drop for LedgerIndexes {
     }
 }
 
+/// A key image whose bytes are `byte`, for the index tests.
+#[cfg(test)]
+fn fixture_key_image(byte: u8) -> KeyImage {
+    KeyImage::from_canonical_bytes([byte; 32])
+}
+
+/// One transfer row for the index tests. The exit-index tests build an
+/// [`crate::ExitTransfer`] from the same row, so the two indexes are not
+/// exercised against two different shapes.
+#[cfg(test)]
+fn fixture_transfer(seed: u8, block_height: u64, key_image: Option<KeyImage>) -> TransferDetails {
+    use curve25519_dalek::{constants::ED25519_BASEPOINT_POINT, Scalar};
+    use shekyl_curve_primitives::Commitment;
+
+    TransferDetails {
+        tx_hash: shekyl_types::TxHash::from_bytes([seed; 32]),
+        internal_output_index: shekyl_types::OutputIndexInTx::from_raw(u64::from(seed)),
+        global_output_index: shekyl_types::GlobalOutputIndex::from_raw(u64::from(seed)),
+        block_height: BlockHeight::from_raw(block_height),
+        key: ED25519_BASEPOINT_POINT * Scalar::from(u64::from(seed) + 1),
+        key_offset: Scalar::ONE,
+        commitment: Commitment::new(Scalar::ONE, 1_000),
+        payment_id: None,
+        spent: false,
+        spent_height: None,
+        key_image,
+        spending_tx_hash: None,
+        source_ciphertext: None,
+        output_handle: None,
+        eligible_height: BlockHeight::from_raw(block_height) + crate::transfer::SPENDABLE_AGE,
+        unspendable: None,
+        fcmp_precomputed_path: None,
+        receive_attribution: crate::ReceiveAttribution::default(),
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Tests: invariant rebuild + mutator round-trips. Tests that exercise the
 // scanner-side `process_scanned_outputs` extension live in shekyl-scanner's
@@ -498,38 +561,14 @@ impl Drop for LedgerIndexes {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        ledger_block::{BlockchainTip, LedgerBlock, ReorgBlocks},
-        transfer::SPENDABLE_AGE,
-    };
-    use curve25519_dalek::{constants::ED25519_BASEPOINT_POINT, Scalar};
-    use shekyl_curve_primitives::Commitment;
+    use crate::ledger_block::{BlockchainTip, LedgerBlock, ReorgBlocks};
 
-    fn ki(b: u8) -> KeyImage {
-        KeyImage::from_canonical_bytes([b; 32])
+    fn ki(byte: u8) -> KeyImage {
+        super::fixture_key_image(byte)
     }
 
     fn mk_transfer(seed: u8, block_height: u64, key_image: Option<KeyImage>) -> TransferDetails {
-        TransferDetails {
-            tx_hash: shekyl_types::TxHash::from_bytes([seed; 32]),
-            internal_output_index: shekyl_types::OutputIndexInTx::from_raw(u64::from(seed)),
-            global_output_index: shekyl_types::GlobalOutputIndex::from_raw(u64::from(seed)),
-            block_height: shekyl_types::BlockHeight::from_raw(block_height),
-            key: ED25519_BASEPOINT_POINT * Scalar::from(u64::from(seed) + 1),
-            key_offset: Scalar::ONE,
-            commitment: Commitment::new(Scalar::ONE, 1_000),
-            payment_id: None,
-            spent: false,
-            spent_height: None,
-            key_image,
-            spending_tx_hash: None,
-            source_ciphertext: None,
-            output_handle: None,
-            eligible_height: shekyl_types::BlockHeight::from_raw(block_height) + SPENDABLE_AGE,
-            unspendable: None,
-            fcmp_precomputed_path: None,
-            receive_attribution: crate::ReceiveAttribution::default(),
-        }
+        super::fixture_transfer(seed, block_height, key_image)
     }
 
     #[test]

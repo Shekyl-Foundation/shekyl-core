@@ -6,7 +6,7 @@
     "packaging. Nothing reads this file at runtime. Change it only through the",
     "RELEASE_CHECKLIST.md 'Bundled Tor pin current' procedure: a digest recorded here must",
     "come from a tarball whose signature was verified against signing_key_fingerprint.",
-    "Every target the release builds has exactly one row, pinned or unavailable",
+    "Every target the release builds has exactly one row, pinned, system or unavailable",
     "(scripts/ci/check_tor_pin_targets.py). An unavailable row the release builds is a",
     "gap to close (TB-4). A row may carry \"pending\":",
     "the identifier of the work that will pin it. A pending row compiles as unavailable,",
@@ -16,6 +16,12 @@
     "is the record of the ruling that took the target out of the release matrix (riscv64",
     "Linux: CA-1). No descriptor builds it; the row stays so a source build still compiles,",
     "and the gate prints it every run. A pinned row, or a row that is also pending, is refused.",
+    "A system row (TB-14) is for a Unix target with no Expert Bundle whose operating",
+    "system packages tor: it names the path the package installs tor at, the floor (the",
+    "oldest release the launch's options and control commands all work on, derived in",
+    "TOR_BUNDLE_DISTRIBUTION.md, never the pinned version), and the operator's install and",
+    "upgrade commands. It carries no digests and ships no tor; the binary checks the file's",
+    "owner, modes, version and proof-of-work module before every launch.",
     "A macOS row carries two digest sets (TB-11): files, the Developer ID-signed bytes",
     "that ship and that the binary checks, and upstream, Tor's own as extracted from",
     "the tarball. tor_bundle.py ties them: every byte outside the code signature is Tor's."
@@ -74,8 +80,11 @@
       "os": "freebsd",
       "arch": "x86_64",
       "gitian_host": "x86_64-unknown-freebsd",
-      "disposition": "unavailable",
-      "reason": "the Tor Project publishes no Expert Bundle for FreeBSD"
+      "disposition": "system",
+      "path": "/usr/local/bin/tor",
+      "floor": "0.4.9.2",
+      "install": "pkg install tor",
+      "upgrade": "pkg upgrade tor"
     },
     {
       "os": "windows",

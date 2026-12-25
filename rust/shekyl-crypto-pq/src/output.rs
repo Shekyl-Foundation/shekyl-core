@@ -201,6 +201,34 @@ impl OutputData {
     pub const fn enc_amount_wire(&self) -> EncryptedOutputField {
         self.enc_amount
     }
+
+    /// The public bytes that do not read the amount.
+    #[must_use]
+    pub(crate) fn amount_independent(&self) -> AmountIndependent<'_> {
+        AmountIndependent {
+            output_key: &self.output_key,
+            view_tag: self.view_tag_prefilter,
+            amount_tag: self.enc_amount.tag(),
+            enc_label: self.enc_label,
+            kem_x25519: &self.kem_ciphertext_x25519,
+            kem_ml_kem: &self.kem_ciphertext_ml_kem,
+            pqc_leaf: &self.pqc_leaf,
+        }
+    }
+}
+
+/// The public bytes of one solo output that do not read its amount.
+///
+/// Borrowed from a built output or from the ahead constructor. The exit-output
+/// hash owns the encoding of these bytes; this type does not.
+pub(crate) struct AmountIndependent<'a> {
+    pub output_key: &'a [u8; 32],
+    pub view_tag: u8,
+    pub amount_tag: u8,
+    pub enc_label: EncryptedOutputField,
+    pub kem_x25519: &'a [u8; 32],
+    pub kem_ml_kem: &'a [u8],
+    pub pqc_leaf: &'a PqcLeafCommitment,
 }
 
 // CLIPPY: omitted fields are intentionally redacted (secrets or bulky ciphertexts).
@@ -309,35 +337,86 @@ pub fn construct_output_with_label_plaintext(
     amount: u64,
     label_plaintext: &[u8; 8],
 ) -> Result<OutputData, CryptoError> {
+    Ok(
+        solo_output_ahead(position, x25519_pk, ml_kem_ek, spend_key, label_plaintext)?
+            .with_amount(amount),
+    )
+}
+
+/// A solo output before its amount: everything the transaction key, the
+/// position, the recipient and the label fix. [`Self::with_amount`] adds the
+/// commitment and the encrypted amount, the only two parts that take it.
+///
+/// [`construct_output_with_label_plaintext`] is this and then the amount, so
+/// what is computed ahead of an amount ([`Self::amount_independent`]) is what
+/// the built output carries: there is one body, not two.
+pub(crate) struct SoloOutputAhead {
+    core: OutputCoreAhead,
+    pqc_public_key: Vec<u8>,
+    pqc_leaf: PqcLeafCommitment,
+}
+
+/// Everything of a solo output that does not take its amount (see
+/// [`SoloOutputAhead`]).
+pub(crate) fn solo_output_ahead(
+    position: OutputPosition<'_>,
+    x25519_pk: &[u8; 32],
+    ml_kem_ek: &[u8],
+    spend_key: &[u8; 32],
+    label_plaintext: &[u8; 8],
+) -> Result<SoloOutputAhead, CryptoError> {
     let output_index = position.index();
-    let core = construct_output_core(
-        position,
-        x25519_pk,
-        ml_kem_ek,
-        spend_key,
-        amount,
-        label_plaintext,
-    )?;
+    let core = output_core_ahead(position, x25519_pk, ml_kem_ek, spend_key, label_plaintext)?;
 
     // --- PQC keypair ---
 
-    let (pqc_pk, _pqc_sk) = keygen_from_seed_bytes(&core.secrets.ml_dsa_seed)?;
-    let pqc_leaf = compute_pqc_leaf(&core.secrets, &pqc_pk, &core.combined_ss.0, output_index)?;
-    Ok(OutputData {
-        output_key: core.output_key,
-        commitment: core.commitment,
-        enc_amount: core.enc_amount,
-        enc_label: core.enc_label,
-        view_tag_prefilter: core.view_tag_prefilter,
-        kem_ciphertext_x25519: core.kem_ciphertext_x25519,
-        kem_ciphertext_ml_kem: core.kem_ciphertext_ml_kem.clone(),
-        pqc_public_key: pqc_pk,
+    let (pqc_public_key, _pqc_sk) = keygen_from_seed_bytes(&core.secrets.ml_dsa_seed)?;
+    let pqc_leaf = compute_pqc_leaf(
+        &core.secrets,
+        &pqc_public_key,
+        &core.combined_ss.0,
+        output_index,
+    )?;
+    Ok(SoloOutputAhead {
+        core,
+        pqc_public_key,
         pqc_leaf,
-        y: core.secrets.y,
-        z: core.secrets.z,
-        k_amount: core.secrets.k_amount,
-        k_label: core.secrets.k_label,
     })
+}
+
+impl SoloOutputAhead {
+    /// The public bytes that do not read the amount.
+    pub(crate) fn amount_independent(&self) -> AmountIndependent<'_> {
+        AmountIndependent {
+            output_key: &self.core.output_key,
+            view_tag: self.core.view_tag_prefilter,
+            amount_tag: self.core.secrets.amount_tag,
+            enc_label: self.core.enc_label,
+            kem_x25519: &self.core.kem_ciphertext_x25519,
+            kem_ml_kem: &self.core.kem_ciphertext_ml_kem,
+            pqc_leaf: &self.pqc_leaf,
+        }
+    }
+
+    /// The output, paying `amount`.
+    pub(crate) fn with_amount(self, amount: u64) -> OutputData {
+        let core = self.core.with_amount(amount);
+        OutputData {
+            output_key: core.output_key,
+            commitment: core.commitment,
+            enc_amount: core.enc_amount,
+            enc_label: core.enc_label,
+            view_tag_prefilter: core.view_tag_prefilter,
+            kem_ciphertext_x25519: core.kem_ciphertext_x25519,
+            kem_ciphertext_ml_kem: core.kem_ciphertext_ml_kem.clone(),
+            pqc_public_key: self.pqc_public_key,
+            pqc_leaf: self.pqc_leaf,
+            y: core.secrets.y,
+            z: core.secrets.z,
+            k_amount: core.secrets.k_amount,
+            k_label: core.secrets.k_label,
+        }
+    }
 }
 
 /// One deterministic hybrid encapsulation to `(x25519_pk, ml_kem_ek)`:
@@ -363,14 +442,14 @@ pub(crate) fn encapsulate_deterministic(
     ml_kem_ek: &[u8],
     output_index: u64,
 ) -> Result<Encapsulated, CryptoError> {
-    encapsulate_from(tx_key.ikm(), x25519_pk, ml_kem_ek, output_index)
+    encapsulate_from(&tx_key.kem_root(), x25519_pk, ml_kem_ek, output_index)
 }
 
-/// The encapsulation over a transaction key's bytes: the sender's
-/// ([`encapsulate_deterministic`]) and an outbound proof verifier's
-/// ([`rederive_combined_ss`]) are the same derivation.
+/// The encapsulation over a transaction's KEM root (`crate::tx_key`): the
+/// sender's ([`encapsulate_deterministic`]) and an outbound proof
+/// verifier's ([`rederive_combined_ss`]) are the same derivation.
 fn encapsulate_from(
-    tx_key_secret: &[u8; 32],
+    kem_root: &[u8; 32],
     x25519_pk: &[u8; 32],
     ml_kem_ek: &[u8],
     output_index: u64,
@@ -380,7 +459,7 @@ fn encapsulate_from(
     // `derive_kem_seed` accepts any bytes.
     let ek = parse_recipient_kem(x25519_pk, ml_kem_ek)?;
 
-    let per_output_seed = derive_kem_seed(tx_key_secret, x25519_pk, ml_kem_ek, output_index);
+    let per_output_seed = derive_kem_seed(kem_root, x25519_pk, ml_kem_ek, output_index);
 
     // `eph_scalar` is the per-output X25519 ephemeral secret (sender side) and
     // `x25519_raw_ss` the raw ECDH shared secret; both are secret-derived and
@@ -439,6 +518,33 @@ pub(crate) fn construct_output_core(
     amount: u64,
     label_plaintext: &[u8; 8],
 ) -> Result<OutputCore, CryptoError> {
+    Ok(
+        output_core_ahead(position, x25519_pk, ml_kem_ek, spend_key, label_plaintext)?
+            .with_amount(amount),
+    )
+}
+
+/// An [`OutputCore`] before its amount: the encapsulation, the per-output
+/// secrets, the output key, the view tag and the encrypted label. None of
+/// them reads the amount; [`Self::with_amount`] adds the two fields that do.
+pub(crate) struct OutputCoreAhead {
+    output_key: [u8; 32],
+    enc_label: EncryptedOutputField,
+    view_tag_prefilter: u8,
+    kem_ciphertext_x25519: [u8; 32],
+    kem_ciphertext_ml_kem: Vec<u8>,
+    combined_ss: SharedSecret,
+    secrets: OutputSecrets,
+}
+
+/// Everything of an output's core that does not take its amount.
+fn output_core_ahead(
+    position: OutputPosition<'_>,
+    x25519_pk: &[u8; 32],
+    ml_kem_ek: &[u8],
+    spend_key: &[u8; 32],
+    label_plaintext: &[u8; 8],
+) -> Result<OutputCoreAhead, CryptoError> {
     let tx_key = position.tx_key();
     let output_index = position.index();
     // The spend point. The KEM key is parsed by the encapsulation below,
@@ -455,15 +561,13 @@ pub(crate) fn construct_output_core(
 
     let secrets: OutputSecrets = derive_output_secrets(&combined_ss.0, output_index);
 
-    // `ho`, `y`, `z` are per-output secret scalars derived from the combined
+    // `ho` and `y` are per-output secret scalars derived from the combined
     // shared secret; `Zeroizing` wipes their limbs on drop (`Scalar` is
     // `Zeroize` but not `ZeroizeOnDrop`).
     let ho: Zeroizing<Scalar> =
         canonical_secret_scalar(&secrets.ho).expect("ho from wide_reduce is always canonical");
     let y_scalar: Zeroizing<Scalar> =
         canonical_secret_scalar(&secrets.y).expect("y from wide_reduce is always canonical");
-    let z_scalar: Zeroizing<Scalar> =
-        canonical_secret_scalar(&secrets.z).expect("z from wide_reduce is always canonical");
 
     // --- Output key: O = ho*G + B + y*T ---
 
@@ -475,31 +579,12 @@ pub(crate) fn construct_output_core(
     }
     let output_key = output_point.compress().to_bytes();
 
-    // --- Pedersen commitment: C = z*G + amount*H ---
-
-    // `amount_scalar` carries the cleartext amount; `Zeroizing` wipes its limbs.
-    let amount_scalar = Zeroizing::new(Scalar::from(amount));
-    let commitment_point = (G * *z_scalar) + (*H * *amount_scalar);
-    let commitment = commitment_point.compress().to_bytes();
-
-    // --- Amount encryption ---
-
-    // `amount_le` is the cleartext amount being sent — a secret; `Zeroizing`
-    // wipes it on drop.
-    let amount_le = Zeroizing::new(amount.to_le_bytes());
-    let mut enc_amount = [0u8; 8];
-    for i in 0..8 {
-        enc_amount[i] = amount_le[i] ^ secrets.k_amount[i];
-    }
-
     // --- Label encryption ---
 
     let enc_label = encrypt_label_plaintext(label_plaintext, &secrets.k_label);
 
-    Ok(OutputCore {
+    Ok(OutputCoreAhead {
         output_key,
-        commitment,
-        enc_amount: EncryptedOutputField::assemble(enc_amount, secrets.amount_tag),
         enc_label: EncryptedOutputField::assemble(enc_label, secrets.label_tag),
         view_tag_prefilter,
         kem_ciphertext_x25519: encapsulated.x25519_ct,
@@ -507,6 +592,45 @@ pub(crate) fn construct_output_core(
         combined_ss,
         secrets,
     })
+}
+
+impl OutputCoreAhead {
+    /// The core, paying `amount`: the commitment and the encrypted amount.
+    fn with_amount(self, amount: u64) -> OutputCore {
+        let secrets = self.secrets;
+        // `z` is a per-output secret scalar; `Zeroizing` wipes its limbs.
+        let z_scalar: Zeroizing<Scalar> =
+            canonical_secret_scalar(&secrets.z).expect("z from wide_reduce is always canonical");
+
+        // --- Pedersen commitment: C = z*G + amount*H ---
+
+        // `amount_scalar` carries the cleartext amount; `Zeroizing` wipes its limbs.
+        let amount_scalar = Zeroizing::new(Scalar::from(amount));
+        let commitment_point = (G * *z_scalar) + (*H * *amount_scalar);
+        let commitment = commitment_point.compress().to_bytes();
+
+        // --- Amount encryption ---
+
+        // `amount_le` is the cleartext amount being sent — a secret; `Zeroizing`
+        // wipes it on drop.
+        let amount_le = Zeroizing::new(amount.to_le_bytes());
+        let mut enc_amount = [0u8; 8];
+        for i in 0..8 {
+            enc_amount[i] = amount_le[i] ^ secrets.k_amount[i];
+        }
+
+        OutputCore {
+            output_key: self.output_key,
+            commitment,
+            enc_amount: EncryptedOutputField::assemble(enc_amount, secrets.amount_tag),
+            enc_label: self.enc_label,
+            view_tag_prefilter: self.view_tag_prefilter,
+            kem_ciphertext_x25519: self.kem_ciphertext_x25519,
+            kem_ciphertext_ml_kem: self.kem_ciphertext_ml_kem,
+            combined_ss: self.combined_ss,
+            secrets,
+        }
+    }
 }
 
 /// Re-decapsulate a hybrid X25519 + ML-KEM-768 ciphertext, returning the
@@ -1392,19 +1516,19 @@ impl std::fmt::Debug for ProofSecrets {
     }
 }
 
-/// Re-derive `combined_ss` from a transaction key's bytes and the
+/// Re-derive `combined_ss` from a transaction's KEM root and the
 /// recipient's public keys: the combined shared secret plus the X25519
 /// ephemeral public key and ML-KEM ciphertext, for checking against the
 /// chain. Reached only through [`TxKey::rederive_combined_ss`] (the sender)
 /// and [`crate::tx_key::DisclosedTxKey::rederive_combined_ss`] (an outbound
 /// proof's verifier).
 pub(crate) fn rederive_combined_ss(
-    tx_key_secret: &[u8; 32],
+    kem_root: &[u8; 32],
     x25519_pk: &[u8; 32],
     ml_kem_ek: &[u8],
     output_index: u64,
 ) -> Result<(SharedSecret, [u8; 32], Vec<u8>), CryptoError> {
-    let e = encapsulate_from(tx_key_secret, x25519_pk, ml_kem_ek, output_index)?;
+    let e = encapsulate_from(kem_root, x25519_pk, ml_kem_ek, output_index)?;
     Ok((e.combined_ss, e.x25519_ct, e.ml_kem_ct))
 }
 

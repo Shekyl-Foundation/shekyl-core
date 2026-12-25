@@ -754,9 +754,9 @@ the public on-chain forms). This lands in the 2a-3 reshape regardless of the
 
 #### 3.7.4 C7 — key image: single computation site (source-verified)
 
-The `KeyImage` is computed **once at claim time** — `try_claim_output` →
-`OutputClaim.key_image`, via the `shekyl-crypto-pq` derivation (`KI = x·Hp(O)`,
-`ki_result.key_image` in `local_keys.rs` / `key_actor.rs` / `scan.rs`).
+The `KeyImage` is computed **once at claim time**, by the scanner, via the
+`shekyl-crypto-pq` derivation (`KI = x·Hp(O)`, `ki_result.key_image` in
+`shekyl-scanner`'s `scan.rs`).
 `KeyImage::from_canonical_bytes` is an explicitly **non-normalizing** wrapper
 ("caller's responsibility to ensure canonical"), so the canonicalization owner
 is the crypto-pq derivation, **not** the wrapper. `verify()` takes `key_images`
@@ -1470,12 +1470,12 @@ The concrete surface deltas, now that W and D are pinned:
 ### 3.11 Output order (R-24)
 
 Every transaction a wallet builds places its outputs in the order its
-transaction key derives, so no transaction says by its layout which
+transaction's seed derives, so no transaction says by its layout which
 output came back to the sender (ruling R-24, 2026-11-15; mission
 commitment 2). The order is `TxKey::output_order` (`shekyl-crypto-pq`
 `output_order.rs`): an unbiased Fisher–Yates shuffle over an HKDF-SHA-512
-stream of the key under `shekyl/tx-output-order-v1`, with pinned vectors
-(`docs/test_vectors/TX_OUTPUT_ORDER_V1.json`) and an independent oracle
+stream of the seed under `shekyl/tx-output-order-v2`, with pinned vectors
+(`docs/test_vectors/TX_OUTPUT_ORDER_V2.json`) and an independent oracle
 (`scripts/kat/tx_output_order_oracle.py`).
 
 - **One place orders outputs.** `shekyl_tx_builder::outputs::BuiltSpend::build`

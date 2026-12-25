@@ -15,8 +15,8 @@
 //! owners' tests drive it; nothing in production reaches it.
 
 use std::collections::{BTreeMap, VecDeque};
-use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
@@ -26,9 +26,9 @@ use shekyl_levin::{
     NewTransactions, PeerlistEntry, PortableMap, RequestHeaders, TimedSyncRequest,
     TimedSyncResponse,
 };
-use shekyl_link::{decode, whole, CellBody, Decoded, Flags, MessageHeader, MessageId};
+use shekyl_link::{decode, CellBody, Decoded, Flags, MessageHeader, MessageId, Outgoing};
 use shekyl_peer_policy::InboundCeiling;
-use shekyl_timing_engine::Tick;
+use shekyl_timing_engine::{Clock, ManualClock, OwnerHandle, Tick};
 use shekyl_transport_layer::{
     CloseCause, CloseKind, ConnectorId, DialEnd, DialFailure, Direction, NetworkAddress, OpenError,
     OpenSocket, Reached, Retry, SocketId, Sockets, StreamEnd,
@@ -37,6 +37,7 @@ use tokio::sync::mpsc;
 
 use crate::dial::{Channel, ConnectFuture, Dial};
 use crate::endpoint::Endpoint;
+use crate::layer::SessionLayer;
 use crate::Command;
 
 /// How long a test waits for anything before it fails.
@@ -132,10 +133,15 @@ impl Reassembly {
             };
             self.bytes.drain(..consumed);
             if let Some(key) = done {
-                let (message, payload) = self
+                let (message, mut payload) = self
                     .open
                     .remove(&key)
                     .ok_or_else(|| format!("{key:?} ended unopened"))?;
+                // A last cell is padded to the send length: what is past
+                // the declared length is not the message's.
+                if let Ok(declared) = usize::try_from(message.declared.get()) {
+                    payload.truncate(declared);
+                }
                 if usize::try_from(message.declared.get()).ok() != Some(payload.len()) {
                     return Err(format!("{key:?} is not its declared length"));
                 }
@@ -161,6 +167,11 @@ pub struct Wire {
     out: mpsc::UnboundedReceiver<Vec<u8>>,
     hold: Option<QueueHold>,
     writer: Option<JoinHandle<()>>,
+    /// How many more pieces the far side takes; `None` for all of them
+    /// ([`Self::stall`], [`Self::let_through`]).
+    credits: Arc<(Mutex<Option<usize>>, Condvar)>,
+    /// The session's queue, as its writer holds it.
+    queue: ByteQueue,
     reader: Reassembly,
     /// Each piece the session queued, by its length, in order: one push of
     /// the session is one entry.
@@ -203,15 +214,31 @@ impl Wire {
     /// Build both ends. With `drain`, a writer thread drains the session's
     /// queue to the wire, one push per piece; without it the queue fills.
     #[must_use]
-    pub fn open(id: SocketId, send_cap: usize, drain: bool) -> (Self, Session) {
-        let ends = StreamEnds::open(send_cap);
+    pub fn open(id: SocketId, drain: bool) -> (Self, Session) {
+        let ends = StreamEnds::open(crate::CONNECTOR_QUEUE);
         let (tx, out) = mpsc::unbounded_channel();
+        let credits = Arc::new((Mutex::new(None), Condvar::new()));
         let writer = drain.then(|| {
             let queue: ByteQueue = ends.writer_queue.clone();
+            let credits = Arc::clone(&credits);
             thread::spawn(move || {
-                while let Ok(bytes) = queue.pop_blocking() {
-                    queue.release(bytes.len());
-                    if let Err(_test_gone) = tx.send(bytes) {}
+                let flowing = || {
+                    let (credits, moved) = &*credits;
+                    let held = credits.lock().expect("the stall");
+                    let mut left = moved
+                        .wait_while(held, |left| *left == Some(0))
+                        .expect("the stall");
+                    if let Some(left) = left.as_mut() {
+                        *left -= 1;
+                    }
+                };
+                while let Ok(taken) = queue.pop_blocking() {
+                    // A stalled far side holds the piece it was given: the
+                    // writer is in the middle of its write, and the queue's
+                    // room is not given back.
+                    flowing();
+                    queue.release(&taken);
+                    if let Err(_test_gone) = tx.send(taken.bytes) {}
                 }
             })
         });
@@ -222,11 +249,61 @@ impl Wire {
                 out,
                 hold: Some(ends.hold),
                 writer,
+                credits,
+                queue: ends.writer_queue.clone(),
                 reader: Reassembly::default(),
                 pushes: Vec::new(),
             },
             ends.session,
         )
+    }
+
+    /// Whether the far side takes no bytes from here on. While it does
+    /// not, the piece the writer holds stays in the session's queue and
+    /// everything behind it stays in the session's scheduler.
+    ///
+    /// # Panics
+    /// The writer thread panicked.
+    pub fn stall(&self, stalled: bool) {
+        let (left, moved) = &*self.credits;
+        *left.lock().expect("the stall") = stalled.then_some(0);
+        moved.notify_all();
+    }
+
+    /// A stalled far side takes `pieces` more, then none: a link slower
+    /// than the session's pace, a piece at a time.
+    ///
+    /// # Panics
+    /// The writer thread panicked.
+    pub fn let_through(&self, pieces: usize) {
+        let (left, moved) = &*self.credits;
+        let mut left = left.lock().expect("the stall");
+        *left = Some(left.unwrap_or(0) + pieces);
+        drop(left);
+        moved.notify_all();
+    }
+
+    /// The far side's writer waits, or no longer waits, on this node's own
+    /// upload limiter, as a connector's writer says it does.
+    pub fn limit(&self, limited: bool) {
+        self.queue.set_limited(limited);
+    }
+
+    /// Every whole message in what the session has written so far,
+    /// without waiting.
+    ///
+    /// # Panics
+    /// The session wrote a cell a reader refuses.
+    pub fn read_now(&mut self) -> Vec<Heard> {
+        while let Ok(bytes) = self.out.try_recv() {
+            self.pushes.push(bytes.len());
+            self.reader.feed(&bytes);
+        }
+        let mut heard = Vec::new();
+        while let Some(message) = self.reader.next() {
+            heard.push(message);
+        }
+        heard
     }
 
     /// Push raw bytes toward the session, as a connector's reader would.
@@ -335,6 +412,7 @@ impl Drop for Wire {
     fn drop(&mut self) {
         drop(self.inject.take());
         drop(self.hold.take());
+        self.stall(false);
         if let Some(writer) = self.writer.take() {
             writer.join().expect("harness writer");
         }
@@ -357,7 +435,6 @@ pub struct Loopback {
     ceiling: InboundCeiling,
     answers: Mutex<VecDeque<Answer>>,
     dialed: mpsc::UnboundedSender<Wire>,
-    send_cap: usize,
 }
 
 impl Loopback {
@@ -367,7 +444,6 @@ impl Loopback {
     pub fn new(
         sockets: Sockets,
         ceiling: InboundCeiling,
-        send_cap: usize,
     ) -> (Arc<Self>, mpsc::UnboundedReceiver<Wire>) {
         let (dialed, wires) = mpsc::unbounded_channel();
         (
@@ -376,7 +452,6 @@ impl Loopback {
                 ceiling,
                 answers: Mutex::new(VecDeque::new()),
                 dialed,
-                send_cap,
             }),
             wires,
         )
@@ -393,9 +468,9 @@ impl Loopback {
     /// # Panics
     /// The admission table refused it.
     #[must_use]
-    pub fn accept(&self, endpoint: Endpoint, send_cap: usize, drain: bool) -> (Wire, Channel) {
+    pub fn accept(&self, endpoint: Endpoint, drain: bool) -> (Wire, Channel) {
         let open = admit(&self.sockets, &endpoint, Tick::new(0), self.ceiling).expect("admitted");
-        let (wire, session) = Wire::open(open.id(), send_cap, drain);
+        let (wire, session) = Wire::open(open.id(), drain);
         (
             wire,
             Channel {
@@ -427,7 +502,7 @@ impl Dial for Loopback {
                         cause,
                     )),
                     Ok(open) => {
-                        let (wire, session) = Wire::open(open.id(), self.send_cap, true);
+                        let (wire, session) = Wire::open(open.id(), true);
                         if let Err(_test_gone) = self.dialed.send(wire) {}
                         Ok(Channel {
                             open,
@@ -445,9 +520,67 @@ impl Dial for Loopback {
     fn stamp_stream_end(&self, _connector: ConnectorId, end: StreamEnd) -> DialFailure {
         match end {
             StreamEnd::PeerClosed => DialFailure::uncertain(Retry::Again, Reached::StreamOpened),
-            StreamEnd::IoError | StreamEnd::SendQueueFull => {
-                DialFailure::local(Retry::Again, Reached::StreamOpened)
+            StreamEnd::IoError => DialFailure::local(Retry::Again, Reached::StreamOpened),
+        }
+    }
+}
+
+/// Moves a hand clock to the instant the next paced cell is due, for as
+/// long as it lives.
+///
+/// A session paces its cells on the engine's clock. On a clock a test
+/// moves by hand, only a message's first cell would leave: the next is due
+/// an interval later, and that instant never comes. A rig whose sessions
+/// exchange more than one cell starts a driver: whenever a session holds a
+/// cell that waits only for its instant, the clock moves to that instant
+/// and the engine is woken. The clock moves by what the pace asks and no
+/// more, so a deadline the test steps to is still the test's to reach.
+///
+/// A test that reads the pace itself runs without one, and steps.
+pub struct PaceDriver {
+    stop: Arc<AtomicBool>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl PaceDriver {
+    /// How long the driver sleeps between looks.
+    const LOOK: Duration = Duration::from_micros(100);
+
+    /// Drive `clock` for `layer`'s sessions. `nudge` is an owner of the
+    /// engine that reads the clock: clearing it wakes the engine.
+    #[must_use]
+    pub fn start(
+        layer: SessionLayer<ManualClock>,
+        clock: ManualClock,
+        nudge: OwnerHandle<ManualClock>,
+    ) -> Self {
+        let stop = Arc::new(AtomicBool::new(false));
+        let stopped = Arc::clone(&stop);
+        let thread = thread::spawn(move || {
+            while !stopped.load(Ordering::Relaxed) {
+                if let Some(due) = layer.next_send_due() {
+                    if due > clock.now() {
+                        clock.advance_to(due);
+                        if nudge.clear().is_err() {
+                            return;
+                        }
+                    }
+                }
+                thread::sleep(Self::LOOK);
             }
+        });
+        Self {
+            stop,
+            thread: Some(thread),
+        }
+    }
+}
+
+impl Drop for PaceDriver {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(thread) = self.thread.take() {
+            let _joined = thread.join();
         }
     }
 }
@@ -499,8 +632,15 @@ pub fn notice(command: Command, payload: &[u8]) -> Vec<u8> {
 #[must_use]
 pub fn request(command: Command, payload: &[u8]) -> (u32, Vec<u8>) {
     let id = next_id();
-    let cells = whole(MessageId::new(id), false, command.link(), payload).expect("a message");
+    let cells = cells(id, false, command, payload);
     (id, cells)
+}
+
+/// The cells of one whole message, as a peer's scheduler cuts them.
+fn cells(id: u32, reply: bool, command: Command, payload: &[u8]) -> Vec<u8> {
+    Outgoing::new(MessageId::new(id), reply, command.link(), payload.into())
+        .expect("a message")
+        .cells()
 }
 
 /// The far side's reply of `command` to the session's request `id`, whole.
@@ -509,7 +649,7 @@ pub fn request(command: Command, payload: &[u8]) -> (u32, Vec<u8>) {
 /// The payload is longer than a message declares.
 #[must_use]
 pub fn reply(id: u32, command: Command, payload: &[u8]) -> Vec<u8> {
-    whole(MessageId::new(id), true, command.link(), payload).expect("a message")
+    cells(id, true, command, payload)
 }
 
 /// A peer's 1001 request.

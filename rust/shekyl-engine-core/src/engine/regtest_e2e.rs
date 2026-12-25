@@ -112,14 +112,24 @@ const ARMED_ROW_ANNOUNCEMENT: &str = "development lever set: dev-rpc=true";
 /// on the deleting path `Drop` removes the datadir (log included) as a panic
 /// unwinds, so a "see the log file" pointer would name a deleted file.
 fn log_tail(log_path: &std::path::Path) -> String {
+    log_tail_where(log_path, |_| true)
+}
+
+/// [`log_tail`] of the lines `keep` takes: a wait that polls the daemon
+/// leaves out its own requests, which would otherwise be the whole tail.
+fn log_tail_where(log_path: &std::path::Path, keep: impl Fn(&str) -> bool) -> String {
     std::fs::read_to_string(log_path)
         .map(|s| {
-            let lines: Vec<&str> = s.lines().collect();
+            let lines: Vec<&str> = s.lines().filter(|line| keep(line)).collect();
             let start = lines.len().saturating_sub(40);
             lines[start..].join("\n")
         })
         .unwrap_or_else(|e| format!("(log unreadable: {e})"))
 }
+
+/// How the daemon logs a `daemon_status` call, the read
+/// [`RegtestDaemon::tx_pool_size`] makes.
+const STATUS_REQUEST_LINE: &str = "rpc request: daemon_status";
 
 /// The wait after each block while a drawn block's read window is open
 /// (`RegtestDaemon::watch_draws`), at block target `daa_target_seconds`.
@@ -664,6 +674,28 @@ impl RegtestSpawn {
 /// How long an offline daemon's posted job may take to list its shown pool:
 /// the relay fluffs at once, and the follower rebuilds on the wake.
 const SHOWN_POOL_LIMIT: Duration = Duration::from_secs(30);
+
+/// How long the pool may take to reach what the chain's new tip gives it
+/// ([`RegtestDaemon::pool_reaches`]).
+///
+/// It stands in for the tip follower's reconcile, which no RPC waits for.
+/// `dev_block_generate` answers when the connector's tip reaches the
+/// target, and `dev_chain_pop` when the popped bodies have been offered to
+/// the pool's owner. The follower reconciles the pool after the commit: a
+/// mined entry leaves at that reconcile, and a popped body the owner parked
+/// (the chain could not be read for it, or the tip moved under it) is
+/// judged at it. So the count either lever's answer is followed by is not
+/// yet the tip's, and a single read of it asserts more than the lever
+/// promises.
+///
+/// Seen 2026-11-16 on a loaded build VM: a block carried a spend and the
+/// pool still held it a second later. Seen 2026-12-24 on a hosted runner:
+/// the pool held nothing at a pop's answer (the daemon's log did not
+/// survive, so which park it was is not known).
+const POOL_AFTER_TIP_LIMIT: Duration = Duration::from_secs(30);
+
+/// The pause between two reads of the pool inside [`POOL_AFTER_TIP_LIMIT`].
+const POOL_AFTER_TIP_PACE: Duration = Duration::from_millis(100);
 
 /// The miner's wait on the Tor mesh ([`RegtestDaemon::start_tor_mesh`]): an
 /// acceptance threshold, not a latency bound (Rick, 2026-11-22: the mesh is
@@ -1584,6 +1616,40 @@ impl RegtestDaemon {
             .expect("two pool counts fit a u64")
     }
 
+    /// Read the pool until it holds `want` transactions, within
+    /// [`POOL_AFTER_TIP_LIMIT`]: the one way a test reads the pool after
+    /// `dev_block_generate` or `dev_chain_pop`. `moved` says what the tip's
+    /// move must do to the pool.
+    ///
+    /// `Some(first)` when the first read was another count, `first`, and
+    /// the pool reached `want` at a later read; `None` when the first read
+    /// was `want`.
+    ///
+    /// # Panics
+    ///
+    /// When the limit passes with another count, with the daemon's log
+    /// tail less this wait's own reads: a transaction that never arrives,
+    /// or never leaves, is the daemon's fault, and its log is the evidence.
+    pub(super) async fn pool_reaches(&self, want: u64, moved: &str) -> Option<u64> {
+        let asked = Instant::now();
+        let mut first_other = None;
+        loop {
+            let size = self.tx_pool_size().await;
+            if size == want {
+                return first_other;
+            }
+            first_other.get_or_insert(size);
+            assert!(
+                asked.elapsed() < POOL_AFTER_TIP_LIMIT,
+                "{moved}: the pool holds {size} transaction(s), not {want}, {} s after the \
+                 lever answered; daemon log tail:\n{}",
+                POOL_AFTER_TIP_LIMIT.as_secs(),
+                self.log_tail_without_status_reads()
+            );
+            tokio::time::sleep(POOL_AFTER_TIP_PACE).await;
+        }
+    }
+
     /// The `(median, block-weight limit)` in force for the next block, as
     /// `daemon_status` reports them.
     pub(super) async fn weight_limit(&self) -> (u64, u64) {
@@ -1703,6 +1769,15 @@ impl RegtestDaemon {
     /// which kills the daemon and removes the datadir, log included.
     pub(super) fn log_tail(&self) -> String {
         log_tail(&self.data_dir.join("daemon.log"))
+    }
+
+    /// [`Self::log_tail`] without the `daemon_status` requests: what a wait
+    /// on the pool inlines, since its own reads, one each
+    /// [`POOL_AFTER_TIP_PACE`], would fill the tail.
+    pub(super) fn log_tail_without_status_reads(&self) -> String {
+        log_tail_where(&self.data_dir.join("daemon.log"), |line| {
+            !line.ends_with(STATUS_REQUEST_LINE)
+        })
     }
 
     /// Panic with the daemon log inlined. Call on a submit/dispatch
@@ -2307,22 +2382,11 @@ async fn assert_tx_confirmed(daemon: &RegtestDaemon, txid: TxHash) -> u64 {
          connected at height {after}; that block carries {carried:?}"
     );
 
-    // `dev_block_generate` answers when the connector's tip reaches the
-    // target; the tip follower reconciles the pool after that commit, so
-    // the pool is read until it drains, within a bound.
-    let reconciled = Instant::now() + Duration::from_secs(30);
-    loop {
-        let size = daemon.tx_pool_size().await;
-        if size == 0 {
-            break;
-        }
-        assert!(
-            Instant::now() < reconciled,
-            "the mined spend must leave the pool: {size} transaction(s) still there 30 s \
-             after its block connected"
-        );
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
+    // The mined spend leaves the pool at the reconcile that follows its
+    // block's commit, not at `dev_block_generate`'s answer.
+    daemon
+        .pool_reaches(0, "the mined spend must leave the pool")
+        .await;
 
     eprintln!("spend confirmed in the block that connected at height {after}");
     after
@@ -3305,11 +3369,20 @@ async fn e2e_fcmp_spend_reorg_restores_pool_and_fee() {
         height_before,
         "popping the spend's block must return the chain to the pre-mine height"
     );
-    assert_eq!(
-        daemon.tx_pool_size().await,
-        1,
-        "a tx-conserving pop must return the spend to the pool"
-    );
+    // `dev_chain_pop` answers when the spend has been offered to the pool's
+    // owner, which may park it for the reconcile that follows. The end
+    // state is what a tx-conserving pop owes; a spend that was not there at
+    // the answer is said, with the daemon's log, where the reason is.
+    if let Some(first) = daemon
+        .pool_reaches(1, "a tx-conserving pop must return the spend to the pool")
+        .await
+    {
+        eprintln!(
+            "the pool held {first} transaction(s) at the pop's answer and the spend at a \
+             later read; daemon log tail:\n{}",
+            daemon.log_tail_without_status_reads()
+        );
+    }
     assert_eq!(
         daemon.key_image_statuses(&key_images).await,
         vec![Spent::Txpool; key_images.len()],
@@ -9085,6 +9158,9 @@ async fn peer_words_answer_through_shekyl_cli() {
 
 #[path = "regtest_e2e_bench_source.rs"]
 mod bench_source;
+
+#[path = "regtest_e2e_exit_drain.rs"]
+mod exit_drain;
 
 #[path = "regtest_e2e_flood.rs"]
 mod flood;

@@ -23,6 +23,7 @@ mod fee_horizon;
 mod fee_ladder;
 mod fee_model;
 mod fee_signal;
+mod goal6;
 mod growth_gate;
 mod growth_trace;
 mod honest_step;
@@ -69,6 +70,12 @@ use std::io::Write;
 /// Human-readable progress and summaries go to **stderr** via `eprintln!`.
 /// This lets callers do `cargo run -p shekyl-economics-sim > results.json`
 /// while still seeing progress on the terminal.
+///
+/// `--goal6` reads one full history. Select it with `--scenario=NAME`
+/// (baseline by default). `--miner-net` tests the alternative template.
+/// Keep yearly pricing with `--placement=off`, or restrict placement
+/// with repeatable `--placement-year=YEAR` and `--placement-role=ROLE`.
+/// The long run is manual only.
 ///
 /// `--gate7` runs the gate-7 locked-supply re-pricing set
 /// (`STAKER_ARCHIVAL_SIM.md` §Iteration-5 scope) for the staking simulator to price.
@@ -132,6 +139,11 @@ const NAMED_RUNS: &[&str] = &[
     "--secret-draw-production",
     "--draw-capacity",
     "--gate7",
+    "--goal6",
+    "--placement",
+    "--placement-year",
+    "--placement-role",
+    "--miner-net",
     "--seed-spread",
     "--control-flat-fee",
     "--control-steady-traffic",
@@ -148,7 +160,11 @@ fn sole_run_conflict<'a>(
     own: &str,
     args: impl IntoIterator<Item = &'a str>,
 ) -> Option<&'static str> {
-    let args: Vec<&str> = args.into_iter().collect();
+    // A modifier with an inline value conflicts by option name.
+    let args: Vec<&str> = args
+        .into_iter()
+        .map(|arg| arg.split_once('=').map_or(arg, |(key, _)| key))
+        .collect();
     if !args.contains(&own) {
         return None;
     }
@@ -220,6 +236,31 @@ fn main() {
     // four runs (both zones, on standard traffic and on steady), so it
     // takes no other mode, no control flag and no spread.
     let argv: Vec<String> = std::env::args().skip(1).collect();
+    if argv.iter().any(|arg| arg == "--goal6") {
+        let (params, scenario, placement) =
+            goal6::select(params, &argv).unwrap_or_else(|reason| refuse(&reason));
+        let (report, timing) = goal6::run(
+            &params,
+            &scenario,
+            goal6::BudgetTargets::default(),
+            placement,
+        )
+        .unwrap_or_else(|reason| refuse(&reason));
+        eprintln!("--goal6 {timing}");
+        let mut out = std::io::stdout().lock();
+        serde_json::to_writer(&mut out, &report).expect("write Goal 6 readings");
+        writeln!(out).expect("write failed");
+        return;
+    }
+    if argv.iter().any(|arg| arg.starts_with("--placement")) {
+        refuse("placement options require --goal6");
+    }
+    if argv
+        .iter()
+        .any(|arg| arg.starts_with("--scenario=") || arg == "--miner-net")
+    {
+        refuse("--scenario=NAME and --miner-net require --goal6");
+    }
     if argv.iter().any(|arg| arg == "--draw-capacity") {
         let report = draw_capacity::report(&params, &argv).unwrap_or_else(|reason| refuse(reason));
         println!("{report}");
@@ -690,6 +731,19 @@ mod tests {
     }
 
     #[test]
+    fn placement_values_conflict_with_standalone_runs() {
+        for mode in ["--growth-trace", "--economies", "--economies-slice"] {
+            for (arg, name) in [
+                ("--placement=off", "--placement"),
+                ("--placement-year=30", "--placement-year"),
+                ("--placement-role=claim-capacity", "--placement-role"),
+            ] {
+                assert_eq!(sole_run_conflict(mode, [mode, arg]), Some(name));
+            }
+        }
+    }
+
+    #[test]
     fn growth_trace_runs_alone() {
         assert_eq!(growth_trace_conflict(["shekyl-economics-sim"]), None);
         assert_eq!(growth_trace_conflict(["--growth-trace"]), None);
@@ -717,6 +771,11 @@ mod tests {
                 "--secret-draw-production",
                 "--draw-capacity",
                 "--gate7",
+                "--goal6",
+                "--placement",
+                "--placement-year",
+                "--placement-role",
+                "--miner-net",
                 "--seed-spread",
                 "--control-flat-fee",
                 "--control-steady-traffic",

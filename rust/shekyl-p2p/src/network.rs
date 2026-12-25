@@ -491,7 +491,7 @@ impl Network {
                     gap_within: Some(spans.clearnet_gap_within),
                     tally: Arc::clone(&tally),
                     on_cause: Arc::clone(&inner.connectors.on_cause),
-                    send_queue_bytes: spans.send_queue_bytes,
+                    send_queue: shekyl_p2p_session::CONNECTOR_QUEUE,
                     admitted: Arc::clone(&publish),
                     linger: linger.clone(),
                     backoff: ACCEPT_BACKOFF,
@@ -569,7 +569,7 @@ impl Network {
             ceiling: move || ceiling,
             gap_within: spans.tor_gap_within,
             on_cause: Arc::clone(&inner.connectors.on_cause),
-            send_queue_bytes: spans.send_queue_bytes,
+            send_queue: shekyl_p2p_session::CONNECTOR_QUEUE,
             admitted,
             backoff: ACCEPT_BACKOFF,
         };

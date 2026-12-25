@@ -10,14 +10,14 @@
 //!
 //! * Real-impl methods get round-trip tests against
 //!   `shekyl_crypto_pq::output::construct_output`-produced inputs
-//!   (constructed sender-side, claimed receiver-side via
-//!   `try_claim_output`).
+//!   (constructed sender-side, their spend secrets derived
+//!   receiver-side and signed with).
 //! * Stub-bearing methods get one-each test verifying the named
 //!   `KeyEngineError` variant is returned.
-//! * The deterministic-handle property (same `(view_secret,
-//!   tx_hash, output_index)` → same `OutputHandle`) is verified
-//!   by re-claiming the same input and observing the handle stays
-//!   stable.
+//! * The output-handle properties (one wallet, one position, the
+//!   same handle each time asked) are pinned beside the key owner's
+//!   handle message, in `key_actor.rs`; whose output it is, in
+//!   `shekyl-scanner`'s `solo_receive_tests.rs`.
 //!
 //! Wired as a `#[path]` child of `engine/local_keys.rs`, so `use super::*`
 //! and `super::` paths resolve into the workflow module and private items
@@ -27,8 +27,9 @@
 //!
 
 use super::*;
-use shekyl_crypto_pq::output::construct_output;
+use shekyl_crypto_pq::output::{construct_output, scan_output_recover};
 use shekyl_types::{BlockHash, PrefixHash};
+use shekyl_units::AtomicUnits;
 
 /// Standard test seed; every test uses this unless it specifically
 /// exercises seed-divergence behavior.
@@ -38,77 +39,6 @@ const TEST_SEED: [u8; 32] = [7u8; 32];
 /// call. The actual value doesn't matter for receiver-side
 /// recovery — the recipient only sees the resulting ciphertext.
 const TEST_TX_KEY_SECRET: [u8; 32] = [11u8; 32];
-
-/// First claim index past the primary. V3.0 claims only index 0
-/// (`PRIMARY_CLAIM_INDEX_LE` in `shekyl_crypto_pq::output_claim`).
-const NON_PRIMARY_CLAIM_INDEX: u32 = 1;
-
-/// Spend-public bytes for an output paid to `D + m_i·G`.
-///
-/// `m_i` is `output_spend_offset_scalar`. The point is computed from this
-/// wallet's keys for the one test that pays to a non-primary index.
-/// `LocalKeys` does not store it.
-fn spend_pk_at_claim_index(keys: &LocalKeys, index: u32) -> [u8; 32] {
-    use curve25519_dalek::constants::ED25519_BASEPOINT_TABLE;
-    use curve25519_dalek::edwards::CompressedEdwardsY;
-    use shekyl_crypto_pq::output_claim::output_spend_offset_scalar;
-
-    let view_scalar = Zeroizing::new(Scalar::from_bytes_mod_order(
-        *keys.keys.view_sk.as_canonical_bytes(),
-    ));
-    let spend_public = CompressedEdwardsY(*keys.keys.spend_pk.as_canonical_bytes())
-        .decompress()
-        .expect("spend_pk from account_from_seed decompresses");
-    let offset = output_spend_offset_scalar(&view_scalar, &index.to_le_bytes());
-    (spend_public + (&offset * ED25519_BASEPOINT_TABLE))
-        .compress()
-        .to_bytes()
-}
-
-/// Build a synthetic on-chain output paid to the wallet's primary
-/// address, packaged as the `OutputDetectionInput` shape the trait
-/// surface consumes.
-///
-/// Returns `(input, expected_amount)` so tests can compare the
-/// recovered amount.
-fn build_paid_to_self(
-    keys: &LocalKeys,
-    output_index: u64,
-    amount: u64,
-    tx_hash: [u8; 32],
-) -> (OutputDetectionInput, u64) {
-    use crate::engine::traits::key::ViewTag;
-    use shekyl_crypto_pq::kem::HybridCiphertext;
-
-    let constructed = construct_output(
-        shekyl_crypto_pq::TxKey::seeded(TEST_TX_KEY_SECRET)
-            .output_positions(usize::try_from(output_index).unwrap() + 1)
-            .at(output_index)
-            .unwrap(),
-        &keys.keys.x25519_pk,
-        &keys.keys.ml_kem_ek,
-        keys.keys.spend_pk.as_canonical_bytes(),
-        amount,
-    )
-    .expect("construct_output succeeds for self-paid synthetic output");
-
-    let input = OutputDetectionInput {
-        ciphertext: HybridCiphertext {
-            x25519: constructed.kem_ciphertext_x25519,
-            ml_kem: constructed.kem_ciphertext_ml_kem.clone(),
-        },
-        output_key: constructed.output_key,
-        commitment: constructed.commitment,
-        view_tag: ViewTag([constructed.view_tag_prefilter]),
-        enc_amount: constructed.enc_amount_bytes(),
-        amount_tag_on_chain: constructed.amount_tag(),
-        enc_label: constructed.enc_label_bytes(),
-        label_tag_on_chain: constructed.label_tag(),
-        output_index,
-        tx_hash: shekyl_types::TxHash::from_bytes(tx_hash),
-    };
-    (input, amount)
-}
 
 // ─────────────────────────────────────────────────────────────────
 // M3c-via-C inline test fixtures
@@ -181,8 +111,8 @@ fn make_recipient_output_info(
 
 /// Compute the Ed25519 key image `L = I * x` for the verifier's
 /// public input. Mirrors `shekyl_crypto_pq::output::compute_output_key_image`
-/// without going through `OutputClaim` so the test can assemble
-/// the verifier inputs directly from the engine bundle.
+/// so the test can assemble the verifier inputs directly from the
+/// engine bundle.
 fn compute_test_key_image(output_key: [u8; 32], spend_key_x: [u8; 32]) -> [u8; 32] {
     let i_point = shekyl_curve_generators::biased_hash_to_point(output_key);
     let x_scalar =
@@ -205,126 +135,7 @@ fn account_public_address_returns_cached_material() {
     assert_eq!(addr.pqc_public_key, addr2.pqc_public_key);
 }
 
-#[tokio::test]
-async fn try_claim_output_happy_path_for_primary_address() {
-    let keys = LocalKeys::from_test_seed(TEST_SEED);
-    let (input, expected_amount) = build_paid_to_self(&keys, 0, 12345, [3u8; 32]);
-
-    let result = keys
-        .try_claim_output(&input)
-        .await
-        .expect("real impl returns Ok on a self-paid output");
-
-    match result {
-        OutputClaimResult::Mine(claim) => {
-            assert_eq!(
-                claim.amount_atomic_units,
-                AtomicUnits::from_raw(expected_amount)
-            );
-            assert_ne!(claim.key_image.as_bytes(), &[0u8; 32]);
-        }
-        _ => panic!("OutputClaimResult::Mine expected for self-paid output"),
-    }
-}
-
-#[tokio::test]
-async fn try_claim_output_handle_is_deterministic() {
-    let keys = LocalKeys::from_test_seed(TEST_SEED);
-    let (input, _) = build_paid_to_self(&keys, 0, 12345, [3u8; 32]);
-
-    let handle_1 = match keys.try_claim_output(&input).await.unwrap() {
-        OutputClaimResult::Mine(c) => c.handle,
-        _ => unreachable!(),
-    };
-    let handle_2 = match keys.try_claim_output(&input).await.unwrap() {
-        OutputClaimResult::Mine(c) => c.handle,
-        _ => unreachable!(),
-    };
-    assert_eq!(
-        handle_1, handle_2,
-        "deterministic-handle pathway: same input must produce same handle"
-    );
-}
-
-#[tokio::test]
-async fn try_claim_output_different_tx_hash_yields_different_handle() {
-    // The handle is keyed on (view_secret, tx_hash, output_index);
-    // varying tx_hash must vary the handle.
-    let keys = LocalKeys::from_test_seed(TEST_SEED);
-    let (input_a, _) = build_paid_to_self(&keys, 0, 12345, [1u8; 32]);
-    let (input_b, _) = build_paid_to_self(&keys, 0, 12345, [2u8; 32]);
-
-    let handle_a = match keys.try_claim_output(&input_a).await.unwrap() {
-        OutputClaimResult::Mine(c) => c.handle,
-        _ => unreachable!(),
-    };
-    let handle_b = match keys.try_claim_output(&input_b).await.unwrap() {
-        OutputClaimResult::Mine(c) => c.handle,
-        _ => unreachable!(),
-    };
-    assert_ne!(handle_a, handle_b);
-}
-
-#[tokio::test]
-async fn try_claim_output_for_other_wallet_returns_not_mine() {
-    // Build a `LocalKeys` from one seed; receive a payment built
-    // for a wallet derived from a different seed. The view-tag
-    // pre-filter rejects the output cheaply; trait surface
-    // surfaces as `NotMine`.
-    let receiver_keys = LocalKeys::from_test_seed(TEST_SEED);
-    let other_keys = LocalKeys::from_test_seed([99u8; 32]);
-
-    let (input_for_other, _) = build_paid_to_self(&other_keys, 0, 12345, [3u8; 32]);
-
-    let result = receiver_keys
-        .try_claim_output(&input_for_other)
-        .await
-        .unwrap();
-    assert!(matches!(result, OutputClaimResult::NotMine));
-}
-
-#[tokio::test]
-async fn try_claim_output_for_derived_spend_point_returns_not_mine() {
-    // FA-2: outputs paid to `D + m_i*G` for `i ≠ 0` (not bare `D`)
-    // surface as `NotMine` — V3.0 claims only the primary address.
-    let keys = LocalKeys::from_test_seed(TEST_SEED);
-    let derived_spend_pk = spend_pk_at_claim_index(&keys, NON_PRIMARY_CLAIM_INDEX);
-
-    let constructed = construct_output(
-        shekyl_crypto_pq::TxKey::seeded(TEST_TX_KEY_SECRET)
-            .output_positions(1)
-            .at(0)
-            .unwrap(),
-        &keys.keys.x25519_pk,
-        &keys.keys.ml_kem_ek,
-        &derived_spend_pk,
-        999,
-    )
-    .expect("construct_output succeeds against derived spend pk");
-
-    use crate::engine::traits::key::ViewTag;
-    use shekyl_crypto_pq::kem::HybridCiphertext;
-    let input = OutputDetectionInput {
-        ciphertext: HybridCiphertext {
-            x25519: constructed.kem_ciphertext_x25519,
-            ml_kem: constructed.kem_ciphertext_ml_kem.clone(),
-        },
-        output_key: constructed.output_key,
-        commitment: constructed.commitment,
-        view_tag: ViewTag([constructed.view_tag_prefilter]),
-        enc_amount: constructed.enc_amount_bytes(),
-        amount_tag_on_chain: constructed.amount_tag(),
-        enc_label: constructed.enc_label_bytes(),
-        label_tag_on_chain: constructed.label_tag(),
-        output_index: 0,
-        tx_hash: shekyl_types::TxHash::from_bytes([0u8; 32]),
-    };
-
-    let result = keys.try_claim_output(&input).await.unwrap();
-    assert!(matches!(result, OutputClaimResult::NotMine));
-}
-
-/// Smoke test for `derive_primary_source_secrets_bundle` (M3b D1 Layer 2):
+/// Smoke test for `source_secrets_bundle` (M3b D1 Layer 2):
 /// against a `construct_output`-produced ciphertext, the method
 /// returns `Ok(bundle)` with the expected combined-secret length
 /// and is deterministic across repeated calls.
@@ -335,7 +146,7 @@ async fn try_claim_output_for_derived_spend_point_returns_not_mine() {
 /// failures localize to derivation drift rather than method
 /// plumbing.
 #[test]
-fn derive_primary_source_secrets_bundle_returns_deterministic_bundle() {
+fn source_secrets_bundle_returns_deterministic_bundle() {
     use shekyl_crypto_pq::kem::HybridCiphertext;
 
     let keys = LocalKeys::from_test_seed(TEST_SEED);
@@ -357,10 +168,12 @@ fn derive_primary_source_secrets_bundle_returns_deterministic_bundle() {
     };
 
     let bundle_a = keys
-        .derive_primary_source_secrets_bundle(&ciphertext, output_index)
-        .expect("derive_primary_source_secrets_bundle succeeds for self-paid synthetic output");
+        .signer_secrets()
+        .source_secrets_bundle(&ciphertext, output_index)
+        .expect("source_secrets_bundle succeeds for self-paid synthetic output");
     let bundle_b = keys
-        .derive_primary_source_secrets_bundle(&ciphertext, output_index)
+        .signer_secrets()
+        .source_secrets_bundle(&ciphertext, output_index)
         .expect("repeat derivation also succeeds");
 
     assert_eq!(bundle_a.combined_ss.len(), 64);
@@ -371,13 +184,13 @@ fn derive_primary_source_secrets_bundle_returns_deterministic_bundle() {
     assert_eq!(*bundle_a.combined_ss, *bundle_b.combined_ss);
 }
 
-/// `derive_primary_source_secrets_bundle` rejects a corrupted source
+/// `source_secrets_bundle` rejects a corrupted source
 /// ciphertext via [`KeyEngineError::SourceCiphertextDecapsulationFailed`].
 /// Tampering the X25519 component to a low-order point
 /// (`u = 0` is the canonical low-order example) drives the
 /// Layer-1 [`recover_combined_ss`] rejection path.
 #[test]
-fn derive_primary_source_secrets_bundle_rejects_low_order_x25519_component() {
+fn source_secrets_bundle_rejects_low_order_x25519_component() {
     use shekyl_crypto_pq::kem::HybridCiphertext;
 
     let keys = LocalKeys::from_test_seed(TEST_SEED);
@@ -398,7 +211,8 @@ fn derive_primary_source_secrets_bundle_rejects_low_order_x25519_component() {
     };
 
     let err = keys
-        .derive_primary_source_secrets_bundle(&tampered, 0)
+        .signer_secrets()
+        .source_secrets_bundle(&tampered, 0)
         .expect_err("low-order X25519 component must be rejected");
     assert!(matches!(
         err,
@@ -407,14 +221,14 @@ fn derive_primary_source_secrets_bundle_rejects_low_order_x25519_component() {
 }
 
 /// Byte-identical-derivation property test (M3b D5) — pins the
-/// engine-side composition `LocalKeys::derive_primary_source_secrets_bundle`
+/// engine-side composition `SignerSecrets::source_secrets_bundle`
 /// against the legacy scanner-side derivation chain that
 /// `shekyl_crypto_pq::output::scan_output_recover` realizes.
 ///
 /// # Property
 ///
 /// For every `(output_index, tx_hash)` pair, the bundle returned by
-/// `LocalKeys::derive_primary_source_secrets_bundle`
+/// `SignerSecrets::source_secrets_bundle`
 /// — which composes [`recover_combined_ss`],
 /// [`derive_output_secrets`], and the subaddress / spend-secret
 /// arithmetic — must be byte-identical to a bundle composed by
@@ -461,7 +275,7 @@ fn derive_primary_source_secrets_bundle_rejects_low_order_x25519_component() {
 /// [`SourceSecretsBundle`]: super::traits::key::SourceSecretsBundle
 /// [`KeyEngineError`]: super::error::KeyEngineError
 #[test]
-fn derive_primary_source_secrets_bundle_byte_identical_against_legacy_chain() {
+fn source_secrets_bundle_byte_identical_against_legacy_chain() {
     use shekyl_crypto_pq::kem::HybridCiphertext;
     use shekyl_crypto_pq::output::scan_output_recover;
 
@@ -532,8 +346,9 @@ fn derive_primary_source_secrets_bundle_byte_identical_against_legacy_chain() {
 
         // New chain: engine-side composition.
         let new_bundle = keys
-            .derive_primary_source_secrets_bundle(&ciphertext, output_index)
-            .expect("derive_primary_source_secrets_bundle succeeds against own ciphertext");
+            .signer_secrets()
+            .source_secrets_bundle(&ciphertext, output_index)
+            .expect("source_secrets_bundle succeeds against own ciphertext");
 
         let context = format!(
             "output_index={output_index}, tx_hash[0]={:#04x}",
@@ -639,7 +454,7 @@ fn derive_primary_source_secrets_bundle_byte_identical_against_legacy_chain() {
 ///
 /// # Relationship to M3b D5
 ///
-/// `derive_primary_source_secrets_bundle_byte_identical_against_legacy_chain`
+/// `source_secrets_bundle_byte_identical_against_legacy_chain`
 /// (M3b D5) and this test pin complementary properties at
 /// adjacent layers — this is intentional layered coverage, not
 /// redundant or asymmetric coverage.
@@ -709,7 +524,7 @@ fn derive_primary_source_secrets_bundle_byte_identical_against_legacy_chain() {
 /// 2. Recovers each output via `scan_output_recover` and composes
 ///    a hand-derived legacy bundle for the parallel-path call.
 /// 3. Derives the engine bundle via
-///    [`derive_primary_source_secrets_bundle`].
+///    [`source_secrets_bundle`].
 /// 4. Builds a single-leaf-chunk Selene tree at `tree_depth = 1`
 ///    containing all `n_in` entries (each engine SpendInput
 ///    references the same chunk, with its own
@@ -742,7 +557,7 @@ fn derive_primary_source_secrets_bundle_byte_identical_against_legacy_chain() {
 /// # Why the test lives here, not in `tests/`
 ///
 /// Same reason as
-/// [`derive_primary_source_secrets_bundle_byte_identical_against_legacy_chain`]:
+/// [`source_secrets_bundle_byte_identical_against_legacy_chain`]:
 /// [`LocalKeys`], [`SourceSecretsBundle`], and the
 /// `Zeroizing<...>` field accessors are `pub(crate)` per the M3a
 /// Round 4a visibility lock. Integration tests run as external
@@ -752,7 +567,7 @@ fn derive_primary_source_secrets_bundle_byte_identical_against_legacy_chain() {
 /// co-locates the re-location of this test with the M3b D5
 /// re-location at the "`KeyEngine` widens to `pub`" trigger.
 ///
-/// [`derive_primary_source_secrets_bundle`]: LocalKeys::derive_primary_source_secrets_bundle
+/// [`source_secrets_bundle`]: SignerSecrets::source_secrets_bundle
 /// [`KeyEngine`]: super::traits::key::KeyEngine
 /// [`KeyEngineError::SignTransactionTraitSurfaceIncomplete`]: super::error::KeyEngineError::SignTransactionTraitSurfaceIncomplete
 /// [`LocalKeys`]: super::local_keys::LocalKeys
@@ -817,7 +632,7 @@ fn engine_derived_bundle_signs_through_tx_builder_end_to_end() {
 
             // Legacy chain (parallel): scan_output_recover →
             // hand-composed (ho + b + m_i). Same recipe as
-            // `derive_primary_source_secrets_bundle_byte_identical_against_legacy_chain`.
+            // `source_secrets_bundle_byte_identical_against_legacy_chain`.
             let recovered = scan_output_recover(
                 keys.keys.view_sk.as_canonical_bytes(),
                 keys.keys.ml_kem_dk.as_canonical_bytes(),
@@ -845,8 +660,9 @@ fn engine_derived_bundle_signs_through_tx_builder_end_to_end() {
 
             // Engine chain.
             let engine_bundle = keys
-                .derive_primary_source_secrets_bundle(&ciphertext, output_index)
-                .expect("engine derive_primary_source_secrets_bundle must succeed");
+                .signer_secrets()
+                .source_secrets_bundle(&ciphertext, output_index)
+                .expect("engine source_secrets_bundle must succeed");
 
             // Self-check: re-assert M3b D5 byte-identity at
             // the bundle layer so a regression here is
@@ -1258,8 +1074,9 @@ fn join_market_bond_post_signs_and_verifies_through_prover() {
         ml_kem: constructed.kem_ciphertext_ml_kem.clone(),
     };
     let bundle = keys
-        .derive_primary_source_secrets_bundle(&ciphertext, input_index)
-        .expect("engine derive_primary_source_secrets_bundle must succeed");
+        .signer_secrets()
+        .source_secrets_bundle(&ciphertext, input_index)
+        .expect("engine source_secrets_bundle must succeed");
 
     let h_pqc = leaf_scalar_of(&constructed);
     let leaf_chunk = vec![LeafSlot {
@@ -1490,7 +1307,7 @@ fn join_market_bond_post_signs_and_verifies_through_prover() {
 /// and the decap key. This is the IND-CCA2 property that prevents
 /// an attacker from distinguishing "wrong wallet" from "tampered
 /// ciphertext" via timing / error-channel oracles.
-/// `derive_primary_source_secrets_bundle` consequently succeeds even
+/// `source_secrets_bundle` consequently succeeds even
 /// against a ciphertext encapsulated to a different wallet — but
 /// the resulting bundle is junk (the combined_ss is the dummy
 /// secret; the spend_key_x / _y / commitment_mask cascade off
@@ -1498,7 +1315,7 @@ fn join_market_bond_post_signs_and_verifies_through_prover() {
 /// differs byte-for-byte from the legitimate bundle," not "the
 /// function refuses."
 #[test]
-fn derive_primary_source_secrets_bundle_diverges_across_distinct_seeds() {
+fn source_secrets_bundle_diverges_across_distinct_seeds() {
     use shekyl_crypto_pq::kem::HybridCiphertext;
 
     let keys_a = LocalKeys::from_test_seed(TEST_SEED);
@@ -1521,13 +1338,15 @@ fn derive_primary_source_secrets_bundle_diverges_across_distinct_seeds() {
     };
 
     let bundle_a = keys_a
-        .derive_primary_source_secrets_bundle(&ciphertext_for_a, 5)
+        .signer_secrets()
+        .source_secrets_bundle(&ciphertext_for_a, 5)
         .expect("wallet_a recovers its own ciphertext");
 
     // wallet_b's re-decap engages ML-KEM-768 implicit rejection;
     // the call succeeds but yields a junk bundle.
     let bundle_b = keys_b
-        .derive_primary_source_secrets_bundle(&ciphertext_for_a, 5)
+        .signer_secrets()
+        .source_secrets_bundle(&ciphertext_for_a, 5)
         .expect("ML-KEM-768 implicit rejection — succeeds with junk bundle");
 
     // Junk vs legitimate: the secret-bearing fields must differ.
@@ -1582,6 +1401,7 @@ async fn sign_transaction_rejects_empty_inputs() {
             fee_no_change: 0,
             fee_with_change: Some(0),
         },
+        signer: crate::engine::key_actor::key_set::KeySet::Principal,
     };
     let err = keys
         .sign_transaction(tx)

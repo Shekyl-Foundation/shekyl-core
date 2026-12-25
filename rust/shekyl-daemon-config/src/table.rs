@@ -293,7 +293,7 @@ const ROWS: &[Row] = &[
     public("tor-onion", Kind::PeerEndpoint(PeerRule::OnionOnly), Default::Unset, Surface::Both, "This node's onion service and virtual port, on the operator's Tor."),
     public("tor-onion-listen", ENDPOINT, Default::Unset, Surface::Both, "The local endpoint the operator's Tor forwards tor-onion to; required with it."),
     public("tor-onion-key-file", Kind::PATH, Default::Unset, Surface::Both, "This node's persistent onion: Tor's own hs_ed25519_secret_key; tor = managed only. Unset, the managed Tor's onion is new at every boot."),
-    public("tor-file", Kind::PATH, Default::Derived("tor/tor beside the executable, else the version-exact bundle directory under /opt/shekyl/ on Unix"), Surface::Both, "The managed Tor binary; tor = managed only. It is verified against the pin wherever it is."),
+    public("tor-file", Kind::PATH, Default::Derived("tor/tor beside the executable, else the version-exact bundle directory under /opt/shekyl/ on Unix; on FreeBSD the system's /usr/local/bin/tor"), Surface::Both, "The managed Tor binary; tor = managed only. It is verified against the pin wherever it is; on FreeBSD, which runs the system's tor, it is held to the system tor's check instead."),
     public("clearnet-socks", ENDPOINT, Default::Unset, Surface::Both, "A SOCKS proxy for clearnet dials."),
     public("clearnet-socks-username", Kind::Secret, Default::Unset, Surface::File, "The SOCKS username for clearnet-socks."),
     public("clearnet-socks-password", Kind::Secret, Default::Unset, Surface::File, "The SOCKS password for clearnet-socks."),

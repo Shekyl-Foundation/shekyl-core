@@ -733,6 +733,9 @@ stale_through = [
   { through = "f909f456a87d727a5ce42453957924ba7afb4095", note = "The persona's check on silence (#1825, f909f456a8): ProbeSink gains request(), which the serve loop calls once for each head it reads that is not its persona's probe, served or refused, and only on an endpoint bound with a probe table. The persona host's sink reads the monotonic clock once and moves one watch value later. A served request otherwise goes through the same gate, store, counters and signer; no read, hash, sign or socket operation is added, removed or reordered. Not re-measured: the added work is one clock read and one in-memory update per request, with no I/O." },
   { through = "1f2b0ff9b79623c3285606a6ba9fc072e2f20092", note = "A slow reader is not a stalled one: every accepted connection of shekyl-p-serve has a 64 KiB send buffer where the kernel sized it, up to more than a shard (serve.rs). A served response makes the same reads, hashes and signature, and its writes wait for the peer sooner. An abandoned request costs less, since the kernel accepts fewer chunks ahead of a peer that leaves. Not re-measured; the stale rows stay stale." },
   { through = "e23b1b824697c39344582ca443e9c8182f06eac9", note = "A doc comment on SEND_BUFFER_BYTES in serve.rs says what the buffer does not bound. No executable code changed, so a served response costs what it did. Not re-measured." },
+  { through = "fe8b49ce648dcaf91d032a07103e7bf211c4b177", note = "shekyl-p-serve counts the requesters its stall rule cuts (serve.rs, serve_counters.rs, lib.rs): write_bounded takes the connection's counter writer and, only when a write finds no room for 30 s, adds one to a relaxed atomic before it returns the error it returned before. The verdict frame and every step of a served response are unchanged. Not re-measured; the row stays stale." },
+  { through = "1a8e539815fe246c499cbef5278892fc86d55de6", note = "shekyl-p-serve counts the whole-response bound's cuts apart from stalls (serve.rs, serve_counters.rs, lib.rs): the 600 s bound moves from handle_connection into write_whole_response_bounded, which adds one to a relaxed atomic only when the bound elapses, before it returns the error handle_connection returned before. The verdict frame and every step of a served response are unchanged. Not re-measured; the row stays stale." },
+  { through = "d2d65f7e20652d7084a7f125b31f611c2ae7ee31", note = "p-serve (d2d65f7e20): write_whole_response_bounded returns ResponseBound, Returned or WholeResponseCut, where it returned a nested Result. The whole-response arm still adds one to the same relaxed atomic and still skips the drain; a returned write, a stall included, still drains. A served response takes the same reads, hashes, signature and socket writes. Not re-measured; the row stays stale." },
 ]
 
 [[path_set]]
@@ -815,6 +818,9 @@ stale_through = [
   { through = "0f224de42aac5f3758987a67b0ff3261a76feeeb", note = "shekyl-p-fetch times each step of a fetch: clock reads at the start and end of the dial, head and body steps (times.rs, client.rs), returned beside the outcome. No read, hash, socket or signature operation is added, removed or reordered. Not re-measured; the stale rows stay stale." },
   { through = "0341a8395dd5b4a71a43d62b5f6961e14d0d348e", note = "shekyl-p-fetch starts the body step's clock after the head's checks, not before them (client.rs). One clock read moves; no read, hash, socket or signature operation is added, removed or reordered. Not re-measured; the stale rows stay stale." },
   { through = "4f5d9190fcf09b0cb535d86f35b949ff7e145af9", note = "shekyl-p-fetch calls a refused connection to this node's own Tor NoRoute instead of a failed dial (client.rs, error.rs). Only a fetch that reached nobody changes, and what changes is the error it returns. No read, hash, socket or signature operation is added, removed or reordered. Not re-measured; the stale rows stay stale." },
+  { through = "fe8b49ce648dcaf91d032a07103e7bf211c4b177", note = "shekyl-p-serve counts the requesters its stall rule cuts (serve.rs, serve_counters.rs, lib.rs): write_bounded takes the connection's counter writer and, only when a write finds no room for 30 s, adds one to a relaxed atomic before it returns the error it returned before. A write that is accepted takes no new step; no read, hash, socket or signature operation is added, removed or reordered on a response that is served. Not re-measured; the stale rows stay stale." },
+  { through = "1a8e539815fe246c499cbef5278892fc86d55de6", note = "shekyl-p-serve counts the whole-response bound's cuts apart from stalls (serve.rs, serve_counters.rs, lib.rs): the 600 s bound moves from handle_connection into write_whole_response_bounded and adds one to a relaxed atomic only when it elapses. A response that finishes takes no new step; no read, hash, socket or signature operation is added, removed or reordered on a response that is served. Not re-measured; the stale rows stay stale." },
+  { through = "d2d65f7e20652d7084a7f125b31f611c2ae7ee31", note = "p-serve (d2d65f7e20): write_whole_response_bounded returns ResponseBound, Returned or WholeResponseCut, where it returned a nested Result. The whole-response arm still adds one to the same relaxed atomic and still skips the drain; a returned write, a stall included, still drains. A response that finishes takes no new step; no read, hash, socket or signature operation is added, removed or reordered. Not re-measured; the stale rows stay stale." },
 ]
 
 [[constant]]
@@ -1165,6 +1171,9 @@ stale_through = [
   { through = "5d7375f3ca536da771d13dbdb42f79766e18a282", note = "In these paths the commit changes sizes.rs alone: the size record's class match gains an arm for the stem notice, and the module text says what the walker reads on cells. The record is built only in a measurement build and classifies a message after it is read. No dial, handshake or gap code changes and no I/O is added; no cost moved." },  { through = "ab6d71fc9928a75df5dfaaf9494e5b58b17d3a7c", note = "In these paths the commit changes what the reader feeds each read to until the peer's handshake has wholly arrived: a walk over the link layer's cells (one 7-byte cell header and one 6-byte message header held, no body kept, no allocation) in place of the walk over Levin buckets (one 29-byte header held). After the handshake neither runs. The gap's span and its arming are unchanged, and the handshake it waits for is 16 bytes of headers shorter. No dial or channel-handshake code changes and no I/O is added; no cost moved." },
   { through = "9cde2c29ff92d6ce315819543ee0c9dfb1c0ac8f", note = "In these paths the commit changes tests alone: cause.rs's test of the close kinds' numbers pins every row, and a comment in the clearnet gap tests names one edit. No code a connection runs is changed, so no span moves." },
   { through = "545b34db761b3f14001be363e7987b4a88065d9f", note = "A test only: on macOS the refused-dial test closes its bound socket before the dial, since macOS does not answer a dial to a socket that is bound and not listening. No production code changed in these paths. Not re-measured." },
+  { through = "677bc72950d449c5ebdc2fb894498851571256b1", note = "In these paths the commit changes cause.rs and failure.rs alone: close kind 13 (SendQueueFull) is retired with its number kept and SendStalled (26) is added, a session whose message did not leave by its send deadline. A close kind is a label read after a session has ended. No dial, handshake, gap or shutdown code changes and no I/O is added; no cost moved." },
+  { through = "a45f7af897509715047edf2f946ce56316a163e2", note = "Link layer slice 4: the connectors take a session's send room as two lanes (one paced cell, one carrier window) in place of a byte count, a send that does not fit is refused to its caller and closes nothing, and the SendQueueFull arms leave the stamping tables. The dial and the channel handshake do the same I/O. The session's handshake message now leaves through the send scheduler in cells of 1,024 bytes: its first cell at once, and a handshake at its cap (1,415 bytes, twelve disclosed peers) in two cells, the second 62.5 ms after the first at the starting rate, where it left in one write. The gap, which ends at the peer's whole handshake, is that much longer for such a handshake and no longer for one that fits a cell. Not re-measured." },
+  { through = "792ac3c51b0a874c2d04938696b5f3812872a2b6", note = "In these paths the commit changes cause.rs alone: close kind 27 (RequestPastTable) is added in the session-refusal class, for a request that arrives while a node owes as many replies of its answering command as the request table allows, and the test of the kinds' numbers pins it. An enum row and its class; the dial, the handshake, the gap and the shutdown do the same I/O." },
 ]
 
 [[constant]]
@@ -1330,6 +1339,9 @@ cleared = [
   { through = "3cf38ca590481cec00f0200fcfd65267f2183d46", reason = "In these paths the commit changes cause.rs alone: close kind 24 (RefillUnasked) is retired with its number kept, and the session-refusal class is one kind again. A close kind is a label read after a session has ended. No dial, handshake, gap or shutdown code changes and no I/O is added; no cost moved." },
   { through = "ab6d71fc9928a75df5dfaaf9494e5b58b17d3a7c", reason = "In these paths the commit changes what the reader feeds each read to until the peer's handshake has wholly arrived: a walk over the link layer's cells (one 7-byte cell header and one 6-byte message header held, no body kept, no allocation) in place of the walk over Levin buckets (one 29-byte header held). After the handshake neither runs. The gap's span and its arming are unchanged, and the handshake it waits for is 16 bytes of headers shorter. No dial or channel-handshake code changes and no I/O is added; no cost moved." },
   { through = "9cde2c29ff92d6ce315819543ee0c9dfb1c0ac8f", reason = "In these paths the commit changes tests alone: cause.rs's test of the close kinds' numbers pins every row, and a comment in the clearnet gap tests names one edit. No code a connection runs is changed, so no span moves." },
+  { through = "677bc72950d449c5ebdc2fb894498851571256b1", reason = "In these paths the commit changes cause.rs and failure.rs alone: close kind 13 (SendQueueFull) is retired with its number kept and SendStalled (26) is added, a session whose message did not leave by its send deadline. A close kind is a label read after a session has ended. No dial, handshake, gap or shutdown code changes and no I/O is added; no cost moved." },
+  { through = "a45f7af897509715047edf2f946ce56316a163e2", reason = "Link layer slice 4: the connectors take a session's send room as two lanes (one paced cell, one carrier window) in place of a byte count, a send that does not fit is refused to its caller and closes nothing, and the SendQueueFull arms leave the stamping tables. The dial and the channel handshake do the same I/O. The session's handshake message now leaves through the send scheduler in cells of 1,024 bytes: its first cell at once, and a handshake at its cap (1,415 bytes, twelve disclosed peers) in two cells, the second 62.5 ms after the first at the starting rate, where it left in one write. The gap, which ends at the peer's whole handshake, is that much longer for such a handshake and no longer for one that fits a cell. Not re-measured." },
+  { through = "792ac3c51b0a874c2d04938696b5f3812872a2b6", reason = "In these paths the commit changes cause.rs alone: close kind 27 (RequestPastTable) is added in the session-refusal class, for a request that arrives while a node owes as many replies of its answering command as the request table allows, and the test of the kinds' numbers pins it. An enum row and its class; the dial, the handshake, the gap and the shutdown do the same I/O." },
 ]
 
 [[constant]]
@@ -1414,6 +1426,8 @@ spec = [
 ]
 crypto_exempt = { class = "shared-types", reason = "The FA-6 scan budget: ML-KEM decapsulation and output scanning; the measured path proves and verifies nothing." }
 stale_through = [
+  { through = "a91b9e0d0a51d9c51c6d93060258f081efb8a7c2", note = "OKC-Q2 (the transaction seed): in this path set, output.rs's sender-side encapsulation and the creator's re-derivation take the KEM root, a labelled HKDF output of the transaction's seed, where they took the transaction scalar's bytes; the per-output KEM seed derivation they call is the same function on the same number of bytes. The recipient's decapsulation, the view-tag prefilter and the output scan read neither value and are unchanged; the scan cost does not move. Not re-measured; the stale rows stay stale." },
+  { through = "42f2c6428d920c24717420452d6d74d0bd604ffb", note = "In this path set the commit changes two comments in scan.rs, which named the wallet engine's try_claim_output that the commit deletes; the scanner's own claim is now the one receive path, and its code does not change. Decapsulation, the prefilter and the output scan cost the same; the stale rows stay stale." },
   { through = "71e49943824a3d13c380afea9ffc2d41846f5377", note = "x25519_shared_secret forms the view secret's DH scalar through montgomery::ed25519_sk_as_montgomery_scalar, the same Scalar::from_bytes_mod_order it ran inline, and HybridX25519MlKem::decapsulate, which no production path calls, runs x25519_shared_secret instead of its own copy of that DH. The arithmetic is unchanged; nothing this set prices moves; the stale rows stay stale." },
   { through = "556c473fd3dcb5259846b679d00e8c610f8ec30b", note = "In this path set, output.rs decodes its secret scalars through canonical_secret_scalar, on the scan's owned-output path among others: one 64-byte wide reduction and a 32-byte constant-time compare in place of the library's canonical decode, per scalar. Decapsulation and the view-tag prefilter decode no scalar, so an output the prefilter rejects, which is what the FA-6 budget prices, costs the same; only an output past the scan's tag checks reaches these decodes. Not re-measured; the rows stay stale." },
   { through = "c1fef21e5fb671243a392f21905af922dbb85ebf", note = "In this path set, output.rs gains spend_key_image, the key image x*Hp(O) from a spend secret the caller already holds, which the transaction builder's membership self-verify calls once per input after proving. The decapsulation and the output scan do not call it; the scan cost does not move." },
@@ -1452,6 +1466,10 @@ stale_through = [
   { through = "40bcfdfe63e689ca0389efa67de1ae0a252388fc", note = "4a-2a (40bcfdfe63): scan.rs makes the per-output step generic over a receive step. The solo step is the code that was inline (decapsulation, the ownership compare, the leaf compare, the key image), moved into SoloReceive::receive and called once per output after the same field reads; the global index is computed by a method with the same checked add. The member's receive moved to shekyl-crypto-pq's receive_group_output, outside this path set. A solo wallet's scan does the same operations in the same order. Not re-measured; the rows stay stale." },
   { through = "29f8c52067a965b58fa8c84a7b7c2bf9a70c9bef", note = "In this path set, output.rs gains check_recipient_keys, the sender's check of a payee's keys before it selects inputs, and construct_output_core and derive_output_key take their spend-key check from one helper, recipient_spend_point: the same decompress, identity and torsion checks as before, in the same order. The decapsulation and scan path is unchanged; no cost the capture priced moves." },
   { through = "214b4c66854bc18f85ab73ba7fff2a5f35aecca8", note = "In this path set, output.rs parses a recipient's KEM key once (parse_recipient_kem: length, X25519 low order, ML-KEM parse) before the sender derives the seed, so the payee check and encapsulation share one parse; prime_order_point moves to keys.rs as prime_order_edwards, the same identity and torsion checks, which decompress_hp and held_key_image call. The decapsulation and scan path does the same work as before; no cost the capture priced moves." },
+  { through = "08a679261ba27692ee45004d95fdb446273f15e3", note = "Staking service slice 1 (08a679261b): output.rs cuts the sender's constructor at the amount. construct_output_core becomes output_core_ahead followed by with_amount, and construct_output_with_label_plaintext becomes solo_output_ahead followed by with_amount, with the same operations in the same order, so the sender's cost is unchanged; OutputData gains amount_free, an accessor that copies public fields. The scan path (decapsulation, the view-tag prefilter, derive_output_secrets, the amount and label decryption) is not touched. Not re-measured; the rows stay stale." },
+  { through = "8ef65b21d7c8bdf64d9277868c1830692928d5de", note = "One slot-label family (8ef65b21d7): in this path set, output.rs loses the two amount_free accessors and their shared private function, and gains amount_independent, a pub(crate) accessor that borrows a built output's public fields for exit_outputs to copy. No constructor or scan operation is added, removed or reordered: the decapsulation, the view-tag prefilter, derive_output_secrets and the amount and label decryption are untouched. Not re-measured; the rows stay stale." },
+  { through = "6dd4be114e1a5a084372c6dedb07ba5c34894bf2", note = "The exit-key scan's scanner half (6dd4be114e): scan.rs gains Scanner::scan_transaction, a public entry to the per-transaction step a block scan already runs, called once per release the wallet sights and never by the block scan. The per-output step gains one 32-byte constant-time compare, of the published leaf point against the derived one, and only on an output that is the wallet's and whose 64-byte entry already failed to match; an ordinary scan never reaches it. Decapsulation and the output scan this measures are unchanged. Not re-measured." },
+  { through = "1edeeafd5e899fd702dde77706e1d0b4b5db9986", note = "1edeeafd5e (one leaf fact): in this path set, scan.rs's per-output step calls LeafPublication::of (leaf_publication.rs) where it compared the published 0x07 entry inline. The comparisons are the ones it ran before: one constant-time compare of the whole entry, and on a mismatch one of the 32-byte leaf point; an absent entry compares nothing. The output carries the one LeafPublication in place of a reason and a flag, and unspendable() maps it. The token-less scan_transaction returns StoppedEarly where it returned an empty list, on a branch its closure never takes. No decapsulation, derivation or comparison is added, removed or reordered. Not re-measured; the rows stay stale." },
 ]
 
 [[constant]]
@@ -1680,6 +1698,7 @@ stale_through = [
   { through = "747e3fa63e985b1fd96bdbe3998eb92e48bb4d44", note = "A block's commit to the curve-tree store is no longer synced; the ingest syncs once every 100 blocks and always before it returns, which also writes the store's buffered pages out. A spend runs after a refresh has returned, so it opens the same store with nothing buffered, and reads, assembles and proves as before; the scan gets cheaper, which these rows do not price. 747e3fa63e is test code. Nothing priced moves; the rows stay stale." },
   { through = "568e5b6001072917a0dae4d07232b75ba763fe23", note = "568e5b6001: the curve-tree store counts its own unsynced blocks and syncs every 100th block's commit, where the ingest counted them; a persist takes the same lock. As with 747e3fa63e, a spend opens a store with nothing buffered and reads, assembles and proves as before. Nothing priced moves; the rows stay stale." },
   { through = "3b0576774c2e1ce0ab288ff5ea9ba135aab968a2", note = "3b0576774c (shekyl-dev #59): the curve-tree store is made whole, built in memory and put in place in one step, when its file is absent, and every open opens the file there with Database::open, never create; one read transaction per open asks whether it holds a table. Only opening the store changes. Nothing a spend selects, assembles, proves or verifies changes, and nothing this set prices moves; the rows stay stale." },
+  { through = "fba4d9af3cea0b7a29b63a88e8e042e7454c0f8a", note = "fba4d9af3c (Rick, 2026-12-23): every open of the curve-tree store first reads its file's mode without following a link, and a file other accounts can read is made mode 0600 through one more open; a store that is private already, which every store a current build made is, costs that one metadata read. Only opening the store changes. Nothing a spend selects, assembles, proves or verifies changes, and nothing this set prices moves; the rows stay stale." },
 ]
 
 [[constant]]
@@ -2270,15 +2289,10 @@ spec = [
   "rust/shekyl-engine-core/src",
   "rust/shekyl-engine-core/benches",
 ]
-crypto_exempt = { class = "shared-types", reason = "The wallet engine trait benches (balance, key dispatch, merge projection): the measured path proves and verifies nothing." }
+crypto_exempt = { class = "shared-types", reason = "The wallet engine trait benches (balance, merge projection): the measured path proves and verifies nothing." }
 
 [[gated_row]]
 bench = "shekyl-engine-core::engine_trait_bench_ledger_balance_iai"
-measured_by = ["BA-T28"]
-path_set = "bench-engine-core"
-
-[[gated_row]]
-bench = "shekyl-engine-core::engine_trait_bench_key_dispatch_baseline_iai"
 measured_by = ["BA-T28"]
 path_set = "bench-engine-core"
 
@@ -2513,6 +2527,7 @@ cleared = [
   { through = "f643d9bf4db39a37c7d43e098feade30038eb4e4", reason = "de74879be1 and f643d9bf4d (#1993) change the words of the node's clock sentences in shekyl-tor-status and the core tests that pin them; in this path set they touch tests alone. No core behaviour changes. WAKE_FLOOR keeps its value and its one reader, the overdue check after a wake; no upload round is added, moved or held, and the measured span, from a wake to Tor's first upload, is Tor's own." },
   { through = "17584f0c8deb6917f428dff3b28158a2689f96f0", reason = "137fc14bec and 17584f0c8d (#1994) keep a clock the certificates named until Tor connects, Tor is respawned or the clock jumps: SkewHold becomes ClockHold, a jump yields the hold and clears the clock evidence, the certificates' count after a jump holds again whichever clock cause stands, and the core tests pin it. It changes which cause a network problem names, not when Tor begins an upload round. WAKE_FLOOR keeps its value and its one reader, the overdue check after a wake; no upload round is added, moved or held, and the measured span, from a wake to Tor's first upload, is Tor's own." },
   { through = "6d97e60ac32acc501568e4f4cb0725cdf3f01748", reason = "6d97e60ac3 adds two core tests that pin the clock's posture line being said when it clears (Rick, 2026-12-24). Tests only: no code in the path set changes, so the wake's cost is unchanged." },
+  { through = "e3271c1047ab6146f58d0ad8c16da1644fad7e7a", reason = "e3271c1047 (TB-14, FreeBSD's system tor) changes the type the core carries for the binary a launch runs, VerifiedTorBinary to TorBinary (a pinned or a system tor), in Launch, Input::PinAccepted and pin_accepted, and the core test that pins it. The core passes the value through; no decision reads it. WAKE_FLOOR keeps its value and its one reader, the overdue check after a wake; no upload round is added, moved or held, and the measured span, from a wake to Tor's first upload, is Tor's own." },
 ]
 
 [[constant]]
@@ -2645,4 +2660,52 @@ compiler_built = false
 compiler_independent_reason = "How many requests of one command this node keeps awaiting replies on one session: a count from its own plans, not a time codegen sets."
 carrier = "BA-T52. PROVISIONAL (Rick, 2026-12-22): one round for an honest announce (2009) and a one-block reorg announced beside the new tip. Past that the announced block is dropped and a body request fetches it. It counts in N, so a larger figure lengthens every deadline on the link, and BA-T52 runs with N = K + R messages open. Owner: the link layer."
 path_set = "link-deadlines"
+disposition = "floor"
+
+# The link layer's send scheduler (`LINK_LAYER_LAYOUT.md` §8; `WSZ-7`,
+# amended 2026-12-24): the length of every cell a node sends and the pace
+# they leave at. What a watcher reads on the wire sets these figures, not
+# this tree's code.
+
+[[path_set]]
+id = "link-send-pace"
+spec = [
+  "rust/shekyl-link/src/pace.rs",
+  "rust/shekyl-link/src/sender.rs",
+]
+
+[[constant]]
+name = "link_send_cell_len"
+defined_in = "rust/shekyl-link/src/pace.rs"
+needle = "pub const SEND_CELL_LEN: usize = 1024;"
+measured_by = ["BA-T58"]
+status = "unmeasured"
+compiler_built = false
+compiler_independent_reason = "The one length of every cell a node sends: chosen for what a watcher's window holds at the starting rate, which the texture run on the new wire reads. Not a time codegen sets."
+carrier = "BA-T58. PROVISIONAL (Rick, 2026-12-24, S1): 1,024 bytes with the header, a message's last cell padded up to it. At the starting rate a cell leaves every 62.5 ms, so a 0.1 s window holds one or two cells; the header is 0.7 % of it; it is twice the receiver's floor (NON_FINAL_BODY_FLOOR). The CPU and platform tests on the built layer confirm or move it (WSZ-8 step 5), and the after texture run judges it against the pass mark (CBS-E5). The carrier's window is 20 of these by a compile-time check, so the two move together. Owner: the link layer."
+path_set = "link-send-pace"
+disposition = "floor"
+
+[[constant]]
+name = "link_send_start_rate"
+defined_in = "rust/shekyl-link/src/pace.rs"
+needle = "pub const START_RATE: u64 = 16 * 1024;"
+measured_by = ["BA-T58"]
+status = "unmeasured"
+compiler_built = false
+compiler_independent_reason = "The bytes a second a link with no backlog sends at: the first build's provisional figure; the after run looks for the fastest pace at which a transaction's cells still look like the link's other traffic, and reads how long a block takes a hop beside it. Not a time codegen sets."
+carrier = "BA-T58. PROVISIONAL (Rick, 2026-12-24, S2): 16 KiB a second on the wire, twice LINK_FLOOR_RATE, which a constant assertion holds it at or above in wire bytes and in the declared bytes a receiver's deadlines count. At this rate a typical transaction of about 17 kB takes about a second to leave, a cost of the pace and not its aim: the pace is there so a transaction's cells look like the link's other traffic. The after texture run and CBS-E5 judge it. The per-hop delay of a block announcement on the multi-node rig (Rick, 2026-12-24, T.3) can move it before the fleet run, by ruling on those figures. Owner: the link layer."
+path_set = "link-send-pace"
+disposition = "floor"
+
+[[constant]]
+name = "link_send_doubling_s"
+defined_in = "rust/shekyl-link/src/pace.rs"
+needle = "pub const DOUBLING: Duration = Duration::from_secs(1);"
+measured_by = ["BA-T58"]
+status = "unmeasured"
+compiler_built = false
+compiler_independent_reason = "How long a backlog takes to double the send rate: chosen for how fast a block or a sync reply leaves and what the rise looks like to a watcher. Not a time codegen sets."
+carrier = "BA-T58. PROVISIONAL (Rick, 2026-12-24, S2): 1 s. The rate is START_RATE doubled each second of the backlog's age, to A_MAX, which is derived from these two figures (17 s, where the rate passes 10 Gbit/s). The after texture run and CBS-E5 judge it, and the block announcement's per-hop delay (T.3) can move it before the fleet run. Owner: the link layer."
+path_set = "link-send-pace"
 disposition = "floor"

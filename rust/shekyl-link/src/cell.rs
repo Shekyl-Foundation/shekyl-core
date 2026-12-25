@@ -112,6 +112,41 @@ impl CellLength {
     }
 }
 
+/// A body length every cell a sender cuts may have, whatever the cell
+/// carries: a cell that long is one a reader takes, and its body holds a
+/// message header, so it can open a message. A sender builds it once, in a
+/// constant, and its cells' headers are then built without a refusal
+/// ([`CellHeader::of_message`], [`CellHeader::dummy`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SendBody(CellLength);
+
+impl SendBody {
+    /// The length, when a cell with a body of `body` bytes is within
+    /// [`MAX_CELL_LEN`] and can hold a message header; `None` otherwise.
+    #[must_use]
+    #[allow(clippy::cast_possible_truncation)] // Guarded by the comparison.
+    pub const fn new(body: usize) -> Option<Self> {
+        if body < MESSAGE_HEADER_LEN || body > MAX_CELL_BODY {
+            return None;
+        }
+        // `body + CELL_HEADER_LEN <= MAX_CELL_LEN`, which is `u16::MAX`.
+        // `as` rather than `try_from`: [`TryFrom`] is not const-stable.
+        Some(Self(CellLength((body + CELL_HEADER_LEN) as u16)))
+    }
+}
+
+/// What a message's cell says of its place in the message. A dummy has no
+/// marks: it is [`CellHeader::dummy`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Marks {
+    /// The message's first cell.
+    pub open: bool,
+    /// The message's final cell.
+    pub last: bool,
+    /// The message is a reply.
+    pub reply: bool,
+}
+
 /// A cell's flags: a union of [`Flags::OPEN`], [`Flags::LAST`] and
 /// [`Flags::REPLY`], or [`Flags::DUMMY`] alone. [`decode`] refuses any other
 /// byte and [`CellHeader::for_body`] any other union.
@@ -248,6 +283,40 @@ impl CellHeader {
             return Err(CellBuildError::DummyWithId { id });
         }
         Ok(Self { length, flags, id })
+    }
+
+    /// The header of a cell of message `id` with a body of `body` bytes,
+    /// for a sender that has shown the length to be one every cell of a
+    /// message may have ([`SendBody`]). Nothing here is refused: the marks
+    /// name no dummy, and the body holds a message header.
+    #[must_use]
+    pub const fn of_message(marks: Marks, id: MessageId, body: SendBody) -> Self {
+        let mut flags = Flags::NONE;
+        if marks.open {
+            flags = flags.union(Flags::OPEN);
+        }
+        if marks.last {
+            flags = flags.union(Flags::LAST);
+        }
+        if marks.reply {
+            flags = flags.union(Flags::REPLY);
+        }
+        Self {
+            length: body.0,
+            flags,
+            id,
+        }
+    }
+
+    /// The header of a dummy cell with a body of `body` bytes: `DUMMY`
+    /// alone, under the dummy's id.
+    #[must_use]
+    pub const fn dummy(body: SendBody) -> Self {
+        Self {
+            length: body.0,
+            flags: Flags::DUMMY,
+            id: MessageId::DUMMY,
+        }
     }
 
     /// The whole cell's length.

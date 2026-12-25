@@ -25,6 +25,7 @@ use tokio::sync::mpsc;
 
 use super::super::ChannelChoice;
 use super::{causes, connect, harness_budget, name, ID};
+use crate::QueueRoom;
 
 /// One plain dial, admitted, with its session still open.
 struct Dialled {
@@ -81,7 +82,10 @@ where
             let sink = Arc::clone(&recorded.sink);
             Arc::new(move |end: DialEnd| sink(end.cause()))
         },
-        send_queue_bytes: 65_536,
+        send_queue: QueueRoom {
+            paced: 65_536,
+            window: 65_536,
+        },
         admitted: super::super::publish_on(admitted_tx),
     };
     let handle = engine.handle();
@@ -136,15 +140,17 @@ where
 }
 
 /// A whole message of `command`, a reply or not, with a `body`-byte
-/// payload, as the link layer cuts it.
+/// payload, as a peer's scheduler cuts it.
 fn frame(command: shekyl_levin::Command, reply: bool, body: usize) -> Vec<u8> {
-    shekyl_link::whole(
-        shekyl_link::MessageId::new(1),
+    use shekyl_link::{MessageId, Outgoing};
+    Outgoing::new(
+        MessageId::new(1),
         reply,
         command.link(),
-        &vec![7u8; body],
+        vec![7u8; body].into(),
     )
     .expect("a message")
+    .cells()
 }
 
 /// The handshake response a dialed peer answers with.
@@ -196,7 +202,10 @@ fn accept_peer_that_writes(gap: Tick, opening: &[u8]) -> AcceptedPeer {
             gap_within: Some(gap),
             tally: Arc::new(super::super::zero_tally()),
             on_cause,
-            send_queue_bytes: 65_536,
+            send_queue: QueueRoom {
+                paced: 65_536,
+                window: 65_536,
+            },
             admitted: super::super::publish_on(admitted_tx),
             linger,
             backoff: Duration::from_millis(1),

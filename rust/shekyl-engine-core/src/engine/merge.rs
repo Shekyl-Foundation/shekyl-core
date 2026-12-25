@@ -76,9 +76,9 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use shekyl_crypto_pq::{handle::derive_output_handle, kem::HybridCiphertext};
+use shekyl_crypto_pq::kem::HybridCiphertext;
 use shekyl_curve_tree::{OwnershipSync, REORG_HASH_WINDOW_BLOCKS};
-use shekyl_engine_state::{LedgerBlock, LedgerIndexes};
+use shekyl_engine_state::{ExitTransfer, LedgerBlock, LedgerIndexes};
 use shekyl_scanner::{LedgerIndexesExt, RecoveredWalletOutput, Timelocked};
 use shekyl_types::{BlockCount, BlockHash, BlockHeight};
 
@@ -88,9 +88,14 @@ use crate::{
         rewind_matched_payment_requests_after_reorg,
     },
     engine::{
+        error::KeyEngineError,
+        key_actor::key_set::KeySet,
         ledger_owner::{LedgerHandle, LedgerStopped, MergeSeal},
         local_ledger::LedgerState,
-        traits::DaemonEngine,
+        traits::{
+            key::{OutputPosition, OutputPositions},
+            DaemonEngine,
+        },
         Engine, EngineSignerKind, RefreshError,
     },
     scan::ScanResult,
@@ -169,23 +174,103 @@ impl<
     /// refresh, because re-running the scan against the same daemon
     /// will produce the same contract violation.
     ///
-    /// Returns [`RefreshError::LedgerStopped`] when the wallet is closing.
+    /// Returns [`RefreshError::LedgerStopped`] or
+    /// [`RefreshError::KeyOwnerStopped`] when the wallet is closing: the
+    /// owner asked had stopped, and nothing was merged.
     ///
     /// # Handles before the message
     ///
-    /// Each new output's [`shekyl_crypto_pq::handle::OutputHandle`] is
-    /// derived here, before the message, into the [`DetectionResidue`]
-    /// the owner applies ([`collect_detection_residue`]). The owner's one
-    /// step then runs the bookkeeping merge and the handle population
-    /// together, so no reader sees a freshly-merged transfer whose handle
-    /// is still `None`.
+    /// Each new output's [`shekyl_crypto_pq::handle::OutputHandle`] comes
+    /// from the key owner before the merge message
+    /// ([`Self::detection_residue`]), into the [`DetectionResidue`] the
+    /// ledger owner applies. The ledger owner's one step then runs the
+    /// bookkeeping merge and the handle population together, so no reader
+    /// sees a freshly-merged transfer whose handle is still `None`, and the
+    /// ledger owner waits on no other owner (`OWNERSHIP_ROUND.md` `OW-R4`).
     pub(crate) async fn apply_scan_result(
         &self,
         result: ScanResult,
     ) -> Result<MergeSeal, RefreshError> {
-        let residue =
-            collect_detection_residue(&result, self.merge_view_secret.as_canonical_bytes());
-        self.ledger.merge(result, residue).await?
+        let residue = self.detection_residue(&result).await?;
+        let exit_rows = self.recognized_exit_rows(&result).await?;
+        self.ledger.merge(result, residue, exit_rows).await?
+    }
+
+    /// The exit-key scan's half of a batch: what each release the producer
+    /// saw paid to its slot's exit keys.
+    ///
+    /// One [`KeyEngineHandle::recognize_outputs`](super::key_actor::KeyEngineHandle::recognize_outputs)
+    /// message for each release, which is one transaction's outputs; the
+    /// key owner reads them under the slot's exit keys and answers with
+    /// rows that hold no secret. The engine holds no exit key for this.
+    /// A release that paid nothing to the exit keys answers with no row.
+    ///
+    /// # Errors
+    ///
+    /// [`RefreshError::KeyOwnerStopped`] when the key owner has stopped;
+    /// [`RefreshError::MalformedScanResult`] when the scanner refused the
+    /// release's shape, which consensus does not admit; and
+    /// [`RefreshError::InternalInvariantViolation`] when the key owner
+    /// refused a slot the release watch named: the watch and the exit keys
+    /// are built from one list at open, so that is a fault of this program.
+    pub(super) async fn recognized_exit_rows(
+        &self,
+        result: &ScanResult,
+    ) -> Result<Vec<ExitTransfer>, RefreshError> {
+        let mut rows = Vec::new();
+        for release in &result.exit_releases {
+            let found = self
+                .key
+                .recognize_outputs(KeySet::ExitSlot(release.slot), release.candidates.clone())
+                .await
+                .map_err(|refused| match refused {
+                    KeyEngineError::KeyActorUnavailable => {
+                        RefreshError::KeyOwnerStopped(super::error::KeyOwnerStopped)
+                    }
+                    // The scanner refused the transaction's shape, as it
+                    // refuses the block for the wallet's own scan: the
+                    // batch is not merged, and the refusal is loud.
+                    KeyEngineError::Primitive { .. } => RefreshError::MalformedScanResult {
+                        reason: "a release could not be read under the exit keys",
+                    },
+                    _ => RefreshError::InternalInvariantViolation {
+                        context: "the key owner refused a slot the release watch named",
+                    },
+                })?;
+            rows.extend(
+                found
+                    .into_iter()
+                    .map(|output| output.into_exit_transfer(release.slot)),
+            );
+        }
+        Ok(rows)
+    }
+
+    /// The residue of `result`'s detected outputs: each one's on-chain
+    /// ciphertext, and its handle from the key owner.
+    ///
+    /// One [`KeyEngineHandle::output_handles`](super::key_actor::KeyEngineHandle::output_handles)
+    /// message for the batch, which holds no more than
+    /// [`MAX_OUTPUT_POSITIONS`](super::traits::key::MAX_OUTPUT_POSITIONS)
+    /// positions; a batch that detected more is asked in parts of that
+    /// size, so the key owner's step does not grow with what the node's
+    /// blocks hold. The engine holds no view secret for this.
+    ///
+    /// # Errors
+    ///
+    /// [`RefreshError::KeyOwnerStopped`] when the key owner has stopped, and
+    /// [`RefreshError::InternalInvariantViolation`] if the owner answered
+    /// with another number of handles than outputs detected.
+    pub(super) async fn detection_residue(
+        &self,
+        result: &ScanResult,
+    ) -> Result<DetectionResidue, RefreshError> {
+        let positions = detected_positions(result);
+        let mut handles = Vec::with_capacity(positions.len());
+        for part in OutputPositions::parts(&positions) {
+            handles.extend(self.key.output_handles(part).await?);
+        }
+        collect_detection_residue(result, &handles)
     }
 
     /// Feed the curve tree the heights carried by `result` **before** the
@@ -313,6 +398,7 @@ pub(crate) fn merge_scan_result(
     state: &mut LedgerState,
     mut result: ScanResult,
     residue: &DetectionResidue,
+    exit_rows: Vec<ExitTransfer>,
 ) -> Result<(), RefreshError> {
     let label_residue = collect_label_residue(&result.new_transfers);
     let reorg_fork_height = result.reorg_rewind.as_ref().map(|r| r.fork_height);
@@ -324,8 +410,12 @@ pub(crate) fn merge_scan_result(
     // the tip.
     super::bond_watch::validate_bond_sightings(&result, &state.ledger.staking)?;
     let bond_sightings = std::mem::take(&mut result.bond_sightings);
-    let inserted =
-        apply_scan_result_to_state(&mut state.ledger.ledger, &mut state.indexes, result)?;
+    let inserted = apply_scan_result_to_state(
+        &mut state.ledger.ledger,
+        &mut state.indexes,
+        result,
+        exit_rows,
+    )?;
     if reorg_fork_height.is_some() {
         rewind_matched_payment_requests_after_reorg(
             &mut state.ledger.bookkeeping.payment_requests,
@@ -411,11 +501,32 @@ pub(crate) fn merge_scan_result(
 /// write guard before calling here; a result arriving with sightings still
 /// attached is a caller that skipped that seam, refused loudly below rather
 /// than silently dropping chain evidence.
+///
+/// # The exit-key scan's rows
+///
+/// `exit_rows` is what the key owner found under the exit keys in the same
+/// batch ([`Engine::recognized_exit_rows`]). The rows join the ledger once
+/// every check on the result has passed and before its first block is
+/// applied: under the same tip and the same stamp as the transfers, and
+/// early enough that a drain mined later in the same batch marks them
+/// spent. A refused result adds none. A row outside the batch's heights is
+/// a producer fault and refuses the whole result.
 pub(crate) fn apply_scan_result_to_state(
     ledger: &mut LedgerBlock,
     indexes: &mut LedgerIndexes,
     result: ScanResult,
+    exit_rows: Vec<ExitTransfer>,
 ) -> Result<Vec<usize>, RefreshError> {
+    if exit_rows.iter().any(|row| {
+        !result
+            .processed_height_range
+            .contains(&row.details.block_height)
+    }) {
+        return Err(RefreshError::MalformedScanResult {
+            reason: "an exit output outside processed_height_range",
+        });
+    }
+
     // Bond sightings mutate the STAKING block, which this LedgerBlock-scoped
     // body cannot reach — the caller (`Engine::apply_scan_result`) validates
     // and takes them first. A populated field here means a direct caller
@@ -501,6 +612,9 @@ pub(crate) fn apply_scan_result_to_state(
         // mutate the staking block, out of this fn's LedgerBlock scope);
         // enforced empty by the refusal at the top of this function.
         bond_sightings: _,
+        // Read by the key owner before this call
+        // ([`Engine::recognized_exit_rows`]); what it found is `exit_rows`.
+        exit_releases: _,
     } = result;
 
     if let Some(rewind) = reorg_rewind {
@@ -618,6 +732,11 @@ pub(crate) fn apply_scan_result_to_state(
 
     // --- Apply phase ---------------------------------------------------
 
+    // Every check has passed, so the result will be applied whole. The
+    // exit-key scan's rows go in first: a drain mined later in this batch
+    // then finds the row it spends.
+    indexes.ingest_exit_transfers(ledger, exit_rows);
+
     for h in processed_height_range
         .start
         .ordinals_until(processed_height_range.end)
@@ -689,8 +808,31 @@ pub(crate) type DetectionResidue =
 pub(crate) struct DetectedOutput {
     /// The output's on-chain hybrid ciphertext.
     pub(crate) ciphertext: HybridCiphertext,
-    /// The output's handle ([`derive_output_handle`]).
+    /// The output's handle
+    /// ([`derive_output_handle`](shekyl_crypto_pq::handle::derive_output_handle)).
     pub(crate) handle: shekyl_crypto_pq::handle::OutputHandle,
+}
+
+/// Where one detected output sits. [`detected_positions`] asks the key
+/// owner in this order, and [`collect_detection_residue`] keys the residue
+/// by the same function, so the ciphertext and the handle cannot be stored
+/// under another output's position.
+fn position_of(output: &RecoveredWalletOutput) -> OutputPosition {
+    let wallet_output = output.wallet_output();
+    (
+        wallet_output.transaction(),
+        shekyl_types::OutputIndexInTx::from_raw(wallet_output.index_in_transaction()),
+    )
+}
+
+/// The on-chain position of each of `result`'s detected outputs, in the
+/// order the scan found them: what the key owner derives handles from.
+pub(crate) fn detected_positions(result: &ScanResult) -> Vec<OutputPosition> {
+    result
+        .new_transfers
+        .iter()
+        .map(|detected| position_of(&detected.output))
+        .collect()
 }
 
 /// Build a [`DetectionResidue`] map from a [`ScanResult`]'s detected
@@ -698,28 +840,36 @@ pub(crate) struct DetectedOutput {
 /// [`apply_scan_result_to_state`].
 ///
 /// The on-chain hybrid ciphertext is preserved on each
-/// [`shekyl_scanner::RecoveredWalletOutput`] per the M3b scanner
-/// residue plumbing; the handle is derived from `view_secret` and the
-/// output's `(tx_hash, index)`. Runs on the caller's side of the merge
-/// message, so the ledger owner never holds the view secret.
+/// [`shekyl_scanner::RecoveredWalletOutput`]. `handles` is the key owner's
+/// answer for [`detected_positions`] of `result`, one each in that order.
+/// The map key is the transfer's own position ([`position_of`]), not a
+/// second slice that could be reordered. Runs on the caller's side of the
+/// merge message, and neither it nor the ledger owner holds the view secret.
+///
+/// # Errors
+///
+/// [`RefreshError::InternalInvariantViolation`] when `handles` is not one
+/// per detected output: a row would merge without its handle.
 pub(crate) fn collect_detection_residue(
     result: &ScanResult,
-    view_secret: &[u8; 32],
-) -> DetectionResidue {
-    let mut map = HashMap::with_capacity(result.new_transfers.len());
-    for dt in &result.new_transfers {
-        let wo = dt.output.wallet_output();
-        let tx_hash = wo.transaction();
-        let index = wo.index_in_transaction();
+    handles: &[shekyl_crypto_pq::handle::OutputHandle],
+) -> Result<DetectionResidue, RefreshError> {
+    if handles.len() != result.new_transfers.len() {
+        return Err(RefreshError::InternalInvariantViolation {
+            context: "the key owner's handles do not match the batch's detected outputs",
+        });
+    }
+    let mut map = HashMap::with_capacity(handles.len());
+    for (detected, handle) in result.new_transfers.iter().zip(handles) {
         map.insert(
-            (tx_hash, shekyl_types::OutputIndexInTx::from_raw(index)),
+            position_of(&detected.output),
             DetectedOutput {
-                ciphertext: dt.output.source_ciphertext().clone(),
-                handle: derive_output_handle(view_secret, &tx_hash, index),
+                ciphertext: detected.output.source_ciphertext().clone(),
+                handle: *handle,
             },
         );
     }
-    map
+    Ok(map)
 }
 
 /// Engine post-pass for the M3b scanner reroute (per
@@ -736,15 +886,12 @@ pub(crate) fn collect_detection_residue(
 ///
 /// # Where the handle comes from
 ///
-/// The handle is derived before the merge message, on the caller's side
-/// ([`collect_detection_residue`]), from the view secret, the transaction
+/// The handle is derived by the key owner before the merge message
+/// ([`Engine::detection_residue`]), from the view secret, the transaction
 /// hash and the output's index. This post-pass only copies it onto the
-/// matching row, inside the ledger owner's merge step: the owner never
-/// holds the view secret, and no reader sees a row without its handle.
-/// Whether the derivation moves onto the key owner
-/// ([`super::traits::key::KeyEngine::try_claim_output`]) is carried by
-/// docs/FOLLOWUPS.md, "The claim reroute through the key owner has no
-/// production caller".
+/// matching row, inside the ledger owner's merge step: the ledger owner
+/// never holds the view secret, and no reader sees a row without its
+/// handle.
 ///
 /// # Permanent sync/async split
 ///
@@ -761,9 +908,9 @@ pub(crate) fn collect_detection_residue(
 /// transitional drift.
 ///
 /// **Visibility.** `pub(crate)` (rather than module-private) so the
-/// §5.3 B9 merge-path bench fixture (`key_dispatch_bench`, gated behind
+/// merge-path bench fixture (`merge_projection_bench`, gated behind
 /// `bench-internals`) can drive this exact post-pass over a synthetic
-/// batch — the bench measures the real 6-i projection, not a
+/// batch — the bench measures the real post-pass, not a
 /// re-implementation. Production callers still reach it only through
 /// [`Engine::apply_scan_result`].
 pub(crate) fn populate_engine_handle_fields(

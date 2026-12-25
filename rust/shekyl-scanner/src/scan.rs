@@ -33,6 +33,10 @@ use shekyl_engine_state::UnspendableReason;
 use shekyl_units::AtomicUnits;
 use subtle::ConstantTimeEq;
 
+#[path = "leaf_publication.rs"]
+mod leaf_publication;
+pub use leaf_publication::LeafPublication;
+
 use crate::multisig_scan::GroupScanned;
 pub use crate::multisig_scan::MultisigMemberScan;
 use crate::{extra::Extra, output::*, GuaranteedViewPair, ViewPair};
@@ -241,10 +245,10 @@ pub(crate) fn timelock_from_unlock_time(raw: u64) -> Timelock {
 /// struct leaves scope.
 ///
 /// In addition to the secret residue, the struct preserves the **public
-/// on-chain residue** the engine post-pass needs to reconstruct an
-/// `OutputDetectionInput` (per
+/// on-chain residue** of the output (per
 /// `docs/design/STAGE_1_PR_3_M3B_PREFLIGHT.md` §3): the per-output
-/// hybrid ciphertext, view tag, encrypted amount, and amount tag. These
+/// hybrid ciphertext, view tag, encrypted amount, and amount tag. The
+/// engine's merge keeps the ciphertext on the output's row, for signing. These
 /// fields are **non-secret** (structurally public on-chain data) and
 /// skip wipe via `#[zeroize(skip)]`, matching the `key_image` /
 /// `amount` discipline. They are scoped `pub(crate)` so the scanner
@@ -286,13 +290,11 @@ pub struct RecoveredWalletOutput {
     pub(crate) amount_tag: u8,
     /// Decrypted label plaintext (sentinel or cooperative `REQUEST` tag).
     pub(crate) label_plaintext: [u8; 8],
-    /// Received-but-unspendable verdict (`PL-D3` §6.2, rule 82): `None`
-    /// when the transaction's published `0x07` entry for this output equals
-    /// the wallet's own derivation `CM ‖ record`; `Some` when it does not
-    /// (the chain leaf cannot be opened by this wallet) or is absent. Public
-    /// classification, not secret.
+    /// How the published `0x07` entry stands against this key set's
+    /// derivation. Public classification, not secret. [`Self::unspendable`]
+    /// is the own-keys policy of this fact, so the two cannot disagree.
     #[zeroize(skip)]
-    pub(crate) unspendable: Option<UnspendableReason>,
+    pub(crate) leaf: LeafPublication,
 }
 
 impl Zeroize for RecoveredWalletOutput {
@@ -315,9 +317,16 @@ impl RecoveredWalletOutput {
     pub fn wallet_output(&self) -> &WalletOutput {
         &self.base
     }
-    /// The scan-time received-but-unspendable verdict (`PL-D3` §6.2).
+    /// How the published `0x07` entry stands against the derivation.
+    pub fn leaf(&self) -> LeafPublication {
+        self.leaf
+    }
+    /// The own-keys reading of [`Self::leaf`] (`PL-D3` §6.2): a matching
+    /// entry is spendable, and every other publication is kept and never
+    /// spent. A scan under another key set's policy reads [`Self::leaf`]
+    /// and does not copy this.
     pub fn unspendable(&self) -> Option<UnspendableReason> {
-        self.unspendable
+        self.leaf.own_keys_reason()
     }
     pub fn ho(&self) -> &[u8; 32] {
         &self.ho
@@ -341,9 +350,9 @@ impl RecoveredWalletOutput {
         self.amount
     }
     /// The public on-chain hybrid ciphertext (X25519 || ML-KEM-768)
-    /// preserved from scan time. Consumed by the engine post-pass in
-    /// `shekyl-engine-core::engine::merge` to reconstruct
-    /// `OutputDetectionInput` and call `KeyEngine::try_claim_output`.
+    /// preserved from scan time. The engine post-pass in
+    /// `shekyl-engine-core::engine::merge` writes it on the output's row,
+    /// where signing re-decapsulates it inside the key owner.
     pub fn source_ciphertext(&self) -> &HybridCiphertext {
         &self.source_ciphertext
     }
@@ -396,7 +405,7 @@ impl RecoveredWalletOutput {
             enc_amount: [0u8; 8],
             amount_tag: 0,
             label_plaintext: shekyl_crypto_pq::label::sentinel_plaintext(),
-            unspendable: None,
+            leaf: LeafPublication::Matches,
         }
     }
 }
@@ -439,6 +448,12 @@ pub enum ScanError {
     /// The ScannableBlock was invalid.
     #[error("invalid scannable block ({0})")]
     InvalidScannableBlock(&'static str),
+    /// A scan that was not given a cancel token stopped before it finished.
+    /// The token-less entry points pass a closure that never cancels, so
+    /// this is a fault of the scanner, and the caller must not treat it as
+    /// an empty result.
+    #[error("a transaction scan that cannot be cancelled stopped early")]
+    StoppedEarly,
 }
 
 /// Outcome of [`Scanner::scan_with_cancel`] /
@@ -634,26 +649,12 @@ impl Receive for SoloReceive {
             return Ok(None);
         }
 
-        // PL-D3 §6.2 scan-time verification: the sender published
-        // `CM ‖ record` for this output in `0x07`; only the recipient can
-        // check that it is its own derivation. A mismatch (or a missing
-        // entry) is a received-but-unspendable output — retained, named
-        // by its transaction, never selectable (rule 82). Constant-time
-        // compare for the same reason as the ownership check above: the
-        // derived entry is a function of secret scan material.
-        let unspendable = {
-            let derived_entry = recovered.pqc_leaf.entry_bytes();
-            match extra.pqc_leaf_entry(o) {
-                None => Some(UnspendableReason::PqcLeafEntryAbsent),
-                Some(published) => {
-                    if bool::from(published.ct_eq(&derived_entry)) {
-                        None
-                    } else {
-                        Some(UnspendableReason::PqcLeafMismatch)
-                    }
-                }
-            }
-        };
+        // PL-D3 §6.2: the sender published `CM ‖ record` for this output.
+        // The publication is the fact ([`LeafPublication`]). The own-keys
+        // policy, applied where the row is built, is what keeps a
+        // non-matching entry unspendable.
+        let derived_entry = recovered.pqc_leaf.entry_bytes();
+        let leaf = LeafPublication::of(&derived_entry, extra.pqc_leaf_entry(o));
 
         let amount = recovered.amount;
         let commitment = Commitment::new(
@@ -727,7 +728,7 @@ impl Receive for SoloReceive {
             enc_amount,
             amount_tag: amount_tag_on_chain,
             label_plaintext: recovered.label_plaintext,
-            unspendable,
+            leaf,
         }))
     }
 }
@@ -1216,6 +1217,32 @@ impl Scanner {
         self.0
             .scan_with_cancel(block, is_cancelled)
             .map(ScanOutcome::from_tx_scan)
+    }
+
+    /// Scan one transaction for outputs belonging to this wallet.
+    ///
+    /// For a caller that already knows which transaction to read: the
+    /// wallet's exit-key scan reads a release it knows by its bond input,
+    /// and no other transaction (`STAKING_SERVICE.md` `STS-F18`).
+    /// `first_output_index` is the chain-wide index of the transaction's
+    /// first output. The work is at most [`MAX_OUTPUTS`] outputs: a
+    /// transaction with more is refused before any output is read, as in
+    /// a block scan.
+    pub fn scan_transaction(
+        &self,
+        first_output_index: u64,
+        tx_hash: TxHash,
+        tx: &Transaction,
+    ) -> Result<Vec<RecoveredWalletOutput>, ScanError> {
+        match self
+            .0
+            .scan_transaction_with_cancel(first_output_index, tx_hash, tx, &mut || false)?
+        {
+            TxScan::Completed(outputs) => Ok(outputs),
+            // The closure never cancels. An empty `Ok` would merge the
+            // transaction as having paid nothing.
+            TxScan::Cancelled => Err(ScanError::StoppedEarly),
+        }
     }
 }
 

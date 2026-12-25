@@ -11,6 +11,8 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use super::*;
+use crate::classify_pin;
+use shekyl_tor_control_client::binary::{AskFailure, TorVersion};
 use shekyl_tor_control_client::supervisor::{wire_cause, Cause};
 use shekyl_tor_status::TorCause;
 
@@ -203,6 +205,57 @@ fn a_refused_pin_is_one_class_for_the_core_and_the_posture() {
     assert_eq!(class.input, Input::PinRefused);
     assert_eq!(class.cause, Cause::PinRefused);
     assert_eq!(wire_cause(&class.cause), Some(TorCause::InstallDefect));
+
+    // TB-14: a system tor that is not there is missing, as a bundle is; one
+    // that is there and fails its check is refused, as a pin is.
+    let system_missing = TorBinaryError::SystemNotFound {
+        path: PathBuf::from("/usr/local/bin/tor"),
+        install: "pkg install tor".to_owned(),
+    };
+    let class = classify_pin(&system_missing);
+    assert_eq!(class.input, Input::BundleMissing);
+    assert_eq!(class.cause, Cause::BundleMissing);
+    let tor = || PathBuf::from("/usr/local/bin/tor");
+    for refused in [
+        TorBinaryError::NotSystemOwned {
+            path: tor(),
+            owner: 1001,
+        },
+        TorBinaryError::WritableByOthers(tor()),
+        TorBinaryError::ExtendedAccessList(tor()),
+        TorBinaryError::VersionUnread {
+            path: tor(),
+            why: AskFailure::Unfinished,
+        },
+        TorBinaryError::BelowFloor {
+            path: tor(),
+            found: TorVersion {
+                major: 0,
+                minor: 4,
+                micro: 8,
+                patch: 24,
+            },
+            floor: TorVersion {
+                major: 0,
+                minor: 4,
+                micro: 9,
+                patch: 2,
+            },
+            upgrade: "pkg upgrade tor".to_owned(),
+        },
+        TorBinaryError::NoProofOfWork {
+            path: tor(),
+            upgrade: "pkg upgrade tor".to_owned(),
+        },
+    ] {
+        let class = classify_pin(&refused);
+        assert_eq!(class.input, Input::PinRefused, "{refused}");
+        assert_eq!(
+            wire_cause(&class.cause),
+            Some(TorCause::InstallDefect),
+            "{refused}"
+        );
+    }
 }
 
 /// **A running re-check's refusal is said, with the error** (Rick,

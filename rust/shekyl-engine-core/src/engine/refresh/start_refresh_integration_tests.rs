@@ -1828,6 +1828,22 @@ fn chain_paying_the_hybrid_wallet(
     paying_at: u64,
     amount: u64,
 ) -> (Vec<shekyl_scanner::ScannableBlock>, u64) {
+    let (chain, first) = chain_carrying(
+        n,
+        paying_at,
+        &[transaction_paying_the_hybrid_wallet(amount)],
+    );
+    (chain, first[0])
+}
+
+/// A chain of `n` blocks whose block `carrying_at` carries `transactions` in
+/// order, built as [`chain_paying_the_hybrid_wallet`] describes, with the
+/// chain-wide index of each transaction's first output.
+fn chain_carrying(
+    n: u64,
+    carrying_at: u64,
+    transactions: &[shekyl_wire::Transaction],
+) -> (Vec<shekyl_scanner::ScannableBlock>, Vec<u64>) {
     use crate::engine::curve_tree_decode::decode_block_leaves;
     use crate::engine::test_support::make_synthetic_block;
     use shekyl_curve_tree::{CurveTreeClient, TxLeafInputs};
@@ -1836,17 +1852,22 @@ fn chain_paying_the_hybrid_wallet(
     let mut chain = Vec::with_capacity(usize::try_from(n).expect("small"));
     let mut parent = BlockHash::NULL;
     let mut next_output = 0u64;
-    let mut paid_gindex = None;
+    let mut first_gindexes = Vec::new();
     for h in 0..n {
         let mut block = make_synthetic_block(h, parent);
         block.first_output_index = Some(next_output);
-        if h == paying_at {
-            let tx = transaction_paying_the_hybrid_wallet(amount);
-            block.block.transaction_hashes.push(tx.hash());
-            block.transactions.push(shekyl_wire::BoundTx::whole(tx));
-            // The coinbase has no outputs, so the payment is the block's
-            // first output.
-            paid_gindex = Some(next_output);
+        if h == carrying_at {
+            // The coinbase has no outputs, so the first transaction's
+            // first output is the block's first.
+            let mut at = next_output;
+            for tx in transactions {
+                first_gindexes.push(at);
+                at += tx.prefix.outputs.len() as u64;
+                block.block.transaction_hashes.push(tx.hash());
+                block
+                    .transactions
+                    .push(shekyl_wire::BoundTx::whole(tx.clone()));
+            }
         }
         // Feed the shadow tree what the engine's decoder will feed the
         // real one, and read back the root this height's header commits.
@@ -1873,10 +1894,11 @@ fn chain_paying_the_hybrid_wallet(
         parent = block.block.hash();
         chain.push(block);
     }
-    (
-        chain,
-        paid_gindex.expect("the paying height is in the chain"),
-    )
+    assert!(
+        !first_gindexes.is_empty(),
+        "the carrying height is in the chain"
+    );
+    (chain, first_gindexes)
 }
 
 /// The production refresh registers what its scan finds before the fold
@@ -1938,6 +1960,266 @@ async fn refresh_registers_a_found_output_before_the_fold_reaches_it() {
     assert_eq!(
         probe.reconciliation, None,
         "and captured by the fold, so the spend-time sync owes nothing"
+    );
+}
+
+/// Rule 48, the wallet's ledger as a view: delete it, start again, and reach
+/// the same state.
+///
+/// The chain pays the wallet at height 2, so the view under test holds a
+/// real owned output and not an empty list. The view is deleted by the
+/// production reset, `Engine::reset_for_rescan`: the ledger block lives in
+/// one file with the wallet's records (rule 148's inventory lists that as a
+/// breach), so the reset is what removes the view and keeps the records.
+/// After it the ledger block is the empty one. A second refresh over the
+/// same chain then leaves the whole wallet state byte for byte what the
+/// first left: the rebuilt view, and every record beside it.
+///
+/// Red edit: have `reset_scan_derived_state` leave the ledger block as it
+/// is. The check that the view is gone then fails: a rescan that deletes
+/// nothing would compare a state with itself.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_ledger_view_rebuilds_from_the_chain() {
+    const MASTER_SEED: [u8; 32] = [0x48; 32];
+    let daemon_seed = derive_seed(&MASTER_SEED, ROLE_DAEMON);
+    let (chain, _paid_gindex) = chain_paying_the_hybrid_wallet(30, 2, 1_000_000);
+    let mock = TestDaemon::with_seed_and_chain(daemon_seed, chain);
+    let (arc, _tmp) = make_hybrid_engine_arc(mock);
+
+    // A refresh to the tip. The slot frees a moment after the join, so a
+    // refused start is tried again.
+    async fn refresh_to_tip(arc: &Arc<RwLock<Engine<SoloSigner, TestDaemon>>>) {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let handle = loop {
+            match Engine::start_refresh(arc.clone(), RefreshOptions::default()).await {
+                Ok(handle) => break handle,
+                Err(crate::engine::error::RefreshError::AlreadyRunning) => {
+                    assert!(Instant::now() < deadline, "the refresh slot never freed");
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+                Err(other) => panic!("the refresh did not start: {other:?}"),
+            }
+        };
+        handle.join().await.expect("the refresh joins");
+    }
+    let wallet_bytes = |copy: &crate::engine::ledger_owner::StateCopy| {
+        copy.ledger
+            .to_postcard_bytes()
+            .expect("the wallet state encodes")
+    };
+
+    refresh_to_tip(&arc).await;
+    let kept = arc.read().await.ledger.state_copy();
+    assert_eq!(
+        kept.ledger.ledger.transfers().len(),
+        1,
+        "the first scan found the payment; the view under test is not empty"
+    );
+
+    // Delete the view.
+    Engine::reset_for_rescan(&arc)
+        .await
+        .expect("the reset is not refused");
+    let emptied = arc.read().await.ledger.state_copy();
+    assert_eq!(
+        emptied.ledger.ledger.to_postcard_bytes().expect("encodes"),
+        shekyl_engine_state::LedgerBlock::empty()
+            .to_postcard_bytes()
+            .expect("encodes"),
+        "the reset left the empty ledger block: the view is gone"
+    );
+
+    // Start again.
+    refresh_to_tip(&arc).await;
+    let rebuilt = arc.read().await.ledger.state_copy();
+    assert_eq!(
+        wallet_bytes(&rebuilt),
+        wallet_bytes(&kept),
+        "the view was rebuilt from the chain and the keys, and no record moved"
+    );
+}
+
+/// A release of slot `SLOT`'s bond whose two outputs pay that slot's exit
+/// keys, as a block would carry it: the bond input the wallet knows a
+/// release by, and outputs the exit keys recover. Nothing here is proved or
+/// signed; the wallet's scan reads no proof.
+fn release_paying_the_exit_keys(
+    master_seed: &[u8; shekyl_crypto_pq::account::MASTER_SEED_BYTES],
+    slot: u32,
+    amounts: [u64; 2],
+) -> shekyl_wire::Transaction {
+    use shekyl_crypto_pq::archival_p::{derive_archival_p_keys, derive_exit_keys};
+    use shekyl_crypto_pq::output::construct_output;
+    use shekyl_scanner::Extra;
+    use shekyl_wire::{Ct, CtBase, Output, Transaction, TxPrefix};
+
+    let persona =
+        derive_archival_p_keys(master_seed, Network::Stagenet, slot).expect("the persona's keys");
+    let vin = shekyl_archival_bond_builder::build_release_vin(persona.bond_post_keys(), 1_000)
+        .expect("the release input");
+    let bond_input = crate::engine::bond_assembly::wire_bond_post_input(vin.vin())
+        .expect("the release input encodes");
+
+    let exit = derive_exit_keys(master_seed, Network::Stagenet, slot)
+        .expect("the exit keys")
+        .destination();
+    let tx_key = shekyl_crypto_pq::TxKey::seeded([0x3eu8; 32]);
+    let positions = tx_key.output_positions(amounts.len());
+    let mut outputs = Vec::new();
+    let mut kems = Vec::new();
+    let mut leaf_entries = Vec::new();
+    let mut base = CtBase {
+        enc_amounts: Vec::new(),
+        enc_labels: Vec::new(),
+        commitments: Vec::new(),
+    };
+    for (place, amount) in amounts.into_iter().enumerate() {
+        let constructed = construct_output(
+            positions
+                .at(u64::try_from(place).expect("a small index"))
+                .expect("the position exists"),
+            exit.x25519_pk(),
+            exit.ml_kem_ek(),
+            exit.spend_pk().as_canonical_bytes(),
+            amount,
+        )
+        .expect("construct an output to the exit keys");
+        let mut kem = Vec::new();
+        kem.extend_from_slice(&constructed.kem_ciphertext_x25519);
+        kem.extend_from_slice(&constructed.kem_ciphertext_ml_kem);
+        kems.push(kem);
+        leaf_entries.extend_from_slice(&constructed.pqc_leaf.entry_bytes());
+        base.enc_amounts
+            .push(constructed.enc_amount_wire().to_bytes());
+        base.enc_labels
+            .push(constructed.enc_label_wire().to_bytes());
+        base.commitments.push(constructed.commitment);
+        outputs.push(Output {
+            amount: 0,
+            key: constructed.output_key,
+            view_tag: constructed.view_tag_prefilter,
+        });
+    }
+    let mut extra = Extra::for_hybrid_transfer(tx_key.public(), kems);
+    extra.push_pqc_leaf_entries(leaf_entries);
+    Transaction {
+        prefix: TxPrefix {
+            unlock_time: TxPrefix::NO_UNLOCK_TIME,
+            inputs: vec![bond_input],
+            outputs,
+            extra: extra.serialize(),
+        },
+        ct: Ct::Null(base),
+    }
+}
+
+/// Rule 48, the exit rows as part of the ledger view: a rescan rebuilds
+/// them from the chain.
+///
+/// Block 2 carries a payment to the wallet's own keys and then a release of
+/// slot 0's bond that pays slot 0's exit keys. The first scan holds the
+/// release's two outputs as exit rows, at the chain-wide indexes after the
+/// payment's output in the same block. The production reset empties the
+/// view, and a second scan over the same chain leaves the whole wallet
+/// state byte for byte what the first left.
+///
+/// Red edit: leave `exit_releases` empty in `LocalRefresh`'s scan result.
+/// No exit row is held, on the first scan or the second.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_rescan_rebuilds_the_exit_rows_from_the_chain() {
+    const MASTER_SEED: [u8; 32] = [0x49; 32];
+    const SLOT: u32 = 0;
+    const AMOUNTS: [u64; 2] = [600_000, 400_000];
+    let (wallet_master, _blob) = account_from_seed(&HYBRID_WALLET_SEED, Network::Stagenet)
+        .expect("the hybrid wallet's account");
+    let daemon_seed = derive_seed(&MASTER_SEED, ROLE_DAEMON);
+    let (chain, first_gindexes) = chain_carrying(
+        30,
+        2,
+        &[
+            transaction_paying_the_hybrid_wallet(1_000_000),
+            release_paying_the_exit_keys(&wallet_master, SLOT, AMOUNTS),
+        ],
+    );
+    let release_first = first_gindexes[1];
+    assert_eq!(
+        release_first,
+        first_gindexes[0] + 1,
+        "the release's outputs follow the payment's in the block"
+    );
+    let mock = TestDaemon::with_seed_and_chain(daemon_seed, chain);
+    let (arc, _tmp) = make_hybrid_engine_arc(mock);
+
+    async fn refresh_to_tip(arc: &Arc<RwLock<Engine<SoloSigner, TestDaemon>>>) {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let handle = loop {
+            match Engine::start_refresh(arc.clone(), RefreshOptions::default()).await {
+                Ok(handle) => break handle,
+                Err(crate::engine::error::RefreshError::AlreadyRunning) => {
+                    assert!(Instant::now() < deadline, "the refresh slot never freed");
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+                Err(other) => panic!("the refresh did not start: {other:?}"),
+            }
+        };
+        handle.join().await.expect("the refresh joins");
+    }
+    let wallet_bytes = |copy: &crate::engine::ledger_owner::StateCopy| {
+        copy.ledger
+            .to_postcard_bytes()
+            .expect("the wallet state encodes")
+    };
+
+    refresh_to_tip(&arc).await;
+    let kept = arc.read().await.ledger.state_copy();
+    let held: Vec<(u32, u64, u64)> = kept
+        .ledger
+        .ledger
+        .exit_transfers()
+        .iter()
+        .map(|row| {
+            (
+                row.slot,
+                row.details.global_output_index.to_raw(),
+                row.details.amount().to_raw(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        held,
+        [
+            (SLOT, release_first, AMOUNTS[0]),
+            (SLOT, release_first + 1, AMOUNTS[1])
+        ],
+        "the first scan holds the release's two outputs under the slot, at their indexes"
+    );
+    assert_eq!(
+        kept.ledger.ledger.transfers().len(),
+        1,
+        "the wallet's own list holds its payment and nothing of the release"
+    );
+
+    Engine::reset_for_rescan(&arc)
+        .await
+        .expect("the reset is not refused");
+    assert!(
+        arc.read()
+            .await
+            .ledger
+            .state_copy()
+            .ledger
+            .ledger
+            .exit_transfers()
+            .is_empty(),
+        "the reset emptied the exit rows with the view"
+    );
+
+    refresh_to_tip(&arc).await;
+    let rebuilt = arc.read().await.ledger.state_copy();
+    assert_eq!(
+        wallet_bytes(&rebuilt),
+        wallet_bytes(&kept),
+        "the exit rows were rebuilt from the chain and the keys, and no record moved"
     );
 }
 

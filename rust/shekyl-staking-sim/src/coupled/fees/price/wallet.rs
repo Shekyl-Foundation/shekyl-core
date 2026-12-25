@@ -154,7 +154,6 @@ impl Prices {
             .then_some(bytes.tx)
     }
 
-    #[cfg(test)]
     pub(in super::super) fn zone_quote(
         self,
         holdings: &HoldingsDescriptor,

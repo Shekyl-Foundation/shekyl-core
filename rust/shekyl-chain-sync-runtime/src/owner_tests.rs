@@ -634,3 +634,36 @@ fn a_reply_is_matched_to_its_request_by_id_in_any_order() {
     );
     assert!(asks.out.is_empty());
 }
+
+/// A request a session refuses is held back unless the session is closed
+/// (Rick, 2026-12-24: no owner treats a refusal as "the session is gone").
+/// A command with no place in the send scheduler, and any other refusal
+/// that leaves the session open, is a request not taken; only
+/// [`SendRefused::Closed`] is the session's end.
+///
+/// Red edit: in `Unasked::of`, map every refusal but `Full` to `Gone`. A
+/// payload that did not encode then reads as a closed session.
+///
+/// [`SendRefused::Closed`]: shekyl_p2p_session::SendRefused::Closed
+#[test]
+fn only_a_closed_session_is_gone_to_sync() {
+    use shekyl_p2p_session::{Command, SendRefused};
+
+    use super::Unasked;
+
+    assert_eq!(Unasked::of(&SendRefused::Closed), Unasked::Gone);
+    let open = [
+        SendRefused::Full {
+            command: Command::RequestBundleBodies,
+            held: 2,
+        },
+        SendRefused::Open {
+            command: Command::StemTransaction,
+        },
+        SendRefused::Busy,
+        SendRefused::Encoding(shekyl_levin::PayloadError::OverCap { got: 2, max: 1 }),
+    ];
+    for refused in open {
+        assert_eq!(Unasked::of(&refused), Unasked::NoRoom, "{refused}");
+    }
+}

@@ -2,35 +2,33 @@
 // All rights reserved.
 // BSD-3-Clause
 
-//! §5.3 **merge-path** benchmark (criterion / wall-clock): the 6-i
-//! construction-time view-secret projection over a batch of freshly
-//! merged outputs. See `docs/design/STAGE_2_KEY_ENGINE_ACTOR.md` §5.3
-//! and §8.1.
+//! **Merge-path** benchmark (criterion / wall-clock): the handles of one
+//! scan batch of freshly merged outputs.
 //!
 //! # What this measures (and what it is evidence for)
 //!
-//! `populate_engine_handle_fields` (`engine/merge.rs`) is the
-//! synchronous post-pass `Engine::apply_scan_result` runs over every
-//! newly-inserted output: per output it does a `HashMap` lookup
-//! (detection residue → on-chain ciphertext), a `derive_output_handle`
-//! (cSHAKE256 PRF over the view secret), and a hybrid-ciphertext clone
-//! into `TransferDetails`. This bench drives that exact post-pass over a
-//! synthetic batch of `MERGE_BENCH_OUTPUT_COUNT` unpopulated transfers.
+//! Both halves of the work a scan batch's handles cost. The key owner
+//! derives each detected output's handle (`derive_output_handle`, a
+//! cSHAKE256 PRF over the view secret) in the loop its handle message
+//! runs (`output_handles_under`, `engine/local_keys.rs`). The ledger
+//! owner's post-pass, `populate_engine_handle_fields`
+//! (`engine/merge.rs`), then writes each handle and a clone of the
+//! output's hybrid ciphertext onto its merged row, by a `HashMap` lookup
+//! in the detection residue. This bench drives both over a synthetic
+//! batch of `MERGE_BENCH_OUTPUT_COUNT` unpopulated transfers. The mailbox
+//! round-trip between them is not in it.
 //!
-//! The per-output marginal cost is the evidence the §8.1 **6-ii deferral
-//! decision** is weighed against: 6-i does this projection eagerly at
-//! merge time; 6-ii would defer it to first spend. If the per-output
-//! cost here is negligible against a refresh's other work, eager 6-i
-//! stays and 6-ii remains deferred; a surprise here reopens §8.1.
+//! The per-output cost is the evidence for doing this work at merge time
+//! and not at first spend (`docs/completed/STAGE_2_KEY_ENGINE_ACTOR.md`
+//! §8.1): while it is negligible against a refresh's other work, the
+//! merge writes the handle; a surprise here reopens that choice.
 //!
 //! # gungraun sibling
 //!
-//! Unlike the actor dispatch paths, this post-pass is **synchronous and
-//! runtime-free**, so it has a deterministic instruction count and a
-//! paired gungraun sibling
-//! (`engine_trait_bench_key_merge_projection_iai.rs`). The pair restores
-//! the criterion+gungraun discipline (`docs/design/STAGE_0_HARNESS.md`) that
-//! the actor paths reason-deviate from.
+//! Both halves are **synchronous and runtime-free**, so the workload has
+//! a deterministic instruction count and a paired gungraun sibling
+//! (`engine_trait_bench_key_merge_projection_iai.rs`), per the
+//! criterion+gungraun discipline (`docs/design/STAGE_0_HARNESS.md`).
 //!
 //! # Threshold class / naming
 //!
@@ -41,8 +39,8 @@
 //!
 //! # Measurement-region discipline
 //!
-//! The projection is **idempotent-once**: it only populates fields that
-//! are `None`, so a second run over the same `LedgerBlock` does no work.
+//! The post-pass is **idempotent-once**: it only populates fields that
+//! are `None`, so a second run over the same `LedgerBlock` writes nothing.
 //! The bench therefore uses `iter_batched` with a fresh fixture per
 //! measured invocation (`build_merge_projection_fixture` as the setup
 //! closure), so every measured `run_projection` does the full

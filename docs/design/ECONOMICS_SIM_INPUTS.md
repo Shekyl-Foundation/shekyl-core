@@ -53,7 +53,7 @@ will enter or how long they will stay.
 | Reservation of 2% per epoch | **Sweep** zero and the historical 2% (`--reservation=baseline`). | Measure the change in participation separately from carry. The positive-margin test now reprices the whole population. |
 | 240 slots and 80 actors | **Production basis** from actual simulated closure counts and the pruning rule (ABS §13, S `free_entry::run`). | Use the two-epoch lower bound on the eligible prefix and report the upper bound. Entry determines population. The thin sample is a stress. |
 | Storage of 22 or 10, half rich | **Production bounds** from `MAX_HOLDINGS_SHARDS` and claim fit. [Zone §4](ZONE_DECISION_TABLE.md#4-the-three-holder-comparison) prices the actual basket in `free_entry/zone::capacity`. | Size the large comparison at claim capacity for the chosen schedule. The wire maximum alone does not imply a 12-epoch claim fits. ABS §13's maximum-size control remains distinct. |
-| Uniform depth, unit size and five reporting bands | **Production basis** from `SHARD_LENGTH` and closure history in the simulated purse (Rebase §6.4, ABS §13). | Sample actual shard identifiers at age-stratum midpoints. Placement within a class remains approximate. Report counts on the eligible prefix. |
+| Uniform depth, unit size and five reporting bands | **Production basis** from `SHARD_LENGTH` and closure history in the simulated purse (Rebase §6.4, ABS §13). | Price the midpoint basket. For Goal 6 draw every seat on the eligible prefix and report the actual counts in bands derived from the span of closure epochs. |
 | 80 wallets rotated over three capitals | **Sweep** separate small and large marginal markets, plus small entry at the large boundary (ABS §13). | Quote traffic, net and recovery conditionally for each. No weights for a population average. |
 | Six arrivals and three epochs of patience | **Sweep** population on each side of the last paying entrant (S `Market::bracket`, ABS §13). | The economic boundary replaces arrival and exit timing for the support calculation. It says nothing about churn. |
 | 96 epochs and two 24-epoch stability windows | **Sweep** the same boundary and its neighbours (S `Market::report`). | Preserve non-monotone and supply-censored results. The test concerns marginal affordability, with no stability threshold. |
@@ -85,7 +85,7 @@ would affect a criterion or a separate result.
 | 7. Holders and storage | Sweep free entry to derive holders and compare with the floor of three. Retire fiat tariffs and comparisons. |
 | 8. Archive attacks | Feed A3 and A4 the closure history and holdings at the free-entry boundary for ages, replication and sizes. |
 | 9. Attacker | Use zero carry as the best case and label 2% annual carry as a sensitivity. Sweep one through `MAX_HOLDINGS_SHARDS` per bond. |
-| 10. Fee trace | Lengthen the trace to convergence and print the residual. |
+| 10. Fee trace | Lengthen the trace to convergence and print the residual. [Implemented and measured, 2026-12-25](ECONOMICS_SIM_PRODUCTION_REBASE.md#549-fee-feedback-over-longer-traces). Both instruments report movement across two successive tails and flag traces still moving at the diagnostic limit. |
 | 11. Retrieval | Use SV-D11 in [the fetch design](SHARD_VIEW_FETCH.md) and the floor-device measurements from #1967 when available. Bracket the remaining inputs, including uptime. |
 
 **Input for EUP-4 preparation.** Reprice padding under the candidate
@@ -168,7 +168,7 @@ The following output groups recur in the table.
 | §4 goal 2, security | EI-1, E `eup4::write_miner_income` from paid emission and retained fees | Annual miner income, fee share and tail income | **No outside input.** The separate annual security target for goal 6 remains unset. |
 | §4 goal 3, predictability | EI-2, E `eup4::write_predictability` | Release range and cumulative emission against the rails | **No outside input.** Uses the issuance curve and block history. |
 | §4 goal 5, demand response | EI-3, E `step_response` and `window_stuffer` | Release, burn, response duration and cost of holding the window above neutral | **No outside input.** The comparison uses relay floors and endogenous fees. |
-| §4 goal 6, three-way balance | Former yield, A1 and onset paths below. The new joint instrument still needs implementation. | Previously yield, clearance, onset and coverage. Now income, fees, holders by age, demand, settlement after shocks and both attacks. | **Yes in the superseded row.** The new definition assumes no outside price. Neither budget target is set. A4 still charges 2% in code and the coupled population still imposes a reservation return. Exclude these settings from the new base. |
+| §4 goal 6, three-way balance | Former yield, A1 and onset paths below. At this audit head the joint instrument was unbuilt. See §5.46 of the rebase record for its successor. | Previously yield, clearance, onset and coverage. Now income, fees, holders by age, demand, settlement after shocks and both attacks. | **Yes in the superseded row.** The new definition assumes no outside price. Neither budget target is set. A4 still charges 2% in code and the coupled population still imposes a reservation return. Exclude these settings from the new base. |
 | §4 capacity | EI-4, E `eup4::write_capacity` | First year carrying baseline demand within one transaction per block | **No outside input.** This first qualifying year cannot establish that every later year carries the offered demand. |
 | §4 usability | E `esr10::year_one_standard_fee` | First-year fees divided by carried Standard sends, compared with the usability limit | **No outside input in the fee.** The same report also prints outside-dependent onset columns. Preserve the fee reading. |
 | §4 tail | E `whole_economy` and `whole_economy_report` | Miner net tail over net fee quantiles, fee variance and tail share | **No outside input.** The majority-of-blocks label is a separate classification under ruling 5. This ratio does not read the carry-priced fee horizon. |
@@ -224,9 +224,24 @@ They do not set the circulating-supply denominator.
 **SUPERSEDED hold, 2026-12-23.** #1995 landed. Rick approved the cuts
 traced above. The audit describes the pre-removal code. See Rebase §5.44
 for the replacement measures. The other seven rows have no outside-value
-dependency in their graded quantities. Assessment-run preparation owns
-annual capacity, annual usability and the joint goal 6 instrument (EUP §4).
-Neither budget target is set. No assessment result was generated here.
+dependency in their graded quantities. The annual capacity and usability measures
+now share the [Goal 6 fold](ECONOMICS_SIM_PRODUCTION_REBASE.md#546-goal-6-yearly-readings).
+It reads the ratified structural horizon, the existing schedules, the
+ESR-10 fee ceiling, the release window and the §5.37 adversaries.
+Market pricing uses zero carry and the existing portfolio, cost and seed
+sweeps. The balanced book bounds the global minimum and margin from above.
+[Yearly entry](ECONOMICS_SIM_PRODUCTION_REBASE.md#547-entry-on-the-yearly-free-entry-population)
+uses the same two-epoch eligible prefix, the existing five reporting
+bands over closure ages, and the claim-capacity search at the scheduled
+period. The `selection` class covers the production weight and gap, the
+two visibility controls and the one-idle-bond probe. The shortfall
+comparison follows the flat three-holder ruling. The `assessment`
+years 1, 10 and 30 and the first observed crossing select comparisons.
+[Placement filters](ECONOMICS_SIM_PRODUCTION_REBASE.md#548-selecting-placement-work)
+use year 1 as the start of the existing assessment horizon. A year
+sample omits first crossings and the comparisons they trigger. Role
+selection alone preserves the full horizon for the selected roles.
+No placement count feeds the purse. Neither budget target is set.
 
 ## December 19 inventory (historical)
 
@@ -431,7 +446,7 @@ already classified still requires reviewing the changed row.
 | `boundaries` | Tail, age and ratchet conventions. See the decision list above. |
 | `assessment` | Horizon and reporting years, escalation and scenario grids, shocks, volume arms, adversary shares and quantiles. EUP §4 and the EUP-4, lifecycle and J×G sweeps above. |
 | `pricing` | Fee ladder, floor and pair derivation grids. Includes the historical admission and flat-fee controls and the registered FL-E1 amplitude diagnostic. |
-| `feedback` | Feedback trace limits and displacement. See the decision list above. |
+| `feedback` | Displacement, original checkpoint, observation windows and FL-E1 diagnostic limit. [Row 10 measurements](ECONOMICS_SIM_PRODUCTION_REBASE.md#549-fee-feedback-over-longer-traces) give the units and residual definition. |
 | `tables` | Paired controls and sweeps in the zone, volume and fixed-release decision tables. Includes the capacity handoff and its row counts. No alternative is selected here. |
 | `calibration` | Historical calibration and constructed attack shapes. Only the cited incident measurements are observations. |
 | `burden` | Output shapes, archive samples, horizon and payout levers. The old storage comparison is superseded. |

@@ -1,0 +1,70 @@
+Windows-2025Server-10.0.26100-SP0 AMD64 Python 3.14.10
+GetExtendedTcpTable (iphlpapi.dll) through ctypes, AF_INET, rows of MIB_TCPROW_OWNER_PID
+token: elevated False; integrity system; account: LocalService (S-1-5-19)
+start 2026-12-25T04:33:32Z
+the listener is PID 4876 (python.exe) on 127.0.0.1
+1. a child the listener launched:
+  TCP_TABLE_OWNER_PID_CONNECTIONS: state ESTABLISHED, owning PID 3040 (python.exe); the child is PID 3040 and says "pid 3040": EQUAL
+  TCP_TABLE_OWNER_PID_ALL: state ESTABLISHED, owning PID 3040 (python.exe); the child is PID 3040 and says "pid 3040": EQUAL
+  200 short connections, looked up at accept, TCP_TABLE_OWNER_PID_CONNECTIONS: exactly one row 200 times, with the child's PID 200 times;
+    one lookup: median 1.403 ms, 95th percentile 3.204 ms, longest 3.489 ms; the table held 32 to 242 rows (780 to 5820 bytes)
+  200 short connections, looked up at accept, TCP_TABLE_OWNER_PID_ALL: exactly one row 200 times, with the child's PID 200 times;
+    one lookup: median 2.072 ms, 95th percentile 2.485 ms, longest 10.741 ms; the table held 263 to 518 rows (6324 to 12444 bytes)
+2. a process the listener did not launch:
+  TCP_TABLE_OWNER_PID_CONNECTIONS: state ESTABLISHED, owning PID 4288 (a process that cannot be opened); it says "pid 4288": EQUAL; it is the listener's own parent process: False
+  TCP_TABLE_OWNER_PID_ALL: state ESTABLISHED, owning PID 4288 (a process that cannot be opened); it says "pid 4288": EQUAL; it is the listener's own parent process: False
+3. what the table shows this token:
+  TCP_TABLE_OWNER_PID_CONNECTIONS: 501 rows, 7 distinct owning PIDs, 6 of them processes this token cannot open
+  TCP_TABLE_OWNER_PID_ALL: 520 rows, 17 distinct owning PIDs, 16 of them processes this token cannot open
+4. the client closed, or its process gone, before the lookup:
+  a. the client closed its socket after the accept; its process is still running (PID below):
+    the client is PID 5620 and said "pid 5620"; the listener then read: end of stream, nothing read
+    at once, TCP_TABLE_OWNER_PID_CONNECTIONS: state FIN_WAIT2, owning PID 5620 (python.exe)
+    at once, TCP_TABLE_OWNER_PID_ALL: state FIN_WAIT2, owning PID 5620 (python.exe)
+    2 s later, TCP_TABLE_OWNER_PID_CONNECTIONS: state FIN_WAIT2, owning PID 5620 (python.exe)
+    2 s later, TCP_TABLE_OWNER_PID_ALL: state FIN_WAIT2, owning PID 5620 (python.exe)
+    0.5 s after the listener closed too, TCP_TABLE_OWNER_PID_CONNECTIONS: state TIME_WAIT, owning PID 0 (a process that cannot be opened)
+    0.5 s after the listener closed too, TCP_TABLE_OWNER_PID_ALL: state TIME_WAIT, owning PID 0 (a process that cannot be opened)
+  b. the client closed its socket before the listener called accept; its process is still running:
+    the client is PID 2720; accept succeeded 0.5 s after it closed
+    at accept, TCP_TABLE_OWNER_PID_CONNECTIONS: state FIN_WAIT2, owning PID 2720 (python.exe)
+    at accept, TCP_TABLE_OWNER_PID_ALL: state FIN_WAIT2, owning PID 2720 (python.exe)
+    the listener then read: "pid 2720"
+  c. the client's process exited without closing, before the listener called accept:
+    the client was PID 2228; accept succeeded 0.5 s after it exited
+    at accept, TCP_TABLE_OWNER_PID_CONNECTIONS: no row
+    at accept, TCP_TABLE_OWNER_PID_ALL: no row
+    the listener then read: "read failed: ConnectionResetError"
+  d. the client's process was killed after the accept:
+    before the kill, TCP_TABLE_OWNER_PID_CONNECTIONS: state ESTABLISHED, owning PID 3300 (python.exe)
+    before the kill, TCP_TABLE_OWNER_PID_ALL: state ESTABLISHED, owning PID 3300 (python.exe)
+    the client was PID 3300 and said "pid 3300"
+    at once after the kill, TCP_TABLE_OWNER_PID_CONNECTIONS: no row
+    at once after the kill, TCP_TABLE_OWNER_PID_ALL: no row
+    2 s later, TCP_TABLE_OWNER_PID_CONNECTIONS: no row
+    2 s later, TCP_TABLE_OWNER_PID_ALL: no row
+    the listener then read: read failed: ConnectionResetError
+5. a TCP-target onion, Tor version 0.4.9.18 (git-5c3821948ec0b73c).
+  the tor the listener launched is PID 168 (tor.exe)
+  AUTHENTICATE -> 250 OK
+  bootstrap: done
+  ADD_ONION with the listener as TCP target -> 250-ServiceID=<56 characters> | 250 OK
+  descriptor upload: seen
+  fetch 1: a connection arrived at the target from 127.0.0.1
+    TCP_TABLE_OWNER_PID_CONNECTIONS: state ESTABLISHED, owning PID 168 (tor.exe): EQUAL to the tor the listener launched
+    TCP_TABLE_OWNER_PID_ALL: state ESTABLISHED, owning PID 168 (tor.exe): EQUAL to the tor the listener launched
+    the target read b'hello\n'; the fetch got 1080 bytes, equal to what the target sent
+  fetch 2: a connection arrived at the target from 127.0.0.1
+    TCP_TABLE_OWNER_PID_CONNECTIONS: state ESTABLISHED, owning PID 168 (tor.exe): EQUAL to the tor the listener launched
+    TCP_TABLE_OWNER_PID_ALL: state ESTABLISHED, owning PID 168 (tor.exe): EQUAL to the tor the listener launched
+    the target read b'hello\n'; the fetch got 1080 bytes, equal to what the target sent
+  fetch 3: a connection arrived at the target from 127.0.0.1
+    TCP_TABLE_OWNER_PID_CONNECTIONS: state ESTABLISHED, owning PID 168 (tor.exe): EQUAL to the tor the listener launched
+    TCP_TABLE_OWNER_PID_ALL: state ESTABLISHED, owning PID 168 (tor.exe): EQUAL to the tor the listener launched
+    the target read b'hello\n'; the fetch got 1080 bytes, equal to what the target sent
+  DEL_ONION -> 250 OK
+  tor warnings: 3
+    Dec 24 23:33:42.413 [warn] Path for GeoIPFile (<default>) is relative and will resolve to <cwd>\<default>. Is this what you wanted?
+    Dec 24 23:33:42.413 [warn] Path for GeoIPv6File (<default>) is relative and will resolve to <cwd>\<default>. Is this what you wanted?
+    Dec 24 23:33:42.413 [warn] ControlPort is open, but no authentication method has been configured.  This means that any program on your computer can reconfigure your Tor.  That's bad!  You should upgrade your Tor controller as soon as possible.
+end 2026-12-25T04:34:03Z

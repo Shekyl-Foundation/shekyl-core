@@ -95,7 +95,8 @@ pub(crate) mod support {
                 ml_kem: constructed.kem_ciphertext_ml_kem.clone(),
             };
             let bundle = keys
-                .derive_primary_source_secrets_bundle(&ciphertext, i as u64)
+                .signer_secrets()
+                .source_secrets_bundle(&ciphertext, i as u64)
                 .map_err(|e| format!("derive bundle: {e:?}"))?;
 
             // The real leaf scalar: the signer re-derives the opening and

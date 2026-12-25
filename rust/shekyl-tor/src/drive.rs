@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 
 use shekyl_capped_stream::{
     accept_error_is_transient, node_gate, read_capped, write_capped, InboundEnd, QueueHold,
-    StreamEnds,
+    QueueRoom, StreamEnds,
 };
 use shekyl_net_address::NetworkAddress;
 use shekyl_peer_policy::InboundCeiling;
@@ -112,7 +112,7 @@ pub struct Accept {
     pub ceiling: InboundCeiling,
     pub gap_within: Tick,
     pub on_cause: Arc<dyn Fn(CloseCause) + Send + Sync>,
-    pub send_queue_bytes: usize,
+    pub send_queue: QueueRoom,
     pub admitted: Publish,
 }
 
@@ -125,7 +125,7 @@ pub struct Dial {
     /// How the dial ended, stamped by this connector: the first call is the
     /// dial's failure before the channel, or the session's end after it.
     pub on_end: Arc<dyn Fn(DialEnd) + Send + Sync>,
-    pub send_queue_bytes: usize,
+    pub send_queue: QueueRoom,
     pub admitted: Publish,
 }
 
@@ -137,7 +137,7 @@ pub struct Inbound<F> {
     pub ceiling: F,
     pub gap_within: Tick,
     pub on_cause: Arc<dyn Fn(CloseCause) + Send + Sync>,
-    pub send_queue_bytes: usize,
+    pub send_queue: QueueRoom,
     pub admitted: Publish,
     pub backoff: Duration,
 }
@@ -166,7 +166,7 @@ where
             ceiling: (inbound.ceiling)(),
             gap_within: inbound.gap_within,
             on_cause: Arc::clone(&inbound.on_cause),
-            send_queue_bytes: inbound.send_queue_bytes,
+            send_queue: inbound.send_queue,
             admitted: inbound.admitted.clone(),
         };
         tokio::spawn(accept_one(accept, engine.clone()));
@@ -183,7 +183,7 @@ where
         ceiling,
         gap_within,
         on_cause,
-        send_queue_bytes,
+        send_queue,
         admitted,
     } = accept;
     let reserved = match sockets.accept_tor(ceiling) {
@@ -200,13 +200,7 @@ where
         }
     };
     let end = run(
-        stream,
-        &engine,
-        gap_within,
-        send_queue_bytes,
-        &reserved,
-        &admitted,
-        None,
+        stream, &engine, gap_within, send_queue, &reserved, &admitted, None,
     )
     .await;
     settle(reserved, end.cause());
@@ -224,7 +218,7 @@ where
         dial_within,
         gap_within,
         on_end,
-        send_queue_bytes,
+        send_queue,
         admitted,
     } = dial;
     // An address this connector cannot dial is this node's own failure.
@@ -353,7 +347,7 @@ where
         stream,
         &engine,
         gap_within,
-        send_queue_bytes,
+        send_queue,
         &reserved,
         &admitted,
         Some((onion_host, port)),
@@ -384,7 +378,7 @@ async fn run<C>(
     stream: TcpStream,
     engine: &Handle<C>,
     gap_within: Tick,
-    send_queue_bytes: usize,
+    send_queue: QueueRoom,
     open: &OpenSocket,
     admitted: &Publish,
     onion: Option<(String, u16)>,
@@ -418,9 +412,8 @@ where
         session: bytes,
         writer_queue,
         hold,
-        overfull,
         inbound,
-    } = StreamEnds::open(send_queue_bytes);
+    } = StreamEnds::open(send_queue);
     let (gap_tx, mut gap_rx) = oneshot::channel();
     let published = admitted(Admitted {
         open: open.clone(),
@@ -435,8 +428,6 @@ where
         drop(hold);
         return end;
     }
-
-    let overfull_write = Arc::clone(&overfull);
     let gate = node_gate();
     let mut writer = tokio::spawn(async move {
         let mut stall = shekyl_capped_stream::WriteStall::new(conn);
@@ -444,25 +435,18 @@ where
         // to its first bytes on the wire, the handshake request. The same
         // line on the responder is its first reply.
         let mut first_write = true;
-        let cause = write_capped(
-            &mut write,
-            &writer_queue,
-            &overfull_write,
-            &gate,
-            &mut stall,
-            |plain| {
-                if first_write {
-                    first_write = false;
-                    tracing::debug!(
-                        conn,
-                        outbound,
-                        first_write_ns = span_ns(channel_at.elapsed()),
-                        "tor first bytes written"
-                    );
-                }
-                Ok(Cow::Borrowed(plain))
-            },
-        )
+        let cause = write_capped(&mut write, &writer_queue, &gate, &mut stall, |plain| {
+            if first_write {
+                first_write = false;
+                tracing::debug!(
+                    conn,
+                    outbound,
+                    first_write_ns = span_ns(channel_at.elapsed()),
+                    "tor first bytes written"
+                );
+            }
+            Ok(Cow::Borrowed(plain))
+        })
         .await;
         tracing::info!(conn, stall = %stall, "write stall");
         cause
@@ -482,7 +466,7 @@ where
     });
     let frame_in = Arc::new(AtomicBool::new(false));
     let frame_seen = Arc::clone(&frame_in);
-    let read_fut = read_capped(&mut read, inbound, &overfull, &gate, conn, |chunk| {
+    let read_fut = read_capped(&mut read, inbound, &gate, conn, |chunk| {
         if first_read {
             first_read = false;
             tracing::debug!(
@@ -622,7 +606,10 @@ mod tests {
 
     #[tokio::test]
     async fn a_joined_writer_is_not_polled_again() {
-        let ends = StreamEnds::open(8);
+        let ends = StreamEnds::open(QueueRoom {
+            paced: 8,
+            window: 8,
+        });
         let mut writer = tokio::spawn(async { CloseCause::new(CloseKind::IoError) });
         let joined = (&mut writer).await.expect("writer joined");
         let end = stop(

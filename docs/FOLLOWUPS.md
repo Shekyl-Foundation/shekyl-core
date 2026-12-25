@@ -15,11 +15,11 @@ There is no V3.1 / V3.2 / V3.x release train.
   - Owner: serving lane with settlement, [serve-credit wargames](design/ARCHIVAL_SERVE_CREDIT_SPEC.md) §17 and request rule §5.1
   - Target: pre-genesis
 
-- **Apply the sim input rulings (2026-12-22).** The eleven groups are ruled. Rick cleared the [outside-value audit](design/ECONOMICS_SIM_INPUTS.md#outside-value-audit-before-removal) on 2026-12-23. Complete the remaining input dispositions and entry-policy comparison before assessment preparation. Keep conditional readings separate from assessment findings.
+- **Apply the sim input rulings (2026-12-22).** The eleven groups are ruled. Rick cleared the [outside-value audit](design/ECONOMICS_SIM_INPUTS.md#outside-value-audit-before-removal) on 2026-12-23. Row 10 now [reports residual movement](design/ECONOMICS_SIM_PRODUCTION_REBASE.md#549-fee-feedback-over-longer-traces). Complete the remaining input dispositions and entry-policy comparison before assessment preparation. Keep conditional readings separate from assessment findings.
   - Owner: economics sim lane with Rick, [input decisions](design/ECONOMICS_SIM_INPUTS.md#input-rulings)
   - Target: pre-genesis
 
-- **Build the annual goal 6 readings before EUP-4.** Match yearly offered and carried demand and the ordinary Standard send against its limit with income, market coverage, recovery and incentives. Include growth to the last valid year, recording each early stop and leaving later years ungraded. Both budget targets remain unset.
+- **Include yearly wallet placement in assessment preparation.** Carry the [fresh market draws](design/ECONOMICS_SIM_PRODUCTION_REBASE.md#547-entry-on-the-yearly-free-entry-population) through each history's last valid year after the remaining input dispositions. Both budget targets stay unset. Following incumbents between years and feeding coverage back into entry await Rick's ruling.
   - Owner: economics sim lane, assessment-run preparation, [umbrella §4](design/ECONOMY_UMBRELLA_PLAN.md#4-the-assessment-set-written-before-eup-4-runs)
   - Target: pre-genesis
 
@@ -1009,10 +1009,6 @@ Default. Lands before genesis if it should exist at launch.
   - Target: pre-genesis
   - Owner: [`TOR_BUNDLE_DISTRIBUTION.md`](design/TOR_BUNDLE_DISTRIBUTION.md) `TB-12`
 
-- **Ship a Tor on FreeBSD: its `unavailable` row is a gap to close (`TB-4`, Rick 2026-10-19; riscv64 Linux left the release matrix 2026-10-24, `switched_off` CA-1).** Every host the release builds ships its Tor. No Expert Bundle exists for FreeBSD, so it waits on building tor from the signed source inside gitian (`TOR_BUNDLE_DISTRIBUTION.md` §3), and meanwhile an operator attaches a Tor of their own with `tor = operator` (`TB-5`'s guide). Blocker: the source-build round. Falsify by the FreeBSD row of `config/tor_pins.json` reading `pinned`. The riscv64 row stays `unavailable` with `switched_off` until that target returns to the matrix. — [`TOR_BUNDLE_DISTRIBUTION.md`](design/TOR_BUNDLE_DISTRIBUTION.md) §5 step 4
-  - Target: pre-genesis
-  - Owner: [`TOR_BUNDLE_DISTRIBUTION.md`](design/TOR_BUNDLE_DISTRIBUTION.md) `TB-4`, `TB-5`
-
 - **Report a held send as held.** The send flow reads `daemon_status`'s Tor status (4.2) through its one accessor, `TorStatus::own_tx_hides_address`, which fails closed on a value it does not know, and reports a held send as held and a `clearnet-only` send as sent, falsified by §11's two cases. **Unblocked:** the status is on the wire at 4.2 (#1357, #1347); no wallet code reads it yet, with the GUI's display tracked in `shekyl-gui-wallet`. `shekyl-cli`'s `status` already speaks the status through the one renderer (`TSR-Q13`). — [`TOR_SUPERVISOR.md`](design/TOR_SUPERVISOR.md) §11
   - Target: pre-genesis
   - Owner: [`TOR_SUPERVISOR.md`](design/TOR_SUPERVISOR.md) §11
@@ -1330,10 +1326,6 @@ Default. Lands before genesis if it should exist at launch.
   - Owner: EUP-5 G ([`ECONOMY_UMBRELLA_PLAN.md`](design/ECONOMY_UMBRELLA_PLAN.md) §1), with `ICD-Q6` ([`CEN_I4_INPUT_CAP_DERIVATION.md`](design/CEN_I4_INPUT_CAP_DERIVATION.md)) as one candidate
   - Target: pre-genesis
 
-- **The claim reroute through the key owner has no production caller.** The merge path's handle population (`populate_engine_handle_fields`, `rust/shekyl-engine-core/src/engine/merge.rs`) was to move onto `KeyEngine::try_claim_output` at "M3c+", which never landed; only tests and the gated key-dispatch bench (BA-I8) reach it, and `KeyEngine` and its reply type `OutputClaimResult` carry `#[expect(dead_code)]` naming this row. Ruled (Rick, 2026-12-23): the merge's handles come from one `KeyActor` message for a scan's whole batch, and `try_claim_output`, its actor message and the engine's copy of the view secret are deleted.
-  - Owner: the ownership round (its prepared-scan-batches package, `OW-R5` package 1) — [`OWNERSHIP_ROUND.md`](design/OWNERSHIP_ROUND.md) (`OW-F6`); ruled in [`BENCHMARK_ALIGNMENT.md`](design/BENCHMARK_ALIGNMENT.md) (BA-D8, BA-Q6). Package 1 built the ledger owner with the handles still derived before the merge message, outside the owner; the batch message is its own PR, the next after package 1.
-  - Target: pre-genesis
-
 ## Post-genesis
 
 Exceptional deferral with a named blocker. This list stays tiny.
@@ -1387,7 +1379,7 @@ approving primitives such as lattice threshold signatures.
 - **Lattice-only spend / drop hybrid classical half** once a NIST (or successor) lattice signature and (if needed) lattice threshold scheme are actually approved and implemented. Not a parking lot for unrelated work.
   - Target: V4
 
-- **A v3 output's post-quantum key is not its recipient's alone, so no V4 rule may let that key decide by itself.** The key and the record's blind derive from the KEM shared secret, which the output's creator holds, as does anyone shown an outbound proof of its transaction, every holder of a multisig intent, everyone for a genesis output, and, after a classical break, anyone who knows the recipient's address. Under `PL-D5` as named, or a lattice-only spend that keeps the per-output key as the authorisation, each of them can take the output. Ruled as `OKC-Q1` (Rick, 2026-12-23): the record binds an anchor of two recipient-held claim keys and the amount, built before genesis. This row is what V4 inherits: a claim requires a claim key's signature, and an output created before that build binds none.
+- **A v3 output's post-quantum key is not its recipient's alone, so no V4 rule may let that key decide by itself.** The key and the record's blind derive from the KEM shared secret, which the output's creator holds, as does anyone shown an outbound proof of its transaction, every holder of a multisig intent, and everyone for a genesis output. Under `PL-D5` as named, or a lattice-only spend that keeps the per-output key as the authorisation, each of them can take the output. Ruled as `OKC-Q1` (Rick, 2026-12-23): the record binds an anchor of two recipient-held claim keys and the amount, built before genesis. This row is what V4 inherits: a claim requires a claim key's signature, and an output created before that build binds none. A claim also reveals the output's shared secret and its `x`, and the verifier computes the key image itself and refuses a spent one: after a break an output key splits many ways, so a key image is otherwise not unique (`OKC-F9`, `PQ_OUTPUT_KEY_CUSTODY.md` §12.7). The switch's own design must also move, before it takes effect, every output whose record its recipient did not build and that its wallet has not yet swept: until the switch such an output is harmless; after it its recipient could not claim it, and a sender who wrote its own anchor into the record could (`PQ_OUTPUT_KEY_CUSTODY.md` §12.5).
   - Target: V4
   - Owner: the output key custody round — [`PQ_OUTPUT_KEY_CUSTODY.md`](design/PQ_OUTPUT_KEY_CUSTODY.md) (`OKC-Q1`)
 

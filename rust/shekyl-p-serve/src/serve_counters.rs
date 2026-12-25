@@ -5,9 +5,10 @@
 
 //! Session totals for one persona's loopback serve.
 //!
-//! Seven aggregate monotone counters, and no per-request structure: served,
+//! Nine aggregate monotone counters, and no per-request structure: served,
 //! refused, not held, lookup failures, sign failures, late sign failures,
-//! and accept errors. Two handles share one set of slots.
+//! accept errors, stall cuts and whole-response cuts. Two handles share one
+//! set of slots.
 //!
 //! [`ServeCounterReader`] is the public read side. The endpoint stores one
 //! and [`PServeEndpoint::counters`](crate::PServeEndpoint::counters) hands
@@ -19,7 +20,7 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
-/// The seven slots. Private so the only way to move a total is a writer
+/// The nine slots. Private so the only way to move a total is a writer
 /// method, and the only way to read one is a reader method.
 #[derive(Clone, Debug)]
 struct Slots {
@@ -30,6 +31,8 @@ struct Slots {
     sign_failures: Arc<AtomicU64>,
     late_sign_failures: Arc<AtomicU64>,
     accept_errors: Arc<AtomicU64>,
+    stall_cuts: Arc<AtomicU64>,
+    whole_response_cuts: Arc<AtomicU64>,
 }
 
 impl Slots {
@@ -42,6 +45,8 @@ impl Slots {
             sign_failures: Arc::new(AtomicU64::new(0)),
             late_sign_failures: Arc::new(AtomicU64::new(0)),
             accept_errors: Arc::new(AtomicU64::new(0)),
+            stall_cuts: Arc::new(AtomicU64::new(0)),
+            whole_response_cuts: Arc::new(AtomicU64::new(0)),
         }
     }
 }
@@ -50,7 +55,7 @@ fn bump(counter: &AtomicU64) {
     counter.fetch_add(1, Ordering::Relaxed);
 }
 
-/// The read side of an endpoint's seven session totals, detached from the
+/// The read side of an endpoint's nine session totals, detached from the
 /// endpoint.
 ///
 /// The accept loop and every connection task increment these; this handle
@@ -172,6 +177,34 @@ impl ServeCounterReader {
     pub fn accept_error_count(&self) -> u64 {
         self.slots.accept_errors.load(Ordering::Relaxed)
     }
+
+    /// Connections ended by the write-stall rule: one write found no room
+    /// for the endpoint's `WRITE_STALL_TIMEOUT`, and the connection was
+    /// closed.
+    ///
+    /// It counts requesters this persona cut because the kernel reported
+    /// no room. What that report does to an honest slow reader on Windows
+    /// TCP loopback is `SERVE_TARGET_SOCKET.md` §4.2. A response cut by the
+    /// whole-response bound is [`Self::whole_response_cut_count`] and not
+    /// this. Aggregate and monotone like the rest (invariant 5): it names
+    /// no peer, no shard and no time.
+    #[must_use]
+    pub fn stall_cut_count(&self) -> u64 {
+        self.slots.stall_cuts.load(Ordering::Relaxed)
+    }
+
+    /// Connections ended by the whole-response bound: the response write
+    /// was still running when the endpoint's `WRITE_TIMEOUT` elapsed, and
+    /// no single write had waited the stall bound.
+    ///
+    /// The bound covers the whole write, store reads included. A connection
+    /// it ends counts here alone, never in [`Self::stall_cut_count`], and
+    /// one the stall rule ends never counts here. Aggregate and monotone
+    /// like the rest (invariant 5): it names no peer, no shard and no time.
+    #[must_use]
+    pub fn whole_response_cut_count(&self) -> u64 {
+        self.slots.whole_response_cuts.load(Ordering::Relaxed)
+    }
 }
 
 /// Increment-only handle on one endpoint's session totals.
@@ -211,5 +244,13 @@ impl ServeCounterWriter {
 
     pub(crate) fn record_accept_error(&self) {
         bump(&self.slots.accept_errors);
+    }
+
+    pub(crate) fn record_stall_cut(&self) {
+        bump(&self.slots.stall_cuts);
+    }
+
+    pub(crate) fn record_whole_response_cut(&self) {
+        bump(&self.slots.whole_response_cuts);
     }
 }

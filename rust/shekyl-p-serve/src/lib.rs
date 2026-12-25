@@ -101,9 +101,10 @@
 //!   residual
 //!   ([`serve`], "the residual") is a body cut short by a stalled peer or a
 //!   store fault, and is named rather than assumed away;
-//! - no request logging at any level: the only observables are five
-//!   aggregate monotone counters — served, refused, lookup failures, sign
-//!   failures, and accept failures — none of which carries per-request
+//! - no request logging at any level: the only observables are nine
+//!   aggregate monotone counters — served, refused, not held, lookup
+//!   failures, sign failures, late sign failures, accept failures, stall
+//!   cuts and whole-response cuts — none of which carries per-request
 //!   structure.
 //!
 //! **Timing.** Byte identity is the invariant for complete-head misses.

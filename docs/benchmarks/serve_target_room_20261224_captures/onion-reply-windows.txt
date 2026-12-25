@@ -1,0 +1,9 @@
+Tor version 0.4.9.18 (git-5c3821948ec0b73c).
+AUTHENTICATE -> ['250 OK']
+target 127.0.0.1:9 -> ['250-ServiceID=<id>', '250 OK']
+target unix:<dir>\s.sock -> ['250-ServiceID=<id>', '250 OK']
+target unix:<dir>/s.sock -> ['250-ServiceID=<id>', '250 OK']
+tor log lines with warn or err:
+  Dec 23 22:53:54.623 [warn] Path for GeoIPFile (<default>) is relative and will resolve to <cwd>\<default>. Is this what you wanted?
+  Dec 23 22:53:54.623 [warn] Path for GeoIPv6File (<default>) is relative and will resolve to <cwd>\<default>. Is this what you wanted?
+  Dec 23 22:53:54.623 [warn] ControlPort is open, but no authentication method has been configured.  This means that any program on your computer can reconfigure your Tor.  That's bad!  You should upgrade your Tor controller as soon as possible.

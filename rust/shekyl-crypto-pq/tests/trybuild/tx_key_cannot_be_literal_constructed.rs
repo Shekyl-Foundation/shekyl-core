@@ -12,9 +12,9 @@ use shekyl_crypto_pq::tx_key::TX_KEY_LEN;
 use shekyl_crypto_pq::TxKey;
 use shekyl_heap_secret::HeapSecret;
 
-pub fn forge(secret: HeapSecret<TX_KEY_LEN>, public: EdwardsPoint) -> TxKey {
+pub fn forge(seed: HeapSecret<TX_KEY_LEN>, public: EdwardsPoint) -> TxKey {
     TxKey {
-        secret,
+        seed,
         public,
     }
 }

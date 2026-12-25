@@ -842,10 +842,10 @@ jobs:
         run: python3 docs/test_vectors/RPC_CHANNEL_NAMES_V1/generate.py --check
 
       - name: Run key-derivation vector independent oracle
-        # ADDRESS_DERIVATION_V3 and ARCHIVAL_P_DERIVE_V2 are written by the
-        # Rust they test, so the Rust KAT alone proves determinism, not
+        # ADDRESS_DERIVATION_V3, ARCHIVAL_P_DERIVE_V2 and ARCHIVAL_EXIT_DERIVE_V1
+        # are written by the Rust they test, so the Rust KAT alone proves determinism, not
         # correctness (50-testing.mdc, oracle tiers). This recomputes every
-        # HKDF / hash / mod-l / Ed25519 value in both corpora from the
+        # HKDF / hash / mod-l / Ed25519 value in the corpora from the
         # vectors' inputs, with RFC 5869 HKDF written over hmac and the
         # derivation constants written from the design, and anchors its own
         # primitives on RFC 5869, RFC 8032 and the base point first. Fails on
@@ -909,7 +909,7 @@ jobs:
 
       - name: Run the multisig intent derivation oracle
         # R-14: every value a member derives from an intent's seed (the
-        # transaction key, the pseudo-out blinds with the last balancing,
+        # transaction's seed, the pseudo-out blinds with the last balancing,
         # the rerandomization seeds, the replay fingerprint), recomputed
         # with hand-written HKDF-SHA-512 and Ed25519, anchored; requires
         # docs/test_vectors/MULTISIG_INTENT_DERIVE_V1.json to equal its
@@ -918,13 +918,23 @@ jobs:
         run: python3 -I scripts/kat/multisig_intent_derive_oracle.py
 
       - name: Run the transaction output order oracle
-        # R-24: the permutation a transaction key derives for its outputs
+        # R-24: the permutation a transaction's seed derives for its outputs
         # (an unbiased Fisher-Yates over an HKDF-SHA-512 stream), recomputed
         # with hand-written HKDF and Ed25519, anchored; requires
-        # docs/test_vectors/TX_OUTPUT_ORDER_V1.json to equal its output;
+        # docs/test_vectors/TX_OUTPUT_ORDER_V2.json to equal its output;
         # exit 1 on a mismatch, 2 when the file pins nothing.
         if: '!cancelled()'
         run: python3 -I scripts/kat/tx_output_order_oracle.py
+
+      - name: Run the transaction seed oracle
+        # A transaction's 32-byte seed splits into the scalar r (whose R is
+        # on the chain) and the KEM root every output's encapsulation
+        # derives from; r is no input of the KEM root. Recomputed with
+        # hand-written HKDF-SHA-512 and Ed25519, anchored; requires
+        # docs/test_vectors/TX_SEED_V1.json to equal its output; exit 1 on a
+        # mismatch, 2 when the file pins nothing.
+        if: '!cancelled()'
+        run: python3 -I scripts/kat/tx_seed_oracle.py
 
       - name: Run clatter production-graph gate
         # clatter is an independent implementation of the RPC channel's

@@ -240,12 +240,6 @@ impl Engine<SoloSigner> {
             file.effective_skip_to_height(),
             file.effective_refresh_from_block_height(),
         );
-        // §6 step 3(a): derive the merge-path view-secret projection from the
-        // owned blob *while it is still borrowable* — before `KeyActor::spawn`
-        // consumes it below. This is the (6-i) construction-time projection;
-        // the full blob then lives only in the actor.
-        let merge_view_secret =
-            crate::engine::key_actor::HandleDerivationViewSecret::from_keys(keys.keys());
         let refresh = std::sync::Arc::new(if bond_watch_enabled {
             crate::engine::local_refresh::LocalRefresh::with_bond_watch(
                 view_material,
@@ -254,13 +248,20 @@ impl Engine<SoloSigner> {
                 // slots filtered (see `bond_watch::watch_map`).
                 crate::engine::bond_watch::watch_map(&ledger.staking, &probe_retired),
             )
+            .with_release_watch(crate::engine::bond_watch::release_watch_map(
+                &ledger.staking,
+            ))
         } else {
             // Retirement evidence unreadable (see the reconcile above): the
             // refusal set is unknown, so the watch runs EMPTY this session —
             // no sightings are produced and nothing can be (re-)adopted.
             // The probe-id cache above still extended (ids are pure,
             // derive-once, and never wrong); only adoption is gated.
+            // The release watch adopts nothing, so it runs all the same.
             crate::engine::local_refresh::LocalRefresh::new(view_material, scan_start_floor)
+                .with_release_watch(crate::engine::bond_watch::release_watch_map(
+                    &ledger.staking,
+                ))
         });
 
         // §6 step 3(b): spawn the `KeyActor`, which takes the `AllKeysBlob` by
@@ -270,9 +271,21 @@ impl Engine<SoloSigner> {
         // through the actor's message protocol (§4.1–4.2). The spawn requires an
         // ambient runtime (`KeyEngineHandle::spawn` asserts `Handle::try_current`;
         // §4.2 require-ambient disposition — no engine-owned nested runtime).
-        // `merge_view_secret` was derived above (step 3(a)) before this
-        // consuming spawn.
-        let key = crate::engine::key_actor::KeyEngineHandle::spawn(keys);
+        //
+        // The exit keys of every slot the release watch covers go in with
+        // it. They are derived here, where the seed's borrow already is,
+        // and never sent in a message (`key_set`).
+        let exit_keys = crate::engine::key_actor::key_set::ExitKeySets::derive(
+            master_seed,
+            network,
+            ledger.staking.persona_id_cache.keys().copied(),
+        )
+        .map_err(|e| {
+            OpenError::Key(KeyError::Primitive {
+                detail: rederivation_failure_detail(&e),
+            })
+        })?;
+        let key = crate::engine::key_actor::KeyEngineHandle::spawn(keys, exit_keys);
 
         // CT-5a commit 2: open the FCMP++ curve-tree store *beside the wallet
         // files* (`docs/design/CT5_ENGINE_WIRING.md` §3.1). The store is the
@@ -408,7 +421,6 @@ impl Engine<SoloSigner> {
             state_wrap_key,
             key,
             curve_tree,
-            merge_view_secret,
             ledger,
             pending: std::sync::Arc::new(pending),
             submit_driver,
@@ -515,6 +527,14 @@ impl Engine<SoloSigner> {
             OpenError::Io(match e {
                 shekyl_p_store::StoreError::NotAStore { .. } => {
                     IoError::BodyStoreNotAStore { detail }
+                }
+                // The wallet's own refusal for a file another account can
+                // read, whichever open met it.
+                shekyl_p_store::StoreError::NotPrivate(cause) => {
+                    IoError::WalletFile(shekyl_engine_file::WalletFileError::NotPrivate {
+                        file: shekyl_engine_file::FamilyFile::PStore,
+                        cause,
+                    })
                 }
                 _ => IoError::PStore { detail },
             })

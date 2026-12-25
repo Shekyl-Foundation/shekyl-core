@@ -35,7 +35,7 @@ mod requests;
 mod resume;
 mod running;
 
-use crate::binary::VerifiedTorBinary;
+use crate::binary::TorBinary;
 use crate::control::{DescriptorKey, NetworkView, RelayFingerprint, ServiceDescriptor};
 use crate::vanguard_rotation::VanguardsMode;
 pub use announce::SayAsk;
@@ -315,8 +315,8 @@ impl LaunchDirectory {
 /// (Rick, 2026-11-12).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Launch {
-    /// What the pin verified.
-    pub binary: VerifiedTorBinary,
+    /// What the pin, or a system tor's check, verified.
+    pub binary: TorBinary,
     /// Where it runs.
     pub directory: LaunchDirectory,
 }
@@ -464,8 +464,8 @@ impl ManagedRunning {
 pub enum Input {
     /// The pin accepted the binary: the witness the next launch spawns.
     PinAccepted {
-        /// What the pin verified.
-        binary: VerifiedTorBinary,
+        /// What the pin, or a system tor's check, verified.
+        binary: TorBinary,
     },
     /// The pin refused it.
     PinRefused,
@@ -1403,7 +1403,7 @@ impl Core {
 
     /// The pin accepted `binary`: the launch carries it, so every spawn is
     /// of the binary its own pin check accepted (`TSR-F6`).
-    fn pin_accepted(&mut self, binary: VerifiedTorBinary) -> Vec<Action> {
+    fn pin_accepted(&mut self, binary: TorBinary) -> Vec<Action> {
         self.phase = Phase::Launching;
         let directory = if self.launch_failures > 0
             && self.launch_failures >= self.policy.fresh_directory_after

@@ -72,8 +72,12 @@ pub type Answered = Box<dyn FnOnce(Admit) + Send>;
 pub trait SessionPool: Send + Sync {
     /// Offer a received blob. Its answer goes to `answered`: at once, on
     /// this thread, for bytes that are not a transaction or an offer past
-    /// the session's bound.
-    fn offer(&self, blob: Vec<u8>, arrival: Arrival, answered: Answered);
+    /// the session's bound. The bytes are lent: the pool keeps the parsed
+    /// transaction and no copy of them, so the relay's [`TxBlob`] is the
+    /// one copy this node holds of a transaction it relays.
+    ///
+    /// [`TxBlob`]: crate::TxBlob
+    fn offer(&self, blob: &[u8], arrival: Arrival, answered: Answered);
 }
 
 /// The pool, as the relay owner reaches it.

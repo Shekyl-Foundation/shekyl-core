@@ -30,7 +30,8 @@ impl Input {
         Self::PinAccepted {
             binary: crate::binary::VerifiedTorBinary::unchecked_for_test(std::path::PathBuf::from(
                 "/opt/shekyl/tor/tor",
-            )),
+            ))
+            .into(),
         }
     }
 }
@@ -259,15 +260,22 @@ fn launch_directory(step: &Step) -> LaunchDirectory {
 /// later launch carries an earlier pin's.
 #[test]
 fn a_launch_carries_the_binary_its_pin_accepted() {
-    use crate::binary::VerifiedTorBinary;
+    use crate::binary::{TorBinary, VerifiedSystemTor, VerifiedTorBinary};
     let launched = |step: &Step| {
         step.actions().iter().find_map(|action| match action {
             Action::Spawn(launch) => Some(launch.binary.clone()),
             _ => None,
         })
     };
-    let first = VerifiedTorBinary::unchecked_for_test(std::path::PathBuf::from("/opt/a/tor"));
-    let second = VerifiedTorBinary::unchecked_for_test(std::path::PathBuf::from("/opt/b/tor"));
+    // A pinned witness, then a system tor's (TB-14): the core carries
+    // either kind to the launch unread.
+    let first: TorBinary =
+        VerifiedTorBinary::unchecked_for_test(std::path::PathBuf::from("/opt/a/tor")).into();
+    let second: TorBinary = VerifiedSystemTor::unchecked_for_test(
+        std::path::PathBuf::from("/usr/local/bin/tor"),
+        "0.4.9.18".to_owned(),
+    )
+    .into();
     let (mut core, _) = Core::start(policy(), 0);
     let step = core.on(
         Input::PinAccepted {

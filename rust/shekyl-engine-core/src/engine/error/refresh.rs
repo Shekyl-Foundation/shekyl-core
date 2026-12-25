@@ -323,6 +323,13 @@ pub enum RefreshError {
     /// nothing was merged.
     #[error(transparent)]
     LedgerStopped(#[from] crate::engine::ledger_owner::LedgerStopped),
+
+    /// The wallet's key owner has stopped: the handles of the batch's
+    /// detected outputs were not derived, so nothing was merged. The wallet
+    /// is closing, or the key owner fail-stopped; either way the session is
+    /// over and reopening the wallet is the remedy.
+    #[error(transparent)]
+    KeyOwnerStopped(#[from] super::KeyOwnerStopped),
 }
 
 /// Why a scan result could not be ingested into the curve tree — one member

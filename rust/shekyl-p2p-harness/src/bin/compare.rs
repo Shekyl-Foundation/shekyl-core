@@ -5,9 +5,8 @@
 
 //! `compare PEER_A HOST_A PEER_B HOST_B`
 //!
-//! Diff two seeded runs. A parity mismatch exits 1 and names the seed
-//! and the field. [`shekyl_p2p_harness::Field::ByteBounds`] is classified
-//! away. An unknown version line is a parse failure.
+//! Diff two seeded runs. A mismatch exits 1 and names the seed and the
+//! field. An unknown version line is a parse failure.
 
 #![deny(unsafe_code)]
 

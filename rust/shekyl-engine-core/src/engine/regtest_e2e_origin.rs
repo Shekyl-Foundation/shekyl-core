@@ -445,11 +445,12 @@ async fn restricted_listener_hides_a_transaction_this_node_has_not_broadcast() {
             );
             // Clear the pool so the next attempt's counts are its own.
             origin.generate_blocks(1).await;
-            assert_eq!(
-                origin.tx_pool_size().await,
-                0,
-                "the discarded attempt's transaction must be mined out of the pool"
-            );
+            origin
+                .pool_reaches(
+                    0,
+                    "the discarded attempt's transaction must be mined out of the pool",
+                )
+                .await;
             refresh(&arc).await;
             continue;
         }

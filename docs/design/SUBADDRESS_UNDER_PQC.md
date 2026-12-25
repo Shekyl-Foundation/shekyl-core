@@ -146,7 +146,7 @@ may drift on `dev`; re-verify at implementation PR pre-flight.
 | Surface | Where KEM lives | Where subaddress identity lives | Matches live scan? |
 |---------|-----------------|--------------------------------|--------------------|
 | **Scanner (production)** | Account `ml_kem_dk` + account `x25519_sk` | `B'` → `HashMap<CompressedPoint, SubaddressIndex>` | **Reference model** |
-| **`try_claim_output` / `LocalKeys`** | Account `keys.ml_kem_dk` + account `view_sk` | Recovered `B'` → `subaddress_registry` by **spend pk** (equivalent lookup after recovery) | **Yes** (same decap inputs) |
+| **`try_claim_output` / `LocalKeys`** (deleted 2026-12-24, `OWNERSHIP_ROUND.md` `OW-F6`; the scanner is the one claim) | Account `keys.ml_kem_dk` + account `view_sk` | Recovered `B'` → `subaddress_registry` by **spend pk** (the deleted path's lookup) | deleted with the method |
 | **`RecipientSubaddress` / STAGE_1 §3.1.3** | Per-index `HybridKemPublicKey` (X25519 + ML-KEM) | Classical per-index + per-index KEM in encoding | **No** |
 | **`derive_subaddress_kem_keypair`** | Specified in STAGE_1 §3.3 | **Not implemented** (`subaddress.rs` module comment only) | N/A |
 
@@ -1054,7 +1054,7 @@ Cooperative labels are **advisory**; cryptographic floor is **on-demand**
 
 | Direction | API | Use |
 |-----------|-----|-----|
-| Sender proves payment | `generate_outbound_proof` / `verify_outbound_proof` | Tier 3 dispute, wrong-label grief: proves "I created output O, amount A" via `tx_key_secret`-backed Schnorr proof against chain data |
+| Sender proves payment | `generate_outbound_proof` / `verify_outbound_proof` | Tier 3 dispute, wrong-label grief: proves "I created output O, amount A" via a Schnorr proof by the transaction's key, with its seed disclosed, against chain data |
 | Recipient proves receipt | `generate_inbound_proof` / `verify_inbound_proof` | Refund disputes, "I never got paid" |
 
 Voluntary disclosure to the counterparty only — not third-party visible.

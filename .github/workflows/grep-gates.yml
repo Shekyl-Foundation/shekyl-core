@@ -454,6 +454,14 @@ jobs:
             python3 scripts/ci/check_estate_manifest.py --selftest
           run_one "shekyl-ct-barrier's copy manifest matches its canonical files" \
             python3 scripts/ci/check_estate_manifest.py --set ct-barrier
+          # Rule 48, one owner per fact: every persisted block the schema
+          # snapshots pin has one row in rule 148's inventory, and no row
+          # names a block that is gone. It reads the snapshot files, so it
+          # builds nothing.
+          run_one "Rules: every persisted block has an inventory row" \
+            python3 scripts/ci/check_fact_inventory.py
+          run_one "Rules: fact inventory gate self-test" \
+            python3 scripts/ci/check_fact_inventory.py --selftest
           # The domain-binding ratchet must be empty at v3.1.0 (the signing
           # envelope §2.5, ruled 2026-11-05); the release-time gate refuses
           # a cut at or past it with rows left. Its rule and its read of

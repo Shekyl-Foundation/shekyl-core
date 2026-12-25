@@ -66,7 +66,7 @@ mod stamping;
 #[cfg(unix)]
 pub use inode::socket_descriptors;
 pub use seam::ChannelChoice;
-pub use shekyl_capped_stream::Session;
+pub use shekyl_capped_stream::{Lane, PushError, QueueRoom, Session};
 
 pub use drive::{
     accept_inbound, accept_one, dial_one, publish_on, zero_tally, Accept, Admitted, Dial, Inbound,
@@ -135,11 +135,11 @@ pub struct Config {
     pub handshake_within: Tick,
     /// Passed to [`Pool::shutdown`](shekyl_runtime::Pool::shutdown).
     pub shutdown_timeout: Duration,
-    /// Bytes of session plaintext the writer will hold. PWD-T6's
-    /// session-established limit plus measurement. Unmeasured until that
-    /// derivation is a number. A send that does not fit closes with
-    /// [`CloseKind::SendQueueFull`](shekyl_transport_layer::CloseKind::SendQueueFull).
-    pub send_queue_bytes: usize,
+    /// Bytes of session plaintext the writer will hold, a lane at a time.
+    /// PWD-T6's session-established limit plus measurement. Unmeasured
+    /// until that derivation is a number. A send that does not fit its
+    /// lane is refused ([`PushError::Full`]) and nothing closes.
+    pub send_queue: QueueRoom,
     /// Pause after a transient `accept` error, so the loop does not spin.
     /// Not a protocol deadline.
     pub accept_backoff: Duration,
@@ -160,7 +160,7 @@ pub struct Listener<C: Clock + Clone> {
     kind: Choice,
     network_id: NetworkId,
     handshake_within: Tick,
-    send_queue_bytes: usize,
+    send_queue: QueueRoom,
     on_cause: Arc<dyn Fn(CloseCause) + Send + Sync>,
     admitted_tx: mpsc::UnboundedSender<Admitted>,
 }
@@ -215,7 +215,7 @@ where
                 let on_cause = Arc::clone(&self.on_cause);
                 Arc::new(move |end: DialEnd| on_cause(end.cause()))
             },
-            send_queue_bytes: self.send_queue_bytes,
+            send_queue: self.send_queue,
             admitted: publish_on(self.admitted_tx.clone()),
         };
         let engine = self.engine.clone();
@@ -270,7 +270,7 @@ where
     let on_cause = Arc::clone(&config.on_cause);
     let network_id = config.network_id;
     let handshake_within = config.handshake_within;
-    let send_queue_bytes = config.send_queue_bytes;
+    let send_queue = config.send_queue;
     let shutdown_timeout = config.shutdown_timeout;
     let ceiling = config.ceiling;
     // The spawn needs the runtime. One task for this connector: a later
@@ -288,7 +288,7 @@ where
         gap_within: None,
         tally: Arc::clone(&tally),
         on_cause: Arc::clone(&config.on_cause),
-        send_queue_bytes,
+        send_queue,
         admitted: publish_on(admitted_tx),
         linger,
         backoff: config.accept_backoff,
@@ -309,7 +309,7 @@ where
         kind,
         network_id,
         handshake_within,
-        send_queue_bytes,
+        send_queue,
         on_cause,
         admitted_tx: admitted_dial,
     })

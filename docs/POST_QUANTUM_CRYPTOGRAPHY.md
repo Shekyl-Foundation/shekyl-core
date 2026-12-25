@@ -344,12 +344,35 @@ presented. Nothing published per output is a function of the key alone
 ## Per-Output PQC Key Derivation
 
 Each transaction output receives a unique PQC keypair to prevent transaction
-linkability. KEM encapsulation is **deterministic** from the transaction key,
-recipient public keys, and output index. This allows the sender to re-derive
-`combined_ss` at proof time from the transaction key (the wallet keeps its
+linkability. KEM encapsulation is **deterministic** from the transaction's
+seed, recipient public keys, and output index. This allows the sender to
+re-derive `combined_ss` at proof time from the seed (the wallet keeps its
 stored form, `shekyl_crypto_pq::tx_key::StoredTxKey`, in
 `TxMetaBlock.tx_keys`) and public data, without caching per-output shared
 secrets.
+
+**The transaction's seed.** A transaction draws one 32-byte seed
+(`shekyl_crypto_pq::tx_key`). One HKDF-SHA-512 instance over it, with no
+salt, gives each secret value the transaction is built from under its own
+label:
+
+```
+r        = wide_reduce(HKDF-Expand(seed, "shekyl/tx-seed-key-v1", 64))   // mod l
+R        = r * G                                // the 0x01 extra field
+kem_root = HKDF-Expand(seed, "shekyl/tx-seed-kem-root-v1", 32)
+order    = HKDF-Expand(seed, "shekyl/tx-output-order-v2" || block_le64, 64) ...
+```
+
+`R` is on the chain, so whoever can take a discrete logarithm reads `r`.
+Nothing derives from `r`. The KEM root and the order stream are its siblings
+under the seed, and HKDF outputs under different labels tell nothing about
+each other or about the seed (HMAC-SHA-512 as a PRF), so reading `r` gives
+no output's encapsulation. `r` signs an outbound payment proof and has no
+other use. The genesis transaction's seed is a frame of the network's name
+and its recipients (`shekyl/genesis-tx-seed-v1`), and a multisig spend's
+comes from its intent (`shekyl/multisig-intent-tx-seed-v1`); both split the
+same way. Pinned vectors: `docs/test_vectors/TX_SEED_V1.json`, written and
+checked by the independent oracle `scripts/kat/tx_seed_oracle.py`.
 
 The derivation flow is:
 
@@ -362,13 +385,17 @@ The derivation flow is:
    fingerprint = SHA3-256(x25519_pk || ml_kem_ek)           // 32 bytes
    info        = fingerprint || output_index_le64            // 40 bytes
    per_output_seed = HKDF-SHA-512(
-     ikm  = tx_key_secret,
+     ikm  = kem_root,
      salt = "shekyl-output-kem-v1",
      info = info
    )                                                         // 64 bytes
    ```
    The first 32 bytes seed the X25519 ephemeral key; the last 32 bytes seed
-   ML-KEM-768 encapsulation.
+   ML-KEM-768 encapsulation. The two halves are one HKDF-Expand block. The
+   first is a discrete logarithm of the ephemeral public key the output
+   carries; reading it gives nothing of the second, because an
+   HMAC-SHA-512 output under an unknown key is indistinguishable from 64
+   uniform bytes and no part of it predicts another.
 3. **Deterministic Montgomery DH** (see §DH Semantics — not RFC 7748):
    ```
    x25519_eph_scalar = Scalar::from_bytes_mod_order(per_output_seed[0..32])
@@ -458,11 +485,21 @@ The sender can re-derive `combined_ss` at proof time without storing it:
 ### HKDF Label Registry
 
 All per-output secrets are derived via HKDF-SHA-512. Three derivation contexts
-exist: the KEM seed derivation (from `tx_key_secret`), the primary combined-SS
+exist: the KEM seed derivation (from the transaction's KEM root), the primary combined-SS
 derivation (from `combined_ss`), and a secondary X25519-only derivation for
 fast wallet scanning.
 
-**KEM seed derivation (from tx_key_secret):**
+**The transaction seed's split (no salt, IKM the seed):**
+
+| Value | Info string | Output | Notes |
+|-------|-------------|--------|-------|
+| `r` | `shekyl/tx-seed-key-v1` | 64 B | mod l (wide); `R = r·G` is the `0x01` extra field |
+| `kem_root` | `shekyl/tx-seed-kem-root-v1` | 32 B | the IKM of the KEM seed derivation below |
+| output order stream | `shekyl/tx-output-order-v2` &#124;&#124; block\_le64 | 64 B per block | read as little-endian u32 words for the output shuffle |
+
+- KAT vectors: `docs/test_vectors/TX_SEED_V1.json`, `docs/test_vectors/TX_OUTPUT_ORDER_V2.json`
+
+**KEM seed derivation (from `kem_root`):**
 
 | Secret | Salt | Info string | Output | Notes |
 |--------|------|-------------|--------|-------|

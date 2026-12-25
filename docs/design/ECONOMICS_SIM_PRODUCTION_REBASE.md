@@ -402,9 +402,11 @@ unenforced miner's zero-fee row beside the relay stuffer's.
   EUP-4's (`FOLLOWUPS.md`). §12.4.1's A1, A4, A5 and A6 rows give the
   current run.
 - `FEE_LADDER_DERIVATION.md` §11.7 is the dated run at `5574be2ea`. The
-  current `--fee-floor` runs FL-E1 on the exact window only: 600 cells,
-  4 not converged, worst 87 bp, all at age 12, `ε` = 3, `D` = 400,
-  displaced start.
+  exact-window `--fee-floor` checkpoint at 30,000 blocks had four of 600
+  above 50 bp, worst 87 bp, all at age 12, `ε` = 3, `D` = 400,
+  displaced start. [§5.49](#549-fee-feedback-over-longer-traces)
+  supersedes that reading. None exceeded 50 bp at the longer horizon,
+  yet all 600 still moved.
 - Appendix A is deleted; Appendix A2 names each row's subject.
 
 The falsifier holds over the documents in scope: no current-tense
@@ -6361,8 +6363,8 @@ remains `cargo run --release -p shekyl-staking-sim -- --free-entry`.
   gaps even at a positive balanced margin. Zero leaves no buffer.
   `backstop_reliance_shards` sums the bins for zero, one and two market
   holders under that placement only. Foundation archives never enter the count. The separate
-  inverse cost probes at three cannot set entry. Actual selection and
-  clustering still need the entry-policy comparison.
+  inverse cost probes at three cannot set entry. For the subsequent
+  fresh-entry comparison on annual books see §5.47.
 - Coupled and standalone populations use zero reservation in the base.
   `--reservation=baseline` restores the historical 2% per epoch in
   coupled and free-entry runs, or the original scenario rates and
@@ -6440,6 +6442,561 @@ library owns `MarketYear` and `price_year`. The economy supplies the
 observed year and uses its prices only when reporting. The 108 cached
 EUP-3 snapshots and their digest remain the inputs to historical runs.
 The balanced-placement limit in §5.44 still applies.
+
+### 5.46 Goal 6 yearly readings
+
+**Predictions, 2026-12-24, before the first run.** Take the shipped
+parameters at `05efc00af8`, standard traffic and production fees on
+`baseline_steady_state`. Run this control through year 135 separately
+from PR checks. I expect 135 complete years, with a positive demand
+shortfall and a mean carried Standard fee above the ESR-10 ceiling in
+year 1. I expect the fee to fall below that ceiling by year 30. Across
+the run, starting queue plus offers should equal carried, dropped and
+still waiting, with every year counted once. Miner and staker income
+should add to all paid emission and fees less actual destruction,
+including any penalty redirected to the stakers.
+
+I expect the small portfolio at zero operating cost to lose coverage
+between years 10 and 30 on at least one paired seed. Compare the
+**upper bound on the minimum under balanced placement** at fixed
+market pair count, excluding complete trees. A missing portfolio gives
+no minimum. Keep the security and storage budget targets unset.
+Time the fold and the direct pricing of every year separately in release
+mode. This control neither starts the assessment nor feeds holders back
+into supply.
+
+**Timing check, 2026-12-24, before the parallel run.** The first
+control prices years in sequence. Once the fold is complete each year
+has its own fixed purse, closure history and seeds. Using the simulator's
+ordered worker pool should shorten pricing and preserve the full
+sequence of readings exactly. Compare every original output field.
+Record supply and archival bytes at year end alongside the readings
+so that both fee arms have them.
+
+**Reproduction.** From `rust/`, run the following command manually.
+The report goes to stdout as JSON. Input digests and timing go to
+stderr. There is no full-horizon invocation in PR CI.
+
+```sh
+cargo run --locked --release -p shekyl-economics-sim -- --goal6
+```
+
+One invocation runs one history. The default is the production
+baseline at the shipped zone and the standard traffic seed. Select
+`--scenario=NAME` from the nine Stage 2 schedules, `slow_adoption` or
+`step_50_200_50`. The optional `--control-steady-traffic`,
+`--control-flat-fee` and `--miner-net` select the steady arrivals, flat
+fee and miner's net template independently. Names identify demand
+schedules. A concentration or exit label alone imposes no change in
+holder behaviour. Years count from the start of each scenario. The
+report records its genesis height offset.
+
+- **Service.** Count actual arrivals across all rungs, including refusals.
+  Reconcile the opening queue, carried transactions, expiries, evictions,
+  refusals and closing queue. Compare the mean paid Standard fee, rounded
+  down in atomic units as in ESR-10, with the fixed year-one ceiling.
+  No listings give no mean. A separate closing quote uses the one-input,
+  two-output weight and fee at the last block, even if nobody paid it.
+- **Income.** The miner receives the paid miner emission and retained fees.
+  The staker purse receives its emission, pool fees and any redirected
+  penalty. Report each as a fraction of their sum. Both annual budget
+  targets are null. No example from the budget study enters the run.
+- **Market.** Price every completed production-fee year through §5.45.
+  Print realised earnings after fees per held GB-year, with no rate for
+  an empty market. At fixed market pair count, the minimum and signed
+  margin in the book are **upper bounds under balanced placement**.
+  For counts under wallet placement see §5.47. Complete trees do not
+  count. The flat ordinary fee gives no Standard rate for a persona,
+  so that arm reports an absent market with its reason.
+- **Recovery.** At each change in scheduled demand, including the end of
+  the padding run, read the release multiplier over the preceding volume
+  window and the last of the next three windows. Report elapsed blocks
+  until the rolling mean covers 95% of the signed move, using the same
+  reader as the honest step. Equal endpoints give no time. This measures
+  release response only. Each year's service and income remain visible.
+- **Incentives.** Apply §5.37's quarter-over-median pricing at each year's
+  first block and its shard-advance cost and gain to that year's archival
+  bytes. Ratchet entries use miner stake shares of 0, 5, 20 and 33%.
+  Inducer entries use 5, 50 and 200 per mille. A block beyond the weight
+  limit has no quarter-over reading. The flat control's admission rate
+  prices shard advance independently of its ordinary send fee.
+- **Horizon.** A supply break or reward-domain edge leaves a stop reason,
+  the first invalid block counting from zero and the last whole valid
+  year. The supply check precedes observation of the closing balance,
+  including on the final block. No partial year enters market pricing.
+
+**Measured control, 2026-12-24.** The [yearly table](data/goal6/baseline.tsv)
+covers years 1 through 135 on the shipped baseline, production fees,
+gross template and standard traffic at seed 1. Monetary amounts in the
+file are atomic units. The low and high columns give extrema over the
+three market seeds at zero operating cost, separately for each portfolio
+size. All floor readings are **upper bounds on the minimum under balanced
+placement**. Counts below three describe the same placement. The full
+JSON has all 11 cost fractions and all 8,910 portfolio readings.
+
+| Year | Miner SKL | Staker SKL | Offered | Carried | Dropped | Mean Standard SKL |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 186,873,334 | 29,949,214 | 13,163,939 | 5,791,771 | 7,368,334 | 1.188835133 |
+| 10 | 131,017,861 | 7,553,617 | 13,143,166 | 5,781,600 | 7,361,438 | 0.922794064 |
+| 30 | 53,479,993 | 432,314 | 13,149,129 | 13,148,959 | 210 | 0.056215127 |
+| 60 | 8,226,537 | 18,235 | 13,170,648 | 13,170,537 | 196 | 0.010004746 |
+| 135 | 158,859 | 296 | 13,121,191 | 13,121,394 | 0 | 0.000181381 |
+
+The horizon, queue and payout predictions in `b179f3e37d` held. The
+mean carried Standard fee first fell below 0.496289839 SKL in year 19
+and stayed below it. Year 21 first recorded no drops, but 304 sends
+expired in year 23. Year 111 still lost 290 sends. Year 135 carried
+203 more than arrived because it started with 203 waiting.
+
+**Coverage prediction missed.** With zero operating cost the balanced
+placement upper bound on the minimum for ten shards was 25–28 holders
+in year 10 and still five in year 30. It first fell below three in year
+33 for one seed (one shard below three) and year 35 for the other two.
+At year 35 the bound was two on all three seeds, yet the number below
+three ranged from 3 to 1,329,303. This is why both measures matter.
+
+For 4,096 shards at zero operating cost, all three seeds hit the supply
+ceiling in year 1. The balanced placement upper bound on the minimum
+was 17–19 in year 52. The search returned zero pairs from year 53.
+The ten-shard arm still had pairs in year 135 despite a minimum of
+zero even under balanced placement. One sampled bracket was nonmonotone
+(year 19, ten shards, cost fraction 1/16, seed 286331153). Keep that
+observation conditional. No holder count feeds the economy. Both budget
+targets remain unset and this single control does not grade Goal 6.
+
+**Runner time.** On a Linux build VM with 16 logical CPUs, pricing all
+135 years took **53.112 s** with the ordered worker pool. The fold and
+other measures took 273.148 s. The release command, excluding compilation
+and including JSON output, took 326.379 s. Serial pricing took 800.866 s
+in a 1,068.917 s command. The prediction in `9c494de092` held. Every
+original field matched in year order after accounting for the two added
+year-end fields. PR checks use short folds and a single synthetic
+pricing snapshot. The full control stays manual.
+
+SHA-256 of the final JSON is
+`6cc491e6562c9243a79650ae726ffc411f7f79f42e49e212f57f3e176b333d4d`.
+The derived table has SHA-256
+`c4a85ddf805396bf331c1ac990abac7e73c0bddd29b82052cd21441d9092e237`.
+
+### 5.47 Entry on the yearly free-entry population
+
+**Predictions, 2026-12-24, before the first placement run.** Retain
+§5.46's production baseline, seed and fees. Hold the free-entry pair
+count fixed within each comparison. For the ten-shard portfolio at
+zero operating cost I expect staggered wallet entry to put a market
+shard below three for the first time around year 22, roughly eleven
+years before the first balanced-placement upper bound on the minimum
+fell below three. I expect the youngest closure band to cross first.
+The age term favours old shards at the same count. In year 30 I expect
+the median excess count below three for simultaneous over staggered
+requests to exceed the range across the three staggered seeds.
+
+I expect exact rejection sampling to match direct enumeration of the
+accepted tickets on small sets, including after a pick removes a shard
+and when a delayed post becomes visible. No approximation of a minimum
+from a sample. With fresh honest holdings, served plus new should match
+the wallet before any close. An extra idle bond should stop diverting
+its next pick after the close under served plus new.
+
+**Prediction only, outside this run.** Keeping live portfolios across
+years could protect older shards from the drop in new entry while
+leaving newly pruned shards with fewer opportunities to attract holders.
+A wave of exits as fees overtake rewards could remove that protection.
+Every year here starts fresh. No persistence or economic feedback.
+
+**Method.** The manual command in §5.46 adds one top-level
+`placement` object. The economic history finishes first. For each
+completed year use the same free-entry search, three seeds and eleven
+operating costs. A cell fixes the number of personas and the number
+of shards each holds before anyone picks. The purse, admission basis
+and fee model stay fixed. The search still prices its midpoint basket
+under balanced placement. Nobody reprices their decision after seeing
+the allocation. The experiment measures **fresh entry every year**,
+including at the end of mining and in the tail. It models neither
+churn nor a change in the cryptography or transaction format.
+
+The roles are ten shards, the year's scheduled claim capacity and
+4,096 as the wire-maximum control. The middle one reuses
+`zone::capacity` with the shipped transaction limit and the wallet's
+reserved backing for a fully credited 12-epoch claim at the floor.
+This is the capacity of the year's midpoint basket, subject to the
+number eligible. It does not guarantee the same size fits every list
+of shard identifiers. Track the role across years as its size moves.
+A role with no available portfolio has no minimum. A priced market
+supporting zero personas has zero holders on every eligible shard.
+The legacy flat fee has no persona quote and no placement object.
+
+**Visibility.** Use the pruned prefix at the last close from §5.46.
+All these shards are priced and final. At the empty start even one
+shard at zero served holders earns enough work for admission. A fixed
+flat price makes every remaining shard affordable. Only the weights
+change when new bonds become visible. For each of the three timings,
+use the request schedule and independent delay and selection streams
+from `market_entry`. A wallet fixes its distinct list when it asks.
+
+- Staggered requests span one production entry window. A post becomes
+  visible on the next tip after the request plus its production gap.
+  All posts count in the final distribution, even those published
+  after the last request.
+- In the same-block stress, nobody sees an earlier choice.
+- In the sequential control, each request sees every earlier post.
+  This is an ordering control within one pricing snapshot.
+
+**Exact sampling.** Use production `join_scarcity_micro` with the
+published count and the shard's age at the close. The count can only
+rise. The weight increases with age and decreases with count. Calling
+the same function at the oldest age and smallest visible count gives
+an integer upper bound H for the request. Draw uniformly with
+`bounded_uniform` over N × H tickets for N shards. Each shard owns a
+block of H tickets. Accept its first weight tickets unless this
+persona already selected it. Repeat on rejection. Conditional on
+acceptance the chance of picking shard i is exactly its weight divided
+by the remaining total. Recompute the bound between requests. This
+preserves the direct draw's distribution without a scan per pick.
+Rejections consume random words, so equal seeds alone do not pair
+this stream with historical 80-actor lists.
+
+**Age distribution.** Recover each whole epoch of age by differencing
+the cumulative counts of closures, including repeated counts. Use
+`Snapshot::ordinal_age` for production weights. Split the observed
+eligible epoch span into the simulator's five reporting bands with
+integer division, youngest first. Keep ties together and omit empty
+bands. Record their actual age limits, shards, pairs, extremes and
+counts at zero, one and two. The global minimum reports the oldest
+age attaining it. Complete trees never enter these counts.
+
+The unchanged `book` is the **balanced-placement upper bound on the
+global minimum and margin** at fixed pair count. The balanced counts
+within bands follow the original extra-holder prefix. They describe
+that allocation only. The minimum loss is balanced minus placed.
+Deltas in the counts at zero, one and two and in backstop reliance
+are placed minus balanced and can be negative. For each role, seed,
+cost and wallet timing, record the first year below three anywhere
+and separately in the oldest occupied age band. A null first year
+means no such observation through the last completed year.
+
+**Selection comparisons.** Repeat staggered entry in years 1, 10, 30
+and each cell's first staggered wallet crossing. Served plus new counts
+only successful holders at the last close and visible posts since then.
+All honest posts are new in this window. Shortfall first uses that
+same count and draws in proportion to the positive deficit from
+**three at every age**. Once a request has picked every short shard,
+it draws the remaining slots by scarcity without replacement. The
+historical fixed-market control retains its original three-to-six
+target and pins.
+
+**Masking.** For each staggered allocation, put one idle bond on the
+first shard attaining its minimum, oldest first. Hold honest entry
+fixed and let all honest holders serve. Compute the probability that
+the next wallet's first pick selects that shard with no idle bond,
+then with it just before and just after the first close. Only the
+count changes. This isolates diversion from ageing, movement between
+shards and lost service. The ratios use exact integer ticket totals
+rounded to floating point for display. They measure one pick, not an
+entire portfolio.
+
+**Check against small exact cases.** The ticket test enumerates every
+ticket for each of seven non-full subsets of a three-shard portfolio
+before and after publication. All 14 weight vectors equal direct
+production weights, with selected shards removed. A separate linear
+walk replays all past posts on every request for 29 entrants on 13
+eligible shards. At sizes 1, 10 and 13, three seeds and three timings,
+all 27 final holder vectors agree shard for shard. The shortfall test
+also exhausts the remaining deficit tickets and checks the fallback.
+There is zero sampling approximation in the placement of a given
+book. Seed variation, snapshot pricing and the closure history's
+epoch resolution still limit inference about a live market.
+
+**Results, 2026-12-24.** The baseline completed year 135. The
+[annual table](data/goal6/placement.tsv) gives the zero operating
+cost readings for all three seeds. Band columns list values from
+youngest to oldest, with inclusive age limits in epochs. Empty
+comparison cells mean the comparison was outside its scheduled
+years. The [first years](data/goal6/placement-firsts.tsv) include
+all eleven cost fractions. Each entry below gives the first year
+with a market shard below three anywhere, then in the oldest band.
+Ranges span the three seeds. Fresh draws can recover in a later year.
+
+| Portfolio, zero operating cost | Staggered | Same block, stress | Sequential | First balanced upper bound on the global minimum below three |
+| --- | ---: | ---: | ---: | ---: |
+| Ten shards | 13 / 15–16 | 10 / 14 | 15 / 17–18 | 33–35 |
+| Claim capacity, 445–555 | 56–60 / 78–82 | 44–47 / 64–66 | 66–70 / 91–92 | None through 135 |
+| Wire maximum, 4,096 | 49–53 / 53 | 43–45 / 53 | 53 / 53 | 53 |
+
+**The timing of the first gap was a miss. Its age band matched.**
+The ten-shard wallet crossed in
+year 13 on every seed, nine years earlier than predicted in
+`4400414b0d` and 20–22 years ahead of the balanced upper bound.
+Only 3–6 of 297,727 eligible shards were short. All were in the
+youngest band, 2–69 epochs old. The minimum was one or two against
+a balanced upper bound of 14–15. The first completely empty shard
+appeared in years 16–17. At cost fraction 1/32 the first shortfall
+was already in years 8–10, and at 1/16 it was in year 1.
+
+**Timing prediction held.** In year 30 the ten-shard portfolios
+placed 5,268,980 or 6,322,770 pairs across 1,053,796 eligible shards.
+The balanced upper bound on the minimum was five on each seed.
+Staggered entry left a minimum of zero, a margin of −3 and 398–2,183
+empty shards. The table counts shards with fewer than three market
+holders at the same pair count within each row.
+
+| Seed | Staggered | Same block | Sequential | Shortfall first, staggered |
+| ---: | ---: | ---: | ---: | ---: |
+| 1592594996 | 115,880 | 191,340 | 46,553 | 53,948 |
+| 286331153 | 116,233 | 191,425 | 46,535 | 53,942 |
+| 572662306 | 51,748 | 117,821 | 11,407 | 11,451 |
+
+The median paired excess for the stress was 75,192 shards. The
+staggered range was 64,485. Part of the seed spread comes from the
+priced population itself. On the first seed, 73,434 of 332,631
+youngest shards and 1,349 of 136,861 oldest shards were short.
+Shortfall first removed all the year-13 gaps on the three seeds.
+It still left gaps in year 30. Neither the target nor the posting
+delay lets a request see unpublished choices.
+
+**Masking predictions held.** Across all 333 comparisons, served
+plus new reproduced every honest staggered holder summary. Take
+year 30, ten shards and seed 1592594996. For the oldest shard at
+the minimum, the wallet's probability per million first picks fell
+from 8.514 to 4.257 with one idle bond and stayed at 4.257 after the
+close. Served plus new gave 8.514, 4.257 and 8.514. On shortfall
+first's own allocation the corresponding figures were 48.566,
+32.378 and 48.566. This tests a single idle bond with honest service
+elsewhere. It leaves the response of a continuing population open.
+
+**Earlier finding changed.** Entry can determine whether a sufficient
+population reaches every shard. At the claim-capacity size in year 135,
+the balanced upper bound on the minimum was four and the staggered
+minimum was zero, with 734,674–736,230 of 6,859,591 shards short. The
+wire control supported no pairs from year 53. No entry
+rule can give every shard three holders with fewer than three pairs
+per shard on average. With very few pairs, concentrating them can
+give more shards at least three holders while leaving others
+empty. This run held the bond fixed. It cannot establish that the price is
+irrelevant. The historical fixed-population result retains its scope.
+
+At zero operating cost the claim-capacity control reached the supply
+ceiling in years 1 and 2 and the wire control in year 1. The single
+nonmonotone bracket from §5.46 remains conditional. Both budget targets
+remain unset. Every placement is fresh and market-only. No holder
+count feeds the economy. No candidate or assessment run is included.
+
+**Reproduction and cost.** Removing the new top-level object from
+the 67,218,868-byte report reproduced §5.46's JSON byte for byte.
+Every original field also compared equal after parsing. Recounting
+the bands verified shard and pair totals, minima, margins and
+backstop deltas in all 13,365 cells. Recomputing first years from
+those cells matched all 297 series.
+
+On 16 logical CPUs the manual release command took 15,309.903 s
+including JSON output and excluding compilation. The fold and annual
+measures took 261.966 s, market pricing 51.673 s and placement
+14,995.597 s including the additional claim-capacity pricing.
+PR CI keeps the existing simulator scopes and short inputs. In three
+warm runs under the CI profile, the median time for the affected
+tests rose from 0.138 s for the joint-year test to 0.580 s with the
+five placement tests, an additional 0.442 s excluding compilation.
+The full 135-year control stays out of PR CI.
+
+| Output | SHA-256 |
+| --- | --- |
+| Full JSON | `171c741c6d93a43474a25e32880866a17bba858f295bba6862d6cc5be90abdae` |
+| Annual table | `9343edb83d62a5872d83033487735a32255dc8f8b4c443664152a882b3e48a7e` |
+| First years | `f88a4290318a771b1a2f0dceb5568f54f4a527d9fa413fb934ad2c3a5365deea` |
+
+### 5.48 Selecting placement work
+
+**Predictions, 2026-12-24, before measurement.** On §5.47's baseline,
+switching placement off should take about five minutes on 16 logical
+CPUs, close to the cost of the fold and yearly pricing alone. Selecting
+only the ten-shard role in years 13 and 30 should take less than ten
+minutes. Both should reproduce §5.46's entire economic and pricing
+history byte for byte after removing the placement fields. The selected
+wallet observations should equal §5.47's for the same cells. A sparse
+sample cannot establish first years across the full history.
+
+**Running a subset.** Plain `--goal6` keeps §5.47's full placement
+and JSON layout. The following modifiers change only the placement
+stage. Each example runs the baseline with the same economic fold and
+the same two original portfolio prices through the last valid year.
+
+```sh
+cargo run --release -p shekyl-economics-sim -- --goal6 --placement=off
+cargo run --release -p shekyl-economics-sim -- --goal6 \
+    --placement-year=13 --placement-year=30 --placement-role=accessibility
+cargo run --release -p shekyl-economics-sim -- --goal6 --placement-role=claim-capacity
+```
+
+- `--placement=off` bypasses placement entirely. The output records
+  `placement_scope.mode` as `off` and `placement` as null. The flat
+  fee control still reports its separate reason for an unavailable
+  market.
+- `--placement-year` takes one year from the assessment horizon.
+  Repeat it for more years. Only completed years dispatch work,
+  in chronological order. A requested year beyond an early stop
+  remains visible in `placement_scope.years` and absent from the
+  observations. With any explicit year list, `first_years` is null.
+  The sample keeps milestone comparisons in years 1, 10 and 30
+  when selected. It never triggers comparisons on a presumed first
+  crossing.
+- `--placement-role` takes `accessibility`, `claim-capacity` or
+  `wire-maximum-control`. Repeat it for more roles. An omitted role
+  generates neither a cell nor an unavailable reading. Excluding
+  claim capacity also avoids its extra pricing search. With only a
+  role filter the first years and their comparisons still cover the
+  full completed history for those roles.
+
+An omitted dimension selects all its values. The filters combine
+by intersection. Duplicate selections and filters with placement
+off are refused before the fold. A year sample can screen an idea.
+It cannot establish continuous coverage, even if every sampled
+year has three market holders everywhere.
+
+**Measured on 2026-12-24.** Both time predictions in `487455b34c`
+held. The first two commands above used the same 16 logical CPUs
+and baseline as §5.47. Wall time includes JSON output and excludes
+compilation. The full row reuses the recorded §5.47 result.
+
+| Placement work | Fold and measures, s | Annual pricing, s | Placement, s | Wall time, s |
+| --- | ---: | ---: | ---: | ---: |
+| Off | 281.169 | 48.321 | 0.000 | 329.607 |
+| Ten shards, years 13 and 30 | 254.929 | 49.244 | 156.530 | 460.827 |
+| All roles and years, §5.47 | 261.966 | 51.673 | 14,995.597 | 15,309.903 |
+
+Ten serial runs at those rates would take about 55 minutes, 77 minutes
+or 42.5 hours respectively. That is a cost projection from one baseline.
+Different populations change the number of draws. No other economic
+design was run.
+
+**Equivalence prediction held.** Removing `placement_scope` and
+`placement` reproduced §5.46's JSON byte for byte in both runs. Every
+economic and pricing field also compared equal after parsing. All 66
+selected cells matched §5.47 across three seeds and eleven operating
+costs, including the year-30 comparisons. The full history triggered
+extra comparisons in six year-13 cells at their first crossing. The
+sample omitted those comparisons and reported no first years. The
+checks also exercised a role-only run and an unavailable portfolio on
+a small synthetic market. PR CI runs only the short tests.
+
+| Output | SHA-256 |
+| --- | --- |
+| Off | `c65770187a09637577bb69c2c3ec081e5971527d63eee43068752188a9f3cf2b` |
+| Ten shards, years 13 and 30 | `c1c09910cff0e489fa64a7f09fb5a16755727d1231bc32c43c0d1b157713ca33` |
+
+### 5.49 Fee feedback over longer traces
+
+**Predictions, 2026-12-25, before either run.** Starting at
+`5d5008e226`, replay both FL-C7 grids with their original demand,
+age, median and initial volume. Preserve the 30,000-block reading and
+continue each trajectory without resetting supply, height or the volume
+window. Stop on two consecutive disjoint 3,000-block tails at one
+identical paid price. Otherwise report unresolved at the 120,000-block
+diagnostic horizon used in [§11.7](FEE_LADDER_DERIVATION.md).
+Print the remaining range over both tails in native fee units. A repeated
+range can still contain movement. Keep FL-E1's historical 50 bp measure
+separate from the stopping rule.
+
+1. The old and new implementations agree on every original reading,
+   including lookback grace over the original horizon. The published
+   18 served and four fine-resolution exceptions reproduce at 30,000.
+2. I expect at least one of the 18 to keep crossing one served-floor
+   tick above 50 bp and at least one to move inside 50 bp. I expect
+   all four fine-resolution exceptions to fall to 50 bp or less.
+3. Some prices will still move at the limit despite meeting the 50 bp
+   criterion. The reward changes along the trace. The static ladder,
+   slew and other independent readings should be unchanged.
+
+**Results, 2026-12-25.** [Every cell and signed change](data/fee-feedback.tsv)
+is keyed by instrument, starting age in years, median in bytes, elasticity
+in thousandths, demand scale and initial volume. The readings supersede
+the 30,000-block conclusions in FL-V12 and ESR-9. They describe a moving
+chain. Even two flat windows only establish local price stability.
+
+| Paid Standard rate | Above 50 bp at 30,000 → final | Worst tail in bp | Two flat tails | Still moving at 120,000 | Changed fee range |
+| --- | --- | --- | --- | --- | --- |
+| Served ladder | 18 → 8 (−10) | 833 → 833 (0) | 282 | 318 | 329 / 600 |
+| Fine floor | 4 → 0 (−4) | 87 → 22 (−65) | 0 | 600 | 600 / 600 |
+
+Of 354 served tails that initially moved, 317 changed range. Another
+12 of the 246 initially flat tails subsequently changed price. All 600
+fine tails initially moved. No cell crossed from inside to outside the
+50 bp band. Among the 918 unresolved traces, 910 ended inside the band
+and 210 even printed zero whole basis points. At age zero, median
+300,000 and constant demand 50, for example, the served fee fell from
+115,868–115,888 to 115,312–115,332 while the amplitude stayed at 1 bp.
+Demand was constant throughout. The reward and correction can still move.
+
+**All 18 served exceptions in FL-V12.** Each row covers both starts
+(`D` and `8D`) at every listed elasticity. Median is a multiple of
+300,000 bytes. Prices and residuals are atomic units per byte. Changes
+are final minus original for the low and high ends respectively.
+
+| Age | Median | D | ε | Cells | Fee at 30,000 → final | Δ low / high | Amplitude in bp (Δ) | Blocks | Residual |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 0 | 50× | 50 | 2, 3 | 4 | 48–52 → 48–52 | 0 / 0 | 833 → 833 (0) | 120,000 | 4 |
+| 12 | 50× | 400 | 0.5 | 2 | 124–128 → 128 | +4 / 0 | 322 → 0 (−322) | 66,000 | 0 |
+| 12 | 50× | 400 | 1 | 2 | 124–128 → 128 | +4 / 0 | 322 → 0 (−322) | 111,000 | 0 |
+| 12 | 50× | 400 | 2, 3 | 4 | 124–128 → 124–128 | 0 / 0 | 322 → 322 (0) | 120,000 | 4 |
+| 30 | 10× | 100 | 1, 2 | 4 | 664–668 → 664 | 0 / −4 | 60 → 0 (−60) | 66,000 | 0 |
+| 30 | 10× | 100 | 3 | 2 | 664–668 → 664 | 0 / −4 | 60 → 0 (−60) | 99,000 | 0 |
+
+**All four fine exceptions in ESR-9.** Age 12, ε = 3, D = 400,
+start 3,200. Each moved from 87 to 0 whole bp (−87) at 120,000
+blocks. Each price still moved. The table converts the scaled integers
+to atomic units per byte. The new grid maximum of 22 bp is at age 4,
+ε = 1, D = 400, start 3,200 at all four medians.
+
+| Median | Fee at 30,000 | Fee at 120,000 | Δ low / high | Residual |
+| --- | --- | --- | --- | --- |
+| 1× | 714225.941100–720481.908704 | 726666.090092–726703.186092 | +12440.148992 / +6221.277388 | 487.142440 |
+| 3× | 79358.437900–80053.545408 | 80740.676676–80744.798452 | +1382.238776 / +691.253044 | 54.126936 |
+| 10× | 7142.259408–7204.819084 | 7266.660900–7267.031860 | +124.401492 / +62.212776 | 4.871424 |
+| 50× | 285.690376–288.192760 | 290.666436–290.681272 | +4.976060 / +2.488512 | 0.194856 |
+
+**How to read the output.** The JSON keeps the original tail under
+`at_30000` and puts the final tail at the top of each feedback row.
+The TSV uses those two ranges in native units, with integer deltas.
+For `ladder` one unit is one atomic unit per byte. For `floor` divide by
+`SCALE` (1,000,000). The amplitude in each tail is the integer part
+of 10,000 × (high − low) / low. The historical `settled` and
+`converged` fields classify that amplitude. `stop` records whether
+the price was flat across the two final windows. The residual is their
+combined maximum less their combined minimum. A price step between two
+individually flat windows therefore counts.
+
+The ladder fixes the demand reference price at `D`. The fine instrument
+fixes it at the initial volume. For displaced starts the comparison
+between instruments cannot isolate rounding. The eight persistent
+served exceptions each span one floor tick. Their cause cannot be
+established just by matching coordinates across the two grids.
+The dated §11.7 run at `5574be2ea` used an earlier model (77 → 34 bp
+worst on its exact arm). Its retired integer-window comparison and
+the earlier quantized designs remain historical measurements.
+
+**Predictions 1–3 held.** Each old feedback field reproduced at the
+checkpoint, including the historical classification recomputed from
+that tail. FL-R23 lookback grace remains a fixed 30,000-block comparison
+(maxima 421, 554, 684 bp at G = 3, 4, 5). All output outside feedback
+matched field for field. The static quotes, Poisson slew, annual
+economy, zone and placement runs do not consume these tails.
+
+**Reproduction.** From `rust`, run
+`cargo build --locked --release -p shekyl-economics-sim`, then
+`target/release/shekyl-economics-sim --fee-ladder` and separately
+`target/release/shekyl-economics-sim --fee-floor` without overrides.
+The grids drive their own deterministic demand. The independent slew
+grid uses the pinned seed. Compare stdout JSON by the keys above.
+Predictions were committed at `b0121fc00c`. The full extended grids
+run outside PR CI. CI checks the existing fine grid at the original
+checkpoint plus one comparison, individual extended cells and synthetic
+traces including a cycle below one bp and a step at a window boundary.
+
+| Instrument | Code | SHA-256 of stdout |
+| --- | --- | --- |
+| Served, original | `5d5008e226` | `f10175ba473ec76253389b8f49f07d8e70b76b565e6a3729c8cb4b30f5a11250` |
+| Served, extended | `853f585ac4` | `e19d08801dcc90d5e530eb71899cf8f60db2eb53072c4b7f7c79c4d19183eba4` |
+| Fine, original | `5d5008e226` | `94c8c1ea871b9e43b066bd43e3c734726b1f3c228eea933225d2e8e2d18eb181` |
+| Fine, extended | `853f585ac4` | `c44d4228e41af0b2f10676901877738a04c360941782539cb86dd644775f8269` |
 
 ## 6. The staking sim — the plan for staking, checked against what is built (a separate PR)
 

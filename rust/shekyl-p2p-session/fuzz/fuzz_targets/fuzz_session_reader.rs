@@ -12,7 +12,7 @@
 //! whole message with a payload the script gives or a well-formed one) or
 //! does what the node around the reader does: an owner sends a request,
 //! the session sends its timed sync, an owner lets a delivered message go,
-//! time passes, the tip moves, the send queue fills.
+//! time passes, the tip moves, the far side stops taking bytes.
 //!
 //! The session is the harness's probe (`shekyl_p2p_session::probe`): the
 //! session's own reader, its own dispatch table and its own close mapping,
@@ -44,9 +44,9 @@ use libfuzzer_sys::fuzz_target;
 use shekyl_levin::{
     BasicNodeData, Command, CoreSyncData, GetTxpoolComplement, HandshakeRequest, HandshakeResponse,
     NewTransactions, PortableMap, RequestBodies, RequestBundleBodies, RequestCompactMissingTx,
-    RequestHeaders, StemTransaction, TimedSyncRequest, TimedSyncResponse, TipCaps,
+    RequestHeaders, StemTransaction, TimedSyncRequest, TimedSyncResponse, TipCaps, LINK_COMMANDS,
 };
-use shekyl_link::{whole, MessageId, CELL_HEADER_LEN};
+use shekyl_link::{MessageId, Outgoing, CELL_HEADER_LEN};
 use shekyl_p2p_session::probe::{Probe, Step};
 use shekyl_p2p_session::{CloseKind, Request, SendRefused};
 
@@ -101,7 +101,13 @@ struct Rig {
     far: u32,
     established: bool,
     closed: Option<CloseKind>,
-    refusing: bool,
+    /// The far side's requests delivered here, by the command that
+    /// answers them. This rig answers none, so each holds its reply's
+    /// place for good.
+    owing: BTreeMap<Command, usize>,
+    /// Whether the far side takes no bytes, and whether it ever did not.
+    stalled: bool,
+    stalled_once: bool,
 }
 
 impl Rig {
@@ -155,13 +161,14 @@ impl Rig {
         let id = self.id(pick);
         let length = usize::from(script.short()? % 4_096);
         let payload = script.take(length);
-        whole(
+        let message = Outgoing::new(
             MessageId::new(id),
             reply,
             shekyl_link::Command::new(command),
-            payload,
+            payload.into(),
         )
-        .ok()
+        .ok()?;
+        Some(message.cells())
     }
 
     /// One whole, well-formed message.
@@ -229,7 +236,9 @@ impl Rig {
             }
         };
         let payload = payload.expect("a well-formed payload stores");
-        Some(whole(MessageId::new(id), reply, command.link(), &payload).expect("a message"))
+        let message = Outgoing::new(MessageId::new(id), reply, command.link(), payload.into())
+            .expect("a message");
+        Some(message.cells())
     }
 
     /// One of the requests an owner sends.
@@ -263,7 +272,7 @@ impl Rig {
         let after = self.probe.charged().requested;
         match sent {
             Ok(id) => {
-                assert!(self.established && self.closed.is_none() && room && !self.refusing);
+                assert!(self.established && self.closed.is_none() && room);
                 assert!(after >= before);
                 assert!(self.asked.insert(id.get(), request.answer()).is_none());
             }
@@ -276,7 +285,6 @@ impl Rig {
                             assert!(!room);
                             assert_eq!(command, request.command());
                         }
-                        SendRefused::QueueFull => assert!(room && self.refusing),
                         other => panic!("an open session refused a request as {other}"),
                     }
                 }
@@ -297,6 +305,17 @@ impl Rig {
             CloseKind::LevinHandshakeRejected => self.dialed && !self.established,
             CloseKind::NetworkMismatch => !self.established,
             CloseKind::FramingMismatch => !self.dialed && !self.established,
+            // A send is late only when the far side took no bytes.
+            CloseKind::SendStalled => self.established && self.stalled_once,
+            // A request past the table: every place of some answer is
+            // taken.
+            CloseKind::RequestPastTable => {
+                self.established
+                    && self
+                        .owing
+                        .iter()
+                        .any(|(answer, owing)| *owing == LINK_COMMANDS.owed(answer.link()))
+            }
             CloseKind::InvokeTimeout => {
                 self.opening.is_some() || self.sync.is_some() || !self.asked.is_empty()
             }
@@ -331,6 +350,17 @@ impl Rig {
                         }
                     } else {
                         assert_ne!(command, Command::Handshake);
+                        let answer = LINK_COMMANDS
+                            .answer_to(command.link())
+                            .and_then(|answer| Command::from_wire(u32::from(answer.get())));
+                        if let Some(answer) = answer {
+                            let owing = self.owing.entry(answer).or_default();
+                            *owing += 1;
+                            assert!(
+                                *owing <= LINK_COMMANDS.owed(answer.link()),
+                                "a request past the table was delivered"
+                            );
+                        }
                     }
                 } else {
                     assert_eq!(command, Command::Handshake);
@@ -390,7 +420,7 @@ impl Rig {
             176..=183 => {
                 let before = self.probe.charged().requested;
                 if let Some(id) = self.probe.timed_sync() {
-                    assert!(self.established && self.closed.is_none() && !self.refusing);
+                    assert!(self.established && self.closed.is_none());
                     assert!(self.sync.replace(id).is_none());
                 } else {
                     assert_eq!(self.probe.charged().requested, before);
@@ -432,8 +462,9 @@ impl Rig {
                 });
             }
             244..=249 => {
-                self.refusing = !self.refusing;
-                self.probe.refuse_sends(self.refusing);
+                self.stalled = !self.stalled;
+                self.stalled_once |= self.stalled;
+                self.probe.stall_wire(self.stalled);
             }
             250..=255 => {}
         }
@@ -462,11 +493,13 @@ fuzz_target!(|data: &[u8]| {
         dialed,
         opening,
         asked: BTreeMap::new(),
+        owing: BTreeMap::new(),
         sync: None,
         far: 100,
         established: false,
         closed: None,
-        refusing: false,
+        stalled: false,
+        stalled_once: false,
     };
     let mut script = Script(rest);
     while rig.step(&mut script).is_some() {}

@@ -381,9 +381,7 @@ mod unix {
     use shekyl_daemon_config::owner_socket::assert_dir;
     use shekyl_daemon_config::OwnerSocketPlan;
     use shekyl_options::{Code, Diagnostic, Source};
-    use shekyl_rpc_transport::listen::{
-        bind_owner_only_socket, Cleared, OwnerSocketRefusal, SocketRefusal,
-    };
+    use shekyl_owner_socket::{bind_owner_only_socket, Cleared, OwnerSocketRefusal, SocketRefusal};
 
     /// The bound listener, as [`OwnerSocket::into_parts`] hands it to the
     /// server.

@@ -13,7 +13,6 @@ use shekyl_address::{MultisigAddressPayload, Network, PaymentAddress, ShekylAddr
 use shekyl_bulletproofs::Bulletproof;
 use shekyl_crypto_pq::account::AllKeysBlob;
 use shekyl_crypto_pq::derivation::derive_pqc_public_key;
-use shekyl_crypto_pq::handle::derive_output_handle;
 use shekyl_crypto_pq::label::sentinel_plaintext;
 use shekyl_crypto_pq::TxKey;
 use shekyl_curve_tree::WidePath;
@@ -28,7 +27,8 @@ use shekyl_units::AtomicUnits;
 
 use super::error::KeyEngineError;
 use super::fee_variant::{fee_and_change, FeeVariantFault};
-use super::local_keys::LocalKeys;
+use super::key_actor::key_set::{ExitKeySets, KeySet};
+use super::local_keys::{LocalKeys, SignerSecrets};
 use super::pending::TxDestination;
 use super::traits::key::{
     TxInputSignature, TxInputSigningContext, TxOutputContext, TxSignatures, TxToSign,
@@ -37,7 +37,7 @@ use crate::outbound_label::label_plaintext_for_recipient;
 
 /// Spend key for a self-paid change output: the wallet's **base** spend key
 /// `D = b·G`. V3.0 is primary-only and the spend witness carries no claim
-/// offset (`x = ho + b`; see `LocalKeys::derive_primary_source_secrets_bundle`),
+/// offset (`x = ho + b`; see `SignerSecrets::source_secrets_bundle`),
 /// so change MUST be paid to the base key — the same key any external sender
 /// pays to — for the wallet to detect it (scanner `B' == D`) and spend it
 /// (SAL open) later. The pre-fix `D + m₀·G` change was unspendable AND
@@ -335,8 +335,25 @@ impl From<FeeVariantFault> for KeyEngineError {
     }
 }
 
-pub(crate) fn sign_tx(local: &LocalKeys, tx: &TxToSign) -> Result<TxSignatures, KeyEngineError> {
+pub(crate) fn sign_tx(
+    local: &LocalKeys,
+    exit: &ExitKeySets,
+    tx: &TxToSign,
+) -> Result<TxSignatures, KeyEngineError> {
     let keys = local.keys();
+    // The key set the inputs are owned under. Change, when there is any,
+    // is the wallet's own whichever key set signs.
+    let signer = match tx.signer {
+        KeySet::Principal => local.signer_secrets(),
+        KeySet::ExitSlot(slot) => {
+            let exit_keys = exit.of(slot)?;
+            SignerSecrets {
+                view_sk: exit_keys.view_sk(),
+                ml_kem_dk: exit_keys.ml_kem_dk(),
+                spend_sk: exit_keys.spend_sk(),
+            }
+        }
+    };
     if tx.inputs.is_empty() {
         return Err(KeyEngineError::Primitive {
             detail: "sign_transaction requires at least one input",
@@ -412,21 +429,15 @@ pub(crate) fn sign_tx(local: &LocalKeys, tx: &TxToSign) -> Result<TxSignatures, 
 
     let mut bundles = HashMap::new();
     for input in &tx.inputs {
-        let expected = derive_output_handle(
-            keys.view_sk.as_canonical_bytes(),
-            &input.tx_hash,
-            input.internal_output_index,
-        );
+        let expected = signer.output_handle(&input.tx_hash, input.internal_output_index);
         if expected != input.handle {
             return Err(KeyEngineError::HandleMismatch {
                 output_index: input.internal_output_index,
             });
         }
 
-        let bundle = local.derive_primary_source_secrets_bundle(
-            &input.source_ciphertext,
-            input.internal_output_index,
-        )?;
+        let bundle =
+            signer.source_secrets_bundle(&input.source_ciphertext, input.internal_output_index)?;
         // Key by the *globally unique* output identity `(tx_hash, output_index)`,
         // NOT `internal_output_index` alone: that index is per-transaction, so a
         // multi-input spend over coinbase outputs (each output 0 of its own tx)
@@ -625,7 +636,7 @@ mod tests {
     #[test]
     fn a_transfers_outputs_and_extra_are_pinned_for_a_fixed_tx_key() {
         const SEED: [u8; 32] = [21u8; 32];
-        // A canonical scalar, so `seeded`'s reduction leaves it as it is.
+        // These bytes are the transaction's seed.
         let tx_key = TxKey::seeded(Scalar::from(23u64).to_bytes());
 
         let recipient_keys = LocalKeys::from_test_seed(SEED);
@@ -658,7 +669,7 @@ mod tests {
         }
         assert_eq!(
             hex::encode(shekyl_crypto_hash::keccak256(&transcript)),
-            "47afa9549cb26dd7d1fbaf3107f86ee64cebf0828377922c3acc016ceef4984e"
+            "3c582cdb9713baf99c3ef953a73a3ff9b3042d1cbdfbb2ced827dd0c871e4ba0"
         );
     }
 
@@ -886,7 +897,8 @@ mod tests {
             ml_kem: constructed.kem_ciphertext_ml_kem.clone(),
         };
         let bundle = keys
-            .derive_primary_source_secrets_bundle(&ciphertext, OUT_IDX)
+            .signer_secrets()
+            .source_secrets_bundle(&ciphertext, OUT_IDX)
             .expect("derive change-output spend bundle");
         let x: Scalar =
             Option::from(Scalar::from_canonical_bytes(*bundle.spend_key_x)).expect("x canonical");

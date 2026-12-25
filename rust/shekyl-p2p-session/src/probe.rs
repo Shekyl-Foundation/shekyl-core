@@ -20,10 +20,10 @@
 //! The session's fuzz target drives it
 //! (`fuzz/fuzz_targets/fuzz_session_reader.rs`).
 
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use shekyl_capped_stream::{ByteQueue, StreamEnds};
 use shekyl_levin::{PortableMap, TimedSyncRequest, TimedSyncResponse, TipCaps};
 use shekyl_link::{CellHeader, Charged, Message, MessageId, CELL_HEADER_LEN};
 use shekyl_transport_layer::{CloseCause, ConnectorId, DialEnd, SocketId};
@@ -33,30 +33,19 @@ use crate::endpoint::Endpoint;
 use crate::handle::{Control, Request, RequestId, SendRefused, SessionHandle};
 use crate::handshake;
 use crate::layer::SESSION_QUEUE_DEPTH;
-use crate::link::{self, Link, Read, Refused, Unread};
+use crate::link::{self, under, Link, Owed, Read, Refused, Unread};
 use crate::owners::Taken;
 use crate::route::{self, Phase, Route, Unrouted};
 use crate::Command;
 
-/// What the probe's handle and leases reach: a clock the probe moves, and
-/// a queue that takes every send or refuses every send.
+/// What the probe's handle and leases reach: a clock the probe moves.
 #[derive(Debug)]
 struct Bench {
     now: Mutex<Duration>,
-    refuse: AtomicBool,
-    sent: AtomicUsize,
     closed: Mutex<Option<CloseCause>>,
 }
 
 impl Control for Bench {
-    fn send(&self, _id: SocketId, _bytes: Vec<u8>) -> Result<(), SendRefused> {
-        if self.refuse.load(Ordering::Relaxed) {
-            return Err(SendRefused::QueueFull);
-        }
-        self.sent.fetch_add(1, Ordering::Relaxed);
-        Ok(())
-    }
-
     fn close(&self, _id: SocketId, cause: CloseCause) {
         self.closed
             .lock()
@@ -120,6 +109,12 @@ pub struct Probe {
     link: Arc<Link>,
     bench: Arc<Bench>,
     handle: SessionHandle,
+    /// The connector's side of the session's queue, and the ends that
+    /// keep it open.
+    wire: ByteQueue,
+    _ends: StreamEnds,
+    /// Whether the far side takes no bytes.
+    stalled: bool,
     unread: Unread,
     stage: Stage,
     connector: ConnectorId,
@@ -133,6 +128,18 @@ pub struct Probe {
     heard: bool,
     /// Whether the close was the link layer's own.
     link_closed: bool,
+    /// What each request the peer made was routed as, kept: no reply is
+    /// written here, so each keeps its reply's place as an owner that has
+    /// not answered yet does.
+    unanswered: Vec<Unanswered>,
+}
+
+/// A request the probe was handed and does not answer.
+enum Unanswered {
+    /// One the session's task answers itself: 1001 or 1002.
+    Own(#[expect(dead_code, reason = "held for the place it keeps")] Owed),
+    /// One an owner answers.
+    Routed(#[expect(dead_code, reason = "held for the place it keeps")] Route),
 }
 
 impl std::fmt::Debug for Probe {
@@ -149,11 +156,11 @@ impl Probe {
         let now = Duration::from_secs(1);
         let bench = Arc::new(Bench {
             now: Mutex::new(now),
-            refuse: AtomicBool::new(false),
-            sent: AtomicUsize::new(0),
             closed: Mutex::new(None),
         });
-        let link = Arc::new(Link::new(caps, now));
+        let ends = StreamEnds::open(link::CONNECTOR_QUEUE);
+        let wire = ends.writer_queue.clone();
+        let link = Arc::new(Link::new(caps, now, ends.session.send_half()));
         let id = SocketId::from_ffi(1).expect("one is an id");
         let control: Arc<dyn Control> = Arc::clone(&bench) as Arc<dyn Control>;
         let handle = SessionHandle::new(id, endpoint, control, Arc::clone(&link));
@@ -161,6 +168,9 @@ impl Probe {
             link,
             bench,
             handle,
+            wire,
+            _ends: ends,
+            stalled: false,
             unread: Unread::default(),
             stage: Stage::Opening(phase),
             connector: endpoint.connector(),
@@ -171,6 +181,7 @@ impl Probe {
             sync_asked: None,
             heard: false,
             link_closed: false,
+            unanswered: Vec::new(),
         }
     }
 
@@ -197,7 +208,7 @@ impl Probe {
         let id = probe
             .link
             .lock()
-            .ask(Command::Handshake, now)
+            .ask(Command::Handshake, under::HANDSHAKE, now)
             .expect("a new session registers its handshake");
         (probe, id.get())
     }
@@ -255,7 +266,7 @@ impl Probe {
                 self.link_closed = matches!(refused, Refused::Link(_));
                 self.close(route::refused_end(phase, self.connector, refused))
             }
-            Ok(Read::Message(message, charge)) => {
+            Ok(Read::Message(message, charge, owed)) => {
                 let command = Command::from_wire(u32::from(message.command.get()))
                     .expect("the link layer admits only the table's commands");
                 let reply = message.reply;
@@ -266,7 +277,7 @@ impl Probe {
                     bytes,
                     "a delivered message is what it declared"
                 );
-                if let Err(end) = self.take(phase, command, message) {
+                if let Err(end) = self.take(phase, command, message, owed) {
                     return self.close(end);
                 }
                 let since = self.bench.now();
@@ -296,7 +307,13 @@ impl Probe {
 
     /// What the session does with one whole message, up to the owner it
     /// would go to.
-    fn take(&mut self, phase: Phase, command: Command, message: Message) -> Result<(), DialEnd> {
+    fn take(
+        &mut self,
+        phase: Phase,
+        command: Command,
+        message: Message,
+        owed: Option<Owed>,
+    ) -> Result<(), DialEnd> {
         if let Stage::Opening(_) = self.stage {
             if !route::opens(phase, command, message.reply) {
                 return Err(route::form_end(phase, self.connector));
@@ -311,13 +328,24 @@ impl Probe {
             }
             self.link.lock().receiver.establish();
             self.stage = Stage::Open;
+            self.unanswered.extend(owed.map(Unanswered::Own));
             return Ok(());
         }
-        match route::route(command, message) {
-            Ok(Route::TimedSyncRequest(_, payload)) => TimedSyncRequest::load(&payload)
-                .map(drop)
-                .map_err(|_| handshake::form_failure()),
-            Ok(Route::TimedSyncReply(id, payload)) => {
+        let route = match route::route(command, message, owed, &self.handle) {
+            Ok(route) => route,
+            Err(Unrouted::Payload) => return Err(handshake::form_failure()),
+            Err(Unrouted::OffTable) => {
+                panic!("the link layer admitted {command:?} where the table has no place for it")
+            }
+        };
+        match route {
+            Route::TimedSyncRequest(owed, payload) => {
+                self.unanswered.push(Unanswered::Own(owed));
+                TimedSyncRequest::load(&payload)
+                    .map(drop)
+                    .map_err(|_| handshake::form_failure())
+            }
+            Route::TimedSyncReply(id, payload) => {
                 assert_eq!(
                     self.sync_asked.take(),
                     Some(id),
@@ -327,16 +355,13 @@ impl Probe {
                     .map(drop)
                     .map_err(|_| handshake::form_failure())
             }
-            Ok(
-                Route::Fluff(_)
-                | Route::Stem(_)
-                | Route::Complement(..)
-                | Route::Refill(..)
-                | Route::Sync(_),
-            ) => Ok(()),
-            Err(Unrouted::Payload) => Err(handshake::form_failure()),
-            Err(Unrouted::OffTable) => {
-                panic!("the link layer admitted {command:?} where the table has no place for it")
+            route @ (Route::Fluff(_)
+            | Route::Stem(_)
+            | Route::Complement(..)
+            | Route::Refill(..)
+            | Route::Sync(_)) => {
+                self.unanswered.push(Unanswered::Routed(route));
+                Ok(())
             }
         }
     }
@@ -385,11 +410,40 @@ impl Probe {
                 Ok(())
             }
         };
-        let close = expired.err()?;
-        self.link_closed = true;
-        let end = route::refused_end(phase, self.connector, Refused::Link(close));
+        if let Err(close) = expired {
+            self.link_closed = true;
+            let end = route::refused_end(phase, self.connector, Refused::Link(close));
+            self.close(end);
+            return Some(end);
+        }
+        // What is due leaves first, as the task's timers have it: a message
+        // is late only when the far side did not take it.
+        self.drain();
+        let late = self.link.lock().expire_sends(now, &self.link.send).err()?;
+        tracing::debug!(%late, "a send deadline passed");
+        let end = handshake::send_stalled();
         self.close(end);
         Some(end)
+    }
+
+    /// The far side takes what the session has queued and what is due
+    /// behind it, unless it is stalled.
+    fn drain(&self) {
+        let now = self.bench.now();
+        loop {
+            let _next = self.link.lock().pump(now, &self.link.send);
+            if self.stalled {
+                break;
+            }
+            let mut took = false;
+            while let Some(taken) = self.wire.pop_now() {
+                self.wire.release(&taken);
+                took = true;
+            }
+            if !took {
+                break;
+            }
+        }
     }
 
     /// An owner sends `request` on the established session.
@@ -398,26 +452,44 @@ impl Probe {
     /// As [`SessionHandle::request`]; [`SendRefused::Closed`] before the
     /// handshake is done and after a close.
     pub fn request(&mut self, request: &Request) -> Result<RequestId, SendRefused> {
-        match self.stage {
+        // What is due has left before the request is judged, so the room
+        // it finds is the room [`Self::has_room`] reported.
+        self.drain();
+        let sent = match self.stage {
             Stage::Open => self.handle.request(request),
             Stage::Opening(_) | Stage::Closed(_) => Err(SendRefused::Closed),
-        }
+        };
+        self.drain();
+        sent
     }
 
-    /// The session sends its own 1002, unless one is unanswered, the
-    /// session is not established or the queue refuses it. The id it went
-    /// under.
+    /// The session sends its own 1002, unless one is unanswered or the
+    /// session is not established. The id it went under.
     pub fn timed_sync(&mut self) -> Option<u32> {
         if !matches!(self.stage, Stage::Open) || self.sync_asked.is_some() {
             return None;
         }
         let now = self.bench.now();
-        let mut link = self.link.lock();
-        let id = link.ask(Command::TimedSync, now).ok()?;
-        if self.bench.send(self.handle.id(), Vec::new()).is_err() {
-            link.receiver.withdraw(id);
-            return None;
-        }
+        let id = {
+            let mut link = self.link.lock();
+            let id = link.ask(Command::TimedSync, under::TIMED_SYNC, now).ok()?;
+            if link
+                .start(
+                    now,
+                    id,
+                    Command::TimedSync,
+                    Arc::from([]),
+                    under::TIMED_SYNC,
+                )
+                .is_err()
+            {
+                link.receiver.withdraw(id);
+                link.unmint(id);
+                return None;
+            }
+            id
+        };
+        self.drain();
         self.sync_asked = Some(id);
         Some(id.get())
     }
@@ -428,9 +500,12 @@ impl Probe {
         self.caps = caps;
     }
 
-    /// Whether the queue refuses every send from here on.
-    pub fn refuse_sends(&mut self, refuse: bool) {
-        self.bench.refuse.store(refuse, Ordering::Relaxed);
+    /// Whether the far side takes no bytes from here on. What the session
+    /// sends is then held: a cell in the connector's queue and the rest in
+    /// the scheduler, until a deadline closes the session.
+    pub fn stall_wire(&mut self, stalled: bool) {
+        self.stalled = stalled;
+        self.drain();
     }
 
     /// What the session's receive side holds charged.
@@ -474,7 +549,22 @@ impl Probe {
     /// Whether another request of `command` has room on the session.
     #[must_use]
     pub fn has_room(&self, command: Command) -> bool {
+        self.drain();
         self.handle.has_room(command)
+    }
+
+    /// The payload bytes the session's scheduler holds; the most they
+    /// could be by the caps its messages were taken under; and the send
+    /// bound under the caps in force (`WSZ-7`). Each is at most the next.
+    #[must_use]
+    pub fn send_bytes(&self) -> (u64, u64, u64) {
+        let link = self.link.lock();
+        let (held, under) = link.send_bytes();
+        (
+            u64::try_from(held).unwrap_or(u64::MAX),
+            under,
+            link.send_bound(),
+        )
     }
 
     /// The first deadline of the session's link, as time since the probe

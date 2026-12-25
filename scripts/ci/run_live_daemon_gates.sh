@@ -413,6 +413,12 @@ ARMED_SLOW=(
   engine::regtest_e2e::e2e_a_rust_block_at_the_consensus_bound_is_judged_by_the_cxx
   engine::regtest_e2e::e2e_release_accepted_and_connected
   engine::regtest_e2e::e2e_unstake_collect_retire_composed_arc
+  # The exit-key scan and the drain from the exit keys (STAKING_SERVICE.md
+  # §7): a complete-tree bond, a release built by the test that pays the
+  # slot's exit keys, the scan, a close and reopen, and the cadence's drain
+  # leg. No shard fill and no levered schedule. Green on a build VM, debug
+  # test build, release daemon, 2026-12-25: 339 s.
+  engine::regtest_e2e::exit_drain::a_release_paying_the_exit_keys_is_found_and_drained_to_the_principal
   engine::regtest_e2e::e2e_a_withdrawn_plan_is_drained_to_the_principal_and_retired
   engine::regtest_e2e::e2e_a_stake_refused_after_its_funding_is_built_releases_the_funding
   # Observed red 2026-10-30 (the handed-over span removed from the queue
@@ -475,6 +481,24 @@ ARMED_SLOW=(
   #   Red 2026-12-18 with the locator cap raised by one: the build fails
   #   on the const assert that the request fits.
   engine::regtest_e2e::proofs_e2e::the_largest_reserve_proof_with_the_longest_message_is_read_over_http
+  # The remedy -29016 names, walked through a wallet server (shekyl-dev
+  # #59), and the owner-only invariant on the way: a wallet file and a
+  # .curvetree loosened to 0664 are 0600 after an open, a .curvetree that
+  # is a link is refused, one that is not a store is refused with the
+  # cause not_a_store, and once deleted the store is rebuilt from the
+  # chain and an output received before the deletion is spent and mined.
+  # A walk that runs only by hand stops being run (Rick, 2026-12-23), and
+  # at four minutes it is too long for every PR, so it is nightly; every
+  # PR still runs the refusal, the remake and the tightening at the engine
+  # (lifecycle_tests), the stores and the file handle. Green twice,
+  # 243 s and 258 s, on a build VM, 2026-12-24, debug test binary,
+  # release-profile daemons from cargo xtask build. Observed red the same
+  # day with the tightening removed from the wallet file's open and the
+  # store's open: "the wallet file after an open", 0664 for 0600. Observed
+  # red a second way, with the store's open no longer naming a file that is
+  # not a store: the open answers -29013 where the walk expects -29016
+  # ("the half-made store is not a store").
+  engine::regtest_e2e::store_rebuild::a_curve_tree_file_that_is_not_a_store_is_refused_and_rebuilt_once_deleted
 )
 
 # The relay embargo's two live walks (RX-1, Rick 2026-10-29), in a lane of
@@ -600,15 +624,6 @@ ARMED_TOR=(
 #     size's measurement, run by hand on the floor device in a release
 #     build; not a pass/fail proposition, and its times mean nothing on a
 #     CI runner.
-#   store_rebuild::a_curve_tree_file_that_is_not_a_store_is_refused_and_rebuilt_once_deleted
-#     — the remedy -29016 names, walked through a wallet server: a
-#     .curvetree that is not a store is refused with the cause
-#     not_a_store, and once deleted the store is rebuilt from the chain
-#     and an output received before the deletion is spent and mined
-#     (shekyl-dev #59). Run by hand when the store's create, its open or
-#     the rebuild changes; every PR runs the refusal and the remake at the
-#     engine (lifecycle_tests) and the store (redb_backend), and this lane
-#     takes no new minutes for the walk (no CI additions, 2026-11-22).
 #   funding_time::the_funding_step_on_this_host,
 #   funding_time::the_funding_step_at_the_most_inputs_on_this_host — the
 #     stake engine's longest step, the funding, timed by the wallet
@@ -633,7 +648,6 @@ DECIDED_DARK=(
   engine::regtest_e2e::rt_p5::rt_p5_dry_run
   engine::regtest_e2e::rt_p5::rt_p5_registered_run
   engine::regtest_e2e::sync_floor::sync_floor_chunk_costs
-  engine::regtest_e2e::store_rebuild::a_curve_tree_file_that_is_not_a_store_is_refused_and_rebuilt_once_deleted
   engine::regtest_e2e::funding_time::the_funding_step_on_this_host
   engine::regtest_e2e::funding_time::the_funding_step_at_the_most_inputs_on_this_host
 )

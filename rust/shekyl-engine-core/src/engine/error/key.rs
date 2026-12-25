@@ -42,6 +42,18 @@ pub enum KeyError {
 
 // --- KeyEngine runtime ops -------------------------------------------------
 
+/// The key owner has stopped, so it derived nothing: the wallet is closing,
+/// or the owner fail-stopped and wiped its keys. Terminal for the session;
+/// reopening the wallet is the remedy.
+///
+/// The whole error of a key-owner question that cannot fail otherwise (the
+/// handles of a scan batch), as
+/// [`LedgerStopped`](crate::engine::ledger_owner::LedgerStopped) is the
+/// ledger owner's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("the wallet's key owner has stopped")]
+pub struct KeyOwnerStopped;
+
 /// Failures during runtime
 /// [`KeyEngine`](crate::engine::traits::key::KeyEngine) operations (signing,
 /// hybrid decapsulation, ECDH, subaddress derivation). Distinct from
@@ -63,7 +75,7 @@ pub enum KeyError {
 #[non_exhaustive]
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum KeyEngineError {
-    /// The deterministic-handle re-decap path (`LocalKeys::derive_primary_source_secrets_bundle`,
+    /// The deterministic-handle re-decap path (`SignerSecrets::source_secrets_bundle`,
     /// Layer 2 of M3b D1 per `STAGE_1_PR_3_M3B_PREFLIGHT.md` §2)
     /// failed to recover `combined_ss` from the persisted
     /// [`shekyl_crypto_pq::kem::HybridCiphertext`] using the wallet's
@@ -142,6 +154,19 @@ pub(crate) enum KeyEngineError {
     /// Spendable input lacks a canonical key image at assembly time (C7 PF8).
     #[error("missing key image for spend input at output index {output_index}")]
     MissingKeyImage { output_index: u64 },
+
+    /// The key owner was asked for a slot's exit keys and holds none for
+    /// it. The exit keys are derived at open for the slots the bond watch
+    /// covers, so this names a slot outside that window: the next open
+    /// derives its keys.
+    #[error("the key owner holds no exit keys for slot {slot}")]
+    ExitKeysNotHeld { slot: u32 },
+
+    /// The operation does not serve this key set. Recognising outputs
+    /// serves a slot's exit keys only: the wallet's own outputs are found
+    /// by the ledger's scan.
+    #[error("this operation does not serve the wallet's own key set")]
+    KeySetNotServed,
 
     /// Handle does not match `derive_output_handle(view_sk, tx_hash, index)` (PF2).
     #[error("output handle mismatch for spend input at output index {output_index}")]

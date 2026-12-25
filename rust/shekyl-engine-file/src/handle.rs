@@ -550,11 +550,17 @@ impl WalletFile {
         let pending_path = pending_post_path_from(base_path);
         let outcomes_path = staking_outcomes_path_from(base_path);
 
+        // Before the lock opens the keys file: it is this account's alone,
+        // and a link at its name is refused, not followed.
+        crate::family::keep_keys_file_private(base_path)?;
         // One handle: the read goes through the handle that holds the lock.
         // On Windows the lock is mandatory for the locked byte, so a
         // `std::fs::read(&keys_path)` here — a second handle — failed every
         // open with `ERROR_LOCK_VIOLATION` (see `lock.rs`).
         let (lock, keys_bytes) = KeysFileLock::acquire_and_read(&keys_path)?;
+        // Under the lock, before anything past the keys file is read: every
+        // file of this wallet is this account's alone, however it got here.
+        crate::family::keep_family_private(base_path)?;
         let opened = open_keys_file(password, &keys_bytes)?;
 
         // Network-mismatch refusal happens BEFORE `.wallet` is touched
@@ -1281,6 +1287,11 @@ fn prepare_new_wallet_path(base_path: &Path) -> Result<(), WalletFileError> {
     ] {
         remove_orphaned_sibling(&path)?;
     }
+    // What stays under the name (an earlier wallet's stores, a copy a
+    // person kept) is made this account's alone as an open makes it, before
+    // anything of the new wallet is written: a refusal leaves no keys file
+    // behind. Every file this create writes is private from its first byte.
+    crate::family::keep_family_private(base_path)?;
     Ok(())
 }
 
@@ -1562,6 +1573,223 @@ mod tests {
             WalletFile::open(&base, b"pw", TEST_NETWORK, SafetyOverrides::none()).expect("open");
         let ledger_back = outcome.into_ledger();
         assert_eq!(ledger_back.format_version, ledger.format_version);
+    }
+
+    #[cfg(unix)]
+    fn mode_of(path: &Path) -> u32 {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::symlink_metadata(path)
+            .expect("the file")
+            .permissions()
+            .mode()
+            & 0o7777
+    }
+
+    #[cfg(unix)]
+    fn loosen(path: &Path) {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o664)).expect("chmod");
+    }
+
+    /// A wallet whose files other accounts can read (an earlier build made
+    /// its curve-tree store at the umask's mode; a copy took its tool's)
+    /// has every one of them its account's alone after an open, and opens.
+    /// Red edit: drop the `keep_family_private` call from `open`, and each
+    /// file keeps mode `0664`.
+    #[cfg(unix)]
+    #[test]
+    fn an_open_makes_a_loose_wallets_files_its_accounts_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().join("x.wallet");
+        let fx = Fixture::new();
+        let cap = fx.capability();
+        let ledger = WalletLedger::empty();
+        let params = make_params(&fx, &base, b"pw", &ledger, &cap);
+        drop(WalletFile::create(&params).expect("create"));
+        let store = crate::paths::curve_tree_store_path_from(&base);
+        std::fs::write(&store, b"a store an earlier build made").expect("write");
+        let files = [state_path_from(&base), keys_path_from(&base), store];
+        for file in &files {
+            loosen(file);
+        }
+
+        let (_, outcome) =
+            WalletFile::open(&base, b"pw", TEST_NETWORK, SafetyOverrides::none()).expect("open");
+
+        assert!(!outcome.is_lost(), "the state file is read as it was");
+        for file in &files {
+            assert_eq!(mode_of(file), 0o600, "{}", file.display());
+        }
+    }
+
+    /// A wrong password still leaves the files private: the sweep runs
+    /// before the password is tried, so no failed open leaves a loose file
+    /// as it found it.
+    #[cfg(unix)]
+    #[test]
+    fn an_open_with_a_wrong_password_still_tightens_the_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().join("x.wallet");
+        let fx = Fixture::new();
+        let cap = fx.capability();
+        let ledger = WalletLedger::empty();
+        let params = make_params(&fx, &base, b"pw", &ledger, &cap);
+        drop(WalletFile::create(&params).expect("create"));
+        loosen(&keys_path_from(&base));
+
+        assert!(WalletFile::open(&base, b"not it", TEST_NETWORK, SafetyOverrides::none()).is_err());
+
+        assert_eq!(mode_of(&keys_path_from(&base)), 0o600);
+    }
+
+    /// A link at one of the wallet's file names refuses the open by the
+    /// file's kind, changes nothing the link points to, and holds no lock
+    /// afterwards: with the link gone the wallet opens.
+    #[cfg(unix)]
+    #[test]
+    fn an_open_refuses_a_wallet_one_of_whose_files_is_a_link() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().join("x.wallet");
+        let fx = Fixture::new();
+        let cap = fx.capability();
+        let ledger = WalletLedger::empty();
+        let params = make_params(&fx, &base, b"pw", &ledger, &cap);
+        drop(WalletFile::create(&params).expect("create"));
+        let elsewhere = dir.path().join("elsewhere");
+        std::fs::write(&elsewhere, b"somebody's").expect("write");
+        loosen(&elsewhere);
+        let link = crate::paths::curve_tree_store_path_from(&base);
+        std::os::unix::fs::symlink(&elsewhere, &link).expect("a link");
+
+        let refused = WalletFile::open(&base, b"pw", TEST_NETWORK, SafetyOverrides::none())
+            .map(drop)
+            .expect_err("a link is refused");
+
+        assert!(
+            matches!(
+                refused,
+                WalletFileError::NotPrivate {
+                    file: crate::FamilyFile::CurveTree,
+                    ..
+                }
+            ),
+            "{refused:?}"
+        );
+        assert_eq!(mode_of(&elsewhere), 0o664);
+        std::fs::remove_file(&link).expect("remove the link");
+        WalletFile::open(&base, b"pw", TEST_NETWORK, SafetyOverrides::none())
+            .expect("the refusal held no lock");
+    }
+
+    /// A keys file other accounts can read and its owner cannot write (a
+    /// copy from read-only media arrives so) is made private before the
+    /// lock opens it for writing, and the wallet opens. Red edit: drop the
+    /// `keep_keys_file_private` call from `open`, and the open fails at the
+    /// lock with the file still mode `0444`.
+    #[cfg(unix)]
+    #[test]
+    fn an_open_tightens_a_keys_file_its_owner_cannot_write() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().join("x.wallet");
+        let fx = Fixture::new();
+        let cap = fx.capability();
+        let ledger = WalletLedger::empty();
+        let params = make_params(&fx, &base, b"pw", &ledger, &cap);
+        drop(WalletFile::create(&params).expect("create"));
+        let keys = keys_path_from(&base);
+        std::fs::set_permissions(&keys, std::fs::Permissions::from_mode(0o444)).expect("chmod");
+
+        WalletFile::open(&base, b"pw", TEST_NETWORK, SafetyOverrides::none()).expect("open");
+
+        assert_eq!(mode_of(&keys), 0o600);
+    }
+
+    /// A link at the keys file's name is refused as the keys file before
+    /// anything opens it. The file it points to is held locked here, as a
+    /// wallet open elsewhere holds its keys file: an open that followed the
+    /// link would answer that the wallet is open already. A link that
+    /// points nowhere is the same refusal, not a missing file. Red edit:
+    /// drop the `keep_keys_file_private` call from `open` and the
+    /// `refuse_link` from the lock's open, and the first open answers
+    /// `AlreadyLocked` and the second an I/O error.
+    #[cfg(unix)]
+    #[test]
+    fn an_open_refuses_a_link_at_the_keys_name_and_never_follows_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().join("x.wallet");
+        let fx = Fixture::new();
+        let cap = fx.capability();
+        let ledger = WalletLedger::empty();
+        let params = make_params(&fx, &base, b"pw", &ledger, &cap);
+        drop(WalletFile::create(&params).expect("create"));
+        let keys = keys_path_from(&base);
+        let elsewhere = dir.path().join("elsewhere.keys");
+        // A copy, so no rename is needed: the name then becomes the link.
+        std::fs::copy(&keys, &elsewhere).expect("copy");
+        std::fs::remove_file(&keys).expect("remove");
+        std::os::unix::fs::symlink(&elsewhere, &keys).expect("a link");
+        let held = KeysFileLock::acquire(&elsewhere).expect("the target, locked");
+
+        for target in ["a locked file", "nothing"] {
+            let refused = WalletFile::open(&base, b"pw", TEST_NETWORK, SafetyOverrides::none())
+                .map(drop)
+                .expect_err("a link is refused");
+            assert!(
+                matches!(
+                    refused,
+                    WalletFileError::NotPrivate {
+                        file: crate::FamilyFile::Keys,
+                        cause: shekyl_os_account::private_file::KeepError::NotPlain,
+                    }
+                ),
+                "a link to {target}: {refused:?}"
+            );
+            // The second pass: the same link, now pointing nowhere.
+            if elsewhere.exists() {
+                std::fs::remove_file(&elsewhere).expect("remove the target");
+            }
+        }
+        drop(held);
+    }
+
+    /// A new wallet's name can have files under it already, an earlier
+    /// wallet's store among them. A create makes them private, and one it
+    /// cannot make private refuses before the keys file is written, so the
+    /// name can be created once the file is dealt with.
+    #[cfg(unix)]
+    #[test]
+    fn a_create_tightens_what_was_under_the_name_and_a_refusal_writes_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().join("x.wallet");
+        let fx = Fixture::new();
+        let cap = fx.capability();
+        let ledger = WalletLedger::empty();
+        let store = crate::paths::curve_tree_store_path_from(&base);
+        let link = crate::paths::p_store_path_from(&base);
+        std::fs::write(&store, b"an earlier wallet's store").expect("write");
+        loosen(&store);
+        std::os::unix::fs::symlink(dir.path().join("nowhere"), &link).expect("a link");
+
+        let params = make_params(&fx, &base, b"pw", &ledger, &cap);
+        let refused = WalletFile::create(&params)
+            .map(drop)
+            .expect_err("a link is refused");
+        assert!(
+            matches!(
+                refused,
+                WalletFileError::NotPrivate {
+                    file: crate::FamilyFile::PStore,
+                    ..
+                }
+            ),
+            "{refused:?}"
+        );
+        assert!(!keys_path_from(&base).exists(), "no keys file was written");
+
+        std::fs::remove_file(&link).expect("remove the link");
+        drop(WalletFile::create(&params).expect("create"));
+        assert_eq!(mode_of(&store), 0o600);
     }
 
     /// A ledger that differs from [`WalletLedger::empty`] by one stopped

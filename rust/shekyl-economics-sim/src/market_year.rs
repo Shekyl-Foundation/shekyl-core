@@ -62,6 +62,7 @@ struct Response {
 }
 
 pub(crate) enum Purpose<'a> {
+    Yearly,
     Population { growth: bool },
     Attack(&'a [crate::stage2::A4CandidateResult]),
 }
@@ -75,9 +76,35 @@ impl AnnualMarket {
     }
 
     pub fn price(&mut self, purpose: Purpose<'_>) -> Result<(), String> {
+        self.readings = self.observations(purpose)?;
+        Ok(())
+    }
+
+    /// Each snapshot already contains its own purse and age history.
+    /// Keep output and errors in year order even when years finish out of order.
+    pub fn price_history(markets: Vec<&mut Self>) -> Result<(), String> {
+        let results = crate::parallel::map(&markets, |m| m.observations(Purpose::Yearly));
+        for (market, result) in markets.into_iter().zip(results) {
+            market.readings = result?;
+        }
+        Ok(())
+    }
+
+    pub fn placement(
+        &self,
+        selected: impl Fn(shekyl_staking_sim::placement::Role) -> bool,
+    ) -> Result<shekyl_staking_sim::placement::PlacementYear, String> {
+        shekyl_staking_sim::placement::place_year(
+            &self.input,
+            self.readings.iter().map(|o| &o.reading),
+            selected,
+        )
+    }
+
+    fn observations(&self, purpose: Purpose<'_>) -> Result<Vec<Observation>, String> {
         let input = &self.input;
         let y = &input.snapshot;
-        self.readings = price_year(input)?
+        Ok(price_year(input)?
             .into_iter()
             .map(|reading| {
                 let details = match &reading {
@@ -85,6 +112,7 @@ impl AnnualMarket {
                     Reading::Priced(price) => {
                         let mut responses_at_base_purse = Vec::new();
                         let gate7 = match purpose {
+                            Purpose::Yearly => None,
                             Purpose::Population { growth } => {
                                 Some(price.locks(input.bond_floor_atomic, growth))
                             }
@@ -122,8 +150,7 @@ impl AnnualMarket {
                 };
                 Observation { reading, details }
             })
-            .collect();
-        Ok(())
+            .collect())
     }
 }
 
@@ -221,11 +248,10 @@ impl FoldProbe for History<'_> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
-    #[test]
-    fn joint_year_keeps_zero_seats_distinct_from_an_unavailable_portfolio() {
+    pub(crate) fn tiny_market() -> AnnualMarket {
         let params = SimParams::default();
         let blocks_per_year = params.blocks_per_year();
         let schedule = params.archival().schedule();
@@ -234,7 +260,7 @@ mod tests {
         // Ten eligible shards, no capital. Only the smaller portfolio fits.
         let mut counts = vec![0; (close / epoch_blocks + 1) as usize];
         counts[..3].fill(10);
-        let mut market = AnnualMarket::new(MarketYear {
+        AnnualMarket::new(MarketYear {
             blocks_per_year,
             epoch_blocks,
             bond_floor_atomic: params.archival().bond_floor_atomic,
@@ -253,7 +279,16 @@ mod tests {
                 closed_at_least_epochs_ago: counts,
                 closures_per_epoch: 10. * epoch_blocks as f64 / blocks_per_year as f64,
             },
-        });
+        })
+    }
+
+    #[test]
+    fn joint_year_keeps_zero_seats_distinct_from_an_unavailable_portfolio() {
+        let mut market = tiny_market();
+        // Keep the staking-only CI selection on this small pricing test.
+        // The 135-year Goal 6 measurement runs only by explicit request.
+        let mut yearly = market.clone();
+        AnnualMarket::price_history(vec![&mut yearly]).unwrap();
         market.price(Purpose::Population { growth: false }).unwrap();
         let report = serde_json::to_value(&market).unwrap();
         assert_eq!(report["year"], 1);
@@ -267,6 +302,25 @@ mod tests {
             assert_eq!(row["eligible_pruned"], 10);
             assert!(row.get("unavailable").is_none());
         }
+        let mut expected = report["readings"].clone();
+        for row in expected.as_array_mut().unwrap() {
+            if let Some(locks) = row.get_mut("gate7") {
+                *locks = serde_json::Value::Null;
+            }
+        }
+        let before = serde_json::to_value(&yearly).unwrap();
+        let placement = serde_json::to_value(yearly.placement(|_| true).unwrap()).unwrap();
+        assert_eq!(placement["cells"].as_array().unwrap().len(), 3 * 11);
+        assert_eq!(
+            placement["unavailable"],
+            serde_json::json!(["wire_maximum_control", "claim_capacity"])
+        );
+        let cell = &placement["cells"][0];
+        assert_eq!(cell["staggered"]["minimum"], 0);
+        assert_eq!(cell["staggered"]["backstop_reliance_shards"], 10);
+        assert_eq!(cell["book"], expected[0]["book"]);
+        assert_eq!(serde_json::to_value(&yearly).unwrap(), before);
+        assert_eq!(before["readings"], expected);
         let last = rows.last().unwrap();
         assert!(last["unavailable"].is_string());
         assert!(last.get("book").is_none());

@@ -14,9 +14,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use kameo::message::{Context, Message};
-use shekyl_crypto_pq::tx_key::StoredKeyError;
 use shekyl_crypto_pq::TxKey;
-use shekyl_engine_state::{FundingFate, PaymentRequest, PaymentRequestId, TransferDetails};
+use shekyl_engine_state::{
+    ExitTransfer, FundingFate, PaymentRequest, PaymentRequestId, TransferDetails,
+};
 use shekyl_scanner::{BalanceSummary, WalletLedgerExt};
 use shekyl_types::{BlockHeight, TxHash};
 
@@ -233,7 +234,7 @@ pub(crate) struct OpenTxKey {
 }
 
 impl Message<OpenTxKey> for LedgerActor {
-    type Reply = Answer<Option<Result<TxKey, StoredKeyError>>>;
+    type Reply = Answer<Option<TxKey>>;
 
     async fn handle(&mut self, msg: OpenTxKey, _: &mut Context<Self, Self::Reply>) -> Self::Reply {
         Ok(self
@@ -351,14 +352,17 @@ impl Message<RecordStop> for LedgerActor {
 pub(crate) struct Merge {
     result: ScanResult,
     residue: DetectionResidue,
+    exit_rows: Vec<ExitTransfer>,
 }
 
 impl Message<Merge> for LedgerActor {
     type Reply = Answer<Result<MergeSeal, RefreshError>>;
 
     async fn handle(&mut self, msg: Merge, _: &mut Context<Self, Self::Reply>) -> Self::Reply {
-        Ok(merge_scan_result(&mut self.state, msg.result, &msg.residue)
-            .map(|()| self.store.seal(&self.state.ledger)))
+        Ok(
+            merge_scan_result(&mut self.state, msg.result, &msg.residue, msg.exit_rows)
+                .map(|()| self.store.seal(&self.state.ledger)),
+        )
     }
 }
 
@@ -483,7 +487,7 @@ impl Message<OwnershipRows> for LedgerActor {
         _: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
         Ok(ledger_rows(
-            self.state.ledger.ledger.transfers(),
+            &self.state.ledger.ledger,
             msg.below,
             msg.held_at,
         ))
@@ -618,13 +622,21 @@ impl LedgerHandle {
     /// Merge a scan result, then seal the ledger whatever the merge found
     /// (`OW-R6`). `residue` carries each new output's handle, derived before
     /// the question so the owner holds no secret
-    /// ([`super::super::merge::merge_scan_result`]).
+    /// ([`super::super::merge::merge_scan_result`]). `exit_rows` is what the
+    /// key owner found under the exit keys in the same batch, likewise
+    /// before the question.
     pub(crate) async fn merge(
         &self,
         result: ScanResult,
         residue: DetectionResidue,
+        exit_rows: Vec<ExitTransfer>,
     ) -> Result<Result<MergeSeal, RefreshError>, LedgerStopped> {
-        self.ask(Merge { result, residue }).await
+        self.ask(Merge {
+            result,
+            residue,
+            exit_rows,
+        })
+        .await
     }
 
     /// Anchor an empty ledger at the block below the wallet's birthday
@@ -646,11 +658,8 @@ impl LedgerHandle {
 
     /// The retained secret key of `txid`, opened, or `None` when this wallet
     /// did not send it. The key is wiped on drop and moves without copying
-    /// its scalar ([`TxKey`]).
-    pub(crate) async fn open_tx_key(
-        &self,
-        txid: TxHash,
-    ) -> Result<Option<Result<TxKey, StoredKeyError>>, LedgerStopped> {
+    /// its seed ([`TxKey`]).
+    pub(crate) async fn open_tx_key(&self, txid: TxHash) -> Result<Option<TxKey>, LedgerStopped> {
         self.ask(OpenTxKey { txid }).await
     }
 

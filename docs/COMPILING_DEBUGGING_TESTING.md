@@ -114,11 +114,16 @@ any tor through `SHEKYL_TEST_TOR_BINARY`, which bypasses the pin and exists
 only in test builds.
 
 The managed tor is pinned for Linux (x86_64, aarch64), Windows (x86_64) and
-macOS (x86_64, aarch64); `config/tor_pins.json` is the list. FreeBSD and
-riscv64 Linux have none, because the Tor Project publishes no Expert Bundle
-for them (`docs/design/TOR_BUNDLE_DISTRIBUTION.md` §5). There the daemon says
-so at start. Run your own Tor and set `tor = operator` with `tor-socks`, and
-`tor-onion` with `tor-onion-listen` for inbound.
+macOS (x86_64, aarch64); `config/tor_pins.json` is the list. The Tor Project
+publishes no Expert Bundle for FreeBSD or riscv64 Linux. FreeBSD runs the tor
+its packages install (`pkg install tor`), checked before every launch
+(`docs/design/TOR_BUNDLE_DISTRIBUTION.md` TB-14). riscv64 Linux has none: the
+daemon says so at start. Run your own Tor there and set `tor = operator` with
+`tor-socks`, and `tor-onion` with `tor-onion-listen` for inbound.
+
+On FreeBSD the lifecycle tests take `SHEKYL_TEST_TOR_BINARY` through that
+check rather than around it, so the tor they name must pass it: a root-owned
+tor of the floor release or later, with the `pow` module.
 
 ## Seed node build (lean daemon)
 

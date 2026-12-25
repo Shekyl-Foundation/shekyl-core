@@ -18,6 +18,9 @@ pub enum ProofError {
     #[error("KEM ciphertext mismatch: derived CT does not match on-chain")]
     KemCtMismatch,
 
+    #[error("the disclosed transaction seed does not make the transaction's public key")]
+    TxKeyMismatch,
+
     #[error("output key mismatch at index {index}")]
     OutputKeyMismatch { index: usize },
 

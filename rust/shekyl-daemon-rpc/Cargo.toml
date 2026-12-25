@@ -127,6 +127,11 @@ shekyl-store-image = { path = "../shekyl-store-image" }
 # rule the tunnel's and a remote CLI's keys follow too (`private_file`).
 shekyl-os-account = { path = "../shekyl-os-account" }
 
+# The socket only this account can reach (`bind_owner_only_socket`): the
+# owner socket and the console leg.
+[target.'cfg(unix)'.dependencies]
+shekyl-owner-socket = { path = "../shekyl-owner-socket" }
+
 [target.'cfg(windows)'.dependencies]
 # The owner's pipe, its rendezvous directory and file, and the start-up
 # dial's peer check: the workspace's Windows `unsafe` lives there.

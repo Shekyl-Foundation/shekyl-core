@@ -44,7 +44,7 @@
 use shekyl_rpc_client::{FeeRate, RpcError};
 use shekyl_rpc_types::wire;
 use shekyl_scanner::ScannableBlock;
-use shekyl_types::{BlockHeight, ShardId};
+use shekyl_types::{BlockHash, BlockHeight, ShardId};
 use shekyl_units::AtomicUnits;
 use std::collections::BTreeSet;
 use std::time::Duration;
@@ -377,6 +377,11 @@ pub(crate) struct DaemonHealth {
     /// heights peers claim, so the wallet decides nothing on it
     /// (`daemon/synced_chain_facts.rs`, module docs).
     pub synchronized: bool,
+    /// The hash of the daemon's newest block, from the same reply as
+    /// `height`: which chain the height counts (rule 48, an answer about the
+    /// chain carries its stamp). The cadence reads it to see a top that
+    /// moved without the count rising.
+    pub top_hash: BlockHash,
 }
 
 /// Engine-side view of the daemon RPC surface (§2.5).

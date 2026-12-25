@@ -232,9 +232,11 @@ a local group.
 # tor-onion-key-file = "/path"
 
 # The managed Tor binary; tor = managed only. It is verified against the
-# pin wherever it is.
+# pin wherever it is; on FreeBSD, which runs the system's tor, it is held
+# to the system tor's check instead.
 # Default: tor/tor beside the executable, else the version-exact bundle
-# directory under /opt/shekyl/ on Unix.
+# directory under /opt/shekyl/ on Unix; on FreeBSD the system's
+# /usr/local/bin/tor.
 # tor-file = "/path"
 
 # A SOCKS proxy for clearnet dials.
@@ -355,7 +357,7 @@ whether `option_set` changes it while the daemon runs.
 | `tor-onion` | v3 onion with a port | — | both | no | This node's onion service and virtual port, on the operator's Tor. |
 | `tor-onion-listen` | IP endpoint (`address:port`) | — | both | no | The local endpoint the operator's Tor forwards tor-onion to; required with it. |
 | `tor-onion-key-file` | absolute path | — | both | no | This node's persistent onion: Tor's own hs_ed25519_secret_key; tor = managed only. Unset, the managed Tor's onion is new at every boot. |
-| `tor-file` | absolute path | tor/tor beside the executable, else the version-exact bundle directory under /opt/shekyl/ on Unix | both | no | The managed Tor binary; tor = managed only. It is verified against the pin wherever it is. |
+| `tor-file` | absolute path | tor/tor beside the executable, else the version-exact bundle directory under /opt/shekyl/ on Unix; on FreeBSD the system's /usr/local/bin/tor | both | no | The managed Tor binary; tor = managed only. It is verified against the pin wherever it is; on FreeBSD, which runs the system's tor, it is held to the system tor's check instead. |
 | `clearnet-socks` | IP endpoint (`address:port`) | — | both | no | A SOCKS proxy for clearnet dials. |
 | `clearnet-socks-username` | secret (file only, never shown) | — | file | no | The SOCKS username for clearnet-socks. |
 | `clearnet-socks-password` | secret (file only, never shown) | — | file | no | The SOCKS password for clearnet-socks. |
@@ -1087,7 +1089,9 @@ to resist Sybil attacks.
 ### Daemon: Tor
 
 The Tor connector is on by default: `tor = managed` runs the bundled Tor
-(`tor-file` names the binary). To use a Tor you run, name its SOCKS
+(`tor-file` names the binary). On FreeBSD it runs the tor the system's
+packages install instead (`pkg install tor`), checked before every start.
+To use a Tor you run, name its SOCKS
 endpoint and, to be reachable over Tor, your onion service and the local
 endpoint it forwards to:
 

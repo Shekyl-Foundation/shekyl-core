@@ -502,11 +502,12 @@ mod tests {
         assert_eq!(walked.warnings.len(), 1);
         let warning = &walked.warnings[0];
         assert!(warning.starts_with("warning: managed Tor: "));
-        // The pin is this target's: a pinned target refuses the named file,
-        // and a target with no bundle (FreeBSD) says so before any file is
-        // read.
+        // The check is this target's: a pinned target refuses the named
+        // file, a system target (FreeBSD, TB-14) refuses it too, and a
+        // target with no managed Tor says so before any file is read.
         match shekyl_tor_control_client::binary::CURRENT_DISPOSITION {
-            shekyl_tor_control_client::binary::TorDisposition::Pinned(_) => {
+            shekyl_tor_control_client::binary::TorDisposition::Pinned(_)
+            | shekyl_tor_control_client::binary::TorDisposition::System(_) => {
                 assert!(warning.contains("was not started"), "{warning}");
                 assert!(warning.contains(missing.to_str().unwrap()), "{warning}");
             }

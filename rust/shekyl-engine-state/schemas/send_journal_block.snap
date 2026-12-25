@@ -429,6 +429,29 @@
                       }
                     },
                     {
+                      "name": "signer",
+                      "ty": {
+                        "name": "KeySet",
+                        "ty": {
+                          "Enum": [
+                            {
+                              "name": "Principal",
+                              "ty": "UnitVariant"
+                            },
+                            {
+                              "name": "ExitSlot",
+                              "ty": {
+                                "NewtypeVariant": {
+                                  "name": "u32",
+                                  "ty": "U32"
+                                }
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    },
+                    {
                       "name": "lock_baseline",
                       "ty": {
                         "name": "Option<T>",

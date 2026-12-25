@@ -93,7 +93,7 @@ fn an_upload_before_the_add_onion_reply_is_read() {
         // A Tor that answered its launch, and answers nothing after it.
         let up = DaemonTorControl::spawn_keeping(
             DaemonTorConfig {
-                tor_binary: tor,
+                tor_binary: tor.into(),
                 dirs: crate::DataDirs::PerBoot,
                 root: drive
                     .claimed_root()
@@ -170,7 +170,7 @@ fn the_driver_reports_beside_it_and_says_its_lines() {
         // This step is the report alone. Performing the pin check that the
         // start left queued would move the phase before the line is asked.
         drive.step.items = vec![Produced::Report(running)];
-        let _performed = drive.perform();
+        let _performed = drive.perform().await;
         assert_eq!(recorded.reports(), [running]);
         drop(recorded.said());
         for (action, posture) in [(Action::Announce, true), (Action::SayProgress, false)] {
@@ -269,7 +269,7 @@ fn a_launch_that_cannot_make_its_directory_says_why() {
         std::fs::remove_dir_all(&path).expect("the root is removed");
         let spawned = DaemonTorControl::spawn_keeping(
             DaemonTorConfig {
-                tor_binary: tor,
+                tor_binary: tor.into(),
                 dirs: crate::DataDirs::PerBoot,
                 root,
                 events: drive.events.clone(),

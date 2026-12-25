@@ -35,6 +35,12 @@
 //! grace; `shekyl-chain-store`'s `slash_writes_land_at_the_m_epoch_deadline`
 //! is that path's witness).
 //!
+//! A released record's arms are here too, in the default lane
+//! (`a_released_persona_posts_nothing_more_and_the_next_slot_joins`): a
+//! persona id joins once, so after its release a second join, a second
+//! release and a reinstate are each refused, and re-entry is the next
+//! slot's persona.
+//!
 //! One arm the plan listed as single-block is not. A join and a release
 //! for one persona in one block do not reach L7, and the release arm's
 //! positive witness is a release of a *persisted* record. *Records-was:*
@@ -90,7 +96,9 @@ use shekyl_types::{BlockCount, BlockHeight, ChainCount};
 use shekyl_wire::transaction::{BondPostKind, Holdings as WireHoldings};
 use shekyl_wire::Transaction;
 
-use crate::archival_driver::{at_release, first_spending_height, refused_at, ENDPOINT, FEE};
+use crate::archival_driver::{
+    at_post, at_release, first_spending_height, refused_at, ENDPOINT, FEE,
+};
 use crate::scenario::Scenario;
 use crate::scenario_archival::{complete_tree, shard_set, Persona};
 use shekyl_harness_spender::Spender;
@@ -508,6 +516,173 @@ async fn a_join_markets_receipt_key_is_the_records_and_a_release_leaves_it() {
             .map(|record| record.receipt_sign_pk),
         Some(second.receipt_key()),
         "another persona's release does not touch this record"
+    );
+    scenario.close().await;
+}
+
+/// A persona id joins once, for the life of the chain (Rick, 2026-12-24,
+/// `V3_WALLET_DECISION_LOG.md`), through the production stack: the posts
+/// built and signed by the persona's keys, riding real spends, judged by
+/// `validate` over the redb store's view.
+///
+/// The registered exit outputs rest on this (`REGISTERED_EXIT_OUTPUTS.md`
+/// REO-D6): the exit keys and the release's transaction key are per slot,
+/// so a second bond under one slot would pay one-time keys a first release
+/// already paid.
+///
+/// After the persona's release connects, with the record still in the
+/// store at a zero total:
+///
+/// - **A second join is CEN-J14's.** The post is the one that connected two
+///   blocks earlier, rebuilt by the same constructor from the same keys, so
+///   the floor, the holding and the signature are what they were and the
+///   record is the only fact that changed (`RecordExists`).
+/// - **A second release is CEN-J16's.** The released record holds nothing,
+///   which the guards read before the debit (`NothingToRelease`); the post
+///   is the first release again, the replay a taken-over service would
+///   send.
+/// - **A reinstate is CEN-J18's.** The record's only interval is the
+///   release's clean close, so there is nothing to reinstate.
+/// - **The record is still there**, as the release left it. A refused block
+///   writes nothing, and no post deletes a record.
+/// - **The next slot joins.** A new persona at the next slot joins on the
+///   same chain, at the height the refusals left free, and its record is
+///   its own. Re-entry is a new persona; the old id stays spent.
+///
+/// The live lane already refuses a released persona's second join
+/// (`support_trees`) and a reinstate after a release
+/// (`scenario_join_tests`). This is the default lane's witness of all
+/// three on one released record, and the only one of the second release
+/// and of the next slot's join beside them.
+///
+/// Red edits: make `verify_join_market_bond_post` ignore `record_exists`
+/// and the second join is refused at L7, the fold's belt, not J14; make
+/// `release_pre_cooldown_guards` pass a record whose total is zero (drop
+/// `NothingToRelease` and the debit equality behind it) and the second
+/// release is refused at L7, the fold's belt, not J16.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_released_persona_posts_nothing_more_and_the_next_slot_joins() {
+    // The join spends coinbase 0; the release spends 1 and 2 one block
+    // later; every post after it rides 3, or 3 and 4, at the height after
+    // that, where 4 is mature.
+    let connecting = first_spending_height() + BlockCount::from_raw(2);
+    let mut scenario = Scenario::open("scenario-archival-joins-once");
+    let mined = scenario
+        .mine(ChainCount::from_next_height(connecting).to_raw())
+        .await;
+    let mut spender = Spender::on(scenario.network_id(), &mined);
+    let persona = Persona::at(7);
+    let next_slot = Persona::at(8);
+    assert_ne!(persona.id(), next_slot.id());
+
+    let join = persona.join(complete_tree(), ENDPOINT);
+    let block = scenario
+        .mine_listing(vec![spender.spend_coinbase_posting(
+            scenario.wallet(),
+            BlockHeight::ZERO,
+            connecting,
+            FEE,
+            Some(&join),
+        )])
+        .await
+        .unwrap_or_else(|outcome| panic!("the join connects: {outcome}"));
+    let joined = block.archival.records()[0].record().clone();
+    spender.push(&block);
+
+    let releasing = connecting + BlockCount::ONE;
+    let release = persona.release(joined.bonded_total.to_raw());
+    let block = scenario
+        .mine_listing(vec![spender.spend_coinbases_posting(
+            scenario.wallet(),
+            &[BlockHeight::from_raw(1), BlockHeight::from_raw(2)],
+            releasing,
+            FEE,
+            &release,
+        )])
+        .await
+        .unwrap_or_else(|outcome| panic!("the release connects: {outcome}"));
+    let released = block.archival.records()[0].record().clone();
+    assert_eq!(released.bonded_total.to_raw(), 0, "the release emptied it");
+    spender.push(&block);
+
+    // The three posts a released persona could still send, each listed
+    // alone at the next height. A refused block leaves the chain where it
+    // was, so they share that height and its coinbases.
+    let after = releasing + BlockCount::ONE;
+    let again = persona.join(complete_tree(), ENDPOINT);
+    refused_at(
+        scenario
+            .mine_listing(vec![spender.spend_coinbase_posting(
+                scenario.wallet(),
+                BlockHeight::from_raw(3),
+                after,
+                FEE,
+                Some(&again),
+            )])
+            .await,
+        CenRow::J14,
+        at_post(0),
+    );
+    let replayed = persona.release(joined.bonded_total.to_raw());
+    refused_at(
+        scenario
+            .mine_listing(vec![spender.spend_coinbases_posting(
+                scenario.wallet(),
+                &[BlockHeight::from_raw(3), BlockHeight::from_raw(4)],
+                after,
+                FEE,
+                &replayed,
+            )])
+            .await,
+        CenRow::J16,
+        at_release(0),
+    );
+    let reinstate = persona.reinstate(&released);
+    refused_at(
+        scenario
+            .mine_listing(vec![spender.spend_coinbase_posting(
+                scenario.wallet(),
+                BlockHeight::from_raw(3),
+                after,
+                FEE,
+                Some(&reinstate),
+            )])
+            .await,
+        CenRow::J18,
+        at_post(0),
+    );
+    assert_eq!(
+        scenario.bond_record(persona.id()).await.expect("read"),
+        Some(released.clone()),
+        "the released record is still there, as the release left it"
+    );
+
+    // Re-entry is the next slot's persona, on the same chain and the same
+    // coinbase the refused posts rode.
+    let join_next = next_slot.join(complete_tree(), ENDPOINT);
+    let block = scenario
+        .mine_listing(vec![spender.spend_coinbase_posting(
+            scenario.wallet(),
+            BlockHeight::from_raw(3),
+            after,
+            FEE,
+            Some(&join_next),
+        )])
+        .await
+        .unwrap_or_else(|outcome| panic!("the next slot's join connects: {outcome}"));
+    assert_eq!(block.height, after);
+    let records = block.archival.records();
+    assert_eq!(records.len(), 1, "one insert, the new persona's");
+    assert_eq!(records[0].persona(), &next_slot.id());
+    assert_eq!(records[0].record().hybrid_pubkey, next_slot.identity());
+    assert_eq!(
+        scenario.bond_record(next_slot.id()).await.expect("read"),
+        Some(records[0].record().clone()),
+    );
+    assert_eq!(
+        scenario.bond_record(persona.id()).await.expect("read"),
+        Some(released),
+        "another persona's join does not touch the released record"
     );
     scenario.close().await;
 }

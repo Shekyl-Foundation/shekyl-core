@@ -66,7 +66,7 @@ async fn serving_liveness_leg_starts_and_restarts_a_dead_serving_task() {
         StepSchedule(rx),
         move || {
             let h = heights.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
-            std::future::ready(TipPoll::Height(h))
+            std::future::ready(TipPoll::at(h))
         },
         legs,
         alarms,
@@ -159,7 +159,7 @@ async fn serving_liveness_leg_follows_the_serving_slot_between_ticks() {
         StepSchedule(rx),
         move || {
             let h = polled.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
-            std::future::ready(TipPoll::Height(h))
+            std::future::ready(TipPoll::at(h))
         },
         legs,
         alarms,
@@ -242,7 +242,7 @@ async fn serving_liveness_leg_stops_the_host_of_a_persona_that_stopped() {
         StepSchedule(rx),
         move || {
             let h = heights.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
-            std::future::ready(TipPoll::Height(h))
+            std::future::ready(TipPoll::at(h))
         },
         legs,
         alarms,
@@ -316,7 +316,7 @@ async fn serving_liveness_leg_stops_a_stopped_personas_host_without_the_stake_en
         StepSchedule(rx),
         move || {
             let h = heights.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
-            std::future::ready(TipPoll::Height(h))
+            std::future::ready(TipPoll::at(h))
         },
         legs,
         alarms,
@@ -390,7 +390,7 @@ async fn serving_liveness_leg_ends_a_stopped_persona_still_on_the_slot() {
         StepSchedule(rx),
         move || {
             let h = heights.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
-            std::future::ready(TipPoll::Height(h))
+            std::future::ready(TipPoll::at(h))
         },
         legs,
         alarms,

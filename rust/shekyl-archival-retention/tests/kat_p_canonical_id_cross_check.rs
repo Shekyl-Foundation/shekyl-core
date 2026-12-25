@@ -100,13 +100,14 @@ fn id_rs_reproduces_the_kat_pinned_p_canonical_id() {
 fn hs_id_seed_is_domain_separated_from_p_canonical_id() {
     // The two domain separators must differ, and neither may be a prefix of the
     // other (the §9.3 non-prefix-free safety family the hyphen convention keeps).
+    let hs_label = ARCHIVAL_P_HS_ID_INFO.info();
     assert_ne!(
-        ARCHIVAL_P_HS_ID_INFO, P_CANONICAL_ID_CUSTOMIZATION,
+        hs_label, P_CANONICAL_ID_CUSTOMIZATION,
         "the HS-id HKDF label must not equal the canonical-id cSHAKE customization"
     );
     assert!(
-        !ARCHIVAL_P_HS_ID_INFO.starts_with(P_CANONICAL_ID_CUSTOMIZATION)
-            && !P_CANONICAL_ID_CUSTOMIZATION.starts_with(ARCHIVAL_P_HS_ID_INFO),
+        !hs_label.starts_with(P_CANONICAL_ID_CUSTOMIZATION)
+            && !P_CANONICAL_ID_CUSTOMIZATION.starts_with(hs_label),
         "neither separator may be a prefix of the other"
     );
 
