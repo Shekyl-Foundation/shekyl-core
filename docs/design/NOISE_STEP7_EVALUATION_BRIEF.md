@@ -42,7 +42,7 @@ A1's output is a set of recommendations. Each is marked "for Rick's ruling", and
 Use the floor device (rule 176) and roles, not hosts (rule 37). Claim every host in the usage ledger first (rule 38).
 
 1. **The message-size distribution** (the input to item 2).
-   - On the fleet, with the switch on, record each Levin message's size, direction and send time. Record nothing else: no content, no peer address, and no command name beyond its class.
+   - On the fleet, with the switch on, record each message's size, direction and send time. The recorder writes one line per cell (Rick, 2026-12-25): the time, the direction, the session's local number, the cell's length, its kind and its message id, and at an opening cell the message's declared length, its reply flag and its command class (`shekyl-clearnet`, `sizes.rs`). A message's size is its opening cell's declared length. Record nothing else: no content, no peer address, and no command name beyond its class.
    - Record at least 24 h of ordinary traffic, plus one full initial sync.
    - Use a measurement build (`measurement-spans`), never the shipped binary.
 2. **The window size W.**

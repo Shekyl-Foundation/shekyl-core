@@ -140,16 +140,16 @@ mechanism-versus-number split on B9 is his, not the sweep's.*
 | **T2** PW-3 retired, no padding band | NOT IMPLEMENTED | no padding band present or pinned | No — transport cluster |
 | **T3** BOLT-8 rekeying | **IMPLEMENTED** (as of 2026-09-24) | `shekyl-noise` `direction.rs` `REKEY_NONCES = 1000`; the interim framer spends two nonces per record (encrypted length, then body), so 500 records | No — transport cluster |
 | **T4** `e1` / `ekem1` normative | **IMPLEMENTED** (as of 2026-09-24) | `noise.rs` writes `e, e1` then `e, ee, ekem1`; empty payloads | No — transport cluster |
-| **T5** 8-byte prefix stays | **INTERIM** (as of 2026-09-25) | The encrypting path uses `prefix_for` (`prefix.rs`). The plaintext path still starts with `LEVIN_SIGNATURE`. That start is deleted at the flip; it is not a finished wire | n/a |
-| **T6** packet limits derived | **PARTIAL** (2026-12-07) | Both inherited packet limits are deleted. Before the session `BucketReader` holds every bucket to `CAP_BEFORE_SESSION`, the Levin handshake's cap, and buffers one such bucket (`RECEIVE_BUFFER_BEFORE_SESSION`); after it, each bucket takes its command's cap in force, those of 2008, 2014, 2015 and 2017 set from chain state (`SO-D12u`), and the buffer is one bucket at the largest cap in force, or at the message being read if that is larger, beside one transaction notice (`rust/shekyl-levin/src/reader.rs`). Not here: the clearnet first-flight row, which is the transport's | No — transport cluster |
-| **T7** no compression | **IMPLEMENTED** (2026-10-19) | the protocol has no compressor; `FLAGS_DEFINED` (`rust/shekyl-levin/src/ingress.rs`) leaves `0x10` undefined, so a bucket carrying it is refused at ingress on both stacks | n/a |
+| **T5** 8-byte prefix stays | **INTERIM** (as of 2026-09-25) | The encrypting path uses `prefix_for` (`prefix.rs`). The plaintext path starts with a cell and carries no prefix: `LEVIN_SIGNATURE` is deleted with the frame codec (2026-12-25). The plaintext path itself goes at the flip; it is not a finished wire | n/a |
+| **T6** packet limits derived | **PARTIAL** (2026-12-07) | Both inherited packet limits are deleted. Before the handshake a session admits the handshake command only, at its one-cell cap; after it, each message takes its command's cap in force (`Command::payload_cap`, `CapsInForce`, `rust/shekyl-levin/src/ingress.rs`), those of 2008, 2014, 2015 and 2017 set from chain state (`SO-D12u`), and what a session holds unfinished is the link layer's share (`rust/shekyl-link`; [`WIRE_SIZE_SYSTEM.md`](WIRE_SIZE_SYSTEM.md) `WSZ-4`). Not here: the clearnet first-flight row, which is the transport's | No — transport cluster |
+| **T7** no compression | **IMPLEMENTED** (2026-10-19) | the protocol has no compressor; a cell's flag byte has no compression bit, and the cell codec refuses any bit it does not define (`rust/shekyl-link/src/cell.rs`) | n/a |
 | **T8** Shekyl mints its own KATs | **IMPLEMENTED** (as of 2026-09-24) | `noise.rs` `pinned_messages_mix_steps_and_rekey` pins both messages and the record after one rekey in each direction. The transport keys and their rekey (`ck'`, `k'`) are pinned from that transcript's chaining key in `shekyl-noise` (`split_of_the_pinned_chaining_key_rekeys_to_the_pinned_keys`); the initial chaining key is the hash of the protocol name, pinned beside `SymmetricState`. `wrong_prologue_and_wrong_suite_fail_like_garbage` is one `Decrypt` for a wrong prologue, random message 2, and a different protocol name. `pipe.rs` `wrong_prefix_fails_before_the_noise_message` drops eight wrong prefix bytes before Noise. The prefix KAT is `prefix_for` of the id derived from each genesis, recorded in `rust/shekyl-node/src/genesis.rs` (`each_genesis_derives_its_recorded_id_and_prefix`; in `shekyl-ffi`'s `network_id_ffi.rs` until 2026-11-05) | No — follows T1 |
 | **B1** rate limiting adopted | **PARTIAL** (as of 2026-11-05): the pre-handshake guard, the invoke correlation and the per-session read permit are held by the session layer; the per-connection token bucket is NOT IMPLEMENTED | **UPDATE 2026-11-05 (the p2p remnant cutover, `P2P_3_REMNANT_CUTOVER_BRIEF.md` §2 rule 2, rule 6).** The four C++ invoke routes and the nine `HANDLE_NOTIFY_T2` entries are deleted with their files; every command now enters through `shekyl-p2p-session`'s one exhaustive `match` over `shekyl-levin`'s `Command`. What that layer holds **by type**: nothing but a 1001 request reaches a session before its handshake (`Established` has no constructor an owner can reach, and every owner handler takes `&Established`); one 1002 outstanding per session, a response with no request a form failure; one unread frame per session (`SESSION_QUEUE_DEPTH = 1`), the owner's `Taken` being the permit to read the next, so a slow owner holds the peer's reads rather than growing memory. What it does **not** hold: a per-connection rate on known commands after the handshake — a peer may still send admitted 2002 batches as fast as the per-session permit cycles. That token bucket is this row's remaining work, and its surface is now one place (the dispatch table), not thirteen. **MEASURED ON A LIVE DAEMON 2026-10-06 — on Windows this is the ONLY inbound bound available, and it is an ADDITION to the p2p Rust migration rather than a transfer.** `InboundCeiling` resolves `NoPerProcessLimit` there (no per-process descriptor quantity exists to read), PWD-I7's per-host cap is deleted, and an unset `--in-peers` is `UINT32_MAX` — so a Windows node has no inbound bound of any kind until this lands, by count, by source address or by rate. **There is no C++ mechanism to port**, so a slice that moves the p2p stack faithfully still lands Windows unbounded; the bound has to be engineered in. See the Windows inbound-bound row in [`FOLLOWUPS.md`](../FOLLOWUPS.md) | No — hardening; does not change the wire |
 | **B2** jitter, scoped by observability | **IMPLEMENTED** (as of 2026-11-05; the `min`/`jitter` split is an `Assumption` awaiting Rick's ruling) | **UPDATE 2026-11-05 (the p2p remnant cutover).** Timed sync is per session: `shekyl-p2p-session` `timing.rs` draws `TIMED_SYNC_MIN + U(0, TIMED_SYNC_JITTER)` = `45 s + U(0, 30 s)` (mean 60 s, the ruled constraint), re-drawn only when that session's own 1002 fires, `0` a valid draw (`the_timed_sync_draw_is_min_plus_a_bounded_jitter_with_the_pwd_b2_mean`, `a_zero_min_and_zero_jitter_draw_zero`). The split's basis is `P2P_3_REMNANT_CUTOVER_BRIEF.md` §7.6 (F2): posed as an `Assumption` under Ruling B, not a derivation. The purely local timers this row left fixed (the idle-peer kick, the standby check, the protocol handler's three) are deleted with the C++ host; the Rust owners' wakes are each a timing-engine owner with its own cadence. *Records-was:* all seven timers still fixed-interval (`net_node.h:628-632`, `cryptonote_protocol_handler.h:210,212`); no per-connection deadline anywhere in p2p | No — hardening |
 | **B3** per-command caps | **IMPLEMENTED** | the one 13-arm `Command` enum in `rust/shekyl-levin/src/ingress.rs`, each arm's `payload_cap` applied with the packet limit at ingress (2001, 1003, 1007, 2003, 2004, 2006 and 2007 are unknown dispatch; sole block-announce path is 2008 `NOTIFY_NEW_COMPACT_BLOCK`; sync is 2011–2014 and the bundle transport 2015–2017, both owned by chain sync through the session layer's dispatch table); handshake derived from `DISCLOSE_COUNT`; 2009, 2010 and 2011 are derived from the most transactions a block lists, the most a pool holds and the longest locator (`WIRE_SIZE_SYSTEM.md`, the cap census), and 2008 follows the tip; 2002 takes PWD-B12's release cap, `CAP_NEW_TRANSACTIONS` = 1 000 044 bytes, a notice of one `MAX_TX_SIZE` transaction (as of 2026-11-20); 2015 and 2017 take the packet limit because a bundle's size grows with the drawable pairs `D`, and 2016 is derived from `W₂`'s ruled upper edge (below) | **YES** — with B3a and B4, as one unit |
-| **B3a** unknown input rejected at ingress | **IMPLEMENTED** | `ingress_payload_cap` flag-class discriminator; unknown bits rejected on every bucket; noise/fragment with command 0 admitted; a Q/S-flagged 2001 is unknown input, same class as ping 1003 | **YES** — with B3 and B4, as one unit |
+| **B3a** unknown input rejected at ingress | **IMPLEMENTED** | a command outside the set converts to no `Command` (`Command::from_wire`, `rust/shekyl-levin/src/ingress.rs`) and is refused at its opening cell; the cell codec refuses an undefined flag bit; a dummy cell names no command; 2001 is unknown input, the same class as ping 1003 | **YES** — with B3 and B4, as one unit |
 | **B4** places B3a's ingress check | **IMPLEMENTED** | `shekyl_levin_ingress_admit` + `get_max_bytes(command, flags)` on outer and inner header parse; decompress uses the cached cap; codec still round-trips unknown bits (PWC-A6) | **YES** — with B3 and B3a; B4 is B3a's placement, so splitting them ships a check with nowhere to live |
-| **B5** `return_code` deleted | **IMPLEMENTED** | `HEADER_SIZE = 29` in `rust/shekyl-levin/src/header.rs`, the one Levin header codec: flags follow the command, with no `return_code` field. | **YES** — delete before nodes exist; cheaper than carrying four dead bytes into the Rust rewrite |
+| **B5** `return_code` deleted | **IMPLEMENTED** | No header carries a `return_code`: the cell header and the message header (`rust/shekyl-link`) have no such field, and the Levin header codec is deleted. | **YES** — delete before nodes exist; cheaper than carrying four dead bytes into the Rust rewrite |
 | **B6** one block path | **IMPLEMENTED** | 2001 deleted; 2008 is the sole path. Since 2026-11-05 the evidence is Rust's: `Command::NewCompactBlock` is the one block-announce arm of `shekyl-p2p-session`'s dispatch, routed to the sync owner, and `shekyl-levin`'s `Command` has no 2001. *Records-was:* `HANDLE_NOTIFY_T2(NOTIFY_NEW_COMPACT_BLOCK)` at `cryptonote_protocol_handler.h:99`; `relay_block` emits `NOTIFY_NEW_COMPACT_BLOCK::ID` at `.inl:2725`; no `NOTIFY_NEW_BLOCK` handler remains. Identifiers are `COMPACT_*` (ids still 2008/2009). Two-limb test `block_propagation_has_exactly_one_command` refuses 2001 (`LEVIN_ERROR_CONNECTION_HANDLER_NOT_DEFINED`) and still dispatches 2008. | **YES** — landed; do it before nodes exist |
 | **B7** drop only when attributable | **IMPLEMENTED** | typed verdict in `shekyl-peer-policy`; FFI `shekyl_drop_verdict_severs`; `m_no_drop_offense` gone as a field. Three sites (tx relay, announce size, block-sync prepare). UPDATE 2026-09-10: block twin — `BlockIngest` / `bvc.m_outcome`; announce and sync ask `shekyl_block_announce_action` / `shekyl_block_sync_action`, not failed-set-ness. `drop_connections`-by-host and the score floor remain deferred (E9/E5), not this row | **YES** — the typed verdict: "leaving a half-corrected drop path through a testnet is how the sync-arm defect survived" |
 | **B8** delete the undriven timer | **IMPLEMENTED** | #629 deleted `m_bad_peer_checker`, `network_address_old`, `connection_entry_base` | done |
@@ -3740,10 +3740,9 @@ forbids falsifies the derivation directly.
 
 ### PWD-T7 — the protocol has no compression
 
-**REJECTED (Rick, 2026-10-19).** Levin carries no compressed payloads. The
-`0x10` flag bit is undefined, so a bucket carrying it is refused at ingress on
-both stacks (`FLAGS_DEFINED`, `rust/shekyl-levin/src/ingress.rs`), and
-`shekyl-levin`, `shekyl-ffi` and `contrib/epee` carry no codec. The measurement
+**REJECTED (Rick, 2026-10-19).** Levin carries no compressed payloads. A cell's
+flag byte has no compression bit, and the cell codec refuses any bit it does
+not define (`rust/shekyl-link/src/cell.rs`). No crate carries a compressor. The measurement
 is `docs/benchmarks/zstd_ruzstd_levin_20261020.md`.
 
 The reasons, each sufficient on the blocks and transactions the protocol
@@ -3788,8 +3787,8 @@ freeze**, not carried as a vestigial word.
 
 **RULED.** There is no upstream oracle for this transport handshake: it is `NN` + `hfs`
 with a Shekyl prologue and a Shekyl prefix. **The vectors are ours to mint**,
-and the crate already carries the shape (`shekyl-levin/tests/oracle_kats.rs`,
-`notify_kats.rs`, `payload_kats.rs`).
+and the crate already carries the shape (`shekyl-levin/tests/notify_kats.rs`,
+`payload_kats.rs`).
 
 | Option | Adversary / channel | Verdict |
 | --- | --- | --- |
@@ -3904,7 +3903,7 @@ self-minted set is no longer the strongest evidence obtainable.
 | Row | Disposition | Where |
 | --- | --- | --- |
 | PWC-A1 (`LEVIN_SIGNATURE` fixed 8 bytes) | **Ruled** — kept, re-derived from `network_id`, repriced to two jobs: cheap rejection of non-adversarial noise, and the responder's network separation at the channel | PWD-T5 |
-| PWC-A2 (29-byte bucket header, field order) | **Deferred — named blocker: PWD-B3 owns per-command caps**, and the header's length field cannot be sized before them. Target pre-genesis, queued in FOLLOWUPS. *(Size 33→29 is PWD-B5, independent of this deferral.)* | PWD-B3 |
+| PWC-A2 (29-byte bucket header, field order) | **Deferred — named blocker: PWD-B3 owns per-command caps**, and the header's length field cannot be sized before them. Target pre-genesis, queued in FOLLOWUPS. *(Size 33→29 is PWD-B5, independent of this deferral.)* UPDATE 2026-12-25: the bucket header is deleted with its codec; a message's length is the declared length in the link layer's message header ([`LINK_LAYER_LAYOUT.md`](LINK_LAYER_LAYOUT.md)) | PWD-B3 |
 | PWC-A3 (one protocol version, never negotiated) | **Ruled** — the **protocol name** is mixed into `ck` at initialisation, so a suite mismatch fails on **both** sides; version negotiation is refused for the same reason PW-19a refuses identity: it is a claim, and the binding makes it unnecessary. *(The `network_id` prologue is the initiator-side binding and is a weaker instance — see PWD-T1.)* | PWD-T1 |
 | PWC-A4 (256 KiB limit until the Levin handshake completes) | **Ruled** — replaced on every zone by the Levin handshake's PWD-B3 cap; clearnet adds a one-flight limit before channel established | PWD-T6 |
 | PWC-A5 (100 MB once a session is established, inherited) | **Ruled** — replaced by a derivation terminating on PWD-B3 | PWD-T6 |
@@ -3984,9 +3983,9 @@ rows deriving independently against the same underlying question.
 
 **The rule is scoped to the *dispatch* surface, and getting that wrong would
 have deleted cover traffic.** `limit_for(head.command)` runs on **every** bucket
-header as it arrives (`rust/shekyl-levin/src/reader.rs:315`), *before* any
+header as it arrives (`reader.rs`, deleted 2026-12-25 with the frame codec), *before* any
 flag-based classification — and **`noise_notify` emits `command = 0`** with
-`BEGIN|END` (`rust/shekyl-levin/src/fragment.rs:47-58`), as does every fragment
+`BEGIN|END` (`fragment.rs`, deleted with it), as does every fragment
 carrier. A rejection keyed on "the id is not in the switch" therefore rejects
 the white-noise and fragmentation paths **cluster T deliberately kept**, which
 PWC-A9 records and PWD-T7's length-leak masking depends on.
@@ -4239,7 +4238,7 @@ inventing a consensus constant from a p2p round.
 
 **One resource bound at ingress, one correctness check at the handler — no
 longer two bounds.** `BucketReader`'s hook is `fn(u32) -> u64`
-(`rust/shekyl-levin/src/reader.rs:177-185`), command-only; with the byte
+(`reader.rs`, deleted 2026-12-25 with the frame codec), command-only; with the byte
 budget the ingress cap is static and needs no per-connection state, and the
 requested cardinality — which does live in per-connection handler state —
 survives only as a correctness rule. Nothing widens the framing seam to carry
@@ -4458,7 +4457,7 @@ an owner if no row names it (rule 22).
   `InnerMessageNotDispatch`; `P2P_TRANSPORT_LAYER.md` D12).
   **Retired 2026-12-22:** a session reads the link layer's cells and no
   fragment train, so these three causes and the class rule below close
-  nothing (`P2P_TRANSPORT_LAYER.md` D12, amended 2026-12-22;
+  nothing. The reader is deleted (2026-12-25, `WSZ-8` step 3) (`P2P_TRANSPORT_LAYER.md` D12, amended 2026-12-22;
   `DAEMON_RELAY_PRIVACY.md` §42.6).
 - **The noise / fragment class: IMPLEMENTED 2026-11-21 (Rick's ruling of
   2026-11-20).** A bucket with neither the request nor the response flag is a

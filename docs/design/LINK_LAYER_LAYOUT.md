@@ -6,8 +6,8 @@ Order of work is ruled (`WSZ-8`, Rick, 2026-11-21): #1489 lands as the interim b
 
 ## 1. What it replaces
 
-- Levin's 29-byte header on every frame: an 8-byte signature, an 8-byte length, a response flag, command, return code, flag word and version (`rust/shekyl-levin/src/header.rs:92-105`, `BucketHead`).
-- The fragment mechanism: one buffer per session, no id (`rust/shekyl-levin/src/reader.rs`, `fragment.rs`).
+- Levin's 29-byte header on every frame: an 8-byte signature, an 8-byte length, a response flag, command, return code, flag word and version (`BucketHead`). Its codec is deleted (`WSZ-8` step 3); the frame's layout is in [`LEVIN_PROTOCOL.md`](../completed/LEVIN_PROTOCOL.md).
+- The fragment mechanism: one buffer per session, no id. It is deleted with that codec.
 - Both packet limits, and `SEND_QUEUE_BYTES`, which the send side's derived bound has replaced (§8).
 
 ## 2. The cell
@@ -129,7 +129,7 @@ Draft 1 left eight points open for review. Rick walked them on 2026-12-06; the r
 
 ## 7. Types, not bare integers
 
-Levin's caps are bare `u64` values compared with `min`, with `u64::MAX` standing for "no cap" (`rust/shekyl-levin/src/ingress.rs`, `ingress_payload_cap`; `reader.rs`, `limit_for`). That shape is the C++ one carried over. The link layer does not repeat it:
+A bare `u64` cap compared with `min`, with `u64::MAX` standing for "no cap", is the C++ shape. The link layer does not use it:
 
 - `Declared`, `Cap` and `Charge` are distinct types. A `Declared` becomes a `Charge` only through admission, which takes the command's `Cap`.
 - No value means "unlimited". Every command has a `Cap`; a chain-state cap is supplied, never defaulted.

@@ -109,11 +109,11 @@ any of them would be reporting on the wrong tree:
 
 | Inverse spot-check subject | Found at | Verdict |
 | --- | --- | --- |
-| `LEVIN_SIGNATURE` | `rust/shekyl-levin/src/header.rs:14` (`0x0101_0101_0101_2101`), wire bytes pinned by the test at `:189-195` | **FOUND** |
+| `LEVIN_SIGNATURE` | `rust/shekyl-levin/src/header.rs` (`0x0101_0101_0101_2101`), wire bytes pinned by a test there | **FOUND**. UPDATE 2026-12-25: deleted with the frame codec; cells carry no signature |
 | Handshake field set | `p2p_protocol_defs.h:172-185` (`basic_node_data`), `:198-223` (`COMMAND_HANDSHAKE_T`) | **FOUND** — four fields, post-#587 |
 | The NOTIFY pair | `cryptonote_protocol_defs.h:115-130` (2001) and `:265-280` (2008) | **FOUND** — both still present |
 | Timed-sync cadence | `cryptonote_config.h` at `ac3836de90` (line 184) (`P2P_DEFAULT_HANDSHAKE_INTERVAL 60`), driven by `net_node.h:618` → `net_node.inl:2023` → `:2063` | **FOUND** — and it is in `net_node.inl`, not the protocol handler |
-| Fragmentation | `rust/shekyl-levin/src/fragment.rs:81-127` | **FOUND** — production-live via FFI |
+| Fragmentation | `rust/shekyl-levin/src/fragment.rs` | **FOUND** — production-live via FFI. UPDATE 2026-12-25: deleted with the frame codec; a message longer than a cell is cut into cells (`rust/shekyl-link`) |
 | Compression | — | **ABSENT** — the protocol has no compression (`SHEKYL_P2P_PROTOCOL.md` PWD-T7, rejected 2026-10-19); `0x10` is an undefined flag bit, refused at ingress |
 
 > **UPDATE 2026-09-09 — PWD-B6 deleted 2001.** The pin found both; the live
@@ -331,7 +331,7 @@ support is that someone recalls deciding it is **bucket 4**, not bucket 2.
 | PWC-A8 | `expect_response` is carried as a raw truthy `uint8_t`, not narrowed to `bool`, so a sender's `0x02` re-encodes unchanged | `header.rs:96-99`, `:128-130` | `spec` | 1 | — |
 | PWC-A9 | Noise/fragment emit pads every message to exactly `noise_size`; fragment headers claim a full body, command `0`, B/E on first/last, middles flagless | `fragment.rs:47-127` | `KAT-port` | 4 | — |
 | PWC-A10 | The wire has no compression: `0x10` is not a defined flag bit, so a compressed bucket is refused at ingress like any undefined bit. Rejected 2026-10-19 (`SHEKYL_P2P_PROTOCOL.md` PWD-T7): libzstd level 1 enlarged every block and transaction payload measured, compression before encryption is a size side channel, and it undoes the padding buckets | `rust/shekyl-levin/src/ingress.rs` (`FLAGS_DEFINED`) | `spec` | 1 | PWD-T7 |
-| PWC-A11 | The reader latches on framing error (`Error::Poisoned`), and verifies the inner reassembled fragment signature the C++ `memcpy`s unchecked — both **stricter** than the oracle | `rust/shekyl-levin/src/lib.rs:79-100` (divergence census entries 1-2, 4) | `spec` | 1 | — |
+| PWC-A11 | The reader latches on framing error (`Error::Poisoned`), and verifies the inner reassembled fragment signature the C++ `memcpy`s unchecked — both **stricter** than the oracle | `rust/shekyl-levin/src/lib.rs` crate docs (divergence census entries 1-2, 4). UPDATE 2026-12-25: the reader and that census are deleted with the frame codec | `spec` | 1 | — |
 
 > **UPDATE 2026-09-10 — PWD-B5:** `return_code` is deleted; the live header is
 > 29 bytes (`static_assert(sizeof(bucket_head2)==29)`). PWC-A2's 33-byte

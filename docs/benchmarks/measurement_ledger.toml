@@ -2167,7 +2167,7 @@ spec = [
   "rust/shekyl-chain-ingest",
   "rust/shekyl-chain-sync-runtime",
 ]
-crypto_exempt = { class = "shared-types", reason = "Block-body serving and Levin framing (serve_bodies_iai, levin_bodies_iai): the measured path proves and verifies nothing; verification is block-path's." }
+crypto_exempt = { class = "shared-types", reason = "Block-body serving and body-response decoding (serve_bodies_iai, levin_bodies_iai): the measured path proves and verifies nothing; verification is block-path's." }
 
 [[gated_row]]
 bench = "shekyl-chain-ingest::serve_bodies_iai"
