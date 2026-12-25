@@ -19,7 +19,7 @@
 
 use std::time::Duration;
 
-use crate::cell::{CELL_HEADER_LEN, NON_FINAL_BODY_FLOOR};
+use crate::cell::{SendBody, CELL_HEADER_LEN, NON_FINAL_BODY_FLOOR};
 use crate::clock::{DEADLINE_ALLOWANCE, LINK_FLOOR_RATE};
 use crate::message::MESSAGE_HEADER_LEN;
 
@@ -40,6 +40,13 @@ pub const SEND_OPENING_ROOM: usize = SEND_CELL_BODY - MESSAGE_HEADER_LEN;
 
 // A cell that is not a message's last, and a dummy, meet the floor.
 const _: () = assert!(SEND_CELL_BODY >= NON_FINAL_BODY_FLOOR);
+
+/// The send cell's body, shown at compile time to be one every cell of a
+/// message may have.
+pub(crate) const SEND_BODY: SendBody = match SendBody::new(SEND_CELL_BODY) {
+    Some(body) => body,
+    None => panic!("a cell of the send length is one a reader takes"),
+};
 
 /// The bytes a second a link with no backlog sends at, on the wire
 /// (`WSZ-7`, S2).

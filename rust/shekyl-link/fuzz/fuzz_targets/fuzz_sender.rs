@@ -206,13 +206,13 @@ impl Rig {
     /// One window at the carrier's tick. The transport takes it at this
     /// instant.
     fn window(&mut self) {
-        let cut = self.sender.window(self.now, self.carried);
+        let cut = self.sender.window_taken().window(self.now, self.carried);
         assert_eq!(cut.bytes().len(), WINDOW_LEN);
         self.feed(cut.bytes());
         if let Some(name) = cut.finished() {
             self.place_finished(name);
         }
-        self.sender.window_taken();
+        let _taken = self.sender.window_taken();
         if self
             .carried
             .is_some_and(|id| self.sender.windows_left(id) == 0)
@@ -226,7 +226,7 @@ impl Rig {
     /// while it has a message.
     fn run_to(&mut self, target: Duration) {
         loop {
-            let due = match self.sender.poll(self.now) {
+            let due = match self.sender.cell_taken().poll(self.now) {
                 Poll::Cell(cut) => {
                     assert_eq!(cut.bytes().len(), SEND_CELL_LEN);
                     self.feed(cut.bytes());
@@ -234,7 +234,7 @@ impl Rig {
                         self.place_finished(name);
                     }
                     // Taken at the instant it was due.
-                    self.sender.cell_taken();
+                    let _taken = self.sender.cell_taken();
                     continue;
                 }
                 Poll::Due(at) => Some(at),
@@ -263,10 +263,16 @@ impl Rig {
     fn start(&mut self, script: &mut Script<'_>) -> Option<()> {
         let (command, most) = PACED[usize::from(script.byte()?) % PACED.len()];
         let payload = script.payload(most)?;
+        // The scheduler's count of the command's places is the model's.
+        let class = TABLE
+            .class(Command::new(command), false)
+            .expect("in the table");
         let places = self.places.entry(command).or_default();
-        if places.len() >= PLACES_A_COMMAND {
+        let place = self.sender.place(class);
+        assert_eq!(place.is_ok(), places.len() < PLACES_A_COMMAND);
+        let Ok(place) = place else {
             return Some(());
-        }
+        };
         let id = MessageId::new(self.next_started);
         self.next_started += 1;
         let after = places.last().copied();
@@ -275,9 +281,7 @@ impl Rig {
         let message = Outgoing::new(id, false, command, payload.clone()).expect("small");
         self.owed.insert(message.name(), (command, payload));
         let message = message.under(cap(most)).expect("within its cap");
-        self.sender
-            .push(self.now, message, after)
-            .expect("the session's rule never fills the sender");
+        self.sender.push(self.now, place, message, after);
         Some(())
     }
 
@@ -300,13 +304,19 @@ impl Rig {
         }
         self.next_asked += 1;
         let command = Command::new(answer);
+        // A request the far side's table admits always finds its reply's
+        // place: a reply's place is free from its last cut, which is
+        // before the far side has the reply and frees its own entry.
+        let class = TABLE.class(command, true).expect("in the table");
+        let place = self
+            .sender
+            .place(class)
+            .expect("a request within the table has its reply's place");
         let message = Outgoing::new(id, true, command, payload.clone()).expect("small");
         self.owed.insert(message.name(), (command, payload));
         // A reply is taken under what its request entitled.
         let message = message.under(cap(most)).expect("within its cap");
-        self.sender
-            .push(self.now, message, None)
-            .expect("the session's rule never fills the sender");
+        self.sender.push(self.now, place, message, None);
         Some(())
     }
 
@@ -316,15 +326,18 @@ impl Rig {
         if self.carried.is_some() {
             return Some(());
         }
+        let command = Command::new(2);
+        let class = TABLE.class(command, false).expect("in the table");
+        let place = self
+            .sender
+            .place(class)
+            .expect("the carrier's command is its own");
         let id = MessageId::new(self.next_started);
         self.next_started += 1;
-        let command = Command::new(2);
         let message = Outgoing::new(id, false, command, payload.clone()).expect("small");
         self.owed.insert(message.name(), (command, payload));
         let message = message.under(cap(CARRIED_CAP)).expect("within its cap");
-        self.sender
-            .carry(self.now, message)
-            .expect("the session's rule never fills the sender");
+        self.sender.carry(self.now, place, message);
         self.carried = Some(id);
         self.tick = self.now + TICK;
         Some(())
@@ -376,7 +389,7 @@ fuzz_target!(|data: &[u8]| {
     let mut receiver = Receiver::new(caps.clone(), now);
     receiver.establish();
     let mut rig = Rig {
-        sender: Sender::new(caps.turns(), TABLE.send_room(), now),
+        sender: Sender::new(caps.turns(), &TABLE.rooms(), now),
         caps,
         receiver,
         now,

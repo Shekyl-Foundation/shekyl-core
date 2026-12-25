@@ -13,6 +13,7 @@
 use crate::budget::{Cap, Share};
 use crate::cell::MAX_ONE_CELL_PAYLOAD;
 use crate::message::Command;
+use crate::sender::Class;
 
 /// Where the cap of a command a peer may start comes from. `T` names the
 /// caps that follow the advertised tip.
@@ -247,6 +248,40 @@ impl<T: Copy> CommandTable<T> {
             i += 1;
         }
         owed
+    }
+
+    /// The places one session's sender has, by class (`WSZ-7`): for each
+    /// command, in the table's order, the places for messages this node
+    /// starts ([`PLACES_A_COMMAND`], or none for a command that is only a
+    /// reply), then the places for the replies of it this node may owe
+    /// ([`Self::owed`]). They sum to [`Self::send_room`], and
+    /// [`Self::class`] numbers them.
+    #[must_use]
+    pub fn rooms(&self) -> Vec<usize> {
+        self.rows
+            .iter()
+            .flat_map(|row| {
+                let started = if row.starts().is_some() {
+                    PLACES_A_COMMAND
+                } else {
+                    0
+                };
+                [started, self.owed(row.command)]
+            })
+            .collect()
+    }
+
+    /// The class of the place a message of `command` takes in a sender
+    /// made with [`Self::rooms`]: the replies' class when `reply`, the
+    /// started messages' otherwise. `None` for a command outside the
+    /// table, which has no place.
+    #[must_use]
+    pub fn class(&self, command: Command, reply: bool) -> Option<Class> {
+        let row = self
+            .rows
+            .iter()
+            .position(|row| row.command.get() == command.get())?;
+        Some(Class::new(2 * row + usize::from(reply)))
     }
 
     /// The messages one session's sender holds at most (`WSZ-7`):

@@ -22,10 +22,15 @@
 //! order. It runs when a message is handed over, when the connector's
 //! writer finishes a cell, and when the next cell falls due.
 //!
-//! The scheduler does not know what a message is. The rule that a peer
-//! admits one unfinished message a command is kept here ([`Places`]): a
-//! second message of a command waits for the first to leave, and a third
-//! is refused.
+//! The scheduler does not know what a message is. It counts places by
+//! class, and the command table numbers the classes: two places for each
+//! command this node starts and one for each reply it may owe. The rule
+//! that a peer admits one unfinished message a command is kept here: a
+//! second message of a command waits for the first to leave
+//! ([`LinkState::start`]), and the scheduler has no place for a third.
+//!
+//! A message's cap at hand-over is its type's ([`Under`]): each message a
+//! session sends names how its cap is found, in a constant.
 //!
 //! Reading is synchronous: bytes in, and a whole message or a close out.
 //! The task's waiting is around it, never inside it.
@@ -40,8 +45,9 @@ use shekyl_levin::{
     MAX_UNFINISHED_MESSAGES, REQUESTS_IN_FLIGHT_TIMED_SYNC, REQUEST_TABLE_CAPACITY,
 };
 use shekyl_link::{
-    Cap, Charge, Close, Entitlement, Event, Late, Message, MessageId, Name, Outgoing, Placed, Poll,
-    Received, Receiver, RequestRefused, Sender, PLACES_A_COMMAND, SEND_CELL_LEN, WINDOW_LEN,
+    Cap, Charge, Close, Entitlement, Event, Late, Message, MessageId, Name, Outgoing, Place,
+    Placed, Poll, Received, Receiver, RequestRefused, Sender, PLACES_A_COMMAND, SEND_CELL_LEN,
+    WINDOW_LEN,
 };
 use shekyl_timing_engine::Tick;
 use tokio::sync::Notify;
@@ -87,6 +93,56 @@ const _: () = assert!(REQUESTS_IN_FLIGHT_TIMED_SYNC <= PLACES_A_COMMAND);
 // And so does the answer to the peer's.
 const _: () = assert!(LINK_COMMANDS.owed(Command::TimedSync.link()) >= 1);
 
+/// How the cap a message is handed over under is found (`WSZ-7`). Every
+/// message a session sends carries one, fixed where its type is defined:
+/// a command with a cap in force by a constant of [`under`], and a reply
+/// whose size its request fixed by the bound its owner gives.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Under {
+    /// The command's fixed cap, in bytes.
+    Fixed(u64),
+    /// The cap the session's tip caps give this command.
+    Tip(TipCommand),
+    /// The bound of a reply whose size its request fixed, in bytes: what
+    /// its owner's serving rule lets it be, or for a reply this node
+    /// awaits, what its request entitled.
+    Bound(u64),
+}
+
+/// The cap in force for each command that has one. A command whose reply
+/// size its request fixes (2014, 2017) has none, and naming it here does
+/// not build.
+pub(crate) mod under {
+    use shekyl_levin::{Command, PayloadCap};
+
+    use super::Under;
+
+    const fn in_force(command: Command) -> Under {
+        match command.payload_cap() {
+            PayloadCap::Fixed(bytes) => Under::Fixed(bytes),
+            PayloadCap::Tip(tip) => Under::Tip(tip),
+            PayloadCap::Answer(_) => {
+                panic!("a reply whose size its request fixed is sent under its owner's bound")
+            }
+        }
+    }
+
+    pub(crate) const HANDSHAKE: Under = in_force(Command::Handshake);
+    pub(crate) const TIMED_SYNC: Under = in_force(Command::TimedSync);
+    pub(crate) const NEW_TRANSACTIONS: Under = in_force(Command::NewTransactions);
+    pub(crate) const STEM_TRANSACTION: Under = in_force(Command::StemTransaction);
+    pub(crate) const NEW_COMPACT_BLOCK: Under = in_force(Command::NewCompactBlock);
+    pub(crate) const NEW_BUNDLE: Under = in_force(Command::NewBundle);
+    pub(crate) const REQUEST_COMPACT_MISSING_TX: Under = in_force(Command::RequestCompactMissingTx);
+    pub(crate) const GET_TXPOOL_COMPLEMENT: Under = in_force(Command::GetTxpoolComplement);
+    pub(crate) const REQUEST_HEADERS: Under = in_force(Command::RequestHeaders);
+    pub(crate) const REQUEST_BODIES: Under = in_force(Command::RequestBodies);
+    pub(crate) const REQUEST_BUNDLE_BODIES: Under = in_force(Command::RequestBundleBodies);
+    pub(crate) const RESPONSE_TXPOOL_COMPLEMENT: Under =
+        in_force(Command::ResponseTxpoolComplement);
+    pub(crate) const RESPONSE_HEADERS: Under = in_force(Command::ResponseHeaders);
+}
+
 /// One session's link, shared by its task and its handles.
 pub(crate) struct Link {
     state: Mutex<LinkState>,
@@ -106,12 +162,11 @@ impl Link {
         let on_link = caps.on_link();
         Self {
             state: Mutex::new(LinkState {
-                sender: Sender::new(on_link.turns(), SEND_ROOM, now),
+                sender: Sender::new(on_link.turns(), &LINK_COMMANDS.rooms(), now),
                 receiver: Receiver::new(on_link, now),
                 caps,
                 last_id: 0,
                 started: BTreeMap::new(),
-                owed: BTreeMap::new(),
                 limited: false,
             }),
             rearm: Notify::new(),
@@ -134,35 +189,31 @@ pub(crate) struct LinkState {
     last_id: u32,
     /// The send scheduler.
     pub(crate) sender: Sender,
-    /// The messages this node started that the scheduler holds, by
-    /// command.
-    started: BTreeMap<Command, Places>,
-    /// The replies this node owes, by the reply's command: one place for
-    /// each request delivered to its owner whose reply has not left.
-    owed: BTreeMap<Command, Vec<Owed>>,
+    /// The messages this node started that the scheduler is still
+    /// cutting, by command, in the order they were handed over: a new
+    /// one waits for the last.
+    started: BTreeMap<Command, Vec<MessageId>>,
     /// Whether the scheduler's deadlines are stopped: the connector's
     /// writer is waiting on this node's own upload limiter.
     limited: bool,
 }
 
-/// The messages of one command this node started that the scheduler
-/// holds: the one that is open, or carried, and the one waiting for it.
-#[derive(Clone, Copy, Debug)]
-struct Places {
-    open: MessageId,
-    waiting: Option<MessageId>,
-}
-
-/// One reply this node owes: the place its request took when it was
-/// delivered. The place is the request's until the reply has left the
-/// scheduler, so the reply is never refused for room.
-#[derive(Clone, Copy, Debug)]
-struct Owed {
+/// One reply this node owes: the place its request took in the scheduler
+/// when it was delivered ([`LinkState::owe`]). It travels with the request
+/// to its owner ([`crate::Asked`]) and is spent by the one reply
+/// ([`LinkState::answer`]), so a reply is never refused for room. Dropped
+/// unanswered, the place returns.
+#[derive(Debug)]
+pub(crate) struct Owed {
     /// The request's id, which the reply goes out under.
     id: MessageId,
-    /// The cap the reply was handed over under; `None` until an owner
-    /// has handed it over.
-    handed: Option<Cap>,
+    place: Place,
+}
+
+impl Owed {
+    pub(crate) const fn id(&self) -> MessageId {
+        self.id
+    }
 }
 
 /// The peer made a request while this node owed it as many replies of the
@@ -189,11 +240,6 @@ pub(crate) enum Untaken {
     /// The payload is longer than the cap its message is sent under:
     /// `max` bytes.
     OverCap { max: usize },
-    /// A reply has no place: its request was not delivered on this
-    /// session, or was answered already. No owner reaches this through
-    /// [`crate::Asked`], which is minted at delivery and spent by its one
-    /// answer; the session closes on it.
-    Unplaced,
 }
 
 /// What [`LinkState::pump`] left the task to wait for.
@@ -228,22 +274,27 @@ impl LinkState {
     /// under: the scheduler refused it.
     pub(crate) fn unmint(&mut self, id: MessageId) {
         if self.last_id == id.get() {
-            self.last_id -= 1;
+            if let Some(before) = id.get().checked_sub(1) {
+                self.last_id = before;
+            }
         }
     }
 
     /// Register one of the session layer's own requests, 1001 or 1002,
     /// sent at `now`, and return the id it goes out under. Its reply is
-    /// held to the command's own cap. The caller queues the bytes, and
+    /// held to `answer`, the command's own cap. The caller queues the bytes, and
     /// withdraws the id when the queue refuses them.
     ///
     /// # Errors
     ///
     /// [`Unasked`]: nothing was registered.
-    pub(crate) fn ask(&mut self, command: Command, now: Duration) -> Result<MessageId, Unasked> {
-        let entitled = self
-            .cap_in_force(command)
-            .expect("the session layer's two commands have fixed caps");
+    pub(crate) fn ask(
+        &mut self,
+        command: Command,
+        answer: Under,
+        now: Duration,
+    ) -> Result<MessageId, Unasked> {
+        let entitled = self.cap(answer);
         let id = self.mint().ok_or(Unasked::IdsSpent)?;
         let entitlement = Entitlement {
             request: command.link(),
@@ -263,73 +314,50 @@ impl LinkState {
         }
     }
 
-    /// The largest message of `command` the caps in force admit, for a
-    /// command whose cap no request fixes.
-    pub(crate) fn cap_in_force(&self, command: Command) -> Option<Cap> {
-        match command.payload_cap() {
-            PayloadCap::Fixed(bytes) => Some(Cap::of_bytes(bytes)),
-            PayloadCap::Tip(TipCommand::CompactBlock) => {
-                Some(Cap::of_bytes(self.caps.compact_block))
-            }
-            PayloadCap::Tip(TipCommand::Bundle) => Some(Cap::of_bytes(self.caps.new_bundle)),
-            PayloadCap::Answer(_) => None,
+    /// The cap `under` names, with the tip caps in force.
+    pub(crate) const fn cap(&self, under: Under) -> Cap {
+        match under {
+            Under::Fixed(bytes) | Under::Bound(bytes) => Cap::of_bytes(bytes),
+            Under::Tip(TipCommand::CompactBlock) => Cap::of_bytes(self.caps.compact_block),
+            Under::Tip(TipCommand::Bundle) => Cap::of_bytes(self.caps.new_bundle),
         }
     }
 
-    /// The places of `command`, as [`Self::finished`] left them when each
-    /// message's last cell was cut.
-    fn places(&self, command: Command) -> Option<Places> {
-        self.started.get(&command).copied()
-    }
-
-    /// `name`'s last cell was cut. A reply's place ends. A command's open
-    /// place ends, and the message waiting behind it takes that place.
+    /// `name`'s last cell was cut, or its carrier gave it up: a message
+    /// this node started no longer holds back the next of its command.
+    /// The scheduler has its place already.
     fn finished(&mut self, name: Name) {
         if name.reply {
-            self.owed.retain(|_, owed| {
-                owed.retain(|place| place.id != name.id);
-                !owed.is_empty()
-            });
             return;
         }
-        let Some(command) = self.started.iter().find_map(|(&command, places)| {
-            (places.open == name.id || places.waiting == Some(name.id)).then_some(command)
-        }) else {
-            return;
-        };
-        match self.started.get(&command).copied() {
-            Some(Places {
-                open,
-                waiting: Some(next),
-            }) if open == name.id => {
-                self.started.insert(
-                    command,
-                    Places {
-                        open: next,
-                        waiting: None,
-                    },
-                );
-            }
-            Some(Places {
-                open,
-                waiting: None,
-            }) if open == name.id => {
-                self.started.remove(&command);
-            }
-            _ => {}
-        }
+        self.started.retain(|_, ids| {
+            ids.retain(|&id| id != name.id);
+            !ids.is_empty()
+        });
     }
 
     /// Whether another message of `command` that this node starts has a
-    /// place: none is held, or one is and none waits behind it.
+    /// place.
     pub(crate) fn has_place(&self, command: Command) -> bool {
-        self.places(command)
-            .is_none_or(|places| places.waiting.is_none())
+        LINK_COMMANDS
+            .class(command.link(), false)
+            .is_some_and(|class| self.sender.has_room(class))
+    }
+
+    /// A place for a message of `command` that this node starts.
+    fn place(&mut self, command: Command) -> Result<Place, Untaken> {
+        let class = LINK_COMMANDS
+            .class(command.link(), false)
+            .ok_or(Untaken::Full { held: 0 })?;
+        self.sender
+            .place(class)
+            .map_err(|full| Untaken::Full { held: full.held })
     }
 
     /// Hand the scheduler message `id` of `command`, which this node
-    /// starts. The first of a command opens in its turn; a second waits
-    /// for the first to leave.
+    /// starts, under the cap `under` names. The first of a command opens
+    /// in its turn; a second waits for the first to leave; the scheduler
+    /// has no place for a third.
     ///
     /// # Errors
     ///
@@ -340,36 +368,19 @@ impl LinkState {
         id: MessageId,
         command: Command,
         payload: Arc<[u8]>,
+        under: Under,
     ) -> Result<(), Untaken> {
-        let message = self.placed(id, false, command, payload, None)?;
-        let places = match self.places(command) {
-            None => Places {
-                open: id,
-                waiting: None,
-            },
-            Some(Places {
-                open,
-                waiting: None,
-            }) => Places {
-                open,
-                waiting: Some(id),
-            },
-            Some(_) => {
-                return Err(Untaken::Full {
-                    held: PLACES_A_COMMAND,
-                })
-            }
-        };
-        let after = places.waiting.map(|_| places.open);
-        self.sender
-            .push(now, message, after)
-            .map_err(|full| Untaken::Full { held: full.held })?;
-        self.started.insert(command, places);
+        let message = self.placed(id, false, command, payload, under)?;
+        let place = self.place(command)?;
+        let held = self.started.entry(command).or_default();
+        let after = held.last().copied();
+        held.push(id);
+        self.sender.push(now, place, message, after);
         Ok(())
     }
 
     /// Hand the scheduler message `id` of `command` for a carrier to send
-    /// by windows. Its command's open place is its own while it is held.
+    /// by windows. No other message of its command is held beside it.
     ///
     /// # Errors
     ///
@@ -380,37 +391,29 @@ impl LinkState {
         id: MessageId,
         command: Command,
         payload: Arc<[u8]>,
+        under: Under,
     ) -> Result<(), Untaken> {
-        let message = self.placed(id, false, command, payload, None)?;
-        if self.places(command).is_some() {
+        let message = self.placed(id, false, command, payload, under)?;
+        if self.started.contains_key(&command) {
             return Err(Untaken::Open);
         }
-        self.sender
-            .carry(now, message)
-            .map_err(|full| Untaken::Full { held: full.held })?;
-        let places = Places {
-            open: id,
-            waiting: None,
-        };
-        self.started.insert(command, places);
+        let place = self.place(command)?;
+        self.started.insert(command, vec![id]);
+        self.sender.carry(now, place, message);
         Ok(())
     }
 
-    /// The message as the scheduler takes it: within the cap in force for
-    /// its command, or within `bound` for a reply whose size its request
-    /// fixed and its owner bounds.
+    /// The message as the scheduler takes it: within the cap `under`
+    /// names.
     fn placed(
         &self,
         id: MessageId,
         reply: bool,
         command: Command,
         payload: Arc<[u8]>,
-        bound: Option<u64>,
+        under: Under,
     ) -> Result<Placed, Untaken> {
-        let cap = self
-            .cap_in_force(command)
-            .or_else(|| bound.map(Cap::of_bytes))
-            .ok_or(Untaken::OverCap { max: 0 })?;
+        let cap = self.cap(under);
         Outgoing::new(id, reply, command.link(), payload)
             .map_err(|_| Untaken::TooLong)?
             .under(cap)
@@ -420,60 +423,47 @@ impl LinkState {
     }
 
     /// The peer's request `id`, answered by `answer`, is delivered to its
-    /// owner: it takes a place for its reply, which it holds until the
-    /// reply's last cell is cut ([`Self::finished`]). That is before the
-    /// peer can hold the reply whole, so a peer that waits for a reply
-    /// before it asks again always finds the place free.
+    /// owner: it takes the place for its reply, which the reply holds
+    /// until its last cell is cut. That is before the peer can hold the
+    /// reply whole, so a peer that waits for a reply before it asks again
+    /// always finds a place. The scheduler has as many places for replies
+    /// of `answer` as the command table lets a peer have waiting, so its
+    /// refusal is the table's.
     ///
     /// # Errors
     ///
     /// [`PastTable`]: the session closes.
-    pub(crate) fn owe(&mut self, answer: Command, id: MessageId) -> Result<(), PastTable> {
-        let most = LINK_COMMANDS.owed(answer.link());
-        let owed = self.owed.get(&answer).map_or(0, Vec::len);
-        if owed >= most {
-            return Err(PastTable { answer, owed });
+    pub(crate) fn owe(&mut self, answer: Command, id: MessageId) -> Result<Owed, PastTable> {
+        let class = LINK_COMMANDS
+            .class(answer.link(), true)
+            .ok_or(PastTable { answer, owed: 0 })?;
+        match self.sender.place(class) {
+            Ok(place) => Ok(Owed { id, place }),
+            Err(full) => Err(PastTable {
+                answer,
+                owed: full.held,
+            }),
         }
-        self.owed
-            .entry(answer)
-            .or_default()
-            .push(Owed { id, handed: None });
-        Ok(())
     }
 
-    /// Hand the scheduler the reply `command` to the peer's request `id`,
-    /// into the place the request took at delivery ([`Self::owe`]).
-    /// `bound` is the owner's bound on a reply whose size its request
-    /// fixed.
+    /// Hand the scheduler the reply `command` to the request that took
+    /// the place `owed`, under the cap `under` names.
     ///
     /// # Errors
     ///
-    /// [`Untaken`]: nothing was taken. Never for room.
+    /// [`Untaken::TooLong`] or [`Untaken::OverCap`]: nothing was taken,
+    /// and the place returns. Never for room.
     pub(crate) fn answer(
         &mut self,
         now: Duration,
-        id: MessageId,
+        owed: Owed,
         command: Command,
         payload: Arc<[u8]>,
-        bound: Option<u64>,
+        under: Under,
     ) -> Result<(), Untaken> {
-        let message = self.placed(id, true, command, payload, bound)?;
-        let cap = message.cap();
-        let Some(owed) = self.owed.get_mut(&command) else {
-            return Err(Untaken::Unplaced);
-        };
-        let Some(at) = owed
-            .iter()
-            .position(|place| place.id == id && place.handed.is_none())
-        else {
-            return Err(Untaken::Unplaced);
-        };
-        owed[at].handed = Some(cap);
-        // The sender's room counts every reply this session may owe, and
-        // this reply had a place that was not yet in the sender.
-        self.sender
-            .push(now, message, None)
-            .expect("a reply's place is one the sender's room counts");
+        let Owed { id, place } = owed;
+        let message = self.placed(id, true, command, payload, under)?;
+        self.sender.push(now, place, message, None);
         Ok(())
     }
 
@@ -487,17 +477,15 @@ impl LinkState {
         let started = self.caps.on_link().started_bound();
         let replies = Command::ALL.iter().map(|command| {
             let owed = LINK_COMMANDS.owed(command.link());
-            match self.cap_in_force(*command) {
-                Some(cap) => u64::from(cap.largest().get())
-                    .saturating_mul(u64::try_from(owed).unwrap_or(u64::MAX)),
-                None => self
-                    .owed
-                    .get(command)
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|place| place.handed)
-                    .map(|cap| u64::from(cap.largest().get()))
-                    .fold(0, u64::saturating_add),
+            let at_cap = |bytes: u64| bytes.saturating_mul(u64::try_from(owed).unwrap_or(u64::MAX));
+            match command.payload_cap() {
+                PayloadCap::Fixed(bytes) => at_cap(bytes),
+                PayloadCap::Tip(tip) => {
+                    at_cap(u64::from(self.cap(Under::Tip(tip)).largest().get()))
+                }
+                PayloadCap::Answer(_) => LINK_COMMANDS
+                    .class(command.link(), true)
+                    .map_or(0, |class| self.sender.class_bound(class)),
             }
         });
         replies.fold(started, u64::saturating_add)
@@ -513,9 +501,9 @@ impl LinkState {
         while send.fits(Lane::Paced, SEND_CELL_LEN) {
             // The writer runs beside this loop: it may take the cell
             // this loop queued a moment ago, and the lane then has room
-            // again. Room is the acknowledgement here as above.
-            self.sender.cell_taken();
-            match self.sender.poll(now) {
+            // again. Room is the acknowledgement here as in `hear`,
+            // and the one way to ask for the next cell.
+            match self.sender.cell_taken().poll(now) {
                 Poll::Cell(cut) => {
                     if let Some(name) = cut.finished() {
                         self.finished(name);
@@ -556,10 +544,10 @@ impl LinkState {
             }
         }
         if send.fits(Lane::Window, WINDOW_LEN) {
-            self.sender.window_taken();
+            let _room = self.sender.window_taken();
         }
         if send.fits(Lane::Paced, SEND_CELL_LEN) {
-            self.sender.cell_taken();
+            let _room = self.sender.cell_taken();
         }
     }
 
@@ -596,8 +584,7 @@ impl LinkState {
         if !send.fits(Lane::Window, WINDOW_LEN) {
             return Err(PushError::Full);
         }
-        self.sender.window_taken();
-        let cut = self.sender.window(now, id);
+        let cut = self.sender.window_taken().window(now, id);
         if let Some(name) = cut.finished() {
             self.finished(name);
         }
@@ -659,8 +646,9 @@ impl Unread {
 /// What reading found.
 #[derive(Debug)]
 pub(crate) enum Read {
-    /// A whole message, with the charge its bytes are held under.
-    Message(Message, Charge),
+    /// A whole message, with the charge its bytes are held under, and
+    /// for a request the place its reply took.
+    Message(Message, Charge, Option<Owed>),
     /// The bytes given so far end inside a cell, or are used up.
     More,
 }
@@ -723,10 +711,11 @@ pub(crate) fn read(
                         .then(|| LINK_COMMANDS.answer_to(message.command))
                         .flatten()
                         .and_then(|answer| Command::from_wire(u32::from(answer.get())));
-                    if let Some(answer) = answer {
-                        state.owe(answer, message.id).map_err(Refused::PastTable)?;
-                    }
-                    return Ok(Read::Message(message, charge));
+                    let owed = answer
+                        .map(|answer| state.owe(answer, message.id))
+                        .transpose()
+                        .map_err(Refused::PastTable)?;
+                    return Ok(Read::Message(message, charge, owed));
                 }
             }
         }
@@ -748,7 +737,7 @@ mod tests {
     use shekyl_link::{MessageId, PLACES_A_COMMAND};
     use shekyl_transport_layer::{CloseCause, CloseKind, Direction, SocketId};
 
-    use super::{Link, Unasked, CONNECTOR_QUEUE, SEND_CELL_LEN, SEND_ROOM};
+    use super::{under, Link, Unasked, Under, Untaken, CONNECTOR_QUEUE, SEND_CELL_LEN, SEND_ROOM};
     use crate::endpoint::Endpoint;
     use crate::handle::{Control, Request, RequestId, SendRefused, SessionHandle};
 
@@ -882,19 +871,24 @@ mod tests {
         let (_handle, link, _recorded, _ends) = session();
         let mut link = link.lock();
         link.last_id = u32::MAX;
-        let asked = link.ask(Command::TimedSync, Duration::from_secs(1));
+        let asked = link.ask(
+            Command::TimedSync,
+            under::TIMED_SYNC,
+            Duration::from_secs(1),
+        );
         assert_eq!(asked, Err(Unasked::IdsSpent));
         assert_eq!(link.last_id, u32::MAX);
         assert_eq!(link.receiver.charged().requested, 0);
     }
     /// Every place the table gives is held at once: each reply this node
     /// may owe, four bundle-body replies among them, and two messages of
-    /// each command it may start. `SEND_ROOM` is their sum, so the last
-    /// hand-over still finds room, and a reply is never refused for it
-    /// (`WSZ-5`). One more request of a command is then past the table.
+    /// each command it may start. `SEND_ROOM` is their sum. One more
+    /// request of a command is then past the table, one more message of a
+    /// command has no place, and a command that only answers has none to
+    /// start with.
     ///
-    /// Red edit: in `Link::new`, give the sender `SEND_ROOM - 1`. The
-    /// last hand-over is refused.
+    /// Red edit: in `Link::new`, make the sender with each class one
+    /// place short. A place the table gives is refused.
     #[test]
     fn every_place_the_table_gives_is_held_at_once() {
         let (_handle, link, _recorded, _ends) = session();
@@ -910,11 +904,10 @@ mod tests {
         for command in Command::ALL {
             let most = LINK_COMMANDS.owed(command.link());
             for _ in 0..most {
-                let asked = id();
-                state.owe(command, asked).expect("a place");
+                let place = state.owe(command, id()).expect("a place");
                 state
-                    .answer(now, asked, command, byte(), Some(1))
-                    .expect("room for an owed reply");
+                    .answer(now, place, command, byte(), Under::Bound(1))
+                    .expect("within its bound");
                 owed += 1;
             }
             if most > 0 {
@@ -928,7 +921,6 @@ mod tests {
         );
         let mut started = 0;
         for command in Command::ALL {
-            // A command that only answers is never started.
             if matches!(
                 command,
                 Command::ResponseHeaders
@@ -936,14 +928,26 @@ mod tests {
                     | Command::ResponseBundleBodies
                     | Command::ResponseTxpoolComplement
             ) {
+                // A command that only answers has no place to start in.
+                assert_eq!(
+                    state.start(now, id(), command, byte(), Under::Bound(1)),
+                    Err(Untaken::Full { held: 0 })
+                );
                 continue;
             }
             for _ in 0..PLACES_A_COMMAND {
                 state
-                    .start(now, id(), command, byte())
+                    .start(now, id(), command, byte(), Under::Bound(1))
                     .expect("a command's own place");
                 started += 1;
             }
+            assert_eq!(
+                state.start(now, id(), command, byte(), Under::Bound(1)),
+                Err(Untaken::Full {
+                    held: PLACES_A_COMMAND
+                })
+            );
+            assert!(!state.has_place(command));
         }
         assert_eq!(started, PLACES_A_COMMAND * (MAX_UNFINISHED_MESSAGES + 1));
         assert_eq!(state.sender.held(), SEND_ROOM);
@@ -955,9 +959,10 @@ mod tests {
     /// one-cell messages are due at every pump here, and a thread takes
     /// each cell as fast as it can.
     ///
-    /// Red edit: in `LinkState::pump`, drop the `cell_taken` inside the
-    /// loop. The scheduler is asked for a cell while it still holds the
-    /// last one as leaving, and the pump panics.
+    /// No red edit: the pump cannot ask for a cell without the
+    /// acknowledgement (`Sender::cell_taken` returns the one way to ask),
+    /// so the fault this test was written for does not build. It stays as
+    /// the writer and the pump run against each other.
     #[test]
     fn a_cell_the_writer_takes_mid_pump_is_acknowledged() {
         const PUMPS: u32 = 20_000;
@@ -993,6 +998,7 @@ mod tests {
                         MessageId::new(last),
                         Command::TimedSync,
                         Arc::from([0u8].as_slice()),
+                        under::TIMED_SYNC,
                     );
                 }
                 state.pump(now, &send);
@@ -1019,6 +1025,7 @@ mod tests {
                 MessageId::new(1),
                 Command::TimedSync,
                 Arc::from([0u8].as_slice()),
+                under::TIMED_SYNC,
             )
             .expect("a place");
         state.pump(now, &send);

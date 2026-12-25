@@ -33,7 +33,7 @@ use crate::endpoint::Endpoint;
 use crate::handle::{Control, Request, RequestId, SendRefused, SessionHandle};
 use crate::handshake;
 use crate::layer::SESSION_QUEUE_DEPTH;
-use crate::link::{self, Link, Read, Refused, Unread};
+use crate::link::{self, under, Link, Owed, Read, Refused, Unread};
 use crate::owners::Taken;
 use crate::route::{self, Phase, Route, Unrouted};
 use crate::Command;
@@ -128,6 +128,18 @@ pub struct Probe {
     heard: bool,
     /// Whether the close was the link layer's own.
     link_closed: bool,
+    /// What each request the peer made was routed as, kept: no reply is
+    /// written here, so each keeps its reply's place as an owner that has
+    /// not answered yet does.
+    unanswered: Vec<Unanswered>,
+}
+
+/// A request the probe was handed and does not answer.
+enum Unanswered {
+    /// One the session's task answers itself: 1001 or 1002.
+    Own(#[expect(dead_code, reason = "held for the place it keeps")] Owed),
+    /// One an owner answers.
+    Routed(#[expect(dead_code, reason = "held for the place it keeps")] Route),
 }
 
 impl std::fmt::Debug for Probe {
@@ -169,6 +181,7 @@ impl Probe {
             sync_asked: None,
             heard: false,
             link_closed: false,
+            unanswered: Vec::new(),
         }
     }
 
@@ -195,7 +208,7 @@ impl Probe {
         let id = probe
             .link
             .lock()
-            .ask(Command::Handshake, now)
+            .ask(Command::Handshake, under::HANDSHAKE, now)
             .expect("a new session registers its handshake");
         (probe, id.get())
     }
@@ -253,7 +266,7 @@ impl Probe {
                 self.link_closed = matches!(refused, Refused::Link(_));
                 self.close(route::refused_end(phase, self.connector, refused))
             }
-            Ok(Read::Message(message, charge)) => {
+            Ok(Read::Message(message, charge, owed)) => {
                 let command = Command::from_wire(u32::from(message.command.get()))
                     .expect("the link layer admits only the table's commands");
                 let reply = message.reply;
@@ -264,7 +277,7 @@ impl Probe {
                     bytes,
                     "a delivered message is what it declared"
                 );
-                if let Err(end) = self.take(phase, command, message) {
+                if let Err(end) = self.take(phase, command, message, owed) {
                     return self.close(end);
                 }
                 let since = self.bench.now();
@@ -294,7 +307,13 @@ impl Probe {
 
     /// What the session does with one whole message, up to the owner it
     /// would go to.
-    fn take(&mut self, phase: Phase, command: Command, message: Message) -> Result<(), DialEnd> {
+    fn take(
+        &mut self,
+        phase: Phase,
+        command: Command,
+        message: Message,
+        owed: Option<Owed>,
+    ) -> Result<(), DialEnd> {
         if let Stage::Opening(_) = self.stage {
             if !route::opens(phase, command, message.reply) {
                 return Err(route::form_end(phase, self.connector));
@@ -309,13 +328,24 @@ impl Probe {
             }
             self.link.lock().receiver.establish();
             self.stage = Stage::Open;
+            self.unanswered.extend(owed.map(Unanswered::Own));
             return Ok(());
         }
-        match route::route(command, message) {
-            Ok(Route::TimedSyncRequest(_, payload)) => TimedSyncRequest::load(&payload)
-                .map(drop)
-                .map_err(|_| handshake::form_failure()),
-            Ok(Route::TimedSyncReply(id, payload)) => {
+        let route = match route::route(command, message, owed, &self.handle) {
+            Ok(route) => route,
+            Err(Unrouted::Payload) => return Err(handshake::form_failure()),
+            Err(Unrouted::OffTable) => {
+                panic!("the link layer admitted {command:?} where the table has no place for it")
+            }
+        };
+        match route {
+            Route::TimedSyncRequest(owed, payload) => {
+                self.unanswered.push(Unanswered::Own(owed));
+                TimedSyncRequest::load(&payload)
+                    .map(drop)
+                    .map_err(|_| handshake::form_failure())
+            }
+            Route::TimedSyncReply(id, payload) => {
                 assert_eq!(
                     self.sync_asked.take(),
                     Some(id),
@@ -325,16 +355,13 @@ impl Probe {
                     .map(drop)
                     .map_err(|_| handshake::form_failure())
             }
-            Ok(
-                Route::Fluff(_)
-                | Route::Stem(_)
-                | Route::Complement(..)
-                | Route::Refill(..)
-                | Route::Sync(_),
-            ) => Ok(()),
-            Err(Unrouted::Payload) => Err(handshake::form_failure()),
-            Err(Unrouted::OffTable) => {
-                panic!("the link layer admitted {command:?} where the table has no place for it")
+            route @ (Route::Fluff(_)
+            | Route::Stem(_)
+            | Route::Complement(..)
+            | Route::Refill(..)
+            | Route::Sync(_)) => {
+                self.unanswered.push(Unanswered::Routed(route));
+                Ok(())
             }
         }
     }
@@ -445,9 +472,15 @@ impl Probe {
         let now = self.bench.now();
         let id = {
             let mut link = self.link.lock();
-            let id = link.ask(Command::TimedSync, now).ok()?;
+            let id = link.ask(Command::TimedSync, under::TIMED_SYNC, now).ok()?;
             if link
-                .start(now, id, Command::TimedSync, Arc::from([]))
+                .start(
+                    now,
+                    id,
+                    Command::TimedSync,
+                    Arc::from([]),
+                    under::TIMED_SYNC,
+                )
                 .is_err()
             {
                 link.receiver.withdraw(id);

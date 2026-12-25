@@ -259,7 +259,7 @@ session_test!(
         })
         .encode()
         .expect("encodes");
-        session.reply(asked, &answer).expect("taken");
+        asked.reply(&answer).expect("taken");
         drop(taken);
         // Both are open and part sent.
         tokio::time::sleep(Duration::from_millis(400)).await;
@@ -339,7 +339,7 @@ async fn hop(bytes: usize, busy: bool, port: u8) -> Duration {
         })
         .encode()
         .expect("encodes");
-        session.reply(asked, &answer).expect("taken");
+        asked.reply(&answer).expect("taken");
         drop(taken);
         tokio::time::sleep(Duration::from_secs(1)).await;
     }
@@ -432,8 +432,9 @@ async fn asked_for_headers(rig: &mut Rig, wire: &mut crate::common::Wire) -> (As
 // two header requests unanswered, which is the table's capacity, and
 // sends a third: it is not delivered, and the session closes.
 //
-// Red edit: in `LinkState::owe`, take the place whatever is owed. The
-// third request reaches the sync owner and nothing closes.
+// Red edit: in `CommandTable::rooms`, give a reply's class one place more
+// than the table owes. The third request reaches the sync owner and
+// nothing closes.
 session_test!(a_request_past_the_table_closes_the_session, async {
     let mut rig = Rig::new(no_sync());
     let (mut wire, _gap) = rig.accept(inbound_clearnet(47));
@@ -451,6 +452,28 @@ session_test!(a_request_past_the_table_closes_the_session, async {
     assert!(kind(end).refuses_session(), "the peer broke the form");
 });
 
+// A request its owner gives up without answering returns its place: the
+// place is the owner's to hold, and ends with it. The peer has the
+// table's capacity of header requests waiting, the owner drops them, and
+// the peer's next request is delivered.
+//
+// Red edit: in `Place`'s `Drop`, do nothing. The next request closes the
+// session as a request past the table.
+session_test!(a_request_its_owner_drops_returns_its_place, async {
+    let mut rig = Rig::new(no_sync());
+    let (mut wire, _gap) = rig.accept(inbound_clearnet(49));
+    let _session = rig.establish_inbound(&mut wire).await;
+    let mut unanswered = Vec::new();
+    for _ in 0..REQUESTS_IN_FLIGHT_HEADERS {
+        unanswered.push(asked_for_headers(&mut rig, &mut wire).await);
+    }
+    drop(unanswered);
+    for _ in 0..REQUESTS_IN_FLIGHT_HEADERS {
+        let _asked = asked_for_headers(&mut rig, &mut wire).await;
+    }
+    assert!(rig.no_event().await, "nothing closed");
+});
+
 // A peer at exactly the table's capacity is answered in full, however
 // often it refills: it keeps two header requests unanswered, and the
 // instant a reply is whole in its hands it asks again. This node frees a
@@ -459,20 +482,19 @@ session_test!(a_request_past_the_table_closes_the_session, async {
 // always finds a place. Each reply is several cells, so the other reply
 // is part sent when the new request arrives.
 //
-// Red edit: in `LinkState::finished`, leave a reply's place. The first
-// refill closes the session as a request past the table.
+// Red edit: in `Sender::poll`, forget the place of the message whose
+// last cell was cut (`std::mem::forget`). The first refill closes the
+// session as a request past the table.
 session_test!(a_peer_at_the_tables_capacity_is_answered_in_full, async {
     const REPLY: usize = 5_000;
     const REFILLS: usize = 12;
     let mut rig = Rig::new(no_sync());
     let (mut wire, _gap) = rig.accept(inbound_clearnet(48));
-    let session = rig.establish_inbound(&mut wire).await;
+    let _session = rig.establish_inbound(&mut wire).await;
     let mut ids = Vec::new();
     for _ in 0..REQUESTS_IN_FLIGHT_HEADERS {
         let (asked, id) = asked_for_headers(&mut rig, &mut wire).await;
-        session
-            .reply(asked, &headers_reply(REPLY))
-            .expect("a place");
+        asked.reply(&headers_reply(REPLY)).expect("a place");
         ids.push(id);
     }
     let mut answered = 0;
@@ -487,9 +509,7 @@ session_test!(a_peer_at_the_tables_capacity_is_answered_in_full, async {
         answered += 1;
         // The peer's entry is free: it asks again at once.
         let (asked, id) = asked_for_headers(&mut rig, &mut wire).await;
-        session
-            .reply(asked, &headers_reply(REPLY))
-            .expect("a place");
+        asked.reply(&headers_reply(REPLY)).expect("a place");
         ids.push(id);
     }
     assert_eq!(answered, REFILLS);

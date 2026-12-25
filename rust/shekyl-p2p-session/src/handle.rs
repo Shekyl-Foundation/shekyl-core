@@ -10,7 +10,7 @@
 //! It dereferences to a [`SessionHandle`]: the facts observed at admission
 //! and the verbs. [`SessionHandle::send`] queues a notice,
 //! [`SessionHandle::request`] a request, whose id its reply arrives with,
-//! and [`SessionHandle::reply`] an answer to a request a peer made;
+//! and [`Asked::reply`] an answer to a request a peer made;
 //! [`SessionHandle::close`] ends the session.
 //! There is no constructor an owner can reach, so a handler that takes
 //! `&Established` cannot be called on a handshaking session: PWD-B1/B2
@@ -50,11 +50,11 @@ use shekyl_levin::{
     RequestHeaders, ResponseBodies, ResponseBundleBodies, ResponseHeaders,
     ResponseTxpoolComplement, StemTransaction, LINK_COMMANDS,
 };
-use shekyl_link::{Cap, Entitlement, MessageId, Name, RequestRefused, Window};
+use shekyl_link::{Entitlement, MessageId, Name, RequestRefused, Window};
 use shekyl_transport_layer::{CloseCause, CloseKind, ConnectorId, Direction, SocketId};
 
 use crate::endpoint::Endpoint;
-use crate::link::{Link, LinkState, Untaken};
+use crate::link::{under, Link, LinkState, Owed, Under, Untaken};
 
 /// A payload within its command's fixed cap, or the refusal. The four
 /// commands that carry a bundle section (2008, 2014, 2015, 2017) have no
@@ -103,6 +103,16 @@ impl Notice {
         }
     }
 
+    /// How the notice's cap is found at hand-over.
+    const fn under(&self) -> Under {
+        match self {
+            Self::NewTransactions(_) => under::NEW_TRANSACTIONS,
+            Self::StemTransaction(_) => under::STEM_TRANSACTION,
+            Self::NewCompactBlock(_) => under::NEW_COMPACT_BLOCK,
+            Self::NewBundle(_) => under::NEW_BUNDLE,
+        }
+    }
+
     /// The notice's payload. Encode once and send the same
     /// [`EncodedNotice`] to every session that gets it.
     ///
@@ -122,6 +132,7 @@ impl Notice {
         Ok(EncodedNotice {
             command,
             payload: within_cap(command, payload)?,
+            under: self.under(),
         })
     }
 }
@@ -133,6 +144,8 @@ impl Notice {
 pub struct EncodedNotice {
     command: Command,
     payload: Arc<[u8]>,
+    /// How its cap is found when it is handed over.
+    under: Under,
 }
 
 impl EncodedNotice {
@@ -197,25 +210,40 @@ impl Request {
         }
     }
 
-    /// The command that answers it, as the command table names it.
+    /// The command that answers it. The command table names the same
+    /// one, which a test holds for every request.
     #[must_use]
-    pub fn answer(&self) -> Command {
-        let Some(answer) = LINK_COMMANDS.answer_to(self.command().link()) else {
-            panic!("every request this set names is a request of the command table");
-        };
-        let Some(command) = Command::from_wire(u32::from(answer.get())) else {
-            panic!("the command table names only this set's commands");
-        };
-        command
+    pub const fn answer(&self) -> Command {
+        match self {
+            Self::CompactMissingTx(_) => Command::NewCompactBlock,
+            Self::TxpoolComplement(_) => Command::ResponseTxpoolComplement,
+            Self::Headers(_) => Command::ResponseHeaders,
+            Self::Bodies { .. } => Command::ResponseBodies,
+            Self::BundleBodies { .. } => Command::ResponseBundleBodies,
+        }
     }
 
-    /// The size the request itself fixes for its answer, when it does.
-    const fn answer_cap(&self) -> Option<u64> {
+    /// How the request's own cap is found at hand-over.
+    const fn under(&self) -> Under {
         match self {
+            Self::CompactMissingTx(_) => under::REQUEST_COMPACT_MISSING_TX,
+            Self::TxpoolComplement(_) => under::GET_TXPOOL_COMPLEMENT,
+            Self::Headers(_) => under::REQUEST_HEADERS,
+            Self::Bodies { .. } => under::REQUEST_BODIES,
+            Self::BundleBodies { .. } => under::REQUEST_BUNDLE_BODIES,
+        }
+    }
+
+    /// What its answer is entitled to be: the size the request itself
+    /// fixes, or the answering command's cap in force.
+    const fn answer_under(&self) -> Under {
+        match self {
+            Self::CompactMissingTx(_) => under::NEW_COMPACT_BLOCK,
+            Self::TxpoolComplement(_) => under::RESPONSE_TXPOOL_COMPLEMENT,
+            Self::Headers(_) => under::RESPONSE_HEADERS,
             Self::Bodies { answer_cap, .. } | Self::BundleBodies { answer_cap, .. } => {
-                Some(*answer_cap)
+                Under::Bound(*answer_cap)
             }
-            Self::CompactMissingTx(_) | Self::TxpoolComplement(_) | Self::Headers(_) => None,
         }
     }
 
@@ -259,7 +287,7 @@ impl Reply {
         }
     }
 
-    /// The reply's payload, to send with [`SessionHandle::reply`].
+    /// The reply's payload, to send with [`Asked::reply`].
     ///
     /// # Errors
     /// As [`Notice::encode`].
@@ -273,21 +301,25 @@ impl Reply {
         };
         let command = self.command();
         let payload = within_cap(command, payload)?;
-        let bound = match self {
-            Self::Bodies(m) => Some(budget_bound(
+        // A reply whose size its request fixed has no cap in force: its
+        // arm gives the bound its owner's serving rule allows it.
+        let under = match self {
+            Self::CompactBlock(_) => under::NEW_COMPACT_BLOCK,
+            Self::TxpoolComplement(_) => under::RESPONSE_TXPOOL_COMPLEMENT,
+            Self::Headers(_) => under::RESPONSE_HEADERS,
+            Self::Bodies(m) => Under::Bound(budget_bound(
                 payload.len(),
                 m.bodies.iter().map(shekyl_levin::encoded_body_len),
             )),
-            Self::BundleBodies(m) => Some(budget_bound(
+            Self::BundleBodies(m) => Under::Bound(budget_bound(
                 payload.len(),
                 m.bodies.iter().map(|held| held.body.len()),
             )),
-            Self::CompactBlock(_) | Self::TxpoolComplement(_) | Self::Headers(_) => None,
         };
         Ok(EncodedReply {
             command,
             payload,
-            bound,
+            under,
         })
     }
 }
@@ -314,10 +346,10 @@ fn budget_bound(len: usize, bodies: impl Iterator<Item = usize> + Clone) -> u64 
 pub struct EncodedReply {
     command: Command,
     payload: Arc<[u8]>,
-    /// The most bytes the serving rule lets this reply be, for a reply
-    /// whose size its request fixed (2014, 2017). `None` for a reply
-    /// whose command has a cap in force.
-    bound: Option<u64>,
+    /// How its cap is found when it is handed over: the command's cap in
+    /// force, or for a reply whose size its request fixed (2014, 2017)
+    /// the most bytes the serving rule lets it be.
+    under: Under,
 }
 
 impl EncodedReply {
@@ -363,20 +395,47 @@ impl fmt::Display for RequestId {
     }
 }
 
-/// A request a peer made, to be answered once: [`SessionHandle::reply`]
-/// takes it. It is not `Clone`, so one request is not answered twice. A
-/// request dropped unanswered leaves the peer waiting until its own
-/// deadline closes the session, so an owner that will not answer closes
-/// the session itself.
-#[derive(Debug, PartialEq, Eq)]
+/// A request a peer made, to be answered once: [`Asked::reply`] spends
+/// it. It is not `Clone`, so one request is not answered twice. It carries
+/// the place its reply took in the session's scheduler when the request
+/// was delivered, and the session it was delivered on, so its reply goes
+/// to that session and is never refused for room. A request dropped
+/// unanswered gives the place back and leaves the peer waiting until its
+/// own deadline closes the session, so an owner that will not answer
+/// closes the session itself.
 pub struct Asked {
-    id: MessageId,
     request: Command,
+    owed: Owed,
+    session: SessionHandle,
 }
 
+impl fmt::Debug for Asked {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Asked")
+            .field("session", &self.session.id)
+            .field("id", &self.owed.id())
+            .field("request", &self.request)
+            .finish()
+    }
+}
+
+impl PartialEq for Asked {
+    fn eq(&self, other: &Self) -> bool {
+        self.session.id == other.session.id
+            && self.owed.id() == other.owed.id()
+            && self.request == other.request
+    }
+}
+
+impl Eq for Asked {}
+
 impl Asked {
-    pub(crate) const fn new(id: MessageId, request: Command) -> Self {
-        Self { id, request }
+    pub(crate) const fn new(request: Command, owed: Owed, session: SessionHandle) -> Self {
+        Self {
+            request,
+            owed,
+            session,
+        }
     }
 
     /// The request's command.
@@ -385,8 +444,50 @@ impl Asked {
         self.request
     }
 
-    pub(crate) const fn id(&self) -> MessageId {
-        self.id
+    /// The session the request arrived on.
+    #[must_use]
+    pub const fn session(&self) -> &SessionHandle {
+        &self.session
+    }
+
+    /// Answer the request with `reply`, on the session it arrived on.
+    ///
+    /// The request is spent either way. A reply that is not the request's
+    /// answer closes the session here: the peer would otherwise wait out
+    /// its own deadline for a reply nothing can send any more. The reply
+    /// is never refused for room: it goes into the place its request took
+    /// when it was delivered (`WSZ-5`). A reply over the cap it is sent
+    /// under closes the session the same way, since the request can no
+    /// longer be answered.
+    ///
+    /// # Errors
+    /// [`SendRefused::NotTheAnswer`] when `reply` is not the command that
+    /// answers the request; [`SendRefused::Encoding`] when the reply is
+    /// over its cap; [`SendRefused::Closed`] on a closed session.
+    pub fn reply(self, reply: &EncodedReply) -> Result<(), SendRefused> {
+        let Self {
+            request,
+            owed,
+            session,
+        } = self;
+        let command = reply.command;
+        if LINK_COMMANDS.answer_to(request.link()) != Some(command.link()) {
+            session.close(CloseCause::new(CloseKind::LocalClose));
+            return Err(SendRefused::NotTheAnswer {
+                request,
+                offered: command,
+            });
+        }
+        let now = session.control.now();
+        let mut link = session.open()?;
+        let payload = Arc::clone(&reply.payload);
+        if let Err(untaken) = link.answer(now, owed, command, payload, reply.under) {
+            drop(link);
+            session.close(CloseCause::new(CloseKind::LocalClose));
+            return Err(refused(command, reply.payload.len(), untaken));
+        }
+        session.pump(link, now);
+        Ok(())
     }
 }
 
@@ -548,7 +649,8 @@ impl SessionHandle {
         let mut link = self.open()?;
         let id = self.mint(&mut link)?;
         let command = encoded.command;
-        if let Err(untaken) = link.start(now, id, command, Arc::clone(&encoded.payload)) {
+        let payload = Arc::clone(&encoded.payload);
+        if let Err(untaken) = link.start(now, id, command, payload, encoded.under) {
             link.unmint(id);
             return Err(refused(command, encoded.payload.len(), untaken));
         }
@@ -571,12 +673,7 @@ impl SessionHandle {
         let command = request.command();
         let now = self.control.now();
         let mut link = self.open()?;
-        let entitled = match request.answer_cap() {
-            Some(bytes) => Cap::of_bytes(bytes),
-            None => link
-                .cap_in_force(request.answer())
-                .expect("a request that carries no answer cap is answered under a cap in force"),
-        };
+        let entitled = link.cap(request.answer_under());
         let id = self.mint(&mut link)?;
         let entitlement = Entitlement {
             request: command.link(),
@@ -587,7 +684,7 @@ impl SessionHandle {
             return Err(self.unregistered(command, unregistered));
         }
         let len = payload.len();
-        if let Err(untaken) = link.start(now, id, command, payload) {
+        if let Err(untaken) = link.start(now, id, command, payload, request.under()) {
             link.receiver.withdraw(id);
             link.unmint(id);
             return Err(refused(command, len, untaken));
@@ -607,46 +704,6 @@ impl SessionHandle {
         link.receiver.has_room(command.link()) && link.has_place(command)
     }
 
-    /// Answer the request `asked` with `reply`.
-    ///
-    /// The request is spent either way. A reply that is not the request's
-    /// answer closes the session here: the peer would otherwise wait out
-    /// its own deadline for a reply nothing can send any more. The reply
-    /// is never refused for room: its request took the reply's place when
-    /// it was delivered, and holds it until the reply has left (`WSZ-5`).
-    /// A reply over the cap it is sent under closes the session the same
-    /// way, since the request can no longer be answered.
-    ///
-    /// # Errors
-    /// [`SendRefused::NotTheAnswer`] when `reply` is not the command that
-    /// answers the request; [`SendRefused::Encoding`] when the reply is
-    /// over its cap; [`SendRefused::Closed`] on a closed session.
-    #[expect(
-        clippy::needless_pass_by_value,
-        reason = "the request is answered here or not at all: taking it leaves the caller none to answer twice"
-    )]
-    pub fn reply(&self, asked: Asked, reply: &EncodedReply) -> Result<(), SendRefused> {
-        let Asked { id, request } = asked;
-        let command = reply.command;
-        if LINK_COMMANDS.answer_to(request.link()) != Some(command.link()) {
-            self.close(CloseCause::new(CloseKind::LocalClose));
-            return Err(SendRefused::NotTheAnswer {
-                request,
-                offered: command,
-            });
-        }
-        let now = self.control.now();
-        let mut link = self.open()?;
-        if let Err(untaken) = link.answer(now, id, command, Arc::clone(&reply.payload), reply.bound)
-        {
-            drop(link);
-            self.close(CloseCause::new(CloseKind::LocalClose));
-            return Err(refused(command, reply.payload.len(), untaken));
-        }
-        self.pump(link, now);
-        Ok(())
-    }
-
     /// Hand `notice` to the session's send scheduler as a message the
     /// relay's carrier sends one window at a time
     /// (`DAEMON_RELAY_PRIVACY.md` §42), outside the turns and the pace.
@@ -659,7 +716,8 @@ impl SessionHandle {
         let mut link = self.open()?;
         let id = self.mint(&mut link)?;
         let command = notice.command;
-        if let Err(untaken) = link.carry(now, id, command, Arc::clone(&notice.payload)) {
+        let payload = Arc::clone(&notice.payload);
+        if let Err(untaken) = link.carry(now, id, command, payload, notice.under) {
             link.unmint(id);
             return Err(refused(command, notice.payload.len(), untaken));
         }
@@ -760,7 +818,6 @@ pub(crate) fn refused(command: Command, len: usize, untaken: Untaken) -> SendRef
         Untaken::Open => SendRefused::Open { command },
         Untaken::TooLong => too_long(len),
         Untaken::OverCap { max } => SendRefused::Encoding(PayloadError::OverCap { got: len, max }),
-        Untaken::Unplaced => SendRefused::Closed,
     }
 }
 

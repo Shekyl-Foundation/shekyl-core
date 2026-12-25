@@ -68,7 +68,7 @@ pub mod table;
 pub use budget::{Cap, Charge, Share};
 pub use cell::{
     decode, Cell, CellBody, CellBuildError, CellHeader, CellLength, CellRefusal, Decoded, Flags,
-    MessageId, CELL_HEADER_LEN, MAX_CELL_BODY, MAX_CELL_LEN, MAX_ONE_CELL_PAYLOAD,
+    Marks, MessageId, SendBody, CELL_HEADER_LEN, MAX_CELL_BODY, MAX_CELL_LEN, MAX_ONE_CELL_PAYLOAD,
     NON_FINAL_BODY_FLOOR,
 };
 pub use clock::{
@@ -82,7 +82,7 @@ pub use receive::{
     Charged, Close, Entitlement, Event, Message, Received, Receiver, RequestRefused,
 };
 pub use sender::{
-    cells_for, windows_for, Cut, CutError, Full, Late, Name, Outgoing, Placed, Poll, Sender,
-    Window, WINDOW_CELLS, WINDOW_LEN,
+    cells_for, windows_for, CellRoom, Class, Cut, CutError, Full, Late, Name, Outgoing, Place,
+    Placed, Poll, Sender, Window, WindowRoom, WINDOW_CELLS, WINDOW_LEN,
 };
 pub use table::{CapRule, CapsInForce, CommandRow, CommandTable, Kind, PLACES_A_COMMAND};

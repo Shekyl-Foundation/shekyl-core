@@ -11,7 +11,8 @@ use crate::common::{
 };
 use crate::session_test;
 use shekyl_levin::{
-    NewTransactions, PortableMap, RequestBodies, RequestHeaders, ResponseBodies,
+    GetTxpoolComplement, NewTransactions, PortableMap, RequestBodies, RequestBundleBodies,
+    RequestCompactMissingTx, RequestHeaders, ResponseBodies, LINK_COMMANDS,
     REQUESTS_IN_FLIGHT_BODIES, REQUESTS_IN_FLIGHT_HEADERS,
 };
 use shekyl_p2p_session::{
@@ -281,11 +282,11 @@ session_test!(a_request_on_a_closed_queue_registers_nothing, async {
 // A reply is sent under the id of the request it answers, with the cell's
 // reply flag, and only as the command that answers that request.
 //
-// Red edit: in `SessionHandle::reply`, drop the answer check.
+// Red edit: in `Asked::reply`, drop the answer check.
 session_test!(an_owner_answers_a_request_under_its_id, async {
     let mut rig = Rig::new(Settings::default());
     let (mut wire, _gap) = rig.accept(inbound_clearnet(26));
-    let session = rig.establish_inbound(&mut wire).await;
+    let _session = rig.establish_inbound(&mut wire).await;
     let (id, cells) = request_headers();
     wire.inject(cells).await;
     let Event::Sync(_, _, taken, SyncInbound::RequestHeaders(asked, _)) = rig.event().await else {
@@ -295,7 +296,7 @@ session_test!(an_owner_answers_a_request_under_its_id, async {
     let answer = Reply::Headers(crate::common::no_headers())
         .encode()
         .expect("encodes");
-    session.reply(asked, &answer).expect("queued");
+    asked.reply(&answer).expect("queued");
     drop(taken);
     let heard = wire.read().await;
     assert_eq!(
@@ -308,7 +309,7 @@ session_test!(an_owner_answers_a_request_under_its_id, async {
     let Event::Complement(_, _, _taken, asked) = rig.event().await else {
         panic!("2010 to the relay owner");
     };
-    let refused = session.reply(asked, &answer).expect_err("not its answer");
+    let refused = asked.reply(&answer).expect_err("not its answer");
     assert!(
         matches!(
             refused,
@@ -321,11 +322,51 @@ session_test!(an_owner_answers_a_request_under_its_id, async {
     );
     assert!(wire.is_quiet().await, "nothing was sent");
     // The request is spent and nothing can answer it: the session closes
-    // here, not at the peer's deadline. Red edit: in `SessionHandle::reply`,
+    // here, not at the peer's deadline. Red edit: in `Asked::reply`,
     // return the refusal without closing.
     let (_, end) = rig.closed(wire.id).await;
     assert_eq!(kind(end), CloseKind::LocalClose);
 });
+
+// `Request::answer` names, for every request an owner can make, the
+// command the table says answers it: the two are written apart, and a
+// reply is matched to its request by the table.
+//
+// Red edit: in `Request::answer`, answer a header request with
+// `Command::ResponseBodies`.
+#[test]
+fn every_requests_answer_is_the_tables() {
+    let hashes = vec![[1; 32]];
+    let requests = [
+        Request::CompactMissingTx(RequestCompactMissingTx {
+            block_hash: [1; 32],
+            current_blockchain_height: 5,
+            missing_tx_indices: vec![0],
+        }),
+        Request::TxpoolComplement(GetTxpoolComplement {
+            hashes: hashes.clone(),
+        }),
+        headers(1),
+        Request::Bodies {
+            request: RequestBodies {
+                hashes: hashes.clone(),
+            },
+            answer_cap: 4_096,
+        },
+        Request::BundleBodies {
+            request: RequestBundleBodies { hashes },
+            answer_cap: 4_096,
+        },
+    ];
+    for request in requests {
+        assert_eq!(
+            LINK_COMMANDS.answer_to(request.command().link()),
+            Some(request.answer().link()),
+            "{:?}",
+            request.command()
+        );
+    }
+}
 
 session_test!(an_owner_closes_through_the_handle_with_its_cause, async {
     let mut rig = Rig::new(Settings::default());

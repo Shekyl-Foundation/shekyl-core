@@ -339,7 +339,7 @@ impl RelayOwner for Port {
         // longer be answered.
         match reply.encode() {
             Ok(encoded) => {
-                if let Err(refused) = session.reply(asked, &encoded) {
+                if let Err(refused) = asked.reply(&encoded) {
                     tracing::debug!(id = ?session.id(), %refused, "the pool complement was not sent");
                 }
             }

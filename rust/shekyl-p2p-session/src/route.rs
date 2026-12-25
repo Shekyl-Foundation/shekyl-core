@@ -18,8 +18,9 @@ use shekyl_levin::{
 use shekyl_link::{Close, Message, MessageId};
 use shekyl_transport_layer::{ConnectorId, DialEnd};
 
-use crate::handle::{Asked, RequestId};
+use crate::handle::{Asked, RequestId, SessionHandle};
 use crate::handshake;
+use crate::link::Owed;
 use crate::link::Refused;
 use crate::owners::SyncInbound;
 
@@ -88,7 +89,7 @@ pub(crate) const fn opens(phase: Phase, command: Command, reply: bool) -> bool {
 #[derive(Debug)]
 pub(crate) enum Route {
     /// 1002, the peer's request: the session answers it itself.
-    TimedSyncRequest(Asked, Vec<u8>),
+    TimedSyncRequest(Owed, Vec<u8>),
     /// 1002, the reply to this session's own.
     TimedSyncReply(MessageId, Vec<u8>),
     /// 2002, decoded: the relay owner's.
@@ -125,16 +126,26 @@ pub(crate) enum Unrouted {
 /// # Errors
 ///
 /// [`Unrouted`]: the session closes.
-pub(crate) fn route(command: Command, message: Message) -> Result<Route, Unrouted> {
-    let id = message.id;
+pub(crate) fn route(
+    command: Command,
+    message: Message,
+    owed: Option<Owed>,
+    session: &SessionHandle,
+) -> Result<Route, Unrouted> {
     let reply = message.reply;
-    let request = RequestId::of(id);
-    let asked = || Asked::new(id, command);
+    let request = RequestId::of(message.id);
+    // A request was delivered with its reply's place (`link::read`). One
+    // without is a message the table does not call a request.
+    let mut owed = owed;
+    let mut place = || owed.take().ok_or(Unrouted::OffTable);
+    let mut asked = || Ok(Asked::new(command, place()?, session.clone()));
     let sync = match (command, reply) {
         (Command::TimedSync, false) => {
-            return Ok(Route::TimedSyncRequest(asked(), message.payload));
+            return Ok(Route::TimedSyncRequest(place()?, message.payload));
         }
-        (Command::TimedSync, true) => return Ok(Route::TimedSyncReply(id, message.payload)),
+        (Command::TimedSync, true) => {
+            return Ok(Route::TimedSyncReply(message.id, message.payload));
+        }
         (Command::NewTransactions, false) => {
             return NewTransactions::load(&message.payload)
                 .map(Route::Fluff)
@@ -146,9 +157,9 @@ pub(crate) fn route(command: Command, message: Message) -> Result<Route, Unroute
                 .map_err(|_| Unrouted::Payload);
         }
         (Command::GetTxpoolComplement, false) => {
-            return GetTxpoolComplement::load(&message.payload)
-                .map(|pool| Route::Complement(pool, asked()))
-                .map_err(|_| Unrouted::Payload);
+            let pool =
+                GetTxpoolComplement::load(&message.payload).map_err(|_| Unrouted::Payload)?;
+            return Ok(Route::Complement(pool, asked()?));
         }
         (Command::ResponseTxpoolComplement, true) => {
             return ResponseTxpoolComplement::load(&message.payload)
@@ -158,15 +169,15 @@ pub(crate) fn route(command: Command, message: Message) -> Result<Route, Unroute
         (Command::NewCompactBlock, false) => SyncInbound::NewCompactBlock(message.payload),
         (Command::NewCompactBlock, true) => SyncInbound::MissingTxs(request, message.payload),
         (Command::RequestCompactMissingTx, false) => {
-            SyncInbound::RequestCompactMissingTx(asked(), message.payload)
+            SyncInbound::RequestCompactMissingTx(asked()?, message.payload)
         }
-        (Command::RequestHeaders, false) => SyncInbound::RequestHeaders(asked(), message.payload),
+        (Command::RequestHeaders, false) => SyncInbound::RequestHeaders(asked()?, message.payload),
         (Command::ResponseHeaders, true) => SyncInbound::ResponseHeaders(request, message.payload),
-        (Command::RequestBodies, false) => SyncInbound::RequestBodies(asked(), message.payload),
+        (Command::RequestBodies, false) => SyncInbound::RequestBodies(asked()?, message.payload),
         (Command::ResponseBodies, true) => SyncInbound::ResponseBodies(request, message.payload),
         (Command::NewBundle, false) => SyncInbound::NewBundle(message.payload),
         (Command::RequestBundleBodies, false) => {
-            SyncInbound::RequestBundleBodies(asked(), message.payload)
+            SyncInbound::RequestBundleBodies(asked()?, message.payload)
         }
         (Command::ResponseBundleBodies, true) => {
             SyncInbound::ResponseBundleBodies(request, message.payload)

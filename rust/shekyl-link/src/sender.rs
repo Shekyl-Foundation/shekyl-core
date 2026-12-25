@@ -17,7 +17,20 @@
 //! reads it, so what a message is cannot move when its cells leave. The
 //! rule that a peer admits one unfinished message a command is the
 //! session's, which names the message a new one must follow
-//! ([`Sender::push`]'s `after`).
+//! ([`Sender::push`]'s `after`). Its room is counted by class
+//! ([`Class`]), a number the session gives each kind of place and the
+//! scheduler never reads a meaning into.
+//!
+//! # What cannot be done out of order
+//!
+//! - A message is handed over with a [`Place`], which only
+//!   [`Sender::place`] gives and which can be refused. Handing over cannot.
+//!   The place returns when the message's last cell is cut, or when it is
+//!   dropped unspent.
+//! - A cell is asked for through [`Sender::cell_taken`], and a window
+//!   through [`Sender::window_taken`]: the caller says the transport took
+//!   the last unit, and what it gets back is the one way to ask for the
+//!   next. A unit that was given and not taken leaves nothing to ask with.
 //!
 //! # The rules
 //!
@@ -43,14 +56,17 @@
 //!   backlog's age.
 
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
 use crate::budget::Cap;
-use crate::cell::{CellHeader, Flags, MessageId};
+use crate::cell::{CellHeader, Marks, MessageId};
 use crate::clock::{total_deadline, Clock, RunningTime};
 use crate::message::{Command, Declared, MessageHeader};
-use crate::pace::{cell_interval, Age, SEND_CELL_BODY, SEND_CELL_LEN, SEND_OPENING_ROOM};
+use crate::pace::{
+    cell_interval, Age, SEND_BODY, SEND_CELL_BODY, SEND_CELL_LEN, SEND_OPENING_ROOM,
+};
 
 /// The cells of one carrier window (`DAEMON_RELAY_PRIVACY.md` §42).
 pub const WINDOW_CELLS: usize = 20;
@@ -165,15 +181,8 @@ impl Outgoing {
     #[must_use]
     pub fn cells(self) -> Vec<u8> {
         let mut out = Vec::with_capacity(cells_for(self.payload.len()) * SEND_CELL_LEN);
-        let cap = Cap::new(self.header.declared);
-        let mut held = Held {
-            message: self,
-            cap,
-            sent: 0,
-            opened: false,
-            deadline: Clock::start(Duration::ZERO).at(Duration::ZERO),
-        };
-        while !held.cut(&mut out) {}
+        let mut cutting = Cutting::of(self);
+        while !cutting.cut(&mut out) {}
         out
     }
 
@@ -237,67 +246,85 @@ pub struct Name {
     pub reply: bool,
 }
 
-/// A held message, and how far it has got.
+/// A message being cut, and how far it has got.
 #[derive(Debug)]
-struct Held {
+struct Cutting {
     message: Outgoing,
-    /// The cap it was taken under.
-    cap: Cap,
     /// The payload bytes that have left.
     sent: usize,
     /// Whether the opening cell has left.
     opened: bool,
-    /// When it must have fully left.
-    deadline: RunningTime,
 }
 
-impl Held {
+impl Cutting {
+    const fn of(message: Outgoing) -> Self {
+        Self {
+            message,
+            sent: 0,
+            opened: false,
+        }
+    }
+
+    /// The payload bytes still to leave.
+    fn left(&self) -> &[u8] {
+        self.message.payload.get(self.sent..).unwrap_or_default()
+    }
+
     /// The message's next cell onto `out`; whether it was the last.
     fn cut(&mut self, out: &mut Vec<u8>) -> bool {
-        let Outgoing {
-            id,
-            reply,
-            header,
-            ref payload,
-        } = self.message;
         let room = if self.opened {
             SEND_CELL_BODY
         } else {
             SEND_OPENING_ROOM
         };
-        let left = payload.get(self.sent..).unwrap_or_default();
+        let left = self.left();
         let last = left.len() <= room;
         let carried = left.get(..room).unwrap_or(left);
-        let mut flags = if reply { Flags::REPLY } else { Flags::NONE };
-        if !self.opened {
-            flags = flags | Flags::OPEN;
-        }
-        if last {
-            flags = flags | Flags::LAST;
-        }
-        let cell = CellHeader::for_body(flags, id, SEND_CELL_BODY)
-            .expect("a cell of the send length is one a reader takes");
+        let marks = Marks {
+            open: !self.opened,
+            last,
+            reply: self.message.reply,
+        };
+        let cell = CellHeader::of_message(marks, self.message.id, SEND_BODY);
         let end = out.len() + SEND_CELL_LEN;
         out.extend_from_slice(&cell.encode());
         if !self.opened {
-            out.extend_from_slice(&header.encode());
+            out.extend_from_slice(&self.message.header.encode());
         }
         out.extend_from_slice(carried);
         // A last cell's padding.
         out.resize(end, 0);
-        self.sent += carried.len();
+        self.sent = self.sent.saturating_add(carried.len());
         self.opened = true;
         last
     }
 
     /// The cells the message still takes.
     fn cells_left(&self) -> usize {
-        let left = self.message.payload.len() - self.sent;
+        let left = self.left().len();
         if self.opened {
             left.div_ceil(SEND_CELL_BODY).max(1)
         } else {
             cells_for(left)
         }
+    }
+}
+
+/// A held message: what is being cut, under which cap, by when, and the
+/// place it holds until its last cell is cut.
+#[derive(Debug)]
+struct Held {
+    cutting: Cutting,
+    /// The cap it was taken under.
+    cap: Cap,
+    /// When it must have fully left.
+    deadline: RunningTime,
+    place: Place,
+}
+
+impl Held {
+    const fn name(&self) -> Name {
+        self.cutting.message.name()
     }
 }
 
@@ -311,8 +338,7 @@ struct Leaving {
 
 /// One dummy cell onto `out`.
 fn push_dummy(out: &mut Vec<u8>) {
-    let cell = CellHeader::for_body(Flags::DUMMY, MessageId::DUMMY, SEND_CELL_BODY)
-        .expect("a cell of the send length is one a reader takes");
+    let cell = CellHeader::dummy(SEND_BODY);
     let end = out.len() + SEND_CELL_LEN;
     out.extend_from_slice(&cell.encode());
     out.resize(end, 0);
@@ -349,7 +375,7 @@ impl Cut {
     }
 }
 
-/// What [`Sender::poll`] found.
+/// What [`CellRoom::poll`] found.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Poll {
     /// A cell to hand to the connector now. Its bytes are [`SEND_CELL_LEN`].
@@ -360,13 +386,64 @@ pub enum Poll {
     Idle,
 }
 
-/// The sender holds as many messages as it has room for. Nothing was
-/// taken.
+/// Every place of the class is taken. Nothing was taken.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
-#[error("the sender holds {held} messages, which is its room")]
+#[error("the class's {held} places are taken")]
 pub struct Full {
-    /// The messages held.
+    /// The places of the class that are taken: all it has.
     pub held: usize,
+}
+
+/// One kind of place a sender has: a number the session gives it. The
+/// scheduler counts places by class and reads nothing else from one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Class(usize);
+
+impl Class {
+    /// The class numbered `index` among those a sender was made with.
+    #[must_use]
+    pub const fn new(index: usize) -> Self {
+        Self(index)
+    }
+}
+
+/// A class's places: how many it has, and how many are out.
+#[derive(Debug)]
+struct Room {
+    most: usize,
+    taken: Arc<AtomicUsize>,
+}
+
+/// A place for one message, which only [`Sender::place`] gives. It is not
+/// `Clone`. Handing a message over spends it ([`Sender::push`],
+/// [`Sender::carry`]), and the scheduler then holds it until the message's
+/// last cell is cut. Dropped, spent or not, it is its class's to give
+/// again.
+///
+/// ```compile_fail
+/// # use shekyl_link::Place;
+/// // No place is made but by a sender.
+/// let place = Place { class: todo!(), taken: todo!() };
+/// ```
+#[derive(Debug)]
+pub struct Place {
+    class: Class,
+    taken: Arc<AtomicUsize>,
+}
+
+impl Place {
+    /// The class the place is of.
+    #[must_use]
+    pub const fn class(&self) -> Class {
+        self.class
+    }
+}
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        // Each place counted itself once when it was given.
+        self.taken.fetch_sub(1, Ordering::Relaxed);
+    }
 }
 
 /// A message did not fully leave within its deadline.
@@ -377,19 +454,28 @@ pub struct Late {
     pub name: Name,
 }
 
+/// A message that follows one still held.
+#[derive(Debug)]
+struct Waiting {
+    /// The message it follows.
+    after: MessageId,
+    message: Placed,
+    place: Place,
+}
+
 /// One session's send scheduler, for one direction.
 #[derive(Debug)]
 pub struct Sender {
     /// N: the messages a link carries at once (`WSZ-5`), which a deadline
     /// is read at.
     turns: usize,
-    /// The most messages held at once.
-    room: usize,
+    /// The places of each class, by the class's number.
+    rooms: Vec<Room>,
     /// The open messages, in turn order: the front sends next.
     round: VecDeque<Held>,
     /// Messages that follow one still held: each joins the round when the
     /// message it names has left.
-    waiting: Vec<(MessageId, Placed)>,
+    waiting: Vec<Waiting>,
     /// Messages a carrier sends by windows, outside the round.
     carried: Vec<Held>,
     /// The message whose last paced cell the transport has not taken.
@@ -404,12 +490,19 @@ pub struct Sender {
 
 impl Sender {
     /// A sender that holds nothing at `now`, for a link that carries
-    /// `turns` messages at once, with room for `room` messages.
+    /// `turns` messages at once. `rooms` is how many places each class
+    /// has: class 0 first.
     #[must_use]
-    pub const fn new(turns: usize, room: usize, now: Duration) -> Self {
+    pub fn new(turns: usize, rooms: &[usize], now: Duration) -> Self {
         Self {
             turns,
-            room,
+            rooms: rooms
+                .iter()
+                .map(|&most| Room {
+                    most,
+                    taken: Arc::new(AtomicUsize::new(0)),
+                })
+                .collect(),
             round: VecDeque::new(),
             waiting: Vec::new(),
             carried: Vec::new(),
@@ -421,6 +514,52 @@ impl Sender {
         }
     }
 
+    /// A place of `class`, for one message.
+    ///
+    /// # Errors
+    ///
+    /// [`Full`]: every place of the class is taken, or the sender has no
+    /// such class.
+    pub fn place(&mut self, class: Class) -> Result<Place, Full> {
+        let Some(room) = self.rooms.get(class.0) else {
+            return Err(Full { held: 0 });
+        };
+        // Places are given under `&mut self` and returned from anywhere,
+        // so the count read here can only have fallen by the time it is
+        // raised.
+        let held = room.taken.load(Ordering::Relaxed);
+        if held >= room.most {
+            return Err(Full { held });
+        }
+        room.taken.fetch_add(1, Ordering::Relaxed);
+        Ok(Place {
+            class,
+            taken: Arc::clone(&room.taken),
+        })
+    }
+
+    /// Whether [`Self::place`] would give a place of `class` now.
+    #[must_use]
+    pub fn has_room(&self, class: Class) -> bool {
+        self.rooms
+            .get(class.0)
+            .is_some_and(|room| room.taken.load(Ordering::Relaxed) < room.most)
+    }
+
+    /// Every held message: open, carried and waiting.
+    fn messages(&self) -> impl Iterator<Item = (&Outgoing, Cap, &Place)> + '_ {
+        let cut = self
+            .round
+            .iter()
+            .chain(&self.carried)
+            .map(|h| (&h.cutting.message, h.cap, &h.place));
+        cut.chain(
+            self.waiting
+                .iter()
+                .map(|w| (&w.message.message, w.message.cap, &w.place)),
+        )
+    }
+
     /// How many messages are held: open, waiting and carried.
     #[must_use]
     pub fn held(&self) -> usize {
@@ -430,9 +569,8 @@ impl Sender {
     /// The payload bytes held, sent or not: what the messages occupy.
     #[must_use]
     pub fn held_bytes(&self) -> usize {
-        let held = self.round.iter().chain(&self.carried).map(|h| &h.message);
-        held.chain(self.waiting.iter().map(|(_, placed)| &placed.message))
-            .map(|message| message.payload.len())
+        self.messages()
+            .map(|(message, _, _)| message.payload.len())
             .sum()
     }
 
@@ -441,9 +579,17 @@ impl Sender {
     /// since each message is within its cap ([`Outgoing::under`]).
     #[must_use]
     pub fn bound_bytes(&self) -> u64 {
-        let held = self.round.iter().chain(&self.carried).map(|h| h.cap);
-        held.chain(self.waiting.iter().map(|(_, placed)| placed.cap))
-            .map(|cap| u64::from(cap.largest().get()))
+        self.messages()
+            .map(|(_, cap, _)| u64::from(cap.largest().get()))
+            .sum()
+    }
+
+    /// [`Self::bound_bytes`] of the messages that hold a place of `class`.
+    #[must_use]
+    pub fn class_bound(&self, class: Class) -> u64 {
+        self.messages()
+            .filter(|(_, _, place)| place.class == class)
+            .map(|(_, cap, _)| u64::from(cap.largest().get()))
             .sum()
     }
 
@@ -453,63 +599,57 @@ impl Sender {
     /// until [`Self::cell_taken`] or [`Self::window_taken`].
     #[must_use]
     pub fn holds(&self, name: Name) -> bool {
-        let held = self.round.iter().chain(&self.carried).map(|h| &h.message);
-        held.chain(self.waiting.iter().map(|(_, placed)| &placed.message))
-            .any(|message| message.name() == name)
-    }
-
-    fn check_room(&self) -> Result<(), Full> {
-        let held = self.held();
-        if held >= self.room {
-            return Err(Full { held });
-        }
-        Ok(())
+        self.messages()
+            .any(|(message, _, _)| message.name() == name)
     }
 
     /// A message enters the round, or the carrier's hands, at `now`: its
     /// deadline runs from here.
-    fn hold(&self, placed: Placed, now: Duration) -> Held {
+    fn hold(&self, placed: Placed, place: Place, now: Duration) -> Held {
         let Placed { message, cap } = placed;
         let within = total_deadline(message.header.declared, self.turns);
         Held {
-            message,
+            cutting: Cutting::of(message),
             cap,
-            sent: 0,
-            opened: false,
             deadline: self.clock.at(now).after(within),
+            place,
         }
     }
 
-    fn join(&mut self, message: Placed, now: Duration) {
+    fn join(&mut self, message: Placed, place: Place, now: Duration) {
         let backlog = !self.round.is_empty();
         self.age.read(now, backlog);
         if !backlog {
             // One cell's credit and no more, however long nothing was held.
             self.due = self.due.max(now);
         }
-        let held = self.hold(message, now);
+        let held = self.hold(message, place, now);
         self.round.push_back(held);
     }
 
-    /// Take `message` to send in turn. With `after`, it does not open
-    /// until the message this node started under that id has left, and its
-    /// deadline runs from then; an id that is not held holds nothing back.
+    /// Take `message`, into `place`, to send in turn. With `after`, it
+    /// does not open until the message this node started under that id
+    /// has left, and its deadline runs from then; an id that is not held
+    /// holds nothing back. Nothing is refused: the place was the room.
     ///
-    /// # Errors
-    ///
-    /// [`Full`]: the sender has no room. Nothing was taken.
-    pub fn push(
-        &mut self,
-        now: Duration,
-        message: Placed,
-        after: Option<MessageId>,
-    ) -> Result<(), Full> {
-        self.check_room()?;
+    /// ```compile_fail
+    /// # use std::{sync::Arc, time::Duration};
+    /// # use shekyl_link::{Cap, Command, Declared, MessageId, Outgoing, Sender};
+    /// # let mut sender = Sender::new(1, &[1], Duration::ZERO);
+    /// # let message = Outgoing::new(MessageId::new(1), false, Command::new(1), Arc::from([0u8].as_slice()))
+    /// #     .unwrap().under(Cap::new(Declared::new(1))).unwrap();
+    /// // A message is not handed over without a place.
+    /// sender.push(Duration::ZERO, message, None);
+    /// ```
+    pub fn push(&mut self, now: Duration, place: Place, message: Placed, after: Option<MessageId>) {
         match after.filter(|&id| self.holds(Name { id, reply: false })) {
-            Some(id) => self.waiting.push((id, message)),
-            None => self.join(message, now),
+            Some(after) => self.waiting.push(Waiting {
+                after,
+                message,
+                place,
+            }),
+            None => self.join(message, place, now),
         }
-        Ok(())
     }
 
     /// The message `left` has left: what waited for it joins the round.
@@ -517,123 +657,117 @@ impl Sender {
         if left.reply {
             return;
         }
-        let mut i = 0;
-        while i < self.waiting.len() {
-            if self.waiting[i].0 == left.id {
-                let (_, message) = self.waiting.remove(i);
-                self.join(message, now);
-            } else {
-                i += 1;
-            }
+        let (joining, waiting): (Vec<_>, Vec<_>) = std::mem::take(&mut self.waiting)
+            .into_iter()
+            .partition(|waiting| waiting.after == left.id);
+        self.waiting = waiting;
+        for Waiting { message, place, .. } in joining {
+            self.join(message, place, now);
         }
     }
 
-    /// The transport has taken the paced cell [`Self::poll`] gave. A
-    /// message whose last cell that was has left, and its deadline is met.
-    /// The caller does this when the paced lane has room for another cell,
-    /// which is when the one it held has left.
-    pub const fn cell_taken(&mut self) {
+    /// The transport has taken the paced cell the last poll gave: a
+    /// message whose last cell that was has left, and its deadline is
+    /// met. The caller says so when the paced lane has room for another
+    /// cell, which is when the one it held has left. What comes back is
+    /// the way to ask for the next cell, once.
+    ///
+    /// ```compile_fail
+    /// # use std::time::Duration;
+    /// # use shekyl_link::Sender;
+    /// # let mut sender = Sender::new(1, &[1], Duration::ZERO);
+    /// let room = sender.cell_taken();
+    /// let first = room.poll(Duration::ZERO);
+    /// // A cell is not asked for twice on one acknowledgement.
+    /// let second = room.poll(Duration::ZERO);
+    /// ```
+    pub const fn cell_taken(&mut self) -> CellRoom<'_> {
         self.leaving_cell = None;
+        CellRoom(self)
     }
 
-    /// The transport has taken the window [`Self::window`] gave. The
-    /// caller does this when the window lane has room for another window.
-    pub const fn window_taken(&mut self) {
+    /// The transport has taken the window the last call gave. The caller
+    /// says so when the window lane has room for another window. What
+    /// comes back is the way to ask for the next window, once.
+    pub const fn window_taken(&mut self) -> WindowRoom<'_> {
         self.leaving_window = None;
+        WindowRoom(self)
     }
 
     /// The next paced cell, if one is held and due at `now`.
-    ///
-    /// The caller has taken the cell the previous poll gave
-    /// ([`Self::cell_taken`]). The connector's queue holds one paced cell,
-    /// so the next cell is asked for only once that one has left. Asking
-    /// does not take it: a last cell's deadline runs until `cell_taken`.
-    pub fn poll(&mut self, now: Duration) -> Poll {
-        assert!(
-            self.leaving_cell.is_none(),
-            "the cell the previous poll gave has not been taken"
-        );
-        if self.round.is_empty() {
+    fn poll(&mut self, now: Duration) -> Poll {
+        let Some(front) = self.round.front_mut() else {
             self.age.read(now, false);
             return Poll::Idle;
-        }
+        };
         if now < self.due {
             return Poll::Due(self.due);
         }
         let age = self.age.read(now, true);
-        let mut held = self.round.pop_front().expect("the round is not empty");
         let mut bytes = Vec::with_capacity(SEND_CELL_LEN);
-        let finished = if held.cut(&mut bytes) {
-            let name = held.message.name();
+        let finished = if front.cutting.cut(&mut bytes) {
+            let name = front.name();
             self.leaving_cell = Some(Leaving {
                 name,
-                deadline: held.deadline,
+                deadline: front.deadline,
             });
+            // Its place returns as it leaves the round.
+            self.round.pop_front();
             self.release(name, now);
             Some(name)
         } else {
-            self.round.push_back(held);
+            self.round.rotate_left(1);
             None
         };
         self.due = self.due.saturating_add(cell_interval(age));
         Poll::Cell(Cut { bytes, finished })
     }
 
-    /// Take `message` for a carrier to send by windows.
-    ///
-    /// # Errors
-    ///
-    /// [`Full`]: the sender has no room. Nothing was taken.
-    pub fn carry(&mut self, now: Duration, message: Placed) -> Result<(), Full> {
-        self.check_room()?;
-        let held = self.hold(message, now);
+    /// Take `message`, into `place`, for a carrier to send by windows.
+    /// Nothing is refused: the place was the room.
+    pub fn carry(&mut self, now: Duration, place: Place, message: Placed) {
+        let held = self.hold(message, place, now);
         self.carried.push(held);
-        Ok(())
     }
 
     /// How many windows the carried message `id` still takes; 0 when it is
     /// not held.
     #[must_use]
     pub fn windows_left(&self, id: MessageId) -> usize {
-        let carried = self.carried.iter().find(|h| h.message.id == id);
-        carried.map_or(0, |h| h.cells_left().div_ceil(WINDOW_CELLS))
+        let carried = self.carried.iter().find(|h| h.name().id == id);
+        carried.map_or(0, |h| h.cutting.cells_left().div_ceil(WINDOW_CELLS))
     }
 
     /// Whether the carried message `id` is held with its opening cell
     /// sent: the peer holds a message that must end.
     #[must_use]
     pub fn carried_open(&self, id: MessageId) -> bool {
-        self.carried.iter().any(|h| h.message.id == id && h.opened)
+        self.carried
+            .iter()
+            .any(|h| h.name().id == id && h.cutting.opened)
     }
 
     /// One window at `now`: the next cells of the carried message `id`,
-    /// and dummy cells for the rest. Exactly [`WINDOW_LEN`] bytes, whatever
-    /// it carries, a window of dummies when `id` is `None` or not held.
-    ///
-    /// The caller has taken the window the previous call gave
-    /// ([`Self::window_taken`]). Asking does not take it.
-    pub fn window(&mut self, now: Duration, id: Option<MessageId>) -> Cut {
-        assert!(
-            self.leaving_window.is_none(),
-            "the window the previous call gave has not been taken"
-        );
+    /// and dummy cells for the rest.
+    fn window(&mut self, now: Duration, id: Option<MessageId>) -> Cut {
         let mut bytes = Vec::with_capacity(WINDOW_LEN);
-        let at = id.and_then(|id| self.carried.iter().position(|h| h.message.id == id));
+        let at = id.and_then(|id| self.carried.iter().position(|h| h.name().id == id));
         let mut cells = 0;
         let mut finished = None;
-        if let Some(at) = at {
+        if let Some((at, held)) = at.and_then(|at| Some((at, self.carried.get_mut(at)?))) {
             let mut last = false;
             while cells < WINDOW_CELLS && !last {
-                last = self.carried[at].cut(&mut bytes);
+                last = held.cutting.cut(&mut bytes);
                 cells += 1;
             }
             if last {
-                let left = self.carried.remove(at);
-                let name = left.message.name();
+                let name = held.name();
                 self.leaving_window = Some(Leaving {
                     name,
-                    deadline: left.deadline,
+                    deadline: held.deadline,
                 });
+                // Its place returns as it leaves the carrier's hands.
+                drop(self.carried.remove(at));
                 self.release(name, now);
                 finished = Some(name);
             }
@@ -646,11 +780,11 @@ impl Sender {
     }
 
     /// The carrier gives up the carried message `id`. Nothing more of it
-    /// is sent.
+    /// is sent, and its place returns.
     pub fn drop_carried(&mut self, now: Duration, id: MessageId) {
-        if let Some(at) = self.carried.iter().position(|h| h.message.id == id) {
+        if let Some(at) = self.carried.iter().position(|h| h.name().id == id) {
             let left = self.carried.remove(at);
-            self.release(left.message.name(), now);
+            self.release(left.name(), now);
         }
     }
 
@@ -670,7 +804,7 @@ impl Sender {
     /// taken.
     fn deadlines(&self) -> impl Iterator<Item = Leaving> + '_ {
         let held = self.round.iter().chain(&self.carried).map(|h| Leaving {
-            name: h.message.name(),
+            name: h.name(),
             deadline: h.deadline,
         });
         held.chain(self.leaving_cell).chain(self.leaving_window)
@@ -696,6 +830,37 @@ impl Sender {
             Some(late) => Err(Late { name: late.name }),
             None => Ok(()),
         }
+    }
+}
+
+/// The paced lane has room: the transport took the cell it held
+/// ([`Sender::cell_taken`]). It asks for the next cell, once.
+#[derive(Debug)]
+pub struct CellRoom<'a>(&'a mut Sender);
+
+impl CellRoom<'_> {
+    /// The next paced cell, if one is held and due at `now`. Asking does
+    /// not take it: a last cell's deadline runs until the next
+    /// [`Sender::cell_taken`].
+    #[must_use]
+    pub fn poll(self, now: Duration) -> Poll {
+        self.0.poll(now)
+    }
+}
+
+/// The window lane has room: the transport took the window it held
+/// ([`Sender::window_taken`]). It asks for the next window, once.
+#[derive(Debug)]
+pub struct WindowRoom<'a>(&'a mut Sender);
+
+impl WindowRoom<'_> {
+    /// One window at `now`: the next cells of the carried message `id`,
+    /// and dummy cells for the rest. Exactly [`WINDOW_LEN`] bytes,
+    /// whatever it carries, a window of dummies when `id` is `None` or
+    /// not held. Asking does not take it.
+    #[must_use]
+    pub fn window(self, now: Duration, id: Option<MessageId>) -> Cut {
+        self.0.window(now, id)
     }
 }
 
