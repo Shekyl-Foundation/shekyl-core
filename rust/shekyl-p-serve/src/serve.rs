@@ -106,13 +106,15 @@
 //! # No request logging, at any level
 //!
 //! Not the path, not the peer, not the timing. The only observables are
-//! seven aggregate monotone counters with no per-request structure:
+//! nine aggregate monotone counters with no per-request structure:
 //! [`ServeCounterReader::served_count`], [`ServeCounterReader::refused_count`],
 //! [`ServeCounterReader::not_held_count`],
 //! [`ServeCounterReader::lookup_failure_count`],
 //! [`ServeCounterReader::sign_failure_count`],
 //! [`ServeCounterReader::late_sign_failure_count`],
-//! [`ServeCounterReader::accept_error_count`]. The fault report above
+//! [`ServeCounterReader::accept_error_count`],
+//! [`ServeCounterReader::stall_cut_count`],
+//! [`ServeCounterReader::whole_response_cut_count`]. The fault report above
 //! is not one: it goes to the store's owner in this process, names the
 //! opened shard and nothing of the request, and is not logged.
 
@@ -431,7 +433,7 @@ impl PServeEndpoint {
     /// The read side of the counters, detached from this endpoint.
     ///
     /// Clone it to sample the totals from a task that does not hold the
-    /// endpoint; the six `*_count` getters below are the same reads, for a
+    /// endpoint; the nine `*_count` getters below are the same reads, for a
     /// caller that does.
     #[must_use]
     pub fn counters(&self) -> &ServeCounterReader {
@@ -488,6 +490,18 @@ impl PServeEndpoint {
     #[must_use]
     pub fn accept_error_count(&self) -> u64 {
         self.counters.accept_error_count()
+    }
+
+    /// See [`ServeCounterReader::stall_cut_count`].
+    #[must_use]
+    pub fn stall_cut_count(&self) -> u64 {
+        self.counters.stall_cut_count()
+    }
+
+    /// See [`ServeCounterReader::whole_response_cut_count`].
+    #[must_use]
+    pub fn whole_response_cut_count(&self) -> u64 {
+        self.counters.whole_response_cut_count()
     }
 }
 
@@ -588,17 +602,64 @@ async fn handle_connection(
 
     let resolved = resolve(&head, provider, Arc::clone(&signer), counters).await;
 
-    let written = tokio::time::timeout(
-        WRITE_TIMEOUT,
-        write_response(&mut stream, resolved, signer, counters),
-    )
-    .await
-    .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "response write"))?;
+    // The two arms drain differently. A whole-response cut has already
+    // dropped the write, so the connection returns the bound's error and
+    // skips the drain. A write that returned — a stall cut included — is
+    // drained, then propagated.
+    let written = match write_whole_response_bounded(&mut stream, resolved, signer, counters).await
+    {
+        ResponseBound::WholeResponseCut(err) => return Err(err),
+        ResponseBound::Returned(written) => written,
+    };
     // Close cleanly whether or not the response completed: the drain is
     // what keeps a half-read request from turning the bytes already queued
     // into an RST.
     close_gracefully(&mut stream).await;
     written
+}
+
+/// How [`write_whole_response_bounded`] left the response.
+///
+/// The arms are exclusive. [`Self::WholeResponseCut`] drops the write and
+/// any stall clock still running. A write the stall rule has ended is
+/// [`Self::Returned`] before the whole-response bound elapses.
+#[must_use = "a whole-response cut skips the drain; a returned write does not"]
+enum ResponseBound {
+    /// [`write_response`] returned. A stall cut is an error here, already
+    /// counted by [`write_bounded`]. The caller drains, then propagates this.
+    Returned(io::Result<()>),
+    /// [`WRITE_TIMEOUT`] elapsed. Already counted in
+    /// [`ServeCounterReader::whole_response_cut_count`]. The caller does
+    /// not drain.
+    WholeResponseCut(io::Error),
+}
+
+/// The response, under the whole-response bound ([`WRITE_TIMEOUT`]).
+///
+/// [`ResponseBound::WholeResponseCut`] is that bound, counted where it is
+/// decided. [`ResponseBound::Returned`] is the write's own result, a stall
+/// cut included.
+async fn write_whole_response_bounded<S: AsyncWrite + Unpin>(
+    stream: &mut S,
+    resolved: Resolved,
+    signer: Arc<dyn PassSigner>,
+    counters: &ServeCounterWriter,
+) -> ResponseBound {
+    match tokio::time::timeout(
+        WRITE_TIMEOUT,
+        write_response(stream, resolved, signer, counters),
+    )
+    .await
+    {
+        Ok(written) => ResponseBound::Returned(written),
+        Err(_) => {
+            counters.record_whole_response_cut();
+            ResponseBound::WholeResponseCut(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "response write",
+            ))
+        }
+    }
 }
 
 /// Half-close, then discard whatever the peer still had in flight.
@@ -834,10 +895,14 @@ async fn write_response<S: AsyncWrite + Unpin>(
         shard_id,
         fields,
     } = match resolved {
-        Resolved::Invalid => return write_bounded(stream, render_bad_request().as_bytes()).await,
-        Resolved::NotHeld => return write_bounded(stream, render_not_found().as_bytes()).await,
+        Resolved::Invalid => {
+            return write_bounded(stream, render_bad_request().as_bytes(), counters).await
+        }
+        Resolved::NotHeld => {
+            return write_bounded(stream, render_not_found().as_bytes(), counters).await
+        }
         Resolved::Unavailable => {
-            return write_bounded(stream, render_unavailable().as_bytes()).await
+            return write_bounded(stream, render_unavailable().as_bytes(), counters).await
         }
         Resolved::Held(held) => held,
     };
@@ -850,7 +915,7 @@ async fn write_response<S: AsyncWrite + Unpin>(
     // the write count.)
     let (mut running, head) = response_head(body.len(), RECEIPT_ENVELOPE_LEN, fields.nonce())
         .ok_or_else(|| io::Error::other("response head"))?;
-    write_bounded(stream, &head).await?;
+    write_bounded(stream, &head, counters).await?;
     loop {
         // The store read is synchronous redb and the fold is a hash over
         // the chunk, so both cross to the blocking pool together: this
@@ -867,7 +932,7 @@ async fn write_response<S: AsyncWrite + Unpin>(
         body = returned;
         running = digest;
         match folded {
-            Folded::Bytes(bytes) => write_bounded(stream, &bytes).await?,
+            Folded::Bytes(bytes) => write_bounded(stream, &bytes, counters).await?,
             Folded::End => break,
             Folded::PastLength => {
                 // Do not write a byte the head did not declare, and sign
@@ -897,10 +962,15 @@ async fn write_response<S: AsyncWrite + Unpin>(
         // The body is out and cannot be taken back. Say so, in bytes only
         // this end can write.
         counters.record_late_sign_failure();
-        write_bounded(stream, &[REFUSAL_TRAILER_BYTE; RECEIPT_ENVELOPE_LEN]).await?;
+        write_bounded(
+            stream,
+            &[REFUSAL_TRAILER_BYTE; RECEIPT_ENVELOPE_LEN],
+            counters,
+        )
+        .await?;
         return Ok(());
     };
-    write_bounded(stream, &signature).await?;
+    write_bounded(stream, &signature, counters).await?;
     counters.record_served();
     Ok(())
 }
@@ -1090,11 +1160,26 @@ pub fn read_and_fold_in_memory(
 /// room completes even when the wait has already run out. A timeout around
 /// [`AsyncWriteExt::write_all`] would stay pending until the whole slice
 /// was accepted and would charge that lateness to the peer.
-async fn write_bounded<S: AsyncWrite + Unpin>(stream: &mut S, mut bytes: &[u8]) -> io::Result<()> {
+///
+/// A stall is counted here, where it is decided
+/// ([`ServeCounterReader::stall_cut_count`]), so every response write is
+/// one the count sees: a write that does not go through this function is
+/// not bounded either.
+async fn write_bounded<S: AsyncWrite + Unpin>(
+    stream: &mut S,
+    mut bytes: &[u8],
+    counters: &ServeCounterWriter,
+) -> io::Result<()> {
     while !bytes.is_empty() {
-        let accepted = tokio::time::timeout(WRITE_STALL_TIMEOUT, stream.write(bytes))
-            .await
-            .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "response write stalled"))??;
+        let Ok(written) = tokio::time::timeout(WRITE_STALL_TIMEOUT, stream.write(bytes)).await
+        else {
+            counters.record_stall_cut();
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "response write stalled",
+            ));
+        };
+        let accepted = written?;
         if accepted == 0 {
             return Err(io::Error::new(io::ErrorKind::WriteZero, "wrote nothing"));
         }
