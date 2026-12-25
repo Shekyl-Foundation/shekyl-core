@@ -64,11 +64,15 @@ a Tor with a fresh data directory, publishes one onion over the TCP
 target and one over the Unix target, and makes the same requests through
 that Tor's SOCKS port, 10 an arm. The server's far end is then Tor, and
 the requester is behind a circuit. A request that fails before the onion
-answers is retried and counted apart; none did.
+answers is retried and counted apart. One did, on the `hold` run; its
+row names it.
 
-Two controls are in every table. The arms with no unread bytes must
-lose nothing. The TCP arms with unread bytes and a plain close must show
-a loss, or the probe cannot see one.
+The arms with no unread bytes must lose nothing, in every table.
+`unix_close.py`'s tables also carry the control that the probe can see
+a loss: the TCP arms with unread bytes and a plain close must show one.
+`unix_close_wait.py` and `unix_close_hold.py` have no plain close. Their
+second control is the late-byte arm they exist to separate, and with
+the two ends alone it shows no loss.
 
 The room probe is `sndroom3.py`, byte for byte the file the earlier
 record published (SHA-256 `31ff342e…a65523`).
@@ -84,13 +88,11 @@ record published (SHA-256 `31ff342e…a65523`).
 | `unix_close.py` | 20:51:41Z to 21:20:20Z, both parts | 22:35:05Z to 23:11:53Z, both parts | 21:21:40Z to 21:27:54Z, part 1 |
 | `unix_close_wait.py` | 21:33:02Z to 21:51:35Z, both parts | not run | not run |
 | `unix_close_hold.py` | 21:54:29Z to 22:23:52Z, both parts | not run | not run |
+| `sndroom3.py` | in the earlier record | in the earlier record | 20:48:37Z to 20:56:51Z |
 
-The Mac ran inside another lane's long measurement, by that lane's
-leave and on its terms, with `TMPDIR=/tmp`: the default temporary
-directory on macOS makes the socket's path longer than the 104 bytes a
-Unix socket allows, and the first attempt stopped there before any Tor
-ran.
-| `sndroom3.py` | in the earlier record | 20:48:37Z to 20:56:51Z |
+On macOS the probe set `TMPDIR=/tmp`. The default temporary directory
+makes the socket's path longer than the 104 bytes a Unix socket allows,
+and the first attempt stopped there before any Tor ran.
 
 ## Results
 
@@ -119,10 +121,9 @@ systems.
   unread bytes reads to a plain end, not a reset.** On FreeBSD nothing
   is lost over either transport; on macOS TCP loses as on Linux, if
   less.
-- **On FreeBSD the TCP control shows no loss with the two ends alone.** So the TCP
-  control shows no loss there with the two ends alone. That is
-  FreeBSD's close, not a fault of the probe: the same file shows the
-  loss on Linux.
+- **On FreeBSD the TCP control shows no loss with the two ends alone.**
+  That is FreeBSD's close, not a fault of the probe: the same file shows
+  the loss on Linux.
 
 ### Through the pinned Tor, Linux (part 2)
 
