@@ -6802,6 +6802,17 @@ The full 135-year control stays out of PR CI.
 | Annual table | `9343edb83d62a5872d83033487735a32255dc8f8b4c443664152a882b3e48a7e` |
 | First years | `f88a4290318a771b1a2f0dceb5568f54f4a527d9fa413fb934ad2c3a5365deea` |
 
+### 5.48 Selecting placement work
+
+**Predictions, 2026-12-24, before measurement.** On §5.47's baseline,
+switching placement off should take about five minutes on 16 logical
+CPUs, close to the cost of the fold and yearly pricing alone. Selecting
+only the ten-shard role in years 13 and 30 should take less than ten
+minutes. Both should reproduce §5.46's entire economic and pricing
+history byte for byte after removing the placement fields. The selected
+wallet observations should equal §5.47's for the same cells. A sparse
+sample cannot establish first years across the full history.
+
 ## 6. The staking sim — the plan for staking, checked against what is built (a separate PR)
 
 **The check half landed 2026-11-08** (EUP-3, branch
