@@ -273,6 +273,90 @@ async fn resume_from_the_store_does_not_double_count() {
     );
 }
 
+/// One sweep from wherever `store` stands to the horizon of `chain_now`, as
+/// the task runs it: the accrual comes from [`accrual_from_stored`], so an
+/// empty store starts at genesis.
+async fn sweep_from_store(
+    store: &MemStore,
+    stake: &StakeEngineHandle,
+    chain_now: Vec<ScannableBlock>,
+) {
+    let stored = store.load().await.expect("load");
+    let mut accrual = accrual_from_stored(stored.as_ref());
+    pscan_sweep(
+        &source(chain_now),
+        stake,
+        store,
+        &mut accrual,
+        &mut BTreeSet::new(),
+        &mut (),
+        &cfg(4, 4),
+        &CancellationToken::new(),
+    )
+    .await
+    .expect("sweep");
+}
+
+/// Rule 48, the persona scan as a view: delete it, start again, and reach
+/// the same state.
+///
+/// The kept state is built the way a wallet builds it, over two runs with a
+/// restart between them while the chain grows. The rebuilt state starts from
+/// an empty store on the grown chain. The two are equal as whole values, the
+/// cursor's height and frontier hash included.
+///
+/// The persona is watched from the first block and nothing is retired, so
+/// this holds the parts of the state that are a view. `watch_floors` for a
+/// persona adopted later and `retired_records` are the wallet's own events
+/// kept in the same file, and a scan from genesis does not make them again:
+/// rule 148's inventory lists both as a breach.
+///
+/// Red edit: have `PScanAccrual::from_state` resume with no funding outputs.
+/// The kept state then holds block 1's output alone and the rebuilt one
+/// holds both.
+#[tokio::test]
+async fn a_persona_scan_rebuilds_from_the_chain() {
+    let p = persona(0);
+    let stake = spawn_stake(&[0]);
+    let grown = |len: usize| {
+        chain(
+            len,
+            &[
+                (0, funding_block_with_key(&p, &TxKey::seeded([0x0A; 32]))),
+                (1, funding_block_with_key(&p, &TxKey::seeded([0x0B; 32]))),
+            ],
+        )
+    };
+
+    // Kept: tip 5 scans [0, 1), a restart, then tip 6 scans [1, 2).
+    let kept_store = MemStore::default();
+    sweep_from_store(&kept_store, &stake, grown(5)).await;
+    sweep_from_store(&kept_store, &stake, grown(6)).await;
+    let kept = kept_store.load().await.unwrap().expect("a kept state");
+
+    // The view is deleted: an empty store, and one run on the same chain.
+    let rebuilt_store = MemStore::default();
+    sweep_from_store(&rebuilt_store, &stake, grown(6)).await;
+    let rebuilt = rebuilt_store
+        .load()
+        .await
+        .unwrap()
+        .expect("a rebuilt state");
+
+    // The subject is there: both funding outputs were found, and the scan
+    // stands past them.
+    assert_eq!(
+        kept.funding_outputs().len(),
+        2,
+        "the kept scan found both outputs"
+    );
+    assert_eq!(kept.synced_height(), BlockHeight::from_raw(2));
+    assert_eq!(
+        rebuilt, kept,
+        "a scan from an empty store reaches the kept state"
+    );
+}
+
 #[tokio::test]
 async fn sweep_halts_and_surfaces_on_a_boundary_mismatch_without_rewinding() {
     // The resume-splice (b) exists to forbid: the source serves a chain that does
