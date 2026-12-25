@@ -1,5 +1,5 @@
 ---
-description: Every persisted field is one of four kinds (the chain, a view of the chain, a record of the program's own, a secret) and has one owner. No fact is stored as authority in two programs. Apply when adding or reviewing a persisted field, table, block or file, or a reply over a channel that depends on chain state.
+description: Every persisted field is one of five kinds (the chain, a view of the chain, a record of the program's own, a secret, a cache) and has one owner. No fact is stored as authority in two programs. Apply when adding or reviewing a persisted field, table, block or file, or a reply over a channel that depends on chain state.
 globs:
   - rust/shekyl-engine-state/**
   - rust/shekyl-engine-file/**
@@ -27,10 +27,10 @@ them.
 
 ## The rule
 
-Every persisted field is one of four kinds, and says which.
+Every persisted field is one of five kinds, and says which.
 
-1. **The chain.** The daemon holds it and no other program does. No other
-   program persists a chain fact as its authority.
+1. **The chain.** The daemon is its authority. No other program persists
+   a chain fact as its authority.
 2. **A view of the chain.** Held by whoever holds the keys it was scanned
    with. It is stamped with the height and block hash it was read at. It
    is rebuilt from the chain and those keys alone, so deleting it loses
@@ -45,6 +45,10 @@ Every persisted field is one of four kinds, and says which.
 4. **A secret.** In the keystore of the program that uses it (rules
    [`35-secure-memory`](35-secure-memory.mdc) and
    [`36-secret-locality`](36-secret-locality.mdc)).
+5. **A cache.** A copy of data whose authority is elsewhere: the chain, or
+   a peer that sent it. The holder checks it against that authority when
+   it uses it, and never answers from it as the authority. Deleting it
+   costs only fetching it again, and its row says what that costs.
 
 ## What follows
 
@@ -62,7 +66,8 @@ Every persisted field is one of four kinds, and says which.
 
 Each repository that persists anything keeps an inventory: one row for
 each persisted table, block or file of each of its programs, with its
-kind, its owner and, for a record, its loss statement. A known breach is
+kind, its owner and, for a record, its loss statement or, for a cache,
+what fetching it again costs. A known breach is
 a row too, with the lane that owns its fix. A gate holds the inventory to
 what the code persists, and asserts that it found its subject (rule
 [`47-gate-subject-assertion`](47-gate-subject-assertion.mdc)).
@@ -83,13 +88,15 @@ again and reaches the same state.
 
 ## Review checklist
 
-- Does the new field say which of the four kinds it is, and does its
+- Does the new field say which of the five kinds it is, and does its
   inventory row agree?
 - If it is a chain fact, is this program the daemon? If not, is it a view,
   stamped, and rebuilt by a scan?
 - If it is a record: which one program writes it, why can the chain not
   supply it, and what happens when it is lost?
 - Is it written before the act it records takes effect?
+- If it is a cache, what checks it when it is used, and what does
+  fetching it again cost?
 - Does another program persist an answer it asked this one for?
 - Does a reply that depends on chain state carry the height and block
   hash it was read at?

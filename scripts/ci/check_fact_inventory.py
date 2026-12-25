@@ -5,7 +5,7 @@
 # BSD-3-Clause
 """Every persisted block the schema snapshots pin has one inventory row.
 
-Rule 48 (one owner per fact) says every persisted field is one of four kinds
+Rule 48 (one owner per fact) says every persisted field is one of five kinds
 and has one owner. Core rule 148 holds shekyl-core's inventory: a row for each
 persisted block, table and cell, with its kind. This gate holds that
 inventory to the schema snapshots of rule 142, in both directions.
@@ -21,8 +21,11 @@ It fails when:
 
   - a subject has no inventory row, or has two;
   - an inventory row names a subject no snapshot holds;
-  - a row's kind is not one of the rule's four, `mixed` or `unclassified`;
-  - a `record` row has no loss statement;
+  - a row's kind is not one of the rule's five, `mixed`, `foreign` or
+    `unclassified`;
+  - a `record` row has no loss statement, or a `cache` row does not say what
+    fetching it again costs;
+  - a `foreign` row does not say whether a secret of ours is in it;
   - a `mixed` or `unclassified` row names no lane that owns it;
   - a snapshot directory or catalogue is missing, a catalogue's stated count
     is not its row count, or a tree yields fewer subjects than its floor: an
@@ -58,7 +61,13 @@ PEERLIST = "rust/shekyl-peerlist/schemas"
 # the gate (14, 47, 8, 1) and is not a pin: adding a block never trips it.
 FLOORS = {"engine-state": 10, "chain-store/table": 40, "chain-store/cell": 6, "peerlist": 1}
 
-KINDS = ("chain", "view", "record", "secret", "mixed", "unclassified")
+KINDS = ("chain", "view", "record", "secret", "cache", "mixed", "foreign", "unclassified")
+
+# What a row of these kinds must say in its fourth column, by the words that
+# open the sentence. A bare non-empty cell would pass a cache row that
+# describes the data and never says what its loss costs.
+CACHE_COST = "Fetching it again:"
+FOREIGN_SECRET = "Secrets of ours:"
 GATED_PREFIXES = tuple(FLOORS)
 ROW_RE = re.compile(r"^\|\s*`([a-z0-9_./-]+)`\s*\|(.*)\|\s*$")
 
@@ -164,6 +173,10 @@ def check(root: str) -> tuple[list[str], int, int]:
             fails.append(f"{subject}: no owner")
         if kind == "record" and not statement:
             fails.append(f"{subject}: a record with no loss statement")
+        if kind == "cache" and CACHE_COST not in statement:
+            fails.append(f"{subject}: a cache that does not say `{CACHE_COST}` and the cost")
+        if kind == "foreign" and FOREIGN_SECRET not in statement:
+            fails.append(f"{subject}: a foreign store that does not say `{FOREIGN_SECRET}` and which")
         if kind in ("mixed", "unclassified") and not lane:
             fails.append(f"{subject}: {kind}, and no lane owns it")
         if gated and subject not in expected:
@@ -244,7 +257,13 @@ def selftest() -> int:
         (new_table, "chain-store/table/planted_table: persisted", "a new table"),
         (edit_inventory(add_line("| `engine-state/no_such_block` | view | wallet | tip | |")),
          "no snapshot holds", "a row with no block"),
-        (edit_inventory(add_line("| `file/planted` | cache | wallet | | |")), "kind 'cache'", "an unknown kind"),
+        (edit_inventory(add_line("| `file/planted` | copy | wallet | | |")), "kind 'copy'", "an unknown kind"),
+        (edit_inventory(add_line("| `file/planted` | cache | wallet | Chain bodies | |")),
+         "a cache that does not say", "a cache with no fetch cost"),
+        (edit_inventory(add_line("| `file/planted` | foreign | tor | Lost: new guards | |")),
+         "a foreign store that does not say", "a foreign store with no secret statement"),
+        (edit_inventory(add_line("| `file/planted` | unclassified | wallet | x | |")),
+         "no lane owns it", "an unclassified row nobody decides"),
         (edit_inventory(add_line("| `file/planted` | record | wallet | | |")),
          "no loss statement", "a record with no loss statement"),
         (edit_inventory(add_line("| `file/planted` | mixed | wallet | x | |")),

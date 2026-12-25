@@ -19,20 +19,25 @@ that rebuild each view.
 ## How to read the inventory
 
 One row for each persisted block, table, cell or file. **Kind** is one of
-the rule's four (`chain`, `view`, `record`, `secret`) or one of two
-that the four do not settle:
+the rule's five (`chain`, `view`, `record`, `secret`, `cache`) or one of
+three the inventory adds:
 
 - `mixed`: the block holds more than one kind. The fourth column says
   which parts are which.
-- `unclassified`: none of the four kinds names it as the rule is worded.
-  The last column says who decides.
+- `foreign`: the store of another program that one of ours runs. Its owner
+  is that program. We do not classify what is inside. The row names which
+  of our programs runs it, says what its loss costs, and says whether any
+  secret of ours is in it, in a sentence that starts `Secrets of ours:`.
+- `unclassified`: none of the five kinds names it as the rule is worded.
+  The last column says who decides. No row uses it today.
 
 **Owner** is the one program that stores it. `wallet` is the wallet
 engine in whichever binary runs it: the CLI, the wallet server, or the
 graphical wallet, which runs the engine in its own process and keeps the
 files of its own in its repository's inventory. For a view the fourth column
 gives its stamp; for a record, why the chain cannot supply it and what
-its loss costs. The last column lists each known breach of rule 48 in
+its loss costs; for a cache, what fetching it again costs, in a sentence
+that starts `Fetching it again:`. The last column lists each known breach of rule 48 in
 that block and the lane that owns its fix. The rule does not wait for
 those fixes.
 
@@ -72,14 +77,14 @@ what peers sent and no block has yet settled.
 
 | Subject | Kind | Owner | Stamp, or why the chain cannot supply it and what its loss costs | Breach, and the lane that owns it |
 | --- | --- | --- | --- | --- |
-| `chain-store/table/alt_block_bodies` | unclassified | daemon | The bodies of `alt_blocks`. The store's own documentation says it is not chain state | Which kind a peer's pending data is: Rick's ruling, then the DRS lane |
-| `chain-store/table/alt_blocks` | unclassified | daemon | A competing block a peer sent, kept until it wins or ages out. The store's own documentation says it is not chain state | Which kind a peer's pending data is: Rick's ruling, then the DRS lane |
+| `chain-store/table/alt_block_bodies` | cache | daemon | The bodies of `alt_blocks`, written with them. Fetching it again: nothing local rebuilds it. A peer supplies the block when a later block on that branch arrives and sync asks for the missing parent. Until then the daemon also lacks the blocks a past reorg demoted, so a switch back to them waits on a peer |  |
+| `chain-store/table/alt_blocks` | cache | daemon | A competing block a peer sent, kept until it wins or ages out, and the blocks a reorg demoted. The store's own documentation says it is not chain state; fork choice checks it against the chain at each arrival. Fetching it again: nothing local rebuilds it. A peer supplies the block when a later block on that branch arrives and sync asks for the missing parent. Until then the daemon also lacks the blocks a past reorg demoted, so a switch back to them waits on a peer |  |
 | `chain-store/table/archival_block_draws` | chain | daemon | The chain, or an index the block connect derives from it | |
 | `chain-store/table/archival_bond` | chain | daemon | The chain, or an index the block connect derives from it | |
 | `chain-store/table/archival_budget` | chain | daemon | The chain, or an index the block connect derives from it | |
 | `chain-store/table/archival_budget_accruing` | chain | daemon | The chain, or an index the block connect derives from it | |
-| `chain-store/table/archival_bundle_body` | unclassified | daemon | The bytes of a queued bundle. The store's own documentation says it is not chain state | Which kind a peer's pending data is: Rick's ruling, then the DRS lane |
-| `chain-store/table/archival_bundle_queue` | unclassified | daemon | A bundle a peer sent that passed the bundle rule against the tip, waiting for a block. The store's own documentation says it is not chain state | Which kind a peer's pending data is: Rick's ruling, then the DRS lane |
+| `chain-store/table/archival_bundle_body` | cache | daemon | The bytes of a queued bundle, and of the bundles recent blocks and alternative blocks name. Fetching it again: no peer sends it a second time, because a bundle is relayed only when first admitted. This daemon's block templates cannot carry it. It still lands if another producer that holds it puts it in a block, and this daemon then asks the sender for the body. If no block carries it inside its window, the block it answers for issues nothing |  |
+| `chain-store/table/archival_bundle_queue` | cache | daemon | A bundle a peer relayed, or this daemon's own producer filed, that passed the bundle rule against the tip and waits for a block. The store's own documentation says it is not chain state. Fetching it again: no peer sends it a second time, because a bundle is relayed only when first admitted. This daemon's block templates cannot carry it. It still lands if another producer that holds it puts it in a block, and this daemon then asks the sender for the body. If no block carries it inside its window, the block it answers for issues nothing |  |
 | `chain-store/table/archival_bundle_references` | chain | daemon | The chain, or an index the block connect derives from it | |
 | `chain-store/table/archival_drawable_digest` | chain | daemon | The chain, or an index the block connect derives from it | |
 | `chain-store/table/archival_issued_digest` | chain | daemon | The chain, or an index the block connect derives from it | |
@@ -140,7 +145,7 @@ store's own (`engine_local`).
 
 | Subject | Kind | Owner | Stamp, or why the chain cannot supply it and what its loss costs | Breach, and the lane that owns it |
 | --- | --- | --- | --- | --- |
-| `peerlist/address_file` | unclassified | daemon | Peer addresses learned from peers, written every thirty minutes and at stop. A file of another version is dropped whole, and the lists refill from the compiled seeds and from peers | Which kind data learned from peers is: Rick's ruling, then the DRS lane |
+| `peerlist/address_file` | record | daemon | Which peers this node has met, written every thirty minutes and at stop. No other party is the authority for that. A file of another version is dropped whole. Lost: the node starts from the compiled seeds until its lists refill, which narrows who it first meets; a network with no compiled seeds starts with no peers |  |
 
 ## Files no snapshot pins
 
@@ -152,15 +157,15 @@ its row here.
 | --- | --- | --- | --- | --- |
 | `file/wallet/keys` | secret | wallet | The sealed keys file: the seed and the network. It also holds the wallet's birthday hint | The birthday is a record kept in a second place (`engine-state/sync_state_block`). Wallet lane |
 | `file/wallet/curvetree` | view | wallet | The membership tree, built from public chain data, with the hash of each block it holds; reconciled by block hash and rebuilt when deleted. Its owned-output tables are a view under the wallet's keys |  |
-| `file/wallet/pstore` | unclassified | wallet | Shard bodies the staker keeps to serve, encrypted. Chain data held by choice, with no height or hash stamp | Which kind a serving store is; it moves to the staking service. Rick's ruling, then the staking service lane |
-| `file/wallet/tor` | unclassified | wallet | Tor's own state for the staker's serving: guard state and the vanguard set | Another program's state kept on its behalf; it moves to the staking service. Rick's ruling, then the staking service lane |
+| `file/wallet/pstore` | cache | wallet | Shard bodies the staker keeps to serve, encrypted, each checked against the persona scan's seal when it is filled. The owner is the wallet today and the staking service once the store moves. Fetching it again: the store is made empty at open and each owed shard is filled from the wallet's daemon, or through the daemon from a holder over Tor when the daemon has discarded it. Until a shard is back the persona answers its draw with nothing, which is a miss. An epoch with too few passes is missed and earns no reward share, and a run of missed epochs is slashed |  |
+| `file/wallet/tor` | foreign | tor | Run by the wallet for the staker's serving; it moves to the staking service. Tor's data directory, kept across sessions: its guard state and vanguards. Beside it is one file of ours, the vanguard set. Lost: Tor chooses new guards and a new vanguard set. Secrets of ours: none. The persona's onion key is derived from the seed, held in memory and handed to Tor on its control connection with the flag that stops Tor returning it; our code writes it nowhere and configures no onion directory. No test holds that today; the one ruled under STS-Q7 will hold it for the service |  |
 | `file/wallet/rpc-client-key` | secret | wallet | The wallet side's channel key, one per network, shared by the CLI, the wallet server and the graphical wallet |  |
 | `file/daemon/network-marker` | record | daemon | Which network this data directory was created for. Lost: nothing on disk says which network the directory was made for |  |
 | `file/daemon/rpc-channel-key` | secret | daemon | The daemon's channel key; its public bundle is derived from it |  |
 | `file/daemon/rpc-console-key` | secret | daemon | The console's channel key, kept only where the daemon runs as a service |  |
 | `file/daemon/rpc-enrollments` | record | daemon | Which client keys are enrolled, with what grants, when and by whom, and a mark the console key's reset leaves for the next start to log. The chain holds none of it. Lost: every client enrols again. It also holds the console key's fingerprint, which the key file holds too; the daemon brings the two into agreement at every start. That is one fact in two places inside one program, which rule 48 as worded does not reach |  |
 | `file/daemon/rpc-service-record` | record | daemon | Where a local client finds the daemon's channel: the bound address and the public bundle. Written at every start and removed at a clean stop. Lost: nothing, the next start writes it again |  |
-| `file/daemon/tor` | unclassified | daemon | Tor's own state: the directory cache and, for a persistent onion, guard state | Another program's state kept on its behalf. Rick's ruling, then the DRS lane |
+| `file/daemon/tor` | foreign | tor | Run by the daemon. Tor runs in a new directory each start; kept across starts are the public directory cache and, for a persistent onion, Tor's guard state with one file of ours beside it, the vanguard set. Lost: Tor downloads the directory again and chooses new guards. Secrets of ours: none. The onion key is made in memory each start, or read from the operator's own key file, and handed to Tor on its control connection; our code writes it nowhere and configures no onion directory. No test holds that today |  |
 | `file/tunnel/key` | secret | tunnel | The tunnel's channel key |  |
 
 ## Breaches that are not one block's
@@ -184,7 +189,9 @@ reads the subjects from the schema snapshots of rule
 `tables.snap` and each cell in its `properties.snap`. It fails when a
 subject has no row here or two, when a row names a subject no snapshot
 holds, when a kind is not one this rule defines, when a record has no
-loss statement, and when a breach names no lane. It asserts its subject
+loss statement, when a cache does not say what fetching it again costs,
+when a foreign store does not say whether a secret of ours is in it, and
+when a `mixed` or `unclassified` row names no lane. It asserts its subject
 (rule 47): a missing snapshot directory, a catalogue whose stated count
 is not its row count, or a tree below its floor is a failure, not an
 empty pass. Its self-test plants each of those and requires the failure.
