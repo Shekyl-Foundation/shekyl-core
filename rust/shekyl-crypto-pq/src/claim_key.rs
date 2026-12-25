@@ -86,8 +86,8 @@ impl ClaimAnchor {
 }
 
 /// A claim's two public keys, and the network they were derived for.
-/// Public data: the secret halves exist only inside
-/// [`account_claim_public_keys`] and are wiped there.
+/// Public data: the secret halves are wiped before
+/// [`account_claim_public_keys`] returns.
 #[derive(Clone, PartialEq, Eq)]
 pub struct ClaimPublicKeys {
     network: Network,
@@ -97,15 +97,17 @@ pub struct ClaimPublicKeys {
 
 impl std::fmt::Debug for ClaimPublicKeys {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let anchor: String = self
-            .anchor()
-            .as_bytes()
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect();
-        f.debug_struct("ClaimPublicKeys")
-            .field("anchor", &anchor)
-            .finish_non_exhaustive()
+        // Two-byte prefixes, as the crate's other public keys print them.
+        // The anchor is ClaimPublicKeys::anchor; formatting does not recompute it.
+        write!(
+            f,
+            "ClaimPublicKeys {{ network: {:?}, ml_dsa_65: {:02x}{:02x}.., slh_dsa: {:02x}{:02x}.. }}",
+            self.network,
+            self.ml_dsa_65[0],
+            self.ml_dsa_65[1],
+            self.slh_dsa[0],
+            self.slh_dsa[1],
+        )
     }
 }
 
@@ -140,7 +142,8 @@ impl ClaimPublicKeys {
 /// # Errors
 ///
 /// [`CryptoError::KeyGenerationFailed`] if an HKDF expand refuses its
-/// length: unreachable at 32 and 72 bytes, surfaced rather than unwrapped.
+/// length: unreachable at [`ML_DSA_65_XI_LEN`] and
+/// [`MSG_SIGN_IDENTITY_SEED_LEN`], surfaced rather than unwrapped.
 pub fn account_claim_public_keys(
     master_seed: &[u8; MASTER_SEED_BYTES],
     network: Network,
@@ -148,47 +151,78 @@ pub fn account_claim_public_keys(
     claim_public_keys_from_ikm(master_seed, network)
 }
 
-// The secret halves of both claim keys are generated and dropped inside
-// `claim_public_keys_from_ikm`; only the public halves leave it. Both crates'
-// private key types wipe themselves on drop (fips204 0.5.2 `types.rs:84`,
+// Both crates' private keys wipe on drop (fips204 0.5.2 `types.rs:84`,
 // whose polynomial fields `R` and `T` wipe too, `types.rs:110,117`; fips205
-// 0.5.0 `lib.rs:147` over `SlhPrivateKey`, `types.rs:108`). This bound
-// makes a version that drops the derive fail to build here, rather than
-// leave the halves in freed memory.
+// 0.5.0 `lib.rs:147` over `SlhPrivateKey`, `types.rs:108`). A version that
+// drops the derive fails to build here.
 const _: fn() = || {
     fn wiped_on_drop<T: zeroize::ZeroizeOnDrop>() {}
     wiped_on_drop::<ml_dsa_65::PrivateKey>();
     wiped_on_drop::<fips205::slh_dsa_sha2_192s::PrivateKey>();
 };
 
+/// HKDF-SHA-512 expand of `info` to `N` bytes, wiped on drop.
+///
+/// The two claim expands are [`ML_DSA_65_XI_LEN`] and
+/// [`MSG_SIGN_IDENTITY_SEED_LEN`]. HKDF-SHA-512 accepts both.
+fn expand<const N: usize>(
+    hk: &Hkdf<Sha512>,
+    info: &'static [u8],
+) -> Result<Zeroizing<[u8; N]>, CryptoError> {
+    let mut out = Zeroizing::new([0u8; N]);
+    hk.expand(info, out.as_mut()).map_err(|_| {
+        let label = std::str::from_utf8(info).expect("a claim-key info is ASCII");
+        CryptoError::KeyGenerationFailed(format!("HKDF expand of {N} bytes under {label}"))
+    })?;
+    Ok(out)
+}
+
+/// The ML-DSA-65 public key from `ξ` (`ml_dsa_65::KG::keygen_from_seed`).
+/// The secret half is wiped before this returns.
+fn ml_dsa_claim_public(
+    xi: &Zeroizing<[u8; ML_DSA_65_XI_LEN]>,
+) -> [u8; ML_DSA_65_PUBLIC_KEY_LENGTH] {
+    let (pk, sk) = ml_dsa_65::KG::keygen_from_seed(xi);
+    let bytes = pk.into_bytes();
+    drop(sk);
+    bytes
+}
+
+/// The SLH-DSA-SHA2-192s public key from the identity-seed expand
+/// ([`MSG_SIGN_IDENTITY_SEED_LEN`] bytes). The secret half is wiped
+/// before this returns.
+fn slh_claim_public(seed: &Zeroizing<[u8; MSG_SIGN_IDENTITY_SEED_LEN]>) -> [u8; SLH_192S_PK_LEN] {
+    let (pk, sk) = slh_identity_from_okm(seed);
+    let bytes = pk.into_bytes();
+    drop(sk);
+    bytes
+}
+
 /// The one derivation, over any input keying material: the account's
 /// master seed, or a multisig member's claim seed (§12.8).
+///
+/// Each seed and the secret half it produces are dropped before the other
+/// key is generated. The member slice passes its own 32-byte seed here;
+/// its public door takes that length, and this function stays private.
 fn claim_public_keys_from_ikm(
     ikm: &[u8],
     network: Network,
 ) -> Result<ClaimPublicKeys, CryptoError> {
     let hk = Hkdf::<Sha512>::new(Some(&salt_for(network)), ikm);
-
-    let mut xi = Zeroizing::new([0u8; ML_DSA_65_XI_LEN]);
-    hk.expand(CLAIM_KEY_ML_DSA_65_INFO, xi.as_mut())
-        .map_err(|_| {
-            CryptoError::KeyGenerationFailed("HKDF expand for the ML-DSA claim key".into())
-        })?;
-    // `_ml_sk` and `_slh_sk` wipe themselves when this function returns
-    // (the bound above `claim_public_keys_from_ikm`).
-    let (ml_pk, _ml_sk) = ml_dsa_65::KG::keygen_from_seed(&xi);
-
-    let mut slh_seed = Zeroizing::new([0u8; MSG_SIGN_IDENTITY_SEED_LEN]);
-    hk.expand(CLAIM_KEY_SLH_DSA_INFO, slh_seed.as_mut())
-        .map_err(|_| {
-            CryptoError::KeyGenerationFailed("HKDF expand for the SLH-DSA claim key".into())
-        })?;
-    let (slh_pk, _slh_sk) = slh_identity_from_okm(&slh_seed);
-
+    // The block is the seed's lifetime: `ξ` is wiped before the SLH expand.
+    let ml_dsa_65 = {
+        let xi: Zeroizing<[u8; ML_DSA_65_XI_LEN]> = expand(&hk, CLAIM_KEY_ML_DSA_65_INFO)?;
+        ml_dsa_claim_public(&xi)
+    };
+    let slh_dsa = {
+        let seed: Zeroizing<[u8; MSG_SIGN_IDENTITY_SEED_LEN]> =
+            expand(&hk, CLAIM_KEY_SLH_DSA_INFO)?;
+        slh_claim_public(&seed)
+    };
     Ok(ClaimPublicKeys {
         network,
-        ml_dsa_65: ml_pk.into_bytes(),
-        slh_dsa: slh_pk.into_bytes(),
+        ml_dsa_65,
+        slh_dsa,
     })
 }
 
@@ -229,15 +263,10 @@ mod tests {
         assert_ne!(a.ml_dsa_65(), b.ml_dsa_65());
         assert_ne!(a.slh_dsa(), b.slh_dsa());
 
-        let anchors: Vec<_> = [
-            Network::Mainnet,
-            Network::Testnet,
-            Network::Stagenet,
-            Network::Regtest,
-        ]
-        .into_iter()
-        .map(|net| account_claim_public_keys(&SEED, net).unwrap().anchor())
-        .collect();
+        let anchors: Vec<_> = Network::ALL
+            .into_iter()
+            .map(|net| account_claim_public_keys(&SEED, net).unwrap().anchor())
+            .collect();
         for (i, x) in anchors.iter().enumerate() {
             for y in &anchors[i + 1..] {
                 assert_ne!(x, y, "one seed's anchor must differ by network");
@@ -271,19 +300,17 @@ mod tests {
 
     #[test]
     fn the_ml_dsa_key_is_fips_204_keygen_from_xi_itself() {
-        // FIPS 204 Algorithm 6: the public key begins with ρ, the first 32
-        // bytes of SHAKE256(ξ ‖ k ‖ l) (k = 6, l = 5 for ML-DSA-65). A key
-        // made from a ChaCha20 stream of ξ would not.
-        use sha3::digest::{ExtendableOutput as _, Update as _, XofReader as _};
+        // `tests/acvp_ml_dsa_65.rs` holds `keygen_from_seed` to NIST. This
+        // holds the claim key to that function: the public bytes are
+        // `keygen_from_seed(ξ)` for the ξ this label expands. A ChaCha20
+        // stream of ξ would not match.
         let hk = Hkdf::<Sha512>::new(Some(&salt_for(Network::Mainnet)), &SEED);
         let mut xi = [0u8; ML_DSA_65_XI_LEN];
         hk.expand(CLAIM_KEY_ML_DSA_65_INFO, &mut xi).unwrap();
-        let mut h = sha3::Shake256::default();
-        h.update(&xi);
-        h.update(&[6, 5]);
-        let mut rho = [0u8; 32];
-        h.finalize_xof().read(&mut rho);
+        let (pk, sk) = ml_dsa_65::KG::keygen_from_seed(&xi);
+        let from_xi = pk.into_bytes();
+        drop(sk);
         let keys = account_claim_public_keys(&SEED, Network::Mainnet).unwrap();
-        assert_eq!(keys.ml_dsa_65()[..32], rho);
+        assert_eq!(keys.ml_dsa_65(), &from_xi);
     }
 }

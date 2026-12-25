@@ -33,13 +33,7 @@ struct Vector {
 }
 
 fn network(name: &str) -> Network {
-    match name {
-        "mainnet" => Network::Mainnet,
-        "testnet" => Network::Testnet,
-        "stagenet" => Network::Stagenet,
-        "regtest" => Network::Regtest,
-        other => panic!("unknown network {other}"),
-    }
+    Network::from_name(name).unwrap_or_else(|| panic!("unknown network {name}"))
 }
 
 #[test]
@@ -49,8 +43,10 @@ fn account_claim_keys_match_the_pinned_vectors() {
         !file.vectors.is_empty(),
         "the file pins no vector (rule 47)"
     );
+    let mut seen = Vec::with_capacity(file.vectors.len());
     for (n, v) in file.vectors.iter().enumerate() {
         let net = network(&v.network);
+        seen.push(net);
         let seed: [u8; MASTER_SEED_BYTES] = hex::decode(&v.master_seed_hex)
             .expect("hex")
             .try_into()
@@ -72,5 +68,8 @@ fn account_claim_keys_match_the_pinned_vectors() {
             v.anchor_hex,
             "vector {n}: anchor"
         );
+    }
+    for net in Network::ALL {
+        assert!(seen.contains(&net), "{net} has no claim-anchor vector");
     }
 }
