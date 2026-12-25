@@ -339,19 +339,23 @@ mod tests {
         derive_exit_keys(&SEED, NETWORK, slot).expect("a seed derives a slot's exit keys")
     }
 
-    /// A transaction with two outputs paying `to`, as a release carries
+    /// A transaction with one output for each of `amounts` paying `to`, as a release carries
     /// them: the KEM ciphertexts and the leaf entries in `extra`, the
     /// encrypted amounts and labels in the base.
-    fn transaction_paying(to: &ExitDestination, published: Published) -> Transaction {
+    fn transaction_paying(
+        to: &ExitDestination,
+        amounts: &[u64],
+        published: Published,
+    ) -> Transaction {
         let tx_key = shekyl_crypto_pq::TxKey::seeded([0x2du8; 32]);
-        let positions = tx_key.output_positions(AMOUNTS.len());
+        let positions = tx_key.output_positions(amounts.len());
         let mut outputs = Vec::new();
         let mut kems = Vec::new();
         let mut leaf_entries = Vec::new();
         let mut enc_amounts = Vec::new();
         let mut enc_labels = Vec::new();
         let mut commitments = Vec::new();
-        for (place, amount) in AMOUNTS.into_iter().enumerate() {
+        for (place, &amount) in amounts.iter().enumerate() {
             let constructed = construct_output(
                 positions
                     .at(u64::try_from(place).expect("a small index"))
@@ -404,7 +408,7 @@ mod tests {
     }
 
     fn candidates(published: Published) -> OutputCandidates {
-        let tx = transaction_paying(&exit_keys(SLOT).destination(), published);
+        let tx = transaction_paying(&exit_keys(SLOT).destination(), &AMOUNTS, published);
         OutputCandidates::of(
             tx.hash(),
             BlockHeight::from_raw(HEIGHT),
@@ -551,5 +555,63 @@ mod tests {
             Some(UnspendableReason::PqcLeafMismatch)
         );
         assert_eq!(found[1].details.unspendable, None);
+    }
+
+    // The key owner's longest recognising step and the open's exit-key
+    // derivation, for the figures the rustdoc of `RecognizeOutputs` and of
+    // `ExitKeySets::derive` state. Run on the floor device:
+    //
+    //   cargo test --release -p shekyl-engine-core --lib \
+    //       the_largest_recognising_step_on_this_machine -- --ignored --nocapture
+    //
+    // It asserts only that every output is found; the times are read.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    #[ignore = "a wall-clock measurement for the floor device, read by a person"]
+    async fn the_largest_recognising_step_on_this_machine() {
+        const ROUNDS: usize = 100;
+        /// The slots an open derives exit keys for in a wallet that has
+        /// bonded none: the probe window and the cursor.
+        const SLOTS_AT_OPEN: u32 = crate::engine::stake_engine::ARCHIVAL_PERSONA_PROBE_WINDOW + 1;
+
+        let started = std::time::Instant::now();
+        let derived = ExitKeySets::derive(&SEED, NETWORK, 0..SLOTS_AT_OPEN)
+            .expect("a seed derives exit keys");
+        let derive_ms = started.elapsed().as_millis();
+        assert!(derived.of(SLOTS_AT_OPEN - 1).is_ok());
+        println!("exit keys of {SLOTS_AT_OPEN} slots derived in {derive_ms}ms");
+
+        let amounts = [1_000_000u64; MAX_OUTPUT_CANDIDATES];
+        let tx = transaction_paying(
+            &exit_keys(SLOT).destination(),
+            &amounts,
+            Published::AsDerived,
+        );
+        let batch = OutputCandidates::of(
+            tx.hash(),
+            BlockHeight::from_raw(HEIGHT),
+            FIRST_OUTPUT_INDEX,
+            tx,
+        )
+        .expect("a full transaction is within the bound");
+        let owner = key_owner();
+        let mut micros = Vec::with_capacity(ROUNDS);
+        for _ in 0..ROUNDS {
+            let asked = batch.clone();
+            let started = std::time::Instant::now();
+            let found = owner
+                .recognize_outputs(KeySet::ExitSlot(SLOT), asked)
+                .await
+                .expect("the key owner reads the transaction");
+            micros.push(started.elapsed().as_micros());
+            assert_eq!(found.len(), MAX_OUTPUT_CANDIDATES);
+        }
+        micros.sort_unstable();
+        println!(
+            "recognising batch of {MAX_OUTPUT_CANDIDATES}: rounds={ROUNDS} min={}us median={}us p99={}us max={}us",
+            micros[0],
+            micros[ROUNDS / 2],
+            micros[ROUNDS * 99 / 100],
+            micros[ROUNDS - 1],
+        );
     }
 }
