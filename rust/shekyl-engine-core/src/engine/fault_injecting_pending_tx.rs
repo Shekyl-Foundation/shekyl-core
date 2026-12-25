@@ -120,6 +120,15 @@ impl<P: PendingTxEngine> Drop for FaultInjecting<P> {
 }
 
 impl<P: PendingTxEngine> PendingTxEngine for FaultInjecting<P> {
+    fn build_sweep(
+        &self,
+        source: shekyl_engine_state::KeySet,
+        to: super::pending::TxDestination,
+        priority: super::pending::FeePriority,
+    ) -> impl std::future::Future<Output = Result<PendingTx, SendError>> + Send {
+        self.inner.build_sweep(source, to, priority)
+    }
+
     fn build(
         &self,
         request: TxRequest,
@@ -229,6 +238,19 @@ mod tests {
 
     #[allow(clippy::manual_async_fn)]
     impl PendingTxEngine for DelegationStub {
+        fn build_sweep(
+            &self,
+            _source: shekyl_engine_state::KeySet,
+            _to: crate::engine::pending::TxDestination,
+            _priority: crate::engine::pending::FeePriority,
+        ) -> impl std::future::Future<Output = Result<PendingTx, SendError>> + Send {
+            async {
+                Err(SendError::BuildInvariant {
+                    reason: "the stub sweeps nothing",
+                })
+            }
+        }
+
         fn build(
             &self,
             _request: TxRequest,

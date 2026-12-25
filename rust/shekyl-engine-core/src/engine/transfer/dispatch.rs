@@ -30,6 +30,8 @@ pub(super) struct DispatchFacts {
     pub(super) tx_bytes: Vec<u8>,
     /// The inputs the bytes spend, as the build selected and signed them.
     pub(super) inputs: Vec<shekyl_engine_state::SendInputRef>,
+    /// The key set the inputs are owned under.
+    pub(super) signer: shekyl_engine_state::KeySet,
     pub(super) retained: shekyl_engine_state::TxSecretKey,
     /// The recipients the journal records. A group still carries its
     /// address; the journal stores it with the row.
@@ -87,6 +89,7 @@ where
             fee: realized_fee,
             tx_bytes,
             inputs,
+            signer,
             retained,
             recipients,
             reference_height,
@@ -102,6 +105,7 @@ where
                 fee: realized_fee,
                 recipients,
                 inputs,
+                signer,
                 tx_bytes,
                 reference: reference_height,
             })

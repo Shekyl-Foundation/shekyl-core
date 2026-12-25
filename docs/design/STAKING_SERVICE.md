@@ -956,7 +956,10 @@ its own status.
   the daemon's today (STS-F23).
 - The duplicate-key guard cited at `ledger_indexes.rs` is the Principal
   ledger's. The persona scan's step has none (unverified against its
-  scanner variant), and an exit-key scan does not exist yet (STS-F18).
+  scanner variant). The exit-key scan needs none of that kind: it reads
+  only a release's own transaction, known by its bond input, and holds
+  each output once, by its transaction and place and by its key image
+  (STS-F18).
 - "The reward pair, never the bond": true from the bond post on. Before
   it the funding is a persona coin and the hash is the service's to
   write (STS-F26). Ruled accepted on 2026-12-23 (§3).
@@ -1007,7 +1010,9 @@ admits a leaf at creation after checking only that it is a valid point,
 never against the output key. A release that kept the registered keys and
 published another leaf would return the bond to outputs the exit keys
 cannot spend; the wallet's scan marks such an output received and
-unspendable. The hash is `exit_outputs_hash` in `shekyl-crypto-pq`, one
+unspendable. An output whose leaf point is right and whose published
+record differs beside it is reported and stays spendable, because a
+spend signs for the leaf point (`REO-Q3`). The hash is `exit_outputs_hash` in `shekyl-crypto-pq`, one
 function over public bytes, bound to the chain's network id because the
 consensus crate holds that and never the network's name id. Its
 32-byte type, `ExitOutputsHash`, is `shekyl-types`', so that the bond

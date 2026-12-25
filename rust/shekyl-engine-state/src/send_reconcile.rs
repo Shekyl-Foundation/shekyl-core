@@ -33,7 +33,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use shekyl_types::BlockHeight;
 
-use crate::ledger_block::LedgerBlock;
+use crate::ledger_block::{KeySet, LedgerBlock};
 use crate::send_journal_block::{CoinsReturn, SendJournalBlock, SendState};
 
 /// What the ledger holds of one row's carried inputs.
@@ -63,6 +63,8 @@ struct Candidate {
     txid: [u8; 32],
     edge: RowEdge,
     gindexes: Vec<u64>,
+    /// The key set the inputs are owned under: the one list read for them.
+    signer: KeySet,
     dispatched_at: BlockHeight,
 }
 
@@ -115,42 +117,51 @@ fn candidates(send_journal: &SendJournalBlock) -> Vec<Candidate> {
                 txid: *txid,
                 edge,
                 gindexes: row.inputs.iter().map(|input| input.gindex).collect(),
+                signer: row.signer,
                 dispatched_at: row.dispatched_at_height,
             })
         })
         .collect()
 }
 
-/// `gindex → the txid that spent it`, for the carried inputs the
-/// candidates name. Key presence is "the input is in the ledger".
-fn input_evidence(
-    ledger: &LedgerBlock,
-    candidates: &[Candidate],
-) -> BTreeMap<u64, Option<[u8; 32]>> {
-    let wanted: BTreeSet<u64> = candidates
-        .iter()
-        .flat_map(|candidate| candidate.gindexes.iter().copied())
-        .collect();
+/// What the ledger holds of one carried input, named by the key set it
+/// is owned under and its global index.
+type Evidence = BTreeMap<(KeySet, u64), Option<[u8; 32]>>;
+
+/// `(key set, gindex) → the txid that spent it`, for the carried inputs
+/// the candidates name. Key presence is "the input is in the ledger".
+/// Each candidate's inputs are read from its own key set's list and from
+/// no other ([`LedgerBlock::outputs_of`]).
+fn input_evidence(ledger: &LedgerBlock, candidates: &[Candidate]) -> Evidence {
+    let mut wanted: BTreeMap<KeySet, BTreeSet<u64>> = BTreeMap::new();
+    for candidate in candidates {
+        wanted
+            .entry(candidate.signer)
+            .or_default()
+            .extend(candidate.gindexes.iter().copied());
+    }
     let mut evidence = BTreeMap::new();
-    for transfer in &ledger.transfers {
-        let gindex = transfer.global_output_index.to_raw();
-        if wanted.contains(&gindex) {
-            evidence.insert(
-                gindex,
-                transfer
-                    .spending_tx_hash
-                    .as_ref()
-                    .map(|hash| hash.to_bytes()),
-            );
+    for (signer, gindexes) in wanted {
+        for transfer in ledger.outputs_of(signer) {
+            let gindex = transfer.global_output_index.to_raw();
+            if gindexes.contains(&gindex) {
+                evidence.insert(
+                    (signer, gindex),
+                    transfer
+                        .spending_tx_hash
+                        .as_ref()
+                        .map(|hash| hash.to_bytes()),
+                );
+            }
         }
     }
     evidence
 }
 
-fn view_of(candidate: &Candidate, evidence: &BTreeMap<u64, Option<[u8; 32]>>) -> CarriedView {
+fn view_of(candidate: &Candidate, evidence: &Evidence) -> CarriedView {
     let mut any_present = false;
     for gindex in &candidate.gindexes {
-        let Some(held) = evidence.get(gindex) else {
+        let Some(held) = evidence.get(&(candidate.signer, *gindex)) else {
             continue;
         };
         any_present = true;

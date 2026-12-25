@@ -487,6 +487,7 @@ const END_RULE: SendEndRule = SendEndRule {
 
 fn send_row(state: SendState, reference: u64) -> SendRecord {
     SendRecord {
+        signer: crate::KeySet::Principal,
         dispatched_at_height: BlockHeight::from_raw(reference),
         reference_height: BlockHeight::from_raw(reference),
         fee: 700,

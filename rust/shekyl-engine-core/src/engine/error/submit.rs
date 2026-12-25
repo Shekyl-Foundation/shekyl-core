@@ -647,11 +647,19 @@ pub enum SignerFault {
     BulletproofParse,
     /// The OS random source failed while drawing the transaction key.
     Randomness,
+    /// The spend is signed under a staking slot's exit keys, and the key
+    /// owner holds none for that slot. They are derived when the wallet is
+    /// opened, so opening it again derives them.
+    ExitKeysNotHeld,
+    /// A key-set operation that does not serve the wallet's own keys was
+    /// asked for them. Signing serves every key set, so this does not
+    /// reach a signing; the conversion stays total.
+    KeySetNotServed,
 }
 
 impl SignerFault {
     /// Every wallet-side fault, in declaration order.
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 10] = [
         Self::Primitive,
         Self::HandleMismatch,
         Self::MissingKeyImage,
@@ -660,6 +668,8 @@ impl SignerFault {
         Self::Proof,
         Self::BulletproofParse,
         Self::Randomness,
+        Self::ExitKeysNotHeld,
+        Self::KeySetNotServed,
     ];
 
     /// The fault's wire keyword (`data.fault` on `-29119`).
@@ -674,6 +684,8 @@ impl SignerFault {
             Self::Proof => "proof",
             Self::BulletproofParse => "bulletproof-parse",
             Self::Randomness => "randomness",
+            Self::ExitKeysNotHeld => "exit-keys-not-held",
+            Self::KeySetNotServed => "key-set-not-served",
         }
     }
 }
@@ -745,6 +757,11 @@ impl From<KeyEngineError> for SignerError {
             // The OS random source failed drawing the transaction key;
             // nothing was built.
             KeyEngineError::Randomness(_) => SignerFault::Randomness,
+            KeyEngineError::ExitKeysNotHeld { slot } => {
+                tracing::debug!(slot, "the key owner holds no exit keys for the slot");
+                SignerFault::ExitKeysNotHeld
+            }
+            KeyEngineError::KeySetNotServed => SignerFault::KeySetNotServed,
         };
         Self::Internal { fault }
     }

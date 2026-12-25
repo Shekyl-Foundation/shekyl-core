@@ -58,6 +58,7 @@
 
 mod body_store;
 mod claim;
+mod exit_drain;
 mod outcomes;
 mod release;
 mod serving;
@@ -499,6 +500,11 @@ where
             engine: Weak::clone(&engine),
             state: Arc::default(),
         }),
+        // After the exit leg: a release pays the exit keys, and this moves
+        // what the exit-key scan found there to the wallet's own address.
+        Box::new(exit_drain::ExitDrainLeg {
+            engine: Weak::clone(&engine),
+        }),
         // Last: its passes run on its own runner task, so its place in the
         // order costs the legs before it nothing.
         Box::new(BodyStoreLeg::new(engine, shard_alarms.clone())),
@@ -534,6 +540,23 @@ where
             state: Arc::default(),
         }),
     ]
+}
+
+/// The drain leg, as [`production_legs`] builds it, for a walk that fires
+/// it itself.
+#[cfg(test)]
+pub(crate) fn exit_drain_leg<S, D, E, R, P>(
+    engine: WeakEngine<S, D, LedgerHandle, E, R, P, WalletFile>,
+) -> Box<dyn CadenceLeg>
+where
+    S: EngineSignerKind + Send + Sync + 'static,
+    D: DaemonEngine,
+    E: EconomicsEngine,
+    R: RefreshEngine,
+    P: PendingTxEngine,
+    Engine<S, D, LedgerHandle, E, R, P, WalletFile>: Send + Sync + 'static,
+{
+    Box::new(exit_drain::ExitDrainLeg { engine })
 }
 
 /// Convenience for production spawns: the default fixed-rate poll.

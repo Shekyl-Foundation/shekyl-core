@@ -28,7 +28,7 @@ pub(crate) mod ledger_ops {
         balance::BalanceSummary,
         ledger_ext::LedgerIndexesExt,
         output::*,
-        scan::{RecoveredWalletOutput, Timelocked},
+        scan::{LeafPublication, RecoveredWalletOutput, Timelocked},
     };
     use shekyl_engine_state::{InFlightSpendLocks, LedgerBlock, LedgerIndexes, SendJournalBlock};
     use shekyl_units::AtomicUnits;
@@ -114,7 +114,7 @@ pub(crate) mod ledger_ops {
             enc_amount: [0u8; 8],
             amount_tag: 0,
             label_plaintext: shekyl_crypto_pq::label::sentinel_plaintext(),
-            unspendable: None,
+            leaf: LeafPublication::Matches,
         }
     }
 
@@ -457,7 +457,7 @@ mod ledger_proptest {
     use crate::{
         ledger_ext::LedgerIndexesExt,
         output::*,
-        scan::{RecoveredWalletOutput, Timelocked},
+        scan::{LeafPublication, RecoveredWalletOutput, Timelocked},
     };
     use shekyl_engine_state::{LedgerBlock, LedgerIndexes};
     use shekyl_units::AtomicUnits;
@@ -520,7 +520,7 @@ mod ledger_proptest {
             enc_amount: [0u8; 8],
             amount_tag: 0,
             label_plaintext: shekyl_crypto_pq::label::sentinel_plaintext(),
-            unspendable: None,
+            leaf: LeafPublication::Matches,
         }
     }
 
@@ -643,7 +643,7 @@ mod sync_bookkeeping {
         balance::BalanceSummary,
         ledger_ext::LedgerIndexesExt,
         output::*,
-        scan::{RecoveredWalletOutput, Timelocked},
+        scan::{LeafPublication, RecoveredWalletOutput, Timelocked},
     };
     use shekyl_engine_state::{LedgerBlock, LedgerIndexes, SendJournalBlock};
     use shekyl_units::AtomicUnits;
@@ -715,7 +715,7 @@ mod sync_bookkeeping {
             enc_amount: [0u8; 8],
             amount_tag: 0,
             label_plaintext: shekyl_crypto_pq::label::sentinel_plaintext(),
-            unspendable: None,
+            leaf: LeafPublication::Matches,
         }
     }
 

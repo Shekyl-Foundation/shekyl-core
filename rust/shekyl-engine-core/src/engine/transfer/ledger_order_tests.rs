@@ -33,7 +33,7 @@ async fn a_wipe_that_came_and_went_since_the_read_refuses_the_reservation() {
     let fees = ValidatedFeeEstimates::try_new(test_fee_estimates()).expect("well-formed");
     let read_at = pending.wait_out_wipe().await.expect("no wipe is under way");
     let view = ledger
-        .spend_view(gate.clone())
+        .spend_view(shekyl_engine_state::KeySet::Principal, gate.clone())
         .await
         .expect("the owner runs")
         .expect("the fixture is synced");
@@ -41,6 +41,7 @@ async fn a_wipe_that_came_and_went_since_the_read_refuses_the_reservation() {
 
     let refused = pending.build_select_sync(
         &standard_request(7_000),
+        false,
         fees,
         &gate,
         &view,
@@ -60,6 +61,7 @@ async fn a_wipe_that_came_and_went_since_the_read_refuses_the_reservation() {
     assert_ne!(now, read_at, "the wipe moved the epoch");
     let selected = pending.build_select_sync(
         &standard_request(7_000),
+        false,
         fees,
         &gate,
         &view,

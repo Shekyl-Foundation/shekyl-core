@@ -671,6 +671,7 @@ async fn production_legs_are_registered_and_invoked_each_tick() {
         "pending-outcomes",
         "epoch-claim",
         "stopped-release",
+        "exit-drain",
         "body-store",
     ] {
         assert!(
@@ -680,7 +681,7 @@ async fn production_legs_are_registered_and_invoked_each_tick() {
     }
     // Fire order is the §3 retire-before-assemble registration order.
     assert_eq!(
-        fired[..7],
+        fired[..8],
         [
             ("sync", 1),
             ("submit-lifecycle", 1),
@@ -688,6 +689,7 @@ async fn production_legs_are_registered_and_invoked_each_tick() {
             ("pending-outcomes", 1),
             ("epoch-claim", 1),
             ("stopped-release", 1),
+            ("exit-drain", 1),
             ("body-store", 1)
         ],
         "registration order must be preserved per tick"

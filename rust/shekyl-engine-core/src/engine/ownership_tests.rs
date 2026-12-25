@@ -1062,6 +1062,7 @@ async fn a_kill_between_accept_and_refresh_sweeps_nothing_the_held_send_needs() 
         state.ledger.send_journal.rows.insert(
             [0x8a; 32],
             shekyl_engine_state::SendRecord {
+                signer: shekyl_engine_state::KeySet::Principal,
                 dispatched_at_height: BlockHeight::from_raw(END - 1),
                 reference_height: BlockHeight::from_raw(END - 1),
                 fee: 1,

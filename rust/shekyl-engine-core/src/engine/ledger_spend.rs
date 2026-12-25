@@ -23,13 +23,13 @@
 //! of a send leave only after the save that records them is on disk, and a
 //! verdict's edit is saved with the verdict.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use kameo::message::{Context, Message};
 use shekyl_curve_tree::AssembleInput;
 use shekyl_engine_state::{
-    DispatchHeights, JournalRecipient, OutputState, SendInputRef, SpendHorizon, TransferDetails,
-    TxSecretKey, WalletLedger,
+    DispatchHeights, JournalRecipient, KeySet, OutputState, SendInputRef, SpendHorizon,
+    TransferDetails, TxSecretKey, WalletLedger,
 };
 use shekyl_types::{BlockHash, BlockHeight, GlobalOutputIndex};
 use shekyl_units::AtomicUnits;
@@ -93,19 +93,24 @@ pub(crate) struct SpendView {
     pub(crate) snapshot: LedgerSnapshot,
     /// The outputs the build counts, in ledger order.
     pub(crate) outputs: Vec<SpendFact>,
+    /// The key set whose outputs these are. Every later question about
+    /// the build's inputs names it, so each is answered from that set's
+    /// list and from no other.
+    pub(crate) source: KeySet,
 }
 
 impl SpendView {
     /// Classify `wallet` at its own tip. `None` when nothing has been
     /// scanned: there is no horizon to spend at.
-    fn at_tip(wallet: &WalletLedger, gate: &TreeSpendGate) -> Option<Self> {
+    fn at_tip(wallet: &WalletLedger, source: KeySet, gate: &TreeSpendGate) -> Option<Self> {
         let snapshot = LedgerSnapshot::from_ledger(&wallet.ledger);
         let tip = snapshot.synced_height?;
         let horizon = SpendHorizon::at_tip(tip);
         Some(Self {
             horizon,
             snapshot,
-            outputs: spend_facts_of(wallet, horizon, gate),
+            outputs: spend_facts_of(wallet, source, horizon, gate),
+            source,
         })
     }
 }
@@ -147,6 +152,8 @@ pub(crate) struct DispatchEntry {
     pub(crate) recipients: Vec<JournalRecipient>,
     /// The inputs the bytes spend, as the build selected and signed them.
     pub(crate) inputs: Vec<SendInputRef>,
+    /// The key set the inputs are owned under.
+    pub(crate) signer: KeySet,
     /// Signed transaction bytes about to leave.
     pub(crate) tx_bytes: Vec<u8>,
     /// The height of the reference block the bytes' proof is anchored to.
@@ -155,19 +162,19 @@ pub(crate) struct DispatchEntry {
 
 // ── Pure reads, one place each ─────────────────────────────────────────
 
-/// Classify `wallet`'s outputs at `horizon` with `gate` applied to the
-/// spendable ones: the one classifier ([`TransferDetails::state`], A17),
-/// the same predicate the balance applies.
+/// Classify the outputs `source` owns at `horizon` with `gate` applied to
+/// the spendable ones: the one classifier ([`TransferDetails::state`],
+/// A17), the same predicate the balance applies.
 pub(crate) fn spend_facts_of(
     wallet: &WalletLedger,
+    source: KeySet,
     horizon: SpendHorizon,
     gate: &TreeSpendGate,
 ) -> Vec<SpendFact> {
     let locks = wallet.spend_locks();
     wallet
         .ledger
-        .transfers()
-        .iter()
+        .outputs_of(source)
         .filter_map(|td| {
             let class = match td.state(horizon, &locks) {
                 OutputState::Spendable if gate.serves(horizon, td) => SpendClass::Ready,
@@ -188,15 +195,16 @@ pub(crate) fn spend_facts_of(
         .collect()
 }
 
-/// The transfers `wanted` names, by global index. One pass over the ledger.
+/// The outputs of `source` that `wanted` names, by global index. One pass
+/// over that key set's list.
 fn transfers_by_gindex<'a>(
     wallet: &'a WalletLedger,
+    source: KeySet,
     wanted: &HashSet<GlobalOutputIndex>,
 ) -> HashMap<GlobalOutputIndex, &'a TransferDetails> {
     wallet
         .ledger
-        .transfers()
-        .iter()
+        .outputs_of(source)
         .filter(|td| wanted.contains(&td.global_output_index))
         .map(|td| (td.global_output_index, td))
         .collect()
@@ -209,6 +217,7 @@ fn transfers_by_gindex<'a>(
 /// membership path.
 fn hold_inputs_of(
     wallet: &WalletLedger,
+    source: KeySet,
     picks: &[(GlobalOutputIndex, AtomicUnits)],
     horizon: SpendHorizon,
     gate: &TreeSpendGate,
@@ -220,7 +229,7 @@ fn hold_inputs_of(
         });
     }
     let locks = wallet.spend_locks();
-    let found = transfers_by_gindex(wallet, &picks.iter().map(|(g, _)| *g).collect());
+    let found = transfers_by_gindex(wallet, source, &picks.iter().map(|(g, _)| *g).collect());
     picks
         .iter()
         .map(|(gindex, amount)| {
@@ -243,8 +252,12 @@ fn hold_inputs_of(
 /// The re-check at a build's commit: each input is still the output its
 /// path was assembled for (all three of its identity), and none was spent
 /// elsewhere while the proof was made.
-fn inputs_unspent_of(wallet: &WalletLedger, inputs: &[AssembleInput]) -> Result<(), SendError> {
-    let found = transfers_by_gindex(wallet, &inputs.iter().map(|i| i.gindex).collect());
+fn inputs_unspent_of(
+    wallet: &WalletLedger,
+    source: KeySet,
+    inputs: &[AssembleInput],
+) -> Result<(), SendError> {
+    let found = transfers_by_gindex(wallet, source, &inputs.iter().map(|i| i.gindex).collect());
     for asked in inputs {
         let td = found.get(&asked.gindex).ok_or(SendError::BuildInvariant {
             reason: "a selected input left the ledger before commit",
@@ -269,23 +282,27 @@ impl LedgerHandle {
     /// The outputs a build counts, classified at the owner's tip, with that
     /// tip and the reorg window, in one step. `None` when nothing has been
     /// scanned. `gate` is the tree's readiness, read before this question
-    /// ([`LedgerHandle::balance_read`] gives why that order).
+    /// ([`LedgerHandle::balance_read`] gives why that order). `source` is
+    /// the key set whose outputs the build spends.
     pub(crate) async fn spend_view(
         &self,
+        source: KeySet,
         gate: TreeSpendGate,
     ) -> Result<Option<SpendView>, LedgerStopped> {
-        self.ask(ReadSpendView { gate }).await
+        self.ask(ReadSpendView { source, gate }).await
     }
 
     /// Re-check the inputs a build reserved, and answer their identities.
     pub(crate) async fn hold_inputs(
         &self,
+        source: KeySet,
         picks: Vec<(GlobalOutputIndex, AtomicUnits)>,
         horizon: SpendHorizon,
         gate: TreeSpendGate,
         tip: BlockHash,
     ) -> Result<Result<Vec<AssembleInput>, SendError>, LedgerStopped> {
         self.ask(HoldInputs {
+            source,
             picks,
             horizon,
             gate,
@@ -297,18 +314,20 @@ impl LedgerHandle {
     /// Re-check a build's inputs at its commit.
     pub(crate) async fn inputs_unspent(
         &self,
+        source: KeySet,
         inputs: Vec<AssembleInput>,
     ) -> Result<Result<(), SendError>, LedgerStopped> {
-        self.ask(InputsUnspent { inputs }).await
+        self.ask(InputsUnspent { source, inputs }).await
     }
 
     /// Each input's facts for its signing context, matched by identity
     /// ([`spend_input_of`]).
     pub(crate) async fn spend_inputs(
         &self,
+        source: KeySet,
         inputs: Vec<AssembleInput>,
     ) -> Result<Result<Vec<SpendInput>, SendError>, LedgerStopped> {
-        self.ask(SpendInputs { inputs }).await
+        self.ask(SpendInputs { source, inputs }).await
     }
 
     /// Record a send about to leave and save it; the bytes the answer
@@ -366,6 +385,15 @@ impl LedgerHandle {
         self.ask(UnheldSendOf { txid }).await
     }
 
+    /// The staking slots whose exit keys hold an output a build can spend
+    /// at the tip, by the one classifier ([`TransferDetails::state`]): what
+    /// the drain from the exit keys can move now. An output not yet
+    /// mature, or held by a drain in flight, is not counted, so a look
+    /// while one waits builds nothing.
+    pub(crate) async fn exit_slots_holding(&self) -> Result<BTreeSet<u32>, LedgerStopped> {
+        self.ask(ExitSlotsHolding).await
+    }
+
     /// The journal's half of every held send.
     pub(crate) async fn held_rows(&self) -> Result<Vec<HeldRow>, LedgerStopped> {
         self.ask(HeldRows).await
@@ -385,6 +413,7 @@ impl LedgerHandle {
 
 /// [`LedgerHandle::spend_view`].
 pub(crate) struct ReadSpendView {
+    source: KeySet,
     gate: TreeSpendGate,
 }
 
@@ -396,12 +425,13 @@ impl Message<ReadSpendView> for LedgerActor {
         msg: ReadSpendView,
         _: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
-        Ok(SpendView::at_tip(&self.state.ledger, &msg.gate))
+        Ok(SpendView::at_tip(&self.state.ledger, msg.source, &msg.gate))
     }
 }
 
 /// [`LedgerHandle::hold_inputs`].
 pub(crate) struct HoldInputs {
+    source: KeySet,
     picks: Vec<(GlobalOutputIndex, AtomicUnits)>,
     horizon: SpendHorizon,
     gate: TreeSpendGate,
@@ -414,6 +444,7 @@ impl Message<HoldInputs> for LedgerActor {
     async fn handle(&mut self, msg: HoldInputs, _: &mut Context<Self, Self::Reply>) -> Self::Reply {
         Ok(hold_inputs_of(
             &self.state.ledger,
+            msg.source,
             &msg.picks,
             msg.horizon,
             &msg.gate,
@@ -424,6 +455,7 @@ impl Message<HoldInputs> for LedgerActor {
 
 /// [`LedgerHandle::inputs_unspent`].
 pub(crate) struct InputsUnspent {
+    source: KeySet,
     inputs: Vec<AssembleInput>,
 }
 
@@ -435,12 +467,17 @@ impl Message<InputsUnspent> for LedgerActor {
         msg: InputsUnspent,
         _: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
-        Ok(inputs_unspent_of(&self.state.ledger, &msg.inputs))
+        Ok(inputs_unspent_of(
+            &self.state.ledger,
+            msg.source,
+            &msg.inputs,
+        ))
     }
 }
 
 /// [`LedgerHandle::spend_inputs`].
 pub(crate) struct SpendInputs {
+    source: KeySet,
     inputs: Vec<AssembleInput>,
 }
 
@@ -452,11 +489,11 @@ impl Message<SpendInputs> for LedgerActor {
         msg: SpendInputs,
         _: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
-        let transfers = self.state.ledger.ledger.transfers();
+        let ledger = &self.state.ledger.ledger;
         Ok(msg
             .inputs
             .iter()
-            .map(|asked| spend_input_of(transfers, asked))
+            .map(|asked| spend_input_of(ledger, msg.source, asked))
             .collect())
     }
 }
@@ -489,6 +526,7 @@ impl Message<RecordDispatch> for LedgerActor {
             fee,
             recipients,
             inputs,
+            signer,
             tx_bytes,
             reference,
         } = msg.entry;
@@ -501,6 +539,7 @@ impl Message<RecordDispatch> for LedgerActor {
                 fee,
                 recipients,
                 inputs,
+                signer,
                 tx_bytes,
                 heights: DispatchHeights {
                     dispatched_at,
@@ -643,9 +682,42 @@ impl Message<UnheldSendOf> for LedgerActor {
         let wallet = &self.state.ledger;
         Ok(match wallet.send_journal.rows.get(&msg.txid.to_bytes()) {
             None => UnheldSend::Unknown,
-            Some(row) => unheld_standing(row.state, carried_inputs(row, &wallet.ledger.transfers)),
+            Some(row) => unheld_standing(row.state, carried_inputs(row, &wallet.ledger)),
         })
     }
+}
+
+/// [`LedgerHandle::exit_slots_holding`].
+pub(crate) struct ExitSlotsHolding;
+
+impl Message<ExitSlotsHolding> for LedgerActor {
+    type Reply = Answer<BTreeSet<u32>>;
+
+    async fn handle(
+        &mut self,
+        _: ExitSlotsHolding,
+        _: &mut Context<Self, Self::Reply>,
+    ) -> Self::Reply {
+        Ok(exit_slots_holding_of(&self.state.ledger))
+    }
+}
+
+/// The slots whose exit keys hold an output that can be spent at the
+/// wallet's tip: not spent, not locked by a send in flight, past its
+/// maturity. A wallet that has scanned nothing holds nothing to spend.
+fn exit_slots_holding_of(wallet: &WalletLedger) -> BTreeSet<u32> {
+    let Some(tip) = wallet.ledger.height() else {
+        return BTreeSet::new();
+    };
+    let horizon = SpendHorizon::at_tip(tip);
+    let locks = wallet.spend_locks();
+    wallet
+        .ledger
+        .exit_transfers()
+        .iter()
+        .filter(|held| held.details.state(horizon, &locks) == OutputState::Spendable)
+        .map(|held| held.slot)
+        .collect()
 }
 
 /// [`LedgerHandle::held_rows`].

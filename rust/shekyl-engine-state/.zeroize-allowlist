@@ -259,7 +259,7 @@ rust/shekyl-engine-state/src/send_journal_block.rs|pub rows: BTreeMap<[u8; 32], 
 # left for the daemon: the bytes the network relays and the chain records,
 # public by construction. It carries no secret (the per-tx secret is
 # `tx_meta.tx_keys`, which stays wrapped), so it is not wiped on drop.
-rust/shekyl-engine-state/src/send_journal_block.rs|pub tx_bytes: Option<Vec<u8>>
+rust/shekyl-engine-state/src/send_record.rs|pub tx_bytes: Option<Vec<u8>>
 
 # ── send_reconcile.rs ─────────────────────────────────────────────────
 #

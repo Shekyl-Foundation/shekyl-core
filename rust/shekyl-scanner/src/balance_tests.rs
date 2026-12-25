@@ -67,10 +67,13 @@ fn send(journal: &mut SendJournalBlock, txid: u8, inputs: &[(u64, u64)], paid: u
             amount: paid,
             rid: None,
         }],
-        inputs
-            .iter()
-            .map(|&(gindex, amount)| SendInputRef { gindex, amount })
-            .collect(),
+        shekyl_engine_state::SentInputs {
+            signer: shekyl_engine_state::KeySet::Principal,
+            refs: inputs
+                .iter()
+                .map(|&(gindex, amount)| SendInputRef { gindex, amount })
+                .collect(),
+        },
         vec![0xAA],
     );
     assert!(journal.stamp_lock_baseline(&[txid; 32], TIP - 1));
@@ -273,13 +276,16 @@ fn build(outputs: &[GenOutput], sends: &[GenSend]) -> (Vec<TransferDetails>, Sen
                 amount: paid,
                 rid: None,
             }],
-            inputs
-                .iter()
-                .map(|&i| SendInputRef {
-                    gindex: rows[i].global_output_index.to_raw(),
-                    amount: rows[i].amount().to_raw(),
-                })
-                .collect(),
+            shekyl_engine_state::SentInputs {
+                signer: shekyl_engine_state::KeySet::Principal,
+                refs: inputs
+                    .iter()
+                    .map(|&i| SendInputRef {
+                        gindex: rows[i].global_output_index.to_raw(),
+                        amount: rows[i].amount().to_raw(),
+                    })
+                    .collect(),
+            },
             vec![0xAA],
         );
         if gen.baseline {
