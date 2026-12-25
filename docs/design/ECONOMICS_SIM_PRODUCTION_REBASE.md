@@ -3245,8 +3245,9 @@ stuffing attack on both arms (32 folds), and the full set runs on demand
 **The reach.** `--esr10` reads `--stage2`'s production fields and the
 Priority factor, less the four archival fields only `--stage2`'s archival
 sections read (the settlement epoch, the claim age, the failure window's
-`m` and `n`): measured on the 15/80/5 cell over every scenario, they move
-no `--esr10` line, so an override on one is refused. The reader test's
+`m` and `n`) and the bond floor, which no `--esr10` line prices since the
+market's coverage is derived: measured on the 15/80/5 cell over every
+scenario, they move no `--esr10` line, so an override on one is refused. The reader test's
 probe is that cell on the baseline, the stuffing attack, boom-bust and the
 late-chain tail: the release multiplier's ceiling, the burn cap, the surge
 factor and the tail subsidy move the report only in scenarios outside the
