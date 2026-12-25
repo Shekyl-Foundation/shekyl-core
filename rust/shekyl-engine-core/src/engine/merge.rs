@@ -456,20 +456,24 @@ pub(crate) fn merge_scan_result(
             );
         }
     }
-    // A sighting's height is a chain fact (rule 148): every row whose block
-    // this scan read again is read again here, and stays only where the scan
-    // sighted its slot at that height; a row above the scan, not yet checked
-    // on this chain, gives way to the scan's lower sighting of its slot. That
-    // is the replay after a rescan, which keeps the rows through its reset
-    // and has no fork to drop them at.
-    let reread = state.ledger.staking.reread_sightings_in(
-        &scanned,
-        &super::bond_watch::first_sighting_per_slot(&bond_sightings),
-    );
-    if !reread.is_empty() {
+    // The scan writes the height it found (rule 148). A row it read stays
+    // only where it sighted the post; a row it has not reached takes a
+    // lower sighting. The insert below does not rewrite.
+    let sighted = super::bond_watch::first_sighting_per_slot(&bond_sightings);
+    let update = state
+        .ledger
+        .staking
+        .apply_scan_sightings(&scanned, &sighted);
+    if !update.removed.is_empty() {
         tracing::info!(
-            dropped = reread.len(),
-            "bond watch: sighting rows the scan read again and did not find dropped at merge"
+            removed = update.removed.len(),
+            "bond watch: sighting rows the scan read and did not find"
+        );
+    }
+    if !update.rewritten.is_empty() {
+        tracing::info!(
+            rewritten = update.rewritten.len(),
+            "bond watch: sighting rows rewritten to the height the scan found"
         );
     }
     let newly_adopted =
