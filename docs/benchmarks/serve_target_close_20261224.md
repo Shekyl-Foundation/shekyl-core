@@ -265,7 +265,7 @@ bounded by the sender's buffer.
    requester the end of the body; reading on after the end does not
    help (`wait`); keeping the stream open until the acknowledgements are
    read does (`hold`). It is measured on Linux and not on macOS, where
-   no loss was seen; a requester on Linux is enough to need the rule. `REQUESTER_PROGRESS.md` §3.10 (`RQP-10`) proposes
+   no loss was seen; a requester on Linux is enough to need the rule. `REQUESTER_PROGRESS.md` §3.10 (`RQP-10`, RULED 2026-12-25) is
    the rule: the holder ends the stream only after it has read every
    acknowledgement the response owes. The same rows say that a client
    that acknowledges, against a holder that does not wait for it, loses

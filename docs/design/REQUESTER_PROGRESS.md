@@ -1,10 +1,11 @@
 # Requester progress: the fetch client acknowledges what it reads
 
 **Status:** OPEN, Round 0 (rule 126). Rick opened the round and gave
-its frame on 2026-12-24 (§0.2), and ruled its five questions on
-2026-12-25 (§6): `RQP-1`, `RQP-7` and `RQP-8` are RULED by them, the
-64 KiB step of `RQP-2` is an Assumption the pre-flight confirms, and the
-other proposals stay PROPOSED. The round aims for alpha.14, gated on the
+its frame on 2026-12-24 (§0.2), ruled its five questions on 2026-12-25
+(§6), and ruled `RQP-10` the same day on the pull request: `RQP-1`,
+`RQP-7`, `RQP-8` and `RQP-10` are RULED, the 64 KiB step of `RQP-2` is an
+Assumption the pre-flight confirms, and the other proposals stay
+PROPOSED. The round aims for alpha.14, gated on the
 pre-flight, which is authorized (§8). Nothing is built. One part is
 measured, the end of a response (§2, §3.10).
 
@@ -83,7 +84,7 @@ mechanism, so a holder cannot tell which it is answering.
 | `RQP-7` — RULED (`RQP-Q1`) | No negotiation. The route's contract changes on one release for every node | §3.7 |
 | `RQP-8` — RULED (`RQP-Q5`) | The endpoint's send-buffer rule stops carrying the stall rule; the 64 KiB send buffer stays | §3.8 |
 | `RQP-9` — PROPOSED | On Windows, this is what stops slow requesters being cut; Windows serves meanwhile | §3.9 |
-| `RQP-10` — PROPOSED | The holder ends the stream only after it has read every acknowledgement the response owes, and the client sends nothing after the last | §3.10 |
+| `RQP-10` — RULED (Rick, 2026-12-25) | The holder ends the stream only after it has read every acknowledgement the response owes, and the client sends nothing after the last | §3.10 |
 
 ---
 
@@ -351,7 +352,9 @@ reader has to take the whole response to hold one that long.
   another by how far it sends ahead or by when it cuts.
 - **Logging (invariant 5).** Nothing about acknowledgements is logged:
   not their count, not their timing, not that a connection was ended for
-  one. The endpoint's counters gain nothing for each request.
+  one. The endpoint keeps one aggregate count of the connections its
+  stall rule has ended (Rick, 2026-12-25), as it counts responses
+  served, and nothing for each request.
 
 One thing does become visible that was not: a holder now sees, a step at
 a time, how fast a requester reads. It could already estimate that from
@@ -406,7 +409,7 @@ can be written for Windows as it is for the Unix socket. `SH-14`, who
 may connect to the Windows serve port, is separate
 (`SERVE_TARGET_SOCKET.md` §4.2).
 
-### 3.10 `RQP-10` — PROPOSED: the holder ends the stream after the last acknowledgement
+### 3.10 `RQP-10` — RULED (Rick, 2026-12-25): the holder ends the stream after the last acknowledgement
 
 A response of `n` whole steps owes `n` acknowledgements. The client
 sends exactly those, as it reads, and nothing after the last: a part
@@ -426,11 +429,10 @@ it still held. With 262,144 bytes unread the requester got about
 915,000 of 1,048,576, in 10 requests of 10. Reading on at the holder
 after the end did not help. Keeping the stream open until the holder had
 read the byte saved every body, 10 of 10, over TCP and over the Unix
-socket. A late or extra byte the holder has not read when it ends the
-stream is the drain's job (`SERVE_TARGET_SOCKET.md` §5.3): it reads it,
-so the holder's close does not reset the service's Tor, and with the
-2 s drain every body arrived whole on both transports (the record's
-rows with bytes unread before the close).
+socket. A byte the holder has not read when it closes is the drain's
+job (`SERVE_TARGET_SOCKET.md` §5.3). A byte a client sends after the
+stream has ended costs that client the end of its own response, and
+nothing at the holder changes that.
 
 **What it bounds.** Nothing new. After the body is written, the slot is
 held by §3.4's one clock. An owed acknowledgement that does not arrive
@@ -508,8 +510,10 @@ All five ruled by Rick on 2026-12-25, in session.
   form: one fixed byte for each step (proposed), or a cumulative count
   in a fixed-width field.
 - **`RQP-Q3` — RULED: aim for alpha.14, gated on the pre-flight.** The
-  pre-flight is authorized, and its first item is the alpha.13 record of
-  the Windows host's persona (§8 item 1). If this misses alpha.14, the
+  pre-flight is authorized, and its first item is a slow fetch from a
+  Windows holder through real Tor (§8 item 1), which replaced the
+  alpha.13 record of the Windows host's persona when that record held
+  nothing (Rick, 2026-12-25). If this misses alpha.14, the
   release notes carry the limit: a Windows serving host cuts a requester
   slower than about 70,000 bytes a second (§3.9). The change is small in code: the
   client's body reader, the endpoint's write loop, and their tests. It
@@ -549,9 +553,16 @@ All five ruled by Rick on 2026-12-25, in session.
 Each item is run and recorded before the first production commit
 (rule 126). Whether the round makes alpha.14 is gated on it (`RQP-Q3`).
 
-1. **The alpha.13 record.** Fetches and challenges against the Windows
-   host's persona on the alpha.13 testnet: how many were cut, and at
-   what pace.
+1. **A slow fetch from a Windows holder.** A fetch throttled to about
+   5,000 bytes a second, through real Tor, against a Windows holder: is
+   it cut, and when. This replaces the alpha.13 record, which has
+   nothing to give (Rick, 2026-12-25): no host logged a fetch or a
+   challenge, and the Windows host's persona's stake expired on
+   2026-12-22. The cut stands on the 213.8 s measured over Windows TCP
+   loopback (`SERVE_TARGET_SOCKET.md` §2) until this item runs. So that
+   a later testnet does have a record, the endpoint gains an aggregate
+   count of the connections its stall rule ends, with no per-request
+   structure (invariant 5, §3.6); it is built ahead of this round.
 2. **The acknowledgement's journey.** Through a real Tor onion circuit,
    on Linux, macOS and Windows: the time from a client's one-byte write
    to the holder's read of it, while the circuit carries a response the

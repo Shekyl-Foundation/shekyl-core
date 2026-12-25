@@ -114,7 +114,7 @@ its proposals:
 | `SH-11` — PROPOSED; its buffer RULED (`SH-Q4`) | The stall rule is unchanged; `SEND_BUFFER_BYTES` is the effective buffer; the assertion and the tests are restated | §5 |
 | `SH-12` — RULED (`SH-Q1`(a)) and recorded | The hard invariants are one numbered list in `ARCHIVAL_CHALLENGE_MECHANISM.md` §9.6.1 | §6 |
 | `SH-13` — PROPOSED; its crate RULED (`SH-Q5`, amended 2026-12-25) | The socket helpers move to a new small crate for the owner-only socket; the pipe's helpers stay in `shekyl-win-sec` | §4.8 |
-| `SH-14` — RULED (`SH-Q2`); to be verified on Windows | On Windows the host accepts a connection only when its other end belongs to the Tor the host launched, and closes any other before reading | §4.2 |
+| `SH-14` — RULED (`SH-Q2`); verified on Windows, closed (Rick, 2026-12-25) | On Windows the host accepts a connection only when its other end belongs to the Tor the host launched, and closes any other before reading | §4.2 |
 
 ---
 
@@ -350,7 +350,8 @@ Rick.
    accepts a connection only when the other end belongs to the managed
    Tor it launched, found by the owning process of the connection's
    other end (`GetExtendedTcpTable`), and closes any other before
-   reading. This is verified on Windows before it is relied on.
+   reading. This is verified on Windows before it is relied on. It is
+   (Rick, 2026-12-25: closed by the `LocalService` run, below).
 3. **`SH-Q1`(b) follows:** on Windows, invariant 4 holds in the form
    "only the owner's Tor is served".
 4. **The Unix-side build starts**, the new socket crate and then the
@@ -402,10 +403,11 @@ mechanism; these are its conditions as this round reads them:
   account from the one the listener launched, and found the pinned Tor's
   connection owned by the `tor.exe` it launched, three times in three.
   The account the staking service runs as on Windows is not named yet;
-  `LocalService` is the most restricted of the built-in ones. The ruling
-  asked for the service account, elevated; whether this run closes it
-  or the staking service's own account is run first is Rick's, and
-  `SH-14` is not relied on until he says.
+  `LocalService` is the most restricted of the built-in ones. This run
+  closes `SH-14`, and it may be relied on (Rick, 2026-12-25).
+- **Build condition** (Rick, 2026-12-25): the staking service's Windows
+  install test repeats the check under the service's own account once
+  that account is named.
 - **What the run adds to the rule.** A connection is served only when
   the lookup finds exactly one row and its process is the host's Tor;
   no row, or any other process, closes it. A client that connected and
@@ -832,7 +834,7 @@ All ruled by Rick on 2026-12-23, on the pull request.
      other end, read at accept without elevation. Run 2026-12-24 under a
      user account, and it holds. The service account's run (Rick,
      2026-12-25) ran the same day under `LocalService` on an estate
-     Windows host, and it holds (§4.2);
+     Windows host, and it holds; it closes `SH-14` (§4.2);
    - FreeBSD: the room probe over a Unix socket, and a Tor carrying a
      fetch to a Unix-socket target. The room probe ran 2026-12-24 and
      holds (§2). FreeBSD's Tor is the one its operator installs from

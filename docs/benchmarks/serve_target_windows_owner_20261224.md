@@ -3,7 +3,7 @@
 **State of this record: run 2026-12-24 on one Windows 11 machine, under a
 user account, and 2026-12-25 on an estate Windows host under the built-in
 service account `LocalService`, not elevated (below). The lookup holds
-under both.** It is
+under both, and the second run closes `SH-14` (Rick, 2026-12-25).** It is
 the verification [`SERVE_TARGET_SOCKET.md`](../design/SERVE_TARGET_SOCKET.md)
 §4.2 owes before `SH-14` is relied on (Rick, 2026-12-24: "Verify that on
 Windows before relying on it"). It was not registered before the run: it
@@ -115,6 +115,8 @@ process of another account.
   restricted of Windows' built-in service accounts. The account the
   staking service will run as on Windows is not named yet
   (`STAKING_SERVICE.md` §3), and the node's account was not used (above).
+  The staking service's Windows install test repeats the check under its
+  own account once it is named (Rick, 2026-12-25).
 - **Process ID reuse.** The probe holds a handle to every child it
   launched, which is what keeps Windows from giving the ID to another
   process while it is compared. Nothing here measures a comparison
