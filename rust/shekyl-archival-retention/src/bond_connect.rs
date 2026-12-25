@@ -55,9 +55,9 @@ const _: () = assert!(
 /// `good_through` skips it for every epoch (`end_exclusive != u64::MAX` and
 /// `E < end_exclusive` is false at `E == start_epoch`), so backlog emission
 /// for served epochs still verifies within `W` — the §4.3 requirement — while
-/// the exit settlement epoch is durably recorded for the later `W`-lapse /
-/// `p_slot`-burn step. Contrast: a slash writes an **open** bad interval
-/// `[E_slash, u64::MAX)`.
+/// the exit settlement epoch is durably recorded. Consensus has no later step
+/// (the record stays; the `p_slot` burn is the wallet's mark). Contrast: a
+/// slash writes an **open** bad interval `[E_slash, u64::MAX)`.
 #[must_use]
 pub fn clean_interval_close(release_settlement_epoch: u64) -> BadInterval {
     BadInterval {
@@ -164,8 +164,8 @@ pub struct ReleaseConnect {
 /// never reads shard-id values ([`bond_floor_of`]), so the caller marshals the
 /// count instead of copying the record's shard-id array across the FFI.
 /// `record_bad_interval_count` is the record's interval-log length *before*
-/// the append. The record **persists** (state `Exited`) for backlog claims
-/// until `W` lapses — deletion / `p_slot` burn is a later, separate step.
+/// the append. The record **persists** (state `Exited`) for backlog claims and
+/// after `W` lapses: consensus never deletes it, so its id never joins again.
 pub fn release_connect(
     record_bonded_total: u64,
     record_holdings_kind: HoldingsKind,
