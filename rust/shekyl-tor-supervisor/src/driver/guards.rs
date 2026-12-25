@@ -303,7 +303,8 @@ mod tests {
             Input::PinAccepted {
                 binary: VerifiedTorBinary::unchecked_for_test(std::path::PathBuf::from(
                     "/opt/shekyl/tor/tor",
-                )),
+                ))
+                .into(),
             },
             0,
         );

@@ -28,7 +28,7 @@ use tokio::sync::watch;
 
 use shekyl_onion_key::OnionKeypair;
 use shekyl_tor_control_client::awake;
-use shekyl_tor_control_client::binary::VerifiedTorBinary;
+use shekyl_tor_control_client::binary::TorBinary;
 use shekyl_tor_control_client::control::{
     AddOnionReplyError, BootstrapState, Command, ControlError, ControlReply, EventSink, OnionPow,
     ServiceId, SocksTimeout, TorControlClient, TorExit,
@@ -83,10 +83,11 @@ const DEL_ONION_UNKNOWN: u16 = 552;
 /// are *not* here — they belong to [`DaemonTorControl::publish`], which runs
 /// after the caller has bound its inbound listener.
 pub struct DaemonTorConfig {
-    /// The `tor` binary to spawn — only a hash-pin-verified witness (SP-T0c).
-    /// The caller runs `binary::discover_and_verify` (or `_at`); this crate
-    /// cannot skip the gate because the type is the gate.
-    pub tor_binary: VerifiedTorBinary,
+    /// The `tor` binary to spawn — only a checked witness: the hash pin's
+    /// (SP-T0c) or a system tor's check's (TB-14). The caller runs
+    /// `binary::discover_and_verify` (or `_at`); this crate cannot skip the
+    /// gate because the type is the gate.
+    pub tor_binary: TorBinary,
     /// The instance's root: this boot's data directory, the directory cache
     /// and a persistent onion's guards all live in it.
     pub root: Arc<ClaimedRoot>,
@@ -679,8 +680,8 @@ pub(crate) mod tests {
         );
     }
 
-    use crate::test_support::tor_binary;
-    use shekyl_tor_control_client::binary::VerifiedTorBinary;
+    use crate::test_support::launch_binary;
+    use shekyl_tor_control_client::binary::{TorBinary, VerifiedTorBinary};
     use shekyl_tor_control_client::control::BootstrapState;
 
     /// The ignored live tests wait here so a published onion has a network.
@@ -734,7 +735,7 @@ pub(crate) mod tests {
         )
     }
 
-    fn config_with(binary: VerifiedTorBinary, root: Arc<ClaimedRoot>) -> DaemonTorConfig {
+    fn config_with(binary: TorBinary, root: Arc<ClaimedRoot>) -> DaemonTorConfig {
         DaemonTorConfig {
             tor_binary: binary,
             dirs: crate::DataDirs::PerBoot,
@@ -755,7 +756,7 @@ pub(crate) mod tests {
         let dir = tempfile::tempdir().unwrap();
         let root = claimed(dir.path());
         let config = config_with(
-            VerifiedTorBinary::unchecked_for_test(PathBuf::from("/nonexistent/tor")),
+            VerifiedTorBinary::unchecked_for_test(PathBuf::from("/nonexistent/tor")).into(),
             Arc::clone(&root),
         );
         match DaemonTorControl::launch(config).await {
@@ -787,7 +788,7 @@ pub(crate) mod tests {
         let older = parent.path().join("ephemeral-tor-0000000000000000.log");
         std::fs::write(&older, b"an older incarnation").unwrap();
         let config = config_with(
-            VerifiedTorBinary::unchecked_for_test(PathBuf::from("/nonexistent/tor")),
+            VerifiedTorBinary::unchecked_for_test(PathBuf::from("/nonexistent/tor")).into(),
             Arc::clone(&root),
         );
         let old = match DaemonTorControl::spawn_keeping(config, std::future::pending()).await {
@@ -833,7 +834,7 @@ pub(crate) mod tests {
     #[tokio::test]
     #[ignore = "requires a Tor binary via SHEKYL_TEST_TOR_BINARY (bootstraps twice, network)"]
     async fn ephemeral_onion_publishes_and_rotates_across_boots() {
-        let binary = VerifiedTorBinary::unchecked_for_test(tor_binary());
+        let binary = launch_binary();
 
         let parent = tempfile::tempdir().unwrap();
         let root = claimed(parent.path());
@@ -925,7 +926,7 @@ pub(crate) mod tests {
                 );
             }
         }
-        let binary = VerifiedTorBinary::unchecked_for_test(tor_binary());
+        let binary = launch_binary();
         let parent = tempfile::tempdir().unwrap();
         let root = claimed(parent.path());
         let mut boot = DaemonTorControl::launch(config_with(binary, Arc::clone(&root)))
@@ -1019,7 +1020,7 @@ pub(crate) mod tests {
     #[tokio::test]
     #[ignore = "requires a Tor binary via SHEKYL_TEST_TOR_BINARY (bootstraps twice, network)"]
     async fn a_death_watcher_hears_tor_exit_and_tells_it_from_a_stop() {
-        let binary = VerifiedTorBinary::unchecked_for_test(tor_binary());
+        let binary = launch_binary();
         let heard = |death| tokio::time::timeout(Duration::from_secs(30), death);
 
         let dir = tempfile::tempdir().unwrap();

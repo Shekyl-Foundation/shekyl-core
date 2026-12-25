@@ -29,12 +29,12 @@ use tokio::net::TcpListener;
 use tokio::sync::{mpsc, Notify};
 use tokio::time::Instant;
 
-use shekyl_tor_control_client::binary::VerifiedTorBinary;
+use shekyl_tor_control_client::binary::TorBinary;
 use shekyl_tor_control_client::control::{AddOnionReplyError, SocksTimeout};
 
 use crate::ephemeral::tests::wait_for_the_network;
 use crate::probe::{probe_own_onion, ProbeDial};
-use crate::test_support::tor_binary;
+use crate::test_support::launch_binary;
 use crate::{
     ClaimedRoot, DaemonTorConfig, DaemonTorControl, DaemonTorPublishError, InstanceRoot,
     IsolationPair, OnionPow,
@@ -123,7 +123,7 @@ fn request() -> Vec<u8> {
 }
 
 fn subscribed_config(
-    binary: VerifiedTorBinary,
+    binary: TorBinary,
     root: Arc<ClaimedRoot>,
     events: EventSink,
 ) -> DaemonTorConfig {
@@ -329,7 +329,7 @@ fn proxy_for(boot: &DaemonTorControl, pair: &IsolationPair) -> Proxy {
 #[tokio::test]
 #[ignore = "requires a Tor binary via SHEKYL_TEST_TOR_BINARY (bootstraps, publishes, network)"]
 async fn a_cold_start_is_reachable_and_the_probe_is_on_its_own_circuit() {
-    let binary = VerifiedTorBinary::unchecked_for_test(tor_binary());
+    let binary = launch_binary();
     let parent = tempfile::tempdir().expect("tempdir");
     let root = claimed(parent.path());
     let (events, mut received) = EventSink::bounded();
@@ -378,7 +378,7 @@ async fn a_cold_start_is_reachable_and_the_probe_is_on_its_own_circuit() {
 #[tokio::test]
 #[ignore = "requires a Tor binary via SHEKYL_TEST_TOR_BINARY (bootstraps twice, network)"]
 async fn a_respawn_republishes_the_same_onion_and_is_reachable_again() {
-    let binary = VerifiedTorBinary::unchecked_for_test(tor_binary());
+    let binary = launch_binary();
     let parent = tempfile::tempdir().expect("tempdir");
     let root = claimed(parent.path());
     let (events, mut received) = EventSink::bounded();
@@ -481,7 +481,7 @@ async fn a_respawn_republishes_the_same_onion_and_is_reachable_again() {
 #[tokio::test]
 #[ignore = "requires a Tor binary via SHEKYL_TEST_TOR_BINARY (bootstraps, publishes three times, network)"]
 async fn a_deleted_onion_is_missed_and_the_republish_restores_it() {
-    let binary = VerifiedTorBinary::unchecked_for_test(tor_binary());
+    let binary = launch_binary();
     let parent = tempfile::tempdir().expect("tempdir");
     let root = claimed(parent.path());
     let (events, mut received) = EventSink::bounded();

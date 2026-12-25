@@ -13,6 +13,7 @@
 //! same way. What comes out is what a host sees: the instance's actions and
 //! the node layer's readings, in order.
 
+use shekyl_tor_control_client::binary::CURRENT_DISPOSITION;
 use shekyl_tor_control_client::supervisor::{
     Action, Core, Input, PathReading, Policy, Produced, Step,
 };
@@ -45,7 +46,23 @@ impl Coupled {
         connectors: Connectors,
         now: u64,
     ) -> (Self, Vec<Seen>) {
-        let node = NodeLayer::start(connectors, now);
+        Self::start_with(
+            policy,
+            connectors,
+            super::TorSource::of(&CURRENT_DISPOSITION),
+            now,
+        )
+    }
+
+    /// [`Self::start`] offering the fixes of `source`, not this build's:
+    /// a pinned trace is then the same on every target.
+    pub(in crate::tor) fn start_with(
+        policy: Policy,
+        connectors: Connectors,
+        source: super::TorSource,
+        now: u64,
+    ) -> (Self, Vec<Seen>) {
+        let node = NodeLayer::start_with(connectors, source, now);
         let mut this = Self {
             node,
             core: None,

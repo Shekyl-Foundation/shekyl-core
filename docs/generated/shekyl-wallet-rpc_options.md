@@ -21,4 +21,4 @@
 | `log-level` | `error` / `warn` / `info` / `debug` / `trace` | `warn` | both | no | The log level: error, warn, info, debug or trace. |
 | `log-category` | map to `error` / `warn` / `info` / `debug` / `trace` | `none` | both | no | A log level for one subsystem, as subsystem=level; `none` is no overrides. |
 | `log-size-max` | bytes, such as `512MiB` (at least 1) | `1GiB` | both | no | The disk a named log file may use, live file and archives together. |
-| `tor-file` | absolute path | — | both | no | The Tor binary a serving wallet runs. Unset, the bundled one is found. Either way it must match the pinned build. |
+| `tor-file` | absolute path | — | both | no | The Tor binary a serving wallet runs. Unset, the bundled one is found; on FreeBSD, the system's /usr/local/bin/tor. Either way it must match the pinned build; on FreeBSD, which runs the system's tor, it is held to the system tor's check instead. |

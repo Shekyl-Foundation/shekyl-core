@@ -29,6 +29,7 @@
 //! This layer is sans-IO, like the instance's core: [`NodeEffect`]s come out,
 //! and its actor ([`actor`]) performs them.
 
+use shekyl_tor_control_client::binary::{TorDisposition, CURRENT_DISPOSITION};
 use shekyl_tor_control_client::supervisor::{
     age, OnionPath, PathReading, Report, RunState, SayAsk,
 };
@@ -101,11 +102,21 @@ pub(super) struct NodeLayer {
     /// The instance as its last report found it. Under `off` or an
     /// operator's Tor no report comes, and no Tor runs.
     tor: RunState,
+    /// Where this build's Tor comes from. The fixes are worded from this
+    /// and from nothing else about the pin or the system row (TB-14). The
+    /// build's own in production; a test may name one, so a pinned trace
+    /// is the same on every target.
+    source: TorSource,
 }
 
 impl NodeLayer {
-    /// Start under `connectors` at `now`.
+    /// Start under `connectors` at `now`, with this build's source.
     pub(super) fn start(connectors: Connectors, now: u64) -> Self {
+        Self::start_with(connectors, TorSource::of(&CURRENT_DISPOSITION), now)
+    }
+
+    /// Start under `connectors` at `now`, offering the fixes of `source`.
+    pub(super) fn start_with(connectors: Connectors, source: TorSource, now: u64) -> Self {
         Self {
             connectors,
             origin: OriginVerdict::Absent,
@@ -113,6 +124,7 @@ impl NodeLayer {
             dials: dials::Dials::new(now),
             latest: None,
             tor: RunState::default(),
+            source,
         }
     }
 
@@ -209,7 +221,7 @@ impl NodeLayer {
                 },
             }),
             tor: tor.map(|tor| ManagedTor {
-                fix: fixes(tor.cause.as_ref(), self.connectors.clearnet_on),
+                fix: fixes(&tor, self.source, self.connectors.clearnet_on),
                 ..tor
             }),
         }
@@ -337,21 +349,67 @@ impl NodeLayer {
     }
 }
 
-/// The fixes the node's status offers for the managed Tor's `cause`
-/// (`TOR_SUPERVISOR.md` §5): advice about this node's own settings, so the
-/// node layer gives it, never the instance (`TOR_SUPERVISOR_LIFT_ROUND.md`
-/// §0.3 item 8). Only an install cause carries fixes: the bundle missing,
-/// the pin refused, or no Tor for this platform. Turning clearnet on is
-/// offered only while it is off.
-fn fixes(cause: Option<&wire::TorCause>, clearnet_on: bool) -> Vec<wire::Fix> {
+/// Where this build's managed Tor comes from, for the words of its fixes
+/// and for nothing else (TB-14). A pin row's path, floor and commands stay
+/// in the binary check. A target with no managed Tor words the bundle's
+/// remedies, as a pinned target does: that is what the status offered
+/// before a system row existed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::tor) enum TorSource {
+    /// A pinned bundle, or no managed Tor on this target.
+    Bundled,
+    /// The operating system's package.
+    SystemPackage,
+}
+
+impl TorSource {
+    /// The source `disposition` words its fixes from.
+    pub(in crate::tor) fn of(disposition: &TorDisposition<'_>) -> Self {
+        match disposition {
+            TorDisposition::System(_) => Self::SystemPackage,
+            TorDisposition::Pinned(_) | TorDisposition::Unavailable { .. } => Self::Bundled,
+        }
+    }
+
+    /// The install cause's remedy: restore the bundle, or the system's package.
+    fn install_fix(self) -> wire::Fix {
+        match self {
+            Self::Bundled => wire::Fix::RestoreManaged,
+            Self::SystemPackage => wire::Fix::SystemPackage,
+        }
+    }
+
+    /// The version flag's remedy: upgrade Shekyl, or the system's package.
+    fn version_fix(self) -> wire::Fix {
+        match self {
+            Self::Bundled => wire::Fix::UpgradeShekyl,
+            Self::SystemPackage => wire::Fix::SystemPackage,
+        }
+    }
+}
+
+/// The fixes the node's status offers for the managed Tor (`TOR_SUPERVISOR.md`
+/// §5): advice about this node's own settings, so the node layer gives it,
+/// never the instance (`TOR_SUPERVISOR_LIFT_ROUND.md` §0.3 item 8). `source`
+/// chooses the remedy (Rick, 2026-12-24).
+///
+/// An install cause (the Tor missing, refused by its check, or none for this
+/// platform) carries [`TorSource::install_fix`], then a Tor of the operator's,
+/// clearnet on (only while it is off), clearnet only. The version flag
+/// (IG-Q70), with no install cause, carries [`TorSource::version_fix`] alone.
+fn fixes(tor: &ManagedTor, source: TorSource, clearnet_on: bool) -> Vec<wire::Fix> {
     let install = matches!(
-        cause,
+        tor.cause,
         Some(wire::TorCause::Missing | wire::TorCause::InstallDefect | wire::TorCause::Unavailable)
     );
     if !install {
-        return Vec::new();
+        return tor
+            .flagged
+            .then(|| source.version_fix())
+            .into_iter()
+            .collect();
     }
-    let mut offered = vec![wire::Fix::RestoreManaged, wire::Fix::Operator];
+    let mut offered = vec![source.install_fix(), wire::Fix::Operator];
     if !clearnet_on {
         offered.push(wire::Fix::ClearnetOn);
     }

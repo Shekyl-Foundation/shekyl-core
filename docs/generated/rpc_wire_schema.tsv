@@ -315,7 +315,7 @@ daemon_status	field	tor	age	status	duration
 daemon_status	field	tor	respawn_count	status	count
 daemon_status	field	tor	progress	status	integer or null
 daemon_status	field	tor	flagged	status	switch
-daemon_status	field	tor	fix	status	list of one-of restore-managed|operator|clearnet-on|clearnet-only
+daemon_status	field	tor	fix	status	list of one-of restore-managed|system-package|upgrade-shekyl|operator|clearnet-on|clearnet-only
 daemon_status	field	tor	onion	status	object (tor onion) or null
 daemon_status	field	tor onion	state	status	one-of publishing|reachable|unreachable
 daemon_status	field	tor onion	age	status	duration

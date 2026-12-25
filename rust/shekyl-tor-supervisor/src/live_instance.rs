@@ -26,7 +26,6 @@ use shekyl_draw_rng::SplitMix64;
 use shekyl_p2p_session::{HandshakeNonce, HandshakeNonceSet, InFlightNonce, NonceTake};
 use shekyl_socks::Proxy;
 use shekyl_timing_engine::{Clock, EngineService, MonotonicClock};
-use shekyl_tor_control_client::binary::VerifiedTorBinary;
 use shekyl_tor_control_client::control::{ServiceId, SocksTimeout};
 use shekyl_tor_control_client::supervisor::{Inbound, Policy, Report};
 use shekyl_transport_layer::ConnectorId;
@@ -35,7 +34,7 @@ use tokio::net::TcpListener;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
-use crate::test_support::tor_binary;
+use crate::test_support::launch_binary;
 use crate::{
     instance_inbox, Beside, DataDirs, Instance, InstanceEnd, InstanceHost, InstanceOwner,
     InstancePoster, InstanceRoot, IsolationPair, OnionPorts, OnionSource, PinSource, ProbeArrival,
@@ -228,7 +227,7 @@ impl LiveInstance {
         let at = listener.local_addr().expect("the forward address");
         let forward = tokio::spawn(forward(listener, nonces.clone(), poster, heard_tx.clone()));
         owner.forward(at);
-        let binary = VerifiedTorBinary::unchecked_for_test(tor_binary());
+        let binary = launch_binary();
         let start = Start {
             host: LiveHost {
                 heard: heard_tx.clone(),

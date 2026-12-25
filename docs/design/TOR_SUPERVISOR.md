@@ -107,6 +107,8 @@ into words (`TSR-Q13`).
 | `ManagedTorFix` | The settings it names |
 | --- | --- |
 | `RestoreManaged` | Stay `Tor::Managed`. Restore the pinned bundle, or set `tor-file` to a bundle that passes the pin |
+| `SystemPackage` | Stay `Tor::Managed` on a target that runs the system's tor (FreeBSD, `TOR_BUNDLE_DISTRIBUTION.md` TB-14). Install or upgrade the system's tor package, or set `tor-file` to a tor that passes its check. Offered in place of `RestoreManaged` there |
+| `UpgradeShekyl` | No setting: a release that updates the bundled Tor. Offered only with the version flag, on a pinned target |
 | `Operator` | `Tor::Operator`. Bridges are this route, not a managed-Tor option |
 | `ClearnetOn` | `Clearnet::On`, and Tor stays `Tor::Managed` |
 | `ClearnetOnly` | `Tor::Off` and `Clearnet::On` |
@@ -134,8 +136,8 @@ is not a hold. `OwnTx::Held` is the transaction. The Tor state Restarting
 
 | Connectors, managed Tor down | What the node does | Fixes offered |
 | --- | --- | --- |
-| `Clearnet::On` | Syncs over clearnet. `OwnTx` is `Held`. Health is false. Announces once per backoff cap | `RestoreManaged`, `Operator`, `ClearnetOnly` |
-| `Clearnet::Off` | Waits for Tor. Syncs nothing. `OwnTx` is `Held`. Does not set `Clearnet::On`: whoever can block or break the node's Tor would otherwise choose its transport (`TSR-Q11`). Health is false. Announces once per backoff cap | `RestoreManaged`, `Operator`, `ClearnetOn`, `ClearnetOnly` |
+| `Clearnet::On` | Syncs over clearnet. `OwnTx` is `Held`. Health is false. Announces once per backoff cap | `RestoreManaged` (`SystemPackage` on a system-tor target), `Operator`, `ClearnetOnly` |
+| `Clearnet::Off` | Waits for Tor. Syncs nothing. `OwnTx` is `Held`. Does not set `Clearnet::On`: whoever can block or break the node's Tor would otherwise choose its transport (`TSR-Q11`). Health is false. Announces once per backoff cap | `RestoreManaged` (`SystemPackage` on a system-tor target), `Operator`, `ClearnetOn`, `ClearnetOnly` |
 
 The link being usable is not Health (`GS-Q3`, the GUI sync lane's `GS-F3`):
 after a Tor boot the link is usable before any address-hiding peer has
@@ -1641,7 +1643,16 @@ stopped, a directory retired. So
 a status ask (`Supervisor::status`) and the stop are taken in the next pass
 whatever Tor is doing, which is when an operator asks what is wrong
 (`a_status_ask_and_the_stop_are_taken_while_tor_does_not_answer`). The
-one wait the loop makes is the only one classified for a sleep.
+inbox wait is the only wait classified for a sleep.
+
+The binary check is the drain's own wait, not a control request and not
+that inbox wait (`driver/pin.rs`). It hashes a pinned directory, or runs a
+system tor's `--version` and `--list-modules` up to their bound (TB-14).
+Either one on the driver's task would hold the runtime's worker. The check
+runs on the blocking pool; the loop awaits it and folds its input before
+the drain continues, so a launch the check queues still follows it in that
+pass. A stop posted during the check is taken when the drain returns to
+the inbox. The check takes no in-flight number.
 
 Three orderings the awaiting loop gave are the queue's own. The onion's
 service and its upload rounds are set when `ADD_ONION` is sent, since Tor
@@ -1760,8 +1771,10 @@ limit and the count, and, when a restart repeats, the last exit. The
 "Rendered from the cause" column is the one renderer's words for that cause
 and its detail (`TSR-Q13`). `ManagedTorFix` is a separate field, the
 connector acts from the posture table, and only a row where the managed Tor
-is down carries any. Clock, directory, file-limit and upgrade advice are
-that detail, not variants of `ManagedTorFix`.
+is down carries any, with one exception: the version flag carries the
+remedy for where this node's Tor comes from (Rick, 2026-12-24). Clock,
+directory and file-limit advice are that detail, not variants of
+`ManagedTorFix`.
 
 | State | Source | Shown as | Rendered from the cause | `ManagedTorFix` | Remedy |
 | --- | --- | --- | --- | --- | --- |
@@ -1779,13 +1792,13 @@ that detail, not variants of `ManagedTorFix`.
 | Guards refused | a persistent onion's first guard pin on this Tor, its `SETCONF` refused (§4.4, guard pinning) | Degraded (inbound) | Tor refused this node's guard settings, so its address is not published; a fault in this release, to report; the node keeps trying | none | no publish; retry the pin at the cap; never respawn |
 | Guards unfilled | a persistent onion's first guard pin on this Tor, its set not filled from Tor's view (§4.4, guard pinning) | Degraded (inbound) | Tor does not yet know enough of the network to choose this node's guards, so its address is not published yet | none | no publish; retry the pin at the next consensus; never respawn |
 | Tor exited or wedged | exit, EOF, reply bound | Restarting | none unless repeated; then the count and the last exit, and where the previous log is | none | respawn |
-| Tor install defect | the pin gate at spawn | Restarting (held) | the file that failed the pin. The binary is not executed | `RestoreManaged`, plus the fixes the posture table offers | retry at the cap; the message repeats once per cap |
-| No Tor installed | discovery finding nothing | Restarting (held) | none was found. `tor-file` may name a bundle that passes the pin | `RestoreManaged`, plus the fixes the posture table offers | retry at the cap; the message repeats once per cap |
+| Tor install defect | the pin gate at spawn, or on a system-tor target the system tor's check (TB-14) | Restarting (held) | the file that failed the pin or the check, and why. The binary is not executed | `RestoreManaged` (`SystemPackage` on a system-tor target), plus the fixes the posture table offers | retry at the cap; the message repeats once per cap |
+| No Tor installed | discovery finding nothing | Restarting (held) | No Tor was found. `tor-file` may name a bundle that passes the pin, or on a system-tor target a tor that passes its check | `RestoreManaged` (`SystemPackage` on a system-tor target), plus the fixes the posture table offers | retry at the cap; the message repeats once per cap |
 | Data directory unusable | the root's claim at a launch (the directory cannot be made or opened), the launch's own directory (it cannot be made in the root), or the pre-spawn check | Restarting (held) | the path is not writable, or out of space: the path, the free space and what Tor needs (its write headroom, 32 MiB from §10's microdescriptor set, plus the bytes the directory-cache copy would write when the spawn takes a fresh directory) | none | retry at the cap |
 | Tor's directory in use | the root's claim at the first launch: another process holds its `instance.lock` | the node stops (`SupervisorEnd::TorRoot`) | Tor's directory, named, is in use by another process | none | stop that process, or pick another directory |
 | Tor's directory open to other accounts | the root's claim at the first launch: the directory exists, and its group or world can write it | the node stops (`SupervisorEnd::TorRoot`) | Tor's directory, named, can be written by other accounts on this machine, with its mode | none | remove group and world write from that directory, or pick another directory |
 | Open-file limit reached | `TOO_MANY_CONNECTIONS` | Degraded | the limit and the count; raise it, in the platform's terms | none | wait; retry at the cap |
-| Tor version flagged | `DANGEROUS_VERSION` | announcement | upgrade Shekyl when a release re-pins Tor (TB-10), never Tor itself | none | none |
+| Tor version flagged | `DANGEROUS_VERSION` | announcement, the `flagged` fact beside any cause (IG-Q70) | The Tor network no longer recommends this Tor version. | `UpgradeShekyl`: a release re-pins Tor (TB-10), never Tor itself; `SystemPackage` on a system-tor target, whose Tor the system's packages update (TB-14) | none |
 
 A fresh spawn sweeps what earlier incarnations left before that space check:
 their directories, tombstones and kept logs. A directory kept for an in-boot
