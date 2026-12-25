@@ -87,9 +87,9 @@ fn exact_book_matches_replaying_all_publications_for_every_timing() {
             };
             for timing in [Timing::Concurrent, Timing::Staggered, Timing::Sequential] {
                 let expected = direct(&age, &price, timing);
-                let placed = draw::place(&ages, &price, EntryPolicy::Wallet, timing).unwrap();
+                let placed = draw::place(&ages, &price, EntryPolicy::Wallet, timing, None).unwrap();
                 assert_eq!(placed, expected);
-                let c = measure(&ages, &price, EntryPolicy::Wallet, timing, false).unwrap();
+                let c = measure(&ages, &price, EntryPolicy::Wallet, timing, false, None).unwrap();
                 assert_eq!(c.minimum, *expected.iter().min().unwrap());
                 assert_eq!(
                     c.backstop_reliance_shards,
