@@ -319,12 +319,22 @@ impl StakingBlock {
     /// Read again every sighting row whose height a scan has just covered.
     ///
     /// `scanned` is the heights one merged scan read, and `sighted` that
-    /// scan's first sighting of each slot. A row whose height lies in
-    /// `scanned` stays only if the scan sighted its slot at that same
-    /// height: the chain the scan read no longer has the post there
-    /// otherwise, so the row names a block it does not hold. The scan's own
-    /// sighting then records the post where the chain has it. A row outside
-    /// `scanned` is not read and stays.
+    /// scan's first sighting of each slot. Two rows go:
+    ///
+    /// - A row whose height lies in `scanned` and whose slot the scan did
+    ///   not sight at that same height: the chain the scan read no longer
+    ///   has the post there, so the row names a block it does not hold.
+    /// - A row above `scanned` whose slot the scan sighted. Nothing below
+    ///   the row's height has been read on this chain since the row was
+    ///   written, or the row would sit below the scan, so the row is not
+    ///   yet checked, and the scan has just found the post lower down. A
+    ///   replay merged in chunks finds a post a reorg moved down in an
+    ///   earlier chunk than the row, and would otherwise drop the row in
+    ///   the later chunk with the post never recorded.
+    ///
+    /// The scan's own sighting then records the post where the chain has
+    /// it. A row below `scanned` was read on this chain and stays, and so
+    /// does a row above it whose slot the scan did not sight.
     ///
     /// A forward scan covers only heights above every row, so this bites
     /// where a scan reads a height again: the replay after a rescan, which
@@ -339,7 +349,11 @@ impl StakingBlock {
         let dropped: Vec<u32> = self
             .bond_sightings
             .iter()
-            .filter(|(slot, height)| scanned.contains(height) && sighted.get(slot) != Some(height))
+            .filter(|(slot, height)| {
+                let sighting = sighted.get(slot);
+                (scanned.contains(height) && sighting != Some(height))
+                    || (**height >= scanned.end && sighting.is_some())
+            })
             .map(|(slot, _)| *slot)
             .collect();
         for slot in &dropped {
@@ -609,9 +623,11 @@ mod tests {
     }
 
     /// A scan that reads a sighted height again keeps the row only where it
-    /// sights the slot at that height. Red edit: keep every row the scan
-    /// covered. The moved and the vanished posts keep heights the chain no
-    /// longer holds.
+    /// sights the slot at that height, and a row above the scan gives way
+    /// to the scan's lower sighting of its slot. Red edits: keep every row
+    /// the scan covered (the moved and the vanished posts keep heights the
+    /// chain no longer holds); keep every row above the scan (slot 5 keeps
+    /// its unchecked height).
     #[test]
     fn a_scan_that_reads_a_sighted_height_again_keeps_only_what_it_sights_there() {
         let mut b = StakingBlock::empty();
@@ -619,9 +635,11 @@ mod tests {
         b.record_first_sighting(2, BlockHeight::from_raw(50));
         b.record_first_sighting(3, BlockHeight::from_raw(60));
         b.record_first_sighting(4, BlockHeight::from_raw(90));
+        b.record_first_sighting(5, BlockHeight::from_raw(95));
         let sighted = BTreeMap::from([
             (1, BlockHeight::from_raw(30)),
             (2, BlockHeight::from_raw(70)),
+            (5, BlockHeight::from_raw(40)),
         ]);
         let dropped = b.reread_sightings_in(
             &(BlockHeight::from_raw(20)..BlockHeight::from_raw(80)),
@@ -629,14 +647,14 @@ mod tests {
         );
         assert_eq!(
             dropped,
-            vec![2, 3],
-            "moved and vanished posts lose their rows"
+            vec![2, 3, 5],
+            "moved and vanished posts lose their rows, and so does an unchecked row the scan found lower"
         );
         assert_eq!(b.bond_sightings.get(&1), Some(&BlockHeight::from_raw(30)));
         assert_eq!(
             b.bond_sightings.get(&4),
             Some(&BlockHeight::from_raw(90)),
-            "a row above the scanned range is not read"
+            "a row above the scanned range whose slot the scan did not sight stays"
         );
         // The scan's own sighting records the moved post where it now is.
         assert!(b.record_first_sighting(2, BlockHeight::from_raw(70)));

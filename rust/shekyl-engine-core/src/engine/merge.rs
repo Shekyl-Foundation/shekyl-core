@@ -400,8 +400,10 @@ pub(crate) fn merge_scan_result(
     }
     // A sighting's height is a chain fact (rule 148): every row whose block
     // this scan read again is read again here, and stays only where the scan
-    // sighted its slot at that height. That is the replay after a rescan,
-    // which keeps the rows through its reset and has no fork to drop them at.
+    // sighted its slot at that height; a row above the scan, not yet checked
+    // on this chain, gives way to the scan's lower sighting of its slot. That
+    // is the replay after a rescan, which keeps the rows through its reset
+    // and has no fork to drop them at.
     let reread = state.ledger.staking.reread_sightings_in(
         &scanned,
         &super::bond_watch::first_sighting_per_slot(&bond_sightings),

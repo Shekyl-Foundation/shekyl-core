@@ -782,6 +782,115 @@ async fn a_rescans_replay_reads_each_kept_sighting_again() {
     );
 }
 
+/// A replay merged in chunks finds a post a reorg moved down in an earlier
+/// chunk than the kept row. The row above that chunk was not yet checked on
+/// this chain, so the chunk's lower sighting replaces it, and the later chunk
+/// that reads the old height has no row there left to drop. Red edit: drop
+/// the clause in `reread_sightings_in` for a row above the scan. The first
+/// chunk cannot record the post past the kept row, the second drops the row,
+/// and the bond ends the replay with no sighting.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_chunked_replay_keeps_a_post_that_moved_into_an_earlier_chunk() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let base_path = tmp.path().join("wallet");
+    let creds = Credentials::password_only(b"chunked rescan sighting");
+    let seed = fixed_seed();
+    let params = EngineCreateParams::for_test_full(&base_path, &creds, &seed);
+    let engine = Engine::<SoloSigner>::create(params, dummy_daemon()).expect("create FULL wallet");
+    let sighting = |slot: u32, height: u64| crate::scan::BondSightingObserved {
+        block_height: shekyl_types::BlockHeight::from_raw(height),
+        slot,
+    };
+    let hashes = |blocks: &[(u64, u8)]| -> Vec<(shekyl_types::BlockHeight, BlockHash)> {
+        blocks
+            .iter()
+            .map(|&(h, b)| {
+                (
+                    shekyl_types::BlockHeight::from_raw(h),
+                    BlockHash::from_bytes([b; 32]),
+                )
+            })
+            .collect()
+    };
+    let result = |start: u64,
+                  end: u64,
+                  parent: Option<BlockHash>,
+                  blocks: &[(u64, u8)],
+                  sightings: Vec<crate::scan::BondSightingObserved>| {
+        crate::scan::ScanResult {
+            processed_height_range: shekyl_types::BlockHeight::from_raw(start)
+                ..shekyl_types::BlockHeight::from_raw(end),
+            parent_hash: parent,
+            block_hashes: hashes(blocks),
+            new_transfers: Vec::new(),
+            spent_key_images: Vec::new(),
+            reorg_rewind: None,
+            block_leaves: Vec::new(),
+            block_curve_tree_roots: Vec::new(),
+            bond_sightings: sightings,
+        }
+    };
+
+    // The first scan: genesis through block 3; slot 1's post at 3.
+    engine
+        .apply_scan_result(result(
+            0,
+            4,
+            None,
+            &[(0, 0x00), (1, 0x11), (2, 0x22), (3, 0x33)],
+            vec![sighting(1, 3)],
+        ))
+        .await
+        .expect("first merge")
+        .expect("the merge seals")
+        .write()
+        .expect("the seal writes");
+
+    engine.ledger.with_state(|state| {
+        crate::engine::rescan::reset_scan_derived_state(&mut state.ledger, &mut state.indexes);
+    });
+
+    // The replay, in two chunks, reads another chain from block 1: the post
+    // sits at 1 now, in the first chunk, and block 3 holds nothing of it.
+    engine
+        .apply_scan_result(result(
+            0,
+            2,
+            None,
+            &[(0, 0x00), (1, 0xD1)],
+            vec![sighting(1, 1)],
+        ))
+        .await
+        .expect("first chunk")
+        .expect("the merge seals")
+        .write()
+        .expect("the seal writes");
+    engine
+        .apply_scan_result(result(
+            2,
+            4,
+            Some(BlockHash::from_bytes([0xD1; 32])),
+            &[(2, 0xD2), (3, 0xD3)],
+            Vec::new(),
+        ))
+        .await
+        .expect("second chunk")
+        .expect("the merge seals")
+        .write()
+        .expect("the seal writes");
+
+    let staking = engine.ledger_copy().staking.clone();
+    assert_eq!(
+        staking
+            .bond_sightings
+            .get(&1)
+            .copied()
+            .map(shekyl_types::BlockHeight::to_raw),
+        Some(1),
+        "the post is recorded where the replay found it"
+    );
+}
+
 /// The peel-off + adopt seam: a sighting for a cached slot (create
 /// derives 0..=W) is adopted and raises the cursor under the same
 /// write that advances the tip. This bites against a regression that
