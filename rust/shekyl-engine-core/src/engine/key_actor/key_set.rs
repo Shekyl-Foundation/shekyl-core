@@ -297,3 +297,259 @@ impl Message<RecognizeOutputs> for KeyActor {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use shekyl_crypto_pq::archival_p::ExitDestination;
+    use shekyl_crypto_pq::output::construct_output;
+    use shekyl_curve_generators::{biased_hash_to_point, T};
+    use shekyl_scanner::Extra;
+    use shekyl_wire::{Ct, CtBase, Input, Output, TxPrefix};
+
+    use crate::engine::key_actor::KeyEngineHandle;
+    use crate::engine::local_keys::{CheckedKeys, SignerSecrets};
+
+    const SEED: [u8; MASTER_SEED_BYTES] = [7u8; MASTER_SEED_BYTES];
+    const NETWORK: Network = Network::Testnet;
+    /// The slot the release in these tests pays.
+    const SLOT: u32 = 3;
+    /// Another slot the key owner holds keys for.
+    const OTHER_SLOT: u32 = 4;
+    /// A slot the key owner holds no keys for.
+    const UNHELD_SLOT: u32 = 9;
+    const FIRST_OUTPUT_INDEX: u64 = 100;
+    const AMOUNTS: [u64; 2] = [6_000_000, 4_000_000];
+    const HEIGHT: u64 = 50;
+
+    /// What the transaction publishes beside each output's leaf point.
+    #[derive(Clone, Copy)]
+    enum Published {
+        /// The entry the recipient derives.
+        AsDerived,
+        /// The first output's record differs; its leaf point is the
+        /// derived one.
+        AnotherRecord,
+        /// The first output's leaf point differs.
+        AnotherPoint,
+    }
+
+    fn exit_keys(slot: u32) -> ExitKeys {
+        derive_exit_keys(&SEED, NETWORK, slot).expect("a seed derives a slot's exit keys")
+    }
+
+    /// A transaction with two outputs paying `to`, as a release carries
+    /// them: the KEM ciphertexts and the leaf entries in `extra`, the
+    /// encrypted amounts and labels in the base.
+    fn transaction_paying(to: &ExitDestination, published: Published) -> Transaction {
+        let tx_key = shekyl_crypto_pq::TxKey::seeded([0x2du8; 32]);
+        let positions = tx_key.output_positions(AMOUNTS.len());
+        let mut outputs = Vec::new();
+        let mut kems = Vec::new();
+        let mut leaf_entries = Vec::new();
+        let mut enc_amounts = Vec::new();
+        let mut enc_labels = Vec::new();
+        let mut commitments = Vec::new();
+        for (place, amount) in AMOUNTS.into_iter().enumerate() {
+            let constructed = construct_output(
+                positions
+                    .at(u64::try_from(place).expect("a small index"))
+                    .expect("the position exists"),
+                to.x25519_pk(),
+                to.ml_kem_ek(),
+                to.spend_pk().as_canonical_bytes(),
+                amount,
+            )
+            .expect("construct an output to the exit keys");
+            let mut kem = Vec::new();
+            kem.extend_from_slice(&constructed.kem_ciphertext_x25519);
+            kem.extend_from_slice(&constructed.kem_ciphertext_ml_kem);
+            kems.push(kem);
+            let mut entry = constructed.pqc_leaf.entry_bytes().to_vec();
+            if place == 0 {
+                match published {
+                    Published::AsDerived => {}
+                    Published::AnotherRecord => {
+                        *entry.last_mut().expect("an entry has bytes") ^= 1;
+                    }
+                    Published::AnotherPoint => entry[0] ^= 1,
+                }
+            }
+            leaf_entries.extend_from_slice(&entry);
+            enc_amounts.push(constructed.enc_amount_wire().to_bytes());
+            enc_labels.push(constructed.enc_label_wire().to_bytes());
+            commitments.push(constructed.commitment);
+            outputs.push(Output {
+                amount: 0,
+                key: constructed.output_key,
+                view_tag: constructed.view_tag_prefilter,
+            });
+        }
+        let mut extra = Extra::for_hybrid_transfer(tx_key.public(), kems);
+        extra.push_pqc_leaf_entries(leaf_entries);
+        Transaction {
+            prefix: TxPrefix {
+                unlock_time: TxPrefix::NO_UNLOCK_TIME,
+                inputs: vec![Input::Gen(0)],
+                outputs,
+                extra: extra.serialize(),
+            },
+            ct: Ct::Null(CtBase {
+                enc_amounts,
+                enc_labels,
+                commitments,
+            }),
+        }
+    }
+
+    fn candidates(published: Published) -> OutputCandidates {
+        let tx = transaction_paying(&exit_keys(SLOT).destination(), published);
+        OutputCandidates::of(
+            tx.hash(),
+            BlockHeight::from_raw(HEIGHT),
+            FIRST_OUTPUT_INDEX,
+            tx,
+        )
+        .expect("two outputs are within the bound")
+    }
+
+    /// A key owner holding the wallet's keys and the exit keys of
+    /// [`SLOT`] and [`OTHER_SLOT`].
+    fn key_owner() -> KeyEngineHandle {
+        let (_master, blob) = shekyl_crypto_pq::account::account_from_seed(&[5u8; 32], NETWORK)
+            .expect("a test seed derives an account");
+        KeyEngineHandle::spawn(
+            CheckedKeys::check(blob).expect("a seed derives a valid spend key"),
+            ExitKeySets::derive(&SEED, NETWORK, [SLOT, OTHER_SLOT])
+                .expect("a seed derives exit keys"),
+        )
+    }
+
+    // The key owner finds both outputs of a transaction that pays a slot's
+    // exit keys, at the chain-wide indexes the batch gives, and the
+    // secrets a spend under that slot signs with open each output and
+    // give the key image the row carries.
+    #[tokio::test]
+    async fn the_key_owner_finds_a_slots_outputs_and_its_signing_secrets_open_them() {
+        let found = key_owner()
+            .recognize_outputs(KeySet::ExitSlot(SLOT), candidates(Published::AsDerived))
+            .await
+            .expect("the key owner reads the transaction");
+        assert_eq!(found.len(), AMOUNTS.len());
+
+        let keys = exit_keys(SLOT);
+        let signer = SignerSecrets {
+            view_sk: keys.view_sk(),
+            ml_kem_dk: keys.ml_kem_dk(),
+            spend_sk: keys.spend_sk(),
+        };
+        for (place, row) in found.iter().enumerate() {
+            let place_u64 = u64::try_from(place).expect("a small index");
+            let details = &row.details;
+            assert_eq!(details.amount().to_raw(), AMOUNTS[place]);
+            assert_eq!(
+                details.global_output_index.to_raw(),
+                FIRST_OUTPUT_INDEX + place_u64
+            );
+            assert_eq!(details.internal_output_index.to_raw(), place_u64);
+            assert_eq!(details.block_height, BlockHeight::from_raw(HEIGHT));
+            assert_eq!(details.unspendable, None);
+            assert!(!row.record_differs);
+            assert_eq!(
+                details.output_handle,
+                Some(signer.output_handle(&details.tx_hash, place_u64))
+            );
+
+            let bundle = signer
+                .source_secrets_bundle(
+                    details
+                        .source_ciphertext
+                        .as_ref()
+                        .expect("a recognised row keeps its ciphertext"),
+                    place_u64,
+                )
+                .expect("the slot's keys recover the output's secrets");
+            let x = Option::<Scalar>::from(Scalar::from_canonical_bytes(*bundle.spend_key_x))
+                .expect("x is canonical");
+            let y = Option::<Scalar>::from(Scalar::from_canonical_bytes(*bundle.spend_key_y))
+                .expect("y is canonical");
+            assert_eq!(
+                curve25519_dalek::EdwardsPoint::mul_base(&x) + y * *T,
+                details.key,
+                "the signing secrets open the output key"
+            );
+            let image = x * biased_hash_to_point(details.key.compress().to_bytes());
+            assert_eq!(
+                Some(image.compress().to_bytes()),
+                details.key_image.map(|image| *image.as_bytes()),
+                "the signing secret gives the row's key image"
+            );
+        }
+    }
+
+    // Another slot's keys own nothing of it, the wallet's own keys are not
+    // served by this operation, and a slot with no keys held is refused by
+    // name.
+    #[tokio::test]
+    async fn only_the_paid_slots_keys_find_the_outputs() {
+        let owner = key_owner();
+        let other = owner
+            .recognize_outputs(
+                KeySet::ExitSlot(OTHER_SLOT),
+                candidates(Published::AsDerived),
+            )
+            .await
+            .expect("the key owner reads the transaction");
+        assert!(other.is_empty());
+
+        assert!(matches!(
+            owner
+                .recognize_outputs(KeySet::Principal, candidates(Published::AsDerived))
+                .await,
+            Err(KeyEngineError::KeySetNotServed)
+        ));
+        assert!(matches!(
+            owner
+                .recognize_outputs(
+                    KeySet::ExitSlot(UNHELD_SLOT),
+                    candidates(Published::AsDerived)
+                )
+                .await,
+            Err(KeyEngineError::ExitKeysNotHeld { slot: UNHELD_SLOT })
+        ));
+    }
+
+    // `REO-Q3`: an output published with another record beside its own
+    // leaf point is reported and stays spendable.
+    #[tokio::test]
+    async fn an_output_with_another_record_is_reported_and_stays_spendable() {
+        let found = key_owner()
+            .recognize_outputs(KeySet::ExitSlot(SLOT), candidates(Published::AnotherRecord))
+            .await
+            .expect("the key owner reads the transaction");
+        assert_eq!(found.len(), AMOUNTS.len());
+        assert!(found[0].record_differs);
+        assert_eq!(found[0].details.unspendable, None);
+        assert!(!found[1].record_differs);
+        assert_eq!(found[1].details.unspendable, None);
+    }
+
+    // An output published with another leaf point cannot be spent, since a
+    // spend signs for the point: it is kept and marked, and not reported
+    // as a record that differs.
+    #[tokio::test]
+    async fn an_output_with_another_leaf_point_is_kept_unspendable() {
+        let found = key_owner()
+            .recognize_outputs(KeySet::ExitSlot(SLOT), candidates(Published::AnotherPoint))
+            .await
+            .expect("the key owner reads the transaction");
+        assert_eq!(found.len(), AMOUNTS.len());
+        assert!(!found[0].record_differs);
+        assert_eq!(
+            found[0].details.unspendable,
+            Some(UnspendableReason::PqcLeafMismatch)
+        );
+        assert_eq!(found[1].details.unspendable, None);
+    }
+}

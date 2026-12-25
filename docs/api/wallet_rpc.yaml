@@ -1015,7 +1015,14 @@ info:
   # build before 0.54.0 made .curvetree and .pstore at the umask's mode).
   # An earlier client that matched the wallet-file codes exhaustively must
   # add the arm. api_version stays 1.
-  version: 0.58.0
+  #
+  # 0.59.0 (follows 0.58.0): -29119 SIGNER_FAILED's data.fault gains two
+  # keywords, exit-keys-not-held and key-set-not-served, for a spend signed
+  # under a staking slot's exit keys (the wallet's own drain of what a
+  # release paid them). No method of this interface signs under them, so no
+  # call here answers either; a client that matches the keywords
+  # exhaustively adds the two arms. api_version stays 1.
+  version: 0.59.0
   description: >
     JSON-RPC 2.0 interface served by `shekyl-wallet-rpc` (Phase 4 of the
     wallet rewrite; replaces the C++ `wallet_rpc_server`). One wallet-bearing

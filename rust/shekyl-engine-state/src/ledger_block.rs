@@ -454,6 +454,20 @@ impl LedgerBlock {
         own.into_iter().flatten().chain(exit.into_iter().flatten())
     }
 
+    /// Every output the ledger holds, with the key set that owns it: for
+    /// a reader that follows a transaction across the key sets, and says
+    /// so. A reader of one key set's outputs asks [`Self::outputs_of`].
+    pub fn held_outputs(&self) -> impl Iterator<Item = (KeySet, &TransferDetails)> + '_ {
+        self.transfers
+            .iter()
+            .map(|td| (KeySet::Principal, td))
+            .chain(
+                self.exit_transfers
+                    .iter()
+                    .map(|held| (KeySet::ExitSlot(held.slot), &held.details)),
+            )
+    }
+
     /// Number of tracked transfers.
     pub fn transfer_count(&self) -> usize {
         self.transfers.len()

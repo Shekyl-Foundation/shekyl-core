@@ -399,6 +399,16 @@ impl KeyEngineHandle {
     ///
     /// [`KeyOwnerStopped`] when the key owner has stopped: the wallet is
     /// closing, or the owner fail-stopped. Terminal for the session.
+    pub(crate) async fn output_handles(
+        &self,
+        positions: OutputPositions,
+    ) -> Result<Vec<OutputHandle>, KeyOwnerStopped> {
+        self.actor
+            .ask(DeriveOutputHandles { positions })
+            .await
+            .map_err(|_stopped| KeyOwnerStopped)
+    }
+
     /// The outputs of `candidates` that `key_set` owns, as ledger rows
     /// ([`RecognizeOutputs`]).
     ///
@@ -422,16 +432,6 @@ impl KeyEngineHandle {
             Ok(found) => Ok(found),
             Err(refused) => Err(collapse_send_error(refused)),
         }
-    }
-
-    pub(crate) async fn output_handles(
-        &self,
-        positions: OutputPositions,
-    ) -> Result<Vec<OutputHandle>, KeyOwnerStopped> {
-        self.actor
-            .ask(DeriveOutputHandles { positions })
-            .await
-            .map_err(|_stopped| KeyOwnerStopped)
     }
 
     /// Stop the key owner and wait until it has: what a fail-stop leaves, for

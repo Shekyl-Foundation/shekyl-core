@@ -207,10 +207,12 @@ impl<
     ///
     /// # Errors
     ///
-    /// [`RefreshError::KeyOwnerStopped`] when the key owner has stopped, and
-    /// [`RefreshError::InternalInvariantViolation`] when it refused a slot
-    /// the release watch named: the watch and the exit keys are built from
-    /// one list at open, so that is a fault of this program.
+    /// [`RefreshError::KeyOwnerStopped`] when the key owner has stopped;
+    /// [`RefreshError::MalformedScanResult`] when the scanner refused the
+    /// release's shape, which consensus does not admit; and
+    /// [`RefreshError::InternalInvariantViolation`] when the key owner
+    /// refused a slot the release watch named: the watch and the exit keys
+    /// are built from one list at open, so that is a fault of this program.
     pub(super) async fn recognized_exit_rows(
         &self,
         result: &ScanResult,
@@ -225,6 +227,12 @@ impl<
                     KeyEngineError::KeyActorUnavailable => {
                         RefreshError::KeyOwnerStopped(super::error::KeyOwnerStopped)
                     }
+                    // The scanner refused the transaction's shape, as it
+                    // refuses the block for the wallet's own scan: the
+                    // batch is not merged, and the refusal is loud.
+                    KeyEngineError::Primitive { .. } => RefreshError::MalformedScanResult {
+                        reason: "a release could not be read under the exit keys",
+                    },
                     _ => RefreshError::InternalInvariantViolation {
                         context: "the key owner refused a slot the release watch named",
                     },

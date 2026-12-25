@@ -385,8 +385,11 @@ impl LedgerHandle {
         self.ask(UnheldSendOf { txid }).await
     }
 
-    /// The staking slots whose exit keys hold an output not yet seen
-    /// spent: what the drain from the exit keys has left to move.
+    /// The staking slots whose exit keys hold an output a build can spend
+    /// at the tip, by the one classifier ([`TransferDetails::state`]): what
+    /// the drain from the exit keys can move now. An output not yet
+    /// mature, or held by a drain in flight, is not counted, so a look
+    /// while one waits builds nothing.
     pub(crate) async fn exit_slots_holding(&self) -> Result<BTreeSet<u32>, LedgerStopped> {
         self.ask(ExitSlotsHolding).await
     }
@@ -695,13 +698,18 @@ impl Message<ExitSlotsHolding> for LedgerActor {
         _: ExitSlotsHolding,
         _: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
-        Ok(self
-            .state
-            .ledger
+        let wallet = &self.state.ledger;
+        // Nothing scanned holds nothing to spend.
+        let Some(tip) = wallet.ledger.height() else {
+            return Ok(BTreeSet::new());
+        };
+        let horizon = SpendHorizon::at_tip(tip);
+        let locks = wallet.spend_locks();
+        Ok(wallet
             .ledger
             .exit_transfers()
             .iter()
-            .filter(|held| !held.details.spent && held.details.unspendable.is_none())
+            .filter(|held| held.details.state(horizon, &locks) == OutputState::Spendable)
             .map(|held| held.slot)
             .collect())
     }

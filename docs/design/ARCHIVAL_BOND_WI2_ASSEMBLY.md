@@ -53,7 +53,7 @@ dispatch due-check, `BroadcastSubmitter` wiring, entry-event coordination
 | KAT flow: prefix hash → `build_join_market_vin` → `sign_transaction_with_terms` → `encode_final_tx`; credit rule `funding == change + fee + credit` (`verify_credit_funding`) | `local_pending_tx.rs` real-tree bond KAT |
 | P-scan persists only per-epoch sums (`accruals`) + `BondPostRecord`s; per-output data is dropped in the offload closure | `pscan/scan_step.rs` `run_dual_extractor`, `pscan_state.rs` v3 |
 | Curve-tree path assembly needs `AssembleInput { gindex, output_key, commitment }` | KAT's `assemble_tx` call |
-| Spend-secret re-derivation from public identity: `derive_primary_source_secrets_bundle(&ciphertext, output_index)` — **principal keys only**; no P analog exists | `local_keys.rs` |
+| Spend-secret re-derivation from public identity: `SignerSecrets::source_secrets_bundle(&ciphertext, output_index)` — **principal keys only**; no P analog exists | `local_keys.rs` |
 | `ArchivalPKeys` carries `view_sk`/`spend_sk`/`ml_kem_dk` — everything the P analog needs; bundles never leave the actor (rule 36) | `shekyl-crypto-pq/src/archival_p.rs` |
 | `PBoundBytes` / `BroadcastSubmitter::for_posture` / `submit_bound` built, tests-only, with P-1/P-2 pins | `transaction_submitter.rs`, SP-T4 §3.1.1 |
 | PScanState seal is single-writer via `PScanSlot` (the pscan task); sealed via `PScanStore` (`.wallet.pscan`) | `pscan/task.rs` |
@@ -192,7 +192,7 @@ records, paths, change/fee terms, and prefix parts. Inside the handler
 (CPU + secrets offloaded to `spawn_blocking`, the SP-5 pattern):
 
 1. **Derive per-output spend bundles** from the held `ArchivalPKeys` — the
-   P analog of `derive_primary_source_secrets_bundle` (same
+   P analog of `SignerSecrets::source_secrets_bundle` (same
    `recover_combined_ss` → `derive_output_secrets` → `x = ho + b` pipeline,
    with P's `view_sk`/`ml_kem_dk`/`spend_sk`). New helper, lives with the
    actor; bundles are `Zeroizing` stack values that die in the closure.
