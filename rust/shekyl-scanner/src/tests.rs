@@ -22,7 +22,6 @@ pub(crate) mod ledger_ops {
     use curve25519_dalek::{constants::ED25519_BASEPOINT_TABLE, Scalar};
     use shekyl_curve_primitives::Commitment;
     use shekyl_types::Timelock;
-    use zeroize::Zeroizing;
 
     use crate::{
         balance::BalanceSummary,
@@ -98,11 +97,6 @@ pub(crate) mod ledger_ops {
         ki[..8].copy_from_slice(&output.index_on_blockchain().to_le_bytes());
         RecoveredWalletOutput {
             base: output,
-            ho: Zeroizing::new([0u8; 32]),
-            y: Zeroizing::new([0u8; 32]),
-            z: Zeroizing::new([0u8; 32]),
-            k_amount: Zeroizing::new([0u8; 32]),
-            combined_shared_secret: Zeroizing::new([0u8; 64]),
             key_image: shekyl_crypto_pq::key_image::KeyImage::from_canonical_bytes(ki),
             amount: AtomicUnits::from_raw(amount),
             source_ciphertext: shekyl_crypto_pq::kem::HybridCiphertext {
@@ -451,7 +445,6 @@ mod ledger_proptest {
     use curve25519_dalek::{constants::ED25519_BASEPOINT_TABLE, Scalar};
     use shekyl_curve_primitives::Commitment;
     use shekyl_types::Timelock;
-    use zeroize::Zeroizing;
 
     use crate::{
         ledger_ext::LedgerIndexesExt,
@@ -503,11 +496,6 @@ mod ledger_proptest {
         ki[..8].copy_from_slice(&output.index_on_blockchain().to_le_bytes());
         RecoveredWalletOutput {
             base: output,
-            ho: Zeroizing::new([0u8; 32]),
-            y: Zeroizing::new([0u8; 32]),
-            z: Zeroizing::new([0u8; 32]),
-            k_amount: Zeroizing::new([0u8; 32]),
-            combined_shared_secret: Zeroizing::new([0u8; 64]),
             key_image: shekyl_crypto_pq::key_image::KeyImage::from_canonical_bytes(ki),
             amount: AtomicUnits::from_raw(amount),
             source_ciphertext: shekyl_crypto_pq::kem::HybridCiphertext {
@@ -635,7 +623,6 @@ mod sync_bookkeeping {
     use curve25519_dalek::{constants::ED25519_BASEPOINT_TABLE, Scalar};
     use shekyl_curve_primitives::Commitment;
     use shekyl_types::Timelock;
-    use zeroize::Zeroizing;
 
     use crate::{
         balance::BalanceSummary,
@@ -697,11 +684,6 @@ mod sync_bookkeeping {
                     arbitrary_data: vec![],
                 },
             },
-            ho: Zeroizing::new([0u8; 32]),
-            y: Zeroizing::new([0u8; 32]),
-            z: Zeroizing::new([0u8; 32]),
-            k_amount: Zeroizing::new([0u8; 32]),
-            combined_shared_secret: Zeroizing::new([0u8; 64]),
             key_image: shekyl_crypto_pq::key_image::KeyImage::from_canonical_bytes(ki),
             amount: AtomicUnits::from_raw(amount),
             source_ciphertext: shekyl_crypto_pq::kem::HybridCiphertext {
