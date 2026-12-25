@@ -25,3 +25,20 @@ pub(crate) fn tor_binary() -> PathBuf {
         .map(PathBuf::from)
         .expect("SHEKYL_TEST_TOR_BINARY must point at a tor binary on the integration lane")
 }
+
+/// The test tor as a launch takes it. On a target whose disposition is the
+/// system's tor (TB-14) this is the system check's own result, so the
+/// lifecycle tests run a system launch there: no loader path, and the
+/// running tor's version read back against the check's. Elsewhere it is the
+/// forge, since any tor serves a lifecycle test. A tor that fails the system
+/// check fails the test loudly, naming why.
+pub(crate) fn launch_binary() -> shekyl_tor_control_client::binary::TorBinary {
+    let path = tor_binary();
+    match shekyl_tor_control_client::binary::CURRENT_DISPOSITION {
+        shekyl_tor_control_client::binary::TorDisposition::System(_) => {
+            shekyl_tor_control_client::binary::discover_and_verify_at(&path)
+                .expect("SHEKYL_TEST_TOR_BINARY passes the system tor's check (TB-14)")
+        }
+        _ => shekyl_tor_control_client::binary::VerifiedTorBinary::unchecked_for_test(path).into(),
+    }
+}

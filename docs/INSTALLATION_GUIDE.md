@@ -310,11 +310,14 @@ again. The RPC tunnel's unit has the same limit.
 
 On FreeBSD the release archive carries the daemon binary and an rc.d
 script, `rc.d/shekyld` (in the tree at
-`contrib/packaging/freebsd/shekyld`). The script runs
-`/usr/local/bin/shekyld`, so install that binary from the archive, then
-the script:
+`contrib/packaging/freebsd/shekyld`). It carries no Tor: the node runs the
+tor that FreeBSD's packages install, at `/usr/local/bin/tor`, and manages
+it as it manages the bundled Tor on other systems. Install it first. The
+script runs `/usr/local/bin/shekyld`, so install that binary from the
+archive, then the script:
 
 ```bash
+pkg install tor
 install -m 0555 shekyld /usr/local/bin/shekyld
 pw useradd shekyl -d /nonexistent -s /usr/sbin/nologin -c "Shekyl daemon"
 install -m 0555 rc.d/shekyld /usr/local/etc/rc.d/shekyld
@@ -334,6 +337,15 @@ the refusal is in syslog. The retries go on for as long as the daemon
 fails: rc.d has no limit, so the service never shows a failed state. A
 failing service shows in syslog instead, as the daemon's refusal followed
 by a `shekyld-supervise` line naming the exit code, every 30 seconds.
+
+Before every start of its Tor the node checks the packaged tor: it and every
+directory above it are owned by root, writable by no one else and carry no
+access-list entry beyond their mode, it is release 0.4.9.2 or later, and it was built with onion proof of work. A tor
+that fails is not run; the node starts without it, and its log says why and
+names `pkg install tor` or `pkg upgrade tor`. `pkg upgrade` keeps tor current;
+the node starts the new tor at its next Tor start. Do not enable the package's
+own `tor` service for Shekyl: the node starts its own tor, with its own
+settings.
 
 On macOS the release archive carries the daemon binary, its Tor bundle
 (`tor/`) and, in `launchd/`, an installer, the supervisor and the

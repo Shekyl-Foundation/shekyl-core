@@ -124,10 +124,12 @@ const SINGLE_LINK: u32 = 1;
 /// | Variable | Target | Source |
 /// | --- | --- | --- |
 /// | `OPENSSL_CONF` | all | the launcher's blank file in the data directory |
-/// | `LD_LIBRARY_PATH` | Linux | the verified witness's directory |
+/// | `LD_LIBRARY_PATH` | Linux, a pinned tor | the verified witness's directory |
 /// | `SystemRoot` | Windows | `GetSystemWindowsDirectoryW` |
 ///
-/// macOS sets `OPENSSL_CONF` only; `DYLD_*` stays unset. `OPENSSL_MODULES` and
+/// A system tor (TB-14) sets `OPENSSL_CONF` only on every target: its libraries are
+/// the system's, found through the loader's own configuration, so no library path is
+/// named. macOS sets `OPENSSL_CONF` only; `DYLD_*` stays unset. `OPENSSL_MODULES` and
 /// `OPENSSL_ENGINES` are not set: with no configuration naming a module,
 /// nothing reads them, and `HardwareAccel` stays off. A typed option that adds
 /// hardware acceleration or a named provider reopens this: the launch then
@@ -137,9 +139,10 @@ const SINGLE_LINK: u32 = 1;
 /// the command is this value.
 pub(crate) struct LaunchEnvironment {
     openssl_conf: PathBuf,
-    /// Linux: the loader searches the directory the pin gate checked.
+    /// Linux: the loader searches the directory the pin gate checked. A system
+    /// tor names none.
     #[cfg(target_os = "linux")]
-    loader_path: PathBuf,
+    loader_path: Option<PathBuf>,
     /// Windows: `SystemRoot` from `GetSystemWindowsDirectoryW`.
     #[cfg(windows)]
     system_root: OsString,
@@ -161,7 +164,7 @@ impl LaunchEnvironment {
         Ok(Self {
             openssl_conf: blank_config_path(&managed.data_dir),
             #[cfg(target_os = "linux")]
-            loader_path: managed.tor_binary.library_dir().to_path_buf(),
+            loader_path: managed.tor_binary.library_dir().map(Path::to_path_buf),
             #[cfg(windows)]
             system_root: system_windows_directory().map_err(ControlError::SystemDirectory)?,
         })
@@ -169,13 +172,19 @@ impl LaunchEnvironment {
 
     /// Every variable this target sets after `env_clear`, by name.
     pub(crate) fn variables(&self) -> Vec<(&'static str, &OsStr)> {
-        vec![
-            (OPENSSL_CONF_VARIABLE, self.openssl_conf.as_os_str()),
-            #[cfg(target_os = "linux")]
-            (LOADER_PATH_VARIABLE, self.loader_path.as_os_str()),
-            #[cfg(windows)]
-            (SYSTEM_ROOT_VARIABLE, self.system_root.as_os_str()),
-        ]
+        let variables = std::iter::once((OPENSSL_CONF_VARIABLE, self.openssl_conf.as_os_str()));
+        #[cfg(target_os = "linux")]
+        let variables = variables.chain(
+            self.loader_path
+                .as_deref()
+                .map(|loader_path| (LOADER_PATH_VARIABLE, loader_path.as_os_str())),
+        );
+        #[cfg(windows)]
+        let variables = variables.chain(std::iter::once((
+            SYSTEM_ROOT_VARIABLE,
+            self.system_root.as_os_str(),
+        )));
+        variables.collect()
     }
 
     fn apply(&self, cmd: &mut Command) {
@@ -914,7 +923,7 @@ mod tests {
 
     fn managed_fixture(dir: &Path, disable_network: bool) -> ManagedTor {
         ManagedTor {
-            tor_binary: VerifiedTorBinary::unchecked_for_test(dir.join("tor")),
+            tor_binary: VerifiedTorBinary::unchecked_for_test(dir.join("tor")).into(),
             data_dir: dir.join("data"),
             socks_port: super::super::actor::SocksPort::Auto,
             socks_timeout: super::super::actor::SocksTimeout::TorDefault,
@@ -1393,7 +1402,13 @@ mod tests {
         let mut expected = vec![
             (
                 OsStr::new("LD_LIBRARY_PATH"),
-                Some(managed.tor_binary.library_dir().as_os_str()),
+                Some(
+                    managed
+                        .tor_binary
+                        .library_dir()
+                        .expect("a pinned fixture")
+                        .as_os_str(),
+                ),
             ),
             (OsStr::new("OPENSSL_CONF"), Some(blank.as_os_str())),
         ];
@@ -1408,6 +1423,36 @@ mod tests {
         let mut expected = vec![(OsStr::new("OPENSSL_CONF"), Some(blank.as_os_str()))];
         expected.sort();
         assert_eq!(envs, expected);
+    }
+
+    /// **A system tor gets no loader path** (TB-14): it links what its
+    /// package links, from the system's own library directories, so its
+    /// launch sets only the blank OpenSSL configuration (and, on Windows,
+    /// which has no system row, nothing is tested). Red edit: give a system
+    /// tor the directory beside it as a loader path.
+    #[cfg(unix)]
+    #[test]
+    fn a_system_tor_launch_sets_no_loader_path() {
+        let dir = tempfile::tempdir().expect("fixture directory");
+        let mut managed = managed_fixture(dir.path(), false);
+        managed.tor_binary = crate::binary::VerifiedSystemTor::unchecked_for_test(
+            dir.path().join("tor"),
+            "0.4.9.18".to_owned(),
+        )
+        .into();
+        assert_eq!(managed.tor_binary.library_dir(), None);
+        assert!(managed.tor_binary.running_version_holds(Some("0.4.9.18")));
+        assert!(!managed.tor_binary.running_version_holds(None));
+        assert!(!managed.tor_binary.running_version_holds(Some("0.4.9.17")));
+        let environment = LaunchEnvironment::resolve(&managed).expect("launch environment");
+        let pair = ControlPair::new().expect("control pair");
+        let cmd = managed_tor_command(&managed, pair.tor_end(), &environment);
+        let envs: Vec<(&OsStr, Option<&OsStr>)> = cmd.as_std().get_envs().collect();
+        let blank = blank_config_path(&managed.data_dir);
+        assert_eq!(
+            envs,
+            vec![(OsStr::new("OPENSSL_CONF"), Some(blank.as_os_str()))]
+        );
     }
 
     /// Set in the re-executed copy of this test binary.
@@ -1478,7 +1523,7 @@ mod tests {
         );
         let dir = PathBuf::from(dir);
         let managed = ManagedTor {
-            tor_binary: VerifiedTorBinary::unchecked_for_test(dir.join(SHIM_FILE_NAME)),
+            tor_binary: VerifiedTorBinary::unchecked_for_test(dir.join(SHIM_FILE_NAME)).into(),
             data_dir: dir.join("data"),
             socks_port: super::super::actor::SocksPort::Auto,
             socks_timeout: super::super::actor::SocksTimeout::TorDefault,
@@ -1736,7 +1781,19 @@ fn main() {
             _ = child.wait() => LaunchVerdict::Exited,
             answered = async {
                 let mut framer = super::super::framing::ReplyFramer::default();
-                super::super::actor::confirm_driveable(&mut read, &mut write, &mut framer, super::super::actor::HandshakeWait::Bounded).await
+                // A pinned witness holds for any version. This ask is whether
+                // tor answered, which is what a 250 to `GETINFO version` is.
+                let accepts_any_version =
+                    VerifiedTorBinary::unchecked_for_test(PathBuf::from("/opt/shekyl/tor/tor"))
+                        .into();
+                super::super::actor::confirm_driveable(
+                    &mut read,
+                    &mut write,
+                    &mut framer,
+                    super::super::actor::HandshakeWait::Bounded,
+                    &accepts_any_version,
+                )
+                .await
             } => if answered.is_ok() {
                 LaunchVerdict::CameUp
             } else {
@@ -1776,7 +1833,7 @@ fn main() {
     async fn openssl_reads_only_the_launchers_configuration() {
         let dir = tempfile::tempdir().expect("fixture directory");
         let managed = ManagedTor {
-            tor_binary: VerifiedTorBinary::unchecked_for_test(crate::test_support::tor_binary()),
+            tor_binary: crate::test_support::launch_binary(),
             data_dir: dir.path().join("data"),
             socks_port: super::super::actor::SocksPort::Auto,
             socks_timeout: super::super::actor::SocksTimeout::TorDefault,

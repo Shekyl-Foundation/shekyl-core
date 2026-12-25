@@ -212,7 +212,7 @@ pub fn held_at_start_sentence(clearnet_on: bool) -> String {
 #[must_use]
 pub fn install_sentence(cause: &TorCause) -> Option<&'static str> {
     match cause {
-        TorCause::Missing => Some("No Tor was found beside the daemon."),
+        TorCause::Missing => Some("No Tor was found."),
         TorCause::InstallDefect => {
             Some("The Tor that was found failed its check, so it was not started.")
         }
@@ -227,7 +227,7 @@ fn named_cause(tor: &ManagedTor, data_dir: Option<&str>, unknown: &mut bool) -> 
     let Some(cause) = &tor.cause else {
         return tor
             .flagged
-            .then(|| "Upgrade Shekyl when a release updates the bundled Tor.".to_owned());
+            .then(|| "The Tor network no longer recommends this Tor version.".to_owned());
     };
     Some(match cause {
         TorCause::ClockSkew(_) => return None,
@@ -516,6 +516,10 @@ fn bootstrap_sentence(tor: &ManagedTor, progress: u8, unknown: &mut bool) -> Str
 pub fn fix_sentence(fix: &Fix) -> Option<&'static str> {
     match fix {
         Fix::RestoreManaged => Some("Restore the bundled Tor, or name one that passes its check."),
+        Fix::SystemPackage => Some(
+            "Install or upgrade this system's Tor package, or name a Tor that passes its check.",
+        ),
+        Fix::UpgradeShekyl => Some("Upgrade Shekyl when a release updates the bundled Tor."),
         Fix::Operator => Some("Or use a Tor you run yourself."),
         Fix::ClearnetOn => Some("Or turn clearnet on and keep Tor managed."),
         Fix::ClearnetOnly => Some(

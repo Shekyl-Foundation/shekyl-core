@@ -703,6 +703,37 @@ fn the_fixes_sentence_is_each_fix_s_own_words_joined() {
     );
 }
 
+/// **The version flag says a neutral fact, and the node's fix says the
+/// remedy** (Rick, 2026-12-24, TB-14): the flag's sentence names no bundle
+/// and no package, and the line ends with the remedy the node chose, for a
+/// system Tor or a bundled one. The edits that make this red: the flag's
+/// sentence naming one source's remedy, or a flagged line dropping its fix.
+#[test]
+fn the_flag_is_a_neutral_fact_and_its_remedy_is_the_node_s_fix() {
+    for remedy in [Fix::SystemPackage, Fix::UpgradeShekyl] {
+        let status = with_tor(|tor| {
+            tor.state = TorState::Usable;
+            tor.progress = None;
+            tor.carriage = Carriage::Carries;
+            tor.flagged = true;
+            tor.fix = vec![remedy.clone()];
+        });
+        let line = render(&status, None);
+        assert!(
+            line.contains("The Tor network no longer recommends this Tor version."),
+            "{line}"
+        );
+        assert!(
+            line.ends_with(fix_sentence(&remedy).expect("a known fix")),
+            "{line}"
+        );
+        assert!(
+            !line.contains("bundled Tor.") || remedy == Fix::UpgradeShekyl,
+            "{line}"
+        );
+    }
+}
+
 /// **One fate, and the line says it** (Rick, 2026-11-17). Over every
 /// origination, every carriage (and none), and every `tor` and `clearnet`
 /// setting, known and unknown, `own_tx_fate` gives one fate, the line's

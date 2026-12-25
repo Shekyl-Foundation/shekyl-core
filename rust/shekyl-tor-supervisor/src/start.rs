@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use shekyl_draw_rng::RelayRng;
 use shekyl_timing_engine::{Asleep, EngineError, Handle, MonotonicClock, Tick};
 use shekyl_tor_control_client::binary::{
-    discover_and_verify, discover_and_verify_at, TorBinaryError, VerifiedTorBinary,
+    discover_and_verify, discover_and_verify_at, TorBinary, TorBinaryError,
 };
 use shekyl_tor_control_client::control::SocksTimeout;
 use shekyl_tor_control_client::onion_identity::OnionIdentity;
@@ -36,9 +36,14 @@ pub enum OnionSource {
 }
 
 /// Where the binary a launch runs comes from.
+///
+/// Cloned onto the blocking pool for the pin check: the check reads it and
+/// the driver keeps its own (`driver/pin.rs`).
+#[derive(Clone)]
 pub enum PinSource {
-    /// Discovered and checked against the pin: at this path, or the
-    /// bundle's.
+    /// Discovered and checked as the target's disposition says: against
+    /// the pin, or a system tor's check (TB-14). At this path, or where the
+    /// disposition looks.
     Discover(Option<PathBuf>),
     /// A binary a test names, not checked. The variant exists in every
     /// build (rule 125); only a test can make one ([`UnpinnedBinary`]).
@@ -51,24 +56,26 @@ pub enum PinSource {
 /// so no host can name a binary that skips the check before each spawn
 /// (`TSR-F6`).
 #[derive(Clone, Debug)]
-pub struct UnpinnedBinary(VerifiedTorBinary);
+pub struct UnpinnedBinary(TorBinary);
 
 impl PinSource {
     /// A launch of `binary`, not checked against the pin. For tests only.
     #[cfg(any(test, feature = "unpinned-tor-for-tests"))]
     #[must_use]
-    pub fn unchecked(binary: VerifiedTorBinary) -> Self {
-        Self::Unchecked(UnpinnedBinary(binary))
+    pub fn unchecked(binary: impl Into<TorBinary>) -> Self {
+        Self::Unchecked(UnpinnedBinary(binary.into()))
     }
 
-    /// The binary a launch runs: discovered and checked against the pin, or
-    /// the one a test named.
+    /// The binary a launch runs: discovered and checked, or the one a test
+    /// named.
     ///
     /// # Errors
     ///
-    /// The pin's refusal: no binary found, none for this platform, or one
-    /// that was found and is not the pinned build.
-    pub fn verify(&self) -> Result<VerifiedTorBinary, TorBinaryError> {
+    /// The check's refusal: no binary found, none for this platform, or one
+    /// that was found and did not pass: not the pinned build, or a system
+    /// tor that another account could change, below the floor, or without
+    /// its proof-of-work module.
+    pub fn verify(&self) -> Result<TorBinary, TorBinaryError> {
         match self {
             Self::Discover(Some(path)) => discover_and_verify_at(path),
             Self::Discover(None) => discover_and_verify(),
@@ -184,11 +191,13 @@ pub struct PinClass {
 
 /// The pin's classification. A missing discovery and a platform with no
 /// managed Tor are their own inputs. Every other failure is a binary that
-/// was found and refused, and it was not executed.
+/// was found and refused. A pinned binary that was refused was not
+/// executed; a system tor that was refused for what it said it is had
+/// answered `--version` or `--list-modules`, and nothing more.
 #[must_use]
 pub fn classify_pin(error: &TorBinaryError) -> PinClass {
     match error {
-        TorBinaryError::NotFound { .. } => PinClass {
+        TorBinaryError::NotFound { .. } | TorBinaryError::SystemNotFound { .. } => PinClass {
             input: Input::BundleMissing,
             cause: Cause::BundleMissing,
         },
@@ -203,7 +212,13 @@ pub fn classify_pin(error: &TorBinaryError) -> PinClass {
         | TorBinaryError::UnexpectedEntry { .. }
         | TorBinaryError::UnsafeLoaderPath(_)
         | TorBinaryError::MissingFile { .. }
-        | TorBinaryError::HashMismatch { .. } => PinClass {
+        | TorBinaryError::HashMismatch { .. }
+        | TorBinaryError::NotSystemOwned { .. }
+        | TorBinaryError::WritableByOthers(_)
+        | TorBinaryError::ExtendedAccessList(_)
+        | TorBinaryError::VersionUnread { .. }
+        | TorBinaryError::BelowFloor { .. }
+        | TorBinaryError::NoProofOfWork { .. } => PinClass {
             input: Input::PinRefused,
             cause: Cause::PinRefused,
         },

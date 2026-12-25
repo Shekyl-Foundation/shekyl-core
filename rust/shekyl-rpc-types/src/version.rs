@@ -229,7 +229,15 @@ pub const CORE_RPC_VERSION_MAJOR: u32 = 4;
 /// and without queueing (Rick's review of #2004). A 4.23 daemon queued
 /// every such call. A 4.23 reader does not know the code; its class says
 /// to ask again later.
-pub const CORE_RPC_VERSION_MINOR: u32 = 24;
+///
+/// 4.25: `tor.fix` holds two more keywords (`TOR_BUNDLE_DISTRIBUTION.md`
+/// TB-14; Rick, 2026-12-24). `system-package` stands in place of
+/// `restore-managed` when the node's Tor is the operating system's package
+/// (FreeBSD), and `upgrade-shekyl` or `system-package` is the version flag's
+/// remedy, which `fix` now carries when `flagged` is true and no install
+/// cause stands. A 4.24 reader reads either as an unknown fix and says to
+/// update.
+pub const CORE_RPC_VERSION_MINOR: u32 = 25;
 /// `MAKE_CORE_RPC_VERSION(major, minor)` = `(major << 16) | minor`.
 pub const CORE_RPC_VERSION: u32 = (CORE_RPC_VERSION_MAJOR << 16) | CORE_RPC_VERSION_MINOR;
 
@@ -243,15 +251,15 @@ pub fn core_rpc_version_string(packed: u32) -> String {
 mod tests {
     use super::*;
 
-    /// `MAKE_CORE_RPC_VERSION(4, 24)` is `(4 << 16) | 24` = 262168. Each bump
+    /// `MAKE_CORE_RPC_VERSION(4, 25)` is `(4 << 16) | 25` = 262169. Each bump
     /// moves this pin; the packing does not change (RK-D25).
     #[test]
     fn core_rpc_version_packs_major_over_minor() {
-        assert_eq!(CORE_RPC_VERSION, 262_168);
-        assert_eq!(CORE_RPC_VERSION, (4 << 16) | 24);
+        assert_eq!(CORE_RPC_VERSION, 262_169);
+        assert_eq!(CORE_RPC_VERSION, (4 << 16) | 25);
         assert_eq!(CORE_RPC_VERSION_MAJOR, 4);
-        assert_eq!(CORE_RPC_VERSION_MINOR, 24);
-        assert_eq!(core_rpc_version_string(CORE_RPC_VERSION), "4.24");
+        assert_eq!(CORE_RPC_VERSION_MINOR, 25);
+        assert_eq!(core_rpc_version_string(CORE_RPC_VERSION), "4.25");
         assert_eq!(core_rpc_version_string((3 << 16) | 70), "3.70");
     }
 }
