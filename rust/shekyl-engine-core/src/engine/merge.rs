@@ -348,6 +348,7 @@ pub(crate) fn merge_scan_result(
 ) -> Result<(), RefreshError> {
     let label_residue = collect_label_residue(&result.new_transfers);
     let reorg_fork_height = result.reorg_rewind.as_ref().map(|r| r.fork_height);
+    let scanned = result.processed_height_range.clone();
 
     // Bond-watch sightings ride the same result but mutate the STAKING
     // block, which `apply_scan_result_to_state` (LedgerBlock-scoped)
@@ -396,6 +397,20 @@ pub(crate) fn merge_scan_result(
                 "bond watch: reorg orphaned sighting rows discarded at merge"
             );
         }
+    }
+    // A sighting's height is a chain fact (rule 148): every row whose block
+    // this scan read again is read again here, and stays only where the scan
+    // sighted its slot at that height. That is the replay after a rescan,
+    // which keeps the rows through its reset and has no fork to drop them at.
+    let reread = state.ledger.staking.reread_sightings_in(
+        &scanned,
+        &super::bond_watch::first_sighting_per_slot(&bond_sightings),
+    );
+    if !reread.is_empty() {
+        tracing::info!(
+            dropped = reread.len(),
+            "bond watch: sighting rows the scan read again and did not find dropped at merge"
+        );
     }
     let newly_adopted =
         super::bond_watch::adopt_bond_sightings(&mut state.ledger.staking, &bond_sightings);

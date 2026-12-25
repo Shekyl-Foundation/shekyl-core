@@ -216,6 +216,22 @@ pub(crate) fn validate_bond_sightings(
     Ok(())
 }
 
+/// Each slot's earliest sighting in one batch. An untrusted `ScanResult` can
+/// list a slot high-then-low, so the batch is collapsed before any row is
+/// read or recorded against it.
+pub(crate) fn first_sighting_per_slot(
+    sightings: &[BondSightingObserved],
+) -> BTreeMap<u32, shekyl_types::BlockHeight> {
+    let mut batch_first: BTreeMap<u32, shekyl_types::BlockHeight> = BTreeMap::new();
+    for s in sightings {
+        batch_first
+            .entry(s.slot)
+            .and_modify(|h| *h = (*h).min(s.block_height))
+            .or_insert(s.block_height);
+    }
+    batch_first
+}
+
 /// Bond watch (SA-R-6): adopt each sighted slot into the staking record and
 /// raise the monotone `p_slot` cursor — the merge-side half of the from-seed
 /// reconstruction.
@@ -228,7 +244,9 @@ pub(crate) fn validate_bond_sightings(
 /// bond (the arm-#4 adopt-before-raise lesson, applied here).
 ///
 /// A later reorg of the sighted block drops the row at that merge
-/// (`StakingBlock::discard_sightings_at_or_above`) and the re-scan re-sights
+/// (`StakingBlock::discard_sightings_at_or_above`), a rescan's replay that
+/// reads the sighted height again and does not find the post there drops it
+/// too (`StakingBlock::reread_sightings_in`), and the re-scan re-sights
 /// any re-mined post — adoption is re-entrant, so a slot dropped by the
 /// open-time sweep in between is simply re-adopted. The burned cursor is the
 /// privacy-correct direction either way and is never lowered.
@@ -257,13 +275,7 @@ pub(crate) fn adopt_bond_sightings(
     if sightings.is_empty() {
         return Vec::new();
     }
-    let mut batch_first: BTreeMap<u32, shekyl_types::BlockHeight> = BTreeMap::new();
-    for s in sightings {
-        batch_first
-            .entry(s.slot)
-            .and_modify(|h| *h = (*h).min(s.block_height))
-            .or_insert(s.block_height);
-    }
+    let batch_first = first_sighting_per_slot(sightings);
     let mut newly_adopted = Vec::new();
     let mut sighted_high: Option<u32> = None;
     for (&slot, &height) in &batch_first {

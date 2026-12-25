@@ -179,8 +179,12 @@ pub struct StakingBlock {
     /// pruned once the P-scan's own evidence carries the match
     /// (`Present`), which supersedes it, or dropped when a reorg orphans
     /// the sighted block ([`Self::discard_sightings_at_or_above`] at the
-    /// merge) — the two exits that keep every surviving row naming a
-    /// block on the wallet's canonical chain.
+    /// merge), or when a scan reads the sighted height again and does not
+    /// find the post there ([`Self::reread_sightings_in`], at the merge of
+    /// a rescan's replay, which a rescan keeps the rows through). Those
+    /// exits keep every surviving row naming a block on the wallet's
+    /// canonical chain: the height is a chain fact (rule 148), held with no
+    /// hash because every path that scans its block again reads it again.
     #[serde(default)]
     pub bond_sightings: BTreeMap<u32, BlockHeight>,
 
@@ -271,10 +275,12 @@ impl StakingBlock {
     /// the funds-safe direction). Letting a later merge *lower* it would let
     /// one `ScanResult` (untrusted at merge, O5) pull the evidence bar into
     /// already-covered range and turn a real probe-adopted bond into an
-    /// `AbsentWithinCovered` GC. The one legitimate invalidator is a reorg
-    /// that orphans the sighted block — that path goes through
-    /// [`Self::discard_sightings_at_or_above`], which removes the row so the
-    /// re-scan's sighting re-inserts at its new canonical height. The caller
+    /// `AbsentWithinCovered` GC. The legitimate invalidators are the chain
+    /// itself: a reorg that orphans the sighted block
+    /// ([`Self::discard_sightings_at_or_above`]), and a scan that reads the
+    /// sighted height again and does not find the post there
+    /// ([`Self::reread_sightings_in`]). Each removes the row so the scan's
+    /// sighting re-inserts at the post's canonical height. The caller
     /// owns within-batch order-independence (it records each slot's batch
     /// minimum once). Returns `true` if this call inserted the row.
     pub fn record_first_sighting(&mut self, slot: u32, height: BlockHeight) -> bool {
@@ -302,6 +308,38 @@ impl StakingBlock {
             .bond_sightings
             .iter()
             .filter(|(_, h)| **h >= fork_height)
+            .map(|(slot, _)| *slot)
+            .collect();
+        for slot in &dropped {
+            self.bond_sightings.remove(slot);
+        }
+        dropped
+    }
+
+    /// Read again every sighting row whose height a scan has just covered.
+    ///
+    /// `scanned` is the heights one merged scan read, and `sighted` that
+    /// scan's first sighting of each slot. A row whose height lies in
+    /// `scanned` stays only if the scan sighted its slot at that same
+    /// height: the chain the scan read no longer has the post there
+    /// otherwise, so the row names a block it does not hold. The scan's own
+    /// sighting then records the post where the chain has it. A row outside
+    /// `scanned` is not read and stays.
+    ///
+    /// A forward scan covers only heights above every row, so this bites
+    /// where a scan reads a height again: the replay after a rescan, which
+    /// keeps the rows through its reset, and which has no fork for
+    /// [`Self::discard_sightings_at_or_above`] to drop them at. Returns the
+    /// slots whose rows were dropped.
+    pub fn reread_sightings_in(
+        &mut self,
+        scanned: &std::ops::Range<BlockHeight>,
+        sighted: &BTreeMap<u32, BlockHeight>,
+    ) -> Vec<u32> {
+        let dropped: Vec<u32> = self
+            .bond_sightings
+            .iter()
+            .filter(|(slot, height)| scanned.contains(height) && sighted.get(slot) != Some(height))
             .map(|(slot, _)| *slot)
             .collect();
         for slot in &dropped {
@@ -568,6 +606,40 @@ mod tests {
         // The re-scan re-sights the re-mined post at its canonical height.
         assert!(b.record_first_sighting(2, BlockHeight::from_raw(80)));
         assert_eq!(b.bond_sightings.get(&2), Some(&BlockHeight::from_raw(80)));
+    }
+
+    /// A scan that reads a sighted height again keeps the row only where it
+    /// sights the slot at that height. Red edit: keep every row the scan
+    /// covered. The moved and the vanished posts keep heights the chain no
+    /// longer holds.
+    #[test]
+    fn a_scan_that_reads_a_sighted_height_again_keeps_only_what_it_sights_there() {
+        let mut b = StakingBlock::empty();
+        b.record_first_sighting(1, BlockHeight::from_raw(30));
+        b.record_first_sighting(2, BlockHeight::from_raw(50));
+        b.record_first_sighting(3, BlockHeight::from_raw(60));
+        b.record_first_sighting(4, BlockHeight::from_raw(90));
+        let sighted = BTreeMap::from([
+            (1, BlockHeight::from_raw(30)),
+            (2, BlockHeight::from_raw(70)),
+        ]);
+        let dropped = b.reread_sightings_in(
+            &(BlockHeight::from_raw(20)..BlockHeight::from_raw(80)),
+            &sighted,
+        );
+        assert_eq!(
+            dropped,
+            vec![2, 3],
+            "moved and vanished posts lose their rows"
+        );
+        assert_eq!(b.bond_sightings.get(&1), Some(&BlockHeight::from_raw(30)));
+        assert_eq!(
+            b.bond_sightings.get(&4),
+            Some(&BlockHeight::from_raw(90)),
+            "a row above the scanned range is not read"
+        );
+        // The scan's own sighting records the moved post where it now is.
+        assert!(b.record_first_sighting(2, BlockHeight::from_raw(70)));
     }
 
     #[test]

@@ -43,7 +43,11 @@
 //!   until the P-scan corroborates it. The id cache is derive-once state
 //!   (a pure function of the seed): clearing it would force a reopen to
 //!   re-pay W PQ keygens for identical bytes, and the very rescan this
-//!   reset starts is the bond watch's main consumer. Phantom GC stays
+//!   reset starts is the bond watch's main consumer. A kept sighting is
+//!   not trusted past the replay: the merge that reads its height again
+//!   keeps it only where it sights the post at that height
+//!   (`StakingBlock::reread_sightings_in`), so a post a reorg moved while
+//!   the wallet was not looking is recorded where the chain has it. Phantom GC stays
 //!   where it belongs: the open-time sweep, which is
 //!   `absence-≠-unscanned` gated, sighting-height gated for probe-adopted
 //!   slots, and **per-persona watch-floor gated** — the P-scan seal this

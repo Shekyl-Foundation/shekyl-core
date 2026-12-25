@@ -684,6 +684,104 @@ async fn apply_scan_result_reorg_replaces_orphaned_sighting_rows() {
     );
 }
 
+/// A rescan keeps the sighting rows through its reset, and its replay has no
+/// fork to drop them at. The replay reads each sighted height again, so a
+/// post a reorg moved while the wallet was not looking is recorded where the
+/// chain now has it, and a post the chain no longer has loses its row. A row
+/// left at a height the chain does not hold would let the persona scan's
+/// coverage pass it and read a real bond as absent. Red edit: drop the
+/// merge's `reread_sightings_in`. Slots 1 and 2 keep height 2.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_rescans_replay_reads_each_kept_sighting_again() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let base_path = tmp.path().join("wallet");
+    let creds = Credentials::password_only(b"rescan sighting reread");
+    let seed = fixed_seed();
+    let params = EngineCreateParams::for_test_full(&base_path, &creds, &seed);
+    let engine = Engine::<SoloSigner>::create(params, dummy_daemon()).expect("create FULL wallet");
+    let sighting = |slot: u32, height: u64| crate::scan::BondSightingObserved {
+        block_height: shekyl_types::BlockHeight::from_raw(height),
+        slot,
+    };
+    let hashes = |blocks: &[(u64, u8)]| -> Vec<(shekyl_types::BlockHeight, BlockHash)> {
+        blocks
+            .iter()
+            .map(|&(h, b)| {
+                (
+                    shekyl_types::BlockHeight::from_raw(h),
+                    BlockHash::from_bytes([b; 32]),
+                )
+            })
+            .collect()
+    };
+
+    // The first scan: genesis through block 2; slot 0 at 1, slots 1 and 2 at 2.
+    engine
+        .apply_scan_result(crate::scan::ScanResult {
+            processed_height_range: shekyl_types::BlockHeight::ZERO
+                ..shekyl_types::BlockHeight::from_raw(3),
+            parent_hash: None,
+            block_hashes: hashes(&[(0, 0x00), (1, 0x11), (2, 0x22)]),
+            new_transfers: Vec::new(),
+            spent_key_images: Vec::new(),
+            reorg_rewind: None,
+            block_leaves: Vec::new(),
+            block_curve_tree_roots: Vec::new(),
+            bond_sightings: vec![sighting(0, 1), sighting(1, 2), sighting(2, 2)],
+        })
+        .await
+        .expect("first merge")
+        .expect("the merge seals")
+        .write()
+        .expect("the seal writes");
+
+    engine.ledger.with_state(|state| {
+        crate::engine::rescan::reset_scan_derived_state(&mut state.ledger, &mut state.indexes);
+    });
+
+    // The replay reads another block 2: slot 1's post sits at 3 now, and
+    // slot 2's is on no block.
+    engine
+        .apply_scan_result(crate::scan::ScanResult {
+            processed_height_range: shekyl_types::BlockHeight::ZERO
+                ..shekyl_types::BlockHeight::from_raw(4),
+            parent_hash: None,
+            block_hashes: hashes(&[(0, 0x00), (1, 0x11), (2, 0xC2), (3, 0xC3)]),
+            new_transfers: Vec::new(),
+            spent_key_images: Vec::new(),
+            reorg_rewind: None,
+            block_leaves: Vec::new(),
+            block_curve_tree_roots: Vec::new(),
+            bond_sightings: vec![sighting(0, 1), sighting(1, 3)],
+        })
+        .await
+        .expect("replay merge")
+        .expect("the merge seals")
+        .write()
+        .expect("the seal writes");
+
+    let staking = engine.ledger_copy().staking.clone();
+    let row = |slot: u32| {
+        staking
+            .bond_sightings
+            .get(&slot)
+            .copied()
+            .map(shekyl_types::BlockHeight::to_raw)
+    };
+    assert_eq!(
+        row(0),
+        Some(1),
+        "a post the replay finds where it was keeps its row"
+    );
+    assert_eq!(row(1), Some(3), "a moved post's row follows it");
+    assert_eq!(row(2), None, "a post the chain no longer has loses its row");
+    assert_eq!(
+        staking.bonded_slots,
+        vec![0, 1, 2],
+        "adoption is never rewound; slot 2 stays for the open-time sweep"
+    );
+}
+
 /// The peel-off + adopt seam: a sighting for a cached slot (create
 /// derives 0..=W) is adopted and raises the cursor under the same
 /// write that advances the tip. This bites against a regression that
