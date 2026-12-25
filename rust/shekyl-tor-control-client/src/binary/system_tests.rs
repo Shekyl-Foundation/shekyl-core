@@ -207,11 +207,13 @@ mod on_disk {
     /// show it, so only the access list can refuse it.
     #[cfg(target_os = "freebsd")]
     fn grant_nobody_write(path: &Path, permission: &str) {
-        let granted = std::process::Command::new("setfacl")
-            .args(["-m", &format!("user:nobody:{permission}::allow")])
-            .arg(path)
-            .status()
-            .expect("run setfacl");
+        let mut cmd = std::process::Command::new("setfacl");
+        cmd.args(["-m", &format!("user:nobody:{permission}::allow")])
+            .arg(path);
+        // This test binary also launches tor: the child starts under the
+        // spawn lock with standard input, output and error only, as `ask` does.
+        shekyl_spawn::inherit::stdio_only(&mut cmd);
+        let granted = shekyl_spawn::spawn_lock::status(&mut cmd).expect("run setfacl");
         assert!(
             granted.success(),
             "setfacl on {}: {granted}",
