@@ -421,6 +421,109 @@ async fn shutdown_stops_the_owner_and_later_asks_are_refused() {
     handle.shutdown().await;
 }
 
+/// A block whose one transaction pays `owner`'s primary address `n` times.
+fn block_paying(owner: &AllKeysBlob, n: usize) -> shekyl_scanner::ScannableBlock {
+    let kem = shekyl_crypto_pq::kem::HybridKemPublicKey {
+        x25519: owner.x25519_pk,
+        ml_kem: owner.ml_kem_ek.to_vec(),
+    };
+    shekyl_scanner::bench_fixtures::scannable_block_for_recipient(
+        n,
+        &kem,
+        owner.spend_pk.as_canonical_bytes(),
+        &shekyl_scanner::bench_fixtures::fresh_tx_key(),
+    )
+}
+
+// The scan of a block runs in the key owner (`OW-F7`): it recovers the
+// outputs a block pays the wallet, each with its key image.
+#[tokio::test]
+async fn the_key_owner_scans_a_block_that_pays_the_wallet() {
+    let handle = KeyEngineHandle::spawn_for_test(make_blob(TEST_SEED));
+    let block = block_paying(&make_blob(TEST_SEED), 2);
+    let outcome = handle
+        .scan_block(block, tokio_util::sync::CancellationToken::new())
+        .await
+        .expect("the owner is running")
+        .expect("the block is well formed");
+    let shekyl_scanner::ScanOutcome::Completed(found) = outcome else {
+        panic!("an uncancelled scan completes");
+    };
+    assert_eq!(found.len(), 2, "both outputs pay the wallet");
+}
+
+// A cancelled token stops the scan before its first output, and the owner
+// keeps answering.
+#[tokio::test]
+async fn a_cancelled_scan_recovers_nothing() {
+    let handle = KeyEngineHandle::spawn_for_test(make_blob(TEST_SEED));
+    let cancel = tokio_util::sync::CancellationToken::new();
+    cancel.cancel();
+    let outcome = handle
+        .scan_block(block_paying(&make_blob(TEST_SEED), 1), cancel)
+        .await
+        .expect("the owner is running")
+        .expect("the block is well formed");
+    assert!(matches!(outcome, shekyl_scanner::ScanOutcome::Cancelled));
+    assert!(
+        handle.actor.is_alive(),
+        "a cancelled scan does not stop the owner"
+    );
+}
+
+// A block the scanner refuses is answered to the asker as a refusal and
+// does not stop the owner: the reply is a `Result` and the scan is asked,
+// never told, so kameo never routes the refusal to `on_panic`.
+#[tokio::test]
+async fn a_refused_block_does_not_stop_the_key_owner() {
+    let handle = KeyEngineHandle::spawn_for_test(make_blob(TEST_SEED));
+    let mut block = block_paying(&make_blob(TEST_SEED), 1);
+    // One hash more than the block carries transactions: the scanner
+    // refuses the block as malformed.
+    block
+        .block
+        .transaction_hashes
+        .push(shekyl_types::TxHash::from_bytes([0xEE; 32]));
+    let refused = handle
+        .scan_block(block, tokio_util::sync::CancellationToken::new())
+        .await
+        .expect("the owner is running");
+    assert!(refused.is_err(), "the scanner refuses the block");
+    assert!(
+        handle.actor.is_alive(),
+        "a refused block does not stop the owner"
+    );
+    assert!(handle
+        .output_handles(one_batch(&positions(1)))
+        .await
+        .is_ok());
+}
+
+// The owner's stop wipes the scanner's copies of the keys with the keys
+// (`LocalKeys::wipe`): a wiped scanner recovers nothing from a block that
+// paid the wallet, which the same scanner recovered before the wipe.
+#[test]
+fn the_wipe_leaves_the_scanner_unable_to_recover() {
+    let mut local = LocalKeys::from_keys_blob(checked(make_blob(TEST_SEED)));
+    let owner = make_blob(TEST_SEED);
+    let never = tokio_util::sync::CancellationToken::new();
+    let before = local
+        .scan_block(block_paying(&owner, 1), &never)
+        .expect("the block is well formed");
+    assert!(
+        matches!(&before, shekyl_scanner::ScanOutcome::Completed(found) if found.len() == 1),
+        "before the wipe the scanner recovers the wallet's output",
+    );
+    local.wipe();
+    match local.scan_block(block_paying(&owner, 1), &never) {
+        Ok(shekyl_scanner::ScanOutcome::Completed(found)) => {
+            assert!(found.is_empty(), "a wiped scanner recovers nothing");
+        }
+        Ok(shekyl_scanner::ScanOutcome::Cancelled) => panic!("nothing cancelled the scan"),
+        Err(_refused) => {}
+    }
+}
+
 /// Test-only message whose handler panics, to exercise the §4.5 fail-stop
 /// path. Not gated out of the production surface beyond `#[cfg(test)]`.
 struct InjectPanic;

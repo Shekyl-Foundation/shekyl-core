@@ -223,53 +223,13 @@ impl Engine<SoloSigner> {
         let p_store_key =
             opens_stake.then(|| shekyl_p_store::derive_store_key(&file.opened_keys().file_kek));
         file.zeroize_transient_file_kek();
-        // The producer's view-and-spend material, from the checked keys.
-        // The spend point is the one `CheckedKeys` holds; the only error
-        // left is a non-canonical view scalar. Moved into `LocalRefresh`.
-        // `ViewMaterial` is not `Clone`. Borrow the keys here, then spawn
-        // moves them below.
-        let view_material = crate::engine::view_material::ViewMaterial::try_from_checked(&keys)
-            .map_err(|e| match e {
-                crate::engine::error::RefreshError::Io(io) => OpenError::Io(io),
-                other => OpenError::Io(IoError::Scanner {
-                    detail: format!("ViewMaterial construction failed: {other:?}"),
-                }),
-            })?;
-        let scan_start_floor = crate::engine::scan_floor::effective_scan_floor(
-            ledger.sync_state.restore_from_height,
-            file.effective_skip_to_height(),
-            file.effective_refresh_from_block_height(),
-        );
-        let refresh = std::sync::Arc::new(if bond_watch_enabled {
-            crate::engine::local_refresh::LocalRefresh::with_bond_watch(
-                view_material,
-                scan_start_floor,
-                // The watch map: the probe-id cache inverted, since-retired
-                // slots filtered (see `bond_watch::watch_map`).
-                crate::engine::bond_watch::watch_map(&ledger.staking, &probe_retired),
-            )
-            .with_release_watch(crate::engine::bond_watch::release_watch_map(
-                &ledger.staking,
-            ))
-        } else {
-            // Retirement evidence unreadable (see the reconcile above): the
-            // refusal set is unknown, so the watch runs EMPTY this session —
-            // no sightings are produced and nothing can be (re-)adopted.
-            // The probe-id cache above still extended (ids are pure,
-            // derive-once, and never wrong); only adoption is gated.
-            // The release watch adopts nothing, so it runs all the same.
-            crate::engine::local_refresh::LocalRefresh::new(view_material, scan_start_floor)
-                .with_release_watch(crate::engine::bond_watch::release_watch_map(
-                    &ledger.staking,
-                ))
-        });
-
         // §6 step 3(b): spawn the `KeyActor`, which takes the `AllKeysBlob` by
         // value. After this point no `&AllKeysBlob` is reachable from the
         // orchestrator — every public read resolves from the handle's
         // construction-time projections, and every secret-touching op routes
         // through the actor's message protocol (§4.1–4.2). The owner runs on a
-        // runtime of its own (`OWNERSHIP_ROUND.md` `OW-R3`).
+        // runtime of its own (`OWNERSHIP_ROUND.md` `OW-R3`). It is spawned
+        // before the refresh, whose scan of each block it serves (`OW-F7`).
         //
         // The exit keys of every slot the release watch covers go in with
         // it. They are derived here, where the seed's borrow already is,
@@ -285,6 +245,34 @@ impl Engine<SoloSigner> {
             })
         })?;
         let key = crate::engine::key_actor::KeyEngineHandle::spawn(keys, exit_keys);
+        let scan_start_floor = crate::engine::scan_floor::effective_scan_floor(
+            ledger.sync_state.restore_from_height,
+            file.effective_skip_to_height(),
+            file.effective_refresh_from_block_height(),
+        );
+        let refresh = std::sync::Arc::new(if bond_watch_enabled {
+            crate::engine::local_refresh::LocalRefresh::with_bond_watch(
+                key.clone(),
+                scan_start_floor,
+                // The watch map: the probe-id cache inverted, since-retired
+                // slots filtered (see `bond_watch::watch_map`).
+                crate::engine::bond_watch::watch_map(&ledger.staking, &probe_retired),
+            )
+            .with_release_watch(crate::engine::bond_watch::release_watch_map(
+                &ledger.staking,
+            ))
+        } else {
+            // Retirement evidence unreadable (see the reconcile above): the
+            // refusal set is unknown, so the watch runs EMPTY this session —
+            // no sightings are produced and nothing can be (re-)adopted.
+            // The probe-id cache above still extended (ids are pure,
+            // derive-once, and never wrong); only adoption is gated.
+            // The release watch adopts nothing, so it runs all the same.
+            crate::engine::local_refresh::LocalRefresh::new(key.clone(), scan_start_floor)
+                .with_release_watch(crate::engine::bond_watch::release_watch_map(
+                    &ledger.staking,
+                ))
+        });
 
         // CT-5a commit 2: open the FCMP++ curve-tree store *beside the wallet
         // files* (`docs/design/CT5_ENGINE_WIRING.md` §3.1). The store is the

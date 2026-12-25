@@ -499,12 +499,10 @@ impl DiagnosticSink for AssertionSink {
 /// Configured to panic when the producer emits a specific class of
 /// event (or every event, per the [`Trigger::Any`] variant). Drives
 /// the producer-side robustness property: a panicking sink unwinds
-/// through the producer's call frame; the producer's
-/// [`shekyl_scanner::Scanner`] is zeroized on drop via the
-/// [`zeroize::ZeroizeOnDrop`] chain on
-/// [`crate::engine::view_material::ViewMaterial`]; no half-emitted scan
-/// state or cancellation-token inconsistency remains observable
-/// after the unwind.
+/// through the producer's call frame, which holds no secret (the
+/// scanner is the key owner's); no half-emitted scan state or
+/// cancellation-token inconsistency remains observable after the
+/// unwind, and the key owner keeps answering.
 ///
 /// # Producer-side robustness property (§5.4.6, binding)
 ///
@@ -525,19 +523,15 @@ impl DiagnosticSink for AssertionSink {
 /// - A subsequent fresh refresh attempt against the same engine
 ///   succeeds (no corrupted engine state from the prior unwind).
 ///
-/// # Scanner zeroization (structural property)
+/// # Scanner zeroization
 ///
-/// The [`shekyl_scanner::Scanner`] held inside the producer's stack
-/// frame is dropped during unwind; its [`zeroize::ZeroizeOnDrop`]
-/// chain (via [`crate::engine::view_material::ViewMaterial`]'s embedded
-/// zeroize types) wipes the spend / view / KEM secret bytes. Direct
-/// observation of the wipe requires either an instrumented
-/// `Scanner` type or a memory-witness counter — both are V3.x
-/// extensions per the §5.4.6 "Round 4 test deliverable" prose. C7
-/// pins the structural property at the orchestrator boundary
-/// (panic propagates cleanly; no half-state) and relies on the
-/// `ZeroizeOnDrop` derive on `ViewMaterial` for the wipe property
-/// the underlying scanner inherits.
+/// The [`shekyl_scanner::Scanner`] is not in the producer's frame:
+/// the key owner holds it (`OWNERSHIP_ROUND.md` `OW-F7`), so a
+/// producer's unwind leaves it untouched. The owner's stop wipes it
+/// with the keys, which
+/// `key_actor::tests::the_wipe_leaves_the_scanner_unable_to_recover`
+/// observes: a wiped scanner recovers nothing from a block that paid
+/// the wallet.
 ///
 /// # Permanent CI coverage pin (§5.4.6 / F3)
 ///

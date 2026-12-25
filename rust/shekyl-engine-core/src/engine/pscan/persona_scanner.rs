@@ -8,7 +8,7 @@
 //! Builds the **burning-bug-immune** scanner variant (`GuaranteedViewPair` /
 //! `GuaranteedScanner`, DQ7) for an archival persona `P` from its
 //! [`ArchivalPKeys`]. It is a thin lift that **mirrors the principal wallet's
-//! `ViewMaterial` construction** (`engine::view_material`) — the archival keys
+//! scanner construction** (`CheckedKeys::check` in `engine::local_keys`) — the archival keys
 //! were designed to mirror it (`archival_p.rs:339` derives `x25519_pk =
 //! montgomery(view_pk)`, "same birational map as principal").
 //!
@@ -28,7 +28,7 @@
 //! low-order peer-point rejection both happen downstream at the scanner's ECDH
 //! site (the canonical `crate::montgomery` path); this adapter only supplies the
 //! canonical bytes and fails closed on non-canonical encodings — the same
-//! discipline `view_material.rs` applies for the principal.
+//! discipline `local_keys.rs` applies for the principal.
 //!
 //! No new resident secret: the derived `x25519_sk` lives only inside the
 //! transient per-persona `GuaranteedViewPair`, wiped on drop after that persona's
@@ -112,7 +112,7 @@ pub(crate) fn archival_guaranteed_view_pair(
 
     // The view secret double-duties as the X25519 (Montgomery) secret — the SAME
     // canonical bytes (`montgomery(view_sk)`), consistent by construction with the
-    // stored `x25519_pk = montgomery(view_pk)`. Mirrors `view_material.rs:262`.
+    // stored `x25519_pk = montgomery(view_pk)`. Mirrors `CheckedKeys::scanner_of`.
     let x25519_sk: Zeroizing<[u8; 32]> = Zeroizing::new(*p_keys.view_sk.as_canonical_bytes());
     let ml_kem_dk: Zeroizing<Vec<u8>> =
         Zeroizing::new(p_keys.ml_kem_dk.as_canonical_bytes().to_vec());

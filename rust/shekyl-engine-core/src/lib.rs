@@ -38,7 +38,7 @@ pub use engine::{
     StakeQuote, StakeRequest, StakedBalance, StakedOutput, StakingFacts, StakingReadError,
     StakingReadView, StateWrapKey, SubmitOutcome, SubmitReceipt, SuppressedClass, SweepPass,
     TracingDiagnosticSink, TransferRecords, TxDestination, TxHash, TxRecipient, TxRecipientSummary,
-    TxRequest, TxShapeEstimate, UnstakeError, UnstakeOutcome, ViewMaterial, DAEMON_METHODS,
+    TxRequest, TxShapeEstimate, UnstakeError, UnstakeOutcome, DAEMON_METHODS,
 };
 /// The MS-5 multisig signer marker — only present under `--features multisig`.
 #[cfg(feature = "multisig")]

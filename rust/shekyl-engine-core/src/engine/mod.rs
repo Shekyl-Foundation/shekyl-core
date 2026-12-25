@@ -413,7 +413,6 @@ pub(crate) mod tx_counts;
 pub(crate) mod tx_fee_model;
 #[cfg(test)]
 mod tx_weight_kat;
-pub mod view_material;
 
 pub use capability::Capability;
 pub use daemon::methods::DAEMON_METHODS;
@@ -496,7 +495,6 @@ pub use staking_read::{StakedBalance, StakedOutput, StakingReadError, StakingRea
 pub use unstake_facade::{
     CollectOutcome, CollectUnstakedError, SweepPass, UnstakeError, UnstakeOutcome,
 };
-pub use view_material::ViewMaterial;
 
 use std::marker::PhantomData;
 use std::sync::Arc;
@@ -753,9 +751,8 @@ pub struct Engine<
     /// `Engine::refresh`) dispatch the per-attempt producer body
     /// through the trait surface. Production callers default
     /// `R = LocalRefresh`, constructed at every `Engine::create` /
-    /// `Engine::open_*` site by moving a freshly-derived
-    /// [`ViewMaterial`] into
-    /// `LocalRefresh::new`.
+    /// `Engine::open_*` site over a clone of the key owner's handle,
+    /// which scans each block (`OWNERSHIP_ROUND.md` `OW-F7`).
     ///
     /// # Why `Arc<R>` rather than `R`
     ///
@@ -774,16 +771,15 @@ pub struct Engine<
     /// receiver on the trait method composes naturally: the cloned
     /// `Arc<R>` keeps `R` alive for the future's lifetime, the trait
     /// implementor's interior state is accessed through `&*arc` (free
-    /// of borrow-on-Engine). `LocalRefresh`'s `ViewMaterial` remains
-    /// owned-and-non-Clone at the implementor level; the Arc wraps
-    /// the implementor, not the secret.
+    /// of borrow-on-Engine). `LocalRefresh` holds no secret: the Arc
+    /// wraps a worker and a handle to the key owner.
     ///
     /// # Visibility for trait-dispatch (Stage 4)
     ///
-    /// Holding the implementor by-Arc on `Engine` makes the producer
-    /// wipe-on-drop chain run when the last `Arc<R>` reference drops
-    /// — typically at wallet close (today: `Engine::close`; Stage 4:
-    /// actor shutdown). The Arc's strong count is exactly 1 in
+    /// Holding the implementor by-Arc on `Engine` drops it when the
+    /// last `Arc<R>` reference drops — typically at wallet close
+    /// (today: `Engine::close`; Stage 4: actor shutdown). The Arc's
+    /// strong count is exactly 1 in
     /// steady state (engine owns the only handle); the producer
     /// briefly bumps it to 2 for the duration of one
     /// `produce_scan_result` call, then drops back to 1 when the
@@ -1036,11 +1032,11 @@ impl<
     ///
     /// ```ignore
     /// let real = Engine::<SoloSigner>::create(params, dummy_daemon())?;
-    /// // Post Stage 2 the engine no longer exposes its keys (the blob lives
-    /// // in the KeyActor), so re-derive ViewMaterial from the same seed +
-    /// // derivation params the engine was created with:
-    /// let vm = ViewMaterial::try_from_keys(&rederive_test_blob())?;
-    /// let refresh = FaultInjecting::new(LocalRefresh::new(vm, 0));
+    /// // The engine does not expose its key owner, so start one over the
+    /// // keys re-derived from the same seed and derivation params:
+    /// let keys = CheckedKeys::check(rederive_test_blob())?;
+    /// let key = KeyEngineHandle::spawn(keys, ExitKeySets::none());
+    /// let refresh = FaultInjecting::new(LocalRefresh::new(key, 0));
     /// let hybrid: Engine<
     ///     SoloSigner, TestDaemon, LedgerHandle, LocalEconomics, FaultInjecting<LocalRefresh>,
     /// > = real

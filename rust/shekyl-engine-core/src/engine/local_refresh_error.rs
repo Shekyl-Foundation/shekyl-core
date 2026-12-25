@@ -17,7 +17,7 @@
 use shekyl_rpc_client::{DaemonFault, RpcError};
 
 use crate::engine::diagnostics::ProtocolErrorKind;
-use crate::engine::error::{FinalityStop, IoError, RefreshError};
+use crate::engine::error::{FinalityStop, IoError, KeyOwnerStopped, RefreshError};
 
 // ============================================================================
 // LocalRefreshError
@@ -105,6 +105,11 @@ pub(crate) enum LocalRefreshError {
     #[error("internal invariant violation during refresh")]
     Internal,
 
+    /// The key owner, which scans each block, has stopped: the wallet is
+    /// closing, or the owner fail-stopped. Terminal for the session.
+    #[error("the key owner has stopped")]
+    KeyOwnerStopped,
+
     /// The fork walk cannot confirm a common ancestor inside the
     /// finality window. The scan attempt fails before a [`ScanResult`]
     /// with that rewind is emitted.
@@ -168,8 +173,9 @@ impl From<LocalRefreshError> for RefreshError {
             LocalRefreshError::ReorgStorm => RefreshError::ReorgStorm,
             LocalRefreshError::PastFinality(stop) => RefreshError::ReorgDeeperThanFinality { stop },
             LocalRefreshError::Internal => RefreshError::InternalInvariantViolation {
-                context: "LocalRefresh: scanner construction or daemon request encoding failed",
+                context: "LocalRefresh: a scan height or a daemon request encoding failed",
             },
+            LocalRefreshError::KeyOwnerStopped => RefreshError::KeyOwnerStopped(KeyOwnerStopped),
         }
     }
 }

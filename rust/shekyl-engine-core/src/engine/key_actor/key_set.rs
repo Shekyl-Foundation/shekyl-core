@@ -201,7 +201,7 @@ fn exit_scanner(keys: &ExitKeys) -> Result<Scanner, KeyEngineError> {
         })?,
     );
     // The view secret is also the X25519 secret, as it is for the wallet's
-    // own keys (`view_material.rs`) and for a persona's
+    // own keys (`CheckedKeys::check`) and for a persona's
     // (`pscan::persona_scanner`).
     let x25519_sk = Zeroizing::new(*keys.view_sk().as_canonical_bytes());
     let ml_kem_dk = Zeroizing::new(keys.ml_kem_dk().as_canonical_bytes().to_vec());

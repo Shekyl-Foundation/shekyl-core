@@ -13,18 +13,21 @@
 //!
 //! # State shape
 //!
-//! `LocalKeys` holds two fields:
+//! `LocalKeys` holds three fields:
 //!
 //! - [`LocalKeys::keys`] (`AllKeysBlob`): the wallet's complete key material.
 //!   `AllKeysBlob` is `ZeroizeOnDrop`; secrets are wiped when `LocalKeys`
 //!   is dropped.
+//! - the wallet's [`Scanner`], built once by [`CheckedKeys::check`] from the
+//!   checked spend point and the view and spend secrets. The scan of a block
+//!   runs here ([`LocalKeys::scan_block`]), so no other owner holds a copy
+//!   of those secrets (`OWNERSHIP_ROUND.md` `OW-F7`).
 //! - [`LocalKeys::account_public_address`]: cached at construction;
 //!   trait-method [`KeyEngine::account_public_address`] returns a borrow.
 //!
 //! Change is paid the `spend_pk` bytes. The decompressed spend point is
-//! held on [`CheckedKeys`] and copied into `ViewMaterial` once, at
-//! assembly. Signing does not decompress it, and this type stores no
-//! second view scalar.
+//! taken once, by [`CheckedKeys::check`], which builds the scanner from it.
+//! Signing does not decompress it.
 //!
 //! # Primary-account spend contract (FA-2)
 //!
@@ -72,6 +75,8 @@ use shekyl_crypto_pq::handle::{derive_output_handle, OutputHandle};
 use shekyl_crypto_pq::kem::HybridCiphertext;
 use shekyl_crypto_pq::keys::{MlKem768DecapKey, SpendSecret, ViewSecret};
 use shekyl_crypto_pq::output::recover_combined_ss;
+use shekyl_scanner::{ScanError, ScanOutcome, ScannableBlock, Scanner, ViewPair};
+use tokio_util::sync::CancellationToken;
 use zeroize::Zeroizing;
 
 use super::error::{KeyEngineError, KeyError};
@@ -111,6 +116,12 @@ pub struct LocalKeys {
     /// `ZeroizeOnDrop` so this field is wiped on drop.
     keys: AllKeysBlob,
 
+    /// The wallet's scanner, built from `keys` by [`CheckedKeys::check`].
+    /// It holds its own copies of the view scalar, the X25519 and ML-KEM
+    /// decapsulation keys and the spend secret, all wiped on drop and by
+    /// [`Self::wipe`].
+    scanner: Scanner,
+
     /// Cached account-level public address material. Returned by
     /// reference from [`KeyEngine::account_public_address`].
     account_public_address: AccountPublicAddress,
@@ -125,26 +136,64 @@ pub struct LocalKeys {
 /// (`sign_bridge::change_spend_pk`). That is sound only for a key that is a
 /// prime-order point, whose encoding is its own compression. The check is
 /// made here, once, by the only constructor, [`Self::check`], so no path
-/// into the key engine can skip it. The point is kept: assembly copies it
-/// into `ViewMaterial` and does not decompress the key again. Create and
-/// open make the check right after they derive the keys, and refuse with
-/// [`KeyError::SpendKeyNotPrimeOrder`]. The blob is `ZeroizeOnDrop`, so a
-/// refused one is wiped when it drops. The point is public and is not wiped.
+/// into the key engine can skip it. The check also builds the wallet's
+/// [`Scanner`] from the point, so the key is not decompressed again. Create
+/// and open make the check right after they derive the keys, and refuse
+/// with [`KeyError::SpendKeyNotPrimeOrder`] or [`KeyError::Primitive`]. The
+/// blob and the scanner wipe on drop, so a refused one is wiped when it
+/// drops.
 pub(crate) struct CheckedKeys {
     keys: AllKeysBlob,
-    spend_point: EdwardsPoint,
+    scanner: Scanner,
 }
 
 impl CheckedKeys {
     /// `keys`, if its spend public key is a prime-order point
-    /// (`SpendPublicKey::prime_order_point`).
+    /// (`SpendPublicKey::prime_order_point`), with the wallet's scanner
+    /// built from them.
     ///
     /// # Errors
     ///
-    /// [`KeyError::SpendKeyNotPrimeOrder`] otherwise.
+    /// [`KeyError::SpendKeyNotPrimeOrder`] when the spend key is not a
+    /// prime-order point. [`KeyError::Primitive`] when the scanner cannot be
+    /// built: the view secret is not a canonical scalar, or the ML-KEM
+    /// decapsulation key does not parse. Derivation produces neither, so
+    /// either is a bug in the derivation, not a damaged file.
     pub(crate) fn check(keys: AllKeysBlob) -> Result<Self, KeyError> {
         let spend_point = Self::point_of(&keys)?;
-        Ok(Self { keys, spend_point })
+        let scanner = Self::scanner_of(&keys, spend_point)?;
+        Ok(Self { keys, scanner })
+    }
+
+    /// The wallet's scanner: the view pair (spend point, view scalar, X25519
+    /// and ML-KEM decapsulation keys) and the spend secret, each a fresh
+    /// wiped-on-drop copy.
+    ///
+    /// The view scalar is decoded with `Scalar::from_canonical_bytes`, which
+    /// refuses non-canonical bytes rather than reducing them to another
+    /// scalar ([`30-cryptography`](../../../../../.cursor/rules/30-cryptography.mdc)).
+    /// The X25519 secret is the view secret's bytes: the wallet's view secret
+    /// is its X25519 private scalar.
+    fn scanner_of(keys: &AllKeysBlob, spend_point: EdwardsPoint) -> Result<Scanner, KeyError> {
+        let view_bytes = keys.view_sk.as_canonical_bytes();
+        let view_scalar = Zeroizing::new(
+            Option::<Scalar>::from(Scalar::from_canonical_bytes(*view_bytes)).ok_or(
+                KeyError::Primitive {
+                    detail: "the view secret is not a canonical scalar",
+                },
+            )?,
+        );
+        let x25519_sk = Zeroizing::new(*view_bytes);
+        let ml_kem_dk = Zeroizing::new(keys.ml_kem_dk.as_canonical_bytes().to_vec());
+        let pair = ViewPair::new(spend_point, view_scalar, x25519_sk, ml_kem_dk).map_err(|_| {
+            KeyError::Primitive {
+                detail: "the view pair refused the derived keys",
+            }
+        })?;
+        Ok(Scanner::new(
+            pair,
+            Zeroizing::new(*keys.spend_sk.as_canonical_bytes()),
+        ))
     }
 
     /// The spend public key as the prime-order point [`Self::check`] stores.
@@ -162,11 +211,6 @@ impl CheckedKeys {
     pub(crate) fn keys(&self) -> &AllKeysBlob {
         &self.keys
     }
-
-    /// The spend public key's prime-order point.
-    pub(crate) fn spend_point(&self) -> EdwardsPoint {
-        self.spend_point
-    }
 }
 
 impl LocalKeys {
@@ -175,9 +219,28 @@ impl LocalKeys {
         &self.keys
     }
 
-    /// Wipe the key material in place (the key actor's `on_stop`).
+    /// Wipe the key material and the scanner's copies of it in place (the
+    /// key actor's `on_stop`).
     pub(crate) fn wipe(&mut self) {
         zeroize::Zeroize::zeroize(&mut self.keys);
+        zeroize::Zeroize::zeroize(&mut self.scanner);
+    }
+
+    /// Scan one block for the wallet's outputs ([`Scanner::scan_with_cancel`]),
+    /// stopping between two outputs once `cancel` is cancelled. The body of
+    /// the key owner's scan step
+    /// ([`ScanBlock`](super::key_actor::ScanBlock)).
+    ///
+    /// # Errors
+    ///
+    /// The scanner's refusal of a malformed block.
+    pub(crate) fn scan_block(
+        &mut self,
+        block: ScannableBlock,
+        cancel: &CancellationToken,
+    ) -> Result<ScanOutcome, ScanError> {
+        self.scanner
+            .scan_with_cancel(block, &mut || cancel.is_cancelled())
     }
 
     /// The handle of each output in `positions`, in order: one per
@@ -194,13 +257,12 @@ impl LocalKeys {
     /// blob re-derived from the master seed via
     /// [`shekyl_crypto_pq::account::rederive_account`].
     ///
-    /// Caches the account-public-address aggregate and returns. The spend
-    /// point was taken when the blob became [`CheckedKeys`] and copied into
-    /// `ViewMaterial` before this call, so construction does not decompress
-    /// it again and holds no second copy of the view secret. The signing
+    /// Caches the account-public-address aggregate and returns. The
+    /// scanner was built when the blob became [`CheckedKeys`], so
+    /// construction does not decompress the spend key again. The signing
     /// path reads the bytes.
     pub(crate) fn from_keys_blob(keys: CheckedKeys) -> Self {
-        let CheckedKeys { keys, .. } = keys;
+        let CheckedKeys { keys, scanner } = keys;
         let account_public_address = AccountPublicAddress {
             pqc_public_key: keys.pqc_public_key.to_vec(),
             classical_address_bytes: keys.classical_address_bytes.to_vec(),
@@ -208,6 +270,7 @@ impl LocalKeys {
 
         Self {
             keys,
+            scanner,
             account_public_address,
         }
     }

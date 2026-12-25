@@ -22,14 +22,14 @@ use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
 use crate::engine::diagnostics::{AssertionSink, PanickingSink, PanickingSinkTrigger};
+use crate::engine::key_actor::KeyEngineHandle;
 use crate::engine::test_support::{make_synthetic_block, TestDaemon, DEFAULT_TEST_SEED};
-use crate::engine::view_material::ViewMaterial;
 use shekyl_types::{BlockHash, BlockHeight, TxHash};
 
 /// Real wallet master seed (64 bytes). Drives `rederive_account`
 /// against the same key-derivation path `Engine::create` uses
-/// internally, producing structurally-valid `ViewMaterial` for the
-/// producer's `build_scanner`. Distinct from the daemon-side
+/// internally, producing the keys of the key owner that scans for the
+/// producer. Distinct from the daemon-side
 /// `DEFAULT_TEST_SEED` (32-byte daemon-driver seed).
 const PROPERTY_TEST_MASTER_SEED: [u8; MASTER_SEED_BYTES] = {
     // Construct a deterministic 64-byte seed at compile time:
@@ -48,16 +48,14 @@ const PROPERTY_TEST_MASTER_SEED: [u8; MASTER_SEED_BYTES] = {
 };
 
 /// Build a [`LocalRefresh`] against a deterministic test wallet
-/// seed. The view material derives via the same
+/// seed. The key owner's keys derive via the same
 /// [`rederive_account`] path `Engine::create` uses internally
-/// (on `Network::Regtest`), so
-/// `build_scanner` lands in the structurally-valid branch.
+/// (on `Network::Regtest`).
 fn make_local_refresh() -> LocalRefresh {
     let blob = rederive_account(&PROPERTY_TEST_MASTER_SEED, Network::Regtest)
         .expect("rederive_account against a regtest master seed");
-    let vm = ViewMaterial::try_from_keys(&blob)
-        .expect("ViewMaterial::try_from_keys against deterministic test blob");
-    LocalRefresh::new(vm, shekyl_types::BlockHeight::from_raw(0))
+    let key = KeyEngineHandle::spawn_for_test(blob);
+    LocalRefresh::new(key, shekyl_types::BlockHeight::from_raw(0))
 }
 
 /// A ledger birthday-anchored at `block`, the block at `height`.
@@ -191,8 +189,8 @@ async fn bond_watch_emits_sightings_for_watched_ids_only() {
     let watch = std::collections::BTreeMap::from([(test_persona_id(&mine), 4u32)]);
 
     let blob = rederive_account(&PROPERTY_TEST_MASTER_SEED, Network::Regtest).expect("rederive");
-    let vm = ViewMaterial::try_from_keys(&blob).expect("view material");
-    let refresh = LocalRefresh::with_bond_watch(vm, shekyl_types::BlockHeight::from_raw(0), watch);
+    let key = KeyEngineHandle::spawn_for_test(blob);
+    let refresh = LocalRefresh::with_bond_watch(key, shekyl_types::BlockHeight::from_raw(0), watch);
 
     let sink = AssertionSink::new();
     let (progress_tx, _progress_rx) = fresh_progress_channel();
@@ -260,9 +258,9 @@ async fn reorg_discards_abandoned_fork_bond_sightings() {
     daemon.replace_chain_after_fetch(TRIGGER, FORK, tail_b);
 
     let blob = rederive_account(&PROPERTY_TEST_MASTER_SEED, Network::Regtest).expect("rederive");
-    let vm = ViewMaterial::try_from_keys(&blob).expect("view material");
+    let key = KeyEngineHandle::spawn_for_test(blob);
     let watch = std::collections::BTreeMap::from([(test_persona_id(&mine), 4u32)]);
-    let refresh = LocalRefresh::with_bond_watch(vm, shekyl_types::BlockHeight::from_raw(0), watch);
+    let refresh = LocalRefresh::with_bond_watch(key, shekyl_types::BlockHeight::from_raw(0), watch);
 
     let sink = AssertionSink::new();
     let (progress_tx, _progress_rx) = fresh_progress_channel();
@@ -362,9 +360,8 @@ async fn intra_attempt_reorg_is_detected_and_rewound() {
 
     let blob = rederive_account(&PROPERTY_TEST_MASTER_SEED, Network::Regtest)
         .expect("rederive_account against a regtest master seed");
-    let vm = ViewMaterial::try_from_keys(&blob)
-        .expect("ViewMaterial::try_from_keys against deterministic test blob");
-    let refresh = LocalRefresh::new(vm, shekyl_types::BlockHeight::from_raw(0));
+    let key = KeyEngineHandle::spawn_for_test(blob);
+    let refresh = LocalRefresh::new(key, shekyl_types::BlockHeight::from_raw(0));
 
     let chain_a = linear_chain(TIP);
     let tail_b = divergent_tail(&chain_a, FORK, TIP);
@@ -443,9 +440,8 @@ async fn intra_attempt_reorg_with_nothing_scanned_restarts_at_genesis() {
 
     let blob = rederive_account(&PROPERTY_TEST_MASTER_SEED, Network::Regtest)
         .expect("rederive_account against a regtest master seed");
-    let vm = ViewMaterial::try_from_keys(&blob)
-        .expect("ViewMaterial::try_from_keys against deterministic test blob");
-    let refresh = LocalRefresh::new(vm, shekyl_types::BlockHeight::ZERO);
+    let key = KeyEngineHandle::spawn_for_test(blob);
+    let refresh = LocalRefresh::new(key, shekyl_types::BlockHeight::ZERO);
 
     let chain_a = linear_chain(TIP);
     let tail_b = divergent_tail(&chain_a, FORK, TIP);
@@ -521,9 +517,8 @@ async fn intra_attempt_reorg_at_exact_synced_height_rewinds_through_seam() {
 
     let blob = rederive_account(&PROPERTY_TEST_MASTER_SEED, Network::Regtest)
         .expect("rederive_account against a regtest master seed");
-    let vm = ViewMaterial::try_from_keys(&blob)
-        .expect("ViewMaterial::try_from_keys against deterministic test blob");
-    let refresh = LocalRefresh::new(vm, shekyl_types::BlockHeight::from_raw(0));
+    let key = KeyEngineHandle::spawn_for_test(blob);
+    let refresh = LocalRefresh::new(key, shekyl_types::BlockHeight::from_raw(0));
 
     let chain_a = linear_chain(TIP);
     let tail_b = divergent_tail(&chain_a, FORK, TIP);
@@ -786,9 +781,8 @@ async fn two_reorgs_in_one_attempt_are_both_detected_never_spliced() {
 
     let blob = rederive_account(&PROPERTY_TEST_MASTER_SEED, Network::Regtest)
         .expect("rederive_account against a regtest master seed");
-    let vm = ViewMaterial::try_from_keys(&blob)
-        .expect("ViewMaterial::try_from_keys against deterministic test blob");
-    let refresh = LocalRefresh::new(vm, shekyl_types::BlockHeight::from_raw(0));
+    let key = KeyEngineHandle::spawn_for_test(blob);
+    let refresh = LocalRefresh::new(key, shekyl_types::BlockHeight::from_raw(0));
 
     let chain_a = linear_chain(TIP);
     // Chain B: A below FORK1, divergent tail at/above it.
@@ -1049,9 +1043,8 @@ async fn produce_scan_respects_birthday_floor_when_ledger_anchored() {
     const TIP: u64 = 1010;
     let blob = rederive_account(&PROPERTY_TEST_MASTER_SEED, Network::Regtest)
         .expect("rederive_account against a regtest master seed");
-    let vm = ViewMaterial::try_from_keys(&blob)
-        .expect("ViewMaterial::try_from_keys against deterministic test blob");
-    let refresh = LocalRefresh::new(vm, shekyl_types::BlockHeight::from_raw(FLOOR));
+    let key = KeyEngineHandle::spawn_for_test(blob);
+    let refresh = LocalRefresh::new(key, shekyl_types::BlockHeight::from_raw(FLOOR));
     let chain = linear_chain(TIP);
     let anchor = chain[usize::try_from(FLOOR - 1).unwrap()].clone();
     let parent_at_999 = anchor.block.hash();
@@ -1097,9 +1090,8 @@ async fn produce_scan_floor_noop_when_synced_past_birthday() {
     const TIP: u64 = 505;
     let blob = rederive_account(&PROPERTY_TEST_MASTER_SEED, Network::Regtest)
         .expect("rederive_account against a regtest master seed");
-    let vm = ViewMaterial::try_from_keys(&blob)
-        .expect("ViewMaterial::try_from_keys against deterministic test blob");
-    let refresh = LocalRefresh::new(vm, shekyl_types::BlockHeight::from_raw(FLOOR));
+    let key = KeyEngineHandle::spawn_for_test(blob);
+    let refresh = LocalRefresh::new(key, shekyl_types::BlockHeight::from_raw(FLOOR));
     let chain = linear_chain(TIP);
     let anchor = chain[usize::try_from(SYNCED).unwrap()].clone();
     let daemon = TestDaemon::with_seed_and_chain(DEFAULT_TEST_SEED, chain);
@@ -1580,10 +1572,9 @@ proptest! {
 /// `ScanProgress` emission. The producer scans the chain, emits
 /// `ScanProgress` after processing block 1, and the sink panics
 /// in `emit`. The panic propagates out of `produce_scan_result`
-/// as a `JoinError::Panic`; the producer's `Scanner` (carried
-/// in stack-local state) is dropped via the unwind, exercising
-/// the `Drop` chain on `ViewMaterial` (which is
-/// `ZeroizeOnDrop`).
+/// as a `JoinError::Panic`. The producer holds no secret: the
+/// scanner and the keys stay in the key owner, which the panic does
+/// not reach.
 ///
 /// Asserts the §5.4.6 producer-panic-safety property at the
 /// orchestrator boundary:
@@ -1592,14 +1583,9 @@ proptest! {
 ///    when driven through `tokio::spawn`.
 /// 2. The cancellation token remains unfired across the panic
 ///    (no producer-side `cancel.cancel()` in the panic path).
-///
-/// Direct observation of `ViewMaterial` zeroization requires the
-/// V3.x memory-witness counter or instrumented Scanner type per
-/// the §5.4.6 prose — the orchestrator-boundary properties this
-/// test asserts are necessary but not sufficient. The structural
-/// property (`Drop` chain runs to completion) is inherited from
-/// Rust's panic-unwind semantics and the `ZeroizeOnDrop` derive
-/// on `ViewMaterial`.
+/// 3. The key owner still answers: a worker's panic does not stop
+///    the owner of the keys. That the owner's stop wipes the scanner
+///    is `key_actor::tests::the_wipe_leaves_the_scanner_unable_to_recover`.
 #[tokio::test(start_paused = true)]
 async fn panic_safety_panicking_sink_on_scan_progress_unwinds_cleanly() {
     let daemon = TestDaemon::with_seed_and_chain(DEFAULT_TEST_SEED, linear_chain(3));
@@ -1609,8 +1595,10 @@ async fn panic_safety_panicking_sink_on_scan_progress_unwinds_cleanly() {
     // surfaces as `JoinError::Panic` rather than aborting the
     // test runtime.
     let cancel_clone = cancel.clone();
+    let blob = rederive_account(&PROPERTY_TEST_MASTER_SEED, Network::Regtest).expect("rederive");
+    let key = KeyEngineHandle::spawn_for_test(blob);
+    let refresh = LocalRefresh::new(key.clone(), shekyl_types::BlockHeight::from_raw(0));
     let join = tokio::spawn(async move {
-        let refresh = make_local_refresh();
         let snapshot = empty_snapshot();
         let sink = PanickingSink::new(PanickingSinkTrigger::OnScanProgress);
         let (progress_tx, _progress_rx) = fresh_progress_channel();
@@ -1652,6 +1640,13 @@ async fn panic_safety_panicking_sink_on_scan_progress_unwinds_cleanly() {
     assert!(
         !cancel.is_cancelled(),
         "cancellation token MUST NOT fire across an emission-induced panic",
+    );
+    let after = key
+        .scan_block(linear_chain(1).remove(0), CancellationToken::new())
+        .await;
+    assert!(
+        matches!(after, Ok(Ok(ScanOutcome::Completed(_)))),
+        "the key owner MUST keep answering after a worker's panic",
     );
 }
 
