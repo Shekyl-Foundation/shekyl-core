@@ -372,11 +372,15 @@ ratified year-one fee ceiling fixed and reports both the mean fee paid
 on carried Standard sends and the closing quote at that year's depth.
 See §4.1 for incomplete horizons.
 
-**Remaining work for the economics sim lane.** At fixed pair count,
-balanced placement gives an **upper bound on the minimum and margin**.
-The count below three describes that placement only. Entry policy on
-free entry must measure actual placement at each age before grading.
-Assessment-run preparation owns the joint run across histories.
+**Market placement, 2026-12-24.** At fixed pair count the balanced
+book gives an **upper bound on the global minimum and margin**.
+[Yearly entry](ECONOMICS_SIM_PRODUCTION_REBASE.md#547-entry-on-the-yearly-free-entry-population)
+places that population using the wallet draw with staggered publication
+and reports counts by closure age. The same-block stress and sequential
+control isolate visibility. All three start fresh each year. The
+population still comes from balanced pricing. Persistence and feedback
+await Rick's ruling. Assessment preparation owns the joint run across
+histories after the remaining input decisions have been implemented.
 
 **Report without grading** each year's staker earnings in SKL per
 GB-year after on-chain staking fees and each leg's share of total payout.

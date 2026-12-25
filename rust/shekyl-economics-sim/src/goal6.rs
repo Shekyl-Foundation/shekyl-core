@@ -75,6 +75,7 @@ pub(crate) struct Report {
     incomplete_horizon: bool,
     stop: Option<Stop>,
     market_unavailable: Option<&'static str>,
+    placement: Option<shekyl_staking_sim::placement::Placement>,
     years: Vec<Year>,
 }
 
@@ -277,10 +278,25 @@ pub(crate) fn run(
                 .collect(),
         )?;
     }
+    let pricing_time = pricing.elapsed();
+    let placement = Instant::now();
+    if report.market_unavailable.is_none() {
+        let markets: Vec<_> = report
+            .years
+            .iter()
+            .filter_map(|y| y.market.as_ref())
+            .collect();
+        let years = crate::parallel::map(&markets, |m| m.placement())
+            .into_iter()
+            .collect::<Result<Vec<_>, _>>()?;
+        let inputs: Vec<_> = markets.iter().map(|m| &m.input).collect();
+        report.placement = Some(shekyl_staking_sim::placement::history(&inputs, years)?);
+    }
     let timing = format!(
-        "fold and yearly measures {:.3}s, market pricing {:.3}s, through year {}",
+        "fold and yearly measures {:.3}s, market pricing {:.3}s, placement {:.3}s, through year {}",
         fold_time.as_secs_f64(),
-        pricing.elapsed().as_secs_f64(),
+        pricing_time.as_secs_f64(),
+        placement.elapsed().as_secs_f64(),
         report.last_valid_year
     );
     Ok((report, timing))
@@ -354,6 +370,7 @@ fn fold(params: &SimParams, scenario: &ScenarioConfig, targets: BudgetTargets) -
         incomplete_horizon,
         stop: probe.stop,
         market_unavailable: flat.then_some("flat ordinary fee supplies no Standard persona quote"),
+        placement: None,
         years,
     }
 }
