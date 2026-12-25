@@ -111,7 +111,7 @@ pub(super) enum NothingSwept {
 /// A sweep's selection.
 #[derive(Debug)]
 pub(super) struct Swept {
-    /// The inputs: every candidate, up to the limit.
+    /// The inputs: every candidate, or the limit's count of the largest.
     pub(super) selection: SelectedOutputs,
     /// The fee for the payments alone.
     pub(super) fee: AtomicUnits,
@@ -120,12 +120,15 @@ pub(super) struct Swept {
     pub(super) payments: [u64; MIN_NON_COINBASE_OUTPUTS],
 }
 
-/// Take `candidates`, the first `max_inputs` of them when there are more,
-/// and split what they hold past the fee into the payments.
+/// Take `candidates`, the `max_inputs` that hold the most when there are
+/// more, and split what they hold past the fee into the payments.
 ///
 /// `fee_for` is the fee for the payments alone at an input count. More
 /// candidates than one transaction spends leave the rest for the next
 /// sweep: the caller looks again while the key set holds anything.
+/// Largest first, so that small outputs ahead of a large one never hold
+/// the large one back: when this selection is below the fee, no other
+/// selection of the candidates reaches it.
 ///
 /// # Errors
 ///
@@ -135,7 +138,13 @@ pub(super) fn sweep(
     max_inputs: usize,
     fee_for: impl FnOnce(usize) -> Option<u64>,
 ) -> Result<Swept, NothingSwept> {
-    let taken: Vec<&OutputCandidate> = candidates.iter().take(max_inputs).collect();
+    // The largest, then back in the candidates' order. Both sorts are
+    // stable, so equal amounts keep that order too.
+    let mut ranked: Vec<(usize, &OutputCandidate)> = candidates.iter().enumerate().collect();
+    ranked.sort_by_key(|(_, c)| std::cmp::Reverse(c.amount.to_raw()));
+    ranked.truncate(max_inputs);
+    ranked.sort_by_key(|(at, _)| *at);
+    let taken: Vec<&OutputCandidate> = ranked.into_iter().map(|(_, c)| c).collect();
     if taken.is_empty() {
         return Err(NothingSwept::NoCandidate);
     }
@@ -301,7 +310,8 @@ mod tests {
     }
 
     /// More candidates than one transaction spends: the sweep takes the
-    /// limit and prices that count. Red edit: drop the `take`.
+    /// limit's count of the largest and prices that count. Red edit: drop
+    /// the `truncate`.
     #[test]
     fn a_sweep_takes_no_more_inputs_than_one_transaction_spends() {
         let swept = sweep(&candidates(&[10, 20, 30]), 2, |inputs| {
@@ -309,8 +319,24 @@ mod tests {
             Some(4)
         })
         .expect("two inputs cover the fee");
-        assert_eq!(swept.selection.indices.as_slice(), &[0, 1]);
-        assert_eq!(swept.payments, [13, 13]);
+        assert_eq!(swept.selection.indices.as_slice(), &[1, 2]);
+        assert_eq!(swept.payments, [23, 23]);
+    }
+
+    /// Small outputs ahead of a large one do not hold it back: a sweep
+    /// that took the first of them would be below the fee at every look,
+    /// and the large output would never leave. Red edit: take the first
+    /// `max_inputs` candidates.
+    #[test]
+    fn small_outputs_ahead_of_a_large_one_do_not_strand_it() {
+        let swept = sweep(&candidates(&[1, 1, 1_000, 1]), 2, |inputs| {
+            assert_eq!(inputs, 2);
+            Some(100)
+        })
+        .expect("the largest two cover the fee");
+        assert_eq!(swept.selection.indices.as_slice(), &[0, 2]);
+        assert_eq!(swept.selection.total_covered.to_raw(), 1_001);
+        assert_eq!(swept.payments, [450, 451]);
     }
 
     /// Each refusal names its case.
